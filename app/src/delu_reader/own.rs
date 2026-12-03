@@ -1,0 +1,233 @@
+//! The author's own annotations: highlights and margin notes. Pure logic, no GPUI.
+//!
+//! A highlight is a pear-yellow fill over a span of one block's text; a margin note is the
+//! author's words anchored to a span. Both live in the sidecar (never in the Markdown), made
+//! with the same quote anchors as the reader's notes, so they follow edits the same way.
+
+use std::ops::Range;
+
+use super::anchor;
+
+/// A span of one editor block, as a byte range of the block's plain text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Portion {
+    pub(crate) block: u64,
+    pub(crate) range: Range<usize>,
+}
+
+/// A highlight already in the text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Existing {
+    pub(crate) id: String,
+    pub(crate) block: u64,
+    pub(crate) range: Range<usize>,
+}
+
+/// What the highlight key does with a selection.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Plan {
+    /// Spans to highlight.
+    pub(crate) add: Vec<Portion>,
+    /// Highlights to take away.
+    pub(crate) remove: Vec<String>,
+}
+
+/// True when the highlights of `block` cover every byte of `range`.
+fn covered(existing: &[Existing], p: &Portion) -> bool {
+    let mut spans: Vec<&Range<usize>> = existing
+        .iter()
+        .filter(|e| e.block == p.block)
+        .map(|e| &e.range)
+        .collect();
+    spans.sort_by_key(|r| r.start);
+    let mut at = p.range.start;
+    for r in spans {
+        if r.start > at {
+            break;
+        }
+        at = at.max(r.end);
+    }
+    at >= p.range.end
+}
+
+fn overlaps(a: &Range<usize>, b: &Range<usize>) -> bool {
+    a.start < b.end && b.start < a.end
+}
+
+/// Toggles the highlight: when every selected span is already highlighted the highlights it
+/// touches come off; otherwise the spans not yet fully covered are highlighted.
+/// A caret (an empty span) removes the highlight it sits in and adds nothing.
+pub(crate) fn plan_highlight(portions: &[Portion], existing: &[Existing]) -> Plan {
+    let mut plan = Plan::default();
+    let spans: Vec<&Portion> = portions.iter().filter(|p| !p.range.is_empty()).collect();
+    if spans.is_empty() {
+        for p in portions {
+            for e in existing.iter().filter(|e| {
+                e.block == p.block && e.range.start <= p.range.start && p.range.start <= e.range.end
+            }) {
+                if !plan.remove.contains(&e.id) {
+                    plan.remove.push(e.id.clone());
+                }
+            }
+        }
+        return plan;
+    }
+    if spans.iter().all(|p| covered(existing, p)) {
+        for p in &spans {
+            for e in existing
+                .iter()
+                .filter(|e| e.block == p.block && overlaps(&e.range, &p.range))
+            {
+                if !plan.remove.contains(&e.id) {
+                    plan.remove.push(e.id.clone());
+                }
+            }
+        }
+    } else {
+        plan.add = spans
+            .iter()
+            .filter(|p| !covered(existing, p))
+            .map(|p| (*p).clone())
+            .collect();
+    }
+    plan
+}
+
+/// Where `selected` sits in the mirrored Markdown `md`, as char offsets. `before` and `after` are
+/// the text around it in its block and pick between repeats. `None` when the Markdown does not
+/// hold the text as written (inline marks such as `**` inside the selection).
+pub(crate) fn md_range(
+    md: &str,
+    selected: &str,
+    before: &str,
+    after: &str,
+) -> Option<(usize, usize)> {
+    let (_, r) = anchor::locate(&[md], selected, before, after)?;
+    let start = md.get(..r.start)?.chars().count();
+    Some((start, start + selected.chars().count()))
+}
+
+/// A short label for a quote: the first words, cut at `max` chars with an ellipsis.
+pub(crate) fn snippet(quote: &str, max: usize) -> String {
+    let flat: String = quote.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= max {
+        return flat;
+    }
+    let cut: String = flat.chars().take(max.saturating_sub(1)).collect();
+    format!("{}\u{2026}", cut.trim_end())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(block: u64, r: Range<usize>) -> Portion {
+        Portion { block, range: r }
+    }
+    fn e(id: &str, block: u64, r: Range<usize>) -> Existing {
+        Existing {
+            id: id.into(),
+            block,
+            range: r,
+        }
+    }
+
+    #[test]
+    fn an_unhighlighted_selection_is_highlighted() {
+        let plan = plan_highlight(&[p(1, 4..9)], &[]);
+        assert_eq!(
+            plan,
+            Plan {
+                add: vec![p(1, 4..9)],
+                remove: vec![]
+            }
+        );
+    }
+
+    #[test]
+    fn a_selection_inside_a_highlight_takes_it_off() {
+        let plan = plan_highlight(&[p(1, 5..8)], &[e("h", 1, 2..12)]);
+        assert_eq!(
+            plan,
+            Plan {
+                add: vec![],
+                remove: vec!["h".into()]
+            }
+        );
+    }
+
+    #[test]
+    fn a_selection_that_sticks_out_is_highlighted_not_toggled() {
+        let plan = plan_highlight(&[p(1, 5..20)], &[e("h", 1, 2..12)]);
+        assert_eq!(plan.add, vec![p(1, 5..20)]);
+        assert!(plan.remove.is_empty());
+    }
+
+    #[test]
+    fn two_neighbouring_highlights_together_cover_a_selection() {
+        let plan = plan_highlight(&[p(1, 3..14)], &[e("a", 1, 0..8), e("b", 1, 8..20)]);
+        assert_eq!(plan.remove, vec!["a".to_owned(), "b".to_owned()]);
+        assert!(plan.add.is_empty());
+    }
+
+    #[test]
+    fn a_highlight_in_another_block_does_not_count() {
+        let plan = plan_highlight(&[p(2, 0..5)], &[e("h", 1, 0..5)]);
+        assert_eq!(plan.add, vec![p(2, 0..5)]);
+    }
+
+    #[test]
+    fn a_selection_over_blocks_adds_only_what_is_missing() {
+        let plan = plan_highlight(&[p(1, 4..10), p(2, 0..6)], &[e("h", 1, 0..10)]);
+        assert_eq!(plan.add, vec![p(2, 0..6)]);
+        assert!(plan.remove.is_empty());
+    }
+
+    #[test]
+    fn a_caret_removes_the_highlight_it_sits_in_and_adds_none() {
+        assert_eq!(
+            plan_highlight(&[p(1, 6..6)], &[e("h", 1, 2..12)]).remove,
+            vec!["h".to_owned()]
+        );
+        assert_eq!(
+            plan_highlight(&[p(1, 30..30)], &[e("h", 1, 2..12)]),
+            Plan::default()
+        );
+        assert_eq!(plan_highlight(&[], &[]), Plan::default());
+    }
+
+    #[test]
+    fn the_mirror_range_is_in_chars_and_follows_the_context() {
+        let md = "---\nid: x\n---\nIt is so. Then it is so. End. \u{e9}t\u{e9}: it is so.";
+        let (s, e) = md_range(md, "it is so.", "Then ", " End").unwrap();
+        assert_eq!(
+            md.chars().skip(s).take(e - s).collect::<String>(),
+            "it is so."
+        );
+        assert_eq!(
+            md.chars()
+                .skip(s.saturating_sub(5))
+                .take(5)
+                .collect::<String>(),
+            "Then "
+        );
+        // a quote after multi-byte text still counts chars
+        let (s2, e2) = md_range(md, "\u{e9}t\u{e9}", "", "").unwrap();
+        assert_eq!(
+            md.chars().skip(s2).take(e2 - s2).collect::<String>(),
+            "\u{e9}t\u{e9}"
+        );
+    }
+
+    #[test]
+    fn text_with_inline_marks_is_not_found() {
+        assert_eq!(md_range("a **bold** word", "a bold word", "", ""), None);
+        assert_eq!(md_range("abc", "", "", ""), None);
+    }
+
+    #[test]
+    fn snippets_are_flat_and_short() {
+        assert_eq!(snippet("a  b\nc", 20), "a b c");
+        assert_eq!(snippet("abcdefghij", 5), "abcd\u{2026}");
+    }
+}
