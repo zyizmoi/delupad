@@ -778,7 +778,7 @@ impl Workspace {
                 .line_height(px(22.4))
                 .text_color(ink(Token::Ink2))
                 .child("underlined like this")
-                .child(canvas(|b, _, _| b, move |b, _, window, _| crate::delu_reader::marks::paint_mark(&[b], kind, false, px(22.4), 16., window)).absolute().top_0().left_0().size_full());
+                .child(canvas(|b, _, _| b, move |b, _, window, _| crate::delu_reader::marks::paint_mark(&[b], kind, false, 1., px(22.4), 16., window)).absolute().top_0().left_0().size_full());
             div()
                 .flex()
                 .items_center()
