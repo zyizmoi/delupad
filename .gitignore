@@ -1,0 +1,9 @@
+/target
+**/target
+.DS_Store
+/web/dist
+/dist
+*.swp
+.idea/
+.vscode/
+node_modules/
