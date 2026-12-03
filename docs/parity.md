@@ -2,27 +2,35 @@
 
 Status of each feature on each platform. The rule from [BRIEF §8](BRIEF.md#8-roadmap): a feature isn't done until each platform either has it or has an issue filed for it.
 
-Status values: `planned`, `in progress`, `done`, `n/a`. Add the issue number after a status that is not `done`, for example `planned #12`.
+Status values:
+- `verified`: checked by eye in the web build (Orca browser) or by tests on that platform.
+- `built`: the code is in and compiles for that platform, but nobody has looked at it running.
+- `inherited`: comes from the Quiet.md fork; not yet built or checked on this platform by us.
+- `in progress`, `planned`, `n/a`.
 
-Phases are from [BRIEF §8](BRIEF.md#8-roadmap).
+During development only the web build is viewed; the macOS app is compiled, never launched. Windows and Linux builds of `app/` are not in CI yet, so they stay `inherited` until they are.
+
+Phases are from [BRIEF §8](BRIEF.md#8-roadmap). Last updated 4 Dec 2026.
 
 | Feature | Phase | macOS | Windows | Linux | Web | Android |
 |---|:-:|---|---|---|---|---|
-| Open folder | 1 | planned | planned | planned | planned | planned |
-| Block editor | 1 | planned | planned | planned | planned | planned |
-| Wikilinks | 1 | planned | planned | planned | planned | planned |
-| Backlinks | 1 | planned | planned | planned | planned | planned |
-| Search | 1 | planned | planned | planned | planned | planned |
-| Command palette (⌘K) | 1 | planned | planned | planned | planned | planned |
-| Themes | 1 | planned | planned | planned | planned | planned |
-| Byte-identical saves | 1 | planned | planned | planned | planned | planned |
+| Open folder | 1 | built | inherited | inherited | verified (OPFS); folder picker built, Chromium only | planned |
+| Block editor | 1 | built | inherited | inherited | verified | planned |
+| Wikilinks | 1 | built | inherited | inherited | verified | planned |
+| Backlinks | 1 | built | inherited | inherited | built | planned |
+| Search | 1 | built | inherited | inherited | built | planned |
+| Command palette (⌘K) | 1 | built | inherited | inherited | built | planned |
+| Themes (paper and ink, dark) | 1 | built | inherited | inherited | verified | planned |
+| Byte-identical saves | 1 | verified (tests) | verified (core tests) | verified (core tests) | built | planned |
 | Highlights | 2 | planned | planned | planned | planned | planned |
-| Margin notes | 2 | planned | planned | planned | planned | planned |
-| Sidecar files (`.delu/`) | 2 | planned | planned | planned | planned | planned |
-| Re-anchoring | 2 | planned | planned | planned | planned | planned |
-| Second reader triggers | 3 | planned | planned | planned | planned | planned |
+| Margin notes | 2 | built | inherited | inherited | verified | planned |
+| Sidecar files (`.delu/`) | 2 | built | inherited | inherited | verified (persist in OPFS) | planned |
+| Re-anchoring | 2 | verified (core tests) | verified (core tests) | verified (core tests) | verified (core tests) | planned |
+| Second reader triggers | 3 | built | inherited | inherited | verified (Check me) | planned |
 | BYOK keys | 3 | planned | planned | planned | planned | planned |
-| Mock AI (`MockLlm`) | 3 | planned | planned | planned | planned | planned |
-| Contradictions | 4 | planned | planned | planned | planned | planned |
-| Git sync | 5 | planned | planned | planned | planned | planned |
+| Mock AI (`MockLlm`) | 3 | built | built | built | verified | planned |
+| Contradictions | 4 | in progress (core logic) | in progress | in progress | in progress | planned |
+| Git sync | 5 | in progress (merge logic) | in progress | in progress | n/a for v1 (no CORS on git hosts) | planned |
 | Delu Sync | 6 | planned | planned | planned | planned | planned |
+
+"core tests" means the platform-neutral Rust crates in `crates/`, which CI tests on macOS, Windows and Linux and builds for wasm32.
