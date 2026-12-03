@@ -20,6 +20,20 @@ pub(crate) struct Mark {
     pub(crate) kind: Kind,
     /// Text the range must still hold; the mark is skipped if the block has changed under it.
     pub(crate) quote: String,
+    /// When the note was made, ms since the epoch (the underline fades in from then).
+    pub(crate) at: i64,
+}
+
+/// How long a new underline takes to fade in (design-notes motion: 160 ms, once).
+pub(crate) const FADE_MS: i64 = 160;
+
+/// Opacity of an underline made at `at` when it is `now`: 0 at birth, 1 after [`FADE_MS`], ease-out.
+/// An `at` in the future (a clock that moved) counts as old: no animation is started for it.
+pub(crate) fn fade(now: i64, at: i64) -> f32 {
+    let age = now - at;
+    if !(0..FADE_MS).contains(&age) { return 1. }
+    let t = age as f32 / FADE_MS as f32;
+    1. - (1. - t) * (1. - t)
 }
 
 /// Painted rectangles per annotation (window coordinates, last frame), for hover and the debug API.
@@ -79,7 +93,7 @@ pub(crate) fn paint_highlights(marks: &[Mark], text: &str, rects_for: &dyn Fn(Ra
 
 /// Paints one mark's underline (and, when `active`, its tint) under each line rect.
 /// `lh` is the line height, `font` the font size.
-pub(crate) fn paint_mark(rects: &[Bounds<Pixels>], kind: Kind, active: bool, lh: Pixels, font: f32, window: &mut Window) {
+pub(crate) fn paint_mark(rects: &[Bounds<Pixels>], kind: Kind, active: bool, fade: f32, lh: Pixels, font: f32, window: &mut Window) {
     if kind == Kind::Highlight { return }
     let st = kinds::style(kind);
     let mut hue = st.hue();
@@ -87,12 +101,13 @@ pub(crate) fn paint_mark(rects: &[Bounds<Pixels>], kind: Kind, active: bool, lh:
         // The author's own margin note: a pear-edge line, the author's colour, not an annotation hue.
         hue.line = crate::delu_theme::color(crate::delu_theme::Token::HlEdge);
     }
+    hue.line.a *= fade;
     for r in rects {
         let font_h = px(font * 1.18);
         let box_top = r.top() + (lh - font_h) / 2.;
         if active {
             let mut tint = hue.line;
-            tint.a = 0.16;
+            tint.a = 0.16 * fade;
             window.paint_quad(fill(Bounds::new(point(r.left(), box_top), size(r.size.width, font_h)), tint).corner_radii(px(3.)));
         }
         let y = f32::from(box_top + font_h) - 1.5;
@@ -130,5 +145,23 @@ pub(crate) fn paint_mark(rects: &[Bounds<Pixels>], kind: Kind, active: bool, lh:
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_underlines_fade_in_over_160_ms_once() {
+        assert_eq!(fade(1_000, 1_000), 0.);
+        assert!(fade(1_080, 1_000) > 0.5 && fade(1_080, 1_000) < 1.);
+        assert_eq!(fade(1_160, 1_000), 1.);
+        assert_eq!(fade(9_999, 1_000), 1.);
+    }
+
+    #[test]
+    fn a_note_from_the_future_does_not_animate() {
+        assert_eq!(fade(1_000, 5_000), 1.);
     }
 }

@@ -495,7 +495,13 @@ fn reading_the_same_text_twice_does_not_stack_notes_on_one_quote() {
         let again = r
             .check_me(&ws, &path, &[BlockRef::Index(1)], 3_000)
             .unwrap();
-        assert!(r.run(&mut ws, again, 3_000).await.unwrap().created().is_empty());
+        assert!(
+            r.run(&mut ws, again, 3_000)
+                .await
+                .unwrap()
+                .created()
+                .is_empty()
+        );
         let stored = ws.annotations(&path).await.unwrap();
         let mut quotes: Vec<_> = stored.iter().map(|a| a.anchor.exact.clone()).collect();
         quotes.sort();

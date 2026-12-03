@@ -19,10 +19,31 @@ pub(crate) const MARGIN_W: f32 = 340.;
 pub(crate) const COLUMN_GAP: f32 = 56.;
 /// What the margin takes beside the text column when shown: the gap and the cards.
 pub(crate) const RESERVE: f32 = COLUMN_GAP + MARGIN_W;
+/// Focus mode: the glyph gutter's gap and width beside the text column (design: 28 and 40 px).
+pub(crate) const QUIET_GAP: f32 = 28.;
+/// Width of the glyph gutter in focus mode.
+pub(crate) const QUIET_W: f32 = 40.;
 /// The window is wide enough to show the margin without asking (the design's 1100 px less the sidebar).
 pub(crate) const WIDE: f32 = 1000.;
 /// How long a dismissed note stays as an undo strip.
 pub(crate) const UNDO_SECS: u64 = 8;
+
+/// Where the margin is for a pane of width `w`: beside the text, or (narrow) a panel the toggle
+/// opens, or hidden behind the toggle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MarginMode {
+    /// Beside the text column.
+    Beside,
+    /// A panel over the right edge.
+    Panel,
+    /// Not shown.
+    Hidden,
+}
+
+/// The margin's mode for a pane `w` px wide ([`WIDE`] and up is wide) and the toggle state.
+pub(crate) fn margin_mode(w: f32, open: bool) -> MarginMode {
+    if w >= WIDE { MarginMode::Beside } else if open { MarginMode::Panel } else { MarginMode::Hidden }
+}
 
 /// What the reader is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,8 +73,8 @@ pub(crate) struct Card {
     pub(crate) title: String,
     pub(crate) body: String,
     pub(crate) question: Option<String>,
-    /// (note title, quote) of an earlier note, for contradictions.
-    pub(crate) sources: Vec<(String, String)>,
+    /// Earlier notes quoted by a contradiction.
+    pub(crate) sources: Vec<Source>,
     pub(crate) state: State,
     pub(crate) thread: Vec<Line>,
     pub(crate) quote: String,
@@ -92,6 +113,27 @@ impl Detached {
     }
 }
 
+/// An earlier note's claim, quoted on a contradiction card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Source {
+    /// The earlier note's id.
+    pub(crate) note_id: String,
+    /// Its title (the id when the note is gone).
+    pub(crate) title: String,
+    /// The earlier claim, verbatim.
+    pub(crate) quote: String,
+    /// When the earlier note was written ("14 Mar"), from its frontmatter `created`.
+    pub(crate) date: Option<String>,
+}
+
+/// "2026-03-14" as "14 Mar" (the date of an earlier note on a contradiction card).
+pub(crate) fn short_date(iso: &str) -> Option<String> {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let mut p = iso.trim().get(..10)?.split('-');
+    let (_year, month, day) = (p.next()?, p.next()?.parse::<usize>().ok()?, p.next()?.parse::<u32>().ok()?);
+    Some(format!("{day} {}", MONTHS.get(month.checked_sub(1)?)?))
+}
+
 /// "just now", "2 min ago", "3 h ago", "5 d ago".
 pub(crate) fn ago(now_ms: i64, at_ms: i64) -> String {
     let s = (now_ms - at_ms).max(0) / 1000;
@@ -110,7 +152,7 @@ impl Card {
     }
 
     /// Builds a card from a stored annotation. `title_of` resolves a source note id.
-    pub(crate) fn from_annotation(a: &Annotation, title_of: &dyn Fn(&delu_annot::NoteId) -> Option<String>) -> Self {
+    pub(crate) fn from_annotation(a: &Annotation, title_of: &dyn Fn(&delu_annot::NoteId) -> Option<(String, Option<String>)>) -> Self {
         let model = match &a.author {
             Author::Ai { model } => model.clone(),
             _ => String::new(),
@@ -123,7 +165,10 @@ impl Card {
             title: a.title.clone(),
             body: a.body.clone(),
             question: a.question_for_author.clone().filter(|q| !q.trim().is_empty()),
-            sources: a.sources.iter().map(|s| (title_of(&s.note_id).unwrap_or_else(|| s.note_id.to_string()), s.quote.clone())).collect(),
+            sources: a.sources.iter().map(|s| {
+                let (title, date) = title_of(&s.note_id).unwrap_or_else(|| (s.note_id.to_string(), None));
+                Source { note_id: s.note_id.to_string(), title, quote: s.quote.clone(), date }
+            }).collect(),
             state: a.state,
             thread: a.replies.iter().map(|r| Line { mine: matches!(r.author, Author::User), body: r.body.clone() }).collect(),
             quote: a.anchor.exact.clone(),
@@ -162,6 +207,10 @@ pub(crate) struct DeluReader {
     pub(crate) undo: Vec<(String, Instant)>,
     /// A kind dismissed twice: "fewer like this?" is on offer.
     pub(crate) fewer: Option<Kind>,
+    /// Focus mode: only pinned notes are kept (BRIEF 5.4).
+    pub(crate) quiet: bool,
+    /// After the next note opens, scroll to the block that holds this quote (a clicked source).
+    pub(crate) jump_to: Option<String>,
     /// The margin shown although the window is narrow.
     pub(crate) margin_open: bool,
     /// Width the margin takes beside the text this frame (0 when hidden); shared with the editor.
@@ -211,6 +260,8 @@ impl DeluReader {
             reply_field: cx.new(|cx| TextField::new("Argue back", cx)),
             undo: Vec::new(),
             fewer: None,
+            quiet: false,
+            jump_to: None,
             margin_open: false,
             reserve: Rc::default(),
             read_to: None,
@@ -268,11 +319,27 @@ mod tests {
         let mut a = Annotation::new("a1", "n1", Kind::Fallacy, Author::Ai { model: "mock".into() }, Anchor::from_range("Everyone hates it.", 0, 8), 0);
         a.fallacy_name = Some("hasty_generalisation".into());
         a.sources.push(delu_annot::SourceQuote { note_id: "n9".into(), block_id: "b".into(), quote: "q".into() });
-        let c = Card::from_annotation(&a, &|id| (id.as_str() == "n9").then(|| "Flat hunt".to_owned()));
+        let c = Card::from_annotation(&a, &|id| (id.as_str() == "n9").then(|| ("Flat hunt".to_owned(), Some("14 Mar".to_owned()))));
         assert_eq!(c.fallacy.as_deref(), Some("Hasty generalisation"));
-        assert_eq!(c.sources, vec![("Flat hunt".to_owned(), "q".to_owned())]);
+        assert_eq!(c.sources, vec![Source { note_id: "n9".into(), title: "Flat hunt".into(), quote: "q".into(), date: Some("14 Mar".into()) }]);
         assert_eq!(c.quote, "Everyone");
         assert_eq!(c.label, "Fallacy");
+    }
+
+    #[test]
+    fn dates_read_as_day_and_month() {
+        assert_eq!(short_date("2026-03-14").as_deref(), Some("14 Mar"));
+        assert_eq!(short_date("2026-12-05T10:00:00Z").as_deref(), Some("5 Dec"));
+        assert_eq!(short_date("2026-13-01"), None);
+        assert_eq!(short_date("soon"), None);
+    }
+
+    #[test]
+    fn the_margin_hides_behind_the_toggle_below_the_threshold() {
+        assert_eq!(margin_mode(WIDE, false), MarginMode::Beside);
+        assert_eq!(margin_mode(WIDE - 1., false), MarginMode::Hidden);
+        assert_eq!(margin_mode(WIDE - 1., true), MarginMode::Panel);
+        assert_eq!(margin_mode(1600., true), MarginMode::Beside);
     }
 
     #[test]

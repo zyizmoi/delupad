@@ -80,7 +80,8 @@ impl Render for MarginView {
         let tops = stack_around(&wants, GAP, keep);
         let entity = cx.entity();
         // the card column: just right of the text column, or at the panel's left edge
-        let base = if composed { ml + content + COLUMN_GAP } else { PANEL_LEFT };
+        let quiet = ws.read(cx).reader.quiet;
+        let base = if composed { ml + content + if quiet { super::state::QUIET_GAP } else { COLUMN_GAP } } else { PANEL_LEFT };
         let live = cards.iter().filter(|c| c.state != State::Dismissed).count();
         let col = div()
             .id("reader-margin")
@@ -138,11 +139,15 @@ impl Render for MarginView {
                     }
                 }, |_, _, _, _| {}).absolute().top_0().left_0().size_full()
             };
+            if quiet {
+                // focus mode: a pinned note keeps only its glyph, level with its line
+                return div().absolute().top(px(top)).left(px(base)).child(glyph(c)).into_any_element();
+            }
             let body = if c.is_own() { own_card(c, open, editing.as_deref() == Some(c.id.as_str()), note_field.clone(), now, cx).into_any_element() } else if dismissed { dismissed_strip(c, cx).into_any_element() } else { card(c, open, lit, replying.as_deref() == Some(c.id.as_str()), field.clone(), (seen_live, n_live), now, cx).into_any_element() };
             div().absolute().top(px(top)).left(px(base)).w(px(MARGIN_W)).child(
                 div().relative().child(body).child(measure)
                     .when(open && !dismissed && composed, |d| d.child(leader(c, lh_mid())))
-            )
+            ).into_any_element()
         }).collect::<Vec<_>>();
         // Once this frame is painted, a note whose line moved asks for another frame; the first
         // line of each quote is only known after the editor has painted it.
@@ -236,19 +241,19 @@ fn card(c: &Card, open: bool, lit: bool, replying: bool, field: Entity<crate::in
         .child(label_row(c, open, pos));
     if !open {
         // closed: marginalia, no box
-        let mut col = div().pl(px(28.)).flex().flex_col().gap(px(2.));
+        let mut col = div().flex().flex_col().gap(px(2.));
+        for (i, src) in c.sources.iter().enumerate() { col = col.child(source_block(c, i, src, true, cx)); }
         let shown = if c.body.is_empty() { c.question.clone().unwrap_or_default() } else { c.body.clone() };
-        if !shown.is_empty() { col = col.child(text(shown, Token::Ink2)); }
+        if !shown.is_empty() { col = col.child(div().pl(px(28.)).child(text(shown, Token::Ink2))); }
         return base.ml(px(INSET)).w(px(MARGIN_W - 2. * INSET)).py(px(2.)).opacity(if lit { 1. } else { 0.9 }).child(col);
     }
     let mut col = div().pl(px(28.)).flex().flex_col().gap(px(6.));
-    if !c.title.is_empty() { col = col.child(title(c.title.clone())); }
+    // a contradiction reads: the earlier claim in its block, then the question (the label is its title)
+    let contra = c.kind == delu_annot::Kind::Contradiction;
+    if contra { for (i, src) in c.sources.iter().enumerate() { col = col.child(source_block(c, i, src, false, cx)); } }
+    if !c.title.is_empty() && !contra { col = col.child(title(c.title.clone())); }
     if !c.body.is_empty() { col = col.child(text(c.body.clone(), Token::Ink)); }
-    for (title, quote) in &c.sources {
-        col = col.child(div().rounded(px(6.)).bg(ink(Token::Well)).p(px(8.)).flex().flex_col().gap(px(2.))
-            .child(div().font_family(theme::PROSE_FONT).text_size(px(15.)).line_height(px(20.)).text_color(ink(Token::Ink)).child(format!("\u{201c}{quote}\u{201d}")))
-            .child(div().font_family(theme::MONO_FONT).text_size(px(11.)).text_color(ink(Token::Ink3)).child(title.clone())));
-    }
+    if !contra { for (i, src) in c.sources.iter().enumerate() { col = col.child(source_block(c, i, src, false, cx)); } }
     if let Some(q) = &c.question { col = col.child(div().text_size(px(13.5)).line_height(px(20.)).font_weight(FontWeight::MEDIUM).text_color(ink(Token::Ink)).child(q.clone())); }
     for line in &c.thread {
         col = col.child(if line.mine {
@@ -344,6 +349,21 @@ fn detached_section(items: &[super::state::Detached], open: bool, base: f32, cx:
         }
     }
     sec.into_any_element()
+}
+
+/// An earlier note's claim in a tinted block, its title and date under it in mono (mockup .mn-quote).
+/// Clicking it opens that note at the quoted block.
+fn source_block(c: &Card, i: usize, src: &super::state::Source, inset: bool, cx: &mut Context<MarginView>) -> impl IntoElement {
+    let (note_id, quote) = (src.note_id.clone(), src.quote.clone());
+    let cite = match &src.date { Some(d) => format!("{} \u{b7} {d}", src.title), None => src.title.clone() };
+    div().id(SharedString::from(format!("source-{}-{i}", c.id))).cursor_pointer().when(inset, |d| d.ml(px(28.))).mt(px(2.)).mb(px(4.)).px(px(10.)).py(px(8.)).rounded(px(6.)).bg(ink(Token::Well))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            let (n, q) = (note_id.clone(), quote.clone());
+            let _ = this.ws.update(cx, |w, cx| w.reader_open_source(&n, &q, window, cx));
+        }))
+        .child(div().font_family(theme::PROSE_FONT).text_size(px(15.5)).line_height(px(21.)).text_color(ink(Token::Ink)).child(format!("\u{201c}{}\u{201d}", src.quote)))
+        .child(div().mt(px(4.)).font_family(theme::MONO_FONT).text_size(px(11.)).line_height(px(16.)).text_color(ink(Token::Ink3)).child(cite))
 }
 
 fn dismissed_strip(c: &Card, cx: &mut Context<MarginView>) -> impl IntoElement {
