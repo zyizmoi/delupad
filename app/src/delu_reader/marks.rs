@@ -110,7 +110,6 @@ pub(crate) fn paint_mark(rects: &[Bounds<Pixels>], kind: Kind, active: bool, lh:
                     x += 1.6;
                 }
             }
-            Underline::None => {}
         }
     }
 }
