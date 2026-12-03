@@ -5,7 +5,25 @@
 #![allow(dead_code)]
 
 pub(crate) mod anchor;
+mod glue;
+pub(crate) mod margin;
+pub(crate) mod state;
+pub(crate) use state::DeluReader;
+
+gpui::actions!(delu, [
+    /// ⌘↵ / Ctrl+Enter: the second reader reads the note now.
+    CheckMe
+]);
+
+/// Key bindings of the reader (the editor's own context binds the same key, see editor/keymap.rs).
+pub(crate) fn bind_keys(cx: &mut gpui::App) {
+    cx.bind_keys([gpui::KeyBinding::new("cmd-enter", CheckMe, None)]);
+}
 pub(crate) mod bridge;
+#[cfg(target_family = "wasm")]
+pub(crate) mod debug;
 pub(crate) mod clock;
+pub(crate) mod kinds;
 pub(crate) mod layout;
+pub(crate) mod marks;
 pub(crate) mod vault;

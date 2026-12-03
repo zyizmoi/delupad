@@ -225,6 +225,14 @@ impl Bridge {
         Ok(drive(self.session.reply(&self.ws, &vp, id, body, now)).ok_or(BridgeError::NotReady)??)
     }
 
+    /// "Fewer like this": turns `kind` off in the reader's settings.
+    pub(crate) fn disable_kind(&mut self, kind: Kind) {
+        let Some(k) = delu_kind(kind) else { return };
+        let mut s = self.session.settings().clone();
+        s.enabled_kinds.retain(|e| *e != k);
+        self.session.set_settings(s);
+    }
+
     /// True once `kind` has been dismissed twice.
     pub(crate) fn suggest_fewer(&self, kind: Kind) -> bool {
         delu_kind(kind).is_some_and(|k| self.session.suggest_fewer(k))

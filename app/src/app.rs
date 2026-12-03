@@ -260,6 +260,7 @@ pub fn bind_keys(cx: &mut App) {
         let to = if crate::theme::dark() { "light" } else { "dark" };
         let _ = h.update(cx, |ws, _, cx| ws.set_pref(|p| p.appearance = to.into(), cx));
     }));
+    crate::delu_reader::bind_keys(cx);
     crate::modes::bind_keys(cx);
     crate::typewriter::bind_keys(cx);
     crate::editor::vim::bind_keys(cx);
@@ -553,6 +554,8 @@ pub struct Workspace {
     /// Held back by a failed save: runs after 重试 succeeds or 放弃修改.
     pub(crate) after_save: Option<AfterSave>,
     pub(crate) editor_sub: Option<Subscription>,
+    /// The second reader (src/delu_reader/).
+    pub(crate) reader: crate::delu_reader::DeluReader,
     /// Opened while the first listing runs: the start document opens once it is done.
     start_later: bool,
     /// The loading layer covered the note area when the listing came back: it fades out there.
@@ -883,6 +886,7 @@ impl Workspace {
             unsaved: false,
             after_save: None,
             editor_sub: None,
+            reader: crate::delu_reader::DeluReader::new(cx),
             start_later: start_later && document.is_none() && !quick,
             load_cover: false,
             _subs: subs,
@@ -1205,10 +1209,12 @@ impl Workspace {
                 // 阅读模式 put the document back: nothing to save.
                 let rejected = this.editor.clone().is_some_and(|ed| ed.update(cx, |e, cx| e.reject_read_only_edit(cx)));
                 if !rejected {
+                    this.reader_changed(window, cx);
                     this.sync_document(window, cx);
                     this.schedule_save(window, cx);
                 }
             }
+            EditorEvent::MarginHover(h) => this.reader_hover_span(h.clone(), cx),
             EditorEvent::Mode(reading) => this.set_mode(*reading, window, cx),
             EditorEvent::Info(info) => this.set_info_row(*info),
             EditorEvent::Save => {
@@ -1285,6 +1291,7 @@ impl Workspace {
             && self.document_peers(previous, window, cx).is_empty() { self.store.forget_loaded(previous); }
         self.editor = Some(editor);
         self.current = Some(id.to_string());
+        self.reader_open(window, cx);
         // Pasted images, 数据库 and 画板 belong to this document's top-level folder, and it has its own look.
         if self.store.set_active(id) { cx.defer(crate::settings::top_switched); }
         // Web images pasted earlier whose download landed after it closed (#220).
@@ -2249,6 +2256,7 @@ impl Workspace {
                     )),
             )
             .child(div().flex_1().min_w(px(16.)))
+            .children(self.reader_top_bar(pane_w, cx))
             .child(
                 // + · 搜索 · …: "…" and 搜索 sit where a folder page's do, "+" first as there
                 div().gap(px(HEADER_ACTIONS_GAP))
@@ -2411,6 +2419,7 @@ impl Render for Workspace {
                                 .children(self.editor.clone())
                                 .children(self.editor.is_none().then(|| self.opening_placeholder(cx)).flatten()),
                         )
+                        .children(self.render_margin(window))
                         .children(self.render_shortcuts(cx)),
                 )
                 .into_any_element(),
@@ -2494,6 +2503,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|w, _: &OpenFolder, window, cx| w.open_folder_dialog(window, cx)))
             .on_action(cx.listener(|w, _: &ImportFolder, window, cx| w.open_import_folder(window, cx)))
             .on_action(cx.listener(|w, _: &ImportFromApps, window, cx| w.open_import_apps(None, window, cx)))
+            .on_action(cx.listener(|w, _: &crate::delu_reader::CheckMe, _, cx| w.reader_check_me(cx)))
             .on_action(cx.listener(|w, _: &crate::focus::ToggleFocus, window, cx| w.toggle_focus(window, cx)))
             .on_action(cx.listener(|w, _: &crate::regions::FocusNextPart, window, cx| w.focus_part(true, window, cx)))
             .on_action(cx.listener(|w, _: &crate::regions::FocusPrevPart, window, cx| w.focus_part(false, window, cx)))
