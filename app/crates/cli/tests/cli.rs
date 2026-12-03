@@ -873,19 +873,19 @@ fn guide_import_makes_a_folder_of_its_own() {
     let lib = library(&[("Plan", PLAN)]);
     let dry = json(&lib, &["guide", "import", "--lang", "en", "--dry-run"]);
     assert_eq!(dry["committed"], false);
-    assert!(!lib.join("Quiet Guide").exists());
-    for (lang, name) in [("en", "Quiet Guide"), ("zh", "Quiet 指南"), ("en", "Quiet Guide (2)")] {
+    assert!(!lib.join("Delu Guide").exists());
+    for (lang, name) in [("en", "Delu Guide"), ("zh", "Delu 指南"), ("en", "Delu Guide (2)")] {
         let v = json(&lib, &["guide", "import", "--lang", lang]);
         assert_eq!(v["changes"][0]["path"], name, "{v}");
         assert!(lib.join(name).is_dir());
     }
     let ls = ok(&lib, &["ls"]);
-    assert!(ls.contains("Plan") && ls.contains("Quiet 指南/"), "{ls}");
-    assert!(ok(&lib, &["ls", "Quiet Guide (2)"]).contains("Welcome to Delu Pad"));
+    assert!(ls.contains("Plan") && ls.contains("Delu 指南/"), "{ls}");
+    assert!(ok(&lib, &["ls", "Delu Guide (2)"]).contains("Welcome to Delu Pad"));
     let check = json(&lib, &["check"]);
     assert_eq!(check["issues"].as_array().map_or(0, Vec::len), 0, "{check}");
     assert!(!quiet(&lib, &["guide", "import", "--lang", "fr"]).status.success());
-    assert!(!quiet(&lib, &["guide", "import", "--in", "Quiet Guide"]).status.success());
+    assert!(!quiet(&lib, &["guide", "import", "--in", "Delu Guide"]).status.success());
     assert!(ok(&lib, &["guide"]).contains("# quiet"));
     let _ = std::fs::remove_dir_all(&lib);
 }
