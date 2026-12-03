@@ -1,7 +1,7 @@
 //! The second-reader session.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use delu_ai::{
     BlockText, CompletionResponse, EnvState, Feedback, FeedbackAction, Kind, LlmClient, LlmError,
@@ -10,14 +10,16 @@ use delu_ai::{
 };
 use delu_annot::{Annotation, AnnotationId, ReplyId};
 use delu_core::{Author, State, Workspace};
+use delu_embed::Embedder;
 use delu_ports::{Clock, IdGen, Vault, VaultPath};
 
 use crate::blocks::{BlockRef, BlockTracker, reviewable};
 use crate::error::ReaderError;
 use crate::locate::locate_quote;
 use crate::reply::{accept_reply, build_reply_request};
-use crate::retrieve::{MAX_EARLIER, retrieve};
+use crate::retrieve::{Earlier, MAX_EARLIER, retrieve};
 use crate::run::{PendingRun, RunOutcome, from_kind, to_new_annotation};
+use crate::semantic::{QuoteMemory, SemanticIndex};
 
 /// Output budget for one critique.
 const MAX_TOKENS: u32 = 1024;
@@ -101,6 +103,10 @@ pub struct ReaderSession<L> {
     feedback: Feedback,
     notes: BTreeMap<VaultPath, NoteState>,
     meta: BTreeMap<AnnotationId, AnnotationMeta>,
+    /// Embeddings for earlier-note retrieval; `None` means keyword overlap.
+    embedder: Option<Arc<dyn Embedder>>,
+    /// Built on the first retrieval that uses `embedder`.
+    semantic: Mutex<Option<SemanticIndex>>,
 }
 
 impl<L> std::fmt::Debug for ReaderSession<L> {
@@ -122,7 +128,40 @@ impl<L: LlmClient> ReaderSession<L> {
             feedback: Feedback::default(),
             notes: BTreeMap::new(),
             meta: BTreeMap::new(),
+            embedder: None,
+            semantic: Mutex::new(None),
         }
+    }
+
+    /// Turns meaning-based retrieval of earlier notes on (`Some`) or off (`None`).
+    ///
+    /// With an embedder, related blocks are the nearest neighbours by meaning. Without one, or
+    /// while the embedder is not [`available`](Embedder::available) (its model failed to load),
+    /// they are the blocks that share the most keywords. A lazy embedder is not asked to load its
+    /// model until the first run that needs related notes, so pass `None` whenever contradiction
+    /// search is off.
+    pub fn set_embedder(&mut self, embedder: Option<Arc<dyn Embedder>>) {
+        self.embedder = embedder;
+        *self.semantic.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// True if a run would use embeddings (one is set and it loaded). Loads a lazy model.
+    pub fn uses_embeddings(&self) -> bool {
+        self.embedder.as_ref().is_some_and(|e| e.available())
+    }
+
+    fn related<V: Vault, C: Clock, I: IdGen>(
+        &self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        blocks: &[delu_ai::BlockText],
+    ) -> Vec<Earlier> {
+        if let Some(e) = self.embedder.as_ref().filter(|e| e.available()) {
+            let mut slot = self.semantic.lock().unwrap_or_else(PoisonError::into_inner);
+            let index = slot.get_or_insert_with(|| SemanticIndex::new(Arc::clone(e)));
+            return index.retrieve(ws, path, blocks, MAX_EARLIER);
+        }
+        retrieve(ws, path, blocks, MAX_EARLIER)
     }
 
     /// Starts from a saved feedback ledger. Feedback filed under a note's path (from before
@@ -435,7 +474,7 @@ impl<L: LlmClient> ReaderSession<L> {
             .filter(|b| !plan.blocks.iter().any(|r| r.block_id == b.block_id))
             .cloned()
             .collect();
-        let earlier = retrieve(ws, path, &plan.blocks, MAX_EARLIER);
+        let earlier = self.related(ws, path, &plan.blocks);
         let request = build_prompt(&PromptInput {
             model: self.model.clone(),
             enabled_kinds: plan.enabled_kinds.clone(),
@@ -537,16 +576,29 @@ impl<L: LlmClient> ReaderSession<L> {
         let located = self.locate_all(ws, &path, &validated);
         let mut made: Vec<AnnotationId> = Vec::new();
         // No two notes on the same quote: a second read of the same text adds nothing.
-        let mut quoted: std::collections::BTreeSet<String> = ws
+        let existing: Vec<String> = ws
             .annotations(&path)
             .await?
             .iter()
             .filter(|a| a.kind.is_ai())
             .map(|a| a.anchor.exact.trim().to_owned())
             .collect();
+        // With embeddings on, a note whose quote means the same as one already there (similarity
+        // above 0.9) is dropped as well.
+        let embedder = self.embedder.clone().filter(|e| e.available());
+        let mut meanings = embedder.as_deref().map(QuoteMemory::new);
+        if let Some(m) = meanings.as_mut() {
+            for q in &existing {
+                m.is_repeat(q);
+            }
+        }
+        let mut quoted: std::collections::BTreeSet<String> = existing.into_iter().collect();
         for (va, range) in validated.iter().zip(located) {
             let Some(range) = range else { continue };
             if !quoted.insert(va.quote.trim().to_owned()) {
+                continue;
+            }
+            if meanings.as_mut().is_some_and(|m| m.is_repeat(&va.quote)) {
                 continue;
             }
             let new = to_new_annotation(va, &self.model, range);
