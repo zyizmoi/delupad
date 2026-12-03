@@ -862,6 +862,7 @@ impl Editor {
         let ranked: Vec<usize> =
             ranked.into_iter().filter(|i| menus::SLASH_ITEMS[*i].group != 0 || menus::basic_visible(menus::SLASH_ITEMS[*i].kind, grid, with_text))
                 .filter(|i| !self.markdown || menus::markdown_ok(menus::SLASH_ITEMS[*i].kind))
+                .filter(|i| crate::delu::BOARDS || menus::SLASH_ITEMS[*i].kind != menus::SlashKind::Board)
                 .collect();
         let mut groups: Vec<usize> = vec![];
         for i in &ranked {
