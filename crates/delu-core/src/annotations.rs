@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use delu_annot::{
     Anchor, Annotation, AnnotationId, Author, Confidence, Event, EventId, Kind, NoteId, Reply,
-    ReplyId, Severity, State,
+    ReplyId, Severity, SourceQuote, State,
 };
 use delu_ports::{Clock, IdGen, PortError, Vault, VaultPath};
 
@@ -21,6 +21,12 @@ use crate::workspace::{Workspace, utf8};
 /// let mut n = NewAnnotation::new(Kind::Comment, Author::User, 0, 5);
 /// n.body = "Check this.".into();
 /// assert_eq!(n.range(), 0..5);
+///
+/// // An AI fallacy keeps its name, question and sources as fields, not in the body.
+/// let mut f = NewAnnotation::new(Kind::Fallacy, Author::Ai { model: "mock".into() }, 0, 5);
+/// f.fallacy_name = Some("hasty_generalisation".into());
+/// f.question_for_author = Some("How many cases did you check?".into());
+/// assert_eq!(f.fallacy_name.as_deref(), Some("hasty_generalisation"));
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -41,6 +47,12 @@ pub struct NewAnnotation {
     pub confidence: Option<Confidence>,
     /// How much it matters.
     pub severity: Severity,
+    /// Name of the fallacy, for a fallacy annotation.
+    pub fallacy_name: Option<String>,
+    /// A question put to the author.
+    pub question_for_author: Option<String>,
+    /// Verbatim quotes from other notes that back the annotation.
+    pub sources: Vec<SourceQuote>,
 }
 
 impl NewAnnotation {
@@ -56,6 +68,9 @@ impl NewAnnotation {
             body: String::new(),
             confidence: None,
             severity: Severity::default(),
+            fallacy_name: None,
+            question_for_author: None,
+            sources: Vec::new(),
         }
     }
 
@@ -197,6 +212,9 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
         annotation.body = new.body;
         annotation.confidence = new.confidence;
         annotation.severity = new.severity;
+        annotation.fallacy_name = new.fallacy_name;
+        annotation.question_for_author = new.question_for_author;
+        annotation.sources = new.sources;
         let event = Event::Created {
             event_id: self.event_id(),
             at: now,
