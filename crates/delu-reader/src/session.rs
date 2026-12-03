@@ -1,0 +1,678 @@
+//! The second-reader session.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use delu_ai::{
+    BlockText, CompletionResponse, EnvState, Feedback, FeedbackAction, Kind, LlmClient, LlmError,
+    ModelRef, NoteId, PromptInput, ReaderEngine, ReaderSettings, build_prompt,
+    try_process_response,
+};
+use delu_annot::{Annotation, AnnotationId, ReplyId};
+use delu_core::{Author, State, Workspace};
+use delu_ports::{Clock, IdGen, Vault, VaultPath};
+
+use crate::blocks::{BlockRef, BlockTracker, reviewable};
+use crate::error::ReaderError;
+use crate::locate::locate_quote;
+use crate::reply::{accept_reply, build_reply_request};
+use crate::retrieve::{MAX_EARLIER, retrieve};
+use crate::run::{PendingRun, RunOutcome, enrich, from_kind, to_new_annotation};
+
+/// Output budget for one critique.
+const MAX_TOKENS: u32 = 1024;
+
+#[derive(Debug)]
+struct NoteState {
+    /// The key the model-side ledgers use: the note's path (stable before and after the
+    /// note gets its frontmatter id).
+    ai_id: NoteId,
+    engine: ReaderEngine,
+    tracker: BlockTracker,
+}
+
+#[derive(Debug, Clone)]
+struct AnnotationMeta {
+    kind: Kind,
+    fingerprint: String,
+}
+
+/// What happened when the author argued back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplyOutcome {
+    /// The author's reply, stored on the annotation.
+    pub user_reply: ReplyId,
+    /// The reader's answer, if the model call worked.
+    pub ai_reply: Option<ReplyId>,
+    /// Why there is no answer, if the model call failed. The author's reply is kept anyway.
+    pub ai_error: Option<LlmError>,
+}
+
+/// The second reader for a vault: one engine per open note, one feedback ledger, one model.
+///
+/// UI-free and single-threaded. Time comes in as `now` (Unix milliseconds) and ids from the
+/// [`Workspace`]'s own [`IdGen`]. The workspace is passed to each call, not owned, so the
+/// editor keeps using it for edits.
+///
+/// ```
+/// use std::sync::Arc;
+/// use delu_ai::{EnvState, MockLlm, ModelRef, ProviderKind, ReaderSettings};
+/// use delu_core::Workspace;
+/// use delu_ports::{FixedClock, MemoryVault, SeqIdGen, VaultPath};
+/// use delu_reader::{BlockRef, ReaderSession};
+/// use futures::executor::block_on;
+///
+/// let vault = MemoryVault::new();
+/// vault.put("essay.md", "# Essay\n\nDraft.\n")?;
+/// let mut ws = block_on(Workspace::open(vault, FixedClock::new(0), SeqIdGen::new("id")))?;
+/// let path = VaultPath::new("essay.md")?;
+/// let model = ModelRef { provider: ProviderKind::Ollama, model: "mock".into() };
+/// let mut reader = ReaderSession::new(Arc::new(MockLlm::new()), model, ReaderSettings::default());
+/// block_on(async {
+///     reader.open_note(&ws, &path)?;
+///     // The editor splices the author's new paragraph in, then tells the reader.
+///     let text = "Everyone always agrees that parking mandates are essential for every city \
+///                 and nobody has ever shown otherwise in any town, so the matter is settled.";
+///     ws.apply_block_edit(&path, 1, text).await?;
+///     reader.block_edited(&ws, &path, &BlockRef::Index(1), 0)?;
+///     reader.cursor_left_block(&path, &BlockRef::Index(1), 1_000)?;
+///     let env = EnvState { focused: true, on_battery: false, low_power: false };
+///     for run in reader.tick(&ws, 1_000, env) {
+///         let outcome = reader.run(&mut ws, run, 1_000).await?;
+///         let note = outcome.created().first().expect("one margin note");
+///         assert!(text.contains(&note.anchor.exact));
+///     }
+///     Ok::<(), Box<dyn std::error::Error>>(())
+/// })?;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub struct ReaderSession<L> {
+    llm: Arc<L>,
+    model: ModelRef,
+    settings: ReaderSettings,
+    feedback: Feedback,
+    notes: BTreeMap<VaultPath, NoteState>,
+    meta: BTreeMap<AnnotationId, AnnotationMeta>,
+}
+
+impl<L> std::fmt::Debug for ReaderSession<L> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReaderSession")
+            .field("model", &self.model)
+            .field("open_notes", &self.notes.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<L: LlmClient> ReaderSession<L> {
+    /// A session with no open notes and an empty feedback ledger.
+    pub fn new(llm: Arc<L>, model: ModelRef, settings: ReaderSettings) -> Self {
+        Self {
+            llm,
+            model,
+            settings,
+            feedback: Feedback::default(),
+            notes: BTreeMap::new(),
+            meta: BTreeMap::new(),
+        }
+    }
+
+    /// Starts from a saved feedback ledger.
+    #[must_use]
+    pub fn with_feedback(mut self, feedback: Feedback) -> Self {
+        self.feedback = feedback;
+        self
+    }
+
+    /// The model client, shareable so a run can be sent while the session is used for edits.
+    pub fn client(&self) -> Arc<L> {
+        Arc::clone(&self.llm)
+    }
+
+    /// The model every run asks.
+    pub fn model(&self) -> &ModelRef {
+        &self.model
+    }
+
+    /// The current reader settings.
+    pub fn settings(&self) -> &ReaderSettings {
+        &self.settings
+    }
+
+    /// Changes the settings for every open note and every note opened later.
+    pub fn set_settings(&mut self, settings: ReaderSettings) {
+        for st in self.notes.values_mut() {
+            st.engine.set_settings(settings.clone());
+        }
+        self.settings = settings;
+    }
+
+    /// What the author has done with annotations. Save it to keep "fewer like this" and mutes.
+    pub fn feedback(&self) -> &Feedback {
+        &self.feedback
+    }
+
+    /// True once `kind` has been dismissed twice: offer "fewer like this".
+    pub fn suggest_fewer(&self, kind: Kind) -> bool {
+        self.feedback.suggest_fewer(kind)
+    }
+
+    /// True while `kind` is muted in the note (three dismissals in a row, for 7 days).
+    pub fn is_muted(&self, path: &VaultPath, kind: Kind, now: u64) -> bool {
+        self.feedback
+            .is_muted(&NoteId::new(path.as_str()), kind, now)
+    }
+
+    /// The session id of the block at `index` in the latest parse of an open note.
+    pub fn block_id(&self, path: &VaultPath, index: usize) -> Option<&delu_ai::BlockId> {
+        self.notes.get(path)?.tracker.id_at(index)
+    }
+
+    /// Starts tracking a note. Nothing is reviewed until the author edits it or asks.
+    ///
+    /// # Errors
+    /// [`ReaderError::Core`] if the workspace does not know the note.
+    pub fn open_note<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+    ) -> Result<(), ReaderError> {
+        if self.notes.contains_key(path) {
+            return Ok(());
+        }
+        let text = ws
+            .text(path)
+            .ok_or_else(|| delu_core::Error::NoSuchNote(path.to_string()))?;
+        let mut tracker = BlockTracker::default();
+        tracker.sync(delu_md::parse(text).blocks(), None);
+        self.notes.insert(
+            path.clone(),
+            NoteState {
+                ai_id: NoteId::new(path.as_str()),
+                engine: ReaderEngine::new(NoteId::new(path.as_str()), self.settings.clone()),
+                tracker,
+            },
+        );
+        Ok(())
+    }
+
+    /// Stops tracking a note. A run still in flight for it is discarded when it finishes.
+    pub fn close_note(&mut self, path: &VaultPath) {
+        self.notes.remove(path);
+    }
+
+    /// Matches the note's current text against what the session knows and tells the engine
+    /// about every block that changed or vanished. An in-flight run that covers one is
+    /// cancelled.
+    fn sync<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        hint: Option<usize>,
+        now: u64,
+    ) -> Result<(), ReaderError> {
+        let text = ws
+            .text(path)
+            .ok_or_else(|| delu_core::Error::NoSuchNote(path.to_string()))?;
+        let doc = delu_md::parse(text);
+        let st = self
+            .notes
+            .get_mut(path)
+            .ok_or_else(|| ReaderError::NoteNotOpen(path.to_string()))?;
+        let report = st.tracker.sync(doc.blocks(), hint);
+        for id in &report.removed {
+            st.engine.cancel_if_edited(id);
+            st.engine.remove_block(id);
+        }
+        for id in &report.changed {
+            let block = st.tracker.index_of(id).and_then(|i| doc.block(i));
+            if let Some(b) = block.filter(|b| reviewable(b)) {
+                st.engine.on_block_edited(id, &b.text, now);
+            }
+        }
+        Ok(())
+    }
+
+    /// The editor changed a block (after splicing it through the workspace). The block is
+    /// matched to its session id, the engine is told, and a run in flight over it is
+    /// cancelled.
+    ///
+    /// Returns true if this cancelled the run in flight.
+    ///
+    /// # Errors
+    /// [`ReaderError::UnknownBlock`] if `block` is not a block of the note;
+    /// [`ReaderError::Core`] if the workspace does not know the note.
+    pub fn block_edited<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        block: &BlockRef,
+        now: u64,
+    ) -> Result<bool, ReaderError> {
+        self.open_note(ws, path)?;
+        let hint = match block {
+            BlockRef::Index(i) => Some(*i),
+            BlockRef::Id(id) => self.notes.get(path).and_then(|st| st.tracker.index_of(id)),
+        };
+        let hint = hint.ok_or_else(|| ReaderError::UnknownBlock(format!("{block:?}")))?;
+        let before = self.in_flight_id(path);
+        self.sync(ws, path, Some(hint), now)?;
+        // The named block counts as edited even if its text looks unchanged to the tracker.
+        let text = ws.text(path).unwrap_or_default();
+        let doc = delu_md::parse(text);
+        let st = self
+            .notes
+            .get_mut(path)
+            .ok_or_else(|| ReaderError::NoteNotOpen(path.to_string()))?;
+        let target = doc
+            .block(hint)
+            .filter(|b| reviewable(b))
+            .zip(st.tracker.id_at(hint).cloned());
+        match target {
+            Some((b, id)) => {
+                st.engine.on_block_edited(&id, &b.text, now);
+            }
+            None if doc.block(hint).is_none() => {
+                return Err(ReaderError::UnknownBlock(format!("{block:?}")));
+            }
+            None => {}
+        }
+        Ok(before.is_some() && st.engine.in_flight().is_none())
+    }
+
+    fn in_flight_id(&self, path: &VaultPath) -> Option<u64> {
+        self.notes.get(path)?.engine.in_flight().map(|p| p.run_id)
+    }
+
+    /// Re-reads a note after a change the editor did not report block by block (a file
+    /// watcher, a paste that touched many blocks).
+    ///
+    /// # Errors
+    /// [`ReaderError::Core`] if the workspace does not know the note.
+    pub fn note_changed<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        now: u64,
+    ) -> Result<(), ReaderError> {
+        self.open_note(ws, path)?;
+        self.sync(ws, path, None, now)
+    }
+
+    /// The cursor moved out of a block: it may now count as settled.
+    ///
+    /// # Errors
+    /// [`ReaderError::NoteNotOpen`] or [`ReaderError::UnknownBlock`].
+    pub fn cursor_left_block(
+        &mut self,
+        path: &VaultPath,
+        block: &BlockRef,
+        now: u64,
+    ) -> Result<(), ReaderError> {
+        let st = self
+            .notes
+            .get_mut(path)
+            .ok_or_else(|| ReaderError::NoteNotOpen(path.to_string()))?;
+        let id = st
+            .tracker
+            .resolve(block)
+            .map(|(_, id)| id.clone())
+            .ok_or_else(|| ReaderError::UnknownBlock(format!("{block:?}")))?;
+        st.engine.on_cursor_left_block(&id, now);
+        Ok(())
+    }
+
+    /// "Check me" (⌘↵): reads the given blocks now. Ignores focus, battery, cooldown and the
+    /// hourly cap, and also shows low-confidence notes.
+    ///
+    /// # Errors
+    /// [`ReaderError::UnknownBlock`] for a block that is not in the note;
+    /// [`ReaderError::Engine`] if a run is already in flight or every block is empty.
+    pub fn check_me<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        blocks: &[BlockRef],
+        now: u64,
+    ) -> Result<PendingRun, ReaderError> {
+        self.open_note(ws, path)?;
+        self.sync(ws, path, None, now)?;
+        let doc = delu_md::parse(ws.text(path).unwrap_or_default());
+        let st = self
+            .notes
+            .get_mut(path)
+            .ok_or_else(|| ReaderError::NoteNotOpen(path.to_string()))?;
+        let mut ids = Vec::new();
+        for r in blocks {
+            let (i, id) = st
+                .tracker
+                .resolve(r)
+                .ok_or_else(|| ReaderError::UnknownBlock(format!("{r:?}")))?;
+            if let Some(b) = doc.block(i).filter(|b| reviewable(b)) {
+                st.engine.on_block_edited(id, &b.text, now);
+                ids.push(id.clone());
+            }
+        }
+        let plan = st.engine.manual_request(&ids, now)?;
+        Ok(self.prepare(ws, path, plan))
+    }
+
+    /// Advances every open note's engine. Returns the runs that should start now: none
+    /// unless the window is focused, power allows, the cooldown and hourly cap are clear and
+    /// a paragraph has settled.
+    pub fn tick<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        now: u64,
+        env: EnvState,
+    ) -> Vec<PendingRun> {
+        let plans: Vec<(VaultPath, delu_ai::RunPlan)> = self
+            .notes
+            .iter_mut()
+            .filter_map(|(p, st)| st.engine.tick(now, env).map(|plan| (p.clone(), plan)))
+            .collect();
+        plans
+            .into_iter()
+            .map(|(p, plan)| self.prepare(ws, &p, plan))
+            .collect()
+    }
+
+    /// Builds the prompt for a plan: reviewed blocks, the rest of the note as context, and
+    /// the best related blocks from other notes.
+    fn prepare<V: Vault, C: Clock, I: IdGen>(
+        &self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        plan: delu_ai::RunPlan,
+    ) -> PendingRun {
+        let mut snapshot = Vec::new();
+        if let (Some(text), Some(st)) = (ws.text(path), self.notes.get(path)) {
+            for (i, b) in delu_md::parse(text).blocks().iter().enumerate() {
+                if let Some(id) = st.tracker.id_at(i) {
+                    snapshot.push(BlockText::new(id.clone(), b.text.clone()));
+                }
+            }
+        }
+        let context = snapshot
+            .iter()
+            .filter(|b| !plan.blocks.iter().any(|r| r.block_id == b.block_id))
+            .cloned()
+            .collect();
+        let earlier = retrieve(ws, path, &plan.blocks, MAX_EARLIER);
+        let request = build_prompt(&PromptInput {
+            model: self.model.clone(),
+            enabled_kinds: plan.enabled_kinds.clone(),
+            language: None,
+            max_per_block: plan.max_per_block,
+            max_per_run: plan.max_per_run,
+            max_tokens: MAX_TOKENS,
+            context,
+            earlier: earlier.iter().map(|e| e.block.clone()).collect(),
+            review: plan.blocks.clone(),
+        });
+        PendingRun {
+            path: path.clone(),
+            plan,
+            request,
+            snapshot,
+            earlier,
+        }
+    }
+
+    /// Sends a run to the model and applies the reply. Nothing else can touch the session
+    /// while this waits; to keep editing during the call, use [`PendingRun::call`] and
+    /// [`ReaderSession::finish`] instead.
+    ///
+    /// # Errors
+    /// See [`ReaderSession::finish`].
+    pub async fn run<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &mut Workspace<V, C, I>,
+        run: PendingRun,
+        now: u64,
+    ) -> Result<RunOutcome, ReaderError> {
+        let client = self.client();
+        let result = run.call(&*client).await;
+        self.finish(ws, run, result, now).await
+    }
+
+    /// Applies a model reply. If a reviewed block changed since the run started, the reply is
+    /// dropped and nothing is stored. Otherwise each validated annotation is anchored at its
+    /// quote, stored through the workspace as an AI annotation, and returned.
+    ///
+    /// # Errors
+    /// [`ReaderError::Llm`] if the call failed and [`ReaderError::Response`] if the reply was
+    /// unreadable (the blocks stay unreviewed); [`ReaderError::Core`] if storing failed.
+    pub async fn finish<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &mut Workspace<V, C, I>,
+        run: PendingRun,
+        result: Result<CompletionResponse, LlmError>,
+        now: u64,
+    ) -> Result<RunOutcome, ReaderError> {
+        let path = run.path.clone();
+        if ws.text(&path).is_none() {
+            self.notes.remove(&path);
+            return Ok(RunOutcome::Discarded);
+        }
+        if !self.notes.contains_key(&path) {
+            return Ok(RunOutcome::Discarded);
+        }
+        // Edits the editor never reported still cancel the run here.
+        self.sync(ws, &path, None, now)?;
+        let run_id = run.plan.run_id;
+        let Some(st) = self.notes.get_mut(&path) else {
+            return Ok(RunOutcome::Discarded);
+        };
+        if st.engine.in_flight().is_none_or(|p| p.run_id != run_id) {
+            return Ok(RunOutcome::Discarded);
+        }
+        let validated = match result.map_err(ReaderError::from).and_then(|r| {
+            try_process_response(
+                &run.plan,
+                &r.text,
+                &run.snapshot,
+                &run.earlier_blocks(),
+                &self.feedback,
+                now,
+            )
+            .map_err(ReaderError::from)
+        }) {
+            Ok(v) => v,
+            Err(e) => {
+                st.engine.run_failed(run_id);
+                return Err(e);
+            }
+        };
+        st.engine.run_completed(run_id);
+
+        let located = self.locate_all(ws, &path, &validated);
+        if located.iter().all(Option::is_none) {
+            return Ok(RunOutcome::Created(Vec::new()));
+        }
+        // Minting the note id rewrites the frontmatter, which moves every offset: do it once,
+        // then locate again.
+        ws.ensure_note_id(&path).await?;
+        let located = self.locate_all(ws, &path, &validated);
+        let mut made = Vec::new();
+        for (va, range) in validated.iter().zip(located) {
+            let Some(range) = range else { continue };
+            let new = to_new_annotation(va, &run.earlier, &self.model, range);
+            let id = ws.add_annotation(&path, new).await?;
+            self.meta.insert(
+                id.clone(),
+                AnnotationMeta {
+                    kind: va.kind,
+                    fingerprint: va.fingerprint.clone(),
+                },
+            );
+            made.push((id, va));
+        }
+        let stored = ws.annotations(&path).await?;
+        let created = made
+            .into_iter()
+            .filter_map(|(id, va)| {
+                let mut a = stored.iter().find(|a| a.id == id)?.clone();
+                enrich(&mut a, va);
+                Some(a)
+            })
+            .collect();
+        Ok(RunOutcome::Created(created))
+    }
+
+    /// Char ranges of each annotation's quote in the whole note, `None` if it cannot be placed.
+    fn locate_all<V: Vault, C: Clock, I: IdGen>(
+        &self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        validated: &[delu_ai::ValidatedAnnotation],
+    ) -> Vec<Option<(usize, usize)>> {
+        let text = ws.text(path).unwrap_or_default();
+        let doc = delu_md::parse(text);
+        let tracker = self.notes.get(path).map(|st| &st.tracker);
+        validated
+            .iter()
+            .map(|va| {
+                let idx = tracker?.index_of(&va.block_id)?;
+                let block = doc.block(idx)?;
+                locate_quote(text, block.range.clone(), &va.quote)
+            })
+            .collect()
+    }
+
+    /// Finds an AI annotation of the note and the key its feedback is filed under.
+    async fn find_ai<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        id: &AnnotationId,
+    ) -> Result<(Annotation, Kind, String, NoteId), ReaderError> {
+        let found = ws
+            .annotations(path)
+            .await?
+            .into_iter()
+            .find(|a| &a.id == id)
+            .ok_or_else(|| ReaderError::NoSuchAnnotation(id.to_string()))?;
+        let kind = from_kind(found.kind)
+            .filter(|_| matches!(found.author, Author::Ai { .. }))
+            .ok_or_else(|| ReaderError::NotAiAnnotation(id.to_string()))?;
+        let fingerprint = self.meta.get(id).map_or_else(
+            // Made in an earlier session: the model-side fingerprint is gone, so use a local
+            // one. It still counts toward "fewer like this" and mutes.
+            || format!("{kind}|{}", found.anchor.exact.trim().to_lowercase()),
+            |m| m.fingerprint.clone(),
+        );
+        let kind = self.meta.get(id).map_or(kind, |m| m.kind);
+        self.open_note(ws, path)?;
+        let key = self
+            .notes
+            .get(path)
+            .map(|st| st.ai_id.clone())
+            .ok_or_else(|| ReaderError::NoteNotOpen(path.to_string()))?;
+        Ok((found, kind, fingerprint, key))
+    }
+
+    async fn act<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        id: &AnnotationId,
+        state: State,
+        action: FeedbackAction,
+        now: u64,
+    ) -> Result<(), ReaderError> {
+        let (_, kind, fp, key) = self.find_ai(ws, path, id).await?;
+        ws.set_state(path, id, state).await?;
+        self.feedback.record(&key, kind, &fp, action, now);
+        Ok(())
+    }
+
+    /// "Fair point": marks the annotation accepted and records it.
+    ///
+    /// # Errors
+    /// [`ReaderError::NoSuchAnnotation`], [`ReaderError::NotAiAnnotation`] or a workspace error.
+    pub async fn accept<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        id: &AnnotationId,
+        now: u64,
+    ) -> Result<(), ReaderError> {
+        self.act(ws, path, id, State::Accepted, FeedbackAction::Accept, now)
+            .await
+    }
+
+    /// Dismisses the annotation and records it. The same note never comes back unless its
+    /// text changed; the third dismissal in a row mutes the kind in this note for 7 days.
+    ///
+    /// # Errors
+    /// [`ReaderError::NoSuchAnnotation`], [`ReaderError::NotAiAnnotation`] or a workspace error.
+    pub async fn dismiss<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        id: &AnnotationId,
+        now: u64,
+    ) -> Result<(), ReaderError> {
+        self.act(ws, path, id, State::Dismissed, FeedbackAction::Dismiss, now)
+            .await
+    }
+
+    /// Pins the annotation (kept across runs and in focus mode) and records it.
+    ///
+    /// # Errors
+    /// [`ReaderError::NoSuchAnnotation`], [`ReaderError::NotAiAnnotation`] or a workspace error.
+    pub async fn pin<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        id: &AnnotationId,
+        now: u64,
+    ) -> Result<(), ReaderError> {
+        self.act(ws, path, id, State::Pinned, FeedbackAction::Pin, now)
+            .await
+    }
+
+    /// "Argue back": stores the author's reply on the annotation, records it, and asks the
+    /// model for one short answer. The answer is read as JSON `{"reply": ...}` (or plain
+    /// text); an empty answer or one that offers wording is replaced by a fixed neutral line.
+    /// A failed model call keeps the author's reply and is reported in the outcome.
+    ///
+    /// # Errors
+    /// [`ReaderError::NoSuchAnnotation`], [`ReaderError::NotAiAnnotation`] or a workspace error.
+    pub async fn reply<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        id: &AnnotationId,
+        body: &str,
+        now: u64,
+    ) -> Result<ReplyOutcome, ReaderError> {
+        let (found, kind, fp, key) = self.find_ai(ws, path, id).await?;
+        let user_reply = ws.reply(path, id, Author::User, body).await?;
+        self.feedback
+            .record(&key, kind, &fp, FeedbackAction::Reply, now);
+        let request =
+            build_reply_request(&self.model, kind.as_str(), &found.title, &found.body, body);
+        let client = self.client();
+        match client.complete(request).await {
+            Ok(r) => {
+                let text = accept_reply(&r.text);
+                let author = Author::Ai {
+                    model: self.model.to_string(),
+                };
+                let ai_reply = ws.reply(path, id, author, &text).await?;
+                Ok(ReplyOutcome {
+                    user_reply,
+                    ai_reply: Some(ai_reply),
+                    ai_error: None,
+                })
+            }
+            Err(e) => Ok(ReplyOutcome {
+                user_reply,
+                ai_reply: None,
+                ai_error: Some(e),
+            }),
+        }
+    }
+}
