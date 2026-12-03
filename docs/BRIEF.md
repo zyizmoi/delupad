@@ -438,7 +438,7 @@ The full rationale and colour tokens are in [design/design-notes.md](../design/d
 
 | Desktop, dark | Mobile |
 |---|---|
-| ![Desktop writing view, dark theme](../design/dark.png) | ![Mobile companion](../design/mobile.png) |
+| ![Desktop writing view, dark theme](../design/dark.png) | ![Phone, writing](../design/mobile/phone-writing.png) |
 
 **Three rules:**
 1. **The typeface shows who is speaking.** Serif (Newsreader) is you. Sans (Bricolage Grotesque) is the app and the AI. Mono (Geist Mono) is file paths and model names. The AI never uses the serif.
