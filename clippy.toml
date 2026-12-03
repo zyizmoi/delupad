@@ -1,0 +1,10 @@
+# Core crates must build for wasm32-unknown-unknown (see CLAUDE.md), which has no
+# threads, filesystem or usable clock. Inject a clock or spawner from the platform
+# layer instead. --all-targets lints tests too: a test that really needs one of
+# these calls opts out with #[expect(clippy::disallowed_methods, reason = "...")].
+
+disallowed-methods = [
+    { path = "std::time::Instant::now", reason = "core crates must run on wasm32: inject a clock / spawner" },
+    { path = "std::time::SystemTime::now", reason = "core crates must run on wasm32: inject a clock / spawner" },
+    { path = "std::thread::spawn", reason = "core crates must run on wasm32: inject a clock / spawner" },
+]
