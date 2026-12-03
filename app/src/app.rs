@@ -2511,6 +2511,8 @@ impl Render for Workspace {
             .on_action(cx.listener(|w, _: &ImportFolder, window, cx| w.open_import_folder(window, cx)))
             .on_action(cx.listener(|w, _: &ImportFromApps, window, cx| w.open_import_apps(None, window, cx)))
             .on_action(cx.listener(|w, _: &crate::delu_reader::CheckMe, _, cx| w.reader_check_me(cx)))
+            .on_action(cx.listener(|w, _: &crate::delu_reader::Highlight, window, cx| w.reader_highlight(window, cx)))
+            .on_action(cx.listener(|w, _: &crate::delu_reader::MarginNote, window, cx| w.reader_margin_note(window, cx)))
             .on_action(cx.listener(|w, _: &crate::delu_reader::NextNote, window, cx| w.reader_step(true, window, cx)))
             .on_action(cx.listener(|w, _: &crate::delu_reader::PrevNote, window, cx| w.reader_step(false, window, cx)))
             .on_action(cx.listener(|w, _: &crate::focus::ToggleFocus, window, cx| w.toggle_focus(window, cx)))

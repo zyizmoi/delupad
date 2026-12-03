@@ -7,12 +7,17 @@
 pub(crate) mod anchor;
 mod glue;
 pub(crate) mod margin;
+pub(crate) mod own;
 pub(crate) mod state;
 pub(crate) use state::DeluReader;
 
 gpui::actions!(delu, [
     /// ⌘↵ / Ctrl+Enter: the second reader reads the note now.
     CheckMe,
+    /// Cmd/Ctrl+Shift+Y: highlight the selection in pear yellow, or take the highlight off.
+    Highlight,
+    /// Cmd/Ctrl+Shift+K: add your own margin note to the selection (or to the highlight under the caret).
+    MarginNote,
     /// Alt+]: select the next AI note and scroll it into view.
     NextNote,
     /// Alt+[: select the previous AI note and scroll it into view.
