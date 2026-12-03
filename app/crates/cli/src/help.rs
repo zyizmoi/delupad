@@ -54,7 +54,6 @@ pub const HELP: &str = "quiet — read, search, edit and script a Quiet library
   quiet guide                            the full guide for agents (script API included)
   quiet guide import [--in FOLDER] [--lang zh|en]   the 开始指南 as a new folder
   quiet help COMMAND                     one command in detail
-  quiet telemetry [on|off|status]        the anonymous daily usage counts
 
 Writes take --dry-run (show the diff, write nothing) and --expect-rev REV.
 Paths start with a top-level folder: the first part is one of the folders Quiet
@@ -456,16 +455,6 @@ copy still point where they pointed.
 list (`ls --json` says `pinned`). The file itself is not touched.
 
   quiet pin 工作/周报"),
-    (&["telemetry"], "quiet telemetry [on|off|status]
-
-quiet counts how often its commands run: per day, how many ran and failed and
-which commands (by name), under a random id for this computer. Never the
-library, documents, titles or arguments. Finished days are sent once a day to
-telemetry.quiet.md, with quiet's version and the system (macos/windows, arm or
-x86). `status` shows what is kept and waiting; `off` stops it and forgets the
-id. Nothing is counted while DO_NOT_TRACK or QUIET_NO_TELEMETRY is set, in CI,
-or while Settings › General › Anonymous usage statistics (设置 › 通用 › 匿名使用统计)
-is off in Quiet (untouched, it follows Check for updates automatically)."),
     (&["guide", "skill"], "quiet guide
 quiet guide import [--in FOLDER] [--lang zh|en]
 
