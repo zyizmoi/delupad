@@ -456,10 +456,10 @@ fn dismiss_twice_suggests_fewer_and_three_mute_the_kind() {
         assert!(!r.suggest_fewer(Kind::Fallacy));
         r.dismiss(&ws, &path, &ids[1], 11_000).await.unwrap();
         assert!(r.suggest_fewer(Kind::Fallacy));
-        assert!(!r.is_muted(&path, Kind::Fallacy, 12_000));
+        assert!(!r.is_muted(&ws, &path, Kind::Fallacy, 12_000));
         r.dismiss(&ws, &path, &ids[2], 12_000).await.unwrap();
-        assert!(r.is_muted(&path, Kind::Fallacy, 12_001));
-        assert!(!r.is_muted(&p("other.md"), Kind::Fallacy, 12_001));
+        assert!(r.is_muted(&ws, &path, Kind::Fallacy, 12_001));
+        assert!(!r.is_muted(&ws, &p("other.md"), Kind::Fallacy, 12_001));
         assert_eq!(r.feedback().counts(Kind::Fallacy).dismiss, 3);
 
         let stored = ws.annotations(&path).await.unwrap();
@@ -472,7 +472,12 @@ fn dismiss_twice_suggests_fewer_and_three_mute_the_kind() {
         assert_eq!(ws.annotations(&path).await.unwrap().len(), 3);
 
         // The mute is gone after 7 days.
-        assert!(!r.is_muted(&path, Kind::Fallacy, 12_000 + delu_ai::MUTE_DURATION_MS));
+        assert!(!r.is_muted(
+            &ws,
+            &path,
+            Kind::Fallacy,
+            12_000 + delu_ai::MUTE_DURATION_MS
+        ));
     });
 }
 
@@ -527,7 +532,7 @@ fn feedback_can_be_saved_and_restored() {
         let fresh =
             ReaderSession::new(Arc::new(MockLlm::new()), model(), ReaderSettings::default())
                 .with_feedback(restored);
-        assert!(fresh.is_muted(&path, Kind::Fallacy, 20_000));
+        assert!(fresh.is_muted(&ws, &path, Kind::Fallacy, 20_000));
         assert!(fresh.suggest_fewer(Kind::Fallacy));
     });
 }
@@ -1024,5 +1029,100 @@ fn ai_fields_survive_a_reload_from_the_log() {
             assert!(a.sources.is_empty());
             assert!(!a.body.contains("Fallacy:") && !a.body.contains("Question:"));
         }
+    });
+}
+
+#[test]
+fn feedback_filed_under_the_path_moves_to_the_id_when_the_id_is_minted() {
+    block_on(async {
+        // Feedback saved under the note's path, from before the note had an id.
+        let by_path = delu_ai::NoteId::new("essay.md");
+        let mut legacy = Feedback::default();
+        for i in 0..3 {
+            legacy.record(
+                &by_path,
+                Kind::Question,
+                &format!("old{i}"),
+                delu_ai::FeedbackAction::Dismiss,
+                100,
+            );
+        }
+        let mut ws = open(&[("essay.md", DRAFT)]);
+        let llm = Arc::new(MockLlm::new());
+        let mut r = session(&llm, ReaderSettings::default()).with_feedback(legacy);
+        let path = p("essay.md");
+        r.open_note(&ws, &path).unwrap();
+        assert!(
+            r.is_muted(&ws, &path, Kind::Question, 200),
+            "found under the path before any id"
+        );
+
+        write_block(&mut ws, &mut r, &path, 1, P1, 1_000).await;
+        first_run(&mut ws, &mut r, 2_000).await;
+        let id = ws
+            .note(&path)
+            .unwrap()
+            .id
+            .clone()
+            .expect("the run minted an id");
+        let by_id = delu_ai::NoteId::new(id.as_str());
+        assert!(
+            !r.feedback().is_muted(&by_path, Kind::Question, 200),
+            "nothing is left under the path"
+        );
+        assert!(
+            r.feedback().is_muted(&by_id, Kind::Question, 200),
+            "moved to the id"
+        );
+        assert!(r.is_muted(&ws, &path, Kind::Question, 200));
+        assert_eq!(
+            r.feedback().counts(Kind::Question).dismiss,
+            3,
+            "action totals are not per note"
+        );
+    });
+}
+
+#[test]
+fn renaming_a_note_keeps_its_feedback() {
+    block_on(async {
+        let (mut ws, _llm, mut r, path) = essay().await;
+        let out = first_run(&mut ws, &mut r, 2_000).await;
+        let ids: Vec<_> = out.created().iter().map(|a| a.id.clone()).collect();
+        for (i, id) in ids.iter().enumerate() {
+            r.dismiss(&ws, &path, id, 10_000 + i as u64).await.unwrap();
+        }
+        assert!(r.is_muted(&ws, &path, Kind::Fallacy, 20_000));
+        let note_id = ws
+            .note(&path)
+            .unwrap()
+            .id
+            .clone()
+            .expect("annotated, so it has an id");
+
+        // Rename the note and open it again under its new path. The id in the frontmatter
+        // survives, so the feedback is still filed under it.
+        let renamed = p("Essays/Renamed Essay.md");
+        ws.rename_note(&path, &renamed).await.unwrap();
+        r.close_note(&path);
+        r.open_note(&ws, &renamed).unwrap();
+
+        assert!(r.is_muted(&ws, &renamed, Kind::Fallacy, 20_000));
+        assert!(r.suggest_fewer(Kind::Fallacy));
+        assert!(r.feedback().is_muted(
+            &delu_ai::NoteId::new(note_id.as_str()),
+            Kind::Fallacy,
+            20_000
+        ));
+        // A new run on the renamed note is checked against the same feedback.
+        let again = r
+            .check_me(&ws, &renamed, &[BlockRef::Index(1)], 20_001)
+            .unwrap();
+        assert_eq!(again.plan().note_id.as_str(), note_id.as_str());
+        let out = r.run(&mut ws, again, 20_001).await.unwrap();
+        assert!(
+            out.created().is_empty(),
+            "the muted kind stays muted after the rename"
+        );
     });
 }
