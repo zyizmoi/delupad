@@ -1,0 +1,435 @@
+//! Integration tests: realistic edits, lookalikes, unicode, log round trips, merge laws.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::assert_is_empty
+)]
+
+use delu_annot::{
+    Anchor, Annotation, Author, Event, Kind, Located, Reply, State, block_hash, fold, locate,
+    locate_with, merge_logs, parse_jsonl, quote_in_text, reanchor_all, reanchor_events, remap,
+    to_jsonl,
+};
+
+const ESSAY: &str = "# Parking\n\nScrap the mandates and developers will build exactly as much parking as their tenants are willing to pay for.\n\nCities that tried this saw rents fall.\n";
+
+fn find(text: &str, needle: &str) -> (usize, usize) {
+    quote_in_text(text, needle).expect("needle present")
+}
+
+fn anchor_of(text: &str, needle: &str) -> Anchor {
+    let (s, e) = find(text, needle);
+    Anchor::from_range(text, s, e)
+}
+
+fn ann(id: &str, text: &str, needle: &str) -> Annotation {
+    Annotation::new(
+        id,
+        "note1",
+        Kind::Assumption,
+        Author::Ai { model: "m".into() },
+        anchor_of(text, needle),
+        1,
+    )
+}
+
+const QUOTE: &str = "developers will build exactly as much parking";
+
+#[test]
+fn position_hit_is_exact() {
+    let a = anchor_of(ESSAY, QUOTE);
+    let (s, e) = find(ESSAY, QUOTE);
+    assert_eq!(locate(ESSAY, &a), Located::Exact { start: s, end: e });
+}
+
+#[test]
+fn insert_before_shifts_position() {
+    let a = anchor_of(ESSAY, QUOTE);
+    let new = format!("A new opening paragraph.\n\n{ESSAY}");
+    let (s, e) = find(&new, QUOTE);
+    assert_eq!(locate(&new, &a), Located::Exact { start: s, end: e });
+    let r = remap(&a, ESSAY, &new).unwrap();
+    assert_eq!((r.start, r.end), (s, e));
+    assert_eq!(r.exact, QUOTE);
+}
+
+#[test]
+fn delete_around_quote() {
+    let a = anchor_of(ESSAY, QUOTE);
+    let new = "Scrap developers will build exactly as much parking.";
+    let r = remap(&a, ESSAY, new).unwrap();
+    assert_eq!(r.exact, QUOTE);
+    let (s, e) = find(new, QUOTE);
+    assert_eq!((r.start, r.end), (s, e));
+}
+
+#[test]
+fn edit_inside_quote_is_fuzzy_and_remap_updates_exact() {
+    let a = anchor_of(ESSAY, QUOTE);
+    let new = ESSAY.replace("exactly as much", "precisely as much");
+    match locate(&new, &a) {
+        Located::Fuzzy { start, end, score } => {
+            assert!(score > 0.75 && score < 1.0);
+            assert!(
+                new.chars()
+                    .skip(start)
+                    .take(end - start)
+                    .collect::<String>()
+                    .contains("precisely")
+            );
+        }
+        other => panic!("expected fuzzy, got {other:?}"),
+    }
+    let r = remap(&a, ESSAY, &new).unwrap();
+    assert!(r.exact.contains("precisely"));
+}
+
+#[test]
+fn quote_deleted_is_not_found_and_detached() {
+    let a = anchor_of(ESSAY, QUOTE);
+    let new = "# Parking\n\nCompletely different text about bicycles and trains.\n";
+    assert_eq!(locate(new, &a), Located::NotFound);
+    assert!(remap(&a, ESSAY, new).is_none());
+    let out = reanchor_all(&[ann("a", ESSAY, QUOTE)], ESSAY, new);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].state, State::Detached);
+    assert_eq!(out[0].anchor, anchor_of(ESSAY, QUOTE));
+}
+
+#[test]
+fn moved_paragraph_is_found() {
+    let old = "First paragraph here.\n\nSecond paragraph, the interesting one.\n\nThird.";
+    let new = "Second paragraph, the interesting one.\n\nFirst paragraph here.\n\nThird.";
+    let a = anchor_of(old, "the interesting one");
+    let (s, e) = find(new, "the interesting one");
+    assert_eq!(locate(new, &a), Located::Exact { start: s, end: e });
+    let out = reanchor_all(&[ann("a", old, "the interesting one")], old, new);
+    assert_eq!((out[0].anchor.start, out[0].anchor.end), (s, e));
+    assert_eq!(out[0].state, State::Open);
+}
+
+#[test]
+fn duplicate_paragraphs_use_context_and_position() {
+    let old = "Intro one.\n\nWe should scrap the rule.\n\nOutro A.\n\nIntro two.\n\nWe should scrap the rule.\n\nOutro B.";
+    let second = old.rfind("We should scrap").unwrap();
+    let second = old[..second].chars().count();
+    let a = Anchor::from_range(old, second + 3, second + 21);
+    assert_eq!(a.exact, "should scrap the r");
+    // Prepend text so the stored position is wrong; context ("Intro two") must pick the second.
+    let new = format!("Prefix text that shifts things along a good deal.\n\n{old}");
+    let want = new.chars().count() - old.chars().count() + second + 3;
+    assert_eq!(
+        locate(&new, &a),
+        Located::Exact {
+            start: want,
+            end: want + 18
+        }
+    );
+}
+
+#[test]
+fn lookalike_paragraphs_are_uncertain() {
+    let old = "Cities that banned parking minimums saw cheaper housing across the board.";
+    let a = Anchor::from_range(old, 0, old.chars().count());
+    // Two near-identical, equally edited paragraphs, no distinguishing context.
+    let p = "Cities that banned parking minimums saw cheaper housing across the country.";
+    let new = format!("{p}\n\n{p}");
+    match locate(&new, &a) {
+        Located::Uncertain { score, .. } => assert!(score > 0.75),
+        other => panic!("expected uncertain, got {other:?}"),
+    }
+}
+
+#[test]
+fn clearly_better_candidate_is_not_uncertain() {
+    let old = "Cities that banned parking minimums saw cheaper housing across the board.";
+    let a = Anchor::from_range(old, 0, old.chars().count());
+    let new = "Cities that banned parking minimums saw cheaper housing across the nation.\n\nTotally unrelated filler text goes in this paragraph instead.";
+    assert!(matches!(locate(new, &a), Located::Fuzzy { .. }));
+}
+
+#[test]
+fn case_and_whitespace_normalised() {
+    let a = anchor_of("The Quick brown fox jumps.", "Quick brown fox");
+    let new = "the   quick\nBROWN fox jumps.";
+    match locate(new, &a) {
+        Located::Fuzzy { start, end, .. } => assert_eq!(
+            new.chars()
+                .skip(start)
+                .take(end - start)
+                .collect::<String>(),
+            "quick\nBROWN fox"
+        ),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn min_score_is_respected() {
+    let a = anchor_of("alpha beta gamma delta", "alpha beta gamma");
+    let new = "alpha beta gimmy delta";
+    assert!(matches!(locate_with(new, &a, 0.6), Located::Fuzzy { .. }));
+    assert_eq!(locate_with(new, &a, 0.99), Located::NotFound);
+}
+
+#[test]
+fn unicode_offsets_are_chars() {
+    let text = "Café naïve 日本語のテキスト and more";
+    let a = anchor_of(text, "日本語のテキスト");
+    assert_eq!((a.start, a.end), (11, 19));
+    let new = format!("🙂🙂 {text}");
+    assert_eq!(locate(&new, &a), Located::Exact { start: 14, end: 22 });
+}
+
+#[test]
+fn emoji_and_combining_chars() {
+    // "e" + combining acute is two scalar values; family emoji is several joined by ZWJ.
+    let text = "cafe\u{301} 👨‍👩‍👧 is nice";
+    let a = anchor_of(text, "is nice");
+    assert_eq!(a.prefix, "cafe\u{301} 👨‍👩‍👧 ");
+    let new = format!("Intro. {text}");
+    assert_eq!(
+        locate(&new, &a),
+        Located::Exact {
+            start: a.start + 7,
+            end: a.end + 7
+        }
+    );
+    let combining = anchor_of(text, "e\u{301}");
+    assert_eq!(combining.end - combining.start, 2);
+    let r = remap(&combining, text, &new).unwrap();
+    assert_eq!(r.exact, "e\u{301}");
+}
+
+#[test]
+fn empty_and_degenerate_inputs_do_not_panic() {
+    let a = Anchor::from_range("", 0, 0);
+    assert_eq!(locate("anything", &a), Located::NotFound);
+    let b = Anchor {
+        exact: "x".into(),
+        prefix: String::new(),
+        suffix: String::new(),
+        start: 99,
+        end: 5,
+        block_hash: None,
+    };
+    assert_eq!(locate("", &b), Located::NotFound);
+    assert_eq!(locate("axb", &b), Located::Exact { start: 1, end: 2 });
+    assert!(remap(&b, "", "").is_none());
+    assert!(reanchor_all(&[], "a", "b").is_empty());
+}
+
+#[test]
+fn stale_when_block_hash_changes() {
+    let old = "Para one stays.\n\nThe claim is bold. And more words follow.\n";
+    let a = anchor_of(old, "The claim is bold.").with_block_hash(old);
+    let mut x = ann("a", old, "The claim is bold.");
+    x.anchor = a;
+    // Quote intact, rest of its paragraph edited.
+    let new = old.replace(
+        "And more words follow.",
+        "But the rest was rewritten entirely.",
+    );
+    let out = reanchor_all(std::slice::from_ref(&x), old, &new);
+    assert_eq!(out[0].state, State::Stale);
+    assert_eq!(out[0].anchor.exact, "The claim is bold.");
+    // Quote intact, a different paragraph edited: stays open.
+    let new2 = old.replace("Para one stays.", "Para one changed.");
+    let out2 = reanchor_all(std::slice::from_ref(&x), old, &new2);
+    assert_eq!(out2[0].state, State::Open);
+    assert_ne!(out2[0].anchor.block_hash, None);
+    // Stale recovers to Open if the text returns.
+    let back = reanchor_all(&out, &new, old);
+    assert_eq!(back[0].state, State::Open);
+}
+
+#[test]
+fn pinned_and_dismissed_keep_state_but_move() {
+    let old = "Hello brave new world, indeed.";
+    let new = "Oh. Hello brave new world, indeed.";
+    for st in [State::Pinned, State::Dismissed, State::Accepted] {
+        let mut x = ann("a", old, "brave new world");
+        x.state = st;
+        let out = reanchor_all(&[x.clone()], old, new);
+        assert_eq!(out[0].state, st);
+        assert_eq!(out[0].anchor.start, x.anchor.start + 4);
+        let gone = reanchor_all(&[x], old, "nothing at all related to that sentence");
+        assert_eq!(gone[0].state, st, "never overrides user decisions");
+    }
+}
+
+#[test]
+fn reanchor_events_describe_changes() {
+    let old = "Hello brave new world, indeed.";
+    let new = "Oh. Hello brave new world, indeed.";
+    let before = vec![ann("a", old, "brave new world"), ann("b", old, "indeed")];
+    let mut after = reanchor_all(&before, old, new);
+    after[1].state = State::Detached;
+    let mut n = 0;
+    let evs = reanchor_events(&before, &after, 99, || {
+        n += 1;
+        format!("ev{n}").into()
+    });
+    assert_eq!(evs.len(), 3);
+    let folded = {
+        let mut all: Vec<Event> = before
+            .iter()
+            .map(|b| Event::Created {
+                event_id: format!("c{}", b.id).into(),
+                at: 1,
+                annotation: b.clone(),
+            })
+            .collect();
+        all.extend(evs);
+        fold(&all)
+    };
+    assert_eq!(folded[0].anchor, after[0].anchor);
+    assert_eq!(folded[1].state, State::Detached);
+}
+
+#[test]
+fn quote_validation() {
+    assert_eq!(
+        quote_in_text(ESSAY, "developers will build"),
+        Some(find(ESSAY, "developers will build"))
+    );
+    assert!(quote_in_text(ESSAY, "DEVELOPERS  will\nbuild").is_some());
+    assert!(quote_in_text(ESSAY, "developers will not build").is_none());
+}
+
+#[test]
+fn block_hash_stable() {
+    assert_eq!(block_hash(ESSAY, 20), block_hash(ESSAY, 30));
+    assert_ne!(
+        block_hash(ESSAY, 20),
+        block_hash(ESSAY, ESSAY.chars().count() - 5)
+    );
+}
+
+fn sample_log() -> Vec<Event> {
+    let x = ann("a", ESSAY, QUOTE);
+    vec![
+        Event::Created {
+            event_id: "e1".into(),
+            at: 10,
+            annotation: x,
+        },
+        Event::Replied {
+            event_id: "e2".into(),
+            at: 20,
+            id: "a".into(),
+            reply: Reply {
+                id: "r1".into(),
+                author: Author::User,
+                body: "hm \"quoted\" ünï 😀".into(),
+                at: 20,
+            },
+        },
+        Event::StateChanged {
+            event_id: "e3".into(),
+            at: 30,
+            id: "a".into(),
+            state: State::Pinned,
+        },
+    ]
+}
+
+#[test]
+fn jsonl_round_trip_and_fold() {
+    let evs = sample_log();
+    let text = to_jsonl(&evs).unwrap();
+    let p = parse_jsonl(&text);
+    assert!(p.errors.is_empty());
+    assert_eq!(p.events, evs);
+    let out = fold(&p.events);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].state, State::Pinned);
+    assert_eq!(out[0].replies.len(), 1);
+    assert_eq!(out[0].updated_at, 30);
+    let first: serde_json::Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    assert_eq!(first["type"], "created");
+    assert_eq!(first["annotation"]["kind"], "assumption");
+    assert_eq!(first["annotation"]["by"], "ai");
+}
+
+#[test]
+fn truncated_trailing_line_is_tolerated() {
+    let mut text = to_jsonl(&sample_log()).unwrap();
+    text.push_str("{\"type\":\"state_changed\",\"event_id\":\"e9\",\"at\"");
+    let p = parse_jsonl(&text);
+    assert_eq!(p.events.len(), 3);
+    assert_eq!(p.errors.len(), 1);
+    assert_eq!(p.errors[0].line, 4);
+}
+
+#[test]
+fn merge_laws() {
+    let all = sample_log();
+    let a = to_jsonl(&all[..2]).unwrap();
+    let b = to_jsonl(&all[1..]).unwrap();
+    let ab = merge_logs(&a, &b).unwrap();
+    assert_eq!(ab, merge_logs(&b, &a).unwrap());
+    assert_eq!(ab, merge_logs(&ab, &ab).unwrap());
+    assert_eq!(ab, merge_logs(&ab, &a).unwrap());
+    assert_eq!(ab, to_jsonl(&all).unwrap());
+    // Associativity with a third log.
+    let c = to_jsonl(&[Event::Deleted {
+        event_id: "e0".into(),
+        at: 5,
+        id: "zzz".into(),
+    }])
+    .unwrap();
+    assert_eq!(
+        merge_logs(&merge_logs(&a, &b).unwrap(), &c).unwrap(),
+        merge_logs(&a, &merge_logs(&b, &c).unwrap()).unwrap()
+    );
+    // Folding the merge equals folding the union.
+    assert_eq!(fold(&parse_jsonl(&ab).events), fold(&all));
+}
+
+#[test]
+fn concurrent_edits_converge() {
+    // Two devices each add a state change offline; after merge both see the same result.
+    let base = to_jsonl(&sample_log()[..1]).unwrap();
+    let dev1 = format!(
+        "{base}{}",
+        to_jsonl(&[Event::StateChanged {
+            event_id: "d1".into(),
+            at: 100,
+            id: "a".into(),
+            state: State::Dismissed
+        }])
+        .unwrap()
+    );
+    let dev2 = format!(
+        "{base}{}",
+        to_jsonl(&[Event::StateChanged {
+            event_id: "d2".into(),
+            at: 101,
+            id: "a".into(),
+            state: State::Accepted
+        }])
+        .unwrap()
+    );
+    let m1 = merge_logs(&dev1, &dev2).unwrap();
+    let m2 = merge_logs(&dev2, &dev1).unwrap();
+    assert_eq!(m1, m2);
+    assert_eq!(fold(&parse_jsonl(&m1).events)[0].state, State::Accepted);
+}
+
+#[test]
+fn fold_order_is_deterministic() {
+    let mut evs = sample_log();
+    let mut b = ann("b", ESSAY, "rents fall");
+    b.created_at = 0;
+    evs.push(Event::Created {
+        event_id: "e4".into(),
+        at: 5,
+        annotation: b,
+    });
+    let f1 = fold(&evs);
+    evs.reverse();
+    assert_eq!(f1, fold(&evs));
+    assert_eq!(f1[0].id.as_str(), "b");
+}
