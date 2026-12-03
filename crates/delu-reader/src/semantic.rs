@@ -1,0 +1,183 @@
+//! Related blocks from other notes by meaning: nearest neighbours over local embeddings.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use delu_ai::BlockText;
+use delu_core::Workspace;
+use delu_embed::{DEDUPE_THRESHOLD, Embedder, FlatIndex, cosine};
+use delu_ports::{Clock, IdGen, Vault, VaultPath};
+
+use crate::retrieve::{Earlier, candidates};
+
+/// Cosine similarity needed before a block counts as related.
+///
+/// Measured on `potion-base-8M`: sentences on one topic score 0.5 to 0.7, unrelated ones
+/// below 0.15.
+pub(crate) const MIN_SIMILARITY: f32 = 0.4;
+
+#[derive(Debug)]
+struct Entry {
+    path: VaultPath,
+    earlier: Earlier,
+}
+
+/// Remembers the meaning of each quote and says whether a new one repeats an old one.
+///
+/// "Repeats" means cosine similarity above [`DEDUPE_THRESHOLD`] (BRIEF §5.4). The first quote
+/// ever shown to it is never a repeat.
+pub(crate) struct QuoteMemory<'a> {
+    embedder: &'a dyn Embedder,
+    seen: Vec<Vec<f32>>,
+}
+
+impl<'a> QuoteMemory<'a> {
+    pub(crate) fn new(embedder: &'a dyn Embedder) -> Self {
+        Self {
+            embedder,
+            seen: Vec::new(),
+        }
+    }
+
+    /// Stores `quote` and returns true if an earlier one means the same.
+    pub(crate) fn is_repeat(&mut self, quote: &str) -> bool {
+        let v = self.embedder.embed(quote);
+        let repeat = self.seen.iter().any(|s| cosine(s, &v) > DEDUPE_THRESHOLD);
+        self.seen.push(v);
+        repeat
+    }
+}
+
+/// Every prose block of every note as a vector, kept in step with the workspace.
+///
+/// Notes are re-embedded only when their text changed since the last search, so a run costs the
+/// edited notes plus one scan.
+pub(crate) struct SemanticIndex {
+    embedder: Arc<dyn Embedder>,
+    index: FlatIndex<Entry>,
+    /// A hash of each indexed note's text, to spot changes.
+    seen: BTreeMap<VaultPath, u64>,
+}
+
+fn hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+impl SemanticIndex {
+    pub(crate) fn new(embedder: Arc<dyn Embedder>) -> Self {
+        let dim = embedder.dim();
+        Self {
+            embedder,
+            index: FlatIndex::new(dim),
+            seen: BTreeMap::new(),
+        }
+    }
+
+    /// Brings the index in line with the notes in `ws`.
+    fn sync<V: Vault, C: Clock, I: IdGen>(&mut self, ws: &Workspace<V, C, I>) {
+        let gone: Vec<VaultPath> = self
+            .seen
+            .keys()
+            .filter(|p| ws.note(p).is_none())
+            .cloned()
+            .collect();
+        for p in &gone {
+            self.seen.remove(p);
+        }
+        let mut stale: Vec<&VaultPath> = gone.iter().collect();
+        let mut fresh = Vec::new();
+        for meta in ws.notes() {
+            let Some(text) = ws.text(&meta.path) else {
+                continue;
+            };
+            let h = hash(text);
+            if self.seen.get(&meta.path) != Some(&h) {
+                stale.push(&meta.path);
+                fresh.push((meta, text, h));
+            }
+        }
+        if stale.is_empty() {
+            return;
+        }
+        self.index.retain(|e| !stale.contains(&&e.path));
+        for (meta, text, h) in fresh {
+            for c in candidates(meta, text) {
+                let v = self.embedder.embed(&c.earlier.block.text);
+                self.index.add(
+                    Entry {
+                        path: meta.path.clone(),
+                        earlier: c.earlier,
+                    },
+                    &v,
+                );
+            }
+            self.seen.insert(meta.path.clone(), h);
+        }
+    }
+
+    /// The best `limit` blocks of other notes closest in meaning to any block of `review`.
+    ///
+    /// Best score first; ties break by note id then block id, so the result is deterministic.
+    pub(crate) fn retrieve<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        own: &VaultPath,
+        review: &[BlockText],
+        limit: usize,
+    ) -> Vec<Earlier> {
+        if limit == 0 || review.is_empty() {
+            return Vec::new();
+        }
+        self.sync(ws);
+        let mut best: BTreeMap<(&str, &str), (f32, &Earlier)> = BTreeMap::new();
+        for b in review {
+            let q = self.embedder.embed(&b.text);
+            for hit in self.index.search_by(&q, limit, |e| &e.path != own) {
+                if hit.score < MIN_SIMILARITY {
+                    break;
+                }
+                let e = &hit.key.earlier;
+                let key = (e.block.note_id.as_str(), e.block.block_id.as_str());
+                let slot = best.entry(key).or_insert((hit.score, e));
+                if hit.score > slot.0 {
+                    *slot = (hit.score, e);
+                }
+            }
+        }
+        let mut ranked: Vec<(f32, &Earlier)> = best.into_values().collect();
+        // The map is ordered by (note id, block id), and the sort is stable.
+        ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+        ranked
+            .into_iter()
+            .take(limit)
+            .map(|(_, e)| e.clone())
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use delu_embed::HashingEmbedder;
+
+    use super::*;
+
+    #[test]
+    fn the_same_meaning_is_a_repeat_and_a_new_one_is_not() {
+        let e = HashingEmbedder::new(128);
+        let mut m = QuoteMemory::new(&e);
+        assert!(!m.is_repeat("Minimum parking mandates raise housing costs"));
+        assert!(m.is_repeat("minimum parking mandates raise housing costs!"));
+        assert!(!m.is_repeat("Tomato seedlings need six hours of sun"));
+        assert!(m.is_repeat("tomato seedlings need six hours of sun."));
+    }
+
+    #[test]
+    fn a_text_with_nothing_to_embed_is_never_a_repeat() {
+        let e = HashingEmbedder::new(16);
+        let mut m = QuoteMemory::new(&e);
+        assert!(!m.is_repeat("?! ."));
+        assert!(!m.is_repeat("?! ."));
+    }
+}

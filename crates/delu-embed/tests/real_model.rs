@@ -61,7 +61,17 @@ fn related_sentences_rank_above_unrelated_ones_and_speed() {
     let q = m.embed(SENTENCES[0]);
     let related = cosine(&q, &m.embed(SENTENCES[3]));
     let unrelated = cosine(&q, &m.embed(SENTENCES[2]));
+    println!("related {related:.3}, unrelated {unrelated:.3}");
     assert!(related > unrelated + 0.1, "{related} vs {unrelated}");
+    for (a, b) in [
+        ("Parking mandates raise housing costs for renters.", "Removing parking minimums makes homes cheaper to build."),
+        ("Parking mandates raise housing costs for renters.", "Parking requirements have no effect on what tenants pay."),
+        ("The meeting is on Tuesday at noon.", "Tomato seedlings need six hours of sun."),
+        ("I think remote work makes teams more productive.", "Remote work hurts team productivity and collaboration."),
+        ("I think remote work makes teams more productive.", "Parking mandates raise housing costs for renters."),
+    ] {
+        println!("{:.3}  {a} | {b}", cosine(&m.embed(a), &m.embed(b)));
+    }
 
     // Speed: embed 20,000 paragraph-sized texts and search them.
     let texts: Vec<String> = (0..20_000)
