@@ -1,0 +1,339 @@
+//! Annotation flows: anchors stay exact, detach on deletion, log is append-only.
+
+mod common;
+
+use common::{ESSAY, QUOTE, block_with, fixture, open, p, span};
+use delu_core::{Author, Error, Event, Kind, NewAnnotation, State};
+use delu_ports::MemoryVault;
+use futures::executor::block_on;
+
+const ESSAY_PATH: &str = "Essays/Parking Essay.md";
+
+fn annotate(ws: &mut common::Ws) -> delu_core::AnnotationId {
+    let (s, e) = span(ws.text(&p(ESSAY_PATH)).unwrap(), QUOTE);
+    let mut n = NewAnnotation::new(
+        Kind::Assumption,
+        Author::Ai {
+            model: "mock".into(),
+        },
+        s,
+        e,
+    );
+    n.title = "Who carries the cost?".into();
+    n.body = "This holds only if tenants pay.".into();
+    block_on(ws.add_annotation(&p(ESSAY_PATH), n)).unwrap()
+}
+
+fn log(vault: &MemoryVault, id: &str) -> String {
+    vault
+        .get_string(&format!(".delu/annotations/{id}.jsonl"))
+        .unwrap_or_default()
+}
+
+fn note_id(ws: &common::Ws) -> String {
+    ws.note(&p(ESSAY_PATH))
+        .unwrap()
+        .id
+        .as_ref()
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn first_annotation_mints_an_id_and_writes_the_log() {
+    let vault = fixture();
+    let mut ws = open(vault.clone());
+    assert!(ws.note(&p(ESSAY_PATH)).unwrap().id.is_none());
+    assert_eq!(block_on(ws.annotations(&p(ESSAY_PATH))).unwrap().len(), 0);
+
+    let ann_id = annotate(&mut ws);
+
+    let id = note_id(&ws);
+    let text = vault.get_string(ESSAY_PATH).unwrap();
+    // Only the id line was added to the frontmatter.
+    assert_eq!(
+        text,
+        ESSAY.replace("policy]\n", &format!("policy]\nid: {id}\n"))
+    );
+    assert_eq!(log(&vault, &id).lines().count(), 1);
+
+    let anns = block_on(ws.annotations(&p(ESSAY_PATH))).unwrap();
+    assert_eq!(anns.len(), 1);
+    assert_eq!(anns[0].id, ann_id);
+    assert_eq!(
+        anns[0].anchor.exact, QUOTE,
+        "offsets were shifted past the new id line"
+    );
+    assert_eq!(anns[0].created_at, 1_000);
+    assert_eq!(anns[0].state, State::Open);
+    assert_eq!(ws.note_by_id(&anns[0].note_id).unwrap().path, p(ESSAY_PATH));
+
+    // A second annotation reuses the id.
+    let essay = p(ESSAY_PATH);
+    assert_eq!(block_on(ws.ensure_note_id(&essay)).unwrap().as_str(), id);
+    assert_eq!(vault.get_string(ESSAY_PATH).unwrap(), text);
+}
+
+#[test]
+fn annotating_a_note_without_frontmatter_creates_it() {
+    let vault = fixture();
+    let mut ws = open(vault.clone());
+    let text = ws.text(&p("Home.md")).unwrap().to_owned();
+    let (s, e) = span(&text, "Start with");
+    block_on(ws.add_annotation(
+        &p("Home.md"),
+        NewAnnotation::new(Kind::Highlight, Author::User, s, e),
+    ))
+    .unwrap();
+    let id = ws.note(&p("Home.md")).unwrap().id.clone().unwrap();
+    assert_eq!(
+        vault.get_string("Home.md").unwrap(),
+        format!("---\nid: {id}\n---\n{text}")
+    );
+    let anns = block_on(ws.annotations(&p("Home.md"))).unwrap();
+    assert_eq!(anns[0].anchor.exact, "Start with");
+    // Other notes stay untouched.
+    assert!(ws.note(&p("Zoning.md")).unwrap().id.is_none());
+}
+
+#[test]
+fn editing_elsewhere_keeps_the_annotation_exact() {
+    let vault = fixture();
+    let mut ws = open(vault.clone());
+    annotate(&mut ws);
+    let id = note_id(&ws);
+    let before = log(&vault, &id);
+    let path = p(ESSAY_PATH);
+
+    // Edit after the quote: nothing to re-anchor.
+    let text = ws.text(&path).unwrap().to_owned();
+    let i = block_with(&text, "Second paragraph");
+    let events =
+        block_on(ws.apply_block_edit(&path, i, "Second paragraph, rewritten and longer.")).unwrap();
+    assert_eq!(events.len(), 0);
+    assert_eq!(log(&vault, &id), before, "log untouched when nothing moved");
+
+    // Edit before the quote: it moves, and still matches exactly.
+    let old_start = block_on(ws.annotations(&path)).unwrap()[0].anchor.start;
+    let h = block_with(ws.text(&path).unwrap(), "Parking Essay");
+    let events =
+        block_on(ws.apply_block_edit(&path, h, "# A Much Longer Parking Essay Title")).unwrap();
+    assert!(matches!(events.as_slice(), [Event::Reanchored { .. }]));
+
+    let ann = &block_on(ws.annotations(&path)).unwrap()[0];
+    assert_eq!(ann.anchor.exact, QUOTE);
+    assert_eq!(
+        ann.anchor.start,
+        old_start + "A Much Longer Parking Essay Title".len() - "Parking Essay".len()
+    );
+    assert_eq!(ann.state, State::Open);
+    let now = ws.text(&path).unwrap();
+    let chars: String = now
+        .chars()
+        .skip(ann.anchor.start)
+        .take(ann.anchor.end - ann.anchor.start)
+        .collect();
+    assert_eq!(chars, QUOTE);
+
+    // Append-only: the old log is a prefix of the new one.
+    let after = log(&vault, &id);
+    assert!(after.starts_with(&before));
+    assert_eq!(after.lines().count(), 2);
+}
+
+#[test]
+fn deleting_the_quoted_text_detaches_without_deleting() {
+    let vault = fixture();
+    let mut ws = open(vault.clone());
+    let ann_id = annotate(&mut ws);
+    let id = note_id(&ws);
+    let before = log(&vault, &id);
+    let path = p(ESSAY_PATH);
+
+    let i = block_with(ws.text(&path).unwrap(), "Developers will build");
+    let events = block_on(ws.apply_block_edit(&path, i, "Scrap the mandates.")).unwrap();
+    assert!(events.iter().any(|e| matches!(
+        e,
+        Event::StateChanged {
+            state: State::Detached,
+            ..
+        }
+    )));
+
+    let anns = block_on(ws.annotations(&path)).unwrap();
+    assert_eq!(anns.len(), 1, "never silently deleted");
+    assert_eq!(anns[0].id, ann_id);
+    assert_eq!(anns[0].state, State::Detached);
+    assert_eq!(anns[0].anchor.exact, QUOTE, "the original quote is kept");
+
+    let after = log(&vault, &id);
+    assert!(after.starts_with(&before));
+    assert!(after.lines().count() > before.lines().count());
+    assert!(!after.contains("\"deleted\""));
+}
+
+#[test]
+fn restoring_the_text_reattaches() {
+    let mut ws = open(fixture());
+    annotate(&mut ws);
+    let path = p(ESSAY_PATH);
+    let original = ws.text(&path).unwrap().to_owned();
+    let i = block_with(&original, "Developers will build");
+    let old_block = delu_md::parse(&original).blocks()[i].text.clone();
+    block_on(ws.apply_block_edit(&path, i, "Scrap the mandates.")).unwrap();
+    assert_eq!(
+        block_on(ws.annotations(&path)).unwrap()[0].state,
+        State::Detached
+    );
+    block_on(ws.apply_block_edit(&path, i, &old_block)).unwrap();
+    let ann = &block_on(ws.annotations(&path)).unwrap()[0];
+    assert_eq!(ann.state, State::Open);
+    assert_eq!(ann.anchor.exact, QUOTE);
+}
+
+#[test]
+fn external_edits_remap_annotations() {
+    let vault = fixture();
+    let mut ws = open(vault.clone());
+    annotate(&mut ws);
+    let path = p(ESSAY_PATH);
+    let old = ws.text(&path).unwrap().to_owned();
+
+    // Another tool prepends a paragraph.
+    let new = old.replacen(
+        "# Parking Essay\n",
+        "# Parking Essay\n\nAn editor's note added elsewhere.\n",
+        1,
+    );
+    vault.put(ESSAY_PATH, &new).unwrap();
+    let events = block_on(ws.external_change(&path, new.as_bytes())).unwrap();
+    assert!(matches!(events.as_slice(), [Event::Reanchored { .. }]));
+    assert_eq!(ws.text(&path), Some(new.as_str()));
+    let ann = &block_on(ws.annotations(&path)).unwrap()[0];
+    assert_eq!(ann.anchor.exact, QUOTE);
+    assert_eq!(ann.state, State::Open);
+
+    // An unchanged file is a no-op.
+    assert_eq!(
+        block_on(ws.external_change(&path, new.as_bytes()))
+            .unwrap()
+            .len(),
+        0
+    );
+
+    // The quote is removed in another tool.
+    let gone = new.replace(QUOTE, "something else entirely");
+    vault.put(ESSAY_PATH, &gone).unwrap();
+    block_on(ws.external_change(&path, gone.as_bytes())).unwrap();
+    let ann = &block_on(ws.annotations(&path)).unwrap()[0];
+    assert_ne!(
+        ann.state,
+        State::Open,
+        "edited-away text is not shown as a clean match"
+    );
+}
+
+#[test]
+fn state_changes_and_replies_append_events() {
+    let vault = fixture();
+    let mut ws = open(vault.clone());
+    let ann_id = annotate(&mut ws);
+    let id = note_id(&ws);
+    let path = p(ESSAY_PATH);
+
+    block_on(ws.set_state(&path, &ann_id, State::Pinned)).unwrap();
+    let reply =
+        block_on(ws.reply(&path, &ann_id, Author::User, "Fair, but tenants do pay.")).unwrap();
+    block_on(ws.set_state(&path, &ann_id, State::Dismissed)).unwrap();
+
+    let ann = &block_on(ws.annotations(&path)).unwrap()[0];
+    assert_eq!(ann.state, State::Dismissed);
+    assert_eq!(ann.replies.len(), 1);
+    assert_eq!(ann.replies[0].id, reply);
+    assert_eq!(ann.replies[0].body, "Fair, but tenants do pay.");
+    assert_eq!(ann.replies[0].author, Author::User);
+    assert_eq!(ann.updated_at, 1_000);
+
+    assert_eq!(log(&vault, &id).lines().count(), 4);
+    // The note text only ever got the id line.
+    assert_eq!(
+        vault
+            .get_string(ESSAY_PATH)
+            .unwrap()
+            .matches("Developers")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn unknown_targets_and_bad_ranges_are_errors() {
+    let mut ws = open(fixture());
+    let path = p(ESSAY_PATH);
+    let bogus = delu_core::AnnotationId::new("nope");
+    // No id yet, so no annotation can exist.
+    assert!(matches!(
+        block_on(ws.set_state(&path, &bogus, State::Pinned)),
+        Err(Error::NoSuchAnnotation(_))
+    ));
+    annotate(&mut ws);
+    assert!(matches!(
+        block_on(ws.set_state(&path, &bogus, State::Pinned)),
+        Err(Error::NoSuchAnnotation(_))
+    ));
+    assert!(matches!(
+        block_on(ws.reply(&path, &bogus, Author::User, "x")),
+        Err(Error::NoSuchAnnotation(_))
+    ));
+    assert!(matches!(
+        block_on(ws.set_state(&p("nope.md"), &bogus, State::Pinned)),
+        Err(Error::NoSuchNote(_))
+    ));
+    assert!(matches!(
+        block_on(ws.annotations(&p("nope.md"))),
+        Err(Error::NoSuchNote(_))
+    ));
+
+    let len = ws.text(&p("Home.md")).unwrap().chars().count();
+    for (s, e) in [(5, 5), (6, 5), (0, len + 1)] {
+        let n = NewAnnotation::new(Kind::Comment, Author::User, s, e);
+        let r = block_on(ws.add_annotation(&p("Home.md"), n));
+        assert!(matches!(r, Err(Error::InvalidRange { .. })), "{s}..{e}");
+    }
+    assert!(
+        ws.note(&p("Home.md")).unwrap().id.is_none(),
+        "a rejected range writes nothing"
+    );
+}
+
+#[test]
+fn annotations_survive_a_rename_and_a_reopen() {
+    let vault = fixture();
+    let mut ws = open(vault.clone());
+    annotate(&mut ws);
+    let to = p("Essays/Parking.md");
+    block_on(ws.rename_note(&p(ESSAY_PATH), &to)).unwrap();
+    assert_eq!(block_on(ws.annotations(&to)).unwrap().len(), 1);
+
+    let reopened = open(vault);
+    let anns = block_on(reopened.annotations(&to)).unwrap();
+    assert_eq!(anns.len(), 1);
+    assert_eq!(anns[0].anchor.exact, QUOTE);
+    assert_eq!(
+        anns[0].author,
+        Author::Ai {
+            model: "mock".into()
+        }
+    );
+}
+
+#[test]
+fn corrupt_log_lines_are_skipped_not_fatal() {
+    let vault = fixture();
+    let mut ws = open(vault.clone());
+    annotate(&mut ws);
+    let id = note_id(&ws);
+    let path = format!(".delu/annotations/{id}.jsonl");
+    block_on(delu_core::Vault::append(&vault, &p(&path), b"{not json\n")).unwrap();
+    assert_eq!(block_on(ws.annotations(&p(ESSAY_PATH))).unwrap().len(), 1);
+}

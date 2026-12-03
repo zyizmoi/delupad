@@ -1,0 +1,42 @@
+//! The UI-free Delu Pad app model, built over the [`delu_ports`] traits.
+//!
+//! A [`Workspace`] scans a vault of Markdown notes, keeps an in-memory index (titles, tags,
+//! links, backlinks, search) and owns every write: block edits are splices through
+//! `delu-md`, annotations are appended to per-note JSONL logs through `delu-annot`, and annotation
+//! anchors follow the text when it changes. Nothing here writes a note's text on behalf of the
+//! AI: the only text APIs take text from the caller.
+//!
+//! Time and IDs come from the injected [`Clock`] and [`IdGen`].
+//!
+//! ```
+//! use delu_core::{Workspace, VaultPath};
+//! use delu_ports::{FixedClock, MemoryVault, SeqIdGen};
+//! use futures::executor::block_on;
+//!
+//! let vault = MemoryVault::new();
+//! vault.put("Home.md", "# Home\n\nSee [[Ideas]].\n")?;
+//! vault.put("Ideas.md", "# Ideas\n")?;
+//! let ws = block_on(Workspace::open(vault, FixedClock::new(0), SeqIdGen::new("id")))?;
+//! let ideas = VaultPath::new("Ideas.md")?;
+//! assert_eq!(ws.backlinks(&ideas).len(), 1);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+mod annotations;
+mod error;
+mod index;
+mod search;
+mod workspace;
+
+pub use annotations::NewAnnotation;
+pub use delu_annot::{
+    Annotation, AnnotationId, Author, Confidence, Event, Kind, NoteId, ReplyId, Severity, State,
+};
+pub use delu_md::WikiLink;
+pub use delu_ports::{Clock, IdGen, Vault, VaultPath};
+pub use error::Error;
+pub use index::NoteMeta;
+pub use search::SearchHit;
+pub use workspace::{Backlink, Workspace};

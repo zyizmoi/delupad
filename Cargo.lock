@@ -24,6 +24,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "delu-core"
+version = "0.1.0"
+dependencies = [
+ "delu-annot",
+ "delu-md",
+ "delu-ports",
+ "futures",
+ "thiserror",
+]
+
+[[package]]
 name = "delu-md"
 version = "0.1.0"
 dependencies = [
