@@ -11,6 +11,27 @@ rust-version.workspace = true
 delu-ports = { path = "../delu-ports" }
 getrandom.workspace = true
 thiserror.workspace = true
+secrecy.workspace = true
+zeroize.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+keyring-core.workspace = true
+# Encrypted-file fallback for machines with no OS keychain (headless Linux).
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+
+# One keychain store per platform (keyring-core 1.x ecosystem). Nothing here is built for web.
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1", default-features = false, features = ["keychain"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-native-keyring-store = { version = "1", default-features = false }
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies]
+zbus-secret-service-keyring-store = { version = "1", default-features = false, features = ["rt-async-io-crypto-rust"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-native-keyring-store = { version = "2", default-features = false }
 
 [dev-dependencies]
 futures = { workspace = true, features = ["executor"] }
