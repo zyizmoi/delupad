@@ -1269,16 +1269,17 @@ fn md_callout(lines: &[&str], off: Off) -> Option<Block> {
         // Ending in `-` it could not be told from a folding sign when written back.
         if ty.is_empty() || ty.ends_with('-') || !ty.chars().all(|c| c.is_ascii_alphabetic() || c == '-') { return None; }
         let (emoji, hue) = match ty.to_ascii_lowercase().as_str() {
-            "note" | "info" | "todo" => ("ℹ️", "blue"),
-            "abstract" | "summary" | "tldr" | "example" => ("📝", "purple"),
-            "tip" | "hint" => ("💡", "green"),
-            "success" | "check" | "done" => ("✅", "green"),
-            "important" => ("❗", "purple"),
-            "question" | "help" | "faq" => ("❓", "yellow"),
-            "warning" | "attention" => ("⚠️", "yellow"),
-            "caution" | "danger" | "error" | "failure" | "fail" | "missing" | "bug" => ("🚫", "red"),
-            "quote" | "cite" => ("💬", "gray"),
-            _ => ("💡", "orange"),
+            // The default callout: no colour of its own (the well fill) and the design's monochrome `!` on the pear tile.
+            "note" | "info" | "todo" => ("!", None),
+            "abstract" | "summary" | "tldr" | "example" => ("📝", Some("purple")),
+            "tip" | "hint" => ("💡", Some("green")),
+            "success" | "check" | "done" => ("✅", Some("green")),
+            "important" => ("❗", Some("purple")),
+            "question" | "help" | "faq" => ("❓", Some("yellow")),
+            "warning" | "attention" => ("⚠️", Some("yellow")),
+            "caution" | "danger" | "error" | "failure" | "fail" | "missing" | "bug" => ("🚫", Some("red")),
+            "quote" | "cite" => ("💬", Some("gray")),
+            _ => ("💡", Some("orange")),
         };
         let fold = after.chars().next().filter(|c| matches!(c, '+' | '-'));
         let title = after[fold.map_or(0, char::len_utf8)..].trim();
@@ -1289,7 +1290,7 @@ fn md_callout(lines: &[&str], off: Off) -> Option<Block> {
         if !crate::emoji::is_emoji(e) { return None; }
         let mut rest = lines.to_vec();
         rest[0] = body;
-        (e.to_string(), "orange", None, rest, None)
+        (e.to_string(), Some("orange"), None, rest, None)
     };
     let mut kids = md_blocks(&rest, Off { quote: !off.file, ..off }, None);
     if let Some(t) = title {
@@ -1299,7 +1300,7 @@ fn md_callout(lines: &[&str], off: Off) -> Option<Block> {
         kids.insert(0, Block::new(BlockKind::Text, t));
     }
     if kids.is_empty() { kids.push(Block::text("")); }
-    let kind = BlockKind::Callout { emoji, bg: Some(ColorName(format!("light-{hue}"))), border: Some(ColorName(hue.into())), text_color: None, md };
+    let kind = BlockKind::Callout { emoji, bg: hue.map(|h| ColorName(format!("light-{h}"))), border: hue.map(|h| ColorName(h.into())), text_color: None, md };
     Some(Block::new(kind, RichText::default()).with_children(kids))
 }
 

@@ -2052,7 +2052,7 @@ mod tests {
             BlockKind::Callout { md, emoji, border, .. } => (md.as_deref(), emoji.as_str(), border.as_ref().map(|c| c.0.as_str())),
             _ => (None, "quote", None),
         }).collect();
-        assert_eq!(kinds, [(Some("tip"), "💡", Some("green")), (Some("NOTE-"), "ℹ️", Some("blue")), (Some("custom-type"), "💡", Some("orange")), (Some("warning+"), "⚠️", Some("yellow")), (None, "quote", None)]);
+        assert_eq!(kinds, [(Some("tip"), "💡", Some("green")), (Some("NOTE-"), "!", None), (Some("custom-type"), "💡", Some("orange")), (Some("warning+"), "⚠️", Some("yellow")), (None, "quote", None)]);
         let tip = &doc.blocks[0].children;
         assert_eq!(tip[0].text.text, "小技巧 斜");
         assert!(tip[0].text.spans().all(|(_, m)| m.bold));
