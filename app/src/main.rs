@@ -112,6 +112,8 @@ mod entries;
 mod tree_writes;
 mod ui;
 mod delu;
+mod delu_fonts;
+mod delu_theme;
 mod update;
 mod usage;
 #[cfg(target_family = "wasm")]
@@ -241,6 +243,7 @@ pub(crate) fn init_app(cx: &mut App) {
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     editor::emoji::load_font(cx);
     editor::math::load_fonts(cx);
+    delu_fonts::load(cx);
     font_downloads::init(cx);
     board::fonts::load(cx);
     editor::image::init_pictures(cx);

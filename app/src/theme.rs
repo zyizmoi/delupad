@@ -2,6 +2,7 @@
 //! The layout departs in one place: a sunken sidebar on the window surface
 //! and a full-bleed white note plane instead of floating panels.
 
+use crate::delu_theme::{self as delu, Token};
 use gpui::{Hsla, Rgba, WindowBackgroundAppearance, rgb};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -74,6 +75,8 @@ pub fn light<R>(f: impl FnOnce() -> R) -> R {
 /// The colour to draw for light-look colour `c`: itself, or in dark mode its dark counterpart.
 pub fn adapt(c: Hsla) -> Hsla {
     if !dark() { return c }
+    // Delu's own tokens keep their exact dark values
+    if let Some(d) = delu::dark_of(c) { return d }
     let key = [c.h.to_bits(), c.s.to_bits(), c.l.to_bits(), c.a.to_bits()];
     if let Some(d) = ADAPTED.with(|m| m.borrow().get(&key).copied()) { return d }
     let d = to_dark(c);
@@ -210,7 +213,7 @@ fn lrgb(l: f32, oa: f32, ob: f32) -> [f32; 3] {
     let (l_, m_, s_) = (l_ * l_ * l_, m_ * m_ * m_, s_ * s_ * s_);
     [4.0767416621 * l_ - 3.3077115913 * m_ + 0.2309699292 * s_, -1.2684380046 * l_ + 2.6097574011 * m_ - 0.3413193965 * s_, -0.0041960863 * l_ - 0.7034186147 * m_ + 1.7076147010 * s_]
 }
-fn srgb(l: f32, oa: f32, ob: f32, a: f32) -> Hsla {
+pub(crate) fn srgb(l: f32, oa: f32, ob: f32, a: f32) -> Hsla {
     let [r, g, b] = lrgb(l, oa, ob);
     let enc = |v: f32| { let v = v.clamp(0., 1.); if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1. / 2.4) - 0.055 } };
     Rgba { r: enc(r), g: enc(g), b: enc(b), a }.into()
@@ -247,6 +250,9 @@ pub fn mix(a: u32, b: u32, t: f32) -> Hsla {
     ta(m(ch(16)), m(ch(8)), m(ch(0)), 1.)
 }
 
+/// Delu Pad: the neutrals are the warm paper-and-ink tokens of `delu_theme` (so `N900` is `--ink`,
+/// `N300` `--rule`), the former blue accent ramp `B*` is the pear highlighter (`B500` is `--hl`).
+///
 /// The palette on the ramp names the code was written against
 /// (`N*` neutrals, `B*` accent, `R*` / `O*` reds and oranges), so every
 /// `craft::N300` still means "border", `N600` "secondary text" and so on.
@@ -254,43 +260,43 @@ pub fn mix(a: u32, b: u32, t: f32) -> Hsla {
 /// (#3A85F7); `R*` / `O*` are Tailwind v4 ramps.
 #[allow(dead_code)]
 pub mod craft {
-    pub const N00: u32 = 0xffffff;
+    pub const N00: u32 = 0xfdfcf8;
     /// Code block fill.
-    pub const N50: u32 = 0xfbfbfb;
+    pub const N50: u32 = 0xf9f6f1;
     /// Popover / quick-entry body.
-    pub const N100: u32 = 0xf7f7f7;
+    pub const N100: u32 = 0xf1eee7;
     /// Inactive chrome.
-    pub const N200: u32 = 0xf1f2f3;
+    pub const N200: u32 = 0xf1eee7;
     /// Code block border, card hairlines (opaque on white).
-    pub const N300: u32 = 0xeaebeb;
+    pub const N300: u32 = 0xdedad2;
     /// Selected sidebar row, opaque.
-    pub const N350: u32 = 0xdedfe0;
-    pub const N400: u32 = 0xc9cacb;
+    pub const N350: u32 = 0xe7e3da;
+    pub const N400: u32 = 0xc2bdb4;
     /// Quaternary text, inactive glyphs.
-    pub const N500: u32 = 0x9c9fa0;
+    pub const N500: u32 = 0x9c9890;
     /// Secondary text (dates, meta).
-    pub const N600: u32 = 0x737477;
-    pub const N650: u32 = 0x5d6064;
+    pub const N600: u32 = 0x66615a;
+    pub const N650: u32 = 0x55504a;
     /// Sidebar rows (text at 85% on the sidebar).
-    pub const N700: u32 = 0x3f4143;
+    pub const N700: u32 = 0x443f39;
     /// Toolbar glyphs.
-    pub const N800: u32 = 0x303335;
+    pub const N800: u32 = 0x332e28;
     /// Text (`.page` color).
-    pub const N900: u32 = 0x1f2225;
-    pub const N950: u32 = 0x141517;
+    pub const N900: u32 = 0x1c1712;
+    pub const N950: u32 = 0x120e0a;
     pub const N1000: u32 = 0x000000;
-    pub const B50: u32 = 0xf0f5fe;
-    pub const B100: u32 = 0xe3edfd;
-    pub const B200: u32 = 0xc6dafc;
-    pub const B300: u32 = 0x9cc0fa;
-    pub const B350: u32 = 0x80aef9;
-    pub const B400: u32 = 0x5d99f8;
+    pub const B50: u32 = 0xf9f7d9;
+    pub const B100: u32 = 0xf6f2a8;
+    pub const B200: u32 = 0xf3ec76;
+    pub const B300: u32 = 0xefe960;
+    pub const B350: u32 = 0xede94e;
+    pub const B400: u32 = 0xede94e;
     /// The accent: caret, primary button, menu highlight.
-    pub const B500: u32 = 0x3a85f7;
-    pub const B600: u32 = 0x2f74e0;
-    pub const B700: u32 = 0x2660c0;
-    pub const B800: u32 = 0x1d4b96;
-    pub const B900: u32 = 0x14356a;
+    pub const B500: u32 = 0xede94e;
+    pub const B600: u32 = 0xc9c510;
+    pub const B700: u32 = 0x9a9608;
+    pub const B800: u32 = 0x5e5c05;
+    pub const B900: u32 = 0x292807;
     pub const R50: u32 = 0xfef2f2;
     pub const R100: u32 = 0xffe2e2;
     pub const R200: u32 = 0xffc9c9;
@@ -332,71 +338,65 @@ pub mod craft {
     /// Window surfaces (measured on the key window).
     /// The sunken surface: the sidebar material, here the whole window
     /// behind the note.
-    pub const WINDOW: u32 = 0xeff0f1;
+    pub const WINDOW: u32 = 0xf1eee7;
     /// The chrome between floating panels.
-    pub const CHROME: u32 = 0xe6e7e8;
+    pub const CHROME: u32 = 0xe7e3da;
 }
 
-/// The platform's sans: the interface's family unless 外观 › 界面字体 says
-/// otherwise, and the document's when its theme names no family. On Linux
-/// fontconfig's sans-serif (`gpui_linux::system_ui_font_family`, #452).
-#[cfg(not(target_family = "wasm"))]
-pub const SYSTEM_FONT: &str = ".SystemUIFont";
-/// The web build brings its own fonts (src/web.rs).
-#[cfg(target_family = "wasm")]
-pub const SYSTEM_FONT: &str = "Inter";
+/// Delu Pad's bundled faces (assets/fonts/delu, SIL OFL; registered by `delu_fonts`): Bricolage
+/// Grotesque for the interface and every AI word, Newsreader for the writer's prose, Geist Mono
+/// for paths, code and file chrome. Same on every platform, so the app reads alike everywhere.
+pub const UI_FONT: &str = "Bricolage Grotesque";
+/// The writer's prose face.
+pub const PROSE_FONT: &str = "Newsreader";
+/// The interface's family unless 外观 › 界面字体 says otherwise; CJK and other scripts fall back to
+/// the platform's fonts.
+pub const SYSTEM_FONT: &str = UI_FONT;
 pub const NUMERAL_FONT: &str = if cfg!(any(target_vendor = "apple", target_os = "windows")) { "Helvetica Neue" } else { SYSTEM_FONT };
-/// Platform monospace font.
-#[cfg(target_vendor = "apple")]
-pub const MONO_FONT: &str = ".AppleSystemUIFontMonospaced";
-#[cfg(target_os = "windows")]
-pub const MONO_FONT: &str = "Consolas";
-#[cfg(not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")))]
-pub const MONO_FONT: &str = "Noto Sans Mono";
-#[cfg(target_family = "wasm")]
-pub const MONO_FONT: &str = "JetBrains Mono";
+/// Monospace: paths, code, key caps.
+pub const MONO_FONT: &str = "Geist Mono";
 
 pub struct Theme;
 
 impl Theme {
-    pub fn text() -> Hsla { c(craft::N900) }
+    pub fn text() -> Hsla { delu::color(Token::Ink) }
     /// Secondary text: dates, meta, captions of controls. Dark: shadcn's `muted-foreground`.
-    pub fn text_caption() -> Hsla { if dark() { crate::design::color::muted_foreground() } else { c(craft::N600) } }
-    pub fn text_placeholder() -> Hsla { c(craft::N500) }
+    pub fn text_caption() -> Hsla { delu::color(Token::Ink3) }
+    pub fn text_placeholder() -> Hsla { delu::color(Token::Ink3) }
     /// Empty-block hints: placeholders are text at ~25%.
-    pub fn block_placeholder() -> Hsla { ca(craft::N900, 0.25) }
+    pub fn block_placeholder() -> Hsla { delu::alpha(Token::Ink, 0.28) }
     /// Dark mode: 40%, as 30% of the light ink on a raised surface fades out (GitHub #319).
-    pub fn text_disabled() -> Hsla { ca(craft::N900, if dark() { 0.4 } else { 0.3 }) }
+    pub fn text_disabled() -> Hsla { delu::color(Token::Ink4) }
     /// Toolbar glyphs.
-    pub fn text_code() -> Hsla { c(craft::N800) }
+    pub fn text_code() -> Hsla { delu::color(Token::Ink2) }
     /// The link colour: the content accent (#0087FF) blended half-way to the
     /// text colour, #0F5492 measured.
-    pub fn link() -> Hsla { lift(mix(0x0087ff, craft::N900, 0.5), 4.5) }
+    pub fn link() -> Hsla { delu::link() }
     /// A hovered link or document chip: a step closer to the text colour.
-    pub fn link_hover() -> Hsla { lift(mix(0x0087ff, craft::N900, 0.65), 4.5) }
+    pub fn link_hover() -> Hsla { delu::color(Token::Ink) }
     pub fn primary() -> Hsla { c(craft::B500) }
     pub fn primary_500() -> Hsla { c(craft::B500) }
     pub fn primary_fill_1() -> Hsla { c(craft::B50) }
     /// The note: white page.
-    pub fn bg_body() -> Hsla { c(craft::N00) }
+    pub fn bg_body() -> Hsla { delu::color(Token::Paper) }
     /// Light fills inside the note (code blocks, quiet cards).
-    pub fn bg_overlay() -> Hsla { c(craft::N100) }
-    pub fn line_divider() -> Hsla { ca(craft::N1000, 0.06) }
-    pub fn line_border() -> Hsla { ca(craft::N1000, 0.08) }
+    pub fn bg_overlay() -> Hsla { delu::color(Token::Well) }
+    pub fn line_divider() -> Hsla { delu::color(Token::Rule) }
+    pub fn line_border() -> Hsla { delu::color(Token::Rule) }
     /// The 0.5pt edge of a folder page's document card, and the ring around it under the pointer.
     pub fn line_sheet() -> Hsla { ca(craft::N1000, 0.14) }
     pub fn ring_sheet() -> Hsla { ca(craft::N1000, 0.07) }
-    pub fn fill_hover() -> Hsla { ca(craft::N1000, 0.045) }
-    pub fn fill_hover_strong() -> Hsla { ca(craft::N1000, 0.06) }
-    pub fn fill_pressed() -> Hsla { ca(craft::N1000, 0.09) }
+    pub fn fill_hover() -> Hsla { delu::alpha(Token::Paper3, 0.7) }
+    pub fn fill_hover_strong() -> Hsla { delu::color(Token::Paper3) }
+    pub fn fill_pressed() -> Hsla { delu::color(Token::Rule) }
     pub fn fill_turninto_active() -> Hsla { c(craft::B100) }
     /// Text selection: the accent, light.
-    pub fn selection() -> Hsla { ca(craft::B500, 0.24) }
+    pub fn selection() -> Hsla { delu::color(Token::HlMark) }
     /// A block whose handle menu is open.
     pub fn block_hover() -> Hsla { ca(craft::B500, 0.08) }
     /// Selected blocks.
     pub fn block_selected() -> Hsla { ca(craft::B500, 0.14) }
-    pub fn handle_active() -> Hsla { ca(craft::N1000, 0.06) }
+    pub fn handle_active() -> Hsla { delu::color(Token::Paper3) }
     pub fn size_cell() -> Hsla { c(craft::N100) }
     pub fn size_cell_border() -> Hsla { c(craft::N300) }
     pub fn size_cell_active() -> Hsla { c(craft::B300) }
@@ -411,14 +411,14 @@ impl Theme {
     /// Ring of a code block / callout whose handle menu is open.
     pub fn code_hover_ring() -> Hsla { ca(craft::B500, 0.35) }
     /// The focus decoration: a rounded bar in the text colour.
-    pub fn quote_bar() -> Hsla { ca(craft::N900, 0.82) }
+    pub fn quote_bar() -> Hsla { delu::color(Token::Rule2) }
     /// The caret is the accent, 2pt wide.
-    pub fn caret() -> Hsla { c(craft::B500) }
-    pub fn pinned() -> Hsla { c(craft::B500) }
+    pub fn caret() -> Hsla { delu::color(Token::Caret) }
+    pub fn pinned() -> Hsla { delu::color(Token::HlEdge) }
     /// Table header row / column fill.
-    pub fn table_header() -> Hsla { c(0xf8f8f8) }
+    pub fn table_header() -> Hsla { delu::color(Token::Well) }
     /// Table grid lines.
-    pub fn table_line() -> Hsla { ca(craft::N1000, 0.09) }
+    pub fn table_line() -> Hsla { delu::color(Token::Rule) }
     pub fn table_bar_hover() -> Hsla { c(craft::N350) }
     pub fn table_bar_selected() -> Hsla { c(craft::B200) }
     pub fn danger_bar() -> Hsla { c(craft::R350) }
@@ -428,24 +428,16 @@ impl Theme {
     // ---- Quiet shell
     /// A light gray tint separates the sidebar from the white page while keeping wallpaper colors quiet.
     /// The document pane paints its own opaque white surface.
-    pub fn window() -> Hsla {
-        // 外观 › 窗口背景: an opaque window keeps a moving desktop from showing
-        // through the sidebar (which some people find distracting).
-        if crate::settings::prefs().opaque_window || fullscreen() { return ca(craft::WINDOW, 1.) }
-        // Liquid Glass stays bright over a light desktop even in the dark appearance (a washed grey
-        // under light text): in the dark the sidebar lays a deep wash over it, so it reads as Finder's
-        // and Notes' dark sidebars do and the desktop only colours it; in the light, none.
-        if crate::native_header::supported() { ca(craft::WINDOW, if dark() { 0.82 } else { 0. }) } else if crate::theme::glass() { ca(craft::WINDOW, 0.84) } else { ca(craft::WINDOW, 1.) }
-    }
+    pub fn window() -> Hsla { delu::color(Token::Paper2) }
 
     /// Sidebar row label: text at 85%; dark: shadcn's `sidebar-foreground` (`foreground`), the
     /// adapted ink at 85% read faint on the dark glass (2026-11-26).
-    pub fn sidebar_text() -> Hsla { if dark() { crate::design::color::foreground() } else { ca(craft::N900, 0.85) } }
+    pub fn sidebar_text() -> Hsla { delu::color(Token::Ink) }
     /// A selected or receiving sidebar row's label: the text; dark: `sidebar-foreground` as every row.
-    pub fn sidebar_text_on() -> Hsla { if dark() { crate::design::color::foreground() } else { Theme::text() } }
-    pub fn sidebar_hover() -> Hsla { ca(craft::N1000, 0.045) }
+    pub fn sidebar_text_on() -> Hsla { delu::color(Token::Ink) }
+    pub fn sidebar_hover() -> Hsla { delu::alpha(Token::Paper3, 0.6) }
     /// Selected sidebar row (measured #DEDEDF).
-    pub fn sidebar_selected() -> Hsla { ca(craft::N1000, 0.072) }
+    pub fn sidebar_selected() -> Hsla { delu::color(Token::Paper3) }
     /// Dragging in the sidebar: the receiving folder's wash, the
     /// slot the row will land in, and the glow a landed row fades out from.
     pub fn sidebar_drop() -> Hsla { ca(craft::N1000, 0.05) }
@@ -456,41 +448,41 @@ impl Theme {
     pub fn sidebar_landed() -> Hsla { ca(craft::N1000, 0.07) }
     /// The fold chevron beside a top-level folder's heading: a caption in the light; dark:
     /// `sidebar-foreground`, as a 12pt stroke in `muted-foreground` antialiases to about 3:1 on the glass.
-    pub fn sidebar_chevron() -> Hsla { if dark() { crate::design::color::foreground() } else { Theme::text_caption() } }
+    pub fn sidebar_chevron() -> Hsla { delu::color(Token::Ink3) }
     /// Section headers on the sidebar; dark: `sidebar-foreground`.
-    pub fn sidebar_section() -> Hsla { if dark() { crate::design::color::foreground() } else { c(0x333739) } }
+    pub fn sidebar_section() -> Hsla { delu::color(Token::Ink3) }
     /// Normal monochrome icons: #191919 measured from the supplied Claude Code screenshot; dark:
     /// `foreground`, as the design system's buttons (the old 60% ink, ≈#919396, read faint).
-    pub fn icon() -> Hsla { if dark() { crate::design::color::foreground() } else { rgb(0x191919).into() } }
+    pub fn icon() -> Hsla { delu::color(Token::Ink3) }
     /// Secondary glyphs (disclosure chevrons, a field's type, a breadcrumb's separator): as `icon` in
     /// the light; dark: `muted-foreground`.
-    pub fn icon_muted() -> Hsla { if dark() { crate::design::color::muted_foreground() } else { rgb(0x191919).into() } }
+    pub fn icon_muted() -> Hsla { delu::color(Token::Ink3) }
     /// Line above the sidebar footer (1pt, black 3.5%, #E8E8E9 on the sidebar).
     /// Line under the page title.
     /// White pill buttons on the note (back / + / share): hairline.
-    pub fn button_border() -> Hsla { ca(craft::N1000, 0.075) }
+    pub fn button_border() -> Hsla { delu::color(Token::Rule2) }
     /// Inline code chip: #F8F8F8 in a #E2E3E3 rim (measured).
-    pub fn code_chip() -> Hsla { c(0xf8f8f8) }
-    pub fn code_chip_border() -> Hsla { c(0xe2e3e3) }
+    pub fn code_chip() -> Hsla { delu::color(Token::Well) }
+    pub fn code_chip_border() -> Hsla { delu::color(Token::Rule) }
     /// Code block surfaces.
-    pub fn code_bg() -> Hsla { c(0xfbfbfb) }
-    pub fn code_gutter() -> Hsla { c(0xf8f8f8) }
-    pub fn code_gutter_line() -> Hsla { c(0xe8e8e8) }
-    pub fn code_border() -> Hsla { c(0xeaebeb) }
-    pub fn code_line_number() -> Hsla { c(0xc2c2c3) }
+    pub fn code_bg() -> Hsla { delu::color(Token::Well) }
+    pub fn code_gutter() -> Hsla { delu::color(Token::Paper2) }
+    pub fn code_gutter_line() -> Hsla { delu::color(Token::Rule) }
+    pub fn code_border() -> Hsla { delu::color(Token::Rule) }
+    pub fn code_line_number() -> Hsla { delu::color(Token::Ink4) }
     /// Captions under media and code (weight 300).
     #[allow(dead_code)]
-    pub fn caption() -> Hsla { c(0x7e8287) }
+    pub fn caption() -> Hsla { delu::color(Token::Ink3) }
     /// The old accent menu highlight; kept as a theme token, menus now hover with `fill_hover`.
     pub fn menu_highlight() -> Hsla { c(craft::B500) }
     /// Menus / popovers body (quick-entry & native menus).
-    pub fn popover_bg() -> Hsla { c(0xfafafa) }
+    pub fn popover_bg() -> Hsla { delu::color(Token::Raised) }
     /// Dotted separator: dots at half the text colour.
     pub fn separator_dots() -> Hsla { ca(craft::N900, 0.5) }
     /// Open task box rim.
-    pub fn todo_box() -> Hsla { ca(craft::N1000, 0.22) }
+    pub fn todo_box() -> Hsla { delu::color(Token::Rule3) }
     /// Code text: plain tokens and punctuation in code blocks.
-    pub fn code_text() -> Hsla { c(0x4c4d50) }
+    pub fn code_text() -> Hsla { delu::color(Token::Ink2) }
 }
 
 /// 外观 › 界面字号: the sidebar and the settings page scale together.
@@ -604,8 +596,8 @@ pub fn callout_border_swatch(name: &str) -> Option<Hsla> {
 
 /// The sidebar is 273pt wide plus its 7pt inset; the sunken
 /// sidebar keeps that footprint.
-pub const SIDEBAR_WIDTH: f32 = 280.0;
-pub const SIDEBAR_MIN: f32 = 240.0;
+pub const SIDEBAR_WIDTH: f32 = 248.0;
+pub const SIDEBAR_MIN: f32 = 220.0;
 pub const SIDEBAR_MAX: f32 = 800.0;
 /// The editor keeps at least this much room when the sidebar is dragged wider.
 pub const SIDEBAR_MIN_CONTENT: f32 = 540.0;
@@ -668,6 +660,6 @@ mod linux_tests {
             let id = ts.font_id(&gpui::font(name.to_string())).unwrap_or_else(|e| panic!("{name} ({family}): {e}"));
             (format!("{:?}", ts.font_metrics(id)), "Delu Pad 中".chars().map(|c| ts.glyph_for_char(id, c)).collect::<Vec<_>>())
         };
-        assert_eq!(face(super::SYSTEM_FONT), face(&family), "{family}");
+        assert_eq!(face(".SystemUIFont"), face(&family), "{family}");
     }
 }

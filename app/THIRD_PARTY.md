@@ -2,6 +2,14 @@
 
 Delu Pad is a fork of [Quiet.md](https://github.com/s1dashu/quiet-md) by s1dashu (upstream commit 3b1f4a33), used under the MIT license: its text and copyright notice are kept in [LICENSE-QUIET](LICENSE-QUIET). The license does not cover the name "Quiet" or its icon; this fork uses its own name and a placeholder icon. Delu Pad is distributed under the [MIT license](LICENSE-QUIET). The following third-party code and assets ship with the application.
 
+## Fonts (SIL Open Font License 1.1)
+
+Bundled in `assets/fonts/delu/`, with each licence text beside them. The files are static, Latin-subset instances (Bricolage Grotesque 500 / 650 / 750, Newsreader 400 / 400 italic / 600) cut from the official variable fonts with fontTools; Geist Mono is unmodified.
+
+- [Newsreader](https://github.com/productiontype/Newsreader) by the Newsreader Project Authors, from google/fonts `ofl/newsreader`.
+- [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) by the Bricolage Grotesque Project Authors, from google/fonts `ofl/bricolagegrotesque`.
+- [Geist Mono](https://github.com/vercel/geist-font) by the Geist Project Authors (Vercel).
+
 ## Rust dependencies
 
 This table lists 722 packages from `cargo metadata` and their declared licenses, including MPL-2.0. Consult each component's license text for its terms.

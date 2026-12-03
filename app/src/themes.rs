@@ -70,9 +70,6 @@ pub struct Prop {
 /// The system families generic CSS names resolve to (the platform's own, not
 /// the reader's 界面字体: the note's default must not follow the chrome's).
 pub const SYSTEM: &str = crate::theme::SYSTEM_FONT;
-#[cfg(not(any(target_os = "linux", target_family = "wasm")))]
-pub const SYSTEM_MONO: &str = ".AppleSystemUIFontMonospaced";
-#[cfg(any(target_os = "linux", target_family = "wasm"))]
 pub const SYSTEM_MONO: &str = crate::theme::MONO_FONT;
 
 pub static PROPS: LazyLock<Vec<Prop>> = LazyLock::new(|| {
@@ -82,17 +79,17 @@ pub static PROPS: LazyLock<Vec<Prop>> = LazyLock::new(|| {
     let mut v = vec![
         p(".page", "background-color", "page.bg", Color, Tok("bg_body"), Tok("bg_body")),
         p(".page", "color", "page.color", Color, Tok("text"), Tok("text")),
-        p(".page", "font-family", "page.font", Font, Family(SYSTEM), Family(SYSTEM)),
-        p(".page", "font-size", "page.size", Len, N(crate::theme::BODY_SIZE), N(16.)),
-        p(".page", "line-height", "page.line", Len, N(22.), N(26.)),
-        p(".page", "max-width", "page.width", Len, N(820.), N(820.)),
+        p(".page", "font-family", "page.font", Font, Family(SYSTEM), Family(crate::theme::PROSE_FONT)),
+        p(".page", "font-size", "page.size", Len, N(crate::theme::BODY_SIZE), N(20.)),
+        p(".page", "line-height", "page.line", Len, N(22.), N(31.)),
+        p(".page", "max-width", "page.width", Len, N(820.), N(620.)),
         p(".page", "caret-color", "page.caret", Color, Tok("caret"), Tok("caret")),
         p("::selection", "background-color", "selection", Color, Tok("selection"), Tok("selection")),
-        p("p", "margin-bottom", "p.gap", Len, N(crate::theme::BLOCK_GAP), N(8.)),
+        p("p", "margin-bottom", "p.gap", Len, N(crate::theme::BLOCK_GAP), N(14.)),
         p(".title", "font-family", "title.font", Font, Family(SYSTEM), Family(SYSTEM)),
         p(".title", "font-size", "title.size", Len, N(crate::theme::TITLE.size), N(crate::theme::TITLE.size)),
         p(".title", "line-height", "title.line", Len, N(crate::theme::TITLE.line_height), N(crate::theme::TITLE.line_height)),
-        p(".title", "font-weight", "title.weight", Weight, N(700.), N(500.)),
+        p(".title", "font-weight", "title.weight", Weight, N(700.), N(750.)),
         p(".title", "color", "title.color", Color, Inherit, Inherit),
     ];
     const H: [&str; 9] = ["h1", "h2", "h3", "h4", "h5", "h6", "h7", "h8", "h9"];
@@ -103,14 +100,14 @@ pub static PROPS: LazyLock<Vec<Prop>> = LazyLock::new(|| {
             p(h, "font-family", &format!("{h}.font"), Font, Family(SYSTEM), Family(SYSTEM)),
             p(h, "font-size", &format!("{h}.size"), Len, N(c.size), N(f.size)),
             p(h, "line-height", &format!("{h}.line"), Len, N(c.line_height), N(f.line_height)),
-            p(h, "font-weight", &format!("{h}.weight"), Weight, N(crate::theme::heading_weight(l).0), N(500.)),
+            p(h, "font-weight", &format!("{h}.weight"), Weight, N(crate::theme::heading_weight(l).0), N(650.)),
             p(h, "color", &format!("{h}.color"), Color, Inherit, Inherit),
             p(h, "margin-top", &format!("{h}.mt"), Len, N(c.mt), N(f.mt)),
             p(h, "margin-bottom", &format!("{h}.mb"), Len, N(c.mb), N(f.mb)),
         ]);
     }
     v.extend([
-        p("strong", "font-weight", "strong.weight", Weight, N(700.), N(700.)),
+        p("strong", "font-weight", "strong.weight", Weight, N(700.), N(600.)),
         p("strong", "color", "strong.color", Color, Inherit, Inherit),
         p("em", "color", "em.color", Color, Inherit, Inherit),
         p("a", "color", "a.color", Color, Tok("link"), Tok("link")),
@@ -985,7 +982,7 @@ fn base_css(feishu: bool, name: &str, name_en: &str, description: &str) -> Strin
 #[cfg(test)]
 const CRAFT_DESCRIPTION: &str = "Craft for macOS 的文档样式：SF Pro 15 / 22，虚点分隔线，蓝色强调。";
 #[cfg(test)]
-const FEISHU_DESCRIPTION: &str = "飞书文档的正文样式：16 / 26，标题 Medium，蓝色链接。";
+const FEISHU_DESCRIPTION: &str = "Delu Pad's default page: Newsreader prose at 20 / 31, Bricolage Grotesque headings, paper and ink with a pear highlighter.";
 
 #[cfg(test)]
 mod tests {
@@ -1058,7 +1055,7 @@ mod tests {
 
     #[test]
     fn base_files_match_the_code() {
-        for (i, feishu, name, name_en, description) in [(0, false, "Craft", "Craft", CRAFT_DESCRIPTION), (1, true, "飞书", "Feishu", FEISHU_DESCRIPTION)] {
+        for (i, feishu, name, name_en, description) in [(0, false, "Craft", "Craft", CRAFT_DESCRIPTION), (1, true, "Delu", "Delu", FEISHU_DESCRIPTION)] {
             let expected = base_css(feishu, name, name_en, description);
             let actual: Vec<_> = BUNDLED[i].1.lines().collect();
             let generated: Vec<_> = expected.lines().collect();
@@ -1074,7 +1071,7 @@ mod tests {
     fn write_base_css() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/themes");
         fdl_core::vfs::write(format!("{dir}/craft.css"), base_css(false, "Craft", "Craft", CRAFT_DESCRIPTION)).unwrap();
-        fdl_core::vfs::write(format!("{dir}/feishu.css"), base_css(true, "飞书", "Feishu", FEISHU_DESCRIPTION)).unwrap();
+        fdl_core::vfs::write(format!("{dir}/feishu.css"), base_css(true, "Delu", "Delu", FEISHU_DESCRIPTION)).unwrap();
     }
 
     /// #255: text colours work on the feishu base too; left out, nothing changes.

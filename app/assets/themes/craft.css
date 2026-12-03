@@ -1,5 +1,5 @@
 /*
- * Quiet document theme: Craft
+ * Delu Pad document theme: Craft
  *
  * Each property shows its current value. Save edits to see them immediately.
  * See docs/THEMES.md for selectors and properties.
@@ -40,38 +40,38 @@
   --highlight-purple: #c49bffa6;
 
   /* Block backgrounds */
-  --background-light-gray: #f8f8f9;
-  --background-light-red: #feecef;
-  --background-light-orange: #fff7ec;
-  --background-light-yellow: #fffaec;
-  --background-light-green: #ecf8f4;
-  --background-light-blue: #ecf1fa;
-  --background-light-purple: #f2ecff;
-  --background-medium-gray: #f0f1f2;
-  --background-gray: #f0f1f2;
-  --background-medium-red: #fddadf;
-  --background-medium-orange: #ffefd9;
-  --background-medium-yellow: #fef5d9;
-  --background-medium-green: #d9f0e8;
-  --background-medium-blue: #d9e4f5;
-  --background-medium-purple: #e6d9ff;
+  --background-light-gray: #f6f5f2;
+  --background-light-red: #fce9e9;
+  --background-light-orange: #fdf4e5;
+  --background-light-yellow: #fdf7e5;
+  --background-light-green: #eaf5ed;
+  --background-light-blue: #eaeff4;
+  --background-light-purple: #f1e9f9;
+  --background-medium-gray: #efefec;
+  --background-gray: #efefec;
+  --background-medium-red: #fbd7d9;
+  --background-medium-orange: #fdecd3;
+  --background-medium-yellow: #fcf3d3;
+  --background-medium-green: #d7eee2;
+  --background-medium-blue: #d7e1ef;
+  --background-medium-purple: #e4d6f9;
 
   /* Callout fills */
-  --callout-light-gray: #f8f8f9;
-  --callout-light-red: #feecef;
-  --callout-light-orange: #fff7ec;
-  --callout-light-yellow: #fffaec;
-  --callout-light-green: #ecf8f4;
-  --callout-light-blue: #ecf1fa;
-  --callout-light-purple: #f2ecff;
-  --callout-medium-gray: #f0f1f2;
-  --callout-gray: #f0f1f2;
-  --callout-medium-red: #fddadf;
-  --callout-medium-orange: #ffefd9;
-  --callout-medium-yellow: #fef5d9;
-  --callout-medium-green: #d9f0e8;
-  --callout-medium-blue: #d9e4f5;
-  --callout-medium-purple: #e6d9ff;
+  --callout-light-gray: #f6f5f2;
+  --callout-light-red: #fce9e9;
+  --callout-light-orange: #fdf4e5;
+  --callout-light-yellow: #fdf7e5;
+  --callout-light-green: #eaf5ed;
+  --callout-light-blue: #eaeff4;
+  --callout-light-purple: #f1e9f9;
+  --callout-medium-gray: #efefec;
+  --callout-gray: #efefec;
+  --callout-medium-red: #fbd7d9;
+  --callout-medium-orange: #fdecd3;
+  --callout-medium-yellow: #fcf3d3;
+  --callout-medium-green: #d7eee2;
+  --callout-medium-blue: #d7e1ef;
+  --callout-medium-purple: #e4d6f9;
 
   /* Callout borders */
   --border-gray: #e0e0e0;
@@ -83,60 +83,60 @@
   --border-purple: #ddd6ff;
 
   /* Other document UI details (selection, hover, table tools, etc.) */
-  --token-text-caption: #737477;
-  --token-text-placeholder: #9c9fa0;
-  --token-block-placeholder: #1f222540;
-  --token-text-disabled: #1f22254d;
-  --token-text-code: #303335;
-  --token-primary-500: #3a85f7;
-  --token-primary-fill-1: #f0f5fe;
-  --token-bg-overlay: #f7f7f7;
-  --token-line-divider: #0000000f;
-  --token-line-border: #00000014;
-  --token-fill-hover: #0000000b;
-  --token-fill-hover-strong: #0000000f;
-  --token-fill-pressed: #00000017;
-  --token-fill-turninto-active: #e3edfd;
-  --token-block-hover: #3a85f714;
-  --token-block-selected: #3a85f724;
-  --token-handle-active: #0000000f;
-  --token-size-cell: #f7f7f7;
-  --token-size-cell-border: #eaebeb;
-  --token-size-cell-active: #9cc0fa;
-  --token-size-cell-disabled: #e3edfd;
+  --token-text-caption: #66615a;
+  --token-text-placeholder: #66615a;
+  --token-block-placeholder: #1c171247;
+  --token-text-disabled: #9c9890;
+  --token-text-code: #443f39;
+  --token-primary-500: #ede94e;
+  --token-primary-fill-1: #f9f7d9;
+  --token-bg-overlay: #f1eee7;
+  --token-line-divider: #dedad2;
+  --token-line-border: #dedad2;
+  --token-fill-hover: #e7e3dab3;
+  --token-fill-hover-strong: #e7e3da;
+  --token-fill-pressed: #dedad2;
+  --token-fill-turninto-active: #f6f2a8;
+  --token-block-hover: #ede94e14;
+  --token-block-selected: #ede94e24;
+  --token-handle-active: #e7e3da;
+  --token-size-cell: #f1eee7;
+  --token-size-cell-border: #dedad2;
+  --token-size-cell-active: #efe960;
+  --token-size-cell-disabled: #f6f2a8;
   --token-swatch-border: #00000014;
   --token-block-bg-area: #00000008;
   --token-shadow: #00000014;
-  --token-code-hover-ring: #3a85f759;
-  --token-pinned: #3a85f7;
-  --token-table-bar-hover: #dedfe0;
-  --token-table-bar-selected: #c6dafc;
+  --token-code-hover-ring: #ede94e59;
+  --token-pinned: #c9c510;
+  --token-table-bar-hover: #e7e3da;
+  --token-table-bar-selected: #f3ec76;
   --token-danger-bar: #ff6467;
   --token-danger-cell: #fef2f2;
   --token-danger: #e7000b;
-  --token-sidebar-text: #1f2225d9;
-  --token-sidebar-hover: #0000000b;
-  --token-sidebar-selected: #00000012;
-  --token-sidebar-section: #333739;
-  --token-button-border: #00000013;
-  --token-code-gutter-line: #e8e8e8;
-  --token-caption: #7e8287;
-  --token-menu-highlight: #3a85f7;
-  --token-popover-bg: #fafafa;
+  --token-sidebar-text: #1c1712;
+  --token-sidebar-hover: #e7e3da99;
+  --token-sidebar-selected: #e7e3da;
+  --token-sidebar-section: #66615a;
+  --token-button-border: #c2bdb4;
+  --token-code-gutter-line: #dedad2;
+  --token-caption: #66615a;
+  --token-menu-highlight: #ede94e;
+  --token-popover-bg: #fdfcf8;
 }
 
 .page {
-  background-color: #ffffff;
-  color: #1f2225;
+  background-color: #f9f6f1;
+  color: #1c1712;
   font-family: system-ui;
   font-size: 15px;
   line-height: 22px;
   max-width: 820px;
-  caret-color: #3a85f7;
+  caret-color: #1c1712;
 }
 
 ::selection {
-  background-color: #3a85f73d;
+  background-color: #f3ec76;
 }
 
 p {
@@ -251,19 +251,19 @@ em {
 }
 
 a {
-  color: #105592;
+  color: #545000;
   text-decoration: none;
   text-decoration-color: inherit;
 }
 
 a:hover {
-  color: #144571;
+  color: #1c1712;
 }
 
 code {
   color: inherit;
-  background-color: #f8f8f8;
-  border-color: #e2e3e3;
+  background-color: #f1eee7;
+  border-color: #dedad2;
   border-radius: 3px;
   padding-left: 4px;
 }
@@ -272,21 +272,21 @@ pre {
   font-family: ui-monospace;
   font-size: 13px;
   line-height: 20px;
-  color: #4c4d50;
-  background-color: #fbfbfb;
-  border-color: #eaebeb;
+  color: #443f39;
+  background-color: #f1eee7;
+  border-color: #dedad2;
   border-radius: 6px;
 }
 
 .line-numbers {
   display: block;
-  color: #c2c2c3;
-  background-color: #f8f8f8;
+  color: #9c9890;
+  background-color: #f1eee7;
 }
 
 blockquote {
   border-left-width: 4px;
-  border-left-color: #1f2225d1;
+  border-left-color: #c2bdb4;
   padding-left: 16px;
   color: inherit;
   font-style: normal;
@@ -307,34 +307,34 @@ ol li::marker {
 .task {
   width: 17px;
   border-radius: 5px;
-  border-color: #00000038;
+  border-color: #8c877e;
 }
 
 .task:checked {
-  background-color: #3a85f7;
+  background-color: #ede94e;
   color: #ffffff;
 }
 
 .task-done {
-  color: #1f222580;
+  color: #1c171280;
   text-decoration: line-through;
 }
 
 hr {
   border-top-style: dotted;
   border-top-width: 1.5px;
-  border-top-color: #1f222580;
+  border-top-color: #1c171280;
 }
 
 table {
   font-size: 14px;
   line-height: 20px;
-  border-color: #00000017;
+  border-color: #dedad2;
   border-radius: 0px;
 }
 
 th {
-  background-color: #f8f8f8;
+  background-color: #f1eee7;
 }
 
 .callout {
