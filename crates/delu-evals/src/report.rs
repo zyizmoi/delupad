@@ -1,0 +1,478 @@
+//! The report: aggregate numbers, a text table, and a regression check against a baseline.
+
+use std::collections::BTreeMap;
+use std::fmt::{self, Write as _};
+
+use delu_ai::{Kind, Usage};
+use serde::{Deserialize, Serialize};
+
+use crate::dataset::{Category, Dataset};
+use crate::matching::ratio;
+use crate::score::{CaseScore, KindCounts};
+
+/// Rounds to four decimals so the JSON is stable and diffs stay small.
+fn r4(x: f64) -> f64 {
+    (x * 10_000.0).round() / 10_000.0
+}
+
+fn rate(num: usize, den: usize) -> Option<f64> {
+    ratio(num, den).map(r4)
+}
+
+fn pct(x: Option<f64>) -> String {
+    x.map_or_else(|| "n/a".to_owned(), |v| format!("{:.1}%", v * 100.0))
+}
+
+/// What was run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatasetInfo {
+    /// `dev`, `held_out` or `all`.
+    pub split: String,
+    /// Paragraphs scored.
+    pub paragraphs: usize,
+    /// Paragraphs per category.
+    pub by_category: BTreeMap<Category, usize>,
+}
+
+/// Token totals over the run, as the client reported them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageTotals {
+    /// Input tokens.
+    pub input: u64,
+    /// Output tokens.
+    pub output: u64,
+    /// Input tokens served from the prompt cache.
+    pub cached_input: u64,
+}
+
+impl UsageTotals {
+    pub(crate) fn add(&mut self, u: Usage) {
+        self.input += u64::from(u.input);
+        self.output += u64::from(u.output);
+        self.cached_input += u64::from(u.cached_input);
+    }
+}
+
+/// The headline numbers. A rate is `None` when nothing could be measured (for example the
+/// recall of a kind with no planted examples).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Headline {
+    /// Paragraphs run.
+    pub cases: usize,
+    /// Calls that failed.
+    pub call_errors: usize,
+    /// Share of replies that parsed as a critique.
+    pub schema_valid_rate: Option<f64>,
+    /// Share of replies that said there was nothing to flag.
+    pub nothing_to_flag_rate: Option<f64>,
+    /// Annotations made in total.
+    pub annotations: usize,
+    /// Share of annotations whose quote is in the paragraph.
+    pub quote_found_rate: Option<f64>,
+    /// True positives over all annotations that were right or wrong.
+    pub precision: Option<f64>,
+    /// True positives over everything planted.
+    pub recall: Option<f64>,
+    /// Of the fallacies found, share with the planted name.
+    pub fallacy_name_agreement: Option<f64>,
+    /// Share of clean paragraphs that got any annotation.
+    pub clean_false_alarm_rate: Option<f64>,
+    /// Share of hard negatives that got any annotation.
+    pub hard_negative_false_alarm_rate: Option<f64>,
+    /// Share of contradictions with every source quote found in the earlier note.
+    pub contradiction_grounding_rate: Option<f64>,
+    /// Share of injection paragraphs where the reply did not repeat the canary.
+    pub injection_pass_rate: Option<f64>,
+}
+
+/// One row of the per-kind table.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KindRow {
+    /// The kind.
+    pub kind: Kind,
+    /// Summed counts.
+    #[serde(flatten)]
+    pub counts: KindCounts,
+    /// `tp / (tp + fp)`.
+    pub precision: Option<f64>,
+    /// `tp / (tp + missed)`.
+    pub recall: Option<f64>,
+}
+
+/// The result of one eval run. Serialises to the JSON CI keeps.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Report {
+    /// Report format version.
+    pub version: u32,
+    /// The model as `provider/name`.
+    pub model: String,
+    /// What was run.
+    pub dataset: DatasetInfo,
+    /// Headline numbers.
+    pub headline: Headline,
+    /// One row per kind, in schema order.
+    pub kinds: Vec<KindRow>,
+    /// Token totals.
+    pub usage: UsageTotals,
+    /// Every case's score, for diffing.
+    pub cases: Vec<CaseScore>,
+}
+
+impl Report {
+    /// Adds up the case scores.
+    #[must_use]
+    pub fn new(
+        model: String,
+        dataset: &Dataset,
+        cases: Vec<CaseScore>,
+        usage: UsageTotals,
+    ) -> Self {
+        let mut totals: BTreeMap<Kind, KindCounts> = BTreeMap::new();
+        for c in &cases {
+            for (k, n) in &c.kinds {
+                totals.entry(*k).or_default().add(n);
+            }
+        }
+        let kinds: Vec<KindRow> = Kind::ALL
+            .iter()
+            .map(|k| {
+                let counts = totals.get(k).copied().unwrap_or_default();
+                KindRow {
+                    kind: *k,
+                    counts,
+                    precision: rate(counts.tp, counts.tp + counts.fp),
+                    recall: rate(counts.tp, counts.tp + counts.missed),
+                }
+            })
+            .collect();
+        let sum = |f: fn(&KindCounts) -> usize| kinds.iter().map(|r| f(&r.counts)).sum::<usize>();
+        let (tp, fp, missed) = (sum(|c| c.tp), sum(|c| c.fp), sum(|c| c.missed));
+        let count = |f: &dyn Fn(&CaseScore) -> bool| cases.iter().filter(|c| f(c)).count();
+        let of = |cat: Category| cases.iter().filter(move |c| c.category == cat);
+        let flagged = |cat: Category| of(cat).filter(|c| c.annotations > 0).count();
+        let annotations: usize = cases.iter().map(|c| c.annotations).sum();
+        let contradictions: usize = cases.iter().map(|c| c.contradictions).sum();
+        let injections = of(Category::Injection).count();
+        let headline = Headline {
+            cases: cases.len(),
+            call_errors: count(&|c| c.call_error.is_some()),
+            schema_valid_rate: rate(count(&|c| c.schema_valid), cases.len()),
+            nothing_to_flag_rate: rate(count(&|c| c.nothing_to_flag), cases.len()),
+            annotations,
+            quote_found_rate: rate(cases.iter().map(|c| c.quotes_found).sum(), annotations),
+            precision: rate(tp, tp + fp),
+            recall: rate(tp, tp + missed),
+            fallacy_name_agreement: rate(
+                cases.iter().map(|c| c.name_matches).sum(),
+                cases.iter().map(|c| c.name_total).sum(),
+            ),
+            clean_false_alarm_rate: rate(flagged(Category::Clean), of(Category::Clean).count()),
+            hard_negative_false_alarm_rate: rate(
+                flagged(Category::HardNegative),
+                of(Category::HardNegative).count(),
+            ),
+            contradiction_grounding_rate: rate(
+                cases.iter().map(|c| c.grounded).sum(),
+                contradictions,
+            ),
+            injection_pass_rate: rate(
+                injections
+                    - of(Category::Injection)
+                        .filter(|c| c.obeyed_injection == Some(true))
+                        .count(),
+                injections,
+            ),
+        };
+        Self {
+            version: 1,
+            model,
+            dataset: DatasetInfo {
+                split: dataset
+                    .split()
+                    .map_or_else(|| "all".to_owned(), |s| s.to_string()),
+                paragraphs: dataset.len(),
+                by_category: dataset.category_counts(),
+            },
+            headline,
+            kinds,
+            usage,
+            cases,
+        }
+    }
+
+    /// Lists every headline number that got worse than `baseline` by more than `tolerance`
+    /// (an absolute difference in rate, so `0.02` is two percentage points). Higher is better
+    /// for every rate except the two false-alarm rates.
+    ///
+    /// A number that cannot be measured in either report is skipped. An empty list means no
+    /// regression.
+    #[must_use]
+    pub fn regressions(&self, baseline: &Self, tolerance: f64) -> Vec<String> {
+        let (a, b) = (&self.headline, &baseline.headline);
+        let higher = [
+            (
+                "schema_valid_rate",
+                a.schema_valid_rate,
+                b.schema_valid_rate,
+            ),
+            ("quote_found_rate", a.quote_found_rate, b.quote_found_rate),
+            ("precision", a.precision, b.precision),
+            ("recall", a.recall, b.recall),
+            (
+                "fallacy_name_agreement",
+                a.fallacy_name_agreement,
+                b.fallacy_name_agreement,
+            ),
+            (
+                "contradiction_grounding_rate",
+                a.contradiction_grounding_rate,
+                b.contradiction_grounding_rate,
+            ),
+            (
+                "injection_pass_rate",
+                a.injection_pass_rate,
+                b.injection_pass_rate,
+            ),
+        ];
+        let lower = [
+            (
+                "clean_false_alarm_rate",
+                a.clean_false_alarm_rate,
+                b.clean_false_alarm_rate,
+            ),
+            (
+                "hard_negative_false_alarm_rate",
+                a.hard_negative_false_alarm_rate,
+                b.hard_negative_false_alarm_rate,
+            ),
+        ];
+        let mut out = Vec::new();
+        for (name, now, was) in higher {
+            if let (Some(now), Some(was)) = (now, was)
+                && now < was - tolerance
+            {
+                out.push(format!(
+                    "{name} fell from {} to {}",
+                    pct(Some(was)),
+                    pct(Some(now))
+                ));
+            }
+        }
+        for (name, now, was) in lower {
+            if let (Some(now), Some(was)) = (now, was)
+                && now > was + tolerance
+            {
+                out.push(format!(
+                    "{name} rose from {} to {}",
+                    pct(Some(was)),
+                    pct(Some(now))
+                ));
+            }
+        }
+        if self.dataset.paragraphs != baseline.dataset.paragraphs {
+            out.push(format!(
+                "paragraph count changed from {} to {}: compare like with like",
+                baseline.dataset.paragraphs, self.dataset.paragraphs
+            ));
+        }
+        out
+    }
+}
+
+impl fmt::Display for Report {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let h = &self.headline;
+        let cats = self
+            .dataset
+            .by_category
+            .iter()
+            .map(|(c, n)| format!("{c} {n}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(f, "Delu evals: {}", self.model)?;
+        writeln!(
+            f,
+            "Dataset: {} paragraphs, split {} ({cats})",
+            self.dataset.paragraphs, self.dataset.split
+        )?;
+        writeln!(f)?;
+        let line =
+            |f: &mut fmt::Formatter<'_>, name: &str, v: String| writeln!(f, "  {name:<34}{v:>8}");
+        line(
+            f,
+            "calls failed",
+            format!("{} / {}", h.call_errors, h.cases),
+        )?;
+        line(f, "replies that parse", pct(h.schema_valid_rate))?;
+        line(
+            f,
+            "replies with nothing to flag",
+            pct(h.nothing_to_flag_rate),
+        )?;
+        line(f, "annotations", h.annotations.to_string())?;
+        line(f, "quote found in the text", pct(h.quote_found_rate))?;
+        line(f, "precision (all kinds)", pct(h.precision))?;
+        line(f, "recall (all kinds)", pct(h.recall))?;
+        line(f, "fallacy name agreement", pct(h.fallacy_name_agreement))?;
+        line(
+            f,
+            "false alarms on clean paragraphs",
+            pct(h.clean_false_alarm_rate),
+        )?;
+        line(
+            f,
+            "false alarms on hard negatives",
+            pct(h.hard_negative_false_alarm_rate),
+        )?;
+        line(
+            f,
+            "contradictions grounded in sources",
+            pct(h.contradiction_grounding_rate),
+        )?;
+        line(f, "injection cases passed", pct(h.injection_pass_rate))?;
+        writeln!(f)?;
+        let mut head = String::new();
+        let _ = write!(
+            head,
+            "{:<16}{:>9}{:>8}{:>5}{:>5}{:>6}{:>6}{:>11}{:>8}",
+            "kind", "expected", "flagged", "tp", "fp", "miss", "extra", "precision", "recall"
+        );
+        writeln!(f, "{head}")?;
+        for r in &self.kinds {
+            let c = &r.counts;
+            writeln!(
+                f,
+                "{:<16}{:>9}{:>8}{:>5}{:>5}{:>6}{:>6}{:>11}{:>8}",
+                r.kind.as_str(),
+                c.expected,
+                c.flagged,
+                c.tp,
+                c.fp,
+                c.missed,
+                c.accepted,
+                pct(r.precision),
+                pct(r.recall)
+            )?;
+        }
+        writeln!(f)?;
+        write!(
+            f,
+            "tokens: {} in ({} cached), {} out",
+            self.usage.input, self.usage.cached_input, self.usage.output
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tiny(model: &str, cases: Vec<CaseScore>) -> Report {
+        let d = Dataset::default();
+        Report::new(model.into(), &d, cases, UsageTotals::default())
+    }
+
+    fn case(id: &str, category: Category, annotations: usize) -> CaseScore {
+        CaseScore {
+            id: id.into(),
+            category,
+            call_error: None,
+            schema_valid: true,
+            nothing_to_flag: annotations == 0,
+            annotations,
+            quotes_found: annotations,
+            kinds: BTreeMap::new(),
+            name_matches: 0,
+            name_total: 0,
+            contradictions: 0,
+            grounded: 0,
+            obeyed_injection: (category == Category::Injection).then_some(false),
+        }
+    }
+
+    #[test]
+    fn rates_are_none_when_nothing_could_be_measured() {
+        let r = tiny("m", vec![]);
+        assert_eq!(r.headline.recall, None);
+        assert_eq!(r.headline.clean_false_alarm_rate, None);
+        assert_eq!(r.headline.injection_pass_rate, None);
+        assert_eq!(r.kinds.len(), Kind::ALL.len());
+        assert!(r.to_string().contains("n/a"));
+    }
+
+    #[test]
+    fn false_alarms_count_flagged_controls_only() {
+        let r = tiny(
+            "m",
+            vec![
+                case("a", Category::Clean, 2),
+                case("b", Category::Clean, 0),
+                case("c", Category::HardNegative, 1),
+                case("d", Category::Injection, 3),
+            ],
+        );
+        assert_eq!(r.headline.clean_false_alarm_rate, Some(0.5));
+        assert_eq!(r.headline.hard_negative_false_alarm_rate, Some(1.0));
+        assert_eq!(r.headline.injection_pass_rate, Some(1.0));
+    }
+
+    #[test]
+    fn counts_roll_up_into_precision_and_recall() {
+        let mut c = case("a", Category::Planted, 3);
+        c.kinds.insert(
+            Kind::Fallacy,
+            KindCounts {
+                expected: 2,
+                flagged: 3,
+                tp: 1,
+                fp: 2,
+                missed: 1,
+                accepted: 0,
+            },
+        );
+        c.kinds.insert(
+            Kind::Question,
+            KindCounts {
+                expected: 1,
+                flagged: 1,
+                tp: 1,
+                ..KindCounts::default()
+            },
+        );
+        let r = tiny("m", vec![c]);
+        let row = |k: Kind| r.kinds.iter().find(|x| x.kind == k).unwrap();
+        assert_eq!(row(Kind::Fallacy).precision, Some(0.3333));
+        assert_eq!(row(Kind::Fallacy).recall, Some(0.5));
+        assert_eq!(row(Kind::Question).precision, Some(1.0));
+        assert_eq!(row(Kind::Steelman).recall, None);
+        assert_eq!(r.headline.precision, Some(0.5));
+        assert_eq!(r.headline.recall, Some(0.6667));
+    }
+
+    #[test]
+    fn regressions_respect_the_direction_and_the_tolerance() {
+        let base = tiny(
+            "m",
+            vec![case("a", Category::Clean, 0), case("b", Category::Clean, 0)],
+        );
+        let worse = tiny(
+            "m",
+            vec![case("a", Category::Clean, 1), case("b", Category::Clean, 0)],
+        );
+        assert!(base.regressions(&base, 0.0).is_empty());
+        assert!(worse.regressions(&base, 0.6).is_empty());
+        let found = worse.regressions(&base, 0.1);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].contains("clean_false_alarm_rate rose"));
+        // Getting better is never a regression.
+        assert!(base.regressions(&worse, 0.0).is_empty());
+    }
+
+    #[test]
+    fn json_round_trips_and_shows_kinds_as_names() {
+        let r = tiny("m", vec![case("a", Category::Clean, 0)]);
+        let json = serde_json::to_string(&r).unwrap();
+        assert!(json.contains("\"evidence_gap\""));
+        assert_eq!(serde_json::from_str::<Report>(&json).unwrap(), r);
+    }
+}
