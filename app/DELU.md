@@ -60,3 +60,12 @@ Time: 2 m 50 s from a cold target dir; wasm is 26.6 MB (26,640,927 bytes) after 
 ### Web debug API (wasm32 only)
 
 `window.__delu`: `state()` (JSON: note, status, notes with id/kind/state/quote/thread/rect, undo, fewer), `checkMe()`, `open(title)`, `act(id, action, body?)` with action one of `accept`, `dismiss`, `pin`, `undo`, `select`, `reply` (body is the reply), `fewer`, `keep`, `focus` (body `on` or `off`).
+
+## AI harness
+
+AI calls go through one module, `packages/ai-harness` (Vercel AI SDK, built by `bun run build.ts` into `dist/ai-harness.iife.js`). The app still uses `MockLlm` by default; no keys are stored or read from the environment.
+
+- Contract: `packages/ai-harness/README.md`. Rust side: `delu_ai::{encode_harness_request, decode_harness_response, HarnessTransport, HarnessClient}`.
+- Web: `web/build.sh` builds the bundle (needs bun; skipped with a warning without it) to `<out>/ai-harness.js`, loaded by `web/index.html`. `src/delu_reader/web_harness.rs` (wasm32) implements `HarnessTransport` over `deluAiHarness.run`. Only Anthropic, OpenAI and OpenRouter work in the browser.
+- Native: `crates/delu-js-host` (QuickJS) runs the same bundle; `delu-native::chatgpt_auth` and `LoopbackRedirect` handle the ChatGPT sign-in.
+- Checks: `cd packages/ai-harness && bun test`; `cargo test -p delu-js-host` runs the real bundle.
