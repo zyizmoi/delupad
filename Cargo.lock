@@ -466,6 +466,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "delu-evals"
+version = "0.1.0"
+dependencies = [
+ "delu-ai",
+ "futures",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "delu-md"
 version = "0.1.0"
 dependencies = [
