@@ -1317,8 +1317,8 @@ impl Editor {
                 div()
                     .relative()
                     .group("doc-header")
-                    .pt(px(if crate::settings::feishu() { 48. } else { 52. }))
-                    .pb(px(if crate::settings::feishu() { 22. } else { 24. }))
+                    .pt(px(if crate::settings::feishu() { 32. } else { 52. }))
+                    .pb(px(if crate::settings::feishu() { 26. } else { 24. }))
                     .children(self.header_entries(cx))
                     .child(
                         div()
@@ -1327,6 +1327,7 @@ impl Editor {
                             .children(self.doc_icon_el(cx))
                             .child(div().flex_1().min_w_0().child(r.text_el(TITLE, &self.core.doc.title, spec, Align::Left, Some(crate::settings::text("请输入标题").into())))),
                     )
+                    .children(self.props_row())
                     .into_any_element()
             }
             Item::Block { path, gap } => {

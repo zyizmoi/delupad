@@ -204,7 +204,7 @@ pub struct BlockMetrics {
 pub fn heading_metrics(level: u8) -> BlockMetrics {
     let (size, lh, mt, mb) = match level {
         1 => (28.0, 34.0, 36.0, 10.0),
-        2 => (24.0, 30.0, 32.0, 8.0),
+        2 => (24.0, 29.0, 31.0, 16.0),
         3 => (20.0, 27.0, 24.0, 6.0),
         4 => (18.0, 25.0, 20.0, 6.0),
         5 => (16.0, 23.0, 16.0, 4.0),

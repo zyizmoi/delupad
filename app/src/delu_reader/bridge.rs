@@ -225,6 +225,16 @@ impl Bridge {
         Ok(drive(self.session.reply(&self.ws, &vp, id, body, now)).ok_or(BridgeError::NotReady)??)
     }
 
+    /// When the reader reads by itself.
+    pub(crate) fn mode(&self) -> delu_ai::Mode { self.session.settings().mode }
+
+    /// Changes when the reader reads by itself.
+    pub(crate) fn set_mode(&mut self, mode: delu_ai::Mode) {
+        let mut s = self.session.settings().clone();
+        s.mode = mode;
+        self.session.set_settings(s);
+    }
+
     /// "Fewer like this": turns `kind` off in the reader's settings.
     pub(crate) fn disable_kind(&mut self, kind: Kind) {
         let Some(k) = delu_kind(kind) else { return };
