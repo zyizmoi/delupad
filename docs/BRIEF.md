@@ -12,7 +12,7 @@ Delu Pad is a fast native app for notes and long-form writing. It has Notion-sty
 
 | | |
 |---|---|
-| **Platforms** | macOS, Windows and Linux desktops, the same app in a web browser, and an Android companion app. iOS is not planned, but nothing in the core rules it out |
+| **Platforms** | macOS, Windows and Linux desktops, the same app in a web browser, and Android. Phones and tablets get the full app, not a companion: first the web build in a mobile browser (installable), then a native Android build. iOS is not planned as a native app, but the web build runs there |
 | **Who it's for** | People who write to think: essayists, researchers, students, engineers with a notes habit |
 | **The job** | Get the words down, then get challenged on them |
 | **Promise 1** | Starts in under 400 ms, stays light on memory, uses no CPU when idle (targets in §7) |
@@ -50,8 +50,8 @@ flowchart TB
   subgraph WB["Web (same GPUI app as WebAssembly)"]
     WUI["Browser tab: WebGPU or WebGL2 canvas"]
   end
-  subgraph M["Mobile companions"]
-    MUI["Android companion:<br/>Jetpack Compose (phase 5)"]
+  subgraph M["Phones and tablets"]
+    MUI["Same GPUI app:<br/>web build on mobile, then native Android (phase 5)"]
   end
   subgraph C["delu-core (Rust, no UI code)"]
     V["Vault: read and write .md"]
@@ -145,7 +145,7 @@ Versions as of Dec 2026. Pin exact versions (`=x.y.z`) on everything before 1.0.
 | Model list | Bundled `models.dev` snapshot (about 60 KB after trimming) + each provider's live `/models` | Model picker, with prices for the budget meter | Refresh in the background |
 | Embeddings | `model2vec-rs` 0.5.1 + `potion-base-8M` (about 30 MB) | Turn text into vectors on device, to find earlier notes that might conflict | Downloaded once, when the user turns it on |
 | Vector search | Flat int8 table, brute-force cosine | 50k chunks take about 13 MB, so no index is needed | |
-| Mobile bridge (phase 5) | `uniffi` 0.33 (MPL-2.0) | Generate Kotlin bindings so the Android app calls `delu-core` | Before 1.0 |
+| Android platform layer (phase 5) | GPUI on Android: our own thin platform crate, or the community `gpui-mobile` port (AGPL-3.0, so a licence decision) | Run the same GPUI app natively on Android | Zed has no Android backend; upstream PR #61057 was closed. See [research-delta-mobile.md](research/research-delta-mobile.md) |
 | Git sync | `git2` 0.21.0 (MIT/Apache-2.0) with vendored libgit2 and OpenSSL | Built-in commit, pull and push to any remote, the same code on desktop and Android | The pure-Rust `gix` 0.91 still lists push as not done. libgit2 is GPLv2 with a linking exception, which allows use in an MIT app. Use HTTPS with a token in the keychain; skip SSH on mobile at first |
 | Packaging | `cargo-bundle` or Quiet's scripts for a signed, notarised macOS `.dmg`; a signed MSIX or installer on Windows (winget too); AppImage and Flatpak (Flathub) on Linux; Android APK on F-Droid and Google Play | Install and update | Flatpak sandboxing needs portal access to the notes folder |
 
@@ -211,7 +211,7 @@ delu-pad/
 │   ├── delu-sync/       built-in git sync, conflict handling
 │   ├── delu-ports/      traits for vault, secrets, http, clock, spawner
 │   └── delu-ffi/        UniFFI bindings (phase 5)
-├── android/             Jetpack Compose companion (phase 5)
+├── android/             Android packaging for the GPUI app (phase 5)
 ├── scripts/             web-dev.sh, web-build.sh, check-native.sh
 ├── evals/               test set of paragraphs for scoring critiques
 ├── design/              mockups and design notes
@@ -454,7 +454,7 @@ The full rationale and colour tokens are in [design/design-notes.md](../design/d
 | Argue back | R | Opens a reply thread |
 | Pin | P | Keeps it visible |
 
-On mobile: swipe right for fair point, left to dismiss, and a bottom sheet for the thread.
+On phones: swipe right for fair point, left to dismiss, and a bottom sheet for the thread. The full phone and tablet design is in [design/mockup-mobile.html](../design/mockup-mobile.html) and design-notes.md §11.
 
 **Cheap to draw:** opaque surfaces, no blur, no gradients, no looping animation, one shadow style. GPUI draws solid and wavy underlines natively. Dashed, dotted and double underlines need a small custom paint pass.
 
@@ -510,12 +510,12 @@ gantt
 | **2. Your annotations** | Highlights, margin notes, sidecar files, re-anchoring, detached list | Annotations stay attached after edits made in Obsidian |
 | **3. Second reader** | Keys in the OS keychain, provider picker, triggers, gates, budget, the five non-contradiction kinds from §5.3, Fair point / Dismiss / Argue back / Pin, eval set | Eval precision ≥ 70 %, dismissal rate < 50 % in your own use |
 | **4. Contradictions** | Local embeddings, "contradicts your note from 14 March", meaning-based dedupe, weekly "what changed in my thinking" view | Finds planted contradictions in the eval set |
-| **5. Git sync + Android** | Built-in git sync on desktop and Android. Android companion in Jetpack Compose over `delu-core`: read, capture, review and answer margin notes, light editing, keys in Android Keystore | Your real vault syncs between your desktop and your Android phone |
+| **5. Git sync + Android** | Built-in git sync on desktop and Android. The full app on phones and tablets: responsive layouts and touch first in the web build, then the same GPUI app natively on Android, keys in Android Keystore | Your real vault syncs between your desktop and your Android phone |
 | **6. Later** | Delu Sync (§4.4), idea graph (maybe relate), "I used to think X, now Y" chains, "what rests on this premise?", argument maps, a CLI and an MCP server (Model Context Protocol) for AI agents | |
 
-**Parity.** All logic lives in `delu-core`, so each mobile app is only UI. `docs/parity.md` lists every feature with its status on macOS, Windows, Linux, web and Android. A feature isn't done until each platform either has it or has an issue filed for it.
+**Parity.** All logic lives in `delu-core`, and every platform runs the same GPUI UI with responsive layouts. `docs/parity.md` lists every feature with its status on macOS, Windows, Linux, web and Android. A feature isn't done until each platform either has it or has an issue filed for it.
 
-**Android UI:** native Jetpack Compose with the system text fields, because GPUI has no official Android support. If Quiet's mobile port reaches Android and matures, revisit sharing the desktop UI, but not before phase 6.
+**Android UI (changed 4 Dec 2026):** the companion app is scrapped. Android runs the same GPUI app with the phone and tablet layouts from the mobile design. Until a native Android platform layer exists, Android users get the full app as the installable web build.
 
 ---
 
@@ -549,7 +549,7 @@ gantt
 | Web engine on desktop? | No. GPUI is a hard rule |
 | License | Open source, MIT |
 | Platforms | macOS, Windows, Linux, web (GPUI compiled to WebAssembly, as Zed did for Delta) and Android. iOS is not planned |
-| Mobile | Android companion, with feature parity with desktop as the aim |
+| Mobile | The full app on phones and tablets (changed 4 Dec 2026; the companion is scrapped): web build first, then native Android with GPUI |
 | Where annotations live | In the vault (`.delu/`). Platform-agnostic formats are a core principle |
 | Sync | Works with any external tool, plus optional built-in git. A cloud option (Delu Sync) is specced for later, with no account required |
 | Languages at launch | English only |
