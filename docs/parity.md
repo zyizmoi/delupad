@@ -8,7 +8,7 @@ Status values:
 - `inherited`: comes from the Quiet.md fork; not yet built or checked on this platform by us.
 - `in progress`, `planned`, `n/a`.
 
-During development only the web build is viewed; the macOS app is compiled, never launched. Windows and Linux builds of `app/` are not in CI yet, so they stay `inherited` until they are.
+During development only the web build is viewed; the macOS app is compiled, never launched. CI compiles `app/` on macOS, Windows and Linux and builds the web demo (the `app (…)` jobs in `.github/workflows/ci.yml`); nobody has run the app on Windows or Linux yet.
 
 Phases are from [BRIEF §8](BRIEF.md#8-roadmap). Last updated 4 Dec 2026.
 
