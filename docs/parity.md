@@ -20,7 +20,7 @@ Phases are from [BRIEF §8](BRIEF.md#8-roadmap). Last updated 4 Dec 2026.
 | Backlinks | 1 | built | inherited | inherited | built | planned |
 | Search | 1 | built | inherited | inherited | built | planned |
 | Command palette (⌘K) | 1 | built | inherited | inherited | built | planned |
-| Themes (paper and ink, dark) | 1 | built | inherited | inherited | verified | planned |
+| Themes (paper and ink, dark) | 1 | built | inherited | inherited | partly matched (see docs/design-parity.md) | planned |
 | Byte-identical saves | 1 | verified (tests) | verified (core tests) | verified (core tests) | built | planned |
 | Highlights | 2 | planned | planned | planned | planned | planned |
 | Margin notes | 2 | built | inherited | inherited | verified | planned |
