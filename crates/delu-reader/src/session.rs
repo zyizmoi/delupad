@@ -536,8 +536,19 @@ impl<L: LlmClient> ReaderSession<L> {
         self.sync_key(ws, &path)?;
         let located = self.locate_all(ws, &path, &validated);
         let mut made: Vec<AnnotationId> = Vec::new();
+        // No two notes on the same quote: a second read of the same text adds nothing.
+        let mut quoted: std::collections::BTreeSet<String> = ws
+            .annotations(&path)
+            .await?
+            .iter()
+            .filter(|a| a.kind.is_ai())
+            .map(|a| a.anchor.exact.trim().to_owned())
+            .collect();
         for (va, range) in validated.iter().zip(located) {
             let Some(range) = range else { continue };
+            if !quoted.insert(va.quote.trim().to_owned()) {
+                continue;
+            }
             let new = to_new_annotation(va, &self.model, range);
             let id = ws.add_annotation(&path, new).await?;
             self.meta.insert(
