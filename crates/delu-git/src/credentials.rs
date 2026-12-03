@@ -1,0 +1,291 @@
+//! Credentials for the remote: an access token or SSH key from the [`SecretStore`], or the SSH
+//! agent. Nothing is read from the environment or written to disk here.
+
+use delu_ports::{SecretStore, SecretValue};
+use git2::{Cred, CredentialType, ErrorClass, ErrorCode};
+
+use crate::Error;
+
+/// The user name sent with an access token when the remote does not name one. GitHub, GitLab,
+/// Gitea and Forgejo accept any user name with a token.
+const TOKEN_USER: &str = "git";
+
+/// What the app may offer the remote.
+///
+/// ```
+/// use delu_git::Credentials;
+/// use delu_ports::SecretValue;
+///
+/// let c = Credentials::agent().with_token("git", SecretValue::new("ghp_example"));
+/// assert!(!format!("{c:?}").contains("ghp_example"));
+/// ```
+#[derive(Clone, Default)]
+pub struct Credentials {
+    user: Option<String>,
+    token: Option<SecretValue>,
+    private_key: Option<SecretValue>,
+    agent: bool,
+}
+
+impl std::fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Credentials")
+            .field("user", &self.user)
+            .field("token", &self.token.as_ref().map(|_| "<redacted>"))
+            .field(
+                "private_key",
+                &self.private_key.as_ref().map(|_| "<redacted>"),
+            )
+            .field("agent", &self.agent)
+            .finish()
+    }
+}
+
+/// The key a remote's access token is stored under in the [`SecretStore`].
+///
+/// ```
+/// assert_eq!(delu_git::token_secret_key("https://github.com/me/notes.git"), "git-token:github.com");
+/// ```
+pub fn token_secret_key(remote_url: &str) -> String {
+    format!("git-token:{}", host_of(remote_url))
+}
+
+/// The key a remote's SSH private key (PEM text) is stored under in the [`SecretStore`].
+///
+/// ```
+/// assert_eq!(delu_git::ssh_key_secret_key("git@github.com:me/notes.git"), "git-ssh-key:github.com");
+/// ```
+pub fn ssh_key_secret_key(remote_url: &str) -> String {
+    format!("git-ssh-key:{}", host_of(remote_url))
+}
+
+/// The host of a remote address: `https://host/path`, `ssh://user@host:port/path` or
+/// `user@host:path`. Empty if there is none (a local path).
+pub(crate) fn host_of(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let authority = if url.contains("://") {
+        rest.split('/').next().unwrap_or_default()
+    } else if let Some((host_part, _)) = rest.split_once(':') {
+        host_part
+    } else {
+        return String::new();
+    };
+    let host = authority.rsplit('@').next().unwrap_or_default();
+    host.split(':')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
+impl Credentials {
+    /// Offer only the SSH agent (the usual setup for `git@host:` remotes). Local paths need
+    /// nothing.
+    pub fn agent() -> Self {
+        Self {
+            agent: true,
+            ..Self::default()
+        }
+    }
+
+    /// Offer nothing (local remotes and tests).
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    /// Adds an access token for HTTPS remotes, sent with `user` (empty for the default).
+    #[must_use]
+    pub fn with_token(mut self, user: &str, token: SecretValue) -> Self {
+        self.user = Some(user.to_owned()).filter(|u| !u.is_empty());
+        self.token = Some(token);
+        self
+    }
+
+    /// Adds an SSH private key (PEM text, no passphrase) for SSH remotes.
+    #[must_use]
+    pub fn with_private_key(mut self, pem: SecretValue) -> Self {
+        self.private_key = Some(pem);
+        self
+    }
+
+    /// Reads what is saved for `remote_url`: the token and the SSH key (both optional), and
+    /// always the SSH agent.
+    ///
+    /// # Errors
+    /// [`Error::Secret`] if the store fails (a missing secret is not a failure).
+    pub async fn from_store(
+        store: &impl SecretStore,
+        remote_url: &str,
+        user: &str,
+    ) -> Result<Self, Error> {
+        let mut c = Self::agent();
+        if let Some(token) = store.get(&token_secret_key(remote_url)).await? {
+            c = c.with_token(user, token);
+        }
+        if let Some(key) = store.get(&ssh_key_secret_key(remote_url)).await? {
+            c = c.with_private_key(key);
+        }
+        Ok(c)
+    }
+
+    /// True if there is any way to sign in.
+    pub fn can_sign_in(&self) -> bool {
+        self.agent || self.token.is_some() || self.private_key.is_some()
+    }
+
+    pub(crate) fn plan(&self) -> Plan<'_> {
+        Plan {
+            creds: self,
+            tried: Vec::new(),
+        }
+    }
+}
+
+/// One kind of credential.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Offer {
+    User,
+    Key,
+    Agent,
+    Token,
+}
+
+/// Hands out each kind of credential at most once per operation, so a wrong token ends in an
+/// error and not an endless retry loop.
+pub(crate) struct Plan<'a> {
+    creds: &'a Credentials,
+    tried: Vec<Offer>,
+}
+
+impl Plan<'_> {
+    /// True the first time each `offer` is asked for, and records it.
+    fn first(&mut self, offer: Offer) -> bool {
+        let fresh = !self.tried.contains(&offer);
+        if fresh {
+            self.tried.push(offer);
+        }
+        fresh
+    }
+
+    pub(crate) fn next(
+        &mut self,
+        url_user: Option<&str>,
+        allowed: CredentialType,
+    ) -> Result<Cred, git2::Error> {
+        let user = url_user.unwrap_or(TOKEN_USER);
+        if allowed.contains(CredentialType::USERNAME) && self.first(Offer::User) {
+            return Cred::username(user);
+        }
+        if allowed.contains(CredentialType::SSH_KEY) {
+            if let Some(pem) = self.creds.private_key.as_ref()
+                && self.first(Offer::Key)
+            {
+                return Cred::ssh_key_from_memory(user, None, pem.expose(), None);
+            }
+            if self.creds.agent && self.first(Offer::Agent) {
+                return Cred::ssh_key_from_agent(user);
+            }
+        }
+        if allowed.contains(CredentialType::USER_PASS_PLAINTEXT)
+            && let Some(token) = &self.creds.token
+            && self.first(Offer::Token)
+        {
+            let name = self
+                .creds
+                .user
+                .as_deref()
+                .or(url_user)
+                .unwrap_or(TOKEN_USER);
+            return Cred::userpass_plaintext(name, token.expose());
+        }
+        Err(git2::Error::new(
+            ErrorCode::Auth,
+            ErrorClass::Net,
+            "no more credentials to offer",
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hosts_of_the_common_address_forms() {
+        for (url, host) in [
+            ("https://github.com/me/notes.git", "github.com"),
+            (
+                "https://me:pw@Git.Example.org:8443/me/notes",
+                "git.example.org",
+            ),
+            (
+                "ssh://git@forge.example.net:2222/me/notes.git",
+                "forge.example.net",
+            ),
+            ("git@github.com:me/notes.git", "github.com"),
+            ("/srv/git/notes.git", ""),
+            ("../notes.git", ""),
+            ("", ""),
+        ] {
+            assert_eq!(host_of(url), host, "{url}");
+        }
+    }
+
+    #[test]
+    fn secret_keys_name_the_host() {
+        assert_eq!(
+            token_secret_key("https://GitHub.com/a/b"),
+            "git-token:github.com"
+        );
+        assert_eq!(
+            ssh_key_secret_key("git@codeberg.org:a/b"),
+            "git-ssh-key:codeberg.org"
+        );
+    }
+
+    #[test]
+    fn a_token_is_offered_once_then_the_plan_gives_up() {
+        let c = Credentials::none().with_token("me", SecretValue::new("t0ken"));
+        let mut plan = c.plan();
+        assert!(plan.next(None, CredentialType::USER_PASS_PLAINTEXT).is_ok());
+        let Err(err) = plan.next(None, CredentialType::USER_PASS_PLAINTEXT) else {
+            panic!("a token must be offered only once");
+        };
+        assert_eq!(err.code(), ErrorCode::Auth);
+    }
+
+    #[test]
+    fn nothing_to_offer_is_an_auth_error() {
+        let none = Credentials::none();
+        let mut plan = none.plan();
+        assert!(
+            plan.next(None, CredentialType::USER_PASS_PLAINTEXT)
+                .is_err()
+        );
+        assert!(plan.next(Some("git"), CredentialType::SSH_KEY).is_err());
+        // The user name request is always answered.
+        assert!(plan.next(None, CredentialType::USERNAME).is_ok());
+    }
+
+    #[test]
+    fn the_agent_is_tried_once_for_ssh() {
+        let c = Credentials::agent();
+        let mut plan = c.plan();
+        assert!(plan.next(Some("git"), CredentialType::SSH_KEY).is_ok());
+        assert!(plan.next(Some("git"), CredentialType::SSH_KEY).is_err());
+        assert!(c.can_sign_in() && !Credentials::none().can_sign_in());
+    }
+
+    #[test]
+    fn a_bad_key_is_one_attempt_then_falls_back_to_the_agent() {
+        let c = Credentials::agent().with_private_key(SecretValue::new("not a key"));
+        let mut plan = c.plan();
+        // The first attempt is the stored key; libgit2 reports its parse failure later, at
+        // connect time, so building the credential itself may succeed or fail.
+        let _ = plan.next(Some("git"), CredentialType::SSH_KEY);
+        assert!(
+            plan.next(Some("git"), CredentialType::SSH_KEY).is_ok(),
+            "agent next"
+        );
+        assert!(plan.next(Some("git"), CredentialType::SSH_KEY).is_err());
+    }
+}
