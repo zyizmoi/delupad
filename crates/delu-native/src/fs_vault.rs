@@ -1,0 +1,201 @@
+//! [`FsVault`]: the [`Vault`] port over a folder on disk.
+
+use std::fs::{self, OpenOptions};
+use std::future::ready;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use delu_ports::{Meta, PortError, PortFuture, Vault, VaultPath};
+
+use crate::atomic::write_atomic;
+use crate::clock::to_unix_ms;
+use crate::error::{Error, port_error};
+use crate::resolve::{resolve, resolve_target};
+use crate::walk::files_under;
+
+/// A [`Vault`] over a folder on disk.
+///
+/// Paths are relative to the folder: a [`VaultPath`] cannot climb out of it. Writes are atomic
+/// (see [`Vault::write`]). A symbolic link that points outside the folder is never followed,
+/// and a path that goes through one fails with [`PortError::Io`]. Links that stay inside
+/// the folder work as usual. Calls block the current thread, and the futures they return are
+/// already complete.
+///
+/// ```
+/// use delu_native::FsVault;
+/// use delu_ports::{Vault, VaultPath};
+/// use futures::executor::block_on;
+///
+/// let dir = tempfile::tempdir()?;
+/// let vault = FsVault::open(dir.path())?;
+/// let note = VaultPath::new("Essays/Parking.md")?;
+/// block_on(vault.write(&note, b"# Parking\n"))?;
+/// assert_eq!(block_on(vault.read(&note))?, b"# Parking\n");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Debug, Clone)]
+pub struct FsVault {
+    root: PathBuf,
+    /// Serializes appends made through this vault, so each one lands as a whole.
+    appends: Arc<Mutex<()>>,
+}
+
+impl FsVault {
+    /// Opens `root` as a vault. The folder must already exist.
+    ///
+    /// The path is made canonical once, so later checks compare real locations.
+    ///
+    /// ```
+    /// use delu_native::{Error, FsVault};
+    /// let missing = std::path::Path::new("/no/such/vault");
+    /// assert!(matches!(FsVault::open(missing), Err(Error::Open { .. })));
+    /// ```
+    ///
+    /// # Errors
+    /// [`Error::Open`] if the folder is missing or cannot be read, and
+    /// [`Error::NotADirectory`] if `root` is a file.
+    pub fn open(root: impl AsRef<Path>) -> Result<Self, Error> {
+        let given = root.as_ref();
+        let root = fs::canonicalize(given).map_err(|source| Error::Open {
+            path: given.to_path_buf(),
+            source,
+        })?;
+        if !root.is_dir() {
+            return Err(Error::NotADirectory(given.to_path_buf()));
+        }
+        Ok(Self {
+            root,
+            appends: Arc::new(Mutex::new(())),
+        })
+    }
+
+    /// The folder's canonical path.
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    fn list_now(&self, prefix: &str) -> Result<Vec<VaultPath>, PortError> {
+        let prefix = prefix.trim_end_matches('/');
+        if prefix.is_empty() {
+            return files_under(&self.root, &self.root, "");
+        }
+        let folder = VaultPath::new(prefix)?;
+        let abs = resolve(&self.root, &folder)?;
+        files_under(&self.root, &abs, folder.as_str())
+    }
+
+    fn read_now(&self, path: &VaultPath) -> Result<Vec<u8>, PortError> {
+        let abs = resolve(&self.root, path)?;
+        fs::read(&abs).map_err(|e| port_error(path.as_str(), &e))
+    }
+
+    fn write_now(&self, path: &VaultPath, bytes: &[u8]) -> Result<(), PortError> {
+        let abs = resolve_target(&self.root, path)?;
+        create_parents(&abs, path.as_str())?;
+        write_atomic(&abs, bytes).map_err(|e| port_error(path.as_str(), &e))
+    }
+
+    fn append_now(&self, path: &VaultPath, bytes: &[u8]) -> Result<(), PortError> {
+        let abs = resolve(&self.root, path)?;
+        create_parents(&abs, path.as_str())?;
+        let _guard = self.appends.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&abs)
+            .map_err(|e| port_error(path.as_str(), &e))?;
+        file.write_all(bytes)
+            .map_err(|e| port_error(path.as_str(), &e))
+    }
+
+    fn remove_now(&self, path: &VaultPath) -> Result<(), PortError> {
+        let abs = resolve(&self.root, path)?;
+        fs::remove_file(&abs).map_err(|e| port_error(path.as_str(), &e))
+    }
+
+    fn rename_now(&self, from: &VaultPath, to: &VaultPath) -> Result<(), PortError> {
+        let from_abs = resolve(&self.root, from)?;
+        let to_abs = resolve(&self.root, to)?;
+        if !exists(&from_abs, from.as_str())? {
+            return Err(PortError::NotFound(from.as_str().to_owned()));
+        }
+        if exists(&to_abs, to.as_str())? {
+            return Err(PortError::AlreadyExists(to.as_str().to_owned()));
+        }
+        // The check and the rename are two steps: another process could create `to` in
+        // between, and the rename would then replace it.
+        create_parents(&to_abs, to.as_str())?;
+        fs::rename(&from_abs, &to_abs).map_err(|e| port_error(from.as_str(), &e))
+    }
+
+    fn stat_now(&self, path: &VaultPath) -> Result<Meta, PortError> {
+        let abs = resolve(&self.root, path)?;
+        let meta = fs::metadata(&abs).map_err(|e| port_error(path.as_str(), &e))?;
+        let modified = meta.modified().map_err(|e| port_error(path.as_str(), &e))?;
+        Ok(Meta {
+            len: meta.len(),
+            modified_ms: to_unix_ms(modified),
+        })
+    }
+}
+
+/// Creates the folders above `abs`, so a write into a new folder works.
+fn create_parents(abs: &Path, shown: &str) -> Result<(), PortError> {
+    match abs.parent() {
+        Some(dir) => fs::create_dir_all(dir).map_err(|e| port_error(shown, &e)),
+        None => Ok(()),
+    }
+}
+
+/// Whether anything (file, folder or link) is at `abs`. A link is not followed.
+fn exists(abs: &Path, shown: &str) -> Result<bool, PortError> {
+    match fs::symlink_metadata(abs) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(port_error(shown, &e)),
+    }
+}
+
+impl Vault for FsVault {
+    fn list<'a>(&'a self, prefix: &'a str) -> PortFuture<'a, Result<Vec<VaultPath>, PortError>> {
+        Box::pin(ready(self.list_now(prefix)))
+    }
+
+    fn read<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<Vec<u8>, PortError>> {
+        Box::pin(ready(self.read_now(path)))
+    }
+
+    fn write<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        Box::pin(ready(self.write_now(path, bytes)))
+    }
+
+    fn append<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        Box::pin(ready(self.append_now(path, bytes)))
+    }
+
+    fn remove<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<(), PortError>> {
+        Box::pin(ready(self.remove_now(path)))
+    }
+
+    fn rename<'a>(
+        &'a self,
+        from: &'a VaultPath,
+        to: &'a VaultPath,
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        Box::pin(ready(self.rename_now(from, to)))
+    }
+
+    fn stat<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<Meta, PortError>> {
+        Box::pin(ready(self.stat_now(path)))
+    }
+}
