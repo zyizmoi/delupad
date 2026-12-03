@@ -59,12 +59,88 @@ impl Workspace {
         let m = self.reader.margin.clone()?;
         self.reader.path.as_ref()?;
         let w = f32::from(window.viewport_size().width) - if self.sidebar_open { self.sidebar_w(window) } else { 0. };
-        if w >= super::state::WIDE {
-            self.reader.reserve.set(super::state::RESERVE);
-            return Some(div().absolute().inset_0().child(m).into_any_element());
+        // focus mode with nothing pinned: no margin at all
+        if self.reader.quiet && self.reader.cards.is_empty() { return None }
+        use super::state::{MarginMode, margin_mode};
+        match margin_mode(w, self.reader.margin_open) {
+            MarginMode::Beside => {
+                self.reader.reserve.set(if self.reader.quiet { super::state::QUIET_GAP + super::state::QUIET_W } else { super::state::RESERVE });
+                return Some(div().absolute().inset_0().child(m).into_any_element());
+            }
+            MarginMode::Hidden => return None,
+            MarginMode::Panel => {}
         }
-        self.reader.margin_open.then(|| div().absolute().top_0().bottom_0().right_0().w(px(super::state::MARGIN_W + 16.))
+        Some(div().absolute().top_0().bottom_0().right_0().w(px(super::state::MARGIN_W + 16.))
             .bg(delu::color(Token::Paper2)).border_l_1().border_color(delu::color(Token::Rule)).child(m).into_any_element())
+    }
+
+    /// Focus mode went on or off: only pinned notes stay while it is on.
+    pub(crate) fn reader_set_quiet(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.reader.quiet == on { return }
+        self.reader.quiet = on;
+        self.reader_refresh(cx);
+    }
+
+    /// Alt+] / Alt+[: selects the next or previous AI note in reading order and scrolls it into view.
+    pub(crate) fn reader_step(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let ids: Vec<(String, Option<u64>)> = self.reader.live().map(|c| (c.id.clone(), c.block)).collect();
+        if ids.is_empty() { return }
+        let at = self.reader.selected.as_ref().and_then(|s| ids.iter().position(|(i, _)| i == s));
+        let n = ids.len();
+        let next = match (at, forward) {
+            (None, true) => 0,
+            (None, false) => n - 1,
+            (Some(i), true) => (i + 1) % n,
+            (Some(i), false) => (i + n - 1) % n,
+        };
+        let (id, block) = ids[next].clone();
+        if self.reader.margin_open || self.reader.reserve.get() == 0. { self.reader.margin_open = true; }
+        self.reader_select(Some(id), window, cx);
+        if let (Some(b), Some(ed)) = (block, self.editor.clone()) {
+            ed.update(cx, |e, cx| e.scroll_to_block(crate::model::BlockId(b), cx));
+            // the caret moved with the scroll; keys A / D / P / R still go to the margin
+            window.focus(&self.reader.focus, cx);
+        }
+    }
+
+    /// A contradiction's quoted earlier note was clicked: open it at the quoted block.
+    pub(crate) fn reader_open_source(&mut self, note_id: &str, quote: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.reader.bridge.as_ref().and_then(|b| b.note_path(&delu_annot::NoteId::new(note_id))) else { return };
+        let Some(id) = self.entries.iter().find(|e| e.meta.rel == path).map(|e| e.id.clone()) else { return };
+        self.reader.jump_to = Some(quote.to_owned());
+        self.open(&id, window, cx);
+    }
+
+    /// After a note opened for a clicked source: scrolls to the block that holds the quote.
+    fn reader_jump(&mut self, cx: &mut Context<Self>) {
+        let Some(quote) = self.reader.jump_to.take() else { return };
+        let head: String = quote.chars().take(40).collect();
+        let Some((block, _)) = self.reader_block_texts(cx).into_iter().find(|(_, t)| t.contains(&head)) else { return };
+        if let Some(ed) = self.editor.clone() { ed.update(cx, |e, cx| e.scroll_to_block(crate::model::BlockId(block), cx)); }
+    }
+
+    /// Focus mode's top-right: the pinned note's glyph and "N pinned" (design/focus.png).
+    pub(crate) fn reader_focus_status(&self) -> Option<gpui::AnyElement> {
+        use gpui::{IntoElement, ParentElement, Styled, div, px};
+        use crate::delu_theme::{self as delu, Token};
+        let pinned: Vec<&Card> = self.reader.cards.iter().filter(|c| c.state == State::Pinned).collect();
+        let first = pinned.first()?;
+        let hue = kinds::style(first.kind).hue();
+        Some(div().flex().items_center().gap(px(8.)).font_family(crate::theme::UI_FONT).text_size(px(12.5)).text_color(delu::color(Token::Ink3))
+            .child(div().flex_none().size(px(20.)).rounded(px(6.)).bg(hue.tint).flex().items_center().justify_center().child(crate::design::icon(kinds::style(first.kind).glyph, 14., hue.line)))
+            .child(format!("{} pinned", pinned.len())).into_any_element())
+    }
+
+    /// Focus mode's footer: "reader is quiet in focus", and the word count.
+    pub(crate) fn reader_focus_footer(&self, cx: &gpui::App) -> Option<gpui::AnyElement> {
+        use gpui::{IntoElement, ParentElement, Styled, div, px};
+        use crate::delu_theme::{self as delu, Token};
+        if !self.reader.quiet || self.reader.path.is_none() { return None }
+        let words: usize = self.reader_block_texts(cx).iter().map(|(_, t)| t.split_whitespace().count()).sum();
+        let ink3 = delu::color(Token::Ink3);
+        Some(div().absolute().bottom_0().right_0().h(px(28.)).pr(px(14.)).flex().items_center().gap(px(16.)).font_family(crate::theme::MONO_FONT).text_size(px(11.)).text_color(ink3)
+            .child(div().flex().items_center().child(div().size(px(6.)).rounded_full().bg(delu::color(Token::Ink4)).mr(px(6.))).child("reader is quiet in focus"))
+            .child(format!("{words} words")).into_any_element())
     }
 
     /// The top bar's part: "Second reader \u{b7} status" and the Check me button.
@@ -89,7 +165,20 @@ impl Workspace {
             .on_click(cx.listener(|w, _, _, cx| w.reader_check_me(cx)))
             .child("Check me")
             .child(crate::design::Kbd::new("\u{2318}\u{21b5}"));
-        vec![status_el.into_any_element(), check.into_any_element()]
+        // narrow window: the margin hides behind a toggle
+        let toggle = (!wide).then(|| {
+            let on = self.reader.margin_open;
+            div().id("reader-margin-toggle").flex().items_center().h(px(30.)).px(px(10.)).mr(px(8.)).rounded(px(6.)).border_1()
+                .border_color(delu::color(if on { Token::Ink3 } else { Token::Rule }))
+                .bg(delu::color(if on { Token::Well } else { Token::Paper }))
+                .text_color(delu::color(Token::Ink)).font_family(crate::theme::UI_FONT).text_size(px(13.)).cursor_pointer()
+                .on_click(cx.listener(|w, _, _, cx| w.reader_toggle_margin(cx)))
+                .child(if on { "Hide notes" } else { "Show notes" }).into_any_element()
+        });
+        let mut out = vec![status_el.into_any_element()];
+        out.extend(toggle);
+        out.push(check.into_any_element());
+        out
     }
 
     /// The other Markdown notes of the open note's library folder, for earlier-note retrieval.
@@ -139,6 +228,7 @@ impl Workspace {
         self.reader.caret_text = None;
         self.reader_attach(window, cx);
         self.reader_refresh(cx);
+        self.reader_jump(cx);
     }
 
     /// The margin view for the open editor, the reply field's events and the timer (once).
@@ -379,6 +469,8 @@ impl Workspace {
             .filter(|a| shown(a) && !self.reader.detached.iter().any(|d| d.id == a.id.as_str()))
             .map(|a| Card::from_annotation(a, &|id| b.note_title(id)))
             .collect();
+        // focus mode keeps pinned notes only
+        if self.reader.quiet { cards.retain(|c| c.state == State::Pinned); }
         for c in &mut cards { c.block = anchors.get(&c.id).and_then(|(i, _)| texts.get(*i)).map(|(id, _)| *id); }
         // cards in reading order
         let order = |c: &Card| anchors.get(&c.id).map_or((usize::MAX, 0), |(i, r)| (*i, r.start));
@@ -430,12 +522,12 @@ impl Workspace {
         for c in self.reader.cards.iter().filter(|c| c.state != State::Dismissed) {
             let Some((i, r)) = anchors.get(&c.id) else { continue };
             let Some((block, _)) = texts.get(*i) else { continue };
-            by_block.entry(*block).or_default().push(Mark { ann: c.id.clone(), range: r.clone(), kind: c.kind, quote: c.quote.clone() });
+            by_block.entry(*block).or_default().push(Mark { ann: c.id.clone(), range: r.clone(), kind: c.kind, quote: c.quote.clone(), at: c.at });
         }
         for h in &self.reader.highlights {
             let Some((i, r)) = anchors.get(&h.id) else { continue };
             let Some((block, _)) = texts.get(*i) else { continue };
-            by_block.entry(*block).or_default().push(Mark { ann: h.id.clone(), range: r.clone(), kind: Kind::Highlight, quote: h.quote.clone() });
+            by_block.entry(*block).or_default().push(Mark { ann: h.id.clone(), range: r.clone(), kind: Kind::Highlight, quote: h.quote.clone(), at: 0 });
         }
         let selected = self.reader.selected.clone();
         ed.update(cx, |e, cx| { e.margin.by_block = by_block; e.margin.active = active; e.margin.selected = selected; cx.notify(); });
@@ -636,7 +728,7 @@ impl Workspace {
             "selected": self.reader.selected.as_deref() == Some(c.id.as_str()), "rect": rect(&c.id),
             "blockTop": c.block.and_then(|b| self.editor.as_ref().and_then(|e| e.read(cx).margin.last_bounds.borrow().get(&crate::model::BlockId(b)).map(|r| f32::from(r.top())))),
             "thread": c.thread.iter().map(|l| serde_json::json!({"mine": l.mine, "body": l.body})).collect::<Vec<_>>(),
-            "sources": c.sources,
+            "sources": c.sources.iter().map(|s| serde_json::json!({"noteId": s.note_id, "title": s.title, "date": s.date, "quote": s.quote})).collect::<Vec<_>>(),
         })).collect();
         serde_json::json!({
             "note": self.reader.path, "status": if self.reader.status == Status::Reading { "reading" } else { "idle" },

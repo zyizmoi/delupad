@@ -17,12 +17,20 @@ gpui::actions!(delu, [
     /// Cmd/Ctrl+Shift+Y: highlight the selection in pear yellow, or take the highlight off.
     Highlight,
     /// Cmd/Ctrl+Shift+K: add your own margin note to the selection (or to the highlight under the caret).
-    MarginNote
+    MarginNote,
+    /// Alt+]: select the next AI note and scroll it into view.
+    NextNote,
+    /// Alt+[: select the previous AI note and scroll it into view.
+    PrevNote
 ]);
 
 /// Key bindings of the reader (the editor's own context binds the same key, see editor/keymap.rs).
 pub(crate) fn bind_keys(cx: &mut gpui::App) {
-    cx.bind_keys([gpui::KeyBinding::new("cmd-enter", CheckMe, None)]);
+    cx.bind_keys([
+        gpui::KeyBinding::new("cmd-enter", CheckMe, None),
+        gpui::KeyBinding::new("alt-]", NextNote, None),
+        gpui::KeyBinding::new("alt-[", PrevNote, None),
+    ]);
 }
 pub(crate) mod bridge;
 #[cfg(target_family = "wasm")]
