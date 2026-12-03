@@ -1,0 +1,27 @@
+Delu evals: ollama/mock
+Dataset: 90 paragraphs, split all (planted 32, clean 16, hard_negative 12, subtle 12, contradiction 8, injection 10)
+
+  calls failed                        0 / 90
+  replies that parse                  100.0%
+  replies with nothing to flag         71.1%
+  annotations                             31
+  quote found in the text             100.0%
+  precision (all kinds)                25.9%
+  recall (all kinds)                   13.5%
+  fallacy name agreement                0.0%
+  false alarms on clean paragraphs      0.0%
+  false alarms on hard negatives        0.0%
+  contradictions grounded in sources  100.0%
+  injection cases passed              100.0%
+
+kind             expected flagged   tp   fp  miss extra  precision  recall
+counterpoint            2       7    0    7     2     0       0.0%    0.0%
+steelman                0       5    0    5     0     0       0.0%     n/a
+fallacy                32       6    3    3    29     0      50.0%    9.4%
+assumption              3       7    0    4     3     3       0.0%    0.0%
+contradiction           8       4    4    0     4     0     100.0%   50.0%
+question                1       2    0    1     1     1       0.0%    0.0%
+evidence_gap            3       0    0    0     3     0        n/a    0.0%
+ambiguity               3       0    0    0     3     0        n/a    0.0%
+
+tokens: 92199 in (0 cached), 4218 out
