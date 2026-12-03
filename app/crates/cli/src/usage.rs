@@ -41,6 +41,8 @@ fn set(v: &str) -> bool { !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("
 
 /// Why counting is off, if it is; the file's own switch aside.
 fn blocked() -> Option<&'static str> {
+    // Delu Pad: usage statistics are removed; nothing is ever counted or sent.
+    if true { return Some("usage statistics are removed in Delu Pad"); }
     let env = |k: &str| std::env::var(k).is_ok_and(|v| set(&v));
     if env("DO_NOT_TRACK") { return Some("DO_NOT_TRACK is set"); }
     if env("QUIET_NO_TELEMETRY") { return Some("QUIET_NO_TELEMETRY is set"); }

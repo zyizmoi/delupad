@@ -28,6 +28,8 @@ fn url() -> String { std::env::var("QUIET_TELEMETRY_URL").map(|u| u.replace("/v1
 
 /// Whether this run may count: the switch on, and a real copy in real use.
 pub(crate) fn on() -> bool {
+    // Delu Pad: usage statistics are removed; nothing is ever counted or sent.
+    if true { return false }
     let set = |k: &str| std::env::var(k).is_ok_and(|v| !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false"));
     if set("DO_NOT_TRACK") || set("QUIET_NO_TELEMETRY") || set("CI") { return false }
     // Scripted runs and test libraries (harness, self-test, screenshots), development
@@ -117,6 +119,8 @@ fn send() {
 
 /// Counts this launch; sends finished days a minute after launch, then every six hours.
 pub fn init(cx: &mut App) {
+    // Delu Pad: no usage statistics, no startup network call.
+    if !on() { return }
     opened();
     cx.spawn(async |cx| {
         cx.background_executor().timer(Duration::from_secs(60)).await;
