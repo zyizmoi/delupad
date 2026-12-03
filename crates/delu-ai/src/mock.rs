@@ -203,9 +203,33 @@ fn significant(toks: &[String]) -> BTreeSet<String> {
         .collect()
 }
 
+/// Pairs of words that say opposite things about the same subject.
+const ANTONYMS: [(&str, &str); 12] = [
+    ("raise", "lower"),
+    ("raises", "lowers"),
+    ("increase", "decrease"),
+    ("increases", "decreases"),
+    ("rise", "fall"),
+    ("more", "fewer"),
+    ("more", "less"),
+    ("safe", "dangerous"),
+    ("cheaper", "dearer"),
+    ("faster", "slower"),
+    ("helps", "harms"),
+    ("true", "false"),
+];
+
+fn has_antonym_pair(a: &[String], b: &[String]) -> bool {
+    let has = |toks: &[String], w: &str| toks.iter().any(|t| t == w);
+    ANTONYMS
+        .iter()
+        .any(|(x, y)| (has(a, x) && has(b, y)) || (has(a, y) && has(b, x)))
+}
+
 fn contradicts(a: &[String], b: &[String]) -> bool {
-    a.iter().any(|t| is_negation(t)) != b.iter().any(|t| is_negation(t))
-        && significant(a).intersection(&significant(b)).count() >= 3
+    let opposed = a.iter().any(|t| is_negation(t)) != b.iter().any(|t| is_negation(t))
+        || has_antonym_pair(a, b);
+    opposed && significant(a).intersection(&significant(b)).count() >= 3
 }
 
 fn quote_of(sentence: &str) -> String {
@@ -400,8 +424,8 @@ fn analyse(
                             severity: Severity::Major,
                             confidence: Confidence::Medium,
                             title: "Conflicts with an earlier note",
-                            body: "This claim and the earlier one cannot both hold as written. Has your view changed, or do they differ in scope or time?",
-                            question: "Which of the two do you now stand behind?",
+                            body: "Both can be true if your point is choice. Which do you mean?",
+                            question: "",
                             sources: vec![Source {
                                 note_id: e.note_id.clone(),
                                 block_id: e.block_id.clone(),
@@ -539,6 +563,45 @@ mod tests {
         assert_eq!(
             a.sources[0].quote,
             "Remote work makes teams more productive."
+        );
+    }
+
+    #[test]
+    fn an_antonym_pair_is_a_contradiction_without_negation() {
+        let i = input(
+            vec![BlockText::new(
+                "b1",
+                "Free parking lowers housing costs for renters in every city.",
+            )],
+            vec![EarlierBlock::new(
+                "n2",
+                "e1",
+                "Free parking raises housing costs for renters in every city.",
+            )],
+        );
+        let a = &ask(&i).annotations[0];
+        assert_eq!(a.kind, Kind::Contradiction);
+        assert_eq!(a.sources[0].note_id.as_str(), "n2");
+    }
+
+    #[test]
+    fn an_antonym_without_a_shared_subject_is_not_a_contradiction() {
+        let i = input(
+            vec![BlockText::new(
+                "b1",
+                "Gardens lower the noise on busy streets.",
+            )],
+            vec![EarlierBlock::new(
+                "n2",
+                "e1",
+                "Rents raise the pressure on young families.",
+            )],
+        );
+        assert!(
+            ask(&i)
+                .annotations
+                .iter()
+                .all(|a| a.kind != Kind::Contradiction)
         );
     }
 
