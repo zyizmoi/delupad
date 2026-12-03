@@ -451,6 +451,7 @@ impl UiText {
     /// same text being edited.
     pub fn strut(mut self) -> Self { self.strut = true; self }
 
+    #[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
     pub fn hit(mut self, range: Option<std::ops::Range<usize>>, color: Hsla) -> Self {
         self.hit = range.map(|r| (r, color));
         self

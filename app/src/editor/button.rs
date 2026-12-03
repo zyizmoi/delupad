@@ -124,10 +124,12 @@ const PANEL_W: f32 = 270.;
 const MAX_TEXT: usize = 200;
 /// The type submenu of the slash / "+" menu: the menu's padding, its
 /// label and two rows (`design::menu`).
+#[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
 pub const TYPE_MENU_H: f32 = dmenu::PAD + dmenu::LABEL_H + dmenu::ROW_H * 2. + dmenu::PAD;
 /// The actions a new button can take (关注文档更新 needs the cloud).
 pub const ACTIONS: [ButtonAction; 2] = [ButtonAction::OpenLink, ButtonAction::DuplicatePage];
 
+#[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
 fn action_icon(a: ButtonAction) -> &'static str {
     match a {
         ButtonAction::OpenLink => "button-link",
@@ -643,6 +645,7 @@ impl Editor {
     }
 
     /// 选择按钮类型: the slash / "+" menu's submenu of 按钮.
+    #[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
     pub(super) fn button_type_menu(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         // A menu with a small title; kept in a plain box so it pairs with
         // the size picker in the slash menu.

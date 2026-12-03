@@ -30,7 +30,7 @@ impl Workspace {
         // Menu state at render: a popover's outside press clears it on mouse-down, before a click would fire.
         let view_open = self.folder_page.view_menu;
         let search = icon_btn("tb-search", "search").has_popup()
-            .tip(tr("搜索文档", "Search documents"), Some(crate::shortcuts::hint("workspace::FocusSearch", "⌘ + J")))
+            .tip(tr("搜索文档", "Search documents"), Some(crate::shortcuts::hint("workspace::FocusSearch", "⌘ + K")))
             .on_click(cx.listener(|w, _, window, cx| w.open_search(window, cx)));
         let display = icon_btn("page-view", if self.folder_page.grid { "view-grid" } else { "view-list" }).relative().has_popup().selected(view_open).child(self.folder_page.track("page-view"))
             .when(!view_open, |d| d.tip(tr("显示", "View"), None))
