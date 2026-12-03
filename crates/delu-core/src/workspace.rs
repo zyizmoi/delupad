@@ -110,7 +110,8 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
 
     /// The note a link in `from` points at, if any (Obsidian rules: file name without
     /// extension, ignoring case, shallowest then shortest path wins; path links are tried
-    /// relative to `from`, from the vault root, then as the tail of a path).
+    /// relative to `from`, from the vault root, then as the tail of a path). A link that
+    /// names no note matches a frontmatter `aliases:` entry instead.
     pub fn resolve(&self, from: &VaultPath, link: &WikiLink) -> Option<&VaultPath> {
         self.index.resolve(from, link)
     }

@@ -17,6 +17,8 @@ pub struct NoteMeta {
     pub id: Option<NoteId>,
     /// Tag names (no '#'), sorted and unique.
     pub tags: Vec<String>,
+    /// Alternative names from the frontmatter `aliases:` list, trimmed, sorted and unique.
+    pub aliases: Vec<String>,
     /// Links to other notes, in document order.
     pub links: Vec<WikiLink>,
     /// Words in the note body.
@@ -32,6 +34,19 @@ pub(crate) fn is_valid_note_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// The frontmatter `aliases:` names: trimmed, without blanks, sorted and unique.
+fn alias_names(text: &str) -> Vec<String> {
+    let mut names: Vec<String> = delu_md::frontmatter_get_list(text, "aliases")
+        .unwrap_or_default()
+        .into_iter()
+        .map(|a| a.trim().to_owned())
+        .filter(|a| !a.is_empty())
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
 impl NoteMeta {
     fn build(path: &VaultPath, text: &str) -> Self {
         let mut tags: Vec<String> = delu_md::tags(text).into_iter().map(|t| t.name).collect();
@@ -44,6 +59,7 @@ impl NoteMeta {
                 .filter(|s| is_valid_note_id(s))
                 .map(NoteId::from),
             tags,
+            aliases: alias_names(text),
             links: delu_md::links(text),
             word_count: delu_md::word_count(text),
         }
@@ -89,11 +105,20 @@ fn normalize(dir: &str, rel: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
+/// The shallowest, then shortest, path in `paths`.
+fn nearest(paths: &BTreeSet<VaultPath>) -> Option<&VaultPath> {
+    paths
+        .iter()
+        .min_by_key(|p| (p.depth(), p.as_str().len(), p.as_str()))
+}
+
 #[derive(Default)]
 pub(crate) struct Index {
     notes: BTreeMap<VaultPath, Entry>,
     /// Lower-cased file stem -> notes with that stem.
     by_stem: HashMap<String, BTreeSet<VaultPath>>,
+    /// Lower-cased frontmatter alias -> notes that list it.
+    by_alias: HashMap<String, BTreeSet<VaultPath>>,
     /// Lower-cased path without ".md" -> note.
     by_key: HashMap<String, VaultPath>,
 }
@@ -111,6 +136,12 @@ impl Index {
             .insert(path.clone());
         self.by_key.insert(path_key(path), path.clone());
         let meta = NoteMeta::build(path, &text);
+        for alias in &meta.aliases {
+            self.by_alias
+                .entry(fold_case(alias))
+                .or_default()
+                .insert(path.clone());
+        }
         &self
             .notes
             .entry(path.clone())
@@ -128,6 +159,15 @@ impl Index {
             }
         }
         self.by_key.remove(&path_key(path));
+        for alias in &old.meta.aliases {
+            let key = fold_case(alias);
+            if let Some(set) = self.by_alias.get_mut(&key) {
+                set.remove(path);
+                if set.is_empty() {
+                    self.by_alias.remove(&key);
+                }
+            }
+        }
         Some(old)
     }
 
@@ -147,21 +187,20 @@ impl Index {
     ///
     /// Names match the file name without extension, ignoring case; if several notes share it
     /// the shallowest, then shortest path wins. Links with a '/' are tried relative to the
-    /// linking note's folder, then from the vault root, then as the tail of any path.
+    /// linking note's folder, then from the vault root, then as the tail of any path. Only when
+    /// no note has the name does a frontmatter alias match, with the same tie-break.
     pub(crate) fn resolve(&self, from: &VaultPath, link: &WikiLink) -> Option<&VaultPath> {
         let target = link.target.trim();
         if target.is_empty() {
             return self.notes.get_key_value(from).map(|(k, _)| k);
         }
         let target = strip_md(target.trim_start_matches('/'));
-        if target.contains('/') {
+        let by_name = if target.contains('/') {
             self.resolve_path(from, target)
         } else {
-            self.by_stem
-                .get(&fold_case(target))?
-                .iter()
-                .min_by_key(|p| (p.depth(), p.as_str().len(), p.as_str()))
-        }
+            self.by_stem.get(&fold_case(target)).and_then(nearest)
+        };
+        by_name.or_else(|| self.by_alias.get(&fold_case(target)).and_then(nearest))
     }
 
     fn resolve_path(&self, from: &VaultPath, target: &str) -> Option<&VaultPath> {
@@ -269,5 +308,68 @@ mod tests {
         assert_eq!(meta.tags, ["one", "two"]);
         assert_eq!(meta.links.len(), 1);
         assert!(meta.word_count > 0);
+    }
+
+    fn put(ix: &mut Index, path: &str, text: &str) {
+        ix.insert(&p(path), text.to_owned());
+    }
+
+    #[test]
+    fn aliases_are_trimmed_sorted_and_unique() {
+        let mut ix = Index::default();
+        let meta = ix.insert(
+            &p("n.md"),
+            "---\naliases:\n  - \" B \"\n  - A\n  - A\n  - \"\"\n---\n".into(),
+        );
+        assert_eq!(meta.aliases, ["A", "B"]);
+    }
+
+    #[test]
+    fn name_beats_alias_and_alias_ties_go_shallowest() {
+        let mut ix = Index::default();
+        put(&mut ix, "Zoning.md", "# Zoning\n");
+        put(
+            &mut ix,
+            "Essay.md",
+            "---\naliases: [Parking, zoning]\n---\n",
+        );
+        put(&mut ix, "Work/Roadmap.md", "---\naliases:\n  - Plan\n---\n");
+        put(
+            &mut ix,
+            "Archive/2020/Old.md",
+            "---\naliases:\n  - \"Plan\"\n  - Old plan\n---\n",
+        );
+        let r = |t: &str| ix.resolve(&p("x.md"), &link(t)).map(ToString::to_string);
+        assert_eq!(r("PARKING").as_deref(), Some("Essay.md"), "alias, any case");
+        assert_eq!(
+            r("zoning").as_deref(),
+            Some("Zoning.md"),
+            "name beats alias"
+        );
+        assert_eq!(
+            r("Plan").as_deref(),
+            Some("Work/Roadmap.md"),
+            "shallowest alias"
+        );
+        assert_eq!(r("old plan").as_deref(), Some("Archive/2020/Old.md"));
+        assert_eq!(r("missing"), None);
+    }
+
+    #[test]
+    fn alias_table_follows_inserts_and_removals() {
+        let mut ix = Index::default();
+        put(&mut ix, "A.md", "---\naliases: [Shared]\n---\n");
+        put(&mut ix, "B/B.md", "---\naliases: [Shared]\n---\n");
+        let r = |ix: &Index| {
+            ix.resolve(&p("x.md"), &link("shared"))
+                .map(ToString::to_string)
+        };
+        assert_eq!(r(&ix).as_deref(), Some("A.md"));
+        ix.remove(&p("A.md"));
+        assert_eq!(r(&ix).as_deref(), Some("B/B.md"));
+        // Re-indexing without the alias drops it from the table.
+        put(&mut ix, "B/B.md", "# No alias now\n");
+        assert_eq!(r(&ix), None);
+        assert!(ix.by_alias.is_empty());
     }
 }
