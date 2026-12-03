@@ -1,0 +1,24 @@
+//! Error type shared by all ports.
+
+use crate::path::PathError;
+
+/// Why a port call failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum PortError {
+    /// The file or key does not exist.
+    #[error("not found: {0}")]
+    NotFound(String),
+    /// The target already exists (for example a rename onto an existing file).
+    #[error("already exists: {0}")]
+    AlreadyExists(String),
+    /// A path was invalid.
+    #[error(transparent)]
+    Path(#[from] PathError),
+    /// The platform does not support this operation.
+    #[error("unsupported: {0}")]
+    Unsupported(String),
+    /// Any other storage or network failure, described for the user.
+    #[error("i/o error: {0}")]
+    Io(String),
+}
