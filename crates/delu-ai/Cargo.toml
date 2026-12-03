@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+delu-ports = { path = "../delu-ports" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -14,4 +15,5 @@ futures.workspace = true
 similar.workspace = true
 
 [dev-dependencies]
+delu-ports = { path = "../delu-ports", features = ["testing"] }
 futures = { workspace = true, features = ["executor"] }

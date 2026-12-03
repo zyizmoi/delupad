@@ -433,7 +433,7 @@ impl<L: LlmClient> ReaderSession<L> {
         let earlier = retrieve(ws, path, &plan.blocks, MAX_EARLIER);
         let request = build_prompt(&PromptInput {
             model: self.model.clone(),
-            enabled_kinds: plan.enabled_kinds.clone(),
+            enabled_kinds: plan.kinds.clone(),
             language: None,
             max_per_block: plan.max_per_block,
             max_per_run: plan.max_per_run,
