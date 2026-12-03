@@ -96,6 +96,7 @@ mod themes;
 mod fonts;
 mod font_classes;
 mod font_downloads;
+#[cfg(not(target_family = "wasm"))]
 mod gallery;
 mod shortcuts;
 #[allow(dead_code, unused_imports)]
