@@ -243,7 +243,7 @@ figcaption{margin-top:var(--s2);font:400 12.5px/1.4 var(--font-mono);color:var(-
 </thead>
 <tbody><tr>
 <td><strong>Platforms</strong></td>
-<td>macOS, Windows and Linux desktops, plus an Android companion app. iOS is not planned, but nothing in the core rules it out</td>
+<td>macOS, Windows and Linux desktops, the same app in a web browser, and an Android companion app. iOS is not planned, but nothing in the core rules it out</td>
 </tr>
 <tr>
 <td><strong>Who it&#39;s for</strong></td>
@@ -363,7 +363,7 @@ figcaption{margin-top:var(--s2);font:400 12.5px/1.4 var(--font-mono);color:var(-
 <li><strong>Annotations live beside the note,</strong> in separate &quot;sidecar&quot; files. The <code>.md</code> file stays clean for Obsidian, git and every other tool.</li>
 <li><strong>The AI has no write path.</strong> The <code>delu-ai</code> crate (Rust package) gets read-only text and returns annotations. Its output format has no field for replacement text.</li>
 <li><strong>Nothing runs when nothing changes.</strong> No timers redraw the screen, no background indexing loops run, and no AI call goes out unless a trigger fires and the budget allows it.</li>
-<li><strong>Platform-agnostic, no account.</strong> Everything the app writes is Markdown or JSONL in a documented layout, so any device, tool or sync method can read it. All logic lives once in <code>delu-core</code>; each platform only adds UI.</li>
+<li><strong>Platform-agnostic, no account.</strong> Everything the app writes is Markdown or JSONL in a documented layout, so any device, tool or sync method can read it. All logic lives once in <code>delu-core</code>, which also compiles to WebAssembly; each platform only adds UI and storage adapters.</li>
 </ol>
 <hr>
 <h2 id="3-the-stack">3. The stack</h2>
@@ -609,7 +609,97 @@ figcaption{margin-top:var(--s2);font:400 12.5px/1.4 var(--font-mono);color:var(-
 <li><strong>Zed&#39;s editor crates</strong>: GPL-3.0.</li>
 <li><strong>AppFlowy and Logseq code</strong>: AGPL.</li>
 </ul>
-<h3 id="3-3-repo-layout">3.3 Repo layout</h3>
+<h3 id="3-3-web-build-the-same-app-in-a-browser">3.3 Web build: the same app in a browser</h3><aside class="mnote k-counter"><p class="mnote-head"><span class="glyph" aria-hidden="true">⇄</span><span class="label">Counterpoint</span></p><p>A canvas editor in a browser has no screen reader and no spellcheck, which a plain web editor would get for free. Keeping delu-core wasm-clean leaves that route open if the web build ever becomes a main product.</p></aside>
+<p>Zed showed this works. In 2026 it shipped Delta, its app for working with agents, to the web as &quot;the same Rust application, compiled to WebAssembly&quot;, using GPUI&#39;s <code>gpui_web</code> backend (merged Feb 2026). Quiet already builds the same way for its browser demo. We follow that path, so the web app is the desktop app with different storage.</p>
+<p><strong>How it runs</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Part</th>
+<th>Choice</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Rendering</td>
+<td>One <code>&lt;canvas&gt;</code>. <code>wgpu</code> uses WebGPU and falls back to WebGL2. Repaints only when something changes</td>
+</tr>
+<tr>
+<td>Build</td>
+<td>Stable Rust, <code>wasm32-unknown-unknown</code>, single-threaded. <code>cargo build</code> → <code>wasm-bindgen --target web</code> (CLI pinned to the <code>Cargo.lock</code> version) → <code>wasm-opt -Oz</code>. Quiet&#39;s <code>web/build.sh</code> is the template</td>
+</tr>
+<tr>
+<td>Text input</td>
+<td>GPUI&#39;s hidden <code>&lt;textarea&gt;</code> bridge for typing and IME. Fonts ship with the app</td>
+</tr>
+<tr>
+<td>Notes storage</td>
+<td>An in-memory vault saved behind the scenes to the browser&#39;s private file system (OPFS). On Chromium browsers, &quot;Open folder&quot; (<code>showDirectoryPicker</code>) edits a real folder. Other browsers import and export a zip</td>
+</tr>
+<tr>
+<td>Search index</td>
+<td>Rebuilt in memory on load. No SQLite on the web in v1</td>
+</tr>
+<tr>
+<td>API keys</td>
+<td>Kept for the session only, or encrypted with a passphrase in IndexedDB. The browser has no keychain</td>
+</tr>
+<tr>
+<td>AI calls</td>
+<td>Straight from the browser. Anthropic, OpenAI, OpenRouter and Gemini accept browser requests; Anthropic needs its <code>anthropic-dangerous-direct-browser-access</code> header. Local Ollama works on desktop builds first</td>
+</tr>
+<tr>
+<td>Git sync</td>
+<td>Not in web v1. GitHub and GitLab git endpoints block browser requests (no CORS)</td>
+</tr>
+</tbody></table></div>
+<p><strong>What changes in the core.</strong> Each platform-specific piece sits behind a trait in a <code>delu-ports</code> crate, with native, web and Android adapters:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Native crate</th>
+<th>On the web, use instead</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>std::fs</code> / <code>notify</code></td>
+<td><code>Vault</code> trait: OPFS or File System Access; poll for outside changes</td>
+</tr>
+<tr>
+<td><code>rusqlite</code></td>
+<td>In-memory index (<code>sqlite-wasm-rs</code> later, in a worker, if needed)</td>
+</tr>
+<tr>
+<td><code>keyring-core</code></td>
+<td><code>SecretStore</code> trait: WebCrypto + IndexedDB</td>
+</tr>
+<tr>
+<td><code>git2</code></td>
+<td>Off on the web</td>
+</tr>
+<tr>
+<td><code>reqwest</code></td>
+<td><code>HttpClient</code> trait over the browser&#39;s <code>fetch</code></td>
+</tr>
+<tr>
+<td><code>tokio</code>, <code>Instant::now</code></td>
+<td>Injected <code>Clock</code> and <code>Spawner</code>; <code>web-time</code></td>
+</tr>
+<tr>
+<td><code>model2vec-rs</code></td>
+<td>Same crate with its <code>wasm</code> feature, in a Web Worker</td>
+</tr>
+</tbody></table></div>
+<p><code>clippy.toml</code> bans <code>Instant::now</code>, <code>SystemTime::now</code> and <code>thread::spawn</code>, and CI builds every core crate for <code>wasm32</code> on every push.</p>
+<p><strong>Limits to accept for now:</strong></p>
+<ul>
+<li>Screen readers see one canvas.</li>
+<li>There is no browser spellcheck.</li>
+<li>The download is 9 to 16 MB compressed (Quiet&#39;s demo: 9.2 MB).</li>
+<li>Safari may evict stored data unless the user exports or syncs.</li>
+</ul>
+<p>The web build is the &quot;try it in a browser&quot; version and the development preview. The desktop apps stay the main product.</p>
+<p><strong>Development loop.</strong> <code>scripts/web-dev.sh</code> builds a debug wasm and serves it on <code>127.0.0.1:8787</code>. The page is checked through the Orca CLI&#39;s built-in browser (<code>orca tab create</code>, <code>orca screenshot</code>, <code>orca console</code>). The native macOS build is only compiled, never launched, during development.</p>
+<h3 id="3-4-repo-layout">3.4 Repo layout</h3>
 <pre><code>delu-pad/
 ├── app/                 GPUI desktop app (the Quiet fork, cut down)
 ├── crates/
@@ -618,8 +708,10 @@ figcaption{margin-top:var(--s2);font:400 12.5px/1.4 var(--font-mono);color:var(-
 │   ├── delu-ai/         LlmClient, providers, critique engine, prompts
 │   ├── delu-embed/      model2vec, vector table
 │   ├── delu-sync/       built-in git sync, conflict handling
+│   ├── delu-ports/      traits for vault, secrets, http, clock, spawner
 │   └── delu-ffi/        UniFFI bindings (phase 5)
 ├── android/             Jetpack Compose companion (phase 5)
+├── scripts/             web-dev.sh, web-build.sh, check-native.sh
 ├── evals/               test set of paragraphs for scoring critiques
 ├── design/              mockups and design notes
 └── docs/                this brief, research
@@ -1067,7 +1159,7 @@ figcaption{margin-top:var(--s2);font:400 12.5px/1.4 var(--font-mono);color:var(-
 </tr>
 <tr>
 <td><strong>1. Writing app</strong></td>
-<td>Open folder, block editor, wikilinks (<code>[[note]]</code> links), backlinks, search, ⌘K palette, themes from the design tokens, byte-identical saves</td>
+<td>Desktop and web builds from the same code. Open folder, block editor, wikilinks (<code>[[note]]</code> links), backlinks, search, ⌘K palette, themes from the design tokens, byte-identical saves</td>
 <td>You write in it daily for a week</td>
 </tr>
 <tr>
@@ -1096,7 +1188,7 @@ figcaption{margin-top:var(--s2);font:400 12.5px/1.4 var(--font-mono);color:var(-
 <td></td>
 </tr>
 </tbody></table></div>
-<p><strong>Parity.</strong> All logic lives in <code>delu-core</code>, so each mobile app is only UI. <code>docs/parity.md</code> lists every feature with its status on macOS, Windows, Linux and Android. A feature isn&#39;t done until each platform either has it or has an issue filed for it.</p>
+<p><strong>Parity.</strong> All logic lives in <code>delu-core</code>, so each mobile app is only UI. <code>docs/parity.md</code> lists every feature with its status on macOS, Windows, Linux, web and Android. A feature isn&#39;t done until each platform either has it or has an issue filed for it.</p>
 <p><strong>Android UI:</strong> native Jetpack Compose with the system text fields, because GPUI has no official Android support. If Quiet&#39;s mobile port reaches Android and matures, revisit sharing the desktop UI, but not before phase 6.</p>
 <hr>
 <h2 id="9-risks">9. Risks</h2>
@@ -1176,6 +1268,12 @@ figcaption{margin-top:var(--s2);font:400 12.5px/1.4 var(--font-mono);color:var(-
 <td>Linux is a pass/fail spike test; CI builds and smoke-tests on GNOME and KDE, under both Wayland and X11</td>
 </tr>
 <tr>
+<td>Web build: no screen reader or spellcheck, 9 to 16 MB download, Safari may evict data</td>
+<td align="center">High</td>
+<td align="center">Medium</td>
+<td>Position the web build as &quot;try it&quot;; export and OPFS persistence; desktop stays the main product</td>
+</tr>
+<tr>
 <td>Windows code signing costs money and new certificates trigger SmartScreen warnings</td>
 <td align="center">Medium</td>
 <td align="center">Low</td>
@@ -1208,7 +1306,7 @@ figcaption{margin-top:var(--s2);font:400 12.5px/1.4 var(--font-mono);color:var(-
 </tr>
 <tr>
 <td>Platforms</td>
-<td>macOS, Windows, Linux and Android. iOS is not planned</td>
+<td>macOS, Windows, Linux, web (GPUI compiled to WebAssembly, as Zed did for Delta) and Android. iOS is not planned</td>
 </tr>
 <tr>
 <td>Mobile</td>
@@ -1244,7 +1342,7 @@ figcaption{margin-top:var(--s2);font:400 12.5px/1.4 var(--font-mono);color:var(-
 
 </main>
 </div>
-<div class="statusbar"><span>~/delu-pad/docs/BRIEF.md</span><span>saved</span><span class="sp"></span><span><span class="dot"></span>reader idle</span><span>4,990 words</span><span>Markdown</span></div>
+<div class="statusbar"><span>~/delu-pad/docs/BRIEF.md</span><span>saved</span><span class="sp"></span><span><span class="dot"></span>reader idle</span><span>5,563 words</span><span>Markdown</span></div>
 <script>
 (function(){
   var root=document.documentElement, btn=document.getElementById('theme');
