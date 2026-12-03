@@ -136,7 +136,7 @@ pub static PROPS: LazyLock<Vec<Prop>> = LazyLock::new(|| {
         p("blockquote", "font-style", "quote.italic", Italic, B(false), B(false)),
         p("ul", "padding-left", "list.indent", Len, N(25.), N(25.)),
         p("ul li::marker", "color", "bullet.color", Color, Inherit, Like("text_caption")),
-        p("ol li::marker", "color", "number.color", Color, Inherit, Like("primary")),
+        p("ol li::marker", "color", "number.color", Color, Inherit, Like("text_caption")),
         p(".task", "width", "task.size", Len, N(17.), N(16.)),
         p(".task", "border-radius", "task.radius", Len, N(5.), N(4.)),
         p(".task", "border-color", "task.border", Color, Tok("todo_box"), Like("text")),
@@ -1131,6 +1131,8 @@ mod tests {
         assert_eq!(plain.named("callout", "light-orange"), crate::feishu_theme::callout_bg("light-orange"));
         // Delu draws bullets in ink-3 (design-notes section 3), not in the pear primary.
         assert_eq!(plain.color("bullet.color"), Some(crate::theme::lift(plain.token("text_caption"), 3.)));
+        // Ordered markers are ink-3 too, not the pear.
+        assert_eq!(plain.color("number.color"), Some(crate::theme::lift(plain.token("text_caption"), 3.)));
         assert_eq!([plain.num("callout.radius"), plain.num("callout.border"), plain.num("callout.pad-y"), plain.num("callout.pad-x")], [8., 1., 16., 16.]);
         assert_eq!((plain.num("quote.bar"), plain.num("quote.indent"), plain.color("quote.color")), (2., 14., Some(plain.token("text_caption"))));
         assert_eq!((plain.line("hr.style"), plain.num("hr.width"), plain.color("hr.color")), (LineStyle::Solid, 1., Some(plain.token("line_divider"))));
