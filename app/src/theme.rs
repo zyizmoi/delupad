@@ -18,23 +18,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 // ---- window glass
 
-/// Whether windows sit on blurred glass: Windows 11 22H2 (build 22621) and later
-/// only. Windows 10 and 11 21H2 drag acrylic windows with a lag (GitHub #32), and
-/// macOS, Linux and the web are opaque: design-notes section 9 has no blur or
-/// translucency.
-pub fn glass() -> bool {
-    #[cfg(target_os = "windows")] {
-        static GLASS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *GLASS.get_or_init(|| windows_build().is_some_and(|b| b >= 22621))
-    }
-    #[cfg(not(target_os = "windows"))] { false }
-}
-
-#[cfg(target_os = "windows")]
-fn windows_build() -> Option<u32> {
-    let key = windows_registry::LOCAL_MACHINE.open(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion").ok()?;
-    key.get_string("CurrentBuildNumber").ok()?.trim().parse().ok()
-}
+/// Whether windows sit on blurred glass. Never: design-notes section 9 has no blur or
+/// translucency on any platform (Windows acrylic is off too).
+pub fn glass() -> bool { false }
 
 pub fn window_background() -> WindowBackgroundAppearance {
     if glass() { WindowBackgroundAppearance::Blurred } else { WindowBackgroundAppearance::Opaque }
@@ -669,13 +655,13 @@ mod linux_tests {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
-mod macos_tests {
+#[cfg(test)]
+mod opaque_tests {
     use super::*;
 
-    /// design-notes section 9: no blur, no translucency. macOS windows are opaque.
+    /// design-notes section 9: no blur, no translucency. Windows are opaque everywhere.
     #[test]
-    fn macos_windows_are_opaque() {
+    fn windows_are_opaque() {
         assert!(!glass());
         assert!(matches!(window_background(), WindowBackgroundAppearance::Opaque));
     }
