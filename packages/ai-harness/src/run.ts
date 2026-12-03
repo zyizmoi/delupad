@@ -110,8 +110,14 @@ export async function execute(plan: Plan, model: LanguageModel, host: HarnessHos
  * Runs one request. Never rejects and never throws: failures come back as `{ ok: false }`.
  * See README.md for the JSON contract.
  */
-export async function run(requestJson: string, host: HarnessHost): Promise<string> {
-  return JSON.stringify(await runObject(requestJson, host));
+export async function run(requestJson: string, host?: HarnessHost): Promise<string> {
+  // Engines that inject a global fetch (the native QuickJS host) call run(json) with no host.
+  return JSON.stringify(await runObject(requestJson, host ?? defaultHost()));
+}
+
+function defaultHost(): HarnessHost {
+  const f = (globalThis as { fetch?: typeof fetch }).fetch;
+  return { fetch: ((...a: Parameters<typeof fetch>) => (f as typeof fetch)(...a)) as typeof fetch };
 }
 
 async function runObject(requestJson: string, host: HarnessHost): Promise<Response> {

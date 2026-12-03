@@ -2419,7 +2419,8 @@ impl Render for Workspace {
                                 .h_full()
                                 .children(self.editor.clone())
                                 .children(self.editor.is_none().then(|| self.opening_placeholder(cx)).flatten())
-                                .children(self.render_margin(window)),
+                                .children(self.render_margin(window))
+                                .children(self.reader_focus_footer(cx)),
                         )
                         .children(self.render_shortcuts(cx)),
                 )
@@ -2505,6 +2506,8 @@ impl Render for Workspace {
             .on_action(cx.listener(|w, _: &ImportFolder, window, cx| w.open_import_folder(window, cx)))
             .on_action(cx.listener(|w, _: &ImportFromApps, window, cx| w.open_import_apps(None, window, cx)))
             .on_action(cx.listener(|w, _: &crate::delu_reader::CheckMe, _, cx| w.reader_check_me(cx)))
+            .on_action(cx.listener(|w, _: &crate::delu_reader::NextNote, window, cx| w.reader_step(true, window, cx)))
+            .on_action(cx.listener(|w, _: &crate::delu_reader::PrevNote, window, cx| w.reader_step(false, window, cx)))
             .on_action(cx.listener(|w, _: &crate::focus::ToggleFocus, window, cx| w.toggle_focus(window, cx)))
             .on_action(cx.listener(|w, _: &crate::regions::FocusNextPart, window, cx| w.focus_part(true, window, cx)))
             .on_action(cx.listener(|w, _: &crate::regions::FocusPrevPart, window, cx| w.focus_part(false, window, cx)))
