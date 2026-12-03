@@ -58,6 +58,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "delu-reader"
+version = "0.1.0"
+dependencies = [
+ "delu-ai",
+ "delu-annot",
+ "delu-core",
+ "delu-md",
+ "delu-ports",
+ "futures",
+ "serde_json",
+ "strsim",
+ "thiserror",
+]
+
+[[package]]
 name = "futures"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
