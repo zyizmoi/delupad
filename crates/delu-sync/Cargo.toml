@@ -1,0 +1,13 @@
+[package]
+name = "delu-sync"
+description = "Sync conflict rules: block-aware three-way note merge, annotation log union, conflict copy names"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+delu-annot = { path = "../delu-annot" }
+delu-md = { path = "../delu-md" }
+similar.workspace = true
+thiserror.workspace = true

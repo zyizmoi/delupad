@@ -1,0 +1,243 @@
+//! Block-aware three-way merge of a note.
+
+use crate::diff3::{Chunk, merge_words, merge3};
+use crate::frontmatter::{self, Fm, KeyConflict};
+use std::fmt::Write as _;
+use std::ops::Range;
+
+/// Where in the note a conflict is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ConflictLocation {
+    /// In the text below the frontmatter.
+    Body,
+    /// A frontmatter property both sides changed. This device's value stays in the
+    /// frontmatter; both values are also written in a callout at the top of the note.
+    Property(String),
+}
+
+/// A place where the two sides could not be merged and both versions were kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConflictRegion {
+    /// Where the conflict is.
+    pub location: ConflictLocation,
+    /// The text both sides started from.
+    pub base: String,
+    /// This device's version.
+    pub ours: String,
+    /// The other device's version.
+    pub theirs: String,
+    /// Byte range of the `> [!conflict]` callout in [`MergeOutcome::text`].
+    pub range: Range<usize>,
+}
+
+/// The result of [`merge_markdown`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeOutcome {
+    /// The merged note.
+    pub text: String,
+    /// Where both versions were kept; empty for a clean merge.
+    pub conflicts: Vec<ConflictRegion>,
+}
+
+impl MergeOutcome {
+    /// True if the merge needed no conflict callouts.
+    pub fn is_clean(&self) -> bool {
+        self.conflicts.is_empty()
+    }
+
+    fn clean(text: &str) -> Self {
+        Self {
+            text: text.to_string(),
+            conflicts: Vec::new(),
+        }
+    }
+}
+
+/// Three-way merges a note: `base` is the last synced version, `ours` and `theirs` the two
+/// diverged edits.
+///
+/// * The note is split into delu-md blocks. Blocks changed on one side only are taken from that
+///   side; untouched blocks keep their exact bytes.
+/// * If both sides changed the same stretch of blocks, the text is merged word by word, so two
+///   edits in one paragraph that do not overlap both survive.
+/// * Only truly overlapping edits (the same words, a block deleted on one side and edited on the
+///   other, different insertions at the same spot) become a conflict: both versions are kept in
+///   a `> [!conflict]` callout (see the crate docs) and listed in [`MergeOutcome::conflicts`].
+/// * Frontmatter is merged key by key; list values such as `tags` are merged as sets.
+/// * If the three texts do not share one line-ending style, the merge runs on LF text and the
+///   result uses the line endings of `ours`.
+///
+/// ```
+/// use delu_sync::merge_markdown;
+///
+/// let base = "One. Two.\n";
+/// let out = merge_markdown(base, "One! Two.\n", "One. Two!\n");
+/// assert_eq!(out.text, "One! Two!\n");
+///
+/// let out = merge_markdown(base, "One! Two.\n", "One? Two.\n");
+/// assert_eq!(out.conflicts.len(), 1);
+/// assert!(out.text.starts_with("> [!conflict]"));
+/// ```
+pub fn merge_markdown(base: &str, ours: &str, theirs: &str) -> MergeOutcome {
+    if ours == theirs || theirs == base {
+        return MergeOutcome::clean(ours);
+    }
+    if ours == base {
+        return MergeOutcome::clean(theirs);
+    }
+    let crlf = |s: &str| s.contains("\r\n");
+    if crlf(base) == crlf(ours) && crlf(ours) == crlf(theirs) {
+        return merge_same_eol(base, ours, theirs, if crlf(ours) { "\r\n" } else { "\n" });
+    }
+    let lf = |s: &str| s.replace("\r\n", "\n");
+    let mut out = merge_same_eol(&lf(base), &lf(ours), &lf(theirs), "\n");
+    if crlf(ours) {
+        let map = |off: usize| off + out.text.get(..off).map_or(0, |s| s.matches('\n').count());
+        for c in &mut out.conflicts {
+            c.range = map(c.range.start)..map(c.range.end);
+        }
+        out.text = out.text.replace('\n', "\r\n");
+    }
+    out
+}
+
+/// A note split into its frontmatter and the body segments that follow it.
+struct Parts<'a> {
+    fm: Option<Fm<'a>>,
+    /// The body cut at block ends, so the segments concatenate to the exact body. Each segment
+    /// is one block plus the gap before it; the last may be just what follows the last block.
+    segments: Vec<&'a str>,
+}
+
+fn split(src: &str) -> Parts<'_> {
+    let doc = delu_md::parse(src);
+    let fm = doc.frontmatter().and_then(|f| {
+        let head = src.get(f.range.clone())?;
+        let inner = head.get(head.find('\n')? + 1..)?;
+        let raw = inner.get(..inner.rfind('\n').map_or(0, |i| i + 1))?;
+        Some(Fm { head, raw })
+    });
+    let body_start = fm.map_or(0, |f| f.head.len());
+    let mut cuts = vec![body_start];
+    for b in doc.blocks() {
+        if cuts.last().is_some_and(|&last| b.range.end > last) && b.range.end <= src.len() {
+            cuts.push(b.range.end);
+        }
+    }
+    if cuts.last().is_some_and(|&last| last < src.len()) {
+        cuts.push(src.len());
+    }
+    let segments = cuts
+        .windows(2)
+        .filter_map(|w| src.get(*w.first()?..*w.get(1)?))
+        .filter(|s| !s.is_empty())
+        .collect();
+    Parts { fm, segments }
+}
+
+fn leading_ws(s: &str) -> &str {
+    s.get(..s.len() - s.trim_start().len()).unwrap_or_default()
+}
+
+fn quoted(text: &str, out: &mut String, eol: &str) {
+    for line in text.lines() {
+        if line.is_empty() {
+            out.push('>');
+        } else {
+            out.push_str("> ");
+            out.push_str(line);
+        }
+        out.push_str(eol);
+    }
+}
+
+/// The callout for one conflict, without a trailing line break.
+fn callout(title: &str, ours: &str, theirs: &str, eol: &str) -> String {
+    let mut out = format!("> [!conflict] {title}{eol}");
+    let _ = write!(
+        out,
+        "> Keep the version you want, then delete the other one and this callout.{eol}>{eol}"
+    );
+    for (label, text, deleted) in [
+        ("This device", ours, "_Deleted on this device._"),
+        ("Other device", theirs, "_Deleted on the other device._"),
+    ] {
+        let _ = write!(out, "> **{label}**{eol}>{eol}");
+        let text = text.trim();
+        quoted(if text.is_empty() { deleted } else { text }, &mut out, eol);
+        if label == "This device" {
+            let _ = write!(out, ">{eol}");
+        }
+    }
+    out.truncate(out.trim_end_matches(['\r', '\n']).len());
+    out
+}
+
+fn merge_same_eol(base: &str, ours: &str, theirs: &str, eol: &str) -> MergeOutcome {
+    let (pb, po, pt) = (split(base), split(ours), split(theirs));
+    let (head, key_conflicts) = frontmatter::merge(pb.fm, po.fm, pt.fm, eol);
+    let mut text = head.unwrap_or_default();
+    let mut conflicts = Vec::new();
+    if !key_conflicts.is_empty() {
+        text.push_str(eol);
+        for KeyConflict {
+            key,
+            base,
+            ours,
+            theirs,
+        } in key_conflicts
+        {
+            let title = format!("Property `{key}` changed on two devices");
+            let start = text.len();
+            text.push_str(&callout(&title, &ours, &theirs, eol));
+            conflicts.push(ConflictRegion {
+                location: ConflictLocation::Property(key),
+                base,
+                ours,
+                theirs,
+                range: start..text.len(),
+            });
+            text.push_str(eol);
+        }
+    }
+    let chunks = merge3(&pb.segments, &po.segments, &pt.segments);
+    for (n, chunk) in chunks.iter().enumerate() {
+        match chunk {
+            Chunk::Clean(v) => v.iter().for_each(|s| text.push_str(s)),
+            Chunk::Conflict { base, ours, theirs } => {
+                let (b, o, t) = (base.concat(), ours.concat(), theirs.concat());
+                if let Some(merged) = merge_words(&b, &o, &t) {
+                    text.push_str(&merged);
+                    continue;
+                }
+                text.push_str(leading_ws(&b));
+                let start = text.len();
+                text.push_str(&callout("Edited on two devices", &o, &t, eol));
+                let range = start..text.len();
+                // A callout must be followed by a blank line or the next block would join it.
+                let next = chunks.get(n + 1).and_then(|c| match c {
+                    Chunk::Clean(v) => v.iter().find(|s| !s.is_empty()).copied(),
+                    Chunk::Conflict { .. } => None,
+                });
+                match next {
+                    Some(next) if !next.trim().is_empty() => {
+                        let breaks = leading_ws(next).matches('\n').count();
+                        for _ in breaks..2 {
+                            text.push_str(eol);
+                        }
+                    }
+                    _ => {}
+                }
+                conflicts.push(ConflictRegion {
+                    location: ConflictLocation::Body,
+                    base: b.trim().to_string(),
+                    ours: o.trim().to_string(),
+                    theirs: t.trim().to_string(),
+                    range,
+                });
+            }
+        }
+    }
+    MergeOutcome { text, conflicts }
+}

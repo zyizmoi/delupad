@@ -1,0 +1,266 @@
+//! Generic three-way merge over sequences of string pieces (blocks or words).
+
+use similar::{Algorithm, DiffTag, capture_diff_slices};
+use std::ops::Range;
+
+/// A stretch of merged output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Chunk<'a> {
+    /// Merged without conflict.
+    Clean(Vec<&'a str>),
+    /// Both sides changed the same stretch of the base differently.
+    Conflict {
+        base: Vec<&'a str>,
+        ours: Vec<&'a str>,
+        theirs: Vec<&'a str>,
+    },
+}
+
+/// One side's change: a base range replaced by a range of the new sequence.
+struct Hunk {
+    base: Range<usize>,
+    new: Range<usize>,
+}
+
+fn hunks(base: &[&str], new: &[&str]) -> Vec<Hunk> {
+    let mut out: Vec<Hunk> = Vec::new();
+    for op in capture_diff_slices(Algorithm::Myers, base, new) {
+        if op.tag() == DiffTag::Equal {
+            continue;
+        }
+        let (b, n) = (op.old_range(), op.new_range());
+        match out.last_mut() {
+            Some(last) if last.base.end == b.start => {
+                last.base.end = b.end;
+                last.new.end = n.end;
+            }
+            _ => out.push(Hunk { base: b, new: n }),
+        }
+    }
+    out
+}
+
+fn slice<'a, 'b>(v: &'b [&'a str], r: Range<usize>) -> &'b [&'a str] {
+    v.get(r).unwrap_or_default()
+}
+
+/// One side's version of `base[start..end]`.
+fn render<'a>(
+    base: &[&'a str],
+    side: &[&'a str],
+    hunks: &[Hunk],
+    start: usize,
+    end: usize,
+) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let mut pos = start;
+    for h in hunks {
+        out.extend_from_slice(slice(base, pos..h.base.start));
+        out.extend_from_slice(slice(side, h.new.clone()));
+        pos = h.base.end;
+    }
+    out.extend_from_slice(slice(base, pos..end));
+    out
+}
+
+/// Three-way merge. Changes that touch or overlap are a conflict unless both sides made the
+/// same change.
+pub(crate) fn merge3<'a>(base: &[&'a str], ours: &[&'a str], theirs: &[&'a str]) -> Vec<Chunk<'a>> {
+    if ours == theirs || theirs == base {
+        return vec![Chunk::Clean(ours.to_vec())];
+    }
+    if ours == base {
+        return vec![Chunk::Clean(theirs.to_vec())];
+    }
+    let (ha, hb) = (hunks(base, ours), hunks(base, theirs));
+    let (mut i, mut j, mut pos) = (0, 0, 0);
+    let mut chunks = Vec::new();
+    let mut clean: Vec<&'a str> = Vec::new();
+    loop {
+        let (start, mut end, mut ai, mut bj);
+        match (ha.get(i), hb.get(j)) {
+            (None, None) => break,
+            (Some(a), Some(b)) if b.base.start < a.base.start => {
+                (start, end, ai, bj) = (b.base.start, b.base.end, i, j + 1);
+            }
+            (Some(a), _) => (start, end, ai, bj) = (a.base.start, a.base.end, i + 1, j),
+            (None, Some(b)) => (start, end, ai, bj) = (b.base.start, b.base.end, i, j + 1),
+        }
+        loop {
+            let mut grew = false;
+            if let Some(h) = ha.get(ai).filter(|h| h.base.start <= end) {
+                end = end.max(h.base.end);
+                ai += 1;
+                grew = true;
+            }
+            if let Some(h) = hb.get(bj).filter(|h| h.base.start <= end) {
+                end = end.max(h.base.end);
+                bj += 1;
+                grew = true;
+            }
+            if !grew {
+                break;
+            }
+        }
+        clean.extend_from_slice(slice(base, pos..start));
+        let (ca, cb) = (
+            ha.get(i..ai).unwrap_or_default(),
+            hb.get(j..bj).unwrap_or_default(),
+        );
+        let o = render(base, ours, ca, start, end);
+        let t = render(base, theirs, cb, start, end);
+        if cb.is_empty() || o == t {
+            clean.extend(o);
+        } else if ca.is_empty() {
+            clean.extend(t);
+        } else {
+            chunks.push(Chunk::Clean(std::mem::take(&mut clean)));
+            chunks.push(Chunk::Conflict {
+                base: slice(base, start..end).to_vec(),
+                ours: o,
+                theirs: t,
+            });
+        }
+        (i, j, pos) = (ai, bj, end);
+    }
+    clean.extend_from_slice(slice(base, pos..base.len()));
+    chunks.push(Chunk::Clean(clean));
+    chunks
+}
+
+/// Splits text into words, whitespace runs and single punctuation characters.
+pub(crate) fn tokens(s: &str) -> Vec<&str> {
+    #[derive(PartialEq, Clone, Copy)]
+    enum Class {
+        Word,
+        Space,
+        Other,
+    }
+    let class = |c: char| {
+        if c.is_alphanumeric() || c == '_' {
+            Class::Word
+        } else if c.is_whitespace() {
+            Class::Space
+        } else {
+            Class::Other
+        }
+    };
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut prev: Option<Class> = None;
+    for (i, c) in s.char_indices() {
+        let cur = class(c);
+        if prev.is_some_and(|p| p != cur || cur == Class::Other) {
+            out.push(s.get(start..i).unwrap_or_default());
+            start = i;
+        }
+        prev = Some(cur);
+    }
+    if start < s.len() {
+        out.push(s.get(start..).unwrap_or_default());
+    }
+    out
+}
+
+/// Merges three texts word by word; `None` if any change overlaps.
+pub(crate) fn merge_words(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    let chunks = merge3(&tokens(base), &tokens(ours), &tokens(theirs));
+    let mut out = String::new();
+    for c in chunks {
+        match c {
+            Chunk::Clean(v) => v.into_iter().for_each(|t| out.push_str(t)),
+            Chunk::Conflict { .. } => return None,
+        }
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn clean<'a>(c: &[Chunk<'a>]) -> Option<Vec<&'a str>> {
+        match c {
+            [Chunk::Clean(v)] => Some(v.clone()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn tokens_roundtrip() {
+        for s in [
+            "",
+            "a b",
+            "Hello, world!  \n\nx_y z9",
+            "héllo wörld — ok",
+            "  lead",
+        ] {
+            assert_eq!(tokens(s).concat(), s);
+        }
+        assert_eq!(tokens("a, b"), ["a", ",", " ", "b"]);
+    }
+
+    #[test]
+    fn disjoint_edits_merge() {
+        let c = merge3(
+            &["a", "b", "c", "d"],
+            &["A", "b", "c", "d"],
+            &["a", "b", "c", "D"],
+        );
+        assert_eq!(clean(&c), Some(vec!["A", "b", "c", "D"]));
+    }
+
+    #[test]
+    fn same_edit_is_not_a_conflict() {
+        let c = merge3(&["a", "b"], &["a", "X"], &["a", "X"]);
+        assert_eq!(clean(&c), Some(vec!["a", "X"]));
+        let c = merge3(&["a", "b", "c"], &["a", "X", "c"], &["a", "X", "c", "d"]);
+        assert_eq!(clean(&c), Some(vec!["a", "X", "c", "d"]));
+        let c = merge3(&["a", "b"], &["a", "X"], &["a", "X", "d"]);
+        assert!(clean(&c).is_none());
+    }
+
+    #[test]
+    fn overlapping_edits_conflict() {
+        let c = merge3(&["a", "b", "c"], &["a", "X", "c"], &["a", "Y", "c"]);
+        assert_eq!(
+            c,
+            vec![
+                Chunk::Clean(vec!["a"]),
+                Chunk::Conflict {
+                    base: vec!["b"],
+                    ours: vec!["X"],
+                    theirs: vec!["Y"]
+                },
+                Chunk::Clean(vec!["c"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn insertions_at_same_spot_conflict_unless_equal() {
+        let c = merge3(&["a", "b"], &["a", "X", "b"], &["a", "Y", "b"]);
+        assert_eq!(c.len(), 3);
+        let c = merge3(&["a", "b"], &["a", "X", "b"], &["a", "X", "b"]);
+        assert_eq!(clean(&c), Some(vec!["a", "X", "b"]));
+    }
+
+    #[test]
+    fn delete_versus_edit_conflicts() {
+        let c = merge3(&["a", "b", "c"], &["a", "c"], &["a", "B", "c"]);
+        assert!(clean(&c).is_none());
+    }
+
+    #[test]
+    fn words() {
+        assert_eq!(
+            merge_words(
+                "One two. Three four.",
+                "One 2. Three four.",
+                "One two. Three 4."
+            ),
+            Some("One 2. Three 4.".to_string())
+        );
+        assert_eq!(merge_words("a b", "a x", "a y"), None);
+    }
+}
