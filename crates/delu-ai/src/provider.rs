@@ -1,0 +1,404 @@
+//! What each provider can do, and the settings the UI stores for one.
+//!
+//! This is data only: the HTTP work lives behind [`LlmClient`](crate::LlmClient), implemented
+//! natively by `delu-llm-native` (genai) and on the web by the bundled AI SDK module.
+
+use serde::{Deserialize, Serialize};
+
+use crate::client::{CacheTtl, ModelRef, ProviderKind};
+
+/// Whether a provider can be called from a browser page (CORS).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum WebSupport {
+    /// The provider allows browser calls.
+    Yes,
+    /// It does not (blocked CORS, loopback-only sign-in, or tokens must stay out of the browser).
+    No,
+    /// It depends on how the user configured the server (local servers).
+    DependsOnServer,
+    /// Browser access has not been checked yet; the web build hides these providers.
+    Unknown,
+}
+
+/// How a provider is signed in to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum AuthMethod {
+    /// A pasted API key.
+    ApiKey,
+    /// "Sign in with `ChatGPT`" `OAuth` (PKCE, loopback redirect).
+    ChatGptOAuth,
+    /// No credential (local servers).
+    None,
+}
+
+/// What a provider supports.
+// Reason: each flag is an independent yes/no fact the settings UI reads by name.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Capabilities {
+    /// Callable from the web build.
+    pub web: WebSupport,
+    /// Sign-in method.
+    pub auth: AuthMethod,
+    /// Honours explicit cache breakpoints (Anthropic style).
+    pub explicit_cache_breakpoints: bool,
+    /// Accepts the one-hour cache TTL.
+    pub one_hour_cache: bool,
+    /// Needs a stable session key on every request.
+    pub requires_session_key: bool,
+    /// Accepts a strict JSON schema natively (otherwise the reply is validated locally).
+    pub native_structured_output: bool,
+    /// A warning to show before the user opts in, if the provider needs one.
+    pub warning: Option<&'static str>,
+}
+
+const GO_WARNING: &str = "OpenCode Go is meant for coding agents. Using it for note critique may be treated as outside its terms and your key could be throttled or revoked.";
+
+impl ProviderKind {
+    /// What this provider supports. The settings UI hides providers whose
+    /// [`Capabilities::web`] is [`WebSupport::No`] in the web build.
+    ///
+    /// ```
+    /// use delu_ai::{ProviderKind, WebSupport};
+    /// assert_eq!(ProviderKind::Anthropic.capabilities().web, WebSupport::Yes);
+    /// assert_eq!(ProviderKind::OpenCodeGo.capabilities().web, WebSupport::No);
+    /// assert!(ProviderKind::OpenCodeGo.capabilities().warning.is_some());
+    /// ```
+    pub fn capabilities(&self) -> Capabilities {
+        let base = Capabilities {
+            web: WebSupport::Yes,
+            auth: AuthMethod::ApiKey,
+            explicit_cache_breakpoints: false,
+            one_hour_cache: false,
+            requires_session_key: false,
+            native_structured_output: true,
+            warning: None,
+        };
+        match self {
+            Self::OpenAi | Self::Google => base,
+            Self::Anthropic | Self::OpenRouter => Capabilities {
+                explicit_cache_breakpoints: true,
+                one_hour_cache: true,
+                ..base
+            },
+            // Base URLs: OpenAI-compatible `https://ai-gateway.vercel.sh/v1`, Anthropic Messages
+            // `https://ai-gateway.vercel.sh`; bearer AI Gateway key. Caching is either the
+            // Anthropic `cache_control` passthrough or `providerOptions.gateway.caching = "auto"`.
+            // CORS is unchecked.
+            Self::VercelAiGateway => Capabilities {
+                web: WebSupport::Unknown,
+                explicit_cache_breakpoints: true,
+                one_hour_cache: true,
+                ..base
+            },
+            Self::OpenAiChatGpt => Capabilities {
+                web: WebSupport::No,
+                auth: AuthMethod::ChatGptOAuth,
+                native_structured_output: false,
+                ..base
+            },
+            Self::OpenCodeGo => Capabilities {
+                web: WebSupport::No,
+                requires_session_key: true,
+                explicit_cache_breakpoints: true,
+                warning: Some(GO_WARNING),
+                ..base
+            },
+            Self::Ollama | Self::LmStudio | Self::OpenAiCompatible { .. } => Capabilities {
+                web: WebSupport::DependsOnServer,
+                auth: AuthMethod::None,
+                native_structured_output: false,
+                ..base
+            },
+        }
+    }
+
+    /// True when the provider may be offered on the web build (known to work, or up to the
+    /// user's server). Providers whose browser support is `No` or `Unknown` are hidden.
+    pub fn available_on_web(&self) -> bool {
+        matches!(
+            self.capabilities().web,
+            WebSupport::Yes | WebSupport::DependsOnServer
+        )
+    }
+}
+
+/// Why a [`ProviderConfig`] cannot be used.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ConfigError {
+    /// The model name is empty.
+    #[error("choose a model")]
+    NoModel,
+    /// The provider needs the user to accept its warning first.
+    #[error("{0}")]
+    OptInRequired(&'static str),
+    /// The provider cannot run in the web build.
+    #[error("{0} cannot run in the browser")]
+    NotOnWeb(String),
+    /// A custom endpoint has no usable URL.
+    #[error("the endpoint URL must start with http:// or https://")]
+    BadEndpoint,
+}
+
+/// The settings for one provider and model, as the settings UI stores them. Credentials are
+/// kept separately (in the secret store).
+///
+/// ```
+/// use delu_ai::{ConfigError, ProviderConfig, ProviderKind};
+/// let mut c = ProviderConfig::new(ProviderKind::OpenCodeGo, "kimi-k3");
+/// assert!(matches!(c.validate(false), Err(ConfigError::OptInRequired(_))));
+/// c.accepted_warning = true;
+/// assert!(c.validate(false).is_ok());
+/// assert!(c.validate(true).is_err(), "not on the web");
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderConfig {
+    /// Backend.
+    pub provider: ProviderKind,
+    /// Model id.
+    pub model: String,
+    /// Endpoint override (required for `OpenAiCompatible`, optional elsewhere).
+    pub base_url: Option<String>,
+    /// Cache TTL for automatic runs.
+    pub cache_ttl: CacheTtl,
+    /// The user accepted the provider's warning.
+    pub accepted_warning: bool,
+}
+
+impl ProviderConfig {
+    /// A config with defaults: no endpoint override, the one-hour TTL where supported.
+    pub fn new(provider: ProviderKind, model: impl Into<String>) -> Self {
+        let cache_ttl = if provider.capabilities().one_hour_cache {
+            CacheTtl::OneHour
+        } else {
+            CacheTtl::FiveMinutes
+        };
+        Self {
+            provider,
+            model: model.into(),
+            base_url: None,
+            cache_ttl,
+            accepted_warning: false,
+        }
+    }
+
+    /// The model reference for requests.
+    pub fn model_ref(&self) -> ModelRef {
+        ModelRef {
+            provider: self.provider.clone(),
+            model: self.model.clone(),
+        }
+    }
+
+    /// Checks the config. `web` is true in the browser build.
+    ///
+    /// # Errors
+    /// See [`ConfigError`].
+    pub fn validate(&self, web: bool) -> Result<(), ConfigError> {
+        if self.model.trim().is_empty() {
+            return Err(ConfigError::NoModel);
+        }
+        if web && !self.provider.available_on_web() {
+            return Err(ConfigError::NotOnWeb(self.provider.to_string()));
+        }
+        if let Some(w) = self.provider.capabilities().warning
+            && !self.accepted_warning
+        {
+            return Err(ConfigError::OptInRequired(w));
+        }
+        let url = match (&self.provider, &self.base_url) {
+            (ProviderKind::OpenAiCompatible { base_url }, over) => {
+                Some(over.as_ref().unwrap_or(base_url))
+            }
+            (_, over) => over.as_ref(),
+        };
+        if let Some(u) = url
+            && !(u.starts_with("http://") || u.starts_with("https://"))
+        {
+            return Err(ConfigError::BadEndpoint);
+        }
+        Ok(())
+    }
+}
+
+/// What to do after a failed request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RetryClass {
+    /// Try again, after this many milliseconds if the provider said so.
+    Retry {
+        /// Suggested wait.
+        after_ms: Option<u64>,
+    },
+    /// Do not retry.
+    Fatal,
+}
+
+/// Classifies an error: rate limits, overload, 5xx and transport errors are retried; auth,
+/// quota, truncation and bad replies are not. Plan-mode (`ChatGPT`) calls must never be retried
+/// blindly, so pass `plan_mode` to turn every class into [`RetryClass::Fatal`].
+///
+/// ```
+/// use delu_ai::{LlmError, RetryClass, classify_error};
+/// let e = LlmError::RateLimited { retry_after_ms: Some(2_000) };
+/// assert_eq!(classify_error(&e, false), RetryClass::Retry { after_ms: Some(2_000) });
+/// assert_eq!(classify_error(&e, true), RetryClass::Fatal);
+/// assert_eq!(classify_error(&LlmError::Auth, false), RetryClass::Fatal);
+/// ```
+pub fn classify_error(err: &crate::LlmError, plan_mode: bool) -> RetryClass {
+    use crate::LlmError as E;
+    if plan_mode {
+        return RetryClass::Fatal;
+    }
+    match err {
+        E::RateLimited { retry_after_ms } => RetryClass::Retry {
+            after_ms: *retry_after_ms,
+        },
+        E::Unavailable { .. } | E::Network(_) => RetryClass::Retry { after_ms: None },
+        _ => RetryClass::Fatal,
+    }
+}
+
+/// Exponential backoff with jitter. `jitter` is a number in 0..=1000 the caller draws (core
+/// code has no randomness); the wait is the capped exponential minus up to half of it.
+///
+/// ```
+/// use delu_ai::backoff_ms;
+/// assert_eq!(backoff_ms(0, 500, 8_000, 0), 500);
+/// assert_eq!(backoff_ms(3, 500, 8_000, 0), 4_000);
+/// assert_eq!(backoff_ms(10, 500, 8_000, 1_000), 4_000);
+/// ```
+pub fn backoff_ms(attempt: u32, base_ms: u64, max_ms: u64, jitter: u32) -> u64 {
+    let exp = base_ms.saturating_mul(1u64 << attempt.min(20)).min(max_ms);
+    let cut = exp / 2 * u64::from(jitter.min(1_000)) / 1_000;
+    exp - cut
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::LlmError;
+
+    #[test]
+    fn web_matrix_matches_the_research() {
+        let web = |p: ProviderKind| p.capabilities().web;
+        assert_eq!(web(ProviderKind::Anthropic), WebSupport::Yes);
+        assert_eq!(web(ProviderKind::OpenAi), WebSupport::Yes);
+        assert_eq!(web(ProviderKind::OpenRouter), WebSupport::Yes);
+        assert_eq!(web(ProviderKind::Google), WebSupport::Yes);
+        assert_eq!(web(ProviderKind::OpenAiChatGpt), WebSupport::No);
+        assert_eq!(web(ProviderKind::OpenCodeGo), WebSupport::No);
+        assert_eq!(web(ProviderKind::Ollama), WebSupport::DependsOnServer);
+        assert_eq!(web(ProviderKind::VercelAiGateway), WebSupport::Unknown);
+        assert!(
+            !ProviderKind::VercelAiGateway.available_on_web(),
+            "hidden until CORS is checked"
+        );
+        assert_eq!(
+            ProviderKind::VercelAiGateway.to_string(),
+            "vercel-ai-gateway"
+        );
+        assert_eq!(
+            ProviderConfig::new(ProviderKind::VercelAiGateway, "anthropic/claude-haiku-5-5")
+                .cache_ttl,
+            CacheTtl::OneHour
+        );
+        assert!(!ProviderKind::OpenCodeGo.available_on_web());
+        assert!(ProviderKind::Ollama.available_on_web());
+    }
+
+    #[test]
+    fn chatgpt_uses_oauth_and_go_needs_a_session() {
+        let c = ProviderKind::OpenAiChatGpt.capabilities();
+        assert_eq!(c.auth, AuthMethod::ChatGptOAuth);
+        assert!(!c.native_structured_output);
+        assert!(ProviderKind::OpenCodeGo.capabilities().requires_session_key);
+        assert!(
+            ProviderKind::Anthropic
+                .capabilities()
+                .explicit_cache_breakpoints
+        );
+    }
+
+    #[test]
+    fn config_default_ttl_and_validation() {
+        assert_eq!(
+            ProviderConfig::new(ProviderKind::Anthropic, "m").cache_ttl,
+            CacheTtl::OneHour
+        );
+        assert_eq!(
+            ProviderConfig::new(ProviderKind::OpenAi, "m").cache_ttl,
+            CacheTtl::FiveMinutes
+        );
+        assert_eq!(
+            ProviderConfig::new(ProviderKind::Anthropic, " ").validate(false),
+            Err(ConfigError::NoModel)
+        );
+        let mut custom = ProviderConfig::new(
+            ProviderKind::OpenAiCompatible {
+                base_url: "ftp://x".into(),
+            },
+            "m",
+        );
+        assert_eq!(custom.validate(false), Err(ConfigError::BadEndpoint));
+        custom.base_url = Some("http://localhost:11434/v1".into());
+        assert!(custom.validate(false).is_ok());
+        let web = ProviderConfig::new(ProviderKind::OpenAiChatGpt, "m").validate(true);
+        assert!(matches!(web, Err(ConfigError::NotOnWeb(_))));
+        assert!(
+            ProviderConfig::new(ProviderKind::Anthropic, "m")
+                .validate(true)
+                .is_ok()
+        );
+        assert_eq!(
+            ProviderConfig::new(ProviderKind::Anthropic, "m")
+                .model_ref()
+                .to_string(),
+            "anthropic/m"
+        );
+    }
+
+    #[test]
+    fn config_round_trips_as_json() {
+        let c = ProviderConfig::new(ProviderKind::OpenRouter, "anthropic/claude-haiku-5.5");
+        let j = serde_json::to_string(&c).unwrap();
+        assert_eq!(serde_json::from_str::<ProviderConfig>(&j).unwrap(), c);
+    }
+
+    #[test]
+    fn retry_classes() {
+        for e in [
+            LlmError::Unavailable { status: 529 },
+            LlmError::Network("x".into()),
+        ] {
+            assert_eq!(
+                classify_error(&e, false),
+                RetryClass::Retry { after_ms: None }
+            );
+        }
+        for e in [
+            LlmError::Auth,
+            LlmError::Truncated,
+            LlmError::QuotaExceeded("x".into()),
+            LlmError::InvalidResponse("x".into()),
+        ] {
+            assert_eq!(classify_error(&e, false), RetryClass::Fatal);
+        }
+    }
+
+    #[test]
+    fn backoff_grows_caps_and_jitters() {
+        assert_eq!(backoff_ms(1, 500, 8_000, 0), 1_000);
+        assert_eq!(backoff_ms(30, 500, 8_000, 0), 8_000);
+        assert_eq!(backoff_ms(2, 1_000, 8_000, 1_000), 2_000);
+        assert_eq!(
+            backoff_ms(2, 1_000, 8_000, 5_000),
+            2_000,
+            "jitter is clamped"
+        );
+        assert_eq!(backoff_ms(0, u64::MAX, u64::MAX, 0), u64::MAX);
+    }
+}
