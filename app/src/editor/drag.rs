@@ -676,8 +676,7 @@ impl Editor {
                         .bottom_0()
                         .left(px(-PAD))
                         .right(px(-PAD))
-                        .rounded(px(crate::sidebar::ROW_R))
-                        .bg(crate::theme::Theme::sidebar_drop_slot().opacity(a.unit()))
+                        .child(dropline(a.unit()))
                         .child(canvas(move |b, _, _| at.set(Some(b)), |_, _, _, _| {}).size_full()),
                 ),
             )
@@ -948,8 +947,7 @@ impl Editor {
             let [x, y, w, h] = s.p;
             layer = layer.child(
                 rect(Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) })
-                    .rounded(px(crate::sidebar::ROW_R))
-                    .bg(crate::theme::Theme::sidebar_drop_slot().opacity(a.unit())),
+                    .child(dropline(a.unit())),
             );
         }
         // The card keeps the pointer where it grabbed the handle.
@@ -1008,9 +1006,11 @@ impl Editor {
             .absolute()
             .size_full()
             .overflow_hidden()
-            .rounded(px(crate::sidebar::ROW_R))
-            .bg(crate::theme::raised(Theme::bg_body()))
-            .shadow(crate::design::shadow::toast())
+            .rounded(px(10.))
+            .border_1()
+            .border_color(crate::delu_palette::ink(crate::delu_theme::Token::Rule))
+            .bg(crate::delu_palette::ink(crate::delu_theme::Token::Raised))
+            .shadow(crate::delu_palette::pop_shadow())
             .child(col);
         let (id, at) = d.handle;
         Some(
@@ -1081,4 +1081,21 @@ mod tests {
         assert_eq!(row_path(&[Seg::Child(1), Seg::Child(0)]), Some(vec![1, 0]));
         assert_eq!(row_path(&[Seg::Child(1), Seg::Cell(0, 0, 0)]), None);
     }
+}
+
+/// The drop indicator of design/mockup.html: a 2px ink line across the slot, with a ring at its
+/// left end. It sits in the middle of the gap the blocks open for the drop.
+fn dropline(a: f32) -> Div {
+    let ink = crate::delu_palette::ink(crate::delu_theme::Token::Ink).opacity(a);
+    let paper = crate::delu_palette::ink(crate::delu_theme::Token::Paper).opacity(a);
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .top_0()
+        .bottom_0()
+        .flex()
+        .items_center()
+        .child(div().flex_none().size(px(8.)).rounded_full().border_2().border_color(ink).bg(paper))
+        .child(div().flex_1().h(px(2.)).bg(ink))
 }
