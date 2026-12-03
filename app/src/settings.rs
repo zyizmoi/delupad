@@ -258,6 +258,7 @@ impl Preferences {
 fn path() -> std::path::PathBuf { crate::store::Store::settings_dir().join("preferences.json") }
 
 /// Show the interface in `lang` without saving it (first launch, before the library exists).
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn show_lang(lang: Lang) {
     let mut p = prefs();
     p.set_lang(lang);

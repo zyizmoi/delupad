@@ -82,6 +82,7 @@ fn part(title: &'static str, badge: Option<&'static str>, line: &'static str, bo
         .into_any_element()
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn small(s: &'static str) -> Div { div().text_size(px(geo().text_xs)).line_height(px(geo().text_xs * 1.5)).text_color(color::muted_foreground()).child(s) }
 
 /// 设置 › Agent: the skill's install line, a prompt for the agent, the CLI.

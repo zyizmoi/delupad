@@ -193,6 +193,7 @@ impl Workspace {
 }
 
 /// A `quietmd://` link (`fdl_core::app_url`), as the system hands it over.
+#[cfg(not(target_family = "wasm"))]
 fn is_link(s: &str) -> bool { s.get(..fdl_core::app_url::SCHEME.len() + 3).is_some_and(|p| p.eq_ignore_ascii_case(&format!("{}://", fdl_core::app_url::SCHEME))) }
 
 /// Opening it would run something (an app, a script, an installer): a link
@@ -219,6 +220,7 @@ impl Incoming {
     /// Markdown files, folders and links named on the command line (Windows and Linux
     /// "Open with", and a link the system starts the app with there; the Linux desktop
     /// entry's `%U` hands files over as `file://` links).
+    #[cfg(not(target_family = "wasm"))]
     pub fn from_args() -> Self {
         let me = Self::default();
         let (links, paths): (Vec<String>, Vec<String>) = std::env::args_os().skip(1).filter_map(|a| a.into_string().ok()).partition(|a| is_link(a) || a.starts_with("file://"));
@@ -227,6 +229,7 @@ impl Incoming {
         me
     }
 
+    #[cfg(not(target_family = "wasm"))]
     pub fn push_urls(&self, urls: Vec<String>) {
         let (links, files): (Vec<String>, Vec<String>) = urls.into_iter().partition(|u| is_link(u));
         let paths = files.iter().filter_map(|u| u.strip_prefix("file://")).map(|p| PathBuf::from(crate::markdown::percent_decode(p.trim_end_matches('/'))));

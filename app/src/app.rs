@@ -941,6 +941,7 @@ impl Workspace {
     /// The first listing came back (`loading`): the rows, and the document
     /// the window starts on unless one was opened meanwhile. The loading
     /// layer fades out over whatever the note area shows then.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn loaded(&mut self, entries: Vec<Entry>, window: &mut Window, cx: &mut Context<Self>) {
         self.entries.set(entries);
         self.sort();
