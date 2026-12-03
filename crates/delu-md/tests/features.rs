@@ -1,7 +1,8 @@
 //! Behaviour tests: kinds, ids, frontmatter, links, tags, titles.
 
 use delu_md::{
-    BlockKind, LinkKind, frontmatter_get, frontmatter_set, links, parse, tags, title, word_count,
+    BlockKind, LinkKind, frontmatter_get, frontmatter_get_list, frontmatter_set, links, parse,
+    tags, title, word_count,
 };
 
 fn kinds(src: &str) -> Vec<BlockKind> {
@@ -323,4 +324,98 @@ fn words() {
     assert_eq!(word_count("don't well-known 3.14"), 4);
     assert_eq!(word_count("## - * 🎉"), 0);
     assert_eq!(word_count("日本語"), 3);
+}
+
+fn owned(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| (*s).to_owned()).collect()
+}
+
+fn fm(body: &str) -> String {
+    format!("---\n{body}\n---\n")
+}
+
+#[test]
+fn frontmatter_list_flow_block_and_scalar_forms() {
+    let src = "---\ntags: [a, \"b c\", 'd''e', f#g]  # why\naliases:\n  - One\n  - \"Two: 2\"  # c\n  - 'Three'\nsolo: Only one\nnum: 42\nempty:\nblock: |\n  text\n---\nBody\n";
+    assert_eq!(
+        frontmatter_get_list(src, "tags"),
+        Some(owned(&["a", "b c", "d'e", "f#g"]))
+    );
+    assert_eq!(
+        frontmatter_get_list(src, "aliases"),
+        Some(owned(&["One", "Two: 2", "Three"]))
+    );
+    assert_eq!(
+        frontmatter_get_list(src, "solo"),
+        Some(owned(&["Only one"]))
+    );
+    assert_eq!(frontmatter_get_list(src, "num"), Some(owned(&["42"])));
+    assert_eq!(frontmatter_get_list(src, "empty"), None);
+    assert_eq!(frontmatter_get_list(src, "block"), None);
+    assert_eq!(frontmatter_get_list(src, "missing"), None);
+}
+
+#[test]
+fn frontmatter_list_crlf_comments_and_multiline_flow() {
+    let src = "---\r\naliases:\r\n  - One\r\n\r\n  # kept\r\n  - \"Two: 2\"  # c\r\ntags: [x, \"y z\"] # c\r\nflow: [a,\r\n  b, # c\r\n  \"c\"\r\n  ]\r\n---\r\n\r\nBody\r\n";
+    assert_eq!(
+        frontmatter_get_list(src, "aliases"),
+        Some(owned(&["One", "Two: 2"]))
+    );
+    assert_eq!(
+        frontmatter_get_list(src, "tags"),
+        Some(owned(&["x", "y z"]))
+    );
+    assert_eq!(
+        frontmatter_get_list(src, "flow"),
+        Some(owned(&["a", "b", "c"]))
+    );
+}
+
+#[test]
+fn frontmatter_list_empty_and_quoted_values() {
+    assert_eq!(frontmatter_get_list(&fm("k: []"), "k"), Some(Vec::new()));
+    assert_eq!(
+        frontmatter_get_list(&fm("k: [ ]  # c"), "k"),
+        Some(Vec::new())
+    );
+    assert_eq!(frontmatter_get_list(&fm("k: ''"), "k"), Some(owned(&[""])));
+    assert_eq!(
+        frontmatter_get_list(&fm("k: [\"a \\\"q\\\"\", 'x\\y', 日本語, 🎉]"), "k"),
+        Some(owned(&["a \"q\"", "x\\y", "日本語", "🎉"]))
+    );
+    assert_eq!(
+        frontmatter_get_list(&fm("k:\n  - \"a\"\n  - -\n  -"), "k"),
+        Some(owned(&["a", "-"]))
+    );
+}
+
+#[test]
+fn frontmatter_list_none_outside_frontmatter() {
+    assert_eq!(frontmatter_get_list("k: [a]\n", "k"), None, "no fence");
+    assert_eq!(frontmatter_get_list("---\nk: [a]\n", "k"), None, "unclosed");
+    assert_eq!(
+        frontmatter_get_list("---\na: 1\n---\nk: [x]\n", "k"),
+        None,
+        "in body"
+    );
+    assert_eq!(frontmatter_get_list("", "k"), None);
+}
+
+#[test]
+fn frontmatter_list_none_for_malformed_values() {
+    for body in [
+        "k: [a",
+        "k: [a] junk",
+        "k: [a,,b]",
+        "k: [\"a\" b]",
+        "k: [#a]",
+        "k: \"open",
+        "k:",
+        "k: # only a comment",
+        "k:\n  x: 1",
+        "k:\n  - \"c\" d",
+    ] {
+        assert_eq!(frontmatter_get_list(&fm(body), "k"), None, "{body:?}");
+    }
 }

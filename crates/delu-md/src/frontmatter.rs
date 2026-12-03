@@ -5,6 +5,10 @@ use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::ops::Range;
 
+mod list;
+
+pub use list::frontmatter_get_list;
+
 /// The leading `---` block of a note.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Frontmatter {
