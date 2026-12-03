@@ -12,7 +12,7 @@ Delu Pad is a fast native app for notes and long-form writing. It has Notion-sty
 
 | | |
 |---|---|
-| **Platforms** | macOS, Windows and Linux desktops, plus an Android companion app. iOS is not planned, but nothing in the core rules it out |
+| **Platforms** | macOS, Windows and Linux desktops, the same app in a web browser, and an Android companion app. iOS is not planned, but nothing in the core rules it out |
 | **Who it's for** | People who write to think: essayists, researchers, students, engineers with a notes habit |
 | **The job** | Get the words down, then get challenged on them |
 | **Promise 1** | Starts in under 400 ms, stays light on memory, uses no CPU when idle (targets in §7) |
@@ -47,6 +47,9 @@ flowchart TB
   subgraph D["Desktop app: macOS · Windows · Linux (GPUI)"]
     UI["Editor · sidebar · margin · palette"]
   end
+  subgraph WB["Web (same GPUI app as WebAssembly)"]
+    WUI["Browser tab: WebGPU or WebGL2 canvas"]
+  end
   subgraph M["Mobile companions"]
     MUI["Android companion:<br/>Jetpack Compose (phase 5)"]
   end
@@ -60,6 +63,7 @@ flowchart TB
   end
   UI --> C
   MUI -- UniFFI --> C
+  WUI -- wasm-bindgen --> C
   V <--> F[("Your folder of .md files")]
   AN <--> S[(".delu/ sidecar files")]
   IX <--> DB[("Cache DB in app data<br/>(rebuildable)")]
@@ -74,7 +78,7 @@ Five rules shape the design:
 2. **Annotations live beside the note,** in separate "sidecar" files. The `.md` file stays clean for Obsidian, git and every other tool.
 3. **The AI has no write path.** The `delu-ai` crate (Rust package) gets read-only text and returns annotations. Its output format has no field for replacement text.
 4. **Nothing runs when nothing changes.** No timers redraw the screen, no background indexing loops run, and no AI call goes out unless a trigger fires and the budget allows it.
-5. **Platform-agnostic, no account.** Everything the app writes is Markdown or JSONL in a documented layout, so any device, tool or sync method can read it. All logic lives once in `delu-core`; each platform only adds UI.
+5. **Platform-agnostic, no account.** Everything the app writes is Markdown or JSONL in a documented layout, so any device, tool or sync method can read it. All logic lives once in `delu-core`, which also compiles to WebAssembly; each platform only adds UI and storage adapters.
 
 ---
 
@@ -153,7 +157,48 @@ Versions as of Dec 2026. Pin exact versions (`=x.y.z`) on everything before 1.0.
 - **Zed's editor crates**: GPL-3.0.
 - **AppFlowy and Logseq code**: AGPL.
 
-### 3.3 Repo layout
+### 3.3 Web build: the same app in a browser
+
+Zed showed this works. In 2026 it shipped Delta, its app for working with agents, to the web as "the same Rust application, compiled to WebAssembly", using GPUI's `gpui_web` backend (merged Feb 2026). Quiet already builds the same way for its browser demo. We follow that path, so the web app is the desktop app with different storage.
+
+**How it runs**
+
+| Part | Choice |
+|---|---|
+| Rendering | One `<canvas>`. `wgpu` uses WebGPU and falls back to WebGL2. Repaints only when something changes |
+| Build | Stable Rust, `wasm32-unknown-unknown`, single-threaded. `cargo build` → `wasm-bindgen --target web` (CLI pinned to the `Cargo.lock` version) → `wasm-opt -Oz`. Quiet's `web/build.sh` is the template |
+| Text input | GPUI's hidden `<textarea>` bridge for typing and IME. Fonts ship with the app |
+| Notes storage | An in-memory vault saved behind the scenes to the browser's private file system (OPFS). On Chromium browsers, "Open folder" (`showDirectoryPicker`) edits a real folder. Other browsers import and export a zip |
+| Search index | Rebuilt in memory on load. No SQLite on the web in v1 |
+| API keys | Kept for the session only, or encrypted with a passphrase in IndexedDB. The browser has no keychain |
+| AI calls | Straight from the browser. Anthropic, OpenAI, OpenRouter and Gemini accept browser requests; Anthropic needs its `anthropic-dangerous-direct-browser-access` header. Local Ollama works on desktop builds first |
+| Git sync | Not in web v1. GitHub and GitLab git endpoints block browser requests (no CORS) |
+
+**What changes in the core.** Each platform-specific piece sits behind a trait in a `delu-ports` crate, with native, web and Android adapters:
+
+| Native crate | On the web, use instead |
+|---|---|
+| `std::fs` / `notify` | `Vault` trait: OPFS or File System Access; poll for outside changes |
+| `rusqlite` | In-memory index (`sqlite-wasm-rs` later, in a worker, if needed) |
+| `keyring-core` | `SecretStore` trait: WebCrypto + IndexedDB |
+| `git2` | Off on the web |
+| `reqwest` | `HttpClient` trait over the browser's `fetch` |
+| `tokio`, `Instant::now` | Injected `Clock` and `Spawner`; `web-time` |
+| `model2vec-rs` | Same crate with its `wasm` feature, in a Web Worker |
+
+`clippy.toml` bans `Instant::now`, `SystemTime::now` and `thread::spawn`, and CI builds every core crate for `wasm32` on every push.
+
+**Limits to accept for now:**
+- Screen readers see one canvas.
+- There is no browser spellcheck.
+- The download is 9 to 16 MB compressed (Quiet's demo: 9.2 MB).
+- Safari may evict stored data unless the user exports or syncs.
+
+The web build is the "try it in a browser" version and the development preview. The desktop apps stay the main product.
+
+**Development loop.** `scripts/web-dev.sh` builds a debug wasm and serves it on `127.0.0.1:8787`. The page is checked through the Orca CLI's built-in browser (`orca tab create`, `orca screenshot`, `orca console`). The native macOS build is only compiled, never launched, during development.
+
+### 3.4 Repo layout
 
 ```
 delu-pad/
@@ -164,8 +209,10 @@ delu-pad/
 │   ├── delu-ai/         LlmClient, providers, critique engine, prompts
 │   ├── delu-embed/      model2vec, vector table
 │   ├── delu-sync/       built-in git sync, conflict handling
+│   ├── delu-ports/      traits for vault, secrets, http, clock, spawner
 │   └── delu-ffi/        UniFFI bindings (phase 5)
 ├── android/             Jetpack Compose companion (phase 5)
+├── scripts/             web-dev.sh, web-build.sh, check-native.sh
 ├── evals/               test set of paragraphs for scoring critiques
 ├── design/              mockups and design notes
 └── docs/                this brief, research
@@ -459,14 +506,14 @@ gantt
 | Phase | Ships | Done when |
 |---|---|---|
 | **0. Spike** | Quiet fork run through the §3.1 tests, plus one block type built on option B | Fork confirmed or B chosen, with numbers |
-| **1. Writing app** | Open folder, block editor, wikilinks (`[[note]]` links), backlinks, search, ⌘K palette, themes from the design tokens, byte-identical saves | You write in it daily for a week |
+| **1. Writing app** | Desktop and web builds from the same code. Open folder, block editor, wikilinks (`[[note]]` links), backlinks, search, ⌘K palette, themes from the design tokens, byte-identical saves | You write in it daily for a week |
 | **2. Your annotations** | Highlights, margin notes, sidecar files, re-anchoring, detached list | Annotations stay attached after edits made in Obsidian |
 | **3. Second reader** | Keys in the OS keychain, provider picker, triggers, gates, budget, the five non-contradiction kinds from §5.3, Fair point / Dismiss / Argue back / Pin, eval set | Eval precision ≥ 70 %, dismissal rate < 50 % in your own use |
 | **4. Contradictions** | Local embeddings, "contradicts your note from 14 March", meaning-based dedupe, weekly "what changed in my thinking" view | Finds planted contradictions in the eval set |
 | **5. Git sync + Android** | Built-in git sync on desktop and Android. Android companion in Jetpack Compose over `delu-core`: read, capture, review and answer margin notes, light editing, keys in Android Keystore | Your real vault syncs between your desktop and your Android phone |
 | **6. Later** | Delu Sync (§4.4), idea graph (maybe relate), "I used to think X, now Y" chains, "what rests on this premise?", argument maps, a CLI and an MCP server (Model Context Protocol) for AI agents | |
 
-**Parity.** All logic lives in `delu-core`, so each mobile app is only UI. `docs/parity.md` lists every feature with its status on macOS, Windows, Linux and Android. A feature isn't done until each platform either has it or has an issue filed for it.
+**Parity.** All logic lives in `delu-core`, so each mobile app is only UI. `docs/parity.md` lists every feature with its status on macOS, Windows, Linux, web and Android. A feature isn't done until each platform either has it or has an issue filed for it.
 
 **Android UI:** native Jetpack Compose with the system text fields, because GPUI has no official Android support. If Quiet's mobile port reaches Android and matures, revisit sharing the desktop UI, but not before phase 6.
 
@@ -487,6 +534,7 @@ gantt
 | An opinionated AI shifts the writer's views (Jakesch et al., CHI 2023) | Medium | Medium | Label steelmen "not a verdict", ask questions, let the user pick the side |
 | Linux keyring missing | Medium | Low | Encrypted-file fallback |
 | Quiet's Linux build is experimental (tested on one Wayland setup) and GPUI on Linux needs Vulkan with current Mesa drivers | High | High | Linux is a pass/fail spike test; CI builds and smoke-tests on GNOME and KDE, under both Wayland and X11 |
+| Web build: no screen reader or spellcheck, 9 to 16 MB download, Safari may evict data | High | Medium | Position the web build as "try it"; export and OPFS persistence; desktop stays the main product |
 | Windows code signing costs money and new certificates trigger SmartScreen warnings | Medium | Low | Sign from the first public build; also ship through winget |
 | Quiet adds AI critique first | Low | Medium | Compete on the annotation format, anchoring and critique quality |
 
@@ -500,7 +548,7 @@ gantt
 |---|---|
 | Web engine on desktop? | No. GPUI is a hard rule |
 | License | Open source, MIT |
-| Platforms | macOS, Windows, Linux and Android. iOS is not planned |
+| Platforms | macOS, Windows, Linux, web (GPUI compiled to WebAssembly, as Zed did for Delta) and Android. iOS is not planned |
 | Mobile | Android companion, with feature parity with desktop as the aim |
 | Where annotations live | In the vault (`.delu/`). Platform-agnostic formats are a core principle |
 | Sync | Works with any external tool, plus optional built-in git. A cloud option (Delu Sync) is specced for later, with no account required |
