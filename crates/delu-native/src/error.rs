@@ -23,6 +23,9 @@ pub enum Error {
     /// The vault path exists but is a file, not a folder.
     #[error("vault path is not a folder: {}", .0.display())]
     NotADirectory(PathBuf),
+    /// The operating system could not watch the vault folder.
+    #[error("cannot watch the vault folder: {0}")]
+    Watch(#[source] notify::Error),
     /// The operating system could not supply random bytes.
     #[error("cannot read random bytes from the operating system: {0}")]
     Entropy(getrandom::Error),

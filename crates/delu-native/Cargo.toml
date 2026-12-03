@@ -9,7 +9,11 @@ rust-version.workspace = true
 # Everything is native only: on wasm32 this crate compiles to an empty library.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 delu-ports = { path = "../delu-ports" }
+delu-core = { path = "../delu-core" }
+delu-embed = { path = "../delu-embed" }
 getrandom.workspace = true
+notify = { version = "9", default-features = false, features = ["macos_fsevent"] }
+notify-debouncer-mini = { version = "0.8", default-features = false }
 thiserror.workspace = true
 
 [dev-dependencies]
