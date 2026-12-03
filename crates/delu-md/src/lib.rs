@@ -22,6 +22,6 @@ mod text;
 
 pub use blocks::{Block, BlockId, BlockKind, Document, ListItem, parse};
 pub use error::MdError;
-pub use frontmatter::{Frontmatter, frontmatter_get, frontmatter_set};
+pub use frontmatter::{Frontmatter, frontmatter_get, frontmatter_get_list, frontmatter_set};
 pub use links::{LinkKind, Tag, WikiLink, links, tags};
 pub use text::{title, word_count};
