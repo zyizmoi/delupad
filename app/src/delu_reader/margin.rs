@@ -1,4 +1,8 @@
-//! The right margin: one card per note, level with its paragraph, stacked so none overlap.
+//! The second reader's margin: one note per annotation, level with the first underlined line
+//! of its quote, nudged down only where two would overlap (design/mockup.html, "marginalia, not
+//! cards"). The open note is the one bordered card, with a leader to its text and its actions.
+
+use std::collections::HashMap;
 
 use delu_annot::State;
 use gpui::prelude::FluentBuilder;
@@ -6,24 +10,29 @@ use gpui::*;
 
 use super::bridge::Action;
 use super::kinds;
-use super::layout::{Want, stack};
-use super::state::{Card, MARGIN_W};
+use super::layout::{Want, stack_around};
+use super::state::{COLUMN_GAP, Card, MARGIN_W, ago};
 use crate::app::Workspace;
 use crate::delu_theme::{self as delu, Token};
 use crate::design::{Button, ButtonSize, color, icon};
 use crate::editor::view::Editor;
-use crate::ui::TipExt;
 use crate::model::BlockId;
 use crate::theme;
 
-/// Space left of the cards for the leader line.
-const GUTTER: f32 = 24.;
-/// Vertical space kept between two cards.
-const GAP: f32 = 12.;
-/// Height assumed for a card not measured yet.
-const GUESS: f32 = 110.;
+/// Vertical space kept between two notes.
+const GAP: f32 = 14.;
+/// Height assumed for a note not measured yet.
+const GUESS: f32 = 90.;
+/// Compact notes are inset this far from the open card's edge.
+const INSET: f32 = 14.;
+/// Height of the kind row; its middle sits on the middle of the underlined line.
+const HEAD: f32 = 20.;
+/// What the open card adds above its first row: border 1 and padding 12.
+const LIFT: f32 = 13.;
+/// Left of the card column when the margin is a panel over a narrow window.
+const PANEL_LEFT: f32 = 10.;
 
-/// The margin column. Observes the editor so cards follow scrolling and edits.
+/// The margin column. Observes the editor so notes follow scrolling and edits.
 pub(crate) struct MarginView {
     ws: WeakEntity<Workspace>,
     editor: Entity<Editor>,
@@ -40,28 +49,38 @@ fn ink(t: Token) -> Hsla {
 }
 
 impl Render for MarginView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(ws) = self.ws.upgrade() else { return div().into_any_element() };
         let r = &ws.read(cx).reader;
         let (cards, selected, hover, replying) = (r.cards.clone(), r.selected.clone(), r.hover.clone(), r.replying.clone());
         let undo: Vec<String> = r.undo.iter().map(|(i, _)| i.clone()).collect();
-        let (fewer, focus, field, heights, origin) = (r.fewer, r.focus.clone(), r.reply_field.clone(), r.heights.clone(), r.origin.clone());
+        let (fewer, focus, field, heights) = (r.fewer, r.focus.clone(), r.reply_field.clone(), r.heights.clone());
+        let composed = r.reserve.get() > 0.;
+        let now = super::clock::now_ms() as i64;
         let ed = self.editor.read(cx);
         let oy = ed.content_origin.get().y;
+        let (ml, content) = ed.margin.column.get();
         let bounds = {
             let cur = ed.block_bounds.borrow();
             if cur.is_empty() { ed.margin.last_bounds.borrow().clone() } else { cur.clone() }
         };
-        // each card wants the top of its block
-        let placed: Vec<(&Card, f32)> = cards.iter().filter_map(|c| {
+        let lines = ed.margin.first_lines.borrow().clone();
+        // each note wants the top of its quote's first line, else the top of its block
+        let placed: Vec<(&Card, f32, bool)> = cards.iter().filter_map(|c| {
             let b = bounds.get(&BlockId(c.block?))?;
-            Some((c, f32::from(b.top() - oy)))
+            let open = selected.as_deref() == Some(c.id.as_str()) || replying.as_deref() == Some(c.id.as_str());
+            let (line_top, lh) = lines.get(&c.id).map_or((f32::from(b.top()), 31.), |(off, h)| (f32::from(b.top()) + off, *h));
+            let want = line_top - f32::from(oy) + (lh - HEAD) / 2. - if open { LIFT } else { 0. };
+            Some((c, want, open))
         }).collect();
-        let placed_blocks: Vec<(u64, f32)> = placed.iter().filter_map(|(c, _)| { let id = c.block?; Some((id, f32::from(bounds.get(&BlockId(id))?.top()))) }).collect();
-        let wants: Vec<Want> = placed.iter().map(|(c, top)| Want { top: *top, height: heights.borrow().get(&c.id).copied().unwrap_or(GUESS) }).collect();
-        let tops = stack(&wants, GAP);
+        let used: Vec<(String, f32)> = placed.iter().map(|(c, ..)| (c.id.clone(), lines.get(&c.id).map_or(0., |l| l.0))).collect();
+        let wants: Vec<Want> = placed.iter().map(|(c, top, _)| Want { top: *top, height: heights.borrow().get(&c.id).copied().unwrap_or(GUESS) }).collect();
+        let keep = placed.iter().position(|(_, _, open)| *open);
+        let tops = stack_around(&wants, GAP, keep);
         let entity = cx.entity();
-        let top_pad: f32 = if fewer.is_some() { 56. } else { 0. };
+        // the card column: just right of the text column, or at the panel's left edge
+        let base = if composed { ml + content + COLUMN_GAP } else { PANEL_LEFT };
+        let live = cards.iter().filter(|c| c.state != State::Dismissed).count();
         let col = div()
             .id("reader-margin")
             .relative()
@@ -86,11 +105,14 @@ impl Render for MarginView {
                 });
                 cx.stop_propagation();
             }));
-        let prompt = fewer.map(|k| fewer_prompt(k, &self.ws, cx).into_any_element());
-        let cards_el = placed.into_iter().zip(tops).map(|((c, _), top)| {
-            let open = selected.as_deref() == Some(c.id.as_str()) || replying.as_deref() == Some(c.id.as_str());
+        let prompt = fewer.map(|k| fewer_prompt(k, base, cx).into_any_element());
+        let n_live = live;
+        let mut seen_live = 0;
+        let cards_el = placed.iter().zip(tops).map(|((c, _, open), top)| {
+            let open = *open;
             let lit = open || hover.as_deref() == Some(c.id.as_str());
             let dismissed = undo.contains(&c.id) && c.state == State::Dismissed;
+            if c.state != State::Dismissed { seen_live += 1; }
             let measure = {
                 let (heights, id, entity) = (heights.clone(), c.id.clone(), entity.clone());
                 canvas(move |b, window, _| {
@@ -102,64 +124,88 @@ impl Render for MarginView {
                     }
                 }, |_, _, _, _| {}).absolute().top_0().left_0().size_full()
             };
-            let body = if dismissed { dismissed_strip(c, cx).into_any_element() } else { card(c, open, lit, replying.as_deref() == Some(c.id.as_str()), field.clone(), cx).into_any_element() };
-            div().absolute().top(px(top + top_pad.min(0.))).left(px(0.)).w_full().child(
-                div().relative().ml(px(GUTTER)).child(body).child(measure)
-                    .when(open && !dismissed, |d| d.child(leader(c)))
+            let body = if dismissed { dismissed_strip(c, cx).into_any_element() } else { card(c, open, lit, replying.as_deref() == Some(c.id.as_str()), field.clone(), (seen_live, n_live), now, cx).into_any_element() };
+            div().absolute().top(px(top)).left(px(base)).w(px(MARGIN_W)).child(
+                div().relative().child(body).child(measure)
+                    .when(open && !dismissed && composed, |d| d.child(leader(c, lh_mid())))
             )
         }).collect::<Vec<_>>();
-        // Once this frame's layout is known, a card whose block moved asks for another frame.
-        let used: Vec<(u64, f32)> = placed_blocks;
+        // Once this frame is painted, a note whose line moved asks for another frame; the first
+        // line of each quote is only known after the editor has painted it.
         let watch = {
-            let (editor, entity) = (self.editor.clone(), entity.clone());
+            let (editor, editor2, entity) = (self.editor.clone(), self.editor.clone(), entity.clone());
             canvas(move |_, window, cx| {
                 let ed = editor.read(cx);
                 let cur = ed.block_bounds.borrow();
                 if cur.is_empty() { return }
                 *ed.margin.last_bounds.borrow_mut() = cur.clone();
-                let moved = used.iter().any(|(id, top)| cur.get(&BlockId(*id)).is_none_or(|b| (f32::from(b.top()) - top).abs() > 0.5));
+                let _ = window;
+            }, move |_, _, window, cx| {
+                let ed = editor2.read(cx);
+                let painted = ed.margin.painted.borrow();
+                if painted.is_empty() { return }
+                let blocks = ed.block_bounds.borrow();
+                let block_of: HashMap<&str, u64> = ed.margin.by_block.iter().flat_map(|(b, ms)| ms.iter().map(move |m| (m.ann.as_str(), *b))).collect();
+                let mut next: HashMap<String, (f32, f32)> = HashMap::new();
+                for (id, rects) in painted.iter() {
+                    let Some(r) = rects.iter().min_by(|a, b| a.top().partial_cmp(&b.top()).unwrap_or(std::cmp::Ordering::Equal)) else { continue };
+                    let Some(b) = block_of.get(id.as_str()).and_then(|b| blocks.get(&BlockId(*b))) else { continue };
+                    next.insert(id.clone(), (f32::from(r.top() - b.top()), f32::from(r.size.height)));
+                }
+                drop((painted, blocks));
+                let moved = next.len() != used.len() || used.iter().any(|(id, off)| next.get(id).is_none_or(|n| (n.0 - off).abs() > 0.5));
+                *ed.margin.first_lines.borrow_mut() = next;
                 if moved {
                     let entity = entity.clone();
                     window.on_next_frame(move |_, cx| entity.update(cx, |_, cx| cx.notify()));
                 }
-            }, |_, _, _, _| {}).absolute().top_0().left_0().size_full()
+            }).absolute().top_0().left_0().size_full()
         };
-        let _ = (window, origin);
         col.child(watch).children(prompt).children(cards_el).into_any_element()
     }
 }
 
+/// Where the leader meets the open card, from its top: the middle of the kind row, which the
+/// lift put on the middle of the underlined line.
+fn lh_mid() -> f32 {
+    LIFT + HEAD / 2. - 1.
+}
+
 /// The 2 px leader from the text to the open note.
-fn leader(c: &Card) -> Div {
+fn leader(c: &Card, y: f32) -> Div {
     let hue = kinds::style(c.kind).hue();
-    div().absolute().top(px(18.)).left(px(-GUTTER)).w(px(GUTTER)).h(px(2.)).bg(hue.line)
+    div().absolute().top(px(y)).left(px(-(COLUMN_GAP - 10.))).w(px(COLUMN_GAP - 10.)).h(px(2.)).bg(hue.line)
 }
 
 fn glyph(c: &Card) -> Div {
     let hue = kinds::style(c.kind).hue();
-    div().flex_none().size(px(20.)).rounded(px(6.)).bg(hue.tint).flex().items_center().justify_center().child(icon(kinds::style(c.kind).glyph, 14., hue.line))
+    div().flex_none().size(px(HEAD)).rounded(px(6.)).bg(hue.tint).flex().items_center().justify_center().child(icon(kinds::style(c.kind).glyph, 14., hue.line))
 }
 
-fn label_row(c: &Card) -> Div {
+/// Kind tile, kind label (kind hue), fallacy name (ink-3), and at the end the position, the
+/// number of replies, or the pin.
+fn label_row(c: &Card, open: bool, pos: (usize, usize)) -> Div {
     let hue = kinds::style(c.kind).hue();
-    div().flex().items_center().gap(px(8.))
+    let small = |t: Token| div().text_size(px(13.)).line_height(px(HEAD)).text_color(ink(t));
+    div().flex().items_center().gap(px(8.)).h(px(HEAD))
         .child(glyph(c))
-        .child(div().text_size(px(13.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(hue.ink).child(c.label))
-        .when_some(c.fallacy.clone(), |d, f| d.child(div().text_size(px(13.)).line_height(px(20.)).text_color(ink(Token::Ink3)).child(f)))
+        .child(small(Token::Ink).font_weight(FontWeight::SEMIBOLD).text_color(hue.ink).child(c.label))
+        .when_some(c.fallacy.clone(), |d, f| d.child(small(Token::Ink3).child(f)))
         .child(div().flex_1())
+        .when(open && pos.1 > 1, |d| d.child(small(Token::Ink3).child(format!("{} of {}", pos.0, pos.1))))
+        .when(!open && !c.thread.is_empty(), |d| d.child(div().flex().items_center().gap(px(4.)).text_size(px(13.)).text_color(ink(Token::Ink3)).child(icon("arrow-undo", 14., ink(Token::Ink3))).child(c.thread.len().to_string())))
         .when(c.state == State::Accepted, |d| d.child(icon("check", 14., hue.ink)))
         .when(c.state == State::Pinned, |d| d.child(icon("pin-filled", 14., ink(Token::Ink3))))
 }
 
-fn card(c: &Card, open: bool, lit: bool, replying: bool, field: Entity<crate::input::TextField>, cx: &mut Context<MarginView>) -> impl IntoElement {
-    let hue = kinds::style(c.kind).hue();
+fn card(c: &Card, open: bool, lit: bool, replying: bool, field: Entity<crate::input::TextField>, pos: (usize, usize), now: i64, cx: &mut Context<MarginView>) -> impl IntoElement {
     let id = c.id.clone();
     let id_hover = c.id.clone();
     let text = |s: String, t: Token| div().text_size(px(13.5)).line_height(px(20.)).text_color(ink(t)).child(s);
+    let title = |s: String| div().text_size(px(13.5)).line_height(px(20.)).font_weight(FontWeight::BOLD).text_color(ink(Token::Ink)).child(s);
     let base = div()
         .id(SharedString::from(format!("note-{}", c.id)))
-        .w(px(MARGIN_W - GUTTER - 8.))
-        .flex().flex_col().gap(px(6.))
+        .flex().flex_col().gap(px(5.))
         .cursor_default()
         .on_hover(cx.listener(move |this, over: &bool, _, cx| {
             let id = id_hover.clone();
@@ -172,51 +218,54 @@ fn card(c: &Card, open: bool, lit: bool, replying: bool, field: Entity<crate::in
                 w.reader_select(next, window, cx)
             });
         }))
-        .child(label_row(c));
+        .child(label_row(c, open, pos));
     if !open {
-        // closed: plain text in the margin, no box
-        let shown = if c.body.is_empty() { c.title.clone() } else { c.body.clone() };
-        return base.pl(px(0.)).py(px(4.)).opacity(if lit { 1. } else { 0.92 })
-            .child(div().pl(px(28.)).child(text(shown, Token::Ink2)));
+        // closed: marginalia, no box
+        let mut col = div().pl(px(28.)).flex().flex_col().gap(px(2.));
+        if !c.title.is_empty() { col = col.child(title(c.title.clone())); }
+        let shown = if c.body.is_empty() { c.question.clone().unwrap_or_default() } else { c.body.clone() };
+        if !shown.is_empty() { col = col.child(text(shown, Token::Ink2)); }
+        return base.ml(px(INSET)).w(px(MARGIN_W - 2. * INSET)).py(px(2.)).opacity(if lit { 1. } else { 0.9 }).child(col);
     }
     let mut col = div().pl(px(28.)).flex().flex_col().gap(px(6.));
-    if !c.title.is_empty() { col = col.child(div().text_size(px(13.5)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(ink(Token::Ink)).child(c.title.clone())); }
-    if !c.body.is_empty() { col = col.child(text(c.body.clone(), Token::Ink2)); }
+    if !c.title.is_empty() { col = col.child(title(c.title.clone())); }
+    if !c.body.is_empty() { col = col.child(text(c.body.clone(), Token::Ink)); }
     for (title, quote) in &c.sources {
         col = col.child(div().rounded(px(6.)).bg(ink(Token::Well)).p(px(8.)).flex().flex_col().gap(px(2.))
-            .child(div().text_size(px(13.)).line_height(px(18.)).text_color(ink(Token::Ink2)).child(format!("\u{201c}{quote}\u{201d}")))
+            .child(div().font_family(theme::PROSE_FONT).text_size(px(15.)).line_height(px(20.)).text_color(ink(Token::Ink)).child(format!("\u{201c}{quote}\u{201d}")))
             .child(div().font_family(theme::MONO_FONT).text_size(px(11.)).text_color(ink(Token::Ink3)).child(title.clone())));
     }
     if let Some(q) = &c.question { col = col.child(div().text_size(px(13.5)).line_height(px(20.)).font_weight(FontWeight::MEDIUM).text_color(ink(Token::Ink)).child(q.clone())); }
     for line in &c.thread {
         col = col.child(if line.mine {
-            div().font_family(theme::PROSE_FONT).italic().text_size(px(14.)).line_height(px(21.)).text_color(ink(Token::Ink)).child(line.body.clone())
+            div().font_family(theme::PROSE_FONT).italic().text_size(px(15.)).line_height(px(21.)).text_color(ink(Token::Ink)).child(line.body.clone())
         } else {
             div().text_size(px(13.5)).line_height(px(20.)).text_color(ink(Token::Ink2)).child(line.body.clone())
         });
     }
-    col = col.child(div().font_family(theme::MONO_FONT).text_size(px(11.)).text_color(ink(Token::Ink3)).child(format!("{} \u{b7} not a verdict", c.model)));
+    let meta = if c.model.is_empty() { format!("read {}", ago(now, c.at)) } else { format!("read {} \u{b7} {}", ago(now, c.at), c.model) };
+    col = col.child(div().font_family(theme::MONO_FONT).text_size(px(11.)).line_height(px(16.)).text_color(ink(Token::Ink3)).child(meta));
     if replying {
         col = col.child(div().w_full().rounded(px(6.)).border_1().border_color(color::input()).bg(color::field()).px(px(8.)).py(px(4.)).font_family(theme::PROSE_FONT).text_size(px(14.)).child(field));
     }
     let (a, d, p, rpl) = (c.id.clone(), c.id.clone(), c.id.clone(), c.id.clone());
     let act = |action: Action, id: String| cx.listener(move |this, _, _, cx| { let id = id.clone(); let _ = this.ws.update(cx, |w, cx| w.reader_act(&id, action, cx)); });
-    col = col.child(div().flex().flex_wrap().items_center().gap(px(6.)).pt(px(4.))
-        .child(Button::primary("note-accept").sized(ButtonSize::Sm).label("Fair point").tip("Fair point", Some("A")).on_click(act(Action::Accept, a)))
-        .child(Button::outline("note-dismiss").sized(ButtonSize::Sm).label("Dismiss").tip("Dismiss", Some("D")).on_click(act(Action::Dismiss, d)))
-        .child(Button::outline("note-argue").sized(ButtonSize::Sm).label("Argue back").tip("Argue back", Some("R")).on_click(cx.listener(move |this, _, window, cx| {
+    let pinned = c.state == State::Pinned;
+    col = col.child(div().flex().flex_wrap().items_center().gap(px(3.)).pt(px(6.)).ml(px(-28.)).w(px(MARGIN_W - 22.))
+        .child(Button::primary("note-accept").sized(ButtonSize::Xs).label("Fair point").kbd("A").on_click(act(Action::Accept, a)))
+        .child(Button::outline("note-dismiss").sized(ButtonSize::Xs).label("Dismiss").kbd("D").on_click(act(Action::Dismiss, d)))
+        .child(Button::outline("note-argue").sized(ButtonSize::Xs).label("Argue back").kbd("R").on_click(cx.listener(move |this, _, window, cx| {
             let id = rpl.clone();
             let _ = this.ws.update(cx, |w, cx| w.reader_begin_reply(&id, window, cx));
         })))
-        .child(Button::ghost("note-pin").sized(ButtonSize::Sm).icon(if c.state == State::Pinned { "pin-filled" } else { "pin" }).tip("Pin", Some("P")).on_click(act(Action::Pin, p))));
-    let _ = hue;
-    base.p(px(14.)).ml(px(-14.)).w(px(MARGIN_W - GUTTER + 6.)).rounded(px(10.)).bg(ink(Token::Raised)).border_1().border_color(ink(Token::Rule2))
+        .child(Button::outline("note-pin").sized(ButtonSize::Xs).icon(if pinned { "pin-filled" } else { "pin" }).selected(pinned).on_click(act(Action::Pin, p))));
+    base.py(px(12.)).pl(px(14.)).pr(px(10.)).w(px(MARGIN_W)).rounded(px(10.)).bg(ink(Token::Raised)).border_1().border_color(ink(Token::Rule2))
         .shadow(crate::design::shadow::frame()).child(col)
 }
 
 fn dismissed_strip(c: &Card, cx: &mut Context<MarginView>) -> impl IntoElement {
     let id = c.id.clone();
-    div().w(px(MARGIN_W - GUTTER - 8.)).opacity(0.55).flex().items_center().gap(px(8.)).py(px(4.))
+    div().ml(px(INSET)).w(px(MARGIN_W - 2. * INSET)).opacity(0.55).flex().items_center().gap(px(8.)).py(px(4.))
         .child(div().text_size(px(13.)).text_color(ink(Token::Ink3)).child("Dismissed"))
         .child(Button::link("note-undo").sized(ButtonSize::Xs).label("Undo").on_click(cx.listener(move |this, _, _, cx| {
             let id = id.clone();
@@ -224,9 +273,9 @@ fn dismissed_strip(c: &Card, cx: &mut Context<MarginView>) -> impl IntoElement {
         })))
 }
 
-fn fewer_prompt(kind: delu_annot::Kind, _ws: &WeakEntity<Workspace>, cx: &mut Context<MarginView>) -> impl IntoElement {
+fn fewer_prompt(kind: delu_annot::Kind, base: f32, cx: &mut Context<MarginView>) -> impl IntoElement {
     let label = kinds::style(kind).label;
-    div().absolute().top(px(0.)).left(px(GUTTER)).w(px(MARGIN_W - GUTTER - 8.)).p(px(10.)).rounded(px(10.)).bg(ink(Token::Well)).flex().flex_col().gap(px(6.))
+    div().absolute().top(px(0.)).left(px(base + INSET)).w(px(MARGIN_W - 2. * INSET)).p(px(10.)).rounded(px(10.)).bg(ink(Token::Well)).flex().flex_col().gap(px(6.))
         .child(div().text_size(px(13.)).line_height(px(18.)).text_color(ink(Token::Ink2)).child(format!("You dismissed two {} notes. Fewer like this?", label.to_lowercase())))
         .child(div().flex().gap(px(6.))
             .child(Button::outline("fewer-yes").sized(ButtonSize::Sm).label("Fewer").on_click(cx.listener(|this, _, _, cx| { let _ = this.ws.update(cx, |w, cx| w.reader_fewer(true, cx)); })))

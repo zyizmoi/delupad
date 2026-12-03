@@ -1215,6 +1215,7 @@ impl Workspace {
                 }
             }
             EditorEvent::MarginHover(h) => this.reader_hover_span(h.clone(), cx),
+            EditorEvent::MarginSelect(h) => this.reader_select(h.clone(), window, cx),
             EditorEvent::Mode(reading) => this.set_mode(*reading, window, cx),
             EditorEvent::Info(info) => this.set_info_row(*info),
             EditorEvent::Save => {
@@ -2417,9 +2418,9 @@ impl Render for Workspace {
                                 .min_w_0()
                                 .h_full()
                                 .children(self.editor.clone())
-                                .children(self.editor.is_none().then(|| self.opening_placeholder(cx)).flatten()),
+                                .children(self.editor.is_none().then(|| self.opening_placeholder(cx)).flatten())
+                                .children(self.render_margin(window)),
                         )
-                        .children(self.render_margin(window))
                         .children(self.render_shortcuts(cx)),
                 )
                 .into_any_element(),
