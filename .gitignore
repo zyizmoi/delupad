@@ -8,3 +8,6 @@
 .vscode/
 node_modules/
 internal-worktrees/
+
+# Dagu state for the cicd/ DAGs (run history, logs, base config); see cicd/README.md
+/cicd/.dagu/

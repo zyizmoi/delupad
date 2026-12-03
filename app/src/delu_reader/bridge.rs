@@ -194,9 +194,16 @@ impl Bridge {
         Self::path(path).ok().and_then(|vp| drive(self.ws.annotations(&vp))).and_then(Result::ok).unwrap_or_default()
     }
 
-    /// The title of a note, from its id.
-    pub(crate) fn note_title(&self, id: &delu_annot::NoteId) -> Option<String> {
-        self.ws.note_by_id(id).map(|n| n.title.clone())
+    /// The title of a note and its date ("14 Mar", from the frontmatter `created`), from its id.
+    pub(crate) fn note_title(&self, id: &delu_annot::NoteId) -> Option<(String, Option<String>)> {
+        let n = self.ws.note_by_id(id)?;
+        let date = self.ws.text(&n.path).and_then(|t| delu_md::frontmatter_get(t, "created")).and_then(|d| super::state::short_date(&d));
+        Some((n.title.clone(), date))
+    }
+
+    /// The mirror path of the note with this id (an earlier note a contradiction quotes).
+    pub(crate) fn note_path(&self, id: &delu_annot::NoteId) -> Option<String> {
+        self.ws.note_by_id(id).map(|n| n.path.to_string())
     }
 
     /// Fair point, Dismiss or Pin.
@@ -351,6 +358,24 @@ mod tests {
         b.reopen("Cars.md", &a.id).unwrap();
         b.act("Cars.md", &a.id, Action::Dismiss).unwrap();
         assert!(b.suggest_fewer(a.kind));
+    }
+
+    #[test]
+    fn the_seed_library_has_a_contradiction_that_names_the_march_note() {
+        let cars = include_str!("../../web/delu-library/Cities and cars.md");
+        let march = include_str!("../../web/delu-library/Parking, March notes.md");
+        let mut b = Bridge::open(&[("Cities and cars.md".into(), cars.into()), ("Parking, March notes.md".into(), march.into())], None, ReaderSettings { max_per_run: 6, ..ReaderSettings::default() }).unwrap();
+        let run = b.check_me("Cities and cars.md").unwrap();
+        assert!(run.earlier().count() >= 1, "the March note is passed as an earlier block");
+        let client = b.client();
+        let result = drive(run.call(&*client)).unwrap();
+        let out = b.finish(run, result).unwrap();
+        let c = out.created().iter().find(|a| a.kind == Kind::Contradiction).expect("a contradiction");
+        assert!(c.anchor.exact.contains("market will deliver"));
+        let src = &c.sources[0];
+        assert!(src.quote.contains("will not deliver"));
+        assert_eq!(b.note_title(&src.note_id), Some(("Parking, March notes".to_owned(), Some("14 Mar".to_owned()))));
+        assert_eq!(b.note_path(&src.note_id).as_deref(), Some("Parking, March notes.md"));
     }
 
     #[test]

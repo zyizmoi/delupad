@@ -1316,6 +1316,7 @@ impl Editor {
                 cover = self.cover_el(window, cx);
                 div()
                     .relative()
+                    .when(self.focus_mode && self.core.sel.head.block != TITLE, |d| d.opacity(0.4))
                     .group("doc-header")
                     .pt(px(if crate::settings::feishu() { 32. } else { 52. }))
                     .pb(px(if crate::settings::feishu() { 26. } else { 24. }))
@@ -1369,6 +1370,8 @@ impl Editor {
                     .pt(px(gap))
                     .pl(px(25. * depth as f32))
                     .when(dimmed, |d| d.opacity(0.))
+                    // focus mode: the paragraph the caret is in stays at full strength (design: .4 for the rest)
+                    .when(self.focus_mode && !dimmed && self.core.sel.head.block != b.id, |d| d.opacity(0.4))
                     .children(bgs.into_iter().map(|(d, fill)| {
                         div()
                             .absolute()
