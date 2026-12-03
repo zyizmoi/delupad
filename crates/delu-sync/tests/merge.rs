@@ -1,0 +1,462 @@
+//! Realistic merge scenarios and properties for `merge_markdown`.
+
+// Reason: short names keep the scenario setups readable.
+#![allow(clippy::many_single_char_names)]
+
+use delu_sync::{ConflictLocation, merge_markdown};
+
+const BASE: &str = "# Trip plan\n\nWe leave on Monday. Pack light.\n\nThe hotel is near the station. Breakfast is included.\n\n- tickets\n- passports\n\nBudget is tight.\n";
+
+fn clean(base: &str, ours: &str, theirs: &str) -> String {
+    let out = merge_markdown(base, ours, theirs);
+    assert!(out.is_clean(), "unexpected conflict in: {}", out.text);
+    out.text
+}
+
+#[test]
+fn different_paragraphs_merge() {
+    let ours = BASE.replace("We leave on Monday.", "We leave on Tuesday.");
+    let theirs = BASE.replace("Budget is tight.", "Budget is 500 euros.");
+    let want = BASE
+        .replace("We leave on Monday.", "We leave on Tuesday.")
+        .replace("Budget is tight.", "Budget is 500 euros.");
+    assert_eq!(clean(BASE, &ours, &theirs), want);
+    assert_eq!(clean(BASE, &theirs, &ours), want);
+}
+
+#[test]
+fn adjacent_paragraphs_merge() {
+    let ours = BASE.replace("Pack light.", "Pack very light.");
+    let theirs = BASE.replace("near the station", "near the old station");
+    let got = clean(BASE, &ours, &theirs);
+    assert!(got.contains("Pack very light."));
+    assert!(got.contains("near the old station"));
+}
+
+#[test]
+fn same_paragraph_different_sentences_merge() {
+    let ours = BASE.replace("Pack light.", "Pack a coat.");
+    let theirs = BASE.replace("We leave on Monday.", "We leave on Sunday.");
+    assert_eq!(
+        clean(BASE, &ours, &theirs),
+        BASE.replace("Pack light.", "Pack a coat.")
+            .replace("We leave on Monday.", "We leave on Sunday.")
+    );
+}
+
+#[test]
+fn same_sentence_different_words_merge() {
+    let base = "The quick brown fox jumps over the lazy dog.\n";
+    let ours = "The quick red fox jumps over the lazy dog.\n";
+    let theirs = "The quick brown fox jumps over the sleepy dog.\n";
+    assert_eq!(
+        clean(base, ours, theirs),
+        "The quick red fox jumps over the sleepy dog.\n"
+    );
+}
+
+#[test]
+fn same_words_changed_differently_conflict() {
+    let ours = BASE.replace("We leave on Monday.", "We leave on Tuesday.");
+    let theirs = BASE.replace("We leave on Monday.", "We leave on Friday.");
+    let out = merge_markdown(BASE, &ours, &theirs);
+    assert_eq!(out.conflicts.len(), 1);
+    let c = &out.conflicts[0];
+    assert_eq!(c.location, ConflictLocation::Body);
+    assert_eq!(c.base, "We leave on Monday. Pack light.");
+    assert_eq!(c.ours, "We leave on Tuesday. Pack light.");
+    assert_eq!(c.theirs, "We leave on Friday. Pack light.");
+    let callout = &out.text[c.range.clone()];
+    assert!(callout.starts_with("> [!conflict] Edited on two devices\n"));
+    assert!(callout.contains("> **This device**\n>\n> We leave on Tuesday. Pack light.\n"));
+    assert!(callout.contains("> **Other device**\n>\n> We leave on Friday. Pack light."));
+    assert!(!callout.ends_with('\n'));
+    // Everything around the callout is untouched.
+    assert!(out.text.starts_with("# Trip plan\n\n> [!conflict]"));
+    assert!(out.text.ends_with("\n\nThe hotel is near the station. Breakfast is included.\n\n- tickets\n- passports\n\nBudget is tight.\n"));
+    // The callout is itself one callout block, followed by a blank line.
+    let doc = delu_md::parse(&out.text);
+    assert!(matches!(
+        doc.blocks()[1].kind,
+        delu_md::BlockKind::Callout { .. }
+    ));
+}
+
+#[test]
+fn delete_versus_edit_conflicts() {
+    let ours = BASE
+        .replace("Budget is tight.\n", "")
+        .trim_end()
+        .to_string()
+        + "\n";
+    let theirs = BASE.replace("Budget is tight.", "Budget is tight, 500 euros.");
+    let out = merge_markdown(BASE, &ours, &theirs);
+    assert_eq!(out.conflicts.len(), 1);
+    assert_eq!(out.conflicts[0].ours, "");
+    assert_eq!(out.conflicts[0].theirs, "Budget is tight, 500 euros.");
+    assert!(out.text.contains("> _Deleted on this device._"));
+    assert!(out.text.ends_with("500 euros.\n"));
+    // The other way round.
+    let out = merge_markdown(BASE, &theirs, &ours);
+    assert!(out.text.contains("> _Deleted on the other device._"));
+}
+
+#[test]
+fn delete_in_the_middle_versus_edit_keeps_following_block_separate() {
+    let ours = BASE.replace("- tickets\n- passports\n\n", "");
+    let theirs = BASE.replace("- passports", "- passports and visas");
+    let out = merge_markdown(BASE, &ours, &theirs);
+    assert_eq!(out.conflicts.len(), 1);
+    let doc = delu_md::parse(&out.text);
+    let last = doc.blocks().last().map(|b| b.text.clone());
+    assert_eq!(last.as_deref(), Some("Budget is tight."));
+}
+
+#[test]
+fn both_delete_the_same_block() {
+    let ours = BASE.replace("Budget is tight.\n", "");
+    assert_eq!(clean(BASE, &ours, &ours.clone()), ours);
+    let theirs = ours.replace("# Trip plan", "# Trip");
+    assert_eq!(
+        clean(BASE, &ours, &theirs),
+        ours.replace("# Trip plan", "# Trip")
+    );
+}
+
+#[test]
+fn insertions_at_different_spots_merge() {
+    let ours = BASE.replace("# Trip plan\n\n", "# Trip plan\n\nIntro.\n\n");
+    let theirs = format!("{BASE}\nPS: bring snacks.\n");
+    let got = clean(BASE, &ours, &theirs);
+    assert!(got.starts_with("# Trip plan\n\nIntro.\n\nWe leave"));
+    assert!(got.ends_with("Budget is tight.\n\nPS: bring snacks.\n"));
+}
+
+#[test]
+fn identical_insertions_at_same_spot_merge() {
+    let ours = BASE.replace("Budget is tight.", "Intro.\n\nBudget is tight.");
+    assert_eq!(clean(BASE, &ours, &ours.clone()), ours);
+}
+
+#[test]
+fn different_insertions_at_same_spot_conflict() {
+    let ours = BASE.replace("Budget is tight.", "Ours first.\n\nBudget is tight.");
+    let theirs = BASE.replace("Budget is tight.", "Theirs first.\n\nBudget is tight.");
+    let out = merge_markdown(BASE, &ours, &theirs);
+    assert_eq!(out.conflicts.len(), 1);
+    assert!(out.text.contains("Ours first."));
+    assert!(out.text.contains("Theirs first."));
+    assert!(out.text.ends_with("\n\nBudget is tight.\n"));
+}
+
+#[test]
+fn inserts_in_one_paragraph_at_same_spot_conflict() {
+    let base = "Hello world.\n";
+    let out = merge_markdown(base, "Hello big world.\n", "Hello small world.\n");
+    assert_eq!(out.conflicts.len(), 1);
+}
+
+#[test]
+fn crlf_notes_keep_crlf() {
+    let crlf = |s: &str| s.replace('\n', "\r\n");
+    let base = crlf(BASE);
+    let ours = crlf(&BASE.replace("Monday", "Tuesday"));
+    let theirs = crlf(&BASE.replace("tight", "loose"));
+    let got = clean(&base, &ours, &theirs);
+    assert_eq!(
+        got,
+        crlf(&BASE.replace("Monday", "Tuesday").replace("tight", "loose"))
+    );
+    assert_eq!(got.matches('\n').count(), got.matches("\r\n").count());
+}
+
+#[test]
+fn crlf_conflict_callout_uses_crlf() {
+    let crlf = |s: &str| s.replace('\n', "\r\n");
+    let out = merge_markdown(
+        &crlf(BASE),
+        &crlf(&BASE.replace("Monday", "Tuesday")),
+        &crlf(&BASE.replace("Monday", "Friday")),
+    );
+    assert_eq!(out.conflicts.len(), 1);
+    assert_eq!(
+        out.text.matches('\n').count(),
+        out.text.matches("\r\n").count()
+    );
+    assert!(out.text[out.conflicts[0].range.clone()].starts_with("> [!conflict]"));
+}
+
+#[test]
+fn mixed_line_endings_follow_ours() {
+    let ours = BASE.replace('\n', "\r\n").replace("Monday", "Tuesday");
+    let theirs = BASE.replace("tight", "loose");
+    let out = merge_markdown(BASE, &ours, &theirs);
+    assert!(out.is_clean());
+    assert_eq!(
+        out.text,
+        BASE.replace("Monday", "Tuesday")
+            .replace("tight", "loose")
+            .replace('\n', "\r\n")
+    );
+    // Conflict ranges still point at the callout after conversion.
+    let theirs = BASE.replace("Monday", "Friday");
+    let out = merge_markdown(BASE, &ours, &theirs);
+    assert_eq!(out.conflicts.len(), 1);
+    assert!(out.text[out.conflicts[0].range.clone()].starts_with("> [!conflict]"));
+}
+
+#[test]
+fn untouched_blocks_are_byte_identical() {
+    let base = "---\ntitle:   Odd\n---\n\n\n#  Heading with  spaces  \n\n\n\nPara with trailing spaces   \n\n```rust\nfn  main( ) {}\n```\n\n|a|b|\n|-|-|\n|1|2|\n\nLast one.";
+    let ours = base.replace("Last one.", "Last one!");
+    let theirs = base.replace("Para with", "Paragraph with");
+    let want = base
+        .replace("Last one.", "Last one!")
+        .replace("Para with", "Paragraph with");
+    assert_eq!(clean(base, &ours, &theirs), want);
+}
+
+#[test]
+fn frontmatter_tags_added_on_both_sides() {
+    let base = "---\ntitle: Note\ntags:\n  - idea\n---\n\nBody.\n";
+    let ours = base.replace("  - idea\n", "  - idea\n  - travel\n");
+    let theirs = base
+        .replace("  - idea\n", "  - idea\n  - food\n")
+        .replace("Body.", "Body text.");
+    assert_eq!(
+        clean(base, &ours, &theirs),
+        "---\ntitle: Note\ntags:\n  - idea\n  - travel\n  - food\n---\n\nBody text.\n"
+    );
+}
+
+#[test]
+fn frontmatter_inline_tags_and_removal() {
+    let base = "---\ntags: [a, b]\n---\nText\n";
+    let ours = base.replace("[a, b]", "[a, b, c]");
+    let theirs = base.replace("[a, b]", "[a]");
+    assert_eq!(
+        clean(base, &ours, &theirs),
+        "---\ntags: [a, c]\n---\nText\n"
+    );
+}
+
+#[test]
+fn frontmatter_different_keys_and_crlf() {
+    let base = "---\r\ntitle: A\r\nstatus: draft\r\n---\r\n\r\nBody.\r\n";
+    let ours = base.replace("title: A", "title: B");
+    let theirs = base.replace("draft", "done");
+    assert_eq!(
+        clean(base, &ours, &theirs),
+        "---\r\ntitle: B\r\nstatus: done\r\n---\r\n\r\nBody.\r\n"
+    );
+}
+
+#[test]
+fn frontmatter_added_on_one_side() {
+    let ours = format!("---\ntags: [x]\n---\n\n{BASE}");
+    let theirs = BASE.replace("Monday", "Friday");
+    let got = clean(BASE, &ours, &theirs);
+    assert!(got.starts_with("---\ntags: [x]\n---\n\n# Trip plan"));
+    assert!(got.contains("Friday"));
+}
+
+#[test]
+fn frontmatter_scalar_conflict_keeps_both_values() {
+    let base = "---\ntitle: A\n---\n\nBody.\n";
+    let ours = base.replace("title: A", "title: B");
+    let theirs = base.replace("title: A", "title: C");
+    let out = merge_markdown(base, &ours, &theirs);
+    assert_eq!(out.conflicts.len(), 1);
+    let c = &out.conflicts[0];
+    assert_eq!(c.location, ConflictLocation::Property("title".into()));
+    assert_eq!(
+        (c.ours.as_str(), c.theirs.as_str()),
+        ("title: B", "title: C")
+    );
+    assert!(
+        out.text
+            .starts_with("---\ntitle: B\n---\n> [!conflict] Property")
+    );
+    assert!(out.text[c.range.clone()].contains("title: C"));
+    assert!(out.text.ends_with("\n\nBody.\n"));
+    // Still a valid note: frontmatter intact, callout parsed as a block.
+    let doc = delu_md::parse(&out.text);
+    assert!(doc.frontmatter().is_some());
+    assert!(matches!(
+        doc.blocks()[0].kind,
+        delu_md::BlockKind::Callout { .. }
+    ));
+}
+
+#[test]
+fn empty_and_tiny_inputs() {
+    assert_eq!(clean("", "a\n", ""), "a\n");
+    assert_eq!(clean("", "", "b\n"), "b\n");
+    let out = merge_markdown("", "a\n", "b\n");
+    assert_eq!(out.conflicts.len(), 1);
+    assert_eq!(
+        clean("x", "x\n\ny", "z\n\nx".trim_start_matches("z\n\n")),
+        "x\n\ny"
+    );
+}
+
+#[test]
+fn unicode_text() {
+    let base = "Café ouvert. 日本語のテキスト。\n";
+    let ours = base.replace("Café", "Café très");
+    let theirs = base.replace("日本語", "日本語と英語");
+    assert_eq!(
+        clean(base, &ours, &theirs),
+        "Café très ouvert. 日本語と英語のテキスト。\n"
+    );
+}
+
+#[test]
+fn conflict_regions_are_ordered_and_disjoint() {
+    let ours = BASE.replace("Monday", "Tuesday").replace("tight", "loose");
+    let theirs = BASE.replace("Monday", "Friday").replace("tight", "huge");
+    let out = merge_markdown(BASE, &ours, &theirs);
+    assert_eq!(out.conflicts.len(), 2);
+    assert!(out.conflicts[0].range.end <= out.conflicts[1].range.start);
+    for c in &out.conflicts {
+        assert!(out.text[c.range.clone()].starts_with("> [!conflict]"));
+    }
+    assert!(out.text.contains("- tickets\n- passports"));
+}
+
+// ---- properties, with a tiny deterministic generator ----
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        self.0 >> 33
+    }
+    fn below(&mut self, n: usize) -> usize {
+        usize::try_from(self.next()).unwrap_or(0) % n.max(1)
+    }
+}
+
+const WORDS: [&str; 8] = [
+    "alpha", "beta", "gamma", "delta", "ink", "river", "stone", "Zebra",
+];
+
+fn paragraph(rng: &mut Rng) -> String {
+    let sentences = 1 + rng.below(3);
+    (0..sentences)
+        .map(|_| {
+            let n = 2 + rng.below(5);
+            let ws: Vec<&str> = (0..n).map(|_| WORDS[rng.below(WORDS.len())]).collect();
+            format!("{}.", ws.join(" "))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn note(rng: &mut Rng, eol: &str) -> String {
+    let n = 1 + rng.below(6);
+    let mut paras: Vec<String> = (0..n).map(|_| paragraph(rng)).collect();
+    if rng.below(2) == 0 {
+        paras.insert(0, format!("# Title {}", rng.below(100)));
+    }
+    let fm = if rng.below(3) == 0 {
+        "---\ntags: [a, b]\n---\n\n"
+    } else {
+        ""
+    };
+    format!("{fm}{}\n", paras.join("\n\n")).replace('\n', eol)
+}
+
+fn edit_note(rng: &mut Rng, s: &str) -> String {
+    let mut paras: Vec<String> = s.split("\n\n").map(str::to_string).collect();
+    match rng.below(3) {
+        0 => {
+            let i = rng.below(paras.len());
+            paras[i].push_str(" Extra words.");
+        }
+        1 => {
+            let i = rng.below(paras.len());
+            paras.insert(i, paragraph(rng));
+        }
+        _ => {
+            if paras.len() > 1 {
+                paras.remove(rng.below(paras.len()));
+            }
+        }
+    }
+    paras.join("\n\n")
+}
+
+#[test]
+fn property_identity_laws() {
+    let mut rng = Rng(7);
+    for case in 0..300 {
+        let eol = if case % 4 == 0 { "\r\n" } else { "\n" };
+        let base = note(&mut rng, eol);
+        let x = edit_note(&mut rng, &base);
+        let y = edit_note(&mut rng, &base);
+        assert_eq!(
+            merge_markdown(&base, &x, &base).text,
+            x,
+            "merge(base, x, base)"
+        );
+        assert_eq!(
+            merge_markdown(&base, &base, &y).text,
+            y,
+            "merge(base, base, y)"
+        );
+        assert_eq!(merge_markdown(&base, &x, &x).text, x, "merge(base, x, x)");
+        assert!(merge_markdown(&base, &x, &x).is_clean());
+    }
+}
+
+#[test]
+fn property_edits_to_distant_paragraphs_compose() {
+    let mut rng = Rng(99);
+    for _ in 0..200 {
+        let n = 5 + rng.below(4);
+        let paras: Vec<String> = (0..n).map(|_| paragraph(&mut rng)).collect();
+        let i = rng.below(n - 2);
+        let j = i + 2 + rng.below(n - i - 2);
+        let join = |p: &[String]| format!("{}\n", p.join("\n\n"));
+        let mut a = paras.clone();
+        a[i].push_str(" Ours.");
+        let mut b = paras.clone();
+        b[j].push_str(" Theirs.");
+        let mut both = paras.clone();
+        both[i].push_str(" Ours.");
+        both[j].push_str(" Theirs.");
+        let out = merge_markdown(&join(&paras), &join(&a), &join(&b));
+        assert!(out.is_clean());
+        assert_eq!(out.text, join(&both));
+        let out = merge_markdown(&join(&paras), &join(&b), &join(&a));
+        assert_eq!(out.text, join(&both));
+    }
+}
+
+#[test]
+fn property_merge_never_loses_a_side() {
+    // Whatever happens, every distinct paragraph of ours and theirs appears in the output
+    // (either merged in, or kept inside a conflict callout).
+    let mut rng = Rng(2024);
+    for _ in 0..200 {
+        let base = note(&mut rng, "\n");
+        let x = edit_note(&mut rng, &base);
+        let y = edit_note(&mut rng, &base);
+        let out = merge_markdown(&base, &x, &y);
+        for side in [&x, &y] {
+            for para in side.split("\n\n").filter(|p| !base.contains(*p)) {
+                let para = para.trim();
+                let unquoted = out.text.replace("\n> ", "\n").replace("\n>\n", "\n\n");
+                assert!(
+                    para.is_empty() || out.text.contains(para) || unquoted.contains(para),
+                    "lost {para:?}\nbase={base:?}\nx={x:?}\ny={y:?}\nout={:?}",
+                    out.text
+                );
+            }
+        }
+    }
+}
