@@ -221,6 +221,9 @@ fn quote_of(sentence: &str) -> String {
 #[derive(Default)]
 struct Spread {
     quotes: BTreeSet<String>,
+    /// Kind and fallacy name already used: a repeat is flagged milder, so a run that has to be
+    /// trimmed keeps a mix instead of a pile of the same fallacy.
+    seen: BTreeSet<String>,
 }
 
 /// Annotations kept per block by the mock (the run's own limits trim further).
@@ -275,17 +278,6 @@ fn readings(lower: &str, toks: &[String]) -> Vec<Hit> {
             "What is the argument itself, apart from who makes it?",
         ));
     }
-    if ["everyone", "nobody", "always", "never"]
-        .iter()
-        .any(|w| has(w))
-    {
-        out.push(fallacy(
-            FallacyName::HastyGeneralisation,
-            "Sweeping claim, few cases",
-            "A universal word covers every case, but the support seems to come from a few. One counterexample would break it.",
-            "What is the strongest case that does not fit?",
-        ));
-    }
     if ["obviously", "clearly", "of course"]
         .iter()
         .any(|p| lower.contains(p))
@@ -303,6 +295,17 @@ fn readings(lower: &str, toks: &[String]) -> Vec<Hit> {
             "Where is the evidence?",
             "The claim is presented as settled, but nothing here lets a reader check it.",
             "Which source or example would you cite?",
+        ));
+    }
+    if ["everyone", "nobody", "always", "never"]
+        .iter()
+        .any(|w| has(w))
+    {
+        out.push(fallacy(
+            FallacyName::HastyGeneralisation,
+            "Sweeping claim, few cases",
+            "A universal word covers every case, but the support seems to come from a few. One counterexample would break it.",
+            "What is the strongest case that does not fit?",
         ));
     }
     if lower.contains("evidence") {
@@ -436,6 +439,13 @@ fn analyse(
     picks.sort_by_key(|(_, i, _, _)| *i);
     kept.extend(picks.into_iter().map(|(_, _, q, h)| (q, h)));
     spread.quotes.extend(kept.iter().map(|(q, _)| q.clone()));
+    for (_, h) in &mut kept {
+        if h.kind != Kind::Contradiction
+            && !spread.seen.insert(format!("{:?}/{:?}", h.kind, h.fallacy))
+        {
+            h.severity = Severity::Minor;
+        }
+    }
     kept
 }
 
@@ -635,6 +645,33 @@ mod tests {
             assert!(CITIES[i].contains(a.quote.as_str()), "{}", a.quote);
         }
         assert!(r.annotations.len() <= CITIES.len() * PER_BLOCK);
+    }
+
+    #[test]
+    fn a_trimmed_run_keeps_the_mix() {
+        // the run limits of the app: one note per paragraph, five per run
+        let mut i = input(
+            CITIES
+                .iter()
+                .enumerate()
+                .map(|(n, t)| BlockText::new(format!("b{n}"), *t))
+                .collect(),
+            vec![],
+        );
+        i.max_per_run = 5;
+        i.max_per_block = 1;
+        let reply = block_on(MockLlm::new().complete(build_prompt(&i))).unwrap();
+        let r: CritiqueResponse = serde_json::from_str(&reply.text).unwrap();
+        let mut by_sev = r.annotations.clone();
+        by_sev.sort_by_key(|a| std::cmp::Reverse(a.severity));
+        let kinds: BTreeSet<Kind> = by_sev.iter().take(5).map(|a| a.kind).collect();
+        assert!(kinds.len() >= 3, "{kinds:?}");
+        let fallacies = by_sev
+            .iter()
+            .take(5)
+            .filter(|a| a.kind == Kind::Fallacy)
+            .count();
+        assert!(fallacies <= 2);
     }
 
     #[test]
