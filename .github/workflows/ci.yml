@@ -46,6 +46,22 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
 
+  # Deterministic mock run of the eval dataset; fails if a headline number got worse than the
+  # committed baseline. No keys, no network.
+  evals:
+    name: evals (mock baseline)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo run -p delu-evals -- --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evals-report
+          path: evals-report.json
+
   wasm:
     name: wasm32 build
     runs-on: ubuntu-latest
