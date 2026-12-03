@@ -295,6 +295,7 @@ mod mem {
         pub fn is_file(&self) -> bool { !self.kind.dir }
         pub fn is_symlink(&self) -> bool { false }
         pub fn file_type(&self) -> FileType { self.kind }
+        #[allow(clippy::len_without_is_empty, reason = "a file's size in bytes, not a collection")]
         pub fn len(&self) -> u64 { self.len }
         pub fn modified(&self) -> io::Result<SystemTime> { Ok(self.modified) }
         pub fn created(&self) -> io::Result<SystemTime> { Ok(self.modified) }
