@@ -373,6 +373,11 @@ pub struct RichTextElement {
     pub highlight: Option<Box<dyn Fn(&str) -> Vec<crate::highlight::Span>>>,
     /// 查找和替换 hits as (range, is_current), tinted over the glyphs.
     pub found: Vec<(Range<usize>, bool)>,
+    /// The second reader's underlines in this block, the highlighted note, and where the
+    /// underlines are recorded when painted.
+    pub marks: Vec<crate::delu_reader::marks::Mark>,
+    pub mark_active: Option<String>,
+    pub mark_sink: Option<crate::delu_reader::marks::Painted>,
     /// Equation numbers shown before this block (`katexEqnNo`).
     pub eq_counter: u32,
     /// The button whose 按钮设置 panel is open (`.editing`), shown with
@@ -1369,6 +1374,14 @@ impl Element for RichTextElement {
                 let top = r.top() + (lh - box_h) / 2.;
                 window.paint_quad(fill(Bounds::new(point(r.left(), top), size(r.size.width, box_h)), color));
             }
+        }
+        // The second reader's underlines, only where the quote still sits in the text.
+        for m in &self.marks {
+            if self.text.text.get(m.range.clone()) != Some(m.quote.as_str()) { continue }
+            let rects = layout.rects_for(m.range.clone());
+            let active = self.mark_active.as_deref() == Some(m.ann.as_str());
+            crate::delu_reader::marks::paint_mark(&rects, m.kind, active, lh, self.spec.size, window);
+            if let Some(sink) = &self.mark_sink { sink.borrow_mut().entry(m.ann.clone()).or_default().extend(rects) }
         }
         if self.show_caret
             && !self.block_caret

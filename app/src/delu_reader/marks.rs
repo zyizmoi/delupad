@@ -1,0 +1,108 @@
+//! What the editor needs to draw the reader's underlines: where each annotation sits in each
+//! block's text, and where the underline was painted last frame.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ops::Range;
+use std::rc::Rc;
+
+use delu_annot::Kind;
+use gpui::{Bounds, Pixels, Window, fill, point, px, size};
+
+use super::kinds::{self, Underline};
+
+/// One annotation's span inside one block's text (byte range of `RichText::text`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Mark {
+    /// The annotation id.
+    pub(crate) ann: String,
+    pub(crate) range: Range<usize>,
+    pub(crate) kind: Kind,
+    /// Text the range must still hold; the mark is skipped if the block has changed under it.
+    pub(crate) quote: String,
+}
+
+/// Painted rectangles per annotation (window coordinates, last frame), for hover and the debug API.
+pub(crate) type Painted = Rc<RefCell<HashMap<String, Vec<Bounds<Pixels>>>>>;
+
+/// Per-editor margin state.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct EditorMargin {
+    pub(crate) by_block: HashMap<u64, Vec<Mark>>,
+    /// The annotation highlighted (hovered or selected).
+    pub(crate) active: Option<String>,
+    pub(crate) painted: Painted,
+    /// Block bounds of the last complete frame: the margin renders after the editor has cleared
+    /// its own map for the new frame.
+    pub(crate) last_bounds: Rc<RefCell<HashMap<crate::model::BlockId, Bounds<Pixels>>>>,
+    /// The annotation whose underline the pointer is over (reported to the workspace).
+    pub(crate) hovered: Option<String>,
+    /// Underlines hidden (focus mode shows only pinned glyphs).
+    pub(crate) hidden: bool,
+}
+
+impl EditorMargin {
+    /// Marks of one block.
+    pub(crate) fn marks(&self, block: u64) -> Vec<Mark> {
+        if self.hidden { return vec![] }
+        self.by_block.get(&block).cloned().unwrap_or_default()
+    }
+
+    /// The annotation whose underline is under `p`.
+    pub(crate) fn hit(&self, p: gpui::Point<Pixels>) -> Option<String> {
+        let painted = self.painted.borrow();
+        painted.iter().find(|(_, rs)| rs.iter().any(|r| r.contains(&p))).map(|(k, _)| k.clone())
+    }
+}
+
+/// Paints one mark's underline (and, when `active`, its tint) under each line rect.
+/// `lh` is the line height, `font` the font size.
+pub(crate) fn paint_mark(rects: &[Bounds<Pixels>], kind: Kind, active: bool, lh: Pixels, font: f32, window: &mut Window) {
+    let st = kinds::style(kind);
+    let hue = st.hue();
+    for r in rects {
+        let font_h = px(font * 1.18);
+        let box_top = r.top() + (lh - font_h) / 2.;
+        if active {
+            let mut tint = hue.line;
+            tint.a = 0.16;
+            window.paint_quad(fill(Bounds::new(point(r.left(), box_top), size(r.size.width, font_h)), tint).corner_radii(px(3.)));
+        }
+        let y = f32::from(box_top + font_h) - 1.5;
+        let (x0, x1) = (f32::from(r.left()), f32::from(r.right()));
+        let mut seg = |x: f32, w: f32, yy: f32, h: f32| {
+            window.paint_quad(fill(Bounds::new(point(px(x), px(yy)), size(px(w.min(x1 - x).max(0.)), px(h))), hue.line));
+        };
+        let t = st.thickness;
+        match st.underline {
+            Underline::Solid => seg(x0, x1 - x0, y - t / 2., t),
+            Underline::Double => {
+                seg(x0, x1 - x0, y - 2.5, t);
+                seg(x0, x1 - x0, y + 0.5, t);
+            }
+            Underline::Dotted => {
+                let mut x = x0;
+                while x < x1 {
+                    seg(x, t, y - t / 2., t);
+                    x += t * 2.;
+                }
+            }
+            Underline::Dashed => {
+                let mut x = x0;
+                while x < x1 {
+                    seg(x, 5., y - t / 2., t);
+                    x += 8.;
+                }
+            }
+            Underline::Wavy => {
+                let mut x = x0;
+                while x < x1 {
+                    let dy = ((x - x0) * std::f32::consts::TAU / 6.).sin() * 1.4;
+                    seg(x, 1.6, y - 0.8 + dy, t);
+                    x += 1.6;
+                }
+            }
+            Underline::None => {}
+        }
+    }
+}

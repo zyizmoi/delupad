@@ -1,0 +1,356 @@
+//! The UI-free half of the second reader: a [`Workspace`] over a mirror of the library's
+//! Markdown and a [`ReaderSession`] with the mock model.
+//!
+//! The editor's document is exported to Markdown and pushed in with [`Bridge::sync_note`];
+//! the reader never writes into the real note. Everything the mirror's vault does completes
+//! at once, so the async workspace calls are driven with [`drive`].
+
+use std::collections::HashMap;
+use std::fmt;
+use std::future::Future;
+use std::pin::pin;
+use std::sync::Arc;
+use std::task::{Context, Poll, Waker};
+
+use delu_ai::{
+    CompletionResponse, EnvState, LlmError, MockLlm, ModelRef, ProviderKind, ReaderSettings,
+};
+use delu_annot::{Annotation, AnnotationId, Kind, State};
+use delu_core::Workspace;
+use delu_ports::{VaultPath, ulid};
+use delu_reader::{BlockRef, PendingRun, ReaderError, ReaderSession, ReplyOutcome, RunOutcome};
+
+use super::clock::{SysClock, UlidIds, now_ms};
+use super::vault::SidecarVault;
+
+/// Polls a future once. `None` if it is not ready, which the mirror's vault and the mock model
+/// never are (a real network model will need the split-phase `PendingRun::call` path).
+pub(crate) fn drive<F: Future>(f: F) -> Option<F::Output> {
+    let mut f = pin!(f);
+    match f.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(v) => Some(v),
+        Poll::Pending => None,
+    }
+}
+
+/// Why a bridge call failed.
+#[derive(Debug)]
+pub(crate) enum BridgeError {
+    /// The reader refused or failed.
+    Reader(ReaderError),
+    /// The workspace failed.
+    Core(delu_core::Error),
+    /// The note path is not a valid vault path.
+    Path(String),
+    /// A call did not complete at once.
+    NotReady,
+}
+
+impl fmt::Display for BridgeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Reader(e) => write!(f, "{e}"),
+            Self::Core(e) => write!(f, "{e}"),
+            Self::Path(p) => write!(f, "not a note path: {p}"),
+            Self::NotReady => f.write_str("the reader call did not complete"),
+        }
+    }
+}
+
+impl std::error::Error for BridgeError {}
+
+impl From<ReaderError> for BridgeError {
+    fn from(e: ReaderError) -> Self {
+        Self::Reader(e)
+    }
+}
+
+impl From<delu_core::Error> for BridgeError {
+    fn from(e: delu_core::Error) -> Self {
+        Self::Core(e)
+    }
+}
+
+type Ws = Workspace<SidecarVault, SysClock, UlidIds>;
+
+/// FNV-1a, to give a note without an id a stable one (so its sidecar is found again).
+fn fnv(s: &str) -> u128 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in s.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    u128::from(h)
+}
+
+/// `md` with a frontmatter `id` if it has none: derived from the path, mirror only.
+pub(crate) fn with_id(md: &str, path: &str) -> String {
+    match delu_md::frontmatter_get(md, "id") {
+        Some(_) => md.to_owned(),
+        None => delu_md::frontmatter_set(md, "id", &ulid(0, fnv(path))),
+    }
+}
+
+/// The reader for one library: workspace, session, and the text last mirrored per note.
+pub(crate) struct Bridge {
+    ws: Ws,
+    session: ReaderSession<MockLlm>,
+    vault: SidecarVault,
+}
+
+impl fmt::Debug for Bridge {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Bridge").field("notes", &self.ws.note_count()).finish_non_exhaustive()
+    }
+}
+
+impl Bridge {
+    /// A bridge over `notes` (path, Markdown) with sidecars kept under `root` when given.
+    pub(crate) fn open(
+        notes: &[(String, String)],
+        root: Option<std::path::PathBuf>,
+        settings: ReaderSettings,
+    ) -> Result<Self, BridgeError> {
+        let vault = SidecarVault::new(root);
+        for (p, md) in notes {
+            vault.put_note(p, &with_id(md, p)).map_err(|_| BridgeError::Path(p.clone()))?;
+        }
+        let ws = drive(Workspace::open(vault.clone(), SysClock, UlidIds)).ok_or(BridgeError::NotReady)??;
+        let model = ModelRef { provider: ProviderKind::Ollama, model: "mock".into() };
+        let session = ReaderSession::new(Arc::new(MockLlm::new()), model, settings);
+        Ok(Self { ws, session, vault })
+    }
+
+    fn path(p: &str) -> Result<VaultPath, BridgeError> {
+        VaultPath::new(p).map_err(|_| BridgeError::Path(p.to_owned()))
+    }
+
+    /// Makes the mirror's text of `path` equal `md` (keeping the note id) and tells the reader
+    /// what changed. Returns false when nothing differed.
+    pub(crate) fn sync_note(&mut self, path: &str, md: &str) -> Result<bool, BridgeError> {
+        let vp = Self::path(path)?;
+        let wanted = match self.ws.text(&vp).and_then(|t| delu_md::frontmatter_get(t, "id")) {
+            Some(id) if delu_md::frontmatter_get(md, "id").is_none() => delu_md::frontmatter_set(md, "id", &id),
+            _ => with_id(md, path),
+        };
+        if self.ws.text(&vp) == Some(wanted.as_str()) {
+            self.session.open_note(&self.ws, &vp)?;
+            return Ok(false);
+        }
+        let known = self.ws.text(&vp).is_some();
+        drive(delu_ports::Vault::write(&self.vault, &vp, wanted.as_bytes())).ok_or(BridgeError::NotReady)?
+            .map_err(delu_core::Error::from)?;
+        drive(self.ws.external_change(&vp, wanted.as_bytes())).ok_or(BridgeError::NotReady)??;
+        if known {
+            self.session.note_changed(&self.ws, &vp, now_ms())?;
+        } else {
+            self.session.open_note(&self.ws, &vp)?;
+        }
+        Ok(true)
+    }
+
+    /// The mirror's blocks of `path`, as plain text.
+    fn block_texts(&self, vp: &VaultPath) -> Vec<String> {
+        self.ws.text(vp).map(|t| delu_md::parse(t).blocks().iter().map(|b| b.text.clone()).collect()).unwrap_or_default()
+    }
+
+    /// The caret left the block whose plain text is `text`.
+    pub(crate) fn cursor_left(&mut self, path: &str, text: &str) -> Result<(), BridgeError> {
+        let vp = Self::path(path)?;
+        let Some(i) = self.block_texts(&vp).iter().position(|b| b == text.trim()) else { return Ok(()) };
+        self.session.cursor_left_block(&vp, &BlockRef::Index(i), now_ms())?;
+        Ok(())
+    }
+
+    /// "Check me": every block of the note.
+    pub(crate) fn check_me(&mut self, path: &str) -> Result<PendingRun, BridgeError> {
+        let vp = Self::path(path)?;
+        let refs: Vec<BlockRef> = (0..self.block_texts(&vp).len()).map(BlockRef::Index).collect();
+        Ok(self.session.check_me(&self.ws, &vp, &refs, now_ms())?)
+    }
+
+    /// Runs that should start now (settled paragraphs), when the window is focused.
+    pub(crate) fn tick(&mut self, env: EnvState) -> Vec<PendingRun> {
+        self.session.tick(&self.ws, now_ms(), env)
+    }
+
+    /// Sends a run to the model and waits for the reply, without borrowing the bridge.
+    pub(crate) fn client(&self) -> Arc<MockLlm> {
+        self.session.client()
+    }
+
+    /// Applies a model reply; new annotations come back.
+    pub(crate) fn finish(
+        &mut self,
+        run: PendingRun,
+        result: Result<CompletionResponse, LlmError>,
+    ) -> Result<RunOutcome, BridgeError> {
+        let now = now_ms();
+        Ok(drive(self.session.finish(&mut self.ws, run, result, now)).ok_or(BridgeError::NotReady)??)
+    }
+
+    /// The note's current annotations.
+    pub(crate) fn annotations(&self, path: &str) -> Vec<Annotation> {
+        Self::path(path).ok().and_then(|vp| drive(self.ws.annotations(&vp))).and_then(Result::ok).unwrap_or_default()
+    }
+
+    /// The title of a note, from its id.
+    pub(crate) fn note_title(&self, id: &delu_annot::NoteId) -> Option<String> {
+        self.ws.note_by_id(id).map(|n| n.title.clone())
+    }
+
+    /// Fair point, Dismiss or Pin.
+    pub(crate) fn act(&mut self, path: &str, id: &AnnotationId, action: Action) -> Result<(), BridgeError> {
+        let vp = Self::path(path)?;
+        let now = now_ms();
+        let r = match action {
+            Action::Accept => drive(self.session.accept(&self.ws, &vp, id, now)),
+            Action::Dismiss => drive(self.session.dismiss(&self.ws, &vp, id, now)),
+            Action::Pin => drive(self.session.pin(&self.ws, &vp, id, now)),
+        };
+        Ok(r.ok_or(BridgeError::NotReady)??)
+    }
+
+    /// Takes a dismissal back (the 8 s undo).
+    pub(crate) fn reopen(&mut self, path: &str, id: &AnnotationId) -> Result<(), BridgeError> {
+        let vp = Self::path(path)?;
+        drive(self.ws.set_state(&vp, id, State::Open)).ok_or(BridgeError::NotReady)??;
+        Ok(())
+    }
+
+    /// Argue back: the author's reply and the mock reader's answer.
+    pub(crate) fn reply(&mut self, path: &str, id: &AnnotationId, body: &str) -> Result<ReplyOutcome, BridgeError> {
+        let vp = Self::path(path)?;
+        let now = now_ms();
+        Ok(drive(self.session.reply(&self.ws, &vp, id, body, now)).ok_or(BridgeError::NotReady)??)
+    }
+
+    /// "Fewer like this": turns `kind` off in the reader's settings.
+    pub(crate) fn disable_kind(&mut self, kind: Kind) {
+        let Some(k) = delu_kind(kind) else { return };
+        let mut s = self.session.settings().clone();
+        s.enabled_kinds.retain(|e| *e != k);
+        self.session.set_settings(s);
+    }
+
+    /// True once `kind` has been dismissed twice.
+    pub(crate) fn suggest_fewer(&self, kind: Kind) -> bool {
+        delu_kind(kind).is_some_and(|k| self.session.suggest_fewer(k))
+    }
+}
+
+fn delu_kind(k: Kind) -> Option<delu_ai::Kind> {
+    Some(match k {
+        Kind::Counterpoint => delu_ai::Kind::Counterpoint,
+        Kind::Steelman => delu_ai::Kind::Steelman,
+        Kind::Fallacy => delu_ai::Kind::Fallacy,
+        Kind::Assumption => delu_ai::Kind::Assumption,
+        Kind::Contradiction => delu_ai::Kind::Contradiction,
+        Kind::Question => delu_ai::Kind::Question,
+        Kind::EvidenceGap => delu_ai::Kind::EvidenceGap,
+        Kind::Ambiguity => delu_ai::Kind::Ambiguity,
+        _ => return None,
+    })
+}
+
+/// What the author does with a note, besides replying.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Action {
+    /// Fair point.
+    Accept,
+    /// Dismiss.
+    Dismiss,
+    /// Pin.
+    Pin,
+}
+
+impl Action {
+    /// Parses the debug API's action names.
+    pub(crate) fn parse(s: &str) -> Option<Self> {
+        match s {
+            "accept" | "fair" | "fair_point" => Some(Self::Accept),
+            "dismiss" => Some(Self::Dismiss),
+            "pin" => Some(Self::Pin),
+            _ => None,
+        }
+    }
+}
+
+/// Notes by path, for building a bridge from a map.
+pub(crate) type Notes = HashMap<String, String>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ESSAY: &str = "# Cars\n\nEveryone hates parking and nobody has ever shown otherwise in any town, so the matter is settled for good and the argument is over now.\n";
+
+    fn bridge() -> Bridge {
+        Bridge::open(&[("Cars.md".into(), ESSAY.into())], None, ReaderSettings::default()).unwrap()
+    }
+
+    #[test]
+    fn check_me_creates_annotations_and_sidecar() {
+        let mut b = bridge();
+        let run = b.check_me("Cars.md").unwrap();
+        let client = b.client();
+        let result = drive(run.call(&*client)).unwrap();
+        let out = b.finish(run, result).unwrap();
+        assert!(!out.created().is_empty());
+        let notes = b.annotations("Cars.md");
+        assert_eq!(notes.len(), out.created().len());
+        assert!(notes[0].anchor.exact.contains("Everyone"));
+        assert!(b.vault.put_note("x.md", "x").is_ok());
+        let sidecars: Vec<_> = drive(delu_ports::Vault::list(&b.vault, ".delu")).unwrap().unwrap();
+        assert_eq!(sidecars.len(), 1);
+    }
+
+    #[test]
+    fn the_note_text_is_never_changed_by_the_reader() {
+        let mut b = bridge();
+        let run = b.check_me("Cars.md").unwrap();
+        let client = b.client();
+        let result = drive(run.call(&*client)).unwrap();
+        b.finish(run, result).unwrap();
+        let text = b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap().to_owned();
+        assert!(text.contains(ESSAY.trim_start_matches("# Cars\n\n").trim_end()));
+        // only an id was added to the mirror's frontmatter
+        assert_eq!(text.replace(&format!("---\nid: {}\n---\n", delu_md::frontmatter_get(&text, "id").unwrap()), ""), ESSAY);
+    }
+
+    #[test]
+    fn sync_keeps_the_note_id_and_reports_change() {
+        let mut b = bridge();
+        let id = delu_md::frontmatter_get(b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap(), "id").unwrap();
+        assert!(!b.sync_note("Cars.md", ESSAY).unwrap());
+        assert!(b.sync_note("Cars.md", &format!("{ESSAY}\nMore.\n")).unwrap());
+        let t = b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap();
+        assert_eq!(delu_md::frontmatter_get(t, "id").unwrap(), id);
+    }
+
+    #[test]
+    fn dismissing_twice_offers_fewer_like_this() {
+        let mut b = bridge();
+        let run = b.check_me("Cars.md").unwrap();
+        let client = b.client();
+        let result = drive(run.call(&*client)).unwrap();
+        let made = b.finish(run, result).unwrap();
+        let a = &made.created()[0];
+        b.act("Cars.md", &a.id, Action::Dismiss).unwrap();
+        assert!(!b.suggest_fewer(a.kind));
+        b.reopen("Cars.md", &a.id).unwrap();
+        b.act("Cars.md", &a.id, Action::Dismiss).unwrap();
+        assert!(b.suggest_fewer(a.kind));
+    }
+
+    #[test]
+    fn bad_path_is_an_error() {
+        assert!(matches!(bridge().check_me("../x.md"), Err(BridgeError::Path(_))));
+    }
+
+    #[test]
+    fn action_names() {
+        assert_eq!(Action::parse("fair_point"), Some(Action::Accept));
+        assert_eq!(Action::parse("nope"), None);
+    }
+}

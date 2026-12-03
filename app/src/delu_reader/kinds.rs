@@ -1,0 +1,106 @@
+//! How each annotation kind looks: label, glyph, underline style and hue (design-notes §3, §5).
+
+use delu_annot::Kind;
+use gpui::Hsla;
+
+/// How a span is underlined.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Underline {
+    /// 2 px line.
+    Solid,
+    /// 2.5 px dots.
+    Dotted,
+    /// 1.5 px wave ("spellcheck for logic").
+    Wavy,
+    /// 2 px dashes.
+    Dashed,
+    /// Two 1.5 px lines.
+    Double,
+    /// Questions are shown in the margin only.
+    None,
+}
+
+/// A kind's colours: line (underline, glyph), tint (glyph tile) and ink (label text).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Hue {
+    pub(crate) line: Hsla,
+    pub(crate) tint: Hsla,
+    pub(crate) ink: Hsla,
+}
+
+/// Everything the margin and the underline pass need to draw a kind.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct KindStyle {
+    pub(crate) label: &'static str,
+    pub(crate) glyph: &'static str,
+    pub(crate) underline: Underline,
+    pub(crate) thickness: f32,
+    hue: Hex3,
+}
+
+/// (light, dark) as (line, tint, ink) sRGB hex.
+type Hex3 = ([u32; 3], [u32; 3]);
+
+// Measured values: design/design-notes.md §3, "Annotation kinds" table (OKLCH hues 240, 158, 30,
+// 62, 330; the hex there is their sRGB conversion).
+const AZURE: Hex3 = ([0x007cbd, 0xddf0fe, 0x004776], [0x5cb4ef, 0x0f293a, 0x9ed5fd]);
+const GREEN: Hex3 = ([0x048b56, 0xdbf4e4, 0x004b2a], [0x61c28e, 0x142c1f, 0x9be0b7]);
+const VERMILION: Hex3 = ([0xda4433, 0xffe6e2, 0x8d1c11], [0xf87966, 0x3b1c17, 0xfebbaf]);
+const AMBER: Hex3 = ([0xd27908, 0xfee9d0, 0x713a00], [0xeea753, 0x37240e, 0xf9cb92]);
+const PLUM: Hex3 = ([0xa53d9f, 0xf9e6f7, 0x6b1f68], [0xdc82d4, 0x351c33, 0xf0bfea]);
+
+fn hsla(hex: u32) -> Hsla {
+    gpui::rgb(hex).into()
+}
+
+impl KindStyle {
+    /// The hue for the window's current look.
+    pub(crate) fn hue(&self) -> Hue {
+        let h = if crate::theme::dark() { self.hue.1 } else { self.hue.0 };
+        Hue { line: hsla(h[0]), tint: hsla(h[1]), ink: hsla(h[2]) }
+    }
+}
+
+/// The style of `kind`. Kinds without an underline of their own (questions, evidence gaps,
+/// ambiguity) share the question glyph and the neutral azure hue.
+pub(crate) fn style(kind: Kind) -> KindStyle {
+    let s = |label, glyph, underline, thickness, hue| KindStyle { label, glyph, underline, thickness, hue };
+    match kind {
+        Kind::Counterpoint => s("Counterpoint", "kind-counterpoint", Underline::Solid, 2., AZURE),
+        Kind::Steelman => s("Strongest opposing view", "diamond", Underline::Dotted, 2.5, GREEN),
+        Kind::Fallacy => s("Fallacy", "kind-fallacy", Underline::Wavy, 1.5, VERMILION),
+        Kind::Assumption => s("Unstated assumption", "kind-assumption", Underline::Dashed, 2., AMBER),
+        Kind::Contradiction => s("Contradicts an earlier note", "kind-contradiction", Underline::Double, 1.5, PLUM),
+        Kind::EvidenceGap => s("Evidence gap", "circle-question", Underline::None, 0., AZURE),
+        Kind::Ambiguity => s("Ambiguity", "circle-question", Underline::None, 0., AZURE),
+        _ => s("Question", "circle-question", Underline::None, 0., AZURE),
+    }
+}
+
+/// `hasty_generalisation` as "Hasty generalisation".
+pub(crate) fn humanise(name: &str) -> String {
+    let spaced = name.replace(['_', '-'], " ");
+    let mut c = spaced.trim().chars();
+    c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_humanised() {
+        assert_eq!(humanise("hasty_generalisation"), "Hasty generalisation");
+        assert_eq!(humanise("ad_hominem"), "Ad hominem");
+        assert_eq!(humanise(""), "");
+    }
+
+    #[test]
+    fn five_hues_five_looks() {
+        let k = [Kind::Counterpoint, Kind::Steelman, Kind::Fallacy, Kind::Assumption, Kind::Contradiction];
+        let mut seen: Vec<_> = k.iter().map(|k| style(*k).underline).collect();
+        seen.dedup();
+        assert_eq!(seen.len(), 5);
+        assert_eq!(style(Kind::Question).underline, Underline::None);
+    }
+}

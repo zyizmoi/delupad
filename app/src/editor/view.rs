@@ -20,6 +20,8 @@ use std::time::Duration;
 
 pub enum EditorEvent {
     Changed,
+    /// The pointer moved onto (or off) a second-reader underline.
+    MarginHover(Option<String>),
     /// ⌘S: write to disk now instead of waiting for the autosave debounce.
     Save,
     /// Toolbar 更多 → 文档库内搜索: the search dialog with this query.
@@ -168,6 +170,8 @@ pub struct Editor {
     pub cache: LayoutCache,
     /// Window bounds of every rendered block wrapper (last frame).
     pub block_bounds: BoundsMap,
+    /// The second reader's underlines (src/delu_reader/).
+    pub margin: crate::delu_reader::marks::EditorMargin,
     /// The page is virtualized: one list item per visible top-level block
     /// (plus the title header and the click area below), so only what is on
     /// screen is laid out and painted.
@@ -477,6 +481,7 @@ impl Editor {
             focus: cx.focus_handle().tab_stop(true),
             cache: Default::default(),
             block_bounds: Default::default(),
+            margin: Default::default(),
             list: ListState::new(0, ListAlignment::Top, px(super::scrollbar::OVERDRAW)),
             items: vec![],
             item_keys: vec![],
@@ -2946,6 +2951,11 @@ impl Editor {
             }
         }
         let p = ev.position;
+        let over = self.margin.hit(p);
+        if over != self.margin.hovered {
+            self.margin.hovered = over.clone();
+            cx.emit(EditorEvent::MarginHover(over));
+        }
         if self.typing {
             self.typing = false;
             cx.notify();
