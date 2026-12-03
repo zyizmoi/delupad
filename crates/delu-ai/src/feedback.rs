@@ -127,6 +127,38 @@ impl Feedback {
             .get(note)
             .is_some_and(|n| n.dismissed.contains(fingerprint))
     }
+
+    /// Moves one note's per-note state (dismissed fingerprints and mute streaks) from `from`
+    /// to `to`, for when the note's key changes, such as when it gains a frontmatter id.
+    /// Action totals are not kept per note, so they do not change. If `to` already has state,
+    /// the two are merged: dismissals are united and each kind keeps the longer streak and the
+    /// later mute.
+    ///
+    /// ```
+    /// use delu_ai::{Feedback, FeedbackAction, Kind, NoteId};
+    /// let mut fb = Feedback::default();
+    /// fb.record(&NoteId::new("Essay.md"), Kind::Fallacy, "fp", FeedbackAction::Dismiss, 0);
+    /// fb.rekey_note(&NoteId::new("Essay.md"), &NoteId::new("01ABC"));
+    /// assert!(fb.is_dismissed(&NoteId::new("01ABC"), "fp"));
+    /// assert!(!fb.is_dismissed(&NoteId::new("Essay.md"), "fp"));
+    /// ```
+    pub fn rekey_note(&mut self, from: &NoteId, to: &NoteId) {
+        if from == to {
+            return;
+        }
+        let Some(moved) = self.notes.remove(from) else {
+            return;
+        };
+        let target = self.notes.entry(to.clone()).or_default();
+        target.dismissed.extend(moved.dismissed);
+        for (kind, state) in moved.kinds {
+            let slot = target.kinds.entry(kind).or_default();
+            slot.consecutive_dismissals = slot
+                .consecutive_dismissals
+                .max(state.consecutive_dismissals);
+            slot.muted_until_ms = slot.muted_until_ms.max(state.muted_until_ms);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -182,6 +214,47 @@ mod tests {
         assert!(!fb.is_muted(&n(), Kind::Fallacy, 1));
         let c = fb.counts(Kind::Fallacy);
         assert_eq!((c.dismiss, c.pin, c.accept, c.reply), (3, 1, 0, 0));
+    }
+
+    #[test]
+    fn rekey_moves_dismissals_and_mutes_and_keeps_totals() {
+        let mut fb = Feedback::default();
+        let old = NoteId::new("old.md");
+        let new = NoteId::new("01ID");
+        for i in 0..3 {
+            fb.record(
+                &old,
+                Kind::Question,
+                &format!("f{i}"),
+                FeedbackAction::Dismiss,
+                100,
+            );
+        }
+        fb.rekey_note(&old, &new);
+        assert!(fb.is_dismissed(&new, "f0"));
+        assert!(fb.is_muted(&new, Kind::Question, 200));
+        assert!(!fb.is_dismissed(&old, "f0"));
+        assert!(!fb.is_muted(&old, Kind::Question, 200));
+        assert_eq!(fb.counts(Kind::Question).dismiss, 3);
+    }
+
+    #[test]
+    fn rekey_merges_into_existing_state_and_ignores_missing_or_same_keys() {
+        let mut fb = Feedback::default();
+        let a = NoteId::new("a");
+        let b = NoteId::new("b");
+        fb.record(&a, Kind::Fallacy, "fa", FeedbackAction::Dismiss, 0);
+        fb.record(&b, Kind::Fallacy, "fb", FeedbackAction::Dismiss, 0);
+        fb.record(&b, Kind::Fallacy, "fb2", FeedbackAction::Dismiss, 0);
+        fb.rekey_note(&a, &b);
+        assert!(fb.is_dismissed(&b, "fa") && fb.is_dismissed(&b, "fb"));
+        // The longer streak carried over: one more dismissal mutes the kind.
+        fb.record(&b, Kind::Fallacy, "fb3", FeedbackAction::Dismiss, 500);
+        assert!(fb.is_muted(&b, Kind::Fallacy, 501));
+        let before = fb.clone();
+        fb.rekey_note(&NoteId::new("nowhere"), &b);
+        fb.rekey_note(&b, &b);
+        assert_eq!(fb, before);
     }
 
     #[test]

@@ -32,7 +32,8 @@ mod workspace;
 
 pub use annotations::NewAnnotation;
 pub use delu_annot::{
-    Annotation, AnnotationId, Author, Confidence, Event, Kind, NoteId, ReplyId, Severity, State,
+    Annotation, AnnotationId, Author, BlockId, Confidence, Event, Kind, NoteId, ReplyId, Severity,
+    SourceQuote, State,
 };
 pub use delu_md::WikiLink;
 pub use delu_ports::{Clock, IdGen, Vault, VaultPath};

@@ -3,7 +3,7 @@
 mod common;
 
 use common::{ESSAY, QUOTE, block_with, fixture, open, p, span};
-use delu_core::{Author, Error, Event, Kind, NewAnnotation, State};
+use delu_core::{Author, BlockId, Error, Event, Kind, NewAnnotation, NoteId, SourceQuote, State};
 use delu_ports::MemoryVault;
 use futures::executor::block_on;
 
@@ -336,4 +336,73 @@ fn corrupt_log_lines_are_skipped_not_fatal() {
     let path = format!(".delu/annotations/{id}.jsonl");
     block_on(delu_core::Vault::append(&vault, &p(&path), b"{not json\n")).unwrap();
     assert_eq!(block_on(ws.annotations(&p(ESSAY_PATH))).unwrap().len(), 1);
+}
+
+fn assert_structured(a: &delu_core::Annotation) {
+    assert_eq!(a.fallacy_name.as_deref(), Some("hasty_generalisation"));
+    assert_eq!(
+        a.question_for_author.as_deref(),
+        Some("How many cases did you check?")
+    );
+    assert_eq!(a.sources.len(), 1);
+    assert_eq!(a.sources[0].note_id.as_str(), "01EARLIER");
+    assert_eq!(a.sources[0].block_id.as_str(), "p2");
+    assert_eq!(
+        a.sources[0].quote,
+        "Minimum parking mandates raise housing costs."
+    );
+}
+
+#[test]
+fn ai_fields_are_stored_as_fields_and_survive_a_reload() {
+    let vault = fixture();
+    let mut ws = open(vault.clone());
+    let (s, e) = span(ws.text(&p(ESSAY_PATH)).unwrap(), QUOTE);
+    let mut n = NewAnnotation::new(
+        Kind::Fallacy,
+        Author::Ai {
+            model: "mock".into(),
+        },
+        s,
+        e,
+    );
+    n.title = "Hasty generalisation".into();
+    n.fallacy_name = Some("hasty_generalisation".into());
+    n.question_for_author = Some("How many cases did you check?".into());
+    n.sources = vec![SourceQuote {
+        note_id: NoteId::new("01EARLIER"),
+        block_id: BlockId::new("p2"),
+        quote: "Minimum parking mandates raise housing costs.".into(),
+    }];
+    block_on(ws.add_annotation(&p(ESSAY_PATH), n)).unwrap();
+
+    let in_session = block_on(ws.annotations(&p(ESSAY_PATH))).unwrap();
+    assert_eq!(in_session.len(), 1);
+    assert_structured(&in_session[0]);
+
+    // A fresh workspace reads the fields back from the JSONL log alone.
+    let reopened = open(vault);
+    let anns = block_on(reopened.annotations(&p(ESSAY_PATH))).unwrap();
+    assert_eq!(anns.len(), 1);
+    assert_structured(&anns[0]);
+    assert_eq!(anns[0].title, "Hasty generalisation");
+}
+
+#[test]
+fn a_plain_annotation_stores_no_ai_fields() {
+    let vault = fixture();
+    let mut ws = open(vault.clone());
+    annotate(&mut ws);
+    let id = note_id(&ws);
+    // Unset optional fields are left out of the log. `sources` is always written, as an
+    // empty list, matching the format in the brief.
+    let line = log(&vault, &id);
+    assert!(!line.contains("fallacy_name") && !line.contains("question_for_author"));
+    assert!(line.contains("\"sources\":[]"));
+
+    let reopened = open(vault);
+    let anns = block_on(reopened.annotations(&p(ESSAY_PATH))).unwrap();
+    assert_eq!(anns[0].fallacy_name, None);
+    assert_eq!(anns[0].question_for_author, None);
+    assert_eq!(anns[0].sources, Vec::new());
 }
