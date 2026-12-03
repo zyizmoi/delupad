@@ -1,0 +1,17 @@
+[package]
+name = "delu-native"
+description = "Native platform adapters for Delu Pad: folder vault, system clock and ULID ids"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# Everything is native only: on wasm32 this crate compiles to an empty library.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+delu-ports = { path = "../delu-ports" }
+getrandom.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+futures = { workspace = true, features = ["executor"] }
+tempfile.workspace = true
