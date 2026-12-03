@@ -49,9 +49,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleName</key><string>Quiet</string>
-<key>CFBundleDisplayName</key><string>Quiet</string>
-<key>CFBundleIdentifier</key><string>com.s1dashu.quietmd</string>
+<key>CFBundleName</key><string>Delu Pad</string>
+<key>CFBundleDisplayName</key><string>Delu Pad</string>
+<key>CFBundleIdentifier</key><string>app.delu.pad</string>
 <key>CFBundleExecutable</key><string>quiet_md</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
@@ -59,7 +59,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleVersion</key><string>$version</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSDocumentsFolderUsageDescription</key><string>Quiet 将笔记保存在文稿中的 Quiet Notes 文件夹。</string>
+<key>NSDocumentsFolderUsageDescription</key><string>Delu Pad 将笔记保存在文稿中的 Quiet Notes 文件夹。</string>
   <key>CFBundleDocumentTypes</key><array><dict>
     <key>CFBundleTypeName</key><string>Markdown</string>
     <key>CFBundleTypeRole</key><string>Editor</string>

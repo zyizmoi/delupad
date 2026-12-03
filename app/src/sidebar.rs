@@ -839,7 +839,7 @@ impl Workspace {
                     .opens(crate::docmenu::on_ws(cx, |w, cx| { if let Some(m) = w.row_menu.as_mut() { m.sub = true; } cx.notify(); })),
             )
             .when(convertible, |d| d.child(
-                item("rm-convert", if markdown { "doc" } else { "doc-md" }, if markdown { crate::settings::tr("转换为 Quiet 文档", "Convert to Quiet Document") } else { crate::settings::tr("转换为 Markdown", "Convert to Markdown") })
+                item("rm-convert", if markdown { "doc" } else { "doc-md" }, if markdown { crate::settings::tr("转换为 Delu Pad 文档", "Convert to Delu Pad Document") } else { crate::settings::tr("转换为 Markdown", "Convert to Markdown") })
                     .on_hover(set_sub(false))
                     .on_click(cx.listener(move |w, _, window, cx| w.ask_convert(&conv, !markdown, window, cx))),
             ))

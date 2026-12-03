@@ -39,9 +39,9 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "FileDescription", "Quiet\0"
+      VALUE "FileDescription", "Delu Pad\0"
       VALUE "FileVersion", "{version}\0"
-      VALUE "ProductName", "Quiet\0"
+      VALUE "ProductName", "Delu Pad\0"
       VALUE "ProductVersion", "{version}\0"
       VALUE "OriginalFilename", "quiet_md.exe\0"
     END

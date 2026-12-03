@@ -666,7 +666,7 @@ mod linux_tests {
         // The two names load the face twice, under separate ids: compare the faces.
         let face = |name: &str| {
             let id = ts.font_id(&gpui::font(name.to_string())).unwrap_or_else(|e| panic!("{name} ({family}): {e}"));
-            (format!("{:?}", ts.font_metrics(id)), "Quiet 中".chars().map(|c| ts.glyph_for_char(id, c)).collect::<Vec<_>>())
+            (format!("{:?}", ts.font_metrics(id)), "Delu Pad 中".chars().map(|c| ts.glyph_for_char(id, c)).collect::<Vec<_>>())
         };
         assert_eq!(face(super::SYSTEM_FONT), face(&family), "{family}");
     }
