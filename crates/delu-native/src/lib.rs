@@ -4,6 +4,9 @@
 //!   and links that leave the folder are never followed.
 //! - [`SystemClock`]: a [`Clock`](delu_ports::Clock) that reads the system time.
 //! - [`UlidGen`]: an [`IdGen`](delu_ports::IdGen) that makes ULIDs from OS entropy.
+//! - [`KeyringSecretStore`]: a [`SecretStore`](delu_ports::SecretStore) over the OS keychain.
+//!   [`EncryptedFileStore`] is the passphrase-encrypted fallback for machines with no keychain, and
+//!   [`NativeSecretStore`] picks between them.
 //!
 //! The crate is native only. On `wasm32` it compiles to an empty library, so the workspace
 //! still builds for the web.
@@ -30,12 +33,18 @@
 mod atomic;
 mod clock;
 mod error;
+mod file_secrets;
 mod fs_vault;
 mod ids;
+mod keychain;
 mod resolve;
+mod secrets;
 mod walk;
 
 pub use clock::SystemClock;
 pub use error::Error;
+pub use file_secrets::{EncryptedFileStore, KdfParams};
 pub use fs_vault::FsVault;
 pub use ids::UlidGen;
+pub use keychain::KeyringSecretStore;
+pub use secrets::{FileFallback, NativeSecretStore, SecretBackend};

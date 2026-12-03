@@ -20,10 +20,10 @@ Platform scope: All, Desktop (macOS, Windows, Linux), Web, Mobile (phone and tab
 
 | Status | Rows |
 |---|---:|
-| done-verified | 67 |
+| done-verified | 69 |
 | done-unverified | 25 |
-| partial | 68 |
-| missing | 102 |
+| partial | 73 |
+| missing | 95 |
 | deferred | 11 |
 | **Total** | **273** |
 
@@ -33,14 +33,14 @@ Platform scope: All, Desktop (macOS, Windows, Linux), Web, Mobile (phone and tab
 | 2. Library and navigation | 14 | 1 | 4 | 6 | 3 | 0 |
 | 3. Annotations | 31 | 14 | 2 | 12 | 3 | 0 |
 | 4. Second reader (behaviour) | 33 | 13 | 2 | 8 | 9 | 1 |
-| 5. AI harness and providers | 36 | 4 | 1 | 3 | 27 | 1 |
+| 5. AI harness and providers | 36 | 6 | 1 | 6 | 22 | 1 |
 | 6. Settings | 16 | 1 | 1 | 4 | 10 | 0 |
 | 7. Themes and visual | 26 | 7 | 3 | 8 | 8 | 0 |
 | 8. Keyboard model and command palette | 6 | 0 | 0 | 2 | 4 | 0 |
-| 9. Mobile and tablet (phones and tablets get the full app: mobile browser and native Android) | 19 | 0 | 0 | 0 | 17 | 2 |
+| 9. Mobile and tablet (phones and tablets get the full app: mobile browser and native Android) | 19 | 0 | 0 | 1 | 16 | 2 |
 | 10. Sync | 14 | 6 | 0 | 3 | 5 | 0 |
 | 11. Performance budgets | 14 | 2 | 0 | 5 | 3 | 4 |
-| 12. Privacy, security and licensing | 12 | 5 | 1 | 2 | 3 | 1 |
+| 12. Privacy, security and licensing | 12 | 5 | 1 | 3 | 2 | 1 |
 | 13. Web-specific | 13 | 4 | 4 | 2 | 3 | 0 |
 | 14. Docs and process | 3 | 0 | 0 | 1 | 2 | 0 |
 
@@ -204,7 +204,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | AI-08 | "Sign in with ChatGPT" plan flow (loopback PKCE, rotating refresh, `store:false`, `stream:true`); desktop only | research-harness §1.3 | Desktop | missing | Not started. Live account testing is deferred (AI-28). |
 | AI-09 | OpenCode Go as opt-in custom-endpoint preset with warning; not on web | research-harness §1.5 | Desktop | missing | Not started. |
 | AI-10 | No Claude Pro/Max subscription OAuth; Anthropic = API key only | research-harness §0.5 | All | done-unverified | Nothing implemented (compliant by absence). |
-| AI-11 | `Credential::{ApiKey, OAuth{…}}` stored as one JSON secret per provider; time passed in | research-harness §4.2, §6 | All | missing | delu-ports secret.rs holds a bare `SecretValue` only. |
+| AI-11 | `Credential::{ApiKey, OAuth{…}}` stored as one JSON secret per provider; time passed in | research-harness §4.2, §6 | All | partial | `Credential` (API key or OAuth tokens), `ProviderCredentials` and `MemorySecretStore` in crates/delu-ports (credential.rs, secret.rs): one JSON secret per provider, secrecy/zeroize, time passed in, unit and doc tests. The OAuth sign-in flows are not built. |
 | AI-12 | `CompletionRequest`: optional temperature and max_tokens, session id, cache policy/TTL | research-tokens §A2 | All | missing | client.rs has `temperature: f32` (always 0.3) and `max_tokens: u32`. |
 | AI-13 | Message parts with per-block cache breakpoints (system breakpoint, note blocks, volatile tail) | research-tokens §A2, §A3.1 | All | missing | `cache_breakpoints` indexes whole messages; one breakpoint; research says it will almost never hit on Anthropic. |
 | AI-14 | `Usage`: input, cache_read, cache_write (5m/1h), output, reasoning, cost; normalised per provider | research-tokens §A2, harness §4.4 | All | partial | Usage has input, output, cached_input only. |
@@ -218,14 +218,14 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | AI-22 | Model catalogue: bundled models.dev snapshot + live `/models`, capability and price table | BRIEF §3.2, research-harness §4.3 | All | missing | Not started. |
 | AI-23 | Budget meter and daily dollar cap fed by real usage and prices | BRIEF §5.2, §5.6 | All | missing | Not started (blocks RD-09). |
 | AI-24 | Decision-model gate in front of the reader (heuristics G0, local G1, Jev for OpenCode Go users) | research-tokens §B3 | All | missing | Not started. Manual Check me must bypass it. |
-| AI-25 | Eval harness (`crates/delu-evals`): record / replay / mock; cassettes keyed by prompt hash; no keys in CI | BRIEF §5.6, research-tokens §B2 | All | missing | No `evals/` directory and no eval crate. |
-| AI-26 | Eval dataset: 50–100 paragraphs (planted fallacies, controls, hard negatives, cross-note contradictions, 10 injection cases) | BRIEF §5.6, research-tokens §B2 | All | missing | Not started. |
+| AI-25 | Eval harness (`crates/delu-evals`): record / replay / mock; cassettes keyed by prompt hash; no keys in CI | BRIEF §5.6, research-tokens §B2 | All | partial | crates/delu-evals: dataset loader, exact scorers, runner for any `LlmClient`, CLI with table and JSON, `--compare` regression check, mock baseline in evals/results/. Record/replay cassettes are not built. |
+| AI-26 | Eval dataset: 50–100 paragraphs (planted fallacies, controls, hard negatives, cross-note contradictions, 10 injection cases) | BRIEF §5.6, research-tokens §B2 | All | done-verified | evals/data/paragraphs.jsonl + labels.jsonl: 90 paragraphs (32 planted fallacies, two per name; 16 clean; 12 hard negatives; 12 other kinds; 8 contradiction pairs; 10 injection cases), 27 held out. tests/shipped_dataset.rs checks the mix and every quote. |
 | AI-27 | Recorded-fixture tests per dialect plus a manual CORS/live smoke test | research-harness §4 | All | missing | Fixtures needed; the live smoke test itself is deferred. |
 | AI-28 | Live testing with real keys; picking default models from eval numbers | BRIEF §5.6, §8 phase 3 gate | All | deferred | Deferred by owner. Phase-3 gate (precision ≥70 %, dismissal <50 %) cannot be measured with the mock. |
 | AI-29 | No env-variable key fallback; no keys or secrets in the repo | CLAUDE.md, research-harness §6 | All | done-verified | `grep env::var crates/` returns nothing; delu-ports SecretValue hides Debug |
 | AI-30 | `SecretStore` port with redacted Debug; HttpRequest redacts auth headers | research-harness §6 | All | done-verified | delu-ports secret.rs, http.rs doc test |
-| AI-31 | OS keychain adapters: macOS Keychain, Windows Credential Manager, Linux Secret Service, Android Keystore | BRIEF §3.2, §9 | Desktop, Android | missing | No keyring crate. Settings copy promises Keychain, so this blocks the Second reader settings page. |
-| AI-32 | Linux encrypted-file fallback when no keyring service | BRIEF §9 risks | Linux | missing | Not started. |
+| AI-31 | OS keychain adapters: macOS Keychain, Windows Credential Manager, Linux Secret Service, Android Keystore | BRIEF §3.2, §9 | Desktop, Android | partial | crates/delu-native `KeyringSecretStore` over keyring-core 1.1 with apple-native, windows-native, zbus Secret Service and android-native stores. Tested with the keyring-core mock store; real-keychain tests are `#[ignore]`. Windows, Linux and Android only `cargo check`ed. No settings UI or app wiring yet. |
+| AI-32 | Linux encrypted-file fallback when no keyring service | BRIEF §9 risks | Linux | done-verified | `EncryptedFileStore` (Argon2id + XChaCha20-Poly1305, 0600, atomic) and `NativeSecretStore::open` fall back to it only when a passphrase file is offered; unit tests incl. wrong passphrase and tampering. |
 | AI-33 | Web key store: session-only by default, optional passphrase-encrypted IndexedDB; never ChatGPT tokens | BRIEF §3.3, research-harness §6 | Web | missing | Not started. |
 | AI-34 | Browser requests: Anthropic `anthropic-dangerous-direct-browser-access`; clear message when a ZDR org gets 401 | research-harness §1.1, §5 | Web | missing | Not started. |
 | AI-35 | Provider list on web is data-driven (ChatGPT plan, OpenCode Go hidden; Ollama config-dependent) | research-harness §5 | Web | missing | Not started. |
@@ -314,7 +314,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | MOB-14 | Web build size and memory acceptable on a phone (wasm 25.9 MB raw) | BRIEF §3.3 | Mobile web | missing | No measurement; see PERF-06. |
 | MOB-15 | Native Android app with the full feature set (same app, not a companion) | Owner decision, replaces BRIEF §3.2 Compose plan | Android | missing | No Android target, crate or CI job. BRIEF §3/§8/§10 still describe a Compose companion and `delu-ffi`. Toolchain choice (GPUI on Android vs other) needs a decision. |
 | MOB-16 | Android vault modes: app storage + git (recommended), shared folder rescanned on open | BRIEF §4.4 | Android | missing | Not started. |
-| MOB-17 | Android keys in Keystore | BRIEF §3.2 | Android | missing | See AI-31. |
+| MOB-17 | Android keys in Keystore | BRIEF §3.2 | Android | partial | `android-native-keyring-store` is wired in crates/delu-native and passes `cargo check --target aarch64-linux-android`; not run on a device. |
 | MOB-18 | Android build compiles in CI | CLAUDE.md | Android | missing | No job. |
 | MOB-19 | Run on Android hardware and iOS/Android browsers | Owner | Mobile | deferred | Deferred by owner (other operating systems). |
 
@@ -363,7 +363,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | SEC-01 | `#![forbid(unsafe_code)]` in every crate | CLAUDE.md | All | done-verified | grep: all 8 crates/*/src/lib.rs carry it |
 | SEC-02 | No unwrap/expect/panic in library code; tests for error paths | CLAUDE.md | All | done-unverified | Clippy pedantic in CI; no explicit `unwrap_used` deny. Error-path tests exist in most crates. |
 | SEC-03 | No telemetry; no outbound request except the user-chosen provider | BRIEF §10 | All | partial | Disabled by `if true { return false }` in usage.rs and a const in update.rs; delete the code and the `telemetry.quiet.md` / `download.quiet.md` strings. |
-| SEC-04 | Keys stored only in OS keychain, never in the notes folder | BRIEF §9, mockup Settings | All | missing | See AI-31. |
+| SEC-04 | Keys stored only in OS keychain, never in the notes folder | BRIEF §9, mockup Settings | All | partial | Stores exist and never write into the notes folder (secret.rs, keychain.rs); not yet wired into the app, and the web encrypted store is a documented stub (`EncryptedBrowserStore`). |
 | SEC-05 | Local models send nothing anywhere | mockup Settings | Desktop | missing | No local provider yet. |
 | SEC-06 | Prompt: untrusted data tags on ctx, review, earlier, note | BRIEF §5.5 | All | done-verified | prompt.rs TAGS; tests |
 | SEC-07 | CI: fmt, clippy pedantic `-D warnings`, tests on 3 OS, wasm32, app builds on macOS/Windows/Linux/web | CLAUDE.md | All | done-verified | .github/workflows/ci.yml |
