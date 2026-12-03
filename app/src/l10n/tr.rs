@@ -586,8 +586,6 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("点击链接时用哪个浏览器打开；网页搜索也用它。", "Bağlantıları açmak için kullanılan tarayıcı. “Web'de Ara” da bunu kullanır."),
     ("自动下载网络图片", "Web görsellerini otomatik indir"),
     ("关闭后不联网，网络图片显示为占位，点击单独加载。", "Kapalıyken uygulama çevrimdışı kalır: web görselleri yer tutucu olarak görünür ve tıklanarak yüklenir."),
-    ("自动检查更新", "Güncellemeleri otomatik denetle"),
-    ("只读取一份版本信息，不发送任何数据；新版本由你决定何时下载安装。", "Yalnızca sürüm dosyasını okur ve hiçbir veri göndermez. Ne zaman indirip kuracağınıza siz karar verirsiniz."),
     ("快捷新建默认类型", "Varsayılan yeni öğe türü"),
     ("⌘N 新建时创建的类型；「记住上次」沿用你上次从新建菜单选的类型。", "⌘N kısayolunun ne oluşturacağı. “Son kullanılan” Yeni menüsünden son seçilen türü kullanır."),
     ("记住上次", "Son kullanılan"),
@@ -1498,8 +1496,6 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("基本", "Temel"),
     ("链接与搜索", "Bağlantılar ve arama"),
     ("网络与隐私", "Ağ ve gizlilik"),
-    ("匿名使用统计", "Anonim kullanım istatistikleri"),
-    ("Delu Pad 和命令行工具 quiet 每天发送一次匿名的使用次数，例如应用打开了几次、各命令运行了几次。只有计数，不含任何个人信息、文档内容或文件名。", "Delu Pad ve quiet komut satırı aracı, uygulamanın kaç kez açıldığı ve her komutun kaç kez çalıştığı gibi anonim kullanım sayılarını günde bir kez gönderir. Yalnızca sayılar: kişisel bilgi, belge içeriği ya da dosya adı yok."),
     ("包括其中的 {} 篇文档。删除的内容将进入回收站，30 天后自动彻底删除", "İçindeki {} belge de dahildir. Silinen öğeler Çöp Sepeti'ne taşınır ve 30 gün sonra kalıcı olarak silinir."),
     // 补译 2026-11-27
     ("专注模式", "Odak modu"),

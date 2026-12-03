@@ -959,7 +959,7 @@ fn guide_import_makes_a_folder_of_its_own() {
     }
     let ls = ok(&lib, &["ls"]);
     assert!(ls.contains("Plan") && ls.contains("Quiet 指南/"), "{ls}");
-    assert!(ok(&lib, &["ls", "Quiet Guide (2)"]).contains("Welcome to Quiet"));
+    assert!(ok(&lib, &["ls", "Quiet Guide (2)"]).contains("Welcome to Delu Pad"));
     let check = json(&lib, &["check"]);
     assert_eq!(check["issues"].as_array().map_or(0, Vec::len), 0, "{check}");
     assert!(!quiet(&lib, &["guide", "import", "--lang", "fr"]).status.success());
