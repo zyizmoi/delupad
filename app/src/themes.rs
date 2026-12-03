@@ -85,7 +85,7 @@ pub static PROPS: LazyLock<Vec<Prop>> = LazyLock::new(|| {
         p(".page", "max-width", "page.width", Len, N(820.), N(620.)),
         p(".page", "caret-color", "page.caret", Color, Tok("caret"), Tok("caret")),
         p("::selection", "background-color", "selection", Color, Tok("selection"), Tok("selection")),
-        p("p", "margin-bottom", "p.gap", Len, N(crate::theme::BLOCK_GAP), N(14.)),
+        p("p", "margin-bottom", "p.gap", Len, N(crate::theme::BLOCK_GAP), N(16.)),
         p(".title", "font-family", "title.font", Font, Family(SYSTEM), Family(SYSTEM)),
         p(".title", "font-size", "title.size", Len, N(crate::theme::TITLE.size), N(crate::theme::TITLE.size)),
         p(".title", "line-height", "title.line", Len, N(crate::theme::TITLE.line_height), N(crate::theme::TITLE.line_height)),

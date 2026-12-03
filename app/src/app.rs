@@ -556,6 +556,7 @@ pub struct Workspace {
     pub(crate) editor_sub: Option<Subscription>,
     /// The second reader (src/delu_reader/).
     pub(crate) reader: crate::delu_reader::DeluReader,
+    pub(crate) shell: crate::delu_shell::Shell,
     /// Opened while the first listing runs: the start document opens once it is done.
     start_later: bool,
     /// The loading layer covered the note area when the listing came back: it fades out there.
@@ -887,6 +888,7 @@ impl Workspace {
             after_save: None,
             editor_sub: None,
             reader: crate::delu_reader::DeluReader::new(cx),
+            shell: Default::default(),
             start_later: start_later && document.is_none() && !quick,
             load_cover: false,
             _subs: subs,
@@ -2032,6 +2034,7 @@ impl Workspace {
             .collect();
         let hidden = self.entries.iter().find(|e| e.id == id).is_some_and(|e| e.meta.refs_hidden);
         ed.update(cx, |e, cx| e.set_links(id, docs, backlinks, hidden, cx));
+        self.shell_sync_props(cx);
     }
 
     /// A 反向引用 line: open that document at its `ordinal`th block.
@@ -2303,7 +2306,7 @@ impl Workspace {
 }
 
 /// Header and action group share an 8px top/right inset.
-pub const HEADER_H: f32 = 48.;
+pub const HEADER_H: f32 = 44.;
 /// The narrowest the main pane (document, folder page, settings) gets and the
 /// window's minimum width: a narrower window hides the sidebar.
 pub const DOC_MIN_W: f32 = 480.;
@@ -2317,6 +2320,7 @@ pub(crate) const HEADER_ACTIONS_GAP: f32 = 2.;
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::devtools::frame_begin();
+        self.shell_home(window, cx);
         // No page picked: the default folder's page; with no folder open, the empty state.
         if self.view == View::Default && let Some(row) = self.default_folder() {
             self.folder_current = Some(row.clone());
@@ -2372,7 +2376,7 @@ impl Render for Workspace {
         }
         self.sidebar_was_open = self.sidebar_open;
         self.sync_focus(window, cx);
-        let sidebar = if self.sidebar_open { Some(if matches!(self.view, View::Settings | View::Trash) { self.render_settings_sidebar(window, cx) } else { self.render_sidebar(window, cx) }) } else { None };
+        let sidebar = if self.sidebar_open { Some(if matches!(self.view, View::Settings | View::Trash) { self.render_settings_sidebar(window, cx) } else { self.render_delu_sidebar(window, cx) }) } else { None };
         let row_menu = self.render_row_menu(window, cx);
         let resize = self.sidebar_open.then(|| self.render_resize_handle(window, cx));
         let resize_overlay = self.render_resize_overlay(cx);
@@ -2404,7 +2408,7 @@ impl Render for Workspace {
                 .h_full()
                 .flex()
                 .flex_col()
-                .child(if self.focus_mode.on() { self.focus_bar(cx) } else { crate::regions::part(div().flex_none(), &self.parts.header, &self.focus).child(self.top_bar(f32::from(window.viewport_size().width) - if self.sidebar_open { self.sidebar_w(window) } else { 0. }, cx)).into_any_element() })
+                .child(if self.focus_mode.on() { self.focus_bar(cx) } else { crate::regions::part(div().flex_none(), &self.parts.header, &self.focus).child(self.delu_top_bar(f32::from(window.viewport_size().width) - if self.sidebar_open { self.sidebar_w(window) } else { 0. }, cx)).into_any_element() })
                 .children(self.render_history_banner(cx))
                 .child(
                     div()
@@ -2423,6 +2427,7 @@ impl Render for Workspace {
                         )
                         .children(self.render_shortcuts(cx)),
                 )
+                .child(self.delu_status_bar())
                 .into_any_element(),
             View::Default => self.render_empty(cx),
             View::Folder => self.render_folder(window, cx),
