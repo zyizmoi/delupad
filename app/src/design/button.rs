@@ -72,12 +72,13 @@ pub struct Button {
     still: bool,
     optical: bool,
     autofocus: bool,
+    kbd: Option<SharedString>,
 }
 element!(Button, parent);
 
 impl Button {
     pub fn new(id: impl Into<ElementId>, variant: ButtonVariant) -> Self {
-        Button { base: div().id(id), variant, size: ButtonSize::Default, icon: None, editor: false, icon_end: None, label: None, selected: false, has_popup: false, disabled: false, on_wash: false, still: false, optical: false, autofocus: false }
+        Button { base: div().id(id), variant, size: ButtonSize::Default, icon: None, editor: false, icon_end: None, label: None, selected: false, has_popup: false, disabled: false, on_wash: false, still: false, optical: false, autofocus: false, kbd: None }
     }
     pub fn primary(id: impl Into<ElementId>) -> Self { Self::new(id, ButtonVariant::Primary) }
     pub fn outline(id: impl Into<ElementId>) -> Self { Self::new(id, ButtonVariant::Outline) }
@@ -119,6 +120,8 @@ impl Button {
     /// Takes the focus when the dialog or popover around it opens (`focus::autofocus`): the
     /// primary button of a confirmation, so ↩ answers it as before and Tab goes on from there.
     pub fn autofocus(mut self) -> Self { self.autofocus = true; self }
+    /// A key hint after the label, drawn as a small outlined key cap (a note's "Fair point  A").
+    pub fn kbd(mut self, key: impl Into<SharedString>) -> Self { self.kbd = Some(key.into()); self }
 }
 
 impl RenderOnce for Button {
@@ -137,7 +140,7 @@ impl RenderOnce for Button {
         // `rounded-md`; `rounded-[min(var(--radius-md),8px)]` at xs and `…10px` at sm: 8 either way at R = 10
         let r = g.button_r.min(if sz == ButtonSize::Xs { 8. } else { 10. });
         let (icon_l, icon_r, label_s, disabled, selected, editor, has_popup) = (self.icon, self.icon_end, self.label, self.disabled, self.selected, self.editor, self.has_popup);
-        let (still, optical, autofocus) = (self.still, self.optical, self.autofocus);
+        let (still, optical, autofocus, kbd) = (self.still, self.optical, self.autofocus, self.kbd);
         // a ghost's fills: `muted` (`muted/50` under the pointer in the dark); on a raised surface in the dark, a step up
         let (ghost_hover, ghost_on) = if self.on_wash { (color::background(), color::background()) } else { super::toolbar::ghost_fills(false) };
         let id = self.base.interactivity().element_id.clone();
@@ -166,6 +169,9 @@ impl RenderOnce for Button {
             d.when_some(icon_l, |d, n| d.child(if editor { crate::editor_ui::icon(&n, sz.icon(square), fg) } else { icon(&n, sz.icon(square), fg) }))
                 .when_some(label_s, |d, s| d.child(if optical { label(s).optical() } else { label(s) }))
                 .when_some(icon_r, |d, n| d.child(icon(&n, sz.icon(square), fg)))
+                .when_some(kbd, |d, k| d.child(
+                    div().flex_none().h(px(18.)).min_w(px(18.)).px(px(4.)).rounded(px(4.)).border_1().border_color(fg.opacity(0.4))
+                        .flex().items_center().justify_center().text_size(px(g.text_xs - 1.)).text_color(fg.opacity(0.8)).child(k)))
                 // `disabled:pointer-events-none`: a sheet over it takes the pointer, so its click, its
                 // tooltip and its hover never fire
                 .when(disabled, |d| d.when(!placed, |d| d.relative()).child(div().absolute().inset_0().occlude()))
