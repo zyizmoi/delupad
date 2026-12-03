@@ -26,7 +26,7 @@ Why this and not a chat sidebar: a chat panel invites the AI to write. Marginali
 
 All three are OFL, so they can be bundled. Editor typeface should be a user setting (serif, sans, mono); the rule "AI never uses the prose face" must survive that choice.
 
-Scale (desktop px): 11 micro, 13 UI, 13.5 margin note, 20 prose at 1.55 line height, 24 H2, 38 title. Mobile: 17.5 prose, 21 H2, 29 title. Measure is 620 px, about 70 characters. Headings are roman, tracking -0.02 to -0.03 em. Prose uses old-style figures; mono columns use tabular.
+Scale (desktop px): 11 micro, 13 UI, 13.5 margin note, 20 prose at 1.55 line height, 24 H2, 38 title. Phone: 17.5 prose, 21 H2, 29 title. Tablet: 19 prose, 23 H2, 34 title (§11.2). Measure is 620 px, about 70 characters. Headings are roman, tracking -0.02 to -0.03 em. Prose uses old-style figures; mono columns use tabular.
 
 ## 3. Colour tokens
 
@@ -68,9 +68,9 @@ Measured WCAG contrast: ink on paper 16.5:1 (dark 15.2:1); ink-2 on paper 9.7:1 
 ## 4. Space, radius, elevation
 
 - Spacing: 4 pt scale, 4 / 8 / 12 / 16 / 24 / 32 / 48 / 72.
-- Radius: 4 (key caps, anchors), 6 (buttons, rows, glyph tiles), 10 (callouts, menus, open note), 14 (palette), 22 (mobile sheet top), pill for mobile dock controls. Window corners follow the OS.
+- Radius: 4 (key caps, anchors), 6 (buttons, rows, glyph tiles), 10 (callouts, menus, open note), 14 (palette), 22 (phone sheet top), pill for phone dock controls. Window corners follow the OS.
 - Elevation: two levels only. A 1 px border plus a whisper shadow for the open note; one soft shadow for transient popovers (palette, menus, sheet, dragged block). Nothing else casts a shadow.
-- Desktop anatomy at 1440: sidebar 248, block handle gutter 64, text 620, gap 52, margin 340. Top bar 44, status bar 28. Below about 1100 wide, or in focus mode, the margin collapses to a 40 px glyph gutter.
+- Desktop anatomy at 1440: sidebar 248, block handle gutter 64, text 620, gap 52, margin 340. Top bar 44, status bar 28. In focus mode the margin collapses to a 40 px glyph gutter. Narrower windows follow the breakpoints in §11.1.
 
 ## 5. Annotation system
 
@@ -130,18 +130,7 @@ Everything is reachable without the pointer, and every palette row shows its sho
 
 ## 8. Desktop to mobile
 
-| Desktop | Mobile |
-| --- | --- |
-| Sidebar | Notes list screen, back chevron |
-| Margin column | 30 px gutter of kind glyphs; underlines stay in the text |
-| Open note card | Bottom sheet over the lower half; the anchored sentence scrolls into view above it |
-| Next / previous note | Glyph tabs in the sheet, or swipe |
-| A / D keys | Swipe right for fair point, left to dismiss, with undo |
-| Palette | Search screen; pull down on the list |
-| Slash menu and block handle | Plus button in the dock; long-press a block to lift and drag |
-| Status bar | Removed. The dock shows note count and *Check me* |
-
-Touch targets are 44 pt. Hardware keyboards get the desktop shortcuts.
+Superseded by §11, "Responsive and touch". The earlier plan was a phone companion with a reduced feature set; phones and tablets now get the whole app. The mapping table that lived here is replaced by §11.3.
 
 ## 9. Notes for the native build (GPUI on desktop)
 
@@ -161,6 +150,211 @@ Touch targets are 44 pt. Hardware keyboards get the desktop shortcuts.
 ## 10. Files and caveats
 
 - `mockup.html`: all frames, light and dark, one file, no scripts needed to read it (a small script flips themes). Web fonts load from Google Fonts; without network it falls back to system faces.
-- `desktop-main.png`, `desktop-palette.png`, `desktop-blocks.png` (slash menu and block drag), `mobile.png`, `settings.png`, `dark.png`, `focus.png`: rendered at 2x with headless Chromium. To re-render one frame: `chrome-headless-shell --headless --force-device-scale-factor=2 --window-size=1488,1148 --screenshot=desktop-main.png "mockup.html?shot=desktop-main"` (window size is the frame plus 48).
+- `desktop-main.png`, `desktop-palette.png`, `desktop-blocks.png` (slash menu and block drag), `settings.png`, `dark.png`, `focus.png`: rendered at 2x with headless Chromium. To re-render one frame: `chrome-headless-shell --headless --force-device-scale-factor=2 --window-size=1488,1148 --screenshot=desktop-main.png "mockup.html?shot=desktop-main"` (window size is the frame plus 48).
+- `mockup-mobile.html` and `mobile/*.png`: the same app on a phone and a tablet in both orientations, with the same essay and library. See §11.14.
 - Sample content is illustrative. Model ids, note counts and dates are placeholders. The essay is a draft with deliberate flaws for the reader to catch.
 - Hallmark was used for the rules (OKLCH tokens, tinted neutrals, three faces, roman headings, restrained motion, no fabricated marketing claims). Two deliberate departures: window and phone frames are drawn because the brief asks for realistic frames, kept neutral (grey window controls, no notch); and the five annotation hues exceed "one accent" because they encode data, each confined to an underline, a glyph and a label. No `.hallmark/log.json` or root `tokens.css` was written, because the brief limits output to this folder; the token tables above stand in for it.
+
+## 11. Responsive and touch
+
+Frames: `mockup-mobile.html`, PNGs in `mobile/`. The "mobile companion" is gone. Phones and tablets, in a mobile browser and native on Android, get the whole app: library, folders, search and palette, backlinks, the block editor, your highlights and margin notes, the detached list, every reader kind and action, triggers, Check me, focus mode, dark theme and the Bring-your-own-key settings. Nothing in this section removes a feature; it only moves it.
+
+Two things decide the layout, and they are independent:
+
+- **Width class** decides how many panes there are and where the margin goes.
+- **Input mode** (touch, pointer, hardware keyboard) decides target sizes, hover behaviour and whether shortcut hints show. A landscape tablet is wide and touch at once, so touch metrics never follow width.
+
+### 11.1 Breakpoints
+
+Measured on the window's logical width, re-read on every resize and rotation, with 20 px of hysteresis so a window dragged across a boundary does not flicker.
+
+| Class | Width | Panes | Library | Margin | A note opens as |
+| --- | --- | --- | --- | --- | --- |
+| Compact | under 600 | 1 | Its own screen; the note pushes over it | 32 px glyph gutter | Bottom sheet |
+| Medium | 600 to 999 | 1 | 320 px drawer over the page, flat scrim | 44 px glyph gutter | Card in the flow, under its paragraph |
+| Expanded | 1000 to 1323 | Editor plus one side pane | Pinned 280 px, or closed | 280 to 340 px column when the library is closed; glyph gutter when it is pinned | Margin card (column) or in-flow card (gutter) |
+| Wide | 1324 and up | 3 | Pinned 248 px | 340 px column | Margin card, as in §5 |
+
+1324 is the sum of the desktop anatomy in §4 (248 + 64 + 620 + 52 + 340). Below it one side pane has to give, and the rule is: the measure never shrinks to make room for chrome. A window shorter than 500 px (a phone on its side) keeps its width class but hides the dock and status strip and uses the tile-row slash menu.
+
+Reference sizes: phone portrait 390 × 844 is compact, tablet portrait 820 × 1180 is medium, tablet landscape 1180 × 820 is expanded.
+
+### 11.2 Layout per size (logical px)
+
+| | Phone 390 | Tablet portrait 820 | Tablet landscape 1180 |
+| --- | --- | --- | --- |
+| Columns | handle 32, text 326, glyphs 32 | pad 50, handle 48, text 620, gap 8, glyphs 44, pad 50 | pad 56, handle 48, text 620, gap 44, margin 340, pad 72 |
+| Fluid rule | text = width − 64 | text = clamp(440, width − 132, 620), centred | text 540 to 620, gap 32 to 52, margin 280 to 340 |
+| Top bar | 48: back, folder, reader chip, more | 56: sidebar, title, reader status, triggers, Check me, more | Same, with the folder crumb and "read to ¶5" |
+| Bottom | Dock: 48 controls, 8 above, safe area below | Status strip 28 plus safe area | Status strip 28 plus safe area |
+| Prose | 17.5 / 1.52 | 19 / 1.55 | 19 / 1.55 |
+| H2, title | 21, 29 | 23, 34 | 23, 34 |
+| UI text | 15 to 15.5 | 14.5 | 14.5 |
+| Note text | 15.5 in the sheet | 15.5 in the card | 14 in the margin |
+| Smallest text | 11.5 mono | 11.5 mono | 11.5 mono |
+
+Other fixed sizes: keyboard toolbar 48; docked slash list 226 (four and a half rows of 44, so the cut row says "scroll"); slash tile row 56; selection bar 48 high, radius 14; sheet top radius 22; palette 640 wide (680 on landscape), 72 from the top; drawer 320.
+
+### 11.3 Where each desktop element goes
+
+| Desktop | Compact | Medium | Expanded |
+| --- | --- | --- | --- |
+| Sidebar: vault, Today, Inbox, Pinned, folders | Library screen, 48 px rows, note rows show "edited" and note counts | Drawer, 44 px rows | Pinned, 44 px rows |
+| Sidebar search field | Field at the top of the library; search button in the dock | In the drawer | In the sidebar |
+| "Linked here" | A section at the end of the note | End of the note, and in the drawer | In the sidebar when pinned, otherwise at the end of the note |
+| Settings gear, new note | Library header and dock | Drawer foot | Sidebar foot |
+| Breadcrumb | Back chevron and folder name | Note title | Folder and title |
+| Reader status text | Reader sheet; the dock pill shows the count and, while it works, "reading ¶6" | Top bar, short form, and status strip | Top bar and status strip |
+| Triggers dropdown | Three-way switch in the reader sheet | Dropdown, 48 px rows | Dropdown |
+| Check me | Dock; on the toolbar while the keyboard is up | Top bar; on the toolbar while the keyboard is up | Top bar |
+| Margin notes, closed | Glyphs in the gutter | Glyphs in the gutter | Marginalia text |
+| Open note card | Sheet | In-flow card | Margin card |
+| Note 2 of 4, next and previous | Glyph tabs in the sheet | Counter in the card; tap another glyph | Counter; Alt+] and Alt+[ |
+| Argue-back thread | Sheet grows to full height on the keyboard | Inside the card | Inside the card |
+| Contradiction quote | Stacked: quote, then the reader | Two wells side by side: this draft, the earlier note | Quote in the card |
+| Detached list, open points, all notes | Reader sheet | Same panel, dropped from the reader status | Same panel |
+| Block handle (hover) | Handle on the block that holds the caret | Same | Same; hover as well when a pointer is present |
+| Slash menu | List docked on the toolbar | Popover at the caret | Popover; tile row when under 320 px is free |
+| Palette | Full screen, prefix chips on the keyboard | Centred, 640 | Centred, 680, with the key-hint footer |
+| Settings | Pushed screens, one column, providers as a 2 × 3 grid | Full page with back, two columns (292 + rest) | Section list 216 plus two columns |
+| Status bar | Removed; path and word count live in the note's "more" menu | Kept, hidden while the keyboard is up | Kept |
+| Focus mode | Bars, dock and underlines hide; a "Focus ×" chip is the exit | Same, with the pinned count | Same; chip shows Cmd+. when a keyboard is attached |
+
+### 11.4 Where the margin goes
+
+The underline is the constant: it is in the text at every size, so the reader's presence never depends on a panel being open. What changes is where the words are.
+
+- **Column** (1000 and up, library closed): marginalia, as on desktop.
+- **Gutter** (everything narrower, and expanded with the library pinned): one kind glyph per note at the top of its block, 26 px tile, 48 px hit area. Your own notes show the pear tile.
+- **Sheet** (compact): tapping a glyph or an underline raises a sheet and scrolls the sentence to sit just above it. Glyph tabs across the top of the sheet move between notes. The sheet has two heights: content height (never more than 60 % of the viewport) and full height, which it takes when Argue back opens the keyboard. At full height the anchored sentence is pinned as the first line of the sheet, still underlined in its kind.
+- **In-flow card** (medium, and gutter mode on expanded): the card is inserted under the block that holds the anchor, across the text column and the gutter, and pushes later blocks down at once. A 2 px leader in the kind's hue runs from the glyph to the card. Nothing covers the text, the keyboard can be up while you reply, and for GPUI it is one more row in the block list instead of an overlay. This is also the answer for narrow desktop windows, which §4 left open.
+
+Considered and dropped: inline chips after the sentence (they put reader words inside the prose line, which breaks "the reader only underlines"); a right-hand slide-over on tablet portrait (it covers 240 px of a 620 px measure); a sheet on tablets (a full-width sheet on an 820 px screen hides the paragraph it is about).
+
+### 11.5 Touch targets
+
+- Hit area 48 × 48 logical px minimum for anything tappable, with 8 px between neighbouring hit areas. Drawn size is usually 44 (buttons, toolbar keys, sidebar rows on tablets); the hit area extends past the drawn edge. 48 rather than 44 because Android's guidance is 48 dp and one number for both platforms is simpler.
+- Small marks keep their size and get a large hit area: gutter glyph 26 drawn, 48 hit; to-do box 22 drawn, 44 × 48 hit; selection handle 14 px knob on a 2 px stem, 44 hit; block handle 20 px icon, 44 high and gutter-wide (it may overlap the first 8 px of text on phones).
+- List rows: 48 on the phone, 44 on tablets, 52 to 60 where a row has two lines. Switches are 44 × 26. Steppers have 44 px keys.
+- Touch density applies whenever the primary pointer is coarse, at every width. Attaching a mouse or keyboard to a tablet does not shrink anything.
+
+### 11.6 Gestures
+
+Every gesture has a visible control that does the same thing. Edge swipes are not used: the browser and Android own the screen edges.
+
+| Gesture | Where | Result |
+| --- | --- | --- |
+| Tap | Text | Place the caret, raise the keyboard |
+| Tap | Underline or gutter glyph | Open that note |
+| Tap | To-do box | Toggle |
+| Double tap, triple tap | Text | Select the word, the paragraph |
+| Long press (500 ms, 8 px slop) | Text | Select the word, show handles and the selection bar |
+| Long press | Gutter glyph | Menu: Fair point, Dismiss, Argue back, Pin |
+| Long press | Library row | Menu: rename, move, pin, duplicate, delete |
+| Long press | Wikilink | Menu: open, open beside (tablets), copy link |
+| Long press | Your highlight | Menu: add note, remove highlight, copy |
+| Touch and move | Block handle | Lift the block and drag |
+| Tap | Block handle | Block menu: turn into, move up, move down, duplicate, delete |
+| Swipe right | Open card or sheet | Fair point |
+| Swipe left | Open card or sheet | Dismiss, with "Undo" for 8 s |
+| Swipe down | Sheet | Close; from full height, first drop to content height |
+| Drag with a stylus | Text | Highlight directly, no selection step |
+| System back | Anywhere | Same as Esc: close the top layer, then go back to the library |
+
+The two swipes from the first design stay. They work on the phone sheet, the in-flow card and the margin card alike. The card follows the finger (translate only), a flat label shows behind it ("Fair point" on the left, "Dismiss" on the right), and it commits past 96 px or 35 % of the card width, whichever is smaller; short of that it returns. After either, the next note opens, so a run of notes can be cleared with one thumb. Swiping sideways no longer moves between notes: that job belongs to the glyph tabs.
+
+Block drag: the block lifts under the finger with the one popover shadow, the source dims to 32 %, and an ink line with a ring shows the landing place. Moving more than 32 px right of the line's start nests under the block above, and the label says so. Near the top or bottom 64 px the list scrolls in steps. Dropping shows "Moved · Undo". The toolbar arrows and Alt+Up, Alt+Down do the same without dragging.
+
+Not used: pinch (text size is a setting), shake, multi-finger shortcuts, pull to refresh, pull to search.
+
+### 11.7 Selecting, highlighting and writing a margin note by touch
+
+The canvas has no native selection, handles, magnifier or edit menu, so all of this is drawn by the app.
+
+1. Long-press or double-tap a word. It is selected with a neutral fill (`--sel`: light `oklch(86% 0.022 85)`, dark `oklch(35% 0.018 80)`), never pear, because pear means "already highlighted".
+2. Two handles appear at the ends, in the caret colour. Dragging one extends the selection by character and scrolls in steps near the top and bottom.
+3. The selection bar sits 22 px above the first selected line (below the last line if there is no room), kept 8 px inside the viewport. Order: **Highlight**, **Note**, Copy, then Cut, Paste, bold, italic, link on tablets; the phone keeps those behind "more". Highlight and Note come first because they are what this app is for.
+4. **Highlight** fills the selection in pear and clears the selection. **Note** highlights and opens a note for you to write: a small sheet on the keyboard (compact), an in-flow card (medium) or a margin card with the caret in it (expanded). Your note is serif italic. Done, or Cmd+Enter, saves it; an empty note is discarded and the highlight stays.
+5. Tapping an existing highlight opens its note if it has one. Long-pressing it gives add note, remove highlight, copy.
+6. With a stylus, dragging across text highlights at once and the finger still scrolls.
+
+### 11.8 Keyboard toolbar, on-screen keyboard and IME
+
+A 48 px toolbar sits on top of the on-screen keyboard whenever the caret is in the note. It scrolls sideways; the right-hand group is fixed.
+
+| Group | Keys |
+| --- | --- |
+| Block | Add block (opens the slash menu), turn into |
+| Inline | Bold, italic, highlight, wikilink `[[`, to-do |
+| Structure | Un-nest, nest, move up, move down |
+| History | Undo, redo |
+| Fixed, right | Check me, hide keyboard |
+
+- In a reply or in your own margin note the toolbar drops to bold, italic, link, undo, redo, Done.
+- In the palette it becomes prefix chips: `>` commands, `#` tags, `[[` links, `/` blocks.
+- With a hardware keyboard attached there is no on-screen keyboard and no toolbar.
+- The slash menu takes the shape the free space allows: a popover at the caret when at least 320 px is free above or below it; otherwise a list docked on the toolbar (compact); otherwise a single row of tiles (short viewports such as a tablet in landscape with the keyboard up). Typing filters all three, and each row still shows the Markdown it writes.
+- The keyboard never covers the caret: the editor's visible height is the visual viewport, and the caret line is kept at least 72 px above the toolbar. The top bar stays; the dock and status strip hide while the keyboard is up.
+- Composition (IME, swipe typing, autocorrect) draws a 1 px ink underline under the composing run, which cannot be mistaken for a reader underline (2 px, coloured). Markdown shortcuts and the slash trigger act only on committed text. The reader does not read while a composition is open, and "paragraph finished" is judged on committed text.
+- Field settings: autocorrect, suggestions and sentence capitals on for prose and replies; all off for search, tags, paths and the API key. Return inserts a block in the editor, runs the selection in the palette, and sends in a reply (Shift+Return for a new line with a hardware keyboard).
+- The keyboard in the mockup is a sketch of the system keyboard for scale. We do not draw it.
+
+### 11.9 Hardware keyboards on tablets
+
+- Every shortcut in §7 works. Cmd on iPadOS, Ctrl on Android and ChromeOS. Do not bind paste; let the platform deliver it.
+- The first physical key press switches hints on: key caps appear on Check me, on card actions (A, D, R, P) and in the palette footer. They go again when the on-screen keyboard next opens. The mockup's landscape frames show this state.
+- Tab and arrow keys move focus through chrome with the same 2 px focus ring as desktop. Esc and the system back gesture share one handler.
+- Hover-only affordances are never the only way in (§9), so a tablet with a trackpad gains hover block handles and loses nothing without one.
+
+### 11.10 Safe areas and orientation
+
+- The app draws edge to edge. `--paper` (or `--paper-2` for the library) runs under the status bar and the home indicator; controls and text stay inside the insets.
+- Bottom bars (dock, status strip, keyboard toolbar when no keyboard shows, sheets) add the bottom inset below their content: 34 px on a phone with a home indicator, 20 px on a tablet. In landscape the left and right insets are added to the page padding.
+- Rotation is a resize. The caret block, an open note and the scroll position are kept by block, so the same paragraph is on screen afterwards. A sheet that is open when the class changes becomes the card for the new class, with its thread and draft reply intact.
+
+### 11.11 Motion on touch
+
+Same budget as §6. Sheets, the drawer and the selection bar enter over 160 ms with opacity and an 8 px translate; they are not springs. A dragged sheet, card or block follows the finger one to one and settles in 160 ms ease-out with no overshoot. The in-flow card appears at full height with no height animation. Scrolling momentum is the platform's. Reduced motion makes everything instant except finger-following.
+
+### 11.12 Notes for the GPUI build
+
+Layout
+- GPUI has no media queries. Read `window.viewport_size().width` in render and derive one enum, `Layout::{Compact, Medium, Expanded, Wide}`, in one place, with the 20 px hysteresis. Everything else matches on it. The existing "margin hides below 1000 px" check becomes `Expanded`.
+- Input mode is separate state: `touch` from the coarse-pointer check at window creation (gpui_web does not expose it yet; read it through web-sys or patch), `hardware_keyboard` from the first physical key event. Sizes come from a `Density` value chosen by input mode, not from `Layout`.
+- Insets: pad the root with `window.insets().safe_area`. For the keyboard use `window.fully_visible_bounds()` or `visual_viewport_bounds()`; `insets().ime` is empty on the web. Write the layout against the visible bounds so native Android, which does fill `ime`, needs no second path. The web shell needs `viewport-fit=cover`, `overscroll-behavior: none`, and no `interactive-widget` override.
+- The in-flow card is a row in the virtualised block list, keyed by annotation id. The sheet, drawer, palette, selection bar and lifted block are the only overlays, and the only users of the one shadow.
+
+What gpui already provides
+- Tap as click, pan as scroll with momentum, long press (500 ms), back gesture, pointer capture, the hidden text area for the keyboard and IME, visual-viewport and safe-area readings.
+
+What needs custom paint or code
+- Selection fill, the two handles and their hit areas, and the selection bar. The browser context menu is always suppressed, so long press or a visible "more" must reach every context action.
+- The keyboard toolbar and its three modes; the docked and tile-row slash menus.
+- Dashed, dotted and double underlines (as §9), the composition underline, and the 2 px leader.
+- Swipe on cards: a horizontal pan claimed by the card once it passes the 8 px slop mostly sideways, so the note list still scrolls vertically.
+- Edge scrolling during block drag and handle drag. Upstream turned autoscroll off for touch, so step the scroll offset from the drag handler while the pointer is in the 64 px zone, and stop when it leaves. No timer runs otherwise.
+- Stylus highlighting needs the pointer type; gpui_web reports pen as mouse today, so this waits for a small patch and is not required for launch.
+- Haptics: one light tick on block lift and on swipe commit where the platform offers it (Android; `navigator.vibrate` on the web where present). Never required.
+
+Still cheap to draw
+- Every surface stays opaque; the scrim is the same flat tint as the palette's. No blur, gradient or new shadow was added. Nothing animates at rest: the dock's "reading ¶6" is a text change, and there is no pulsing handle, shimmer or spinner. The 8 s undo is a single scheduled callback, not a countdown that repaints.
+
+### 11.13 Where this departs from the Delta research
+
+`docs/research/research-delta-mobile.md` was read after the first pass. Adopted: breakpoints at 600 and 1000, touch metrics by pointer type, 500 ms long press and 8 px slop, visible-bounds keyboard avoidance, self-drawn handles and selection bar, a toolbar on the keyboard, a touch path for every context action. Different on purpose:
+
+| Research suggests | This design | Why |
+| --- | --- | --- |
+| 44 px targets | 48 px hit area, 44 px drawn | Android's minimum is 48 dp; one rule for web and Android |
+| Medium: margin hidden behind the status toggle | Glyph gutter, note opens in the flow | A hidden margin hides the product; the gutter costs 44 px and the card needs no overlay |
+| Compact: sidebar as a sheet | Library is the home screen | A writing app is entered through its notes list, and a full screen gives folders 48 px rows |
+| One expanded class above 1000 | Expanded (two panes) and wide (three, from 1324) | 1000 to 1323 cannot hold sidebar, a 620 px measure and a readable margin together |
+| Pinch available | Not used | Text size is a setting; pinch would fight selection and scroll |
+
+### 11.14 Rendering the mobile frames
+
+`mockup-mobile.html?shot=<frame id>` shows one frame; add `&theme=dark` or `&theme=light` to force a theme. Frame ids are `<size>-<screen>`, with sizes `phone`, `tablet-portrait`, `tablet-landscape` and screens `library`, `writing`, `card`, `contra`, `slash`, `drag`, `highlight`, `note`, `palette`, `settings`, `focus`, plus phone-only `thread`, `reader` and `settings-triggers`. `writing` and `card` also have `-dark` renders; `focus` is dark by default.
+
+`chrome-headless-shell --headless --hide-scrollbars --force-device-scale-factor=2 --window-size=458,912 --virtual-time-budget=6000 --screenshot=mobile/phone-writing.png "mockup-mobile.html?shot=phone-writing"`
+
+Window size is the frame plus its bezel plus 48: 458 × 912 for the phone, 896 × 1256 and 1256 × 896 for the tablets. Phones are rendered at 2x and tablets at 1.5x, then reduced to a 256-colour palette to keep the folder under 4 MB. The old `mobile.png` was removed; `mobile/phone-writing.png` and `mobile/phone-card.png` replace it.

@@ -1,0 +1,30 @@
+# Release web build of the app (web profile, wasm-opt -Oz) into dist/delu-web, with a size report.
+# Run from anywhere: dagu start cicd/release-web.yaml (with DAGU_HOME set as in cicd/README.md).
+description: Release web build via scripts/web-build.sh into dist/delu-web, then a raw and gzip size report.
+working_dir: ..
+shell: /bin/bash -eo pipefail
+
+steps:
+  # The release build runs wasm-opt -Oz. build.sh skips it silently when it is missing, so fail here instead.
+  - name: wasm-opt-check
+    description: wasm-opt (binaryen) must be on PATH
+    run: 'command -v wasm-opt > /dev/null || { echo "wasm-opt (binaryen) is not on PATH: a release build needs it" >&2; exit 1; }; wasm-opt --version'
+
+  - name: build
+    description: release web build into dist/delu-web (scripts/web-build.sh)
+    depends: wasm-opt-check
+    timeout_sec: 5400
+    run: 'PATH=$HOME/.cargo/bin:$PATH zsh scripts/web-build.sh "$PWD/dist/delu-web"'
+
+  - name: size-report
+    description: raw and gzip -9 bytes of every file in dist/delu-web
+    depends: build
+    run: |
+      dir=dist/delu-web
+      test -s "$dir/quiet_md_bg.wasm"
+      find "$dir" -type f | LC_ALL=C sort | while IFS= read -r f; do
+        printf '%s\t%s\t%s\n' "${f#$dir/}" "$(wc -c < "$f" | tr -d ' ')" "$(gzip -9 -c "$f" | wc -c | tr -d ' ')"
+      done | awk -F '\t' '
+        BEGIN { printf "%-40s %12s %12s\n", "file", "raw bytes", "gzip -9" }
+        { printf "%-40s %12d %12d\n", $1, $2, $3; raw += $2; gz += $3 }
+        END { printf "%-40s %12d %12d\n", "total", raw, gz }'
