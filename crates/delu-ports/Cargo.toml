@@ -1,0 +1,23 @@
+[package]
+name = "delu-ports"
+description = "Platform ports for Delu Pad: vault, clock, ids, secrets, HTTP"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+# In-memory test doubles (MemoryVault, FixedClock, SeqIdGen).
+testing = []
+
+[[test]]
+name = "ports"
+required-features = ["testing"]
+
+[dependencies]
+futures.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+futures = { workspace = true, features = ["executor"] }

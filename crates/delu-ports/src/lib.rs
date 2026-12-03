@@ -1,0 +1,38 @@
+//! Ports (small traits) that keep platform code out of the Delu Pad core.
+//!
+//! Native, web and Android each supply adapters for [`Vault`], [`Clock`], [`IdGen`],
+//! [`SecretStore`] and [`HttpClient`]. This crate holds only the traits, their data types and,
+//! behind the `testing` feature, in-memory test doubles.
+//!
+//! Async methods return a [`PortFuture`]: `Send` on native, not `Send` on wasm32.
+//!
+//! ```
+//! use delu_ports::VaultPath;
+//! let p = VaultPath::new("Essays/Parking.md")?;
+//! assert_eq!(p.stem(), "Parking");
+//! assert!(VaultPath::new("../secrets").is_err());
+//! # Ok::<(), delu_ports::PathError>(())
+//! ```
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+mod clock;
+mod error;
+mod future;
+mod http;
+mod path;
+mod secret;
+mod vault;
+
+#[cfg(any(test, feature = "testing"))]
+mod testing;
+
+pub use clock::{Clock, IdGen, ulid};
+pub use error::PortError;
+pub use future::PortFuture;
+pub use http::{HttpClient, HttpMethod, HttpRequest, HttpResponse};
+pub use path::{PathError, VaultPath};
+pub use secret::{SecretStore, SecretValue};
+#[cfg(any(test, feature = "testing"))]
+pub use testing::{FixedClock, MemoryVault, SeqIdGen};
+pub use vault::{Meta, Vault};
