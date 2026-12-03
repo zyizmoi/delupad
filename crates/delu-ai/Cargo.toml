@@ -1,0 +1,9 @@
+[package]
+name = "delu-ai"
+description = "Second reader: LLM client trait, mock provider, critique engine, prompts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
