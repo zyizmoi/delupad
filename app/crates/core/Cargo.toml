@@ -42,3 +42,6 @@ js-sys = "0.3"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+delu-md = { path = "../../../crates/delu-md" }
