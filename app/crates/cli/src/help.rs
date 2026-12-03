@@ -54,11 +54,10 @@ pub const HELP: &str = "quiet — read, search, edit and script a Quiet library
   quiet guide                            the full guide for agents (script API included)
   quiet guide import [--in FOLDER] [--lang zh|en]   the 开始指南 as a new folder
   quiet help COMMAND                     one command in detail
-  quiet telemetry [on|off|status]        the anonymous daily usage counts
 
 Writes take --dry-run (show the diff, write nothing) and --expect-rev REV.
 Paths start with a top-level folder: the first part is one of the folders Quiet
-has open on this computer (`quiet ls` lists them), e.g. Quiet Notes/工作/周报.
+has open on this computer (`quiet ls` lists them), e.g. Delu Notes/工作/周报.
 DOC is such a path (extension optional), a path or title only one document
 has, or an id. REF is what outline/blocks print (#3~k7f2: position and
 fingerprint), a position (#2.1) or a heading's text. New things go to the
@@ -127,7 +126,7 @@ folder. --relative: its path from its top-level folder. What Quiet's
 复制路径 and 复制相对路径 copy, and every command takes either back as DOC.
 
   quiet path 周报
-  quiet read '/Users/me/Documents/Quiet Notes/工作/周报.xml'"),
+  quiet read '/Users/me/Documents/Delu Notes/工作/周报.xml'"),
     (&["check"], "quiet check
 
 The whole library: files that do not parse, mentions of documents that are
@@ -456,16 +455,6 @@ copy still point where they pointed.
 list (`ls --json` says `pinned`). The file itself is not touched.
 
   quiet pin 工作/周报"),
-    (&["telemetry"], "quiet telemetry [on|off|status]
-
-quiet counts how often its commands run: per day, how many ran and failed and
-which commands (by name), under a random id for this computer. Never the
-library, documents, titles or arguments. Finished days are sent once a day to
-telemetry.quiet.md, with quiet's version and the system (macos/windows, arm or
-x86). `status` shows what is kept and waiting; `off` stops it and forgets the
-id. Nothing is counted while DO_NOT_TRACK or QUIET_NO_TELEMETRY is set, in CI,
-or while Settings › General › Anonymous usage statistics (设置 › 通用 › 匿名使用统计)
-is off in Quiet (untouched, it follows Check for updates automatically)."),
     (&["guide", "skill"], "quiet guide
 quiet guide import [--in FOLDER] [--lang zh|en]
 
@@ -475,14 +464,14 @@ s1dashu/quiet-md) carries the same guide as its reference.
 
 `guide import` is Settings › About › Import the latest guide (设置 › 关于 ›
 导入最新的开始指南): the Getting started guide (开始指南) that comes with this
-version, as a new folder at the top of a top-level folder: \"Quiet Guide\",
-or \"Quiet 指南\" in Chinese, numbered when the name is taken. Nothing there
+version, as a new folder at the top of a top-level folder: \"Delu Guide\",
+or \"Delu 指南\" in Chinese, numbered when the name is taken. Nothing there
 is overwritten; pictures the library already has under another file of the
 same name go to .assets/guides-2/ (and so on). --in picks the top-level folder
 (default: the one Quiet first put the guide in, else the first); --lang
 the guide's language (default: Quiet's, Chinese for 简体中文, else English).
 
-  quiet guide import --in \"Quiet Notes\" --lang en"),
+  quiet guide import --in \"Delu Notes\" --lang en"),
 ];
 
 pub fn of(cmd: Option<&str>) -> R<String> {

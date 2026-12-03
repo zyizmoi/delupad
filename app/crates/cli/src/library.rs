@@ -296,7 +296,7 @@ impl Session {
         let top = match arg(a, "folder") {
             Some(spec) => match self.landing(Some(spec))? {
                 (top, None) => top,
-                _ => return Err(fail("usage", "the guide goes to the top of a top-level folder")).map_err(|f| f.hint("pass one of the folders `quiet ls` lists, e.g. --in \"Quiet Notes\"")),
+                _ => return Err(fail("usage", "the guide goes to the top of a top-level folder")).map_err(|f| f.hint("pass one of the folders `quiet ls` lists, e.g. --in \"Delu Notes\"")),
             },
             None => { let home = Store::legacy_dir(); match self.tops.folders.iter().find(|r| r.store.is_some() && r.path == home) { Some(r) => r.key.clone(), None => self.landing(None)?.0 } }
         };

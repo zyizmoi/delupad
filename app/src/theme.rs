@@ -18,15 +18,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 // ---- window glass
 
-/// Whether windows sit on blurred glass. Windows 10 and 11 21H2 drag acrylic
-/// windows with a lag (GitHub #32): there the window is opaque.
+/// Whether windows sit on blurred glass: Windows 11 22H2 (build 22621) and later
+/// only. Windows 10 and 11 21H2 drag acrylic windows with a lag (GitHub #32), and
+/// macOS, Linux and the web are opaque: design-notes section 9 has no blur or
+/// translucency.
 pub fn glass() -> bool {
     #[cfg(target_os = "windows")] {
         static GLASS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *GLASS.get_or_init(|| windows_build().is_some_and(|b| b >= 22621))
     }
-    #[cfg(any(target_os = "linux", target_family = "wasm"))] { false }
-    #[cfg(not(any(target_os = "windows", target_os = "linux", target_family = "wasm")))] { true }
+    #[cfg(not(target_os = "windows"))] { false }
 }
 
 #[cfg(target_os = "windows")]
@@ -665,5 +666,17 @@ mod linux_tests {
             (format!("{:?}", ts.font_metrics(id)), "Delu Pad 中".chars().map(|c| ts.glyph_for_char(id, c)).collect::<Vec<_>>())
         };
         assert_eq!(face(".SystemUIFont"), face(&family), "{family}");
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod macos_tests {
+    use super::*;
+
+    /// design-notes section 9: no blur, no translucency. macOS windows are opaque.
+    #[test]
+    fn macos_windows_are_opaque() {
+        assert!(!glass());
+        assert!(matches!(window_background(), WindowBackgroundAppearance::Opaque));
     }
 }
