@@ -117,10 +117,8 @@ impl Workspace {
         if self.reader.bridge.is_none() || self.reader.top != top {
             let mut notes = self.reader_siblings(&path);
             notes.push((path.clone(), md.clone()));
-            #[cfg(not(target_family = "wasm"))]
+            // On the web this is the in-memory library, whose changes the web storage layer saves (web/storage.rs).
             let root = top.as_deref().and_then(|t| self.store.top_path(t));
-            #[cfg(target_family = "wasm")]
-            let root = None;
             // The mock has a lot to say about an essay: a few more notes per run than the default.
             let settings = ReaderSettings { max_per_run: 6, ..ReaderSettings::default() };
             match Bridge::open(&notes, root, settings) {
