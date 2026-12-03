@@ -1,0 +1,412 @@
+//! Stable in-memory block ids.
+//!
+//! delu-md blocks have only an index (and an optional `^id`). The engine needs ids that stay
+//! put while the author types, so the tracker matches each parse against the previous one:
+//! by `^id`, then by position hint, then by identical text, then by text similarity.
+//! Nothing is written to the note.
+
+use std::collections::BTreeSet;
+
+use delu_ai::BlockId;
+use delu_md::{Block, BlockKind};
+
+/// Minimum normalised Levenshtein similarity for a rewritten block to keep its id.
+const MIN_SIMILARITY: f64 = 0.6;
+
+/// Names a block of an open note.
+///
+/// ```
+/// use delu_reader::BlockRef;
+/// assert_eq!(BlockRef::from(3), BlockRef::Index(3));
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BlockRef {
+    /// Position among the blocks of the latest parse of the note.
+    Index(usize),
+    /// A session block id, as returned by [`ReaderSession::block_id`](crate::ReaderSession::block_id).
+    Id(BlockId),
+}
+
+impl From<usize> for BlockRef {
+    fn from(i: usize) -> Self {
+        Self::Index(i)
+    }
+}
+
+impl From<BlockId> for BlockRef {
+    fn from(id: BlockId) -> Self {
+        Self::Id(id)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Tracked {
+    id: BlockId,
+    md_id: Option<String>,
+    text: String,
+}
+
+/// What a sync changed.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct SyncReport {
+    /// New blocks and blocks whose text differs from the previous sync.
+    pub(crate) changed: Vec<BlockId>,
+    /// Blocks that no longer exist.
+    pub(crate) removed: Vec<BlockId>,
+}
+
+/// Block ids for one note.
+#[derive(Debug, Default)]
+pub(crate) struct BlockTracker {
+    entries: Vec<Option<Tracked>>,
+    next: u64,
+}
+
+/// A block that carries text of its own.
+pub(crate) fn trackable(b: &Block) -> bool {
+    !b.is_id_line && !b.text.trim().is_empty()
+}
+
+/// A block the reader may review (prose, not code, tables or headings).
+pub(crate) fn reviewable(b: &Block) -> bool {
+    trackable(b)
+        && matches!(
+            b.kind,
+            BlockKind::Paragraph
+                | BlockKind::List { .. }
+                | BlockKind::Quote
+                | BlockKind::Callout { .. }
+        )
+}
+
+fn distance(a: usize, b: usize) -> usize {
+    a.abs_diff(b)
+}
+
+/// Best unclaimed old block for new block `i`: highest score, then nearest position.
+fn pick(
+    old: &[(usize, Tracked)],
+    claimed: &[bool],
+    i: usize,
+    score: impl Fn(&Tracked) -> Option<f64>,
+) -> Option<usize> {
+    let mut best: Option<(usize, f64, usize)> = None;
+    for (j, (pos, t)) in old.iter().enumerate() {
+        if claimed.get(j).copied().unwrap_or(true) {
+            continue;
+        }
+        let Some(s) = score(t) else { continue };
+        let d = distance(*pos, i);
+        let better =
+            best.is_none_or(|(_, bs, bd)| s > bs || (s - bs).abs() < f64::EPSILON && d < bd);
+        if better {
+            best = Some((j, s, d));
+        }
+    }
+    best.map(|(j, _, _)| j)
+}
+
+fn claim(assign: &mut [Option<usize>], claimed: &mut [bool], i: usize, j: Option<usize>) {
+    if let (Some(j), Some(slot)) = (j, assign.get_mut(i)) {
+        *slot = Some(j);
+        if let Some(c) = claimed.get_mut(j) {
+            *c = true;
+        }
+    }
+}
+
+fn similarity(a: &str, b: &str) -> Option<f64> {
+    let (la, lb) = (a.chars().count(), b.chars().count());
+    let (lo, hi) = (la.min(lb), la.max(lb));
+    if hi == 0 {
+        return None;
+    }
+    // Similarity cannot exceed lo / hi, so skip the quadratic work when it is hopeless.
+    #[allow(clippy::cast_precision_loss)] // Reason: block lengths are far below 2^52.
+    if (lo as f64) / (hi as f64) < MIN_SIMILARITY {
+        return None;
+    }
+    let s = strsim::normalized_levenshtein(a, b);
+    (s >= MIN_SIMILARITY).then_some(s)
+}
+
+impl BlockTracker {
+    /// The id of the block at `index`, if that block carries text.
+    pub(crate) fn id_at(&self, index: usize) -> Option<&BlockId> {
+        self.entries.get(index)?.as_ref().map(|t| &t.id)
+    }
+
+    /// Where `id` sits in the latest parse.
+    pub(crate) fn index_of(&self, id: &BlockId) -> Option<usize> {
+        self.entries
+            .iter()
+            .position(|e| e.as_ref().is_some_and(|t| &t.id == id))
+    }
+
+    /// Resolves a reference to an index and id.
+    pub(crate) fn resolve(&self, r: &BlockRef) -> Option<(usize, &BlockId)> {
+        match r {
+            BlockRef::Index(i) => self.id_at(*i).map(|id| (*i, id)),
+            BlockRef::Id(id) => {
+                let i = self.index_of(id)?;
+                self.id_at(i).map(|id| (i, id))
+            }
+        }
+    }
+
+    fn fresh(&mut self, b: &Block, used: &mut BTreeSet<String>) -> BlockId {
+        if let Some(md) = &b.id {
+            let candidate = format!("^{md}");
+            if used.insert(candidate.clone()) {
+                return BlockId::new(candidate);
+            }
+        }
+        loop {
+            self.next += 1;
+            let candidate = format!("b{}", self.next);
+            if used.insert(candidate.clone()) {
+                return BlockId::new(candidate);
+            }
+        }
+    }
+
+    /// Matches the blocks of a new parse against the previous one. `hint` is the index of the
+    /// block the editor says was edited; it keeps its id whatever the size of the edit.
+    pub(crate) fn sync(&mut self, blocks: &[Block], hint: Option<usize>) -> SyncReport {
+        let old: Vec<(usize, Tracked)> = std::mem::take(&mut self.entries)
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, t)| t.map(|t| (i, t)))
+            .collect();
+        let mut claimed = vec![false; old.len()];
+        let mut assign: Vec<Option<usize>> = vec![None; blocks.len()];
+
+        // A: the block's own `^id`.
+        for (i, b) in blocks.iter().enumerate() {
+            let Some(md) = b.id.as_ref().filter(|_| trackable(b)) else {
+                continue;
+            };
+            let j = old
+                .iter()
+                .enumerate()
+                .find(|(j, (_, t))| {
+                    !claimed.get(*j).copied().unwrap_or(true)
+                        && t.md_id.as_deref() == Some(md.as_str())
+                })
+                .map(|(j, _)| j);
+            claim(&mut assign, &mut claimed, i, j);
+        }
+        // B: the block the editor says it just edited keeps its place.
+        if let Some(h) = hint
+            && blocks.get(h).is_some_and(trackable)
+            && assign.get(h).is_some_and(Option::is_none)
+        {
+            let j = old
+                .iter()
+                .enumerate()
+                .find(|(j, (pos, _))| *pos == h && !claimed.get(*j).copied().unwrap_or(true))
+                .map(|(j, _)| j);
+            claim(&mut assign, &mut claimed, h, j);
+        }
+        // C: identical text, then D: similar text.
+        for exact in [true, false] {
+            for (i, b) in blocks.iter().enumerate() {
+                if !trackable(b) || assign.get(i).is_some_and(Option::is_some) {
+                    continue;
+                }
+                let j = pick(&old, &claimed, i, |t| {
+                    if exact {
+                        (t.text == b.text).then_some(1.0)
+                    } else {
+                        similarity(&t.text, &b.text)
+                    }
+                });
+                claim(&mut assign, &mut claimed, i, j);
+            }
+        }
+
+        let mut used: BTreeSet<String> = assign
+            .iter()
+            .flatten()
+            .filter_map(|j| old.get(*j))
+            .map(|(_, t)| t.id.as_str().to_owned())
+            .collect();
+        let mut pool: Vec<Option<(usize, Tracked)>> = old.into_iter().map(Some).collect();
+        let mut report = SyncReport::default();
+        let mut entries = Vec::with_capacity(blocks.len());
+        for (i, b) in blocks.iter().enumerate() {
+            if !trackable(b) {
+                entries.push(None);
+                continue;
+            }
+            let reused = assign
+                .get(i)
+                .copied()
+                .flatten()
+                .and_then(|j| pool.get_mut(j))
+                .and_then(Option::take);
+            let tracked = if let Some((_, mut t)) = reused {
+                if t.text != b.text {
+                    report.changed.push(t.id.clone());
+                    t.text.clone_from(&b.text);
+                }
+                t.md_id = b.id.as_ref().map(|m| m.as_str().to_owned());
+                t
+            } else {
+                let id = self.fresh(b, &mut used);
+                report.changed.push(id.clone());
+                Tracked {
+                    id,
+                    md_id: b.id.as_ref().map(|m| m.as_str().to_owned()),
+                    text: b.text.clone(),
+                }
+            };
+            entries.push(Some(tracked));
+        }
+        report.removed = pool.into_iter().flatten().map(|(_, t)| t.id).collect();
+        self.entries = entries;
+        report
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn blocks(src: &str) -> Vec<Block> {
+        delu_md::parse(src).blocks().to_vec()
+    }
+
+    const A: &str = "Parking mandates raise the cost of every new apartment building in town.";
+    const B: &str = "Transit riders deserve frequent service all day, not only at rush hour.";
+
+    fn ids(t: &BlockTracker, n: usize) -> Vec<Option<String>> {
+        (0..n)
+            .map(|i| t.id_at(i).map(|b| b.as_str().to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn first_sync_assigns_fresh_ids_and_skips_empty_blocks() {
+        let mut t = BlockTracker::default();
+        let bl = blocks(&format!("# T\n\n{A}\n\n---\n\n{B}\n"));
+        let r = t.sync(&bl, None);
+        assert_eq!(r.changed.len(), 3);
+        assert!(r.removed.is_empty());
+        let got = ids(&t, bl.len());
+        assert_eq!(got.iter().flatten().count(), 3);
+        assert!(got.iter().any(Option::is_none), "thematic break has no id");
+    }
+
+    #[test]
+    fn typo_fix_keeps_the_id() {
+        let mut t = BlockTracker::default();
+        t.sync(&blocks(&format!("{A}\n\n{B}\n")), None);
+        let before = ids(&t, 2);
+        let r = t.sync(
+            &blocks(&format!("{}\n\n{B}\n", A.replace("raise", "raises"))),
+            None,
+        );
+        assert_eq!(ids(&t, 2), before);
+        assert_eq!(r.changed.len(), 1);
+        assert!(r.removed.is_empty());
+    }
+
+    #[test]
+    fn inserting_a_block_before_shifts_indices_but_not_ids() {
+        let mut t = BlockTracker::default();
+        t.sync(&blocks(&format!("{A}\n\n{B}\n")), None);
+        let before = ids(&t, 2);
+        let r = t.sync(
+            &blocks(&format!("A brand new opening paragraph.\n\n{A}\n\n{B}\n")),
+            None,
+        );
+        let after = ids(&t, 3);
+        assert_eq!(after.get(1), before.first());
+        assert_eq!(after.get(2), before.get(1));
+        assert_eq!(r.changed.len(), 1, "only the new block is new");
+    }
+
+    #[test]
+    fn hint_keeps_the_id_of_a_heavily_rewritten_block() {
+        let mut t = BlockTracker::default();
+        t.sync(&blocks(&format!("{A}\n\n{B}\n")), None);
+        let before = ids(&t, 2);
+        let rewritten = "Completely different words now fill this paragraph instead of before.";
+        t.sync(&blocks(&format!("{rewritten}\n\n{B}\n")), Some(0));
+        assert_eq!(ids(&t, 2), before);
+        // Without the hint the rewrite is a new block and the old one is gone.
+        let mut t2 = BlockTracker::default();
+        t2.sync(&blocks(&format!("{A}\n\n{B}\n")), None);
+        let r = t2.sync(&blocks(&format!("{rewritten}\n\n{B}\n")), None);
+        assert_eq!(r.removed.len(), 1);
+        assert_ne!(ids(&t2, 2).first(), before.first());
+    }
+
+    #[test]
+    fn deleted_blocks_are_reported() {
+        let mut t = BlockTracker::default();
+        t.sync(&blocks(&format!("{A}\n\n{B}\n")), None);
+        let gone = t.id_at(0).cloned();
+        let r = t.sync(&blocks(&format!("{B}\n")), None);
+        assert_eq!(r.removed.first(), gone.as_ref());
+        assert_eq!(t.index_of(gone.as_ref().unwrap()), None);
+    }
+
+    #[test]
+    fn explicit_ids_win_and_survive_moves() {
+        let mut t = BlockTracker::default();
+        t.sync(&blocks(&format!("{A} ^keep\n\n{B}\n")), None);
+        assert_eq!(t.id_at(0).map(BlockId::as_str), Some("^keep"));
+        // Moved to the end and reworded: the ^id still names it.
+        t.sync(&blocks(&format!("{B}\n\nTotally reworded. ^keep\n")), None);
+        assert_eq!(t.id_at(1).map(BlockId::as_str), Some("^keep"));
+    }
+
+    #[test]
+    fn gaining_an_explicit_id_keeps_the_session_id() {
+        let mut t = BlockTracker::default();
+        t.sync(&blocks(&format!("{A}\n")), None);
+        let before = t.id_at(0).cloned();
+        t.sync(&blocks(&format!("{A} ^linked\n")), None);
+        assert_eq!(t.id_at(0), before.as_ref());
+        // The ^id now also finds it after a rewrite.
+        t.sync(
+            &blocks("Reworded entirely, nothing in common. ^linked\n"),
+            None,
+        );
+        assert_eq!(t.id_at(0), before.as_ref());
+    }
+
+    #[test]
+    fn duplicate_paragraphs_keep_their_order() {
+        let mut t = BlockTracker::default();
+        t.sync(&blocks(&format!("{A}\n\n{A}\n")), None);
+        let before = ids(&t, 2);
+        assert_ne!(before.first(), before.get(1));
+        t.sync(&blocks(&format!("{A}\n\n{A}\n")), None);
+        assert_eq!(ids(&t, 2), before);
+    }
+
+    #[test]
+    fn resolve_by_index_and_id() {
+        let mut t = BlockTracker::default();
+        t.sync(&blocks(&format!("{A}\n\n{B}\n")), None);
+        let id = t.id_at(1).cloned().unwrap();
+        assert_eq!(t.resolve(&BlockRef::Index(1)).map(|r| r.0), Some(1));
+        assert_eq!(t.resolve(&BlockRef::Id(id)).map(|r| r.0), Some(1));
+        assert!(t.resolve(&BlockRef::Index(9)).is_none());
+        assert!(t.resolve(&BlockRef::Id(BlockId::new("zz"))).is_none());
+    }
+
+    #[test]
+    fn id_lines_and_code_are_not_reviewable() {
+        let bl = blocks(&format!("{A}\n^abc\n\n```\ncode here\n```\n"));
+        assert!(
+            bl.iter()
+                .any(|b| b.is_id_line || matches!(b.kind, BlockKind::CodeBlock { .. }))
+        );
+        assert!(bl.iter().filter(|b| reviewable(b)).count() <= 1);
+        assert!(bl.iter().filter(|b| b.is_id_line).all(|b| !trackable(b)));
+    }
+}
