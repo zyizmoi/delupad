@@ -222,7 +222,6 @@ fn card(c: &Card, open: bool, lit: bool, replying: bool, field: Entity<crate::in
     if !open {
         // closed: marginalia, no box
         let mut col = div().pl(px(28.)).flex().flex_col().gap(px(2.));
-        if !c.title.is_empty() { col = col.child(title(c.title.clone())); }
         let shown = if c.body.is_empty() { c.question.clone().unwrap_or_default() } else { c.body.clone() };
         if !shown.is_empty() { col = col.child(text(shown, Token::Ink2)); }
         return base.ml(px(INSET)).w(px(MARGIN_W - 2. * INSET)).py(px(2.)).opacity(if lit { 1. } else { 0.9 }).child(col);

@@ -16,8 +16,6 @@ pub(crate) enum Underline {
     Dashed,
     /// Two 1.5 px lines.
     Double,
-    /// Questions are shown in the margin only.
-    None,
 }
 
 /// A kind's colours: line (underline, glyph), tint (glyph tile) and ink (label text).
@@ -61,8 +59,9 @@ impl KindStyle {
     }
 }
 
-/// The style of `kind`. Kinds without an underline of their own (questions, evidence gaps,
-/// ambiguity) share the question glyph and the neutral azure hue.
+/// The style of `kind`. Kinds without an underline style in the design table (questions,
+/// evidence gaps, ambiguity) share the question glyph and the azure hue, and are underlined by a
+/// thin solid line so that the sentence they ask about is still visible in the text.
 pub(crate) fn style(kind: Kind) -> KindStyle {
     let s = |label, glyph, underline, thickness, hue| KindStyle { label, glyph, underline, thickness, hue };
     match kind {
@@ -71,9 +70,9 @@ pub(crate) fn style(kind: Kind) -> KindStyle {
         Kind::Fallacy => s("Fallacy", "kind-fallacy", Underline::Wavy, 1.5, VERMILION),
         Kind::Assumption => s("Unstated assumption", "kind-assumption", Underline::Dashed, 2., AMBER),
         Kind::Contradiction => s("Contradicts an earlier note", "kind-contradiction", Underline::Double, 1.5, PLUM),
-        Kind::EvidenceGap => s("Evidence gap", "circle-question", Underline::None, 0., AZURE),
-        Kind::Ambiguity => s("Ambiguity", "circle-question", Underline::None, 0., AZURE),
-        _ => s("Question", "circle-question", Underline::None, 0., AZURE),
+        Kind::EvidenceGap => s("Evidence gap", "circle-question", Underline::Solid, 1.5, AZURE),
+        Kind::Ambiguity => s("Ambiguity", "circle-question", Underline::Solid, 1.5, AZURE),
+        _ => s("Question", "circle-question", Underline::Solid, 1.5, AZURE),
     }
 }
 
@@ -101,6 +100,15 @@ mod tests {
         let mut seen: Vec<_> = k.iter().map(|k| style(*k).underline).collect();
         seen.dedup();
         assert_eq!(seen.len(), 5);
-        assert_eq!(style(Kind::Question).underline, Underline::None);
+    }
+
+    #[test]
+    fn every_kind_has_a_visible_underline() {
+        for k in [Kind::Counterpoint, Kind::Steelman, Kind::Fallacy, Kind::Assumption, Kind::Contradiction, Kind::Question, Kind::EvidenceGap, Kind::Ambiguity] {
+            assert!(style(k).thickness >= 1.5, "{k:?} underline too thin");
+        }
+        for k in [Kind::Question, Kind::EvidenceGap, Kind::Ambiguity] {
+            assert_eq!(style(k).underline, Underline::Solid);
+        }
     }
 }

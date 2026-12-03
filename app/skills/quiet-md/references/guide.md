@@ -1,6 +1,6 @@
-# quiet: the Quiet library for agents
+# quiet: the Delu Pad library for agents
 
-`quiet` reads, searches and edits a Quiet library: a folder of documents
+`quiet` reads, searches and edits a Delu Pad library: a folder of documents
 (`.xml` DocxXML and `.md` Markdown), boards (`.excalidraw`) and 数据库
 (`.sqlite`). `quiet guide` prints this guide as the installed `quiet` knows
 it; `quiet help COMMAND` shows one command in detail.
@@ -53,7 +53,7 @@ quiet outline DOC                              headings with refs and section si
 quiet read DOC[#REF] [--section|--no-heading] [--as md|text|xml|json] [--max-chars N]   the body (the title is the document's name); 40000 chars by default, 0: all
 quiet blocks DOC[#REF] [--kind K] [--grep TEXT] [--done|--undone]
 quiet links DOC                                @mentions out of DOC and into it
-quiet path DOC|FOLDER [--relative]             the file or folder on disk (what Quiet's 复制路径 copies); every command takes it back as DOC
+quiet path DOC|FOLDER [--relative]             the file or folder on disk (what Delu Pad's 复制路径 copies); every command takes it back as DOC
 quiet check                                    unreadable files, broken links, empty pages, unused assets
 
 quiet new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind doc|md|board|table] [--fields A,B | --csv TEXT|-]
@@ -115,7 +115,7 @@ quiet import PATH… [--in FOLDER]   .md/.txt, .xml, .csv/.tsv (as a 数据库),
                              (Obsidian, Typora…) with its folders; 思源笔记 (workspace, notebook, .sy.zip)
 quiet settings [--trash-days N] [--history-limit N]   days the trash keeps things, versions kept
 quiet assets | quiet assets clean [NAME…]   pictures and files no document uses
-quiet guide import [--in FOLDER] [--lang zh|en]   Quiet's 开始指南 as a new folder
+quiet guide import [--in FOLDER] [--lang zh|en]   Delu Pad's 开始指南 as a new folder
 
 quiet run [FILE|-] [-e CODE] [--timeout SECS]
 quiet call OP [JSON]         any operation by name, as run's lib calls it
@@ -141,7 +141,7 @@ them by path and id: write the id, `[[id]]`, or the full path).
 Reading as Markdown writes mentions back as `[[path]]`, or as `[[id]]` when
 the path would find another document from here, so copied sections keep
 their links.
-**Where the library is.** Every folder the user has open in Quiet on
+**Where the library is.** Every folder the user has open in Delu Pad on
 this computer: its top folders. Paths start with one of them: the
 first part is the top folder's name (any case), e.g. `Quiet.md/工作/周报`;
 `quiet ls` lists the top folders, where each is on disk, and why one is
