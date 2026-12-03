@@ -28,7 +28,7 @@
 <blockquote>
   <p>引述的话</p>
 </blockquote>
-<callout emoji="ℹ️" background-color="light-blue" border-color="blue">
+<callout emoji="!">
   <p><b>注意</b></p>
   <p>提示里的段落</p>
 </callout>

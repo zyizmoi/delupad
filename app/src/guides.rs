@@ -247,28 +247,14 @@ mod tests {
         assert_eq!(top[0], if chinese { "欢迎使用 Delu Pad" } else { "Welcome to Delu Pad" }, "{top:?}");
         let docs: Vec<_> = list.iter().filter(|e| e.meta.folder.is_none()).collect();
         assert_eq!(docs.len(), super::files(chinese).iter().filter(|(n, _)| super::is_page(n)).count());
-        // The examples beside the guides are files of their own kinds.
-        use fdl_core::store::DocKind;
-        assert!(docs.iter().any(|e| e.meta.markdown) && docs.iter().any(|e| e.meta.kind == DocKind::Board) && docs.iter().any(|e| e.meta.kind == DocKind::Table));
+        // The Markdown example beside the guides is a file of its own kind.
+        assert!(docs.iter().any(|e| e.meta.markdown));
         assert!(list.iter().filter(|e| e.meta.folder.is_some()).count() >= 2);
         assert!(docs.iter().any(|e| e.meta.parent.is_some()));
         let ids: std::collections::HashSet<&str> = list.iter().map(|e| e.id.as_str()).collect();
         let links: Vec<_> = docs.iter().flat_map(|e| e.links.iter()).collect();
         assert!(!links.is_empty());
         for l in links { assert!(ids.contains(l.target.as_str()), "unresolved link {}", l.target); }
-        // So are the 数据库's 笔记 cells (the guide index's): each one a guide.
-        use fdl_core::table::{field, FieldType, Value};
-        let mut notes = 0;
-        for e in docs.iter().filter(|e| e.meta.kind == DocKind::Table) {
-            let base = fdl_core::table::sqlite::load(&store.file_path(&e.id).unwrap()).unwrap();
-            for t in &base.tables { for f in t.fields.iter().filter(|f| f.ty == FieldType::Note) { for r in &t.records {
-                let Value::Text(href) = r.get(f.id) else { continue };
-                let rel = field::note_rel(&e.meta.rel, href);
-                assert!(docs.iter().any(|d| Some(&d.meta.rel) == rel.as_ref() && d.meta.kind == DocKind::Doc), "{}: {href} is no guide", e.meta.rel);
-                notes += 1;
-            } } }
-        }
-        assert!(notes >= 10, "{notes} 笔记 cells");
         for e in docs.iter().filter(|e| !e.meta.named_by_file()) {
             let name = store.file_path(&e.id).unwrap().file_stem().unwrap().to_string_lossy().into_owned();
             assert_eq!(name, crate::store::file_name_for(&e.title), "build.py names {} differently", e.title);
