@@ -1,0 +1,21 @@
+[package]
+name = "delu-reader"
+description = "Second-reader session: glues the engine, model, workspace and feedback into the margin-note loop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+delu-ai = { path = "../delu-ai" }
+delu-annot = { path = "../delu-annot" }
+delu-core = { path = "../delu-core" }
+delu-md = { path = "../delu-md" }
+delu-ports = { path = "../delu-ports" }
+serde_json.workspace = true
+strsim.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+delu-ports = { path = "../delu-ports", features = ["testing"] }
+futures = { workspace = true, features = ["executor"] }
