@@ -2157,9 +2157,10 @@ pub(super) fn block_feishu(&self, b: &Block, siblings: &[Block], idx: usize, env
                     .into_any_element()
             }
             BlockKind::Callout { emoji, bg, border, text_color, .. } => {
-                // No colour of its own: the base's light orange, or the theme's.
-                let bgc = bg.as_ref().and_then(|c| theme::callout_bg(&c.0)).or_else(|| theme::callout_bg("light-orange")).unwrap_or(theme::c(0xfff5eb));
-                let bc = border.as_ref().and_then(|c| theme::callout_border(&c.0)).or_else(|| theme::callout_border("orange")).unwrap_or(theme::c(0xfed4a4));
+                // No colour of its own (an info callout): the well fill, with a pear glyph tile.
+                let plain = bg.is_none() && border.is_none();
+                let bgc = if plain { crate::theme::Theme::callout_fill() } else { bg.as_ref().and_then(|c| theme::callout_bg(&c.0)).or_else(|| theme::callout_bg("light-orange")).unwrap_or(theme::c(0xfff5eb)) };
+                let bc = if plain { bgc } else { border.as_ref().and_then(|c| theme::callout_border(&c.0)).or_else(|| theme::callout_border("orange")).unwrap_or(theme::c(0xfed4a4)) };
                 let tc = text_color.as_ref().and_then(|c| theme::text_color(&c.0)).or(env.color);
                 let id = b.id;
                 // `.docx-callout-block.hovered` (handle menu open): `--B200` ring;
@@ -2193,6 +2194,7 @@ pub(super) fn block_feishu(&self, b: &Block, siblings: &[Block], idx: usize, env
                             .size(px(24.))
                             .mt(px((super::emoji_picker::callout_emoji_height(b.children.first().map(|c| &c.kind)) - 24.) / 2.))
                             .rounded(px(4.))
+                            .when(plain, |d| d.bg(crate::theme::Theme::callout_glyph()))
                             .flex()
                             .items_center()
                             .justify_center()

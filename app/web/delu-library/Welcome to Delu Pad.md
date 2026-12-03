@@ -1,5 +1,3 @@
-# Welcome to Delu Pad
-
 A quiet place to write. Notes are plain Markdown files, so any other tool can read them.
 
 ## Try it
