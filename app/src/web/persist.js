@@ -1,0 +1,215 @@
+// Browser glue for the web build's storage (src/web/storage.rs): the Origin Private File
+// System (OPFS) copy of the library, an optional real folder (File System Access API,
+// Chromium) whose handle is remembered in IndexedDB, and a small non-blocking notice.
+// A "target" is null for OPFS, or a FileSystemDirectoryHandle. Paths are "a/b/c", no leading slash.
+
+const IDB_NAME = "delu-pad";
+const IDB_STORE = "handles";
+const FOLDER_KEY = "folder";
+
+export function opfsSupported() {
+  return !!(navigator.storage && navigator.storage.getDirectory);
+}
+export function folderPickerSupported() {
+  return typeof window.showDirectoryPicker === "function";
+}
+export async function requestPersist() {
+  try {
+    if (navigator.storage && navigator.storage.persist && !(await navigator.storage.persisted())) {
+      return await navigator.storage.persist();
+    }
+  } catch (_) {}
+  return false;
+}
+export function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+export function installLifecycle(cb) {
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") cb(); });
+  addEventListener("pagehide", () => cb());
+}
+export function reloadPage() {
+  location.reload();
+}
+
+async function opfsDir(name, create) {
+  const root = await navigator.storage.getDirectory();
+  return root.getDirectoryHandle(name, { create });
+}
+// The saved library of `name`: a "tree" folder and a "ready" marker written once the first save is complete.
+async function treeRoot(target, name, create) {
+  if (target) return target;
+  const top = await opfsDir("delu-vault-" + name, create);
+  return top.getDirectoryHandle("tree", { create });
+}
+export async function opfsReady(name) {
+  try {
+    const top = await opfsDir("delu-vault-" + name, false);
+    await top.getFileHandle("ready");
+    return true;
+  } catch (e) {
+    if (e && e.name === "NotFoundError") return false;
+    throw e;
+  }
+}
+export async function opfsMarkReady(name) {
+  const top = await opfsDir("delu-vault-" + name, true);
+  const f = await top.getFileHandle("ready", { create: true });
+  const w = await f.createWritable();
+  await w.write("1");
+  await w.close();
+}
+
+async function dirAt(root, segs, create) {
+  let d = root;
+  for (const s of segs) d = await d.getDirectoryHandle(s, { create });
+  return d;
+}
+const notFound = (e) => e && (e.name === "NotFoundError" || e.name === "TypeMismatchError");
+
+async function putFile(root, path, bytes) {
+  const segs = path.split("/");
+  const name = segs.pop();
+  const dir = await dirAt(root, segs, true);
+  let fh;
+  try {
+    fh = await dir.getFileHandle(name, { create: true });
+  } catch (e) {
+    if (e && e.name !== "TypeMismatchError") throw e;
+    await dir.removeEntry(name, { recursive: true });
+    fh = await dir.getFileHandle(name, { create: true });
+  }
+  const w = await fh.createWritable();
+  await w.write(bytes);
+  await w.close();
+}
+async function putDir(root, path) {
+  const segs = path.split("/");
+  const name = segs.pop();
+  const dir = await dirAt(root, segs, true);
+  try {
+    await dir.getDirectoryHandle(name, { create: true });
+  } catch (e) {
+    if (e && e.name !== "TypeMismatchError") throw e;
+    await dir.removeEntry(name);
+    await dir.getDirectoryHandle(name, { create: true });
+  }
+}
+async function removePath(root, path) {
+  const segs = path.split("/");
+  const name = segs.pop();
+  let dir;
+  try { dir = await dirAt(root, segs, false); } catch (e) { if (notFound(e)) return; throw e; }
+  try { await dir.removeEntry(name, { recursive: true }); } catch (e) { if (!notFound(e)) throw e; }
+}
+
+// changes: [{op: "rm" | "dir" | "file", path, bytes?}], removals first. Idempotent.
+export async function applyChanges(target, name, changes) {
+  const root = await treeRoot(target, name, true);
+  for (const c of changes) {
+    if (c.op === "rm") await removePath(root, c.path);
+    else if (c.op === "dir") await putDir(root, c.path);
+    else await putFile(root, c.path, c.bytes);
+  }
+}
+
+const SKIP_DIRS = new Set(["node_modules", ".git", ".obsidian", ".trash", ".DS_Store"]);
+const KEEP_DOT = new Set([".delu", ".quiet"]);
+const MAX_FILE = 32 * 1024 * 1024;
+// Every folder and file under the target: [{path, dir, bytes?, modified?}]. `skip` is a path
+// (or "") whose subtree is left out; `real` leaves out what is not notes in a user's own folder.
+export async function readTree(target, name, skip, real) {
+  const root = await treeRoot(target, name, false);
+  const out = [];
+  async function walk(dir, prefix) {
+    const jobs = [];
+    for await (const [n, h] of dir.entries()) {
+      const path = prefix ? prefix + "/" + n : n;
+      if (skip && path === skip) continue;
+      if (h.kind === "directory") {
+        if (real && (SKIP_DIRS.has(n) || (n.startsWith(".") && !KEEP_DOT.has(n)))) continue;
+        out.push({ path, dir: true });
+        jobs.push(walk(h, path));
+      } else {
+        if (real && n.startsWith(".") && n !== ".md") continue;
+        jobs.push((async () => {
+          const f = await h.getFile();
+          if (f.size > MAX_FILE) return;
+          out.push({ path, dir: false, bytes: new Uint8Array(await f.arrayBuffer()), modified: f.lastModified });
+        })());
+      }
+    }
+    await Promise.all(jobs);
+  }
+  await walk(root, "");
+  out.sort((a, b) => (a.path < b.path ? -1 : 1));
+  return out;
+}
+export async function folderIsEmpty(handle) {
+  for await (const _ of handle.entries()) return false;
+  return true;
+}
+
+function idb() {
+  return new Promise((resolve, reject) => {
+    const r = indexedDB.open(IDB_NAME, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore(IDB_STORE);
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+}
+async function idbRun(mode, f) {
+  const db = await idb();
+  try {
+    return await new Promise((resolve, reject) => {
+      const req = f(db.transaction(IDB_STORE, mode).objectStore(IDB_STORE));
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+export async function pickFolder() {
+  try {
+    return await window.showDirectoryPicker({ id: "delu-notes", mode: "readwrite" });
+  } catch (e) {
+    if (e && e.name === "AbortError") return null;
+    throw e;
+  }
+}
+export async function saveHandle(h) { await idbRun("readwrite", (s) => s.put(h, FOLDER_KEY)); }
+export async function clearHandle() { await idbRun("readwrite", (s) => s.delete(FOLDER_KEY)); }
+export async function loadHandle() {
+  try { return (await idbRun("readonly", (s) => s.get(FOLDER_KEY))) || null; } catch (_) { return null; }
+}
+export function handleName(h) { return h.name; }
+// "granted", "prompt" or "denied"; `ask` may show the browser's prompt (needs a click).
+export async function permission(h, ask) {
+  const opts = { mode: "readwrite" };
+  try {
+    let p = await h.queryPermission(opts);
+    if (p !== "granted" && ask) p = await h.requestPermission(opts);
+    return p;
+  } catch (_) {
+    return "denied";
+  }
+}
+
+let noticeTimer = 0;
+export function notice(text) {
+  let el = document.getElementById("delu-notice");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "delu-notice";
+    el.setAttribute("role", "status");
+    el.style.cssText = "position:fixed;right:16px;bottom:16px;max-width:340px;padding:9px 13px;border-radius:8px;" +
+      "font:500 13px/1.4 -apple-system,BlinkMacSystemFont,'Segoe UI',Inter,sans-serif;color:#f4f5f4;background:#2b2e2c;" +
+      "box-shadow:0 4px 16px rgba(0,0,0,.3);z-index:10;pointer-events:none;transition:opacity .2s";
+    document.body.append(el);
+  }
+  el.textContent = text;
+  el.style.opacity = "1";
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => { el.style.opacity = "0"; }, 7000);
+}

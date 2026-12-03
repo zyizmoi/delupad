@@ -1,6 +1,7 @@
 //! The web build (wasm32): the site's live demo. A sample library is fetched
-//! as one bundle and kept in memory (`fdl_core::vfs`), so edits last until the
-//! page reloads. The browser has no system fonts: the UI font and the
+//! as one bundle and kept in memory (`fdl_core::vfs`) on the first visit; edits are
+//! saved behind the scenes to the browser's private file system or a folder the user
+//! opened (`web/storage.rs`), and later visits load that instead of the bundle. The browser has no system fonts: the UI font and the
 //! monospace font are fetched too, and CJK text falls back to the browser's
 //! canvas text (gpui_web).
 
@@ -8,6 +9,8 @@ use crate::*;
 use std::borrow::Cow;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
+
+pub(crate) mod storage;
 
 /// Fonts next to the page, in `fonts/`: what the first screen draws with
 /// (web/index.html preloads these, alongside the wasm)…
@@ -26,15 +29,16 @@ async fn fetch(url: &str) -> Result<Vec<u8>, String> {
 
 /// `?lib=<name>` picks `libraries/<name>.qmdb`; the page can also set
 /// `window.QUIET_MD_LIBRARY`.
-fn library_url() -> String {
+fn library_name() -> String {
     let window = web_sys::window();
     let from_global = window.as_ref().and_then(|w| js_sys::Reflect::get(w, &"QUIET_MD_LIBRARY".into()).ok()).and_then(|v| v.as_string());
     let from_query = window.and_then(|w| w.location().search().ok())
         .and_then(|q| web_sys::UrlSearchParams::new_with_str(&q).ok()).and_then(|p| p.get("lib"))
         .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
-    let name = from_query.or(from_global).unwrap_or_else(|| "delu".into());
-    format!("libraries/{name}.qmdb")
+    from_query.or(from_global).unwrap_or_else(|| "delu".into())
 }
+
+fn library_url() -> String { format!("libraries/{}.qmdb", library_name()) }
 
 /// A bundle is a run of `[u32 LE path length][path][u32 LE data length][data]`,
 /// paths relative to the library folder (see web/bundle.py); `QMZ1` and a zlib
@@ -95,14 +99,20 @@ pub fn main() {
     wasm_bindgen_futures::spawn_local(async {
         let root = store::Store::active_dir();
         let url = library_url();
-        let (library, fonts) = futures::join!(fetch(&url), futures::future::join_all(FONTS.iter().map(|f| fetch_font(f))));
-        match library.and_then(|b| unpack(&b, &root)) {
-            Ok(n) => log::info!("{n} files from {url}"),
-            Err(e) => { status(&e); log::error!("{e}"); return }
+        let name = library_name();
+        let (restored, fonts) = futures::join!(storage::restore(&name, &root), futures::future::join_all(FONTS.iter().map(|f| fetch_font(f))));
+        // Seed from the bundle only when nothing was saved yet.
+        if restored == storage::Restored::Fresh {
+            match fetch(&url).await.and_then(|b| unpack(&b, &root)) {
+                Ok(n) => log::info!("{n} files from {url}"),
+                Err(e) => { status(&e); log::error!("{e}"); return }
+            }
+            storage::save_first_run().await;
         }
         register_lazy(&root, url.trim_end_matches(".qmdb"));
         let fonts: Vec<Cow<'static, [u8]>> = fonts.into_iter().flatten().map(Cow::Owned).collect();
         status("");
+        storage::start();
         run(fonts);
     });
 }
