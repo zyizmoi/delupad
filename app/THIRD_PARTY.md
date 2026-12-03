@@ -1,6 +1,6 @@
 # Third-party components and assets
 
-Quiet is distributed under the [MIT license](LICENSE). The following third-party code and assets ship with the application.
+Delu Pad is a fork of [Quiet.md](https://github.com/s1dashu/quiet-md) by s1dashu (upstream commit 3b1f4a33), used under the MIT license: its text and copyright notice are kept in [LICENSE-QUIET](LICENSE-QUIET). The license does not cover the name "Quiet" or its icon; this fork uses its own name and a placeholder icon. Delu Pad is distributed under the [MIT license](LICENSE-QUIET). The following third-party code and assets ship with the application.
 
 ## Rust dependencies
 

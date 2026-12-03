@@ -2,7 +2,7 @@
 name = "quiet_md"
 version = "0.2.1"
 edition = "2024"
-description = "A fast, local-first rich text notes app for macOS and Windows, drawn with GPUI and compatible with Feishu DocxXML"
+description = "Delu Pad: a fast, local-first Markdown notes app drawn with GPUI (fork of Quiet.md)"
 license = "MIT"
 readme = "README.md"
 authors = ["s1dashu"]
