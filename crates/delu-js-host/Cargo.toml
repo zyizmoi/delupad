@@ -1,0 +1,28 @@
+[package]
+name = "delu-js-host"
+description = "Native host for the Vercel AI SDK harness: embeds QuickJS (rquickjs) and implements delu-ai LlmClient"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["reqwest"]
+# `ReqwestClient`, an `HttpClient` adapter for native builds.
+reqwest = ["dep:reqwest"]
+
+# Native only: on wasm32 (browser) the harness runs in the page, so this crate is empty there.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+delu-ai = { path = "../delu-ai" }
+delu-ports = { path = "../delu-ports" }
+futures.workspace = true
+getrandom.workspace = true
+rquickjs = { version = "0.15", default-features = false, features = ["futures", "array-buffer", "macro"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", default-features = false, features = ["rt", "time", "sync", "net"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"], optional = true }
+
+[dev-dependencies]
+futures = { workspace = true, features = ["executor"] }
