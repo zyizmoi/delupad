@@ -1,5 +1,3 @@
-# Ideas
-
 Write to think. Put a claim down, then argue with it.
 
 - A claim worth defending
