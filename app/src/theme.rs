@@ -415,6 +415,10 @@ impl Theme {
     /// The caret is the accent, 2pt wide.
     pub fn caret() -> Hsla { delu::color(Token::Caret) }
     pub fn pinned() -> Hsla { delu::color(Token::HlEdge) }
+    /// A callout with no colour of its own: the well fill.
+    pub fn callout_fill() -> Hsla { delu::color(Token::Well) }
+    /// The glyph tile of such a callout: the brand highlighter (`--hl`).
+    pub fn callout_glyph() -> Hsla { delu::color(Token::Hl) }
     /// Table header row / column fill.
     pub fn table_header() -> Hsla { delu::color(Token::Well) }
     /// Table grid lines.
