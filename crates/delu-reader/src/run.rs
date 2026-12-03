@@ -136,35 +136,11 @@ fn source_quotes(va: &ValidatedAnnotation) -> Vec<SourceQuote> {
         .collect()
 }
 
-/// The note's annotation body. The log has no fields yet for the fallacy name, the question
-/// or the sources (`NewAnnotation` cannot carry them), so they are written as lines of the
-/// body to survive a restart.
-fn body_text(va: &ValidatedAnnotation, earlier: &[Earlier]) -> String {
-    let mut parts = vec![va.body.clone()];
-    if let Some(name) = va.fallacy_name {
-        parts.push(format!("Fallacy: {}", name.as_str().replace('_', " ")));
-    }
-    if !va.question_for_author.is_empty() {
-        parts.push(format!("Question: {}", va.question_for_author));
-    }
-    for s in &va.sources {
-        let title = earlier
-            .iter()
-            .find(|e| e.block.note_id == s.note_id && e.block.block_id == s.block_id)
-            .map_or(s.note_id.as_str(), |e| e.title.as_str());
-        parts.push(format!(
-            "Earlier note ({title}): \u{201c}{}\u{201d}",
-            s.quote
-        ));
-    }
-    parts.retain(|p| !p.trim().is_empty());
-    parts.join("\n\n")
-}
-
 /// A validated annotation as a new stored one over the char range `start..end`.
+///
+/// Every field goes to the log as a field of its own, so the body holds only the model's text.
 pub(crate) fn to_new_annotation(
     va: &ValidatedAnnotation,
-    earlier: &[Earlier],
     model: &ModelRef,
     (start, end): (usize, usize),
 ) -> NewAnnotation {
@@ -177,17 +153,15 @@ pub(crate) fn to_new_annotation(
         end,
     );
     n.title.clone_from(&va.title);
-    n.body = body_text(va, earlier);
+    n.body.clone_from(&va.body);
     n.confidence = Some(to_confidence(va.confidence));
     n.severity = to_severity(va.severity);
+    n.fallacy_name = va.fallacy_name.map(|f| f.as_str().to_owned());
+    n.question_for_author = Some(&va.question_for_author)
+        .filter(|q| !q.is_empty())
+        .cloned();
+    n.sources = source_quotes(va);
     n
-}
-
-/// Fills the fields the log cannot store yet, on the copy handed back to the caller.
-pub(crate) fn enrich(a: &mut Annotation, va: &ValidatedAnnotation) {
-    a.fallacy_name = va.fallacy_name.map(|n| n.as_str().to_owned());
-    a.question_for_author = Some(va.question_for_author.clone()).filter(|q| !q.is_empty());
-    a.sources = source_quotes(va);
 }
 
 #[cfg(test)]
@@ -237,12 +211,8 @@ mod tests {
     }
 
     #[test]
-    fn conversion_maps_fields_and_folds_extras_into_the_body() {
-        let earlier = vec![Earlier {
-            block: EarlierBlock::new("old.md", "p1", "earlier claim here"),
-            title: "Old note".into(),
-        }];
-        let n = to_new_annotation(&va(), &earlier, &model(), (3, 9));
+    fn conversion_maps_every_field_and_keeps_the_body_plain() {
+        let n = to_new_annotation(&va(), &model(), (3, 9));
         assert_eq!((n.kind, n.start, n.end), (Kind::Fallacy, 3, 9));
         assert_eq!(
             n.author,
@@ -255,39 +225,28 @@ mod tests {
             (Severity::Medium, Some(Confidence::High))
         );
         assert_eq!(n.title, "T");
-        assert!(n.body.starts_with("Body.\n\n"));
-        assert!(n.body.contains("Fallacy: hasty generalisation"));
-        assert!(n.body.contains("Question: Why?"));
-        assert!(
-            n.body
-                .contains("Earlier note (Old note): \u{201c}earlier claim\u{201d}")
+        assert_eq!(n.body, "Body.");
+        assert_eq!(n.fallacy_name.as_deref(), Some("hasty_generalisation"));
+        assert_eq!(n.question_for_author.as_deref(), Some("Why?"));
+        assert_eq!(
+            n.sources,
+            vec![SourceQuote {
+                note_id: delu_annot::NoteId::new("old.md"),
+                block_id: delu_annot::BlockId::new("p1"),
+                quote: "earlier claim".into(),
+            }]
         );
     }
 
     #[test]
-    fn plain_annotation_body_is_just_the_body() {
+    fn plain_annotation_sets_no_extra_fields() {
         let mut v = va();
         v.fallacy_name = None;
         v.question_for_author.clear();
         v.sources.clear();
-        assert_eq!(body_text(&v, &[]), "Body.");
-    }
-
-    #[test]
-    fn enrich_sets_the_unstored_fields() {
-        let v = va();
-        let mut a = Annotation::new(
-            delu_core::AnnotationId::new("a"),
-            delu_core::NoteId::new("n"),
-            Kind::Fallacy,
-            Author::User,
-            delu_annot::Anchor::from_range("hello", 0, 2),
-            0,
-        );
-        enrich(&mut a, &v);
-        assert_eq!(a.fallacy_name.as_deref(), Some("hasty_generalisation"));
-        assert_eq!(a.question_for_author.as_deref(), Some("Why?"));
-        assert_eq!(a.sources.len(), 1);
-        assert_eq!(a.sources[0].quote, "earlier claim");
+        let n = to_new_annotation(&v, &model(), (0, 1));
+        assert_eq!(n.body, "Body.");
+        assert_eq!((n.fallacy_name, n.question_for_author), (None, None));
+        assert!(n.sources.is_empty());
     }
 }

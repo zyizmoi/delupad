@@ -17,7 +17,7 @@ use crate::error::ReaderError;
 use crate::locate::locate_quote;
 use crate::reply::{accept_reply, build_reply_request};
 use crate::retrieve::{MAX_EARLIER, retrieve};
-use crate::run::{PendingRun, RunOutcome, enrich, from_kind, to_new_annotation};
+use crate::run::{PendingRun, RunOutcome, from_kind, to_new_annotation};
 
 /// Output budget for one critique.
 const MAX_TOKENS: u32 = 1024;
@@ -494,10 +494,10 @@ impl<L: LlmClient> ReaderSession<L> {
         // then locate again.
         ws.ensure_note_id(&path).await?;
         let located = self.locate_all(ws, &path, &validated);
-        let mut made = Vec::new();
+        let mut made: Vec<AnnotationId> = Vec::new();
         for (va, range) in validated.iter().zip(located) {
             let Some(range) = range else { continue };
-            let new = to_new_annotation(va, &run.earlier, &self.model, range);
+            let new = to_new_annotation(va, &self.model, range);
             let id = ws.add_annotation(&path, new).await?;
             self.meta.insert(
                 id.clone(),
@@ -506,16 +506,13 @@ impl<L: LlmClient> ReaderSession<L> {
                     fingerprint: va.fingerprint.clone(),
                 },
             );
-            made.push((id, va));
+            made.push(id);
         }
+        // Read back from the log, so the caller gets exactly what was stored.
         let stored = ws.annotations(&path).await?;
         let created = made
-            .into_iter()
-            .filter_map(|(id, va)| {
-                let mut a = stored.iter().find(|a| a.id == id)?.clone();
-                enrich(&mut a, va);
-                Some(a)
-            })
+            .iter()
+            .filter_map(|id| stored.iter().find(|a| &a.id == id).cloned())
             .collect();
         Ok(RunOutcome::Created(created))
     }

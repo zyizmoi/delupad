@@ -42,15 +42,24 @@ fn model() -> ModelRef {
     }
 }
 
-fn open(files: &[(&str, &str)]) -> Ws {
+fn vault_with(files: &[(&str, &str)]) -> MemoryVault {
     let vault = MemoryVault::new();
     for (path, text) in files {
         vault.put(path, text).unwrap();
     }
+    vault
+}
+
+/// Opens a workspace over `vault`. Opening again over the same vault is a reload from disk.
+fn open_vault(vault: MemoryVault) -> Ws {
     Workspace::open(vault, FixedClock::new(0), SeqIdGen::new("id"))
         .now_or_never()
         .expect("memory vault is ready")
         .unwrap()
+}
+
+fn open(files: &[(&str, &str)]) -> Ws {
+    open_vault(vault_with(files))
 }
 
 fn session(llm: &Arc<MockLlm>, settings: ReaderSettings) -> Session {
@@ -79,7 +88,12 @@ async fn write_block(
 
 /// A note with three overgeneralising paragraphs, written and settled at t = 1 s.
 async fn essay() -> (Ws, Arc<MockLlm>, Session, VaultPath) {
-    let mut ws = open(&[("essay.md", DRAFT)]);
+    essay_on(&vault_with(&[("essay.md", DRAFT)])).await
+}
+
+/// [`essay`] over a vault the caller keeps, so the note can be reloaded afterwards.
+async fn essay_on(vault: &MemoryVault) -> (Ws, Arc<MockLlm>, Session, VaultPath) {
+    let mut ws = open_vault(vault.clone());
     let llm = Arc::new(MockLlm::new());
     let mut r = session(&llm, ReaderSettings::default());
     let path = p("essay.md");
@@ -522,7 +536,7 @@ fn feedback_can_be_saved_and_restored() {
 fn a_contradiction_with_an_earlier_note_carries_its_source() {
     block_on(async {
         let earlier = "# Earlier\n\nSome notes.\n\nMinimum parking mandates raise housing costs for renters.\n";
-        let mut ws = open(&[
+        let vault = vault_with(&[
             ("Earlier.md", earlier),
             ("essay.md", DRAFT),
             (
@@ -530,6 +544,7 @@ fn a_contradiction_with_an_earlier_note_carries_its_source() {
                 "Tomatoes need sun and water every single day in summer.",
             ),
         ]);
+        let mut ws = open_vault(vault.clone());
         let llm = Arc::new(MockLlm::new());
         let mut r = session(&llm, ReaderSettings::default());
         let path = p("essay.md");
@@ -560,9 +575,11 @@ fn a_contradiction_with_an_earlier_note_carries_its_source() {
             chars(note, a.anchor.start, a.anchor.end),
             "Minimum parking mandates do not raise housing costs for renters."
         );
-        // The source also survives in the stored body (the log has no field for it yet).
-        let stored = &ws.annotations(&path).await.unwrap()[0];
-        assert!(stored.body.contains("Earlier note (Earlier): \u{201c}Minimum parking mandates raise housing costs for renters.\u{201d}"));
+        // The source is read back from the log as a field, and the body holds only the model's text.
+        let reloaded = open_vault(vault);
+        let stored = &reloaded.annotations(&path).await.unwrap()[0];
+        assert_eq!(stored.sources, a.sources);
+        assert!(!stored.body.contains("Earlier note"), "{}", stored.body);
     });
 }
 
@@ -975,6 +992,37 @@ fn every_open_note_has_its_own_engine() {
         for run in runs {
             let out = r.run(&mut ws, run, 2_000).await.unwrap();
             assert_eq!(out.created().len(), 1);
+        }
+    });
+}
+
+#[test]
+fn ai_fields_survive_a_reload_from_the_log() {
+    block_on(async {
+        let vault = vault_with(&[("essay.md", DRAFT)]);
+        let (mut ws, _llm, mut r, path) = essay_on(&vault).await;
+        let out = first_run(&mut ws, &mut r, 2_000).await;
+        let mut returned = out.created().to_vec();
+        assert_eq!(returned.len(), 3);
+
+        // A fresh workspace over the same vault reads everything back from the JSONL log.
+        let reloaded = open_vault(vault);
+        let mut stored = reloaded.annotations(&path).await.unwrap();
+        returned.sort_by(|a, b| a.id.cmp(&b.id));
+        stored.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(
+            stored, returned,
+            "the log holds exactly what the run returned"
+        );
+        for a in &stored {
+            assert_eq!(a.fallacy_name.as_deref(), Some("hasty_generalisation"));
+            assert!(
+                a.question_for_author
+                    .as_deref()
+                    .is_some_and(|q| !q.is_empty())
+            );
+            assert!(a.sources.is_empty());
+            assert!(!a.body.contains("Fallacy:") && !a.body.contains("Question:"));
         }
     });
 }
