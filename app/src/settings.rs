@@ -8,7 +8,6 @@ use crate::{app::{View, Workspace}, theme::{self, Theme}, themes, ui};
 use crate::design::{Button, ButtonSize, Card, Field, FieldSize, MenuItem, MenuLabel, Popover, Segment, Segmented, Separator, Switch, menu};
 use crate::ui::{TitleBarExt, TipExt};
 use crate::input::{TextField, TextFieldEvent};
-use crate::sidebar as sb;
 use gpui::{prelude::FluentBuilder, *};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -199,6 +198,9 @@ pub struct Preferences {
     /// Vim 编辑模式 › 自动切换输入法: outside Insert the system input method steps aside
     /// (macOS, Windows). On by default (the struct's `serde(default)`).
     pub vim_ime: bool,
+    /// Second reader settings that are not secret (delu_settings.rs).
+    #[serde(default)]
+    pub reader: crate::delu_settings::ReaderPrefs,
 }
 
 /// A week between asks to move the library to real folders.
@@ -237,7 +239,7 @@ fn system_lang() -> Lang {
 impl Default for Preferences {
     fn default() -> Self {
         let lang = system_lang();
-        Preferences { theme: String::new(), feishu: true, english: lang != Lang::Zh, language: lang.code().into(), remote_images: true, quick_hotkey: true, auto_update: true, usage_stats: None, appearance: String::new(), seen_version: String::new(), motion: String::new(), new_default: String::new(), last_new: String::new(), search_engine: String::new(), start_folder: false, browser: String::new(), hide_outline: false, sidebar_closed: false, ui_font: String::new(), ui_family: String::new(), doc_family: String::new(), doc_size: String::new(), migrate_later: 0, find_regex: false, backspace_to_title: true, cjk_spacing: false, font_favorites: vec![], recent_doc_fonts: vec![], recent_ui_fonts: vec![], quick_note_folder: String::new(), quick_note_path: String::new(), quick_note_name: String::new(), quick_note_drop_empty: false, typewriter: false, paragraph_focus: false, vim: false, vim_ime: true }
+        Preferences { theme: String::new(), feishu: true, english: lang != Lang::Zh, language: lang.code().into(), remote_images: true, quick_hotkey: true, auto_update: true, usage_stats: None, appearance: String::new(), seen_version: String::new(), motion: String::new(), new_default: String::new(), last_new: String::new(), search_engine: String::new(), start_folder: false, browser: String::new(), hide_outline: false, sidebar_closed: false, ui_font: String::new(), ui_family: String::new(), doc_family: String::new(), doc_size: String::new(), migrate_later: 0, find_regex: false, backspace_to_title: true, cjk_spacing: false, font_favorites: vec![], recent_doc_fonts: vec![], recent_ui_fonts: vec![], quick_note_folder: String::new(), quick_note_path: String::new(), quick_note_name: String::new(), quick_note_drop_empty: false, typewriter: false, paragraph_focus: false, vim: false, vim_ime: true, reader: Default::default() }
     }
 }
 
@@ -513,26 +515,42 @@ pub(crate) fn watch_themes(cx: &mut Context<Workspace>) {
 // ---- the view
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Page { #[default] General, Appearance, Shortcuts, Library, Agents, About }
+pub enum Page { #[default] General, Editor, Appearance, Reader, Shortcuts, Library, About }
 
 impl Page {
+    /// The name in the settings list and the bar's crumb (Delu Pad's settings are English-only).
+    pub(crate) fn title_en(self) -> &'static str {
+        match self {
+            Page::General => "General",
+            Page::Editor => "Editor",
+            Page::Appearance => "Appearance",
+            Page::Reader => "Second reader",
+            Page::Library => "Vault and files",
+            Page::Shortcuts => "Shortcuts",
+            Page::About => "About",
+        }
+    }
+    #[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
     fn title(self) -> &'static str {
         match self {
             Page::General => tr("通用", "General"),
+            Page::Editor => tr("编辑", "Editor"),
+            Page::Reader => "Second reader",
             Page::Appearance => tr("外观", "Appearance"),
             Page::Shortcuts => tr("快捷键", "Shortcuts"),
             Page::Library => tr("文档库", "Documents"),
-            Page::Agents => tr("Agent", "Agent"),
             Page::About => tr("关于", "About"),
         }
     }
+    #[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
     fn icon(self) -> &'static str {
         match self {
             Page::General => "view-settings",
+            Page::Editor => "pen-line",
+            Page::Reader => "delu-glasses",
             Page::Appearance => "palette",
             Page::Shortcuts => "keyboard",
             Page::Library => "folder",
-            Page::Agents => "code",
             Page::About => "info",
         }
     }
@@ -540,7 +558,7 @@ impl Page {
 
 /// The sidebar list, one evenly spaced run (seven rows need no unlabelled
 /// groups); `None` is 回收站 (its own view, shown with this sidebar).
-const NAV: [Option<Page>; 7] = [Some(Page::General), Some(Page::Appearance), Some(Page::Agents), Some(Page::Shortcuts), Some(Page::Library), None, Some(Page::About)];
+pub(crate) const NAV: [Option<Page>; 7] = [Some(Page::General), Some(Page::Editor), Some(Page::Appearance), Some(Page::Reader), Some(Page::Library), Some(Page::Shortcuts), Some(Page::About)];
 
 // ---- controls (switch on the accent, 30pt buttons, grouped rows)
 
@@ -1474,35 +1492,7 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(crate) fn render_settings_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        crate::devtools::rows_begin(window);
-        let current = (self.view == View::Settings).then_some(self.settings_page);
-        let in_trash = self.view == View::Trash;
-        let nav_row = |page: Option<Page>, cx: &mut Context<Self>| {
-            let on = if page.is_some() { page == current } else { in_trash };
-            let (title, icon) = page.map_or((tr("回收站", "Trash"), "bin"), |p| (p.title(), p.icon()));
-            // one tab stop for the pages, ↑ ↓ moving through them (Radix's vertical Tabs, `focus::Roving`)
-            crate::design::focus::focusable(div().id(SharedString::from(format!("settings-nav-{page:?}"))).h(px(sb::ROW_H)).flex().items_center().pl(px(6.)).pr(px(4.)).rounded(px(sb::ROW_R))
-                .relative().children(crate::devtools::row_probe(title))
-                .text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 7.)).cursor_default()
-                .when(on, |d| d.bg(Theme::sidebar_selected()).text_color(Theme::text()))
-                .when(!on, |d| d.text_color(Theme::sidebar_text()).hover(|s| s.bg(Theme::sidebar_hover())))
-                .child(div().size(px(20.)).flex_none().flex().items_center().justify_center().mr(px(9.)).child(ui::icon(icon, sb::ROW_ICON, Theme::icon())))
-                .child(title), sb::ROW_R).picked(on)
-                .on_click(cx.listener(move |w, _, _, cx| match page { Some(p) => w.open_settings(p, cx), None => w.show_view(View::Trash, cx) }))
-        };
-        div().w(px(self.sidebar_w(window))).h_full().flex_none().flex().flex_col().text_color(Theme::text()).font_family(theme::ui_family())
-            // The document sidebar's header, 返回 where 添加文件夹 is: the toggle doesn't move.
-            .child(self.sidebar_header(crate::ui::header_icon("settings-back", "arrow-left").relative().child(self.folder_page.track("settings-back")).tip(tr("返回", "Back"), Some("Esc"))
-                .on_click(cx.listener(|w, _, _, cx| w.close_settings(cx))), cx))
-            // The document sidebar's rhythm: 设置 sits where the first folder's heading does, a
-            // row right under the bar, and the rows follow `ROW_GAP` apart.
-            .child(div().px(px(sb::SB_X)).flex().flex_col().gap(px(sb::ROW_GAP))
-                .child(div().h(px(sb::ROW_H)).flex().items_center().pl(px(4.))
-                    .child(div().px(px(4.)).text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 7.)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::sidebar_section()).child(tr("设置", "Settings"))))
-                .child(crate::design::focus::Roving::new("settings-nav", div().flex().flex_col().gap(px(sb::ROW_GAP)).children(NAV.iter().map(|p| nav_row(*p, cx)).collect::<Vec<_>>())).picks()))
-            .into_any_element()
-    }
+    pub(crate) fn render_settings_sidebar(&self, _window: &Window, cx: &mut Context<Self>) -> AnyElement { self.settings_nav(cx) }
 
     /// With the sidebar hidden: 展开侧栏 where the document page's waits by the traffic lights,
     /// alone, as there.
@@ -1529,34 +1519,56 @@ impl Workspace {
         self.show_view(back, cx);
     }
 
-    pub(crate) fn render_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_settings(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let page = self.settings_page;
-        let body = match page {
-            Page::General => self.general_page(cx),
-            Page::Appearance => self.appearance_page(cx),
-            Page::Shortcuts => self.shortcut_settings(cx),
-            Page::Library => self.library_page(cx),
-            Page::Agents => crate::agent_connect::page(cx),
-            Page::About => self.about_page(cx),
-        };
-        div().flex_1().min_w_0().h_full().flex().flex_col().bg(Theme::bg_body()).text_color(Theme::text()).font_family(theme::ui_family())
-            // The bar only drags the window; the page title heads the centred column.
-            .child(div().h(px(crate::app::HEADER_H)).flex_none().flex().items_center().title_bar()
-                .when(!self.sidebar_open, |d| d.pl(px(theme::TRAFFIC_LIGHTS_W)).child(self.header_navigation(cx))))
-            .child(div().id("settings-content").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.settings_scroll).child(crate::design::scroll::bar_corners("settings-content", &self.settings_scroll, 0., crate::design::scroll::WINDOW_R))
-                .child(div().w_full().flex().flex_col().items_center().px(px(32.)).pb(px(64.))
+        let content = if page == Page::Reader {
+            self.reader_page(window, cx)
+        } else {
+            let body = match page {
+                Page::General => self.general_page(cx),
+                Page::Editor => self.editor_page(cx),
+                Page::Appearance => self.appearance_page(cx),
+                Page::Shortcuts => self.shortcut_settings(cx),
+                Page::Library => self.library_page(cx),
+                Page::About => self.about_page(cx),
+                Page::Reader => div().into_any_element(),
+            };
+            div().id("settings-content").size_full().overflow_y_scroll().track_scroll(&self.settings_scroll).child(crate::design::scroll::bar_corners("settings-content", &self.settings_scroll, 0., crate::design::scroll::WINDOW_R))
+                .child(div().w_full().flex().flex_col().items_center().px(px(32.)).pt(px(26.)).pb(px(64.))
                     .child(div().w_full().max_w(px(COLUMN_W)).flex().flex_col().gap(px(28.))
                         .child(div().flex().items_center().gap(px(16.))
-                            .child(div().flex_1().min_w_0().px(px(4.)).text_size(px(22.)).line_height(px(28.)).font_weight(FontWeight::SEMIBOLD).child(page.title()))
+                            .child(div().flex_1().min_w_0().px(px(4.)).text_size(px(28.)).line_height(px(31.)).font_weight(FontWeight(750.)).child(page.title_en()))
                             .when(page == Page::Shortcuts, |d| d.child(self.shortcut_actions(cx))))
-                        .child(body))))
+                        .child(body)))
+                .into_any_element()
+        };
+        div().flex_1().min_w_0().h_full().flex().flex_col().bg(Theme::bg_body()).text_color(Theme::text()).font_family(theme::ui_family())
+            .child(self.settings_bar(cx))
+            .child(div().flex_1().min_h_0().child(content))
+            .into_any_element()
+    }
+
+    fn editor_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = prefs();
+        let vim_key = crate::shortcuts::hint("workspace::ToggleVim", "⌘ + Shift + J");
+        div().w_full().flex().flex_col().gap(px(crate::design::geo().section_gap))
+            .child(group("group-editing", Some(tr("编辑", "Editing")), vec![
+                row(tr("退格键回到标题", "Backspace returns to title"), desc(tr("在正文开头按退格键时回到标题，第一段文字并入标题。关闭后光标留在正文。", "Backspace at the start of the body moves to the title, joining the first paragraph to it. When off the caret stays in the body.")),
+                    switch("pref-backspace-title", p.backspace_to_title).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.backspace_to_title = !p.backspace_to_title, cx)))).into_any_element(),
+                row(tr("中英文之间自动加空格", "Space between Chinese and English"), desc(tr("输入时在汉字和英文字母、数字之间自动加一个空格，代码、链接和公式里不加。已有的文字可用「编辑 › 整理本文空格」。", "While typing, adds a space between Chinese characters and Latin letters or digits, except in code, links and formulas. For existing text use Edit › Add Spaces Between Chinese and English.")),
+                    switch("pref-cjk-spacing", p.cjk_spacing).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.cjk_spacing = !p.cjk_spacing, cx)))).into_any_element(),
+                row(tr("Vim 编辑模式", "Vim mode"), Some(tr("在正文里使用 Vim 的按键：普通、插入和可视模式，按 Esc 回到普通模式。按 ⌘⇧J 随时开关。", "Use Vim keys in the document: Normal, Insert and Visual modes; Esc returns to Normal. ⌘⇧J turns it on and off.").replace("⌘⇧J", vim_key).into()),
+                    switch("pref-vim", p.vim).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.vim = !p.vim, cx)))).into_any_element(),
+            ].into_iter().chain((p.vim && !cfg!(target_os = "linux")).then(|| {
+                row(tr("自动切换输入法", "Switch input method automatically"), desc(tr("离开插入模式时切到英文输入，回到插入模式时切回来。", "Switches to English input outside Insert mode and back when you insert.")),
+                    switch("pref-vim-ime", p.vim_ime).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.vim_ime = !p.vim_ime, cx)))).into_any_element()
+            })).collect()))
             .into_any_element()
     }
 
     fn general_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = prefs();
         let new_key = crate::shortcuts::hint("workspace::NewDoc", "⌘N");
-        let vim_key = crate::shortcuts::hint("workspace::ToggleVim", "⌘ + Shift + J");
         // 打开链接: which browser a clicked link (and 网页搜索) opens in. The
         // list is what this Mac has, so the row is only there when there is a
         // choice to make.
@@ -1594,17 +1606,6 @@ impl Workspace {
                         |w, i, cx| w.set_pref(|p| p.new_default = ["", "doc", "markdown"][i].into(), cx), cx)
                 }).into_any_element(),
             ]))
-            .child(group("group-editing", Some(tr("编辑", "Editing")), vec![
-                row(tr("退格键回到标题", "Backspace returns to title"), desc(tr("在正文开头按退格键时回到标题，第一段文字并入标题。关闭后光标留在正文。", "Backspace at the start of the body moves to the title, joining the first paragraph to it. When off the caret stays in the body.")),
-                    switch("pref-backspace-title", p.backspace_to_title).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.backspace_to_title = !p.backspace_to_title, cx)))).into_any_element(),
-                row(tr("中英文之间自动加空格", "Space between Chinese and English"), desc(tr("输入时在汉字和英文字母、数字之间自动加一个空格，代码、链接和公式里不加。已有的文字可用「编辑 › 整理本文空格」。", "While typing, adds a space between Chinese characters and Latin letters or digits, except in code, links and formulas. For existing text use Edit › Add Spaces Between Chinese and English.")),
-                    switch("pref-cjk-spacing", p.cjk_spacing).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.cjk_spacing = !p.cjk_spacing, cx)))).into_any_element(),
-                row(tr("Vim 编辑模式", "Vim mode"), Some(tr("在正文里使用 Vim 的按键：普通、插入和可视模式，按 Esc 回到普通模式。按 ⌘⇧J 随时开关。", "Use Vim keys in the document: Normal, Insert and Visual modes; Esc returns to Normal. ⌘⇧J turns it on and off.").replace("⌘⇧J", vim_key).into()),
-                    switch("pref-vim", p.vim).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.vim = !p.vim, cx)))).into_any_element(),
-            ].into_iter().chain((p.vim && !cfg!(target_os = "linux")).then(|| {
-                row(tr("自动切换输入法", "Switch input method automatically"), desc(tr("离开插入模式时切到英文输入，回到插入模式时切回来。", "Switches to English input outside Insert mode and back when you insert.")),
-                    switch("pref-vim-ime", p.vim_ime).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.vim_ime = !p.vim_ime, cx)))).into_any_element()
-            })).collect()))
             .child(group("group-links", Some(tr("链接与搜索", "Links and search")), links.into_iter().chain([
                 // 网页搜索 opens the selection in the browser; which site is the
                 // user's habit, so it is a preference rather than a constant.

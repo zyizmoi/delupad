@@ -20,3 +20,22 @@ Remaining differences:
 ## Contradiction card (design/desktop-main.png)
 
 Matched: kind row (plum tile, "Contradicts an earlier note", pin at the right), the earlier claim in a tinted block (well colour, prose 15.5), title and date in mono 11 px under it, then the question in the card's text colour. Differences: the quoted text and note title are the seed's ("Parking, March notes", 14 Mar), and the body is the mock reader's generic question.
+
+## Command palette (design/desktop-palette.png), Slash menu and block drag (design/desktop-blocks.png), Second reader settings (design/settings.png)
+
+Pairs: `web-match-palette.png`, `web-match-blocks.png`, `web-match-settings.png` (mockup left, web build right; the web build is 1440 x 1100 for the palette and 1180 x 820 for settings; mockup pixels were scaled down to match).
+
+| Difference | Reason / status |
+|---|---|
+| Palette notes group lists one note, the mockup three ("Checklist before publishing", "Cheap talk...", "Flat hunt"). | Content: the demo library does not hold those notes yet. The rows, highlights, times and footer are the same. |
+| Palette sits over a dimmed home grid, not the mockup's essay with sidebar and margin. | Shell and demo content, owned by other screens. |
+| Text is heavier than the mockup in all three screens. | The embedded fonts have 500, 650 and 750 weights only; the mockup uses 400 for body text. A 400 cut needs fontTools, which is not installed here. Not a web limit; open. |
+| Palette: Cmd+Enter "open beside" and the `#` tag prefix show in the footer but do nothing. | Not built yet (split view and tag index missing). |
+| Slash menu: the mockup's "/" sits in a chip with the menu under it in a two-pane frame; the web build shows the menu under the caret in the live page. | The mockup frame is a static composition. The menu itself matches in size (311 x 440), rows (32 px), tiles (24 px), group labels, grey Markdown hints and footer. |
+| Slash menu: Toggle hint reads `> [!note]-`, the mockup `<details>`. | The file format writes a folding callout, so the hint says what lands in the file. |
+| Slash menu: the To-do tile shows a small glyph rendered from the font; the mockup draws a hollow square. | Tile glyph is text; a drawn square needs an icon. |
+| Block drag: the dragged block is not left as a 32 % ghost; Quiet's slot model opens a gap with the 2 px ink drop line and ring in it. The lifted card has the pop shadow but no tilt, and "nest under to-do" has no label. | Quiet's drag model is kept to keep merges small; GPUI has no element rotation here. Open. |
+| Settings: window chrome (traffic lights, rounded frame) is absent. | The browser has no window controls. |
+| Settings: the key field holds a seeded sample key, so "Connected" shows on first load. | Keys live in an in-memory store only; real keys are never stored. Test key and Connect call the mock and say so. |
+
+Not wired: the saved Second reader choices (provider, model, cadence, kinds) are stored in preferences but do not yet drive the reader session.
