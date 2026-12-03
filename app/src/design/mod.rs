@@ -48,6 +48,7 @@ pub use scroll::ScrollBar;
 pub use menu::{Align, MenuItem, MenuLabel, MenuSeparator, Popover, beside, menu_has_focus, beside_in, hang, room, sub_hover, sub_move, submenu_area};
 pub use toolbar::{ButtonGroup, ButtonGroupSeparator, Toggle, ToggleSize, Toolbar};
 
+use crate::delu_theme::{self as delu, Token};
 use crate::theme::{dark, rgbaf};
 use gpui::{BoxShadow, Hsla, point, px, rgb};
 
@@ -83,56 +84,57 @@ fn pick(light: u32, dark_v: u32) -> Hsla { hex(if dark() { dark_v } else { light
 /// `c / a` in Tailwind: the colour at an opacity.
 pub fn alpha(mut h: Hsla, a: f32) -> Hsla { h.a *= a; h }
 
-/// Semantic colours: shadcn's theme variables (Neutral).
+/// Semantic colours: shadcn's theme variables, filled with Delu Pad's paper-and-ink tokens
+/// (`crate::delu_theme`, design/design-notes.md section 3). The names stay shadcn's so a theme is a table swap.
 ///
 /// One change for shadcn's dark look: its page is 0.145 and its popovers 0.205, but Quiet's dark
 /// page is lighter (#1c1c1c), so popovers and cards go one step up (0.269) and `accent`, drawn on
 /// them, with them (0.371, shadcn's own dark accent on its site).
 pub mod color {
-    use super::{alpha, hex, neutral::*, pick};
+    use super::{alpha, delu, pick, Token};
     use crate::theme::dark;
     use gpui::Hsla;
 
     /// Body text, labels, header names.
-    pub fn foreground() -> Hsla { pick(N950, N50) }
+    pub fn foreground() -> Hsla { delu::color(Token::Ink) }
     /// The page under everything: the note's own ground.
     pub fn background() -> Hsla { crate::theme::Theme::bg_body() }
-    pub fn popover() -> Hsla { pick(N0, N800) }
+    pub fn popover() -> Hsla { delu::color(Token::Raised) }
     pub fn card() -> Hsla { popover() }
-    pub fn primary() -> Hsla { pick(N900, N200) }
-    pub fn primary_foreground() -> Hsla { pick(N50, N900) }
-    pub fn secondary() -> Hsla { pick(N100, N800) }
-    pub fn secondary_foreground() -> Hsla { pick(N900, N50) }
+    pub fn primary() -> Hsla { delu::color(Token::Ink) }
+    pub fn primary_foreground() -> Hsla { delu::color(Token::Paper) }
+    pub fn secondary() -> Hsla { delu::color(Token::Paper3) }
+    pub fn secondary_foreground() -> Hsla { delu::color(Token::Ink) }
     /// What is selected.
-    pub fn muted() -> Hsla { pick(N100, N800) }
+    pub fn muted() -> Hsla { delu::color(Token::Paper3) }
     /// Captions, icons, row numbers.
-    pub fn muted_foreground() -> Hsla { pick(N500, N400) }
+    pub fn muted_foreground() -> Hsla { delu::color(Token::Ink3) }
     /// Placeholders: shadcn's `muted-foreground`.
     pub fn placeholder() -> Hsla { muted_foreground() }
     /// Under the pointer; a ghost button that is on.
-    pub fn accent() -> Hsla { pick(N100, N700) }
+    pub fn accent() -> Hsla { delu::color(Token::Paper3) }
     /// A ghost button under the pointer on a raised surface in the dark (white 6%, ours: there
     /// shadcn's `muted/50` would be the surface itself, and `accent`, #404040, is its "on"); `accent`
     /// in the light.
-    pub fn accent_hover() -> Hsla { if dark() { alpha(hex(N0), 0.06) } else { accent() } }
-    pub fn accent_foreground() -> Hsla { pick(N900, N50) }
+    pub fn accent_hover() -> Hsla { accent() }
+    pub fn accent_foreground() -> Hsla { delu::color(Token::Ink) }
     /// oklch(0.577 0.245 27.325) / oklch(0.704 0.191 22.216).
     pub fn destructive() -> Hsla { pick(0xe7000b, 0xff6467) }
     /// A destructive row or button: `destructive/10`, `/20` in the dark.
     pub fn destructive_soft() -> Hsla { alpha(destructive(), if dark() { 0.2 } else { 0.1 }) }
     /// A destructive button under the pointer: `destructive/20`, `/30` in the dark.
     pub fn destructive_hover() -> Hsla { alpha(destructive(), if dark() { 0.3 } else { 0.2 }) }
-    pub fn border() -> Hsla { if dark() { alpha(hex(N0), 0.10) } else { hex(N200) } }
-    pub fn input() -> Hsla { if dark() { alpha(hex(N0), 0.15) } else { hex(N200) } }
+    pub fn border() -> Hsla { delu::color(Token::Rule) }
+    pub fn input() -> Hsla { delu::color(Token::Rule3) }
     /// The keyboard's and the selection's mark.
-    pub fn ring() -> Hsla { pick(N400, N500) }
+    pub fn ring() -> Hsla { delu::color(Token::Focus) }
 
     /// A field's fill: `input/30` in the dark; in the light shadcn's is transparent over a white
     /// ground, drawn here as that white (GPUI paints a shadow under the box as well as round it,
     /// so a transparent field with shadow-xs would show it through).
-    pub fn field() -> Hsla { if dark() { alpha(input(), 0.30) } else { hex(N0) } }
+    pub fn field() -> Hsla { delu::color(Token::Raised) }
     /// A field under the pointer: `input/50` in the dark, nothing otherwise.
-    pub fn field_hover() -> Hsla { if dark() { alpha(input(), 0.50) } else { field() } }
+    pub fn field_hover() -> Hsla { field() }
     /// `muted/50`: a table row under the pointer.
     pub fn muted_half() -> Hsla { alpha(muted(), 0.5) }
     /// `primary/80`: the primary button under the pointer.
@@ -142,7 +144,7 @@ pub mod color {
     /// `ring/50`: the focus halo round a field with the keyboard in it.
     pub fn focus_ring() -> Hsla { alpha(ring(), 0.5) }
     /// An off switch's track: `input`, `input/80` in the dark.
-    pub fn switch_off() -> Hsla { if dark() { alpha(input(), 0.8) } else { input() } }
+    pub fn switch_off() -> Hsla { input() }
     /// A disabled control's text.
     pub fn disabled() -> Hsla { alpha(muted_foreground(), 0.5) }
     /// shadcn's overlay under a dialog: `black/10`.
