@@ -1,0 +1,154 @@
+//! Which rule applies to a file, and the names and settings that go with the rules.
+
+/// How two diverged copies of a file are reconciled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum MergeStrategy {
+    /// A note: block-aware three-way merge ([`merge_markdown`](crate::merge_markdown)).
+    Markdown3Way,
+    /// An annotation log: union of lines by event id
+    /// ([`merge_annotation_logs`](crate::merge_annotation_logs)).
+    JsonlUnion,
+    /// Anything else: keep both, the other side as a conflict copy.
+    ConflictCopy,
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// Picks the merge strategy for a vault-relative path.
+///
+/// `.md` files merge three-way, `.jsonl` files under `.delu/annotations/` are unioned, and
+/// everything else keeps both copies.
+///
+/// ```
+/// use delu_sync::{MergeStrategy, classify};
+/// assert_eq!(classify("Ideas/Plan.md"), MergeStrategy::Markdown3Way);
+/// assert_eq!(classify(".delu/annotations/n1.jsonl"), MergeStrategy::JsonlUnion);
+/// assert_eq!(classify("img/cat.png"), MergeStrategy::ConflictCopy);
+/// ```
+pub fn classify(path: &str) -> MergeStrategy {
+    let lower = path.replace('\\', "/").to_ascii_lowercase();
+    let name = file_name(&lower);
+    let ext = std::path::Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str());
+    match ext {
+        Some("md") if !name.starts_with('.') => MergeStrategy::Markdown3Way,
+        Some("jsonl") if lower.contains(".delu/annotations/") => MergeStrategy::JsonlUnion,
+        _ => MergeStrategy::ConflictCopy,
+    }
+}
+
+fn sanitize(s: &str) -> String {
+    let cleaned: String = s
+        .chars()
+        .map(|c| {
+            if c.is_control() || "/\\:*?\"<>|".contains(c) {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    cleaned.trim().to_string()
+}
+
+/// Names the copy kept beside an original that conflicted, keeping its directory and extension.
+///
+/// `date` and `device` are used as given (characters not allowed in file names become `-`; an
+/// empty device becomes `device`).
+///
+/// ```
+/// use delu_sync::conflict_copy_name;
+/// assert_eq!(
+///     conflict_copy_name("Note.md", "laptop", "2026-12-04"),
+///     "Note (conflict 2026-12-04 laptop).md"
+/// );
+/// assert_eq!(
+///     conflict_copy_name("a/b/Note.md", "laptop", "2026-12-04"),
+///     "a/b/Note (conflict 2026-12-04 laptop).md"
+/// );
+/// ```
+pub fn conflict_copy_name(path: &str, device: &str, date: &str) -> String {
+    let (dir, name) = match path.rfind(['/', '\\']) {
+        Some(i) => path.split_at(i + 1),
+        None => ("", path),
+    };
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => name.split_at(i),
+        _ => (name, ""),
+    };
+    let device = match sanitize(device) {
+        d if d.is_empty() => "device".to_string(),
+        d => d,
+    };
+    let date = sanitize(date);
+    let tag = if date.is_empty() {
+        device
+    } else {
+        format!("{date} {device}")
+    };
+    format!("{dir}{stem} (conflict {tag}){ext}")
+}
+
+/// The `.gitattributes` text the app writes into a git vault.
+///
+/// It makes git union annotation logs instead of reporting a conflict.
+///
+/// ```
+/// assert!(delu_sync::gitattributes().contains(".delu/annotations/*.jsonl merge=union"));
+/// ```
+pub fn gitattributes() -> &'static str {
+    "# Written by Delu Pad. Annotation logs are append-only: keep every line from both sides.\n\
+     .delu/annotations/*.jsonl merge=union\n"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_cases() {
+        assert_eq!(classify("a.MD"), MergeStrategy::Markdown3Way);
+        assert_eq!(classify("dir\\a.md"), MergeStrategy::Markdown3Way);
+        assert_eq!(classify(".md"), MergeStrategy::ConflictCopy);
+        assert_eq!(
+            classify(".delu\\annotations\\x.jsonl"),
+            MergeStrategy::JsonlUnion
+        );
+        assert_eq!(classify("other/x.jsonl"), MergeStrategy::ConflictCopy);
+        assert_eq!(classify("a.markdown"), MergeStrategy::ConflictCopy);
+        assert_eq!(classify(""), MergeStrategy::ConflictCopy);
+    }
+
+    #[test]
+    fn copy_names() {
+        assert_eq!(
+            conflict_copy_name("x/y.tar.gz", "pc", "2026-01-01"),
+            "x/y.tar (conflict 2026-01-01 pc).gz"
+        );
+        assert_eq!(
+            conflict_copy_name("README", "pc", "d"),
+            "README (conflict d pc)"
+        );
+        assert_eq!(
+            conflict_copy_name(".env", "pc", "d"),
+            ".env (conflict d pc)"
+        );
+        assert_eq!(
+            conflict_copy_name("a.md", "my/pc:1", ""),
+            "a (conflict my-pc-1).md"
+        );
+        assert_eq!(
+            conflict_copy_name("a.md", "  ", "d"),
+            "a (conflict d device).md"
+        );
+    }
+
+    #[test]
+    fn gitattributes_ends_with_newline() {
+        assert!(gitattributes().ends_with('\n'));
+    }
+}
