@@ -4379,13 +4379,11 @@ name = "quiet_cli"
 version = "0.2.1"
 dependencies = [
  "anyhow",
- "dirs 7.0.0",
  "fdl_core",
  "rquickjs",
  "serde",
  "serde_json",
  "sha1_smol",
- "uuid",
 ]
 
 [[package]]
