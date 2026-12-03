@@ -1,0 +1,420 @@
+//! Locating, remapping and re-anchoring.
+#![allow(
+    clippy::cast_precision_loss,
+    reason = "char counts are far below 2^52; scores are heuristics"
+)]
+
+use similar::{Algorithm, DiffOp, DiffTag, capture_diff_slices};
+
+use crate::log::Event;
+use crate::model::{Anchor, Annotation, EventId, State};
+use crate::text::{find_all, find_normalized, fold_char, slice};
+
+/// Default minimum similarity (0..=1) for a fuzzy match.
+pub const DEFAULT_MIN_SCORE: f64 = 0.75;
+
+/// Rank gap under which two fuzzy candidates are "too close to call".
+const UNCERTAIN_MARGIN: f64 = 0.03;
+/// Weight of surrounding-context similarity when ranking fuzzy candidates.
+const CONTEXT_WEIGHT: f64 = 0.1;
+/// Above this many DP cells the fuzzy search is limited to a region near the old position.
+const MAX_FUZZY_CELLS: usize = 40_000_000;
+const FUZZY_REGION: usize = 20_000;
+
+/// Result of looking an [`Anchor`] up in a text. Ranges are char offsets.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub enum Located {
+    /// The quote was found verbatim.
+    Exact {
+        /// Start (inclusive).
+        start: usize,
+        /// End (exclusive).
+        end: usize,
+    },
+    /// Found with differences (case, whitespace, edits). `score` is similarity in 0..=1.
+    Fuzzy {
+        /// Start (inclusive).
+        start: usize,
+        /// End (exclusive).
+        end: usize,
+        /// Similarity.
+        score: f64,
+    },
+    /// Two candidates are nearly equally good (lookalike paragraphs). Show as "uncertain".
+    Uncertain {
+        /// Start of the best candidate.
+        start: usize,
+        /// End of the best candidate.
+        end: usize,
+        /// Similarity of the best candidate.
+        score: f64,
+    },
+    /// Nothing close enough.
+    NotFound,
+}
+
+impl Located {
+    /// The char range, for every variant except `NotFound`.
+    #[must_use]
+    pub fn range(&self) -> Option<(usize, usize)> {
+        match *self {
+            Located::Exact { start, end }
+            | Located::Fuzzy { start, end, .. }
+            | Located::Uncertain { start, end, .. } => Some((start, end)),
+            Located::NotFound => None,
+        }
+    }
+}
+
+/// Finds `anchor` in `text` with [`DEFAULT_MIN_SCORE`]. See [`locate_with`].
+#[must_use]
+pub fn locate(text: &str, anchor: &Anchor) -> Located {
+    locate_with(text, anchor, DEFAULT_MIN_SCORE)
+}
+
+/// Finds `anchor` in `text`, trying in order: (a) the stored position, (b) an exact search
+/// disambiguated by prefix/suffix context and closeness to the old position, (c) a search
+/// ignoring case and whitespace, (d) a fuzzy best-window search needing `min_score`.
+///
+/// ```
+/// use delu_annot::{Anchor, Located, locate_with};
+/// let a = Anchor::from_range("The cat sat on the mat.", 4, 7);
+/// assert!(matches!(locate_with("Now: the CAT sat.", &a, 0.75), Located::Fuzzy { .. }));
+/// assert_eq!(locate_with("nothing here", &a, 0.75), Located::NotFound);
+/// ```
+#[must_use]
+pub fn locate_with(text: &str, anchor: &Anchor, min_score: f64) -> Located {
+    let hay: Vec<char> = text.chars().collect();
+    let exact: Vec<char> = anchor.exact.chars().collect();
+    if exact.is_empty() {
+        return Located::NotFound;
+    }
+    // (a) position check
+    if hay.get(anchor.start..anchor.end) == Some(exact.as_slice()) {
+        return Located::Exact {
+            start: anchor.start,
+            end: anchor.end,
+        };
+    }
+    // (b) exact search
+    let cands: Vec<(usize, usize)> = find_all(&hay, &exact)
+        .into_iter()
+        .map(|s| (s, s + exact.len()))
+        .collect();
+    if let Some((start, end, tied)) = pick_best(&cands, &hay, anchor) {
+        return if tied {
+            Located::Uncertain {
+                start,
+                end,
+                score: 1.0,
+            }
+        } else {
+            Located::Exact { start, end }
+        };
+    }
+    // (c) normalised search
+    let cands = find_normalized(&hay, &exact);
+    if let Some((start, end, tied)) = pick_best(&cands, &hay, anchor) {
+        return if tied {
+            Located::Uncertain {
+                start,
+                end,
+                score: 0.99,
+            }
+        } else {
+            Located::Fuzzy {
+                start,
+                end,
+                score: 0.99,
+            }
+        };
+    }
+    // (d) fuzzy
+    fuzzy(&hay, &exact, anchor, min_score)
+}
+
+/// Similarity (0..=1) of the text around `s..e` with the anchor's stored context.
+fn context_score(hay: &[char], s: usize, e: usize, anchor: &Anchor) -> f64 {
+    let side = |stored: &str, actual: &[char]| {
+        if stored.is_empty() {
+            1.0
+        } else {
+            let actual: String = actual.iter().collect();
+            strsim::normalized_levenshtein(stored, &actual)
+        }
+    };
+    let pl = anchor.prefix.chars().count();
+    let sl = anchor.suffix.chars().count();
+    let p = side(&anchor.prefix, slice(hay, s.saturating_sub(pl), s));
+    let q = side(&anchor.suffix, slice(hay, e, (e + sl).min(hay.len())));
+    f64::midpoint(p, q)
+}
+
+/// Best candidate by context, then closeness to the old position. The flag is true if the
+/// runner-up is equally good on both.
+fn pick_best(
+    cands: &[(usize, usize)],
+    hay: &[char],
+    anchor: &Anchor,
+) -> Option<(usize, usize, bool)> {
+    let mut scored: Vec<(f64, usize, usize, usize)> = cands
+        .iter()
+        .map(|&(s, e)| {
+            (
+                context_score(hay, s, e, anchor),
+                s.abs_diff(anchor.start),
+                s,
+                e,
+            )
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    let best = *scored.first()?;
+    let tied = scored
+        .get(1)
+        .is_some_and(|n| (n.0 - best.0).abs() < 1e-9 && n.1 == best.1);
+    Some((best.2, best.3, tied))
+}
+
+/// Approximate substring search (Sellers). Returns `(start, end, edit_distance)` for the best
+/// window ending at each text position in `lo..hi`.
+fn approx_search(pat: &[char], text: &[char], lo: usize, hi: usize) -> Vec<(usize, usize, usize)> {
+    let t = slice(text, lo, hi);
+    let w = t.len();
+    let mut pd = vec![0usize; w + 1];
+    let mut ps: Vec<usize> = (0..=w).collect();
+    let mut cd = vec![0usize; w + 1];
+    let mut cs = vec![0usize; w + 1];
+    for (i, &pc) in pat.iter().enumerate() {
+        cd[0] = i + 1;
+        cs[0] = 0;
+        for (j, &tc) in t.iter().enumerate() {
+            let diag = pd[j] + usize::from(pc != tc);
+            let up = pd[j + 1] + 1;
+            let left = cd[j] + 1;
+            let (d, s) = if diag <= up && diag <= left {
+                (diag, ps[j])
+            } else if up <= left {
+                (up, ps[j + 1])
+            } else {
+                (left, cs[j])
+            };
+            cd[j + 1] = d;
+            cs[j + 1] = s;
+        }
+        std::mem::swap(&mut pd, &mut cd);
+        std::mem::swap(&mut ps, &mut cs);
+    }
+    (1..=w).map(|j| (lo + ps[j], lo + j, pd[j])).collect()
+}
+
+struct Cand {
+    start: usize,
+    end: usize,
+    score: f64,
+    rank: f64,
+    dist: usize,
+}
+
+fn fuzzy(hay: &[char], exact: &[char], anchor: &Anchor, min_score: f64) -> Located {
+    let folded: Vec<char> = hay.iter().map(|&c| fold_char(c)).collect();
+    let pat: Vec<char> = exact.iter().map(|&c| fold_char(c)).collect();
+    let (lo, hi) = if folded.len().saturating_mul(pat.len()) > MAX_FUZZY_CELLS {
+        let lo = anchor.start.saturating_sub(FUZZY_REGION).min(folded.len());
+        (
+            lo,
+            (anchor.start + FUZZY_REGION + pat.len()).min(folded.len()),
+        )
+    } else {
+        (0, folded.len())
+    };
+    let m = pat.len() as f64;
+    let mut cands: Vec<Cand> = approx_search(&pat, &folded, lo, hi)
+        .into_iter()
+        .filter_map(|(start, end, d)| {
+            let denom = m.max((end - start) as f64);
+            let score = 1.0 - d as f64 / denom;
+            (score >= min_score).then(|| Cand {
+                start,
+                end,
+                score,
+                rank: score + CONTEXT_WEIGHT * context_score(hay, start, end, anchor),
+                dist: start.abs_diff(anchor.start),
+            })
+        })
+        .collect();
+    cands.sort_by(|a, b| b.rank.total_cmp(&a.rank).then(a.dist.cmp(&b.dist)));
+    let Some(best) = cands.first() else {
+        return Located::NotFound;
+    };
+    let rival = cands
+        .iter()
+        .skip(1)
+        .find(|c| c.end <= best.start || c.start >= best.end);
+    let (start, end, score) = (best.start, best.end, best.score);
+    if rival.is_some_and(|r| best.rank - r.rank < UNCERTAIN_MARGIN) {
+        Located::Uncertain { start, end, score }
+    } else {
+        Located::Fuzzy { start, end, score }
+    }
+}
+
+/// Maps a position in the old text to the new text through a diff.
+fn map_pos(ops: &[DiffOp], p: usize, is_end: bool, new_len: usize) -> usize {
+    for op in ops {
+        let (tag, o, n) = op.as_tag_tuple();
+        match tag {
+            DiffTag::Equal => {
+                if p < o.end || (p == o.end && is_end) {
+                    return n.start + p.saturating_sub(o.start);
+                }
+            }
+            DiffTag::Insert => {
+                if p == o.start {
+                    return if is_end { n.start } else { n.end };
+                }
+            }
+            DiffTag::Delete | DiffTag::Replace => {
+                if (p >= o.start && p < o.end) || (is_end && p == o.end) {
+                    return if is_end { n.end } else { n.start };
+                }
+            }
+        }
+    }
+    new_len
+}
+
+fn remap_range(anchor: &Anchor, old: &[char], new: &[char]) -> Option<(usize, usize)> {
+    let ops = capture_diff_slices(Algorithm::Myers, old, new);
+    let s = map_pos(&ops, anchor.start, false, new.len());
+    let e = map_pos(&ops, anchor.end, true, new.len());
+    (e > s).then_some((s, e))
+}
+
+/// Maps an anchor's offsets through a diff of `old_text` to `new_text` (an external edit).
+///
+/// The returned anchor is rebuilt from the new text (fresh quote and context), so an edit
+/// inside the quote updates it. Returns `None` when the quoted region was deleted or replaced
+/// by something less than half similar to the old quote. A recorded block hash is refreshed.
+///
+/// ```
+/// use delu_annot::{Anchor, remap};
+/// let old = "Alpha beta gamma.";
+/// let a = Anchor::from_range(old, 6, 10);
+/// let moved = remap(&a, old, "New first line. Alpha beta gamma.").unwrap();
+/// assert_eq!((moved.start, moved.end, moved.exact.as_str()), (22, 26, "beta"));
+/// ```
+#[must_use]
+pub fn remap(anchor: &Anchor, old_text: &str, new_text: &str) -> Option<Anchor> {
+    let old: Vec<char> = old_text.chars().collect();
+    let new: Vec<char> = new_text.chars().collect();
+    let (s, e) = remap_range(anchor, &old, &new)?;
+    let mut out = Anchor::from_range(new_text, s, e);
+    if strsim::normalized_levenshtein(&anchor.exact, &out.exact) < 0.5 {
+        return None;
+    }
+    if anchor.block_hash.is_some() {
+        out = out.with_block_hash(new_text);
+    }
+    Some(out)
+}
+
+/// Re-anchors every annotation after the note changed from `old_text` to `new_text`.
+///
+/// Never deletes: the output has the same annotations in the same order. For each one the
+/// old position is mapped through a diff, then [`locate`] looks for the quote:
+/// - found: the anchor is rebuilt; state becomes [`State::Stale`] if a block hash was
+///   recorded and the block's hash changed, otherwise a Stale/Detached note returns to Open;
+/// - doubtful ([`Located::Uncertain`]): anchor kept, state Stale;
+/// - not found: state [`State::Detached`], anchor kept.
+///
+/// Only Open, Stale and Detached notes change state; Accepted, Dismissed and Pinned keep theirs
+/// (their anchors still move when found).
+///
+/// ```
+/// use delu_annot::{Anchor, Annotation, Author, Kind, State, reanchor_all};
+/// let old = "Keep this. Lose that.";
+/// let a = Annotation::new("a", "n", Kind::Highlight, Author::User, Anchor::from_range(old, 11, 20), 0);
+/// let out = reanchor_all(&[a], old, "Keep this.");
+/// assert_eq!(out[0].state, State::Detached);
+/// ```
+#[must_use]
+pub fn reanchor_all(annotations: &[Annotation], old_text: &str, new_text: &str) -> Vec<Annotation> {
+    if old_text == new_text {
+        return annotations.to_vec();
+    }
+    let old: Vec<char> = old_text.chars().collect();
+    let new: Vec<char> = new_text.chars().collect();
+    annotations
+        .iter()
+        .map(|ann| {
+            let mut out = ann.clone();
+            let mut hint = ann.anchor.clone();
+            if let Some((s, e)) = remap_range(&ann.anchor, &old, &new) {
+                hint.start = s;
+                hint.end = e;
+            }
+            let movable = matches!(ann.state, State::Open | State::Stale | State::Detached);
+            let mut set_state = |st: State| {
+                if movable {
+                    out.state = st;
+                }
+            };
+            match locate(new_text, &hint) {
+                Located::Exact { start, end } | Located::Fuzzy { start, end, .. } => {
+                    let mut found = Anchor::from_range(new_text, start, end);
+                    let mut stale = false;
+                    if let Some(old_hash) = &ann.anchor.block_hash {
+                        found = found.with_block_hash(new_text);
+                        stale = found.block_hash.as_ref() != Some(old_hash);
+                        if stale {
+                            // Keep the original hash: the note stays Stale until the block
+                            // matches again (or the user resolves it).
+                            found.block_hash = Some(old_hash.clone());
+                        }
+                    }
+                    set_state(if stale { State::Stale } else { State::Open });
+                    out.anchor = found;
+                }
+                Located::Uncertain { .. } => set_state(State::Stale),
+                Located::NotFound => set_state(State::Detached),
+            }
+            out
+        })
+        .collect()
+}
+
+/// Turns the difference between annotations before and after [`reanchor_all`] into log events
+/// (`Reanchored`, `StateChanged`). `new_id` supplies event IDs; `at` is the time in ms.
+#[must_use]
+pub fn reanchor_events(
+    before: &[Annotation],
+    after: &[Annotation],
+    at: i64,
+    mut new_id: impl FnMut() -> EventId,
+) -> Vec<Event> {
+    let mut events = Vec::new();
+    for (b, a) in before.iter().zip(after) {
+        if b.id != a.id {
+            continue;
+        }
+        if b.anchor != a.anchor {
+            events.push(Event::Reanchored {
+                event_id: new_id(),
+                at,
+                id: a.id.clone(),
+                anchor: a.anchor.clone(),
+            });
+        }
+        if b.state != a.state {
+            events.push(Event::StateChanged {
+                event_id: new_id(),
+                at,
+                id: a.id.clone(),
+                state: a.state,
+            });
+        }
+    }
+    events
+}
