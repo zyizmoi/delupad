@@ -12,12 +12,20 @@ pub(crate) use state::DeluReader;
 
 gpui::actions!(delu, [
     /// ⌘↵ / Ctrl+Enter: the second reader reads the note now.
-    CheckMe
+    CheckMe,
+    /// Alt+]: select the next AI note and scroll it into view.
+    NextNote,
+    /// Alt+[: select the previous AI note and scroll it into view.
+    PrevNote
 ]);
 
 /// Key bindings of the reader (the editor's own context binds the same key, see editor/keymap.rs).
 pub(crate) fn bind_keys(cx: &mut gpui::App) {
-    cx.bind_keys([gpui::KeyBinding::new("cmd-enter", CheckMe, None)]);
+    cx.bind_keys([
+        gpui::KeyBinding::new("cmd-enter", CheckMe, None),
+        gpui::KeyBinding::new("alt-]", NextNote, None),
+        gpui::KeyBinding::new("alt-[", PrevNote, None),
+    ]);
 }
 pub(crate) mod bridge;
 #[cfg(target_family = "wasm")]

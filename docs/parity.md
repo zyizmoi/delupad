@@ -29,7 +29,12 @@ Phases are from [BRIEF §8](BRIEF.md#8-roadmap). Last updated 4 Dec 2026.
 | Second reader triggers | 3 | built | inherited | inherited | verified (Check me) | planned |
 | BYOK keys | 3 | planned | planned | planned | planned | planned |
 | Mock AI (`MockLlm`) | 3 | built | built | built | verified | planned |
-| Contradictions | 4 | in progress (core logic) | in progress | in progress | in progress | planned |
+| Contradictions (card, double plum underline, click opens the earlier note; mock detection only, no embeddings) | 4 | built | inherited | inherited | verified | planned |
+| Focus mode hides all but pinned notes (BRIEF 5.4) | 3 | built | inherited | inherited | verified | planned |
+| Reader keys A / D / P / R, Alt+] / Alt+[ (next/previous note), 8 s undo | 3 | built | inherited | inherited | verified | planned |
+| Underlines fade in over 160 ms | 3 | built | inherited | inherited | built (frame timing not measured) | planned |
+| Narrow window: margin behind a toggle (below 1000 px) | 3 | built | inherited | inherited | verified | planned |
+| AI SDK harness on native (`delu-js-host`, QuickJS; stand-in harness, real one pending) | 3 | verified (tests) | built | built | n/a (the browser runs the SDK itself) | planned (NDK cross-compile not checked) |
 | Git sync | 5 | in progress (merge logic) | in progress | in progress | n/a for v1 (no CORS on git hosts) | planned |
 | Delu Sync | 6 | planned | planned | planned | planned | planned |
 

@@ -1,0 +1,65 @@
+# Local mirror of .github/workflows/ci.yml, run with Dagu (see cicd/README.md).
+#   export DAGU_HOME="$PWD/cicd/.dagu"; dagu start cicd/ci.yaml
+# Steps run in the repository root (working_dir below) unless a step sets its own.
+# Each step runs under bash -eo pipefail, the shell GitHub uses for run: steps.
+description: Local mirror of .github/workflows/ci.yml. The gates (fmt, clippy) run first, so the slow builds start only after they pass.
+working_dir: ..
+shell: /bin/bash -eo pipefail
+# CI sets CARGO_TERM_COLOR=always; here plain text keeps the step logs free of colour codes.
+env:
+  - CARGO_TERM_COLOR=never
+
+# A step starts once every step in its depends has succeeded; steps without a
+# dependency between them run in parallel. After a failure Dagu starts no new
+# step and marks its dependents aborted, but steps already running are not killed.
+steps:
+  - name: fmt
+    description: root workspace, cargo fmt --check
+    run: 'PATH=$HOME/.cargo/bin:$PATH cargo fmt --all -- --check'
+
+  - name: clippy
+    description: root workspace, clippy with pedantic lints (ci.yml clippy job)
+    depends: fmt
+    run: 'PATH=$HOME/.cargo/bin:$PATH cargo clippy --workspace --all-targets -- -D warnings -W clippy::pedantic'
+
+  # Everything below depends only on the gates, so these run in parallel.
+  - name: test
+    description: root workspace tests (ci.yml test job, macOS only here)
+    depends: clippy
+    run: 'PATH=$HOME/.cargo/bin:$PATH cargo test --workspace'
+
+  - name: wasm32
+    description: root workspace build for wasm32-unknown-unknown (ci.yml wasm job)
+    depends: clippy
+    run: 'PATH=$HOME/.cargo/bin:$PATH cargo build --workspace --target wasm32-unknown-unknown'
+
+  # app/ is its own Cargo workspace with a pinned toolchain. It is compiled, never launched.
+  - name: app-build
+    description: app native build, cargo build --locked in app/ (ci.yml app-macos job)
+    depends: clippy
+    working_dir: app
+    timeout_sec: 5400
+    run: 'PATH=$HOME/.cargo/bin:$PATH cargo build --locked'
+
+  - name: app-test-fdl
+    description: fdl_core tests in app/ (ci.yml app-linux job)
+    depends: app-build
+    working_dir: app
+    run: 'PATH=$HOME/.cargo/bin:$PATH cargo test -p fdl_core --locked'
+
+  - name: app-test-delu
+    description: quiet_md tests whose names contain "delu"
+    depends: app-build
+    working_dir: app
+    run: 'PATH=$HOME/.cargo/bin:$PATH cargo test --bin quiet_md delu --locked'
+
+  - name: app-web
+    description: FAST web build into app/target/web-ci, no wasm-opt (ci.yml app-web job)
+    depends: clippy
+    working_dir: app
+    timeout_sec: 5400
+    run: 'PATH=$HOME/.cargo/bin:$PATH FAST=1 zsh web/build.sh target/web-ci'
+
+handler_on:
+  failure:
+    run: 'echo "ci: a step failed. Run: dagu status ci   (it prints each failing step and its log path)"'
