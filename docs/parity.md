@@ -27,7 +27,8 @@ Phases are from [BRIEF §8](BRIEF.md#8-roadmap). Last updated 4 Dec 2026.
 | Sidecar files (`.delu/`) | 2 | built | inherited | inherited | verified (persist in OPFS) | planned |
 | Re-anchoring | 2 | verified (core tests) | verified (core tests) | verified (core tests) | verified (core tests) | planned |
 | Second reader triggers | 3 | built | inherited | inherited | verified (Check me) | planned |
-| BYOK keys | 3 | planned | planned | planned | planned | planned |
+| BYOK keys | 3 | in progress (keychain store built, no settings UI) | in progress (store compiles) | in progress (Secret Service + encrypted file) | in progress (session-only store; encrypted store stubbed) | in progress (store compiles) |
+| Eval harness and dataset (`delu-evals`, mock baseline) | 3 | built | built | built | built | planned |
 | Mock AI (`MockLlm`) | 3 | built | built | built | verified | planned |
 | Contradictions (card, double plum underline, click opens the earlier note; mock detection only, no embeddings) | 4 | built | inherited | inherited | verified | planned |
 | Focus mode hides all but pinned notes (BRIEF 5.4) | 3 | built | inherited | inherited | verified | planned |
