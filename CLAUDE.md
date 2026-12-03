@@ -11,3 +11,13 @@ Read `docs/BRIEF.md` first. It is the spec. `design/design-notes.md` holds the v
 - Write tests next to the code (`#[cfg(test)]`) and in `tests/`. `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings` must pass before committing.
 - Commit often with Conventional Commits (`feat(delu-md): …`, `fix: …`, `test: …`, `docs: …`, `chore: …`).
 - Visual checks: only the web build, viewed through the Orca CLI built-in browser. On macOS, only check that the native build compiles; don't launch the app.
+
+## Rust best practices
+- Library code never panics on bad input: no unwrap/expect/panic!/indexing that can fail outside tests; return Result with a crate error type (thiserror) and use ? .
+- #![forbid(unsafe_code)] in our crates; #![warn(missing_docs)] and doc comments with examples on public items; doc tests must pass.
+- Make invalid states unrepresentable: newtypes for ids and offsets (e.g. NoteId, BlockId, CharOffset/ByteRange), enums over strings/bools, #[non_exhaustive] on public enums likely to grow, private fields with constructors where invariants exist.
+- Borrow over clone; take &str/&[T]/impl AsRef where reasonable; return iterators or slices instead of allocating when cheap.
+- Derive Debug, Clone, PartialEq, Eq (and Hash, Default where sensible) on public data types; implement Display for user-facing types and errors.
+- Keep modules small and cohesive; pub(crate) by default, pub only for the intended API; re-export the API from lib.rs.
+- cargo clippy --all-targets -- -D warnings -W clippy::pedantic (allow specific pedantic lints only with a reason comment); cargo fmt; tests for error paths too.
+- Minimal dependencies, pinned to major versions, default-features = false where possible.
