@@ -1,0 +1,646 @@
+//! The reader engine: a pure state machine that decides when to review.
+//! Time is passed in as milliseconds; nothing here reads a clock.
+
+use std::collections::BTreeMap;
+
+use crate::ids::{BlockId, NoteId};
+use crate::prompt::BlockText;
+use crate::schema::{Confidence, Kind};
+use crate::text::{char_change_ratio, new_word_count, word_count};
+
+const MIN_WORDS: usize = 25;
+const SETTLE_MS: u64 = 20_000;
+const MIN_CHANGE_RATIO: f64 = 0.15;
+const MIN_NEW_WORDS: usize = 20;
+const SWEEP_MS: u64 = 5 * 60 * 1000;
+const HOUR_MS: u64 = 60 * 60 * 1000;
+const MAX_BLOCKS_PER_RUN: usize = 8;
+
+/// When the reader runs by itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Mode {
+    /// When a paragraph settles.
+    #[default]
+    AfterParagraph,
+    /// A sweep every five minutes while writing.
+    Every5Min,
+    /// Only when asked.
+    Manual,
+}
+
+/// User settings for the reader.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReaderSettings {
+    /// Automatic trigger.
+    pub mode: Mode,
+    /// Annotations kept per run.
+    pub max_per_run: usize,
+    /// Annotations kept per block.
+    pub max_per_block: usize,
+    /// Minimum gap between automatic runs.
+    pub cooldown_ms: u64,
+    /// Automatic runs allowed per rolling hour.
+    pub hourly_cap: u32,
+    /// On battery, run only when asked.
+    pub on_battery_manual_only: bool,
+    /// Kinds the user wants.
+    pub enabled_kinds: Vec<Kind>,
+    /// Lowest confidence shown from automatic runs.
+    pub min_confidence_auto: Confidence,
+}
+
+impl Default for ReaderSettings {
+    fn default() -> Self {
+        Self {
+            mode: Mode::AfterParagraph,
+            max_per_run: 3,
+            max_per_block: 1,
+            cooldown_ms: 90_000,
+            hourly_cap: 12,
+            on_battery_manual_only: true,
+            enabled_kinds: Kind::ALL.to_vec(),
+            min_confidence_auto: Confidence::Medium,
+        }
+    }
+}
+
+/// The environment at a tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EnvState {
+    /// Window has focus.
+    pub focused: bool,
+    /// Running on battery.
+    pub on_battery: bool,
+    /// Low-power mode is on.
+    pub low_power: bool,
+}
+
+/// One review run: what to send and the limits to apply to the reply.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunPlan {
+    /// Run id, unique within an engine.
+    pub run_id: u64,
+    /// Note being read.
+    pub note_id: NoteId,
+    /// Snapshot of the blocks to review.
+    pub blocks: Vec<BlockText>,
+    /// True when the author asked for it (low confidence is then shown).
+    pub manual: bool,
+    /// Kinds allowed in the reply.
+    pub enabled_kinds: Vec<Kind>,
+    /// Cap per run.
+    pub max_per_run: usize,
+    /// Cap per block.
+    pub max_per_block: usize,
+    /// Lowest confidence kept on automatic runs.
+    pub min_confidence_auto: Confidence,
+    /// When the run started.
+    pub started_at_ms: u64,
+}
+
+/// Why a manual request was refused.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum EngineError {
+    /// A run is already in flight.
+    #[error("a run is already in flight")]
+    Busy,
+    /// The block is not tracked by the engine.
+    #[error("unknown block {0}")]
+    UnknownBlock(BlockId),
+    /// All requested blocks were empty.
+    #[error("nothing to review")]
+    NothingToReview,
+}
+
+#[derive(Clone, Debug)]
+struct BlockState {
+    text: String,
+    last_edit_ms: u64,
+    cursor_left: bool,
+}
+
+/// The state machine for one note.
+#[derive(Clone, Debug)]
+pub struct ReaderEngine {
+    note_id: NoteId,
+    settings: ReaderSettings,
+    blocks: BTreeMap<BlockId, BlockState>,
+    /// Last reviewed text per block.
+    ledger: BTreeMap<BlockId, String>,
+    in_flight: Option<RunPlan>,
+    next_run_id: u64,
+    run_starts: Vec<u64>,
+    sweep_anchor: Option<u64>,
+}
+
+fn changed_enough(prev: &str, cur: &str) -> bool {
+    char_change_ratio(prev, cur) >= MIN_CHANGE_RATIO || new_word_count(prev, cur) >= MIN_NEW_WORDS
+}
+
+impl ReaderEngine {
+    /// Creates an engine for one note.
+    pub fn new(note_id: NoteId, settings: ReaderSettings) -> Self {
+        Self {
+            note_id,
+            settings,
+            blocks: BTreeMap::new(),
+            ledger: BTreeMap::new(),
+            in_flight: None,
+            next_run_id: 1,
+            run_starts: Vec::new(),
+            sweep_anchor: None,
+        }
+    }
+
+    /// Current settings.
+    pub fn settings(&self) -> &ReaderSettings {
+        &self.settings
+    }
+
+    /// Replaces the settings.
+    pub fn set_settings(&mut self, settings: ReaderSettings) {
+        self.settings = settings;
+    }
+
+    /// The run currently waiting for a model reply, if any.
+    pub fn in_flight(&self) -> Option<&RunPlan> {
+        self.in_flight.as_ref()
+    }
+
+    /// Automatic runs started in the last hour.
+    pub fn runs_in_last_hour(&self, now_ms: u64) -> usize {
+        self.run_starts
+            .iter()
+            .filter(|&&t| now_ms.saturating_sub(t) < HOUR_MS)
+            .count()
+    }
+
+    /// Records new text for a block. Returns true when this cancelled the
+    /// in-flight run (see [`ReaderEngine::cancel_if_edited`]).
+    pub fn on_block_edited(&mut self, block: &BlockId, text: &str, now_ms: u64) -> bool {
+        let cancelled = self
+            .in_flight
+            .as_ref()
+            .and_then(|p| p.blocks.iter().find(|b| &b.block_id == block))
+            .is_some_and(|b| b.text != text)
+            && self.cancel_if_edited(block);
+        let state = self
+            .blocks
+            .entry(block.clone())
+            .or_insert_with(|| BlockState {
+                text: String::new(),
+                last_edit_ms: now_ms,
+                cursor_left: false,
+            });
+        if state.text != text {
+            text.clone_into(&mut state.text);
+            state.last_edit_ms = now_ms;
+            state.cursor_left = false;
+        }
+        cancelled
+    }
+
+    /// The cursor moved out of a block.
+    pub fn on_cursor_left_block(&mut self, block: &BlockId, _now_ms: u64) {
+        if let Some(s) = self.blocks.get_mut(block) {
+            s.cursor_left = true;
+        }
+    }
+
+    /// Forgets a deleted block.
+    pub fn remove_block(&mut self, block: &BlockId) {
+        self.blocks.remove(block);
+        self.ledger.remove(block);
+    }
+
+    /// Drops the in-flight run if it covers `block`. Returns true if it did.
+    /// Its results must then be discarded and the ledger stays unchanged.
+    pub fn cancel_if_edited(&mut self, block: &BlockId) -> bool {
+        let hit = self
+            .in_flight
+            .as_ref()
+            .is_some_and(|p| p.blocks.iter().any(|b| &b.block_id == block));
+        if hit {
+            self.in_flight = None;
+        }
+        hit
+    }
+
+    /// The model reply for `run_id` was applied: mark its blocks reviewed.
+    /// Returns false for a stale (cancelled) run id.
+    pub fn run_completed(&mut self, run_id: u64) -> bool {
+        match self.in_flight.take_if(|p| p.run_id == run_id) {
+            Some(plan) => {
+                for b in plan.blocks {
+                    self.ledger.insert(b.block_id, b.text);
+                }
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The run failed; blocks stay unreviewed (the cooldown and hourly cap bound retries).
+    pub fn run_failed(&mut self, run_id: u64) -> bool {
+        self.in_flight.take_if(|p| p.run_id == run_id).is_some()
+    }
+
+    fn gates_open(&self, now_ms: u64, env: EnvState) -> bool {
+        let s = &self.settings;
+        if s.mode == Mode::Manual || !env.focused || env.low_power {
+            return false;
+        }
+        if env.on_battery && s.on_battery_manual_only {
+            return false;
+        }
+        if let Some(&last) = self.run_starts.last()
+            && now_ms.saturating_sub(last) < s.cooldown_ms
+        {
+            return false;
+        }
+        self.runs_in_last_hour(now_ms) < s.hourly_cap as usize
+    }
+
+    fn is_dirty(&self, id: &BlockId, st: &BlockState) -> bool {
+        word_count(&st.text) >= MIN_WORDS
+            && changed_enough(self.ledger.get(id).map_or("", String::as_str), &st.text)
+    }
+
+    fn settled(&self, now_ms: u64) -> Vec<BlockId> {
+        self.collect(|id, st| {
+            self.is_dirty(id, st)
+                && (st.cursor_left || now_ms.saturating_sub(st.last_edit_ms) >= SETTLE_MS)
+        })
+    }
+
+    fn collect(&self, keep: impl Fn(&BlockId, &BlockState) -> bool) -> Vec<BlockId> {
+        let mut v: Vec<(&BlockId, &BlockState)> =
+            self.blocks.iter().filter(|(id, st)| keep(id, st)).collect();
+        v.sort_by_key(|(_, st)| st.last_edit_ms);
+        v.into_iter()
+            .take(MAX_BLOCKS_PER_RUN)
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// Advances the machine. Returns a plan when an automatic run should start now.
+    pub fn tick(&mut self, now_ms: u64, env: EnvState) -> Option<RunPlan> {
+        if self.in_flight.is_some() || !self.gates_open(now_ms, env) {
+            return None;
+        }
+        let ids = match self.settings.mode {
+            Mode::AfterParagraph => self.settled(now_ms),
+            Mode::Every5Min => {
+                let anchor = *self.sweep_anchor.get_or_insert(now_ms);
+                if now_ms.saturating_sub(anchor) < SWEEP_MS {
+                    return None;
+                }
+                self.collect(|id, st| self.is_dirty(id, st))
+            }
+            Mode::Manual => return None,
+        };
+        if ids.is_empty() {
+            return None;
+        }
+        self.run_starts
+            .retain(|&t| now_ms.saturating_sub(t) < HOUR_MS);
+        self.run_starts.push(now_ms);
+        self.sweep_anchor = Some(now_ms);
+        Some(self.start(&ids, now_ms, false))
+    }
+
+    /// The author asked ("Check me" or a selection). Bypasses every gate except
+    /// the single in-flight run, and does not count against the hourly cap.
+    ///
+    /// # Errors
+    /// [`EngineError::Busy`] while another run is in flight,
+    /// [`EngineError::UnknownBlock`] for an untracked id, and
+    /// [`EngineError::NothingToReview`] when every block is empty.
+    pub fn manual_request(
+        &mut self,
+        blocks: &[BlockId],
+        now_ms: u64,
+    ) -> Result<RunPlan, EngineError> {
+        if self.in_flight.is_some() {
+            return Err(EngineError::Busy);
+        }
+        let mut ids = Vec::new();
+        for b in blocks {
+            let st = self
+                .blocks
+                .get(b)
+                .ok_or_else(|| EngineError::UnknownBlock(b.clone()))?;
+            if !st.text.trim().is_empty() && !ids.contains(b) {
+                ids.push(b.clone());
+            }
+        }
+        if ids.is_empty() {
+            return Err(EngineError::NothingToReview);
+        }
+        Ok(self.start(&ids, now_ms, true))
+    }
+
+    fn start(&mut self, ids: &[BlockId], now_ms: u64, manual: bool) -> RunPlan {
+        let blocks = ids
+            .iter()
+            .filter_map(|id| {
+                self.blocks.get(id).map(|st| BlockText {
+                    block_id: id.clone(),
+                    text: st.text.clone(),
+                })
+            })
+            .collect();
+        let plan = RunPlan {
+            run_id: self.next_run_id,
+            note_id: self.note_id.clone(),
+            blocks,
+            manual,
+            enabled_kinds: self.settings.enabled_kinds.clone(),
+            max_per_run: self.settings.max_per_run,
+            max_per_block: self.settings.max_per_block,
+            min_confidence_auto: self.settings.min_confidence_auto,
+            started_at_ms: now_ms,
+        };
+        self.next_run_id += 1;
+        self.in_flight = Some(plan.clone());
+        plan
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ENV: EnvState = EnvState {
+        focused: true,
+        on_battery: false,
+        low_power: false,
+    };
+
+    fn words(n: usize, tag: &str) -> String {
+        (0..n)
+            .map(|i| format!("{tag}{i}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn engine() -> ReaderEngine {
+        ReaderEngine::new(NoteId::new("n"), ReaderSettings::default())
+    }
+
+    fn b(s: &str) -> BlockId {
+        BlockId::new(s)
+    }
+
+    #[test]
+    fn settles_when_cursor_leaves() {
+        let mut e = engine();
+        e.on_block_edited(&b("a"), &words(30, "w"), 0);
+        assert!(
+            e.tick(5_000, ENV).is_none(),
+            "cursor still inside, only 5 s"
+        );
+        e.on_cursor_left_block(&b("a"), 5_000);
+        let plan = e.tick(5_000, ENV).unwrap();
+        assert_eq!(plan.blocks[0].block_id, b("a"));
+        assert!(!plan.manual);
+    }
+
+    #[test]
+    fn settles_after_twenty_seconds_idle() {
+        let mut e = engine();
+        e.on_block_edited(&b("a"), &words(30, "w"), 1_000);
+        assert!(e.tick(20_999, ENV).is_none());
+        assert!(e.tick(21_000, ENV).is_some());
+    }
+
+    #[test]
+    fn editing_resets_the_idle_timer_and_cursor_flag() {
+        let mut e = engine();
+        e.on_block_edited(&b("a"), &words(30, "w"), 0);
+        e.on_cursor_left_block(&b("a"), 1);
+        e.on_block_edited(&b("a"), &words(31, "w"), 15_000);
+        assert!(e.tick(30_000, ENV).is_none());
+        assert!(e.tick(35_000, ENV).is_some());
+    }
+
+    #[test]
+    fn short_blocks_never_trigger() {
+        let mut e = engine();
+        e.on_block_edited(&b("a"), &words(24, "w"), 0);
+        e.on_cursor_left_block(&b("a"), 1);
+        assert!(e.tick(100_000, ENV).is_none());
+        e.on_block_edited(&b("a"), &words(25, "w"), 100_000);
+        e.on_cursor_left_block(&b("a"), 100_001);
+        assert!(e.tick(100_002, ENV).is_some());
+    }
+
+    #[test]
+    fn small_edits_after_review_do_not_retrigger() {
+        let mut e = engine();
+        let base = words(40, "w");
+        e.on_block_edited(&b("a"), &base, 0);
+        e.on_cursor_left_block(&b("a"), 0);
+        let plan = e.tick(0, ENV).unwrap();
+        assert!(e.run_completed(plan.run_id));
+        e.on_block_edited(&b("a"), &format!("{base} extra"), 200_000);
+        e.on_cursor_left_block(&b("a"), 200_000);
+        assert!(e.tick(300_000, ENV).is_none(), "tiny change");
+        // many new words (>= 20) retrigger even when the ratio is small
+        let long = format!("{} {}", words(400, "w"), "x");
+        let mut e2 = engine();
+        e2.on_block_edited(&b("a"), &words(400, "w"), 0);
+        e2.on_cursor_left_block(&b("a"), 0);
+        let p = e2.tick(0, ENV).unwrap();
+        e2.run_completed(p.run_id);
+        e2.on_block_edited(&b("a"), &format!("{long} {}", words(20, "n")), 200_000);
+        e2.on_cursor_left_block(&b("a"), 200_000);
+        assert!(e2.tick(200_001, ENV).is_some());
+    }
+
+    #[test]
+    fn fifteen_percent_change_retriggers() {
+        let mut e = engine();
+        let base = words(40, "w");
+        e.on_block_edited(&b("a"), &base, 0);
+        e.on_cursor_left_block(&b("a"), 0);
+        let p = e.tick(0, ENV).unwrap();
+        e.run_completed(p.run_id);
+        let edited = base.replacen(
+            "w1 w2 w3 w4 w5 w6 w7 w8",
+            "q q q q q q q q q q q q q q q q q q",
+            1,
+        );
+        e.on_block_edited(&b("a"), &edited, 200_000);
+        e.on_cursor_left_block(&b("a"), 200_000);
+        assert!(e.tick(200_000, ENV).is_some());
+    }
+
+    #[test]
+    fn gates_focus_power_battery() {
+        let mut e = engine();
+        e.on_block_edited(&b("a"), &words(30, "w"), 0);
+        e.on_cursor_left_block(&b("a"), 0);
+        let unfocused = EnvState {
+            focused: false,
+            ..ENV
+        };
+        let low = EnvState {
+            low_power: true,
+            ..ENV
+        };
+        let batt = EnvState {
+            on_battery: true,
+            ..ENV
+        };
+        assert!(e.tick(1, unfocused).is_none());
+        assert!(e.tick(1, low).is_none());
+        assert!(e.tick(1, batt).is_none());
+        let mut s = e.settings().clone();
+        s.on_battery_manual_only = false;
+        e.set_settings(s);
+        assert!(e.tick(1, batt).is_some());
+    }
+
+    #[test]
+    fn manual_mode_never_auto_runs() {
+        let mut e = engine();
+        let mut s = e.settings().clone();
+        s.mode = Mode::Manual;
+        e.set_settings(s);
+        e.on_block_edited(&b("a"), &words(30, "w"), 0);
+        e.on_cursor_left_block(&b("a"), 0);
+        assert!(e.tick(1_000_000, ENV).is_none());
+    }
+
+    #[test]
+    fn cooldown_between_runs() {
+        let mut e = engine();
+        e.on_block_edited(&b("a"), &words(30, "w"), 0);
+        e.on_cursor_left_block(&b("a"), 0);
+        let p = e.tick(0, ENV).unwrap();
+        e.run_completed(p.run_id);
+        e.on_block_edited(&b("c"), &words(30, "z"), 10);
+        e.on_cursor_left_block(&b("c"), 10);
+        assert!(e.tick(89_999, ENV).is_none());
+        assert!(e.tick(90_000, ENV).is_some());
+    }
+
+    #[test]
+    fn hourly_cap() {
+        let mut e = engine();
+        let mut s = e.settings().clone();
+        s.cooldown_ms = 0;
+        s.hourly_cap = 2;
+        e.set_settings(s);
+        for (i, t) in [0_u64, 1_000, 2_000].into_iter().enumerate() {
+            e.on_block_edited(&b("a"), &words(30 + i * 40, "w"), t);
+            e.on_cursor_left_block(&b("a"), t);
+            if i < 2 {
+                let p = e.tick(t, ENV).unwrap();
+                e.run_completed(p.run_id);
+            } else {
+                assert!(e.tick(t, ENV).is_none());
+                assert_eq!(e.runs_in_last_hour(t), 2);
+            }
+        }
+        assert!(e.tick(HOUR_MS + 1, ENV).is_some(), "window rolls");
+    }
+
+    #[test]
+    fn one_in_flight_and_cancel_on_edit() {
+        let mut e = engine();
+        e.on_block_edited(&b("a"), &words(30, "w"), 0);
+        e.on_cursor_left_block(&b("a"), 0);
+        let p = e.tick(0, ENV).unwrap();
+        assert!(e.in_flight().is_some());
+        e.on_block_edited(&b("c"), &words(30, "z"), 1);
+        e.on_cursor_left_block(&b("c"), 1);
+        assert!(e.tick(500_000, ENV).is_none(), "one at a time");
+        assert!(
+            !e.on_block_edited(&b("c"), &words(31, "z"), 2),
+            "other block"
+        );
+        assert!(!e.on_block_edited(&b("a"), &words(30, "w"), 3), "same text");
+        assert!(e.on_block_edited(&b("a"), &words(31, "w"), 4));
+        assert!(e.in_flight().is_none());
+        assert!(!e.run_completed(p.run_id), "stale");
+        assert!(!e.cancel_if_edited(&b("a")));
+    }
+
+    #[test]
+    fn failed_run_leaves_blocks_unreviewed() {
+        let mut e = engine();
+        e.on_block_edited(&b("a"), &words(30, "w"), 0);
+        e.on_cursor_left_block(&b("a"), 0);
+        let p = e.tick(0, ENV).unwrap();
+        assert!(e.run_failed(p.run_id));
+        assert!(!e.run_failed(p.run_id));
+        assert!(e.tick(90_000, ENV).is_some());
+    }
+
+    #[test]
+    fn sweep_every_five_minutes() {
+        let mut e = engine();
+        let mut s = e.settings().clone();
+        s.mode = Mode::Every5Min;
+        e.set_settings(s);
+        e.on_block_edited(&b("a"), &words(30, "w"), 0);
+        assert!(e.tick(0, ENV).is_none(), "anchor set");
+        assert!(e.tick(299_999, ENV).is_none());
+        let p = e.tick(300_000, ENV).unwrap();
+        e.run_completed(p.run_id);
+        assert!(e.tick(700_000, ENV).is_none(), "nothing changed");
+    }
+
+    #[test]
+    fn manual_request_paths() {
+        let mut e = engine();
+        e.on_block_edited(&b("a"), "short", 0);
+        e.on_block_edited(&b("e"), "  ", 0);
+        let unfocused = EnvState {
+            focused: false,
+            on_battery: true,
+            low_power: true,
+        };
+        assert!(e.tick(0, unfocused).is_none());
+        assert_eq!(
+            e.manual_request(&[b("zz")], 0),
+            Err(EngineError::UnknownBlock(b("zz")))
+        );
+        assert_eq!(
+            e.manual_request(&[b("e")], 0),
+            Err(EngineError::NothingToReview)
+        );
+        let p = e.manual_request(&[b("a"), b("a")], 5).unwrap();
+        assert!(p.manual);
+        assert_eq!(p.blocks.len(), 1);
+        assert_eq!(e.manual_request(&[b("a")], 6), Err(EngineError::Busy));
+        assert_eq!(e.runs_in_last_hour(6), 0);
+        assert!(e.run_completed(p.run_id));
+    }
+
+    #[test]
+    fn removed_blocks_are_forgotten() {
+        let mut e = engine();
+        e.on_block_edited(&b("a"), &words(30, "w"), 0);
+        e.remove_block(&b("a"));
+        e.on_cursor_left_block(&b("a"), 0);
+        assert!(e.tick(100_000, ENV).is_none());
+    }
+
+    #[test]
+    fn run_ids_increase_and_plan_carries_settings() {
+        let mut e = engine();
+        e.on_block_edited(&b("a"), &words(30, "w"), 0);
+        let p1 = e.manual_request(&[b("a")], 0).unwrap();
+        e.run_failed(p1.run_id);
+        let p2 = e.manual_request(&[b("a")], 0).unwrap();
+        assert!(p2.run_id > p1.run_id);
+        assert_eq!(p2.max_per_run, 3);
+        assert_eq!(p2.min_confidence_auto, Confidence::Medium);
+        assert_eq!(p2.note_id, NoteId::new("n"));
+    }
+}

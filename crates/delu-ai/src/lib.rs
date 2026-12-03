@@ -1,1 +1,60 @@
 //! Second reader: LLM client trait, mock provider, critique engine, prompts.
+//!
+//! The crate is standalone and pure: it takes plain text, block ids and
+//! timestamps in milliseconds, and never produces replacement text for a note.
+//!
+//! ```
+//! use delu_ai::{BlockId, EnvState, NoteId, ReaderEngine, ReaderSettings};
+//!
+//! let mut engine = ReaderEngine::new(NoteId::new("n1"), ReaderSettings::default());
+//! let b = BlockId::new("b1");
+//! engine.on_block_edited(&b, &"word ".repeat(30), 0);
+//! engine.on_cursor_left_block(&b, 1_000);
+//! let env = EnvState { focused: true, on_battery: false, low_power: false };
+//! let plan = engine.tick(2_000, env).expect("paragraph settled");
+//! assert_eq!(plan.blocks.len(), 1);
+//! ```
+
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+// Reason: nearly every public fn is a cheap getter or constructor; marking each
+// `#[must_use]` adds noise without catching real mistakes.
+#![allow(clippy::must_use_candidate, clippy::return_self_not_must_use)]
+// Reason: names such as `critique_json_schema` read better re-exported flat.
+#![allow(clippy::module_name_repetitions)]
+// Reason: tests favour readable asserts over pedantic style.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::needless_pass_by_value,
+        clippy::assert_is_empty,
+        clippy::float_cmp
+    )
+)]
+
+mod client;
+mod engine;
+mod feedback;
+mod ids;
+mod mock;
+mod postprocess;
+mod prompt;
+mod schema;
+mod text;
+
+pub use client::{
+    CompletionRequest, CompletionResponse, LlmClient, LlmError, LlmFuture, Message, ModelRef,
+    ProviderKind, Role, Usage,
+};
+pub use engine::{EngineError, EnvState, Mode, ReaderEngine, ReaderSettings, RunPlan};
+pub use feedback::{Feedback, FeedbackAction, KindCounts, MUTE_DURATION_MS};
+pub use ids::{BlockId, ByteRange, NoteId};
+pub use mock::MockLlm;
+pub use postprocess::{ProcessError, ValidatedAnnotation, process_response, try_process_response};
+pub use prompt::{
+    BlockText, EarlierBlock, PromptInput, build_prompt, escape_untrusted, system_prompt,
+};
+pub use schema::{
+    AiAnnotation, Confidence, CritiqueResponse, FallacyName, Kind, Severity, Source,
+    critique_json_schema,
+};
