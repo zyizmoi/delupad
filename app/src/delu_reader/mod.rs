@@ -7,12 +7,17 @@
 pub(crate) mod anchor;
 mod glue;
 pub(crate) mod margin;
+pub(crate) mod own;
 pub(crate) mod state;
 pub(crate) use state::DeluReader;
 
 gpui::actions!(delu, [
     /// ⌘↵ / Ctrl+Enter: the second reader reads the note now.
-    CheckMe
+    CheckMe,
+    /// Cmd/Ctrl+Shift+Y: highlight the selection in pear yellow, or take the highlight off.
+    Highlight,
+    /// Cmd/Ctrl+Shift+K: add your own margin note to the selection (or to the highlight under the caret).
+    MarginNote
 ]);
 
 /// Key bindings of the reader (the editor's own context binds the same key, see editor/keymap.rs).

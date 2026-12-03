@@ -64,6 +64,34 @@ pub(crate) struct Card {
     pub(crate) at: i64,
 }
 
+/// A highlight to draw: the annotation and the text it must still hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Hl {
+    pub(crate) id: String,
+    pub(crate) quote: String,
+}
+
+/// An annotation whose text could not be found again: listed in the margin, never dropped.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Detached {
+    pub(crate) id: String,
+    pub(crate) kind: Kind,
+    pub(crate) label: &'static str,
+    pub(crate) quote: String,
+    pub(crate) body: String,
+}
+
+impl Detached {
+    pub(crate) fn from_annotation(a: &Annotation) -> Self {
+        let label = match a.kind {
+            Kind::Highlight => "Highlight",
+            Kind::Comment => "Your note",
+            k => kinds::style(k).label,
+        };
+        Self { id: a.id.to_string(), kind: a.kind, label, quote: a.anchor.exact.clone(), body: if a.body.is_empty() { a.question_for_author.clone().unwrap_or_default() } else { a.body.clone() } }
+    }
+}
+
 /// "just now", "2 min ago", "3 h ago", "5 d ago".
 pub(crate) fn ago(now_ms: i64, at_ms: i64) -> String {
     let s = (now_ms - at_ms).max(0) / 1000;
@@ -76,6 +104,11 @@ pub(crate) fn ago(now_ms: i64, at_ms: i64) -> String {
 }
 
 impl Card {
+    /// A note the author wrote (drawn in the author's serif, with Edit and Delete), not the reader's.
+    pub(crate) fn is_own(&self) -> bool {
+        self.kind.is_user()
+    }
+
     /// Builds a card from a stored annotation. `title_of` resolves a source note id.
     pub(crate) fn from_annotation(a: &Annotation, title_of: &dyn Fn(&delu_annot::NoteId) -> Option<String>) -> Self {
         let model = match &a.author {
@@ -109,6 +142,16 @@ pub(crate) struct DeluReader {
     /// The open note's path in the mirror.
     pub(crate) path: Option<String>,
     pub(crate) cards: Vec<Card>,
+    /// The author's highlights in the open note.
+    pub(crate) highlights: Vec<Hl>,
+    /// Annotations that lost their text.
+    pub(crate) detached: Vec<Detached>,
+    pub(crate) detached_open: bool,
+    /// The author's own note being written or rewritten.
+    pub(crate) editing: Option<String>,
+    /// A note just made and still empty: removed again if left empty.
+    pub(crate) fresh: bool,
+    pub(crate) note_field: Entity<TextField>,
     pub(crate) status: Status,
     pub(crate) selected: Option<String>,
     pub(crate) hover: Option<String>,
@@ -148,6 +191,19 @@ impl DeluReader {
             top: None,
             path: None,
             cards: Vec::new(),
+            highlights: Vec::new(),
+            detached: Vec::new(),
+            detached_open: true,
+            editing: None,
+            fresh: false,
+            note_field: cx.new(|cx| {
+                let mut f = TextField::new("Your note", cx);
+                f.wrap = true;
+                f.font = Some(crate::theme::PROSE_FONT);
+                f.size = 15.;
+                f.line_height = 21.;
+                f
+            }),
             status: Status::Idle,
             selected: None,
             hover: None,
@@ -171,7 +227,7 @@ impl DeluReader {
 
     /// Notes that count in the status: open, accepted or pinned (not dismissed).
     pub(crate) fn live(&self) -> impl Iterator<Item = &Card> {
-        self.cards.iter().filter(|c| c.state != State::Dismissed)
+        self.cards.iter().filter(|c| c.state != State::Dismissed && !c.is_own())
     }
 
     /// Accepted notes: the "open points".
@@ -184,6 +240,7 @@ impl DeluReader {
         if self.status == Status::Reading {
             return "reading\u{2026}".into();
         }
+        if let Some(e) = &self.error { return e.clone() }
         let n = self.live().count();
         let pts = self.open_points();
         let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });

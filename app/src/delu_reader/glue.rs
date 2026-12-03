@@ -6,13 +6,15 @@ use web_time::Instant;
 
 use delu_ai::{EnvState, ReaderSettings};
 use delu_annot::{AnnotationId, Kind, State};
+use std::ops::Range;
 use gpui::{AppContext, Context, Focusable, Window};
 
 use super::anchor;
 use super::bridge::{Action, Bridge};
 use super::kinds;
 use super::marks::Mark;
-use super::state::{Card, Status, UNDO_SECS};
+use super::own::{self, Existing, Portion};
+use super::state::{Card, Detached, Hl, Status, UNDO_SECS};
 use crate::app::Workspace;
 use crate::model::BlockKind;
 
@@ -151,6 +153,12 @@ impl Workspace {
         }));
         if self.reader.subs.is_empty() {
             let field = self.reader.reply_field.clone();
+            let note = self.reader.note_field.clone();
+            self.reader.subs.push(cx.subscribe_in(&note, window, |w, _, ev: &crate::input::TextFieldEvent, window, cx| match ev {
+                crate::input::TextFieldEvent::Submit => { w.reader_note_submit(cx); w.reader_focus_editor(window, cx); }
+                crate::input::TextFieldEvent::Cancel => { w.reader_note_cancel(cx); w.reader_focus_editor(window, cx); }
+                _ => {}
+            }));
             self.reader.subs.push(cx.subscribe(&field, |w, _, ev: &crate::input::TextFieldEvent, cx| match ev {
                 crate::input::TextFieldEvent::Submit => w.reader_submit_reply(cx),
                 crate::input::TextFieldEvent::Cancel => { w.reader.replying = None; w.reader_refresh(cx); }
@@ -190,6 +198,8 @@ impl Workspace {
     fn reader_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !window.is_window_active() || page_hidden() || self.view != crate::app::View::Doc { return }
         let Some(path) = self.reader.path.clone() else { return };
+        // a notice ("Select the new words first") shows for a tick or two
+        if self.reader.error.take().is_some() { cx.notify(); }
         let now_text = self.reader_caret_text(cx);
         if now_text != self.reader.caret_text {
             if let (Some(old), Some(b)) = (self.reader.caret_text.take(), self.reader.bridge.as_mut()) {
@@ -313,9 +323,14 @@ impl Workspace {
 
     /// Selects a note (opens it in the margin, highlights its span).
     pub(crate) fn reader_select(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        // leaving a note you are writing keeps what is written (an empty new note is dropped)
+        if self.reader.editing.is_some() && self.reader.editing != id { self.reader_note_submit(cx); }
+        let own = id.as_ref().is_some_and(|i| self.reader.cards.iter().any(|c| &c.id == i && c.is_own()));
         self.reader.selected = id;
         if self.reader.replying != self.reader.selected { self.reader.replying = None; }
-        if self.reader.selected.is_some() {
+        if self.reader.selected.is_some() && own {
+            // your own note takes no keys of its own from the margin: selecting text on it must still work
+        } else if self.reader.selected.is_some() {
             window.focus(&self.reader.focus, cx);
         } else if let Some(ed) = &self.editor {
             let f = ed.read(cx).focus.clone();
@@ -343,16 +358,26 @@ impl Workspace {
         self.reader.undo.retain(|(_, until)| *until > now);
         let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_ref()) else { return };
         let undo: Vec<String> = self.reader.undo.iter().map(|(i, _)| i.clone()).collect();
-        let mut cards: Vec<Card> = b.annotations(&path).iter()
-            .filter(|a| a.kind.is_ai())
-            .filter(|a| matches!(a.state, State::Open | State::Accepted | State::Pinned) || undo.contains(&a.id.to_string()))
-            .map(|a| Card::from_annotation(a, &|id| b.note_title(id)))
-            .collect();
+        let anns = b.annotations(&path);
         // locate each quote in the editor's own text
         let texts = self.reader_block_texts(cx);
         let plain: Vec<&str> = texts.iter().map(|(_, t)| t.as_str()).collect();
-        let anchors: std::collections::HashMap<String, (usize, std::ops::Range<usize>)> = b.annotations(&path).iter()
+        let anchors: std::collections::HashMap<String, (usize, std::ops::Range<usize>)> = anns.iter()
             .filter_map(|a| anchor::locate(&plain, &a.anchor.exact, &a.anchor.prefix, &a.anchor.suffix).map(|l| (a.id.to_string(), l)))
+            .collect();
+        // Detached: the log says so, or the text is no longer in the editor. Listed, never dropped.
+        let lost = |a: &delu_annot::Annotation| a.state != State::Dismissed && (a.state == State::Detached || !anchors.contains_key(a.id.as_str()));
+        self.reader.detached = anns.iter().filter(|a| lost(a) && self.reader.editing.as_deref() != Some(a.id.as_str())).map(Detached::from_annotation).collect();
+        self.reader.highlights = anns.iter().filter(|a| a.kind == Kind::Highlight && !lost(a))
+            .map(|a| Hl { id: a.id.to_string(), quote: a.anchor.exact.clone() }).collect();
+        let shown = |a: &delu_annot::Annotation| if a.kind.is_user() {
+            a.kind == Kind::Comment && matches!(a.state, State::Open | State::Stale | State::Accepted | State::Pinned)
+        } else {
+            matches!(a.state, State::Open | State::Accepted | State::Pinned) || undo.contains(&a.id.to_string())
+        };
+        let mut cards: Vec<Card> = anns.iter()
+            .filter(|a| shown(a) && !self.reader.detached.iter().any(|d| d.id == a.id.as_str()))
+            .map(|a| Card::from_annotation(a, &|id| b.note_title(id)))
             .collect();
         for c in &mut cards { c.block = anchors.get(&c.id).and_then(|(i, _)| texts.get(*i)).map(|(id, _)| *id); }
         // cards in reading order
@@ -360,7 +385,7 @@ impl Workspace {
         cards.sort_by_key(order);
         self.reader.cards = cards;
         // "read to ¶N": paragraphs are the plain text blocks, counted from the top
-        let last = self.reader.cards.iter().filter_map(|c| c.block).max_by_key(|b| texts.iter().position(|(id, _)| id == b));
+        let last = self.reader.cards.iter().filter(|c| !c.is_own()).filter_map(|c| c.block).max_by_key(|b| texts.iter().position(|(id, _)| id == b));
         self.reader.read_to = last.and_then(|b| self.reader_paragraph_number(b, cx));
         if self.reader.selected.as_ref().is_some_and(|s| !self.reader.cards.iter().any(|c| &c.id == s)) { self.reader.selected = None; }
         self.reader_sync_marks_with(&texts, &anchors, cx);
@@ -407,8 +432,196 @@ impl Workspace {
             let Some((block, _)) = texts.get(*i) else { continue };
             by_block.entry(*block).or_default().push(Mark { ann: c.id.clone(), range: r.clone(), kind: c.kind, quote: c.quote.clone() });
         }
+        for h in &self.reader.highlights {
+            let Some((i, r)) = anchors.get(&h.id) else { continue };
+            let Some((block, _)) = texts.get(*i) else { continue };
+            by_block.entry(*block).or_default().push(Mark { ann: h.id.clone(), range: r.clone(), kind: Kind::Highlight, quote: h.quote.clone() });
+        }
         let selected = self.reader.selected.clone();
         ed.update(cx, |e, cx| { e.margin.by_block = by_block; e.margin.active = active; e.margin.selected = selected; cx.notify(); });
+    }
+
+    fn reader_focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ed) = &self.editor {
+            let f = ed.read(cx).focus.clone();
+            window.focus(&f, cx);
+        }
+    }
+
+    /// Makes the mirror hold what is on screen now.
+    fn reader_sync_now(&mut self, cx: &gpui::App) {
+        let Some(path) = self.reader.path.clone() else { return };
+        if let Some((_, md)) = self.reader_note(cx)
+            && let Some(b) = &mut self.reader.bridge { let _ = b.sync_note(&path, &md); }
+        self.reader.error = None;
+    }
+
+    /// The selection as spans of the editor's text blocks: (block, byte range, the block's text),
+    /// trimmed of surrounding spaces. A caret gives one empty span.
+    fn reader_selection(&self, cx: &gpui::App) -> Vec<(u64, Range<usize>, String)> {
+        let Some(ed) = &self.editor else { return vec![] };
+        let ed = ed.read(cx);
+        let (s, e) = ed.core.ordered();
+        let (mut out, mut on) = (vec![], false);
+        ed.core.doc.for_each_block(|b| {
+            if b.id == e.block && !on && b.id != s.block { return }
+            if b.id == s.block { on = true }
+            if !on { return }
+            let t = &b.text.text;
+            if !matches!(b.kind, BlockKind::Code { .. }) && !t.is_empty() {
+                let (mut a, mut z) = (if b.id == s.block { s.offset } else { 0 }, if b.id == e.block { e.offset } else { t.len() });
+                a = a.min(t.len());
+                z = z.clamp(a, t.len());
+                if a < z && let Some(sel) = t.get(a..z) {
+                    a += sel.len() - sel.trim_start().len();
+                    z -= sel.len() - sel.trim_end().len();
+                }
+                if t.is_char_boundary(a) && t.is_char_boundary(z) { out.push((b.id.0, a..z.max(a), t.clone())); }
+            }
+            if b.id == e.block { on = false }
+        });
+        out
+    }
+
+    /// The highlights of the open note in the editor's coordinates.
+    fn reader_existing_highlights(&self, cx: &gpui::App) -> Vec<Existing> {
+        let Some(ed) = &self.editor else { return vec![] };
+        ed.read(cx).margin.by_block.iter()
+            .flat_map(|(block, ms)| ms.iter().filter(|m| m.kind == Kind::Highlight).map(|m| Existing { id: m.ann.clone(), block: *block, range: m.range.clone() }))
+            .collect()
+    }
+
+    /// An annotation of the given kinds whose span holds the caret: (id, block, range, block text).
+    fn reader_mark_at_caret(&self, kind: Kind, cx: &gpui::App) -> Option<(String, u64, Range<usize>, String)> {
+        let ed = self.editor.as_ref()?.read(cx);
+        let (s, e) = ed.core.ordered();
+        if s != e { return None }
+        let ms = ed.margin.by_block.get(&s.block.0)?;
+        let m = ms.iter().find(|m| m.kind == kind && m.range.start <= s.offset && s.offset <= m.range.end)?;
+        let mut text = None;
+        ed.core.doc.for_each_block(|b| if b.id == s.block { text = Some(b.text.text.clone()) });
+        Some((m.ann.clone(), s.block.0, m.range.clone(), text?))
+    }
+
+    /// ⌘⇧Y: highlight the selection in pear yellow, or take the highlight off when the whole
+    /// selection is already highlighted.
+    pub(crate) fn reader_highlight(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.reader.path.clone() else { return };
+        self.reader_sync_now(cx);
+        let spans = self.reader_selection(cx);
+        let portions: Vec<Portion> = spans.iter().map(|(b, r, _)| Portion { block: *b, range: r.clone() }).collect();
+        let plan = own::plan_highlight(&portions, &self.reader_existing_highlights(cx));
+        let Some(b) = self.reader.bridge.as_mut() else { return };
+        let mut err = None;
+        for id in &plan.remove {
+            if let Err(e) = b.remove(&path, &AnnotationId::new(id.as_str())) { err = Some(e.to_string()); }
+        }
+        for p in &plan.add {
+            let Some((_, _, text)) = spans.iter().find(|(blk, r, _)| *blk == p.block && *r == p.range) else { continue };
+            let (sel, before, after) = (&text[p.range.clone()], &text[..p.range.start], &text[p.range.end..]);
+            if let Err(e) = b.annotate_user(&path, Kind::Highlight, sel, before, after, "") { err = Some(e.to_string()); }
+        }
+        self.reader.error = err;
+        self.reader_refresh(cx);
+    }
+
+    /// ⌘⇧K: a margin note of your own on the selection, or on the highlight under the caret; on a
+    /// note under the caret it opens that note for editing.
+    pub(crate) fn reader_margin_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.reader.path.clone() else { return };
+        self.reader_sync_now(cx);
+        if let Some((id, ..)) = self.reader_mark_at_caret(Kind::Comment, cx) { return self.reader_edit_note(&id, window, cx) }
+        let target = self.reader_selection(cx).into_iter().find(|(_, r, _)| !r.is_empty())
+            .or_else(|| self.reader_mark_at_caret(Kind::Highlight, cx).map(|(_, b, r, t)| (b, r, t)));
+        let Some((_, r, text)) = target else { self.reader.error = Some("Select the words the note is about first".into()); cx.notify(); return };
+        let Some(b) = self.reader.bridge.as_mut() else { return };
+        match b.annotate_user(&path, Kind::Comment, &text[r.clone()], &text[..r.start], &text[r.end..], "") {
+            Ok(id) => {
+                self.reader.fresh = true;
+                self.reader_begin_edit(id.as_str(), "", window, cx);
+            }
+            Err(e) => { self.reader.error = Some(e.to_string()); cx.notify(); }
+        }
+    }
+
+    /// Opens a note of your own for rewriting.
+    pub(crate) fn reader_edit_note(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(body) = self.reader.cards.iter().find(|c| c.id == id && c.is_own()).map(|c| c.body.clone()) else { return };
+        self.reader.fresh = false;
+        self.reader_begin_edit(id, &body, window, cx);
+    }
+
+    fn reader_begin_edit(&mut self, id: &str, body: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.reader.editing = Some(id.to_owned());
+        self.reader.selected = Some(id.to_owned());
+        self.reader.replying = None;
+        self.reader.note_field.update(cx, |f, cx| f.set_text(body, cx));
+        self.reader_refresh(cx);
+        let f = self.reader.note_field.focus_handle(cx);
+        window.focus(&f, cx);
+    }
+
+    /// Enter in the note field: keep the words (an empty new note is dropped).
+    pub(crate) fn reader_note_submit(&mut self, cx: &mut Context<Self>) {
+        let (Some(id), Some(path)) = (self.reader.editing.take(), self.reader.path.clone()) else { return };
+        let body = self.reader.note_field.read(cx).text.trim().to_owned();
+        let fresh = std::mem::take(&mut self.reader.fresh);
+        if let Some(b) = self.reader.bridge.as_mut() {
+            let ann = AnnotationId::new(id.as_str());
+            let r = if body.is_empty() { if fresh { b.remove(&path, &ann) } else { Ok(()) } } else { b.edit(&path, &ann, &body) };
+            if let Err(e) = r { self.reader.error = Some(e.to_string()); }
+        }
+        self.reader_refresh(cx);
+    }
+
+    /// Esc in the note field.
+    pub(crate) fn reader_note_cancel(&mut self, cx: &mut Context<Self>) {
+        let (Some(id), Some(path)) = (self.reader.editing.take(), self.reader.path.clone()) else { return };
+        if std::mem::take(&mut self.reader.fresh) && let Some(b) = self.reader.bridge.as_mut() {
+            let _ = b.remove(&path, &AnnotationId::new(id.as_str()));
+        }
+        self.reader_refresh(cx);
+    }
+
+    /// Delete on a note of yours, a highlight, or a detached one.
+    pub(crate) fn reader_delete(&mut self, id: &str, cx: &mut Context<Self>) {
+        let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut()) else { return };
+        if let Err(e) = b.remove(&path, &AnnotationId::new(id)) { self.reader.error = Some(e.to_string()); }
+        if self.reader.editing.as_deref() == Some(id) { self.reader.editing = None; }
+        if self.reader.selected.as_deref() == Some(id) { self.reader.selected = None; }
+        self.reader_refresh(cx);
+    }
+
+    /// "Re-attach": a detached annotation moves onto the text now selected in the note.
+    pub(crate) fn reader_reattach(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(path) = self.reader.path.clone() else { return };
+        self.reader_sync_now(cx);
+        let Some((_, r, text)) = self.reader_selection(cx).into_iter().find(|(_, r, _)| !r.is_empty()) else {
+            self.reader.error = Some("Select the new words in the note first".into());
+            cx.notify();
+            return;
+        };
+        let Some(b) = self.reader.bridge.as_mut() else { return };
+        if let Err(e) = b.reattach(&path, &AnnotationId::new(id), &text[r.clone()], &text[..r.start], &text[r.end..]) { self.reader.error = Some(e.to_string()); }        self.reader_refresh(cx);
+    }
+
+    /// Opens or closes the Detached list.
+    pub(crate) fn reader_toggle_detached(&mut self, cx: &mut Context<Self>) {
+        self.reader.detached_open = !self.reader.detached_open;
+        self.reader_notify_margin(cx);
+    }
+
+    /// Debug API: selects `quote` in the editor (the first match). False when it is not there.
+    pub(crate) fn reader_debug_select(&mut self, quote: &str, cx: &mut Context<Self>) -> bool {
+        let Some(ed) = self.editor.clone() else { return false };
+        let mut found = None;
+        ed.read(cx).core.doc.for_each_block(|b| if found.is_none() && let Some(at) = b.text.text.find(quote) { found = Some((b.id, at)) });
+        let Some((id, at)) = found else { return false };
+        ed.update(cx, |e, cx| {
+            e.core.sel = crate::editor::core::Selection { anchor: crate::editor::core::Pos::new(id, at), head: crate::editor::core::Pos::new(id, at + quote.len()) };
+            cx.notify();
+        });
+        true
     }
 
     /// The reader's state as JSON, for the debug API and tests.
@@ -430,6 +643,9 @@ impl Workspace {
             "statusText": self.reader.status_text(), "reserve": self.reader.reserve.get(), "error": self.reader.error, "notes": notes,
                         "undo": self.reader.undo.iter().map(|(i, _)| i.clone()).collect::<Vec<_>>(),
             "fewer": self.reader.fewer.map(|k| format!("{k:?}")), "marginOpen": self.reader.margin_open,
+            "highlights": self.reader.highlights.iter().map(|h| serde_json::json!({"id": h.id, "quote": h.quote})).collect::<Vec<_>>(),
+            "detached": self.reader.detached.iter().map(|d| serde_json::json!({"id": d.id, "kind": format!("{:?}", d.kind), "quote": d.quote, "body": d.body})).collect::<Vec<_>>(),
+            "editing": self.reader.editing,
         })
     }
 
