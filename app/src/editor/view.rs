@@ -22,6 +22,8 @@ pub enum EditorEvent {
     Changed,
     /// The pointer moved onto (or off) a second-reader underline.
     MarginHover(Option<String>),
+    /// An underline was clicked (`Some`) or Esc asked to leave the selected note (`None`).
+    MarginSelect(Option<String>),
     /// ⌘S: write to disk now instead of waiting for the autosave debounce.
     Save,
     /// Toolbar 更多 → 文档库内搜索: the search dialog with this query.
@@ -2082,6 +2084,8 @@ impl Editor {
             self.menu = None;
         } else if self.find.is_some() {
             return self.close_find(window, cx);
+        } else if self.margin.selected.is_some() {
+            return cx.emit(EditorEvent::MarginSelect(None));
         } else if self.focus_mode && self.core.cell_sel.is_none() && !self.core.in_block_mode() && (self.read_only || self.core.sel.is_collapsed()) {
             // 专注模式: the first Esc leaves it instead of selecting the block
             return cx.emit(EditorEvent::FocusEscape);
@@ -2652,6 +2656,7 @@ impl Editor {
 
     pub fn on_mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        if let Some(h) = self.margin.hit(ev.position) { cx.emit(EditorEvent::MarginSelect(Some(h))); }
         self.reminder_blur(window, cx);
         self.menu = None;
         self.menu_hovered = false;

@@ -13,8 +13,12 @@ use super::kinds;
 use crate::app::Workspace;
 use crate::input::TextField;
 
-/// Width of the margin column, px.
-pub(crate) const MARGIN_W: f32 = 296.;
+/// Width of the card column, px (design/mockup.html: 340 less what the open card overhangs).
+pub(crate) const MARGIN_W: f32 = 340.;
+/// Space between the text column and the card column, px (mockup: 52 plus the leader's room).
+pub(crate) const COLUMN_GAP: f32 = 56.;
+/// What the margin takes beside the text column when shown: the gap and the cards.
+pub(crate) const RESERVE: f32 = COLUMN_GAP + MARGIN_W;
 /// The window is wide enough to show the margin without asking (the design's 1100 px less the sidebar).
 pub(crate) const WIDE: f32 = 1000.;
 /// How long a dismissed note stays as an undo strip.
@@ -56,6 +60,19 @@ pub(crate) struct Card {
     /// Editor block holding the quote, if it was found.
     pub(crate) block: Option<u64>,
     pub(crate) model: String,
+    /// When the note was made, ms since the epoch.
+    pub(crate) at: i64,
+}
+
+/// "just now", "2 min ago", "3 h ago", "5 d ago".
+pub(crate) fn ago(now_ms: i64, at_ms: i64) -> String {
+    let s = (now_ms - at_ms).max(0) / 1000;
+    match s {
+        0..=44 => "just now".into(),
+        45..=3599 => format!("{} min ago", (s / 60).max(1)),
+        3600..=86_399 => format!("{} h ago", s / 3600),
+        _ => format!("{} d ago", s / 86_400),
+    }
 }
 
 impl Card {
@@ -79,6 +96,7 @@ impl Card {
             quote: a.anchor.exact.clone(),
             block: None,
             model,
+            at: a.created_at,
         }
     }
 }
@@ -103,6 +121,10 @@ pub(crate) struct DeluReader {
     pub(crate) fewer: Option<Kind>,
     /// The margin shown although the window is narrow.
     pub(crate) margin_open: bool,
+    /// Width the margin takes beside the text this frame (0 when hidden); shared with the editor.
+    pub(crate) reserve: Rc<Cell<f32>>,
+    /// The number of the last paragraph that has a note ("read to ¶N").
+    pub(crate) read_to: Option<usize>,
     /// Keys A / D / P / R go here.
     pub(crate) focus: FocusHandle,
     pub(crate) margin: Option<Entity<super::margin::MarginView>>,
@@ -134,6 +156,8 @@ impl DeluReader {
             undo: Vec::new(),
             fewer: None,
             margin_open: false,
+            reserve: Rc::default(),
+            read_to: None,
             focus: cx.focus_handle(),
             margin: None,
             caret_text: None,
@@ -155,18 +179,20 @@ impl DeluReader {
         self.cards.iter().filter(|c| c.state == State::Accepted).count()
     }
 
-    /// The status line: "idle", "reading…", "2 notes", with open points when there are any.
+    /// The status line after "Second reader": "read to ¶5 · 4 notes · 1 open point".
     pub(crate) fn status_text(&self) -> String {
         if self.status == Status::Reading {
             return "reading\u{2026}".into();
         }
         let n = self.live().count();
         let pts = self.open_points();
-        match (n, pts) {
-            (0, _) => "idle".into(),
-            (n, 0) => format!("{n} note{}", if n == 1 { "" } else { "s" }),
-            (n, p) => format!("{n} note{} \u{b7} {p} open point{}", if n == 1 { "" } else { "s" }, if p == 1 { "" } else { "s" }),
-        }
+        let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
+        if n == 0 { return "idle".into() }
+        let mut parts = Vec::new();
+        if let Some(p) = self.read_to { parts.push(format!("read to \u{b6}{p}")); }
+        parts.push(plural(n, "note"));
+        if pts > 0 { parts.push(plural(pts, "open point")); }
+        parts.join(" \u{b7} ")
     }
 
     /// The annotation highlighted in the text: the selected note, else the hovered one.
@@ -190,5 +216,14 @@ mod tests {
         assert_eq!(c.sources, vec![("Flat hunt".to_owned(), "q".to_owned())]);
         assert_eq!(c.quote, "Everyone");
         assert_eq!(c.label, "Fallacy");
+    }
+
+    #[test]
+    fn times_read_as_the_mockup_has_them() {
+        assert_eq!(ago(10_000, 9_000), "just now");
+        assert_eq!(ago(130_000, 10_000), "2 min ago");
+        assert_eq!(ago(3 * 3_600_000, 0), "3 h ago");
+        assert_eq!(ago(5 * 86_400_000, 0), "5 d ago");
+        assert_eq!(ago(0, 5_000), "just now");
     }
 }

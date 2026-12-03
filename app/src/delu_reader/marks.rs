@@ -1,7 +1,7 @@
 //! What the editor needs to draw the reader's underlines: where each annotation sits in each
 //! block's text, and where the underline was painted last frame.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -39,6 +39,14 @@ pub(crate) struct EditorMargin {
     pub(crate) hovered: Option<String>,
     /// Underlines hidden (focus mode shows only pinned glyphs).
     pub(crate) hidden: bool,
+    /// The annotation selected in the margin (Esc in the editor deselects it).
+    pub(crate) selected: Option<String>,
+    /// Width the margin takes beside the text column; the editor centres the text in the rest.
+    pub(crate) reserve: Rc<Cell<f32>>,
+    /// Left edge and width of the text column in the pane, set by the editor each frame.
+    pub(crate) column: Rc<Cell<(f32, f32)>>,
+    /// Top and height (window y) of each annotation's first painted line, from the last frame.
+    pub(crate) first_lines: Rc<RefCell<HashMap<String, (f32, f32)>>>,
 }
 
 impl EditorMargin {

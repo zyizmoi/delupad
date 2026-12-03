@@ -46,13 +46,23 @@ impl Workspace {
         Some((path, md))
     }
 
-    /// The margin column, when this note has a reader and the window is wide enough (or it was asked for).
+    /// The margin, laid over the editor's pane. Wide window: it sits beside the text column and
+    /// the editor centres the text and the margin as one composition (the margin's width is
+    /// reserved in the editor). Narrow window: hidden until the status is clicked, then a panel
+    /// over the right edge.
     pub(crate) fn render_margin(&self, window: &Window) -> Option<gpui::AnyElement> {
         use gpui::{IntoElement, ParentElement, Styled, div, px};
+        use crate::delu_theme::{self as delu, Token};
+        self.reader.reserve.set(0.);
         let m = self.reader.margin.clone()?;
         self.reader.path.as_ref()?;
         let w = f32::from(window.viewport_size().width) - if self.sidebar_open { self.sidebar_w(window) } else { 0. };
-        (w >= super::state::WIDE || self.reader.margin_open).then(|| div().flex_none().w(px(super::state::MARGIN_W)).h_full().child(m).into_any_element())
+        if w >= super::state::WIDE {
+            self.reader.reserve.set(super::state::RESERVE);
+            return Some(div().absolute().inset_0().child(m).into_any_element());
+        }
+        self.reader.margin_open.then(|| div().absolute().top_0().bottom_0().right_0().w(px(super::state::MARGIN_W + 16.))
+            .bg(delu::color(Token::Paper2)).border_l_1().border_color(delu::color(Token::Rule)).child(m).into_any_element())
     }
 
     /// The top bar's part: "Second reader \u{b7} status" and the Check me button.
@@ -62,13 +72,13 @@ impl Workspace {
         use crate::delu_theme::{self as delu, Token};
         if self.reader.path.is_none() || self.reader.bridge.is_none() { return vec![] }
         let wide = pane_w >= super::state::WIDE;
-        let status = self.reader.status_text();
+        let status = format!("\u{b7} {}", self.reader.status_text());
         let reading = self.reader.status == Status::Reading;
         let ink3 = delu::color(Token::Ink3);
         let status_el = div().id("reader-status").flex().items_center().gap(px(6.)).mr(px(12.)).whitespace_nowrap()
             .font_family(crate::theme::UI_FONT).text_size(px(13.)).line_height(px(20.))
             .child(div().font_weight(gpui::FontWeight::MEDIUM).text_color(delu::color(Token::Ink)).child("Second reader"))
-            .child(div().text_color(ink3).child(format!("\u{b7} {status}")))
+            .child(div().text_color(ink3).child(status))
             .when(!wide, |d| d.cursor_pointer().on_click(cx.listener(|w, _, _, cx| w.reader_toggle_margin(cx))));
         let check = div().id("reader-check").flex().items_center().gap(px(8.)).h(px(30.)).px(px(12.)).mr(px(8.)).rounded(px(6.))
             .border_1().border_color(delu::color(Token::HlEdge)).bg(delu::color(Token::Hl)).text_color(delu::color(Token::HlInk))
@@ -111,7 +121,9 @@ impl Workspace {
             let root = top.as_deref().and_then(|t| self.store.top_path(t));
             #[cfg(target_family = "wasm")]
             let root = None;
-            match Bridge::open(&notes, root, ReaderSettings::default()) {
+            // The mock has a lot to say about an essay: a few more notes per run than the default.
+            let settings = ReaderSettings { max_per_run: 6, ..ReaderSettings::default() };
+            match Bridge::open(&notes, root, settings) {
                 Ok(b) => { self.reader.bridge = Some(b); self.reader.error = None; }
                 Err(e) => { self.reader.bridge = None; self.reader.error = Some(e.to_string()); }
             }
@@ -133,6 +145,8 @@ impl Workspace {
     fn reader_attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(ed), true) = (self.editor.clone(), self.reader.path.is_some()) else { return };
         let ws = cx.entity().downgrade();
+        let reserve = self.reader.reserve.clone();
+        ed.update(cx, |e, _| e.margin.reserve = reserve);
         self.reader.margin = Some(cx.new(|cx| {
             cx.observe(&ed, |_, _, cx| cx.notify()).detach();
             super::margin::MarginView::new(ws, ed.clone())
@@ -303,7 +317,12 @@ impl Workspace {
     pub(crate) fn reader_select(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.reader.selected = id;
         if self.reader.replying != self.reader.selected { self.reader.replying = None; }
-        if self.reader.selected.is_some() { window.focus(&self.reader.focus, cx); }
+        if self.reader.selected.is_some() {
+            window.focus(&self.reader.focus, cx);
+        } else if let Some(ed) = &self.editor {
+            let f = ed.read(cx).focus.clone();
+            window.focus(&f, cx);
+        }
         self.reader_sync_marks(cx);
         self.reader_notify_margin(cx);
         cx.notify();
@@ -316,7 +335,8 @@ impl Workspace {
     }
 
     fn reader_notify_margin(&self, cx: &mut Context<Self>) {
-        if let Some(m) = &self.reader.margin { m.update(cx, |_, cx| cx.notify()); }
+        // Deferred: this runs from the margin's own key and click handlers, which hold it mutably.
+        if let Some(m) = self.reader.margin.clone() { cx.defer(move |cx| m.update(cx, |_, cx| cx.notify())); }
     }
 
     /// Rebuilds the cards from the stored annotations and puts the marks into the editor.
@@ -341,10 +361,24 @@ impl Workspace {
         let order = |c: &Card| anchors.get(&c.id).map_or((usize::MAX, 0), |(i, r)| (*i, r.start));
         cards.sort_by_key(order);
         self.reader.cards = cards;
+        // "read to ¶N": paragraphs are the plain text blocks, counted from the top
+        let last = self.reader.cards.iter().filter_map(|c| c.block).max_by_key(|b| texts.iter().position(|(id, _)| id == b));
+        self.reader.read_to = last.and_then(|b| self.reader_paragraph_number(b, cx));
         if self.reader.selected.as_ref().is_some_and(|s| !self.reader.cards.iter().any(|c| &c.id == s)) { self.reader.selected = None; }
         self.reader_sync_marks_with(&texts, &anchors, cx);
         self.reader_notify_margin(cx);
         cx.notify();
+    }
+
+    /// The 1-based number of paragraph block `id` among the note's plain text blocks.
+    fn reader_paragraph_number(&self, id: u64, cx: &gpui::App) -> Option<usize> {
+        let ed = self.editor.as_ref()?;
+        let (mut n, mut found) = (0, None);
+        ed.read(cx).core.doc.for_each_block(|b| {
+            if matches!(b.kind, BlockKind::Text) && !b.text.text.is_empty() { n += 1; }
+            if b.id.0 == id && found.is_none() { found = Some(n); }
+        });
+        found.filter(|n| *n > 0)
     }
 
     fn reader_block_texts(&self, cx: &gpui::App) -> Vec<(u64, String)> {
@@ -375,7 +409,8 @@ impl Workspace {
             let Some((block, _)) = texts.get(*i) else { continue };
             by_block.entry(*block).or_default().push(Mark { ann: c.id.clone(), range: r.clone(), kind: c.kind, quote: c.quote.clone() });
         }
-        ed.update(cx, |e, cx| { e.margin.by_block = by_block; e.margin.active = active; cx.notify(); });
+        let selected = self.reader.selected.clone();
+        ed.update(cx, |e, cx| { e.margin.by_block = by_block; e.margin.active = active; e.margin.selected = selected; cx.notify(); });
     }
 
     /// The reader's state as JSON, for the debug API and tests.
@@ -394,7 +429,7 @@ impl Workspace {
         })).collect();
         serde_json::json!({
             "note": self.reader.path, "status": if self.reader.status == Status::Reading { "reading" } else { "idle" },
-            "statusText": self.reader.status_text(), "error": self.reader.error, "notes": notes,
+            "statusText": self.reader.status_text(), "reserve": self.reader.reserve.get(), "error": self.reader.error, "notes": notes,
                         "undo": self.reader.undo.iter().map(|(i, _)| i.clone()).collect::<Vec<_>>(),
             "fewer": self.reader.fewer.map(|k| format!("{k:?}")), "marginOpen": self.reader.margin_open,
         })
