@@ -1577,6 +1577,7 @@ version = "0.2.1"
 dependencies = [
  "anyhow",
  "base64",
+ "delu-md",
  "dirs 7.0.0",
  "html5ever",
  "js-sys",
