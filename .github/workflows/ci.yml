@@ -57,12 +57,133 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --workspace --target wasm32-unknown-unknown
 
-  # app:
-  #   # Placeholder. app/ (the Quiet.md fork) builds separately and is not in the
-  #   # Cargo workspace yet. Enable this job once app/ has its build steps and
-  #   # app/DELU.md exists. GPUI needs Linux system packages, so add them here too.
-  #   name: app (placeholder)
-  #   runs-on: ubuntu-latest
-  #   steps:
-  #     - uses: actions/checkout@v6
-  #     - run: echo "app build goes here"
+  # The GPUI app in app/ (the Quiet.md fork) is a separate Cargo workspace with its own pinned
+  # toolchain, so these jobs run in app/ and compile it on each platform; the app is never launched.
+  # Caches are saved from main only, as in Quiet's CI: a full GPUI build is several GB.
+  # app/.github/workflows/ holds Quiet's own workflows; GitHub reads workflows only from the
+  # repository root, so those files never run.
+  app-linux:
+    name: app (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      # GPUI's Linux system packages, the same list as Quiet's CI.
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libfontconfig1-dev libfreetype6-dev libwayland-dev libx11-xcb-dev libvulkan-dev libssl-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build
+        working-directory: app
+        run: cargo build --locked
+      - name: Test fdl_core
+        working-directory: app
+        run: cargo test -p fdl_core --locked
+
+  app-windows:
+    name: app (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # build.rs runs the Windows SDK's rc.exe, so build inside a Visual Studio developer shell, as Quiet's CI does.
+      - name: Build
+        working-directory: app
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'Visual Studio C++ tools were not found' }
+          Import-Module "$vs/Common7/Tools/Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          & cargo build --locked
+          if ($LASTEXITCODE -ne 0) { throw 'Windows build failed' }
+
+  app-macos:
+    name: app (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      # The native build needs Xcode's Metal toolchain (app/DELU.md); newer Xcode ships it as a separate download.
+      - name: Metal toolchain
+        run: |
+          if ! xcrun --sdk macosx metal --version > /dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build
+        working-directory: app
+        run: cargo build --locked
+
+  app-web:
+    name: app (web)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      # build.sh is a zsh script; wasm-opt comes from binaryen.
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zsh binaryen
+      # Running cargo in app/ makes rustup install the toolchain pinned in app/rust-toolchain.toml.
+      - name: Pinned toolchain and wasm32 target
+        working-directory: app
+        run: |
+          cargo --version
+          rustup target add wasm32-unknown-unknown
+      # build.sh needs wasm-bindgen-cli at the version in app/Cargo.lock.
+      - name: Read wasm-bindgen version
+        id: wasm-bindgen
+        run: |
+          ver=$(grep -A1 '^name = "wasm-bindgen"$' app/Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p')
+          test -n "$ver" || { echo "wasm-bindgen is not in app/Cargo.lock" >&2; exit 1; }
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+      - name: Cache wasm-bindgen-cli
+        id: wasm-bindgen-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/wasm-bindgen-${{ steps.wasm-bindgen.outputs.version }}
+          key: wasm-bindgen-cli-${{ steps.wasm-bindgen.outputs.version }}
+      - name: Install wasm-bindgen-cli
+        if: steps.wasm-bindgen-cache.outputs.cache-hit != 'true'
+        working-directory: app
+        run: |
+          cargo install wasm-bindgen-cli --version "=${{ steps.wasm-bindgen.outputs.version }}" --locked \
+            --root "${{ runner.temp }}/wasm-bindgen-${{ steps.wasm-bindgen.outputs.version }}"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build the web demo
+        working-directory: app
+        env:
+          WASM_BINDGEN: ${{ runner.temp }}/wasm-bindgen-${{ steps.wasm-bindgen.outputs.version }}/bin/wasm-bindgen
+        run: |
+          "$WASM_BINDGEN" --version
+          wasm-opt --version
+          zsh web/build.sh "${{ runner.temp }}/delu-web"
+      - name: Upload the web build
+        uses: actions/upload-artifact@v7
+        with:
+          name: delu-web
+          path: ${{ runner.temp }}/delu-web
+          if-no-files-found: error
+          retention-days: 14
