@@ -24,9 +24,8 @@ const MAX_TOKENS: u32 = 1024;
 
 #[derive(Debug)]
 struct NoteState {
-    /// The key the model-side ledgers use: the note's path (stable before and after the
-    /// note gets its frontmatter id).
-    ai_id: NoteId,
+    /// The key this note's feedback is filed under. See [`note_key`].
+    key: NoteId,
     engine: ReaderEngine,
     tracker: BlockTracker,
 }
@@ -35,6 +34,15 @@ struct NoteState {
 struct AnnotationMeta {
     kind: Kind,
     fingerprint: String,
+}
+
+/// The key a note's feedback is filed under: its frontmatter id once it has one, else its
+/// path. The id survives renames, so the feedback does too.
+fn note_key<V: Vault, C: Clock, I: IdGen>(ws: &Workspace<V, C, I>, path: &VaultPath) -> NoteId {
+    match ws.note(path).and_then(|n| n.id.as_ref()) {
+        Some(id) => NoteId::new(id.as_str()),
+        None => NoteId::new(path.as_str()),
+    }
 }
 
 /// What happened when the author argued back.
@@ -117,7 +125,8 @@ impl<L: LlmClient> ReaderSession<L> {
         }
     }
 
-    /// Starts from a saved feedback ledger.
+    /// Starts from a saved feedback ledger. Feedback filed under a note's path (from before
+    /// the note had an id) moves to the id when the note is next opened or annotated.
     #[must_use]
     pub fn with_feedback(mut self, feedback: Feedback) -> Self {
         self.feedback = feedback;
@@ -158,9 +167,14 @@ impl<L: LlmClient> ReaderSession<L> {
     }
 
     /// True while `kind` is muted in the note (three dismissals in a row, for 7 days).
-    pub fn is_muted(&self, path: &VaultPath, kind: Kind, now: u64) -> bool {
-        self.feedback
-            .is_muted(&NoteId::new(path.as_str()), kind, now)
+    pub fn is_muted<V: Vault, C: Clock, I: IdGen>(
+        &self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        kind: Kind,
+        now: u64,
+    ) -> bool {
+        self.feedback.is_muted(&note_key(ws, path), kind, now)
     }
 
     /// The session id of the block at `index` in the latest parse of an open note.
@@ -185,15 +199,35 @@ impl<L: LlmClient> ReaderSession<L> {
             .ok_or_else(|| delu_core::Error::NoSuchNote(path.to_string()))?;
         let mut tracker = BlockTracker::default();
         tracker.sync(delu_md::parse(text).blocks(), None);
+        let key = note_key(ws, path);
         self.notes.insert(
             path.clone(),
             NoteState {
-                ai_id: NoteId::new(path.as_str()),
-                engine: ReaderEngine::new(NoteId::new(path.as_str()), self.settings.clone()),
+                engine: ReaderEngine::new(key.clone(), self.settings.clone()),
+                key,
                 tracker,
             },
         );
         Ok(())
+    }
+
+    /// Files the note's feedback under its current key. When the key has changed (the note
+    /// gained its frontmatter id), the note's feedback moves to the new key. Returns the key.
+    fn sync_key<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+    ) -> Result<NoteId, ReaderError> {
+        let key = note_key(ws, path);
+        let st = self
+            .notes
+            .get_mut(path)
+            .ok_or_else(|| ReaderError::NoteNotOpen(path.to_string()))?;
+        if st.key != key {
+            self.feedback.rekey_note(&st.key, &key);
+            st.key = key.clone();
+        }
+        Ok(key)
     }
 
     /// Stops tracking a note. A run still in flight for it is discarded when it finishes.
@@ -383,8 +417,11 @@ impl<L: LlmClient> ReaderSession<L> {
         &self,
         ws: &Workspace<V, C, I>,
         path: &VaultPath,
-        plan: delu_ai::RunPlan,
+        mut plan: delu_ai::RunPlan,
     ) -> PendingRun {
+        // The engine was made before the note may have had an id: file the run under the
+        // note's current key, which the post-processing checks against.
+        plan.note_id = note_key(ws, path);
         let mut snapshot = Vec::new();
         if let (Some(text), Some(st)) = (ws.text(path), self.notes.get(path)) {
             for (i, b) in delu_md::parse(text).blocks().iter().enumerate() {
@@ -446,7 +483,7 @@ impl<L: LlmClient> ReaderSession<L> {
     pub async fn finish<V: Vault, C: Clock, I: IdGen>(
         &mut self,
         ws: &mut Workspace<V, C, I>,
-        run: PendingRun,
+        mut run: PendingRun,
         result: Result<CompletionResponse, LlmError>,
         now: u64,
     ) -> Result<RunOutcome, ReaderError> {
@@ -460,6 +497,8 @@ impl<L: LlmClient> ReaderSession<L> {
         }
         // Edits the editor never reported still cancel the run here.
         self.sync(ws, &path, None, now)?;
+        // The reply is checked against the feedback as filed under the note's current key.
+        run.plan.note_id = self.sync_key(ws, &path)?;
         let run_id = run.plan.run_id;
         let Some(st) = self.notes.get_mut(&path) else {
             return Ok(RunOutcome::Discarded);
@@ -493,6 +532,8 @@ impl<L: LlmClient> ReaderSession<L> {
         // Minting the note id rewrites the frontmatter, which moves every offset: do it once,
         // then locate again.
         ws.ensure_note_id(&path).await?;
+        // The note has its id now: its feedback moves from the path to the id.
+        self.sync_key(ws, &path)?;
         let located = self.locate_all(ws, &path, &validated);
         let mut made: Vec<AnnotationId> = Vec::new();
         for (va, range) in validated.iter().zip(located) {
@@ -561,11 +602,7 @@ impl<L: LlmClient> ReaderSession<L> {
         );
         let kind = self.meta.get(id).map_or(kind, |m| m.kind);
         self.open_note(ws, path)?;
-        let key = self
-            .notes
-            .get(path)
-            .map(|st| st.ai_id.clone())
-            .ok_or_else(|| ReaderError::NoteNotOpen(path.to_string()))?;
+        let key = self.sync_key(ws, path)?;
         Ok((found, kind, fingerprint, key))
     }
 
