@@ -1,15 +1,15 @@
 /*
- * Quiet document theme: Feishu
+ * Delu Pad document theme: Delu
  *
  * Each property shows its current value. Save edits to see them immediately.
  * See docs/THEMES.md for selectors and properties.
  */
 
 :root {
-  --theme-name: "飞书";
-  --theme-name-en: "Feishu";
+  --theme-name: "Delu";
+  --theme-name-en: "Delu";
   --theme-author: "quiet.md";
-  --theme-description: "飞书文档的正文样式：16 / 26，标题 Medium，蓝色链接。";
+  --theme-description: "Delu Pad's default page: Newsreader prose at 20 / 31, Bricolage Grotesque headings, paper and ink with a pear highlighter.";
   /* Block rendering style: craft or feishu */
   --theme-base: feishu;
 
@@ -83,166 +83,166 @@
   --border-purple: #cdb2fa;
 
   /* Other document UI details (selection, hover, table tools, etc.) */
-  --token-text-caption: #646a73;
-  --token-text-placeholder: #8f959e;
-  --token-block-placeholder: #bbbfc4;
-  --token-text-disabled: #bbbfc4;
-  --token-text-code: #2b2f36;
-  --token-primary-500: #336df4;
-  --token-primary-fill-1: #f0f4ff;
-  --token-bg-overlay: #f5f6f7;
-  --token-line-divider: #1f232926;
-  --token-line-border: #dee0e3;
-  --token-fill-hover: #1f232914;
-  --token-fill-hover-strong: #1f23291a;
-  --token-fill-pressed: #1f23291f;
-  --token-fill-turninto-active: #e0e9ff;
+  --token-text-caption: #66615a;
+  --token-text-placeholder: #66615a;
+  --token-block-placeholder: #1c171247;
+  --token-text-disabled: #9c9890;
+  --token-text-code: #443f39;
+  --token-primary-500: #ede94e;
+  --token-primary-fill-1: #f9f7d9;
+  --token-bg-overlay: #f1eee7;
+  --token-line-divider: #dedad2;
+  --token-line-border: #dedad2;
+  --token-fill-hover: #e7e3dab3;
+  --token-fill-hover-strong: #e7e3da;
+  --token-fill-pressed: #dedad2;
+  --token-fill-turninto-active: #f6f2a8;
   --token-block-hover: #1456f01a;
   --token-block-selected: #1456f02e;
-  --token-handle-active: #eff0f1;
-  --token-size-cell: #f2f3f5;
-  --token-size-cell-border: #eff0f1;
-  --token-size-cell-active: #94b4ff;
-  --token-size-cell-disabled: #e0e9ff;
+  --token-handle-active: #e7e3da;
+  --token-size-cell: #f1eee7;
+  --token-size-cell-border: #f1eee7;
+  --token-size-cell-active: #efe960;
+  --token-size-cell-disabled: #f6f2a8;
   --token-swatch-border: #1f232914;
   --token-block-bg-area: #646a730d;
   --token-shadow: #1f23291a;
-  --token-code-hover-ring: #c2d4ff;
-  --token-pinned: #10a893;
-  --token-table-bar-hover: #dee0e3;
+  --token-code-hover-ring: #f3ec76;
+  --token-pinned: #c9c510;
+  --token-table-bar-hover: #dedad2;
   --token-table-bar-selected: #c5d3fb;
   --token-danger-bar: #ff7570;
   --token-danger-cell: #fef0f0;
   --token-danger: #f54a45;
-  --token-sidebar-text: #1f2225d9;
-  --token-sidebar-hover: #0000000b;
-  --token-sidebar-selected: #00000012;
-  --token-sidebar-section: #333739;
-  --token-button-border: #00000013;
-  --token-code-gutter-line: #e8e8e8;
-  --token-caption: #7e8287;
-  --token-menu-highlight: #3a85f7;
-  --token-popover-bg: #fafafa;
+  --token-sidebar-text: #1c1712;
+  --token-sidebar-hover: #e7e3da99;
+  --token-sidebar-selected: #e7e3da;
+  --token-sidebar-section: #66615a;
+  --token-button-border: #c2bdb4;
+  --token-code-gutter-line: #dedad2;
+  --token-caption: #66615a;
+  --token-menu-highlight: #ede94e;
+  --token-popover-bg: #fdfcf8;
 }
 
 .page {
-  background-color: #ffffff;
-  color: #1f2329;
-  font-family: system-ui;
-  font-size: 16px;
-  line-height: 26px;
-  max-width: 820px;
-  caret-color: #1f2329;
+  background-color: #f9f6f1;
+  color: #1c1712;
+  font-family: Newsreader;
+  font-size: 20px;
+  line-height: 31px;
+  max-width: 620px;
+  caret-color: #1c1712;
 }
 
 ::selection {
-  background-color: #1456f02e;
+  background-color: #f3ec76;
 }
 
 p {
-  margin-bottom: 8px;
+  margin-bottom: 14px;
 }
 
 .title {
   font-family: system-ui;
   font-size: 34px;
   line-height: 55.25px;
-  font-weight: 500;
+  font-weight: 750;
   color: inherit;
 }
 
 h1 {
   font-family: system-ui;
-  font-size: 26px;
-  line-height: 36.4px;
-  font-weight: 500;
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: 650;
   color: inherit;
-  margin-top: 26px;
+  margin-top: 36px;
   margin-bottom: 10px;
 }
 
 h2 {
   font-family: system-ui;
-  font-size: 22px;
-  line-height: 30.8px;
-  font-weight: 500;
+  font-size: 24px;
+  line-height: 30px;
+  font-weight: 650;
   color: inherit;
-  margin-top: 22px;
+  margin-top: 32px;
   margin-bottom: 8px;
 }
 
 h3 {
   font-family: system-ui;
   font-size: 20px;
-  line-height: 28px;
-  font-weight: 500;
+  line-height: 27px;
+  font-weight: 650;
   color: inherit;
-  margin-top: 20px;
-  margin-bottom: 8px;
+  margin-top: 24px;
+  margin-bottom: 6px;
 }
 
 h4 {
   font-family: system-ui;
   font-size: 18px;
-  line-height: 25.2px;
-  font-weight: 500;
+  line-height: 25px;
+  font-weight: 650;
   color: inherit;
-  margin-top: 18px;
-  margin-bottom: 8px;
+  margin-top: 20px;
+  margin-bottom: 6px;
 }
 
 h5 {
   font-family: system-ui;
   font-size: 16px;
-  line-height: 26px;
-  font-weight: 500;
+  line-height: 23px;
+  font-weight: 650;
   color: inherit;
-  margin-top: 18px;
-  margin-bottom: 8px;
+  margin-top: 16px;
+  margin-bottom: 4px;
 }
 
 h6 {
   font-family: system-ui;
   font-size: 16px;
-  line-height: 26px;
-  font-weight: 500;
+  line-height: 23px;
+  font-weight: 650;
   color: inherit;
-  margin-top: 16px;
-  margin-bottom: 8px;
+  margin-top: 14px;
+  margin-bottom: 4px;
 }
 
 h7 {
   font-family: system-ui;
   font-size: 16px;
-  line-height: 26px;
-  font-weight: 500;
+  line-height: 23px;
+  font-weight: 650;
   color: inherit;
-  margin-top: 16px;
-  margin-bottom: 8px;
+  margin-top: 14px;
+  margin-bottom: 4px;
 }
 
 h8 {
   font-family: system-ui;
   font-size: 16px;
-  line-height: 26px;
-  font-weight: 500;
+  line-height: 23px;
+  font-weight: 650;
   color: inherit;
-  margin-top: 16px;
-  margin-bottom: 8px;
+  margin-top: 14px;
+  margin-bottom: 4px;
 }
 
 h9 {
   font-family: system-ui;
   font-size: 16px;
-  line-height: 26px;
-  font-weight: 500;
+  line-height: 23px;
+  font-weight: 650;
   color: inherit;
-  margin-top: 16px;
-  margin-bottom: 8px;
+  margin-top: 14px;
+  margin-bottom: 4px;
 }
 
 strong {
-  font-weight: 700;
+  font-weight: 600;
   color: inherit;
 }
 
@@ -251,19 +251,19 @@ em {
 }
 
 a {
-  color: #336df4;
+  color: #545000;
   text-decoration: none;
   text-decoration-color: inherit;
 }
 
 a:hover {
-  color: #245bdb;
+  color: #1c1712;
 }
 
 code {
   color: inherit;
-  background-color: #f5f6f7;
-  border-color: #dee0e3;
+  background-color: #f1eee7;
+  border-color: #dedad2;
   border-radius: 4px;
   padding-left: 2px;
 }
@@ -272,23 +272,23 @@ pre {
   font-family: Menlo;
   font-size: 14px;
   line-height: 22px;
-  color: #2b2f36;
-  background-color: #f5f6f7;
-  border-color: #dee0e3;
+  color: #443f39;
+  background-color: #f1eee7;
+  border-color: #dedad2;
   border-radius: 8px;
 }
 
 .line-numbers {
   display: block;
-  color: #646a73;
-  background-color: #f8f8f8;
+  color: #66615a;
+  background-color: #f1eee7;
 }
 
 blockquote {
   border-left-width: 2px;
-  border-left-color: #bbbfc4;
+  border-left-color: #c2bdb4;
   padding-left: 14px;
-  color: #646a73;
+  color: #66615a;
   font-style: normal;
 }
 
@@ -297,21 +297,21 @@ ul {
 }
 
 ul li::marker {
-  color: #1456f0;
+  color: #c9c510;
 }
 
 ol li::marker {
-  color: #1456f0;
+  color: #c9c510;
 }
 
 .task {
   width: 16px;
   border-radius: 4px;
-  border-color: #1f2329;
+  border-color: #1c1712;
 }
 
 .task:checked {
-  color: #336df4;
+  color: #ede94e;
 }
 
 .task-done {
@@ -322,18 +322,18 @@ ol li::marker {
 hr {
   border-top-style: solid;
   border-top-width: 1px;
-  border-top-color: #1f232926;
+  border-top-color: #dedad2;
 }
 
 table {
   font-size: 14px;
   line-height: 22px;
-  border-color: #00000017;
+  border-color: #dedad2;
   border-radius: 0px;
 }
 
 th {
-  background-color: #f2f3f5;
+  background-color: #f1eee7;
 }
 
 .callout {
