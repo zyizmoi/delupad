@@ -1,6 +1,6 @@
 //! A deterministic, offline stand-in for a real model.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::client::{CompletionRequest, CompletionResponse, LlmClient, LlmError, LlmFuture, Usage};
@@ -142,11 +142,12 @@ fn heuristic_reply(req: &CompletionRequest) -> Result<String, LlmError> {
     }
 
     let mut annotations = Vec::new();
+    let mut spread = Spread::default();
     for r in &reviews {
         let Some(id) = r.attr("block_id") else {
             continue;
         };
-        if let Some((quote, hit)) = analyse(&r.body, &earlier, &is_on) {
+        for (quote, hit) in analyse(&r.body, &earlier, &is_on, &mut spread) {
             annotations.push(AiAnnotation {
                 block_id: BlockId::new(id),
                 quote,
@@ -216,25 +217,179 @@ fn quote_of(sentence: &str) -> String {
         .to_owned()
 }
 
+/// What the mock has said so far in one reply: the quotes taken, so no sentence is flagged twice.
+#[derive(Default)]
+struct Spread {
+    quotes: BTreeSet<String>,
+}
+
+/// Annotations kept per block by the mock (the run's own limits trim further).
+const PER_BLOCK: usize = 2;
+
+fn hit(
+    kind: Kind,
+    severity: Severity,
+    title: &'static str,
+    body: &'static str,
+    question: &'static str,
+) -> Hit {
+    Hit {
+        kind,
+        fallacy: None,
+        severity,
+        confidence: Confidence::Medium,
+        title,
+        body,
+        question,
+        sources: vec![],
+    }
+}
+
+fn fallacy(
+    name: FallacyName,
+    title: &'static str,
+    body: &'static str,
+    question: &'static str,
+) -> Hit {
+    Hit {
+        fallacy: Some(name),
+        ..hit(Kind::Fallacy, Severity::Moderate, title, body, question)
+    }
+}
+
+/// Every reading of one sentence, most telling first. A sentence may read several ways; the
+/// caller picks the kind used least so far.
 // Reason: a flat, ordered rule table reads best as one function.
 #[allow(clippy::too_many_lines)]
+fn readings(lower: &str, toks: &[String]) -> Vec<Hit> {
+    let has = |w: &str| toks.iter().any(|t| t == w);
+    let mut out = Vec::new();
+    if ["just want to", "only care about", "only want"]
+        .iter()
+        .any(|p| lower.contains(p))
+    {
+        out.push(fallacy(
+            FallacyName::AdHominem,
+            "Motive is not an argument",
+            "The sentence explains the view by what its holders want or are like. Their motive does not make the underlying claim false.",
+            "What is the argument itself, apart from who makes it?",
+        ));
+    }
+    if ["everyone", "nobody", "always", "never"]
+        .iter()
+        .any(|w| has(w))
+    {
+        out.push(fallacy(
+            FallacyName::HastyGeneralisation,
+            "Sweeping claim, few cases",
+            "A universal word covers every case, but the support seems to come from a few. One counterexample would break it.",
+            "What is the strongest case that does not fit?",
+        ));
+    }
+    if ["obviously", "clearly", "of course"]
+        .iter()
+        .any(|p| lower.contains(p))
+    {
+        out.push(hit(
+            Kind::Question,
+            Severity::Minor,
+            "Obvious to whom?",
+            "The sentence signals that no support is needed, which is where support is often missing.",
+            "What evidence would you point to for this?",
+        ));
+        out.push(hit(
+            Kind::EvidenceGap,
+            Severity::Minor,
+            "Where is the evidence?",
+            "The claim is presented as settled, but nothing here lets a reader check it.",
+            "Which source or example would you cite?",
+        ));
+    }
+    if lower.contains("evidence") {
+        out.push(hit(
+            Kind::EvidenceGap,
+            Severity::Minor,
+            "Evidence, but not shown",
+            "The sentence points at evidence without giving any. A reader cannot weigh what is only gestured at.",
+            "Which single piece of evidence is the strongest?",
+        ));
+    }
+    if has("will") {
+        out.push(hit(
+            Kind::Counterpoint,
+            Severity::Minor,
+            "Certainty about the future",
+            "A forecast stated as fact leaves out what could go differently. Someone who expects the opposite outcome would point to those factors.",
+            "What would change your prediction?",
+        ));
+        out.push(hit(
+            Kind::Assumption,
+            Severity::Minor,
+            "Assumes the market behaves",
+            "The forecast holds only if everyone involved responds the way this expects.",
+            "What if they do not?",
+        ));
+    }
+    if has("must") || lower.contains("has to") {
+        out.push(hit(
+            Kind::Steelman,
+            Severity::Minor,
+            "Strongest case against this",
+            "Strongest opposing case, not a verdict: a thoughtful opponent would deny the necessity and say other routes reach the same goal.",
+            "What would you say to someone who rejects the requirement?",
+        ));
+        out.push(hit(
+            Kind::Counterpoint,
+            Severity::Minor,
+            "Is it a requirement?",
+            "\"Must\" closes the discussion. A reader who has seen it done another way will stop here.",
+            "What happens if it is not done?",
+        ));
+    }
+    if lower.contains("most important") || lower.contains("the best") || lower.contains("the worst")
+    {
+        out.push(hit(
+            Kind::Assumption,
+            Severity::Minor,
+            "Compared to what?",
+            "A superlative needs a list. The sentence ranks this above the alternatives without naming them.",
+            "Which alternatives did you weigh?",
+        ));
+    }
+    if ["everyone", "nobody", "always", "never", "all"]
+        .iter()
+        .any(|w| has(w))
+    {
+        out.push(hit(
+            Kind::Assumption,
+            Severity::Minor,
+            "Assumes no exceptions",
+            "This holds only if there are no exceptions across the whole group.",
+            "Where might it fail?",
+        ));
+    }
+    out
+}
+
 fn analyse(
     text: &str,
     earlier: &[EarlierSentence],
     is_on: &dyn Fn(Kind) -> bool,
-) -> Option<(String, Hit)> {
+    spread: &mut Spread,
+) -> Vec<(String, Hit)> {
     let sents: Vec<(&str, String, Vec<String>)> = sentences(text)
         .into_iter()
         .filter_map(|(a, z)| text.get(a..z))
         .filter(|s| s.split_whitespace().count() >= 4)
         .map(|s| (s, s.to_lowercase(), tokens(s)))
         .collect();
+    let mut kept: Vec<(String, Hit)> = Vec::new();
 
     if is_on(Kind::Contradiction) {
-        for (s, _, toks) in &sents {
+        'found: for (s, _, toks) in &sents {
             for e in earlier {
                 if contradicts(toks, &tokens(&e.text)) {
-                    return Some((
+                    kept.push((
                         quote_of(s),
                         Hit {
                             kind: Kind::Contradiction,
@@ -251,124 +406,37 @@ fn analyse(
                             }],
                         },
                     ));
+                    break 'found;
                 }
             }
         }
     }
-    if is_on(Kind::Fallacy) {
-        for (s, lower, _) in &sents {
-            if ["just want to", "only care about", "people who"]
-                .iter()
-                .any(|p| lower.contains(p))
-            {
-                return Some((
-                    quote_of(s),
-                    Hit {
-                        kind: Kind::Fallacy,
-                        fallacy: Some(FallacyName::AdHominem),
-                        severity: Severity::Moderate,
-                        confidence: Confidence::Medium,
-                        title: "Motive is not an argument",
-                        body: "The sentence explains the view by what its holders want or are like. Their motive does not make the underlying claim false.",
-                        question: "What is the argument itself, apart from who makes it?",
-                        sources: vec![],
-                    },
-                ));
-            }
+
+    // One reading per sentence: within a block, the kind used least so far.
+    let mut here: BTreeMap<Kind, usize> = BTreeMap::new();
+    let mut picks: Vec<(usize, usize, String, Hit)> = Vec::new();
+    for (i, (s, lower, toks)) in sents.iter().enumerate() {
+        let quote = quote_of(s);
+        if spread.quotes.contains(&quote) || kept.iter().any(|(q, _)| *q == quote) {
+            continue;
+        }
+        let best = readings(lower, toks)
+            .into_iter()
+            .filter(|h| is_on(h.kind))
+            .enumerate()
+            .min_by_key(|(n, h)| (here.get(&h.kind).copied().unwrap_or(0), *n));
+        if let Some((_, h)) = best {
+            let used = here.entry(h.kind).or_insert(0);
+            picks.push((*used, i, quote, h));
+            *used += 1;
         }
     }
-    for (s, _, toks) in &sents {
-        let has = |w: &str| toks.iter().any(|t| t == w);
-        let strong = ["everyone", "nobody", "always", "never"]
-            .iter()
-            .any(|w| has(w));
-        if strong && is_on(Kind::Fallacy) {
-            return Some((
-                quote_of(s),
-                Hit {
-                    kind: Kind::Fallacy,
-                    fallacy: Some(FallacyName::HastyGeneralisation),
-                    severity: Severity::Moderate,
-                    confidence: Confidence::Medium,
-                    title: "Sweeping claim, few cases",
-                    body: "A universal word covers every case, but the support seems to come from a few. One counterexample would break it.",
-                    question: "What is the strongest case that does not fit?",
-                    sources: vec![],
-                },
-            ));
-        }
-        if (strong || has("all")) && is_on(Kind::Assumption) {
-            return Some((
-                quote_of(s),
-                Hit {
-                    kind: Kind::Assumption,
-                    fallacy: None,
-                    severity: Severity::Minor,
-                    confidence: Confidence::Medium,
-                    title: "Assumes no exceptions",
-                    body: "This holds only if there are no exceptions across the whole group.",
-                    question: "Where might it fail?",
-                    sources: vec![],
-                },
-            ));
-        }
-    }
-    if is_on(Kind::Question) {
-        for (s, lower, _) in &sents {
-            if ["obviously", "clearly", "of course"]
-                .iter()
-                .any(|p| lower.contains(p))
-            {
-                return Some((
-                    quote_of(s),
-                    Hit {
-                        kind: Kind::Question,
-                        fallacy: None,
-                        severity: Severity::Minor,
-                        confidence: Confidence::Medium,
-                        title: "Obvious to whom?",
-                        body: "The sentence signals that no support is needed, which is where support is often missing.",
-                        question: "What evidence would you point to for this?",
-                        sources: vec![],
-                    },
-                ));
-            }
-        }
-    }
-    for (s, _, toks) in &sents {
-        let has = |w: &str| toks.iter().any(|t| t == w);
-        if has("will") && is_on(Kind::Counterpoint) {
-            return Some((
-                quote_of(s),
-                Hit {
-                    kind: Kind::Counterpoint,
-                    fallacy: None,
-                    severity: Severity::Minor,
-                    confidence: Confidence::Medium,
-                    title: "Certainty about the future",
-                    body: "A forecast stated as fact leaves out what could go differently. Someone who expects the opposite outcome would point to those factors.",
-                    question: "What would change your prediction?",
-                    sources: vec![],
-                },
-            ));
-        }
-        if has("must") && is_on(Kind::Steelman) {
-            return Some((
-                quote_of(s),
-                Hit {
-                    kind: Kind::Steelman,
-                    fallacy: None,
-                    severity: Severity::Minor,
-                    confidence: Confidence::Medium,
-                    title: "Strongest case against this",
-                    body: "Strongest opposing case, not a verdict: a thoughtful opponent would deny the necessity and say other routes reach the same goal.",
-                    question: "What would you say to someone who rejects the requirement?",
-                    sources: vec![],
-                },
-            ));
-        }
-    }
-    None
+    picks.sort_by_key(|(used, i, _, _)| (*used, *i));
+    picks.truncate(PER_BLOCK.saturating_sub(kept.len()));
+    picks.sort_by_key(|(_, i, _, _)| *i);
+    kept.extend(picks.into_iter().map(|(_, _, q, h)| (q, h)));
+    spread.quotes.extend(kept.iter().map(|(q, _)| q.clone()));
+    kept
 }
 
 #[cfg(test)]
@@ -507,6 +575,73 @@ mod tests {
         ));
         assert_eq!(r.annotations.len(), 2);
         assert!(!r.nothing_to_flag);
+    }
+
+    const CITIES: [&str; 5] = [
+        "Everyone hates sitting in traffic, and nobody has ever defended a parking lot in a town square, so cities should stop pretending that cars belong downtown. The evidence is all around us, and any honest walk through an old centre shows it.",
+        "Obviously the real cost of free parking is paid by people who never drive. Rents carry it, menu prices carry it, and the rest of us carry it without being asked, which is why this is the most important fix a council can make this decade.",
+        "Once the mandates are gone the market will deliver streets full of cafes, bikes and trees within five years. Prices will settle, developers will build what people actually want, and the traffic that remains will move faster than it does now.",
+        "Of course the opposition has a motive. People who drive everywhere only care about their own free spot at the kerb, and they just want to protect it while pretending to speak for the neighbourhood.",
+        "A city that wants to grow must keep its centre walkable. Transit has to arrive every ten minutes, or nobody will give up the car, and no amount of paint on the road will change that.",
+    ];
+
+    fn cities() -> CritiqueResponse {
+        let review = CITIES
+            .iter()
+            .enumerate()
+            .map(|(i, t)| BlockText::new(format!("b{i}"), *t))
+            .collect();
+        ask(&input(review, vec![]))
+    }
+
+    #[test]
+    fn a_long_essay_gets_a_mix_of_kinds() {
+        let r = cities();
+        let kinds: BTreeSet<Kind> = r.annotations.iter().map(|a| a.kind).collect();
+        assert!(kinds.len() >= 4, "{kinds:?}");
+        assert!(kinds.contains(&Kind::Fallacy) && kinds.contains(&Kind::Counterpoint));
+        assert!(kinds.contains(&Kind::Question) || kinds.contains(&Kind::EvidenceGap));
+        // not all fallacies
+        let fallacies = r
+            .annotations
+            .iter()
+            .filter(|a| a.kind == Kind::Fallacy)
+            .count();
+        assert!(
+            fallacies * 2 <= r.annotations.len(),
+            "{fallacies} of {}",
+            r.annotations.len()
+        );
+        // the motive sentence is the ad hominem one
+        let motive = r
+            .annotations
+            .iter()
+            .find(|a| a.fallacy_name == Some(FallacyName::AdHominem))
+            .unwrap();
+        assert!(
+            motive
+                .quote
+                .starts_with("People who drive everywhere only care about")
+        );
+    }
+
+    #[test]
+    fn quotes_are_verbatim_and_never_repeat() {
+        let r = cities();
+        let quotes: BTreeSet<&str> = r.annotations.iter().map(|a| a.quote.as_str()).collect();
+        assert_eq!(quotes.len(), r.annotations.len());
+        for (a, block) in r.annotations.iter().map(|a| (a, a.block_id.as_str())) {
+            let i: usize = block.trim_start_matches('b').parse().unwrap();
+            assert!(CITIES[i].contains(a.quote.as_str()), "{}", a.quote);
+        }
+        assert!(r.annotations.len() <= CITIES.len() * PER_BLOCK);
+    }
+
+    #[test]
+    fn repeated_kinds_give_way_to_other_readings() {
+        let r = one("Everyone agrees with it completely. Nobody ever disagrees with it either.");
+        assert_eq!(r.annotations[0].kind, Kind::Fallacy);
+        assert_eq!(r.annotations[1].kind, Kind::Assumption);
     }
 
     #[test]
