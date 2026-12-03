@@ -482,6 +482,7 @@ pub struct FolderPage {
     grid_scrollbar: Rc<crate::design::ScrollBar>,
     list_scrollbar: Rc<crate::design::ScrollBar>,
     /// The 搜索 dialog's results (`search.rs`).
+    #[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
     pub(crate) search_scrollbar: Rc<crate::design::ScrollBar>,
     sort: PageSort,
     sort_dir: SortDir,
