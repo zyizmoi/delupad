@@ -6,7 +6,6 @@
 pub(crate) const APP_ID: &str = "com.s1dashu.quietmd";
 
 mod app;
-mod agent_connect;
 #[cfg(unix)]
 mod big_alloc;
 mod board;
@@ -114,7 +113,9 @@ mod ui;
 mod delu;
 mod delu_fonts;
 mod delu_theme;
+mod delu_palette;
 mod delu_reader;
+mod delu_settings;
 mod update;
 mod usage;
 #[cfg(target_family = "wasm")]
