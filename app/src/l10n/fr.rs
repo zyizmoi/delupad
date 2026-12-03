@@ -604,8 +604,6 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("克制：切换即时，只有拖拽带动画。丰富：展开收起、选中和悬停也带动画。", "Sobre : les changements sont instantanés, seul le glissement est animé. Riche : le déploiement, la sélection et le survol sont aussi animés."),
     ("克制", "Sobre"),
     ("丰富", "Riche"),
-    ("窗口背景", "Arrière-plan de la fenêtre"),
-    ("默认让侧栏透出桌面的毛玻璃。开启后整个窗口不透明，背景里动的东西不会透进来。", "Par défaut, la barre latérale laisse voir le bureau à travers un verre dépoli. Activez cette option pour une fenêtre entièrement opaque."),
     ("界面字号", "Taille de l’interface"),
     ("正文字号", "Taille du texte"),
     ("特大", "Très grande"),
