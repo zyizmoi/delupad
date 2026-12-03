@@ -27,7 +27,7 @@ pub(crate) enum ImportKind { Markdown, Folder, SiYuan, DocxXml, Csv }
 
 /// What a 导入 row does: a kind of file to pick, or the 从其他应用导入… panel.
 #[derive(Clone, Copy)]
-pub(crate) enum ImportPick { Kind(ImportKind), Apps }
+pub(crate) enum ImportPick { Kind(ImportKind), Apps, #[cfg(target_family = "wasm")] Storage(crate::web::storage::Action) }
 
 /// The 导入 rows, in order: id, glyph, label, a second line, what it does.
 pub(crate) fn import_list() -> Vec<(&'static str, &'static str, &'static str, Option<&'static str>, ImportPick)> {
@@ -43,6 +43,9 @@ pub(crate) fn import_list() -> Vec<(&'static str, &'static str, &'static str, Op
     ];
     // Delu Pad is Markdown-only: see crate::delu.
     list.retain(|(id, ..)| match *id { "import-xml" => crate::delu::XML_DOCS, "import-csv" => crate::delu::DATABASES, _ => true });
+    // The web build edits a real folder where the browser can pick one (Chromium).
+    #[cfg(target_family = "wasm")]
+    list.extend(crate::web::storage::actions().into_iter().map(|a| (a.id(), "folder", a.label(), Some(a.hint()), ImportPick::Storage(a))));
     list
 }
 
@@ -822,7 +825,8 @@ impl Workspace {
     /// What a 导入 row does, into `parent` (from a click or the keyboard).
     pub(crate) fn run_import(&mut self, pick: ImportPick, parent: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.create_menu = None;
-        match pick { ImportPick::Kind(kind) => self.open_import_kind(kind, parent, window, cx), ImportPick::Apps => self.open_import_apps(parent, window, cx) }
+        match pick { ImportPick::Kind(kind) => self.open_import_kind(kind, parent, window, cx), ImportPick::Apps => self.open_import_apps(parent, window, cx),
+            #[cfg(target_family = "wasm")] ImportPick::Storage(a) => crate::web::storage::run(a) }
     }
 
     /// 导入文件夹: pick a folder; it lands at the top of 我的文档 as a folder,

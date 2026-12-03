@@ -42,5 +42,6 @@ pub mod table;
 pub mod time;
 pub mod versions;
 pub mod vfs;
+pub mod vfs_journal;
 pub mod whiteboard;
 pub mod top_folders;
