@@ -1,1 +1,27 @@
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
 //! Markdown blocks with byte ranges, splice-only edits, wikilinks, tags, frontmatter.
+//!
+//! The note text is never rewritten: every edit replaces, inserts or removes whole byte
+//! ranges and leaves every other byte exactly as it was (line endings included).
+//!
+//! ```
+//! let src = "# Title\n\nHello [[world]] #greeting\n";
+//! let doc = delu_md::parse(src);
+//! assert_eq!(doc.blocks().len(), 2);
+//! let edited = doc.replace_block(src, 1, "Hello there")?;
+//! assert_eq!(edited, "# Title\n\nHello there\n");
+//! # Ok::<(), delu_md::MdError>(())
+//! ```
+
+mod blocks;
+mod error;
+mod frontmatter;
+mod links;
+mod text;
+
+pub use blocks::{Block, BlockId, BlockKind, Document, ListItem, parse};
+pub use error::MdError;
+pub use frontmatter::{Frontmatter, frontmatter_get, frontmatter_set};
+pub use links::{LinkKind, Tag, WikiLink, links, tags};
+pub use text::{title, word_count};
