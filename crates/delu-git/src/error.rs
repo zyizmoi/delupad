@@ -1,0 +1,73 @@
+//! Crate error type.
+
+use git2::{ErrorClass, ErrorCode};
+
+/// Why a sync step failed.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// A git operation failed in a way that has no more specific case.
+    #[error("git: {0}")]
+    Git(git2::Error),
+    /// The remote refused the credentials, or there were none.
+    #[error("the remote refused the sign-in")]
+    Auth,
+    /// The remote could not be reached.
+    #[error("could not reach the remote: {0}")]
+    Network(String),
+    /// No remote has been set with [`GitVault::set_remote`](crate::GitVault::set_remote).
+    #[error("no remote is set")]
+    NoRemote,
+    /// Someone else pushed while we were syncing, three times in a row.
+    #[error("the remote kept changing while syncing")]
+    Rejected,
+    /// A file changed on disk while the merge was written. Nothing was lost; try again.
+    #[error("files changed while syncing")]
+    Busy,
+    /// A path in the repository is not valid UTF-8, so it cannot be a vault path.
+    #[error("a file name is not valid UTF-8: {0}")]
+    Path(String),
+    /// The credentials could not be read from the secret store.
+    #[error("cannot read credentials: {0}")]
+    Secret(#[from] delu_ports::PortError),
+    /// Annotation logs could not be merged.
+    #[error("cannot merge annotation logs: {0}")]
+    Merge(#[from] delu_sync::Error),
+    /// The remote address is empty or has no host.
+    #[error("not a usable remote address: {0:?}")]
+    BadRemote(String),
+}
+
+impl From<git2::Error> for Error {
+    fn from(e: git2::Error) -> Self {
+        match (e.code(), e.class()) {
+            (ErrorCode::Auth | ErrorCode::Certificate, _) => Self::Auth,
+            (ErrorCode::NotFastForward, _) => Self::Rejected,
+            (ErrorCode::Conflict | ErrorCode::Locked, _) => Self::Busy,
+            (_, ErrorClass::Net | ErrorClass::Http | ErrorClass::Ssl | ErrorClass::Ssh) => {
+                Self::Network(e.message().to_owned())
+            }
+            _ => Self::Git(e),
+        }
+    }
+}
+
+impl Error {
+    /// A sentence for the person using the app. It never uses git terms.
+    ///
+    /// ```
+    /// assert_eq!(delu_git::Error::Auth.user_message(), "Sign-in was refused. Check your access token.");
+    /// ```
+    pub fn user_message(&self) -> &'static str {
+        match self {
+            Self::Auth => "Sign-in was refused. Check your access token.",
+            Self::Network(_) => "Could not reach the sync server. Your notes are safe here.",
+            Self::NoRemote | Self::BadRemote(_) => "Sync is not set up yet.",
+            Self::Rejected | Self::Busy => "Your notes changed while syncing. Trying again later.",
+            Self::Secret(_) => "Could not read the saved sign-in details.",
+            Self::Path(_) | Self::Merge(_) | Self::Git(_) => {
+                "Sync stopped because of a problem. Your notes are safe here."
+            }
+        }
+    }
+}
