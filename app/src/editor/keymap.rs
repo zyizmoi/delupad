@@ -139,7 +139,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-backspace", DeleteToLineStart, c),
         KeyBinding::new("enter", Enter, c),
         KeyBinding::new("shift-enter", SoftBreak, c),
-        KeyBinding::new("cmd-enter", ToggleTodo, c),
+        // ⌘↵ is Check me (the second reader, src/delu_reader/); the to-do toggle moved to ⌘⇧↵.
+        KeyBinding::new("cmd-shift-enter", ToggleTodo, c),
+        KeyBinding::new("cmd-enter", crate::delu_reader::CheckMe, c),
         KeyBinding::new("tab", Tab, c),
         KeyBinding::new("shift-tab", ShiftTab, c),
         KeyBinding::new("cmd-x", Cut, c),

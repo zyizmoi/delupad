@@ -274,6 +274,9 @@ impl R<'_> {
             line_select: visual && self.ed.vim.is_visual_line(),
             highlight: None,
             found: if self.ghost { vec![] } else { self.ed.find_hits(id) },
+            marks: if self.ghost { vec![] } else { self.ed.margin.marks(id.0) },
+            mark_active: self.ed.margin.active.clone(),
+            mark_sink: Some(self.ed.margin.painted.clone()),
             eq_counter: self.eqnos.get(&id).copied().unwrap_or(0),
             button_edit: if self.ghost { None } else { self.ed.button_preview(id) },
             scroll: None,
@@ -1690,7 +1693,9 @@ impl Editor {
             window.request_animation_frame();
         }
         self.cache.borrow_mut().clear();
+        if !self.block_bounds.borrow().is_empty() { *self.margin.last_bounds.borrow_mut() = self.block_bounds.borrow().clone(); }
         self.block_bounds.borrow_mut().clear();
+        self.margin.painted.borrow_mut().clear();
         self.rendered_top.set(None);
         self.tables.geo.borrow_mut().clear();
         self.tables.stuck.borrow_mut().clear();
