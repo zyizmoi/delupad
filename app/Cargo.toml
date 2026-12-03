@@ -67,6 +67,16 @@ vello_cpu = { version = "=0.3.0", default-features = false, features = ["std", "
 # the 13 diagram types Quiet drew before 0.2.0, each a feature of its own.
 pele-rs = { path = "vendor/pele-rs", default-features = false, features = ["flowchart", "sequence", "class", "state", "er", "gantt", "pie", "mindmap", "journey", "timeline", "git", "quadrantchart", "xychart"] }
 
+# The second reader: UI-free crates of the root workspace (see src/delu_reader/).
+delu-reader = { path = "../crates/delu-reader" }
+delu-ai = { path = "../crates/delu-ai" }
+delu-annot = { path = "../crates/delu-annot" }
+delu-core = { path = "../crates/delu-core" }
+delu-md = { path = "../crates/delu-md" }
+# `testing` brings MemoryVault, the in-memory mirror of the library's Markdown.
+delu-ports = { path = "../crates/delu-ports", features = ["testing"] }
+futures = { version = "0.3", default-features = false, features = ["std", "alloc"] }
+
 # The web build (wasm32, a live demo for the site) runs single-threaded on stable.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 gpui_platform = { path = "vendor/zed/crates/gpui_platform", features = ["font-kit", "wayland", "x11"] }
@@ -74,7 +84,6 @@ gpui_platform = { path = "vendor/zed/crates/gpui_platform", features = ["font-ki
 [target.'cfg(target_family = "wasm")'.dependencies]
 gpui_platform = { path = "vendor/zed/crates/gpui_platform", default-features = false }
 gpui_web = { path = "vendor/zed/crates/gpui_web", default-features = false }
-futures = "0.3"
 uuid = { version = "1.28.0", features = ["v4", "js"] }
 sys-locale = { version = "0.3.2", features = ["js"] }
 wasm-bindgen = "0.2"
