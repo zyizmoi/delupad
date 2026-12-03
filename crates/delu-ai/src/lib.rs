@@ -33,19 +33,23 @@
 )]
 
 mod client;
+mod cost;
 mod engine;
 mod feedback;
 mod ids;
 mod mock;
 mod postprocess;
 mod prompt;
+mod provider;
 mod schema;
 mod text;
+mod usage;
 
 pub use client::{
-    CompletionRequest, CompletionResponse, LlmClient, LlmError, LlmFuture, Message, ModelRef,
-    ProviderKind, Role, Usage,
+    CacheTtl, CompletionRequest, CompletionResponse, LlmClient, LlmError, LlmFuture, Message,
+    ModelRef, Part, ProviderKind, Role, SessionKey, SessionKeyError, Thinking,
 };
+pub use cost::{DailyBudget, MicroUsd, ModelPrice, PriceTable};
 pub use engine::{EngineError, EnvState, Mode, ReaderEngine, ReaderSettings, RunPlan};
 pub use feedback::{Feedback, FeedbackAction, KindCounts, MUTE_DURATION_MS};
 pub use ids::{BlockId, ByteRange, NoteId};
@@ -54,7 +58,12 @@ pub use postprocess::{ProcessError, ValidatedAnnotation, process_response, try_p
 pub use prompt::{
     BlockText, EarlierBlock, PromptInput, build_prompt, escape_untrusted, system_prompt,
 };
+pub use provider::{
+    AuthMethod, Capabilities, ConfigError, ProviderConfig, RetryClass, WebSupport, backoff_ms,
+    classify_error,
+};
 pub use schema::{
     AiAnnotation, Confidence, CritiqueResponse, FallacyName, Kind, Severity, Source,
     critique_json_schema,
 };
+pub use usage::Usage;

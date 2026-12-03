@@ -20,10 +20,13 @@ mod clock;
 mod error;
 mod future;
 mod http;
+mod oauth;
 mod path;
 mod secret;
 mod vault;
 
+#[cfg(any(test, feature = "testing"))]
+mod http_testing;
 #[cfg(any(test, feature = "testing"))]
 mod testing;
 
@@ -31,6 +34,9 @@ pub use clock::{Clock, IdGen, ulid};
 pub use error::PortError;
 pub use future::PortFuture;
 pub use http::{HttpClient, HttpMethod, HttpRequest, HttpResponse};
+#[cfg(any(test, feature = "testing"))]
+pub use http_testing::{Recorded, RecordingHttp, ReplayHttp, RequestHash};
+pub use oauth::{CallbackParams, OAuthRedirect};
 pub use path::{PathError, VaultPath};
 pub use secret::{SecretStore, SecretValue};
 #[cfg(any(test, feature = "testing"))]
