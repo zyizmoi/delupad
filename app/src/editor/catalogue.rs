@@ -211,7 +211,12 @@ impl Editor {
         let o = f32::from(self.pane_size().width);
         // 外观 › 文档大纲 off, or 专注模式: as a document without headings, no outline and no button
         let shown = !crate::settings::prefs().hide_outline && !self.focus_mode && !self.cat_entries.is_empty();
-        self.layout = page_layout(o, self.column_max(), shown.then_some(self.cat_width.1), self.cat_pinned);
+        // The second reader's margin sits beside the text: the page is laid out in what is left
+        // of the pane and the margin's width is added back on the right.
+        let reserve = self.margin.reserve.get().min((o - 480.).max(0.));
+        self.layout = page_layout(o - reserve, self.column_max(), shown.then_some(self.cat_width.1), self.cat_pinned);
+        self.layout.mr += reserve;
+        self.margin.column.set((self.layout.ml, self.layout.content));
     }
 
     /// The outline's width with every row whole (semibold, as the current row

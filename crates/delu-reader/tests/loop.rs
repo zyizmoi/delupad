@@ -482,6 +482,29 @@ fn dismiss_twice_suggests_fewer_and_three_mute_the_kind() {
 }
 
 #[test]
+fn reading_the_same_text_twice_does_not_stack_notes_on_one_quote() {
+    block_on(async {
+        let mut ws = open(&[("essay.md", DRAFT)]);
+        let llm = Arc::new(MockLlm::new());
+        let mut r = session(&llm, ReaderSettings::default());
+        let path = p("essay.md");
+        r.open_note(&ws, &path).unwrap();
+        write_block(&mut ws, &mut r, &path, 1, P1, 1_000).await;
+        let first = first_run(&mut ws, &mut r, 2_000).await;
+        assert_eq!(first.created().len(), 1);
+        let again = r
+            .check_me(&ws, &path, &[BlockRef::Index(1)], 3_000)
+            .unwrap();
+        assert!(r.run(&mut ws, again, 3_000).await.unwrap().created().is_empty());
+        let stored = ws.annotations(&path).await.unwrap();
+        let mut quotes: Vec<_> = stored.iter().map(|a| a.anchor.exact.clone()).collect();
+        quotes.sort();
+        quotes.dedup();
+        assert_eq!(quotes.len(), stored.len());
+    });
+}
+
+#[test]
 fn a_dismissed_note_does_not_return_until_its_text_changes() {
     block_on(async {
         let mut ws = open(&[("essay.md", DRAFT)]);
