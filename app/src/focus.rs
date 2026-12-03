@@ -6,8 +6,8 @@
 //! Not remembered, like 窗口保持在最前 and iA Writer's or Typora's own: a reopened window shows
 //! everything. See docs/design/FOCUS_MODE.md.
 use crate::app::{HEADER_H, Workspace};
-use crate::ui::{TipExt, TitleBarExt};
-use gpui::{prelude::FluentBuilder, *};
+use crate::ui::TitleBarExt;
+use gpui::*;
 use std::time::Duration;
 use web_time::Instant;
 
@@ -148,6 +148,7 @@ impl Workspace {
         self.sidebar_open = false;
         self.sidebar_auto_hidden = false;
         if let Some(ed) = &self.editor { ed.update(cx, |e, cx| { e.focus_mode = true; cx.notify(); }); }
+        self.reader_set_quiet(true, cx);
         cx.notify();
     }
 
@@ -159,6 +160,7 @@ impl Workspace {
         self.focus_mode.lights.set(1.);
         lights(window, 1.);
         if let Some(ed) = &self.editor { ed.update(cx, |e, cx| { e.focus_mode = false; cx.notify(); }); }
+        self.reader_set_quiet(false, cx);
         cx.notify();
     }
 
@@ -181,16 +183,18 @@ impl Workspace {
     /// The header in 专注模式: an empty strip that drags the window like a title bar and, while
     /// the pointer is on it, shows 退出 where the header's buttons end, as far from the edge.
     pub(crate) fn focus_bar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let o = self.focus_mode.opacity();
         div().id("focus-bar").h(px(HEADER_H)).flex_none().flex().items_center().justify_end()
             .pr(px(crate::ui::header_right_inset()))
             .title_bar()
             .on_hover(cx.listener(|w, on: &bool, _, cx| { w.focus_mode.set_reveal(*on); cx.notify(); }))
-            .when(o > 0., |d| d.child(
-                div().opacity(o).child(exit_button("focus-exit").no_drag()
-                    .tip(crate::settings::tr("退出专注模式", "Exit Focus Mode"), Some(hint()))
-                    .on_click(cx.listener(|w, _, window, cx| w.leave_focus(window, cx)))),
-            ))
+            .gap(px(16.))
+            .children(self.reader_focus_status())
+            .child(
+                div().id("focus-exit").no_drag().flex().items_center().gap(px(8.)).cursor_pointer()
+                    .font_family(crate::theme::UI_FONT).text_size(px(12.5)).text_color(crate::delu_theme::color(crate::delu_theme::Token::Ink3))
+                    .on_click(cx.listener(|w, _, window, cx| w.leave_focus(window, cx)))
+                    .child("Focus").child(crate::design::Kbd::new(if cfg!(target_os = "macos") { "\u{2318}." } else { "\u{2303}\u{21e7}\u{21b5}" })),
+            )
             .into_any_element()
     }
 }
