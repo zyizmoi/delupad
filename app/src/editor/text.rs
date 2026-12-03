@@ -1380,7 +1380,9 @@ impl Element for RichTextElement {
             if self.text.text.get(m.range.clone()) != Some(m.quote.as_str()) { continue }
             let rects = layout.rects_for(m.range.clone());
             let active = self.mark_active.as_deref() == Some(m.ann.as_str());
-            crate::delu_reader::marks::paint_mark(&rects, m.kind, active, lh, self.spec.size, window);
+            let fade = crate::delu_reader::marks::fade(crate::delu_reader::clock::now_ms() as i64, m.at);
+            if fade < 1. { window.request_animation_frame(); }
+            crate::delu_reader::marks::paint_mark(&rects, m.kind, active, fade, lh, self.spec.size, window);
             if let Some(sink) = &self.mark_sink { sink.borrow_mut().entry(m.ann.clone()).or_default().extend(rects) }
         }
         if self.show_caret
