@@ -1,0 +1,17 @@
+[package]
+name = "delu-core"
+description = "UI-free Delu Pad app model: vault index, links, editing, annotations, search"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+delu-annot = { path = "../delu-annot" }
+delu-md = { path = "../delu-md" }
+delu-ports = { path = "../delu-ports" }
+thiserror.workspace = true
+
+[dev-dependencies]
+delu-ports = { path = "../delu-ports", features = ["testing"] }
+futures = { workspace = true, features = ["executor"] }

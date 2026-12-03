@@ -30,11 +30,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "delu-core"
+version = "0.1.0"
+dependencies = [
+ "delu-annot",
+ "delu-md",
+ "delu-ports",
+ "futures",
+ "thiserror",
+]
+
+[[package]]
 name = "delu-md"
 version = "0.1.0"
 dependencies = [
  "pulldown-cmark",
  "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "delu-ports"
+version = "0.1.0"
+dependencies = [
+ "futures",
  "thiserror",
 ]
 
