@@ -4,6 +4,7 @@ mod common;
 
 use common::{ESSAY, block_with, fixture, open, p};
 use delu_core::Error;
+use delu_ports::MemoryVault;
 use futures::executor::block_on;
 
 #[test]
@@ -250,4 +251,96 @@ fn open_skips_non_utf8_notes() {
     ))
     .unwrap();
     assert_eq!(open(vault).note_count(), 8);
+}
+
+fn alias_vault() -> MemoryVault {
+    let v = MemoryVault::new();
+    let files = [
+        (
+            "Home.md",
+            "# Home\n\nSee [[Parking]], [[Brainstorm]], [[Plan]], [[zoning]], [[parking essay]] and [[Nope]].\n",
+        ),
+        (
+            "Essays/Parking Essay.md",
+            "---\naliases:\n  - Parking\n  - zoning\n---\n# Parking Essay\n",
+        ),
+        ("Zoning.md", "# Zoning\n"),
+        (
+            "Ideas/Scratch.md",
+            "---\naliases: [Brainstorm, \"Ideas list\"]\ntags:\n  - idea\n---\n# Scratch\n",
+        ),
+        (
+            "Work/Roadmap.md",
+            "---\naliases:\n  - Plan\n---\n# Roadmap\n",
+        ),
+        (
+            "Archive/2020/Old.md",
+            "---\naliases:\n  - Plan\n---\n# Old\n",
+        ),
+    ];
+    for (path, text) in files {
+        v.put(path, text).unwrap();
+    }
+    v
+}
+
+#[test]
+fn aliases_resolve_after_names() {
+    let ws = open(alias_vault());
+    let home = p("Home.md");
+    let resolved: Vec<_> = ws
+        .outgoing(&home)
+        .into_iter()
+        .map(|(l, t)| (l.target.clone(), t.map(ToString::to_string)))
+        .collect();
+    let want = |t: &str, to: &str| (t.to_string(), Some(to.to_string()));
+    assert_eq!(
+        resolved,
+        [
+            want("Parking", "Essays/Parking Essay.md"),
+            want("Brainstorm", "Ideas/Scratch.md"),
+            want("Plan", "Work/Roadmap.md"),
+            want("zoning", "Zoning.md"),
+            want("parking essay", "Essays/Parking Essay.md"),
+            ("Nope".to_string(), None),
+        ]
+    );
+    assert_eq!(ws.unresolved().len(), 1);
+    let mut sources: Vec<_> = ws
+        .backlinks(&p("Essays/Parking Essay.md"))
+        .iter()
+        .map(|b| b.source.to_string())
+        .collect();
+    sources.sort();
+    // One backlink per link: [[Parking]] and [[parking essay]] both reach the essay.
+    assert_eq!(sources, ["Home.md", "Home.md"]);
+}
+
+#[test]
+fn alias_changes_are_reindexed() {
+    let vault = alias_vault();
+    let mut ws = open(vault.clone());
+    assert_eq!(
+        ws.notes_with_tag("idea").count(),
+        1,
+        "block-list tags are indexed"
+    );
+    assert_eq!(
+        ws.note(&p("Ideas/Scratch.md")).unwrap().aliases,
+        ["Brainstorm", "Ideas list"]
+    );
+
+    // An outside edit drops the alias: the link on Home goes dead.
+    let edited = "---\ntags:\n  - idea\n---\n# Scratch\n";
+    block_on(ws.external_change(&p("Ideas/Scratch.md"), edited.as_bytes())).unwrap();
+    assert_eq!(ws.resolve(&p("Home.md"), &link("Brainstorm")), None);
+    assert_eq!(
+        ws.note(&p("Ideas/Scratch.md")).unwrap().aliases,
+        Vec::<String>::new()
+    );
+    assert_eq!(ws.unresolved().len(), 2);
+}
+
+fn link(target: &str) -> delu_core::WikiLink {
+    delu_md::links(&format!("[[{target}]]")).remove(0)
 }
