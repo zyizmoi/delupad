@@ -1,0 +1,268 @@
+//! [`KeyringSecretStore`]: a [`SecretStore`] over the OS keychain, through `keyring-core`.
+//!
+//! One store per platform, chosen at compile time:
+//!
+//! | Platform | Store |
+//! |---|---|
+//! | macOS | `apple-native-keyring-store`, "keychain" module (works for unsigned builds) |
+//! | Windows | `windows-native-keyring-store` (Credential Manager) |
+//! | Linux, BSD | `zbus-secret-service-keyring-store` (pure-Rust Secret Service) |
+//! | Android | `android-native-keyring-store` (Keystore-encrypted `SharedPreferences`) |
+//!
+//! Windows limits one credential blob to about 2.5 KB. An API key fits; a long OAuth token
+//! pair may not, and then `set` fails with an I/O error that says so.
+//!
+//! Keychain calls are blocking and may show an OS prompt. The futures returned here run the
+//! call when polled, so spawn them off the UI thread.
+
+use std::sync::Arc;
+
+use delu_ports::{PortError, PortFuture, SecretStore, SecretValue};
+use keyring_core::{CredentialStore, Entry};
+use zeroize::Zeroizing;
+
+use crate::error::Error;
+
+/// A [`SecretStore`] backed by a `keyring-core` credential store.
+///
+/// Every secret is saved under one service name, with the key as the user name. Values are
+/// written as UTF-8 bytes.
+///
+/// Tests build it with [`keyring_core::mock::Store`], which keeps secrets in memory:
+///
+/// ```
+/// use delu_native::KeyringSecretStore;
+/// use delu_ports::{SecretStore, SecretValue};
+/// use futures::executor::block_on;
+///
+/// let backend = keyring_core::mock::Store::new()?;
+/// let store = KeyringSecretStore::new(backend, "delu-pad");
+/// block_on(store.set("provider/anthropic", SecretValue::new("sk-1")))?;
+/// let got = block_on(store.get("provider/anthropic"))?;
+/// assert_eq!(got.as_ref().map(SecretValue::expose), Some("sk-1"));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Debug, Clone)]
+pub struct KeyringSecretStore {
+    store: Arc<CredentialStore>,
+    service: String,
+}
+
+impl KeyringSecretStore {
+    /// Uses `store` and saves secrets under the service name `service`.
+    ///
+    /// The argument is anything that coerces to `Arc<CredentialStore>`, such as the `Arc` a
+    /// platform store's `new()` returns.
+    pub fn new(store: Arc<CredentialStore>, service: impl Into<String>) -> Self {
+        Self {
+            store,
+            service: service.into(),
+        }
+    }
+
+    /// The keychain of this platform, with secrets under the service name `service`.
+    ///
+    /// # Errors
+    /// [`Error::Keychain`] if the platform store cannot start (on Linux: no Secret Service on
+    /// the session bus), or [`Error::NoKeychain`] on a platform with no store.
+    pub fn platform(service: impl Into<String>) -> Result<Self, Error> {
+        Ok(Self::new(platform_store()?, service))
+    }
+
+    /// The service name secrets are saved under.
+    #[must_use]
+    pub fn service(&self) -> &str {
+        &self.service
+    }
+
+    /// One read of a key that does not exist: succeeds when the keychain is reachable.
+    pub(crate) fn probe(&self) -> Result<(), PortError> {
+        self.read("delu/probe").map(|_| ())
+    }
+
+    fn entry(&self, key: &str) -> Result<Entry, PortError> {
+        Entry::new_in_store(&self.store, &self.service, key).map_err(keychain_error)
+    }
+
+    fn read(&self, key: &str) -> Result<Option<SecretValue>, PortError> {
+        match self.entry(key)?.get_secret() {
+            Ok(bytes) => {
+                let bytes = Zeroizing::new(bytes);
+                let text = std::str::from_utf8(&bytes)
+                    .map_err(|_| PortError::Io("keychain: secret is not valid UTF-8".into()))?;
+                Ok(Some(SecretValue::new(text)))
+            }
+            Err(keyring_core::Error::NoEntry) => Ok(None),
+            Err(e) => Err(keychain_error(e)),
+        }
+    }
+
+    fn write(&self, key: &str, value: &SecretValue) -> Result<(), PortError> {
+        self.entry(key)?
+            .set_secret(value.expose().as_bytes())
+            .map_err(keychain_error)
+    }
+
+    fn remove(&self, key: &str) -> Result<(), PortError> {
+        match self.entry(key)?.delete_credential() {
+            Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
+            Err(e) => Err(keychain_error(e)),
+        }
+    }
+}
+
+impl SecretStore for KeyringSecretStore {
+    fn get<'a>(&'a self, key: &'a str) -> PortFuture<'a, Result<Option<SecretValue>, PortError>> {
+        Box::pin(async move { self.read(key) })
+    }
+
+    fn set<'a>(
+        &'a self,
+        key: &'a str,
+        value: SecretValue,
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        Box::pin(async move { self.write(key, &value) })
+    }
+
+    fn delete<'a>(&'a self, key: &'a str) -> PortFuture<'a, Result<(), PortError>> {
+        Box::pin(async move { self.remove(key) })
+    }
+}
+
+/// Maps a keychain error to a port error. The text names the problem, never a secret.
+fn keychain_error(err: keyring_core::Error) -> PortError {
+    use keyring_core::Error as K;
+    match err {
+        K::NoEntry => PortError::NotFound("keychain entry".into()),
+        K::TooLong(what, max) => PortError::Io(format!(
+            "keychain: {what} is longer than the limit of {max}"
+        )),
+        K::NoStorageAccess(e) => PortError::Io(format!("keychain is locked or unreachable: {e}")),
+        K::NotSupportedByStore(m) => PortError::Unsupported(format!("keychain: {m}")),
+        other => PortError::Io(format!("keychain: {other}")),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn platform_store() -> Result<Arc<CredentialStore>, Error> {
+    Ok(apple_native_keyring_store::keychain::Store::new().map_err(Error::Keychain)?)
+}
+
+#[cfg(target_os = "windows")]
+fn platform_store() -> Result<Arc<CredentialStore>, Error> {
+    Ok(windows_native_keyring_store::Store::new().map_err(Error::Keychain)?)
+}
+
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd"
+))]
+fn platform_store() -> Result<Arc<CredentialStore>, Error> {
+    Ok(zbus_secret_service_keyring_store::Store::new().map_err(Error::Keychain)?)
+}
+
+#[cfg(target_os = "android")]
+fn platform_store() -> Result<Arc<CredentialStore>, Error> {
+    Ok(android_native_keyring_store::Store::new().map_err(Error::Keychain)?)
+}
+
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "android"
+)))]
+fn platform_store() -> Result<Arc<CredentialStore>, Error> {
+    Err(Error::NoKeychain)
+}
+
+#[cfg(test)]
+mod tests {
+    use futures::executor::block_on;
+    use keyring_core::mock;
+
+    use super::*;
+
+    fn store() -> KeyringSecretStore {
+        KeyringSecretStore::new(mock::Store::new().unwrap(), "delu-test")
+    }
+
+    #[test]
+    fn round_trip_replace_and_delete() {
+        let s = store();
+        assert!(block_on(s.get("k")).unwrap().is_none());
+        block_on(s.set("k", SecretValue::new("one"))).unwrap();
+        block_on(s.set("k", SecretValue::new("two"))).unwrap();
+        assert_eq!(block_on(s.get("k")).unwrap().unwrap().expose(), "two");
+        block_on(s.delete("k")).unwrap();
+        assert!(block_on(s.get("k")).unwrap().is_none());
+        block_on(s.delete("k")).unwrap();
+    }
+
+    #[test]
+    fn keys_are_separate_and_unicode_values_survive() {
+        let s = store();
+        block_on(s.set("provider/a", SecretValue::new("sk-\u{00e9}\u{4e2d}"))).unwrap();
+        block_on(s.set("provider/b", SecretValue::new("b"))).unwrap();
+        assert_eq!(
+            block_on(s.get("provider/a")).unwrap().unwrap().expose(),
+            "sk-\u{00e9}\u{4e2d}"
+        );
+        assert_eq!(
+            block_on(s.get("provider/b")).unwrap().unwrap().expose(),
+            "b"
+        );
+    }
+
+    #[test]
+    fn a_failing_keychain_is_an_error_not_a_panic() {
+        let backend: Arc<CredentialStore> = mock::Store::new().unwrap();
+        let s = KeyringSecretStore::new(backend.clone(), "delu-test");
+        block_on(s.set("k", SecretValue::new("v"))).unwrap();
+        let entry = Entry::new_in_store(&backend, "delu-test", "k").unwrap();
+        let cred: &mock::Cred = entry.as_any().downcast_ref().unwrap();
+        cred.set_error(keyring_core::Error::NoStorageAccess("locked".into()));
+        let err = block_on(s.get("k")).unwrap_err();
+        assert!(
+            matches!(&err, PortError::Io(m) if m.contains("locked")),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn non_utf8_secrets_are_reported() {
+        let backend: Arc<CredentialStore> = mock::Store::new().unwrap();
+        let s = KeyringSecretStore::new(backend.clone(), "delu-test");
+        Entry::new_in_store(&backend, "delu-test", "k")
+            .unwrap()
+            .set_secret(&[0xff, 0xfe])
+            .unwrap();
+        assert!(matches!(block_on(s.get("k")), Err(PortError::Io(_))));
+    }
+
+    #[test]
+    fn debug_shows_the_service_not_secrets() {
+        let s = store();
+        block_on(s.set("k", SecretValue::new("TOPSECRET"))).unwrap();
+        let shown = format!("{s:?}");
+        assert!(shown.contains("delu-test") && !shown.contains("TOPSECRET"));
+    }
+
+    /// Talks to the real OS keychain: it may prompt, and it needs a logged-in session.
+    /// Run with `cargo test -p delu-native -- --ignored keychain`.
+    #[test]
+    #[ignore = "uses the real OS keychain"]
+    fn real_keychain_round_trip() {
+        let s = KeyringSecretStore::platform("delu-pad-test").unwrap();
+        let key = "test/round-trip";
+        block_on(s.set(key, SecretValue::new("value"))).unwrap();
+        assert_eq!(block_on(s.get(key)).unwrap().unwrap().expose(), "value");
+        block_on(s.delete(key)).unwrap();
+        assert!(block_on(s.get(key)).unwrap().is_none());
+    }
+}
