@@ -655,13 +655,14 @@ impl Conv<'_> {
     }
 
     fn callout(&mut self, n: &Value, out: &mut Vec<Block>) {
+        // A note is the default callout, as paste.rs makes it: no colour of its own (the well fill), the pear `!` tile.
         let (emoji_for, hue) = match st(n, "CalloutType").to_ascii_lowercase().as_str() {
-            "note" => ("ℹ️", "blue"),
-            "tip" => ("💡", "green"),
-            "important" => ("❗", "purple"),
-            "warning" => ("⚠️", "yellow"),
-            "caution" => ("🚫", "red"),
-            _ => ("💡", "orange"),
+            "note" => ("!", None),
+            "tip" => ("💡", Some("green")),
+            "important" => ("❗", Some("purple")),
+            "warning" => ("⚠️", Some("yellow")),
+            "caution" => ("🚫", Some("red")),
+            _ => ("💡", Some("orange")),
         };
         let icon = emoji(st(n, "CalloutIcon")).unwrap_or_else(|| emoji_for.to_string());
         let mut body = vec![];
@@ -673,7 +674,7 @@ impl Conv<'_> {
             body.insert(0, Block::new(BlockKind::Text, t));
         }
         if body.is_empty() { body.push(Block::text("")); }
-        let kind = BlockKind::Callout { emoji: icon, bg: Some(ColorName(format!("light-{hue}"))), border: Some(ColorName(hue.into())), text_color: None, md: None };
+        let kind = BlockKind::Callout { emoji: icon, bg: hue.map(|h| ColorName(format!("light-{h}"))), border: hue.map(|h| ColorName(h.into())), text_color: None, md: None };
         out.push(Block::new(kind, RichText::default()).with_children(body));
     }
 

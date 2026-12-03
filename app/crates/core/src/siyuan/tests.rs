@@ -84,6 +84,13 @@ fn quote_callout_and_divider() {
 }
 
 #[test]
+fn note_callout_is_the_default_callout() {
+    // No colour of its own: the well fill and the pear `!` tile, as a new callout (paste.rs).
+    let (xml, _) = one(vec![json!({"Type": "NodeCallout", "CalloutType": "NOTE", "Children": [para(vec![text("提示")])]})]);
+    assert_eq!(xml, "<callout emoji=\"!\">\n  <p>提示</p>\n</callout>\n");
+}
+
+#[test]
 fn code_math_and_html() {
     let (xml, report) = one(vec![
         json!({"Type": "NodeCodeBlock", "CodeBlockInfo": "cnVzdA==", "Children": [{"Type": "NodeCodeBlockCode", "Data": "fn main() {}\n"}]}),
