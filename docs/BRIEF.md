@@ -1,0 +1,519 @@
+# Delu Pad: product and build brief
+
+*Written 4 Dec 2026. Working name. Owner: Claude (planning and spec).*
+
+Delu Pad is a fast native app for notes and long-form writing. It has Notion-style blocks, stores everything as plain Markdown files the way Obsidian does, and adds a **second reader**: an AI that reads your draft and writes in the margin. It points out counterpoints, fallacies, hidden assumptions and contradictions with your earlier notes. It never writes your text.
+
+![Desktop writing view with AI margin notes](../design/desktop-main.png)
+
+---
+
+## 1. The product in one page
+
+| | |
+|---|---|
+| **Platforms** | macOS, Windows and Linux desktops, plus an Android companion app. iOS is not planned, but nothing in the core rules it out |
+| **Who it's for** | People who write to think: essayists, researchers, students, engineers with a notes habit |
+| **The job** | Get the words down, then get challenged on them |
+| **Promise 1** | Starts in under 400 ms, stays light on memory, uses no CPU when idle (targets in §7) |
+| **Promise 2** | Your notes are `.md` files in a folder you own. Quit the app and nothing is lost |
+| **Promise 3** | The AI reads and comments. It has no way to edit your files |
+| **Promise 4** | Bring your own API key (BYOK) for any provider, including a model running on your own machine |
+| **Promise 5** | Works anywhere: plain, documented file formats, any sync tool, and no Delu account needed for any feature |
+| **Not in v1** | Real-time collaboration, databases, whiteboards, plugins, a chat panel |
+
+**Why now.** Each part exists somewhere, but no one product combines them:
+
+| Product | Native and fast | Open files | Blocks | AI that critiques without writing |
+|---|:-:|:-:|:-:|:-:|
+| Notion | ✗ Electron | ✗ cloud | ✓ | ✗ AI writes for you |
+| Obsidian | ✗ Electron | ✓ | ✗ | ✗ plugins only |
+| Quiet.md (GPUI, Nov 2026, 3.4k★) | ✓ | partly (`.md`, but rich notes are `.xml`) | ✓ | ✗ AI agents edit notes |
+| Parallax, Antinomia (Obsidian plugins) | ✗ | ✓ | ✗ | partly, on request only |
+| **Delu Pad** | ✓ | ✓ | ✓ | ✓ |
+
+*Electron apps run inside a bundled web browser. GPUI is the native, GPU-drawn UI framework from the Zed code editor.*
+
+Quiet is the closest competitor. Because it is MIT-licensed, §3 proposes forking its code as our starting point.
+
+---
+
+## 2. How it fits together
+
+One Rust core holds all the logic. Each platform gets a thin UI on top.
+
+```mermaid
+flowchart TB
+  subgraph D["Desktop app: macOS · Windows · Linux (GPUI)"]
+    UI["Editor · sidebar · margin · palette"]
+  end
+  subgraph M["Mobile companions"]
+    MUI["Android companion:<br/>Jetpack Compose (phase 5)"]
+  end
+  subgraph C["delu-core (Rust, no UI code)"]
+    V["Vault: read and write .md"]
+    IX["Index: links, tags, search"]
+    AN["Annotations: store and re-anchor"]
+    RD["Second reader: critique engine"]
+    EM["Local embeddings"]
+    SY["Sync: built-in git"]
+  end
+  UI --> C
+  MUI -- UniFFI --> C
+  V <--> F[("Your folder of .md files")]
+  AN <--> S[(".delu/ sidecar files")]
+  IX <--> DB[("Cache DB in app data<br/>(rebuildable)")]
+  RD -- "read only" --> V
+  SY <--> G[("Any git remote<br/>(or use your own sync tool)")]
+  RD --> P["Your model:<br/>Anthropic · OpenAI · Google ·<br/>OpenRouter · Ollama · LM Studio"]
+```
+
+Five rules shape the design:
+
+1. **Files are the truth.** The cache database can be deleted at any time and rebuilt from the folder.
+2. **Annotations live beside the note,** in separate "sidecar" files. The `.md` file stays clean for Obsidian, git and every other tool.
+3. **The AI has no write path.** The `delu-ai` crate (Rust package) gets read-only text and returns annotations. Its output format has no field for replacement text.
+4. **Nothing runs when nothing changes.** No timers redraw the screen, no background indexing loops run, and no AI call goes out unless a trigger fires and the budget allows it.
+5. **Platform-agnostic, no account.** Everything the app writes is Markdown or JSONL in a documented layout, so any device, tool or sync method can read it. All logic lives once in `delu-core`; each platform only adds UI.
+
+---
+
+## 3. The stack
+
+### 3.1 Desktop UI: GPUI, and two ways to get an editor
+
+Decision (4 Dec 2026): the desktop app uses GPUI, with no web engine. GPUI ships no text field, so the editor decides whether this project succeeds. Someone has to build a block editor with text input, spellcheck, accessibility and IME support (the input method editor, the system tool for typing Chinese, Japanese and Korean, or CJK).
+
+| | **A. Fork Quiet** (pick) | B. Own editor on gpui-kit (fallback) |
+|---|---|---|
+| What it is | Fork `s1dashu/quiet-md`, cut it down to Markdown only, add our crates | `gpui-component` 0.12 widgets plus a block editor we write, reusing MIT code from `quiet-md-editor` and `zorite-editor` |
+| Editor ready? | Yes: blocks, a `/` menu, callouts saved as written, wikilinks, backlinks and CJK input. Quiet reports 5 ms typing on a 1M-character note | No. Our estimate: 6 to 12 engineer-months for three desktop OSes |
+| Memory | Low. Quiet reports 330 MB for 15k notes in two windows. Zorite, another GPUI app, reports 86 to 138 MB | Probably lowest (unmeasured) |
+| Main risk | Beta and one month old. It ships every 4 to 5 days, and one author wrote 1,120 commits against 51 from the next four contributors: a fast upstream with one key person | Time |
+| License | MIT (the Quiet name and icon excluded) | Apache-2.0 |
+
+*Ruled out:* Tauri 2 with the ProseMirror web editor. The UI researcher favoured it, because the browser engine brings IME, spellcheck, accessibility and a mobile build for free. It puts a web engine in the app, which breaks the decision above. The case for it is in [research-ui.md](research/research-ui.md).
+
+**Pick A, confirmed by a two-week spike** (a throwaway prototype, phase 0). A gives us a GPUI editor good enough for writing on day one. To keep the fork manageable:
+
+- All Delu code lives in separate `delu-*` crates. The fork only gets thin hooks: an underline style per text range, a margin column, and editor events.
+- Turn off what we don't need: databases, boards, Feishu `.xml` notes, telemetry. That keeps the binary small and leaves less code to maintain.
+- Track upstream as a git remote and merge every two weeks.
+- During the spike, also build one block type on B to size the fallback. If the fork can't keep untouched Markdown byte-identical, or its code is too tangled to cut down, switch to B.
+
+**Spike acceptance tests.** A must pass every test with a pass mark. Tests marked "Recorded" are measured but don't decide the pick.
+
+| Test | Pass mark |
+|---|---|
+| Open and save an unedited Obsidian note | Byte-identical file |
+| Cold start to typing, 5k-note vault (notes folder) | Under 400 ms on an M-series Mac |
+| Idle memory, 5k notes, one window | Under 150 MB |
+| Typing latency, 10k-word note | Under 8 ms per frame |
+| Runs on Linux: Wayland and X11, GNOME and KDE, Mesa drivers | Works (Quiet calls its Linux build experimental) |
+| Runs on Windows 10 and 11, including high-DPI scaling | Works |
+| CJK input (macOS, Windows, Linux fcitx5 and ibus) | Recorded (launch is English only) |
+| Draw a margin note aligned to a text range | Works, stays aligned on scroll and resize |
+| Idle CPU after 30 s | 0 % (no redraw loop) |
+| Screen reader (VoiceOver, NVDA on Windows, Orca on Linux) reads a paragraph | Recorded |
+| Spellcheck on macOS, Windows and Linux | Recorded |
+| Battery drain, 30 min idle with a note open | Recorded |
+
+### 3.2 Crates and libraries
+
+Versions as of Dec 2026. Pin exact versions (`=x.y.z`) on everything before 1.0.
+
+| Area | Library | What it does here | Watch out for |
+|---|---|---|---|
+| UI framework | GPUI: Quiet's patched copy (option A) or `gpui-pre` 0.3.15 (option B) | Drawing, layout, input | The API breaks weekly. Pin exactly |
+| Widgets | `gpui-component` 0.12.0 (Apache-2.0) | Settings, lists, dialogs, palette, where Quiet lacks them | Must match the GPUI snapshot |
+| Markdown parsing | `pulldown-cmark` 0.13.6 (MIT) | Parse, keeping each block's byte offsets | Never rewrite a whole file: replace only the edited block |
+| Frontmatter (YAML header) | `saphyr` 0.4.1 | Read YAML | `serde_yaml` is deprecated. Edit our own key by string splice so user comments survive |
+| Text buffer | `ropey` 1.6.1 (MIT) | Per-block text, if the editor needs it | 2.0 is still beta |
+| File watching | `notify` 9.0.0 + `notify-debouncer-full` 0.8.0 | See edits made in other apps | Two weeks old, needs Rust 1.91. Rescan on startup anyway |
+| Cache, search | `rusqlite` 0.43.0, bundled SQLite with FTS5 (full-text search) | File index, links, backlinks, tags, full-text search, vectors | Keep it in the app-data folder, never in the synced folder |
+| Quick switcher | `nucleo` 0.5.0 (MPL-2.0) | Fuzzy match on titles | |
+| Anchoring | `similar` 3.2.1, `diff-match-patch-rs` 0.5.1, `strsim` 0.11.1 | Re-find annotated text after edits | `diff-match-patch-rs` fuzzy-match API unverified; a hand-written one is about 80 lines |
+| Hashing | `blake3` 1.8.9 | Detect which blocks changed | |
+| LLM access | `genai` 0.7.6, behind our own `LlmClient` trait | One API for Anthropic, OpenAI, Gemini, OpenRouter, Ollama, LM Studio | Mostly one author; breaking changes every minor version. Always name the provider explicitly: unknown model names fall back to Ollama |
+| Ollama | Thin `reqwest` 0.13 call to Ollama's own API | Set `num_ctx` (context size) and `keep_alive` | Ollama's default 4,096-token context silently cuts long notes |
+| Structured output | `schemars` 1.2.3 + `jsonschema` 0.64.1 | Generate the annotation schema, check every reply | Many providers silently ignore schema features |
+| API keys | `keyring-core` 1.1.0 + per-OS stores (incl. `android-native-keyring-store` 2.0.0), `secrecy` 0.10.3 | Keys in macOS Keychain, Windows Credential Manager, Linux Secret Service, Android Keystore | Linux needs a keyring service running, so plan an encrypted-file fallback |
+| Model list | Bundled `models.dev` snapshot (about 60 KB after trimming) + each provider's live `/models` | Model picker, with prices for the budget meter | Refresh in the background |
+| Embeddings | `model2vec-rs` 0.5.1 + `potion-base-8M` (about 30 MB) | Turn text into vectors on device, to find earlier notes that might conflict | Downloaded once, when the user turns it on |
+| Vector search | Flat int8 table, brute-force cosine | 50k chunks take about 13 MB, so no index is needed | |
+| Mobile bridge (phase 5) | `uniffi` 0.33 (MPL-2.0) | Generate Kotlin bindings so the Android app calls `delu-core` | Before 1.0 |
+| Git sync | `git2` 0.21.0 (MIT/Apache-2.0) with vendored libgit2 and OpenSSL | Built-in commit, pull and push to any remote, the same code on desktop and Android | The pure-Rust `gix` 0.91 still lists push as not done. libgit2 is GPLv2 with a linking exception, which allows use in an MIT app. Use HTTPS with a token in the keychain; skip SSH on mobile at first |
+| Packaging | `cargo-bundle` or Quiet's scripts for a signed, notarised macOS `.dmg`; a signed MSIX or installer on Windows (winget too); AppImage and Flatpak (Flathub) on Linux; Android APK on F-Droid and Google Play | Install and update | Flatpak sandboxing needs portal access to the notes folder |
+
+**Left out on purpose:**
+- **relate** (Neo4j's embedded graph database): one month old on GitHub, holds the whole graph in RAM, needs Rust 1.99. SQLite with recursive queries covers v1's links and claims, behind an `IdeaStore` trait so we can revisit in phase 6.
+- **tantivy** (search engine): only if FTS5 proves too slow or can't split Chinese or Japanese text into words.
+- **sqlite-vec**: still alpha.
+- **rig**: an agent framework, larger than we need.
+- **Zed's editor crates**: GPL-3.0.
+- **AppFlowy and Logseq code**: AGPL.
+
+### 3.3 Repo layout
+
+```
+delu-pad/
+├── app/                 GPUI desktop app (the Quiet fork, cut down)
+├── crates/
+│   ├── delu-core/       vault, Markdown splicing, watcher, SQLite index
+│   ├── delu-annot/      annotation model, sidecar files, re-anchoring
+│   ├── delu-ai/         LlmClient, providers, critique engine, prompts
+│   ├── delu-embed/      model2vec, vector table
+│   ├── delu-sync/       built-in git sync, conflict handling
+│   └── delu-ffi/        UniFFI bindings (phase 5)
+├── android/             Jetpack Compose companion (phase 5)
+├── evals/               test set of paragraphs for scoring critiques
+├── design/              mockups and design notes
+└── docs/                this brief, research
+```
+
+---
+
+## 4. Files and formats
+
+### 4.1 Notes are plain Markdown
+
+CommonMark/GFM with a YAML frontmatter header, limited to what Obsidian also reads. Notion-style blocks map like this:
+
+| Block | Saved as | Opens in Obsidian? |
+|---|---|:-:|
+| Heading, list, quote, code, table, image | Standard Markdown | ✓ |
+| To-do | `- [ ] task` | ✓ |
+| Callout | `> [!note] Title` | ✓ |
+| Toggle | `> [!toggle]- Title` (folded callout) | ✓ (as a callout) |
+| Columns | `> [!columns]` containing `> > [!column]` | as nested callouts |
+| Link, embed | `[[note#heading\|alias]]`, `![[note#^id]]` | ✓ |
+
+**Block IDs are added only when needed.** A block gets a `^id` suffix in the file only when something links to it, as in Obsidian. Other blocks use IDs held in memory, so annotating a note never changes the file.
+
+**Saving is a splice.** The editor keeps each block's byte range in the file. On save, only the edited block's bytes are replaced. Untouched blocks stay byte-identical, which keeps git diffs clean.
+
+### 4.2 Annotations are sidecar files
+
+```
+~/Notes/
+├── Essays/stop-making-cities-build-parking.md   ← your text, untouched
+└── .delu/
+    └── annotations/01JF3K….jsonl                ← highlights, margin notes, AI notes, replies
+```
+
+- **One append-only JSONL file per note** (JSON Lines: one record per line). Each line is one event: created, replied, dismissed, pinned. Because lines are only ever added, copies merge cleanly under git, Syncthing or Dropbox.
+- **Linking the file to the note.** When a note gets its first annotation, its frontmatter gets an `id:` (a ULID, a sortable unique ID), so the link survives renames. Notes without annotations are never touched.
+- **Anchor format:** the W3C Web Annotation quote selector, as used by the Hypothesis annotation tool. It stores the exact quote, 32 characters of context on each side, and a position hint.
+
+```json
+{"id":"01JF…","kind":"assumption","by":"ai","model":"claude-sonnet-5-5",
+ "anchor":{"exact":"developers will build exactly as much parking",
+           "prefix":"Scrap the mandates and ","suffix":" as their tenants are willing",
+           "start":812,"end":857,"block_hash":"b3:9f2c…"},
+ "title":"Who carries the cost?","body":"This holds only if…","confidence":"high",
+ "sources":[],"state":"open","at":1764806400000}
+```
+
+### 4.3 Keeping annotations attached when text changes (re-anchoring)
+
+```mermaid
+flowchart TB
+  A["Note opened"] --> B{"File hash<br/>unchanged?"}
+  B -- yes --> OK["Use stored offsets"]
+  B -- no --> C{"Edited inside<br/>Delu?"}
+  C -- yes --> M["Shift offsets<br/>through each edit"]
+  C -- no --> D["Diff old vs new text<br/>(similar)"]
+  D --> E{"Quote found?"}
+  M --> E
+  E -- "exact or near" --> OK2["Re-anchored"]
+  E -- "found, paragraph changed" --> ST["Stale: grey,<br/>dropped next read unless pinned"]
+  E -- "not found" --> DT["Detached: kept in a list,<br/>never silently deleted"]
+```
+
+A fuzzy match can land on a similar-looking paragraph (Hypothesis bug #7571). So every match needs a minimum score and a heading hint, and a doubtful match shows as "uncertain" in the margin.
+
+### 4.4 Sync: no account, any tool
+
+Everything is plain files in a documented layout, so any sync method works and none needs a Delu account.
+
+| Stage | How | Account needed |
+|---|---|---|
+| **v1, external** | Any folder sync: Syncthing, iCloud, Dropbox, OneDrive, or git you run yourself. The app watches the folder and handles conflicts | None |
+| **v1, built-in git** (phase 5) | An optional switch. The app commits after 2 minutes idle and on quit, then pulls and pushes to any remote you choose (GitHub, Gitea, Forgejo, your own server). Same code on desktop and Android | Only your git host's |
+| **Later: Delu Sync** | Optional end-to-end encrypted sync with an open protocol and a self-hostable server (spec below) | None. Devices pair with each other |
+| **Only if needed** | CRDT (a structure that merges simultaneous edits; `loro` 1.19, MIT), for live collaboration | n/a |
+
+**Conflict rules, the same for every method:**
+
+| File | Rule |
+|---|---|
+| `.md` notes | Three-way merge with diff-match-patch against the last synced version. If both sides changed the same block, keep both: write `note (conflict, device, date).md` beside the original and show a banner |
+| `.delu/annotations/*.jsonl` | Union of lines, deduplicated by event ID. For git, the app writes `.gitattributes` with `merge=union` |
+| Conflict copies from other tools | Detect Syncthing `.sync-conflict-` and Dropbox "conflicted copy" files, and offer the same merge view |
+| Other files | Keep both |
+
+Built-in git never shows git terms to the user: no "rebase", no conflict markers in notes.
+
+**Android files.** Android's shared-folder access (the Storage Access Framework) doesn't support file watching. So Android offers two vault modes: app storage synced by built-in git (recommended), or a shared folder for Syncthing users, rescanned whenever the app opens.
+
+#### Delu Sync (later, optional)
+
+```mermaid
+flowchart LR
+  D1["Desktop"] -- "encrypted blobs" --> S["Delu Sync server<br/>(MIT, self-host or hosted)"]
+  D2["Android"] -- "encrypted blobs" --> S
+  S -- "change feed" --> D1
+  S -- "change feed" --> D2
+```
+
+- **The server sees** only random blob IDs, sizes and times: no file names and no text.
+- **Encryption:** XChaCha20-Poly1305, with the key derived from a vault passphrase by Argon2id (RustCrypto's `chacha20poly1305` and `argon2` crates). If you lose the passphrase you lose the cloud copy. Local files are unaffected.
+- **Identity:** each device has its own key pair. A new device joins by scanning a QR code on a device already in the vault. No email and no password on the server.
+- **API:** `PUT /v1/blobs/{id}`, `GET /v1/blobs/{id}`, `GET /v1/changes?since={cursor}`, and an optional WebSocket nudge. The protocol is documented in `docs/sync-protocol.md` so anyone can write a client or server.
+- **Server:** one Rust binary (`axum`, SQLite for metadata, local disk or S3-compatible storage for blobs). A hosted instance could come later and would be the only paid part.
+- **Merging** happens on the devices, using the rules above.
+- **Don't double up:** the app warns if it detects another sync tool on a folder that uses Delu Sync.
+
+---
+
+## 5. The second reader (AI)
+
+![Settings screen: bring your own key](../design/settings.png)
+
+**v1 rule: the AI never suggests wording.** An opt-in "how could I say this better?" on a selection is undecided, to be settled after real use. The annotation format reserves a disabled `wording` kind, so adding it later won't change the file format, and its text would still only appear in the margin.
+
+### 5.1 One critique run
+
+```mermaid
+sequenceDiagram
+  actor You
+  participant Ed as Editor
+  participant R as Second reader
+  participant LLM as Your model
+  You->>Ed: finish a paragraph, move on
+  Ed->>R: block settled (≥25 words, hash changed)
+  Note over R: checks: window focused? on battery?<br/>budget left? 90 s since last run?
+  R->>LLM: cached prefix (rules + rest of note)<br/>+ changed blocks + related earlier notes
+  LLM-->>R: JSON annotations, each with a verbatim quote
+  Note over R: check schema · find each quote<br/>drop misses · dedupe · cap at 3
+  R->>Ed: underline + closed margin note<br/>(no sound, no badge)
+  You->>Ed: Fair point · Dismiss · Argue back · Pin
+  Ed->>R: feedback tunes the next run
+```
+
+### 5.2 When it reads
+
+A 2026 study of 16 writers and 1,100 AI interventions (arXiv 2609.01588) found writers ignored 64 % of interventions triggered by a pause in typing, but only 35 % of those triggered by selecting text. So a pause alone never triggers the reader: a paragraph must also be long enough and changed enough.
+
+| Trigger | Default | Notes |
+|---|---|---|
+| **Check me** (⌘↵), or select text and ask | On | Always allowed, even on battery |
+| **Paragraph settled**: ≥25 words; cursor left the block or 20 s without edits; ≥15 % changed or ≥20 new words | On | The main trigger |
+| **Sweep** every 5 min while writing | Off | Also keeps the provider's 5-minute prompt cache warm (repeated prompt starts are billed at a discount) |
+| **On save** | Off | |
+
+**Gates on every automatic run:** window focused; not on battery (default, can be changed) and not in low-power mode; at least 90 s since the last run; under the hourly run cap (default 12); under the daily dollar cap.
+
+### 5.3 What it looks for
+
+| Kind | Underline | Example |
+|---|---|---|
+| Counterpoint | solid blue | "Many quotas trace back to ITE survey data…" |
+| Strongest opposing view (steelman) | dotted green | the best case against your claim, labelled "not a verdict" |
+| Fallacy | wavy red ("spellcheck for logic") | "Ad hominem: their motive doesn't make the worry false" |
+| Unstated assumption | dashed amber | "This holds only if the developer carries the whole cost…" |
+| Contradiction with an earlier note (phase 4) | double plum | quotes your 14 March note beside the new claim |
+| Question, evidence gap, ambiguity | none (shown as a question) | "What would you expect to see if this were false?" |
+
+**Output schema.** Flat, so Anthropic, OpenAI and Gemini all accept it:
+
+| Field | Rule |
+|---|---|
+| `block_id`, `quote` | Quote is verbatim, ≤200 characters |
+| `kind`, `fallacy_name` | Fallacy names come from a fixed list of 16 |
+| `severity`, `confidence` | |
+| `title`, `body` | ≤8 words, ≤60 words |
+| `question_for_author` | |
+| `sources[{note_id, block_id, quote}]` | Required for contradictions |
+| `nothing_to_flag` | |
+
+### 5.4 Not nagging
+
+- At most 1 AI note per paragraph and 3 per run. "Nothing to flag" is the normal result.
+- Automatic runs show only medium and high confidence. Low confidence shows only when you ask.
+- A dismissed AI note never returns unless its text changed.
+- Dedupe by kind + quote + block, and, once local embeddings are on, by meaning (similarity above 0.9).
+- A second dismissal of one kind offers "fewer like this". A third in a row in the same note mutes that kind there for 7 days.
+- AI notes arrive closed and silent. No scores, streaks or issue counts.
+- Focus mode hides everything except pinned notes.
+
+### 5.5 Prompt layout, ordered for caching
+
+```
+┌────────────────────────────────────────────┐  ← cached
+│ 1. Rules + schema (never changes)          │
+│ 2. Your settings (kinds on, language)      │
+│ 3. Rest of the note, in <ctx> tags         │
+├────────────────────────────────────────────┤  ← changes each run
+│ 4. Related earlier notes, in <earlier>     │
+│ 5. Changed blocks, in <review>             │
+└────────────────────────────────────────────┘
+```
+
+Notes can contain prompt injections: text that tries to give the model instructions. So every tag is marked as untrusted data, and the rules tell the model to ignore instructions inside it. The full prompts are in [research-ai.md §5](research/research-ai.md).
+
+Key rules in the system prompt:
+- Never propose wording.
+- Every note quotes the text it refers to, word for word.
+- Flag a fallacy only when the quoted words themselves contain it. Otherwise call it an assumption or ask a question.
+- Report a contradiction only when both claims can't be true together, and quote both.
+
+### 5.6 Cost and offline
+
+| Tier | Model | What it does | Cost per run (est.) |
+|---|---|---|---|
+| 0 | None (local embeddings) | "This resembles your note X" | free |
+| 1 | Local (Ollama, LM Studio) | Questions, assumptions, evidence gaps, ambiguity only | free |
+| 2 | Cloud, cheap (Haiku 5.5) | All kinds | about $0.001 |
+| 2 | Cloud, strong (Sonnet 5.5) | All kinds, best fallacy and contradiction calls | about $0.01 (cached) to $0.02 |
+
+At 50 runs a day that's about $0.05 on Haiku or $0.50 to $1 on Sonnet. These estimates assume about 6.5k input and 700 output tokens per run and no thinking tokens, which could dominate on Sonnet.
+
+Small local models name fallacies close to chance (RuozhiBench, arXiv 2502.13125), so local tiers ask questions and never name a fallacy.
+
+**Before choosing any default model,** build `evals/`: 50 to 100 paragraphs with planted fallacies and cross-note contradictions. Per kind and model, score precision, how often the quote is found in the text, and dismissal rate.
+
+---
+
+## 6. Design
+
+The full rationale and colour tokens are in [design/design-notes.md](../design/design-notes.md). Every screen is in [design/mockup.html](../design/mockup.html).
+
+| Desktop, dark | Mobile |
+|---|---|
+| ![Desktop writing view, dark theme](../design/dark.png) | ![Mobile companion](../design/mobile.png) |
+
+**Three rules:**
+1. **The typeface shows who is speaking.** Serif (Newsreader) is you. Sans (Bricolage Grotesque) is the app and the AI. Mono (Geist Mono) is file paths and model names. The AI never uses the serif.
+2. **Highlights are yours, underlines are the reader's.** You highlight in pear yellow, the one brand colour. The AI can only underline.
+3. **Paper and ink.** Warm neutrals, with five annotation colours used only for underlines, glyphs and labels.
+
+**Actions on an AI note:**
+
+| Action | Key | Effect |
+|---|:-:|---|
+| Fair point | A | Accept |
+| Dismiss | D | Undo for 8 s |
+| Argue back | R | Opens a reply thread |
+| Pin | P | Keeps it visible |
+
+On mobile: swipe right for fair point, left to dismiss, and a bottom sheet for the thread.
+
+**Cheap to draw:** opaque surfaces, no blur, no gradients, no looping animation, one shadow style. GPUI draws solid and wavy underlines natively. Dashed, dotted and double underlines need a small custom paint pass.
+
+---
+
+## 7. Performance budget
+
+These targets make "fast and light" measurable. CI runs the benchmarks on every release. The first five match the §3.1 spike tests.
+
+| Metric | Target | Reference point |
+|---|---|---|
+| Cold start to typing, 5k notes | < 400 ms | None of the note apps we surveyed publishes a verified number. We will |
+| Idle memory, 5k notes | < 150 MB | Zorite 86 to 138 MB; Obsidian 318 MB to 2 GB+, depending on plugins |
+| Memory, 50k notes | < 300 MB | Quiet 330 MB at 15k notes, two windows |
+| Typing latency, 10k-word note | < 8 ms per frame | Quiet: 5 ms at 1M characters |
+| Idle CPU | 0 % | GPUI redraws only on change |
+| Download size | < 30 MB | Quiet 18 MB; Obsidian 108 to 339 MB |
+| AI calls while idle | 0 | Triggers fire only on edits or a request |
+
+**How we hit them:**
+- Index lazily, and re-parse only files whose hash changed.
+- Load embeddings only when contradiction search is on.
+- Keep one SQLite connection.
+- Run no web view.
+- Skip automatic AI runs on battery unless the user allows them.
+
+---
+
+## 8. Roadmap
+
+Estimates assume one experienced Rust engineer working with an AI coding assistant.
+
+```mermaid
+gantt
+  dateFormat YYYY-MM-DD
+  axisFormat %b
+  section Foundation
+  0 · Spike Quiet fork, size option B   :p0, 2027-01-04, 2w
+  1 · Writing app (fork, cut, vault)    :p1, after p0, 6w
+  section Thinking layer
+  2 · Your own highlights & margin notes :p2, after p1, 3w
+  3 · Second reader v1 (BYOK)            :p3, after p2, 6w
+  4 · Earlier-note contradictions        :p4, after p3, 4w
+  section Reach
+  5 · Built-in git sync + Android         :p5, after p4, 8w
+  6 · Idea graph, belief history          :p6, after p5, 6w
+```
+
+| Phase | Ships | Done when |
+|---|---|---|
+| **0. Spike** | Quiet fork run through the §3.1 tests, plus one block type built on option B | Fork confirmed or B chosen, with numbers |
+| **1. Writing app** | Open folder, block editor, wikilinks (`[[note]]` links), backlinks, search, ⌘K palette, themes from the design tokens, byte-identical saves | You write in it daily for a week |
+| **2. Your annotations** | Highlights, margin notes, sidecar files, re-anchoring, detached list | Annotations stay attached after edits made in Obsidian |
+| **3. Second reader** | Keys in the OS keychain, provider picker, triggers, gates, budget, the five non-contradiction kinds from §5.3, Fair point / Dismiss / Argue back / Pin, eval set | Eval precision ≥ 70 %, dismissal rate < 50 % in your own use |
+| **4. Contradictions** | Local embeddings, "contradicts your note from 14 March", meaning-based dedupe, weekly "what changed in my thinking" view | Finds planted contradictions in the eval set |
+| **5. Git sync + Android** | Built-in git sync on desktop and Android. Android companion in Jetpack Compose over `delu-core`: read, capture, review and answer margin notes, light editing, keys in Android Keystore | Your real vault syncs between your desktop and your Android phone |
+| **6. Later** | Delu Sync (§4.4), idea graph (maybe relate), "I used to think X, now Y" chains, "what rests on this premise?", argument maps, a CLI and an MCP server (Model Context Protocol) for AI agents | |
+
+**Parity.** All logic lives in `delu-core`, so each mobile app is only UI. `docs/parity.md` lists every feature with its status on macOS, Windows, Linux and Android. A feature isn't done until each platform either has it or has an issue filed for it.
+
+**Android UI:** native Jetpack Compose with the system text fields, because GPUI has no official Android support. If Quiet's mobile port reaches Android and matures, revisit sharing the desktop UI, but not before phase 6.
+
+---
+
+## 9. Risks
+
+| Risk | Odds | Impact | What we do |
+|---|:-:|:-:|---|
+| GPUI API breaks often | High | Medium | Pin exactly. Upgrade on a schedule, never mid-feature |
+| Quiet fork drifts or its maintainers stop | Medium | High | Our code stays in our crates and the fork stays thin. Option B (own editor on gpui-kit, reusing Quiet's MIT editor code) is the escape route |
+| Android shared folders can't be watched | High | Medium | Recommend app storage plus built-in git; rescan shared folders when the app opens |
+| Git conflicts confuse non-technical users | Medium | Medium | The app merges by itself, writes conflict copies, and never shows git terms |
+| Saves change bytes the user didn't touch | Medium | High | Splice-only saves, plus a byte-identical round-trip test on 1,000 real notes in CI |
+| AI notes are wrong or annoying | High | High | Eval set, strict quote checks, caps, dismissal learning, quiet UI |
+| AI quotes text that isn't there | Medium | Medium | Every quote is matched locally. Misses are dropped |
+| Prompt injection from note text | Medium | Medium | Untrusted-data tags; the AI has no write path and no tools in v1 |
+| An opinionated AI shifts the writer's views (Jakesch et al., CHI 2023) | Medium | Medium | Label steelmen "not a verdict", ask questions, let the user pick the side |
+| Linux keyring missing | Medium | Low | Encrypted-file fallback |
+| Quiet's Linux build is experimental (tested on one Wayland setup) and GPUI on Linux needs Vulkan with current Mesa drivers | High | High | Linux is a pass/fail spike test; CI builds and smoke-tests on GNOME and KDE, under both Wayland and X11 |
+| Windows code signing costs money and new certificates trigger SmartScreen warnings | Medium | Low | Sign from the first public build; also ship through winget |
+| Quiet adds AI critique first | Low | Medium | Compete on the annotation format, anchoring and critique quality |
+
+---
+
+## 10. Decisions and assumptions
+
+**Decided with the user, 4 Dec 2026:**
+
+| Question | Decision |
+|---|---|
+| Web engine on desktop? | No. GPUI is a hard rule |
+| License | Open source, MIT |
+| Platforms | macOS, Windows, Linux and Android. iOS is not planned |
+| Mobile | Android companion, with feature parity with desktop as the aim |
+| Where annotations live | In the vault (`.delu/`). Platform-agnostic formats are a core principle |
+| Sync | Works with any external tool, plus optional built-in git. A cloud option (Delu Sync) is specced for later, with no account required |
+| Languages at launch | English only |
+| AI suggesting wording | Undecided. v1 ships with "never" |
+
+**Still assumed:**
+
+- **Solo builder,** building on macOS. Windows and Linux ship in the same v1 release and run in CI from day one.
+- **No telemetry** in v1.
+- **The AI reads only the open note plus retrieved snippets** from other notes. It never uploads the vault.
+- **The request for critique at "fixed intervals"** is read as "paragraph settled" by default, with an optional 5-minute sweep. A pure timer annoys writers (see §5.2).
+
+---
+
+*Sources: the four research reports in [docs/research/](research/) give the link for every version, license, star count and benchmark. Facts marked UNVERIFIED there are not stated as facts here.*

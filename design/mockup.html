@@ -1,0 +1,1026 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delu Pad — design mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Hallmark · route: custom (bespoke) · structure: product mockup board, six app frames stacked as captioned figures
+ * idea: "Serif is you, sans is the reader. You highlight; it only underlines."
+ * paper: oklch(97.5% 0.008 85) · accent: oklch(91% 0.17 108) pear highlighter · display/UI: Bricolage Grotesque · prose: Newsreader · machine: Geist Mono
+ * axes: light / grotesk-sans / pear-yellow · studied: no · context: inferred (subagent brief, no user to ask)
+ * pre-emit critique: P5 H4 E4 S5 R4 V4
+ */
+:root,[data-theme="light"]{
+  --board:oklch(93.2% 0.012 85);
+  --paper:oklch(97.5% 0.008 85);
+  --paper-2:oklch(95% 0.010 85);
+  --paper-3:oklch(91.6% 0.013 85);
+  --well:oklch(95% 0.010 85);
+  --raised:oklch(99% 0.005 85);
+  --rule:oklch(89% 0.012 85);
+  --rule-2:oklch(80% 0.014 85);
+  --rule-3:oklch(62.5% 0.014 82);
+  --ink:oklch(21% 0.012 70);
+  --ink-2:oklch(37% 0.012 70);
+  --ink-3:oklch(49.5% 0.012 75);
+  --ink-4:oklch(68% 0.012 80);
+  --hl:oklch(91% 0.17 108);
+  --hl-edge:oklch(80% 0.17 108);
+  --hl-mark:oklch(92.5% 0.14 106);
+  --hl-ink:oklch(27% 0.05 108);
+  --caret:oklch(21% 0.012 70);
+  --focus:oklch(21% 0.012 70);
+  --scrim:oklch(21% 0.012 70 / 0.28);
+  --shadow-pop:0 16px 40px -16px oklch(21% 0.02 70 / 0.34);
+  --shadow-note:0 1px 2px oklch(21% 0.02 70 / 0.07);
+  --bezel:oklch(24% 0.012 70);
+  --prose-w:400;
+  --k-counter:oklch(56% 0.14 240);  --k-counter-tint:oklch(94.5% 0.028 240); --k-counter-ink:oklch(38% 0.11 240);
+  --k-steel:oklch(56% 0.13 158);    --k-steel-tint:oklch(94.5% 0.034 158);   --k-steel-ink:oklch(36% 0.09 158);
+  --k-fallacy:oklch(60% 0.19 30);   --k-fallacy-tint:oklch(94.5% 0.028 30);  --k-fallacy-ink:oklch(42% 0.15 30);
+  --k-assume:oklch(66% 0.15 62);    --k-assume-tint:oklch(94.5% 0.04 72);    --k-assume-ink:oklch(41% 0.10 58);
+  --k-contra:oklch(54% 0.18 330);   --k-contra-tint:oklch(94.5% 0.03 330);   --k-contra-ink:oklch(39% 0.14 330);
+}
+[data-theme="dark"]{
+  --board:oklch(12% 0.008 80);
+  --paper:oklch(18.5% 0.008 80);
+  --paper-2:oklch(15.5% 0.008 80);
+  --paper-3:oklch(24% 0.010 80);
+  --well:oklch(22.5% 0.010 80);
+  --raised:oklch(22.5% 0.010 80);
+  --rule:oklch(26.5% 0.010 80);
+  --rule-2:oklch(36% 0.012 80);
+  --rule-3:oklch(52% 0.012 80);
+  --ink:oklch(93% 0.008 85);
+  --ink-2:oklch(80% 0.008 85);
+  --ink-3:oklch(66% 0.010 85);
+  --ink-4:oklch(48% 0.010 85);
+  --hl:oklch(88% 0.16 108);
+  --hl-edge:oklch(88% 0.16 108);
+  --hl-mark:oklch(44% 0.095 108);
+  --hl-ink:oklch(24% 0.05 108);
+  --caret:oklch(88% 0.16 108);
+  --focus:oklch(88% 0.16 108);
+  --scrim:oklch(8% 0.008 80 / 0.5);
+  --shadow-pop:0 16px 40px -16px oklch(5% 0.01 80 / 0.7);
+  --shadow-note:0 1px 2px oklch(5% 0.01 80 / 0.4);
+  --bezel:oklch(30% 0.010 80);
+  --prose-w:370;
+  --k-counter:oklch(74% 0.12 240);  --k-counter-tint:oklch(27% 0.045 240); --k-counter-ink:oklch(85% 0.08 240);
+  --k-steel:oklch(74% 0.12 158);    --k-steel-tint:oklch(27% 0.04 158);    --k-steel-ink:oklch(85% 0.09 158);
+  --k-fallacy:oklch(72% 0.16 30);   --k-fallacy-tint:oklch(27% 0.05 30);   --k-fallacy-ink:oklch(85% 0.08 30);
+  --k-assume:oklch(78% 0.13 68);    --k-assume-tint:oklch(28% 0.045 68);   --k-assume-ink:oklch(87% 0.09 72);
+  --k-contra:oklch(73% 0.15 330);   --k-contra-tint:oklch(27% 0.055 330);  --k-contra-ink:oklch(86% 0.08 330);
+}
+:root{
+  --font-ui:"Bricolage Grotesque","Avenir Next","Segoe UI Variable",ui-sans-serif,sans-serif;
+  --font-prose:"Newsreader","Iowan Old Style","Charter",Georgia,serif;
+  --font-mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  --t-micro:11px; --t-ui:13px; --t-note:13.5px; --t-prose:20px; --t-h2:24px; --t-title:38px;
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px; --s7:48px; --s8:72px;
+  --r-xs:4px; --r-sm:6px; --r-md:10px; --r-lg:14px; --r-pill:999px;
+  --ease-out:cubic-bezier(0.16,1,0.3,1); --ease-in:cubic-bezier(0.7,0,0.84,0);
+  --dur-micro:90ms; --dur-short:160ms;
+  --z-pop:100; --z-modal:400;
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{overflow-x:clip}
+body{margin:0;background:var(--board);color:var(--ink);font-family:var(--font-ui);font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+p,h1,h2,h3,figure,ul{margin:0;padding:0}
+ul{list-style:none}
+button{font:inherit;color:inherit;cursor:pointer}
+svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+
+/* ---------- board ---------- */
+.board{max-width:1560px;margin:0 auto;padding:var(--s7) var(--s6) var(--s8)}
+.board-head{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:var(--s7);align-items:end;padding-bottom:var(--s6);border-bottom:1px solid var(--rule-2)}
+.wordmark{font-weight:800;font-size:64px;line-height:1;letter-spacing:-0.045em;overflow-wrap:anywhere;min-width:0}
+.wordmark mark{background:var(--hl);color:var(--hl-ink);padding:0 .12em;border-radius:var(--r-sm)}
+.lede{font-family:var(--font-prose);font-size:21px;line-height:1.45;color:var(--ink-2);max-width:46ch;margin-top:var(--s4)}
+.voices{display:grid;gap:var(--s2);font-size:14px;color:var(--ink-2)}
+.voices li{display:grid;grid-template-columns:132px minmax(0,1fr);gap:var(--s3);align-items:baseline;padding:6px 0;border-top:1px solid var(--rule)}
+.voices li:first-child{border-top:0}
+.voices .v-serif{font-family:var(--font-prose);font-size:18px;color:var(--ink)}
+.voices .v-sans{font-weight:650;color:var(--ink)}
+.voices .v-mono{font-family:var(--font-mono);font-size:12.5px;color:var(--ink)}
+.board-tools{display:flex;gap:var(--s3);align-items:center;margin-top:var(--s5);flex-wrap:wrap}
+.shot{margin-top:var(--s8)}
+.shot figcaption{display:grid;grid-template-columns:minmax(0,22ch) minmax(0,62ch);gap:var(--s6);align-items:baseline;margin-bottom:var(--s5)}
+.shot h2{overflow-wrap:anywhere;min-width:0;font-size:26px;font-weight:700;letter-spacing:-0.02em;line-height:1.15}
+.shot figcaption p{color:var(--ink-2);font-size:15px}
+.stage{overflow-x:auto;padding-bottom:var(--s2)}
+.pair{display:flex;gap:var(--s7);width:max-content;padding:var(--s2)}
+.legend{display:flex;flex-wrap:wrap;gap:var(--s5) var(--s6);margin-top:var(--s6);font-family:var(--font-prose);font-size:19px}
+.legend small{display:block;font-family:var(--font-ui);font-size:12px;color:var(--ink-3);margin-top:2px}
+@media (max-width:900px){
+  .board{padding:var(--s5) var(--s4) var(--s7)}
+  .board-head,.shot figcaption{grid-template-columns:minmax(0,1fr);gap:var(--s4)}
+  .wordmark{font-size:44px}
+}
+
+/* ---------- shared atoms ---------- */
+.kbd{font:500 10.5px/1 var(--font-mono);padding:3px 5px;border:1px solid var(--rule-2);border-radius:var(--r-xs);color:var(--ink-3);background:var(--paper);white-space:nowrap}
+.btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:var(--r-sm);border:1px solid var(--rule-2);background:var(--raised);color:var(--ink);font-weight:600;font-size:12.5px;white-space:nowrap;transition:background-color var(--dur-micro) var(--ease-out),transform var(--dur-micro) var(--ease-out)}
+.btn:hover{background:var(--paper-3)}
+.btn:active{transform:translateY(1px)}
+.btn[disabled]{color:var(--ink-4);cursor:not-allowed;background:var(--paper-2)}
+.btn--primary{background:var(--ink);border-color:var(--ink);color:var(--paper)}
+.btn--primary:hover{background:var(--ink-2)}
+.btn--primary .kbd{background:transparent;border-color:var(--ink-3);color:var(--paper-3)}
+.btn--hl{background:var(--hl);border-color:var(--hl-edge);color:var(--hl-ink)}
+.btn--hl:hover{background:var(--hl-edge)}
+.btn--hl .kbd{background:transparent;border-color:var(--hl-ink);color:var(--hl-ink)}
+.btn--ghost{background:transparent;border-color:transparent;color:var(--ink-2);font-weight:500}
+.btn--icon{width:28px;padding:0;justify-content:center}
+.kg{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:var(--r-sm);background:var(--k-tint);color:var(--k-ink);flex:none}
+.kg svg{width:14px;height:14px}
+.k-counter{--k:var(--k-counter);--k-tint:var(--k-counter-tint);--k-ink:var(--k-counter-ink)}
+.k-steel{--k:var(--k-steel);--k-tint:var(--k-steel-tint);--k-ink:var(--k-steel-ink)}
+.k-fallacy{--k:var(--k-fallacy);--k-tint:var(--k-fallacy-tint);--k-ink:var(--k-fallacy-ink)}
+.k-assume{--k:var(--k-assume);--k-tint:var(--k-assume-tint);--k-ink:var(--k-assume-ink)}
+.k-contra{--k:var(--k-contra);--k-tint:var(--k-contra-tint);--k-ink:var(--k-contra-ink)}
+.k-you{--k:var(--hl-edge);--k-tint:var(--hl-mark);--k-ink:var(--hl-ink)}
+/* anchors: the reader only ever underlines */
+.an{text-decoration-line:underline;text-decoration-color:var(--k);text-decoration-thickness:2px;text-underline-offset:5px;text-decoration-skip-ink:none}
+.an.k-fallacy{text-decoration-style:wavy;text-decoration-thickness:1.5px;text-underline-offset:4px}
+.an.k-assume{text-decoration-style:dashed}
+.an.k-contra{text-decoration-style:double;text-decoration-thickness:1.5px}
+.an.k-steel{text-decoration-style:dotted;text-decoration-thickness:2.5px}
+.an.is-active{background:var(--k-tint);border-radius:3px;box-decoration-break:clone;-webkit-box-decoration-break:clone;padding:3px 0}
+/* highlights: only the writer ever fills */
+mark.hl{background:var(--hl-mark);color:inherit;border-radius:3px;padding:3px 1px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.wl{background:var(--paper-3);border-radius:var(--r-xs);padding:1px 5px;color:var(--ink);text-decoration:none;white-space:nowrap}
+.caret{display:inline-block;width:2px;height:1.1em;background:var(--caret);vertical-align:-0.18em;margin-left:1px}
+.sw{display:inline-block;width:30px;height:18px;border-radius:var(--r-pill);background:var(--rule-3);position:relative;flex:none}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--raised)}
+.sw.is-on{background:var(--ink)}
+.sw.is-on::after{left:14px;background:var(--paper)}
+.sw.is-locked{background:var(--ink-3)}
+
+/* ---------- desktop window ---------- */
+.win{width:1440px;height:1100px;border-radius:12px;border:1px solid var(--rule-2);background:var(--paper);color:var(--ink);overflow:hidden;position:relative;display:grid;grid-template-columns:248px minmax(0,1fr);font-size:var(--t-ui);line-height:1.4;flex:none}
+.sb{background:var(--paper-2);border-right:1px solid var(--rule);display:flex;flex-direction:column;min-height:0}
+.sb-top{height:44px;display:flex;align-items:center;padding:0 12px 0 16px;gap:8px;color:var(--ink-3);flex:none}
+.wc{display:flex;gap:8px;margin-right:auto}
+.wc i{width:12px;height:12px;border-radius:50%;background:var(--rule-2)}
+.vault{display:flex;align-items:center;gap:8px;margin:4px 8px 8px;padding:6px 8px;border-radius:var(--r-sm);font-weight:700;font-size:14px;letter-spacing:-0.01em}
+.vault .logo{width:22px;height:22px;border-radius:var(--r-sm);background:var(--hl);color:var(--hl-ink);display:grid;place-items:center;font-weight:800;font-size:15px;line-height:1}
+.vault svg{margin-left:auto;color:var(--ink-3)}
+.sb-search{display:flex;align-items:center;gap:8px;margin:0 12px 8px;height:30px;padding:0 6px 0 8px;border:1px solid var(--rule-3);border-radius:var(--r-sm);background:var(--paper);color:var(--ink-3)}
+.sb-search .kbd{margin-left:auto}
+.sb-list{padding:0 8px;display:grid;gap:1px}
+.sb-item{display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;border-radius:var(--r-sm);color:var(--ink-2);white-space:nowrap;overflow:hidden}
+.sb-item span.t{overflow:hidden;text-overflow:ellipsis}
+.sb-item svg{color:var(--ink-3)}
+.sb-item .n{margin-left:auto;font:500 11px var(--font-mono);color:var(--ink-3)}
+.sb-item.is-active{background:var(--paper-3);color:var(--ink);font-weight:650}
+.sb-item.lv2{padding-left:30px}
+.sb-label{padding:18px 16px 6px;font-size:12px;font-weight:600;color:var(--ink-3)}
+.sb-foot{margin-top:auto;display:flex;align-items:center;gap:8px;padding:10px 12px 10px 16px;border-top:1px solid var(--rule);color:var(--ink-3);font:400 11px var(--font-mono)}
+.sb-foot .btn{margin-left:auto}
+.main{display:grid;grid-template-rows:44px minmax(0,1fr) 28px;min-width:0;min-height:0}
+.tb{display:flex;align-items:center;gap:10px;padding:0 14px 0 20px;border-bottom:1px solid var(--rule)}
+.crumb{color:var(--ink-3);display:flex;gap:8px;align-items:center}
+.crumb b{color:var(--ink);font-weight:600}
+.tb-right{margin-left:auto;display:flex;align-items:center;gap:10px}
+.reader-state{display:flex;align-items:center;gap:8px;color:var(--ink-3);font-size:12.5px}
+.reader-state svg{color:var(--ink-2)}
+.reader-state b{color:var(--ink-2);font-weight:600}
+.doc{--c-handle:64px;--c-text:620px;--c-gap:52px;--c-margin:340px;padding:32px 0 0 34px;overflow:hidden;position:relative}
+.row{display:grid;grid-template-columns:var(--c-handle) var(--c-text) var(--c-gap) var(--c-margin);align-items:start}
+.row>.hd{grid-column:1;display:flex;justify-content:flex-end;gap:0;padding:5px 8px 0 0;color:var(--ink-3);visibility:hidden}
+.row.is-hover>.hd{visibility:visible}
+.row>.hd svg{width:18px;height:18px}
+.row>.ct{grid-column:2;min-width:0}
+.row>.mc{grid-column:4;position:relative;height:0}
+.row--title{margin-bottom:10px}
+.row--props{margin-bottom:26px}
+.row--p{margin-top:16px}
+.row--h2{margin-top:31px}
+.row--box{margin-top:20px}
+.row--todo{margin-top:20px}
+.title{font-size:var(--t-title);font-weight:750;line-height:1.08;letter-spacing:-0.03em}
+.props{display:flex;gap:8px;align-items:center;font:400 11.5px var(--font-mono);color:var(--ink-3)}
+.props .chip{padding:2px 7px;border:1px solid var(--rule);border-radius:var(--r-pill);color:var(--ink-2)}
+.prose{font-family:var(--font-prose);font-size:var(--t-prose);line-height:1.55;font-weight:var(--prose-w);font-variant-numeric:oldstyle-nums}
+.h2{font-size:var(--t-h2);font-weight:700;line-height:1.2;letter-spacing:-0.02em}
+.callout{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;background:var(--well);border-radius:var(--r-md);padding:14px 18px 14px 14px}
+.callout .glyph{width:24px;height:24px;border-radius:var(--r-sm);background:var(--hl);color:var(--hl-ink);display:grid;place-items:center;font-weight:800;font-size:14px;margin-top:3px}
+.callout .prose{font-size:18.5px;line-height:1.5}
+.todo{display:grid;gap:6px}
+.todo li{display:grid;grid-template-columns:20px minmax(0,1fr);gap:12px;align-items:start}
+.todo .box{width:18px;height:18px;border-radius:5px;border:1.5px solid var(--ink-3);margin-top:7px;display:grid;place-items:center;color:var(--paper)}
+.todo .is-done .box{background:var(--ink);border-color:var(--ink)}
+.todo .is-done .box svg{width:13px;height:13px;stroke-width:2}
+.todo .is-done .prose{color:var(--ink-3);text-decoration:line-through;text-decoration-thickness:1px}
+.todo .prose{font-size:19px}
+/* margin notes: marginalia, not cards */
+.mn{position:absolute;left:0;right:0;top:var(--y,3px);font-size:var(--t-note);line-height:1.42;color:var(--ink-2)}
+.mn-head{display:flex;align-items:center;gap:8px;margin-bottom:5px;font-size:12.5px;font-weight:650;color:var(--k-ink)}
+.mn-head .sub{font-weight:500;color:var(--ink-3)}
+.mn-head .end{margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--ink-3);font-weight:500}
+.mn-body{padding-left:28px}
+.mn-meta{padding-left:28px;margin-top:6px;font:400 11px var(--font-mono);color:var(--ink-3)}
+.mn-link{color:var(--ink-2);text-decoration:underline;text-decoration-color:var(--rule-2);text-underline-offset:3px}
+.mn.k-you .mn-head{color:var(--ink)}
+.mn.k-you .mn-body{font-family:var(--font-prose);font-style:italic;font-size:16px;line-height:1.35;color:var(--ink-2)}
+.mn-quote{margin:2px 0 6px 28px;padding:8px 10px;border-radius:var(--r-sm);background:var(--well);font-family:var(--font-prose);font-size:15.5px;line-height:1.38;color:var(--ink)}
+.mn-quote cite{display:block;margin-top:4px;font:normal 400 11px var(--font-mono);color:var(--ink-3)}
+.mn.is-active{background:var(--raised);border:1px solid var(--rule-2);border-radius:var(--r-md);box-shadow:var(--shadow-note);padding:12px 14px 12px 12px;left:-13px;right:-28px;color:var(--ink)}
+.mn.is-active::before{content:"";position:absolute;left:-36px;top:22px;width:35px;height:2px;background:var(--k)}
+.mn-actions{display:flex;gap:6px;margin-top:12px;padding-left:28px}
+.mn-actions .btn{height:26px;padding:0 8px;font-size:12px}
+.mn-actions .kbd{padding:2px 4px}
+/* status bar */
+.st{display:flex;align-items:center;gap:16px;padding:0 14px 0 20px;border-top:1px solid var(--rule);font:400 11px var(--font-mono);color:var(--ink-3);white-space:nowrap}
+.st .end{margin-left:auto;display:flex;gap:16px;align-items:center}
+.st .dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ink-4);margin-right:6px;vertical-align:1px}
+
+/* ---------- palette ---------- */
+.scrim{position:absolute;inset:0;background:var(--scrim);z-index:var(--z-modal)}
+.pal{position:absolute;z-index:var(--z-modal);top:132px;left:50%;transform:translateX(-50%);width:680px;background:var(--raised);border:1px solid var(--rule-2);border-radius:var(--r-lg);box-shadow:var(--shadow-pop);overflow:hidden;font-size:14px}
+.pal-in{display:flex;align-items:center;gap:12px;height:54px;padding:0 16px;border-bottom:1px solid var(--rule);font-size:18px;font-weight:500}
+.pal-in svg{color:var(--ink-3);width:18px;height:18px}
+.pal-in .ph{color:var(--ink-4);font-weight:400}
+.pal-sec{padding:12px 16px 4px;font-size:12px;font-weight:600;color:var(--ink-3)}
+.pal-list{padding:0 8px 8px;display:grid;gap:1px}
+.pal-row{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:40px;padding:6px 8px;border-radius:var(--r-sm);color:var(--ink)}
+.pal-row .ico{display:grid;place-items:center;color:var(--ink-3)}
+.pal-row .sub{color:var(--ink-3);font-size:12.5px;margin-left:8px}
+.pal-row .r{display:flex;gap:4px;align-items:center;color:var(--ink-3);font-size:12px}
+.pal-row.is-sel{background:var(--paper-3)}
+.pal-row u{text-decoration:none;font-weight:750;background:var(--hl-mark);border-radius:2px}
+.pal-row .snip{font-family:var(--font-prose);font-size:15.5px;color:var(--ink-2)}
+.pal-foot{display:flex;gap:16px;align-items:center;padding:9px 16px;border-top:1px solid var(--rule);background:var(--paper-2);color:var(--ink-3);font-size:12px}
+.pal-foot span{display:inline-flex;gap:5px;align-items:center}
+.pal-foot .end{margin-left:auto;display:flex;gap:14px}
+
+/* ---------- detail panes (slash, drag) ---------- */
+.pane{width:660px;height:690px;border-radius:12px;border:1px solid var(--rule-2);background:var(--paper);color:var(--ink);overflow:hidden;position:relative;font-size:var(--t-ui);line-height:1.4;flex:none}
+.pane .doc{--c-handle:56px;--c-text:540px;--c-gap:0px;--c-margin:0px;padding:36px 0 0 12px;height:100%}
+.pane .prose{font-size:19px}
+.menu{position:absolute;z-index:var(--z-pop);width:312px;background:var(--raised);border:1px solid var(--rule-2);border-radius:var(--r-md);box-shadow:var(--shadow-pop);padding:6px;font-size:13.5px}
+.menu-sec{padding:8px 8px 4px;font-size:12px;font-weight:600;color:var(--ink-3)}
+.menu-row{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:10px;align-items:center;height:32px;padding:0 8px;border-radius:var(--r-sm)}
+.menu-row.is-sel{background:var(--paper-3)}
+.menu-row .tile{width:24px;height:22px;border-radius:var(--r-xs);border:1px solid var(--rule);background:var(--paper);display:grid;place-items:center;font-weight:700;font-size:11px;color:var(--ink-2)}
+.menu-row .md{font:400 11.5px var(--font-mono);color:var(--ink-3)}
+.menu-foot{margin:6px -6px -6px;padding:8px 14px;border-top:1px solid var(--rule);background:var(--paper-2);color:var(--ink-3);font-size:12px;border-radius:0 0 var(--r-md) var(--r-md)}
+.slashline{color:var(--ink)}
+.slashline .q{background:var(--paper-3);border-radius:var(--r-xs);padding:1px 4px}
+.is-source{opacity:.32}
+.dropline{height:2px;background:var(--ink);border-radius:2px;position:relative;margin:7px 0 7px 32px}
+.dropline::before{content:"";position:absolute;left:-5px;top:-3px;width:8px;height:8px;border-radius:50%;border:2px solid var(--ink);background:var(--paper)}
+.dropline span{position:absolute;right:0;top:-22px;font-size:11.5px;font-weight:600;color:var(--ink-2);background:var(--paper);padding:0 4px}
+.lifted{position:absolute;left:150px;top:392px;width:470px;z-index:var(--z-pop);box-shadow:var(--shadow-pop);border:1px solid var(--rule-2);background:var(--raised);border-radius:var(--r-md);transform:rotate(-0.6deg)}
+.lifted .callout{background:var(--raised)}
+.pane-note{position:absolute;left:68px;right:40px;bottom:26px;font-size:12.5px;color:var(--ink-3);display:flex;gap:14px;flex-wrap:wrap}
+.pane-note span{display:inline-flex;gap:5px;align-items:center}
+
+/* ---------- settings ---------- */
+.win--set{width:1180px;height:820px;grid-template-columns:216px minmax(0,1fr)}
+.set-nav{padding:0 8px}
+.set-main{display:grid;grid-template-rows:44px minmax(0,1fr);min-width:0}
+.set-body{padding:26px 40px 0;display:grid;grid-template-columns:300px minmax(0,1fr);gap:0 48px;align-content:start}
+.set-h{grid-column:1/-1;margin-bottom:22px}
+.set-h h3{font-size:28px;font-weight:750;letter-spacing:-0.025em;line-height:1.1}
+.set-h p{color:var(--ink-2);font-size:14.5px;margin-top:6px;max-width:64ch}
+.sec-label{font-size:12.5px;font-weight:650;color:var(--ink-3);margin-bottom:8px}
+.prov{display:grid;gap:2px}
+.prov-row{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 10px;border-radius:var(--r-sm)}
+.prov-row .tile{width:28px;height:28px;border-radius:var(--r-sm);background:var(--paper-3);display:grid;place-items:center;font-weight:750;font-size:13px;color:var(--ink-2)}
+.prov-row b{display:block;font-weight:650;font-size:13.5px}
+.prov-row small{display:block;color:var(--ink-3);font-size:12px}
+.prov-row .state{font-size:12px;color:var(--ink-3);display:flex;align-items:center;gap:6px}
+.prov-row.is-sel{background:var(--paper-3)}
+.prov-row.is-sel .tile{background:var(--ink);color:var(--paper)}
+.ok{color:var(--k-steel-ink)}
+.ok-dot{width:7px;height:7px;border-radius:50%;background:var(--k-steel);display:inline-block}
+.privacy{margin-top:18px;padding-top:14px;border-top:1px solid var(--rule);display:grid;grid-template-columns:16px minmax(0,1fr);gap:10px;color:var(--ink-2);font-size:12.5px;line-height:1.45}
+.privacy svg{margin-top:1px;color:var(--ink-3)}
+.form{display:grid;gap:22px}
+.field{display:grid;gap:8px}
+.field-row{display:flex;gap:8px;align-items:center}
+.input{flex:1;display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;border:1px solid var(--rule-3);border-radius:var(--r-sm);background:var(--raised);font:400 12.5px var(--font-mono);color:var(--ink);min-width:0}
+.input svg{color:var(--ink-3)}
+.input .end{margin-left:auto;color:var(--ink-3)}
+.help{font-size:12.5px;color:var(--ink-3);display:flex;gap:6px;align-items:center}
+.help svg{width:14px;height:14px}
+.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--rule-2);border-radius:var(--r-sm);background:var(--paper-2);padding:2px;gap:2px}
+.seg div{height:30px;display:flex;align-items:center;justify-content:center;gap:6px;border-radius:var(--r-xs);font-weight:550;font-size:12.5px;color:var(--ink-2);white-space:nowrap}
+.seg .is-on{background:var(--raised);color:var(--ink);font-weight:650;box-shadow:var(--shadow-note)}
+.opt{display:flex;align-items:center;gap:10px;min-height:30px;color:var(--ink)}
+.opt small{color:var(--ink-3);font-size:12px;margin-left:8px}
+.opt .sw,.opt .stepper{margin-left:auto}
+.kinds{display:grid}
+.kinds .opt{padding:5px 0;border-top:1px solid var(--rule)}
+.kinds .opt:first-child{border-top:0}
+.kinds .ex{font-family:var(--font-prose);font-size:16px;color:var(--ink-2);margin-left:8px}
+.stepper{display:flex;align-items:center;border:1px solid var(--rule-3);border-radius:var(--r-sm);background:var(--raised);font:500 12.5px var(--font-mono)}
+.stepper span{width:28px;height:26px;display:grid;place-items:center;color:var(--ink-2)}
+.stepper b{min-width:26px;text-align:center;font-weight:500}
+
+/* ---------- phone ---------- */
+.phone{box-sizing:content-box;width:390px;height:844px;border:10px solid var(--bezel);border-radius:54px;background:var(--paper);color:var(--ink);overflow:hidden;position:relative;font-size:15px;line-height:1.4;flex:none}
+.ph-status{height:50px;display:flex;align-items:flex-end;justify-content:space-between;padding:0 30px 8px;font-weight:650;font-size:15px}
+.ph-status svg{width:24px;height:16px}
+.ph-bar{height:44px;display:flex;align-items:center;gap:6px;padding:0 12px;color:var(--ink-2);font-size:15px}
+.ph-bar .end{margin-left:auto;display:flex;gap:4px;align-items:center}
+.ph-bar .cnt{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:var(--r-pill);background:var(--paper-3);font-weight:650;font-size:13px;color:var(--ink)}
+.ph-doc{padding:6px 8px 0 20px}
+.ph-row{display:grid;grid-template-columns:minmax(0,1fr) 30px;gap:6px;align-items:start}
+.ph-row .g{display:grid;gap:6px;justify-items:end;padding-top:4px}
+.ph-title{font-size:29px;font-weight:750;line-height:1.08;letter-spacing:-0.03em;margin-bottom:8px}
+.phone .props{margin-bottom:14px}
+.phone .prose{font-size:17.5px;line-height:1.52}
+.phone .ph-row+.ph-row{margin-top:13px}
+.phone .h2{font-size:21px;margin-top:10px}
+.ph-dock{position:absolute;left:0;right:0;bottom:0;padding:10px 14px 30px;background:var(--paper);border-top:1px solid var(--rule);display:flex;align-items:center;gap:10px}
+.ph-dock .round{width:44px;height:44px;border-radius:50%;border:1px solid var(--rule-2);background:var(--raised);display:grid;place-items:center}
+.ph-dock .peek{flex:1;height:44px;border-radius:var(--r-pill);background:var(--paper-3);display:flex;align-items:center;gap:8px;padding:0 14px;font-weight:650;font-size:14px;white-space:nowrap}
+.ph-dock .peek .kgs{display:flex;gap:3px;margin-left:auto}
+.ph-dock .btn{height:44px;border-radius:var(--r-pill);padding:0 16px;font-size:14px}
+.home{position:absolute;left:50%;bottom:8px;width:134px;height:5px;border-radius:3px;background:var(--ink);transform:translateX(-50%);z-index:var(--z-modal)}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--raised);border-top:1px solid var(--rule-2);border-radius:22px 22px 0 0;box-shadow:var(--shadow-pop);padding:8px 18px 34px;font-size:15px}
+.sheet .grab{width:36px;height:5px;border-radius:3px;background:var(--rule-2);margin:0 auto 12px}
+.sheet-tabs{display:flex;align-items:center;gap:6px;margin-bottom:14px}
+.sheet-tabs .kg{width:30px;height:30px;border-radius:var(--r-md)}
+.sheet-tabs .kg svg{width:16px;height:16px}
+.sheet-tabs .kg.is-off{background:transparent;color:var(--ink-4);border:1px solid var(--rule)}
+.sheet-tabs .pos{margin-left:auto;color:var(--ink-3);font:400 12px var(--font-mono)}
+.sheet h4{margin:0 0 6px;font-size:15px;font-weight:700;color:var(--k-ink)}
+.sheet h4 span{color:var(--ink-3);font-weight:500}
+.sheet .body{color:var(--ink);line-height:1.45}
+.thread{margin-top:14px;padding-top:12px;border-top:1px solid var(--rule);display:grid;gap:10px}
+.thread .who{font-size:12px;font-weight:650;color:var(--ink-3);margin-bottom:1px}
+.thread .you p{font-family:var(--font-prose);font-size:17px;line-height:1.4}
+.thread .them p{line-height:1.45;color:var(--ink)}
+.sheet-reply{display:flex;align-items:center;gap:8px;margin-top:14px;height:42px;padding:0 6px 0 14px;border:1px solid var(--rule-3);border-radius:var(--r-pill);color:var(--ink-3);background:var(--paper)}
+.sheet-reply .send{margin-left:auto;width:30px;height:30px;border-radius:50%;background:var(--paper-3);display:grid;place-items:center;color:var(--ink-3)}
+.sheet-actions{display:grid;grid-template-columns:1.25fr 1fr auto;gap:8px;margin-top:10px}
+.sheet-actions .btn{height:44px;justify-content:center;font-size:14.5px;border-radius:var(--r-md)}
+.sheet-hint{margin-top:10px;text-align:center;font-size:12px;color:var(--ink-3)}
+
+/* ---------- focus mode ---------- */
+.win.is-focus{width:1120px;height:700px;grid-template-columns:minmax(0,1fr)}
+.win.is-focus .sb,.win.is-focus .row--props{display:none}
+.win.is-focus .doc>.row:first-child{margin-top:-486px}
+.win.is-focus .tb{border-bottom-color:transparent}
+.win.is-focus .doc{--c-gap:28px;--c-margin:40px;padding-left:186px;padding-top:26px}
+.win.is-focus .mn:not(.is-pinned){display:none}
+.win.is-focus .mn.is-pinned .mn-body,.win.is-focus .mn.is-pinned .mn-quote,.win.is-focus .mn.is-pinned .mn-kind,.win.is-focus .mn.is-pinned .end,.win.is-focus .mn-meta{display:none}
+.win.is-focus .an:not(.k-contra){text-decoration-line:none}
+.win.is-focus .row.is-hover>.hd{visibility:hidden}
+.win.is-focus .row:not(.is-current) .ct{opacity:.4}
+.win.is-focus .st{border-top-color:transparent}
+.win.is-focus .st .path,.win.is-focus .st .saved{display:none}
+
+/* ---------- screenshot mode: mockup.html?shot=<figure id> ---------- */
+body.shot-mode .board{padding:24px;max-width:none;margin:0}
+body.shot-mode .board-head,body.shot-mode .legend,body.shot-mode figcaption,body.shot-mode .shot:not(.is-shot){display:none}
+body.shot-mode .shot{margin:0}
+body.shot-mode .stage{overflow:visible;padding:0}
+body.shot-mode .pair{padding:0}
+
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:1ms !important;animation-duration:1ms !important}}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25"/><path d="M10.2 10.2 13.5 13.5"/></symbol>
+<symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></symbol>
+<symbol id="i-sidebar" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6 3v10"/></symbol>
+<symbol id="i-chev-r" viewBox="0 0 16 16"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="i-chev-l" viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5"/></symbol>
+<symbol id="i-chev-d" viewBox="0 0 16 16"><path d="m3.5 6 4.5 4.5L12.5 6"/></symbol>
+<symbol id="i-doc" viewBox="0 0 16 16"><path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3"/></symbol>
+<symbol id="i-today" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.75"/><path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M3.6 12.4l1.05-1.05M11.35 4.65l1.05-1.05"/></symbol>
+<symbol id="i-inbox" viewBox="0 0 16 16"><path d="M2.5 9.5 4 3.5h8l1.5 6v3h-11z"/><path d="M2.5 9.5h3l.75 1.5h3.5l.75-1.5h3"/></symbol>
+<symbol id="i-pin" viewBox="0 0 16 16"><path d="M6 2.5h4l-.5 4 2 2.5h-7l2-2.5z"/><path d="M8 9v4.5"/></symbol>
+<symbol id="i-gear" viewBox="0 0 16 16"><path d="M2.5 5h6M11.5 5h2M2.5 11h2M7.5 11h6"/><circle cx="10" cy="5" r="1.5"/><circle cx="6" cy="11" r="1.5"/></symbol>
+<symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none"/><circle cx="12.5" cy="8" r="1.1" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-check" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7"/></symbol>
+<symbol id="i-x" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
+<symbol id="i-reply" viewBox="0 0 16 16"><path d="M6.5 4 3 7.5 6.5 11"/><path d="M3 7.5h6.5a3.5 3.5 0 0 1 3.5 3.5v1"/></symbol>
+<symbol id="i-drag" viewBox="0 0 16 16"><g fill="currentColor" stroke="none"><circle cx="6" cy="4" r="1.1"/><circle cx="10" cy="4" r="1.1"/><circle cx="6" cy="8" r="1.1"/><circle cx="10" cy="8" r="1.1"/><circle cx="6" cy="12" r="1.1"/><circle cx="10" cy="12" r="1.1"/></g></symbol>
+<symbol id="i-glasses" viewBox="0 0 16 16"><circle cx="4.5" cy="9.5" r="2.5"/><circle cx="11.5" cy="9.5" r="2.5"/><path d="M7 9.3c.5-.6 1.5-.6 2 0M2.1 8.8 3.2 4.5M13.9 8.8l-1.1-4.3"/></symbol>
+<symbol id="i-link" viewBox="0 0 16 16"><path d="M6.5 9.5l3-3"/><path d="M7.2 4.6 8.3 3.5a3 3 0 0 1 4.2 4.2l-1.1 1.1M8.8 11.4l-1.1 1.1a3 3 0 0 1-4.2-4.2l1.1-1.1"/></symbol>
+<symbol id="i-key" viewBox="0 0 16 16"><circle cx="5" cy="11" r="2.5"/><path d="m6.8 9.2 6-6M10.8 5.2l1.6 1.6M9 7l1.4 1.4"/></symbol>
+<symbol id="i-lock" viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></symbol>
+<symbol id="i-folder" viewBox="0 0 16 16"><path d="M2 4h4l1.5 1.75H14v6.75H2z"/></symbol>
+<symbol id="i-return" viewBox="0 0 16 16"><path d="M12.5 3.5v4a2 2 0 0 1-2 2h-7"/><path d="m6 6.5-3 3 3 3"/></symbol>
+<symbol id="i-up" viewBox="0 0 16 16"><path d="M8 12.5v-9M4 7.5l4-4 4 4"/></symbol>
+<symbol id="i-battery" viewBox="0 0 24 16"><rect x="1.5" y="3.5" width="18" height="9" rx="2.5"/><path d="M22 6.5v3"/><rect x="3.5" y="5.5" width="11" height="5" rx="1" fill="currentColor" stroke="none"/></symbol>
+<symbol id="k-counter" viewBox="0 0 16 16"><path d="M3 5.5h9.5M10 3l2.5 2.5L10 8"/><path d="M13 10.5H3.5M6 8l-2.5 2.5L6 13"/></symbol>
+<symbol id="k-fallacy" viewBox="0 0 16 16"><path d="M1.5 8.5c1-3.4 2.1-3.4 3.25 0s2.25 3.4 3.25 0 2.1-3.4 3.25 0 2.25 3.4 3.25 0"/></symbol>
+<symbol id="k-assume" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5" stroke-dasharray="2.6 2.63"/></symbol>
+<symbol id="k-contra" viewBox="0 0 16 16"><path d="M3 6h10M3 10h10M10.5 3 5.5 13"/></symbol>
+<symbol id="k-steel" viewBox="0 0 16 16"><path d="M8 2 13.5 8 8 14 2.5 8z"/></symbol>
+</defs></svg>
+<main class="board">
+  <header class="board-head">
+    <div>
+      <h1 class="wordmark"><mark>delu</mark> pad</h1>
+      <p class="lede">A fast native pad for notes and essays. Blocks on screen, plain Markdown on disk, and a second reader who writes only in the margin.</p>
+      <div class="board-tools"><button class="btn" id="flip">Flip every frame to dark</button><span style="color:var(--ink-3);font-size:13px">Design mockup, December 2026. Working name.</span></div>
+    </div>
+    <ul class="voices" aria-label="Who is speaking">
+      <li><span class="v-serif">Serif is you.</span><span>Your prose and your own margin notes. Nothing else ever uses it.</span></li>
+      <li><span class="v-sans">Sans is the app.</span><span>Chrome, menus, and every word the second reader says.</span></li>
+      <li><span class="v-mono">Mono is the file.</span><span>Paths, keys, Markdown syntax, model names.</span></li>
+    </ul>
+  </header>
+  <div class="legend" aria-label="Marks">
+    <span><mark class="hl">You highlight</mark><small>Fill is yours alone</small></span>
+    <span><span class="an k-counter">Counterpoint</span><small>solid</small></span>
+    <span><span class="an k-steel">Strongest opposing view</span><small>dotted</small></span>
+    <span><span class="an k-fallacy">Fallacy</span><small>wavy, spellcheck for logic</small></span>
+    <span><span class="an k-assume">Unstated assumption</span><small>dashed</small></span>
+    <span><span class="an k-contra">Contradicts an earlier note</span><small>double</small></span>
+  </div>
+
+  
+<figure class="shot" id="desktop-main">
+  <figcaption><h2>Desktop, writing</h2><p>The margin is marginalia, not a chat panel. One note is open with its actions; the rest stay as quiet text beside the line they refer to.</p></figcaption>
+  <div class="stage">
+<div class="win " data-theme="light" >
+  
+<nav class="sb" aria-label="Notes">
+  <div class="sb-top"><span class="wc"><i></i><i></i><i></i></span><svg class="i " aria-hidden="true"><use href="#i-sidebar"/></svg></div>
+  <div class="vault"><span class="logo">d</span>Field Notes<svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg></div>
+  <div class="sb-search"><svg class="i " aria-hidden="true"><use href="#i-search"/></svg><span>Search or jump to…</span><span class="kbd">⌘K</span></div>
+  <ul class="sb-list">
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-today"/></svg><span class="t">Today</span></li>
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-inbox"/></svg><span class="t">Inbox</span><span class="n">3</span></li>
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-pin"/></svg><span class="t">Pinned</span></li>
+  </ul>
+  <div class="sb-label">Notes</div>
+  <ul class="sb-list">
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg><span class="t">Essays</span><span class="n">7</span></li>
+    <li class="sb-item lv2 is-active"><span class="t">Stop making cities build parking</span></li>
+    <li class="sb-item lv2"><span class="t">In defence of boring software</span></li>
+    <li class="sb-item lv2"><span class="t">Why I quit tracking habits</span></li>
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg><span class="t">Reading notes</span><span class="n">38</span></li>
+    <li class="sb-item lv2"><span class="t">Shoup — The High Cost of Free Parking</span></li>
+    <li class="sb-item lv2"><span class="t">Jacobs — Death and Life of Great American Cities</span></li>
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-chev-r"/></svg><span class="t">Life admin</span><span class="n">12</span></li>
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-chev-r"/></svg><span class="t">Journal</span><span class="n">214</span></li>
+  </ul>
+  <div class="sb-label">Linked here</div>
+  <ul class="sb-list">
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-link"/></svg><span class="t">Shoup — The High Cost of Free Parking</span></li>
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-link"/></svg><span class="t">Newsletter ideas, winter</span></li>
+  </ul>
+  <div class="sb-foot"><span>~/Notes · 412 files</span><button class="btn btn--ghost btn--icon" aria-label="Settings"><svg class="i " aria-hidden="true"><use href="#i-gear"/></svg></button></div>
+</nav>
+  <div class="main">
+    <header class="tb"><div class="crumb">Essays <svg class="i " aria-hidden="true"><use href="#i-chev-r"/></svg> <b>Stop making cities build parking</b></div>
+        <div class="tb-right">
+          <span class="reader-state"><svg class="i " aria-hidden="true"><use href="#i-glasses"/></svg><span><b>Second reader</b> · read to ¶5 · 4 notes · 1 open point</span></span>
+          <button class="btn btn--ghost">After each paragraph <svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg></button>
+          <button class="btn btn--hl">Check me <span class="kbd">⌘↵</span></button>
+          <button class="btn btn--ghost btn--icon" aria-label="More"><svg class="i " aria-hidden="true"><use href="#i-more"/></svg></button>
+        </div></header>
+    <div class="doc">
+  <div class="row row--title"><div class="ct"><h3 class="title">Stop making cities build parking</h3></div></div>
+  <div class="row row--props"><div class="ct"><div class="props"><span class="chip">draft</span><span class="chip">#cities</span><span class="chip">#housing</span><span>edited 2 min ago</span></div></div></div>
+
+  <div class="row row--p" style="margin-top:0">
+    <div class="hd"></div>
+    <div class="ct"><p class="prose">Almost every new building in an American city arrives with a legal quota of parking spaces attached. A café owes so many per hundred square metres, an apartment so many per bedroom, a bowling alley so many per lane. The numbers look like engineering. <span class="an k-counter">They are closer to folklore, copied from one city’s code into the next for seventy years.</span> And the bill is real even though nobody is handed it: the cost of each space is folded into rents and menu prices, so <mark class="hl">everyone pays for parking whether or not they drive</mark>.</p></div>
+    <div class="mc">
+      <aside class="mn k-counter"><div class="mn-head"><span class="kg k-counter "><svg class="i" aria-hidden="true"><use href="#k-counter"/></svg></span><span class="mn-kind">Counterpoint</span></div><p class="mn-body">Many quotas trace back to the ITE <i>Parking Generation</i> surveys. The samples are small and suburban, but they are data. “Folklore” hands a critic an easy rebuttal.</p></aside>
+      <aside class="mn k-you" style="--y:124px"><div class="mn-head"><span class="kg k-you "></span><span class="mn-kind">You</span><span class="sub">on your highlight</span></div><p class="mn-body">Pull-quote? Find the cost-per-space source first.</p></aside>
+    </div>
+  </div>
+
+  <div class="row row--h2"><div class="ct"><h4 class="h2" style="margin:0">Let the market count the spaces</h4></div></div>
+
+  <div class="row row--p is-hover">
+    <div class="hd"><svg class="i " aria-hidden="true"><use href="#i-plus"/></svg><svg class="i " aria-hidden="true"><use href="#i-drag"/></svg></div>
+    <div class="ct"><p class="prose">Scrap the mandates and <span class="an k-assume is-active">developers will build exactly as much parking as their tenants are willing to pay for.</span> They know their buildings better than a zoning table does, and they are the ones who lose money when they guess wrong. The long version is in <a class="wl" href="#">Shoup — The High Cost of Free Parking</a>.</p></div>
+    <div class="mc">
+      <aside class="mn k-assume is-active" style="--y:-10px">
+        <div class="mn-head"><span class="kg k-assume "><svg class="i" aria-hidden="true"><use href="#k-assume"/></svg></span><span class="mn-kind">Unstated assumption</span><span class="end">2 of 4</span></div>
+        <p class="mn-body">This holds only if the developer carries the whole cost of building too little. If tenants park on the next street instead, the neighbours pay and the developer does not. Are you also arguing that kerb parking should be priced?</p>
+        <p class="mn-meta">read 2 min ago · claude-sonnet-4-5</p>
+  <div class="mn-actions">
+    <button class="btn btn--primary">Fair point <span class="kbd">A</span></button>
+    <button class="btn">Dismiss <span class="kbd">D</span></button>
+    <button class="btn">Argue back <span class="kbd">R</span></button>
+    <button class="btn btn--icon" aria-label="Pin"><svg class="i " aria-hidden="true"><use href="#i-pin"/></svg></button>
+  </div>
+      </aside>
+    </div>
+  </div>
+
+  <div class="row row--box"><div class="ct"><div class="callout"><span class="glyph">!</span><p class="prose"><b>Thesis, one line.</b> A parking mandate is a tax nobody voted for, paid mostly by people who never use what it buys.</p></div></div></div>
+
+  <div class="row row--h2"><div class="ct"><h4 class="h2" style="margin:0">The objection I keep dodging</h4></div></div>
+
+  <div class="row row--p">
+    <div class="ct"><p class="prose"><span class="an k-fallacy">Opponents of reform mostly just want to protect their own free spot at the kerb.</span> Buffalo dropped its minimums in 2017 and the sky stayed where it was, so the fear of chaos looks overblown.</p></div>
+    <div class="mc">
+      <aside class="mn k-fallacy"><div class="mn-head"><span class="kg k-fallacy "><svg class="i" aria-hidden="true"><use href="#k-fallacy"/></svg></span><span class="mn-kind">Fallacy</span><span class="sub">appeal to motive</span><span class="end"><svg class="i " aria-hidden="true"><use href="#i-reply"/></svg>1</span></div><p class="mn-body">Their motive does not make the spillover worry false. Answer the claim first.</p></aside>
+    </div>
+  </div>
+
+  <div class="row row--p ">
+    <div class="ct"><p class="prose">Nobody should be forced to pay for a space they don’t use. <span class="an k-contra">I would happily rent a flat without one.</span></p></div>
+    <div class="mc">
+      <aside class="mn k-contra is-pinned" style="--y:-6px"><div class="mn-head"><span class="kg k-contra "><svg class="i" aria-hidden="true"><use href="#k-contra"/></svg></span><span class="mn-kind">Contradicts an earlier note</span><span class="end"><svg class="i " aria-hidden="true"><use href="#i-pin"/></svg></span></div>
+        <blockquote class="mn-quote">“No off-street parking is a dealbreaker. Not doing the permit lottery again.”<cite>Flat hunt — shortlist · 14 Mar</cite></blockquote>
+        <p class="mn-body">Both can be true if your point is choice. Which do you mean?</p>
+      </aside>
+    </div>
+  </div>
+
+  <div class="row row--todo">
+    <div class="ct"><ul class="todo">
+      <li class="is-done"><span class="box"><svg class="i " aria-hidden="true"><use href="#i-check"/></svg></span><span class="prose">Find a source for the cost of a structured space</span></li>
+      <li><span class="box"></span><span class="prose">Deal with the spillover objection properly</span></li>
+      <li><span class="box"></span><span class="prose">Reread chapter one of <a class="wl" href="#">Shoup — The High Cost of Free Parking</a><span class="caret"></span></span></li>
+    </ul></div>
+  </div></div>
+    <footer class="st"><span class="path">~/Notes/Essays/stop-making-cities-build-parking.md</span><span class="saved">saved</span>
+      <span class="end"><span><span class="dot"></span>reader idle · reads again when you finish a paragraph</span><span>266 words</span><span class="saved">Markdown</span></span></footer>
+  </div>
+  
+</div></div>
+</figure>
+  
+<figure class="shot" id="desktop-palette">
+  <figcaption><h2>Command palette</h2><p>One box for notes, commands and blocks. Every command shows its shortcut, so the palette teaches the keyboard.</p></figcaption>
+  <div class="stage">
+<div class="win " data-theme="light" >
+  
+<nav class="sb" aria-label="Notes">
+  <div class="sb-top"><span class="wc"><i></i><i></i><i></i></span><svg class="i " aria-hidden="true"><use href="#i-sidebar"/></svg></div>
+  <div class="vault"><span class="logo">d</span>Field Notes<svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg></div>
+  <div class="sb-search"><svg class="i " aria-hidden="true"><use href="#i-search"/></svg><span>Search or jump to…</span><span class="kbd">⌘K</span></div>
+  <ul class="sb-list">
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-today"/></svg><span class="t">Today</span></li>
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-inbox"/></svg><span class="t">Inbox</span><span class="n">3</span></li>
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-pin"/></svg><span class="t">Pinned</span></li>
+  </ul>
+  <div class="sb-label">Notes</div>
+  <ul class="sb-list">
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg><span class="t">Essays</span><span class="n">7</span></li>
+    <li class="sb-item lv2 is-active"><span class="t">Stop making cities build parking</span></li>
+    <li class="sb-item lv2"><span class="t">In defence of boring software</span></li>
+    <li class="sb-item lv2"><span class="t">Why I quit tracking habits</span></li>
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg><span class="t">Reading notes</span><span class="n">38</span></li>
+    <li class="sb-item lv2"><span class="t">Shoup — The High Cost of Free Parking</span></li>
+    <li class="sb-item lv2"><span class="t">Jacobs — Death and Life of Great American Cities</span></li>
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-chev-r"/></svg><span class="t">Life admin</span><span class="n">12</span></li>
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-chev-r"/></svg><span class="t">Journal</span><span class="n">214</span></li>
+  </ul>
+  <div class="sb-label">Linked here</div>
+  <ul class="sb-list">
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-link"/></svg><span class="t">Shoup — The High Cost of Free Parking</span></li>
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-link"/></svg><span class="t">Newsletter ideas, winter</span></li>
+  </ul>
+  <div class="sb-foot"><span>~/Notes · 412 files</span><button class="btn btn--ghost btn--icon" aria-label="Settings"><svg class="i " aria-hidden="true"><use href="#i-gear"/></svg></button></div>
+</nav>
+  <div class="main">
+    <header class="tb"><div class="crumb">Essays <svg class="i " aria-hidden="true"><use href="#i-chev-r"/></svg> <b>Stop making cities build parking</b></div>
+        <div class="tb-right">
+          <span class="reader-state"><svg class="i " aria-hidden="true"><use href="#i-glasses"/></svg><span><b>Second reader</b> · read to ¶5 · 4 notes · 1 open point</span></span>
+          <button class="btn btn--ghost">After each paragraph <svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg></button>
+          <button class="btn btn--hl">Check me <span class="kbd">⌘↵</span></button>
+          <button class="btn btn--ghost btn--icon" aria-label="More"><svg class="i " aria-hidden="true"><use href="#i-more"/></svg></button>
+        </div></header>
+    <div class="doc">
+  <div class="row row--title"><div class="ct"><h3 class="title">Stop making cities build parking</h3></div></div>
+  <div class="row row--props"><div class="ct"><div class="props"><span class="chip">draft</span><span class="chip">#cities</span><span class="chip">#housing</span><span>edited 2 min ago</span></div></div></div>
+
+  <div class="row row--p" style="margin-top:0">
+    <div class="hd"></div>
+    <div class="ct"><p class="prose">Almost every new building in an American city arrives with a legal quota of parking spaces attached. A café owes so many per hundred square metres, an apartment so many per bedroom, a bowling alley so many per lane. The numbers look like engineering. <span class="an k-counter">They are closer to folklore, copied from one city’s code into the next for seventy years.</span> And the bill is real even though nobody is handed it: the cost of each space is folded into rents and menu prices, so <mark class="hl">everyone pays for parking whether or not they drive</mark>.</p></div>
+    <div class="mc">
+      <aside class="mn k-counter"><div class="mn-head"><span class="kg k-counter "><svg class="i" aria-hidden="true"><use href="#k-counter"/></svg></span><span class="mn-kind">Counterpoint</span></div><p class="mn-body">Many quotas trace back to the ITE <i>Parking Generation</i> surveys. The samples are small and suburban, but they are data. “Folklore” hands a critic an easy rebuttal.</p></aside>
+      <aside class="mn k-you" style="--y:124px"><div class="mn-head"><span class="kg k-you "></span><span class="mn-kind">You</span><span class="sub">on your highlight</span></div><p class="mn-body">Pull-quote? Find the cost-per-space source first.</p></aside>
+    </div>
+  </div>
+
+  <div class="row row--h2"><div class="ct"><h4 class="h2" style="margin:0">Let the market count the spaces</h4></div></div>
+
+  <div class="row row--p is-hover">
+    <div class="hd"><svg class="i " aria-hidden="true"><use href="#i-plus"/></svg><svg class="i " aria-hidden="true"><use href="#i-drag"/></svg></div>
+    <div class="ct"><p class="prose">Scrap the mandates and <span class="an k-assume is-active">developers will build exactly as much parking as their tenants are willing to pay for.</span> They know their buildings better than a zoning table does, and they are the ones who lose money when they guess wrong. The long version is in <a class="wl" href="#">Shoup — The High Cost of Free Parking</a>.</p></div>
+    <div class="mc">
+      <aside class="mn k-assume is-active" style="--y:-10px">
+        <div class="mn-head"><span class="kg k-assume "><svg class="i" aria-hidden="true"><use href="#k-assume"/></svg></span><span class="mn-kind">Unstated assumption</span><span class="end">2 of 4</span></div>
+        <p class="mn-body">This holds only if the developer carries the whole cost of building too little. If tenants park on the next street instead, the neighbours pay and the developer does not. Are you also arguing that kerb parking should be priced?</p>
+        <p class="mn-meta">read 2 min ago · claude-sonnet-4-5</p>
+  <div class="mn-actions">
+    <button class="btn btn--primary">Fair point <span class="kbd">A</span></button>
+    <button class="btn">Dismiss <span class="kbd">D</span></button>
+    <button class="btn">Argue back <span class="kbd">R</span></button>
+    <button class="btn btn--icon" aria-label="Pin"><svg class="i " aria-hidden="true"><use href="#i-pin"/></svg></button>
+  </div>
+      </aside>
+    </div>
+  </div>
+
+  <div class="row row--box"><div class="ct"><div class="callout"><span class="glyph">!</span><p class="prose"><b>Thesis, one line.</b> A parking mandate is a tax nobody voted for, paid mostly by people who never use what it buys.</p></div></div></div>
+
+  <div class="row row--h2"><div class="ct"><h4 class="h2" style="margin:0">The objection I keep dodging</h4></div></div>
+
+  <div class="row row--p">
+    <div class="ct"><p class="prose"><span class="an k-fallacy">Opponents of reform mostly just want to protect their own free spot at the kerb.</span> Buffalo dropped its minimums in 2017 and the sky stayed where it was, so the fear of chaos looks overblown.</p></div>
+    <div class="mc">
+      <aside class="mn k-fallacy"><div class="mn-head"><span class="kg k-fallacy "><svg class="i" aria-hidden="true"><use href="#k-fallacy"/></svg></span><span class="mn-kind">Fallacy</span><span class="sub">appeal to motive</span><span class="end"><svg class="i " aria-hidden="true"><use href="#i-reply"/></svg>1</span></div><p class="mn-body">Their motive does not make the spillover worry false. Answer the claim first.</p></aside>
+    </div>
+  </div>
+
+  <div class="row row--p ">
+    <div class="ct"><p class="prose">Nobody should be forced to pay for a space they don’t use. <span class="an k-contra">I would happily rent a flat without one.</span></p></div>
+    <div class="mc">
+      <aside class="mn k-contra is-pinned" style="--y:-6px"><div class="mn-head"><span class="kg k-contra "><svg class="i" aria-hidden="true"><use href="#k-contra"/></svg></span><span class="mn-kind">Contradicts an earlier note</span><span class="end"><svg class="i " aria-hidden="true"><use href="#i-pin"/></svg></span></div>
+        <blockquote class="mn-quote">“No off-street parking is a dealbreaker. Not doing the permit lottery again.”<cite>Flat hunt — shortlist · 14 Mar</cite></blockquote>
+        <p class="mn-body">Both can be true if your point is choice. Which do you mean?</p>
+      </aside>
+    </div>
+  </div>
+
+  <div class="row row--todo">
+    <div class="ct"><ul class="todo">
+      <li class="is-done"><span class="box"><svg class="i " aria-hidden="true"><use href="#i-check"/></svg></span><span class="prose">Find a source for the cost of a structured space</span></li>
+      <li><span class="box"></span><span class="prose">Deal with the spillover objection properly</span></li>
+      <li><span class="box"></span><span class="prose">Reread chapter one of <a class="wl" href="#">Shoup — The High Cost of Free Parking</a><span class="caret"></span></span></li>
+    </ul></div>
+  </div></div>
+    <footer class="st"><span class="path">~/Notes/Essays/stop-making-cities-build-parking.md</span><span class="saved">saved</span>
+      <span class="end"><span><span class="dot"></span>reader idle · reads again when you finish a paragraph</span><span>266 words</span><span class="saved">Markdown</span></span></footer>
+  </div>
+  
+<div class="scrim"></div>
+<div class="pal" role="dialog" aria-label="Command palette">
+  <div class="pal-in"><svg class="i " aria-hidden="true"><use href="#i-search"/></svg><span>che<span class="caret"></span></span></div>
+  <div class="pal-sec">Commands</div>
+  <div class="pal-list">
+    <div class="pal-row is-sel"><span class="ico"><svg class="i " aria-hidden="true"><use href="#i-glasses"/></svg></span><span><u>Che</u>ck me<span class="sub">Second reader reads this note now</span></span><span class="r"><span class="kbd">⌘</span><span class="kbd">↵</span></span></div>
+    <div class="pal-row"><span class="ico"><svg class="i " aria-hidden="true"><use href="#i-glasses"/></svg></span><span><u>Che</u>ck from cursor to end</span><span class="r"></span></div>
+    <div class="pal-row"><span class="ico"><svg class="i " aria-hidden="true"><use href="#i-check"/></svg></span><span>Turn block into to-do<span class="sub"><u>che</u>cklist</span></span><span class="r"><span class="kbd">- [ ]</span></span></div>
+  </div>
+  <div class="pal-sec">Notes</div>
+  <div class="pal-list">
+    <div class="pal-row"><span class="ico"><svg class="i " aria-hidden="true"><use href="#i-doc"/></svg></span><span><u>Che</u>cklist before publishing<span class="sub">Essays</span></span><span class="r">3 days ago</span></div>
+    <div class="pal-row"><span class="ico"><svg class="i " aria-hidden="true"><use href="#i-doc"/></svg></span><span><u>Che</u>ap talk and costly signals<span class="sub">Reading notes</span></span><span class="r">Oct</span></div>
+    <div class="pal-row"><span class="ico"><svg class="i " aria-hidden="true"><use href="#i-doc"/></svg></span><span>Flat hunt — shortlist<span class="sub snip">…the permit lottery again. <u>Che</u>ck the Meyer St flat on…</span></span><span class="r">14 Mar</span></div>
+  </div>
+  <div class="pal-foot"><span><span class="kbd">↑</span><span class="kbd">↓</span> move</span><span><span class="kbd">↵</span> run</span><span><span class="kbd">⌘↵</span> open beside</span><span class="end"><span><span class="kbd">&gt;</span> commands</span><span><span class="kbd">#</span> tags</span><span><span class="kbd">esc</span> close</span></span></div>
+</div>
+</div></div>
+</figure>
+  
+<figure class="shot" id="desktop-blocks">
+  <figcaption><h2>Slash menu and block drag</h2><p>Each block type shows the Markdown it writes to disk. Dragging is optional; the same moves are on the keyboard.</p></figcaption>
+  <div class="stage"><div class="pair">
+<div class="pane" data-theme="light">
+  <div class="doc">
+    <div class="row"><div class="ct"><h4 class="h2" style="margin:0">The objection I keep dodging</h4></div></div>
+    <div class="row row--p"><div class="ct"><p class="prose">Buffalo dropped its minimums in 2017 and the sky stayed where it was, so the fear of chaos looks overblown.</p></div></div>
+    <div class="row row--p is-hover"><div class="hd"><svg class="i " aria-hidden="true"><use href="#i-plus"/></svg><svg class="i " aria-hidden="true"><use href="#i-drag"/></svg></div><div class="ct"><p class="prose slashline"><span class="q">/</span><span class="caret"></span></p></div></div>
+  </div>
+  <div class="menu" style="left:68px;top:208px">
+    <div class="menu-sec">Basic</div>
+    <div class="menu-row is-sel"><span class="tile">T</span><span>Text</span><span class="md"></span></div>
+    <div class="menu-row "><span class="tile">H1</span><span>Heading 1</span><span class="md">#</span></div>
+    <div class="menu-row "><span class="tile">H2</span><span>Heading 2</span><span class="md">##</span></div>
+    <div class="menu-row "><span class="tile">•</span><span>Bulleted list</span><span class="md">-</span></div>
+    <div class="menu-row "><span class="tile">☐</span><span>To-do</span><span class="md">- [ ]</span></div>
+    <div class="menu-row "><span class="tile">”</span><span>Quote</span><span class="md">&gt;</span></div>
+    <div class="menu-sec">Rich</div>
+    <div class="menu-row "><span class="tile">!</span><span>Callout</span><span class="md">&gt; [!note]</span></div>
+    <div class="menu-row "><span class="tile">{ }</span><span>Code</span><span class="md">&#96;&#96;&#96;</span></div>
+    <div class="menu-row "><span class="tile">▸</span><span>Toggle</span><span class="md">&lt;details&gt;</span></div>
+    <div class="menu-row "><span class="tile">▣</span><span>Image or embed</span><span class="md">![[ ]]</span></div>
+    <div class="menu-foot">The grey text is what lands in the file. Type it instead and skip the menu.</div>
+  </div>
+</div>
+<div class="pane" data-theme="light">
+  <div class="doc">
+    <div class="row"><div class="ct"><h4 class="h2" style="margin:0">Let the market count the spaces</h4></div></div>
+    <div class="row row--p"><div class="ct"><p class="prose">Scrap the mandates and developers will build exactly as much parking as their tenants are willing to pay for.</p></div></div>
+    <div class="row row--box is-source"><div class="ct"><div class="callout"><span class="glyph">!</span><p class="prose"><b>Thesis, one line.</b> A parking mandate is a tax nobody voted for, paid mostly by people who never use what it buys.</p></div></div></div>
+    <div class="row row--todo"><div class="ct"><ul class="todo">
+      <li class="is-done"><span class="box"><svg class="i " aria-hidden="true"><use href="#i-check"/></svg></span><span class="prose">Find a source for the cost of a structured space</span></li>
+      <li><span class="box"></span><span class="prose">Deal with the spillover objection properly</span></li>
+    </ul><div class="dropline"><span>nest under to-do</span></div><ul class="todo">
+      <li><span class="box"></span><span class="prose">Reread chapter one of Shoup</span></li>
+    </ul></div></div>
+  </div>
+  <div class="lifted"><div class="callout"><span class="glyph">!</span><p class="prose"><b>Thesis, one line.</b> A parking mandate is a tax nobody voted for…</p></div></div>
+  <div class="pane-note"><span><span class="kbd">⌥↑</span><span class="kbd">⌥↓</span> move block</span><span><span class="kbd">⇥</span><span class="kbd">⇧⇥</span> nest, un-nest</span><span><span class="kbd">⌘/</span> turn into</span></div>
+</div></div></div>
+</figure>
+  
+<figure class="shot" id="mobile">
+  <figcaption><h2>Mobile, writing</h2><p>The margin folds into a gutter of glyphs. Tap one, or an underline, and the note rises as a sheet while the sentence stays in view.</p></figcaption>
+  <div class="stage"><div class="pair">
+<div class="phone" data-theme="light">
+  <div class="ph-status"><span>9:41</span><svg aria-hidden="true" class="i" viewBox="0 0 24 16"><use href="#i-battery"/></svg></div><div class="ph-bar"><svg class="i " aria-hidden="true"><use href="#i-chev-l"/></svg><span>Essays</span><span class="end"><span class="cnt"><svg class="i " aria-hidden="true"><use href="#i-glasses"/></svg>4</span><button class="btn btn--ghost btn--icon" aria-label="More"><svg class="i " aria-hidden="true"><use href="#i-more"/></svg></button></span></div>
+  <div class="ph-doc">
+    <div class="ph-row"><div><h3 class="ph-title">Stop making cities build parking</h3><div class="props"><span class="chip">draft</span><span class="chip">#cities</span><span>2 min ago</span></div></div><div></div></div>
+    <div class="ph-row"><p class="prose">Almost every new building in an American city arrives with a legal quota of parking spaces attached. The numbers look like engineering. <span class="an k-counter">They are closer to folklore, copied from one city’s code into the next for seventy years.</span> And the bill is real: the cost of each space is folded into rents and menu prices, so <mark class="hl">everyone pays for parking whether or not they drive</mark>.</p><div class="g"><span class="kg k-counter "><svg class="i" aria-hidden="true"><use href="#k-counter"/></svg></span><span class="kg k-you "></span></div></div>
+    <div class="ph-row"><h4 class="h2" style="margin-bottom:0">Let the market count the spaces</h4><div></div></div>
+    <div class="ph-row"><p class="prose">Scrap the mandates and <span class="an k-assume">developers will build exactly as much parking as their tenants are willing to pay for.</span> They know their buildings better than a zoning table does, and they are the ones who lose money when they guess wrong.</p><div class="g"><span class="kg k-assume "><svg class="i" aria-hidden="true"><use href="#k-assume"/></svg></span></div></div>
+    <div class="ph-row"><p class="prose"><span class="an k-fallacy">Opponents of reform mostly just want to protect their own free spot at the kerb.</span> Buffalo dropped its minimums in 2017 and the sky stayed where it was.</p><div class="g"><span class="kg k-fallacy "><svg class="i" aria-hidden="true"><use href="#k-fallacy"/></svg></span></div></div>
+  </div>
+  <div class="ph-dock"><span class="round"><svg class="i " aria-hidden="true"><use href="#i-plus"/></svg></span><span class="peek"><svg class="i " aria-hidden="true"><use href="#i-glasses"/></svg>4 notes<span class="kgs"><span class="kg k-counter "><svg class="i" aria-hidden="true"><use href="#k-counter"/></svg></span><span class="kg k-assume "><svg class="i" aria-hidden="true"><use href="#k-assume"/></svg></span><span class="kg k-fallacy "><svg class="i" aria-hidden="true"><use href="#k-fallacy"/></svg></span><span class="kg k-contra "><svg class="i" aria-hidden="true"><use href="#k-contra"/></svg></span></span></span><button class="btn btn--hl">Check me</button></div>
+  <span class="home"></span>
+</div>
+<div class="phone" data-theme="light">
+  <div class="ph-status"><span>9:41</span><svg aria-hidden="true" class="i" viewBox="0 0 24 16"><use href="#i-battery"/></svg></div><div class="ph-bar"><svg class="i " aria-hidden="true"><use href="#i-chev-l"/></svg><span>Essays</span><span class="end"><span class="cnt"><svg class="i " aria-hidden="true"><use href="#i-glasses"/></svg>4</span><button class="btn btn--ghost btn--icon" aria-label="More"><svg class="i " aria-hidden="true"><use href="#i-more"/></svg></button></span></div>
+  <div class="ph-doc">
+    <div class="ph-row"><h4 class="h2" style="margin:0">The objection I keep dodging</h4><div></div></div>
+    <div class="ph-row"><p class="prose"><span class="an k-fallacy is-active">Opponents of reform mostly just want to protect their own free spot at the kerb.</span> Buffalo dropped its minimums in 2017 and the sky stayed where it was.</p><div class="g"><span class="kg k-fallacy "><svg class="i" aria-hidden="true"><use href="#k-fallacy"/></svg></span></div></div>
+    <div class="ph-row"><p class="prose">Nobody should be forced to pay for a space they don’t use. <span class="an k-contra">I would happily rent a flat without one.</span></p><div class="g"><span class="kg k-contra "><svg class="i" aria-hidden="true"><use href="#k-contra"/></svg></span></div></div>
+  </div>
+  <div class="sheet k-fallacy" role="dialog" aria-label="Margin note">
+    <div class="grab"></div>
+    <div class="sheet-tabs"><span class="kg k-counter is-off"><svg class="i" aria-hidden="true"><use href="#k-counter"/></svg></span><span class="kg k-assume is-off"><svg class="i" aria-hidden="true"><use href="#k-assume"/></svg></span><span class="kg k-fallacy "><svg class="i" aria-hidden="true"><use href="#k-fallacy"/></svg></span><span class="kg k-contra is-off"><svg class="i" aria-hidden="true"><use href="#k-contra"/></svg></span><span class="pos">3 of 4</span></div>
+    <h4>Fallacy <span>· appeal to motive</span></h4>
+    <p class="body">Their motive does not make the spillover worry false. Answer the claim first.</p>
+    <div class="thread">
+      <div class="you"><div class="who">You</div><p>The motive is the story, though. It is why reform stalls.</p></div>
+      <div class="them"><div class="who">Second reader</div><p>That is a claim about incentives, and a fair one. The sentence as written is about character. Which one do you want to defend?</p></div>
+    </div>
+    <div class="sheet-reply"><span>Argue back…</span><span class="send"><svg class="i " aria-hidden="true"><use href="#i-up"/></svg></span></div>
+    <div class="sheet-actions"><button class="btn btn--primary">Fair point</button><button class="btn">Dismiss</button><button class="btn btn--icon" style="width:44px" aria-label="Pin"><svg class="i " aria-hidden="true"><use href="#i-pin"/></svg></button></div>
+    <p class="sheet-hint">Swipe right for fair point, left to dismiss. Undo for 8 seconds.</p>
+  </div>
+  <span class="home"></span>
+</div></div></div>
+</figure>
+  
+<figure class="shot" id="settings">
+  <figcaption><h2>Bring your own key</h2><p>Pick a provider, paste a key, choose how often the reader looks up. Cadence and limits live beside the key because they decide what it costs.</p></figcaption>
+  <div class="stage">
+<div class="win win--set" data-theme="light">
+  <nav class="sb set-nav" aria-label="Settings sections">
+    <div class="sb-top" style="padding-left:8px"><span class="wc"><i></i><i></i><i></i></span></div>
+    <div class="sb-label" style="padding-left:8px;padding-top:8px">Settings</div>
+    <ul class="sb-list" style="padding:0">
+      <li class="sb-item"><span class="t">General</span></li>
+      <li class="sb-item"><span class="t">Editor</span></li>
+      <li class="sb-item"><span class="t">Appearance</span></li>
+      <li class="sb-item is-active"><svg class="i " aria-hidden="true"><use href="#i-glasses"/></svg><span class="t">Second reader</span></li>
+      <li class="sb-item"><span class="t">Vault and files</span></li>
+      <li class="sb-item"><span class="t">Shortcuts</span></li>
+      <li class="sb-item"><span class="t">About</span></li>
+    </ul>
+  </nav>
+  <div class="set-main">
+    <header class="tb"><div class="crumb">Settings <svg class="i " aria-hidden="true"><use href="#i-chev-r"/></svg> <b>Second reader</b></div><div class="tb-right"><span class="reader-state"><span class="kbd">esc</span> back to writing</span></div></header>
+    <div class="set-body">
+      <div class="set-h"><h3>Second reader</h3><p>A model you choose reads your draft and writes in the margin. It never writes in your text. Bring your own key; switch provider whenever you like.</p></div>
+      <div>
+        <div class="sec-label">Provider</div>
+        <div class="prov">
+          <div class="prov-row is-sel"><span class="tile">A</span><span><b>Anthropic</b><small>claude-sonnet-4-5</small></span><span class="state"><span class="ok-dot"></span><span class="ok">Connected</span></span></div>
+          <div class="prov-row "><span class="tile">O</span><span><b>OpenAI</b><small>No key yet</small></span><span class="state">Add key</span></div>
+          <div class="prov-row "><span class="tile">G</span><span><b>Google</b><small>No key yet</small></span><span class="state">Add key</span></div>
+          <div class="prov-row "><span class="tile">R</span><span><b>OpenRouter</b><small>One key, many models</small></span><span class="state">Add key</span></div>
+          <div class="prov-row "><span class="tile">L</span><span><b>Ollama</b><small>Local · localhost:11434</small></span><span class="state"><span class="ok-dot"></span>3 models</span></div>
+          <div class="prov-row "><span class="tile">S</span><span><b>LM Studio</b><small>Local · not running</small></span><span class="state">Start it to use</span></div>
+        </div>
+        <div class="privacy"><svg class="i " aria-hidden="true"><use href="#i-lock"/></svg><span>Your key lives in the macOS Keychain, never in your notes folder. Drafts go from this Mac straight to the provider you pick. Local models send nothing anywhere.</span></div>
+      </div>
+      <div class="form">
+        <div class="field">
+          <div class="sec-label" style="margin:0">Anthropic API key</div>
+          <div class="field-row"><div class="input"><svg class="i " aria-hidden="true"><use href="#i-key"/></svg><span>sk-ant-••••••••••••••••••••3f9a</span></div><button class="btn" style="height:34px">Paste</button><button class="btn" style="height:34px">Test key</button></div>
+          <div class="help ok"><svg class="i " aria-hidden="true"><use href="#i-check"/></svg> Key works. Model list refreshed just now.</div>
+        </div>
+        <div class="field">
+          <div class="sec-label" style="margin:0">Model</div>
+          <div class="field-row"><div class="input"><span>claude-sonnet-4-5</span><span class="end"><svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg></span></div></div>
+          <div class="opt"><span>Earlier-note search<small>finds contradictions in your vault</small></span><span class="help" style="margin-left:auto">On this device, no network</span></div>
+        </div>
+        <div class="field">
+          <div class="sec-label" style="margin:0">When it reads</div>
+          <div class="seg"><div class="is-on">After each paragraph</div><div>Every 5 minutes</div><div>Only when I ask <span class="kbd">⌘↵</span></div></div>
+          <div class="opt"><span>Never while I am mid-sentence</span><span class="help" style="margin-left:auto"><svg class="i " aria-hidden="true"><use href="#i-lock"/></svg> always on</span></div>
+          <div class="opt"><span>On battery, read only when I ask</span><span class="sw is-on"></span></div>
+          <div class="opt"><span>At most<small>notes per read, one per paragraph</small></span><span class="stepper"><span>−</span><b>3</b><span>+</span></span></div>
+        </div>
+        <div class="field">
+          <div class="sec-label" style="margin:0">What it looks for</div>
+          <div class="kinds">
+            <div class="opt"><span class="kg k-counter "><svg class="i" aria-hidden="true"><use href="#k-counter"/></svg></span><span>Counterpoints</span><span class="ex"><span class="an k-counter">underlined like this</span></span><span class="sw is-on"></span></div>
+            <div class="opt"><span class="kg k-steel "><svg class="i" aria-hidden="true"><use href="#k-steel"/></svg></span><span>Strongest opposing view</span><span class="ex"><span class="an k-steel">underlined like this</span></span><span class="sw is-on"></span></div>
+            <div class="opt"><span class="kg k-fallacy "><svg class="i" aria-hidden="true"><use href="#k-fallacy"/></svg></span><span>Logical fallacies</span><span class="ex"><span class="an k-fallacy">underlined like this</span></span><span class="sw is-on"></span></div>
+            <div class="opt"><span class="kg k-assume "><svg class="i" aria-hidden="true"><use href="#k-assume"/></svg></span><span>Unstated assumptions</span><span class="ex"><span class="an k-assume">underlined like this</span></span><span class="sw is-on"></span></div>
+            <div class="opt"><span class="kg k-contra "><svg class="i" aria-hidden="true"><use href="#k-contra"/></svg></span><span>Contradictions with earlier notes</span><span class="ex"><span class="an k-contra">underlined like this</span></span><span class="sw is-on"></span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div></div>
+</figure>
+  
+<figure class="shot" id="dark">
+  <figcaption><h2>Dark</h2><p>Same hues, lifted lightness, lower chroma. Elevation is a lighter surface, never a glow.</p></figcaption>
+  <div class="stage">
+<div class="win " data-theme="dark" >
+  
+<nav class="sb" aria-label="Notes">
+  <div class="sb-top"><span class="wc"><i></i><i></i><i></i></span><svg class="i " aria-hidden="true"><use href="#i-sidebar"/></svg></div>
+  <div class="vault"><span class="logo">d</span>Field Notes<svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg></div>
+  <div class="sb-search"><svg class="i " aria-hidden="true"><use href="#i-search"/></svg><span>Search or jump to…</span><span class="kbd">⌘K</span></div>
+  <ul class="sb-list">
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-today"/></svg><span class="t">Today</span></li>
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-inbox"/></svg><span class="t">Inbox</span><span class="n">3</span></li>
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-pin"/></svg><span class="t">Pinned</span></li>
+  </ul>
+  <div class="sb-label">Notes</div>
+  <ul class="sb-list">
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg><span class="t">Essays</span><span class="n">7</span></li>
+    <li class="sb-item lv2 is-active"><span class="t">Stop making cities build parking</span></li>
+    <li class="sb-item lv2"><span class="t">In defence of boring software</span></li>
+    <li class="sb-item lv2"><span class="t">Why I quit tracking habits</span></li>
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg><span class="t">Reading notes</span><span class="n">38</span></li>
+    <li class="sb-item lv2"><span class="t">Shoup — The High Cost of Free Parking</span></li>
+    <li class="sb-item lv2"><span class="t">Jacobs — Death and Life of Great American Cities</span></li>
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-chev-r"/></svg><span class="t">Life admin</span><span class="n">12</span></li>
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-chev-r"/></svg><span class="t">Journal</span><span class="n">214</span></li>
+  </ul>
+  <div class="sb-label">Linked here</div>
+  <ul class="sb-list">
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-link"/></svg><span class="t">Shoup — The High Cost of Free Parking</span></li>
+    <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-link"/></svg><span class="t">Newsletter ideas, winter</span></li>
+  </ul>
+  <div class="sb-foot"><span>~/Notes · 412 files</span><button class="btn btn--ghost btn--icon" aria-label="Settings"><svg class="i " aria-hidden="true"><use href="#i-gear"/></svg></button></div>
+</nav>
+  <div class="main">
+    <header class="tb"><div class="crumb">Essays <svg class="i " aria-hidden="true"><use href="#i-chev-r"/></svg> <b>Stop making cities build parking</b></div>
+        <div class="tb-right">
+          <span class="reader-state"><svg class="i " aria-hidden="true"><use href="#i-glasses"/></svg><span><b>Second reader</b> · read to ¶5 · 4 notes · 1 open point</span></span>
+          <button class="btn btn--ghost">After each paragraph <svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg></button>
+          <button class="btn btn--hl">Check me <span class="kbd">⌘↵</span></button>
+          <button class="btn btn--ghost btn--icon" aria-label="More"><svg class="i " aria-hidden="true"><use href="#i-more"/></svg></button>
+        </div></header>
+    <div class="doc">
+  <div class="row row--title"><div class="ct"><h3 class="title">Stop making cities build parking</h3></div></div>
+  <div class="row row--props"><div class="ct"><div class="props"><span class="chip">draft</span><span class="chip">#cities</span><span class="chip">#housing</span><span>edited 2 min ago</span></div></div></div>
+
+  <div class="row row--p" style="margin-top:0">
+    <div class="hd"></div>
+    <div class="ct"><p class="prose">Almost every new building in an American city arrives with a legal quota of parking spaces attached. A café owes so many per hundred square metres, an apartment so many per bedroom, a bowling alley so many per lane. The numbers look like engineering. <span class="an k-counter">They are closer to folklore, copied from one city’s code into the next for seventy years.</span> And the bill is real even though nobody is handed it: the cost of each space is folded into rents and menu prices, so <mark class="hl">everyone pays for parking whether or not they drive</mark>.</p></div>
+    <div class="mc">
+      <aside class="mn k-counter"><div class="mn-head"><span class="kg k-counter "><svg class="i" aria-hidden="true"><use href="#k-counter"/></svg></span><span class="mn-kind">Counterpoint</span></div><p class="mn-body">Many quotas trace back to the ITE <i>Parking Generation</i> surveys. The samples are small and suburban, but they are data. “Folklore” hands a critic an easy rebuttal.</p></aside>
+      <aside class="mn k-you" style="--y:124px"><div class="mn-head"><span class="kg k-you "></span><span class="mn-kind">You</span><span class="sub">on your highlight</span></div><p class="mn-body">Pull-quote? Find the cost-per-space source first.</p></aside>
+    </div>
+  </div>
+
+  <div class="row row--h2"><div class="ct"><h4 class="h2" style="margin:0">Let the market count the spaces</h4></div></div>
+
+  <div class="row row--p is-hover">
+    <div class="hd"><svg class="i " aria-hidden="true"><use href="#i-plus"/></svg><svg class="i " aria-hidden="true"><use href="#i-drag"/></svg></div>
+    <div class="ct"><p class="prose">Scrap the mandates and <span class="an k-assume is-active">developers will build exactly as much parking as their tenants are willing to pay for.</span> They know their buildings better than a zoning table does, and they are the ones who lose money when they guess wrong. The long version is in <a class="wl" href="#">Shoup — The High Cost of Free Parking</a>.</p></div>
+    <div class="mc">
+      <aside class="mn k-assume is-active" style="--y:-10px">
+        <div class="mn-head"><span class="kg k-assume "><svg class="i" aria-hidden="true"><use href="#k-assume"/></svg></span><span class="mn-kind">Unstated assumption</span><span class="end">2 of 4</span></div>
+        <p class="mn-body">This holds only if the developer carries the whole cost of building too little. If tenants park on the next street instead, the neighbours pay and the developer does not. Are you also arguing that kerb parking should be priced?</p>
+        <p class="mn-meta">read 2 min ago · claude-sonnet-4-5</p>
+  <div class="mn-actions">
+    <button class="btn btn--primary">Fair point <span class="kbd">A</span></button>
+    <button class="btn">Dismiss <span class="kbd">D</span></button>
+    <button class="btn">Argue back <span class="kbd">R</span></button>
+    <button class="btn btn--icon" aria-label="Pin"><svg class="i " aria-hidden="true"><use href="#i-pin"/></svg></button>
+  </div>
+      </aside>
+    </div>
+  </div>
+
+  <div class="row row--box"><div class="ct"><div class="callout"><span class="glyph">!</span><p class="prose"><b>Thesis, one line.</b> A parking mandate is a tax nobody voted for, paid mostly by people who never use what it buys.</p></div></div></div>
+
+  <div class="row row--h2"><div class="ct"><h4 class="h2" style="margin:0">The objection I keep dodging</h4></div></div>
+
+  <div class="row row--p">
+    <div class="ct"><p class="prose"><span class="an k-fallacy">Opponents of reform mostly just want to protect their own free spot at the kerb.</span> Buffalo dropped its minimums in 2017 and the sky stayed where it was, so the fear of chaos looks overblown.</p></div>
+    <div class="mc">
+      <aside class="mn k-fallacy"><div class="mn-head"><span class="kg k-fallacy "><svg class="i" aria-hidden="true"><use href="#k-fallacy"/></svg></span><span class="mn-kind">Fallacy</span><span class="sub">appeal to motive</span><span class="end"><svg class="i " aria-hidden="true"><use href="#i-reply"/></svg>1</span></div><p class="mn-body">Their motive does not make the spillover worry false. Answer the claim first.</p></aside>
+    </div>
+  </div>
+
+  <div class="row row--p ">
+    <div class="ct"><p class="prose">Nobody should be forced to pay for a space they don’t use. <span class="an k-contra">I would happily rent a flat without one.</span></p></div>
+    <div class="mc">
+      <aside class="mn k-contra is-pinned" style="--y:-6px"><div class="mn-head"><span class="kg k-contra "><svg class="i" aria-hidden="true"><use href="#k-contra"/></svg></span><span class="mn-kind">Contradicts an earlier note</span><span class="end"><svg class="i " aria-hidden="true"><use href="#i-pin"/></svg></span></div>
+        <blockquote class="mn-quote">“No off-street parking is a dealbreaker. Not doing the permit lottery again.”<cite>Flat hunt — shortlist · 14 Mar</cite></blockquote>
+        <p class="mn-body">Both can be true if your point is choice. Which do you mean?</p>
+      </aside>
+    </div>
+  </div>
+
+  <div class="row row--todo">
+    <div class="ct"><ul class="todo">
+      <li class="is-done"><span class="box"><svg class="i " aria-hidden="true"><use href="#i-check"/></svg></span><span class="prose">Find a source for the cost of a structured space</span></li>
+      <li><span class="box"></span><span class="prose">Deal with the spillover objection properly</span></li>
+      <li><span class="box"></span><span class="prose">Reread chapter one of <a class="wl" href="#">Shoup — The High Cost of Free Parking</a><span class="caret"></span></span></li>
+    </ul></div>
+  </div></div>
+    <footer class="st"><span class="path">~/Notes/Essays/stop-making-cities-build-parking.md</span><span class="saved">saved</span>
+      <span class="end"><span><span class="dot"></span>reader idle · reads again when you finish a paragraph</span><span>266 words</span><span class="saved">Markdown</span></span></footer>
+  </div>
+  
+</div></div>
+</figure>
+  
+<figure class="shot" id="focus">
+  <figcaption><h2>Focus mode</h2><p>Sidebar and margin step back. Only pinned notes keep a glyph; the reader stays quiet until asked.</p></figcaption>
+  <div class="stage">
+<div class="win is-focus" data-theme="dark" >
+  
+  <div class="main">
+    <header class="tb"><span class="wc"><i></i><i></i><i></i></span><div class="tb-right"><span class="reader-state"><span class="kg k-contra "><svg class="i" aria-hidden="true"><use href="#k-contra"/></svg></span> 1 pinned</span><span class="reader-state">Focus <span class="kbd">⌘.</span></span></div></header>
+    <div class="doc">
+  <div class="row row--title"><div class="ct"><h3 class="title">Stop making cities build parking</h3></div></div>
+  <div class="row row--props"><div class="ct"><div class="props"><span class="chip">draft</span><span class="chip">#cities</span><span class="chip">#housing</span><span>edited 2 min ago</span></div></div></div>
+
+  <div class="row row--p" style="margin-top:0">
+    <div class="hd"></div>
+    <div class="ct"><p class="prose">Almost every new building in an American city arrives with a legal quota of parking spaces attached. A café owes so many per hundred square metres, an apartment so many per bedroom, a bowling alley so many per lane. The numbers look like engineering. <span class="an k-counter">They are closer to folklore, copied from one city’s code into the next for seventy years.</span> And the bill is real even though nobody is handed it: the cost of each space is folded into rents and menu prices, so <mark class="hl">everyone pays for parking whether or not they drive</mark>.</p></div>
+    <div class="mc">
+      <aside class="mn k-counter"><div class="mn-head"><span class="kg k-counter "><svg class="i" aria-hidden="true"><use href="#k-counter"/></svg></span><span class="mn-kind">Counterpoint</span></div><p class="mn-body">Many quotas trace back to the ITE <i>Parking Generation</i> surveys. The samples are small and suburban, but they are data. “Folklore” hands a critic an easy rebuttal.</p></aside>
+      <aside class="mn k-you" style="--y:124px"><div class="mn-head"><span class="kg k-you "></span><span class="mn-kind">You</span><span class="sub">on your highlight</span></div><p class="mn-body">Pull-quote? Find the cost-per-space source first.</p></aside>
+    </div>
+  </div>
+
+  <div class="row row--h2"><div class="ct"><h4 class="h2" style="margin:0">Let the market count the spaces</h4></div></div>
+
+  <div class="row row--p ">
+    <div class="hd"><svg class="i " aria-hidden="true"><use href="#i-plus"/></svg><svg class="i " aria-hidden="true"><use href="#i-drag"/></svg></div>
+    <div class="ct"><p class="prose">Scrap the mandates and <span class="an k-assume ">developers will build exactly as much parking as their tenants are willing to pay for.</span> They know their buildings better than a zoning table does, and they are the ones who lose money when they guess wrong. The long version is in <a class="wl" href="#">Shoup — The High Cost of Free Parking</a>.</p></div>
+    <div class="mc">
+      <aside class="mn k-assume " >
+        <div class="mn-head"><span class="kg k-assume "><svg class="i" aria-hidden="true"><use href="#k-assume"/></svg></span><span class="mn-kind">Unstated assumption</span></div>
+        <p class="mn-body">This holds only if the developer carries the whole cost of building too little. If tenants park on the next street instead, the neighbours pay and the developer does not. Are you also arguing that kerb parking should be priced?</p>
+        
+      </aside>
+    </div>
+  </div>
+
+  <div class="row row--box"><div class="ct"><div class="callout"><span class="glyph">!</span><p class="prose"><b>Thesis, one line.</b> A parking mandate is a tax nobody voted for, paid mostly by people who never use what it buys.</p></div></div></div>
+
+  <div class="row row--h2"><div class="ct"><h4 class="h2" style="margin:0">The objection I keep dodging</h4></div></div>
+
+  <div class="row row--p">
+    <div class="ct"><p class="prose"><span class="an k-fallacy">Opponents of reform mostly just want to protect their own free spot at the kerb.</span> Buffalo dropped its minimums in 2017 and the sky stayed where it was, so the fear of chaos looks overblown.</p></div>
+    <div class="mc">
+      <aside class="mn k-fallacy"><div class="mn-head"><span class="kg k-fallacy "><svg class="i" aria-hidden="true"><use href="#k-fallacy"/></svg></span><span class="mn-kind">Fallacy</span><span class="sub">appeal to motive</span><span class="end"><svg class="i " aria-hidden="true"><use href="#i-reply"/></svg>1</span></div><p class="mn-body">Their motive does not make the spillover worry false. Answer the claim first.</p></aside>
+    </div>
+  </div>
+
+  <div class="row row--p is-current">
+    <div class="ct"><p class="prose">Nobody should be forced to pay for a space they don’t use. <span class="an k-contra">I would happily rent a flat without one.</span><span class="caret"></span></p></div>
+    <div class="mc">
+      <aside class="mn k-contra is-pinned" style="--y:-6px"><div class="mn-head"><span class="kg k-contra "><svg class="i" aria-hidden="true"><use href="#k-contra"/></svg></span><span class="mn-kind">Contradicts an earlier note</span><span class="end"><svg class="i " aria-hidden="true"><use href="#i-pin"/></svg></span></div>
+        <blockquote class="mn-quote">“No off-street parking is a dealbreaker. Not doing the permit lottery again.”<cite>Flat hunt — shortlist · 14 Mar</cite></blockquote>
+        <p class="mn-body">Both can be true if your point is choice. Which do you mean?</p>
+      </aside>
+    </div>
+  </div>
+
+  <div class="row row--todo">
+    <div class="ct"><ul class="todo">
+      <li class="is-done"><span class="box"><svg class="i " aria-hidden="true"><use href="#i-check"/></svg></span><span class="prose">Find a source for the cost of a structured space</span></li>
+      <li><span class="box"></span><span class="prose">Deal with the spillover objection properly</span></li>
+      <li><span class="box"></span><span class="prose">Reread chapter one of <a class="wl" href="#">Shoup — The High Cost of Free Parking</a></span></li>
+    </ul></div>
+  </div></div>
+    <footer class="st"><span class="path">~/Notes/Essays/stop-making-cities-build-parking.md</span><span class="saved">saved</span>
+      <span class="end"><span><span class="dot"></span>reader is quiet in focus</span><span>266 words</span><span class="saved">Markdown</span></span></footer>
+  </div>
+  
+</div></div>
+</figure>
+</main>
+<script>
+(function(){
+  var shot=new URLSearchParams(location.search).get('shot');
+  if(shot&&document.getElementById(shot)){document.body.classList.add('shot-mode');document.getElementById(shot).classList.add('is-shot');}
+  var btn=document.getElementById('flip');
+  var frames=[].slice.call(document.querySelectorAll('.win,.pane,.phone'));
+  var orig=frames.map(function(f){return f.getAttribute('data-theme')});
+  var flipped=false;
+  btn.addEventListener('click',function(){
+    flipped=!flipped;
+    frames.forEach(function(f,i){f.setAttribute('data-theme',flipped?(orig[i]==='dark'?'light':'dark'):orig[i])});
+    btn.textContent=flipped?'Flip every frame back':'Flip every frame to dark';
+  });
+})();
+</script>
+</body>
+</html>
