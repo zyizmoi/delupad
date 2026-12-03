@@ -1266,6 +1266,10 @@ impl Element for RichTextElement {
             let tops: Vec<Pixels> = layout.rows.iter().filter(|r| r.hard == hi).map(|r| r.y + r.base_dy).collect();
             let _ = line.paint_background_rows(o, lh, &tops, gpui_align(line), Some(bounds), window, cx);
         }
+        // The author's highlights: pear fill behind the glyphs, below the selection.
+        if !self.text.is_empty() && !self.marks.is_empty() {
+            crate::delu_reader::marks::paint_highlights(&self.marks, &self.text.text, &|r| layout.rects_for(r), lh, self.spec.size, window);
+        }
         if let Some(sel) = &self.selection {
             let rects = if self.line_select {
                 if self.text.is_empty() { vec![Bounds::new(bounds.origin, size(bounds.size.width, lh))] }
@@ -1383,7 +1387,8 @@ impl Element for RichTextElement {
             let fade = crate::delu_reader::marks::fade(crate::delu_reader::clock::now_ms() as i64, m.at);
             if fade < 1. { window.request_animation_frame(); }
             crate::delu_reader::marks::paint_mark(&rects, m.kind, active, fade, lh, self.spec.size, window);
-            if let Some(sink) = &self.mark_sink { sink.borrow_mut().entry(m.ann.clone()).or_default().extend(rects) }
+            // highlights are plain text for the pointer: only notes take clicks
+            if m.kind != delu_annot::Kind::Highlight && let Some(sink) = &self.mark_sink { sink.borrow_mut().entry(m.ann.clone()).or_default().extend(rects) }
         }
         if self.show_caret
             && !self.block_caret

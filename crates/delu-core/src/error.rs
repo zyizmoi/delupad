@@ -27,6 +27,9 @@ pub enum Error {
     /// No annotation with this ID on the note.
     #[error("no such annotation: {0}")]
     NoSuchAnnotation(String),
+    /// The annotation was written by the reader, and only its author can rewrite it.
+    #[error("annotation {0} is not yours to edit")]
+    NotYours(String),
     /// A character range does not fit the note.
     #[error("range {start}..{end} is not inside a note of {len} characters")]
     InvalidRange {
