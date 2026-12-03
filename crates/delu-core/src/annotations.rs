@@ -262,6 +262,96 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
         self.append_events(&note_id, &[event]).await
     }
 
+    /// Deletes an annotation for good by appending a `Deleted` event (the user asked for it).
+    ///
+    /// # Errors
+    /// [`Error::NoSuchNote`], [`Error::NoSuchAnnotation`] or a port failure.
+    pub async fn delete_annotation(
+        &self,
+        path: &VaultPath,
+        id: &AnnotationId,
+    ) -> Result<(), Error> {
+        let note_id = self.existing(path, id).await?;
+        let event = Event::Deleted {
+            event_id: self.event_id(),
+            at: self.clock.now_ms(),
+            id: id.clone(),
+        };
+        self.append_events(&note_id, &[event]).await
+    }
+
+    /// Rewrites the body of the user's own annotation (a margin note) with an `Edited` event.
+    /// An annotation by the reader cannot be edited: the user answers it in a reply instead.
+    ///
+    /// # Errors
+    /// [`Error::NoSuchNote`], [`Error::NoSuchAnnotation`], [`Error::NotYours`] or a port failure.
+    pub async fn edit_annotation(
+        &self,
+        path: &VaultPath,
+        id: &AnnotationId,
+        body: &str,
+    ) -> Result<(), Error> {
+        let note_id = self.existing(path, id).await?;
+        let mine = delu_annot::fold(&self.load_events(&note_id).await?)
+            .iter()
+            .any(|a| &a.id == id && a.author == Author::User);
+        if !mine {
+            return Err(Error::NotYours(id.to_string()));
+        }
+        let event = Event::Edited {
+            event_id: self.event_id(),
+            at: self.clock.now_ms(),
+            id: id.clone(),
+            body: body.to_owned(),
+        };
+        self.append_events(&note_id, &[event]).await
+    }
+
+    /// Moves an annotation onto a new char range of the note (re-attach after it went
+    /// detached) and opens it again.
+    ///
+    /// # Errors
+    /// [`Error::NoSuchNote`], [`Error::NoSuchAnnotation`], [`Error::InvalidRange`] or a port failure.
+    pub async fn reattach_annotation(
+        &self,
+        path: &VaultPath,
+        id: &AnnotationId,
+        start: usize,
+        end: usize,
+    ) -> Result<(), Error> {
+        let note_id = self.existing(path, id).await?;
+        let text = self
+            .text(path)
+            .ok_or_else(|| Error::NoSuchNote(path.to_string()))?;
+        let len = text.chars().count();
+        if start >= end || end > len {
+            return Err(Error::InvalidRange { start, end, len });
+        }
+        let anchor = Anchor::from_range(text, start, end).with_block_hash(text);
+        // Strictly after the annotation's last change (the detaching event may share this
+        // millisecond, and ties fold in event-ID order).
+        let last = delu_annot::fold(&self.load_events(&note_id).await?)
+            .iter()
+            .find(|a| &a.id == id)
+            .map_or(0, |a| a.updated_at);
+        let now = self.clock.now_ms().max(last + 1);
+        let events = [
+            Event::Reanchored {
+                event_id: self.event_id(),
+                at: now,
+                id: id.clone(),
+                anchor,
+            },
+            Event::StateChanged {
+                event_id: self.event_id(),
+                at: now,
+                id: id.clone(),
+                state: State::Open,
+            },
+        ];
+        self.append_events(&note_id, &events).await
+    }
+
     /// Adds a reply to an annotation by appending an event.
     ///
     /// # Errors

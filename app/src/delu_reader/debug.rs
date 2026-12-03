@@ -58,5 +58,20 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
     let open = Closure::<dyn Fn(JsValue) -> bool>::new(|title: JsValue| with_ws(|w, cx| w.reader_debug_open(&title.as_string().unwrap_or_default(), cx)).unwrap_or(false));
     set("open", open.as_ref().clone());
     open.forget();
+    // select(quote): selects the first occurrence in the editor; highlight() and note() press the keys' actions.
+    let sel = Closure::<dyn Fn(JsValue) -> bool>::new(|q: JsValue| with_ws(|w, cx| w.reader_debug_select(&q.as_string().unwrap_or_default(), cx)).unwrap_or(false));
+    set("select", sel.as_ref().clone());
+    sel.forget();
+    let own = Closure::<dyn Fn(JsValue, JsValue, JsValue) -> String>::new(|what: JsValue, id: JsValue, body: JsValue| {
+        let (what, id, body) = (what.as_string().unwrap_or_default(), id.as_string().unwrap_or_default(), body.as_string().unwrap_or_default());
+        with_ws(|w, cx| { match what.as_str() {
+            "delete" => w.reader_delete(&id, cx),
+            "reattach" => w.reader_reattach(&id, cx),
+            "submit" => { w.reader.note_field.update(cx, |f, cx| f.set_text(&body, cx)); w.reader_note_submit(cx) }
+            _ => return format!("unknown: {what}"),
+        } "ok".to_owned() }).unwrap_or_else(|| "the app is not ready".into())
+    });
+    set("own", own.as_ref().clone());
+    own.forget();
     let _ = js_sys::Reflect::set(&win, &"__delu".into(), &obj);
 }

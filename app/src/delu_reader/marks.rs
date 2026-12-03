@@ -77,11 +77,30 @@ impl EditorMargin {
     }
 }
 
+/// Paints the author's highlights behind the glyphs: the pear marker fill (design-notes `--hl-mark`),
+/// a 3 px radius, no blend mode.
+pub(crate) fn paint_highlights(marks: &[Mark], text: &str, rects_for: &dyn Fn(Range<usize>) -> Vec<Bounds<Pixels>>, lh: Pixels, font: f32, window: &mut Window) {
+    let fill_color = crate::delu_theme::color(crate::delu_theme::Token::HlMark);
+    for m in marks.iter().filter(|m| m.kind == Kind::Highlight) {
+        if text.get(m.range.clone()) != Some(m.quote.as_str()) { continue }
+        for r in rects_for(m.range.clone()) {
+            let font_h = px(font * 1.18);
+            let top = r.top() + (lh - font_h) / 2.;
+            window.paint_quad(fill(Bounds::new(point(r.left(), top), size(r.size.width, font_h)), fill_color).corner_radii(px(3.)));
+        }
+    }
+}
+
 /// Paints one mark's underline (and, when `active`, its tint) under each line rect.
 /// `lh` is the line height, `font` the font size.
 pub(crate) fn paint_mark(rects: &[Bounds<Pixels>], kind: Kind, active: bool, fade: f32, lh: Pixels, font: f32, window: &mut Window) {
+    if kind == Kind::Highlight { return }
     let st = kinds::style(kind);
     let mut hue = st.hue();
+    if kind == Kind::Comment {
+        // The author's own margin note: a pear-edge line, the author's colour, not an annotation hue.
+        hue.line = crate::delu_theme::color(crate::delu_theme::Token::HlEdge);
+    }
     hue.line.a *= fade;
     for r in rects {
         let font_h = px(font * 1.18);

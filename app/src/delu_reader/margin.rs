@@ -55,6 +55,7 @@ impl Render for MarginView {
         let (cards, selected, hover, replying) = (r.cards.clone(), r.selected.clone(), r.hover.clone(), r.replying.clone());
         let undo: Vec<String> = r.undo.iter().map(|(i, _)| i.clone()).collect();
         let (fewer, focus, field, heights) = (r.fewer, r.focus.clone(), r.reply_field.clone(), r.heights.clone());
+        let (detached, detached_open, editing, note_field) = (r.detached.clone(), r.detached_open, r.editing.clone(), r.note_field.clone());
         let composed = r.reserve.get() > 0.;
         let now = super::clock::now_ms() as i64;
         let ed = self.editor.read(cx);
@@ -95,7 +96,20 @@ impl Render for MarginView {
                 let Some(ws) = this.ws.upgrade() else { return };
                 let id = ws.read(cx).reader.selected.clone();
                 let Some(id) = id else { return };
+                // typing in a note or reply field is not a command
+                if ws.read(cx).reader.editing.is_some() || ws.read(cx).reader.replying.is_some() { return }
                 let key = ev.keystroke.key.as_str();
+                // a note of the author's: E rewrites it, D deletes it (A, P, R are for the reader's)
+                if ws.read(cx).reader.cards.iter().any(|c| c.id == id && c.is_own()) {
+                    ws.update(cx, |w, cx| match key {
+                        "e" => w.reader_edit_note(&id, window, cx),
+                        "d" | "backspace" | "delete" => w.reader_delete(&id, cx),
+                        "escape" => w.reader_select(None, window, cx),
+                        _ => (),
+                    });
+                    cx.stop_propagation();
+                    return;
+                }
                 ws.update(cx, |w, cx| match key {
                     "a" => w.reader_act(&id, Action::Accept, cx),
                     "d" => w.reader_act(&id, Action::Dismiss, cx),
@@ -129,7 +143,7 @@ impl Render for MarginView {
                 // focus mode: a pinned note keeps only its glyph, level with its line
                 return div().absolute().top(px(top)).left(px(base)).child(glyph(c)).into_any_element();
             }
-            let body = if dismissed { dismissed_strip(c, cx).into_any_element() } else { card(c, open, lit, replying.as_deref() == Some(c.id.as_str()), field.clone(), (seen_live, n_live), now, cx).into_any_element() };
+            let body = if c.is_own() { own_card(c, open, editing.as_deref() == Some(c.id.as_str()), note_field.clone(), now, cx).into_any_element() } else if dismissed { dismissed_strip(c, cx).into_any_element() } else { card(c, open, lit, replying.as_deref() == Some(c.id.as_str()), field.clone(), (seen_live, n_live), now, cx).into_any_element() };
             div().absolute().top(px(top)).left(px(base)).w(px(MARGIN_W)).child(
                 div().relative().child(body).child(measure)
                     .when(open && !dismissed && composed, |d| d.child(leader(c, lh_mid())))
@@ -166,7 +180,8 @@ impl Render for MarginView {
                 }
             }).absolute().top_0().left_0().size_full()
         };
-        col.child(watch).children(prompt).children(cards_el).into_any_element()
+        let detached_el = (!detached.is_empty()).then(|| detached_section(&detached, detached_open, base, cx));
+        col.child(watch).children(prompt).children(cards_el).children(detached_el).into_any_element()
     }
 }
 
@@ -178,8 +193,8 @@ fn lh_mid() -> f32 {
 
 /// The 2 px leader from the text to the open note.
 fn leader(c: &Card, y: f32) -> Div {
-    let hue = kinds::style(c.kind).hue();
-    div().absolute().top(px(y)).left(px(-(COLUMN_GAP - 10.))).w(px(COLUMN_GAP - 10.)).h(px(2.)).bg(hue.line)
+    let line = if c.is_own() { ink(Token::HlEdge) } else { kinds::style(c.kind).hue().line };
+    div().absolute().top(px(y)).left(px(-(COLUMN_GAP - 10.))).w(px(COLUMN_GAP - 10.)).h(px(2.)).bg(line)
 }
 
 fn glyph(c: &Card) -> Div {
@@ -265,6 +280,75 @@ fn card(c: &Card, open: bool, lit: bool, replying: bool, field: Entity<crate::in
         .child(Button::outline("note-pin").sized(ButtonSize::Xs).icon(if pinned { "pin-filled" } else { "pin" }).selected(pinned).on_click(act(Action::Pin, p))));
     base.py(px(12.)).pl(px(14.)).pr(px(10.)).w(px(MARGIN_W)).rounded(px(10.)).bg(ink(Token::Raised)).border_1().border_color(ink(Token::Rule2))
         .shadow(crate::design::shadow::frame()).child(col)
+}
+
+/// A note of the author's, in the author's own serif (Newsreader) beside a pear rule: the margin's
+/// other voice, against the reader's sans notes. Open: Edit and Delete. Editing: the field.
+fn own_card(c: &Card, open: bool, editing: bool, field: Entity<crate::input::TextField>, now: i64, cx: &mut Context<MarginView>) -> impl IntoElement {
+    let (id, id_hover) = (c.id.clone(), c.id.clone());
+    let rule = ink(Token::HlEdge);
+    let words = |s: String| div().font_family(theme::PROSE_FONT).text_size(px(15.)).line_height(px(21.)).text_color(ink(Token::Ink)).child(s);
+    let meta = div().font_family(theme::MONO_FONT).text_size(px(11.)).line_height(px(16.)).text_color(ink(Token::Ink3)).child(format!("you \u{b7} {}", ago(now, c.at)));
+    let mut col = div().flex().flex_col().gap(px(4.));
+    if editing {
+        col = col.child(div().w_full().rounded(px(6.)).border_1().border_color(color::input()).bg(color::field()).px(px(8.)).py(px(4.)).child(field))
+            .child(div().font_family(theme::MONO_FONT).text_size(px(11.)).line_height(px(16.)).text_color(ink(Token::Ink3)).child("Enter saves \u{b7} Esc cancels"));
+    } else {
+        col = col.child(words(c.body.clone())).child(meta);
+    }
+    if open && !editing {
+        let (e, d) = (c.id.clone(), c.id.clone());
+        col = col.child(div().flex().gap(px(3.)).pt(px(6.))
+            .child(Button::outline("own-edit").sized(ButtonSize::Xs).label("Edit").kbd("E").on_click(cx.listener(move |this, _, window, cx| { cx.stop_propagation(); let id = e.clone(); let _ = this.ws.update(cx, |w, cx| w.reader_edit_note(&id, window, cx)); })))
+            .child(Button::outline("own-delete").sized(ButtonSize::Xs).label("Delete").kbd("D").on_click(cx.listener(move |this, _, _, cx| { cx.stop_propagation(); let id = d.clone(); let _ = this.ws.update(cx, |w, cx| w.reader_delete(&id, cx)); }))));
+    }
+    let base = div()
+        .id(SharedString::from(format!("note-{}", c.id)))
+        .cursor_default()
+        .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+            let id = id_hover.clone();
+            let _ = this.ws.update(cx, |w, cx| w.reader_hover_card(over.then_some(id), cx));
+        }))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            let id = id.clone();
+            let _ = this.ws.update(cx, |w, cx| {
+                let next = if w.reader.selected.as_deref() == Some(id.as_str()) { None } else { Some(id) };
+                w.reader_select(next, window, cx)
+            });
+        }));
+    if open {
+        base.py(px(10.)).pl(px(14.)).pr(px(10.)).w(px(MARGIN_W)).rounded(px(10.)).bg(ink(Token::Raised)).border_1().border_color(ink(Token::Rule2))
+            .shadow(crate::design::shadow::frame()).child(div().border_l_2().border_color(rule).pl(px(10.)).child(col))
+    } else {
+        base.ml(px(INSET)).w(px(MARGIN_W - 2. * INSET)).py(px(2.)).child(div().border_l_2().border_color(rule).pl(px(10.)).child(col))
+    }
+}
+
+/// The small "Detached" section at the foot of the margin: annotations whose text could not be
+/// found again after an edit. Each can be deleted or re-attached to the text now selected.
+fn detached_section(items: &[super::state::Detached], open: bool, base: f32, cx: &mut Context<MarginView>) -> AnyElement {
+    let head = div().id("detached-head").flex().items_center().gap(px(6.)).h(px(24.)).cursor_pointer()
+        .on_click(cx.listener(|this, _, _, cx| { let _ = this.ws.update(cx, |w, cx| w.reader_toggle_detached(cx)); }))
+        .child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., ink(Token::Ink3)))
+        .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(ink(Token::Ink2)).child(format!("Detached ({})", items.len())));
+    let mut sec = div().id("detached").absolute().bottom(px(14.)).left(px(base)).w(px(MARGIN_W)).p(px(10.)).rounded(px(10.))
+        .bg(ink(Token::Well)).flex().flex_col().gap(px(6.)).child(head)
+        // a press here must not reach the editor underneath: it would move the caret and lose the selection to re-attach to
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+    if open {
+        sec = sec.child(div().text_size(px(12.)).line_height(px(16.)).text_color(ink(Token::Ink3)).child("The text these were on is gone. Select new words in the note to re-attach, or delete."));
+        for d in items {
+            let (r, x) = (d.id.clone(), d.id.clone());
+            let mut item = div().flex().flex_col().gap(px(2.)).pt(px(4.))
+                .child(div().flex().items_center().gap(px(6.)).text_size(px(12.)).text_color(ink(Token::Ink3)).child(icon("pen-line", 12., ink(Token::Ink3))).child(d.label))
+                .child(div().font_family(theme::PROSE_FONT).italic().text_size(px(14.)).line_height(px(19.)).text_color(ink(Token::Ink2)).child(format!("\u{201c}{}\u{201d}", super::own::snippet(&d.quote, 70))));
+            if !d.body.is_empty() { item = item.child(div().text_size(px(13.)).line_height(px(18.)).text_color(ink(Token::Ink2)).child(super::own::snippet(&d.body, 90))); }
+            sec = sec.child(item.child(div().flex().gap(px(3.)).pt(px(3.))
+                .child(Button::outline(SharedString::from(format!("reattach-{}", d.id))).sized(ButtonSize::Xs).label("Re-attach to selection").on_click(cx.listener(move |this, _, _, cx| { let id = r.clone(); let _ = this.ws.update(cx, |w, cx| w.reader_reattach(&id, cx)); })))
+                .child(Button::outline(SharedString::from(format!("drop-{}", d.id))).sized(ButtonSize::Xs).label("Delete").on_click(cx.listener(move |this, _, _, cx| { let id = x.clone(); let _ = this.ws.update(cx, |w, cx| w.reader_delete(&id, cx)); })))));
+        }
+    }
+    sec.into_any_element()
 }
 
 /// An earlier note's claim in a tinted block, its title and date under it in mono (mockup .mn-quote).

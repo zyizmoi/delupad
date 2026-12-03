@@ -22,7 +22,7 @@ Phases are from [BRIEF §8](BRIEF.md#8-roadmap). Last updated 4 Dec 2026.
 | Command palette (⌘K) | 1 | built | inherited | inherited | built | planned |
 | Themes (paper and ink, dark) | 1 | built | inherited | inherited | verified | planned |
 | Byte-identical saves | 1 | verified (tests) | verified (core tests) | verified (core tests) | built | planned |
-| Highlights | 2 | planned | planned | planned | planned | planned |
+| Highlights | 2 | built | inherited | inherited | verified | planned |
 | Margin notes | 2 | built | inherited | inherited | verified | planned |
 | Sidecar files (`.delu/`) | 2 | built | inherited | inherited | verified (persist in OPFS) | planned |
 | Re-anchoring | 2 | verified (core tests) | verified (core tests) | verified (core tests) | verified (core tests) | planned |

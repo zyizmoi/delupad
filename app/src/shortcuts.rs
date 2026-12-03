@@ -382,6 +382,8 @@ fn info(name: &str) -> Option<(usize, &'static str, &'static str)> {
         "MoveBlockUp" => (2, "上移当前块", "Move block up"),
         "MoveBlockDown" => (2, "下移当前块", "Move block down"),
         "CheckMe" => (2, "检查（第二读者）", "Check me (second reader)"),
+        "Highlight" => (3, "高亮", "Highlight"),
+        "MarginNote" => (3, "旁注", "Add margin note"),
         "ToggleTodo" => (2, "切换任务完成状态", "Check / uncheck to-do"),
         "Bold" => (3, "加粗", "Bold"),
         "Italic" => (3, "斜体", "Italic"),
