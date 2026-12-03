@@ -701,7 +701,7 @@ struct Local {
 }
 
 /// The default library's folder, in the user's Documents (`Store::default_in`).
-pub const DEFAULT_NAME: &str = "Quiet Notes";
+pub const DEFAULT_NAME: &str = "Delu Notes";
 /// What builds before 2026-11-26 named it; a library by that name stays the default.
 pub const OLD_DEFAULT_NAME: &str = "Quiet.md";
 
@@ -1097,9 +1097,9 @@ impl Store {
     /// The user's Documents, where the default library lives.
     fn documents() -> PathBuf { dirs::document_dir().or_else(|| dirs::home_dir().map(|h| h.join("Documents"))).unwrap_or_else(|| PathBuf::from(".")) }
 
-    /// The default library in `docs` (the user's Documents): `Quiet Notes` for someone new
+    /// The default library in `docs` (the user's Documents): `Delu Notes` for someone new
     /// ("Quiet.md" read like a Markdown file in Finder, 2026-11-26), the `Quiet.md` builds
-    /// before that made wherever it is there, even beside a `Quiet Notes`: nobody's library
+    /// before that made wherever it is there, even beside a `Delu Notes`: nobody's library
     /// is renamed, moved or doubled.
     pub fn default_in(docs: &Path) -> PathBuf {
         let old = docs.join(OLD_DEFAULT_NAME);
@@ -1389,7 +1389,7 @@ impl Store {
 
     /// Use `root` for the rest of this run, and from now on unless
     /// `QUIET_MD_HOME` says otherwise. Only `~/Documents/Quiet.md` needs no pointer: every
-    /// build looks there without one, and every other place is written down, `Quiet Notes`
+    /// build looks there without one, and every other place is written down, `Delu Notes`
     /// too, so an installed earlier build (which reads only this file) follows a rename
     /// rather than starting an empty library where the old one was.
     pub fn remember_dir(root: PathBuf) -> Result<()> {
@@ -4405,17 +4405,17 @@ mod tests {
     fn someone_new_gets_quiet_notes_and_an_old_library_stays_the_default() {
         let docs = crate::vfs::temp_dir().join(format!("fdl-test-docs-{}", uuid::Uuid::new_v4()));
         crate::vfs::create_dir_all(&docs).unwrap();
-        assert_eq!(Store::default_in(&docs), docs.join("Quiet Notes"), "a new install");
+        assert_eq!(Store::default_in(&docs), docs.join("Delu Notes"), "a new install");
         crate::vfs::create_dir_all(docs.join("Quiet.md")).unwrap();
         assert_eq!(Store::default_in(&docs), docs.join("Quiet.md"), "a library builds before made, at the default place");
-        crate::vfs::create_dir_all(docs.join("Quiet Notes").join(INTERNAL)).unwrap();
+        crate::vfs::create_dir_all(docs.join("Delu Notes").join(INTERNAL)).unwrap();
         assert_eq!(Store::default_in(&docs), docs.join("Quiet.md"), "both there: the old one, nothing doubled");
         let elsewhere = docs.join("Elsewhere");
         assert_eq!(Store::chosen(Some(elsewhere.clone()), || Store::default_in(&docs)), elsewhere, "library.json's place, whatever is in Documents");
         assert_eq!(Store::chosen(Some("relative".into()), || Store::default_in(&docs)), docs.join("Quiet.md"), "a pointer that isn't a place: the default");
         // Earlier builds read only library.json and look in Quiet.md without it: anywhere else is written down.
         assert!(Store::needs_no_pointer(&docs.join("Quiet.md"), &docs));
-        assert!(!Store::needs_no_pointer(&docs.join("Quiet Notes"), &docs) && !Store::needs_no_pointer(&elsewhere, &docs));
+        assert!(!Store::needs_no_pointer(&docs.join("Delu Notes"), &docs) && !Store::needs_no_pointer(&elsewhere, &docs));
         let _ = crate::vfs::remove_dir_all(&docs);
     }
 

@@ -21,3 +21,25 @@ cd app && web/build.sh target/web-out        # web profile + wasm-opt -Oz
 ```
 
 Time: 2 m 50 s from a cold target dir; wasm is 26.6 MB (26,640,927 bytes) after wasm-opt. The page loads `libraries/<name>.qmdb`; Delu Pad bundles `web/delu-library/` (plain Markdown) as `libraries/delu.qmdb` and opens it by default. Serve the folder with any static server, for example `python3 -m http.server 8791 --bind 127.0.0.1` (port 8787 may be taken by wrangler on a dev machine).
+
+## Scripts (repo root)
+
+| Script | What it does | Time (M-series Mac) |
+|---|---|---|
+| `scripts/web-dev.sh` | `FAST=1` web build (release profile, no wasm-opt, ~48 MB wasm) into `app/target/web-dev`, then serves it on `127.0.0.1:${PORT:-8787}`. `SKIP_BUILD=1` only serves. | about 1 min incremental |
+| `scripts/web-build.sh [out]` | Release web build (web profile + wasm-opt -Oz) into `app/target/web-release`. | 2 m 40 s to 2 m 50 s; wasm 25.9 MB (25,916,385 bytes) |
+| `scripts/check-native.sh` | `cargo build` in app/ (debug), then `cargo test --workspace` for the root crates. | about 30 s warm for the app, more cold |
+
+## What the fork changed
+
+- **Telemetry removed.** `src/usage.rs` (app) and `crates/cli/src/usage.rs` never count or send anything.
+- **Updates hard-disabled.** `update::NETWORK_ENABLED = false`: no update check, no policy poll, no downloads. Nothing touches the network at startup. The update settings rows and the About update row are removed from the UI.
+- **Markdown-only.** `src/delu.rs` flags (`DATABASES`, `BOARDS`, `XML_DOCS`, all false) hide New database, New board, New document (.xml), Import DocxXML and New database from CSV; every new document is a Markdown file. The code stays compiled to keep upstream merges small. Existing .xml, .sqlite and .excalidraw files are still opened if present.
+- **Rebrand.** User-visible "Quiet" is now "Delu Pad" (window title, menus, About, settings text, all locale tables), default library folder "Delu Notes", macOS bundle id `app.delu.pad` (scripts/release.sh), placeholder icon (pear-yellow rounded square with a dark "d", generated into assets/branding/). Cargo package and binary names, the `quietmd://` URL scheme, the `quiet` CLI and the `.quiet/` data folder keep their upstream names. Quiet's icon art and marketing site/ are removed.
+- **Licence.** `LICENSE-QUIET` keeps Quiet's MIT text; credited in `THIRD_PARTY.md`; upstream commit in `UPSTREAM.md`.
+
+## Known gaps
+
+- Port 8787 can be taken by another dev server (wrangler); use `PORT=8791 scripts/web-dev.sh`.
+- Other docs under app/ (README, docs/, skills/, packaging for Windows and Linux) still describe Quiet.
+- The first native build needs Xcode's Metal toolchain (about 840 MB download).
