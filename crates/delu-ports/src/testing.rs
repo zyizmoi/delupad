@@ -1,0 +1,357 @@
+//! In-memory test doubles. Enabled by the `testing` feature.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use futures::future::ready;
+
+use crate::{Clock, IdGen, Meta, PathError, PortError, PortFuture, Vault, VaultPath};
+
+#[derive(Debug)]
+struct File {
+    bytes: Vec<u8>,
+    modified_ms: i64,
+}
+
+#[derive(Debug, Default)]
+struct State {
+    files: BTreeMap<VaultPath, File>,
+    /// Logical clock: every change gets the next value as its modification time.
+    tick: i64,
+}
+
+/// A [`Vault`] held in memory. Clones share the same files.
+///
+/// ```
+/// use delu_ports::{MemoryVault, Vault, VaultPath};
+/// let vault = MemoryVault::new();
+/// vault.put("a/b.md", "hello")?;
+/// let path = VaultPath::new("a/b.md")?;
+/// let bytes = futures::executor::block_on(vault.read(&path))?;
+/// assert_eq!(bytes, b"hello");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Debug, Clone, Default)]
+pub struct MemoryVault {
+    state: Arc<Mutex<State>>,
+}
+
+impl MemoryVault {
+    /// An empty vault.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn lock(&self) -> Result<MutexGuard<'_, State>, PortError> {
+        self.state
+            .lock()
+            .map_err(|_| PortError::Io("memory vault lock poisoned".into()))
+    }
+
+    /// Creates or replaces a file synchronously (test setup).
+    ///
+    /// # Errors
+    /// If `path` is not a valid [`VaultPath`].
+    pub fn put(&self, path: &str, content: &str) -> Result<(), PathError> {
+        let path = VaultPath::new(path)?;
+        // A poisoned lock only means another test thread panicked; keep the data.
+        let mut st = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        st.tick += 1;
+        let modified_ms = st.tick;
+        st.files.insert(
+            path,
+            File {
+                bytes: content.as_bytes().to_vec(),
+                modified_ms,
+            },
+        );
+        Ok(())
+    }
+
+    /// A file's content as text, if it exists and is UTF-8 (test inspection).
+    #[must_use]
+    pub fn get_string(&self, path: &str) -> Option<String> {
+        let path = VaultPath::new(path).ok()?;
+        let st = self.lock().ok()?;
+        String::from_utf8(st.files.get(&path)?.bytes.clone()).ok()
+    }
+
+    /// All file paths, sorted (test inspection).
+    #[must_use]
+    pub fn paths(&self) -> Vec<VaultPath> {
+        self.lock()
+            .map(|st| st.files.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    fn do_list(&self, prefix: &str) -> Result<Vec<VaultPath>, PortError> {
+        let st = self.lock()?;
+        Ok(st
+            .files
+            .keys()
+            .filter(|p| p.is_within(prefix))
+            .cloned()
+            .collect())
+    }
+
+    fn do_read(&self, path: &VaultPath) -> Result<Vec<u8>, PortError> {
+        let st = self.lock()?;
+        st.files
+            .get(path)
+            .map(|f| f.bytes.clone())
+            .ok_or_else(|| PortError::NotFound(path.to_string()))
+    }
+
+    fn do_write(&self, path: &VaultPath, bytes: &[u8], append: bool) -> Result<(), PortError> {
+        let mut st = self.lock()?;
+        st.tick += 1;
+        let modified_ms = st.tick;
+        match st.files.get_mut(path) {
+            Some(f) if append => {
+                f.bytes.extend_from_slice(bytes);
+                f.modified_ms = modified_ms;
+            }
+            Some(f) => {
+                f.bytes = bytes.to_vec();
+                f.modified_ms = modified_ms;
+            }
+            None => {
+                st.files.insert(
+                    path.clone(),
+                    File {
+                        bytes: bytes.to_vec(),
+                        modified_ms,
+                    },
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn do_remove(&self, path: &VaultPath) -> Result<(), PortError> {
+        let mut st = self.lock()?;
+        st.files
+            .remove(path)
+            .map(|_| ())
+            .ok_or_else(|| PortError::NotFound(path.to_string()))
+    }
+
+    fn do_rename(&self, from: &VaultPath, to: &VaultPath) -> Result<(), PortError> {
+        let mut st = self.lock()?;
+        if st.files.contains_key(to) {
+            return Err(PortError::AlreadyExists(to.to_string()));
+        }
+        let mut file = st
+            .files
+            .remove(from)
+            .ok_or_else(|| PortError::NotFound(from.to_string()))?;
+        st.tick += 1;
+        file.modified_ms = st.tick;
+        st.files.insert(to.clone(), file);
+        Ok(())
+    }
+
+    fn do_stat(&self, path: &VaultPath) -> Result<Meta, PortError> {
+        let st = self.lock()?;
+        st.files
+            .get(path)
+            .map(|f| Meta {
+                len: f.bytes.len() as u64,
+                modified_ms: f.modified_ms,
+            })
+            .ok_or_else(|| PortError::NotFound(path.to_string()))
+    }
+}
+
+impl Vault for MemoryVault {
+    fn list<'a>(&'a self, prefix: &'a str) -> PortFuture<'a, Result<Vec<VaultPath>, PortError>> {
+        Box::pin(ready(self.do_list(prefix)))
+    }
+    fn read<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<Vec<u8>, PortError>> {
+        Box::pin(ready(self.do_read(path)))
+    }
+    fn write<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        Box::pin(ready(self.do_write(path, bytes, false)))
+    }
+    fn append<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        Box::pin(ready(self.do_write(path, bytes, true)))
+    }
+    fn remove<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<(), PortError>> {
+        Box::pin(ready(self.do_remove(path)))
+    }
+    fn rename<'a>(
+        &'a self,
+        from: &'a VaultPath,
+        to: &'a VaultPath,
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        Box::pin(ready(self.do_rename(from, to)))
+    }
+    fn stat<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<Meta, PortError>> {
+        Box::pin(ready(self.do_stat(path)))
+    }
+}
+
+/// A [`Clock`] that returns a value you set.
+///
+/// ```
+/// use delu_ports::{Clock, FixedClock};
+/// let c = FixedClock::new(1000);
+/// c.advance(5);
+/// assert_eq!(c.now_ms(), 1005);
+/// ```
+#[derive(Debug, Default)]
+pub struct FixedClock(AtomicI64);
+
+impl FixedClock {
+    /// A clock showing `ms`.
+    #[must_use]
+    pub fn new(ms: i64) -> Self {
+        Self(AtomicI64::new(ms))
+    }
+
+    /// Sets the time.
+    pub fn set(&self, ms: i64) {
+        self.0.store(ms, Ordering::SeqCst);
+    }
+
+    /// Moves the time forward.
+    pub fn advance(&self, ms: i64) {
+        self.0.fetch_add(ms, Ordering::SeqCst);
+    }
+}
+
+impl Clock for FixedClock {
+    fn now_ms(&self) -> i64 {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// An [`IdGen`] that returns `prefix0001`, `prefix0002`, and so on.
+///
+/// ```
+/// use delu_ports::{IdGen, SeqIdGen};
+/// let ids = SeqIdGen::new("n");
+/// assert_eq!((ids.new_id().as_str(), ids.new_id().as_str()), ("n0001", "n0002"));
+/// ```
+#[derive(Debug)]
+pub struct SeqIdGen {
+    prefix: String,
+    next: AtomicU64,
+}
+
+impl SeqIdGen {
+    /// A generator with the given prefix.
+    #[must_use]
+    pub fn new(prefix: impl Into<String>) -> Self {
+        Self {
+            prefix: prefix.into(),
+            next: AtomicU64::new(1),
+        }
+    }
+}
+
+impl IdGen for SeqIdGen {
+    fn new_id(&self) -> String {
+        let n = self.next.fetch_add(1, Ordering::SeqCst);
+        format!("{}{n:04}", self.prefix)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures::executor::block_on;
+
+    fn p(s: &str) -> VaultPath {
+        VaultPath::new(s).unwrap()
+    }
+
+    #[test]
+    fn write_read_append_stat() {
+        let v = MemoryVault::new();
+        block_on(v.write(&p("a/x.md"), b"one")).unwrap();
+        block_on(v.append(&p("a/x.md"), b"two")).unwrap();
+        block_on(v.append(&p("new.log"), b"fresh")).unwrap();
+        assert_eq!(block_on(v.read(&p("a/x.md"))).unwrap(), b"onetwo");
+        assert_eq!(block_on(v.read(&p("new.log"))).unwrap(), b"fresh");
+        let m = block_on(v.stat(&p("a/x.md"))).unwrap();
+        assert_eq!(m.len, 6);
+        assert!(m.modified_ms > block_on(v.stat(&p("new.log"))).unwrap().modified_ms - 100);
+    }
+
+    #[test]
+    fn missing_files_error() {
+        let v = MemoryVault::new();
+        let nf = |r: Result<_, PortError>| matches!(r, Err(PortError::NotFound(_)));
+        assert!(nf(block_on(v.read(&p("no"))).map(|_| ())));
+        assert!(nf(block_on(v.remove(&p("no")))));
+        assert!(nf(block_on(v.stat(&p("no"))).map(|_| ())));
+        assert!(nf(block_on(v.rename(&p("no"), &p("x")))));
+    }
+
+    #[test]
+    fn list_matches_whole_segments() {
+        let v = MemoryVault::new();
+        for f in ["a/x.md", "a/b/y.md", "ab.md", "z.md"] {
+            v.put(f, "").unwrap();
+        }
+        let names = |prefix| -> Vec<String> {
+            block_on(v.list(prefix))
+                .unwrap()
+                .iter()
+                .map(ToString::to_string)
+                .collect()
+        };
+        assert_eq!(names("a"), ["a/b/y.md", "a/x.md"]);
+        assert_eq!(names("a/"), ["a/b/y.md", "a/x.md"]);
+        assert_eq!(names("").len(), 4);
+        assert_eq!(names("nope").len(), 0);
+    }
+
+    #[test]
+    fn rename_and_remove() {
+        let v = MemoryVault::new();
+        v.put("a.md", "A").unwrap();
+        v.put("b.md", "B").unwrap();
+        assert_eq!(
+            block_on(v.rename(&p("a.md"), &p("b.md"))),
+            Err(PortError::AlreadyExists("b.md".into()))
+        );
+        block_on(v.rename(&p("a.md"), &p("c/a.md"))).unwrap();
+        assert_eq!(v.get_string("c/a.md").as_deref(), Some("A"));
+        block_on(v.remove(&p("b.md"))).unwrap();
+        assert_eq!(v.paths(), [p("c/a.md")]);
+        assert!(v.put("../bad", "").is_err());
+    }
+
+    #[test]
+    fn clones_share_state() {
+        let a = MemoryVault::new();
+        let b = a.clone();
+        a.put("x.md", "1").unwrap();
+        assert_eq!(b.get_string("x.md").as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn clock_and_ids() {
+        let c = FixedClock::new(10);
+        c.set(20);
+        assert_eq!(c.now_ms(), 20);
+        let g = SeqIdGen::new("id-");
+        assert_eq!(g.new_id(), "id-0001");
+        assert_eq!(g.new_id(), "id-0002");
+    }
+}
