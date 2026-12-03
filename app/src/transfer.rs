@@ -32,7 +32,7 @@ pub(crate) enum ImportPick { Kind(ImportKind), Apps }
 /// The 导入 rows, in order: id, glyph, label, a second line, what it does.
 pub(crate) fn import_list() -> Vec<(&'static str, &'static str, &'static str, Option<&'static str>, ImportPick)> {
     use crate::settings::tr;
-    vec![
+    let mut list = vec![
         // Everything here copies in; only the header's 添加文件夹 uses a folder where it is.
         ("import-md", "doc-md", tr("导入 Markdown 文件…", "Import Markdown Files…"), None, ImportPick::Kind(ImportKind::Markdown)),
         // 导入 and 添加文件夹 are easily taken for each other: this one says it copies
@@ -40,7 +40,10 @@ pub(crate) fn import_list() -> Vec<(&'static str, &'static str, &'static str, Op
         ("import-apps", "import", tr("从其他应用导入…", "Import from Another App…"), None, ImportPick::Apps),
         ("import-xml", "doc", tr("导入 DocxXML…", "Import DocxXML…"), None, ImportPick::Kind(ImportKind::DocxXml)),
         ("import-csv", "table-import", tr("从 CSV 新建数据库…", "New Database from CSV…"), None, ImportPick::Kind(ImportKind::Csv)),
-    ]
+    ];
+    // Delu Pad is Markdown-only: see crate::delu.
+    list.retain(|(id, ..)| match *id { "import-xml" => crate::delu::XML_DOCS, "import-csv" => crate::delu::DATABASES, _ => true });
+    list
 }
 
 /// 导入文件夹 refuses folders with more documents than this.
@@ -946,7 +949,7 @@ impl Workspace {
         let Some((key, mut writer)) = row.as_deref().and_then(|r| self.store.tree_writer(Some(r))) else { return self.show_toast_kind(ToastKind::Error, &crate::shared_store::no_folder().to_string(), cx) };
         let Some(task_guard) = self.store.begin_file_task() else { return };
         let files = crate::guides::import_files(crate::settings::lang() == crate::settings::Lang::Zh);
-        let name = crate::settings::tr("Quiet 指南", "Quiet Guide");
+        let name = crate::settings::tr("Delu Pad 指南", "Delu Pad Guide");
         let task = cx.background_executor().spawn(async move {
             let journal = writer.track_file_changes();
             let done = writer.import_guides(&files, name);

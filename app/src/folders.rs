@@ -32,6 +32,7 @@ impl Workspace {
 
     /// `create_doc` with `title` already written in (a 快速笔记's 名称格式).
     pub(crate) fn create_titled(&mut self, markdown: bool, parent: Option<String>, title: String, window: &mut Window, cx: &mut Context<Self>) {
+        let markdown = markdown || !crate::delu::XML_DOCS;
         self.create_menu = None;
         // A 快速笔记 window's own note is written as always; it needs no list.
         if !self.quick_note && self.still_loading(cx) { return }
@@ -73,6 +74,7 @@ impl Workspace {
 
     /// 新建 › 画板: a standalone `.excalidraw` file in `parent`, opened at once.
     pub(crate) fn create_board(&mut self, parent: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if !crate::delu::BOARDS { return }
         self.create_menu = None;
         let p = parent.clone();
         if !self.save_before(cx, move |w, window, cx| w.create_board(p.clone(), window, cx)) { return; }
@@ -95,6 +97,7 @@ impl Workspace {
 
     /// 新建 › 数据库: a standalone `.sqlite` file in `parent`, opened at once.
     pub(crate) fn create_table(&mut self, parent: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if !crate::delu::DATABASES { return }
         self.create_menu = None;
         let p = parent.clone();
         if !self.save_before(cx, move |w, window, cx| w.create_table(p.clone(), window, cx)) { return; }
@@ -118,6 +121,7 @@ impl Workspace {
     /// The 快捷新建 type for a document made under `parent`: Markdown in a
     /// folder where it is at home (`markdown_by_default`), as Settings say otherwise.
     pub(crate) fn quick_markdown(&self, parent: Option<&str>) -> bool {
+        if !crate::delu::XML_DOCS { return true }
         let dir = match parent.map(|p| (p, crate::shared_store::top_of_row(p))) {
             Some((_, Some(key))) => self.store.top_path(key),
             Some((p, None)) => self.store.folder_dir(Some(p)),
@@ -298,7 +302,13 @@ impl Workspace {
             ("create-table", "datatable", crate::settings::text("数据库"), Make::Table),
             ("create-board", "board", crate::settings::text("画板"), Make::Board),
             ("create-folder", "folder", tr("文件夹", "Folder"), Make::Folder),
-        ]
+        ].into_iter().filter(|(_, _, _, make)| match make {
+            // Delu Pad is Markdown-only: see crate::delu.
+            Make::Doc => crate::delu::XML_DOCS,
+            Make::Table => crate::delu::DATABASES,
+            Make::Board => crate::delu::BOARDS,
+            _ => true,
+        }).collect()
     }
 
     /// Makes `make` in `parent` (from a click or the keyboard).
