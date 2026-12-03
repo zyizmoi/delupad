@@ -1,5 +1,10 @@
 //! A tiny local HTTP/1.1 server that imitates the Anthropic and OpenAI wire formats.
-#![allow(dead_code, clippy::disallowed_methods, clippy::doc_markdown, clippy::pedantic)]
+#![allow(
+    dead_code,
+    clippy::disallowed_methods,
+    clippy::doc_markdown,
+    clippy::pedantic
+)]
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
