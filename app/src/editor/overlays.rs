@@ -10,13 +10,13 @@ use crate::model::*;
 use crate::feishu_theme::{self as theme, Theme};
 use crate::editor_ui::{TipExt, icon};
 use crate::design::{Button, ButtonSize, Field, FieldSize, MenuItem, MenuLabel, MenuSeparator, Popover, Textarea, color};
-use crate::design::menu::{LABEL_H, PAD, ROW_H, SEP_H};
+use crate::design::menu::{PAD, ROW_H, SEP_H};
 use crate::design::toolbar::{TOOLBAR_H, TOOLBAR_PAD, toolbar_layout};
 use crate::design::{ButtonGroup, ButtonGroupSeparator, Toggle, Toolbar};
 use gpui::{prelude::FluentBuilder, *};
 
-const SLASH_W: f32 = crate::design::menu_w::MD;
-const SLASH_MAX_H: f32 = 351.;
+const SLASH_W: f32 = 309.;
+const SLASH_MAX_H: f32 = 440.;
 pub(super) const MENU_W: f32 = crate::design::menu_w::MD;
 /// Table handle: 44.5 left of the grid, centred on the column-dot row 16.5 above it.
 const TABLE_HANDLE_DX: f32 = 44.5;
@@ -40,11 +40,13 @@ const CALLOUT_PANEL_W: f32 = 230.;
 
 /// Size picker: 24px cells 6 apart in 12px insets, inside a 1px box with 12px
 /// margins, capped at `max-width: 312px` (cells then shrink).
+#[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
 fn picker_width(cols: usize) -> f32 {
     (12. + cols as f32 * 24. + (cols - 1) as f32 * 6. + 12.).min(312.)
 }
 
 /// Header 12 + 20 + 12, the grid (no box round it), 12 below.
+#[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
 fn picker_height(kind: menus::SlashKind) -> f32 {
     let rows = if kind == menus::SlashKind::Table { 9. * 24. + 8. * 6. } else { 80. };
     44. + rows + 12.
@@ -193,6 +195,7 @@ fn add_below_row(open: bool, cx: &Context<Editor>) -> MenuItem {
 
 /// Split the basic grid into rows of 6, a plain 6-column grid, so items
 /// just flow with no forced breaks.
+#[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
 fn grid_rows<T>(cells: Vec<(menus::SlashKind, T)>) -> Vec<Vec<T>> {
     let mut rows: Vec<Vec<T>> = vec![];
     for (_, c) in cells {
@@ -209,6 +212,7 @@ pub(super) fn separator_h() -> Div {
     div().flex_none().child(MenuSeparator::new())
 }
 
+#[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
 fn group_title(t: &str) -> MenuLabel {
     MenuLabel::new(crate::settings::label(t))
 }
@@ -373,8 +377,20 @@ impl Editor {
         let top = if matches!(kind, BlockKind::Table(_)) { -TABLE_HANDLE_DY } else { (first_line - 26.) / 2. };
         let active = matches!(&self.menu, Some(Menu::Block { block, .. }) | Some(Menu::Add { block, .. }) if *block == id);
         // design::toolbar::block_handle: an outline ButtonGroup
-        let glyph = (!add).then(|| icon(kind_icon(&kind), 12., kind_color(&kind)));
-        let el = crate::design::toolbar::block_handle(id.0, glyph, w, active)
+        // Delu Pad: a bare "+" and grip (design/mockup.html, "Slash menu and block drag").
+        let tone = crate::delu_palette::ink(if active { crate::delu_theme::Token::Ink } else { crate::delu_theme::Token::Ink3 });
+        let el = div()
+            .id(("handle", id.0))
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(6.))
+            .w(px(w))
+            .h(px(26.))
+            .cursor(if add { CursorStyle::Arrow } else { CursorStyle::OpenHand })
+            .child(crate::design::icon("plus", 14., tone))
+            .when(!add, |d| d.child(crate::design::icon("delu-grip", 14., tone)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |e, ev: &MouseDownEvent, window, cx| {
@@ -436,18 +452,9 @@ impl Editor {
             _ => return None,
         };
         let results = self.slash_results();
-        let grid_basic = self.slash_grid();
-        // the scrollbar's lane, while the menu scrolls, widens it: the rows keep their width
-        let lane = self.slash_bar.room(PAD);
-        let mut list = self.slash_bar.make_room(div()
-            .id("slash-list")
-            .w(px(SLASH_W))
-            .max_h(px(SLASH_MAX_H))
-            .overflow_y_scroll()
-            .track_scroll(&self.slash_scroll)
-            .py(px(PAD))
-            .flex()
-            .flex_col(), PAD);
+        use crate::delu_theme::{self as delu, Token};
+        let ink = |t: Token| crate::delu_palette::ink(t);
+        let mono = |s: &'static str| div().font_family(crate::theme::MONO_FONT).text_size(px(11.5)).text_color(ink(Token::Ink4)).child(s);
         let hover_sel = |n: usize| {
             crate::design::sub_move(cx.listener(move |e: &mut Editor, _: &MouseMoveEvent, _, cx| {
                 let cur = match (&mut e.slash, &mut e.menu) {
@@ -458,124 +465,94 @@ impl Editor {
                 };
                 if *cur != n {
                     *cur = n;
-                    e.size_pick = (0, 0);
                     cx.notify();
                 }
             }))
         };
-        // In the "+" panel 表格 and 分栏 open a size picker instead of inserting.
-        let add_panel = self.slash.is_none();
-        // In the "/" menu → asks for it (`Slash::pick`); 按钮 opens its type menu in both.
-        let picking = add_panel || self.slash.as_ref().is_some_and(|s| s.pick);
-        let has_picker = |k: menus::SlashKind| {
-            k == menus::SlashKind::Button || picking && matches!(k, menus::SlashKind::Table | menus::SlashKind::Grid)
-        };
-        let mut picker_at: Option<(menus::SlashKind, f32)> = None;
         let run = |kind: menus::SlashKind| {
             cx.listener(move |e: &mut Editor, _: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
                 e.run_slash(kind, window, cx);
             })
         };
-        let mut last_group = usize::MAX;
-        let mut content_h: f32 = 2. * PAD;
-        // Basic group as one 6-per-row grid of 24px icon buttons
-        // (spread across the 214px row, 12px between rows, 8px under the grid).
-        let mut grid: Option<Vec<(menus::SlashKind, AnyElement)>> = None;
-        // Rows hold 6 and 分隔线 always starts a new one; short rows are padded
-        // so every row keeps the same columns.
-        let grid_el = |cells: Vec<(menus::SlashKind, AnyElement)>| {
-            let mut rows = div().flex_none().mb(px(8.)).px(px(PAD + 4.)).flex().flex_col().gap(px(12.));
-            for r in grid_rows(cells) {
-                let pad = 6 - r.len();
-                rows = rows.child(div().flex().justify_between().children(r).children((0..pad).map(|_| div().size(px(24.)))));
-            }
-            rows
-        };
-        let grid_h = |kinds: &[menus::SlashKind]| {
-            let n = grid_rows(kinds.iter().map(|k| (*k, ())).collect()).len() as f32;
-            24. * n + 12. * (n - 1.).max(0.) + 8.
-        };
+        let lane = self.slash_bar.room(PAD);
+        let mut list = self.slash_bar.make_room(div()
+            .id("slash-list")
+            .w(px(SLASH_W))
+            .max_h(px(SLASH_MAX_H))
+            .overflow_y_scroll()
+            .track_scroll(&self.slash_scroll)
+            .pb(px(7.))
+            .flex()
+            .flex_col(), PAD);
+        let mut last = usize::MAX;
         for (n, i) in results.iter().enumerate() {
-            let it = &SLASH_ITEMS[*i];
-            if it.group != last_group {
-                last_group = it.group;
-                if let Some(g) = grid.take() {
-                    list = list.child(grid_el(g));
-                }
-                list = list.child(group_title(menus::GROUPS[it.group].title));
-                content_h += LABEL_H;
-                if grid_basic && it.group == 0 {
-                    grid = Some(vec![]);
-                    let kinds: Vec<menus::SlashKind> =
-                        results.iter().map(|i| &SLASH_ITEMS[*i]).filter(|it| it.group == 0).map(|it| it.kind).collect();
-                    content_h += grid_h(&kinds);
-                }
+            let kind = SLASH_ITEMS[*i].kind;
+            let Some(row) = menus::delu_row(kind) else { continue };
+            if row.section != last {
+                last = row.section;
+                let title = ["Basic", "Rich"][row.section];
+                list = list.child(div().flex_none().px(px(14.)).pt(px(if row.section == 0 { 14. } else { 6. })).pb(px(if row.section == 0 { 5. } else { 6.5 })).text_size(px(12.)).line_height(px(16.)).font_weight(FontWeight(650.)).text_color(ink(Token::Ink3)).child(title));
             }
-            let kind = it.kind;
-            if let Some(g) = &mut grid {
-                let (keys, md) = menus::basic_tip(kind);
-                g.push((
-                    kind,
-                    tool(("slash", n), it.icon, n == selected)
-                        .tip_md(it.label, keys, md)
-                        .on_mouse_move(hover_sel(n))
-                        .on_mouse_down(MouseButton::Left, run(kind))
-                        .into_any_element(),
-                ));
-                continue;
-            }
-            let sub = has_picker(kind);
-            if sub && n == selected {
-                picker_at = Some((kind, content_h - PAD));
-            }
-            content_h += ROW_H;
+            let tile = div()
+                .flex_none()
+                .w(px(24.)).h(px(24.))
+                .flex().items_center().justify_center()
+                .rounded(px(6.))
+                .border_1().border_color(ink(Token::Rule))
+                .bg(ink(Token::Paper))
+                .text_size(px(11.)).font_weight(FontWeight(750.)).text_color(ink(Token::Ink2))
+                .child(row.tile);
             list = list.child(
-                MenuItem::new(("slash", n))
-                    .leading(icon(it.icon, 16., crate::feishu_theme::c(it.color)))
-                    .label(crate::settings::label(it.label))
-                    .submenu(sub)
-                    .selected(n == selected)
-                    .open(sub && n == selected)
+                div()
+                    .id(("slash", n))
+                    .flex_none()
+                    .mx(px(6.))
+                    .h(px(32.))
+                    .px(px(8.))
+                    .gap(px(12.))
+                    .flex().items_center()
+                    .rounded(px(6.))
+                    .when(n == selected, |d| d.bg(ink(Token::Paper3)))
+                    .child(tile)
+                    .child(div().flex_1().text_size(px(14.)).font_weight(FontWeight(500.)).text_color(ink(Token::Ink)).child(row.label))
+                    .child(mono(row.md))
                     .on_mouse_move(hover_sel(n))
-                    .when(!sub, |d| d.on_mouse_down(MouseButton::Left, run(kind)))
-                    .when(sub, |d| d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())),
+                    .on_mouse_down(MouseButton::Left, run(kind)),
             );
-        }
-        if let Some(g) = grid.take() {
-            list = list.child(grid_el(g));
         }
         if results.is_empty() {
-            content_h += ROW_H;
-            list = list.child(
-                div().flex_none().h(px(ROW_H)).px(px(PAD + 8.)).flex().items_center().text_color(color::muted_foreground()).child(crate::settings::text("未能找到相关结果")),
-            );
+            list = list.child(div().flex_none().h(px(40.)).px(px(14.)).flex().items_center().text_size(px(13.)).text_color(ink(Token::Ink3)).child("No block matches"));
         }
-        let view_h = content_h.min(SLASH_MAX_H);
+        let content_h = 32. * results.len() as f32 + 76. + 7.;
+        let view_h = content_h.min(SLASH_MAX_H) + 52.;
         let vh = f32::from(window.viewport_size().height);
-        // The shared scrollbar (shadcn's ScrollArea): shows while the pointer is over the menu or it scrolls.
         let thumb = self.slash_bar.render(&self.slash_scroll);
-        // beside the handle menu's 在下方添加 it is that row's submenu
-        let menu = Popover::new("slash-menu")
-            .when(beside.is_some(), |d| d.submenu())
+        let footer = div()
+            .flex_none()
+            .px(px(14.)).py(px(8.))
+            .border_t_1().border_color(ink(Token::Rule))
+            .bg(ink(Token::Paper2))
+            .text_size(px(12.)).line_height(px(17.)).text_color(ink(Token::Ink3))
+            .child("The grey text is what lands in the file. Type it instead and skip the menu.");
+        let menu = div()
+            .id("slash-menu")
             .relative()
             .w(px(SLASH_W + lane))
+            .overflow_hidden()
+            .rounded(px(10.))
+            .border_1().border_color(ink(Token::Rule))
+            .bg(ink(Token::Raised))
+            .shadow(crate::delu_palette::pop_shadow())
+            .font_family(crate::theme::UI_FONT)
+            .when(beside.is_some(), |d| d.ml(px(0.)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
             .child(list)
-            .child(thumb);
-        // The picker hangs 4pt off the menu's side (as submenus do), centred on its row: it goes
-        // with the menu, wherever that landed, and is kept inside the window (`design::beside`).
-        let picker = picker_at.map(|(kind, row_top)| {
-            let (picker, ph) = if kind == menus::SlashKind::Button {
-                (self.button_type_menu(cx).into_any_element(), super::button::TYPE_MENU_H)
-            } else {
-                (self.size_picker(kind, cx).into_any_element(), picker_height(kind))
-            };
-            let off = -f32::from(self.slash_scroll.offset().y);
-            crate::design::beside_in(SLASH_W + lane, row_top - off + ROW_H / 2. - ph / 2., 4., div().relative().child(picker).child(crate::design::submenu_area()))
-        });
-        let el = div().relative().child(menu).children(picker);
+            .child(thumb)
+            .child(footer);
+        let _ = delu::color;
+        let el = div().relative().child(menu);
         out.push(if let Some(p) = beside {
             // The panel's padding lines up with the row's top, inside the window; right next to the
             // block menu, or on its left when the right has no room.
@@ -593,6 +570,7 @@ impl Editor {
     /// The insert-size picker: 9×9 for 表格, 1×5 for 分栏.
     /// Hovering a cell picks rows × cols; leaving the grid resets to 0 × 0;
     /// a click inserts unless the pick is within the default counts.
+    #[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
     fn size_picker(&self, kind: menus::SlashKind, cx: &mut Context<Self>) -> Popover {
         let table = kind == menus::SlashKind::Table;
         let (title, rows, cols, def) = if table { (crate::settings::text("插入支持富文本的表格"), 9, 9, (0, 0)) } else { (crate::settings::text("选择栏数"), 1, 5, (1, 1)) };
@@ -1263,7 +1241,7 @@ impl Editor {
                 // 链接 makes one, so it is never pressed; a toggle for its size
                 Toggle::new("tb-link")
                     .editor_icon("link")
-                    .tip_above(crate::settings::text("链接"), Some(crate::shortcuts::hint("editor::Link", "⌘ + K")))
+                    .tip_above(crate::settings::text("链接"), None)
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|e, _, window, cx| {
