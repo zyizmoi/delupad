@@ -27,7 +27,7 @@ fn prompt_for(plan: &delu_ai::RunPlan, earlier: Vec<EarlierBlock>) -> PromptInpu
             provider: ProviderKind::Ollama,
             model: "mock".into(),
         },
-        enabled_kinds: plan.enabled_kinds.clone(),
+        enabled_kinds: plan.kinds.clone(),
         language: None,
         max_per_block: plan.max_per_block,
         max_per_run: plan.max_per_run,

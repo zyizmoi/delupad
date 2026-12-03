@@ -22,6 +22,8 @@
 #![allow(clippy::must_use_candidate, clippy::return_self_not_must_use)]
 // Reason: names such as `critique_json_schema` read better re-exported flat.
 #![allow(clippy::module_name_repetitions)]
+// Reason: provider names (ChatGPT, OpenCode, OpenRouter, TypeSafe) appear in nearly every doc line.
+#![allow(clippy::doc_markdown)]
 // Reason: tests favour readable asserts over pedantic style.
 #![cfg_attr(
     test,
@@ -36,7 +38,10 @@ mod client;
 mod cost;
 mod engine;
 mod feedback;
+mod gate;
+mod harness;
 mod ids;
+mod jev;
 mod mock;
 mod postprocess;
 mod prompt;
@@ -52,7 +57,16 @@ pub use client::{
 pub use cost::{DailyBudget, MicroUsd, ModelPrice, PriceTable};
 pub use engine::{EngineError, EnvState, Mode, ReaderEngine, ReaderSettings, RunPlan};
 pub use feedback::{Feedback, FeedbackAction, KindCounts, MUTE_DURATION_MS};
+pub use gate::{
+    Gate, GateDecision, GateInput, GateReason, HeuristicGate, RemoteSignals, Tier, allowed_kinds,
+    content_hash,
+};
+pub use harness::{
+    HarnessAuth, HarnessClient, HarnessTransport, decode_harness_response, encode_harness_request,
+    needs_bearer,
+};
 pub use ids::{BlockId, ByteRange, NoteId};
+pub use jev::{JevGate, RemoteOutcome};
 pub use mock::MockLlm;
 pub use postprocess::{ProcessError, ValidatedAnnotation, process_response, try_process_response};
 pub use prompt::{

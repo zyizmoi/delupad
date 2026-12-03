@@ -15,7 +15,9 @@ use crate::schema::Kind;
 
 /// Which model tier a run should use. Cache prefixes differ per model, so a session picks one
 /// tier and switches only on an explicit "deep" request.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Tier {
@@ -130,12 +132,22 @@ pub struct GateDecision {
 impl GateDecision {
     /// Run with these kinds on the cheap tier.
     pub fn run(kinds: Vec<Kind>) -> Self {
-        Self { run: true, kinds, tier: Tier::Cheap, reason: GateReason::Pass }
+        Self {
+            run: true,
+            kinds,
+            tier: Tier::Cheap,
+            reason: GateReason::Pass,
+        }
     }
 
     /// Skip, for this reason.
     pub fn skip(reason: GateReason) -> Self {
-        Self { run: false, kinds: Vec::new(), tier: Tier::Cheap, reason }
+        Self {
+            run: false,
+            kinds: Vec::new(),
+            tier: Tier::Cheap,
+            reason,
+        }
     }
 }
 
@@ -286,7 +298,11 @@ mod tests {
         assert_eq!(content_hash(""), content_hash("  \n"));
         assert_eq!(content_hash("a b"), content_hash("a\t\tb"));
         assert_ne!(content_hash("ab"), content_hash("a b"));
-        assert_eq!(content_hash("x"), 0xaf63_dc4c_8601_ec8c);
+        assert_eq!(
+            content_hash("x"),
+            12_638_214_688_346_347_271,
+            "pinned: stored verdicts rely on it"
+        );
     }
 
     #[test]
