@@ -26,7 +26,7 @@ Time: 2 m 50 s from a cold target dir; wasm is 26.6 MB (26,640,927 bytes) after 
 
 | Script | What it does | Time (M-series Mac) |
 |---|---|---|
-| `scripts/web-dev.sh` | `FAST=1` web build (release profile, no wasm-opt, ~48 MB wasm) into `app/target/web-dev`, then serves it on `127.0.0.1:${PORT:-8787}`. `SKIP_BUILD=1` only serves. | about 1 min incremental |
+| `scripts/web-dev.sh` | `FAST=1` web build (release profile, no wasm-opt, ~48 MB wasm) into `app/target/web-dev`, then serves it on `127.0.0.1:${PORT:-8791}`. `SKIP_BUILD=1` only serves. | about 1 min incremental |
 | `scripts/web-build.sh [out]` | Release web build (web profile + wasm-opt -Oz) into `app/target/web-release`. | 2 m 40 s to 2 m 50 s; wasm 25.9 MB (25,916,385 bytes) |
 | `scripts/check-native.sh` | `cargo build` in app/ (debug), then `cargo test --workspace` for the root crates. | about 30 s warm for the app, more cold |
 
@@ -40,6 +40,6 @@ Time: 2 m 50 s from a cold target dir; wasm is 26.6 MB (26,640,927 bytes) after 
 
 ## Known gaps
 
-- Port 8787 can be taken by another dev server (wrangler); use `PORT=8791 scripts/web-dev.sh`.
+- Port 8787 can be taken by another dev server (wrangler), so `scripts/web-dev.sh` defaults to 8791; override with `PORT=<n>`.
 - Other docs under app/ (README, docs/, skills/, packaging for Windows and Linux) still describe Quiet.
 - The first native build needs Xcode's Metal toolchain (about 840 MB download).
