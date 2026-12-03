@@ -26,7 +26,7 @@ Time: 2 m 50 s from a cold target dir; wasm is 26.6 MB (26,640,927 bytes) after 
 
 | Script | What it does | Time (M-series Mac) |
 |---|---|---|
-| `scripts/web-dev.sh` | `FAST=1` web build (release profile, no wasm-opt, ~48 MB wasm) into `app/target/web-dev`, then serves it on `127.0.0.1:${PORT:-8787}`. `SKIP_BUILD=1` only serves. | about 1 min incremental |
+| `scripts/web-dev.sh` | `FAST=1` web build (release profile, no wasm-opt, ~48 MB wasm) into `app/target/web-dev`, then serves it on `127.0.0.1:${PORT:-8791}`. `SKIP_BUILD=1` only serves. | about 1 min incremental |
 | `scripts/web-build.sh [out]` | Release web build (web profile + wasm-opt -Oz) into `app/target/web-release`. | 2 m 40 s to 2 m 50 s; wasm 25.9 MB (25,916,385 bytes) |
 | `scripts/check-native.sh` | `cargo build` in app/ (debug), then `cargo test --workspace` for the root crates. | about 30 s warm for the app, more cold |
 
@@ -38,8 +38,15 @@ Time: 2 m 50 s from a cold target dir; wasm is 26.6 MB (26,640,927 bytes) after 
 - **Rebrand.** User-visible "Quiet" is now "Delu Pad" (window title, menus, About, settings text, all locale tables), default library folder "Delu Notes", macOS bundle id `app.delu.pad` (scripts/release.sh), placeholder icon (pear-yellow rounded square with a dark "d", generated into assets/branding/). Cargo package and binary names, the `quietmd://` URL scheme, the `quiet` CLI and the `.quiet/` data folder keep their upstream names. Quiet's icon art and marketing site/ are removed.
 - **Licence.** `LICENSE-QUIET` keeps Quiet's MIT text; credited in `THIRD_PARTY.md`; upstream commit in `UPSTREAM.md`.
 
+## Theme and fonts
+
+- `src/delu_theme.rs` holds the design-notes tokens in OKLCH (light and dark), converted to sRGB at runtime; its test checks them against the hex values in design/design-notes.md. The craft/feishu neutral ramps (`craft::N*`, `ud::N*`) are now the warm paper-and-ink tokens and `B*` is the pear highlighter, so older code that names a ramp step follows the palette; `theme::adapt` maps those light tokens to their exact dark values (other colours still use the lightness mirror). `design::color` (shadcn names) and `Theme::*` read the tokens directly.
+- The default document theme (id `feishu`, now named Delu) is Delu's page: Newsreader 20/31, 620 px measure, Bricolage Grotesque headings, Geist Mono code. The checked-in `assets/themes/*.css` are generated: `cargo test --bin quiet_md write_base_css -- --ignored`.
+- Fonts live in `assets/fonts/delu/` (static, Latin-subset instances cut with fontTools from the official variable fonts of google/fonts and the static Geist Mono of vercel/geist-font; OFL texts beside them). They are embedded in the binary and the wasm (`src/delu_fonts.rs`), so web/build.sh needs no extra files; Inter and JetBrains Mono are still fetched on the web for the board's Arial substitute only.
+- Appearance defaults to following the system; Settings › Appearance can force Light or Dark.
+
 ## Known gaps
 
-- Port 8787 can be taken by another dev server (wrangler); use `PORT=8791 scripts/web-dev.sh`.
+- Port 8787 can be taken by another dev server (wrangler), so `scripts/web-dev.sh` defaults to 8791; override with `PORT=<n>`.
 - Other docs under app/ (README, docs/, skills/, packaging for Windows and Linux) still describe Quiet.
 - The first native build needs Xcode's Metal toolchain (about 840 MB download).
