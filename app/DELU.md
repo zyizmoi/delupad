@@ -50,3 +50,11 @@ Time: 2 m 50 s from a cold target dir; wasm is 26.6 MB (26,640,927 bytes) after 
 - Port 8787 can be taken by another dev server (wrangler), so `scripts/web-dev.sh` defaults to 8791; override with `PORT=<n>`.
 - Other docs under app/ (README, docs/, skills/, packaging for Windows and Linux) still describe Quiet.
 - The first native build needs Xcode's Metal toolchain (about 840 MB download).
+
+## Second reader (margin)
+
+`src/delu_reader/` wires delu-core into the editor. `bridge.rs` keeps a delu-core `Workspace` over a `SidecarVault` (a `MemoryVault` mirror of the library Markdown) and a `ReaderSession<MockLlm>`. The editor feeds it block edits, cursor-left, a focused-only tick, and Check me (Cmd/Ctrl+Enter or the top-bar button; ToggleTodo moved to Cmd+Shift+Enter). Annotations are located by quote with prefix/suffix scoring (`anchor.rs`), underlined by `marks.rs`, and shown as cards in a right margin (`margin.rs`, stacked by `layout.rs`). Sidecars live at `.delu/annotations/<note-id>.jsonl`: written to the library folder on native, in memory on web. AI text never enters the note.
+
+### Web debug API (wasm32 only)
+
+`window.__delu`: `state()` (JSON: note, status, notes with id/kind/state/quote/thread/rect, undo, fewer), `checkMe()`, `open(title)`, `act(id, action, body?)` with action one of `accept`, `dismiss`, `pin`, `undo`, `select`, `reply` (body is the reply), `fewer`, `keep`.

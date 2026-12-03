@@ -1,0 +1,62 @@
+//! `window.__delu`, a debug API for agents (web build only): the canvas cannot be inspected
+//! through the DOM, so the reader's state and actions are exposed as JSON and calls.
+//!
+//! * `__delu.state()` returns a JSON string: open note, reader status, notes with kind, state,
+//!   quote and the screen rectangle of the underline, plus the viewport.
+//! * `__delu.checkMe()` runs Check me.
+//! * `__delu.act(id, action, body?)` with `action` one of `accept`, `dismiss`, `pin`, `undo`,
+//!   `select`, `reply` (needs `body`), `fewer` or `keep`. Returns "ok" or an error message.
+//! * `__delu.open(title)` opens a note by title.
+
+use std::cell::RefCell;
+
+use gpui::{AsyncApp, WeakEntity};
+use wasm_bindgen::JsValue;
+use wasm_bindgen::prelude::Closure;
+
+use super::bridge::Action;
+use crate::app::Workspace;
+
+thread_local! {
+    static HANDLE: RefCell<Option<(WeakEntity<Workspace>, AsyncApp)>> = const { RefCell::new(None) };
+}
+
+fn with_ws<R>(f: impl FnOnce(&mut Workspace, &mut gpui::Context<Workspace>) -> R) -> Option<R> {
+    let (ws, mut cx) = HANDLE.with(|h| h.borrow().clone())?;
+    ws.update(&mut cx, f).ok()
+}
+
+fn act(id: &str, action: &str, body: &str) -> String {
+    let r = with_ws(|w, cx| match action {
+        "accept" | "dismiss" | "pin" => { w.reader_act(id, Action::parse(action).unwrap_or(Action::Accept), cx); "ok".to_owned() }
+        "undo" => { w.reader_undo(id, cx); "ok".into() }
+        "select" => { w.reader.selected = Some(id.to_owned()); w.reader_refresh(cx); "ok".into() }
+        "reply" => { w.reader_reply(id, body, cx); "ok".into() }
+        "fewer" => { w.reader_fewer(true, cx); "ok".into() }
+        "keep" => { w.reader_fewer(false, cx); "ok".into() }
+        other => format!("unknown action: {other}"),
+    });
+    r.unwrap_or_else(|| "the app is not ready".into())
+}
+
+/// Registers the open window and installs `window.__delu`.
+pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
+    let first = HANDLE.with(|h| h.borrow_mut().replace((ws, cx)).is_none());
+    if !first { return }
+    let Some(win) = web_sys::window() else { return };
+    let obj = js_sys::Object::new();
+    let set = |name: &str, f: JsValue| { let _ = js_sys::Reflect::set(&obj, &name.into(), &f); };
+    let state = Closure::<dyn Fn() -> String>::new(|| with_ws(|w, cx| w.reader_debug_state(cx).to_string()).unwrap_or_else(|| "{}".into()));
+    set("state", state.as_ref().clone());
+    state.forget();
+    let check = Closure::<dyn Fn() -> bool>::new(|| with_ws(|w, cx| w.reader_check_me(cx)).is_some());
+    set("checkMe", check.as_ref().clone());
+    check.forget();
+    let a = Closure::<dyn Fn(JsValue, JsValue, JsValue) -> String>::new(|id: JsValue, action: JsValue, body: JsValue| act(&id.as_string().unwrap_or_default(), &action.as_string().unwrap_or_default(), &body.as_string().unwrap_or_default()));
+    set("act", a.as_ref().clone());
+    a.forget();
+    let open = Closure::<dyn Fn(JsValue) -> bool>::new(|title: JsValue| with_ws(|w, cx| w.reader_debug_open(&title.as_string().unwrap_or_default(), cx)).unwrap_or(false));
+    set("open", open.as_ref().clone());
+    open.forget();
+    let _ = js_sys::Reflect::set(&win, &"__delu".into(), &obj);
+}

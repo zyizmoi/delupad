@@ -114,6 +114,7 @@ mod ui;
 mod delu;
 mod delu_fonts;
 mod delu_theme;
+mod delu_reader;
 mod update;
 mod usage;
 #[cfg(target_family = "wasm")]
