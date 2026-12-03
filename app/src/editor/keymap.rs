@@ -142,6 +142,9 @@ pub fn bind_keys(cx: &mut App) {
         // ⌘↵ is Check me (the second reader, src/delu_reader/); the to-do toggle moved to ⌘⇧↵.
         KeyBinding::new("cmd-shift-enter", ToggleTodo, c),
         KeyBinding::new("cmd-enter", crate::delu_reader::CheckMe, c),
+        // Your own annotations (src/delu_reader/own.rs). Y for yellow, K for a note; ⌘⇧H is Replace.
+        KeyBinding::new("cmd-shift-y", crate::delu_reader::Highlight, c),
+        KeyBinding::new("cmd-shift-k", crate::delu_reader::MarginNote, c),
         KeyBinding::new("tab", Tab, c),
         KeyBinding::new("shift-tab", ShiftTab, c),
         KeyBinding::new("cmd-x", Cut, c),

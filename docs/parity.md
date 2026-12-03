@@ -22,7 +22,7 @@ Phases are from [BRIEF §8](BRIEF.md#8-roadmap). Last updated 4 Dec 2026.
 | Command palette (⌘K) | 1 | built | inherited | inherited | built | planned |
 | Themes (paper and ink, dark) | 1 | built | inherited | inherited | partly matched (see docs/design-parity.md) | planned |
 | Byte-identical saves | 1 | verified (tests) | verified (core tests) | verified (core tests) | built | planned |
-| Highlights | 2 | planned | planned | planned | planned | planned |
+| Highlights | 2 | built | inherited | inherited | verified | planned |
 | Margin notes | 2 | built | inherited | inherited | verified | planned |
 | Sidecar files (`.delu/`) | 2 | built | inherited | inherited | verified (persist in OPFS) | planned |
 | Re-anchoring | 2 | verified (core tests) | verified (core tests) | verified (core tests) | verified (core tests) | planned |
@@ -34,6 +34,7 @@ Phases are from [BRIEF §8](BRIEF.md#8-roadmap). Last updated 4 Dec 2026.
 | Reader keys A / D / P / R, Alt+] / Alt+[ (next/previous note), 8 s undo | 3 | built | inherited | inherited | verified | planned |
 | Underlines fade in over 160 ms | 3 | built | inherited | inherited | built (frame timing not measured) | planned |
 | Narrow window: margin behind a toggle (below 1000 px) | 3 | built | inherited | inherited | verified | planned |
+| AI SDK harness on native (`delu-js-host`, QuickJS; stand-in harness, real one pending) | 3 | verified (tests) | built | built | n/a (the browser runs the SDK itself) | planned (NDK cross-compile not checked) |
 | Git sync | 5 | in progress (merge logic) | in progress | in progress | n/a for v1 (no CORS on git hosts) | planned |
 | Delu Sync | 6 | planned | planned | planned | planned | planned |
 

@@ -154,6 +154,10 @@ impl Editor {
                     .push(fire_row(cx, "ctx-md", "export", crate::settings::text("复制为 Markdown"), k::CopyMarkdown))
                     .push(fire_row(cx, "ctx-all", "batch", crate::settings::text("全选"), k::SelectAll))
                     .rule()
+                    .when(self.markdown, |p| p
+                        .push(fire_row(cx, "ctx-highlight", "pen-line", "Highlight", crate::delu_reader::Highlight))
+                        .push(fire_row(cx, "ctx-margin-note", "type", "Add margin note", crate::delu_reader::MarginNote))
+                        .rule())
                     .push(fire_row(cx, "ctx-link", "link", crate::settings::text("插入链接"), k::Link))
                     .push(fire_row(cx, "ctx-code", "code", crate::settings::text("行内代码"), k::InlineCode))
                     .push(
