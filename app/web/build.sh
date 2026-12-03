@@ -24,4 +24,5 @@ fi
 mkdir -p "$out/fonts" "$out/libraries"
 cp "$here"/fonts/* "$out/fonts/"
 cp "$here/index.html" "$out/"
+python3 "$here/bundle.py" "$here/delu-library" "$out/libraries/delu.qmdb"
 ls -la "$out/quiet_md_bg.wasm"

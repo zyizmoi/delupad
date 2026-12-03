@@ -32,7 +32,7 @@ fn library_url() -> String {
     let from_query = window.and_then(|w| w.location().search().ok())
         .and_then(|q| web_sys::UrlSearchParams::new_with_str(&q).ok()).and_then(|p| p.get("lib"))
         .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
-    let name = from_query.or(from_global).unwrap_or_else(|| "han-meimei".into());
+    let name = from_query.or(from_global).unwrap_or_else(|| "delu".into());
     format!("libraries/{name}.qmdb")
 }
 
