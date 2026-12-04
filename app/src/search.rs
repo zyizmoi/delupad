@@ -6,7 +6,7 @@
 use crate::app::Workspace;
 use crate::settings::display_title;
 use crate::store::Entry;
-use crate::design::{Button, ButtonSize, Dialog, Separator, scrim};
+use crate::design::{Button, ButtonSize};
 use crate::theme::{self, Theme};
 use crate::ui::{ROW_RADIUS, TipExt, TipSide, format_visit, icon, ui_runs, ui_text};
 use gpui::{prelude::FluentBuilder, *};
@@ -22,8 +22,10 @@ const SUMMARY_CHARS: usize = 160;
 const SUMMARY_SEP: &str = "\u{a0}\u{a0}\u{a0}";
 /// Text column of a row: 540 − list padding 6 / 6 (the right one holds the
 /// scrollbar) − row padding 12 / 8 − icon 24 + 10.
+#[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
 const INFO_W: f32 = 474.;
 /// A hit row without a summary: padding 8 / 8, title 20, extra line 2 + 20.
+#[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
 const ROW_H: f32 = 58.;
 
 /// Case-insensitive match position in `hay`, in `hay`'s own byte offsets.
@@ -151,6 +153,7 @@ fn snippet_text(body: &str, lower: &str, q: &str, o: SearchOptions) -> Option<St
 
 /// The summary as two lines at most, ending in "…" when cut. GPUI's own
 /// `line_clamp` truncates at twice the width, ignoring wrap leftovers.
+#[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
 pub(crate) fn summary_text(text: String, mut hits: Vec<Range<usize>>, width: f32, window: &Window) -> StyledText {
     let style = summary_style(window);
     let lines = |s: &str| summary_lines(s, &style, &[], width, window);
@@ -171,6 +174,7 @@ pub(crate) fn summary_text(text: String, mut hits: Vec<Range<usize>>, width: f32
     StyledText::new(text).with_runs(runs)
 }
 
+#[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
 fn summary_style(window: &Window) -> TextStyle {
     let mut style = window.text_style();
     style.font_family = theme::ui_family().into();
@@ -180,6 +184,7 @@ fn summary_style(window: &Window) -> TextStyle {
 }
 
 /// How many lines `s`, with `hits` in the link colour, wraps to in a summary `width` wide.
+#[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
 fn summary_lines(s: &str, style: &TextStyle, hits: &[Range<usize>], width: f32, window: &Window) -> usize {
     window
         .text_system()
@@ -231,6 +236,7 @@ pub(crate) struct SearchCache {
     /// The toggles in effect.
     pub(crate) options: SearchOptions,
     /// Advances of printable ASCII in the summary font (界面字体), for [`min_width`].
+    #[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
     ascii: Option<(&'static str, [f32; 128])>,
 }
 
@@ -243,6 +249,7 @@ struct Hits {
     /// The entries left out as twins of others (`SharedStore::twins`).
     twins: Vec<bool>,
     /// Each row's height in the 界面字体 it was measured in on first render.
+    #[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
     heights: Option<(&'static str, Vec<f32>)>,
 }
 
@@ -292,6 +299,7 @@ impl SearchCache {
 /// A lower bound for the summary width of `s`: ASCII at 90% of its advance
 /// (cached in `ascii`), CJK ideographs, kana and Hangul at 80% of the em,
 /// the rest 0.
+#[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
 fn min_width(ascii: &mut Option<(&'static str, [f32; 128])>, s: &str, style: &TextStyle, window: &Window) -> f32 {
     let family = theme::ui_family();
     if ascii.as_ref().is_none_or(|(f, _)| *f != family) {
@@ -328,6 +336,7 @@ pub(crate) fn file_glyph(m: &crate::store::Meta) -> &'static str {
 }
 
 /// A result's icon: the page's emoji, or the page glyph.
+#[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
 pub(crate) fn entry_icon(e: &Entry) -> Div {
     match &e.icon {
         _ if e.meta.named_by_file() => doc_icon_named(file_glyph(&e.meta)),
@@ -354,12 +363,14 @@ pub(crate) fn doc_icon_named(name: &str) -> Div {
 
 /// A text-glyph toggle of the input row, as 文档内查找's `.*`: a small ghost
 /// button, selected while on.
+#[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
 fn option_toggle(id: &'static str, glyph: &'static str, underline: bool, on: bool, tip: &'static str) -> Button {
     Button::ghost(id).sized(ButtonSize::Xs).selected(on).w(px(24.)).font_weight(FontWeight::SEMIBOLD)
         .when(underline, |d| d.underline()).label(glyph).tip_label(tip.into(), TipSide::Below)
 }
 
 /// One `·`-separated part of a row's extra line.
+#[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
 fn extra_segment(glyph: Option<&'static str>, text: String) -> Div {
     div()
         .flex_none()
@@ -370,6 +381,7 @@ fn extra_segment(glyph: Option<&'static str>, text: String) -> Div {
 }
 
 /// A result's extra line: 所有者 and the opened / modified times.
+#[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
 pub(crate) fn extra_line(e: &Entry) -> Div {
     let mut extra = vec![extra_segment(None, crate::settings::tr("所有者：我", "Owner: me").into())];
     if e.meta.opened > 0 {
@@ -399,6 +411,7 @@ pub(crate) fn extra_line(e: &Entry) -> Div {
 }
 
 /// A result's title (13pt semibold, hits in the link colour), summary and extra line.
+#[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
 pub(crate) fn result_info(e: &Entry, q: &str, o: SearchOptions, summary: Option<(String, Vec<Range<usize>>)>, width: f32, window: &Window) -> Div {
     let title = display_title(&e.title);
     let title_hit = find_opt(&title, &if o.case { String::new() } else { title.to_lowercase() }, q, o, 0);
@@ -433,9 +446,9 @@ impl Workspace {
         self.doc_sub = None;
         let search = self.search.clone();
         search.update(cx, |s, cx| {
-            // The dialog's query reads at body size, above the 13pt rows.
-            s.size = 15.;
-            s.line_height = 22.;
+            // The palette's query reads at 18 / 24, above the 14pt rows.
+            s.size = 18.;
+            s.line_height = 24.;
             s.set_text("", cx)
         });
         window.focus(&search.focus_handle(cx), cx);
@@ -456,12 +469,16 @@ impl Workspace {
 
     /// First result is selected; an empty result list has no selection.
     pub(crate) fn default_search_sel(&self, cx: &App) -> Option<usize> {
-        (!self.search_results(cx).is_empty()).then_some(0)
+        (!self.palette_rows(cx).is_empty()).then_some(0)
     }
 
     pub(crate) fn pick_search(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_palette_row(row, window, cx)
+    }
+
+    pub(crate) fn open_found_note(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         let (q, o) = (self.search_query(cx), self.search_options());
-        let Some((id, body_hit)) = self.search_results(cx).get(row).map(|e| (e.id.clone(), body_hit(e, &q, o))) else { return };
+        let Some((id, body_hit)) = self.entries.get(i).map(|e| (e.id.clone(), body_hit(e, &q, o))) else { return };
         // The editor finds its first hit without regard to case.
         let q = q.to_lowercase();
         self.close_search(window, cx);
@@ -477,7 +494,7 @@ impl Workspace {
     }
 
     pub(crate) fn move_search_sel(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let n = self.search_results(cx).len();
+        let n = self.palette_rows(cx).len();
         if n == 0 { self.search_sel = None; return; }
         let next = match self.search_sel {
             Some(i) => (i as isize + delta).rem_euclid(n as isize) as usize,
@@ -485,12 +502,12 @@ impl Workspace {
             None => n - 1,
         };
         self.search_sel = Some(next);
-        let title = usize::from(self.search_query(cx).is_empty());
-        self.search_scroll.scroll_to_item(next + title);
+        self.search_scroll.scroll_to_item(crate::delu_palette::child_index(&self.palette_rows(cx), next));
         cx.notify();
     }
 
     /// Title hits first, then body hits; with no query, 最近浏览.
+    #[cfg(not(target_family = "wasm"))] // only the native self-test reads it
     pub fn search_results(&self, cx: &App) -> Vec<&Entry> {
         self.search_rows(&self.search_query(cx)).into_iter().map(|i| &self.entries[i]).collect()
     }
@@ -505,6 +522,7 @@ impl Workspace {
     }
 
     /// Flip one toggle; the list starts over at its first hit.
+    #[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
     fn toggle_search_option(&mut self, flip: fn(&mut SearchOptions), window: &mut Window, cx: &mut Context<Self>) {
         flip(&mut self.search_cache.borrow_mut().options);
         self.search_sel = self.default_search_sel(cx);
@@ -514,7 +532,7 @@ impl Workspace {
     }
 
     /// [`Self::search_results`] as indices into `entries`.
-    fn search_rows(&self, q: &str) -> Vec<usize> {
+    pub(crate) fn search_rows(&self, q: &str) -> Vec<usize> {
         // A file in two nested top-level folders is one row: the active one's (workspaces.md 2.6).
         let twins = self.store.twins(&self.entries, &self.store.active_top().unwrap_or_default());
         if q.is_empty() {
@@ -529,6 +547,7 @@ impl Workspace {
 
     /// Each hit row's height for `q` (not empty): the summary's line count
     /// decides it, so only rows near the view need building.
+    #[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
     fn search_heights(&self, q: &str, window: &Window) -> Vec<f32> {
         let twins = self.store.twins(&self.entries, &self.store.active_top().unwrap_or_default());
         let mut cache = self.search_cache.borrow_mut();
@@ -560,6 +579,7 @@ impl Workspace {
     }
 
     /// Result `ix`, the entry at `i`.
+    #[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
     fn search_row(&self, i: usize, ix: usize, q: &str, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let e = &self.entries[i];
         let o = self.search_options();
@@ -593,164 +613,7 @@ impl Workspace {
     }
 
     pub(crate) fn render_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.search_open {
-            return None;
-        }
-        let q = self.search_query(cx);
-        let o = self.search_options();
-        let has_text = !self.search.read(cx).text.is_empty();
-        let results = self.search_rows(&q);
-        let vh = f32::from(window.viewport_size().height);
-        let dialog_h = 630f32.min(vh - 120.).max(200.);
-
-        let input = div()
-            .flex_none()
-            .h(px(46.))
-            .pl(px(12.))
-            .pr(px(8.))
-            .flex()
-            .items_center()
-            .child(
-                // The glyph's ink fills 14.6 of the 16px box; Lucide's fills 20/24.
-                div()
-                    .relative()
-                    .flex_none()
-                    .size(px(16.))
-                    .ml(px(4.))
-                    .mr(px(10.))
-                    .child(icon("search", 17.5, Theme::icon_muted()).absolute().top(px(-0.75)).left(px(-0.75))),
-            )
-            .child(div().flex_1().min_w_0().pl(px(2.)).flex().child(self.search.clone()))
-            .when(has_text, |d| {
-                d.child(Button::ghost("search-clear").icon("search-clear").sized(ButtonSize::Xs).ml(px(8.)).on_click(cx.listener(
-                    |w, _, window, cx| {
-                        w.search.update(cx, |s, cx| s.set_text("", cx));
-                        window.focus(&w.search.focus_handle(cx), cx);
-                        w.search_sel = Some(0);
-                        w.search_scroll.set_offset(point(px(0.), px(0.)));
-                        cx.notify();
-                    },
-                )))
-            })
-            // Aa / ab / T: 区分大小写, 全词匹配, 只搜标题 — styled as 文档内查找's `.*`.
-            .child(div().flex_none().ml(px(8.)).flex().items_center().gap(px(2.))
-                .child(option_toggle("search-case", "Aa", false, o.case, crate::settings::tr("区分大小写", "Match case"))
-                    .on_click(cx.listener(|w, _, window, cx| w.toggle_search_option(|o| o.case = !o.case, window, cx))))
-                .child(option_toggle("search-word", "ab", true, o.word, crate::settings::tr("全词匹配", "Match whole word"))
-                    .on_click(cx.listener(|w, _, window, cx| w.toggle_search_option(|o| o.word = !o.word, window, cx))))
-                .child(option_toggle("search-title", "T", false, o.title_only, crate::settings::tr("只搜标题", "Titles only"))
-                    .on_click(cx.listener(|w, _, window, cx| w.toggle_search_option(|o| o.title_only = !o.title_only, window, cx)))));
-
-        let mut list = div()
-            .id("search-results")
-            .flex_1()
-            .min_h_0()
-            .pt(px(4.))
-            .px(px(6.))
-            .flex()
-            .flex_col()
-            .overflow_y_scroll()
-            .track_scroll(&self.search_scroll);
-        // the rows keep 6 from the side: while the list scrolls, the scrollbar's lane beside them
-        list = self.folder_page.search_scrollbar.make_room(list, 6.);
-        if q.is_empty() && !results.is_empty() {
-            list = list.child(
-                div()
-                    .flex_none()
-                    .h(px(36.))
-                    .pt(px(2.))
-                    .px(px(12.))
-                    .flex()
-                    .items_center()
-                    .text_size(px(12.))
-                    .line_height(px(18.))
-                    .text_color(Theme::text_caption())
-                    .child(crate::settings::tr("最近浏览", "Recently viewed")),
-            );
-        }
-        if results.is_empty() && !q.is_empty() {
-            list = list.child(
-                div()
-                    .flex_none()
-                    .m(px(8.))
-                    .px(px(10.))
-                    .text_size(px(12.))
-                    .line_height(px(18.))
-                    .text_color(Theme::text_caption())
-                    .child(crate::settings::text("没有找到匹配的结果，尝试其他关键词进行搜索")),
-            );
-        }
-        if q.is_empty() {
-            for (ix, &i) in results.iter().enumerate() {
-                list = list.child(self.search_row(i, ix, &q, window, cx));
-            }
-        } else {
-            // Hits can number thousands: rows away from the view and the
-            // selection (which a keyboard move scrolls to this frame) are
-            // spacers of the row's height, so the scrollbar and scroll
-            // positions stay the same.
-            let heights = self.search_heights(&q, window);
-            let view = dialog_h - 46. - 1. - 36.;
-            let top = -f32::from(self.search_scroll.offset().y);
-            let (mut y, mut sel) = (4., None);
-            if let Some(s) = self.search_sel.filter(|&s| s < heights.len()) {
-                let (y0, y1) = (4. + heights[..s].iter().sum::<f32>(), 4. + heights[..=s].iter().sum::<f32>());
-                // Off screen, it is scrolled to the top or bottom edge.
-                if y0 < top || y1 > top + view { sel = Some((y0 - view, y1 + view)) }
-            }
-            for (ix, (&i, &h)) in results.iter().zip(&heights).enumerate() {
-                let near = |(a, b): (f32, f32)| y + h > a && y < b;
-                list = if near((top - 100., top + view + 100.)) || sel.is_some_and(near) {
-                    list.child(self.search_row(i, ix, &q, window, cx).into_any_element())
-                } else {
-                    list.child(div().flex_none().h(px(h)).into_any_element())
-                };
-                y += h;
-            }
-        }
-
-        let footer = div()
-            .flex_none()
-            .h(px(36.))
-            .pl(px(14.))
-            .pr(px(8.))
-            .flex()
-            .items_center()
-            // GPUI clips children to the dialog's rect, not its rounded corners.
-            .rounded_b(px(crate::design::geo().dialog_r))
-            .border_t_1()
-            .border_color(Theme::line_divider())
-            .bg(Theme::bg_overlay())
-            .text_size(px(12.))
-            .line_height(px(18.))
-            .text_color(Theme::text_caption())
-            .whitespace_nowrap()
-            .overflow_hidden()
-            .child(ui_text(crate::settings::tr("支持 ↑↓ 键选择、Enter 键打开", "Use ↑↓ to select, Enter to open")));
-
-        // The dialog's shell only: the input row, list and footer run edge to edge.
-        let modal = Dialog::new("search-dialog")
-            .w(px(540.))
-            .h(px(dialog_h))
-            .p_0()
-            .gap_0()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(input)
-            .child(Separator::new())
-            // The thumb sits in the list's right padding (`make_room`), over no row.
-            .child(div().flex_1().min_h_0().relative().flex().flex_col().child(list).child(self.folder_page.search_scrollbar.render(&self.search_scroll)))
-            .child(footer);
-
-        Some(
-            deferred(
-                scrim()
-                    .id("search-mask")
-                    .on_mouse_down(MouseButton::Left, cx.listener(|w, _, window, cx| w.close_search(window, cx)))
-                    .child(modal),
-            )
-            .with_priority(3)
-            .into_any_element(),
-        )
+        self.render_palette(window, cx)
     }
 }
 

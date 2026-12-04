@@ -533,7 +533,7 @@ impl R<'_> {
             .child(record_bounds(b.id, self.bounds.clone()))
             .children(handle)
             .children(self.fold_button(b, env, cx))
-            .when(!self.ghost && self.ed.is_dragged(b.id), |d| d.opacity(0.))
+            .when(!self.ghost && self.ed.is_dragged(b.id), |d| d.opacity(0.32))
             .children(self.ed.drop_flash_el(b.id).filter(|_| !self.ghost))
             .when(atomic_caret && self.focused, |d| {
                 d.child(
@@ -1741,11 +1741,18 @@ impl Editor {
         };
         // Walking a long document for the selected blocks costs ~10ms
         // (1M chars): only when the selection or the document changed.
-        let selected = match self.frame.generation == Some(generation) && self.frame.sel == self.core.block_sel {
-            true => self.frame.selected.clone(),
-            false => Rc::new(self.core.block_sel_ids().into_iter().collect()),
+        // While blocks are dragged none is drawn as selected: the source is dimmed instead.
+        let dragging = self.block_drag.as_ref().is_some_and(|d| d.started);
+        let (selected, frame_sel) = if dragging {
+            (Rc::new(HashSet::new()), None)
+        } else {
+            let selected = match self.frame.generation == Some(generation) && self.frame.sel == self.core.block_sel {
+                true => self.frame.selected.clone(),
+                false => Rc::new(self.core.block_sel_ids().into_iter().collect()),
+            };
+            (selected, self.core.block_sel)
         };
-        self.frame = Frame { generation: Some(generation), units, eqnos, selected, sel: self.core.block_sel, focused };
+        self.frame = Frame { generation: Some(generation), units, eqnos, selected, sel: frame_sel, focused };
         // Filled in as the list renders its visible items.
         self.handle_targets.clear();
 
@@ -2310,7 +2317,7 @@ pub(super) fn block_feishu(&self, b: &Block, siblings: &[Block], idx: usize, env
             .child(record_bounds(b.id, self.bounds.clone()))
             .children(handle)
             .children(self.fold_button(b, env, cx))
-            .when(!self.ghost && self.ed.is_dragged(b.id), |d| d.opacity(0.))
+            .when(!self.ghost && self.ed.is_dragged(b.id), |d| d.opacity(0.32))
             .children(self.ed.drop_flash_el(b.id).filter(|_| !self.ghost))
             .when(atomic_caret && self.focused, |d| {
                 d.child(
