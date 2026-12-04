@@ -11,6 +11,7 @@ Sources, in the order to trust them for detail:
 3. Mockups: [design/mockup.html](design/mockup.html), [design/mockup-mobile.html](design/mockup-mobile.html), [design/mockup-ideas.html](design/mockup-ideas.html), with PNGs in [design/](design/), [design/mobile/](design/mobile/) and [design/ideas/](design/ideas/).
 4. [docs/BRIEF.md](docs/BRIEF.md): product principles. [docs/design-parity.md](docs/design-parity.md): what the web build matches today.
 5. [app/docs/design/DESIGN_SYSTEM.md](app/docs/design/DESIGN_SYSTEM.md) and [COMPONENTS.md](app/docs/design/COMPONENTS.md): the component library inherited from the Quiet fork. Its geometry is live. Its colour table is out of date (see [Known discrepancies](#14-known-discrepancies)).
+6. [design/logo/README.md](design/logo/README.md): the logo, its files and its usage rules.
 
 <a href="design/desktop-main.png"><img src="design/desktop-main.png" width="560" alt="Desktop writing view: sidebar, page, margin notes"></a>
 

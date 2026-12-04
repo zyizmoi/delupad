@@ -50,10 +50,11 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
     let device = make(&crate::delu_sync::prefs::default_device(), &p.device, false, cx);
     let token = make("Paste an access token", "", true, cx);
     let mut subs = Vec::new();
-    subs.push(cx.subscribe(&remote, |_, f, ev: &TextFieldEvent, cx| {
+    subs.push(cx.subscribe(&remote, |w, f, ev: &TextFieldEvent, cx| {
         if matches!(ev, TextFieldEvent::Changed) {
             let t = f.read(cx).text.trim().to_owned();
             let _ = prefs::update(|p| p.remote = t);
+            w.sync_poke();
             cx.notify();
         }
     }));
@@ -264,23 +265,35 @@ impl Workspace {
                 rows.push(row("Notes to look at", banner_text(n), crate::settings::button("sync-review-settings", "Review").on_click(cx.listener(|w, _, _, cx| w.sync_open_merge(cx)))));
             }
         }
-        let on = p.meaning_search;
-        let mut search = vec![row(
-            "Search by meaning",
-            "Finds earlier notes that mean something close, to catch contradictions. It runs on this device, with no network once set up. The first time, it downloads a 30 MB model (potion-base-8M, MIT) to your cache; nothing is bundled.",
-            crate::settings::switch("search-meaning", on).on_click(cx.listener(move |w, _, _, cx| w.sync_set_meaning_search(!prefs::get().meaning_search, cx))),
-        )];
-        if on {
-            let (text, retry) = match &self.sync.embed {
-                EmbedPhase::Off | EmbedPhase::Downloading => ("Downloading the model\u{2026}".to_owned(), false),
-                EmbedPhase::Ready => ("Ready. On this device, no network.".to_owned(), false),
-                EmbedPhase::Failed(e) => (e.clone(), true),
-            };
-            search.push(row("Model", text, div().when(retry, |d| d.child(crate::settings::button("search-retry", "Try again").on_click(cx.listener(|w, _, _, cx| w.sync_set_meaning_search(true, cx)))))));
-        }
-        vec![
-            crate::settings::group("group-sync", Some("Sync"), rows).into_any_element(),
-            crate::settings::group("group-search", Some("Earlier-note search"), search).into_any_element(),
-        ]
+        vec![crate::settings::group("group-sync", Some("Sync"), rows).into_any_element()]
+    }
+
+    /// The "Earlier-note search" row of Settings > Second reader: the switch, and the model's state.
+    pub(crate) fn sync_search_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = prefs::get().meaning_search;
+        let ink3 = delu::color(Token::Ink3);
+        let status = on.then(|| match &self.sync.embed {
+            EmbedPhase::Off | EmbedPhase::Downloading => ("Downloading the model\u{2026}".to_owned(), false),
+            EmbedPhase::Ready => ("Ready. On this device, no network.".to_owned(), false),
+            EmbedPhase::Failed(e) => (e.clone(), true),
+        });
+        div().flex().flex_col().gap(px(2.))
+            .child(
+                div().flex().items_center().gap(px(10.)).min_h(px(30.)).text_size(px(13.))
+                    .child(div().flex().items_baseline().child("Earlier-note search").child(
+                        div().ml(px(8.)).text_size(px(12.)).text_color(ink3).child("finds contradictions in your vault"),
+                    ))
+                    .child(div().ml_auto().child(
+                        crate::settings::switch("search-meaning", on).on_click(cx.listener(move |w, _, _, cx| w.sync_set_meaning_search(!prefs::get().meaning_search, cx))),
+                    )),
+            )
+            .child(div().text_size(px(12.)).text_color(ink3).child(match &status {
+                Some((t, _)) => t.clone(),
+                None => "Downloads a 30 MB model once (potion-base-8M, MIT), then runs on this device with no network.".to_owned(),
+            }))
+            .when(status.as_ref().is_some_and(|s| s.1), |d| {
+                d.child(crate::settings::button("search-retry", "Try again").on_click(cx.listener(|w, _, _, cx| w.sync_set_meaning_search(true, cx))))
+            })
+            .into_any_element()
     }
 }

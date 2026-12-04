@@ -1,0 +1,79 @@
+# Delu Pad dev commands: 'just' or 'just --list' shows them all.
+# Each recipe runs one script in scripts/ (or the one command it needs). NAME=VALUE arguments after
+# the recipe become environment variables for that script: 'just web PORT=8792', 'just dev LIB=~/scratch'.
+
+set positional-arguments
+
+# List the recipes.
+default:
+    @just --list
+
+# Debug run of the mac app on a scratch library, rebuilt and relaunched on change (scripts/mac-dev.sh).
+dev *args:
+    env WATCH=1 "$@" scripts/mac-dev.sh
+
+# Debug run of the mac app on a scratch library, once (scripts/mac-dev.sh).
+mac *args:
+    env "$@" scripts/mac-dev.sh
+
+# Release build bundled as app/target/delu-mac/Delu Pad.app, then opened (scripts/mac-app.sh; OPEN=0 to skip).
+app *args:
+    env OPEN=1 "$@" scripts/mac-app.sh
+
+# Web dev build on 127.0.0.1:8791, rebuilt on change, with the open page reloading (scripts/web-dev.sh).
+web *args:
+    env WATCH=1 "$@" scripts/web-dev.sh
+
+# Release web build into app/target/web-release (scripts/web-build.sh).
+web-release:
+    scripts/web-build.sh
+
+# Debug APK installed on the emulator, launched, and its logcat followed (scripts/android-dev.sh).
+android *args:
+    env "$@" scripts/android-dev.sh
+
+# Debug APK only, into app/target/android (scripts/android-build.sh).
+apk *args:
+    env "$@" scripts/android-build.sh
+
+# Fake LLM server on 127.0.0.1:8819. Arguments go to the script: 'just fake-llm --port 8820'.
+fake-llm *args:
+    python3 scripts/fake-llm-server.py "$@"
+
+# Dev API keys in the Keychain: forwards its arguments to scripts/keys.sh (e.g. just keys set anthropic).
+keys *args:
+    @if [ -x scripts/keys.sh ]; then scripts/keys.sh "$@"; else echo coming; fi
+
+# Local Dagu CI, the DAG that mirrors .github/workflows/ci.yml (scripts/ci-local.sh).
+ci:
+    scripts/ci-local.sh
+
+# Dagu's web UI for the cicd DAGs on http://127.0.0.1:8099 (cicd/README.md).
+ci-ui:
+    DAGU_HOME="{{justfile_directory()}}/cicd/.dagu" dagu server --host 127.0.0.1 --port 8099 --dags cicd
+
+# Root workspace tests (cargo test --workspace).
+test *args:
+    cargo test --workspace "$@"
+
+# Clippy as CI runs it: all targets, warnings are errors, pedantic lints on.
+clippy:
+    cargo clippy --workspace --all-targets -- -D warnings -W clippy::pedantic
+
+# Format the workspace. 'just fmt --check' only reports.
+fmt *args:
+    cargo fmt --all "$@"
+
+# Delu evals against the mock baseline, as the CI evals job runs them (evals/README.md).
+evals *args:
+    cargo run -p delu-evals -- --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02 "$@"
+
+# Dev recipes. Hot-patching is dev only: see docs/research/research-hot-reload.md.
+
+# Hot-patch the native macOS app on a scratch library (launches the GUI: owner only).
+hot:
+    scripts/mac-hot.sh
+
+# Fail if the hotpatch feature can reach a release or CI build.
+check-no-hotpatch:
+    scripts/check-no-hotpatch.sh

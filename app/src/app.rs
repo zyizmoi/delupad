@@ -163,13 +163,9 @@ fn menu_bar(markdown: bool) -> Vec<Menu> {
             },
             disabled: false,
         },
-        // 显示 (View). Its name per language, not through `tr`: the key 显示 is the verb
-        // "show" in the tables (Mostrar, Afficher…); these are the system's View menus.
+        // View, the system menu's name (not through `tr`: the key 显示 is the verb "show").
         Menu {
-            name: {
-                use crate::settings::Lang as L;
-                match crate::settings::lang() { L::Zh => "显示", L::ZhTw => "顯示", L::En => "View", L::Ja => "表示", L::Ko => "보기", L::Fr => "Présentation", L::Es => "Visualización", L::Ar => "عرض", L::Tr => "Görüntü", L::Vi => "Xem" }.into()
-            },
+            name: "View".into(),
             items: vec![
                 MenuItem::action(tr("放大", "Zoom In"), crate::zoom::ZoomInText),
                 MenuItem::action(tr("缩小", "Zoom Out"), crate::zoom::ZoomOutText),
@@ -392,8 +388,6 @@ pub struct Workspace {
     /// Where the theme dropdown's button was drawn last frame.
     pub theme_anchor: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// 通用's language dropdown while open: the highlighted language.
-    pub lang_menu: Option<crate::settings::Lang>,
-    pub lang_anchor: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// 通用's other dropdowns (快捷新建, 网页搜索, 打开链接): the open one, and
     /// where each button was drawn last frame.
     pub pref_menu: Option<crate::settings::PrefMenu>,
@@ -801,8 +795,6 @@ impl Workspace {
             history_limit,
             theme_menu: None,
             theme_anchor: Default::default(),
-            lang_menu: None,
-            lang_anchor: Default::default(),
             pref_menu: None,
             pref_anchors: Default::default(),
             font_menu: None,
@@ -1552,7 +1544,6 @@ impl Workspace {
         self.trash_menu = None;
         self.trash_days_menu = false;
         self.theme_menu = None;
-        self.lang_menu = None;
         self.pref_menu = None;
         self.close_font_menu(cx);
         cx.notify();
@@ -2328,7 +2319,14 @@ pub(crate) const HEADER_INSET_L: f32 = 18.;
 pub(crate) const HEADER_ACTIONS_GAP: f32 = 2.;
 
 impl Render for Workspace {
+    /// The window root. Goes through `hot::call` so a hot patch reaches the whole frame.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::hot::call(|| self.render_root(window, cx).into_any_element())
+    }
+}
+
+impl Workspace {
+    fn render_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::devtools::frame_begin();
         // delu_mobile: size class, input mode, safe areas and keyboard height for this frame
         let layout = crate::delu_mobile::sync(window, cx).layout;
@@ -2395,7 +2393,7 @@ impl Render for Workspace {
             // phones have the library screen, tablets the drawer (below)
             crate::delu_mobile::Layout::Compact | crate::delu_mobile::Layout::Medium => None,
             crate::delu_mobile::Layout::Expanded if self.sidebar_open && !settings_view => Some(self.render_touch_sidebar(280., window, cx)),
-            _ if self.sidebar_open => Some(if settings_view { self.render_settings_sidebar(window, cx) } else { self.render_delu_sidebar(window, cx) }),
+            _ if self.sidebar_open => Some(if settings_view { self.render_settings_sidebar(window, cx) } else { crate::hot::call(|| self.render_delu_sidebar(window, cx)) }),
             _ => None,
         };
         let drawer = if layout == crate::delu_mobile::Layout::Medium && !settings_view { self.mobile_drawer(window, cx) } else { None };
@@ -2418,7 +2416,6 @@ impl Render for Workspace {
         let mut page_menus = self.render_page_menus(cx);
         page_menus.extend(self.shell_menus(cx));
         let theme_menu = self.render_theme_menu(cx);
-        let lang_menu = self.render_lang_menu(cx);
         let pref_menu = self.render_pref_menu(cx);
         let font_menu = self.render_font_menu(cx);
         let toast = crate::design::toast::toaster(window, cx);
@@ -2574,7 +2571,7 @@ impl Render for Workspace {
             }))
             .on_key_down(cx.listener(|w, ev: &KeyDownEvent, window, cx| {
                 // The theme dropdown: ↑ ↓ preview, ↩ applies, Esc closes it (not 设置).
-                if (w.theme_menu.is_some() && w.theme_menu_key(&ev.keystroke.key, cx)) || (w.lang_menu.is_some() && w.lang_menu_key(&ev.keystroke.key, cx))
+                if (w.theme_menu.is_some() && w.theme_menu_key(&ev.keystroke.key, cx))
                     || (w.pref_menu.is_some() && w.pref_menu_key(&ev.keystroke.key, cx)) {
                     // ↩ picked a row: its release doesn't click the focused trigger open again
                     crate::design::focus::eat_key_up();
@@ -2690,7 +2687,6 @@ impl Render for Workspace {
             .children(trash_menu)
             .children(page_menus)
             .children(theme_menu)
-            .children(lang_menu)
             .children(pref_menu)
             .children(font_menu)
             .children(confirm)

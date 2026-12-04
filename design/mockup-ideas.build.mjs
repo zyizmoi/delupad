@@ -752,7 +752,7 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
   G.sidebar = (v = 'field', o = {}) => { const V = VAULTS[v];
     return `<nav class="sb" aria-label="Notes">
   <div class="sb-top"><span class="wc"><i></i><i></i><i></i></span>${ic('i-sidebar')}</div>
-  <div class="vault"><span class="logo">d</span>Field Notes${ic('i-chev-d')}</div>
+  <div class="vault"><span class="logo"><svg class="mk" aria-hidden="true"><use href="#i-logo-s"/></svg></span>Field Notes${ic('i-chev-d')}</div>
   <div class="sb-search">${ic('i-search')}<span>Search or jump to…</span>${kbd('⌘K')}</div>
   <ul class="sb-list"><li class="sb-item">${ic('i-today')}<span class="t">Today</span></li><li class="sb-item">${ic('i-inbox')}<span class="t">Inbox</span>${V.inbox ? `<span class="n">${V.inbox}</span>` : ''}</li><li class="sb-item">${ic('i-pin')}<span class="t">Pinned</span></li><li class="sb-item${o.graph ? ' is-active' : ''}">${ic('i-graph')}<span class="t">Graph</span><span class="n" style="font-size:10px">⇧⌘G</span></li></ul>
   <div class="sb-label">Notes</div>

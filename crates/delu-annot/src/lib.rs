@@ -19,6 +19,7 @@ mod anchor;
 mod error;
 mod log;
 mod model;
+mod raw;
 mod text;
 
 pub use anchor::{
@@ -30,4 +31,5 @@ pub use model::{
     Anchor, Annotation, AnnotationId, Author, BlockId, CONTEXT_LEN, Confidence, EventId, Kind,
     NoteId, Reply, ReplyId, Severity, SourceQuote, State,
 };
+pub use raw::{IdField, merge_jsonl};
 pub use text::{block_hash, quote_in_text};
