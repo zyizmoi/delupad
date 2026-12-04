@@ -51,6 +51,14 @@ impl LlmClient for Llm {
     ) -> LlmFuture<'_, Result<CompletionResponse, LlmError>> {
         self.0.complete(req)
     }
+
+    fn complete_stream<'a>(
+        &'a self,
+        req: CompletionRequest,
+        sink: &'a mut delu_ai::StreamSink<'a>,
+    ) -> LlmFuture<'a, Result<CompletionResponse, LlmError>> {
+        self.0.complete_stream(req, sink)
+    }
 }
 
 /// What the settings say the reader should run on. Equal choices build equal clients.

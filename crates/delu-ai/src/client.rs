@@ -347,6 +347,31 @@ pub enum LlmError {
     Unsupported(String),
 }
 
+/// Progress of a streamed completion, as it arrives.
+///
+/// Reasoning text is never passed on (only its size): it is the model's scratch work, not for the
+/// note or the margin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StreamEvent {
+    /// The model is thinking: this many more characters of reasoning arrived.
+    Reasoning {
+        /// Characters of reasoning in this fragment.
+        chars: usize,
+    },
+    /// A fragment of the visible reply.
+    Text(String),
+}
+
+/// Where a streamed completion reports its progress. `Send` on native, as the call may run on a
+/// worker thread.
+#[cfg(not(target_arch = "wasm32"))]
+pub type StreamSink<'a> = dyn FnMut(StreamEvent) + Send + 'a;
+/// Where a streamed completion reports its progress. `Send` on native, as the call may run on a
+/// worker thread.
+#[cfg(target_arch = "wasm32")]
+pub type StreamSink<'a> = dyn FnMut(StreamEvent) + 'a;
+
 /// An LLM backend.
 pub trait LlmClient {
     /// Run one completion.
@@ -354,6 +379,18 @@ pub trait LlmClient {
         &self,
         req: CompletionRequest,
     ) -> LlmFuture<'_, Result<CompletionResponse, LlmError>>;
+
+    /// Run one completion and report progress to `sink` while the reply arrives. The result is
+    /// the same as [`LlmClient::complete`]. A backend that cannot stream (the default) reports
+    /// nothing and returns the whole reply at the end.
+    fn complete_stream<'a>(
+        &'a self,
+        req: CompletionRequest,
+        sink: &'a mut StreamSink<'a>,
+    ) -> LlmFuture<'a, Result<CompletionResponse, LlmError>> {
+        let _ = sink;
+        self.complete(req)
+    }
 }
 
 impl std::fmt::Display for ProviderKind {

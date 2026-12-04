@@ -34,6 +34,7 @@
     )
 )]
 
+mod cards;
 mod client;
 mod cost;
 mod engine;
@@ -50,9 +51,11 @@ mod text;
 mod tiers;
 mod usage;
 
+pub use cards::{CardStream, wrap_card};
 pub use client::{
     CacheTtl, CompletionRequest, CompletionResponse, LlmClient, LlmError, LlmFuture, Message,
-    ModelRef, Part, ProviderKind, Role, SessionKey, SessionKeyError, Thinking,
+    ModelRef, Part, ProviderKind, Role, SessionKey, SessionKeyError, StreamEvent, StreamSink,
+    Thinking,
 };
 pub use cost::{DailyBudget, MicroUsd, ModelPrice, PriceTable};
 pub use engine::{EngineError, EnvState, Mode, ReaderEngine, ReaderSettings, RunPlan};
