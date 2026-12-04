@@ -59,6 +59,7 @@ mod cli {
                   [--out report.json] [--compare baseline.json] [--tolerance 0.02]
                   [--provider ID --model NAME] [--max-usd 0.50]
                   [--record DIR | --replay DIR] [--usage-out runs.jsonl] [--price-as MODEL]
+                  [--thinking low|medium|high|xhigh]
   live needs --provider (anthropic, openai, openrouter, opencode-go, vercel-ai-gateway, google,
   deepseek) and --model; its key comes from scripts/keys.sh (debug builds only).";
 
@@ -101,6 +102,7 @@ mod cli {
         replay: Option<PathBuf>,
         usage_out: Option<PathBuf>,
         price_as: Option<String>,
+        thinking: Option<delu_ai::Thinking>,
     }
 
     impl Default for Args {
@@ -119,6 +121,7 @@ mod cli {
                 replay: None,
                 usage_out: None,
                 price_as: None,
+                thinking: None,
             }
         }
     }
@@ -145,6 +148,16 @@ mod cli {
                 "--replay" => a.replay = Some(value()?.into()),
                 "--usage-out" => a.usage_out = Some(value()?.into()),
                 "--price-as" => a.price_as = Some(value()?),
+                "--thinking" => {
+                    use delu_ai::Thinking as T;
+                    a.thinking = Some(match value()?.as_str() {
+                        "low" => T::Low,
+                        "medium" => T::Medium,
+                        "high" => T::High,
+                        "xhigh" => T::XHigh,
+                        other => return Err(CliError::Usage(format!("unknown effort {other:?}"))),
+                    });
+                }
                 "--split" => {
                     a.split = match value()?.as_str() {
                         "all" => None,
@@ -239,7 +252,7 @@ mod cli {
     /// A client that passes every call through and keeps its usage, for `--usage-out`.
     struct UsageTap<'a> {
         inner: &'a (dyn LlmClient + Sync),
-        calls: Mutex<Vec<delu_ai::Usage>>,
+        calls: Mutex<Vec<(delu_ai::Usage, u64)>>,
     }
 
     impl<'a> UsageTap<'a> {
@@ -250,7 +263,7 @@ mod cli {
             }
         }
 
-        fn calls(&self) -> Vec<delu_ai::Usage> {
+        fn calls(&self) -> Vec<(delu_ai::Usage, u64)> {
             self.calls
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -264,22 +277,26 @@ mod cli {
             req: CompletionRequest,
         ) -> LlmFuture<'_, Result<CompletionResponse, LlmError>> {
             Box::pin(async move {
+                // The eval binary is native only: timing a live call is its job.
+                #[allow(clippy::disallowed_methods)]
+                let t0 = std::time::Instant::now();
                 let reply = self.inner.complete(req).await?;
+                let ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX);
                 self.calls
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .push(reply.usage);
+                    .push((reply.usage, ms));
                 Ok(reply)
             })
         }
     }
 
     /// One JSON line per call: the tokens as the client reported them and the priced cost.
-    fn usage_lines(model: &str, price_as: Option<&str>, calls: &[delu_ai::Usage]) -> String {
+    fn usage_lines(model: &str, price_as: Option<&str>, calls: &[(delu_ai::Usage, u64)]) -> String {
         let used = price_as.unwrap_or(model);
         let table = PriceTable::bundled();
         let mut out = String::new();
-        for u in calls {
+        for (u, ms) in calls {
             let cost = table.cost(used, u).map(|c| c.0);
             let line = serde_json::json!({
                 "model": model,
@@ -291,6 +308,7 @@ mod cli {
                 "output": u.output,
                 "reasoning": u.reasoning,
                 "total_input": u.total_input(),
+                "ms": ms,
                 "cost_micro_usd": cost,
             });
             out.push_str(&line.to_string());
@@ -385,10 +403,12 @@ mod cli {
         let tap = UsageTap::new(inner);
         let client: &dyn LlmClient = &tap;
 
+        let mut config = RunConfig::new(model);
+        config.thinking = a.thinking.unwrap_or_default();
         let run = futures::executor::block_on(run_budgeted(
             client,
             &data,
-            &RunConfig::new(model),
+            &config,
             budget.as_ref(),
         ));
         if let Some(b) = &budget {
@@ -544,13 +564,13 @@ mod cli {
                 output: 1_000_000,
                 ..delu_ai::Usage::default()
             };
-            let text = usage_lines("ollama/mock", Some("claude-haiku-5-5"), &[u]);
+            let text = usage_lines("ollama/mock", Some("claude-haiku-5-5"), &[(u, 0)]);
             let v: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
             assert_eq!(v["priced_as"], "claude-haiku-5-5");
             assert_eq!(v["total_input"], 2_000_000);
             // $0.10 input + $0.50 output + $0.01 cache read.
             assert_eq!(v["cost_micro_usd"], 610_000);
-            let unpriced = usage_lines("ollama/mock", None, &[u]);
+            let unpriced = usage_lines("ollama/mock", None, &[(u, 0)]);
             let v: serde_json::Value = serde_json::from_str(unpriced.trim()).unwrap();
             assert!(v["cost_micro_usd"].is_null(), "no price, no cost");
         }

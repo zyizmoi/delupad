@@ -62,7 +62,8 @@ fn effort(t: Thinking) -> Effort {
     match t {
         Thinking::Off | Thinking::Low => Effort::Low,
         Thinking::Medium => Effort::Medium,
-        _ => Effort::High,
+        Thinking::High => Effort::High,
+        _ => Effort::XHigh,
     }
 }
 
@@ -244,6 +245,13 @@ fn request(req: &Ours, plan: bool) -> Result<Planned, LlmError> {
             _ => Message::assistant(m.joined_text()),
         }));
     }
+    // OpenCode Go caches prefixes by itself (its models list a cache-read price and no write
+    // price), and rig has no cache option mapping for it ("`cache` is not supported ... send it
+    // through additional_params"): send no breakpoints, and keep the session key for affinity.
+    if matches!(req.model.provider, ProviderKind::OpenCodeGo) {
+        points.clear();
+        breakpoints.clear();
+    }
     let mut r = CompletionRequest::new(Message::user(""));
     r.chat_history = history;
     r.cache_points = points;
@@ -276,6 +284,12 @@ fn request(req: &Ours, plan: bool) -> Result<Planned, LlmError> {
         // Gateways: rig refuses the portable option ("no option mapping is known"), so an
         // asked-for effort goes in as the OpenAI-compatible field; Off sends nothing.
         (_, Thinking::Off) => {}
+        // OpenCode Go: the effort names each model lists (see `delu_ai::wire_effort`).
+        (ProviderKind::OpenCodeGo, t) => {
+            if let Some(e) = delu_ai::wire_effort(&req.model.model, t) {
+                r = r.additional_params(serde_json::json!({ "reasoning_effort": e }));
+            }
+        }
         (_, t) => {
             r = r.additional_params(serde_json::json!({ "reasoning_effort": effort(t).as_str() }));
         }
