@@ -914,6 +914,7 @@ impl Workspace {
 
     /// The folder pages' view and sort order are remembered (`settings.json`).
     /// Whether folder pages list by hand (手动排序) under these settings, as `load_page_view` reads them.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn sorts_by_hand(s: &crate::store::Settings) -> bool { s.page_sort.as_deref().map(PageSort::of).unwrap_or(PageSort::Manual) == PageSort::Manual }
 
     pub(crate) fn load_page_view(&mut self) {

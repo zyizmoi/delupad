@@ -270,17 +270,15 @@ async fn flush_inner() -> Result<(), StorageError> {
     let (mut real, mut browser) = (Vec::new(), Vec::new());
     for c in changes { if handle.is_some() && c.path().starts_with(&root) { real.push(c) } else { browser.push(c) } }
     let mut result = Ok(());
-    if !browser.is_empty() {
-        if let Err(e) = apply_changes(&JsValue::NULL, &lib, &js_changes(&browser, Path::new("/"))).await {
-            vfs::requeue_changes(browser.iter().map(|c| c.path().to_path_buf()));
-            result = Err(e.into());
-        }
+    if !browser.is_empty() && let Err(e) = apply_changes(&JsValue::NULL, &lib, &js_changes(&browser, Path::new("/"))).await {
+        vfs::requeue_changes(browser.iter().map(|c| c.path().to_path_buf()));
+        result = Err(e.into());
     }
-    if let (Some(h), false) = (handle, real.is_empty()) {
-        if let Err(e) = apply_changes(&h, &lib, &js_changes(&real, &root)).await {
-            vfs::requeue_changes(real.iter().map(|c| c.path().to_path_buf()));
-            result = Err(StorageError::from(e));
-        }
+    if let (Some(h), false) = (handle, real.is_empty())
+        && let Err(e) = apply_changes(&h, &lib, &js_changes(&real, &root)).await
+    {
+        vfs::requeue_changes(real.iter().map(|c| c.path().to_path_buf()));
+        result = Err(StorageError::from(e));
     }
     result
 }
