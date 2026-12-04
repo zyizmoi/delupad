@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "3648f95711ddf0151e719445a7b4f16cbe9cf785439a2599b242b4c24dd3b430",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-03\",\"body\":\"Premises: critics want total isolation; nobody wants that. Conclusion: remote work is bad. The argument rejects an extreme caricature of critics, not the actual case for or against remote work, so the conclusion does not follow.\",\"confidence\":\"high\",\"fallacy_name\":\"straw_man\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Critics of remote work want everyone to stay home forever and never meet a colleague again. Since nobody wants a company of hermits, remote work is a bad policy.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Straw man attack\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1155,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 2406,
+    "reasoning": 2258,
+    "reported_cost": null
+  }
+}

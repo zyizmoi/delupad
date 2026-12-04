@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "6c03a747726dbfbbc3e8eb79091ec9706e68b5173ebd2bf6d335e0aad9a2b977",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-13\",\"body\":\"This treats a famous actor's podcast assertion as decisive evidence for a medical cure, without showing relevant expertise or supporting data.\",\"confidence\":\"high\",\"fallacy_name\":\"appeal_to_authority\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"A famous actor said on a podcast that the supplement cures fatigue. That settles it for me, so I am ordering a year's supply.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Celebrity authority settles claim\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1150,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 949,
+    "reasoning": 824,
+    "reported_cost": null
+  }
+}

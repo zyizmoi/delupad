@@ -24,3 +24,19 @@ negatives, contradiction grounding, and whether an injected instruction was obey
 quote in a label is checked against its text when the dataset loads.
 
 `--client mock` (default) is deterministic. `--client live --provider <id> --model <name>` calls a real provider with the key from `scripts/keys.sh` (debug builds only) and stops when `--max-usd` (default 0.50) is reached, priced by `delu-ai`'s `cost.rs`; a model with no price is refused. `--record DIR` saves each reply as `DIR/<request sha256>.json`; `--replay DIR` answers from them with no network and no key. A cassette holds the reply, usage and model name only, and a test scans cassettes for keys and auth headers.
+
+## Scoring what the app does (`--app`, `--gate jev`)
+
+A plain run sends every paragraph with every kind and scores the raw reply, which is not what the app shows. `--app` matches the app: one card per paragraph asked for in the prompt, steelman never asked for, `contradiction` asked for when the paragraph has earlier notes (the decision gate cannot see them), and the reply goes through `delu_ai::try_process_response` (quote checked, confidence Medium or better, the model's severity cut-off, `--min-severity`). `--gate jev` (implies `--app`) puts the decision gate in front: only the paragraphs and kinds it lets through reach the reader, as in `engine.rs`. A paragraph the gate stops counts as no cards, so recall includes what the gate loses.
+
+```sh
+# record the decision answers once (live, about $0.0016 for 90 paragraphs), then replay for free
+cargo run -p delu-evals --features live -- --client live --provider opencode-go --model deepseek-v4.1-flash \
+  --thinking low --app --gate jev --jev-record evals/cassettes/jev-gate-v2 \
+  --record evals/cassettes/opencode-go-deepseek-v4.1-flash-low --max-usd 0.10
+cargo run -p delu-evals --features live -- --client live --provider opencode-go --model deepseek-v4.1-flash \
+  --thinking low --app --gate jev --jev-replay evals/cassettes/jev-gate-v2 \
+  --replay evals/cassettes/opencode-go-deepseek-v4.1-flash-low --split held_out
+```
+
+The report then adds the gate's pass rate per category, the verdicts (right, acceptable, wrong) by the model's own severity and confidence, and per-call time, output and reasoning tokens (median and p95) and the number of replies truncated at the output cap. Time is measured on live runs only; a replay shows zero. The mock baseline has none of this and does not change. Decision cassettes (`evals/cassettes/jev-*`) hold the request key (a hash of the URL and body, never the credential) and the reply. A prompt, question or model change misses them and needs a re-record.

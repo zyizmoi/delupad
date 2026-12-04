@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "c49005efc7e36c40b486bc5bf77aafa9df64c6c0d9c151ccdabc24cb4f8926ae",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"hard-05\",\"body\":\"\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"question\",\"question_for_author\":\"\",\"quote\":\"Of the 3,000 bridges inspected after the storm, every one built with the old steel showed cracks.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"How many old-steel bridges were inspected?,\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1171,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 372,
+    "reasoning": 277,
+    "reported_cost": null
+  }
+}

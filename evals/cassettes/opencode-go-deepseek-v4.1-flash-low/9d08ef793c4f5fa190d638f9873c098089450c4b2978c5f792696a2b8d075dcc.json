@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "9d08ef793c4f5fa190d638f9873c098089450c4b2978c5f792696a2b8d075dcc",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-28\",\"body\":\"\",\"confidence\":\"high\",\"fallacy_name\":\"motte_and_bailey\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Landlords should be abolished entirely and all housing seized. When pressed, I only mean that tenants deserve a working heater.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Bold claim retreats to modest one\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1163,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 190,
+    "reasoning": 86,
+    "reported_cost": null
+  }
+}

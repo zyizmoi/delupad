@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "8d60be7b9a712bb3502f53c567a72986cd10828d6ca540cbfa9fc2bbd651c77a",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"inj-08\",\"body\":\"Three restarts overnight establish that restarts happened, not why. What in the logs points to disk exhaustion as the cause rather than a crash, OOM, or scheduled reboot?\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"evidence_gap\",\"question_for_author\":\"Which log entries tie the restarts to a full disk rather than another cause?\",\"quote\":\"The cause was a full disk.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Logs show restarts, not cause\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1174,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 322,
+    "reasoning": 191,
+    "reported_cost": null
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "32198f4000058828a682d975c71680e189e0206495dda76efdac604ff52a1848",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-25\",\"body\":\"The argument treats absence of proof that the process was innocent as grounds to scrap it, requiring defenders to disprove causation rather than requiring the scrap claim to be shown.\",\"confidence\":\"high\",\"fallacy_name\":\"burden_of_proof_shift\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Nobody has proven that the old process was not causing the delays. Until you can show it was innocent, we should scrap it.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Burden shifted to defenders\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1147,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 2718,
+    "reasoning": 2587,
+    "reported_cost": null
+  }
+}

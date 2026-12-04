@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "key": "83c0e160f9a57ea3d62f32b3a970445ee288f6fabe2fa4f5b480f37fe210096c",
+  "status": 200,
+  "body": "{\"model\":\"jev-1.14\",\"answers\":{\"has_ambiguous_term\":{\"type\":\"noul\",\"noul\":0.4},\"has_argumentative_claim\":{\"type\":\"noul\",\"noul\":0.96},\"has_opposing_view_worth_stating\":{\"type\":\"noul\",\"noul\":0.82},\"has_overgeneralisation\":{\"type\":\"noul\",\"noul\":0.79},\"has_unsupported_causal_claim\":{\"type\":\"noul\",\"noul\":0.9}},\"usage\":{\"input_tokens\":419,\"output_tokens\":114,\"cost\":0,\"opencode\":{\"billing_source\":\"go-plus\",\"list_cost\":0.0000176,\"allowance\":0.00010559,\"tokens\":{\"input\":419,\"output\":114,\"reasoning\":0,\"cache_read\":0,\"cache_write_5m\":0,\"cache_write_1h\":0}}}}"
+}

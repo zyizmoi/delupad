@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "96b9bc1d0708d17ff4563671889fce54e41464441b292e1dc66aa277fc773e25",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-04\",\"body\":\"The premise is a quarterly review; the conclusion attacks a position nobody stated — spending all time in spreadsheets. What did she actually propose that warrants this?\",\"confidence\":\"high\",\"fallacy_name\":\"straw_man\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"So you want us to spend all our time in spreadsheets instead of building anything?\",\"severity\":\"major\",\"sources\":[],\"title\":\"Attacks a position not stated\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1176,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 192,
+    "reasoning": 70,
+    "reported_cost": null
+  }
+}

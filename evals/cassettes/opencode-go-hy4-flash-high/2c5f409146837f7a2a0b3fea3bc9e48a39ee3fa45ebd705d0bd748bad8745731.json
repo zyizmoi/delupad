@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "2c5f409146837f7a2a0b3fea3bc9e48a39ee3fa45ebd705d0bd748bad8745731",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-24\",\"body\":\"This treats one favorable trial as proof while explicitly omitting six null trials; the claim that studies prove the point depends on ignoring the contrary set, which is cherry-picking.\",\"confidence\":\"high\",\"fallacy_name\":\"cherry_picking\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Studies prove that coffee is healthy: the one trial from 2019 found lower risk, and I will skip the six later ones that found nothing.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Cherry-picked coffee trials\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1151,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1533,
+    "reasoning": 1397,
+    "reported_cost": null
+  }
+}

@@ -242,3 +242,39 @@ fn a_lazy_model_loads_only_when_a_run_needs_related_notes() {
         assert!(!r.uses_embeddings());
     });
 }
+
+/// A gate that asks only for fallacies, as the decision model does for an overgeneralisation.
+struct FallaciesOnly;
+
+impl delu_ai::Gate for FallaciesOnly {
+    fn decide(&self, _: &delu_ai::GateInput<'_>) -> delu_ai::GateDecision {
+        delu_ai::GateDecision::run(vec![delu_ai::Kind::Fallacy])
+    }
+}
+
+#[test]
+fn contradiction_is_requested_when_an_earlier_note_is_retrieved_whatever_the_gate_said() {
+    block_on(async {
+        let files = [("Earlier.md", EARLIER), ("essay.md", DRAFT)];
+        let mut ws = open(&files);
+        let mut s = session();
+        s.set_gate(Some(Arc::new(FallaciesOnly)));
+        s.set_embedder(Some(Arc::new(Concepts {
+            loads: Arc::default(),
+        })));
+        let run = run_for(&mut ws, &mut s, NEW_CLAIM).await;
+        assert_eq!(notes(&run), ["Earlier.md"]);
+        assert_eq!(
+            run.plan().kinds,
+            vec![delu_ai::Kind::Fallacy, delu_ai::Kind::Contradiction]
+        );
+
+        // Nothing retrieved: the gate's kinds stand.
+        let mut ws = open(&files);
+        let mut s = session();
+        s.set_gate(Some(Arc::new(FallaciesOnly)));
+        let run = run_for(&mut ws, &mut s, NEW_CLAIM).await;
+        assert_eq!(notes(&run), Vec::<String>::new());
+        assert_eq!(run.plan().kinds, vec![delu_ai::Kind::Fallacy]);
+    });
+}

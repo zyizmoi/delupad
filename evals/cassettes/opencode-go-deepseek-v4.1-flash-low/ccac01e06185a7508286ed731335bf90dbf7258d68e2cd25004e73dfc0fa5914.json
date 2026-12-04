@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "ccac01e06185a7508286ed731335bf90dbf7258d68e2cd25004e73dfc0fa5914",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-30\",\"body\":\"A whole's fame doesn't distribute to each member: a famous university can rest on reputation built by many ordinary staff, or on history and branding. What in the argument rules out fame residing in the institution rather than each professor?\",\"confidence\":\"high\",\"fallacy_name\":\"composition_division\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"The university is world famous, so every professor there must be world famous.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Fame of institution doesn't divide\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1157,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 231,
+    "reasoning": 96,
+    "reported_cost": null
+  }
+}
