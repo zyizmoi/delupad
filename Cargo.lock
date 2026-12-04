@@ -1802,6 +1802,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "delu-voice"
+version = "0.1.0"
+dependencies = [
+ "delu-ai",
+ "delu-embed",
+ "delu-md",
+ "delu-ports",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
