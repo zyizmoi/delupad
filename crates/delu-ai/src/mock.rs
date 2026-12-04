@@ -262,7 +262,7 @@ fn heuristic_reply(req: &CompletionRequest) -> Result<String, LlmError> {
     serde_json::to_string(&resp).map_err(|e| LlmError::InvalidResponse(e.to_string()))
 }
 
-/// Words of a sentence around the phrase that made the mock speak (the trigger word and two words either side),
+/// Words of a sentence around the phrase that made the mock speak (the trigger word and one word either side),
 /// else its first six words. Always a slice of the author's own text.
 fn context_of(quote: &str) -> String {
     const TRIGGERS: [&str; 14] = [
@@ -290,14 +290,14 @@ fn context_of(quote: &str) -> String {
     });
     // a short sentence is quoted whole; a long one around the trigger word, ending where a clause
     // ends (a comma) or on a word that can end a phrase, and the cut marked with an ellipsis
-    if words.len() <= 12 {
+    if words.len() <= 9 {
         return words
             .join(" ")
             .trim_matches(|c: char| !c.is_alphanumeric() && c != '"')
             .to_owned();
     }
     let from = hit.map_or(0, |i| i.saturating_sub(2));
-    let mut to = (hit.map_or(0, |i| i + 1) + 6).clamp(from + 6, words.len());
+    let mut to = (hit.map_or(0, |i| i + 1) + 4).clamp(from + 5, words.len());
     if let Some(k) = words
         .get(from + 3..to)
         .and_then(|w| w.iter().position(|w| w.ends_with([',', ';', ':'])))
@@ -331,11 +331,11 @@ fn context_of(quote: &str) -> String {
     )
 }
 
-/// The first eight words of a quote, for a note that names two passages.
+/// The first five words of a quote, for a note that names two passages.
 fn excerpt(quote: &str) -> String {
     let words: Vec<&str> = quote.split_whitespace().collect();
-    let cut = words.len() > 8;
-    let head = words.iter().take(8).copied().collect::<Vec<_>>().join(" ");
+    let cut = words.len() > 5;
+    let head = words.iter().take(5).copied().collect::<Vec<_>>().join(" ");
     let head = head.trim_end_matches(['.', ',', ';', ':']).to_owned();
     if cut { format!("{head}\u{2026}") } else { head }
 }
@@ -346,7 +346,7 @@ fn excerpt(quote: &str) -> String {
 fn personalise(hit: &Hit, quote: &str) -> (String, String) {
     if let Some(src) = hit.sources.first() {
         let body = format!(
-            "This says \u{201c}{}\u{201d}; the earlier note says \u{201c}{}\u{201d}. {}",
+            "\u{201c}{}\u{201d} against \u{201c}{}\u{201d}. {}",
             excerpt(quote),
             excerpt(&src.quote),
             hit.body
@@ -358,9 +358,9 @@ fn personalise(hit: &Hit, quote: &str) -> (String, String) {
         .bytes()
         .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
     let tie = match seed % 3 {
-        0 => format!("The phrase \u{201c}{ctx}\u{201d} is where it shows."),
+        0 => format!("See \u{201c}{ctx}\u{201d}."),
         1 => format!("It turns on \u{201c}{ctx}\u{201d}."),
-        _ => format!("Look at \u{201c}{ctx}\u{201d} in particular."),
+        _ => format!("Look at \u{201c}{ctx}\u{201d}."),
     };
     (hit.title.to_owned(), format!("{} {tie}", hit.body))
 }
@@ -760,11 +760,12 @@ mod tests {
     fn the_phrase_in_a_note_ends_on_a_clause_not_a_stub() {
         let q = "Everyone in a city is tired, and nobody designs for it.";
         assert_eq!(
-            context_of(q),
-            "Everyone in a city is tired, and nobody designs for it"
+            context_of("Nobody argues with it."),
+            "Nobody argues with it"
         );
+        assert_eq!(context_of(q), "Everyone in a city\u{2026}");
         let long = "Everyone in a city is tired, and nobody designs for it. We build for the commuter at full speed and the shopper at full wallet";
-        assert_eq!(context_of(long), "Everyone in a city is tired\u{2026}");
+        assert_eq!(context_of(long), "Everyone in a city\u{2026}");
         for q in [q, long] {
             let c = context_of(q);
             assert!(!c.trim_end_matches('\u{2026}').ends_with(" a"), "{c}");

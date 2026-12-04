@@ -21,14 +21,16 @@ use gpui::{
 };
 
 use crate::app::Workspace;
-pub(crate) use region::{Sidebar, StatusBar, TopBar};
+pub(crate) use region::{FolderView, Palette, Sidebar, StatusBar, TopBar};
 
 /// The region views of a window, made when first drawn.
 #[derive(Default)]
 pub(crate) struct Views {
-    sidebar: Option<Entity<Sidebar>>,
-    top_bar: Option<Entity<TopBar>>,
-    status_bar: Option<Entity<StatusBar>>,
+    pub(crate) sidebar: Option<Entity<Sidebar>>,
+    pub(crate) top_bar: Option<Entity<TopBar>>,
+    pub(crate) status_bar: Option<Entity<StatusBar>>,
+    pub(crate) palette: Option<Entity<Palette>>,
+    pub(crate) folder: Option<Entity<FolderView>>,
 }
 
 impl Workspace {
@@ -67,6 +69,40 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// A folder's page as a cached view filling its slot.
+    pub(crate) fn cached_folder(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let ws = cx.entity();
+        let v = self
+            .shell_views
+            .folder
+            .get_or_insert_with(|| cx.new(|cx| FolderView::new(&ws, folder_build, cx)))
+            .clone();
+        AnyView::from(v)
+            .cached(StyleRefinement::default().size_full())
+            .into_any_element()
+    }
+
+    /// The palette as a cached view over the whole window (empty while closed).
+    pub(crate) fn cached_palette(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let ws = cx.entity();
+        let v = self
+            .shell_views
+            .palette
+            .get_or_insert_with(|| cx.new(|cx| Palette::new(&ws, palette_build, cx)))
+            .clone();
+        AnyView::from(v)
+            .cached(StyleRefinement::default().absolute().size_full())
+            .into_any_element()
+    }
+
+    /// Renders the palette alone: its query, selection or hover changed, nothing else did.
+    pub(crate) fn notify_palette(&self, cx: &mut Context<Self>) {
+        match &self.shell_views.palette {
+            Some(p) => p.update(cx, |_, cx| cx.notify()),
+            None => cx.notify(),
+        }
+    }
+
     /// The status bar as a cached view; `safe_bottom` is the home-indicator inset on touch layouts.
     pub(crate) fn cached_status_bar(
         &mut self,
@@ -88,6 +124,19 @@ impl Workspace {
             )
             .into_any_element()
     }
+}
+
+fn folder_build(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) -> AnyElement {
+    crate::hot::call(|| w.render_folder(window, cx))
+}
+
+fn palette_build(
+    w: &mut Workspace,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) -> AnyElement {
+    w.render_palette(window, cx)
+        .unwrap_or_else(|| gpui::div().into_any_element())
 }
 
 fn sidebar_build(

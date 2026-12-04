@@ -4,7 +4,7 @@ Build with --release --features devtools, then run this file. Each case runs in 
 library (Project/{Alpha, Beta, Gamma, Delta}, last modified in that order, newest first) where
 Project's page picks 最近访问时间 (Last visited) first:
 
-  click     Delta (the last row) clicked in the sidebar stays the last row, Gamma too
+  click     Delta (the last row) clicked in the sidebar (Project unfolded there, its page opened from its card) stays the last row, Gamma too
   reenter   the same, then Project shown again: Delta moves to the top
   default   a library never sorted lists by hand (手动排序): Delta clicked stays where it was
 
@@ -26,7 +26,11 @@ work = Path(tempfile.mkdtemp(prefix="delu-sort-stable-"))
 PREFS = json.dumps({"appearance": "light", "english": True, "language": "en", "seen_version": "9.9.9", "auto_update": False, "quick_hotkey": False})
 NAMES = ["Alpha", "Beta", "Gamma", "Delta"]
 PROBE = "hoverrow __rows__"
-OPEN = "row Project\nwait 800\n"
+# A folder row in the sidebar only unfolds it (the Delu sidebar); the folder's page opens from its card on the
+# library's page, the page the window starts on.
+OPEN = "row Project\nwait 500\nanchor card:Project\nwait 800\n"
+# back from the note to the page (the top bar's Back, \u2318[): the folder is shown again
+AGAIN = "key cmd-[\nwait 800\n"
 VISITED = "anchor page-view\nwait 300\nrow Last visited\nwait 500\nkey escape\nwait 300\n"
 
 
@@ -61,7 +65,7 @@ def case_click():
 
 
 def case_reenter():
-    rows = run("reenter", OPEN + VISITED + "row Delta\nwait 800\nrow Project\nwait 800\nshot reentered\n")
+    rows = run("reenter", OPEN + VISITED + "row Delta\nwait 800\n" + AGAIN + "shot reentered\n")
     assert rows == ["Delta", "Alpha", "Beta", "Gamma"], rows
 
 

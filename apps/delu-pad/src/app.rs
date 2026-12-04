@@ -713,6 +713,8 @@ pub struct Workspace {
     pub search_scroll: ScrollHandle,
     /// Lowercased titles and bodies and the last query's hits, see [`crate::search::SearchCache`].
     pub search_cache: std::cell::RefCell<crate::search::SearchCache>,
+    /// The palette's rows for the last (query, entries generation, case option); see `palette_rows`.
+    pub palette_memo: std::cell::RefCell<Option<crate::delu_palette::RowsMemo>>,
     /// Last-frame bounds of the row menu's 下载 submenu.
     pub row_sub_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// 批量操作 mode: the checked docs of 我的文档, in check order.
@@ -1054,9 +1056,11 @@ impl Workspace {
                 window,
                 |this, _, ev: &TextFieldEvent, window, cx| {
                     match ev {
+                        // the query and the selection change the palette only
                         TextFieldEvent::Changed => {
                             this.search_sel = this.default_search_sel(cx);
                             this.search_scroll.set_offset(point(px(0.), px(0.)));
+                            this.notify_palette(cx);
                         }
                         TextFieldEvent::Up => this.move_search_sel(-1, cx),
                         TextFieldEvent::Down => this.move_search_sel(1, cx),
@@ -1064,11 +1068,14 @@ impl Workspace {
                             if let Some(ix) = this.search_sel {
                                 this.pick_search(ix, window, cx)
                             }
+                            cx.notify();
                         }
-                        TextFieldEvent::Cancel => this.close_search(window, cx),
+                        TextFieldEvent::Cancel => {
+                            this.close_search(window, cx);
+                            cx.notify();
+                        }
                         _ => {}
                     }
-                    cx.notify();
                 },
             ),
             // Last resort (the system logging out): ⌘Q and the close button
@@ -1317,6 +1324,7 @@ impl Workspace {
             list_scroll: ScrollHandle::new(),
             search_scroll: ScrollHandle::new(),
             search_cache: Default::default(),
+            palette_memo: Default::default(),
             row_sub_bounds: Rc::new(Cell::new(None)),
             batch: None,
             batch_top: None,
@@ -2668,12 +2676,19 @@ impl Workspace {
         for (ws, ed) in Self::showing(id, cx) {
             ed.update(cx, |e, cx| e.receive_document(core, cx));
             ws.update(cx, |ws, cx| {
-                for entry in ws.entries.edit().iter_mut().filter(|e| e.id == id) {
-                    entry.title = core.doc.title.text.clone();
-                    entry.icon = core.doc.icon.clone();
+                let stale = ws.entries.iter().any(|e| {
+                    e.id == id && (e.title != core.doc.title.text || e.icon != core.doc.icon)
+                });
+                if stale {
+                    for entry in ws.entries.edit().iter_mut().filter(|e| e.id == id) {
+                        entry.title = core.doc.title.text.clone();
+                        entry.icon = core.doc.icon.clone();
+                    }
                 }
-                ws.unsaved = true;
-                cx.notify();
+                if stale || !ws.unsaved {
+                    ws.unsaved = true;
+                    cx.notify();
+                }
             });
         }
     }
@@ -2759,6 +2774,9 @@ impl Workspace {
         if self.preview.is_some() {
             return;
         }
+        // What the shell shows of a save: "saving…", and the live title. The first key of a burst
+        // changes the first; later keys change neither, so they notify nobody (compare, then notify).
+        let mut shown = !(self.unsaved && matches!(self.status, SaveStatus::Saving));
         self.status = SaveStatus::Saving;
         if !self.unsaved || self.dirty_since.is_none() {
             self.dirty_since = Some(Instant::now());
@@ -2772,9 +2790,19 @@ impl Workspace {
         let delay = SAVE_DELAY.min(left);
         // Keep the list title live while typing; the body/snippet updates on save.
         if let (Some(id), Some(ed)) = (&self.current, &self.editor) {
-            let title = ed.read(cx).core.doc.title.text.clone();
-            if let Some(e) = self.entries.edit().iter_mut().find(|e| &e.id == id) {
-                e.title = title;
+            // Only a changed title touches the entries: `edit()` bumps their generation, which drops every
+            // cache keyed on it (the status bar's word count of the whole body, the sidebar's rows).
+            let title = &ed.read(cx).core.doc.title.text;
+            if self
+                .entries
+                .iter()
+                .any(|e| &e.id == id && e.title != *title)
+            {
+                let title = title.clone();
+                if let Some(e) = self.entries.edit().iter_mut().find(|e| &e.id == id) {
+                    e.title = title;
+                }
+                shown = true;
             }
         }
         self.save_task = Some(cx.spawn_in(window, async move |this, cx| {
@@ -2782,7 +2810,9 @@ impl Workspace {
             Self::tree_writes_landed(&this, cx).await;
             let _ = this.update(cx, |w, cx| w.flush(cx));
         }));
-        cx.notify();
+        if shown {
+            cx.notify();
+        }
     }
 
     /// Plans the reminder wake-up again when the entries changed since it was planned: a timer
@@ -3924,7 +3954,7 @@ impl Workspace {
         let file_drop = self.render_file_drop(window, cx);
         let create_menu = self.render_create_menu(window, cx);
         let crumb_menu = self.render_crumb_menu(cx);
-        let search = self.render_search(window, cx);
+        let search = Some(self.cached_palette(cx));
         let doc_menu = self.render_doc_menu(window, cx);
         let nav_menu = self.render_nav_menu(window, cx);
         let doc_info = self.render_doc_info(cx);
@@ -4066,7 +4096,7 @@ impl Workspace {
                 .into_any_element(),
             View::Default if compact => self.mobile_library(window, cx),
             View::Default => self.render_empty(window, cx),
-            View::Folder => self.render_folder(window, cx),
+            View::Folder => self.cached_folder(cx),
             View::Trash => self.render_trash(cx),
             // the settings page fades in 16 px up (design/motion.md, "Settings")
             View::Settings => {

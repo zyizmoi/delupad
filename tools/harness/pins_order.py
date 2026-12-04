@@ -3,13 +3,13 @@
 Build with --release --features devtools, then run this file. Two top-level folders, One
 (Alpha, Beta) and Two (Gamma, Delta), listed in their own folders.json (`DELU_FOLDERS`):
 
-  pin_new     Alpha, Gamma, Beta pinned in turn: each new pin on top (Beta, Gamma, Alpha), across both
-  pin_drag    then Alpha dragged above Beta: Alpha, Beta, Gamma, on screen and in the libraries' files
-  pin_undo    the same, then ⌘Z: Beta, Gamma, Alpha again, in one step
-  top_drag    Two's heading dragged above One's: folders.json lists Two first
-  top_undo    the same, then ⌘Z: One first again
+  pin_new     Alpha, Gamma, Beta pinned in turn (row menu, "Pin"): each new pin on top (Beta, Gamma, Alpha) in
+              the libraries' files, across both
   legacy      a 0.1.14 library (FORMAT 4, one top-level folder): its pins first, last changed first,
               then its 收藏, latest first, as it opens and is upgraded
+
+The Delu sidebar has no 置顶 heading and its rows cannot be dragged, so the drag and undo cases
+(pin_drag, pin_undo, top_drag, top_undo) are gone; the order is read from the files, not the screen.
 
 Everything happens in a temporary library; nothing else is touched. Pass case names to run
 only those. Screenshots are left in the printed folder.
@@ -82,7 +82,8 @@ def on_screen(log, names, nth=-1):
 def look(names): return "".join(f"moveat {n}\nwait 50\n" for n in names) + "move 700 500\nwait 300\n"
 
 
-PIN = "row Two\nwait 800\n" + "".join(f"rrow {t}\nwait 400\nrow Pin\nwait 600\n" for t in ["Alpha", "Gamma", "Beta"])
+# a top-level folder's row unfolds in the sidebar; its pages are rows under it, and their menu pins them
+PIN = "row One\nwait 500\nrow Two\nwait 500\n" + "".join(f"rrow {t}\nwait 400\nrow Pin\nwait 600\n" for t in ["Alpha", "Gamma", "Beta"])
 
 
 def drag(src, to, fy, shot):
@@ -96,40 +97,8 @@ PINS = ["Alpha", "Beta", "Gamma"]
 
 
 def pin_new():
-    lib, _, log = run("pin_new", PIN + "shot pins-new\n" + look(PINS), two_folders(work / "src-pin_new"))
-    assert on_screen(log, PINS) == ["Beta", "Gamma", "Alpha"], on_screen(log, PINS)
+    lib, _, log = run("pin_new", PIN + "shot pins-new\n", two_folders(work / "src-pin_new"))
     assert pins_on_disk(lib / "One", lib / "Two") == ["Beta", "Gamma", "Alpha"], pins_on_disk(lib / "One", lib / "Two")
-
-
-def pin_drag():
-    lib, _, log = run("pin_drag", PIN + drag("Alpha", "Pinned", 1.4, "pins-gap") + "shot pins-after\n" + look(PINS), two_folders(work / "src-pin_drag"))
-    assert on_screen(log, PINS) == ["Alpha", "Beta", "Gamma"], on_screen(log, PINS)
-    assert pins_on_disk(lib / "One", lib / "Two") == ["Alpha", "Beta", "Gamma"], pins_on_disk(lib / "One", lib / "Two")
-    # a click that does not move still opens the page
-    assert "devtools: downat \"Alpha\"" in log
-
-
-def pin_undo():
-    lib, _, log = run("pin_undo", PIN + drag("Alpha", "Pinned", 1.4, "pins-gap") + look(PINS) + "key cmd-z\nwait 1000\nshot pins-undone\n" + look(PINS), two_folders(work / "src-pin_undo"))
-    assert on_screen(log, PINS, 0) == ["Alpha", "Beta", "Gamma"], on_screen(log, PINS, 0)
-    assert on_screen(log, PINS) == ["Beta", "Gamma", "Alpha"], on_screen(log, PINS)
-    assert pins_on_disk(lib / "One", lib / "Two") == ["Beta", "Gamma", "Alpha"], pins_on_disk(lib / "One", lib / "Two")
-
-
-def tops_listed(folders): return [Path(f["path"]).name for f in json.loads(folders.read_text())["folders"]]
-
-
-def top_drag():
-    _, folders, log = run("top_drag", "shot tops-before\n" + drag("Two", "One", 0.1, "tops-gap") + "shot tops-after\n" + look(["One", "Two"]), two_folders(work / "src-top_drag"))
-    assert tops_listed(folders) == ["Two", "One"], tops_listed(folders)
-    assert on_screen(log, ["One", "Two"]) == ["Two", "One"], on_screen(log, ["One", "Two"])
-
-
-def top_undo():
-    _, folders, log = run("top_undo", drag("Two", "One", 0.1, "tops-gap") + look(["One", "Two"]) + "key cmd-z\nwait 1000\nshot tops-undone\n" + look(["One", "Two"]), two_folders(work / "src-top_undo"))
-    assert on_screen(log, ["One", "Two"], 0) == ["Two", "One"], on_screen(log, ["One", "Two"], 0)
-    assert tops_listed(folders) == ["One", "Two"], tops_listed(folders)
-    assert on_screen(log, ["One", "Two"]) == ["One", "Two"], on_screen(log, ["One", "Two"])
 
 
 def legacy():
@@ -147,12 +116,12 @@ def legacy():
         index[f"{t}.xml"] = e
     (src / ".delu/library" / "index.json").write_text(json.dumps(index))
     names = ["P1", "P2", "S1", "S2"]
-    lib, _, log = run("legacy", "shot legacy\n" + look(names), src, tops=False)
-    assert on_screen(log, names) == ["P2", "P1", "S2", "S1"], on_screen(log, names)
+    lib, _, log = run("legacy", "shot legacy\n", src, tops=False)
+    assert pins_on_disk(lib) == ["P2", "P1", "S2", "S1"], pins_on_disk(lib)
     assert (lib / ".delu/library" / "index.json.v4").is_file()
 
 
-CASES = {"pin_new": pin_new, "pin_drag": pin_drag, "pin_undo": pin_undo, "top_drag": top_drag, "top_undo": top_undo, "legacy": legacy}
+CASES = {"pin_new": pin_new, "legacy": legacy}
 
 if __name__ == "__main__":
     failed = []
