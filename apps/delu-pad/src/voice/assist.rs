@@ -29,7 +29,7 @@ const MAX_HITS: usize = 6;
 /// How the choice question is asked.
 enum How {
     /// The decision model (Jev): one forward pass, no text. The address and the key.
-    Jev(String, String),
+    Jev(String, delu_ports::SecretValue),
     /// The user's own model, thinking off.
     Model(crate::delu_reader::provider::SharedClient, ModelRef),
 }
@@ -99,13 +99,7 @@ impl Workspace {
                     How::Jev(url, key) => {
                         let http = delu_llm::FetchHttp::new();
                         let q = delu_voice::choice_question(&local, &t);
-                        let (r, u) = delu_ai::JevChoice::ask_at(
-                            &http,
-                            &url,
-                            &delu_ports::SecretValue::new(key),
-                            &q,
-                        )
-                        .await;
+                        let (r, u) = delu_ai::JevChoice::ask_at(&http, &url, &key, &q).await;
                         let usage = u
                             .as_ref()
                             .map(crate::delu_reader::decide::as_usage)
