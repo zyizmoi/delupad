@@ -48,6 +48,15 @@ pub enum Provider {
     /// Development only: the fake server of scripts/fake-llm-server.py on loopback. Listed only
     /// when the debug flag is on (see [`dev_options`]).
     LocalFake,
+    /// Development only, web build: Anthropic through `scripts/dev-proxy`, which adds the key from
+    /// the developer's keychain so the page never holds it. Listed only with `?debug`.
+    ProxyAnthropic,
+    /// Development only, web build: OpenAI through `scripts/dev-proxy`.
+    ProxyOpenAi,
+    /// Development only, web build: OpenRouter through `scripts/dev-proxy`.
+    ProxyOpenRouter,
+    /// Development only, web build: the Vercel AI Gateway through `scripts/dev-proxy`.
+    ProxyVercelGateway,
 }
 
 /// How a provider is reached.
@@ -87,7 +96,7 @@ pub struct Caps {
 
 impl Provider {
     /// Every provider, in list order.
-    pub const ALL: [Provider; 11] = [
+    pub const ALL: [Provider; 15] = [
         Provider::Mock,
         Provider::Anthropic,
         Provider::OpenAi,
@@ -99,6 +108,10 @@ impl Provider {
         Provider::Ollama,
         Provider::LmStudio,
         Provider::LocalFake,
+        Provider::ProxyAnthropic,
+        Provider::ProxyOpenAi,
+        Provider::ProxyOpenRouter,
+        Provider::ProxyVercelGateway,
     ];
 
     /// The name in the list.
@@ -116,6 +129,10 @@ impl Provider {
             Provider::Ollama => "Ollama",
             Provider::LmStudio => "LM Studio",
             Provider::LocalFake => "Local fake server (dev)",
+            Provider::ProxyAnthropic => "Anthropic via dev proxy",
+            Provider::ProxyOpenAi => "OpenAI via dev proxy",
+            Provider::ProxyOpenRouter => "OpenRouter via dev proxy",
+            Provider::ProxyVercelGateway => "Vercel AI Gateway via dev proxy",
         }
     }
 
@@ -134,15 +151,42 @@ impl Provider {
             Provider::Ollama => "L",
             Provider::LmStudio => "S",
             Provider::LocalFake => "F",
+            Provider::ProxyAnthropic => "A",
+            Provider::ProxyOpenAi => "O",
+            Provider::ProxyOpenRouter => "R",
+            Provider::ProxyVercelGateway => "V",
         }
     }
 
-    /// The `delu-ai` backend behind this entry; `None` for the mock and the dev server.
+    /// True for the web build's "via dev proxy" entries (see [`Provider::ProxyAnthropic`]).
+    #[must_use]
+    pub fn is_dev_proxy(self) -> bool {
+        self.proxy_for().is_some()
+    }
+
+    /// The real provider a "via dev proxy" entry stands for.
+    #[must_use]
+    pub fn proxy_for(self) -> Option<Provider> {
+        match self {
+            Provider::ProxyAnthropic => Some(Provider::Anthropic),
+            Provider::ProxyOpenAi => Some(Provider::OpenAi),
+            Provider::ProxyOpenRouter => Some(Provider::OpenRouter),
+            Provider::ProxyVercelGateway => Some(Provider::VercelGateway),
+            _ => None,
+        }
+    }
+
+    /// The `delu-ai` backend behind this entry; `None` for the mock, the dev server and the dev
+    /// proxy entries (those are built in `delu_reader::provider`).
     #[must_use]
     pub fn kind(self) -> Option<delu_ai::ProviderKind> {
         use delu_ai::ProviderKind as K;
         Some(match self {
             Provider::Mock | Provider::LocalFake => return None,
+            Provider::ProxyAnthropic
+            | Provider::ProxyOpenAi
+            | Provider::ProxyOpenRouter
+            | Provider::ProxyVercelGateway => return None,
             Provider::Anthropic => K::Anthropic,
             Provider::OpenAi => K::OpenAi,
             Provider::ChatGpt => K::OpenAiChatGpt,
@@ -159,6 +203,7 @@ impl Provider {
     #[must_use]
     pub fn caps(self) -> Caps {
         use delu_ai::{AuthMethod, WebSupport};
+        // The page holds no key for these: the proxy adds it.
         let Some(kind) = self.kind() else {
             return Caps { auth: Auth::None, runs: Where::Everywhere, opt_in: None };
         };
@@ -182,9 +227,14 @@ impl Provider {
     }
 
     /// The providers this build lists: the ones that cannot run here are hidden, and the dev
-    /// fake server is hidden unless `dev` (see [`dev_options`]).
+    /// fake server is hidden unless `dev` (see [`dev_options`]). The "via dev proxy" entries are
+    /// for the web build only: a desktop build reads the dev keychain itself.
     pub fn listed(dev: bool) -> impl Iterator<Item = Provider> {
-        Provider::ALL.into_iter().filter(move |p| p.available() && (dev || *p != Provider::LocalFake))
+        Provider::ALL.into_iter().filter(move |p| {
+            p.available()
+                && (dev || *p != Provider::LocalFake)
+                && (!p.is_dev_proxy() || (dev && cfg!(target_family = "wasm")))
+        })
     }
 
     /// Local servers need no key.
@@ -217,6 +267,10 @@ impl Provider {
             Provider::Ollama => &["llama3.1:8b", "qwen2.5:7b", "mistral:7b"],
             Provider::LmStudio => &[],
             Provider::LocalFake => &["fake-anthropic", "fake-openai-compatible"],
+            Provider::ProxyAnthropic => Provider::Anthropic.models(),
+            Provider::ProxyOpenAi => Provider::OpenAi.models(),
+            Provider::ProxyOpenRouter => Provider::OpenRouter.models(),
+            Provider::ProxyVercelGateway => Provider::VercelGateway.models(),
         }
     }
 
@@ -447,12 +501,107 @@ pub(crate) fn secrets(cx: &mut App) -> Secrets {
     cx.global::<SharedSecrets>().0.clone()
 }
 
+/// Keys from the developer's keychain (`scripts/keys.sh`), used when the app's own store has none.
+/// Native debug builds with the `dev-keys` feature only: in any other build this module is the
+/// two stubs below, with no keychain code and no text about it.
+#[cfg(all(feature = "dev-keys", debug_assertions, not(target_family = "wasm")))]
+pub(crate) mod dev {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    use delu_native::DevKeys;
+
+    use super::{Auth, Provider};
+
+    /// What Settings shows in place of a key.
+    pub(crate) fn label() -> &'static str {
+        "From dev keychain"
+    }
+
+    /// Tests never read the real `delu-pad-dev` service: they use a throwaway one.
+    #[cfg(test)]
+    pub(crate) fn test_service() -> &'static str {
+        static S: OnceLock<String> = OnceLock::new();
+        S.get_or_init(|| {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos());
+            format!("delu-pad-test-app-{}-{nanos}", std::process::id())
+        })
+    }
+
+    fn keys() -> DevKeys {
+        #[cfg(test)]
+        {
+            DevKeys::with_service(test_service())
+        }
+        #[cfg(not(test))]
+        {
+            DevKeys::new()
+        }
+    }
+
+    /// The dev key's name: delu-llm's id for the provider. Only API-key providers have one.
+    fn name(p: Provider) -> Option<String> {
+        if p.caps().auth != Auth::ApiKey {
+            return None;
+        }
+        p.kind().map(|k| delu_llm::credential_id(&k))
+    }
+
+    /// Whether a dev key exists for `p`. The secret is not read. Settings asks on every redraw, so
+    /// the answer is kept for a few seconds.
+    pub(crate) fn present(p: Provider) -> bool {
+        static CACHE: OnceLock<Mutex<HashMap<String, (Instant, bool)>>> = OnceLock::new();
+        let Some(name) = name(p) else { return false };
+        let Ok(mut cache) = CACHE.get_or_init(Default::default).lock() else {
+            return false;
+        };
+        if let Some((at, found)) = cache.get(&name)
+            && at.elapsed() < Duration::from_secs(3)
+        {
+            return *found;
+        }
+        let found = keys().exists(&name).unwrap_or(false);
+        cache.insert(name, (Instant::now(), found));
+        found
+    }
+
+    /// The dev key for `p`, for building a client. Never shown in the UI.
+    pub(crate) fn key(p: Provider) -> Option<String> {
+        let value = keys().get(&name(p)?).ok().flatten()?;
+        Some(value.expose().to_owned())
+    }
+}
+
+/// No dev keys in this build.
+#[cfg(not(all(feature = "dev-keys", debug_assertions, not(target_family = "wasm"))))]
+pub(crate) mod dev {
+    use super::Provider;
+
+    pub(crate) fn label() -> &'static str {
+        ""
+    }
+    pub(crate) fn present(_: Provider) -> bool {
+        false
+    }
+    pub(crate) fn key(_: Provider) -> Option<String> {
+        None
+    }
+}
+
+/// The key to run `p` with: the app's own store first, then (debug builds) the dev keychain.
+fn resolve_key<S: SecretStore>(secrets: &S, p: Provider) -> Option<String> {
+    key_of(secrets, p).or_else(|| dev::key(p))
+}
+
 /// What the reader should run on now: the saved provider and model, and its key from the store.
 /// The store is not touched for providers that need no key (the mock, local servers).
 pub(crate) fn reader_choice(cx: &mut App) -> crate::delu_reader::provider::Choice {
     let prefs = crate::settings::prefs().reader;
     let p = prefs.provider;
-    let key = (p.caps().auth == Auth::ApiKey).then(|| key_of(&secrets(cx), p)).flatten();
+    let key = (p.caps().auth == Auth::ApiKey).then(|| resolve_key(&secrets(cx), p)).flatten();
     let chatgpt = p.caps().auth == Auth::SignIn && signin_account(&secrets(cx)).is_some();
     crate::delu_reader::provider::Choice { provider: p, model: prefs.model().to_owned(), key, chatgpt }
 }
@@ -955,12 +1104,13 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let on = q == prefs.provider;
-        let keyed = has_key(secrets, q);
+        let keyed = has_key(secrets, q) || dev::present(q);
         let checked = tested.contains(&q);
         let first = q.models().first().copied().unwrap_or("");
         let sub: String = match q {
             Provider::Mock => "Canned notes, no network".into(),
             Provider::LocalFake => "Fake server on 127.0.0.1:8819".into(),
+            p if p.is_dev_proxy() => "Real API through scripts/dev-proxy".into(),
             Provider::Ollama => format!("Local \u{b7} {}", q.address()),
             Provider::LmStudio if checked => "Local \u{b7} not running".into(),
             Provider::LmStudio => format!("Local \u{b7} {}", q.address()),
@@ -1000,6 +1150,7 @@ impl Workspace {
         let state: AnyElement = match q {
             Provider::Mock => div().child("Default").into_any_element(),
             Provider::LocalFake => div().child("Dev").into_any_element(),
+            p if p.is_dev_proxy() => div().child("Dev").into_any_element(),
             Provider::Ollama if checked => div()
                 .flex()
                 .items_center()
@@ -1214,15 +1365,23 @@ impl Workspace {
         if caps.auth == Auth::None {
             let note = if p == Provider::Mock {
                 "The mock reads with canned rules and makes no network call. Pick a provider and add its key to use a real model."
+            } else if p.is_dev_proxy() {
+                "Development only. Run scripts/dev-proxy (port 8830) after adding the key with scripts/keys.sh. The proxy adds the key; this page never holds it."
             } else {
                 "Development only. Run scripts/fake-llm-server.py (port 8819); requests go through the real provider client to it. The model picks the dialect: Anthropic or OpenAI-compatible."
             };
             return div().flex().flex_col().gap(px(8.)).child(label(title)).child(div().text_size(px(12.5)).line_height(px(18.)).text_color(ink(Token::Ink3)).child(note)).into_any_element();
         }
+        // A key from the dev keychain is not shown, not editable and cannot be revealed.
+        let from_dev = !p.is_local() && !has_key(secrets, p) && dev::present(p);
         let face = if p.is_local() {
             input_face("reader-key")
                 .child(glyph("delu-key", 16., ink(Token::Ink3)))
                 .child(p.address())
+        } else if from_dev {
+            input_face("reader-key")
+                .child(glyph("delu-key", 16., ink(Token::Ink3)))
+                .child(div().text_color(ink(Token::Ink3)).child(dev::label()))
         } else if editing {
             input_face("reader-key")
                 .child(glyph("delu-key", 16., ink(Token::Ink3)))
@@ -1281,7 +1440,7 @@ impl Workspace {
                     Test::Found
                 } else if p == Provider::LmStudio {
                     Test::Down
-                } else if has_key(&secrets, p) {
+                } else if has_key(&secrets, p) || dev::present(p) {
                     Test::Mock
                 } else {
                     Test::NoKey
@@ -1734,6 +1893,39 @@ mod tests {
         assert!(!json.contains("sk-"));
     }
 
+    /// The dev keychain fills in only where the app's own store has nothing, and a debug build
+    /// with the feature is the only one that has the reader at all.
+    #[test]
+    fn the_dev_keychain_is_the_fallback_and_is_never_the_apps_own_key() {
+        let s = MemorySecretStore::new();
+        #[cfg(all(feature = "dev-keys", debug_assertions, target_os = "macos"))]
+        {
+            use std::process::Command;
+            let svc = dev::test_service();
+            let added = Command::new("/usr/bin/security")
+                .args(["add-generic-password", "-U", "-s", svc, "-a", "anthropic", "-w", "sk-fake-dev-0000"])
+                .output()
+                .is_ok_and(|o| o.status.success());
+            if added {
+                assert!(dev::present(Provider::Anthropic));
+                assert!(!has_key(&s, Provider::Anthropic), "the dev key is not the app's key");
+                assert_eq!(key_of(&s, Provider::Anthropic), None, "the field never shows it");
+                assert_eq!(resolve_key(&s, Provider::Anthropic).as_deref(), Some("sk-fake-dev-0000"));
+                put_key(&s, Provider::Anthropic, "sk-own");
+                assert_eq!(resolve_key(&s, Provider::Anthropic).as_deref(), Some("sk-own"), "own key wins");
+                assert!(!dev::present(Provider::Ollama), "local servers have no key");
+                let _ = Command::new("/usr/bin/security")
+                    .args(["delete-generic-password", "-s", svc, "-a", "anthropic"])
+                    .output();
+            }
+        }
+        #[cfg(not(all(feature = "dev-keys", debug_assertions, not(target_family = "wasm"))))]
+        {
+            assert!(!dev::present(Provider::Anthropic));
+            assert_eq!(resolve_key(&s, Provider::Anthropic), None);
+        }
+    }
+
     #[test]
     fn the_saved_choices_drive_the_reader() {
         let mut p = ReaderPrefs {
@@ -1769,7 +1961,15 @@ mod tests {
             Provider::listed(false).count(),
             if cfg!(target_family = "wasm") { 7 } else { 10 }
         );
-        assert_eq!(Provider::listed(true).count(), Provider::listed(false).count() + 1);
+        // The proxy entries are for the web build only.
+        let proxies = if cfg!(target_family = "wasm") { 4 } else { 0 };
+        assert_eq!(Provider::listed(true).count(), Provider::listed(false).count() + 1 + proxies);
+        assert!(!Provider::listed(false).any(Provider::is_dev_proxy));
+        for p in Provider::ALL.into_iter().filter(|p| p.is_dev_proxy()) {
+            assert!(p.name().ends_with(" via dev proxy"), "{p:?}");
+            assert_eq!(p.caps().auth, Auth::None);
+            assert!(!p.models().is_empty());
+        }
         assert!(Provider::listed(true).all(Provider::available));
         assert!(!Provider::listed(false).any(|p| p == Provider::LocalFake));
     }

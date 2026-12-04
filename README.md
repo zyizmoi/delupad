@@ -40,6 +40,31 @@ cargo build --workspace --target wasm32-unknown-unknown
 
 CI runs these checks on every push and pull request.
 
+## API keys for development
+
+Add each key once, in the macOS Keychain (Linux: `secret-tool`). Debug builds, live tests and evals all read it from there. No environment variables, no key files; the key is never an argument, in shell history, in the repo, in a log or in a crash report.
+
+```sh
+scripts/keys.sh set anthropic      # hidden prompt; also openai, openrouter, opencode-go,
+                                   # vercel-ai-gateway, google, deepseek
+scripts/keys.sh list               # names and the last 4 characters only
+scripts/keys.sh rm anthropic
+
+cargo test -p delu-llm --features live -- --nocapture   # one tiny call per provider with a key (5 cent cap)
+cargo run -p delu-evals -- --client live --provider anthropic --model claude-haiku-5-5 \
+    --max-usd 0.50 --record evals/cassettes/haiku          # live run, saves each reply
+cargo run -p delu-evals -- --client live --provider anthropic --model claude-haiku-5-5 \
+    --replay evals/cassettes/haiku                         # offline and free, no key needed
+
+scripts/dev-proxy                  # web build: http://127.0.0.1:8830, adds the key to /anthropic, /openai, ...
+```
+
+- **Native debug app:** when Settings has no key of its own for a provider, the key comes from the dev keychain. The key row reads "From dev keychain" and cannot be revealed. A pasted key takes precedence.
+- **Web debug build:** a browser cannot read the Keychain, and the key must not reach the page. Start `scripts/dev-proxy`, open the web build with `?debug` and pick "<Provider> via dev proxy". The proxy listens on 127.0.0.1 only, accepts pages on localhost only, drops the page's own credentials, and logs a method, a path and a status (never headers or bodies).
+- **Release builds** never read dev keys: the reader is compiled in only with the `dev-keys` feature and `debug_assertions`. `scripts/check-no-dev-keys.sh` proves a release build carries no trace.
+- Cassettes hold replies and token counts only, never keys or headers; a test scans them.
+- Check the setup without real keys: `scripts/test-dev-keys.sh` (throwaway keychain service and the fake LLM server).
+
 ## Docs
 
 - [docs/BRIEF.md](docs/BRIEF.md): the product and build brief. It is the spec.
