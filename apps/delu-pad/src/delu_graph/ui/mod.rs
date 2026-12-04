@@ -4,6 +4,7 @@
 //! through [crate::app::Workspace::graph_confirm] and friends.
 
 pub(crate) mod atoms;
+pub(crate) mod canvas;
 pub(crate) mod compass;
 pub(crate) mod graph_view;
 pub(crate) mod lists;
@@ -20,6 +21,8 @@ use std::rc::Rc;
 use gpui::{Context, ScrollHandle, Window};
 
 use crate::app::{View, Workspace};
+#[cfg(test)]
+mod perf_tests;
 #[cfg(test)]
 mod render_tests;
 use scene::{ALL_ON, Camera, Filter, Frame, ONLY_TENSIONS, PathMark, Scene};
@@ -187,9 +190,6 @@ pub(crate) struct GraphUi {
     pub(crate) only_this: bool,
     pub(crate) sort: (usize, bool),
     pub(crate) peek: Option<u32>,
-    pub(crate) hover_edge: Option<u32>,
-    /// The note under the pointer, and the fade of the others (design/motion.md, "Graph": hover).
-    pub(crate) hover: HoverFade,
     /// A path is being drawn: the canvas asks for frames until it is whole.
     pub(crate) revealing: std::cell::Cell<bool>,
     pub(crate) toast: Option<UndoToast>,
@@ -200,17 +200,18 @@ pub(crate) struct GraphUi {
     // canvas plumbing
     pub(crate) scene: Option<Rc<Scene>>,
     pub(crate) cam: Rc<Cell<Option<Camera>>>,
-    pub(crate) frame: Rc<RefCell<Option<Frame>>>,
+    pub(crate) frame: Rc<RefCell<Option<Rc<Frame>>>>,
+    /// The canvas view: pan, zoom and hover notify it, not the Workspace.
+    pub(crate) canvas: Option<gpui::Entity<canvas::GraphCanvas>>,
     pub(crate) origin: Rc<Cell<[f32; 2]>>,
     pub(crate) size: Rc<Cell<[f32; 2]>>,
-    pub(crate) drag: Option<([f32; 2], Camera, bool)>,
     pub(crate) scroll: ScrollHandle,
     pub(crate) list_scroll: ScrollHandle,
     pub(crate) fit_next: bool,
     /// The model changed; the scene is rebuilt as soon as the engine answers (the last one stays on screen meanwhile).
     pub(crate) dirty: bool,
     /// The user panned or zoomed: a new layout no longer refits the view.
-    pub(crate) touched: bool,
+    pub(crate) touched: Rc<Cell<bool>>,
     /// A note was picked on the canvas: a phone shows its sheet only then.
     pub(crate) picked: bool,
     /// The phone's filter sheet is open (design/ideas/phone-graph-filters.png).
@@ -239,8 +240,6 @@ impl Default for GraphUi {
             only_this: false,
             sort: (1, false),
             peek: None,
-            hover_edge: None,
-            hover: HoverFade::default(),
             revealing: std::cell::Cell::new(false),
             toast: None,
             drawn: None,
@@ -251,12 +250,12 @@ impl Default for GraphUi {
             frame: Rc::default(),
             origin: Rc::default(),
             size: Rc::default(),
-            drag: None,
+            canvas: None,
             scroll: ScrollHandle::new(),
             list_scroll: ScrollHandle::new(),
             fit_next: false,
             dirty: false,
-            touched: false,
+            touched: Rc::default(),
             picked: false,
             filters: false,
         }
@@ -301,7 +300,7 @@ impl Workspace {
             self.gx.focus_auto = self.gx.selected.is_some();
         }
         self.gx.cam.set(None);
-        self.gx.touched = false;
+        self.gx.touched.set(false);
         self.gx.picked = false;
         self.gx.fit_next = false;
         self.gx.card = 0;
@@ -367,7 +366,7 @@ impl Workspace {
     pub(crate) fn gx_changed(&mut self, cx: &mut Context<Self>) {
         self.gx.dirty = true;
         *self.gx.memo.borrow_mut() = Memo::default();
-        if !self.gx.touched {
+        if !self.gx.touched.get() {
             self.gx.cam.set(None);
         }
         if self.view == View::Graph || self.gx.panel {
