@@ -39,7 +39,6 @@ mod cost;
 mod engine;
 mod feedback;
 mod gate;
-mod harness;
 mod ids;
 mod jev;
 mod mock;
@@ -60,10 +59,6 @@ pub use feedback::{Feedback, FeedbackAction, KindCounts, MUTE_DURATION_MS};
 pub use gate::{
     Gate, GateDecision, GateInput, GateReason, HeuristicGate, RemoteSignals, Tier, allowed_kinds,
     content_hash,
-};
-pub use harness::{
-    HarnessAuth, HarnessClient, HarnessTransport, decode_harness_response, encode_harness_request,
-    needs_bearer,
 };
 pub use ids::{BlockId, ByteRange, NoteId};
 pub use jev::{JevGate, RemoteOutcome};

@@ -1,0 +1,447 @@
+//! Turns a [`CompletionRequest`] plus credentials into a rig model and request.
+//!
+//! Only the explicit-key constructors of rig are used (`*Config::new` / `with_key`). rig's
+//! `from_env` family, its `Catalog::connect` and its `providers::chatgpt` module read environment
+//! variables or use the `backend-api/codex` route; the `no_env_and_no_rig_chatgpt` test below keeps
+//! them out of this crate.
+
+use std::sync::Arc;
+
+use delu_ai::{CacheTtl, CompletionRequest as Ours, LlmError, ProviderKind, Role, Thinking};
+use rig::DynModel;
+use rig::completion::{CachePoint, CacheRetention, CompletionRequest, Effort, Message, Reasoning};
+use rig::message::UserContent;
+use rig::operation::Completion;
+use rig::providers::anthropic::AnthropicConfig;
+use rig::providers::openai::extension::OpenAiOptions;
+use rig::providers::openai::wire::{
+    Auth as RigAuth, Dialect, OPENCODE_GO, OPENROUTER, OpenAIConfig, Route,
+};
+use rig_core as rig;
+
+use crate::auth::Auth;
+use crate::transport::Transport;
+use crate::usage::UsageSpec;
+use crate::wire::{Layout, Marks, Rewrite};
+
+/// A custom OpenAI-compatible endpoint (Ollama, LM Studio, Gemini compat, a user's own server):
+/// Chat Completions with an optional bearer key.
+const COMPAT: Dialect = Dialect::gateway("openai-compatible", "http://localhost:11434/v1", "");
+
+/// The Vercel AI Gateway: an OpenAI-compatible base URL. rig has no dialect of its own for it
+/// (and refuses `reasoning` options for a gateway it does not know), so it borrows OpenRouter's
+/// request shape under the gateway URL; the cache marks are written by our own body hook.
+const VERCEL_GATEWAY_URL: &str = "https://ai-gateway.vercel.sh/v1";
+
+/// Everything one call needs.
+pub(crate) struct Built {
+    /// The model, on a transport that stamps our headers and cache marks.
+    pub(crate) model: DynModel<Completion>,
+    /// The rig request.
+    pub(crate) request: CompletionRequest,
+    /// Whether to stream (the ChatGPT plan endpoint only speaks SSE).
+    pub(crate) stream: bool,
+    /// How to read the usage of the reply.
+    pub(crate) usage: UsageSpec,
+}
+
+fn secret(auth: &Auth, plan: bool) -> Option<String> {
+    let pick = |s: &Option<delu_ports::SecretValue>| {
+        s.as_ref()
+            .map(|v| v.expose().trim().to_owned())
+            .filter(|v| !v.is_empty())
+    };
+    if plan {
+        pick(&auth.bearer)
+    } else {
+        pick(&auth.api_key).or_else(|| pick(&auth.bearer))
+    }
+}
+
+fn effort(t: Thinking) -> Effort {
+    match t {
+        Thinking::Off | Thinking::Low => Effort::Low,
+        Thinking::Medium => Effort::Medium,
+        _ => Effort::High,
+    }
+}
+
+/// Models that take Anthropic-style `cache_control` marks through a router.
+fn takes_block_marks(model: &str) -> bool {
+    let m = model.to_ascii_lowercase();
+    m.starts_with("anthropic/") || m.contains("claude")
+}
+
+/// Builds the rig model and request. Never panics; bad input is an [`LlmError`].
+///
+/// # Errors
+/// [`LlmError::Auth`] without a credential, [`LlmError::Unsupported`] for a request rig cannot
+/// represent.
+pub(crate) fn build(req: &Ours, auth: &Auth) -> Result<Built, LlmError> {
+    let provider = &req.model.provider;
+    let plan = matches!(provider, ProviderKind::OpenAiChatGpt);
+    let key = secret(auth, plan);
+    let local = matches!(
+        provider,
+        ProviderKind::Ollama | ProviderKind::LmStudio | ProviderKind::OpenAiCompatible { .. }
+    );
+    if key.is_none() && !local {
+        return Err(LlmError::Auth);
+    }
+    let key = key.unwrap_or_default();
+    let planned = request(req, plan)?;
+    #[cfg_attr(not(target_family = "wasm"), allow(unused_mut))]
+    let mut extra = auth.extra_headers.clone();
+    // The browser needs this opt-in header for direct Anthropic calls.
+    #[cfg(target_family = "wasm")]
+    if matches!(provider, ProviderKind::Anthropic) {
+        extra.push((
+            "anthropic-dangerous-direct-browser-access".into(),
+            "true".into(),
+        ));
+    }
+    let http = Transport::new(&extra, planned.rewrite);
+    let base = auth.base_url.clone().filter(|b| !b.trim().is_empty());
+    let model_id = req.model.model.clone();
+
+    let model: DynModel<Completion> = match provider {
+        ProviderKind::Anthropic => {
+            let mut cfg = AnthropicConfig::new(key);
+            if let Some(b) = &base {
+                cfg = cfg.with_base_url(b);
+            }
+            cfg.connect(http).completion(model_id).into()
+        }
+        ProviderKind::OpenAi | ProviderKind::OpenAiChatGpt => {
+            let mut cfg = OpenAIConfig::new(key).with_route(Route::Responses);
+            if let Some(b) = &base {
+                cfg = cfg.with_base_url(b);
+            }
+            cfg.connect(http).responses(model_id).into()
+        }
+        ProviderKind::OpenRouter => {
+            let mut cfg = OpenAIConfig::with_key(&OPENROUTER, key);
+            if let Some(b) = &base {
+                cfg = cfg.with_base_url(b);
+            }
+            cfg.connect(http).chat(model_id).into()
+        }
+        ProviderKind::OpenCodeGo => {
+            if req.session_key.is_none() {
+                return Err(LlmError::Unsupported(
+                    "OpenCode Go needs a session key".into(),
+                ));
+            }
+            let mut cfg = OpenAIConfig::with_key(&OPENCODE_GO, key);
+            if let Some(b) = &base {
+                cfg = cfg.with_base_url(b);
+            }
+            cfg.connect(http).chat(model_id).into()
+        }
+        ProviderKind::VercelAiGateway => {
+            let mut d = OPENROUTER;
+            d.base_url = VERCEL_GATEWAY_URL;
+            let mut cfg = OpenAIConfig::with_key(&d, key);
+            if let Some(b) = &base {
+                cfg = cfg.with_base_url(b);
+            }
+            cfg.connect(http).chat(model_id).into()
+        }
+        other => {
+            let default = match other {
+                ProviderKind::Google => "https://generativelanguage.googleapis.com/v1beta/openai",
+                ProviderKind::Ollama => "http://localhost:11434/v1",
+                ProviderKind::LmStudio => "http://localhost:1234/v1",
+                ProviderKind::OpenAiCompatible { base_url } => base_url.as_str(),
+                _ => return Err(LlmError::Unsupported(other.to_string())),
+            };
+            let mut cfg = OpenAIConfig::with_key(&COMPAT, key)
+                .with_auth(RigAuth::OptionalBearer)
+                .with_base_url(base.as_deref().unwrap_or(default));
+            cfg = cfg.with_route(Route::Chat);
+            cfg.connect(http).chat(model_id).into()
+        }
+    };
+
+    Ok(Built {
+        model,
+        request: planned.request,
+        stream: plan,
+        usage: UsageSpec {
+            provider: provider.clone(),
+            breakpoints: planned.breakpoints,
+        },
+    })
+}
+
+struct Planned {
+    request: CompletionRequest,
+    breakpoints: Vec<CacheTtl>,
+    rewrite: Rewrite,
+}
+
+fn rewrite_for(
+    req: &Ours,
+    system: Option<CacheTtl>,
+    parts: Vec<(usize, usize, CacheTtl)>,
+) -> Rewrite {
+    let marks = |layout, mark_blocks| {
+        Some(Marks {
+            layout,
+            mark_blocks,
+            system,
+            parts,
+        })
+    };
+    match req.model.provider {
+        ProviderKind::Anthropic => Rewrite {
+            marks: marks(Layout::Messages, true),
+            require_parameters: false,
+        },
+        ProviderKind::OpenRouter => Rewrite {
+            marks: marks(Layout::Chat, takes_block_marks(&req.model.model)),
+            require_parameters: true,
+        },
+        ProviderKind::VercelAiGateway => Rewrite {
+            marks: marks(Layout::Chat, takes_block_marks(&req.model.model)),
+            require_parameters: false,
+        },
+        _ => Rewrite::default(),
+    }
+}
+
+fn request(req: &Ours, plan: bool) -> Result<Planned, LlmError> {
+    let mut breakpoints = Vec::new();
+    let mut points = Vec::new();
+    let mut parts = Vec::new();
+    let mut history: Vec<Arc<Message>> = Vec::new();
+    if !req.system.is_empty() {
+        history.push(Arc::new(Message::system(req.system.clone())));
+        if let Some(t) = req.system_cache {
+            breakpoints.push(t);
+            points.push(CachePoint::System);
+        }
+    }
+    for (i, m) in req.messages.iter().enumerate() {
+        for (j, p) in m.content.iter().enumerate() {
+            if let Some(t) = p.cache {
+                breakpoints.push(t);
+                parts.push((i, j, t));
+                points.push(CachePoint::Within {
+                    message: i,
+                    items: j + 1,
+                });
+            }
+        }
+        history.push(Arc::new(match m.role {
+            Role::User => Message::User {
+                content: m
+                    .content
+                    .iter()
+                    .map(|p| UserContent::text(p.text.clone()))
+                    .collect(),
+            },
+            _ => Message::assistant(m.joined_text()),
+        }));
+    }
+    let mut r = CompletionRequest::new(Message::user(""));
+    r.chat_history = history;
+    r.cache_points = points;
+    if !plan {
+        r.max_tokens = req.max_output_tokens.map(u64::from);
+        r.temperature = req.temperature.map(f64::from);
+    }
+    // rig takes one lifetime for the whole request; the real per-breakpoint TTLs are written by
+    // the body hook (see `wire`). Asking for the long one keeps rig's own mapping honest on
+    // providers where the hook does nothing (OpenAI: retention).
+    if !breakpoints.is_empty() {
+        r = r.cache(if breakpoints.contains(&CacheTtl::OneHour) {
+            CacheRetention::Long
+        } else {
+            CacheRetention::Short
+        });
+    }
+    if let Some(k) = &req.session_key {
+        r.options = std::mem::take(&mut r.options).cache_key(k.as_str());
+    }
+    match (&req.model.provider, req.thinking) {
+        (ProviderKind::Anthropic, Thinking::Off) => r = r.reasoning(Reasoning::Off),
+        (
+            ProviderKind::Anthropic
+            | ProviderKind::OpenAi
+            | ProviderKind::OpenAiChatGpt
+            | ProviderKind::OpenRouter,
+            t,
+        ) => r = r.reasoning(Reasoning::Effort(effort(t))),
+        // Gateways: rig refuses the portable option ("no option mapping is known"), so an
+        // asked-for effort goes in as the OpenAI-compatible field; Off sends nothing.
+        (_, Thinking::Off) => {}
+        (_, t) => {
+            r = r.additional_params(serde_json::json!({ "reasoning_effort": effort(t).as_str() }));
+        }
+    }
+    if plan {
+        r = r.provider_option(OpenAiOptions::new().store(false));
+    }
+    if let Some(schema) = &req.json_schema {
+        let s = rig::schemars::Schema::try_from(schema.clone())
+            .map_err(|_| LlmError::Unsupported("json_schema must be an object".into()))?;
+        r = r.output_schema(s);
+    }
+    let rewrite = rewrite_for(
+        req,
+        req.system_cache.filter(|_| !req.system.is_empty()),
+        parts,
+    );
+    Ok(Planned {
+        request: r,
+        breakpoints,
+        rewrite,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use delu_ai::{CacheTtl, Message, ModelRef, Part, SessionKey};
+    use rig::completion::CachePoint;
+
+    use super::*;
+
+    fn req(provider: ProviderKind) -> Ours {
+        let mut r = Ours::new(
+            ModelRef {
+                provider,
+                model: "m".into(),
+            },
+            "rules",
+            vec![Message {
+                role: Role::User,
+                content: vec![Part::cached("note", CacheTtl::OneHour), Part::text("go")],
+            }],
+        );
+        r.system_cache = Some(CacheTtl::OneHour);
+        r
+    }
+
+    #[test]
+    fn no_credential_is_auth_and_local_servers_need_none() {
+        let none = Auth::default();
+        assert!(matches!(
+            build(&req(ProviderKind::Anthropic), &none),
+            Err(LlmError::Auth)
+        ));
+        assert!(build(&req(ProviderKind::Ollama), &none).is_ok());
+        assert!(build(&req(ProviderKind::LmStudio), &none).is_ok());
+    }
+
+    #[test]
+    fn the_plan_provider_wants_a_bearer_not_an_api_key() {
+        let key_only = Auth::api_key("k");
+        assert!(matches!(
+            build(&req(ProviderKind::OpenAiChatGpt), &key_only),
+            Err(LlmError::Auth)
+        ));
+        let b = build(&req(ProviderKind::OpenAiChatGpt), &Auth::bearer("t")).unwrap();
+        assert!(b.stream, "the plan endpoint only speaks SSE");
+        assert_eq!(b.request.max_tokens, None);
+    }
+
+    #[test]
+    fn opencode_go_needs_a_session_key() {
+        let a = Auth::api_key("k");
+        assert!(matches!(
+            build(&req(ProviderKind::OpenCodeGo), &a),
+            Err(LlmError::Unsupported(_))
+        ));
+        let mut r = req(ProviderKind::OpenCodeGo);
+        r.session_key = SessionKey::new("s1").ok();
+        assert!(build(&r, &a).is_ok());
+    }
+
+    #[test]
+    fn breakpoints_are_recorded_with_their_own_ttl() {
+        let mut r = req(ProviderKind::Anthropic);
+        r.messages[0].content[0].cache = Some(CacheTtl::FiveMinutes);
+        let b = build(&r, &Auth::api_key("k")).unwrap();
+        assert_eq!(
+            b.request.cache_points,
+            vec![
+                CachePoint::System,
+                CachePoint::Within {
+                    message: 0,
+                    items: 1
+                }
+            ]
+        );
+        assert_eq!(
+            b.usage.breakpoints,
+            vec![CacheTtl::OneHour, CacheTtl::FiveMinutes]
+        );
+    }
+
+    #[test]
+    fn only_the_anthropic_style_wires_get_a_body_rewrite() {
+        for (p, expect) in [
+            (ProviderKind::Anthropic, true),
+            (ProviderKind::OpenRouter, true),
+            (ProviderKind::VercelAiGateway, true),
+            (ProviderKind::OpenAi, false),
+            (ProviderKind::Ollama, false),
+            (ProviderKind::OpenCodeGo, false),
+        ] {
+            let planned = request(&req(p.clone()), false).unwrap();
+            assert_eq!(!planned.rewrite.is_noop(), expect, "{p}");
+        }
+    }
+
+    #[test]
+    fn router_models_that_are_not_anthropic_get_no_block_marks() {
+        let mut r = req(ProviderKind::OpenRouter);
+        r.model.model = "openai/gpt-6.1-terra".into();
+        let planned = request(&r, false).unwrap();
+        assert!(planned.rewrite.marks.is_some_and(|m| !m.mark_blocks));
+        assert!(takes_block_marks("anthropic/claude-haiku-5-5"));
+        assert!(!takes_block_marks("deepseek/deepseek-v4"));
+    }
+
+    #[test]
+    fn a_non_object_schema_is_refused_not_panicked() {
+        let mut r = req(ProviderKind::Anthropic);
+        r.json_schema = Some(serde_json::json!(42));
+        assert!(matches!(
+            build(&r, &Auth::api_key("k")),
+            Err(LlmError::Unsupported(_))
+        ));
+    }
+
+    /// The audit: nothing in this crate may reach rig's environment-reading constructors or its
+    /// `providers::chatgpt` module (the discouraged `backend-api/codex` route).
+    #[test]
+    fn no_env_and_no_rig_chatgpt() {
+        let forbidden = [
+            ["from", "_env"].concat(),
+            ["Catalog", "::"].concat(),
+            ["providers::", "chatgpt"].concat(),
+            ["std::", "env"].concat(),
+            ["env::", "var"].concat(),
+            ["go_", "new"].concat(),
+            ["OPENCODE_API", "_KEY"].concat(),
+        ];
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            // The audit lists above are built from pieces, so this file cannot match itself.
+            for word in &forbidden {
+                for (n, line) in text.lines().enumerate() {
+                    let doc = line.trim_start().starts_with("//");
+                    assert!(
+                        doc || !line.contains(word.as_str()),
+                        "{path:?}:{} uses {word}",
+                        n + 1
+                    );
+                }
+            }
+        }
+    }
+}

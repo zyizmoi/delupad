@@ -122,7 +122,7 @@ impl Bridge {
         }
         let ws = drive(Workspace::open(vault.clone(), SysClock, UlidIds)).ok_or(BridgeError::NotReady)??;
         // The mock until the app picks the provider the settings name (`set_client`).
-        let mock = super::provider::build(&Choice { provider: Provider::Mock, model: "mock".into(), key: None });
+        let mock = super::provider::build(&Choice { provider: Provider::Mock, model: "mock".into(), key: None, chatgpt: false }, None);
         let session = ReaderSession::new(mock.client, mock.model, settings);
         Ok(Self { ws, session, vault, embedder_set: false })
     }

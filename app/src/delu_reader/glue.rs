@@ -240,7 +240,11 @@ impl Workspace {
     fn reader_sync_client(&mut self, cx: &mut Context<Self>) {
         let choice = crate::delu_settings::reader_choice(cx);
         if self.reader.choice.as_ref() == Some(&choice) { return }
-        let built = provider::build(&choice);
+        #[cfg(not(target_family = "wasm"))]
+        let bearer: Option<provider::Bearer> = Some(std::sync::Arc::new(super::chatgpt::Bearer::new(crate::delu_settings::secrets(cx))));
+        #[cfg(target_family = "wasm")]
+        let bearer: Option<provider::Bearer> = None;
+        let built = provider::build(&choice, bearer.as_ref());
         if let Some(b) = self.reader.bridge.as_mut() { b.set_client(&built); }
         self.reader.refusal = built.refusal;
         self.reader.mock = built.mock;

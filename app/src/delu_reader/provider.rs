@@ -1,20 +1,22 @@
 //! Builds the [`LlmClient`] the reader runs on from what the settings page holds.
 //!
 //! * Mock (the default): `MockLlm`, no network.
-//! * Native: the AI SDK harness inside QuickJS (`delu-js-host`), over reqwest.
-//! * Web: the same harness bundle in the page (`web_harness.rs`), over the browser's fetch.
-//! * Local fake server (dev only): the same two paths, pointed at `scripts/fake-llm-server.py`.
+//! * Real providers: `delu-llm` (rig-core), the same code natively and in the browser (over fetch).
+//! * ChatGPT: rig's plain OpenAI provider with the signed-in account's bearer token, kept fresh by
+//!   `chatgpt::Bearer` (native only).
+//! * Local fake server (dev only): the same path, pointed at `scripts/fake-llm-server.py`.
 //!
-//! The client is always held behind the `delu_ai::LlmClient` trait, so another implementation
-//! (for example a Rust one) can replace the harness without touching the reader.
+//! The client is always held behind the `delu_ai::LlmClient` trait.
 
 use std::fmt;
 use std::sync::Arc;
 
 use delu_ai::{
-    CompletionRequest, CompletionResponse, HarnessAuth, LlmClient, LlmError, LlmFuture, MockLlm,
-    ModelRef, ProviderKind,
+    CompletionRequest, CompletionResponse, LlmClient, LlmError, LlmFuture, MockLlm, ModelRef,
+    ProviderConfig, ProviderKind,
 };
+use delu_llm::Auth as ProviderAuth;
+use delu_ports::{MemorySecretStore, SecretStore, SecretValue};
 
 use crate::delu_settings::Provider;
 
@@ -51,6 +53,8 @@ pub(crate) struct Choice {
     pub(crate) model: String,
     /// The API key from the secret store, if one is saved.
     pub(crate) key: Option<String>,
+    /// Someone is signed in with ChatGPT (only asked for that provider).
+    pub(crate) chatgpt: bool,
 }
 
 impl fmt::Debug for Choice {
@@ -59,6 +63,7 @@ impl fmt::Debug for Choice {
             .field("provider", &self.provider)
             .field("model", &self.model)
             .field("key", &self.key.as_ref().map(|_| "<set>"))
+            .field("chatgpt", &self.chatgpt)
             .finish()
     }
 }
@@ -76,7 +81,7 @@ pub(crate) struct Built {
 /// The backend, its endpoint override and the credential for `c`. `None` for the mock.
 pub(crate) struct Target {
     pub(crate) kind: ProviderKind,
-    pub(crate) auth: HarnessAuth,
+    pub(crate) auth: ProviderAuth,
 }
 
 /// The harness target of a choice, or why it cannot run.
@@ -86,7 +91,7 @@ pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
         Provider::LocalFake => {
             // The model names the dialect the fake server speaks.
             return Ok(Some(if c.model.contains("openai") {
-                let mut auth = HarnessAuth::api_key(FAKE_KEY);
+                let mut auth = ProviderAuth::api_key(FAKE_KEY);
                 auth.base_url = Some(format!("{FAKE_ORIGIN}/v1"));
                 Target {
                     kind: ProviderKind::OpenAiCompatible {
@@ -95,7 +100,7 @@ pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
                     auth,
                 }
             } else {
-                let mut auth = HarnessAuth::api_key(FAKE_KEY);
+                let mut auth = ProviderAuth::api_key(FAKE_KEY);
                 auth.base_url = Some(format!("{FAKE_ORIGIN}/anthropic/v1"));
                 Target {
                     kind: ProviderKind::Anthropic,
@@ -112,23 +117,32 @@ pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
         return Err(format!("{} cannot run in the browser", c.provider.name()));
     }
     let auth = match (caps.auth, c.key.as_deref().filter(|k| !k.is_empty())) {
-        (delu_ai::AuthMethod::ApiKey, Some(k)) => HarnessAuth::api_key(k),
+        (delu_ai::AuthMethod::ApiKey, Some(k)) => ProviderAuth::api_key(k),
         (delu_ai::AuthMethod::ApiKey, None) => {
             return Err(format!(
                 "Add your {} key in Settings, or pick Mock",
                 c.provider.name()
             ));
         }
-        (delu_ai::AuthMethod::ChatGptOAuth, _) => {
-            return Err("Sign in with ChatGPT is not built yet".to_owned());
+        (delu_ai::AuthMethod::ChatGptOAuth, _) if !c.chatgpt => {
+            return Err("Sign in with ChatGPT in Settings, or pick Mock".to_owned());
         }
-        _ => HarnessAuth::default(),
+        // The token itself is asked for on every call (`chatgpt::Bearer`).
+        (delu_ai::AuthMethod::ChatGptOAuth, _) => ProviderAuth::default(),
+        _ => ProviderAuth::default(),
     };
     Ok(Some(Target { kind, auth }))
 }
 
-/// Builds the client for `c`.
-pub(crate) fn build(c: &Choice) -> Built {
+/// Where a ChatGPT call gets its (refreshed) token. Native only: the web build cannot sign in.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) type Bearer = delu_llm::SharedBearer;
+/// Where a ChatGPT call gets its token (never on the web).
+#[cfg(target_family = "wasm")]
+pub(crate) type Bearer = ();
+
+/// Builds the client for `c`. `bearer` serves the ChatGPT provider.
+pub(crate) fn build(c: &Choice, bearer: Option<&Bearer>) -> Built {
     let mock_model = ModelRef {
         provider: ProviderKind::Ollama,
         model: "mock".into(),
@@ -151,7 +165,7 @@ pub(crate) fn build(c: &Choice) -> Built {
                     c.model.clone()
                 },
             };
-            match new_client(&t) {
+            match new_client(&t, &model.model, bearer) {
                 Ok(client) => Built {
                     client: Arc::new(Llm(client)),
                     model,
@@ -167,81 +181,35 @@ pub(crate) fn build(c: &Choice) -> Built {
     }
 }
 
-/// THE constructor of a real provider client: the one place that knows what runs behind
-/// `delu_ai::LlmClient`. Today that is the AI SDK harness (web: the page's bundle; desktop:
-/// QuickJS). The planned `delu-llm` (rig) constructor replaces the two bodies below with a single
-/// call, `delu_llm::client(&t.kind, &t.auth)`; nothing else in the app changes.
-#[cfg(target_family = "wasm")]
-fn new_client(t: &Target) -> Result<Shared, String> {
-    Ok(Arc::new(delu_ai::HarnessClient::new(
-        super::web_harness::WebHarness,
-        t.auth.clone(),
-    )))
-}
-
-/// See the web version.
-#[cfg(not(target_family = "wasm"))]
-fn new_client(t: &Target) -> Result<Shared, String> {
-    if HARNESS_JS.is_empty() {
-        return Err("This build has no AI harness (packages/ai-harness was not built; install bun and rebuild)".to_owned());
-    }
-    Ok(Arc::new(native::LazyJs::new(t.auth.clone())))
-}
-
-/// The bundle that `build.rs` wrote: empty when it could not be built.
-#[cfg(not(target_family = "wasm"))]
-const HARNESS_JS: &str = include_str!(concat!(env!("OUT_DIR"), "/ai-harness.js"));
-
-#[cfg(not(target_family = "wasm"))]
-mod native {
-    use std::sync::{Arc, Mutex, PoisonError};
-
-    use delu_ai::{
-        CompletionRequest, CompletionResponse, HarnessAuth, LlmClient, LlmError, LlmFuture,
+/// THE constructor of a real provider client: one call into `delu-llm`, which reads the key from a
+/// secret store on every call. Here the key of the choice goes into a session-only store.
+fn new_client(t: &Target, model: &str, bearer: Option<&Bearer>) -> Result<Shared, String> {
+    let mut config = ProviderConfig::new(t.kind.clone(), model);
+    config.base_url.clone_from(&t.auth.base_url);
+    // The settings page shows the provider's warning and asks before it can be chosen at all.
+    config.accepted_warning = true;
+    let client = if matches!(t.kind, ProviderKind::OpenAiChatGpt) {
+        new_chatgpt(&config, bearer)?
+    } else {
+        let store = MemorySecretStore::new();
+        if let Some(key) = &t.auth.api_key {
+            let id = format!("provider/{}", delu_llm::credential_id(&t.kind));
+            super::bridge::drive(store.set(&id, SecretValue::new(key.expose())));
+        }
+        delu_llm::client_for(&config, Arc::new(store)).map_err(|e| e.to_string())?
     };
-    use delu_js_host::{HostConfig, JsHost, JsLlmClient, ReqwestClient};
+    Ok(Arc::from(client))
+}
 
-    /// A harness client that starts its QuickJS thread on the first request, not at start-up.
-    pub(super) struct LazyJs {
-        auth: HarnessAuth,
-        client: Mutex<Option<Arc<JsLlmClient>>>,
-    }
+#[cfg(not(target_family = "wasm"))]
+fn new_chatgpt(config: &ProviderConfig, bearer: Option<&Bearer>) -> Result<delu_llm::BoxedClient, String> {
+    let source = bearer.ok_or_else(|| "Sign in with ChatGPT in Settings".to_owned())?;
+    delu_llm::client_with_bearer(config, Arc::clone(source)).map_err(|e| e.to_string())
+}
 
-    impl LazyJs {
-        pub(super) fn new(auth: HarnessAuth) -> Self {
-            Self {
-                auth,
-                client: Mutex::new(None),
-            }
-        }
-
-        fn get(&self) -> Result<Arc<JsLlmClient>, LlmError> {
-            let mut slot = self.client.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(c) = slot.as_ref() {
-                return Ok(Arc::clone(c));
-            }
-            let host = JsHost::start(HostConfig::new(
-                super::HARNESS_JS,
-                Arc::new(ReqwestClient::new()),
-            ))
-            .map_err(|e| LlmError::Network(e.to_string()))?;
-            let c = Arc::new(JsLlmClient::new(host, self.auth.clone()));
-            *slot = Some(Arc::clone(&c));
-            Ok(c)
-        }
-    }
-
-    impl LlmClient for LazyJs {
-        fn complete(
-            &self,
-            req: CompletionRequest,
-        ) -> LlmFuture<'_, Result<CompletionResponse, LlmError>> {
-            Box::pin(async move {
-                let c = self.get()?;
-                c.complete(req).await
-            })
-        }
-    }
+#[cfg(target_family = "wasm")]
+fn new_chatgpt(_: &ProviderConfig, _: Option<&Bearer>) -> Result<delu_llm::BoxedClient, String> {
+    Err("ChatGPT cannot run in the browser".to_owned())
 }
 
 #[cfg(test)]
@@ -253,6 +221,7 @@ mod tests {
             provider,
             model: provider.models().first().copied().unwrap_or("").to_owned(),
             key: key.map(str::to_owned),
+            chatgpt: false,
         }
     }
 
@@ -260,13 +229,13 @@ mod tests {
     fn mock_is_the_default_and_needs_nothing() {
         let c = choice(Provider::default(), None);
         assert_eq!(c.provider, Provider::Mock);
-        let b = build(&c);
+        let b = build(&c, None);
         assert!(b.mock && b.refusal.is_none());
     }
 
     #[test]
     fn a_real_provider_without_a_key_is_refused_and_says_what_to_do() {
-        let b = build(&choice(Provider::Anthropic, None));
+        let b = build(&choice(Provider::Anthropic, None), None);
         assert!(
             b.refusal
                 .as_deref()
@@ -294,6 +263,7 @@ mod tests {
             provider: Provider::LocalFake,
             model: "fake-anthropic".into(),
             key: None,
+            chatgpt: false,
         })
         .unwrap()
         .unwrap();
@@ -306,6 +276,7 @@ mod tests {
             provider: Provider::LocalFake,
             model: "fake-openai-compatible".into(),
             key: None,
+            chatgpt: false,
         })
         .unwrap()
         .unwrap();
@@ -314,8 +285,12 @@ mod tests {
     }
 
     #[test]
-    fn chatgpt_sign_in_is_not_built_yet() {
+    fn chatgpt_needs_a_sign_in_and_then_runs_on_the_bearer() {
         assert!(target(&choice(Provider::ChatGpt, None)).is_err());
+        let signed_in = Choice { chatgpt: true, ..choice(Provider::ChatGpt, None) };
+        let t = target(&signed_in).unwrap().unwrap();
+        assert_eq!(t.kind, ProviderKind::OpenAiChatGpt);
+        assert!(t.auth.api_key.is_none());
     }
 
     #[test]
