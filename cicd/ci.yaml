@@ -2,7 +2,8 @@
 #   scripts/ci-local.sh   (or scripts/dagu.sh start cicd/ci.yaml)
 # Steps run in the repository root (working_dir below) unless a step sets its own.
 # Each step runs under bash -eo pipefail.
-# The gates are `cargo xtask <command>` (xtask/), not shell scripts; xtask itself is built by the first step that calls it.
+# The gates are `scripts/xtask.sh <command>` (xtask/), not shell scripts. The xtask-build step builds the binary once; the steps
+# that call it run the built binary (no cargo run, no build-lock race between parallel steps) and print why they failed.
 description: The CI. The gates (fmt, clippy) run first, so the slow builds start only after they pass.
 # Logs (cicd/README.md, "Logs"): stdout and stderr of each step in one interleaved log, kept 14 days.
 log_output: merged
@@ -22,29 +23,39 @@ env:
 # target directory take turns on Cargo's build lock). After a failure Dagu starts no new
 # step and marks its dependents aborted, but steps already running are not killed.
 steps:
+  - name: xtask-build
+    description: builds xtask once, so the gate steps run the binary and do not race each other for cargo's locks
+    run: 'cargo build -p xtask --locked'
+
   - name: fmt
+    depends: xtask-build
     description: rustfmt --check over the tracked .rs files outside vendor/ (cargo xtask fmt --check; rustfmt.toml)
-    run: 'cargo xtask fmt --check'
+    run: 'scripts/xtask.sh fmt --check'
 
   - name: version-drift
+    depends: xtask-build
     description: every copy of the version equals the root Cargo.toml (cargo xtask guard version)
-    run: 'cargo xtask guard version'
+    run: 'scripts/xtask.sh guard version'
 
   - name: brand
+    depends: xtask-build
     description: no retired brand asset, "d" tile or old name is back, every platform has its logo files (cargo xtask guard brand)
-    run: 'cargo xtask guard brand'
+    run: 'scripts/xtask.sh guard brand'
 
   - name: dev-feature-guard
+    depends: xtask-build
     description: dev-only hot patching is not in CI, release scripts or the default dependency graph (cargo xtask guard no-hotpatch)
-    run: 'cargo xtask guard no-hotpatch'
+    run: 'scripts/xtask.sh guard no-hotpatch'
 
   - name: check-network
+    depends: xtask-build
     description: no host outside cicd/network-allowlist.txt in the shipped sources (cargo xtask guard network)
-    run: 'cargo xtask guard network'
+    run: 'scripts/xtask.sh guard network'
 
   - name: big-files
+    depends: xtask-build
     description: no new tracked file over 1 MB unless cicd/budgets.json lists it (cargo xtask guard size)
-    run: 'cargo xtask guard size'
+    run: 'scripts/xtask.sh guard size'
 
   - name: deny
     description: licences, bans and sources of every dependency (cargo deny check bans licenses sources; deny.toml)
@@ -64,12 +75,12 @@ steps:
   - name: wasm32
     description: the core crates (workspace.metadata.delu.core) build for wasm32-unknown-unknown
     depends: clippy
-    run: 'cargo xtask core-wasm build'
+    run: 'scripts/xtask.sh core-wasm build'
 
   - name: wasm32-clippy
     description: the core crates, clippy for wasm32 with -D warnings
     depends: clippy
-    run: 'cargo xtask core-wasm clippy'
+    run: 'scripts/xtask.sh core-wasm clippy'
 
   - name: evals
     description: delu-evals mock run against the committed baseline
@@ -84,7 +95,7 @@ steps:
   - name: no-dev-keys
     description: a release build carries no dev-key reader (cargo xtask guard no-dev-keys)
     depends: clippy
-    run: 'cargo xtask guard no-dev-keys'
+    run: 'scripts/xtask.sh guard no-dev-keys'
 
   - name: token-report
     description: tokens, cache hit rate and cost per run against evals/results/token-baseline.json (scripts/token-report.py)
@@ -110,7 +121,7 @@ steps:
     description: the release web wasm has no "via dev proxy" providers (cargo xtask guard no-dev-keys --web)
     depends: app-web
     timeout_sec: 5400
-    run: 'cargo xtask guard no-dev-keys --web'
+    run: 'scripts/xtask.sh guard no-dev-keys --web'
 
   # The app (GPUI) is a member of the one workspace but not a default member: it is named with -p. It is
   # compiled, never launched.
