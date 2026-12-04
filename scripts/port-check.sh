@@ -6,7 +6,7 @@
 port=${1:?usage: port-check.sh <port> [label]}
 label=${2:-server}
 case $port in (*[!0-9]*|'') echo "port-check: '$port' is not a port number" >&2; exit 2;; esac
-reserved=" 8791 8830 8099 8819 "
+reserved=" 8791 8792 8830 8099 8819 "
 
 listener() { lsof -nP -tiTCP:"$1" -sTCP:LISTEN 2>/dev/null | head -n 1; }
 busy() {
