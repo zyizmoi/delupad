@@ -1090,22 +1090,13 @@ fn link_target(s: &str) -> String {
 /// Splits off a leading YAML front matter block (`---` … `---`), kept
 /// verbatim and written back unchanged.
 pub fn front_matter(text: &str) -> (&str, &str) {
-    let Some(rest) = text
-        .strip_prefix("---\n")
-        .or_else(|| text.strip_prefix("---\r\n"))
-    else {
+    // one parser for the block, the one the reader and the graph use (`delu_md::frontmatter_end`)
+    let Some(at) = delu_md::frontmatter_end(text) else {
         return ("", text);
     };
-    let mut at = text.len() - rest.len();
-    for line in rest.split_inclusive('\n') {
-        at += line.len();
-        if line.trim_end() == "---" {
-            let tail = &text[at..];
-            let blank = tail.len() - tail.trim_start_matches(['\n', '\r']).len();
-            return (&text[..at + blank], &text[at + blank..]);
-        }
-    }
-    ("", text)
+    let tail = &text[at..];
+    let blank = tail.len() - tail.trim_start_matches(['\n', '\r']).len();
+    (&text[..at + blank], &text[at + blank..])
 }
 
 /// When front matter (`front_matter`'s first part) says its page was made
@@ -1842,68 +1833,85 @@ pub fn parse_file(text: &str, title: &str, base: Option<&Path>) -> Document {
     }
 }
 
-/// The title of a Markdown file named `stem`: the `title` of its front matter when that is a
-/// title the name could have come from (`name_holds`: a file name is a shortened, cleaned-up
-/// form of a title, and the front matter keeps all of it), else the name itself. A `title`
-/// that has nothing to do with the name (a blog post's own) is left alone.
+/// The title of a Markdown file named `stem`: the `title` of its front matter when Delu wrote
+/// it there (a title the file name cannot say whole, and that this name is the slug of), else
+/// the name itself. A `title` the name could hold, or that has nothing to do with the name (a
+/// blog post's own), is not Delu's and changes nothing here.
 pub fn full_title(front: &str, stem: &str) -> String {
     if !front.is_empty()
-        && let Some(t) = delu_md::frontmatter_get(front, "title")
+        && let delu_md::KeyValue::Scalar(t) = delu_md::frontmatter_key(front, "title")
         && crate::store::name_holds(stem, &t)
+        && crate::store::says_less_than_title(&t)
     {
         return t.trim().to_string();
     }
     stem.to_string()
 }
 
+/// The dominant line ending of a file's text (its first line break's).
+pub fn line_ending(text: &str) -> &'static str {
+    match text.find('\n') {
+        Some(i) if i > 0 && text.as_bytes()[i - 1] == b'\r' => "\r\n",
+        _ => "\n",
+    }
+}
+
 /// `front` (a file's front matter, `front_matter`'s first part) with the page's whole `title`
 /// kept in it when the file name cannot hold it: `:` and `/` swapped, spaces folded, or the
 /// name cut at 120 bytes. `stem` is the name now; `local`, a 本机文件 (named by another
-/// rule). A title the name says whole needs no key, and a key that says otherwise is brought up
-/// to date. The text of a title is never lost to its file name (a reload would otherwise read
-/// the shortened name back as the title).
+/// rule); `wrote`, the value Delu put in the key earlier and the rename has not followed yet;
+/// `eol`, the file's line ending, for a block made new.
+///
+/// Delu edits only what it wrote: a `title:` key that is absent, or one-line, that the name
+/// cannot say whole and that is the slug of `stem` (or is `wrote`). Any other `title:` is
+/// the author's, never rewritten and never removed: a title typed then changes the file name only.
+/// A key of Delu's that the title no longer needs goes, with the block when that was all of it.
 pub fn front_with_title<'a>(
     front: &'a str,
     title: &str,
     stem: &str,
     local: bool,
+    wrote: Option<&str>,
+    eol: &str,
 ) -> std::borrow::Cow<'a, str> {
+    use delu_md::KeyValue;
     use std::borrow::Cow;
     let title = title.trim();
     if title.is_empty() {
         return Cow::Borrowed(front);
     }
-    let have = delu_md::frontmatter_get(front, "title");
-    let have = have.as_deref().map(str::trim);
-    if title == stem || crate::store::layout_name_is_title(title, local) {
-        // The name says the title whole. A key that was this file's title under its name (the
-        // title was long, then went back to one that fits) goes; one that names the same file
-        // in other words is brought up to date; the author's own is left alone.
-        let Some(h) = have.filter(|h| *h != title) else {
-            return Cow::Borrowed(front);
-        };
-        if crate::store::name_holds(stem, h) && !crate::store::name_holds(stem, title) {
+    let name_says_it = title == stem || crate::store::layout_name_is_title(title, local);
+    match delu_md::frontmatter_key(front, "title") {
+        KeyValue::Absent if name_says_it => Cow::Borrowed(front),
+        KeyValue::Absent => {
+            if front.is_empty() {
+                let block = format!("---{eol}---{eol}");
+                let out = delu_md::frontmatter_set(&block, "title", title);
+                return Cow::Owned(format!("{out}{eol}"));
+            }
+            Cow::Owned(delu_md::frontmatter_set(front, "title", title))
+        }
+        KeyValue::Scalar(v) => {
+            let v = v.trim();
+            let ours = !crate::store::layout_name_is_title(v, local)
+                && (crate::store::name_holds(stem, v) || wrote == Some(v));
+            if !ours || v == title {
+                return Cow::Borrowed(front);
+            }
+            if !name_says_it {
+                return Cow::Owned(delu_md::frontmatter_set(front, "title", title));
+            }
             let out = delu_md::frontmatter_remove(front, "title");
-            let empty = out
-                .lines()
-                .all(|l| l.trim().is_empty() || matches!(l.trim(), "---" | "..."));
-            return Cow::Owned(if empty { String::new() } else { out });
+            // the block Delu made new is the two fences and one line break after them: it goes
+            // whole, and the blank lines the file began with stay
+            let bare = format!("---{eol}---{eol}{eol}");
+            match out.strip_prefix(bare.as_str()) {
+                Some(rest) => Cow::Owned(rest.to_string()),
+                None => Cow::Owned(out),
+            }
         }
-        if crate::store::file_name_for(h) == crate::store::file_name_for(title)
-            || crate::store::local_name_for(h) == crate::store::local_name_for(title)
-        {
-            return Cow::Owned(delu_md::frontmatter_set(front, "title", title));
-        }
-        return Cow::Borrowed(front);
+        _ => Cow::Borrowed(front),
     }
-    if have == Some(title) {
-        return Cow::Borrowed(front);
-    }
-    let mut out = delu_md::frontmatter_set(front, "title", title);
-    if front.is_empty() {
-        out.push('\n');
-    }
-    Cow::Owned(out)
 }
 
 /// `doc` written back as a Markdown file, after the file's `front` matter.

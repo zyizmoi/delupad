@@ -88,20 +88,20 @@ impl SidecarVault {
 
     fn load_sidecars(&self) {
         let Some(root) = &self.root else { return };
-        let dir = root.join(SIDECARS).join("annotations");
-        let Ok(entries) = delu_doc::vfs::read_dir(&dir) else {
-            return;
-        };
-        for e in entries.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if !name.ends_with(".jsonl") {
+        // the annotation logs, and the marks of the one-time repairs (any name, a note id)
+        for (dir, ext) in [("annotations", ".jsonl"), ("repairs/front-quotes", "")] {
+            let Ok(entries) = delu_doc::vfs::read_dir(root.join(SIDECARS).join(dir)) else {
                 continue;
-            }
-            if let Ok(text) = delu_doc::vfs::read_to_string(e.path()) {
-                // An invalid name is skipped: it cannot be a sidecar we wrote.
-                let _ = self
-                    .mem
-                    .put(&format!("{SIDECARS}/annotations/{name}"), &text);
+            };
+            for e in entries.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if !name.ends_with(ext) {
+                    continue;
+                }
+                if let Ok(text) = delu_doc::vfs::read_to_string(e.path()) {
+                    // An invalid name is skipped: it cannot be a sidecar we wrote.
+                    let _ = self.mem.put(&format!("{SIDECARS}/{dir}/{name}"), &text);
+                }
             }
         }
     }

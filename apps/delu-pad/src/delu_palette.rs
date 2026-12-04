@@ -444,9 +444,43 @@ fn marked(
     StyledText::new(text).with_runs(runs)
 }
 
+/// The palette's rows with what they were computed from: the query as typed, the library
+/// generation and the case option. Same key, same rows.
+pub(crate) struct RowsMemo {
+    raw: String,
+    generation: u64,
+    case: bool,
+    rows: std::rc::Rc<Vec<Row>>,
+}
+
 impl Workspace {
-    /// Every row the palette shows for the current query, commands first.
-    pub(crate) fn palette_rows(&self, cx: &App) -> Vec<Row> {
+    /// Every row the palette shows for the current query, commands first. Kept for the last
+    /// (query, library generation): a frame, a selection step or a hover reuses it, and the
+    /// empty query's recency list is sorted once per generation, not per render.
+    pub(crate) fn palette_rows(&self, cx: &App) -> std::rc::Rc<Vec<Row>> {
+        let text = &self.search.read(cx).text;
+        let (generation, case) = (
+            self.entries.generation(),
+            self.search_cache.borrow().options.case,
+        );
+        if let Some(m) = self.palette_memo.borrow().as_ref()
+            && m.generation == generation
+            && m.case == case
+            && m.raw == *text
+        {
+            return m.rows.clone();
+        }
+        let rows = std::rc::Rc::new(self.compute_palette_rows(cx));
+        *self.palette_memo.borrow_mut() = Some(RowsMemo {
+            raw: text.clone(),
+            generation,
+            case,
+            rows: rows.clone(),
+        });
+        rows
+    }
+
+    fn compute_palette_rows(&self, cx: &App) -> Vec<Row> {
         let raw = self.search.read(cx).text.trim().to_owned();
         // "#tag" lists the notes carrying that tag; ">" only commands.
         if let Some(tag) = raw.strip_prefix('#') {
@@ -591,7 +625,7 @@ impl Workspace {
                             let s = w.search.clone();
                             s.update(cx, |s, cx| s.set_text("", cx));
                             window.focus(&s.focus_handle(cx), cx);
-                            cx.notify();
+                            w.notify_palette(cx);
                         })),
                     ),
             )
@@ -740,7 +774,7 @@ impl Workspace {
                         let s = w.search.clone();
                         s.update(cx, |s, cx| s.set_text(prefix, cx));
                         window.focus(&s.focus_handle(cx), cx);
-                        cx.notify();
+                        w.notify_palette(cx);
                     })
                 }))
         });
@@ -819,7 +853,7 @@ impl Workspace {
             .on_hover(cx.listener(move |w, hovered: &bool, _, cx| {
                 if *hovered && w.search_sel != Some(ix) {
                     w.search_sel = Some(ix);
-                    cx.notify();
+                    w.notify_palette(cx);
                 }
             }))
             .on_click(cx.listener(move |w, _, window, cx| w.run_palette_row(ix, window, cx)));

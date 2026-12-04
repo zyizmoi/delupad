@@ -824,6 +824,73 @@ fn drawer_and_sheet_close(cx: &mut TestAppContext) {
         !ws.read_with(cx, |w, _| w.mobile.drawer),
         "a layout change closes it"
     );
+    // Esc with the caret in the note: the drawer takes it, the paragraph behind is not selected
+    draw(cx, &ws, (768., 1000.));
+    ws.update_in(cx, |w, window, cx| {
+        if let Some(ed) = w.editor.clone() {
+            let f = ed.read(cx).focus.clone();
+            window.focus(&f, cx);
+        }
+        w.mobile.drawer = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (768., 1000.));
+    cx.simulate_keystrokes("escape");
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "Esc in the note closes the drawer"
+    );
+    let selected = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .is_some_and(|e| e.read(cx).core.in_block_mode())
+    });
+    assert!(!selected, "the paragraph behind was not block-selected");
+    // the drawer shuts when the window crosses a width band (900 to 768), though the layout is the same
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (900., 1000.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (768., 1000.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "crossing 900 to 768 closes it"
+    );
+}
+
+/// QA 24 item 7: the top bar keeps the whole title at medium widths, sidebar shown or not.
+#[gpui::test]
+fn the_title_stays_whole_at_medium_widths(cx: &mut TestAppContext) {
+    let name = "A street is a room without a ceiling";
+    let (ws, cx) = open_files(
+        cx,
+        &[(
+            name.to_owned(),
+            format!("# {name}\n\nCities copy the parking quota.\n"),
+        )],
+    );
+    for (w, sidebar) in [(1000., true), (900., false), (1000., false), (768., false)] {
+        ws.update(cx, |v, cx| {
+            v.sidebar_open = sidebar;
+            v.sidebar_auto_hidden = false;
+            cx.notify();
+        });
+        for _ in 0..3 {
+            draw(cx, &ws, (w, 800.));
+        }
+        let title = cx.debug_bounds("top-bar-title").expect("title drawn");
+        let need = 6. * name.chars().count() as f32;
+        assert!(
+            f32::from(title.size.width) >= need,
+            "the title is cut at {w}, sidebar {sidebar}: {} < {need}",
+            f32::from(title.size.width)
+        );
+    }
 }
 
 /// What the regions render on a caret blink and on a Workspace notify (perf-shell-plan.md, batch 2).
@@ -881,6 +948,86 @@ mod region_counts {
             );
         }
         assert_eq!(count(&d.renders, "Editor"), 0, "{d:?}");
+    }
+
+    /// A hover in the sidebar notifies the sidebar: the folder page behind it, the biggest region
+    /// of the window, is replayed (batch 5; it was laid out and painted on every hover frame).
+    #[gpui::test]
+    fn a_sidebar_hover_leaves_the_folder_page_as_drawn(cx: &mut TestAppContext) {
+        let (ws, cx) = open_files(
+            cx,
+            &(0..12)
+                .map(|i| (format!("Area/Note {i}"), format!("# Note {i}\n\nx\n")))
+                .collect::<Vec<_>>(),
+        );
+        ws.update(cx, |w, _| w.sidebar_open = true);
+        ws.update_in(cx, |w, window, cx| {
+            let id = w
+                .entries
+                .iter()
+                .find(|e| e.title == "Area" && e.meta.folder.is_some())
+                .map(|e| e.id.clone())
+                .expect("the Area folder");
+            w.open_folder(&id, window, cx);
+        });
+        for _ in 0..2 {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            draw(cx, &ws, (1360., 900.));
+        }
+        assert_eq!(ws.read_with(cx, |w, _| w.view), View::Folder);
+        let sidebar = ws
+            .read_with(cx, |w, _| w.shell_views.sidebar.clone())
+            .expect("the sidebar view");
+        let before = gpui::render_counts::snapshot();
+        sidebar.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let d = gpui::render_counts::snapshot().since(&before);
+        assert_eq!(count(&d.renders, "Sidebar"), 1, "{d:?}");
+        for other in ["FolderView", "TopBar", "StatusBar", "Editor", "Palette"] {
+            assert_eq!(count(&d.renders, other), 0, "{other}: {d:?}");
+        }
+        assert!(count(&d.reused, "FolderView") >= 1, "{d:?}");
+        // the Workspace's own notify (a click, a menu) renders it: it follows what it shows
+        let before = gpui::render_counts::snapshot();
+        ws.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let d = gpui::render_counts::snapshot().since(&before);
+        assert_eq!(count(&d.renders, "FolderView"), 1, "{d:?}");
+    }
+
+    /// A key in the palette's field renders the palette and nothing else (batch 5): the selection
+    /// step and a hover are the same.
+    #[gpui::test]
+    fn a_palette_keystroke_renders_the_palette_only(cx: &mut TestAppContext) {
+        let (ws, cx) = open_with_note(cx);
+        ws.update(cx, |w, _| w.sidebar_open = true);
+        draw(cx, &ws, (1360., 900.));
+        ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
+        for _ in 0..2 {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            draw(cx, &ws, (1360., 900.));
+        }
+        let search = ws.read_with(cx, |w, _| w.search.clone());
+        let steps: [&dyn Fn(&mut gpui::VisualTestContext); 3] = [
+            &|cx| search.update(cx, |s, cx| s.set_text("no", cx)),
+            &|cx| ws.update(cx, |w, cx| w.move_search_sel(1, cx)),
+            &|cx| {
+                ws.update(cx, |w, cx| {
+                    w.search_sel = Some(0);
+                    w.notify_palette(cx)
+                })
+            },
+        ];
+        for (i, step) in steps.iter().enumerate() {
+            let before = gpui::render_counts::snapshot();
+            step(cx);
+            cx.run_until_parked();
+            let d = gpui::render_counts::snapshot().since(&before);
+            assert_eq!(count(&d.renders, "Palette"), 1, "step {i}: {d:?}");
+            for other in ["Sidebar", "TopBar", "StatusBar", "Editor"] {
+                assert_eq!(count(&d.renders, other), 0, "{other}, step {i}: {d:?}");
+            }
+        }
     }
 }
 
@@ -1063,6 +1210,31 @@ fn shape_of(w: &Workspace) -> (usize, usize, usize) {
         w.reader.cards.len(),
         w.reader.detached.len(),
     )
+}
+
+/// A burst of keys schedules a save each time. Only the first changes what the shell shows
+/// ("saving…"), so only it notifies the Workspace: the top bar and status bar do not render per key.
+#[gpui::test]
+fn save_scheduling_notifies_the_shell_once_per_burst(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    draw(cx, &ws, (1360., 900.));
+    let hits = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let seen = hits.clone();
+    cx.update(|_, cx| {
+        cx.observe(&ws, move |_, _| seen.set(seen.get() + 1))
+            .detach();
+    });
+    for _ in 0..5 {
+        ws.update_in(cx, |w, window, cx| w.schedule_save(window, cx));
+    }
+    assert_eq!(hits.get(), 1, "one notify for five keys");
+    // a save lands: the next key shows "saving…" again
+    ws.update(cx, |w, _| {
+        w.unsaved = false;
+        w.status = super::SaveStatus::Saved;
+    });
+    ws.update_in(cx, |w, window, cx| w.schedule_save(window, cx));
+    assert_eq!(hits.get(), 2);
 }
 
 /// P0 (web QA log, entry 21): with 退格键回到标题 on, Backspace at the start of a long first

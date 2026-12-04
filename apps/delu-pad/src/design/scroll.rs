@@ -181,9 +181,9 @@ fn wake(window: &mut Window, cx: &mut App, wait: Duration) {
 }
 
 /// Draws the window again with `view`, a thumb's, drawn afresh (`wake`).
-fn redraw(view: EntityId, window: &mut Window, cx: &mut App) {
+fn redraw(view: EntityId, _window: &mut Window, cx: &mut App) {
+    // the notify alone: `window.refresh()` would switch off every cached region for the frame
     cx.notify(view);
-    window.refresh();
 }
 
 /// The thumb's tone easing to its target over `FADE` (`step` each paint).
