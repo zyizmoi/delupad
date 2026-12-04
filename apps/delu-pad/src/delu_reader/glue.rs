@@ -164,7 +164,9 @@ impl Workspace {
         if shape != crate::delu_mobile::metrics::MarginShape::Gutter {
             crate::delu_mobile::metrics::set_inflow(None);
         }
-        let m = self.reader.margin.clone()?;
+        // cached: the blink and the keys that change nothing the margin shows do not render it
+        let m = gpui::AnyView::from(self.reader.margin.clone()?)
+            .cached(gpui::StyleRefinement::default().size_full());
         self.reader.path.as_ref()?;
         // focus mode with nothing pinned: no margin at all
         if self.reader.calm && self.reader.cards.is_empty() {
@@ -785,7 +787,15 @@ impl Workspace {
         let reserve = self.reader.reserve.clone();
         ed.update(cx, |e, _| e.margin.reserve = reserve);
         self.reader.margin = Some(cx.new(|cx| {
-            cx.observe(&ed, |_, _, cx| cx.notify()).detach();
+            // the margin follows the text, the selection and the scroll, not the caret's blink
+            let mut last = None;
+            cx.observe(&ed, move |_, ed, cx| {
+                let key = ed.read(cx).follow_key();
+                if last.replace(key) != Some(key) {
+                    cx.notify();
+                }
+            })
+            .detach();
             super::margin::MarginView::new(ws, ed.clone())
         }));
         if self.reader.subs.is_empty() {
