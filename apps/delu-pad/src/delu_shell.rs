@@ -21,6 +21,11 @@ pub(crate) struct Shell {
     pub(crate) linked: Vec<(String, String)>,
     /// Folder order the library asks for (`.delu/folder-order`, one name a line); read once.
     order: Option<Vec<String>>,
+    /// The notes `order` names, by id, with the place of their line: a note renamed since keeps its
+    /// place and is not hidden by a "Folder/*" line that no longer finds its name.
+    listed: std::collections::HashMap<String, usize>,
+    /// The number of entries `listed` was read for (new notes are looked at again, a rename is not).
+    listed_for: usize,
     /// The cadence dropdown is open, and where its button is.
     pub(crate) cadence_open: bool,
     cadence_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
@@ -32,6 +37,11 @@ impl Shell {
     /// The library's folder order, once read.
     pub(crate) fn order(&self) -> Option<&[String]> {
         self.order.as_deref()
+    }
+
+    /// The notes the folder order names, by id (see `reorder`).
+    pub(crate) fn listed(&self) -> &std::collections::HashMap<String, usize> {
+        &self.listed
     }
 
     /// Notes that link to the open one: (id, title).
@@ -106,10 +116,11 @@ pub(crate) fn bar_plan(room: f32, folder: f32, words_extra: f32, chip: f32) -> B
         }
         ok
     };
-    // each needs the ones before it: the chip leaves first, then the folder, the words last
+    // the folder leaves first, then the status words (they fold to the counter); the chip stays
+    // longest: a note's connections and tensions do not vanish while other parts have room
+    let chip = chip > 0. && take(chip);
     let words = take(words_extra);
     let folder = words && take(folder);
-    let chip = folder && chip > 0. && take(chip);
     BarPlan {
         folder,
         chip,
@@ -127,10 +138,18 @@ fn name_is(name: &str, e: &Entry) -> bool {
         || name.eq_ignore_ascii_case(&e.title)
 }
 
+/// The place of the line of the folder order that names `e`.
+fn order_rank(order: &[String], e: &Entry) -> Option<usize> {
+    order
+        .iter()
+        .position(|n| name_is(n.strip_suffix(" +").unwrap_or(n), e))
+}
+
 /// The tree's rows with every folder's children in the order the library lists (unlisted ones after, as they were).
 pub(crate) fn reorder<'a>(
     rows: Vec<(&'a Entry, usize)>,
     order: &[String],
+    listed: &std::collections::HashMap<String, usize>,
 ) -> Vec<(&'a Entry, usize)> {
     let Some(base) = rows.iter().map(|r| r.1).min() else {
         return rows;
@@ -145,9 +164,8 @@ pub(crate) fn reorder<'a>(
         }
     }
     let rank = |e: &Entry| {
-        order
-            .iter()
-            .position(|n| name_is(n.strip_suffix(" +").unwrap_or(n), e))
+        order_rank(order, e)
+            .or_else(|| listed.get(&e.id).copied())
             .unwrap_or(usize::MAX)
     };
     // a "- Name" line hides that folder from the tree (its notes still count in the footer)
@@ -174,7 +192,7 @@ pub(crate) fn reorder<'a>(
         .flat_map(|mut g| {
             let head = g.remove(0);
             let mut out = vec![head];
-            out.extend(reorder(g, order));
+            out.extend(reorder(g, order, listed));
             out
         })
         .collect()
@@ -514,6 +532,20 @@ impl Workspace {
                 .collect();
             self.expanded.extend(open);
             self.shell.order = Some(order);
+            self.shell.listed_for = 0;
+        }
+        // Notes the order names keep their place under a new name: read again only for new entries.
+        if self.shell.listed_for != self.entries.len()
+            && let Some(order) = self.shell.order.as_deref()
+        {
+            if !order.is_empty() {
+                for e in self.entries.iter() {
+                    if let Some(r) = order_rank(order, e) {
+                        self.shell.listed.entry(e.id.clone()).or_insert(r);
+                    }
+                }
+            }
+            self.shell.listed_for = self.entries.len();
         }
     }
 
@@ -764,7 +796,7 @@ impl Workspace {
             .map(|(e, d)| (e, if single { d.saturating_sub(1) } else { d }))
             .collect();
         let tree_entries = match self.shell.order.as_deref() {
-            Some(order) if !order.is_empty() => reorder(tree_entries, order),
+            Some(order) if !order.is_empty() => reorder(tree_entries, order, self.shell.listed()),
             _ => tree_entries,
         };
         let mut notes = div().flex_none().flex().flex_col().gap(px(1.)).px(px(8.));
@@ -1142,39 +1174,43 @@ impl Workspace {
             }
             s
         });
-        // the mic drops its word when the title would get less than its minimum (Speak: about 60 px)
-        let mic_label = touch
-            || pane_w
-                - left
-                - (14. + 28.)
-                - 112.
-                - 171.
-                - 88.
-                - COUNTER_W
-                - 40.
-                - BAR_GAP
-                - TITLE_MIN
-                >= 0.;
-        let right_never = if touch { 10. + 44. } else { 14. + 28. }
+        // What the right side keeps in any case, and what goes as the room shortens, in the
+        // design's order (design/navigation/desktop-medium.png): the mic's word, then the cadence
+        // list, then the folder and the status words; the title keeps its minimum. Phones keep all.
+        let compact = env.layout == crate::delu_mobile::Layout::Compact;
+        let gap = if touch { 6. } else { 10. };
+        let check_w = if touch && env.layout != crate::delu_mobile::Layout::Expanded {
+            99.
+        } else {
+            112.
+        };
+        let cadence_w = (if touch { 203. } else { 171. }) + gap;
+        let mic_full = if touch { 98. } else { 88. };
+        let mic_icon = if compact {
+            mic_full
+        } else if touch {
+            44.
+        } else {
+            28.
+        };
+        let right_base = if touch { 10. + 44. } else { 14. + 28. }
             + if reader {
-                // Check me (key cap on the desktop), the cadence, the mic, the counter, their gaps
-                (if touch { 99. } else { 112. })
-                    + (if touch { 203. } else { 171. })
-                    // the mic with its label ("Speak": 10 + 16 + 6 + 40 + 10 + borders)
-                    + (if touch {
-                        98.
-                    } else if mic_label {
-                        88.
-                    } else {
-                        28.
-                    })
-                    + COUNTER_W
-                    + 4. * if touch { 6. } else { 10. }
+                // Check me, the mic, the counter, and the gaps between them and the cadence's
+                check_w + mic_icon + COUNTER_W + 3. * gap
             } else {
                 0.
             };
+        let room0 = pane_w - left - right_base - BAR_GAP - TITLE_MIN;
+        let show_cadence = compact || room0 >= cadence_w;
+        let room1 = room0 - if show_cadence { cadence_w } else { 0. };
+        let mic_label = compact || room1 >= mic_full - mic_icon;
+        let room2 = if compact {
+            room1
+        } else {
+            room1 - if mic_label { mic_full - mic_icon } else { 0. }
+        };
         let plan = bar_plan(
-            pane_w - left - right_never - BAR_GAP - TITLE_MIN,
+            room2,
             folder_w(&folder),
             if reader {
                 (words_w(
@@ -1319,6 +1355,7 @@ impl Workspace {
                             .text_ellipsis()
                             .font_weight(FontWeight(600.))
                             .text_color(ink)
+                            .debug_selector(|| "top-bar-title".into())
                             .child(title),
                     ),
             )
@@ -1367,7 +1404,7 @@ impl Workspace {
                 )
                 // the design's order: status, connections, cadence, Check me, more
                 .children(chip_el)
-                .child(
+                .children(show_cadence.then(|| {
                     ghost("reader-mode")
                         .no_drag()
                         .relative()
@@ -1381,8 +1418,8 @@ impl Workspace {
                         .on_click(cx.listener(move |w, _, _, cx| {
                             w.shell.cadence_open = !cadence_was_open;
                             cx.notify();
-                        })),
-                )
+                        }))
+                }))
                 .child(self.voice_mic_button_in(touch, mic_label, cx))
                 .child(
                     div()
@@ -1707,7 +1744,8 @@ mod tests {
                 words: true
             }
         );
-        // the folder leaves first, then the chip; the words last
+        // the folder leaves first, then the words fold to the counter; the chip stays longest
+        // (QA 22: a note's tensions do not vanish beside a long status)
         let p = bar_plan(
             room(910., 86., desk_right),
             folder_w("Reading notes"),
@@ -1718,10 +1756,21 @@ mod tests {
             p,
             BarPlan {
                 folder: false,
-                chip: false,
-                words: true
+                chip: true,
+                words: false
             }
         );
+        // a long status ("Delu · read to ¶10 · 5 notes · 1 open point") and the longest chip
+        let long = words_w(
+            "Delu · read to ¶10 · 5 notes · 1 open point"
+                .chars()
+                .count(),
+            false,
+        ) - COUNTER_W;
+        let chip = chip_w("24 connections · 1 tension · 1 proposed".len());
+        assert!(bar_plan(long + chip + 1., 0., long, chip).chip);
+        assert!(bar_plan(chip + 1., 0., long, chip).chip);
+        assert!(bar_plan(long + chip + 1., 0., long, chip).words);
         let p = bar_plan(
             room(780., 86., desk_right),
             folder_w("Essays"),

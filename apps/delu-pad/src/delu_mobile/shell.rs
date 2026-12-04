@@ -103,7 +103,9 @@ impl Workspace {
             .map(|(e, d)| (e, if single { d.saturating_sub(1) } else { d }))
             .collect();
         match self.shell.order() {
-            Some(order) if !order.is_empty() => crate::delu_shell::reorder(rows, order),
+            Some(order) if !order.is_empty() => {
+                crate::delu_shell::reorder(rows, order, self.shell.listed())
+            }
             _ => rows,
         }
     }

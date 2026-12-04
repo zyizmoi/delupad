@@ -66,6 +66,8 @@ pub fn wiki_links(doc: &Document) -> Vec<(String, String)> {
     for it in items(doc) {
         for (_, m) in it.block.text.spans() {
             if let Some(w) = m.link.as_deref().and_then(|l| l.strip_prefix("delu-wiki:")) {
+                // (an embed read as a link, `delu-wiki:!x`, names its page as `x`)
+                let w = w.strip_prefix('!').unwrap_or(w);
                 let target = w
                     .split('|')
                     .next()
@@ -316,7 +318,10 @@ pub fn link_mentions(
                 .link
                 .as_deref()
                 .and_then(|l| match l.strip_prefix("delu-wiki:") {
-                    Some(w) => Some((w.split('|').next().unwrap_or(w).trim().to_string(), true)),
+                    Some(w) => {
+                        let w = w.strip_prefix('!').unwrap_or(w);
+                        Some((w.split('|').next().unwrap_or(w).trim().to_string(), true))
+                    }
                     None if !l.contains("://")
                         && !l.starts_with(['#', '?'])
                         && !l.starts_with("mailto:") =>
