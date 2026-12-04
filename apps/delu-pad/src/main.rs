@@ -119,6 +119,7 @@ mod selftest {
 }
 #[cfg(target_os = "android")]
 mod android;
+mod autosave;
 mod bundle;
 mod delu;
 mod delu_face;

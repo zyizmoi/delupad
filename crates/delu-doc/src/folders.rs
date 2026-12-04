@@ -41,6 +41,61 @@ impl Store {
         }
     }
 
+    /// A copy for saving `id` off the window's thread (`Workspace::autosave`): a tree writer that
+    /// also holds what a save of `id` reads of this library's memory (the text it was opened or last
+    /// saved as, the files it copied beside it), so its history and attachments behave as they would here.
+    pub fn save_writer(&self, id: &str) -> Self {
+        let w = self.tree_writer();
+        if let Some(t) = self.loaded.borrow().get(id) {
+            w.loaded.borrow_mut().insert(id.to_string(), t.clone());
+        }
+        if let Some(t) = self.written.borrow().get(id) {
+            w.written.borrow_mut().insert(id.to_string(), *t);
+        }
+        if let Some(t) = self.copied.borrow().get(id) {
+            w.copied.borrow_mut().insert(id.to_string(), t.clone());
+        }
+        w
+    }
+
+    /// Takes over what `writer` (from `save_writer`, `n` being `writes` when it began) left of
+    /// saving `id`: the text on disk as the next save's baseline, the copied files, the new modified
+    /// time. When nothing was written here meanwhile the writer's whole view of the library is taken
+    /// (as `adopt` does for a tree write), else this library reads the disk again at its next write.
+    pub fn adopt_saved(&mut self, n: u64, id: &str, mut writer: Store) {
+        let loaded = writer.loaded.get_mut().remove(id);
+        let written = writer.written.get_mut().remove(id);
+        let copied = writer.copied.get_mut().remove(id);
+        let meta = writer.index.get(id).cloned();
+        let seen = writer.inodes.get(id).cloned();
+        self.warnings.append(&mut writer.warnings);
+        if self.writes.get() == n {
+            self.adopt(writer);
+        } else {
+            self.writes.set(self.writes.get() + 1);
+            writer.inodes_due.set(false);
+        }
+        if let Some(text) = loaded {
+            self.loaded.borrow_mut().insert(id.to_string(), text);
+        }
+        match written {
+            Some(w) => self.written.get_mut().insert(id.to_string(), w),
+            None => self.written.get_mut().remove(id),
+        };
+        if let Some(c) = copied {
+            self.copied.get_mut().insert(id.to_string(), c);
+        }
+        if let (Some(m), Some(w)) = (self.index.get_mut(id), meta) {
+            m.modified = w.modified;
+            m.table_widths = w.table_widths;
+        }
+        self.parsed.remove(id);
+        if let Some(seen) = seen {
+            self.inodes.insert(id.to_string(), seen);
+            self.inodes_due.set(true);
+        }
+    }
+
     pub fn take_warnings(&mut self) -> Vec<String> {
         std::mem::take(&mut self.warnings)
     }

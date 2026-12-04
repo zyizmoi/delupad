@@ -1275,3 +1275,98 @@ fn backspace_joining_a_long_paragraph_into_the_title_loses_no_text(cx: &mut Test
         "the properties stay"
     );
 }
+
+/// The autosave writes off the window's thread, one save at a time and in the order of the edits: text typed
+/// while one is on its way is not written by it, is not marked saved, and goes out in the next.
+#[gpui::test]
+fn a_background_save_lands_in_order_with_the_edits_typed_meanwhile(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    fn type_text(ws: &Entity<Workspace>, cx: &mut VisualTestContext, text: &str) {
+        ws.update_in(cx, |w, window, cx| {
+            let ed = w.editor.clone().expect("editor");
+            ed.update(cx, |e, _| {
+                let mut last = None;
+                e.core.doc.for_each_block(|b| {
+                    if b.kind.has_text() {
+                        last = Some((b.id, b.text.len()));
+                    }
+                });
+                let (id, n) = last.expect("a paragraph");
+                e.core.sel = Selection::caret(Pos::new(id, n));
+                e.core.insert_text(text);
+            });
+            w.schedule_save(window, cx);
+        });
+    }
+    let path = ws.read_with(cx, |w, _| {
+        let id = w.current.clone().expect("open");
+        w.store.file_path(&id).expect("a file")
+    });
+    type_text(&ws, cx, "AAA");
+    ws.update_in(cx, |w, _window, cx| {
+        w.autosave(cx);
+        assert!(w.autosave.is_some(), "the save is on its way");
+    });
+    // typed while it is written
+    type_text(&ws, cx, "BBB");
+    cx.run_until_parked();
+    let first = std::fs::read_to_string(&path).expect("read");
+    assert!(first.contains("AAA") && !first.contains("BBB"), "{first}");
+    ws.read_with(cx, |w, _| {
+        assert!(w.autosave.is_none(), "it landed");
+        assert!(w.unsaved, "the later edit is not saved yet");
+        assert!(w.save_task.is_some(), "and the next save is due");
+    });
+    for _ in 0..4 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    let second = std::fs::read_to_string(&path).expect("read");
+    assert!(second.contains("AAABBB"), "{second}");
+    ws.read_with(cx, |w, _| {
+        assert!(!w.unsaved && w.autosave.is_none());
+        assert_eq!(w.status, super::SaveStatus::Saved);
+    });
+    // what the library holds is what the file says: a save from the window again changes nothing
+    ws.update(cx, |w, cx| assert!(w.flush(cx)));
+    assert_eq!(std::fs::read_to_string(&path).expect("read"), second);
+}
+
+/// Typing in a paragraph leaves the outline, the heading numbers and the cursor units as they were; a heading
+/// edit or a new block moves them (`catalogue::structure_key`).
+#[gpui::test]
+fn typing_in_a_paragraph_keeps_the_structure_and_a_heading_edit_moves_it(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\n## Quota\n\nCities copy the quota.\n\nSecond one.\n",
+    );
+    draw(cx, &ws, (1360., 900.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("editor"));
+    let gen_of = |cx: &mut VisualTestContext| ed.read_with(cx, |e, _| e.struct_gen());
+    let before = gen_of(cx);
+    let at = |cx: &mut VisualTestContext, heading: bool| {
+        ed.update(cx, |e, cx| {
+            let mut pick = None;
+            e.core.doc.for_each_block(|b| {
+                let is_heading = matches!(b.kind, delu_doc::model::BlockKind::Heading { .. });
+                if is_heading == heading {
+                    pick = Some((b.id, b.text.len()));
+                }
+            });
+            let (id, n) = pick.expect("a block");
+            e.core.sel = Selection::caret(Pos::new(id, n));
+            e.core.insert_text("x");
+            cx.notify();
+        });
+    };
+    at(cx, false);
+    draw(cx, &ws, (1360., 900.));
+    assert_eq!(gen_of(cx), before, "a paragraph edit keeps the structure");
+    at(cx, true);
+    draw(cx, &ws, (1360., 900.));
+    assert!(gen_of(cx) > before, "a heading edit moves it");
+}
