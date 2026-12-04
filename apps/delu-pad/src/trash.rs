@@ -102,44 +102,30 @@ pub(crate) fn page_header_with(
         ))
         .pr(px(crate::ui::header_right_inset()))
         .title_bar()
-        // 回收站 (设置's sidebar): 展开侧栏, as 设置's own header; a folder's page: the toggle. Either
-        // way then the document header's rule, so the text after it starts where a document's
-        // path does (a plain title 4 further in: a path's links carry 4 of padding).
-        .when(
-            !ws.sidebar_open && ws.view == crate::app::View::Trash,
-            |d| {
-                d.child(ws.header_navigation(cx)).child(
-                    div()
-                        .ml(px(12.))
-                        .mr(px(16.))
-                        .child(crate::design::Separator::new().vertical().h(px(18.))),
-                )
-            },
-        )
-        .when(
-            !ws.sidebar_open && ws.view != crate::app::View::Trash,
-            |d| {
-                d.child(
-                    Button::ghost("open-sidebar")
-                        .no_drag()
-                        .ml(px(4.))
-                        .icon("sidebar")
-                        .tip(
-                            crate::settings::tr("展开侧栏", "Show sidebar"),
-                            Some(crate::shortcuts::hint(
-                                "workspace::ToggleSidebar",
-                                "⌘ + ⌥ + B",
-                            )),
-                        )
-                        .on_click(cx.listener(|w, _, _, cx| w.set_sidebar(true, cx))),
-                )
-                .child(
-                    div()
-                        .mx(px(12.))
-                        .child(crate::design::Separator::new().vertical().h(px(18.))),
-                )
-            },
-        )
+        // Trash keeps the library sidebar (navigation spec 9.4), so the toggle is the document's.
+        .when(!ws.sidebar_open, |d| {
+            d.child(
+                Button::ghost("open-sidebar")
+                    .no_drag()
+                    .ml(px(4.))
+                    .icon("sidebar")
+                    .tip(
+                        crate::settings::tr("展开侧栏", "Show sidebar"),
+                        Some(crate::shortcuts::hint(
+                            "workspace::ToggleSidebar",
+                            "⌘ + ⌥ + B",
+                        )),
+                    )
+                    .on_click(cx.listener(|w, _, _, cx| w.set_sidebar(true, cx))),
+            )
+            .child(
+                div()
+                    .mx(px(12.))
+                    .child(crate::design::Separator::new().vertical().h(px(18.))),
+            )
+        })
+        .child(ws.nav_arrows(false, cx))
+        .child(div().flex_none().w(px(12.)))
         .child(title)
         .child(div().flex_1())
 }
