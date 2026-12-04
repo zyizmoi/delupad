@@ -9,6 +9,11 @@
 
 use crate::*;
 use gpui_android::{AndroidApp, set_android_app};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+pub(crate) mod power;
+mod probe;
+mod saf;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
@@ -49,8 +54,108 @@ fn set_environment(files: &Path, cache: &Path, library: &Path) {
         std::env::set_var("XDG_CACHE_HOME", cache);
         // One fixed library, nothing remembered outside it (the same switch the tests use).
         std::env::set_var("QUIET_MD_HOME", library);
+        // The folders the user opens (a shared folder's mirror) are remembered in this list, the
+        // app's own library first.
+        std::env::set_var("QUIET_MD_FOLDERS", files.join("config").join("folders.json"));
         std::env::set_var("QUIET_MD_LOG_DIR", files.join("logs"));
     }
+}
+
+/// libgit2's OpenSSL has no CA store of its own on Android: give it the system's, so HTTPS
+/// remotes verify like any other app's (the updatable conscrypt store first, then the base image).
+///
+/// That OpenSSL is built without stdio (so it cannot open files, and a CA file or directory does
+/// not work); each certificate is parsed from memory and handed to libgit2 one by one.
+fn trust_system_cas() {
+    let Some(dir) = ["/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"].into_iter().map(Path::new).find(|d| d.is_dir()) else {
+        return log::warn!("android: no system CA directory found; HTTPS git remotes will not verify");
+    };
+    // libgit2 must be initialised before a raw option call (the git2 wrappers do this; enabling its
+    // default object cache is a no-op that triggers it).
+    git2::opts::enable_caching(true);
+    const END: &str = "-----END CERTIFICATE-----";
+    let (mut added, mut failed) = (0, 0);
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Ok(text) = std::fs::read_to_string(entry.path()) else { continue };
+        let Some(start) = text.find("-----BEGIN CERTIFICATE-----") else { continue };
+        let Some(end) = text.find(END) else { continue };
+        let pem = &text.as_bytes()[start..end + END.len()];
+        // SAFETY: the BIO reads the borrowed PEM bytes and is freed here; the parsed certificate is
+        // released after libgit2 has taken its own reference; libgit2 options are set once at
+        // start-up, before the git sync thread exists.
+        let ok = unsafe {
+            let bio = openssl_sys::BIO_new_mem_buf(pem.as_ptr().cast(), pem.len() as i32);
+            if bio.is_null() { false } else {
+                let x509 = openssl_sys::PEM_read_bio_X509(bio, std::ptr::null_mut(), None, std::ptr::null_mut());
+                openssl_sys::BIO_free_all(bio);
+                if x509.is_null() { false } else {
+                    let rc = libgit2_sys::git_libgit2_opts(libgit2_sys::GIT_OPT_ADD_SSL_X509_CERT as i32, x509);
+                    openssl_sys::X509_free(x509);
+                    rc == 0
+                }
+            }
+        };
+        if ok { added += 1 } else { failed += 1 }
+    }
+    log::info!("android: git trusts {added} system certificates from {} ({failed} not loaded)", dir.display());
+}
+
+/// Where the picked shared folders are listed: one `tree URI<TAB>mirror path` per line.
+fn trees_file() -> Option<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME").map(|c| PathBuf::from(c).join("shared-trees.txt"))
+}
+
+fn saved_trees() -> Vec<(String, PathBuf)> {
+    let text = trees_file().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
+    text.lines().filter_map(|l| l.split_once('\t')).map(|(t, m)| (t.to_owned(), PathBuf::from(m))).collect()
+}
+
+fn files_dir() -> PathBuf {
+    std::env::var_os("HOME").map_or_else(|| PathBuf::from("/data/local/tmp"), PathBuf::from)
+}
+
+/// Brings every shared folder and its mirror together (BRIEF section 4: rescanned when the app
+/// opens, and written back when it leaves). One run at a time; runs off the UI thread.
+pub(crate) fn rescan_shared() {
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    let trees = saved_trees();
+    if trees.is_empty() || RUNNING.swap(true, Ordering::AcqRel) { return }
+    std::thread::spawn(move || {
+        for (tree, mirror) in trees {
+            let started = std::time::Instant::now();
+            let manifest = mirror.with_extension("manifest");
+            match saf::rescan(&tree, &mirror, &manifest) {
+                Ok(r) => log::info!("android: shared folder {} rescanned in {} ms: {r:?}", mirror.display(), started.elapsed().as_millis()),
+                Err(e) => log::warn!("android: shared folder {}: {e:#}", mirror.display()),
+            }
+        }
+        RUNNING.store(false, Ordering::Release);
+    });
+}
+
+/// The folder picker hands back `content://` tree URIs. Each is mirrored into the app's storage
+/// (a first copy, off the UI thread) and remembered for later rescans; the paths returned are the
+/// mirrors, which the app opens like any folder. Other paths pass through.
+pub(crate) fn resolve_picked(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for p in paths {
+        let Some(tree) = p.to_str().filter(|s| s.starts_with("content://")).map(str::to_owned) else { out.push(p); continue };
+        let name = saf::name(&tree).unwrap_or_else(|_| "Shared folder".to_owned());
+        let (mirror, _) = saf::mirror_paths(&files_dir(), &tree, &name);
+        let manifest = mirror.with_extension("manifest");
+        match saf::rescan(&tree, &mirror, &manifest) {
+            Ok(r) => log::info!("android: picked {name}: {r:?}"),
+            Err(e) => { log::warn!("android: cannot read {tree}: {e:#}"); continue }
+        }
+        if let Some(file) = trees_file() {
+            let mut trees = saved_trees();
+            if !trees.iter().any(|(t, _)| *t == tree) { trees.push((tree, mirror.clone())); }
+            let text: String = trees.iter().map(|(t, m)| format!("{t}\t{}\n", m.display())).collect();
+            let _ = std::fs::write(file, text);
+        }
+        out.push(mirror);
+    }
+    out
 }
 
 /// Writes, reads and deletes one secret through the Android Keystore store, and logs what happened:
@@ -78,16 +183,22 @@ fn android_main(app: AndroidApp) {
     let library = files.join(LIBRARY);
     for dir in [&cache, &files.join("data"), &files.join("config")] { let _ = std::fs::create_dir_all(dir); }
     set_environment(&files, &cache, &library);
+    trust_system_cas();
     seed_library(&app, &library);
     log::info!("android: library {}", library.display());
     // Off the start-up path: the first Keystore use generates a key.
     std::thread::spawn(probe_keystore);
+    probe::run_if_requested(&files, &cache);
 
     let application = gpui_platform::application().with_assets(assets::Assets);
     application.run(move |cx: &mut App| {
         init_app(cx);
         start(true, false, fdl_core::top_folders::TopFolders::load, local_files::Incoming::default(), cx);
         cx.on_window_closed(|cx, _| { if cx.windows().is_empty() { cx.quit(); } }).detach();
+        // Shared folders cannot be watched: rescan when the app opens and comes back, and write
+        // edits back when it leaves.
+        rescan_shared();
+        cx.on_app_lifecycle(|phase, _| if matches!(phase, AppLifecyclePhase::Foreground | AppLifecyclePhase::Background) { rescan_shared() }).detach();
     });
     log::info!("android: left the run loop");
 }
