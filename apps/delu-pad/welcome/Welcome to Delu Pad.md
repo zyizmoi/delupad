@@ -1,4 +1,4 @@
-A fun place to write. Delu Pad is a writing app where an AI reads along and asks questions in the margin, but never writes your words. Your notes are plain Markdown files in a folder you own.
+A fun place to write. Delu Pad is a writing app with an AI that questions your drafts but never writes a word. Your notes are plain Markdown files in a folder you own.
 
 ## Start here
 
