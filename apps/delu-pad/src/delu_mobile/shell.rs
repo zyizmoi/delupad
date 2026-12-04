@@ -83,6 +83,9 @@ const TABLET: Rows = Rows {
     radius: 6.,
 };
 
+/// The quick rows, in the order of `shell.quick`.
+const QUICK: [&str; 3] = ["Today", "Inbox", "Pinned"];
+
 impl Workspace {
     /// The note rows of the tree, in the library's folder order: what both the phone screen and
     /// the tablet sidebar list under "Notes".
@@ -178,7 +181,20 @@ impl Workspace {
                     .child(n.to_string())
             }))
             .on_click(cx.listener(move |w, _: &gpui::ClickEvent, window, cx| {
-                if folder {
+                if key == "graph" {
+                    w.mobile.drawer = false;
+                    if open_id == "all-connections" {
+                        w.gx_show_connections(cx);
+                    } else {
+                        w.gx_open(crate::delu_graph::ui::Mode::Graph, cx);
+                    }
+                } else if key == "quick" {
+                    // Today, Inbox and Pinned open into their list of notes, as on the desktop
+                    if let Some(i) = QUICK.iter().position(|n| *n == open_id) {
+                        w.shell.quick[i] = !w.shell.quick[i];
+                    }
+                    cx.notify();
+                } else if folder {
                     if !w.expanded.remove(&open_id) {
                         w.expanded.insert(open_id.clone());
                     }
@@ -229,8 +245,42 @@ impl Workspace {
                 )
                 .into_any_element(),
             );
-            let _ = i;
+            if self.shell.quick[i] {
+                let items = self.shell_quick_items(i);
+                if items.is_empty() {
+                    q = q.child(
+                        div()
+                            .pl(px(m.lv2))
+                            .h(px(m.height * 0.7))
+                            .flex()
+                            .items_center()
+                            .text_size(px(m.font - 2.))
+                            .text_color(ink3)
+                            .child("Nothing here yet"),
+                    );
+                }
+                for (id, title) in items {
+                    let active = current.as_deref() == Some(id.as_str());
+                    q = q.child(self.touch_row(
+                        "doc", &id, title, None, None, None, true, active, false, m, cx,
+                    ));
+                }
+            }
         }
+        let graph_on = self.view == View::Graph;
+        q = q.child(self.touch_row(
+            "graph",
+            "graph",
+            "Graph".to_string(),
+            None,
+            Some(ic("dl-graph")),
+            None,
+            false,
+            graph_on,
+            false,
+            m,
+            cx,
+        ));
         let counts = self.shell_counts();
         let mut notes = div().flex_none().flex().flex_col().px(px(8.));
         let now_notes = self.reader.live().count();
@@ -493,6 +543,24 @@ impl Workspace {
                 None,
                 false,
                 false,
+                false,
+                TABLET,
+                cx,
+            ));
+        }
+        if self.view == View::Doc
+            && let Some((n, _, p)) = self.gx_chip(cx)
+            && n + p > 0
+        {
+            linked_rows = linked_rows.child(self.touch_row(
+                "graph",
+                "all-connections",
+                "Show all connections".to_string(),
+                None,
+                Some(icon("dl-graph", 18., ink3).into_any_element()),
+                Some(n),
+                false,
+                self.gx.panel,
                 false,
                 TABLET,
                 cx,
@@ -761,6 +829,30 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .flex_none()
+                    .children(self.gx_chip(cx).map(|(n, t, _)| {
+                        div()
+                            .id("phone-conn")
+                            .h(px(36.))
+                            .px(px(12.))
+                            .mr(px(6.))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .rounded_full()
+                            .bg(if self.gx.panel {
+                                c(Token::Rule2)
+                            } else {
+                                c(Token::Paper3)
+                            })
+                            .font_weight(FontWeight(650.))
+                            .text_size(px(14.))
+                            .text_color(ink)
+                            .cursor_pointer()
+                            .child(icon("dl-graph", 18., ink))
+                            .child(n.to_string())
+                            .children((t > 0).then(|| crate::delu_graph::ui::atoms::kg_plum(22.)))
+                            .on_click(cx.listener(|w, _, _, cx| w.gx_toggle_panel(cx)))
+                    }))
                     .children(
                         (self.reader.path.is_some() && self.reader.bridge.is_some()).then(|| {
                             div()

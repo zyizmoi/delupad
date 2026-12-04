@@ -31,6 +31,14 @@ pub(crate) enum Act {
     NewNote,
     /// Link the selected text.
     Link,
+    /// The Graph of the whole library.
+    Graph,
+    /// The Connections of the open note.
+    Connections,
+    /// The Graph's Tensions view.
+    Tensions,
+    /// The Graph's Proposed relations view.
+    Proposed,
 }
 
 /// One command row.
@@ -45,7 +53,7 @@ pub(crate) struct Cmd {
 }
 
 /// The commands, in the order of the palette.
-pub(crate) const COMMANDS: [Cmd; 8] = [
+pub(crate) const COMMANDS: [Cmd; 12] = [
     Cmd {
         title: "Check me",
         sub: Some("Ask Delu to read now"),
@@ -80,6 +88,34 @@ pub(crate) const COMMANDS: [Cmd; 8] = [
         icon: "sidebar",
         keys: &["\u{2318}", "\\"],
         act: Act::Sidebar,
+    },
+    Cmd {
+        title: "Open graph",
+        sub: Some("whole library"),
+        icon: "dl-graph",
+        keys: &["\u{2318}", "\u{21e7}", "G"],
+        act: Act::Graph,
+    },
+    Cmd {
+        title: "Connections of this note",
+        sub: None,
+        icon: "dl-graph",
+        keys: &["\u{2318}", "\u{21e7}", "C"],
+        act: Act::Connections,
+    },
+    Cmd {
+        title: "Tensions",
+        sub: Some("passages that pull against each other"),
+        icon: "dl-graph",
+        keys: &[],
+        act: Act::Tensions,
+    },
+    Cmd {
+        title: "Proposed relations",
+        sub: Some("to confirm"),
+        icon: "dl-graph",
+        keys: &[],
+        act: Act::Proposed,
     },
     Cmd {
         title: "Open settings",
@@ -426,6 +462,10 @@ impl Workspace {
                     Act::Settings => window.dispatch_action(Box::new(crate::app::OpenSettings), cx),
                     Act::NewNote => window.dispatch_action(Box::new(crate::app::NewDoc), cx),
                     Act::Link => window.dispatch_action(Box::new(crate::editor::keymap::Link), cx),
+                    Act::Graph => self.gx_open(crate::delu_graph::ui::Mode::Graph, cx),
+                    Act::Tensions => self.gx_open(crate::delu_graph::ui::Mode::Tensions, cx),
+                    Act::Proposed => self.gx_open(crate::delu_graph::ui::Mode::Proposed, cx),
+                    Act::Connections => self.gx_show_connections(cx),
                 }
             }
             None => {}
@@ -978,6 +1018,20 @@ mod tests {
                 "Turn block into to-do"
             ]
         );
+    }
+
+    #[test]
+    fn the_graph_commands_are_in_the_palette() {
+        let found = |q: &str| -> Vec<&str> {
+            matching_commands(q)
+                .into_iter()
+                .map(|i| COMMANDS[i].title)
+                .collect()
+        };
+        assert_eq!(found("graph"), ["Open graph"]);
+        assert_eq!(found("connections"), ["Connections of this note"]);
+        assert_eq!(found("tension"), ["Tensions"]);
+        assert_eq!(found("proposed"), ["Proposed relations"]);
     }
 
     #[test]
