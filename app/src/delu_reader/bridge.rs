@@ -12,15 +12,15 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 
-use delu_ai::{
-    CompletionResponse, EnvState, LlmError, MockLlm, ModelRef, ProviderKind, ReaderSettings,
-};
+use delu_ai::{CompletionResponse, EnvState, LlmError, ReaderSettings};
 use delu_annot::{Annotation, AnnotationId, Kind, State};
 use delu_core::Workspace;
 use delu_ports::{VaultPath, ulid};
 use delu_reader::{BlockRef, PendingRun, ReaderError, ReaderSession, ReplyOutcome, RunOutcome};
 
 use super::clock::{SysClock, UlidIds, now_ms};
+use super::provider::{Built, Choice, Llm};
+use crate::delu_settings::Provider;
 use super::vault::SidecarVault;
 
 /// Polls a future once. `None` if it is not ready, which the mirror's vault and the mock model
@@ -97,7 +97,7 @@ pub(crate) fn with_id(md: &str, path: &str) -> String {
 /// The reader for one library: workspace, session, and the text last mirrored per note.
 pub(crate) struct Bridge {
     ws: Ws,
-    session: ReaderSession<MockLlm>,
+    session: ReaderSession<Llm>,
     vault: SidecarVault,
     /// An embedder is set (asking the session would load a lazy model).
     embedder_set: bool,
@@ -121,8 +121,9 @@ impl Bridge {
             vault.put_note(p, &with_id(md, p)).map_err(|_| BridgeError::Path(p.clone()))?;
         }
         let ws = drive(Workspace::open(vault.clone(), SysClock, UlidIds)).ok_or(BridgeError::NotReady)??;
-        let model = ModelRef { provider: ProviderKind::Ollama, model: "mock".into() };
-        let session = ReaderSession::new(Arc::new(MockLlm::new()), model, settings);
+        // The mock until the app picks the provider the settings name (`set_client`).
+        let mock = super::provider::build(&Choice { provider: Provider::Mock, model: "mock".into(), key: None });
+        let session = ReaderSession::new(mock.client, mock.model, settings);
         Ok(Self { ws, session, vault, embedder_set: false })
     }
 
@@ -174,13 +175,28 @@ impl Bridge {
         Ok(self.session.check_me(&self.ws, &vp, &refs, now_ms())?)
     }
 
-    /// Runs that should start now (settled paragraphs), when the window is focused.
-    pub(crate) fn tick(&mut self, env: EnvState) -> Vec<PendingRun> {
-        self.session.tick(&self.ws, now_ms(), env)
+    /// Runs that should start at `now`: settled paragraphs, when every gate is open.
+    pub(crate) fn tick_at(&mut self, now: u64, env: EnvState) -> Vec<PendingRun> {
+        self.session.tick(&self.ws, now, env)
+    }
+
+    /// When an automatic run could next start (see `ReaderEngine::next_wake`).
+    pub(crate) fn next_wake(&self, now: u64) -> Option<u64> {
+        self.session.next_wake(now)
+    }
+
+    /// Runs on the model client of `built` from now on.
+    pub(crate) fn set_client(&mut self, built: &Built) {
+        self.session.set_llm(Arc::clone(&built.client), built.model.clone());
+    }
+
+    /// The model every run asks.
+    pub(crate) fn model_name(&self) -> String {
+        self.session.model().model.clone()
     }
 
     /// Sends a run to the model and waits for the reply, without borrowing the bridge.
-    pub(crate) fn client(&self) -> Arc<MockLlm> {
+    pub(crate) fn client(&self) -> Arc<Llm> {
         self.session.client()
     }
 
@@ -478,7 +494,7 @@ mod tests {
     fn the_seed_library_has_a_contradiction_that_names_the_march_note() {
         let cars = include_str!("../../web/delu-library/Cities and cars.md");
         let march = include_str!("../../web/delu-library/Parking, March notes.md");
-        let mut b = Bridge::open(&[("Cities and cars.md".into(), cars.into()), ("Parking, March notes.md".into(), march.into())], None, ReaderSettings { max_per_run: 6, ..ReaderSettings::default() }).unwrap();
+        let mut b = Bridge::open(&[("Cities and cars.md".into(), cars.into()), ("Parking, March notes.md".into(), march.into())], None, ReaderSettings::default()).unwrap();
         let run = b.check_me("Cities and cars.md").unwrap();
         assert!(run.earlier().count() >= 1, "the March note is passed as an earlier block");
         let client = b.client();
@@ -490,6 +506,63 @@ mod tests {
         assert!(src.quote.contains("will not deliver"));
         assert_eq!(b.note_title(&src.note_id), Some(("Parking, March notes".to_owned(), Some("14 Mar".to_owned()))));
         assert_eq!(b.note_path(&src.note_id).as_deref(), Some("Parking, March notes.md"));
+    }
+
+    const PARA: &str = "Everyone hates parking and nobody has ever shown otherwise in any town, so the matter is settled for good and the argument is over now.";
+
+    fn env(focused: bool, on_battery: bool, low_power: bool) -> EnvState {
+        EnvState { focused, on_battery, low_power }
+    }
+
+    const MORE: &str = "Meanwhile the evidence keeps piling up against that view. ";
+
+    /// The paragraph with `n` more sentences, as written into the note, and its text.
+    fn written(b: &mut Bridge, n: usize) {
+        b.sync_note("Cars.md", ESSAY).ok(); // opens the note as it was, so what follows counts as an edit
+        let text = format!("{PARA} {}", MORE.repeat(n));
+        b.sync_note("Cars.md", &ESSAY.replace(PARA, text.trim())).unwrap();
+        b.cursor_left("Cars.md", text.trim()).unwrap();
+    }
+
+    #[test]
+    fn automatic_runs_wait_for_focus_and_power_and_check_me_does_not() {
+        let mut b = bridge();
+        let now = now_ms();
+        written(&mut b, 1);
+        assert!(b.tick_at(now, env(false, false, false)).is_empty(), "window not focused");
+        assert!(b.tick_at(now, env(true, true, false)).is_empty(), "on battery (the default)");
+        assert!(b.tick_at(now, env(true, false, true)).is_empty(), "low-power mode");
+        assert!(b.check_me("Cars.md").is_ok(), "Check me ignores every gate");
+        assert!(matches!(b.check_me("Cars.md"), Err(BridgeError::Reader(_))), "one run at a time");
+    }
+
+    #[test]
+    fn the_ninety_second_gap_holds_automatic_runs() {
+        let mut b = bridge();
+        let now = now_ms();
+        written(&mut b, 1);
+        let run = b.tick_at(now, env(true, false, false)).into_iter().next().expect("every gate is open");
+        let result = drive(run.call(&*b.client())).unwrap();
+        b.finish(run, result).unwrap();
+        written(&mut b, 4);
+        assert!(b.tick_at(now + 89_000, env(true, false, false)).is_empty(), "under 90 s since the last run");
+        assert_eq!(b.next_wake(now + 89_000), Some(now + 90_000), "the wake-up is when the gap ends");
+        assert_eq!(b.tick_at(now + 90_000, env(true, false, false)).len(), 1);
+    }
+
+    #[test]
+    fn the_hourly_cap_blocks_until_an_hour_has_passed() {
+        let mut b = bridge();
+        b.apply_settings(ReaderSettings { hourly_cap: 1, cooldown_ms: 0, ..ReaderSettings::default() });
+        let now = now_ms();
+        written(&mut b, 1);
+        let run = b.tick_at(now, env(true, false, false)).into_iter().next().expect("the first run");
+        let result = drive(run.call(&*b.client())).unwrap();
+        b.finish(run, result).unwrap();
+        written(&mut b, 4);
+        assert!(b.tick_at(now + 1_000, env(true, false, false)).is_empty(), "one run an hour");
+        assert_eq!(b.next_wake(now + 1_000), Some(now + 3_600_000));
+        assert_eq!(b.tick_at(now + 3_600_000, env(true, false, false)).len(), 1);
     }
 
     #[test]
