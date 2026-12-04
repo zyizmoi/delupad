@@ -4216,7 +4216,13 @@ impl Workspace {
                     .into_any_element()
             }));
         // Tab / ⇧Tab walk the window's controls; a key shows the focused one's ring, a click hides it
-        crate::design::focus::root(div().id("workspace").key_context("Workspace"))
+        // "DocView" scopes ⌘↵ (Check me) to a note: on the Graph, Tensions and the other pages it does nothing
+        let key_ctx = if self.view == View::Doc {
+            "Workspace DocView"
+        } else {
+            "Workspace"
+        };
+        crate::design::focus::root(div().id("workspace").key_context(key_ctx))
             .capture_action(
                 cx.listener(|w, _: &crate::editor::keymap::Undo, window, cx| {
                     w.capture_file_history(false, window, cx)

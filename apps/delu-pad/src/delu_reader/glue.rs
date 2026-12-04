@@ -33,7 +33,15 @@ const SYNC_PAUSE: Duration = Duration::from_millis(350);
 /// A pretend model latency, so "reading\u{2026}" is visible with the mock.
 const MOCK_LATENCY: Duration = Duration::from_millis(900);
 /// A pretend pace between the mock's streamed pieces.
-const MOCK_STEP: Duration = Duration::from_millis(700);
+const MOCK_STEP: Duration = Duration::from_millis(250);
+/// All the pretend pacing of one mock run. A long note streams dozens of pieces, and a flat step per
+/// piece once held "Reading the whole note…" for 50 s; the mock answers within this, whatever the size.
+const MOCK_PACE_BUDGET: Duration = Duration::from_millis(1_500);
+
+/// The pause before the mock's next piece, given what was already spent on this run.
+fn mock_pause(spent: Duration) -> Duration {
+    MOCK_STEP.min(MOCK_PACE_BUDGET.saturating_sub(spent))
+}
 /// The status line of a streaming run changes at most this often (Article 4).
 const PROGRESS_TICK: Duration = Duration::from_secs(1);
 /// How long the decision gate may take before the paragraph is let through.
@@ -1119,10 +1127,15 @@ impl Workspace {
                 let handle = async {
                     let mut cards = CardStream::new();
                     let (mut thought, mut wrote) = (false, false);
+                    let mut spent = Duration::ZERO;
                     while let Some(ev) = rx.next().await {
                         // A pretend pace, so the phases and cards are visible with the mock.
                         if mock {
-                            cx.background_executor().timer(MOCK_STEP).await;
+                            let pause = mock_pause(spent);
+                            if !pause.is_zero() {
+                                cx.background_executor().timer(pause).await;
+                                spent += pause;
+                            }
                         }
                         match ev {
                             StreamEvent::Reasoning { .. } if !thought => {
@@ -2310,6 +2323,25 @@ impl Workspace {
 /// moved to another block (Enter), whose text the caret observer still needs from the old one.
 fn keeps_caret_text(remembered: Option<u64>, now: Option<u64>) -> bool {
     remembered.is_none() || remembered == now
+}
+
+#[cfg(test)]
+mod pace_tests {
+    use super::*;
+
+    /// A mock run's pretend pacing is bounded, however many pieces the reply streams in.
+    #[test]
+    fn the_mock_pace_is_bounded_whatever_the_reply_size() {
+        for pieces in [1usize, 6, 70, 5_000] {
+            let mut spent = Duration::ZERO;
+            for _ in 0..pieces {
+                spent += mock_pause(spent);
+            }
+            assert!(spent <= MOCK_PACE_BUDGET, "{pieces} pieces took {spent:?}");
+        }
+        assert_eq!(mock_pause(Duration::ZERO), MOCK_STEP);
+        assert_eq!(mock_pause(MOCK_PACE_BUDGET), Duration::ZERO);
+    }
 }
 
 #[cfg(test)]

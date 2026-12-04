@@ -97,7 +97,14 @@ pub(crate) enum Item {
     Label,
     Linked(usize),
     ShowAll,
+    /// Blank room under the last row, where the shifted Linked rows spill (see [`LINKED_SHIFT`]).
+    Pad,
 }
+
+/// The mockup's `.sb-label` is 18 / 16 / 6 px (about 39 px above the first row); a list row is
+/// only 29 px, so the label and the rows under it are painted this much lower than their slot
+/// (the list clips only at its own bounds) and one blank item at the end makes room.
+pub(crate) const LINKED_SHIFT: f32 = 10.;
 
 impl Layout {
     pub(crate) fn new(tree: usize, linked: usize, show_all: bool) -> Self {
@@ -109,7 +116,12 @@ impl Layout {
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.tree + self.label() + self.linked + usize::from(self.show_all)
+        self.tree + self.label() + self.linked + usize::from(self.show_all) + self.label()
+    }
+
+    /// The index of the first row under the label.
+    pub(crate) fn first_linked(&self) -> usize {
+        self.tree + self.label()
     }
 
     fn label(&self) -> usize {
@@ -127,13 +139,15 @@ impl Layout {
         let j = j - self.label();
         if j < self.linked {
             Item::Linked(j)
-        } else {
+        } else if self.show_all && j == self.linked {
             Item::ShowAll
+        } else {
+            Item::Pad
         }
     }
 }
 
-fn open_key(open: &std::collections::HashSet<String>) -> (usize, u64) {
+pub(crate) fn open_key(open: &std::collections::HashSet<String>) -> (usize, u64) {
     // Order-free: the sum of each id's hash.
     let mut sum = 0u64;
     for id in open {
@@ -242,7 +256,7 @@ mod tests {
     #[test]
     fn layout_places_the_tree_then_linked_then_show_all() {
         let l = Layout::new(3, 2, true);
-        assert_eq!(l.len(), 3 + 1 + 2 + 1);
+        assert_eq!(l.len(), 3 + 1 + 2 + 1 + 1);
         let items: Vec<Item> = (0..l.len()).map(|i| l.at(i)).collect();
         assert_eq!(
             items,
@@ -253,7 +267,8 @@ mod tests {
                 Item::Label,
                 Item::Linked(0),
                 Item::Linked(1),
-                Item::ShowAll
+                Item::ShowAll,
+                Item::Pad
             ]
         );
     }
