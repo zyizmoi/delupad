@@ -147,7 +147,7 @@ pub(crate) fn install_web(on_event: impl Fn() + Clone + 'static) {
         listen(
             win.as_ref(),
             name,
-            Closure::<dyn FnMut()>::new(move || cb()),
+            Closure::<dyn FnMut()>::new(cb),
         );
     }
     if let Some(doc) = win.document() {
@@ -155,7 +155,7 @@ pub(crate) fn install_web(on_event: impl Fn() + Clone + 'static) {
         listen(
             doc.as_ref(),
             "visibilitychange",
-            Closure::<dyn FnMut()>::new(move || cb()),
+            Closure::<dyn FnMut()>::new(cb),
         );
     }
     // navigator.getBattery(): Chromium only. Anywhere else the state stays unknown.

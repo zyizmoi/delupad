@@ -62,6 +62,55 @@ pub fn credential_id(provider: &ProviderKind) -> String {
     }
 }
 
+/// The provider ids that dev keys, live tests and live evals use (the names of `scripts/keys.sh`).
+/// Each is [`credential_id`] of a [`ProviderKind`], except `deepseek`, which is the OpenAI-compatible
+/// endpoint at `https://api.deepseek.com/v1`.
+pub const DEV_PROVIDER_IDS: [&str; 7] = [
+    "anthropic",
+    "openai",
+    "openrouter",
+    "opencode-go",
+    "vercel-ai-gateway",
+    "google",
+    "deepseek",
+];
+
+/// The settings for one of the [`DEV_PROVIDER_IDS`] and a model, or `None` for any other id.
+/// `vercel-gateway` is accepted for `vercel-ai-gateway`. The provider's warning (OpenCode Go) is
+/// accepted: this is for the developer's own tools.
+///
+/// ```
+/// use delu_ai::ProviderKind;
+/// let c = delu_llm::config_for_id("anthropic", "claude-haiku-5-5").unwrap();
+/// assert_eq!(c.provider, ProviderKind::Anthropic);
+/// let d = delu_llm::config_for_id("deepseek", "deepseek-chat").unwrap();
+/// assert_eq!(d.base_url.as_deref(), Some("https://api.deepseek.com/v1"));
+/// assert!(delu_llm::config_for_id("nope", "m").is_none());
+/// ```
+#[must_use]
+pub fn config_for_id(id: &str, model: &str) -> Option<ProviderConfig> {
+    let kind = match id {
+        "anthropic" => ProviderKind::Anthropic,
+        "openai" => ProviderKind::OpenAi,
+        "openrouter" => ProviderKind::OpenRouter,
+        "opencode-go" => ProviderKind::OpenCodeGo,
+        "vercel-ai-gateway" | "vercel-gateway" => ProviderKind::VercelAiGateway,
+        "google" => ProviderKind::Google,
+        "deepseek" => ProviderKind::OpenAiCompatible {
+            base_url: DEEPSEEK_URL.to_owned(),
+        },
+        _ => return None,
+    };
+    let mut config = ProviderConfig::new(kind, model);
+    if id == "deepseek" {
+        config.base_url = Some(DEEPSEEK_URL.to_owned());
+    }
+    config.accepted_warning = true;
+    Some(config)
+}
+
+const DEEPSEEK_URL: &str = "https://api.deepseek.com/v1";
+
 /// The client for one configured provider. It is bound to that provider: a request for another
 /// one is refused rather than sent with the wrong key.
 ///
@@ -288,6 +337,25 @@ mod tests {
             client_for(&bad, secrets).err(),
             Some(ConfigError::BadEndpoint)
         );
+    }
+
+    #[test]
+    fn every_dev_provider_id_has_a_config_and_matches_its_credential_id() {
+        for id in DEV_PROVIDER_IDS {
+            let c = config_for_id(id, "m").unwrap_or_else(|| panic!("{id}"));
+            if id == "deepseek" {
+                assert_eq!(credential_id(&c.provider), "openai-compatible");
+                assert!(c.base_url.is_some());
+            } else {
+                assert_eq!(credential_id(&c.provider), id);
+            }
+            assert!(c.validate(false).is_ok(), "{id}");
+        }
+        assert_eq!(
+            config_for_id("vercel-gateway", "m").unwrap().provider,
+            ProviderKind::VercelAiGateway
+        );
+        assert!(config_for_id("chatgpt", "m").is_none());
     }
 
     #[test]

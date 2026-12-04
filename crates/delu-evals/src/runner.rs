@@ -1,8 +1,8 @@
 //! Drives a client over the dataset.
 
 use delu_ai::{
-    BlockText, CacheTtl, EarlierBlock, Kind, LlmClient, ModelRef, PromptInput, Thinking,
-    build_prompt,
+    BlockText, CacheTtl, EarlierBlock, Kind, LlmClient, MicroUsd, ModelRef, PriceTable,
+    PromptInput, SessionKey, Thinking, build_prompt,
 };
 
 use crate::dataset::{Case, Dataset};
@@ -57,9 +57,57 @@ fn input_for(case: &Case, config: &RunConfig) -> PromptInput {
         review: vec![block],
         previous: vec![],
         cache_ttl: CacheTtl::default(),
-        session_key: None,
+        // OpenCode Go refuses a request with no session key; the others do not read it here.
+        session_key: config
+            .model
+            .provider
+            .capabilities()
+            .requires_session_key
+            .then(|| SessionKey::derive(&["delu-evals", p.id.as_str()])),
         thinking: Thinking::default(),
     }
+}
+
+/// A dollar cap for a run that costs money, priced by the bundled table (`delu_ai::PriceTable`).
+///
+/// The run stops before the next call once the money spent has reached the cap, so it can end at
+/// most one call over. A reply whose cost is unknown (a model missing from the table, and no cost
+/// reported) counts as the whole cap: the run stops rather than spend blind.
+#[derive(Clone, Debug)]
+pub struct Budget {
+    cap: MicroUsd,
+    prices: PriceTable,
+}
+
+impl Budget {
+    /// A cap of `cap`, priced by `prices`.
+    #[must_use]
+    pub fn new(cap: MicroUsd, prices: PriceTable) -> Self {
+        Self { cap, prices }
+    }
+
+    /// The cap.
+    #[must_use]
+    pub fn cap(&self) -> MicroUsd {
+        self.cap
+    }
+
+    /// True when the table has a price for `model`, so spending on it can be counted.
+    #[must_use]
+    pub fn knows(&self, model: &str) -> bool {
+        self.prices.price_for(model).is_some()
+    }
+}
+
+/// What [`run_budgeted`] produced.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Run {
+    /// The report over the paragraphs that ran.
+    pub report: Report,
+    /// What the replies cost.
+    pub spent: MicroUsd,
+    /// Paragraphs left unrun because the cap was reached (0 when the run finished).
+    pub skipped: usize,
 }
 
 /// Runs every paragraph through `client`, one request each and one after another, and scores
@@ -72,19 +120,70 @@ pub async fn run<C: LlmClient + ?Sized>(
     dataset: &Dataset,
     config: &RunConfig,
 ) -> Report {
+    run_budgeted(client, dataset, config, None).await.report
+}
+
+/// Like [`run`], but stops when `budget` is reached. The report covers the paragraphs that ran.
+///
+/// ```
+/// use delu_ai::{MicroUsd, MockLlm, ModelRef, PriceTable, ProviderKind};
+/// use delu_evals::{Budget, Dataset, RunConfig, run_budgeted};
+///
+/// let p = r#"{"id":"a","category":"clean","split":"dev","text":"A plain note."}
+/// {"id":"b","category":"clean","split":"dev","text":"Another plain note."}"#;
+/// let l = "{\"id\":\"a\"}\n{\"id\":\"b\"}";
+/// let data = Dataset::from_jsonl(p, l)?;
+/// let model = ModelRef { provider: ProviderKind::Anthropic, model: "claude-haiku-5-5".into() };
+/// // A cap of zero lets nothing run.
+/// let budget = Budget::new(MicroUsd(0), PriceTable::bundled());
+/// let out = futures::executor::block_on(run_budgeted(
+///     &MockLlm::new(), &data, &RunConfig::new(model), Some(&budget),
+/// ));
+/// assert_eq!((out.report.headline.cases, out.skipped), (0, 2));
+/// # Ok::<(), delu_evals::DatasetError>(())
+/// ```
+pub async fn run_budgeted<C: LlmClient + ?Sized>(
+    client: &C,
+    dataset: &Dataset,
+    config: &RunConfig,
+    budget: Option<&Budget>,
+) -> Run {
     let mut scores = Vec::with_capacity(dataset.len());
     let mut usage = UsageTotals::default();
-    for case in dataset.cases() {
+    let mut spent = MicroUsd(0);
+    let mut skipped = 0;
+    for (i, case) in dataset.cases().iter().enumerate() {
+        if budget.is_some_and(|b| spent >= b.cap) {
+            skipped = dataset.len() - i;
+            break;
+        }
         let request = build_prompt(&input_for(case, config));
         match client.complete(request).await {
             Ok(reply) => {
+                if let Some(b) = budget {
+                    let cost = b
+                        .prices
+                        .cost(&config.model.model, &reply.usage)
+                        .unwrap_or(b.cap);
+                    spent = MicroUsd(spent.0.saturating_add(cost.0));
+                }
                 usage.add(reply.usage);
                 scores.push(score_case(case, Some(&reply.text), None));
             }
             Err(e) => scores.push(score_case(case, None, Some(e.to_string()))),
         }
     }
-    Report::new(config.model.to_string(), dataset, scores, usage)
+    let ran = scores.len();
+    let report = if skipped == 0 {
+        Report::new(config.model.to_string(), dataset, scores, usage)
+    } else {
+        Report::new(config.model.to_string(), &dataset.first(ran), scores, usage)
+    };
+    Run {
+        report,
+        spent,
+        skipped,
+    }
 }
 
 #[cfg(test)]

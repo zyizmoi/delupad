@@ -2,8 +2,9 @@
 //!
 //! A labelled dataset of paragraphs with planted fallacies, clean controls, hard negatives and
 //! cross-note contradictions; exact scorers (no LLM judge); and a runner that drives any
-//! [`LlmClient`](delu_ai::LlmClient). Today that is [`MockLlm`](delu_ai::MockLlm); cassette replay
-//! and live models plug in through the same trait.
+//! [`LlmClient`](delu_ai::LlmClient): [`MockLlm`](delu_ai::MockLlm), a live provider, or a
+//! [`Replay`] of recorded [`Cassette`]s (offline and free). A [`Budget`] stops a live run at a
+//! dollar cap.
 //!
 //! The core is pure: no files, no clock, no randomness, so it builds for `wasm32`. The
 //! `delu-evals` binary reads the dataset from disk, prints a table and writes the JSON report.
@@ -38,6 +39,7 @@
 // Reason: tests favour readable asserts over pedantic style.
 #![cfg_attr(test, allow(clippy::float_cmp, clippy::assert_is_empty))]
 
+mod cassette;
 mod dataset;
 mod graph;
 mod matching;
@@ -45,6 +47,9 @@ mod report;
 mod runner;
 mod score;
 
+pub use cassette::{
+    CASSETTE_VERSION, Cassette, CassetteError, Recorder, Replay, find_secret_marker, request_key,
+};
 pub use graph::{
     CassetteRow, Gold, GraphEvalError, GraphEvalInput, GraphReport, Metric, Rule, api_violations,
     parse_cassette, parse_gold, run_graph,
@@ -53,5 +58,5 @@ pub use dataset::{
     Case, Category, Dataset, DatasetError, EarlierNote, Expected, Label, Paragraph, Split,
 };
 pub use report::{DatasetInfo, Headline, KindRow, Report, UsageTotals};
-pub use runner::{RunConfig, run};
+pub use runner::{Budget, Run, RunConfig, run, run_budgeted};
 pub use score::{CaseScore, KindCounts, score_case};
