@@ -21,13 +21,13 @@ const MAX_NOTE_BYTES: u64 = 200_000;
 /// Notes read for routing. The reader's mirror reads 300; routing reads the library once per voice note.
 const MAX_NOTES: usize = 3_000;
 
-fn now_ms() -> i64 {
+pub(super) fn now_ms() -> i64 {
     web_time::SystemTime::now()
         .duration_since(web_time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
-fn new_id() -> String {
+pub(super) fn new_id() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
 
@@ -112,6 +112,11 @@ impl Workspace {
         self.voice.open_at_press = self.reader.path.clone();
         self.voice.since = Some(Instant::now());
         self.voice.last_heard = None;
+        self.voice.paused_total = Duration::ZERO;
+        self.voice.paused_at = None;
+        self.voice.level_drawn = None;
+        self.voice.words_seen = 0;
+        self.voice.locked = false;
         self.voice_surface(Surface::Listening, cx);
         // The engine's events arrive by wake-up, not by polling; the tick only moves the clock and
         // keeps the length cap. Both tasks die with the session (`voice_end`).
@@ -122,12 +127,19 @@ impl Workspace {
                 }
             }
         });
+        let tick = self.voice_spawn_tick(cx);
+        self.voice.tasks = vec![wake, tick];
+    }
+
+    /// The clock's task: "0:42" once a second and the length cap. It ends with the session, and
+    /// while paused it does not exist.
+    pub(super) fn voice_spawn_tick(&self, cx: &mut Context<Self>) -> gpui::Task<()> {
         let every = if self.voice.fixture {
             Duration::from_millis(100)
         } else {
             Duration::from_secs(1)
         };
-        let tick = cx.spawn(async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(every).await;
                 match this.update(cx, |w, cx| w.voice_tick(cx)) {
@@ -135,11 +147,10 @@ impl Workspace {
                     _ => break,
                 }
             }
-        });
-        self.voice.tasks = vec![wake, tick];
+        })
     }
 
-    fn voice_surface(&mut self, s: Surface, cx: &mut Context<Self>) {
+    pub(super) fn voice_surface(&mut self, s: Surface, cx: &mut Context<Self>) {
         self.voice.surface = s;
         self.voice.entered = Some(Instant::now());
         cx.notify();
@@ -149,6 +160,9 @@ impl Workspace {
     pub(crate) fn voice_stop(&mut self, cx: &mut Context<Self>) {
         if self.voice.surface != Surface::Listening {
             return;
+        }
+        if let Some(at) = self.voice.paused_at.take() {
+            self.voice.paused_total += at.elapsed();
         }
         if let Some(e) = self.voice.engine.as_mut() {
             self.voice.session.stop(e.as_mut());
@@ -169,6 +183,8 @@ impl Workspace {
             }
             Surface::Card if self.voice.card.picker => {
                 self.voice.card.picker = false;
+                self.voice.search_field = None;
+                self.voice.search_sub = None;
                 cx.notify();
             }
             _ => self.voice_end(cx),
@@ -183,6 +199,15 @@ impl Workspace {
         self.voice.engine = None;
         self.voice.notes = Vec::new();
         self.voice.card = super::Card::default();
+        self.voice.title_field = None;
+        self.voice.title_sub = None;
+        self.voice.search_field = None;
+        self.voice.search_sub = None;
+        self.voice.rec = None;
+        self.voice.hold = None;
+        self.voice.hold_from = None;
+        self.voice.slide = (0., 0.);
+        self.voice.paused_at = None;
         self.voice.surface = Surface::Closed;
         self.voice.since = None;
         if !filed {
@@ -197,9 +222,20 @@ impl Workspace {
         let Some(engine) = self.voice.engine.as_mut() else {
             return;
         };
+        let rev = self.voice.session.words_revision();
         if self.voice.session.pump(engine.as_mut()) {
-            self.voice.last_heard = Some(Instant::now());
-            cx.notify();
+            let now = Instant::now();
+            self.voice.last_heard = Some(now);
+            // New words draw at once; the level alone at most 12 times a second (motion M2).
+            let words = rev != self.voice.session.words_revision();
+            let due = self
+                .voice
+                .level_drawn
+                .is_none_or(|t| t.elapsed() >= Duration::from_millis(83));
+            if words || due {
+                self.voice.level_drawn = Some(now);
+                cx.notify();
+            }
         }
         if let Phase::Failed(msg) = self.voice.session.phase().clone() {
             let text = if msg.contains("Blocked") {
@@ -231,13 +267,10 @@ impl Workspace {
     /// The clock: the length cap, and the redraw of "0:42". False ends the tick task.
     pub(crate) fn voice_tick(&mut self, cx: &mut Context<Self>) -> bool {
         match self.voice.surface {
+            Surface::Listening if self.voice.paused() => false,
             Surface::Listening => {
                 let max = u64::from(crate::settings::prefs().voice.max_ms());
-                if self
-                    .voice
-                    .since
-                    .is_some_and(|t| t.elapsed().as_millis() as u64 >= max)
-                {
+                if self.voice.elapsed().as_millis() as u64 >= max {
                     self.voice_stop(cx);
                 } else {
                     self.voice_pump(cx);
@@ -311,6 +344,27 @@ impl Workspace {
         out
     }
 
+    /// What routing knows about the moment: the open note, recent and past filings, the Inbox.
+    fn voice_ctx(
+        &self,
+        notes: &[NoteText],
+        open: Option<String>,
+        state: &delu_voice::LogState,
+        now: i64,
+    ) -> RouteContext {
+        RouteContext {
+            now_ms: now,
+            open_note: open.as_deref().map(NoteKey::new),
+            continuing: state.filed_since(now - 30 * 60_000),
+            past: state.past_counts(now - 90 * 86_400_000),
+            never: state.never_suggest(),
+            inbox: notes
+                .iter()
+                .find(|n| n.key.as_str().eq_ignore_ascii_case("inbox.md"))
+                .map(|n| n.key.clone()),
+        }
+    }
+
     pub(crate) fn voice_root(&self) -> Option<std::path::PathBuf> {
         self.reader
             .top
@@ -330,24 +384,14 @@ impl Workspace {
         self.voice.tasks.clear();
         let notes = self.voice_read_notes(cx);
         let root = self.voice_root();
-        let (events, state) = root.as_deref().map(store::log_state).unwrap_or_default();
-        let _ = events;
+        let (_, state) = root.as_deref().map(store::log_state).unwrap_or_default();
         let now = now_ms();
-        let ctx = RouteContext {
-            now_ms: now,
-            open_note: self.voice.open_at_press.as_deref().map(NoteKey::new),
-            continuing: state.filed_since(now - 30 * 60_000),
-            past: state.past_counts(now - 90 * 86_400_000),
-            never: state.never_suggest(),
-            inbox: notes
-                .iter()
-                .find(|n| n.key.as_str().eq_ignore_ascii_case("inbox.md"))
-                .map(|n| n.key.clone()),
-        };
+        let ctx = self.voice_ctx(&notes, self.voice.open_at_press.clone(), &state, now);
+        let embedder = self.graph_embedder();
         match self
             .voice
             .session
-            .finish(engine.as_ref(), "en-GB", &notes, &ctx, None)
+            .finish(engine.as_ref(), "en-GB", &notes, &ctx, embedder.as_deref())
         {
             Ok(()) => {}
             Err(_) => {
@@ -364,6 +408,7 @@ impl Workspace {
         {
             let rec = VoiceRecord::new(id.clone(), now, t.clone());
             store::save_record(root, &rec);
+            self.voice.rec = Some(rec);
             store::append(
                 root,
                 &VoiceEvent::Captured {
@@ -395,11 +440,29 @@ impl Workspace {
         let first = if unsure { None } else { Some(0) };
         if let Some(t) = self.voice.session.transcript() {
             let local = local_minute();
-            self.voice.card.title = Title::from_first_words(t, local).as_str().to_owned();
+            let words = Title::from_first_words(t, local).as_str().to_owned();
+            self.voice.card.first_words = words.clone();
+            self.voice.card.title = words;
         }
         self.voice.card.picker = false;
         self.voice_select(first, cx);
         self.voice_surface(Surface::Card, cx);
+        self.voice_route_ai(cx);
+    }
+
+    /// The routing was re-ranked (a model's answer): the band's own first pick is taken again.
+    pub(super) fn voice_apply_band(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.voice.session.suggestion() else {
+            return;
+        };
+        let first = (s.band != delu_voice::Band::Unsure).then_some(0);
+        self.voice_select(first, cx);
+    }
+
+    /// The person took option `ix` themselves: from now on a late model answer is ignored.
+    pub(crate) fn voice_choose(&mut self, ix: Option<usize>, cx: &mut Context<Self>) {
+        self.voice.card.touched = true;
+        self.voice_select(ix, cx);
     }
 
     /// Takes option `ix` (the rows, the picker): its spots are worked out for the preview.
@@ -423,6 +486,7 @@ impl Workspace {
             self.voice.card.spots = choose_spots(&note.body, &rel, note.is_journal);
         }
         self.voice_around();
+        self.voice_maybe_title(cx);
         cx.notify();
     }
 
@@ -445,18 +509,12 @@ impl Workspace {
         let notes = self.voice_read_notes(cx);
         let now = now_ms();
         let (_, state) = store::log_state(&root);
-        let ctx = RouteContext {
-            now_ms: now,
-            open_note: self.reader.path.as_deref().map(NoteKey::new),
-            continuing: state.filed_since(now - 30 * 60_000),
-            past: state.past_counts(now - 90 * 86_400_000),
-            never: state.never_suggest(),
-            inbox: notes
-                .iter()
-                .find(|n| n.key.as_str().eq_ignore_ascii_case("inbox.md"))
-                .map(|n| n.key.clone()),
-        };
-        self.voice.session.adopt(rec.transcript, &notes, &ctx, None);
+        let ctx = self.voice_ctx(&notes, self.reader.path.clone(), &state, now);
+        let embedder = self.graph_embedder();
+        self.voice
+            .session
+            .adopt(rec.transcript.clone(), &notes, &ctx, embedder.as_deref());
+        self.voice.rec = Some(rec);
         self.voice.notes = notes;
         self.voice.record = Some(id);
         self.voice_open_card(cx);
@@ -720,12 +778,38 @@ impl Workspace {
         let Some(t) = self.voice.session.transcript().cloned() else {
             return;
         };
-        let title = self.voice.card.title.trim().to_owned();
-        let title = if title.is_empty() {
-            "Voice note".to_owned()
-        } else {
-            title
+        // the field's text names the file: it must be safe as a file name (spec §7.5 rule 4)
+        let title = match Title::typed(&self.voice.card.title) {
+            Ok(t) => t.as_str().to_owned(),
+            Err(_) => {
+                self.show_toast_kind(
+                    crate::ui::ToastKind::Error,
+                    "That title can't be a file name. Take out / \\ : * ? \" < > | # ^ [ ] and a leading dot.",
+                    cx,
+                );
+                return;
+            }
         };
+        let source = if title == self.voice.card.first_words {
+            delu_voice::TitleSource::FirstWords
+        } else {
+            self.voice
+                .card
+                .title_source
+                .unwrap_or(delu_voice::TitleSource::Typed)
+        };
+        if let (Some(root), Some(v)) = (self.voice_root(), self.voice.record.clone()) {
+            store::append(
+                &root,
+                &VoiceEvent::Titled {
+                    id: new_id(),
+                    voice: v.as_str().to_owned(),
+                    source,
+                    by: Actor::User,
+                    at: now_ms(),
+                },
+            );
+        }
         let body = delu_voice::new_note_text(&t);
         self.voice_make_note(&title, &body, &format!("Made a note: {title}"), cx);
     }
@@ -780,7 +864,9 @@ impl Workspace {
 
     fn voice_filed_toast(&mut self, said: &str, cx: &mut Context<Self>) {
         let me = cx.entity();
-        let mut t = crate::design::Toast::new(crate::ui::ToastKind::Success, said.to_owned());
+        // a filing gets Delu's glad face and its one hop (design/motion.md, "Got it")
+        let mut t =
+            crate::design::Toast::new(crate::ui::ToastKind::Success, said.to_owned()).glad();
         if self.voice.undo.is_some() {
             t = t.action("Undo", move |window, cx| {
                 me.update(cx, |w, cx| w.voice_undo(window, cx));
@@ -849,7 +935,7 @@ fn failure_text(e: &SpeechError) -> String {
 }
 
 /// The local time to the minute, for "Voice note 4 Dec 14.32".
-fn local_minute() -> delu_voice::LocalMinute {
+pub(super) fn local_minute() -> delu_voice::LocalMinute {
     #[cfg(target_family = "wasm")]
     {
         let d = js_sys::Date::new_0();

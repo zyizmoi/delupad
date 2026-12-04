@@ -227,6 +227,13 @@ impl TitleIndex {
         }
     }
 
+    /// An index of the titles and aliases of `notes`.
+    pub fn of_notes(notes: &[crate::meaning::NoteText]) -> Self {
+        Self::new(notes.iter().flat_map(|n| {
+            std::iter::once(n.title.as_str()).chain(n.aliases.iter().map(String::as_str))
+        }))
+    }
+
     fn has(&self, title: &str) -> bool {
         self.flat.contains(&flat(title))
     }

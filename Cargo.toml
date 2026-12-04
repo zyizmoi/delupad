@@ -62,7 +62,7 @@ keyring-core = "1"
 markup5ever_rcdom = "0.3"
 miniz_oxide = "0.9"
 pulldown-cmark = { version = "0.13", default-features = false }
-quick-xml = "0.37"
+quick-xml = "0.42"
 regex = "1.13"
 rustc-hash = "2.1"
 secrecy = { version = "0.10", default-features = false }

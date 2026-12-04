@@ -646,6 +646,7 @@ impl Workspace {
             },
             cx,
         );
+        self.reader.llm = Some((built.client.clone(), built.model.clone()));
         self.reader.refusal = built.refusal;
         self.reader.mock = built.mock;
         self.reader.choice = Some(choice);
@@ -833,7 +834,16 @@ impl Workspace {
         let changed = self.reader.bridge.as_mut().map(|b| b.sync_note(&path, &md));
         match changed {
             Some(Ok(true)) => {
-                self.reader.caret_text = self.reader_caret_text(cx);
+                // Enter splits the paragraph and the caret lands in the new block before the
+                // caret observer runs: keep the text of the block the caret just left, or
+                // the paragraph just finished is never reported as left and never read.
+                let in_block = self
+                    .editor
+                    .as_ref()
+                    .map(|e| e.read(cx).core.sel.head.block.0);
+                if keeps_caret_text(self.reader.caret_block, in_block) {
+                    self.reader.caret_text = self.reader_caret_text(cx);
+                }
                 self.reader_refresh(cx);
                 self.reader_evaluate(cx);
             }
@@ -1174,6 +1184,11 @@ impl Workspace {
             },
             cx,
         );
+        // Fair point closes the card to its kind row and tick (DESIGN.md, "Accepted")
+        if action == Action::Accept && self.reader.selected.as_deref() == Some(id) {
+            self.reader.selected = None;
+            self.reader.replying = None;
+        }
         if action == Action::Dismiss {
             self.reader.undo.push((
                 id.to_owned(),
@@ -1316,7 +1331,12 @@ impl Workspace {
     }
 
     /// Counts a call toward today's cap and keeps the total in the preferences.
-    fn reader_spend(&mut self, model: &str, usage: &delu_ai::Usage, cx: &mut Context<Self>) {
+    pub(crate) fn reader_spend(
+        &mut self,
+        model: &str,
+        usage: &delu_ai::Usage,
+        cx: &mut Context<Self>,
+    ) {
         let now = super::clock::now_ms();
         self.reader.spend.borrow_mut().record(now, model, usage);
         let (day, micro) = self.reader.spend.borrow().snapshot(now);
@@ -1330,7 +1350,7 @@ impl Workspace {
     }
 
     /// Adds one call to the measurement log (`__delu.usageLog()`).
-    fn reader_log_call(
+    pub(crate) fn reader_log_call(
         &self,
         task: &'static str,
         model: &str,
@@ -2127,5 +2147,26 @@ impl Workspace {
     /// Reader notes for the debug API and tests: kind, state, quote.
     pub(crate) fn reader_kind_label(kind: Kind) -> &'static str {
         kinds::style(kind).label
+    }
+}
+
+/// Whether an edit may refresh the remembered text of the caret's block: not when the caret has
+/// moved to another block (Enter), whose text the caret observer still needs from the old one.
+fn keeps_caret_text(remembered: Option<u64>, now: Option<u64>) -> bool {
+    remembered.is_none() || remembered == now
+}
+
+#[cfg(test)]
+mod caret_tests {
+    use super::keeps_caret_text;
+
+    #[test]
+    fn enter_does_not_overwrite_the_text_of_the_paragraph_just_left() {
+        // typing in the same block refreshes it
+        assert!(keeps_caret_text(Some(3), Some(3)));
+        // the first edit of a note has nothing remembered yet
+        assert!(keeps_caret_text(None, Some(3)));
+        // Enter: the caret is in a new block, the old paragraph's text stays for the observer
+        assert!(!keeps_caret_text(Some(3), Some(4)));
     }
 }
