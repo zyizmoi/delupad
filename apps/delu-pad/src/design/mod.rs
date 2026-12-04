@@ -17,6 +17,9 @@ pub mod badge;
 mod base;
 pub mod button;
 pub mod card;
+pub mod chrome;
+#[cfg(test)]
+mod chrome_tests;
 pub mod control;
 pub mod dialog;
 pub mod field;

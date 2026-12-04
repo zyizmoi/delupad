@@ -3451,7 +3451,7 @@ impl Workspace {
         let left = if crate::delu_mobile::sidebar_at_left(self.sidebar_open) {
             18.
         } else {
-            theme::TRAFFIC_LIGHTS_W + 4. + 28. + 4. + 28. + 25.
+            crate::design::chrome::row_lead() + 4. + 28. + 4. + 28. + 25.
         };
         let room =
             pane_w - left - crate::ui::header_right_inset() - 3. * HEADER_ACTIONS_H - 8. - 16.;
@@ -3476,11 +3476,10 @@ impl Workspace {
             .items_center()
             .pr(px(crate::ui::header_right_inset()))
             // Clear of the traffic lights, which sit over the note when the sidebar is closed.
-            .pl(if crate::delu_mobile::sidebar_at_left(self.sidebar_open) {
-                px(HEADER_INSET_L)
-            } else {
-                px(theme::lights_w())
-            })
+            .pl(crate::design::chrome::bar_lead(
+                crate::delu_mobile::sidebar_at_left(self.sidebar_open),
+                HEADER_INSET_L,
+            ))
             .title_bar()
             .when(!self.sidebar_open, |d| {
                 d.child(
@@ -3709,7 +3708,7 @@ impl Workspace {
         if !self.lights_placed {
             self.lights_placed = true;
             #[cfg(target_os = "macos")]
-            window.set_traffic_light_position(crate::focus::lights_at());
+            window.set_traffic_light_position(crate::design::chrome::lights_at());
         }
         self.native_sidebar.sync(
             if self.sidebar_open && !crate::theme::fullscreen() {

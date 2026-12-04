@@ -507,6 +507,27 @@ pub fn dev_options(prefs: &ReaderPrefs) -> bool {
     }
 }
 
+/// Development only, web build with the `dev-proxy` feature: `?debug&ai=proxy` in the page address
+/// picks "OpenCode Go via dev proxy" at start-up (`just web-ai`), so a fresh tab needs no clicks in
+/// Settings. Other pages and release builds never see it.
+#[cfg(all(target_family = "wasm", feature = "dev-proxy"))]
+pub(crate) fn preselect_dev_proxy(reader: &mut ReaderPrefs) {
+    let wanted = web_sys::window()
+        .and_then(|w| w.location().search().ok())
+        .is_some_and(|q| {
+            let mut debug = false;
+            let mut proxy = false;
+            for kv in q.trim_start_matches('?').split('&') {
+                debug |= kv == "debug" || (kv.starts_with("debug=") && kv != "debug=0");
+                proxy |= kv == "ai=proxy";
+            }
+            debug && proxy
+        });
+    if wanted {
+        reader.pick_provider(Provider::ProxyOpenCodeGo);
+    }
+}
+
 /// Where the keys live: the OS keychain on desktop, memory for the session on the web (or on a
 /// desktop whose keychain cannot be opened; the settings page says which).
 #[derive(Clone)]
@@ -752,6 +773,13 @@ impl Global for ReaderUi {}
 #[derive(Default)]
 struct PagesOpen(bool);
 impl Global for PagesOpen {}
+
+/// Height of the settings sidebar's top row: its own (44 on the desktop, the safe area plus 14 at
+/// touch density), and never less than the window controls need (Zed's pattern: the sidebar's
+/// header is as tall as the title bar, `design::chrome`).
+pub(crate) fn nav_top_h(touch: bool, safe_top: f32, host: crate::design::chrome::Host) -> f32 {
+    (if touch { safe_top + 14. } else { 44. }).max(host.top_clear())
+}
 
 /// Touch density (design/mockup-mobile.html `.dev`): bigger controls on phones and tablets.
 fn td() -> bool {
@@ -1096,7 +1124,11 @@ impl Workspace {
             .font_family(theme::UI_FONT)
             .child(
                 div()
-                    .h(px(if t { top + 14. } else { 44. }))
+                    .h(px(nav_top_h(
+                        t,
+                        top,
+                        crate::design::chrome::Host::current(),
+                    )))
                     .flex_none()
                     .flex()
                     .items_center()
@@ -1177,7 +1209,10 @@ impl Workspace {
                 .child(
                     div()
                         .h(px(if phone { 48. } else { 55. }))
-                        .pl(px(4. + delu_mobile::bar_left()))
+                        .pl(px(4.
+                            + crate::design::chrome::bar_clear(
+                                delu_mobile::metrics::beside(),
+                            )))
                         .pr(px(14.))
                         .flex()
                         .items_center()
@@ -1242,7 +1277,10 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(10.))
-            .pl(px(20.))
+            .pl(crate::design::chrome::bar_lead(
+                delu_mobile::sidebar_at_left(self.sidebar_open),
+                20.,
+            ))
             .pr(px(14.))
             .border_b_1()
             .border_color(ink(Token::Rule))
