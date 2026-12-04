@@ -43,6 +43,7 @@ pub(crate) fn phone_bottom_bar(
     glyphs: &[Kind],
     reading: Option<usize>,
     safe_bottom: f32,
+    check_dy: f32,
     a: BottomBarActions,
 ) -> impl IntoElement + use<> {
     let (s, n, c) = (a.search, a.notes, a.check);
@@ -113,6 +114,9 @@ pub(crate) fn phone_bottom_bar(
         .child(
             div()
                 .id("bb-check")
+                .relative()
+                // the pear button's press and hop (`Shell::check_hop`; 0 at rest)
+                .top(px(check_dy))
                 .flex_none()
                 .h(px(CONTROL))
                 .px(px(18.))

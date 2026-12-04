@@ -742,6 +742,8 @@ impl Editor {
             PAD,
         );
         let mut last = usize::MAX;
+        // the whole list is showing: this is the opening, not a filter
+        let fresh = results.len() >= menus::DELU_SLASH.len();
         for (n, i) in results.iter().enumerate() {
             let kind = SLASH_ITEMS[*i].kind;
             let Some(row) = menus::delu_row(kind) else {
@@ -807,7 +809,7 @@ impl Editor {
                 }
                 _ => tile.child(row.tile),
             };
-            list = list.child(
+            let row_el = 
                 div()
                     .id(("slash", n))
                     .flex_none()
@@ -841,8 +843,17 @@ impl Editor {
                             .child(row.md),
                     )
                     .on_mouse_move(hover_sel(n))
-                    .on_mouse_down(MouseButton::Left, run(kind)),
-            );
+                    .on_mouse_down(MouseButton::Left, run(kind));
+            // the rows fade in 4 px down, 30 ms apart, once per opening; typing only replaces them
+            // (design/motion.md, "Palette and search", "Slash menu and menus")
+            let arriving = crate::design::motion::arrive(("slash-row-arrive", n), row_el)
+                .from(0., -crate::design::motion::SHIFT_S)
+                .over(if fresh {
+                    crate::design::motion::SHORT
+                } else {
+                    std::time::Duration::ZERO
+                });
+            list = list.child(if fresh { arriving.staggered(n) } else { arriving });
         }
         if results.is_empty() {
             list = list.child(
@@ -893,6 +904,11 @@ impl Editor {
             .when(!phone, |d| {
                 d.child(footer.text_size(px(if touch { 13. } else { 12. })))
             });
+        // it drops 4 px away from its anchor as it fades in, once per opening
+        let above = !phone && beside.is_none() && vh - f32::from(anchor_bottom.y) < 240.;
+        let menu = crate::design::motion::arrive("slash-menu-arrive", menu)
+            .from(0., if above { crate::design::motion::SHIFT_S } else { -crate::design::motion::SHIFT_S })
+            .over(crate::design::motion::SHORT);
         let el = div().relative().child(menu);
         out.push(if phone {
             // docked: its bottom edge on the top of the keyboard toolbar (or the home indicator)
