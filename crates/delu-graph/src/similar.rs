@@ -1,0 +1,744 @@
+//! Similar by meaning: note vectors, hubness correction, nearest neighbours and passage pairs.
+//!
+//! A note's vector is the mean of its prose-block vectors. Static embeddings put every note near
+//! a common direction, so vectors are mean-centred and their top principal components removed
+//! ("all-but-the-top"). Neighbours are then ranked by CSLS (a score that penalises notes that are
+//! close to everything), and an edge is kept only when the two notes are in each other's nearest
+//! neighbours, the corrected score is positive, the raw cosine is high enough, and neither note
+//! already has its maximum number of similar edges.
+
+use crate::vectors::{Int8Matrix, dot_f32, quantise, unit};
+use crate::{
+    Edge, EdgeId, EdgeType, Evidence, GraphData, NodeId, NoteKey, Origin, ParsedNote, Similarity,
+    Weight,
+};
+use delu_annot::Anchor;
+use delu_embed::Embedder;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::ops::Range;
+
+/// Settings for similar-by-meaning edges.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SimilarConfig {
+    /// Nearest neighbours looked at per note, and the `k` of CSLS.
+    pub k: usize,
+    /// Most similar edges shown per note.
+    pub per_note_cap: usize,
+    /// Lowest raw cosine for an edge.
+    pub min_cosine: f32,
+    /// How many top principal components to remove.
+    pub pcs_removed: usize,
+    /// Seed for the power iteration that finds them.
+    pub seed: u64,
+    /// Notes in these folders are left out (the spec's default is `Journal`).
+    pub ignore_folders: Vec<String>,
+}
+
+impl Default for SimilarConfig {
+    fn default() -> Self {
+        Self {
+            k: 10,
+            per_note_cap: 5,
+            min_cosine: 0.4,
+            pcs_removed: 2,
+            seed: 0x5EED_1DEA,
+            ignore_folders: vec!["Journal".to_owned()],
+        }
+    }
+}
+
+/// How notes are ranked against each other. The three modes exist so evals can show what
+/// each correction buys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum RankMode {
+    /// Cosine of the raw unit vectors.
+    Raw,
+    /// Cosine after centring and removing the top components.
+    Centred,
+    /// CSLS on the centred vectors: `2·cos − rᵢ − rⱼ`.
+    Csls,
+}
+
+/// One prose block of a note as a vector.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EmbeddedBlock {
+    /// Block index in the note.
+    pub block: u32,
+    /// Byte range in the note text.
+    pub bytes: Range<usize>,
+    /// Quantised unit vector.
+    pub row: Vec<i8>,
+    /// Scale of the quantised vector.
+    pub scale: f32,
+}
+
+/// A note's vectors.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EmbeddedNote {
+    /// The note.
+    pub key: NoteKey,
+    /// Hash of the note text the vectors were made from.
+    pub hash: u64,
+    /// Mean of the block vectors, unit length. Empty if the note has no prose.
+    pub vector: Vec<f32>,
+    /// The blocks.
+    pub blocks: Vec<EmbeddedBlock>,
+}
+
+/// Embeds the prose blocks of every note. A note whose text hash matches one in `reuse` is not
+/// embedded again.
+///
+/// ```
+/// use delu_embed::HashingEmbedder;
+/// use delu_graph::{ExtractConfig, GraphData, NoteKey, NoteSource, StemResolver, embed_notes, ingest};
+///
+/// let notes = vec![NoteSource::new(NoteKey::new("a.md")?, "# A\n\nRent caps reduce housing supply in cities.\n")];
+/// let resolver = StemResolver::new(notes.iter().map(|n| &n.key));
+/// let mut g = GraphData::default();
+/// let parsed = ingest(&notes, &resolver, &ExtractConfig::default(), 0, &mut g);
+/// let embedded = embed_notes(&HashingEmbedder::new(64), &parsed, None);
+/// assert_eq!(embedded[0].blocks.len(), 1);
+/// assert_eq!(embedded[0].vector.len(), 64);
+/// # Ok::<(), delu_graph::GraphError>(())
+/// ```
+pub fn embed_notes(
+    embedder: &dyn Embedder,
+    parsed: &[ParsedNote],
+    reuse: Option<&HashMap<NoteKey, EmbeddedNote>>,
+) -> Vec<EmbeddedNote> {
+    let dim = embedder.dim();
+    parsed
+        .iter()
+        .map(|p| {
+            if let Some(old) = reuse.and_then(|r| r.get(&p.key))
+                && old.hash == p.hash
+            {
+                return old.clone();
+            }
+            let mut sum = vec![0.0_f32; dim];
+            let mut blocks = Vec::new();
+            for passage in &p.passages {
+                let mut v = embedder.embed(&passage.text);
+                if v.len() != dim || !unit(&mut v) {
+                    continue;
+                }
+                for (s, x) in sum.iter_mut().zip(&v) {
+                    *s += x;
+                }
+                let (row, scale) = quantise(&v);
+                blocks.push(EmbeddedBlock {
+                    block: passage.block,
+                    bytes: passage.bytes.clone(),
+                    row,
+                    scale,
+                });
+            }
+            let vector = if unit(&mut sum) { sum } else { Vec::new() };
+            EmbeddedNote {
+                key: p.key.clone(),
+                hash: p.hash,
+                vector,
+                blocks,
+            }
+        })
+        .collect()
+}
+
+/// The centring that removes the shared direction of a vault's note vectors.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Centring {
+    /// Mean of the note vectors.
+    pub mean: Vec<f32>,
+    /// The removed principal components, unit length, most important first.
+    pub components: Vec<Vec<f32>>,
+}
+
+struct XorShift(u64);
+
+impl XorShift {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+}
+
+impl Centring {
+    /// Fits the mean and the top `n_pc` components of `vectors` (rows of length `dim`),
+    /// looking at no more than about 4,096 evenly spaced rows. Deterministic for a given `seed`.
+    #[must_use]
+    pub fn fit(vectors: &[&[f32]], dim: usize, n_pc: usize, seed: u64) -> Self {
+        let n = vectors.len();
+        let stride = (n / 4096).max(1);
+        let sample: Vec<&[f32]> = vectors.iter().step_by(stride).copied().collect();
+        let m = sample.len().max(1) as f32;
+        let mut mean = vec![0.0_f32; dim];
+        for v in &sample {
+            for (a, x) in mean.iter_mut().zip(*v) {
+                *a += x / m;
+            }
+        }
+        let centred: Vec<Vec<f32>> = sample
+            .iter()
+            .map(|v| v.iter().zip(&mean).map(|(x, a)| x - a).collect())
+            .collect();
+        let mut rng = XorShift(seed | 1);
+        let mut components: Vec<Vec<f32>> = Vec::new();
+        for _ in 0..n_pc {
+            #[allow(clippy::cast_precision_loss)]
+            // Reason: the low 16 bits of the random number are exact in f32.
+            let mut v: Vec<f32> = (0..dim)
+                .map(|_| (rng.next() & 0xFFFF) as f32 / 65_535.0 - 0.5)
+                .collect();
+            if !unit(&mut v) {
+                break;
+            }
+            for _ in 0..30 {
+                let mut next = vec![0.0_f32; dim];
+                for row in &centred {
+                    let d = dot_f32(row, &v);
+                    for (a, x) in next.iter_mut().zip(row) {
+                        *a += d * x;
+                    }
+                }
+                for c in &components {
+                    let d = dot_f32(&next, c);
+                    for (a, x) in next.iter_mut().zip(c) {
+                        *a -= d * x;
+                    }
+                }
+                if !unit(&mut next) {
+                    break;
+                }
+                v = next;
+            }
+            components.push(v);
+        }
+        Self { mean, components }
+    }
+
+    /// Centres `v` and removes the components; `None` if nothing is left.
+    #[must_use]
+    pub fn apply(&self, v: &[f32]) -> Option<Vec<f32>> {
+        if v.len() != self.mean.len() {
+            return None;
+        }
+        let mut c: Vec<f32> = v.iter().zip(&self.mean).map(|(x, m)| x - m).collect();
+        for p in &self.components {
+            let d = dot_f32(&c, p);
+            for (a, x) in c.iter_mut().zip(p) {
+                *a -= d * x;
+            }
+        }
+        unit(&mut c).then_some(c)
+    }
+}
+
+/// How far a build has got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Progress {
+    /// More rows to do.
+    More {
+        /// Rows done.
+        done: usize,
+        /// Rows in all.
+        total: usize,
+    },
+    /// Finished.
+    Done,
+}
+
+/// A similar edge before it becomes an [`Edge`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SimilarPair {
+    /// Lower node.
+    pub a: NodeId,
+    /// Higher node.
+    pub b: NodeId,
+    /// Raw cosine.
+    pub cosine: f32,
+    /// CSLS score on the centred vectors.
+    pub csls: f32,
+}
+
+/// The best matching blocks of two notes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PassagePair {
+    /// Block index in the first note.
+    pub a_block: u32,
+    /// Byte range in the first note.
+    pub a_bytes: Range<usize>,
+    /// Block index in the second note.
+    pub b_block: u32,
+    /// Byte range in the second note.
+    pub b_bytes: Range<usize>,
+    /// Cosine of the two blocks.
+    pub score: f32,
+}
+
+/// Builds a [`SimilarityIndex`] a few rows at a time, so a single-threaded app can run it
+/// from idle frames. The nearest-neighbour scan is the cost: 4 ms a row at 20,000 notes.
+#[derive(Debug)]
+pub struct SimilarityBuilder {
+    cfg: SimilarConfig,
+    nodes: Vec<NodeId>,
+    keys: Vec<NoteKey>,
+    raw: Int8Matrix,
+    centred: Int8Matrix,
+    blocks: Int8Matrix,
+    block_meta: Vec<(u32, Range<usize>)>,
+    block_span: Vec<Range<u32>>,
+    centring: Centring,
+    knn: Vec<Vec<(u32, f32)>>,
+    cursor: usize,
+}
+
+impl SimilarityBuilder {
+    /// Starts a build over `notes` (each with its node), vectors of length `dim`.
+    #[must_use]
+    pub fn new(notes: Vec<(NodeId, EmbeddedNote)>, dim: usize, cfg: SimilarConfig) -> Self {
+        let usable: Vec<bool> = notes
+            .iter()
+            .map(|(_, n)| {
+                n.vector.len() == dim
+                    && !cfg.ignore_folders.iter().any(|f| n.key.path().is_within(f))
+            })
+            .collect();
+        let vecs: Vec<&[f32]> = notes
+            .iter()
+            .zip(&usable)
+            .filter(|(_, u)| **u)
+            .map(|((_, n), _)| n.vector.as_slice())
+            .collect();
+        let centring = Centring::fit(&vecs, dim, cfg.pcs_removed, cfg.seed);
+        let mut raw = Int8Matrix::new(dim);
+        let mut centred = Int8Matrix::new(dim);
+        let mut blocks = Int8Matrix::new(dim);
+        let mut block_meta = Vec::new();
+        let mut block_span = Vec::with_capacity(notes.len());
+        let mut nodes = Vec::with_capacity(notes.len());
+        let mut keys = Vec::with_capacity(notes.len());
+        for ((node, n), ok) in notes.into_iter().zip(usable) {
+            nodes.push(node);
+            keys.push(n.key.clone());
+            if ok {
+                raw.push(&n.vector);
+                match centring.apply(&n.vector) {
+                    Some(c) => centred.push(&c),
+                    None => centred.push(&[]),
+                };
+            } else {
+                raw.push(&[]);
+                centred.push(&[]);
+            }
+            let start = u32::try_from(block_meta.len()).unwrap_or(u32::MAX);
+            for b in n.blocks {
+                blocks.push_raw(&b.row, b.scale);
+                block_meta.push((b.block, b.bytes));
+            }
+            block_span.push(start..u32::try_from(block_meta.len()).unwrap_or(u32::MAX));
+        }
+        let knn = vec![Vec::new(); nodes.len()];
+        Self {
+            cfg,
+            nodes,
+            keys,
+            raw,
+            centred,
+            blocks,
+            block_meta,
+            block_span,
+            centring,
+            knn,
+            cursor: 0,
+        }
+    }
+
+    /// Finds the neighbours of the next `rows` notes. Call again until it returns
+    /// [`Progress::Done`], then [`finish`].
+    pub fn step(&mut self, rows: usize) -> Progress {
+        let total = self.nodes.len();
+        let mut done = self.cursor;
+        let mut work = 0;
+        while done < total && work < rows {
+            if self.centred.has(done) {
+                let list = self.centred.top_k(done, self.cfg.k);
+                if let Some(slot) = self.knn.get_mut(done) {
+                    *slot = list;
+                }
+                work += 1;
+            }
+            done += 1;
+        }
+        self.cursor = done;
+        if done >= total {
+            Progress::Done
+        } else {
+            Progress::More { done, total }
+        }
+    }
+
+    /// Runs every remaining step.
+    #[must_use]
+    pub fn run(mut self) -> SimilarityIndex {
+        while self.step(256) != Progress::Done {}
+        self.finish()
+    }
+
+    /// Runs every remaining step, then picks edges that are not in `skip`.
+    #[must_use]
+    pub fn run_skipping(mut self, skip: &dyn Fn(NodeId, NodeId) -> bool) -> SimilarityIndex {
+        while self.step(256) != Progress::Done {}
+        self.finish_skipping(skip)
+    }
+
+    /// Picks the edges from the neighbour lists found so far.
+    #[must_use]
+    pub fn finish(self) -> SimilarityIndex {
+        self.finish_skipping(&|_, _| false)
+    }
+
+    /// Like [`finish`](Self::finish), but pairs for which `skip` is true (dismissed ones) never
+    /// take one of a note's edge slots.
+    #[must_use]
+    pub fn finish_skipping(self, skip: &dyn Fn(NodeId, NodeId) -> bool) -> SimilarityIndex {
+        let n = self.nodes.len();
+        let r: Vec<f32> = self
+            .knn
+            .iter()
+            .map(|l| {
+                if l.is_empty() {
+                    0.0
+                } else {
+                    l.iter().map(|(_, s)| *s).sum::<f32>() / l.len() as f32
+                }
+            })
+            .collect();
+        let mut candidates: Vec<(usize, usize, f32, f32)> = Vec::new();
+        for (i, list) in self.knn.iter().enumerate() {
+            for (j, c) in list {
+                let j = *j as usize;
+                if j <= i {
+                    continue;
+                }
+                let mutual = self
+                    .knn
+                    .get(j)
+                    .is_some_and(|l| l.iter().any(|(x, _)| *x as usize == i));
+                let csls =
+                    2.0 * c - r.get(i).copied().unwrap_or(0.0) - r.get(j).copied().unwrap_or(0.0);
+                let cosine = self.raw.cos(i, j);
+                let hidden = match (self.nodes.get(i), self.nodes.get(j)) {
+                    (Some(a), Some(b)) => skip(*a, *b),
+                    _ => true,
+                };
+                if mutual && csls > 0.0 && cosine >= self.cfg.min_cosine && !hidden {
+                    candidates.push((i, j, cosine, csls));
+                }
+            }
+        }
+        candidates.sort_by(|x, y| y.3.total_cmp(&x.3).then(x.0.cmp(&y.0)).then(x.1.cmp(&y.1)));
+        let mut used = vec![0_usize; n];
+        let mut edges = Vec::new();
+        for (i, j, cosine, csls) in candidates {
+            let (ui, uj) = (
+                used.get(i).copied().unwrap_or(0),
+                used.get(j).copied().unwrap_or(0),
+            );
+            if ui >= self.cfg.per_note_cap || uj >= self.cfg.per_note_cap {
+                continue;
+            }
+            if let Some(u) = used.get_mut(i) {
+                *u += 1;
+            }
+            if let Some(u) = used.get_mut(j) {
+                *u += 1;
+            }
+            if let (Some(a), Some(b)) = (self.nodes.get(i), self.nodes.get(j)) {
+                edges.push(SimilarPair {
+                    a: *a.min(b),
+                    b: *a.max(b),
+                    cosine,
+                    csls,
+                });
+            }
+        }
+        let node_row = self
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (*n, i))
+            .collect();
+        SimilarityIndex {
+            nodes: self.nodes,
+            keys: self.keys,
+            node_row,
+            raw: self.raw,
+            centred: self.centred,
+            blocks: self.blocks,
+            block_meta: self.block_meta,
+            block_span: self.block_span,
+            centring: self.centring,
+            knn: self.knn,
+            r,
+            edges,
+        }
+    }
+}
+
+/// The result of the similarity step: the edges, and what is needed to rank, explain and
+/// re-query them.
+#[derive(Debug, Clone)]
+pub struct SimilarityIndex {
+    nodes: Vec<NodeId>,
+    keys: Vec<NoteKey>,
+    node_row: HashMap<NodeId, usize>,
+    raw: Int8Matrix,
+    centred: Int8Matrix,
+    blocks: Int8Matrix,
+    block_meta: Vec<(u32, Range<usize>)>,
+    block_span: Vec<Range<u32>>,
+    centring: Centring,
+    knn: Vec<Vec<(u32, f32)>>,
+    r: Vec<f32>,
+    edges: Vec<SimilarPair>,
+}
+
+impl SimilarityIndex {
+    /// Builds everything in one go.
+    #[must_use]
+    pub fn build(notes: Vec<(NodeId, EmbeddedNote)>, dim: usize, cfg: SimilarConfig) -> Self {
+        SimilarityBuilder::new(notes, dim, cfg).run()
+    }
+
+    /// The edges that passed every rule.
+    #[must_use]
+    pub fn pairs(&self) -> &[SimilarPair] {
+        &self.edges
+    }
+
+    /// The centring that was fitted.
+    #[must_use]
+    pub fn centring(&self) -> &Centring {
+        &self.centring
+    }
+
+    /// Notes that took part (had a vector and were not in an ignored folder).
+    #[must_use]
+    pub fn indexed_notes(&self) -> usize {
+        (0..self.nodes.len())
+            .filter(|i| self.centred.has(*i))
+            .count()
+    }
+
+    fn row(&self, n: NodeId) -> Option<usize> {
+        self.node_row.get(&n).copied()
+    }
+
+    /// The score of a pair under a ranking mode. `None` if either note has no vector.
+    #[must_use]
+    pub fn score(&self, a: NodeId, b: NodeId, mode: RankMode) -> Option<f32> {
+        let (i, j) = (self.row(a)?, self.row(b)?);
+        if !self.centred.has(i) || !self.centred.has(j) {
+            return None;
+        }
+        Some(match mode {
+            RankMode::Raw => self.raw.cos(i, j),
+            RankMode::Centred => self.centred.cos(i, j),
+            RankMode::Csls => {
+                2.0 * self.centred.cos(i, j)
+                    - self.r.get(i).copied().unwrap_or(0.0)
+                    - self.r.get(j).copied().unwrap_or(0.0)
+            }
+        })
+    }
+
+    /// Every other note ranked against `node`, best first, at most `limit`. This scans all
+    /// notes; use it for evals and one-off lookups, not per frame.
+    #[must_use]
+    pub fn rank(&self, node: NodeId, mode: RankMode, limit: usize) -> Vec<(NodeId, f32)> {
+        let Some(i) = self.row(node) else {
+            return Vec::new();
+        };
+        let mut out: Vec<(NodeId, f32)> = (0..self.nodes.len())
+            .filter(|j| *j != i)
+            .filter_map(|j| {
+                let other = *self.nodes.get(j)?;
+                Some((other, self.score(node, other, mode)?))
+            })
+            .collect();
+        out.sort_by(|x, y| y.1.total_cmp(&x.1).then(x.0.cmp(&y.0)));
+        out.truncate(limit);
+        out
+    }
+
+    /// The nearest neighbours found for `node` (centred cosine), best first.
+    #[must_use]
+    pub fn neighbours(&self, node: NodeId) -> Vec<(NodeId, f32)> {
+        self.row(node)
+            .and_then(|i| self.knn.get(i))
+            .map_or_else(Vec::new, |l| {
+                l.iter()
+                    .filter_map(|(j, c)| Some((*self.nodes.get(*j as usize)?, *c)))
+                    .collect()
+            })
+    }
+
+    /// The best matching blocks of two notes: the "why" behind a similar edge.
+    #[must_use]
+    pub fn passage_pair(&self, a: NodeId, b: NodeId) -> Option<PassagePair> {
+        let (ra, rb) = (self.row(a)?, self.row(b)?);
+        let (sa, sb) = (self.block_span.get(ra)?, self.block_span.get(rb)?);
+        let mut best: Option<(u32, u32, f32)> = None;
+        for x in sa.clone() {
+            for y in sb.clone() {
+                let c = self.blocks.cos(x as usize, y as usize);
+                if best.is_none_or(|(_, _, s)| c > s) {
+                    best = Some((x, y, c));
+                }
+            }
+        }
+        let (x, y, score) = best?;
+        let (ba, bytes_a) = self.block_meta.get(x as usize)?;
+        let (bb, bytes_b) = self.block_meta.get(y as usize)?;
+        Some(PassagePair {
+            a_block: *ba,
+            a_bytes: bytes_a.clone(),
+            b_block: *bb,
+            b_bytes: bytes_b.clone(),
+            score,
+        })
+    }
+
+    /// The key of the note on row `node`.
+    #[must_use]
+    pub fn key_of(&self, node: NodeId) -> Option<&NoteKey> {
+        self.row(node).and_then(|i| self.keys.get(i))
+    }
+
+    /// Hubness of the neighbour lists and of the kept edges.
+    #[must_use]
+    pub fn hubness(&self) -> HubStats {
+        let n = self.nodes.len();
+        let mut occurrence = vec![0.0_f64; n];
+        for l in &self.knn {
+            for (j, _) in l {
+                if let Some(o) = occurrence.get_mut(*j as usize) {
+                    *o += 1.0;
+                }
+            }
+        }
+        let skewness = skewness(&occurrence);
+        let mut degree = vec![0_usize; n];
+        for e in &self.edges {
+            for node in [e.a, e.b] {
+                if let Some(d) = self.row(node).and_then(|i| degree.get_mut(i)) {
+                    *d += 1;
+                }
+            }
+        }
+        let total: usize = degree.iter().sum();
+        let mut sorted = degree.clone();
+        sorted.sort_unstable_by(|a, b| b.cmp(a));
+        let top = (n / 100).max(1);
+        let top_sum: usize = sorted.iter().take(top).sum();
+        HubStats {
+            skewness,
+            top_percent_edge_share: if total == 0 {
+                0.0
+            } else {
+                top_sum as f64 / total as f64
+            },
+            max_degree: sorted.first().copied().unwrap_or(0),
+        }
+    }
+
+    /// Writes the similar edges into the graph, without evidence (it is found on demand).
+    pub fn add_edges(
+        &self,
+        data: &mut GraphData,
+        now: i64,
+        basis_of: &dyn Fn(NodeId, NodeId) -> String,
+    ) {
+        for p in &self.edges {
+            let (Some(ka), Some(kb)) = (
+                data.node(p.a).and_then(|n| n.note()).map(|n| n.key.clone()),
+                data.node(p.b).and_then(|n| n.note()).map(|n| n.key.clone()),
+            ) else {
+                continue;
+            };
+            let id = EdgeId::derive(EdgeType::SimilarTo, ka.as_str(), kb.as_str(), "");
+            let mut e = Edge::new(EdgeType::SimilarTo, p.a, p.b, Origin::Computed, id);
+            e.weight = Weight::new(p.cosine);
+            e.at = now;
+            e.basis = basis_of(p.a, p.b);
+            e.similarity = Some(Similarity {
+                cosine: p.cosine,
+                csls: p.csls,
+                mutual: true,
+            });
+            data.add_edge(e);
+        }
+    }
+}
+
+/// How unevenly notes appear in each other's neighbour lists.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct HubStats {
+    /// Skewness of how often each note appears in neighbour lists (k-occurrence). Near 0 is even;
+    /// large and positive means a few hubs.
+    pub skewness: f64,
+    /// Share of similar edges that touch the busiest 1 % of notes.
+    pub top_percent_edge_share: f64,
+    /// Most similar edges on one note.
+    pub max_degree: usize,
+}
+
+fn skewness(xs: &[f64]) -> f64 {
+    let n = xs.len() as f64;
+    if n < 3.0 {
+        return 0.0;
+    }
+    let mean = xs.iter().sum::<f64>() / n;
+    let m2 = xs.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / n;
+    let m3 = xs.iter().map(|x| (x - mean).powi(3)).sum::<f64>() / n;
+    if m2 <= f64::EPSILON {
+        0.0
+    } else {
+        m3 / m2.powf(1.5)
+    }
+}
+
+/// The quote for a passage: the start of the block, at most `max_chars` characters, cut at a
+/// word boundary, as an anchor in `text`. The text is verbatim, so it always grounds.
+#[must_use]
+pub fn passage_evidence(
+    key: &NoteKey,
+    text: &str,
+    bytes: &Range<usize>,
+    block: u32,
+    max_chars: usize,
+) -> Option<Evidence> {
+    let block_text = text.get(bytes.clone())?;
+    let start_char = text.get(..bytes.start)?.chars().count();
+    let mut len = block_text.chars().count();
+    if len > max_chars {
+        let cut: String = block_text.chars().take(max_chars).collect();
+        let at = cut.rfind(char::is_whitespace).unwrap_or(cut.len());
+        len = cut
+            .get(..at)
+            .map_or(max_chars, |s| s.chars().count())
+            .max(1);
+    }
+    let anchor = Anchor::from_range(text, start_char, start_char + len);
+    (!anchor.exact.trim().is_empty()).then(|| Evidence {
+        note: key.clone(),
+        block,
+        anchor,
+    })
+}
