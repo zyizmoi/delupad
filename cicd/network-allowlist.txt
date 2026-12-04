@@ -17,6 +17,9 @@ ai-gateway.vercel.sh
 generativelanguage.googleapis.com
 api.deepseek.com
 
+# Speech to text over the user's own Groq key (only when they add the key and pick Groq for voice notes)
+api.groq.com
+
 # ChatGPT sign-in (only when the user signs in)
 auth.openai.com
 
