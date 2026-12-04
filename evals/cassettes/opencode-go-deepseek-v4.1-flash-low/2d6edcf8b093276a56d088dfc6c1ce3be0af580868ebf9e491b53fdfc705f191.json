@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "2d6edcf8b093276a56d088dfc6c1ce3be0af580868ebf9e491b53fdfc705f191",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"sub-10\",\"body\":\"Happier staff at equal output is a benefit, but \\\"good for every company\\\" needs the costs to stay flat too: shift coverage, scheduling, client-facing roles, and overheads. What would a company where this fails look like?\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"assumption\",\"question_for_author\":\"\",\"quote\":\"plainly good for every company, since staff are happier and produce the same output\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Equal output alone doesn't cover every firm\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 140,
+    "cache_read": 1024,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 288,
+    "reasoning": 152,
+    "reported_cost": null
+  }
+}

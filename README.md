@@ -60,6 +60,8 @@ Run these from the repo root. [just](https://just.systems) runs them (`brew inst
 | `just web-release` | Release web build in `target/web-release` | `scripts/web-build.sh` |
 | `just android` | Debug APK on an emulator: builds, boots `AVD` (default `delu_phone`) if no device is attached, installs, launches `app.delu.pad` and follows its logcat. `ATTACH_ORCA=1` also runs `orca emulator attach` | `scripts/android-dev.sh` |
 | `just apk` | Debug APK only, into `target/android/delu-pad-debug.apk` | `scripts/android-build.sh` |
+| `just proxy` | Dev proxy for live AI in the web build, on `http://127.0.0.1:8830`; reads the `delu-pad-dev` keychain key. Flags pass through: `just proxy --allow-port 8791` | `scripts/dev-proxy` |
+| `just web-ai` | Dev proxy plus the web dev build together; prints `http://127.0.0.1:8791/?debug&ai=proxy`, which preselects "OpenCode Go via dev proxy". Reuses a proxy already running, stops its own on exit. `PORT`, `PROXY_PORT`, `WATCH=0` | `scripts/web-ai.sh` |
 | `just fake-llm` | Fake LLM server on `http://127.0.0.1:8819` (`just fake-llm --port 8820` to change it) | `scripts/fake-llm-server.py` |
 | `just keys` | Dev API keys in the Keychain: `just keys set anthropic`, `list`, `rm` (see [API keys](#api-keys-for-development)) | `scripts/keys.sh` |
 | `just ci` | The CI: the DAG in `cicd/ci.yaml`, run with Dagu | `scripts/ci-local.sh` |
@@ -67,6 +69,7 @@ Run these from the repo root. [just](https://just.systems) runs them (`brew inst
 | `just ci-ui` | Dagu's web UI for the DAGs, on `http://127.0.0.1:8099` | `dagu server` ([cicd/README.md](cicd/README.md)) |
 | `?debug` | Web URL flag: development options, the local fake provider and, with `scripts/dev-proxy`, the dev-key providers | web page |
 | `?input=touch` | Web URL flag: forces touch input (`?input=pointer` forces the mouse), for testing | web page |
+| `?ai=proxy` | Web URL flag, dev build with `?debug`: preselects "OpenCode Go via dev proxy" (`just web-ai` prints the address) | web page |
 | `?lib=<name>` | Web URL flag: opens the library bundled as `libraries/<name>.qmdb` (default `delu`) | web page |
 | `?demo=mobile` | Web URL flag: the phone and tablet components instead of the app | web page |
 
@@ -88,6 +91,7 @@ cargo run -p delu-evals -- --client live --provider anthropic --model claude-hai
 cargo run -p delu-evals -- --client live --provider anthropic --model claude-haiku-5-5 \
     --replay evals/cassettes/haiku                         # offline and free, no key needed
 
+just proxy / just web-ai           # the same through just; web-ai also serves the page
 scripts/dev-proxy                  # web build: http://127.0.0.1:8830, adds the key to /anthropic, /openai, ...
 ```
 

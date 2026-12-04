@@ -4,7 +4,7 @@
 //! A file counts as named when its file name appears in any tracked text file outside
 //! docs/screenshots and vendor/. A whole series that a doc describes with a pattern is listed in
 //! `screenshots.allow_globs` of cicd/budgets.json (one `*` per pattern), so each series is
-//! reviewed by name.
+//! reviewed by name. A doc that names a whole sub-folder ("docs/screenshots/motion/") names every file in it.
 
 use crate::util::{self, Report};
 use anyhow::{Context, Result};
@@ -45,7 +45,11 @@ pub fn run() -> Result<()> {
     for f in files.iter().filter(|f| f.starts_with(DIR)) {
         count += 1;
         let name = &f[DIR.len()..];
-        if !corpus.contains(name) && !globs.iter().any(|g| glob_matches(g, name)) {
+        // A doc that names a whole folder ("docs/screenshots/motion/") names every file in it.
+        let folder_named = name
+            .rsplit_once('/')
+            .is_some_and(|(dir, _)| corpus.contains(&format!("{DIR}{dir}/")));
+        if !corpus.contains(name) && !folder_named && !globs.iter().any(|g| glob_matches(g, name)) {
             report.bad(format!(
                 "{f} is named by no tracked doc: embed or name it in a doc, delete it, or list its series in screenshots.allow_globs of cicd/budgets.json"
             ));

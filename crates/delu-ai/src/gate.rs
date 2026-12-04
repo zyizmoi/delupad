@@ -1,7 +1,7 @@
 //! The gate in front of reader runs (research-tokens-evals section B).
 //!
 //! A [`Gate`] decides, for one settled block, whether an automatic run is worth its cost and
-//! the author's attention, and which kinds and tier to ask for. It is pure and synchronous. A
+//! the author's attention, and which kinds to ask for. It is pure and synchronous. A
 //! remote decision model (see [`JevGate`](crate::JevGate)) is asked by the host loop, and its
 //! answer is handed to the gate as [`RemoteSignals`]. Gates fail open: with no signal they say
 //! "run". The author's manual "Check me" never reaches a gate.
@@ -12,21 +12,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{BlockId, NoteId};
 use crate::schema::Kind;
-
-/// Which model tier a run should use. Cache prefixes differ per model, so a session picks one
-/// tier and switches only on an explicit "deep" request.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum Tier {
-    /// The cheap default model.
-    #[default]
-    Cheap,
-    /// The stronger model, for fallacy, steelman and contradiction work.
-    Strong,
-}
 
 /// Why a gate said run or skip (shown in the usage view).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -91,10 +76,8 @@ pub struct RemoteSignals {
     pub overgeneralisation: f32,
     /// An opposing view is worth stating.
     pub opposing_view: f32,
-    /// It likely contradicts an earlier note.
-    pub contradicts_earlier: f32,
-    /// The model's own pick of tier: probability that a strong model is warranted.
-    pub strong: f32,
+    /// It uses a word, number or unit a reader could take two ways, in a way that changes the claim.
+    pub ambiguous_term: f32,
 }
 
 /// What a gate sees about one block.
@@ -123,19 +106,16 @@ pub struct GateDecision {
     pub run: bool,
     /// Kinds to ask for (a subset of the enabled kinds).
     pub kinds: Vec<Kind>,
-    /// Model tier.
-    pub tier: Tier,
     /// Why.
     pub reason: GateReason,
 }
 
 impl GateDecision {
-    /// Run with these kinds on the cheap tier.
+    /// Run with these kinds.
     pub fn run(kinds: Vec<Kind>) -> Self {
         Self {
             run: true,
             kinds,
-            tier: Tier::Cheap,
             reason: GateReason::Pass,
         }
     }
@@ -145,7 +125,6 @@ impl GateDecision {
         Self {
             run: false,
             kinds: Vec::new(),
-            tier: Tier::Cheap,
             reason,
         }
     }
@@ -164,6 +143,65 @@ pub fn allowed_kinds(input: &GateInput<'_>) -> Vec<Kind> {
         .iter()
         .copied()
         .filter(|k| !input.muted_kinds.contains(k))
+        .collect()
+}
+
+/// Asks for `contradiction` whatever the gate said, once local retrieval found an earlier note
+/// strongly related to the block. The decision model cannot see earlier notes, so it cannot
+/// notice a contradiction with one; when it skips a paragraph (or passes it for other kinds) the
+/// host calls this with its verdict. A skip for another reason (a trivial or unchanged block, or
+/// every kind muted) stands, and so does one when `contradiction` is not enabled or is muted.
+///
+/// ```
+/// use delu_ai::{GateDecision, GateReason, Kind, with_related_contradiction};
+/// let skip = GateDecision::skip(GateReason::RemoteSkip);
+/// let d = with_related_contradiction(skip, Kind::ALL, &[]);
+/// assert!(d.run && d.kinds == vec![Kind::Contradiction]);
+/// let pass = GateDecision::run(vec![Kind::Fallacy]);
+/// let d = with_related_contradiction(pass, Kind::ALL, &[]);
+/// assert_eq!(d.kinds, vec![Kind::Fallacy, Kind::Contradiction]);
+/// let trivial = GateDecision::skip(GateReason::Trivial);
+/// assert!(!with_related_contradiction(trivial, Kind::ALL, &[]).run);
+/// let muted = GateDecision::skip(GateReason::RemoteSkip);
+/// assert!(!with_related_contradiction(muted, Kind::ALL, &[Kind::Contradiction]).run);
+/// ```
+pub fn with_related_contradiction(
+    mut decision: GateDecision,
+    enabled: &[Kind],
+    muted: &[Kind],
+) -> GateDecision {
+    if !enabled.contains(&Kind::Contradiction) || muted.contains(&Kind::Contradiction) {
+        return decision;
+    }
+    match decision.reason {
+        GateReason::Pass if !decision.kinds.contains(&Kind::Contradiction) => {
+            // Keep the order of `enabled`, as the prompt lists kinds in it.
+            decision.kinds = enabled
+                .iter()
+                .copied()
+                .filter(|k| *k == Kind::Contradiction || decision.kinds.contains(k))
+                .collect();
+        }
+        GateReason::RemoteSkip => decision = GateDecision::run(vec![Kind::Contradiction]),
+        _ => {}
+    }
+    decision
+}
+
+/// The kinds an automatic run may ask for: `kinds` without `steelman`. The strongest opposing
+/// view is for Check me and Argue back only (owner decision, 4 Dec 2026); every automatic path
+/// goes through this, so a gate cannot bring it back.
+///
+/// ```
+/// use delu_ai::{Kind, automatic_kinds};
+/// assert!(!automatic_kinds(Kind::ALL).contains(&Kind::Steelman));
+/// assert_eq!(automatic_kinds(Kind::ALL).len(), Kind::ALL.len() - 1);
+/// ```
+pub fn automatic_kinds(kinds: &[Kind]) -> Vec<Kind> {
+    kinds
+        .iter()
+        .copied()
+        .filter(|k| *k != Kind::Steelman)
         .collect()
 }
 
@@ -241,7 +279,7 @@ mod tests {
         let d = HeuristicGate.decide(&input(&n, &b, TEXT));
         assert!(d.run);
         assert_eq!(d.kinds, Kind::ALL.to_vec());
-        assert_eq!((d.tier, d.reason), (Tier::Cheap, GateReason::Pass));
+        assert_eq!(d.reason, GateReason::Pass);
     }
 
     #[test]
@@ -308,7 +346,5 @@ mod tests {
     #[test]
     fn display_reasons_and_tier_order() {
         assert_eq!(GateReason::Trivial.to_string(), "trivial block");
-        assert!(Tier::Cheap < Tier::Strong);
-        assert_eq!(Tier::default(), Tier::Cheap);
     }
 }

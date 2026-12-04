@@ -47,6 +47,8 @@ if [ "${1:-}" = --cycle ]; then
   exit 0
 fi
 
+# Fail fast (or AUTO_PORT=1 picks the next free port) before the build; --cycle above never binds.
+port=$("$root/scripts/port-check.sh" "$port" web-dev) || exit 1
 if [ "${WATCH:-0}" = 1 ]; then
   command -v watchexec >/dev/null || { echo "watchexec is not installed: brew install watchexec" >&2; exit 127; }
 fi

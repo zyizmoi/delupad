@@ -24,4 +24,4 @@ question                1       2    0    1     1     1       0.0%    0.0%
 evidence_gap            3       0    0    0     3     0        n/a    0.0%
 ambiguity               3       0    0    0     3     0        n/a    0.0%
 
-tokens: 92199 in (0 cached), 4218 out
+tokens: 110549 in (0 cached), 4218 out

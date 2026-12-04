@@ -19,6 +19,8 @@ use std::rc::Rc;
 use gpui::{Context, ScrollHandle, Window};
 
 use crate::app::{View, Workspace};
+#[cfg(test)]
+mod render_tests;
 use scene::{ALL_ON, Camera, Filter, Frame, ONLY_TENSIONS, PathMark, Scene};
 
 /// What the Graph view shows.
@@ -28,6 +30,67 @@ pub(crate) enum Mode {
     Tensions,
     Proposed,
     Table,
+}
+
+/// One line of a path appears this often, and the whole path takes no longer than the total.
+const REVEAL_STEP: std::time::Duration = std::time::Duration::from_millis(60);
+const REVEAL_TOTAL: std::time::Duration = std::time::Duration::from_millis(600);
+
+/// A pointer on a note fades the others to a faint ink over `--dur-micro`, and back when it leaves.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct HoverFade {
+    /// The note now under the pointer.
+    pub(crate) on: Option<u32>,
+    /// The note the fade is about (the last one hovered, while it fades back).
+    shown: Option<u32>,
+    /// The fade when it last changed direction, and when.
+    from: f32,
+    at: Option<web_time::Instant>,
+}
+
+impl HoverFade {
+    /// How far the others have faded: 0 (full ink) to 1.
+    pub(crate) fn level(&self) -> f32 {
+        let Some(at) = self.at else {
+            return if self.on.is_some() { 1. } else { 0. };
+        };
+        let e = crate::design::motion::ease_out(
+            crate::design::motion::since(at).as_secs_f32()
+                / crate::design::motion::MICRO.as_secs_f32(),
+        );
+        let to = if self.on.is_some() { 1. } else { 0. };
+        self.from + (to - self.from) * e
+    }
+
+    /// Mid-fade: another frame is due.
+    pub(crate) fn moving(&self) -> bool {
+        self.at
+            .is_some_and(|at| crate::design::motion::since(at) < crate::design::motion::MICRO)
+    }
+
+    /// The note the fade is about, while there is a fade to show.
+    pub(crate) fn node(&self) -> Option<u32> {
+        if self.on.is_some() || self.level() > 0. {
+            self.on.or(self.shown)
+        } else {
+            None
+        }
+    }
+
+    /// The pointer is on `node` (or on none). Returns whether it changed. At the Reduced level
+    /// the fade is at once.
+    pub(crate) fn set(&mut self, node: Option<u32>) -> bool {
+        if node == self.on {
+            return false;
+        }
+        self.from = self.level();
+        self.on = node;
+        if node.is_some() {
+            self.shown = node;
+        }
+        self.at = Some(web_time::Instant::now());
+        true
+    }
 }
 
 /// Where a path is being made.
@@ -41,6 +104,8 @@ pub(crate) struct PathState {
     pub(crate) avoid: Vec<String>,
     /// Which route of the alternatives is shown.
     pub(crate) route: usize,
+    /// The route being drawn, from start to end, one line after another: which route and since when.
+    pub(crate) reveal: std::cell::Cell<Option<(u64, web_time::Instant)>>,
 }
 
 /// A Confirm result waiting on the toast with Undo.
@@ -72,7 +137,13 @@ pub(crate) struct GraphUi {
     pub(crate) sort: (usize, bool),
     pub(crate) peek: Option<u32>,
     pub(crate) hover_edge: Option<u32>,
+    /// The note under the pointer, and the fade of the others (design/motion.md, "Graph": hover).
+    pub(crate) hover: HoverFade,
+    /// A path is being drawn: the canvas asks for frames until it is whole.
+    pub(crate) revealing: std::cell::Cell<bool>,
     pub(crate) toast: Option<UndoToast>,
+    /// The relation just confirmed and when: its line is drawn in over `--dur-medium`.
+    pub(crate) drawn: Option<(delu_graph::EdgeId, web_time::Instant)>,
     pub(crate) local_opened: u8,
     pub(crate) find: String,
     // canvas plumbing
@@ -89,6 +160,10 @@ pub(crate) struct GraphUi {
     pub(crate) dirty: bool,
     /// The user panned or zoomed: a new layout no longer refits the view.
     pub(crate) touched: bool,
+    /// A note was picked on the canvas: a phone shows its sheet only then.
+    pub(crate) picked: bool,
+    /// The phone's filter sheet is open (design/ideas/phone-graph-filters.png).
+    pub(crate) filters: bool,
 }
 
 impl Default for GraphUi {
@@ -109,7 +184,10 @@ impl Default for GraphUi {
             sort: (1, false),
             peek: None,
             hover_edge: None,
+            hover: HoverFade::default(),
+            revealing: std::cell::Cell::new(false),
             toast: None,
+            drawn: None,
             local_opened: 0,
             find: String::new(),
             scene: None,
@@ -123,6 +201,8 @@ impl Default for GraphUi {
             fit_next: false,
             dirty: false,
             touched: false,
+            picked: false,
+            filters: false,
         }
     }
 }
@@ -165,6 +245,7 @@ impl Workspace {
         }
         self.gx.cam.set(None);
         self.gx.touched = false;
+        self.gx.picked = false;
         self.gx.fit_next = false;
         self.gx.card = 0;
         self.graph.update(cx, |g, cx| {
@@ -206,7 +287,9 @@ impl Workspace {
                 return self.gx.scene.clone();
             };
             let areas = g.areas();
-            let s = Scene::build(data, g.positions(), &areas, |k| g.area_of(k));
+            // a layout that moved the notes settles them from where they were (design/motion.md, "Graph")
+            let s = Scene::build(data, g.positions(), &areas, |k| g.area_of(k))
+                .settle_from(self.gx.scene.as_deref());
             self.gx.scene = Some(Rc::new(s));
             self.gx.dirty = false;
         }
@@ -233,6 +316,7 @@ impl Workspace {
             ps.to = Some(p.clone());
             ps.picking = false;
         }
+        self.gx.picked = path.is_some();
         self.gx.selected = path;
         self.gx.peek = None;
         cx.notify();
@@ -261,6 +345,29 @@ impl Workspace {
                 (e.a == w[0] && e.b == w[1]) || (e.a == w[1] && e.b == w[0])
             }) {
                 m.edges.push(*e);
+            }
+        }
+        // drawn from the start note to the end note, one line after another, 600 ms at most
+        // (design/motion.md, "Graph": path reveal); every line at once at the Reduced level
+        if crate::design::motion::full() && !m.edges.is_empty() {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::hash::DefaultHasher::new();
+            (from, to, ps.route, &ps.avoid).hash(&mut h);
+            let key = h.finish();
+            let at = match ps.reveal.get() {
+                Some((k, at)) if k == key => at,
+                _ => {
+                    let now = web_time::Instant::now();
+                    ps.reveal.set(Some((key, now)));
+                    now
+                }
+            };
+            let per = (REVEAL_TOTAL / m.edges.len() as u32).min(REVEAL_STEP);
+            let shown = (at.elapsed().as_millis() / per.as_millis().max(1)) as usize;
+            if shown < m.edges.len() {
+                self.gx.revealing.set(true);
+                m.edges.truncate(shown);
+                m.nodes.truncate(shown + 1);
             }
         }
         Some(m)
@@ -365,6 +472,16 @@ impl Workspace {
     }
 
     /// Cmd+Shift+C.
+    /// Shows the Connections of the open note: the panel beside it, or the Graph centred on it when no note is open.
+    pub(crate) fn gx_show_connections(&mut self, cx: &mut Context<Self>) {
+        if self.current.is_some() && self.view == View::Doc {
+            self.gx.panel = true;
+            cx.notify();
+        } else {
+            self.gx_open(Mode::Graph, cx);
+        }
+    }
+
     pub(crate) fn gx_toggle_panel(&mut self, cx: &mut Context<Self>) {
         self.gx.panel = !self.gx.panel;
         cx.notify();

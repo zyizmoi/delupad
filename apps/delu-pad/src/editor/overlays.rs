@@ -430,33 +430,58 @@ impl Editor {
             }
             return out;
         }
-        let menu_el = match self.menu.clone() {
-            Some(Menu::Ctx { pos, kind, sub }) => self.ctx_menu(pos, kind, sub, cx),
-            Some(Menu::OrderedNumber {
-                block,
-                pos,
-                edit,
-                depth,
-            }) => self.ordered_number_menu(block, pos, edit, depth, cx),
-            Some(Menu::Block { block, sub }) => self.block_menu(block, sub, cx),
-            Some(Menu::Link {
-                block,
-                range,
-                only_link,
-            }) => self.link_panel(block, range, only_link, window, cx),
-            Some(Menu::Equation { block, offset }) => {
-                self.equation_editor(block, offset, window, cx)
+        // a menu that just closed is built once more from what it was and fades out over `--dur-exit`
+        // (design/motion.md, "Slash menu and menus"); it takes no input on the way
+        let leaving =
+            crate::design::motion::presence("ed-menu", 0, self.menu.is_some(), window).leaving();
+        if self.menu.is_some() {
+            if self.menu_last != self.menu {
+                self.menu_last = self.menu.clone();
             }
-            Some(Menu::Lang { block, selected }) => self.lang_menu(block, selected, window, cx),
-            Some(Menu::Emoji { target, selected }) => {
-                self.emoji_picker(target, selected, window, cx)
-            }
-            Some(Menu::Button { block, offset }) => self.button_panel(block, offset, window, cx),
-            Some(Menu::Reminder { block, offset }) => {
-                self.reminder_popover(block, offset, window, cx)
-            }
-            _ => None,
+        } else if leaving.is_none() {
+            self.menu_last = None;
+        }
+        let ghost = leaving.and_then(|p| self.menu_last.clone().map(|m| (m, p)));
+        let shown = match &ghost {
+            Some((m, _)) => Some(m.clone()),
+            None => self.menu.clone(),
         };
+        if ghost.is_some() {
+            self.menu = shown.clone();
+        }
+        let menu_el =
+            crate::design::menu::while_leaving(ghost.as_ref().map(|g| g.1), || match shown {
+                Some(Menu::Ctx { pos, kind, sub }) => self.ctx_menu(pos, kind, sub, cx),
+                Some(Menu::OrderedNumber {
+                    block,
+                    pos,
+                    edit,
+                    depth,
+                }) => self.ordered_number_menu(block, pos, edit, depth, cx),
+                Some(Menu::Block { block, sub }) => self.block_menu(block, sub, cx),
+                Some(Menu::Link {
+                    block,
+                    range,
+                    only_link,
+                }) => self.link_panel(block, range, only_link, window, cx),
+                Some(Menu::Equation { block, offset }) => {
+                    self.equation_editor(block, offset, window, cx)
+                }
+                Some(Menu::Lang { block, selected }) => self.lang_menu(block, selected, window, cx),
+                Some(Menu::Emoji { target, selected }) => {
+                    self.emoji_picker(target, selected, window, cx)
+                }
+                Some(Menu::Button { block, offset }) => {
+                    self.button_panel(block, offset, window, cx)
+                }
+                Some(Menu::Reminder { block, offset }) => {
+                    self.reminder_popover(block, offset, window, cx)
+                }
+                _ => None,
+            });
+        if ghost.is_some() {
+            self.menu = None;
+        }
         out.extend(menu_el);
         // After the handle menu: 在下方添加's panel sits on top of it.
         out.extend(self.slash_menu(window, cx));
@@ -737,6 +762,8 @@ impl Editor {
             PAD,
         );
         let mut last = usize::MAX;
+        // the whole list is showing: this is the opening, not a filter
+        let fresh = results.len() >= menus::DELU_SLASH.len();
         for (n, i) in results.iter().enumerate() {
             let kind = SLASH_ITEMS[*i].kind;
             let Some(row) = menus::delu_row(kind) else {
@@ -802,42 +829,54 @@ impl Editor {
                 }
                 _ => tile.child(row.tile),
             };
-            list = list.child(
-                div()
-                    .id(("slash", n))
-                    .flex_none()
-                    .h(px(row_h))
-                    .px(px(if touch { 10. } else { 8. }))
-                    .gap(px(if touch { 11. } else { 10. }))
-                    .flex()
-                    .items_center()
-                    .rounded(px(if touch { 8. } else { 6. }))
-                    .when(n == selected, |d| d.bg(ink(Token::Paper3)))
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(if touch { tile_w } else { 26. }))
-                            .child(tile),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(label_px))
-                            .font_weight(FontWeight(400.))
-                            .text_color(ink(Token::Ink))
-                            .child(row.label),
-                    )
-                    .child(
-                        div()
-                            .font_family(crate::theme::MONO_FONT)
-                            .font_weight(FontWeight(400.))
-                            .text_size(px(md_px))
-                            .text_color(ink(Token::Ink3))
-                            .child(row.md),
-                    )
-                    .on_mouse_move(hover_sel(n))
-                    .on_mouse_down(MouseButton::Left, run(kind)),
-            );
+            let row_el = div()
+                .id(("slash", n))
+                .flex_none()
+                .h(px(row_h))
+                .px(px(if touch { 10. } else { 8. }))
+                .gap(px(if touch { 11. } else { 10. }))
+                .flex()
+                .items_center()
+                .rounded(px(if touch { 8. } else { 6. }))
+                .when(n == selected, |d| d.bg(ink(Token::Paper3)))
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(if touch { tile_w } else { 26. }))
+                        .child(tile),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(label_px))
+                        .font_weight(FontWeight(400.))
+                        .text_color(ink(Token::Ink))
+                        .child(row.label),
+                )
+                .child(
+                    div()
+                        .font_family(crate::theme::MONO_FONT)
+                        .font_weight(FontWeight(400.))
+                        .text_size(px(md_px))
+                        .text_color(ink(Token::Ink3))
+                        .child(row.md),
+                )
+                .on_mouse_move(hover_sel(n))
+                .on_mouse_down(MouseButton::Left, run(kind));
+            // the rows fade in 4 px down, 30 ms apart, once per opening; typing only replaces them
+            // (design/motion.md, "Palette and search", "Slash menu and menus")
+            let arriving = crate::design::motion::arrive(("slash-row-arrive", n), row_el)
+                .from(0., -crate::design::motion::SHIFT_S)
+                .over(if fresh {
+                    crate::design::motion::SHORT
+                } else {
+                    std::time::Duration::ZERO
+                });
+            list = list.child(if fresh {
+                arriving.staggered(n)
+            } else {
+                arriving
+            });
         }
         if results.is_empty() {
             list = list.child(
@@ -888,6 +927,18 @@ impl Editor {
             .when(!phone, |d| {
                 d.child(footer.text_size(px(if touch { 13. } else { 12. })))
             });
+        // it drops 4 px away from its anchor as it fades in, once per opening
+        let above = !phone && beside.is_none() && vh - f32::from(anchor_bottom.y) < 240.;
+        let menu = crate::design::motion::arrive("slash-menu-arrive", menu)
+            .from(
+                0.,
+                if above {
+                    crate::design::motion::SHIFT_S
+                } else {
+                    -crate::design::motion::SHIFT_S
+                },
+            )
+            .over(crate::design::motion::SHORT);
         let el = div().relative().child(menu);
         out.push(if phone {
             // docked: its bottom edge on the top of the keyboard toolbar (or the home indicator)

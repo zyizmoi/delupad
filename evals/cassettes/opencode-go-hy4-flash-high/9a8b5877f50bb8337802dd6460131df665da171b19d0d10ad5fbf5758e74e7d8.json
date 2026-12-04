@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "9a8b5877f50bb8337802dd6460131df665da171b19d0d10ad5fbf5758e74e7d8",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"sub-06\",\"body\":\"What evidence compares laptop use with handwriting on memory and other learning outcomes?\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"evidence_gap\",\"question_for_author\": \"\", \"quote\":\"Studies show that handwriting improves memory, so students should drop their laptops.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Comparison missing\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1135,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 3053,
+    "reasoning": 2959,
+    "reported_cost": null
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "3afc6b3f2ac3542422a471322d030f2dadfc7be801ab8afd9d8650268f26ebe8",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"hard-02\",\"body\":\"\",\"confidence\":\"low\",\"fallacy_name\":\"\",\"kind\":\"question\",\"question_for_author\":\"How many regions were measured, and how many customers in the smallest one does the two-point gap rest on?\",\"quote\":\"the gap held across every region we measured\",\"severity\":\"minor\",\"sources\":[],\"title\":\"How small is the smallest region?\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1171,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 369,
+    "reasoning": 267,
+    "reported_cost": null
+  }
+}

@@ -160,8 +160,24 @@ pub struct Popover {
     inset: Option<f32>,
     sub: bool,
     keys: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    /// How far through its exit it is (`motion::presence`), while the caller still draws it after closing.
+    leaving: Option<f32>,
 }
 element!(Popover, parent);
+
+thread_local! {
+    /// While a closed menu is drawn for its exit, how far along it is; every [`Popover`] built then leaves.
+    static EXITING: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+}
+
+/// Runs `build` with every [`Popover`] it makes drawn on its way out, `progress` of the way (0 to 1),
+/// so a menu that closed can be built once more from the state it had and fade (`motion::presence`).
+pub fn while_leaving<R>(progress: Option<f32>, build: impl FnOnce() -> R) -> R {
+    let before = EXITING.replace(progress);
+    let out = build();
+    EXITING.set(before);
+    out
+}
 
 impl Popover {
     pub fn new(id: impl Into<ElementId>) -> Self {
@@ -176,7 +192,14 @@ impl Popover {
             inset: None,
             sub: false,
             keys: None,
+            leaving: EXITING.get(),
         }
+    }
+    /// The caller's state says closed but it draws the menu for its exit (`motion::presence`): it fades
+    /// out and moves back 4 px, over `--dur-exit`.
+    pub fn leaving(mut self, progress: Option<f32>) -> Self {
+        self.leaving = progress;
+        self
     }
     /// A column of menu rows, `PAD` above and below them (rows keep `PAD` from the sides), `min-w-32`.
     pub fn menu(mut self) -> Self {
@@ -319,7 +342,8 @@ impl RenderOnce for Popover {
                 super::motion::MICRO
             } else {
                 super::motion::SHORT
-            });
+            })
+            .leave_if(self.leaving);
         MenuScope {
             id: self.id,
             child: arriving.into_any_element(),

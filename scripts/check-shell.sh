@@ -1,6 +1,6 @@
 #!/bin/sh
-# shellcheck (warnings and errors) over the tracked sh and bash scripts. The zsh scripts are skipped:
-# shellcheck cannot read zsh. Needs shellcheck (brew install shellcheck).
+# Runs shellcheck (warnings and errors) over the tracked sh and bash scripts. The zsh scripts are skipped:
+# The tool cannot read zsh. Needs shellcheck (brew install shellcheck).
 set -eu
 cd "$(dirname "$0")/.."
 command -v shellcheck >/dev/null || { echo "check-shell.sh: shellcheck is not installed" >&2; exit 1; }

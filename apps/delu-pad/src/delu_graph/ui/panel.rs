@@ -100,6 +100,7 @@ impl Workspace {
         let toast = match self.graph_confirm(&card.edge, from, window, cx) {
             Ok(done) => {
                 crate::delu_face::play(crate::delu_face::Moment::Wiggle, cx);
+                self.gx.drawn = Some((done.edge.clone(), web_time::Instant::now()));
                 UndoToast {
                     text: done.toast(),
                     edge: Some(done.edge.clone()),
@@ -330,7 +331,7 @@ impl Workspace {
                     .child(
                         div()
                             .mt(px(2.))
-                            .child(icon("dl-glasses", 16., c(Token::Ink3))),
+                            .child(icon("delu-mark", 16., c(Token::Ink3))),
                     )
                     .child(
                         div()
@@ -1031,18 +1032,34 @@ impl Workspace {
                 .border_color(c(Token::Rule))
         });
         let seg_el = self.gx_list_graph(cx);
+        // on a phone the column is a sheet over the foot of the note (design/ideas/phone-connections.png)
+        let sheet = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         Some(
             div()
                 .id("gx-panel")
                 .flex()
                 .flex_col()
                 .flex_none()
-                .w(px(PANEL_W))
-                .h_full()
+                .when(!sheet, |d| {
+                    d.w(px(PANEL_W))
+                        .h_full()
+                        .border_l_1()
+                        .border_color(c(Token::Rule))
+                })
+                .when(sheet, |d| {
+                    d.absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(gpui::relative(0.62))
+                        .rounded_t(px(16.))
+                        .border_t_1()
+                        .border_color(c(Token::Rule2))
+                        .shadow(crate::design::shadow::popover())
+                        .occlude()
+                })
                 .min_h_0()
                 .bg(c(Token::Paper))
-                .border_l_1()
-                .border_color(c(Token::Rule))
                 .child(
                     div()
                         .h(px(44.))

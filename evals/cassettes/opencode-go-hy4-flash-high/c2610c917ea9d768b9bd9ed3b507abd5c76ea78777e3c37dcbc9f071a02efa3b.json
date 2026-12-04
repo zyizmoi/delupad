@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "c2610c917ea9d768b9bd9ed3b507abd5c76ea78777e3c37dcbc9f071a02efa3b",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-30\",\"body\":\"Premise: the university is famous; conclusion: every professor is famous. This distributes a whole's property to all parts, which need not hold.\",\"confidence\":\"high\",\"fallacy_name\":\"composition_division\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"The university is world famous, so every professor there must be world famous.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Fame of whole to parts\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1136,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1390,
+    "reasoning": 1275,
+    "reported_cost": null
+  }
+}

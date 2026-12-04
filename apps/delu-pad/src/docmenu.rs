@@ -46,6 +46,7 @@ enum Item {
     Download,
     CopyMd,
     Print,
+    Connections,
     Info,
     History,
     Delete,
@@ -74,7 +75,7 @@ fn items(child: bool) -> Vec<Item> {
         child,
         &[Window, Copy, Download, CopyMd, Rule],
         print,
-        &[Info, History, Rule, Delete, Rule, Shortcuts],
+        &[Connections, Info, History, Rule, Delete, Rule, Shortcuts],
     ];
     list.concat()
 }
@@ -460,10 +461,12 @@ impl Workspace {
 
     pub(crate) fn render_doc_menu(
         &self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        if !self.doc_menu {
+        // it stays drawn for its exit (design/motion.md, "Slash menu and menus")
+        let pres = crate::design::motion::presence("doc-menu", 0, self.doc_menu, window);
+        if !pres.shown() {
             return vec![];
         }
         let Some(id) = self.current.clone() else {
@@ -504,10 +507,12 @@ impl Workspace {
             })
         };
         let mut menu = Popover::new("doc-menu")
+            .leaving(pres.leaving())
             .menu()
             .keyboard(on_ws(cx, |w, cx| w.close_doc_menu(cx)))
             .w(px(MENU_W))
             .on_mouse_down_out(cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
+                // A press on the "…" button is its click's to toggle (it reads the open state at render).
                 if sub_bounds.get().is_none_or(|b| !b.contains(&ev.position)) {
                     w.close_doc_menu(cx);
                 }
@@ -741,6 +746,16 @@ impl Workspace {
                 .on_hover(hover_sub(None))
                 .on_click(cx.listener(move |w, _, window, cx| w.print_doc(&print_id, window, cx)))
                 .into_any_element(),
+                Item::Connections => {
+                    menu_item("dm-connections", "dl-graph", "Connections", false, false)
+                        .on_hover(hover_sub(None))
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.close_doc_menu(cx);
+                            w.gx.panel = true;
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                }
                 Item::Info => menu_item(
                     "dm-info",
                     "info",

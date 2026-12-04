@@ -27,12 +27,16 @@ const MIRROR_BYTES: u64 = 200_000;
 const HELD_RECHECK: Duration = Duration::from_secs(60);
 /// A pretend model latency, so "reading\u{2026}" is visible with the mock.
 const MOCK_LATENCY: Duration = Duration::from_millis(900);
+/// A pretend pace between the mock's streamed pieces.
+const MOCK_STEP: Duration = Duration::from_millis(700);
+/// The status line of a streaming run changes at most this often (Article 4).
+const PROGRESS_TICK: Duration = Duration::from_secs(1);
 /// How long the decision gate may take before the paragraph is let through.
 const DECISION_LIMIT: Duration = Duration::from_millis(4_000);
 
 impl Workspace {
     /// The open note as the mirror knows it: its path and Markdown.
-    fn reader_note(&self, cx: &gpui::App) -> Option<(String, String)> {
+    pub(crate) fn reader_note(&self, cx: &gpui::App) -> Option<(String, String)> {
         let (id, ed) = (self.current.as_ref()?, self.editor.as_ref()?);
         let e = self.entries.iter().find(|e| &e.id == id)?;
         if !e.meta.markdown || e.meta.local() || !e.meta.kind.is_doc() {
@@ -584,6 +588,7 @@ impl Workspace {
         self.reader.caret_text = None;
         self.reader.caret_block = None;
         self.reader.window_active = window.is_window_active();
+        self.voice_count_unfiled();
         self.reader_attach(window, cx);
         self.reader_sync_client(cx);
         self.reader_refresh(cx);
@@ -608,7 +613,7 @@ impl Workspace {
     }
 
     /// Makes the session run on the provider and model the settings name now. Cheap when nothing changed.
-    fn reader_sync_client(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn reader_sync_client(&mut self, cx: &mut Context<Self>) {
         let choice = crate::delu_settings::reader_choice(cx);
         if self.reader.choice.as_ref() == Some(&choice) {
             return;
@@ -854,6 +859,11 @@ impl Workspace {
         let Some(path) = self.reader.path.clone() else {
             return;
         };
+        // A run is out: the button again stops it (long work is cancellable, Article 4).
+        if let Some(stop) = self.reader.cancel.take() {
+            let _ = stop.send(());
+            return;
+        }
         // the press is answered on this frame: the pear button and Delu hop (design/motion.md, "Check me")
         self.shell.check_at.set(Some(web_time::Instant::now()));
         crate::delu_face::play(crate::delu_face::Moment::Hop, cx);
@@ -890,7 +900,11 @@ impl Workspace {
 
     /// Sends a run to the model without holding the bridge, then applies the reply. On desktop the
     /// call waits on a background thread (the first real call also starts the JS engine).
-    fn reader_start(&mut self, run: delu_reader::PendingRun, cx: &mut Context<Self>) {
+    pub(crate) fn reader_start(&mut self, run: delu_reader::PendingRun, cx: &mut Context<Self>) {
+        if run.plan().manual {
+            self.reader_start_streaming(run, cx);
+            return;
+        }
         let Some(client) = self.reader.bridge.as_ref().map(|b| b.client()) else {
             return;
         };
@@ -898,8 +912,6 @@ impl Workspace {
         let model = run.request().model.model.clone();
         let task = if run.plan().manual {
             "check_me"
-        } else if run.plan().tier == delu_ai::Tier::Strong {
-            "critique_deep"
         } else {
             "critique"
         };
@@ -929,6 +941,164 @@ impl Workspace {
         .detach();
     }
 
+    /// Check me: the reply is read as it arrives. Cards reach the margin one by one, each after the
+    /// same checks as a whole reply, and the status line says which phase the model is in. The
+    /// call ends in [`Self::reader_finish`], which adds what streaming did not show.
+    fn reader_start_streaming(&mut self, run: delu_reader::PendingRun, cx: &mut Context<Self>) {
+        use delu_ai::{CardStream, StreamEvent};
+        use futures::StreamExt;
+
+        let Some(client) = self.reader.bridge.as_ref().map(|b| b.client()) else {
+            return;
+        };
+        let model = run.request().model.model.clone();
+        let mock = self.reader.mock;
+        let (cancel, cancelled) = futures::channel::oneshot::channel::<()>();
+        self.reader.cancel = Some(cancel);
+        self.reader.status = Status::Reading;
+        self.reader.progress = Some(super::state::Progress::new(super::clock::now_ms()));
+        self.reader_refresh(cx);
+        // The status line changes at most once a second, and only while the run is out.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(PROGRESS_TICK).await;
+                let go = this.update(cx, |w, cx| w.reader_tick_progress(cx));
+                if !matches!(go, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            let t0 = super::clock::now_ms();
+            let (tx, mut rx) = futures::channel::mpsc::unbounded::<StreamEvent>();
+            let call = {
+                let r = run.clone();
+                async move {
+                    let mut sink = move |e: StreamEvent| {
+                        let _ = tx.unbounded_send(e);
+                    };
+                    r.call_stream(&*client, &mut sink).await
+                }
+            };
+            #[cfg(not(target_family = "wasm"))]
+            let call = cx.background_executor().spawn(call);
+            let outcome = {
+                let handle = async {
+                    let mut cards = CardStream::new();
+                    let (mut thought, mut wrote) = (false, false);
+                    while let Some(ev) = rx.next().await {
+                        // A pretend pace, so the phases and cards are visible with the mock.
+                        if mock {
+                            cx.background_executor().timer(MOCK_STEP).await;
+                        }
+                        match ev {
+                            StreamEvent::Reasoning { .. } if !thought => {
+                                thought = true;
+                                let _ = this.update(cx, |w, cx| w.reader_phase(true, false, cx));
+                            }
+                            StreamEvent::Text(t) => {
+                                if !wrote {
+                                    wrote = true;
+                                    let _ =
+                                        this.update(cx, |w, cx| w.reader_phase(false, true, cx));
+                                }
+                                for card in cards.push(&t) {
+                                    let _ = this.update(cx, |w, cx| w.reader_card(&run, &card, cx));
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                };
+                let both = futures::future::join(call, handle);
+                match futures::future::select(Box::pin(both), cancelled).await {
+                    futures::future::Either::Left(((result, ()), _)) => Some(result),
+                    futures::future::Either::Right(_) => None,
+                }
+            };
+            let ms = super::clock::now_ms().saturating_sub(t0);
+            match outcome {
+                Some(result) => {
+                    let _ = this.update(cx, |w, cx| {
+                        w.reader_finish(run, &model, "check_me", ms, result, cx)
+                    });
+                }
+                // The button again: dropping the call closes the connection. Whatever was shown stays.
+                None => {
+                    let _ = this.update(cx, |w, cx| w.reader_stopped(run, cx));
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The tick of a streaming run's status line. False once the run is over.
+    fn reader_tick_progress(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.reader.status != Status::Reading {
+            return false;
+        }
+        let now = super::clock::now_ms();
+        if self
+            .reader
+            .progress
+            .as_mut()
+            .is_some_and(|p| p.refresh(now))
+        {
+            cx.notify();
+        }
+        true
+    }
+
+    /// The reply moved to a new phase (Delu's face follows: it thinks while the model does).
+    fn reader_phase(&mut self, thinking: bool, writing: bool, cx: &mut Context<Self>) {
+        if let Some(p) = &mut self.reader.progress {
+            p.thinking |= thinking;
+            p.writing |= writing;
+        }
+        if thinking {
+            crate::delu_face::play(crate::delu_face::Moment::Ponder, cx);
+        }
+    }
+
+    /// One card of the streaming reply, shown if it passes the checks.
+    fn reader_card(&mut self, run: &delu_reader::PendingRun, card: &str, cx: &mut Context<Self>) {
+        let Some(b) = &mut self.reader.bridge else {
+            return;
+        };
+        let Ok(made) = b.finish_card(run, card) else {
+            return;
+        };
+        if made == 0 {
+            return;
+        }
+        let first = self.reader.progress.as_ref().is_some_and(|p| p.cards == 0);
+        if let Some(p) = &mut self.reader.progress {
+            p.cards += made;
+        }
+        self.graph_push_annotations(cx);
+        self.reader_refresh(cx);
+        if first {
+            crate::delu_face::play(crate::delu_face::Moment::Peek, cx);
+        }
+    }
+
+    /// The author stopped a streaming run: its notes so far stay, nothing more is asked.
+    fn reader_stopped(&mut self, run: delu_reader::PendingRun, cx: &mut Context<Self>) {
+        self.reader.status = Status::Idle;
+        self.reader.progress = None;
+        self.reader.cancel = None;
+        crate::delu_face::play(crate::delu_face::Moment::Settle, cx);
+        if let Some(b) = &mut self.reader.bridge {
+            let _ = b.finish(
+                run,
+                Err(delu_ai::LlmError::Network("stopped by the author".into())),
+            );
+        }
+        self.reader.error = Some("stopped".into());
+        self.reader_refresh(cx);
+    }
+
     fn reader_finish(
         &mut self,
         run: delu_reader::PendingRun,
@@ -939,6 +1109,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.reader.status = Status::Idle;
+        // A streamed run showed its notes (and Delu peeked) as they came.
+        let streamed = self.reader.progress.take().is_some();
+        self.reader.cancel = None;
+        if streamed {
+            crate::delu_face::play(crate::delu_face::Moment::Settle, cx);
+        }
         let notes_before = self.reader.cards.len();
         self.reader_log_call(task, model, ms, &result);
         // Whatever the run cost counts toward today's cap, even when its notes are discarded.
@@ -1009,9 +1185,14 @@ impl Workspace {
             if let Some(k) = kind.filter(|k| b.suggest_fewer(*k)) {
                 self.reader.fewer = Some(k);
             }
+            // one callback starts the strip's fade-out, a second drops it (design/motion.md, "Margin cards")
             cx.spawn(async move |this, cx| {
                 cx.background_executor()
-                    .timer(Duration::from_secs(UNDO_SECS) + Duration::from_millis(300))
+                    .timer(Duration::from_secs(UNDO_SECS) - crate::design::motion::EXIT)
+                    .await;
+                let _ = this.update(cx, |w, cx| w.reader_refresh(cx));
+                cx.background_executor()
+                    .timer(crate::design::motion::EXIT + Duration::from_millis(300))
                     .await;
                 let _ = this.update(cx, |w, cx| w.reader_refresh(cx));
             })

@@ -212,6 +212,9 @@ pub struct Preferences {
     /// Connections and graph settings (delu_graph/prefs.rs).
     #[serde(default)]
     pub graph: crate::delu_graph::prefs::GraphPrefs,
+    /// Voice capture settings (voice/prefs.rs).
+    #[serde(default)]
+    pub voice: crate::voice::prefs::VoicePrefs,
 }
 
 /// A week between asks to move the library to real folders.
@@ -273,6 +276,7 @@ impl Default for Preferences {
             vim_ime: true,
             reader: Default::default(),
             graph: Default::default(),
+            voice: Default::default(),
         }
     }
 }
@@ -308,6 +312,8 @@ pub fn load() {
         p.doc_family = look.doc_family.unwrap_or(d.doc_family);
         p.doc_size = look.doc_size.unwrap_or(d.doc_size);
     }
+    #[cfg(all(target_family = "wasm", feature = "dev-proxy"))]
+    crate::delu_settings::preselect_dev_proxy(&mut p.reader);
     apply(p);
 }
 
@@ -655,6 +661,7 @@ pub enum Page {
     Appearance,
     Reader,
     Graph,
+    Voice,
     Shortcuts,
     Library,
     About,
@@ -669,6 +676,7 @@ impl Page {
             Page::Appearance => "Appearance",
             Page::Reader => "Delu",
             Page::Graph => "Connections and graph",
+            Page::Voice => "Voice",
             Page::Library => "Vault and files",
             Page::Shortcuts => "Shortcuts",
             Page::About => "About",
@@ -681,6 +689,7 @@ impl Page {
             Page::Editor => tr("编辑", "Editor"),
             Page::Reader => "Delu",
             Page::Graph => "Connections and graph",
+            Page::Voice => "Voice",
             Page::Appearance => tr("外观", "Appearance"),
             Page::Shortcuts => tr("快捷键", "Shortcuts"),
             Page::Library => tr("文档库", "Documents"),
@@ -692,8 +701,9 @@ impl Page {
         match self {
             Page::General => "view-settings",
             Page::Editor => "pen-line",
-            Page::Reader => "glasses",
+            Page::Reader => "delu-mark",
             Page::Graph => "graph",
+            Page::Voice => "dl-mic",
             Page::Appearance => "palette",
             Page::Shortcuts => "keyboard",
             Page::Library => "folder",
@@ -704,12 +714,13 @@ impl Page {
 
 /// The sidebar list, one evenly spaced run (seven rows need no unlabelled
 /// groups); `None` is 回收站 (its own view, shown with this sidebar).
-pub(crate) const NAV: [Option<Page>; 8] = [
+pub(crate) const NAV: [Option<Page>; 9] = [
     Some(Page::General),
     Some(Page::Editor),
     Some(Page::Appearance),
     Some(Page::Reader),
     Some(Page::Graph),
+    Some(Page::Voice),
     Some(Page::Library),
     Some(Page::Shortcuts),
     Some(Page::About),
@@ -2668,6 +2679,7 @@ impl Workspace {
                 Page::Library => self.library_page(cx),
                 Page::About => self.about_page(cx),
                 Page::Graph => self.graph_page(cx),
+                Page::Voice => self.voice_page(cx),
                 Page::Reader => div().into_any_element(),
             };
             div()

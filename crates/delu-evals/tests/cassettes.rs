@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use delu_ai::{MicroUsd, MockLlm, ModelRef, PriceTable, ProviderKind};
-use delu_evals::{
-    Budget, Cassette, Dataset, Recorder, Report, RunConfig, find_secret_marker, run, run_budgeted,
-};
+use delu_evals::{Budget, Dataset, RunConfig, find_secret_marker, run_budgeted};
+// Only the live-spec tests use these (they need the provider table the `live` feature links).
+#[cfg(feature = "live")]
+use delu_evals::{Cassette, Recorder, Report, run};
 
 fn data_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/data")
@@ -54,9 +55,18 @@ fn assert_no_secrets(dir: &Path) {
         let v: serde_json::Value = serde_json::from_str(&text).unwrap();
         let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
         keys.sort_unstable();
+        // A decision cassette (jev-*) holds the request key and the reply body, never a header.
+        let expected: &[&str] = if path
+            .components()
+            .any(|c| c.as_os_str().to_string_lossy().starts_with("jev-"))
+        {
+            &["body", "key", "status", "version"]
+        } else {
+            &["key", "model", "text", "usage", "version"]
+        };
         assert_eq!(
             keys,
-            ["key", "model", "text", "usage", "version"],
+            expected,
             "{}: a cassette holds the reply and nothing else",
             path.display()
         );
@@ -123,6 +133,9 @@ fn a_replay_with_no_cassettes_or_the_wrong_ones_fails_loudly() {
 
 /// The live client is replayed with no key: recordings made for a provider and model (here by the
 /// mock, in-process) answer `--client live --replay`, so CI never needs a key or the network.
+// The two live-spec tests need the provider table, which only the `live` feature links; the CI
+// workspace test runs without features, so they run with `--features live`.
+#[cfg(feature = "live")]
 #[test]
 fn a_live_spec_replays_offline_from_recorded_cassettes() {
     let dir = tempfile::tempdir().unwrap();
@@ -159,10 +172,16 @@ fn a_live_spec_replays_offline_from_recorded_cassettes() {
     );
     let replayed: Report =
         serde_json::from_str(&std::fs::read_to_string(&out_path).unwrap()).unwrap();
+    // The per-annotation verdicts are kept in memory only, so they are not in the JSON.
+    let mut live_report = live_report;
+    for c in &mut live_report.cases {
+        c.verdicts.clear();
+    }
     assert_eq!(replayed, live_report);
     assert_eq!(replayed.model, "anthropic/claude-haiku-5-5");
 }
 
+#[cfg(feature = "live")]
 #[test]
 fn a_live_run_without_a_key_stops_before_any_call() {
     // The throwaway cassette folder is not used: with no --replay the binary must look for the dev

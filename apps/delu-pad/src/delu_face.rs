@@ -40,17 +40,45 @@ pub(crate) enum Moment {
     Wake,
     /// Theme switch: the eyes open and shut once.
     Blink,
+    /// Check me is out and the model is thinking: the eyes open and look up and aside, and Delu
+    /// stays that way, still, until the answer is in (a state, like the nap).
+    Ponder,
+    /// The answer is in or the run was stopped: the eyes close again.
+    Settle,
+    /// First run: a wiggle hello, then the eyes open, glance at you and shut. Plays once, on the first-run page.
+    Hello,
 }
 
-const MOMENTS: usize = 10;
+const MOMENTS: usize = 13;
 
 impl Moment {
+    /// The moment called `name` (lower case), for the dev page hook.
+    #[cfg(feature = "dev-seed")]
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "peek" => Moment::Peek,
+            "hop" => Moment::Hop,
+            "nod" => Moment::Nod,
+            "sheepish" => Moment::Sheepish,
+            "perk" => Moment::Perk,
+            "flick" => Moment::Flick,
+            "wiggle" => Moment::Wiggle,
+            "nap" => Moment::Nap,
+            "wake" => Moment::Wake,
+            "blink" => Moment::Blink,
+            "hello" => Moment::Hello,
+            _ => return None,
+        })
+    }
+
     /// How long it plays.
     pub(crate) fn length(self) -> Duration {
         match self {
             Moment::Peek | Moment::Nap => PEEK,
+            Moment::Ponder | Moment::Settle => SHORT,
             Moment::Sheepish | Moment::Perk => Duration::from_millis(880),
             Moment::Blink => SHORT * 2,
+            Moment::Hello => BEAT + PEEK,
             Moment::Hop | Moment::Nod | Moment::Flick | Moment::Wiggle | Moment::Wake => BEAT,
         }
     }
@@ -61,14 +89,17 @@ impl Moment {
             Moment::Peek => 20_000,
             Moment::Hop => 1_000,
             // a change of state: always shown
-            Moment::Nap | Moment::Wake => 0,
+            Moment::Nap | Moment::Wake | Moment::Ponder | Moment::Settle => 0,
             _ => 4_000,
         }
     }
 
     /// Plays even while the writer types: the hop answers a key (Cmd+Enter), nap and wake are states.
     fn while_typing(self) -> bool {
-        matches!(self, Moment::Hop | Moment::Nap | Moment::Wake)
+        matches!(
+            self,
+            Moment::Hop | Moment::Nap | Moment::Wake | Moment::Ponder | Moment::Settle
+        )
     }
 }
 
@@ -105,7 +136,10 @@ impl Limiter {
         if since(self.last[m as usize]).is_some_and(|d| d < m.gap_ms()) {
             return false;
         }
-        let state = matches!(m, Moment::Nap | Moment::Wake);
+        let state = matches!(
+            m,
+            Moment::Nap | Moment::Wake | Moment::Ponder | Moment::Settle
+        );
         if !state {
             if since(self.last.iter().flatten().copied().max()).is_some_and(|d| d < ANY_GAP_MS) {
                 return false;
@@ -146,6 +180,8 @@ pub(crate) struct Pose {
     pub sink: f32,
     /// The "z": (opacity, how far it has drifted, 0 to 1).
     pub z: Option<(f32, f32)>,
+    /// The shut eyes turned the other way up (glad, in the filed toast).
+    pub glad: bool,
 }
 
 impl Pose {
@@ -160,6 +196,59 @@ impl Pose {
             ear: 1.,
             sink: if asleep { 1. } else { 0. },
             z: None,
+            glad: false,
+        }
+    }
+}
+
+/// A pose a voice surface holds for as long as its state lasts (design/motion.md, "Delu while you
+/// speak"). Every one is built from the scales and shifts the moments already use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Held {
+    /// Listening and the voice is heard: the eyes wide, the corner standing.
+    Listening,
+    /// Listening, nothing to hear: the corner still up, the eyes at their plain size.
+    Silent,
+    /// Paused: at rest.
+    Paused,
+    /// Finishing, and the routing card: the eyes open and down, on the words.
+    Reading,
+    /// The card is Unsure: sheepish, held.
+    Unsure,
+    /// Filed: the shut eyes turned the other way up.
+    Glad,
+}
+
+impl Held {
+    /// The pose, `t` (0 to 1) of the way through the entry (Listening opens its eyes and stands the
+    /// corner over `--dur-beat`; the rest swap at once).
+    pub(crate) fn pose(self, t: f32) -> Pose {
+        let rest = Pose::rest(false);
+        match self {
+            Held::Listening => Pose {
+                open: ease_out(seg(t, 0., 0.5)),
+                wide: 1. + 0.18 * ease_out(seg(t, 0.3, 1.)),
+                ear: 1. + 0.25 * ease_out(seg(t, 0.3, 1.)),
+                ..rest
+            },
+            Held::Silent => Pose {
+                open: 1.,
+                ear: 1.25,
+                ..rest
+            },
+            Held::Paused => rest,
+            Held::Reading => Pose {
+                open: 1.,
+                look: (0., 1.6),
+                ..rest
+            },
+            Held::Unsure => Pose {
+                open: 1.,
+                look: (-1.6, 2.4),
+                ear: 0.7,
+                ..rest
+            },
+            Held::Glad => Pose { glad: true, ..rest },
         }
     }
 }
@@ -208,6 +297,15 @@ pub(crate) fn pose(m: Moment, t: f32, asleep: bool) -> Pose {
             rot: 0.122 * (3. * std::f32::consts::PI * t).sin() * (1. - t),
             ..rest
         },
+        Moment::Hello => {
+            // the wiggle takes the first BEAT, the peek the rest
+            let split = BEAT.as_secs_f32() / (BEAT + PEEK).as_secs_f32();
+            if t < split {
+                pose(Moment::Wiggle, t / split, asleep)
+            } else {
+                pose(Moment::Peek, (t - split) / (1. - split), asleep)
+            }
+        }
         Moment::Flick => {
             let ear = if t < 0.25 {
                 1. - 0.45 * ease_out(seg(t, 0., 0.25))
@@ -265,6 +363,20 @@ pub(crate) fn pose(m: Moment, t: f32, asleep: bool) -> Pose {
             dy: hop(t, 0.),
             ..rest
         },
+        // the eyes open and slide up and aside, to the held pose
+        Moment::Ponder => thinking_pose(ease_out(t)),
+        // and back: closing from the held pose
+        Moment::Settle => thinking_pose(1. - ease_out(t)),
+    }
+}
+
+/// Delu thinking, `k` (0 to 1) of the way from the logo to the held pose: eyes open, looking up
+/// and to the left, as one does when turning something over.
+pub(crate) fn thinking_pose(k: f32) -> Pose {
+    Pose {
+        open: k,
+        look: (-0.7 * k, -0.8 * k),
+        ..Pose::rest(false)
     }
 }
 
@@ -274,6 +386,8 @@ struct Face {
     limiter: Limiter,
     playing: Option<(Moment, Instant)>,
     asleep: bool,
+    /// Check me is out and the model is thinking.
+    thinking: bool,
     /// The clock's zero: the first time anything asked.
     zero: Option<Instant>,
 }
@@ -304,6 +418,10 @@ pub(crate) fn play(m: Moment, cx: &mut App) {
         match m {
             Moment::Nap if f.asleep => return false,
             Moment::Wake if !f.asleep => return false,
+            Moment::Ponder if f.thinking => return false,
+            Moment::Settle if !f.thinking => return false,
+            Moment::Ponder => f.thinking = true,
+            Moment::Settle => f.thinking = false,
             Moment::Nap => f.asleep = true,
             Moment::Wake => f.asleep = false,
             _ => {}
@@ -311,10 +429,17 @@ pub(crate) fn play(m: Moment, cx: &mut App) {
         let now = f.now_ms();
         if !motion::full() {
             // the still drawing changes; nothing moves
-            return matches!(m, Moment::Nap | Moment::Wake);
+            return matches!(
+                m,
+                Moment::Nap | Moment::Wake | Moment::Ponder | Moment::Settle
+            );
         }
-        if !f.limiter.allow(m, now) {
-            return matches!(m, Moment::Nap | Moment::Wake);
+        // a frozen dev clock replays any moment on demand, past the limiter
+        if !motion::frozen() && !f.limiter.allow(m, now) {
+            return matches!(
+                m,
+                Moment::Nap | Moment::Wake | Moment::Ponder | Moment::Settle
+            );
         }
         f.playing = Some((m, Instant::now()));
         true
@@ -322,6 +447,18 @@ pub(crate) fn play(m: Moment, cx: &mut App) {
     if started {
         cx.refresh_windows();
     }
+}
+
+/// First run: Delu says hello, once per run of the app, on the frame the first-run page draws (so no
+/// refresh is needed: [`face`] is built after this and asks for the frames). Motion Reduced: nothing moves.
+pub(crate) fn hello() {
+    thread_local! {
+        static SAID: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    if SAID.replace(true) || !motion::full() {
+        return;
+    }
+    FACE.with_borrow_mut(|f| f.playing = Some((Moment::Hello, motion::now())));
 }
 
 /// Nap or wake to match `held` (focus mode, or the reader held by a gate). Does nothing when
@@ -379,18 +516,44 @@ fn layer(
 /// while it is; at rest it is three flat layers and asks for nothing.
 pub(crate) fn face(s: f32, window: &mut Window) -> Div {
     let pose = FACE.with_borrow_mut(|f| {
-        let Some((m, at)) = f.playing else {
-            return Pose::rest(f.asleep);
+        // asleep wins; else the held thinking pose; else the logo
+        let held = |f: &Face| {
+            if f.thinking && !f.asleep {
+                thinking_pose(1.)
+            } else {
+                Pose::rest(f.asleep)
+            }
         };
-        let t = at.elapsed().as_secs_f32() / m.length().as_secs_f32();
+        let Some((m, at)) = f.playing else {
+            return held(f);
+        };
+        let t = motion::since(at).as_secs_f32() / m.length().as_secs_f32();
         if t >= 1. || !motion::full() {
             f.playing = None;
-            return Pose::rest(f.asleep);
+            return held(f);
         }
         window.request_animation_frame();
         pose(m, t, f.asleep)
     });
     draw(s, pose)
+}
+
+/// Delu in a voice surface at `s` px, holding `h`. `entered` is when the surface got into this
+/// state: the Listening pose opens over `--dur-beat` once, every other swap is at once. It asks for
+/// frames only while that one entry plays, and the sidebar's pad is untouched (design/motion.md).
+pub(crate) fn held(s: f32, h: Held, entered: Option<Instant>, window: &mut Window) -> Div {
+    let mut t = 1.;
+    if h == Held::Listening
+        && motion::full()
+        && let Some(at) = entered
+    {
+        let k = at.elapsed().as_secs_f32() / BEAT.as_secs_f32();
+        if k < 1. {
+            t = k;
+            window.request_animation_frame();
+        }
+    }
+    draw(s, h.pose(t))
 }
 
 /// `pose` drawn at `s` px.
@@ -399,7 +562,11 @@ fn draw(s: f32, pose: Pose) -> Div {
     let body = (0., pose.dy * u);
     let eyes = if pose.open < 0.5 {
         // shut, closing to a line as they start to open; asleep they sink and flatten
-        let sy = ((1. - 2. * pose.open) * (1. - 0.5 * pose.sink)).max(0.08);
+        let sy = if pose.glad {
+            -1.
+        } else {
+            ((1. - 2. * pose.open) * (1. - 0.5 * pose.sink)).max(0.08)
+        };
         layer(
             "branding/delu/eyes-shut.svg",
             eye_color(),
@@ -462,7 +629,7 @@ fn draw(s: f32, pose: Pose) -> Div {
 mod tests {
     use super::{Limiter, Moment, Pose, pose};
 
-    const ALL: [Moment; 10] = [
+    const ALL: [Moment; 12] = [
         Moment::Peek,
         Moment::Hop,
         Moment::Nod,
@@ -473,7 +640,19 @@ mod tests {
         Moment::Nap,
         Moment::Wake,
         Moment::Blink,
+        Moment::Ponder,
+        Moment::Settle,
     ];
+
+    #[test]
+    fn the_first_run_hello_wiggles_then_peeks_and_ends_at_rest() {
+        let h = Moment::Hello;
+        assert_eq!(h.length(), super::BEAT + super::PEEK);
+        // early: the pad turns, the eyes stay shut; late: the eyes open, the pad is still
+        assert!(pose(h, 0.1, false).rot.abs() > 0.01 && pose(h, 0.1, false).open == 0.);
+        assert!(pose(h, 0.6, false).open > 0.5 && pose(h, 0.6, false).rot == 0.);
+        assert_eq!(pose(h, 1., false), Pose::rest(false));
+    }
 
     #[test]
     fn the_layers_are_bundled() {
@@ -483,6 +662,34 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn the_held_voice_poses_are_finite_and_use_the_scales_perk_up_has() {
+        use super::Held;
+        for h in [
+            Held::Listening,
+            Held::Silent,
+            Held::Paused,
+            Held::Reading,
+            Held::Unsure,
+            Held::Glad,
+        ] {
+            for t in [0., 0.5, 1.] {
+                let p = h.pose(t);
+                for v in [
+                    p.dy, p.rot, p.open, p.look.0, p.look.1, p.wide, p.ear, p.sink,
+                ] {
+                    assert!(v.is_finite(), "{h:?} at {t}");
+                }
+            }
+        }
+        // Listening ends at the Perk up scales (1.18 on the eyes, 1.25 on the corner), then stays
+        let p = Held::Listening.pose(1.);
+        assert!((p.wide - 1.18).abs() < 1e-6 && (p.ear - 1.25).abs() < 1e-6);
+        // Paused is the logo at rest; Glad is the shut eyes turned over
+        assert_eq!(Held::Paused.pose(1.), Pose::rest(false));
+        assert!(Held::Glad.pose(1.).glad && !Held::Reading.pose(1.).glad);
     }
 
     #[test]
@@ -496,6 +703,14 @@ mod tests {
             assert_eq!(pose(m, 1., asleep), Pose::rest(asleep), "{m:?}");
             assert_eq!(pose(m, 9., asleep), Pose::rest(asleep), "{m:?}");
             // and arrives there smoothly: the last frames are within a pixel's tenth of rest
+            // Ponder arrives at the held thinking pose, not at rest
+            if m == Moment::Ponder {
+                assert_eq!(
+                    pose(m, 0.995, false),
+                    super::thinking_pose(super::ease_out(0.995))
+                );
+                continue;
+            }
             let near = pose(m, 0.995, asleep);
             let rest = Pose::rest(asleep);
             assert!(

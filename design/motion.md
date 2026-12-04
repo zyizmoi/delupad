@@ -163,7 +163,8 @@ Nothing here animates. A typed letter appears on its frame. The caret moves at o
 | Moment | What moves | Tokens | Reduced |
 |---|---|---|---|
 | Press | The pear button goes down 1 px and comes back with the hop spring. Delu hops once (§5). The read starts on the same frame | `--dur-micro` down, `--spring-hop` back | Colour only |
-| Reading | The status text changes to "reading ¶6". The button dims to 60 %. No spinner | `--dur-micro` for the dim | Same |
+| Reading | The button dims to 60 %. No spinner. The status text names the real phase and changes at most once a second: "Reading the whole note…", then "Turning it over · 23 s" while the model thinks, then "Writing in the margin · 2 so far" as notes arrive. No percentage: how long it thinks is unknown. The button, pressed again (or ⌘↵), stops the read; notes already shown stay. Delu looks up and aside while the model thinks (Ponder, §5) | `--dur-micro` for the dim | Same |
+| Notes arrive | One at a time, each as above, after its quote is checked; the first one makes Delu peek (§5) | | Same |
 | Done | Status text changes. Notes arrive as above. "Nothing to add" shows nothing | | Same |
 
 ### Gates and status changes
@@ -267,6 +268,36 @@ The colours change on one frame; a slow cross-fade of every token would repaint 
 | Cancel (Esc) | It goes back where it was | `--spring-soft` | Jumps |
 | Edge scroll | Steps from the drag handler only while the pointer is in the 64 px zone | | Same |
 
+### Voice capture
+
+Spec: [voice-capture.md §16.2](../docs/spec/specs/voice-capture.md), moments M1 to M9. Drawn in [mockup-voice.html](mockup-voice.html); its "Try it" figure plays them at both levels. While the microphone is open the app is not at rest: the writer is speaking, and two readouts follow that input, the level strokes and the clock. Both stop on the frame listening stops, and the app is back to requesting no frames.
+
+| Moment | What moves | Tokens | Reduced |
+|---|---|---|---|
+| Press Speak (M1) | The mic button goes 1 px down, then turns to ink with the time beside it. Listening starts on the same frame | `--dur-micro`, `--nudge` | Colour only |
+| Listening surface, desktop and tablet (M1) | The popover fades and drops 4 px from the mic button, like a menu. Delu perks up in its header (§5) | `--dur-short`, `--shift-s` | Fade, 90 ms |
+| Listening surface, phone (M1) | The sheet rises from the bottom edge by its own height. Delu perks up in its header (§5) | `--dur-medium`, `--ease-out` | Fades in, 160 ms |
+| Level strokes (M2) | Strokes turn from `--rule-2` to ink from the left, as far as the voice is loud. A colour change per stroke; nothing travels. At most 12 updates a second, and none while the sound is under the floor: in a quiet room the row is flat and asks for no frames | None: it follows the voice, as the caret follows a key | One dot that turns to ink while speech is heard |
+| The clock | The text changes once a second, one scheduled callback at a time | | Same |
+| Live words (M3) | A new word appears at once in `--ink-3` and turns to ink when the engine settles it. No typewriter effect, no fade per letter. The words scroll at once | `--dur-micro` for the colour | Same |
+| Pause and resume | Label and icon swap at once and the strokes go flat. Delu shuts its eyes, and opens them on resume: a pose, not a moment (§5) | | Same |
+| Stop (M3) | The title changes to "Finishing…" at once and the last grey words turn to ink. No spinner | | Same |
+| The card arrives (M4) | Desktop and tablet: the listening popover leaves and the card fades in 8 px up, in the same place. Phone: the sheet stays up, its content cross-fades and it changes height at once | `--dur-medium`, `--shift-m`; phone `--dur-micro` | Fade |
+| Choose a row (Likely, Unsure) | The selected fill jumps and the preview text swaps at once | | Same |
+| Use it (M9) | The dashed outline of the suggested title turns solid as the words land in the field. Nothing travels | `--dur-micro` | Same |
+| Somewhere else | The picker fades and drops 4 px from its button; first rows staggered, once | `--dur-short`, `--shift-s`, `--stagger` | Fade, 90 ms |
+| Placement preview | The page scrolls to the place at once. The text has already made room; the proposed block fades in | `--dur-short` | Instant |
+| Move the proposed block | Lift, follow and land as in Drag | `--spring-soft` | Jumps |
+| Split here (M6) | A hairline is drawn between the two parts and they stand 4 px apart | `--dur-short`, `--shift-s` | Appears |
+| Put it here (M5) | The block is ordinary text on the same frame. Its dashed outline turns solid and fades away: the tuck. The card leaves. The toast pops in, and Delu hops in it (§5) | Outline `--dur-short`; card `--dur-exit`; toast `--spring-pop`, `--shift-m` | Outline goes at once; the toast fades |
+| Later, Delete | The card leaves and the toast arrives with a plain icon. No Delu: nothing was filed | `--dur-exit`, `--spring-pop` | Fade |
+| Undo | The toast leaves at once. The paragraph fades out and the text closes up at once | `--dur-exit` | Same |
+| Hold to talk (M7) | The lock rail and the cancel hint follow the thumb 1:1. Released short of a commit, they land back | `--spring-soft` | Same curve; it follows a finger |
+| The Unfiled row appears | Fades in 4 px down with its count, like a folder's child | `--dur-short`, `--shift-s` | Instant |
+| Delu's note on the spoken paragraph | As any note (Highlights and underlines, Margin cards). Nothing extra | | Fade |
+| An error | The surface's content changes to one sentence at once | | Same |
+| Haptics (M8) | One light tick on start, stop, lock and Put it here, where the platform has it. Never required | | Same |
+
 ## 5. Delu
 
 Delu is the pad in the sidebar's library row (and in the phone's library header). It is a little delulu: happily off in its own head until something you do gets its attention. At rest it is the logo exactly: eyes shut, corner turned down, perfectly still. Each moment below is one finite animation that ends back at rest.
@@ -283,6 +314,8 @@ Delu is the pad in the sidebar's library row (and in the phone's library header)
 | **Nap** | Focus mode on; the reader held by a gate (on battery, low power, a cap) | The eyes sink and flatten, and one small "z" drifts up and fades. Delu then stays asleep, still, for as long as the state lasts | `--dur-long`, the z `--dur-peek` | every change of state |
 | **Wake** | Focus mode off; the gate lifts | The eyes come back up and the pad gives one small hop | `--dur-beat` | every change of state |
 | **Blink** | Theme switch | Eyes open and shut once, with the veil | 320 ms | 4 s |
+| **Ponder** | Check me is out and the model has started to think | The eyes open and slide up and to the left, then Delu stays that way, still, until the answer is in (a held pose like the nap, no loop) | `--dur-short` | every change of state |
+| **Settle** | The read is done or stopped | The eyes close again | `--dur-short` | every change of state |
 
 Rules for every moment:
 
@@ -295,6 +328,29 @@ Rules for every moment:
 
 Cost: the pad is three small vector layers (pad, corner, eyes). A moment repaints the sidebar's library row for its length and then stops. Nothing is allocated per frame.
 
+### Delu while you speak
+
+A voice surface (the listening popover or sheet, the routing card, the filed toast) carries Delu's face in its header: 28 px, 22 px in the toast. It is the same three layers as the pad in the sidebar, and every pose is one from the table above, held for as long as the state lasts, the way Nap is held. Spec: [voice-capture.md §16.2](../docs/spec/specs/voice-capture.md). Drawn in [mockup-voice.html](mockup-voice.html) and [voice/](voice/).
+
+| State | Pose | Moment on entering |
+|---|---|---|
+| Listening | Perk up, held: eyes open wide, the corner standing | **Listen.** The eyes open (`--dur-short`) and the corner stands up (`--dur-beat`, `--spring-hop`), then both stay. Once per voice note |
+| Listening, nothing to hear | Corner still up, eyes at their plain size | None |
+| Paused | At rest: eyes shut, corner down | None |
+| Finishing, and the card | Eyes open and down, on your words. Corner down | None |
+| The card, Unsure | Sheepish, held: eyes down and away, corner drooped | None |
+| Filed (the toast) | Glad: the shut eyes turned the other way up | **Got it.** The Hop, once (`--dur-beat`, `--spring-hop`, `--hop`), 120 ms after the toast starts |
+
+Rules, on top of the ones above:
+
+- **Two moments a voice note, at most:** Listen and Got it. Every other change is a pose that swaps on the frame the state changes, like the status text. Delu never moves while you talk: not to loudness, not to words, not to silence.
+- **One live face.** While a voice surface is open, the pad in the sidebar stays at rest and plays no moment (rule 8).
+- **Same limiter.** Listen counts as Perk up (4 s) and Got it as Hop (1 s). The typing rule does not hold them back: Speak and Put it here are the writer's own key or tap, like ⌘↵. "Later" and "Delete" get no Delu and no hop; "Inbox" is a filing and gets both.
+- **It goes with its surface.** The face shows wherever the voice surface does, phone included, and leaves with it. The toast is on screen for 8 s at most. Nothing of it stays behind, so Delu still ends shut.
+- **Reduced:** the poses swap and nothing moves. No Listen, no Got it.
+- **Not on a decision.** The consent and error sheets have no face. The two exceptions are the first-time microphone sheet and "Didn't hear anything."
+- **No new drawing.** Glad eyes are the shut-eyes path mirrored about the eye line. Wide eyes and the standing corner are the scales Perk up already uses (1.18 and 1.25); sheepish is its shift and droop.
+
 ## 6. What changed from the old motion rules
 
 DESIGN.md §9 said "no springs, no overshoot" and allowed 90 and 160 ms only. The owner then asked for a fun, whimsical app. This system keeps panels, pages and text free of overshoot and adds, on purpose:
@@ -303,7 +359,7 @@ DESIGN.md §9 said "no springs, no overshoot" and allowed 90 and 160 ms only. Th
 - `--spring-soft`, only for things landing after a drag (1 % overshoot);
 - `--spring-pop` for small marks and `--spring-hop` for Delu and the pear button;
 - underlines that are drawn instead of faded;
-- Delu's ten moments;
+- Delu's ten moments, and its poses in the voice surfaces (§5, "Delu while you speak");
 - the default level is Full. "Gentle" in settings, or the OS setting, gives fades only.
 
 Still true: no loops, no idle animation, no blur or gradients, no layout animation of the text, focus rings instant, working state is text.
@@ -322,20 +378,33 @@ The tokens and the two levels live in `apps/delu-pad/src/design/motion.rs`; Delu
 
 | Surface | State |
 | --- | --- |
-| Tokens, curves, springs, Full and Reduced levels, OS reduce-motion (web, macOS) | Built |
+| Tokens, curves, springs, Full and Reduced levels, OS reduce-motion (web, macOS) | Built. The curves are tested against the mockup's own formulas at five points |
 | Delu's ten moments with the rate limiter; live face in the sidebar, touch sidebar and phone library | Built |
+| First-run hello (wiggle, then a peek) | Built: plays once on the first-run page, which now shows Delu's tile instead of the illustration |
 | Check me press hop | Built on the desktop top bar; the phone dock button does not hop yet |
 | Theme blink (veil and Delu's blink) | Built |
-| Menus, submenus, dropdowns, dialogs | Built |
-| Palette and its scrim | Built |
+| Menus, submenus, dropdowns, dialogs | Built, with exits. The editor's menus (block, right-click, link, emoji, cover, button, reminder and the rest of `Menu`) fade out over `--dur-exit` from the state they had (`render_overlays`). A menu that closes because an item was chosen also fades (the menu does not know why it closed); the block still changes on the same frame |
+| Palette and its scrim | Built, with the exit and the staggered first results (once per opening) |
 | Toast arrival | Built (the exit is the fade that was there) |
-| Phone bottom sheet rise, tablet drawer slide and scrim | Arrival built; the exit is still instant, and release-after-drag does not spring yet |
+| Phone bottom sheet rise, tablet drawer slide and scrim | Arrival and exit built; release-after-drag does not spring yet |
 | Underline draw-in, highlight sweep | Built |
-| Margin note arrival and card opening | Built; dismiss and pin have Delu's reaction but no card exit |
+| Margin note arrival and card opening | Built. Dismiss fades the card out over the strip, and the strip fades out over its last `--dur-exit` before the 8 s undo window ends (one extra callback). Closing an open card fades its surface out. Pin has Delu's reaction but no card exit |
 | Switch thumb pop | Built |
 | Note open fade, settings page arrival | Built |
-| Graph empty state | Built |
-| Graph nodes settling, hover, path reveal | Not animated by this work: the layout runs off the main thread and lands settled on native, and steps in slices on the web. Confirm has Delu's wiggle |
-| Desktop sidebar collapse, focus mode cross-fade, slash menu rows stagger, drag lift, onboarding | Not built |
+| Desktop sidebar collapse | Built (ghost drawn beside the page) |
+| Focus mode | The desktop top bar fades out as the focus strip fades in; the margin notes fade back on leaving. Not built: the margin notes fading out on entering |
+| Graph empty state, node settle, hover | Built. Hovering a note also fades the lines of notes that are not its neighbours with the labels (`--dur-micro`) |
+| Graph confirm | Built: the line is dashed first and drawn solid along its length over `--dur-medium`. Undo is instant, as designed |
+| Slash menu rows stagger | Built |
+| Drag lift | Not built |
+| Voice capture (§4) and Delu while you speak (§5) | Not built. Designed in [mockup-voice.html](mockup-voice.html); the glad eyes and the held poses are not in `delu_face.rs` yet |
 
-Exits are the main gap: GPUI drops an element the frame its state says it is gone, so an exit needs the owner to keep it alive for `--dur-exit`. That is a per-surface change and has not been made.
+Exits: GPUI drops an element the frame its state says it is gone, so an exit needs the owner to keep it alive for `--dur-exit`. `motion::presence` does that; each surface asks it every frame and draws the exit it gets.
+
+### The caret
+
+The caret blinks for 10 blinks (10 s) after a key, a click or focus, then stays on. It stops at once when the editor loses focus, and focus restarts it (the same shape as Zed's `BlinkManager`). A settled editor, an unfocused one and a page with no caret ask for no frames. Measured on the web build, idle animation frames per second: 1.4 before, 0.00 after the blink ends (8.7 s sample, rAF counter).
+
+### Checking motion deterministically (dev builds)
+
+`motion::freeze` pins the age of every animation that begins after it, so a screenshot lands on an exact frame; whatever was already on screen keeps its real age and stays settled. It exists only in tests and in the quick web builds (`dev-seed`, `devtools`); release builds read `start.elapsed()`. Zed's pattern is a test clock that only the test advances (`vendor/zed/crates/scheduler/src/clock.rs`, `advance_clock` in `vendor/zed/crates/gpui/src/executor.rs`); the app reads `web_time::Instant` directly, so the switch sits behind `motion::since`. In the page: `?motion_t=<ms>`, `?motion=gentle|reduced`, and `window.deluMotion.freeze(ms)` (negative thaws), `.play(name)` (any moment, past the limiter), `.level("full"|"gentle"|"reduced")`. To capture a strip: `freeze(0)`, trigger the surface, then `freeze(t)` and screenshot for each `t`. Strips are in `docs/screenshots/motion/`.

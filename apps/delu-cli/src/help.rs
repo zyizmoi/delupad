@@ -69,7 +69,7 @@ Install command line tool links it into ~/.local/bin (or link
 /Applications/Delu Pad.app/Contents/MacOS/delu there yourself); Homebrew's
 cask and the Windows installer put it on the PATH; on Linux it is bin/delu
 in the .tar.gz, and the AppImage runs it when called as delu. The agent
-skill ships in the source tree (app/skills/delu-pad).";
+skill ships in the source tree (apps/delu-pad/skills/delu-pad).";
 
 /// (names, usage and notes).
 const COMMANDS: &[(&[&str], &str)] = &[
@@ -351,7 +351,7 @@ list (`ls --json` says `pinned`). The file itself is not touched.
 delu guide import [--in FOLDER]
 
 The full guide for agents: addressing, every command, the script API,
-examples. It matches this delu; the agent skill (app/skills/delu-pad) carries the same guide as its reference.
+examples. It matches this delu; the agent skill (apps/delu-pad/skills/delu-pad) carries the same guide as its reference.
 
 `guide import` is Settings › About › Import the welcome notes: the short Markdown welcome
 notes that come with this version, as a new folder at the top of a top-level folder:

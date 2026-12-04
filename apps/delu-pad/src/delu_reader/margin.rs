@@ -49,11 +49,17 @@ const PANEL_LEFT: f32 = 10.;
 pub(crate) struct MarginView {
     pub(super) ws: WeakEntity<Workspace>,
     pub(super) editor: Entity<Editor>,
+    /// The note the phone sheet showed last, kept so the sheet can be drawn while it slides out.
+    last_sheet: std::cell::RefCell<Option<Card>>,
 }
 
 impl MarginView {
     pub(crate) fn new(ws: WeakEntity<Workspace>, editor: Entity<Editor>) -> Self {
-        Self { ws, editor }
+        Self {
+            ws,
+            editor,
+            last_sheet: std::cell::RefCell::new(None),
+        }
     }
 }
 
@@ -73,7 +79,7 @@ impl Render for MarginView {
             r.hover.clone(),
             r.replying.clone(),
         );
-        let undo: Vec<String> = r.undo.iter().map(|(i, _)| i.clone()).collect();
+        let undo: Vec<(String, web_time::Instant)> = r.undo.clone();
         let (fewer, focus, field, heights) = (
             r.fewer,
             r.focus.clone(),
@@ -88,6 +94,8 @@ impl Render for MarginView {
         );
         let composed = r.beside.get();
         let hls = r.highlights.clone();
+        // leaving focus mode: the notes fade back over `--dur-medium` (design/motion.md, "Focus mode")
+        let epoch = ws.read(cx).chrome_epoch;
         let now = super::clock::now_ms() as i64;
         let ed = self.editor.read(cx);
         let oy = ed.content_origin.get().y;
@@ -222,7 +230,8 @@ impl Render for MarginView {
             .map(|((c, _, open), top)| {
                 let open = *open;
                 let lit = open || hover.as_deref() == Some(c.id.as_str());
-                let dismissed = undo.contains(&c.id) && c.state == State::Dismissed;
+                let strip_end = undo.iter().find(|(i, _)| *i == c.id).map(|(_, end)| *end);
+                let dismissed = strip_end.is_some() && c.state == State::Dismissed;
                 if c.state != State::Dismissed && !c.is_own() {
                     seen_live += 1;
                 }
@@ -271,7 +280,20 @@ impl Render for MarginView {
                     )
                     .into_any_element()
                 } else if dismissed {
-                    dismissed_strip(c, cx).into_any_element()
+                    // the strip fades in as the card fades out (the ghost below), and fades out over
+                    // its last EXIT before the 8 s undo window ends (one timer, glue.rs)
+                    let exit = crate::design::motion::EXIT;
+                    let tail = strip_end.map(|end| {
+                        let left = end.saturating_duration_since(web_time::Instant::now());
+                        1. - (left.as_secs_f32() / exit.as_secs_f32()).min(1.)
+                    });
+                    crate::design::motion::arrive(
+                        format!("mn-dismissed-{}", c.id),
+                        dismissed_strip(c, cx),
+                    )
+                    .over(exit)
+                    .leave_if(tail.filter(|p| *p > 0.))
+                    .into_any_element()
                 } else {
                     card(
                         c,
@@ -301,6 +323,75 @@ impl Render for MarginView {
                 } else {
                     body
                 };
+                let body = if epoch > 0 && !c.is_own() && !dismissed {
+                    crate::design::motion::arrive(format!("mn-calm-{}-{epoch}", c.id), body)
+                        .into_any_element()
+                } else {
+                    body
+                };
+                // Close: the open card's surface does not vanish, it fades out over EXIT above the plain note
+                let shut = (!c.is_own())
+                    .then(|| {
+                        use std::hash::{Hash, Hasher};
+                        let mut h = std::hash::DefaultHasher::new();
+                        ("shut", &c.id).hash(&mut h);
+                        crate::design::motion::presence(
+                            "mn-shut",
+                            h.finish(),
+                            open && !dismissed,
+                            window,
+                        )
+                        .leaving()
+                    })
+                    .flatten()
+                    .filter(|_| !dismissed && !open)
+                    .map(|p| {
+                        let was = card(
+                            c,
+                            true,
+                            true,
+                            false,
+                            field.clone(),
+                            (seen_live, n_live),
+                            now,
+                            cx,
+                        );
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left(px(-OVER_L))
+                            .w(px(margin_w() + OVER_L + OVER_R))
+                            .child(
+                                crate::design::motion::arrive(format!("mn-shut-{}", c.id), was)
+                                    .leave(p),
+                            )
+                    });
+                // Dismiss: the card does not vanish, it fades out over EXIT while the strip fades in (design/motion.md, "Margin cards")
+                let ghost = (!c.is_own())
+                    .then(|| {
+                        use std::hash::{Hash, Hasher};
+                        let mut h = std::hash::DefaultHasher::new();
+                        c.id.hash(&mut h);
+                        crate::design::motion::presence("dismiss", h.finish(), !dismissed, window)
+                            .leaving()
+                    })
+                    .flatten()
+                    .map(|p| {
+                        let old = card(
+                            c,
+                            false,
+                            false,
+                            false,
+                            field.clone(),
+                            (seen_live, n_live),
+                            now,
+                            cx,
+                        );
+                        div().absolute().top_0().left_0().w_full().child(
+                            crate::design::motion::arrive(format!("mn-ghost-{}", c.id), old)
+                                .leave(p),
+                        )
+                    });
                 div()
                     .absolute()
                     .top(px(top))
@@ -314,6 +405,8 @@ impl Render for MarginView {
                         div()
                             .relative()
                             .child(body)
+                            .children(ghost)
+                            .children(shut)
                             .child(measure)
                             .when(open && !dismissed && composed, |d| {
                                 d.child(leader(c, lh_mid()))
@@ -477,7 +570,20 @@ impl MarginView {
                 c.state != State::Dismissed && (!c.is_own() || Some(c.id.as_str()) == selected)
             })
             .collect();
-        let layer = open.filter(|_| !calm).map(|c| {
+        // the phone sheet stays alive for its exit (design/motion.md, "Phone bottom sheet")
+        let sheet_now = compact && !calm;
+        let pres = crate::design::motion::presence("sheet", 0, open.is_some() && sheet_now, window);
+        if let (Some(c), true) = (open, sheet_now) {
+            let mut last = self.last_sheet.borrow_mut();
+            if last.as_ref() != Some(c) {
+                *last = Some(c.clone());
+            }
+        }
+        let ghost = pres
+            .leaving()
+            .and_then(|_| self.last_sheet.borrow().clone());
+        let leaving = pres.leaving();
+        let layer = open.filter(|_| !calm).or(ghost.as_ref()).map(|c| {
             self.touch_open(
                 c,
                 &live,
@@ -488,6 +594,7 @@ impl MarginView {
                 field,
                 heights,
                 now,
+                leaving,
                 window,
                 cx,
             )

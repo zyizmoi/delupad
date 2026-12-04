@@ -47,7 +47,7 @@ impl Workspace {
             .map_or(0, |i| i + 1);
         div()
             .id(SharedString::from(format!("fc-{n}")))
-            .h(px(24.))
+            .h(px(if self.gx_touch() { 36. } else { 24. }))
             .pl(px(7.))
             .pr(px(8.))
             .flex()
@@ -135,6 +135,103 @@ impl Workspace {
                 }))
         };
         let table = mode == Mode::Table;
+        let layout_class = crate::delu_mobile::metrics::current();
+        if layout_class != crate::delu_mobile::Layout::Wide {
+            let back = div()
+                .id("gx-back")
+                .size(px(44.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(10.))
+                .cursor_pointer()
+                .child(icon("chevron-left", 20., c(Token::Ink2)))
+                .on_click(cx.listener(|w, _, window, cx| w.gx_close(window, cx)));
+            let phone = layout_class == crate::delu_mobile::Layout::Compact;
+            let tabs = div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .when(props > 0, |d| {
+                    d.child(tchip(
+                        "tb-props",
+                        "Proposed",
+                        props,
+                        mode == Mode::Proposed,
+                        false,
+                        Mode::Proposed,
+                        cx,
+                    ))
+                })
+                .child(tchip(
+                    "tb-tens",
+                    "Tensions",
+                    tens,
+                    mode == Mode::Tensions,
+                    true,
+                    Mode::Tensions,
+                    cx,
+                ));
+            return div()
+                .id("gx-top")
+                .h(px(48.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .pl(px(4.
+                    + crate::design::chrome::bar_clear(
+                        crate::delu_mobile::metrics::beside(),
+                    )))
+                .pr(px(10.))
+                .border_b_1()
+                .border_color(c(Token::Rule))
+                .child(back)
+                .child(crumb_touch(mode))
+                .child(div().flex_1())
+                .when(phone && matches!(mode, Mode::Graph | Mode::Table), |d| {
+                    // the relation chips live in a sheet on the phone (spec 6.13)
+                    d.child(
+                        icon_btn("gx-filters", "dl-filter")
+                            .size(px(44.))
+                            .when(self.gx.filters, |d| d.bg(c(Token::Paper3)))
+                            .on_click(cx.listener(|w, _, _, cx| {
+                                w.gx.filters = !w.gx.filters;
+                                cx.notify();
+                            })),
+                    )
+                })
+                .when(!phone, |d| {
+                    d.child(
+                        div()
+                            .id("gx-table-toggle")
+                            .h(px(36.))
+                            .px(px(12.))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(c(Token::Rule2))
+                            .bg(if table {
+                                c(Token::Paper3)
+                            } else {
+                                c(Token::Raised)
+                            })
+                            .text_size(px(13.))
+                            .font_weight(FontWeight(600.))
+                            .cursor_pointer()
+                            .child(icon("dl-table", 14., c(Token::Ink2)))
+                            .child("Table")
+                            .on_click(cx.listener(move |w, _, _, cx| {
+                                w.gx.mode = if table { Mode::Graph } else { Mode::Table };
+                                cx.notify();
+                            })),
+                    )
+                })
+                .child(tabs);
+        }
         let layout = div()
             .flex()
             .flex_none()
@@ -264,11 +361,10 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(10.))
-            .pl(if crate::delu_mobile::sidebar_at_left(self.sidebar_open) {
-                px(20.)
-            } else {
-                px(crate::theme::lights_w())
-            })
+            .pl(crate::design::chrome::bar_lead(
+                crate::delu_mobile::sidebar_at_left(self.sidebar_open),
+                20.,
+            ))
             .pr(px(14.))
             .border_b_1()
             .border_color(c(Token::Rule))
@@ -363,6 +459,140 @@ impl Workspace {
             )
     }
 
+    pub(crate) fn gx_touch_phone(&self) -> bool {
+        crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact
+    }
+
+    /// The phone's filters sheet: the relation chips (each carries its line, so it is also the legend),
+    /// the "Only tensions" preset, what is hidden, and Done.
+    fn gx_filter_sheet(&self, ready: bool, cx: &mut Context<Self>) -> AnyElement {
+        let hidden = Filter::ALL
+            .iter()
+            .filter(|f| self.gx.mask & f.bit() == 0)
+            .count();
+        let only = self.gx.only_tensions();
+        let summary = match hidden {
+            0 => "Nothing hidden".to_owned(),
+            1 => "1 type hidden".to_owned(),
+            n => format!("{n} types hidden"),
+        };
+        div()
+            .id("gx-filters-sheet")
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .flex()
+            .flex_col()
+            .px(px(16.))
+            .pb(px(16.))
+            .bg(c(Token::Paper))
+            .rounded_t(px(16.))
+            .border_t_1()
+            .border_color(c(Token::Rule2))
+            .shadow(crate::design::shadow::popover())
+            .occlude()
+            .child(
+                div()
+                    .h(px(48.))
+                    .flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight(650.))
+                            .child("Filters"),
+                    )
+                    .child(div().flex_1())
+                    .child(btn("gx-filters-reset", "Reset").on_click(cx.listener(
+                        |w, _, _, cx| {
+                            w.gx.mask = ALL_ON;
+                            cx.notify();
+                        },
+                    ))),
+            )
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .font_family(mono())
+                    .text_color(c(Token::Ink3))
+                    .pb(px(8.))
+                    .child("Show these relations"),
+            )
+            .child(
+                div().flex().flex_wrap().gap(px(8.)).children(
+                    Filter::ALL
+                        .into_iter()
+                        .map(|f| self.gx_chip_button(f, false, ready, cx).into_any_element()),
+                ),
+            )
+            .child(
+                div().mt(px(10.)).child(
+                    div()
+                        .id("fc-only-sheet")
+                        .h(px(36.))
+                        .px(px(10.))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(6.))
+                        .w_auto()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(if only {
+                            gpui::transparent_black()
+                        } else {
+                            c(Token::Rule2)
+                        })
+                        .bg(if only {
+                            c(Token::Paper3)
+                        } else {
+                            c(Token::Paper)
+                        })
+                        .text_size(px(12.))
+                        .font_weight(FontWeight(550.))
+                        .text_color(if only { c(Token::Ink) } else { c(Token::Ink3) })
+                        .child(kg_plum(16.))
+                        .child("Only tensions")
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.gx.mask = if w.gx.only_tensions() {
+                                ALL_ON
+                            } else {
+                                ONLY_TENSIONS
+                            };
+                            cx.notify();
+                        })),
+                ),
+            )
+            .child(
+                div()
+                    .mt(px(14.))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .font_family(mono())
+                            .text_size(px(11.5))
+                            .text_color(c(Token::Ink2))
+                            .child(summary),
+                    )
+                    .child(div().flex_1())
+                    .child(btn_primary("gx-filters-done", "Done").on_click(cx.listener(
+                        |w, _, _, cx| {
+                            w.gx.filters = false;
+                            cx.notify();
+                        },
+                    ))),
+            )
+            .into_any_element()
+    }
+
+    /// Medium width (portrait tablet): one pane, so the selected note's panel is a drawer.
+    pub(crate) fn gx_drawer(&self) -> bool {
+        crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Medium
+    }
+
     pub(crate) fn gx_touch(&self) -> bool {
         crate::delu_mobile::metrics::current() != crate::delu_mobile::Layout::Wide
     }
@@ -374,13 +604,33 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let _ = window;
         let selected = self
             .gx
             .selected
             .as_ref()
             .and_then(|p| scene.by_path.get(p).copied());
+        self.gx.revealing.set(false);
         let path = self.gx_path_mark(&scene, cx);
+        // frames only while something moves: a layout settling, a path being drawn, a hover fading
+        let draw = self.gx.drawn.as_ref().and_then(|(id, at)| {
+            let t = crate::design::motion::since(*at).as_secs_f32()
+                / crate::design::motion::MEDIUM.as_secs_f32();
+            (t < 1. && crate::design::motion::full())
+                .then(|| (id.clone(), crate::design::motion::ease_out(t)))
+        });
+        if draw.is_none() && self.gx.drawn.is_some() {
+            self.gx.drawn = None;
+        }
+        if scene.settling() || self.gx.revealing.get() || self.gx.hover.moving() || draw.is_some() {
+            window.request_animation_frame();
+        }
+        let hover_fade = self.gx.hover.level();
+        let hover_set: Option<HashSet<u32>> = self
+            .gx
+            .hover
+            .node()
+            .filter(|_| selected.is_none())
+            .map(|h| scene.neighbourhood(h, 1, self.gx.mask));
         let (mask, show_all, depth) = (self.gx.mask, self.gx.show_all, self.gx.depth);
         let (cam_cell, frame_cell, origin_cell, size_cell) = (
             self.gx.cam.clone(),
@@ -398,20 +648,11 @@ impl Workspace {
                 size_cell.set(size);
                 origin_cell.set([f32::from(b.origin.x), f32::from(b.origin.y)]);
                 let cam = cam_cell.get().unwrap_or_else(|| {
-                    let cam = match selected {
-                        Some(s) => scene.centre_on(s, (size[0].min(size[1]) / 420.).clamp(0.3, 3.)),
-                        None => scene.fit(size, 72.),
-                    };
-                    // a small library fits whole; a big one opens on the note at mid zoom, areas collapsed beyond it
-                    let fit = scene.fit(size, 72.);
-                    let cam = if scene.nodes.len() <= 40 || selected.is_none() {
-                        fit
-                    } else {
-                        Camera {
-                            zoom: cam.zoom.max(fit.zoom),
-                            ..cam
-                        }
-                    };
+                    // The design frames (desktop-graph-10, desktop-graph-2000) open at "fit": the whole
+                    // library in view, the current note highlighted. A big library reads as area discs
+                    // there, and the current note's area is the one that is open. Opening zoomed on the
+                    // note left the rest far off screen ("I don't see the graph").
+                    let cam = scene.fit(size, 72.);
                     cam_cell.set(Some(cam));
                     cam
                 });
@@ -424,6 +665,8 @@ impl Workspace {
                     path: path.as_ref().filter(|m: &&PathMark| !m.nodes.is_empty()),
                     show_all,
                     touch,
+                    hover: hover_set.as_ref().map(|s| (s, hover_fade)),
+                    draw: draw.as_ref().map(|(id, t)| (id, *t)),
                 };
                 let frame = scene.frame(&p);
                 window.paint_quad(fill(b, c(Token::Paper)));
@@ -507,6 +750,17 @@ impl Workspace {
                 hit_edge(f, l, 5.)
             }
         });
+        // a note under the pointer: the others fade to a faint ink (not while one is selected)
+        let over = self
+            .gx
+            .frame
+            .borrow()
+            .as_ref()
+            .and_then(|f| hit_node(f, l, 8.))
+            .filter(|_| !self.gx_touch());
+        if self.gx.hover.set(over) {
+            cx.notify();
+        }
         if hit != self.gx.hover_edge {
             self.gx.hover_edge = hit;
             self.gx.peek = hit;
@@ -760,6 +1014,9 @@ impl Workspace {
     /// The side panel of a selected note (spec 6.4): title, actions, the compass, the connections.
     fn gx_side(&mut self, me: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let _ = window;
+        let phone_sheet =
+            crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
+        let drawer = self.gx_drawer();
         let (title, words) = self
             .entries
             .iter()
@@ -937,12 +1194,36 @@ impl Workspace {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(PANEL_W))
-            .h_full()
             .min_h_0()
             .bg(c(Token::Paper))
-            .border_l_1()
-            .border_color(c(Token::Rule))
+            // a phone gets the selected note as a sheet over the foot of the canvas (design/ideas/phone-graph.png)
+            .when(!phone_sheet, |d| {
+                d.w(px(PANEL_W))
+                    .h_full()
+                    .border_l_1()
+                    .border_color(c(Token::Rule))
+            })
+            // medium width: a 340 px drawer from the right, over the scrim
+            .when(drawer, |d| {
+                d.absolute()
+                    .top_0()
+                    .right_0()
+                    .bottom_0()
+                    .shadow(crate::design::shadow::popover())
+                    .occlude()
+            })
+            .when(phone_sheet, |d| {
+                d.absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(gpui::relative(0.46))
+                    .rounded_t(px(16.))
+                    .border_t_1()
+                    .border_color(c(Token::Rule2))
+                    .shadow(crate::design::shadow::popover())
+                    .occlude()
+            })
             .child(head)
             .child(body)
             .into_any_element()
@@ -1167,7 +1448,11 @@ impl Workspace {
             crate::delu_graph::model::Phase::Building { done, total } => Some((done, total)),
             _ => None,
         };
-        left.push(format!("{} notes", crate::delu_graph::ui::fmt_n(st.notes)));
+        left.push(format!(
+            "{} note{}",
+            crate::delu_graph::ui::fmt_n(st.notes),
+            if st.notes == 1 { "" } else { "s" }
+        ));
         if let Some((d, t)) = building {
             left.push(format!("Reading notes for meaning \u{b7} {d} of {t}"));
         } else {
@@ -1208,6 +1493,17 @@ impl Workspace {
             .whitespace_nowrap()
             .overflow_hidden()
             .children(left.into_iter().map(|s| div().child(s).into_any_element()));
+        // never a modal: a failure is one line in the strip (spec 6.5, Error)
+        if let Some(e) = st.error.as_deref() {
+            row = row.child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .text_color(c(Token::Ink2))
+                    .child(e.to_owned()),
+            );
+        }
         if hidden > 0 {
             row = row
                 .child(div().text_color(c(Token::Ink2)).child(if hidden == 1 {
@@ -1272,6 +1568,8 @@ impl Workspace {
         let top = self.gx_top_bar(props, tens, cx);
         let mode = self.gx.mode;
         let second = match mode {
+            // the phone has no chip row: the same chips sit in the filters sheet
+            Mode::Graph | Mode::Table if self.gx_touch_phone() => div().into_any_element(),
             Mode::Graph | Mode::Table => self.gx_filter_row(ready, cx).into_any_element(),
             Mode::Tensions | Mode::Proposed => self.gx_view_row(cx).into_any_element(),
         };
@@ -1301,12 +1599,32 @@ impl Workspace {
                     .selected
                     .clone()
                     .filter(|p| s.by_path.contains_key(p))
+                    // a phone (sheet) and a portrait tablet (drawer) show it only after a pick
+                    .filter(|_| !(self.gx_touch_phone() || self.gx_drawer()) || self.gx.picked)
                     .map(|p| self.gx_side(&p, window, cx));
+                // the drawer's flat scrim (design/ideas/tablet-portrait-graph.png): one tap closes it
+                let scrim = (side.is_some() && self.gx_drawer()).then(|| {
+                    div()
+                        .id("gx-scrim")
+                        .absolute()
+                        .inset_0()
+                        .bg(crate::design::color::overlay())
+                        .occlude()
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.gx.picked = false;
+                            cx.notify();
+                        }))
+                });
+                let sheet = (self.gx.filters && self.gx_touch_phone())
+                    .then(|| self.gx_filter_sheet(ready, cx));
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .child(host)
+                    .children(sheet)
+                    .children(scrim)
                     .children(side)
                     .into_any_element()
             }
@@ -1344,7 +1662,7 @@ impl Workspace {
     }
 
     /// First open with at least 12 notes (spec 6.16).
-    fn gx_onboarding(&self, notes: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn gx_onboarding(&self, notes: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.gx.onboarding_dismissed || notes < 12 {
             return None;
         }
@@ -1357,15 +1675,36 @@ impl Workspace {
     }
 
     /// 0 or 1 note (spec 6.5).
-    fn gx_empty(&self, notes: usize, _cx: &mut Context<Self>) -> AnyElement {
-        let _ = notes;
+    fn gx_empty(&self, notes: usize, cx: &mut Context<Self>) -> AnyElement {
+        use crate::delu_graph::model::Phase;
+        let phase = self.graph.read(cx).status().phase;
+        // reading the library for the first time says so, instead of claiming there is nothing
+        let reading = matches!(phase, Phase::Loading | Phase::Building { .. }) && notes < 2;
+        let (title, line) = if reading {
+            (
+                "Reading your notes",
+                "The graph appears as soon as the first pass ends.".to_string(),
+            )
+        } else if notes == 1 {
+            (
+                "One note so far",
+                "Write another and link the two with [[. The graph fills in as you go.".to_string(),
+            )
+        } else {
+            (
+                "Nothing to draw yet",
+                "Write a few notes and link them with [[. The graph fills in as you go."
+                    .to_string(),
+            )
+        };
         div()
             .relative()
             .flex_1()
             .bg(c(Token::Paper))
             .flex()
             .justify_center()
-            .pt(px(300.))
+            .items_center()
+            .pb(px(60.))
             .child(
                 div()
                     .w(px(360.))
@@ -1388,20 +1727,25 @@ impl Workspace {
                                 .justify_center()
                                 .rounded(px(10.))
                                 .bg(c(Token::Paper3))
-                                .child(icon("dl-glasses", 22., c(Token::Ink2))),
+                                .child(icon("delu-mark", 22., c(Token::Ink2))),
                         )
                         .from(0., crate::design::motion::SHIFT_M)
                         .pop(),
                     )
                     .child(
-                        div()
-                            .text_size(px(19.))
-                            .font_weight(FontWeight(700.))
-                            .text_color(c(Token::Ink))
-                            .child("Nothing to draw yet"),
+                        crate::design::motion::arrive(
+                            "gx-empty-title",
+                            div()
+                                .text_size(px(19.))
+                                .font_weight(FontWeight(700.))
+                                .text_color(c(Token::Ink))
+                                .child(title),
+                        )
+                        .after(std::time::Duration::from_millis(60)),
                     )
                     .child(
-                        "Write a few notes and link them with [[. The graph fills in as you go.",
+                        crate::design::motion::arrive("gx-empty-line", div().child(line))
+                            .after(std::time::Duration::from_millis(120)),
                     ),
             )
             .into_any_element()
@@ -1426,6 +1770,32 @@ pub(crate) fn fmt_n(n: usize) -> String {
 }
 
 #[allow(dead_code)]
+/// The breadcrumb of the touch top bar: "Graph", then the view when it is not the graph itself.
+fn crumb_touch(mode: Mode) -> Div {
+    let tail = match mode {
+        Mode::Tensions => Some("Tensions"),
+        Mode::Proposed => Some("Proposed"),
+        Mode::Graph | Mode::Table => None,
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .text_size(px(16.))
+        .font_weight(FontWeight(650.))
+        .child(
+            div()
+                .text_color(if tail.is_some() {
+                    c(Token::Ink3)
+                } else {
+                    c(Token::Ink)
+                })
+                .child("Graph"),
+        )
+        .children(tail.map(|_| icon("dl-chev-r", 16., c(Token::Ink3))))
+        .children(tail.map(|t| div().child(t)))
+}
+
 fn _unused(_: &str) -> (String, usize) {
     (folder_of(""), short("").len() + theme::MONO_FONT.len())
 }

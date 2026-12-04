@@ -8,6 +8,8 @@ use crate::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 
+#[cfg(feature = "dev-seed")]
+mod motion_dev;
 pub(crate) mod storage;
 
 async fn fetch(url: &str) -> Result<Vec<u8>, String> {
@@ -232,6 +234,8 @@ fn run() {
     let app = Application::with_platform(std::rc::Rc::new(platform)).with_assets(assets::Assets);
     app.run(move |cx: &mut App| {
         init_app(cx);
+        #[cfg(feature = "dev-seed")]
+        motion_dev::install();
         #[cfg(feature = "hotpatch")]
         crate::hot::connect(|| ARRIVED.store(true, std::sync::atomic::Ordering::Relaxed));
         // delu_mobile: `?demo=mobile` shows the phone and tablet components instead of the app
@@ -255,6 +259,8 @@ fn run() {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(150))
                     .await;
+                #[cfg(feature = "dev-seed")]
+                cx.update(motion_dev::drain);
                 if ARRIVED.swap(false, std::sync::atomic::Ordering::Relaxed) {
                     cx.update(|cx| cx.refresh_windows())
                 }

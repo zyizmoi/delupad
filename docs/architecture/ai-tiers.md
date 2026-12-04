@@ -10,13 +10,20 @@ One typed place: `crates/delu-ai/src/tiers.rs`. `AiTask` names every AI call sit
 |---|---|---|---|
 | Gate | "speak now?" per settled paragraph (`JevGate`) | Decision | `jev-1.14`, none |
 | Label | short labels | Decision | `jev-1.14`, none |
-| Critique | automatic reader run (margin notes) | Light | `hy4-flash`, high |
-| ArgueBack | reply to the author's answer on a card | Light | `hy4-flash`, high |
-| RelationCheck | graph relation proposals | Light | `hy4-flash`, high |
-| CritiqueDeep | automatic run the gate marks strong | Heavy | `deepseek-v4.1-flash`, xhigh |
-| CheckMe | manual whole-note read (Check me) | Heavy | `deepseek-v4.1-flash`, xhigh |
+| Critique | automatic reader run (margin notes) | Light | `deepseek-v4.1-flash`, low |
+| ArgueBack | reply to the author's answer on a card | Light | `deepseek-v4.1-flash`, low |
+| RelationCheck | graph relation proposals | Light | `deepseek-v4.1-flash`, low |
+| CheckMe | manual whole-note read (Check me) | Heavy | `deepseek-v4.1-flash`, high |
 
-Because reasoning tokens count against the output cap, `thinking_headroom` adds 1,024 (low, medium), 4,096 (high) or 8,192 (xhigh) to `max_tokens`. With 2,048 for high, 16 of 90 eval calls were truncated; with 4,096, 1 to 5 of 90 (still the main failure, see findings).
+Because reasoning tokens count against the output cap, `thinking_headroom` adds 1,024 (low, medium), 6,144 (high) or 8,192 (xhigh) to `max_tokens`. With 2,048 for high, 16 of 90 eval calls were truncated; with 4,096, 1 to 5 of 90 (the main failure of hy4-flash at high). High went to 6,144 on 4 Dec 2026.
+
+**Changes of 4 Dec 2026 (owner decisions, after the quality plan, `docs/plans/ai-quality-latency.md`).**
+- The light tier is `deepseek-v4.1-flash` at low effort, replacing `hy4-flash` at high. It is the same model as the heavy tier, so both share one cache prefix family. `hy4-flash` stays priced and known to `wire_effort`.
+- There is no automatic "deep" critique. `AiTask::CritiqueDeep`, the gate's tier question and signal, `Tier`, `allow_strong` and `strong_threshold` are gone. The heavy tier runs only through Check me.
+- Steelman never runs automatically (`delu_ai::automatic_kinds` strips it in the engine, and the gate does not ask for it). It stays in Check me and Argue back.
+- `contradiction` is requested on an automatic run whenever retrieval put an earlier note in the prompt (`RunPlan::request_contradiction`), because the decision model cannot see earlier notes.
+- Gate v2 (`JevGate`): run only when `claim >= 0.6` and one of causal, overgeneralisation, opposing view or the new ambiguous-term question reaches 0.5. A claim alone opens nothing.
+- `TierModel::min_severity_auto` is a per-model severity cut-off for automatic runs (`RunPlan::min_severity_auto`, applied in `postprocess`). The light tier's value is the constant `LIGHT_MIN_SEVERITY` in `tiers.rs`; Check me ignores it.
 
 ## 2. Verified against the live endpoint
 
@@ -69,6 +76,39 @@ Eval set (90 paragraphs, recorded cassettes), hy4-flash high: median 9.7 s, p95 
 
 ## 6. Recording
 
-Cassettes are in `evals/cassettes/opencode-go-hy4-flash-high` (all 90 paragraphs) and `evals/cassettes/opencode-go-deepseek-v4.1-flash-xhigh` (held-out split). They hold only the request hash and the reply, no key. Replay with `delu-evals --replay DIR` (CI needs no key). `evals/graph/cassette.jsonl` is a hand-written pair-to-reply fixture, not a recording keyed by the request, so a prompt change does not invalidate it and it has no live recorder.
+Cassettes are in `evals/cassettes/opencode-go-deepseek-v4.1-flash-low` (the light tier, 55 gated paragraphs), `evals/cassettes/opencode-go-hy4-flash-high` (the former light tier, 55 gated paragraphs, 6,144 headroom) and `evals/cassettes/jev-gate-v2` (the 90 decision answers). They hold only the request key and the reply, no key. The cassettes of 4 Dec 2026 before the quality pass (hy4 high on all 90, deepseek xhigh on held_out) were recorded with the old prompt and are gone from the tree (they are in git history). Replay with `delu-evals --replay DIR`, and add `--app --gate jev --jev-replay evals/cassettes/jev-gate-v2` to score what the app does (see `evals/README.md`).
 
-Record again with `--client live --provider opencode-go --model hy4-flash --thinking high --max-usd 0.25 --record DIR` (build with `--features live`; keys come from the dev keychain).
+Record again with `--client live --provider opencode-go --model deepseek-v4.1-flash --thinking low --app --gate jev --jev-record DIR --record DIR --max-usd 0.10` (build with `--features live`; keys come from the dev keychain).
+
+## 7. The quality pass of 4 Dec 2026 (P0 of `docs/plans/ai-quality-latency.md`)
+
+All 90 paragraphs; "before" is the old gate and prompt and the raw reply (the old eval), "after" is gate v2, the new prompt, and the app's post-processing (`--app --gate jev`). Dev has 63 paragraphs and held_out 27.
+
+| deepseek-v4.1-flash low | precision | recall | hard-neg. false alarms | clean false alarms |
+|---|---|---|---|---|
+| before, all | 60.9 % | 80.8 % | 58.3 % | 0 % |
+| after, all | 82.6 % | 73.1 % | 16.7 % | 0 % |
+| before, dev | 64.4 % | 80.6 % | 55.6 % | 0 % |
+| after, dev | 84.4 % | 75.0 % | 22.2 % | 0 % |
+| before, held_out | 54.2 % | 81.2 % | 66.7 % | 0 % |
+| after, held_out | 78.6 % | 68.8 % | 0 % | 0 % |
+
+For the former light model, hy4-flash high: before (all) 63 % / 71 % / 50 % / 13 %, after (all) 87.0 % / 76.9 % / 33.3 % / 0 %, with 0 of 55 replies truncated at 6,144 tokens of headroom (5 of 90 at 4,096). Its median call took 11.9 s against 4.4 s for deepseek low.
+
+The gate (deepseek and hy4 runs share one set of decision answers): planted 32 of 32 pass, clean 0 of 16, hard negatives 6 of 12, subtle 10 of 12, contradiction 6 of 8, injection 1 of 10. Every contradiction paragraph that passed asked for `contradiction` (6 of 6); the two the gate stopped never reach the reader.
+
+The per-model severity cut-off for deepseek low stays at `minor` (no cut-off): with the new prompt its verdicts are major 29 right and 4 wrong, moderate 8 right, 2 acceptable and 4 wrong, minor 1 right. A cut-off at `moderate` would take precision to 88 % and recall to 56 %, below the 60 % bar. Change `LIGHT_MIN_SEVERITY` in `tiers.rs` to move it.
+
+Cost, time and tokens per reader call (deepseek low, live): median 4.4 s and p95 6.8 s after, 5.0 s and 9.4 s before; median 271 output tokens (p95 406) after against 292 (p95 617) before; reasoning median 117 against 155. Input grew from 1,068 to 1,171 tokens per call (the severity guide, in the cached prefix). 55 reader calls instead of 88 on the same 90 paragraphs (the gate stops 39 %). The decision calls cost $0.0016 for 90 (list price). Per-call dollar costs of the two runs are not comparable: the before run read the prompt from cache and the after run, with a changed prefix, did not.
+
+### Check me's thinking level (whole-note eval, owner decision)
+
+Check me moved from xhigh to high. The whole-note eval (`delu-evals --notes 8 --per-note 8`) sends each note of eight mixed paragraphs as one manual request and scores every paragraph with the usual scorer. Live, deepseek-v4.1-flash, 64 paragraphs (no earlier-note cases), the three levels run in parallel, so times are wall time under shared load:
+
+| Level | Precision | Recall | Hard-negative false alarms | Output tokens | Cost (8 notes) | Time (per note) |
+|---|---|---|---|---|---|---|
+| low | 74.1% | 71.4% | 30% | 9,121 | $0.0067 | 110 s (14 s) |
+| high | 77.8% | 75.0% | 30% | 10,748 | $0.0081 | 128 s (16 s) |
+| xhigh | 85.0% | 60.7% | 20% | 13,970 | $0.0102 | 162 s (20 s) |
+
+A note costs about $0.001 at every level, under the $0.005 and 6,000-token budgets. xhigh buys precision by flagging less (fallacy recall 75% against 94% at high), for 26% more cost and 25% more time than high; high has the best precision and recall balance. The per-kind rows for evidence_gap, question and counterpoint rest on one to three cases each and are noise. An easier mix (the file's first 48 paragraphs, planted and clean only) scored 97 to 100% at every level and hides these differences. Details: `docs/plans/ai-quality-latency.md` section 1.9.
