@@ -316,6 +316,134 @@ fn undoing_a_filing_into_the_open_note_restores_the_bytes(cx: &mut TestAppContex
     );
 }
 
+/// A library with one note in a subfolder, open (voice filing tests).
+fn open_in_subfolder(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Workspace>,
+    &mut VisualTestContext,
+    std::path::PathBuf,
+) {
+    let dir =
+        std::env::temp_dir().join(format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(dir.join("Essays")).expect("temp library");
+    std::fs::write(
+        dir.join("Essays/Parking.md"),
+        "# Parking\n\nCities copy the same parking quota.\n",
+    )
+    .expect("note");
+    cx.update(|cx| {
+        crate::input::bind_keys(cx);
+        crate::editor::keymap::bind_keys(cx);
+        super::bind_keys(cx);
+        crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
+        cx.set_global(SharedStore::with_top_folders(
+            delu_doc::top_folders::TopFolders::transient(),
+        ));
+        cx.global::<SharedStore>().add_folder(&dir).expect("added");
+    });
+    let (ws, cx) = cx.add_window_view(Workspace::new);
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let id = w
+                .entries
+                .iter()
+                .find(|e| e.meta.rel.ends_with("Parking.md"))
+                .map(|e| e.id.clone())
+                .expect("the note is listed");
+            w.open(&id, window, cx);
+        })
+    });
+    cx.run_until_parked();
+    (ws, cx, dir)
+}
+
+/// Filing to Inbox from a note in a subfolder writes the library's Inbox.md (spec 7.6), not a
+/// note beside the open one.
+#[gpui::test]
+fn inbox_is_the_librarys_even_from_a_subfolder(cx: &mut TestAppContext) {
+    let (ws, cx, dir) = open_in_subfolder(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.voice_test_card(WORDS, cx));
+    ws.update(cx, |w, cx| w.voice_file_inbox(cx));
+    cx.run_until_parked();
+    let inbox = std::fs::read_to_string(dir.join("Inbox.md")).expect("Inbox.md at the root");
+    assert!(inbox.contains("parking quota"), "{inbox}");
+    assert!(
+        !dir.join("Essays/Inbox.md").exists(),
+        "not in the open note's folder"
+    );
+    // a second filing appends to the same file
+    ws.update(cx, |w, cx| {
+        w.voice_test_card("Second thought about kerbs.", cx)
+    });
+    ws.update(cx, |w, cx| w.voice_file_inbox(cx));
+    cx.run_until_parked();
+    let inbox = std::fs::read_to_string(dir.join("Inbox.md")).expect("read");
+    assert!(
+        inbox.contains("parking quota") && inbox.contains("kerbs"),
+        "{inbox}"
+    );
+    assert_eq!(
+        std::fs::read_dir(dir.join("Essays")).expect("dir").count(),
+        1
+    );
+}
+
+/// Edit the filed paragraph, then Undo: the file keeps the edit and the toast says why
+/// ("You edited that paragraph, so I left it."); the filed toast itself lasts the spec's 8 s.
+#[gpui::test]
+fn undo_after_editing_the_filed_paragraph_leaves_it_and_says_so(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.voice_test_card(WORDS, cx));
+    let path = ws.read_with(cx, |w, _| {
+        let id = w.current.clone().expect("open");
+        w.store.file_path(&id).expect("path")
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let ix = w
+                .voice
+                .session
+                .suggestion()
+                .and_then(|s| {
+                    s.options
+                        .iter()
+                        .position(|o| matches!(o.target, delu_voice::Target::Note(_)))
+                })
+                .expect("the note is offered");
+            w.voice_choose(Some(ix), cx);
+            w.voice_put_here(window, cx);
+        })
+    });
+    cx.run_until_parked();
+    let edited = std::fs::read_to_string(&path).expect("read").replace(
+        "parking quota from each other",
+        "parking quota from each other, really",
+    );
+    std::fs::write(&path, &edited).expect("edit");
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.voice_undo(window, cx)));
+    cx.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read"),
+        edited,
+        "the edit stays"
+    );
+    // the Undo toast outlives the 8 s the spec asks for; a plain one does not
+    let with =
+        crate::design::Toast::new(crate::ui::ToastKind::Success, "x").action("Undo", |_, _| {});
+    assert_eq!(with.life(), 8.);
+    let shown = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert!(
+        shown
+            .iter()
+            .any(|t| t == "You edited that paragraph, so I left it."),
+        "{shown:?}"
+    );
+}
+
 /// Back and Forward: the arrows draw at phone, tablet and desktop sizes with and without a
 /// history, the history list draws under each, and a full-page view's Back is never greyed.
 #[gpui::test]
