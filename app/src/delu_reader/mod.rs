@@ -33,11 +33,15 @@ pub(crate) fn bind_keys(cx: &mut gpui::App) {
     ]);
 }
 pub(crate) mod bridge;
+pub(crate) mod env;
+pub(crate) mod runtime;
+pub(crate) mod provider;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) mod chatgpt;
 #[cfg(target_family = "wasm")]
 pub(crate) mod debug;
-#[cfg(target_family = "wasm")]
 #[allow(dead_code)] // reason: wired in when the settings UI lands; the bridge is built and checked now
-pub(crate) mod web_harness;
+pub(crate) mod llm;
 pub(crate) mod clock;
 pub(crate) mod kinds;
 pub(crate) mod layout;

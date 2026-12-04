@@ -90,5 +90,15 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
     });
     set("own", own.as_ref().clone());
     own.forget();
+    // ai(provider, baseUrl, key): one rig call through delu-llm (web proof of the provider layer);
+    // resolves to a JSON string with the reply and usage, or the error.
+    let ai = Closure::<dyn Fn(JsValue, JsValue, JsValue) -> js_sys::Promise>::new(|p: JsValue, u: JsValue, k: JsValue| {
+        let (p, u, k) = (p.as_string().unwrap_or_default(), u.as_string().unwrap_or_default(), k.as_string().unwrap_or_default());
+        wasm_bindgen_futures::future_to_promise(async move { Ok(JsValue::from_str(&super::llm::probe(&p, &u, &k).await)) })
+    });
+    set("ai", ai.as_ref().clone());
+    ai.forget();
     let _ = js_sys::Reflect::set(&win, &"__delu".into(), &obj);
+    // Focus, blur, visibility and charging events feed the reader's gates.
+    super::env::install_web(|| { with_ws(|w, cx| w.reader_env_changed(cx)); });
 }

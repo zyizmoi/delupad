@@ -79,6 +79,8 @@ pele-rs = { path = "vendor/pele-rs", default-features = false, features = ["flow
 # The second reader: UI-free crates of the root workspace (see src/delu_reader/).
 delu-reader = { path = "../crates/delu-reader" }
 delu-ai = { path = "../crates/delu-ai" }
+# The provider layer (rig-core) on every platform; over the browser's fetch on wasm32.
+delu-llm = { path = "../crates/delu-llm" }
 delu-annot = { path = "../crates/delu-annot" }
 delu-core = { path = "../crates/delu-core" }
 delu-md = { path = "../crates/delu-md" }
@@ -92,9 +94,17 @@ delu-sync = { path = "../crates/delu-sync" }
 # The web build (wasm32, a live demo for the site) runs single-threaded on stable.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 gpui_platform = { path = "vendor/zed/crates/gpui_platform", features = ["font-kit", "wayland", "x11"] }
-# Built-in git sync, the folder watcher, the keychain and the local embedding model: native only.
+# The second reader's providers on desktop: the OS keychain for keys, rig (delu-llm) for the
+# providers, and the battery state for the "not on battery" gate. Also built-in git sync, the
+# folder watcher and the local embedding model.
 delu-git = { path = "../crates/delu-git" }
 delu-native = { path = "../crates/delu-native" }
+# Runs the ChatGPT sign-in's token request (reqwest needs a tokio runtime).
+tokio = { version = "1", default-features = false, features = ["rt"] }
+
+# No Android backend in starship-battery: the "not on battery" gate reads unknown there.
+[target.'cfg(not(any(target_family = "wasm", target_os = "android")))'.dependencies]
+starship-battery = { version = "0.12", default-features = false }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 gpui_platform = { path = "vendor/zed/crates/gpui_platform", default-features = false }

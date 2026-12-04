@@ -161,10 +161,10 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | RD-03 | Paragraph settled: ≥25 words; cursor left or 20 s idle; ≥15 % changed or ≥20 new words | BRIEF §5.2 | All | done-verified | delu-ai engine.rs constants + unit tests; wired via glue.rs `reader_tick`/caret-left |
 | RD-04 | Sweep every 5 min while writing (default off) | BRIEF §5.2 | All | partial | `Mode::Every5Min` tested in core. No UI switch; app always uses the default mode. |
 | RD-05 | On-save trigger (default off) | BRIEF §5.2 | All | missing | No `OnSave` mode in engine. |
-| RD-06 | Gate: window focused | BRIEF §5.2 | All | partial | Core gate tested (`gates_battery_focus_power_and_mode`). App passes `focused: true` always (glue.rs `reader_tick`), only web page-hidden is checked. |
-| RD-07 | Gate: not on battery (default) and not in low-power mode | BRIEF §5.2, §9 | Desktop | partial | Core gate tested. App hardcodes `on_battery: false, low_power: false`; no OS battery source. |
+| RD-06 | Gate: window focused | BRIEF §5.2 | All | done-verified | Engine gate tested; the app passes real window focus (GPUI activation, web `document.hasFocus`) and bridge test `automatic_runs_wait_for_focus_and_power_and_check_me_does_not`. |
+| RD-07 | Gate: not on battery (default) and not in low-power mode | BRIEF §5.2, §9 | Desktop | done-verified | Real sensors in `app/src/delu_reader/env.rs` (starship-battery, `pmset`/`powerprofilesctl`, web Battery API). Unknown reads as allowed and the settings page says so. Same bridge test. |
 | RD-08 | Gate: ≥90 s since last run; ≤12 runs per hour | BRIEF §5.2 | All | done-verified | engine tests `gate_cooldown_is_90_seconds`, `gate_hourly_cap` |
-| RD-09 | Gate: daily dollar cap | BRIEF §5.2 | All | missing | No pricing or cost accounting anywhere (see AI-23). |
+| RD-09 | Gate: daily dollar cap | BRIEF §5.2 | All | done-verified | `Spend` in `runtime.rs` prices usage with `PriceTable`, persists the day's total, and holds automatic runs at the cap; Check me bypasses. Stepper in settings (default $1.00). |
 | RD-10 | At most 1 note per paragraph and 3 per run | BRIEF §5.4 | All | partial | Defaults in ReaderSettings (3 / 1), tested. App bridge allows 6 per run for the mock (app/DELU.md). |
 | RD-11 | "Nothing to flag" is normal and shows nothing | BRIEF §5.4 | All | done-verified | schema `nothing_to_flag`; delu-ai integration tests |
 | RD-12 | Automatic runs keep medium/high confidence only; low only when asked | BRIEF §5.4 | All | done-verified | `min_confidence_auto`; postprocess tests |
@@ -216,7 +216,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | AI-20 | Per-dialect schema sanitiser (strict all-required for OpenAI, Anthropic subset); schema byte-stable | research-harness §4.3, tokens §A3.7 | All | missing | Not started. |
 | AI-21 | Buffered SSE parser tolerant of CRLF split across chunks | research-harness §4.3 | All | missing | Not started. |
 | AI-22 | Model catalogue: bundled models.dev snapshot + live `/models`, capability and price table | BRIEF §3.2, research-harness §4.3 | All | missing | Not started. |
-| AI-23 | Budget meter and daily dollar cap fed by real usage and prices | BRIEF §5.2, §5.6 | All | missing | Not started (blocks RD-09). |
+| AI-23 | Budget meter and daily dollar cap fed by real usage and prices | BRIEF §5.2, §5.6 | All | partial | Cap and usage line (runs, spend, cache hit) built and verified on web against the fake server. Reported costs (OpenRouter) not yet preferred over table prices. |
 | AI-24 | Decision-model gate in front of the reader (heuristics G0, local G1, Jev for OpenCode Go users) | research-tokens §B3 | All | missing | Not started. Manual Check me must bypass it. |
 | AI-25 | Eval harness (`crates/delu-evals`): record / replay / mock; cassettes keyed by prompt hash; no keys in CI | BRIEF §5.6, research-tokens §B2 | All | partial | crates/delu-evals: dataset loader, exact scorers, runner for any `LlmClient`, CLI with table and JSON, `--compare` regression check, mock baseline in evals/results/. Record/replay cassettes are not built. |
 | AI-26 | Eval dataset: 50–100 paragraphs (planted fallacies, controls, hard negatives, cross-note contradictions, 10 injection cases) | BRIEF §5.6, research-tokens §B2 | All | done-verified | evals/data/paragraphs.jsonl + labels.jsonl: 90 paragraphs (32 planted fallacies, two per name; 16 clean; 12 hard negatives; 12 other kinds; 8 contradiction pairs; 10 injection cases), 27 held out. tests/shipped_dataset.rs checks the mix and every quote. |
@@ -226,9 +226,9 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | AI-30 | `SecretStore` port with redacted Debug; HttpRequest redacts auth headers | research-harness §6 | All | done-verified | delu-ports secret.rs, http.rs doc test |
 | AI-31 | OS keychain adapters: macOS Keychain, Windows Credential Manager, Linux Secret Service, Android Keystore | BRIEF §3.2, §9 | Desktop, Android | partial | crates/delu-native `KeyringSecretStore` over keyring-core 1.1 with apple-native, windows-native, zbus Secret Service and android-native stores. Tested with the keyring-core mock store; real-keychain tests are `#[ignore]`. Windows, Linux and Android only `cargo check`ed. No settings UI or app wiring yet. |
 | AI-32 | Linux encrypted-file fallback when no keyring service | BRIEF §9 risks | Linux | done-verified | `EncryptedFileStore` (Argon2id + XChaCha20-Poly1305, 0600, atomic) and `NativeSecretStore::open` fall back to it only when a passphrase file is offered; unit tests incl. wrong passphrase and tampering. |
-| AI-33 | Web key store: session-only by default, optional passphrase-encrypted IndexedDB; never ChatGPT tokens | BRIEF §3.3, research-harness §6 | Web | missing | Not started. |
+| AI-33 | Web key store: session-only by default, optional passphrase-encrypted IndexedDB; never ChatGPT tokens | BRIEF §3.3, research-harness §6 | Web | partial | Session-only store done and described in settings; encrypted IndexedDB not built. |
 | AI-34 | Browser requests: Anthropic `anthropic-dangerous-direct-browser-access`; clear message when a ZDR org gets 401 | research-harness §1.1, §5 | Web | missing | Not started. |
-| AI-35 | Provider list on web is data-driven (ChatGPT plan, OpenCode Go hidden; Ollama config-dependent) | research-harness §5 | Web | missing | Not started. |
+| AI-35 | Provider list on web is data-driven (ChatGPT plan, OpenCode Go hidden; Ollama config-dependent) | research-harness §5 | Web | partial | `Provider::caps()` reads `delu_ai` capabilities; the reader refuses a provider that cannot run in a browser. Hiding rows in the list is not done. |
 | AI-36 | delu-ai builds for wasm32 and native, no clock/threads/filesystem inside | CLAUDE.md | All | done-verified | ci.yml `wasm32 build`; clippy.toml bans Instant::now, SystemTime::now, thread::spawn |
 
 ## 6. Settings
@@ -237,7 +237,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 |---|---|---|---|---|---|
 | SET-01 | Settings shell: nav General, Editor, Appearance, Second reader, Vault and files, Shortcuts, About; "esc back to writing" | mockup Settings | Desktop, Web | partial | Quiet pages General, Appearance, Agent, Shortcuts, Documents, About (settings.rs). Nav and page set differ from mockup. |
 | SET-02 | Second reader page exists | mockup Settings, BRIEF §5 | All | missing | No such page. parity.md lists BYOK as planned. |
-| SET-03 | Provider list: Anthropic, OpenAI, Google, OpenRouter, Ollama, LM Studio with status (Connected / No key yet / N models / not running) | mockup Settings | All | missing | Not started. |
+| SET-03 | Provider list: Anthropic, OpenAI, Google, OpenRouter, Ollama, LM Studio with status (Connected / No key yet / N models / not running) | mockup Settings | All | partial | List built with Mock (default) first and a dev-only fake server (`?debug` on web, `reader.dev` on desktop). Status is key-present only; no connection test. |
 | SET-04 | API key field masked, Paste, Test key, result line ("Key works. Model list refreshed just now") | mockup Settings | All | missing | Not started. |
 | SET-05 | Key-location copy ("lives in the macOS Keychain, never in your notes folder"; local models send nothing) | mockup Settings, BRIEF §9 | All | missing | Not started; copy must match the real store per platform. |
 | SET-06 | Model picker fed by provider model list | mockup Settings | All | missing | Not started. |

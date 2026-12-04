@@ -49,8 +49,7 @@ Open http://127.0.0.1:8099. Dagu warns that no `auth.mode` is set and falls back
 | --- | --- | --- |
 | `fmt` | `cargo fmt --all -- --check` | fmt |
 | `clippy` (after fmt) | `cargo clippy --workspace --all-targets -- -D warnings -W clippy::pedantic` | clippy (native) |
-| `harness-bundle` (after clippy, in `packages/ai-harness`) | `bun install --frozen-lockfile && bun run build.ts` | test job (bun step), so the delu-js-host bundle tests do not skip |
-| `test` (after clippy, harness-bundle) | `cargo test --workspace` | test (macOS only here) |
+| `test` (after clippy) | `cargo test --workspace` | test (macOS only here) |
 | `wasm32` (after clippy) | `cargo build --workspace --target wasm32-unknown-unknown` | wasm32 build |
 | `wasm32-clippy` (after clippy) | `cargo clippy --workspace --target wasm32-unknown-unknown -- -D warnings` | wasm32 job (clippy step) |
 | `evals` (after clippy) | `cargo run -p delu-evals -- --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02` | evals job |

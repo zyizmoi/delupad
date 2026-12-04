@@ -127,6 +127,14 @@ Platform pieces, not the responsive shell (phase two). `Env` (global, refreshed 
 
 `window.__delu`: `state()` (JSON: note, status, notes with id/kind/state/quote/thread/rect, undo, fewer), `checkMe()`, `open(title)`, `act(id, action, body?)` with action one of `accept`, `dismiss`, `pin`, `undo`, `select`, `reply` (body is the reply), `fewer`, `keep`, `focus` (body `on` or `off`).
 
+### Provider, gates and wake-up
+
+- `delu_reader/provider.rs` builds the `LlmClient` from settings; `new_client` is the one place that picks the real implementation. Mock is the default.
+- `?debug` in the web URL (or `reader.dev` in the desktop settings file) shows a "Local fake server (dev)" provider. Run `scripts/fake-llm-server.py` (port 8819); it answers Anthropic and OpenAI-compatible requests with canned notes and usage.
+- Automatic runs are gated in `reader_evaluate` (focus, power, daily cap, 90 s gap, 12 per hour). There is no poll: the glue schedules one wake-up from `ReaderSession::next_wake`. Check me bypasses the gates.
+- ChatGPT sign-in (desktop): Settings > Second reader > ChatGPT runs `delu_reader/chatgpt.rs` (PKCE over `LoopbackRedirect`, system browser, tokens in the secret store under `chatgpt/tokens`, account shown from the token's email claim, Sign out deletes them). Tests use a fake authorize/token server; a real sign-in is never run. Running the reader on the plan is not wired yet (the provider is refused as "not built yet").
+- `__delu.state()` also returns `held`, `spend`, `provider`, `mock` and `refusal`.
+
 ## Sync, watcher and earlier-note search (native)
 
 `src/delu_sync/` (see docs/sync-protocol.md, docs/embeddings.md). Pure parts (`model`, `prefs`) build for the web; `engine`, `scan`, `watch`, `embed`, `native`, `ui` are native only, and `stub` gives the web its entry points (Settings shows "Not available in the browser").
@@ -137,11 +145,12 @@ Platform pieces, not the responsive shell (phase two). `Env` (global, refreshed 
 - **Earlier-note search.** Settings switch "Search by meaning". On first use `embed::ensure` fetches `model.safetensors` and `vocab.txt` of potion-base-8M from a URL pinned to one revision through `curl` (the `Fetch` port), checks size and SHA-256, and keeps them in the app cache (`dirs::cache_dir()/delu-pad/models`). The model is never bundled. A `LazyEmbedder` is given to `ReaderSession` and reads the files at the first run that needs related notes; switching off drops it.
 - **Tests.** `cargo test --bin quiet_md delu_sync`: temp bare repo (two devices, a conflict), file watcher on a temp library with annotation re-anchoring, merge-view file operations, download checks with a fake network (`HashingEmbedder` / lazy double for the reader).
 
-## AI harness
+## AI providers (delu-llm, rig-core)
 
-AI calls go through one module, `packages/ai-harness` (Vercel AI SDK, built by `bun run build.ts` into `dist/ai-harness.iife.js`). The app still uses `MockLlm` by default; no keys are stored or read from the environment.
+One provider layer on every platform: `crates/delu-llm` implements `delu_ai::LlmClient` over rig-core (pinned `=0.47.2`). The app holds the client behind the trait; `MockLlm` stays the default and no keys or secrets come from the environment.
 
-- Contract: `packages/ai-harness/README.md`. Rust side: `delu_ai::{encode_harness_request, decode_harness_response, HarnessTransport, HarnessClient}`.
-- Web: `web/build.sh` builds the bundle (needs bun; skipped with a warning without it) to `<out>/ai-harness.js`, loaded by `web/index.html`. `src/delu_reader/web_harness.rs` (wasm32) implements `HarnessTransport` over `deluAiHarness.run`. Only Anthropic, OpenAI and OpenRouter work in the browser.
-- Native: `crates/delu-js-host` (QuickJS) runs the same bundle; `delu-native::chatgpt_auth` and `LoopbackRedirect` handle the ChatGPT sign-in.
-- Checks: `cd packages/ai-harness && bun test`; `cargo test -p delu-js-host` runs the real bundle.
+- **Constructor.** `delu_llm::client_for(&ProviderConfig, SharedSecrets) -> Result<BoxedClient, ConfigError>` reads the key from the `SecretStore` (`provider/<id>`) on every call. `client_with_bearer` is the same for the ChatGPT plan: `src/delu_reader/chatgpt.rs`'s `Bearer` reads the tokens at `chatgpt/tokens`, refreshes them near expiry through `delu_llm::NativeHttp`, stores the rotated set, and delu-llm sends the access token on rig's plain OpenAI Responses provider with `store: false`. `src/delu_reader/provider.rs::new_client` is the one place the app builds a client.
+- **Web.** rig runs in the wasm over the browser's `fetch` (reqwest's wasm backend); no JS bundle, no bun. Anthropic gets `anthropic-dangerous-direct-browser-access`. Only providers whose `available_on_web()` is true are offered (Anthropic, OpenAI, OpenRouter, and the local servers if the user's server allows CORS). Debug: `__delu.ai(provider, baseUrl, key)` makes one call with both cache breakpoints and a schema and resolves to the reply and usage as JSON.
+- **Native / Android.** The same crate; TLS is rustls with ring (no aws-lc). Android: bundled Mozilla roots, since the platform verifier needs a JNI handle. Calls run on one `delu-llm` worker thread, so any executor can poll them.
+- **Cache breakpoints** are written exactly (two, with their own TTL; none extra) by a body hook in the transport; see `crates/delu-llm/PATCHES.md` for what rig does instead and the proposed upstream change. No patch of rig is carried.
+- **Checks.** `cargo test -p delu-llm` (unit tests and the 32 scenarios against a loopback mock). Browser: `cargo run -p delu-llm --example mock_serve -- 8826`, build `crates/delu-llm/web-test` for wasm32, bind it with wasm-bindgen into a folder with its `index.html`, serve it, open it in the Orca browser: "PASS: 32 scenarios, 90 checks, 0 failed" (`docs/screenshots/web-rig-32-scenarios-in-browser.png`). Android: `cargo build -p delu-llm --target aarch64-linux-android` with the NDK's `aarch64-linux-android30-clang` as `CC_aarch64_linux_android`.
