@@ -104,7 +104,11 @@ impl EdgeId {
     /// Derives the id of a relation of type `ty` between two endpoint names.
     #[must_use]
     pub fn derive(ty: crate::EdgeType, a: &str, b: &str, evidence_key: &str) -> Self {
-        let (a, b) = if ty.is_directed() || a <= b { (a, b) } else { (b, a) };
+        let (a, b) = if ty.is_directed() || a <= b {
+            (a, b)
+        } else {
+            (b, a)
+        };
         let mut h = Sha256::new();
         for part in [ty.as_str(), a, b, evidence_key] {
             h.update(part.as_bytes());

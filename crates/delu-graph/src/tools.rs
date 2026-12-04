@@ -8,8 +8,8 @@
 //! function that does ([`confirm_relation`]) accepts a [`Reason`].
 
 use crate::engine::{
-    CypherResult, Hop, NeighbourQuery, Path, PathQuery, SimilarHit, Tension, TensionQuery,
-    HistoryEntry, HistoryQuery,
+    CypherResult, HistoryEntry, HistoryQuery, Hop, NeighbourQuery, Path, PathQuery, SimilarHit,
+    Tension, TensionQuery,
 };
 use crate::extract::ground;
 use crate::{
@@ -174,7 +174,12 @@ impl<'a> ToolBox<'a> {
 
     fn run(&self, req: &ToolRequest) -> Result<ToolResponse, GraphError> {
         Ok(match req {
-            ToolRequest::GraphNeighbours { note, types, depth, limit } => {
+            ToolRequest::GraphNeighbours {
+                note,
+                types,
+                depth,
+                limit,
+            } => {
                 let mut q = NeighbourQuery::new(note.clone());
                 q.types.clone_from(types);
                 q.depth = depth.unwrap_or(1).clamp(1, 2);
@@ -183,7 +188,12 @@ impl<'a> ToolBox<'a> {
                 hops.iter_mut().for_each(|h| cut_edge(&mut h.edge));
                 ToolResponse::GraphNeighbours { hops }
             }
-            ToolRequest::GraphPath { from, to, types, max_hops } => {
+            ToolRequest::GraphPath {
+                from,
+                to,
+                types,
+                max_hops,
+            } => {
                 let mut q = PathQuery::new(from.clone(), to.clone());
                 q.types.clone_from(types);
                 q.max_hops = max_hops.unwrap_or(6).clamp(1, 6);
@@ -194,9 +204,9 @@ impl<'a> ToolBox<'a> {
                 ToolResponse::GraphPath { path }
             }
             ToolRequest::GraphSimilar { note, k } => {
-                let mut hits = self
-                    .engine
-                    .similar(note, k.unwrap_or(5).clamp(1, 10), Some(self.texts))?;
+                let mut hits =
+                    self.engine
+                        .similar(note, k.unwrap_or(5).clamp(1, 10), Some(self.texts))?;
                 for q in hits.iter_mut().flat_map(|h| h.quotes.iter_mut()) {
                     q.exact = cut(&q.exact);
                 }
@@ -276,7 +286,9 @@ pub fn check_read_only(query: &str) -> Result<(), GraphError> {
             word.push(c);
         } else {
             if bad(&word) {
-                return Err(GraphError::Query(format!("write clause {word:?} is refused")));
+                return Err(GraphError::Query(format!(
+                    "write clause {word:?} is refused"
+                )));
             }
             word.clear();
         }
@@ -416,8 +428,12 @@ pub fn check_relation(
             as_of: None,
         })
         .map(|h| {
-            h.last()
-                .is_some_and(|e| matches!(e.status_after, Status::Dismissed | Status::Removed | Status::Confirmed | Status::Proposed))
+            h.last().is_some_and(|e| {
+                matches!(
+                    e.status_after,
+                    Status::Dismissed | Status::Removed | Status::Confirmed | Status::Proposed
+                )
+            })
         })
         .unwrap_or(false);
     let related = engine.edge(&id).is_some_and(|e| e.status != Status::Stale);
@@ -425,8 +441,16 @@ pub fn check_relation(
         return Drop(Dropped::AlreadyDecided);
     }
     let evidence = vec![
-        crate::Evidence { note: a.clone(), block: block_a, anchor: anchor_a },
-        crate::Evidence { note: b.clone(), block: block_b, anchor: anchor_b },
+        crate::Evidence {
+            note: a.clone(),
+            block: block_a,
+            anchor: anchor_a,
+        },
+        crate::Evidence {
+            note: b.clone(),
+            block: block_b,
+            anchor: anchor_b,
+        },
     ];
     CheckOutcome::Proposed(Box::new(RelationEvent::Proposed {
         eid: eid.to_owned(),
@@ -445,7 +469,11 @@ pub fn check_relation(
 }
 
 fn basis_of(a: &str, b: &str) -> String {
-    format!("{:016x}{:016x}", crate::content_hash(a), crate::content_hash(b))
+    format!(
+        "{:016x}{:016x}",
+        crate::content_hash(a),
+        crate::content_hash(b)
+    )
 }
 
 /// Why a relation check may not run now.
@@ -497,7 +525,11 @@ impl RelationGate {
     /// Checks started in the hour before `now` (Unix ms).
     #[must_use]
     pub fn used(&self, now: i64) -> u32 {
-        let n = self.starts.iter().filter(|t| now.saturating_sub(**t) < HOUR_MS).count();
+        let n = self
+            .starts
+            .iter()
+            .filter(|t| now.saturating_sub(**t) < HOUR_MS)
+            .count();
         u32::try_from(n).unwrap_or(u32::MAX)
     }
 
@@ -519,7 +551,11 @@ impl RelationGate {
         budget: &DailyBudget,
         estimate: MicroUsd,
     ) -> Result<(), Denied> {
-        while self.starts.front().is_some_and(|t| now.saturating_sub(*t) >= HOUR_MS) {
+        while self
+            .starts
+            .front()
+            .is_some_and(|t| now.saturating_sub(*t) >= HOUR_MS)
+        {
             self.starts.pop_front();
         }
         if self.used(now) >= self.cap {

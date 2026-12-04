@@ -90,7 +90,12 @@ impl<'a> Reader<'a> {
         String::from_utf8(self.take(n)?.to_vec()).ok()
     }
     fn i8s(&mut self, n: usize) -> Option<Vec<i8>> {
-        Some(self.take(n)?.iter().map(|b| i8::from_le_bytes([*b])).collect())
+        Some(
+            self.take(n)?
+                .iter()
+                .map(|b| i8::from_le_bytes([*b]))
+                .collect(),
+        )
     }
 }
 
@@ -100,9 +105,18 @@ impl<'v, V: Vault> GraphCache<'v, V> {
     pub fn new(vault: &'v V, vault_id: &str) -> Self {
         let clean: String = vault_id
             .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
             .collect();
-        Self { vault, root: format!("graph/{clean}") }
+        Self {
+            vault,
+            root: format!("graph/{clean}"),
+        }
     }
 
     fn path(&self, file: &str) -> Result<VaultPath, GraphError> {
@@ -122,14 +136,21 @@ impl<'v, V: Vault> GraphCache<'v, V> {
     /// # Errors
     /// [`GraphError::Port`] if the vault fails.
     pub async fn manifest(&self) -> Result<Option<Manifest>, GraphError> {
-        Ok(self.read("manifest.json").await?.and_then(|b| serde_json::from_slice(&b).ok()))
+        Ok(self
+            .read("manifest.json")
+            .await?
+            .and_then(|b| serde_json::from_slice(&b).ok()))
     }
 
     /// Saves the note vectors with their manifest.
     ///
     /// # Errors
     /// [`GraphError::Port`] or [`GraphError::Serialize`].
-    pub async fn write_vectors(&self, manifest: &Manifest, notes: &[EmbeddedNote]) -> Result<(), GraphError> {
+    pub async fn write_vectors(
+        &self,
+        manifest: &Manifest,
+        notes: &[EmbeddedNote],
+    ) -> Result<(), GraphError> {
         let mut out = Vec::new();
         put_u32(&mut out, u32::try_from(notes.len()).unwrap_or(u32::MAX));
         for n in notes {
@@ -161,12 +182,21 @@ impl<'v, V: Vault> GraphCache<'v, V> {
     ///
     /// # Errors
     /// [`GraphError::Port`] if the vault fails.
-    pub async fn read_vectors(&self, want: &Manifest) -> Result<HashMap<NoteKey, EmbeddedNote>, GraphError> {
+    pub async fn read_vectors(
+        &self,
+        want: &Manifest,
+    ) -> Result<HashMap<NoteKey, EmbeddedNote>, GraphError> {
         if self.manifest().await?.as_ref() != Some(want) {
             return Ok(HashMap::new());
         }
-        let Some(bytes) = self.read("vectors.i8").await? else { return Ok(HashMap::new()) };
-        Ok(decode_vectors(&bytes).unwrap_or_default().into_iter().map(|n| (n.key.clone(), n)).collect())
+        let Some(bytes) = self.read("vectors.i8").await? else {
+            return Ok(HashMap::new());
+        };
+        Ok(decode_vectors(&bytes)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|n| (n.key.clone(), n))
+            .collect())
     }
 
     /// Saves where each note is.
@@ -190,7 +220,9 @@ impl<'v, V: Vault> GraphCache<'v, V> {
     /// # Errors
     /// [`GraphError::Port`].
     pub async fn read_layout(&self) -> Result<HashMap<NoteKey, Point>, GraphError> {
-        let Some(bytes) = self.read("layout.bin").await? else { return Ok(HashMap::new()) };
+        let Some(bytes) = self.read("layout.bin").await? else {
+            return Ok(HashMap::new());
+        };
         Ok(decode_layout(&bytes).unwrap_or_default())
     }
 
@@ -227,9 +259,19 @@ fn decode_vectors(bytes: &[u8]) -> Option<Vec<EmbeddedNote>> {
             let (s, e) = (r.u32()? as usize, r.u32()? as usize);
             let bscale = r.f32()?;
             let n = r.u32()? as usize;
-            blocks.push(EmbeddedBlock { block, bytes: s..e, row: r.i8s(n)?, scale: bscale });
+            blocks.push(EmbeddedBlock {
+                block,
+                bytes: s..e,
+                row: r.i8s(n)?,
+                scale: bscale,
+            });
         }
-        out.push(EmbeddedNote { key, hash, vector, blocks });
+        out.push(EmbeddedNote {
+            key,
+            hash,
+            vector,
+            blocks,
+        });
     }
     Some(out)
 }

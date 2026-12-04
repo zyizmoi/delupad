@@ -618,7 +618,11 @@ pub fn add_relation(src: &str, key: RelationKey, target: &str) -> Result<Option<
 ///
 /// # Errors
 /// As [`frontmatter_link_remove`].
-pub fn remove_relation(src: &str, key: RelationKey, target: &str) -> Result<Option<Splice>, MdError> {
+pub fn remove_relation(
+    src: &str,
+    key: RelationKey,
+    target: &str,
+) -> Result<Option<Splice>, MdError> {
     frontmatter_link_remove(src, key.as_key(), target)
 }
 
@@ -691,7 +695,10 @@ mod tests {
         let src = "\u{feff}---\ntitle: T\n---\nBody\n";
         let edit = frontmatter_link_add(src, "supports", "A").unwrap().unwrap();
         let after = edit.apply(src).unwrap();
-        assert_eq!(after, "\u{feff}---\ntitle: T\nsupports:\n  - \"[[A]]\"\n---\nBody\n");
+        assert_eq!(
+            after,
+            "\u{feff}---\ntitle: T\nsupports:\n  - \"[[A]]\"\n---\nBody\n"
+        );
         assert_eq!(edit.undo(&after).unwrap(), src);
         assert_eq!(frontmatter_links(&after, "supports"), ["A"]);
     }
@@ -886,7 +893,11 @@ mod tests {
                 src.trim_start_matches('\u{feff}').to_owned(),
                 after.trim_start_matches('\u{feff}').to_owned(),
             );
-            assert_eq!(src.len() - src_nb.len(), after.len() - after_nb.len(), "BOM kept");
+            assert_eq!(
+                src.len() - src_nb.len(),
+                after.len() - after_nb.len(),
+                "BOM kept"
+            );
             let (a, b) = (without_key(&src_nb), without_key(&after_nb));
             if src_nb.starts_with("---") {
                 assert_eq!(

@@ -10,7 +10,10 @@ use futures::executor::block_on;
 
 fn setup(a_text: &str) -> (MemoryVault, NoteKey, NoteKey, StemResolver) {
     let vault = MemoryVault::new();
-    let (a, b) = (NoteKey::new("Essay.md").unwrap(), NoteKey::new("Lots.md").unwrap());
+    let (a, b) = (
+        NoteKey::new("Essay.md").unwrap(),
+        NoteKey::new("Lots.md").unwrap(),
+    );
     block_on(vault.write(a.path(), a_text.as_bytes())).unwrap();
     block_on(vault.write(b.path(), b"# Lots\n")).unwrap();
     let r = StemResolver::new([&a, &b].into_iter());
@@ -38,17 +41,39 @@ fn confirm_then_undo_restores_every_byte_and_logs_both() {
     let src = "---\r\n# keep me\r\ntags: [a]\r\n---\r\nBody\r\n";
     let (vault, a, b, r) = setup(src);
     let store = GraphStore::new(&vault);
-    let done = block_on(confirm_relation(&vault, &store, &r, &req(EdgeType::Supports, &a, &b, &a, "e1"))).unwrap();
+    let done = block_on(confirm_relation(
+        &vault,
+        &store,
+        &r,
+        &req(EdgeType::Supports, &a, &b, &a, "e1"),
+    ))
+    .unwrap();
     assert_eq!(
         text(&vault, &a),
         "---\r\n# keep me\r\ntags: [a]\r\nsupports:\r\n  - \"[[Lots]]\"\r\n---\r\nBody\r\n"
     );
-    assert_eq!(text(&vault, &b), "# Lots\n", "the other note is never written");
-    let removed = block_on(take_back_relation(&vault, &store, &done.event, done.edit.as_ref(), true, "e2", 20)).unwrap();
+    assert_eq!(
+        text(&vault, &b),
+        "# Lots\n",
+        "the other note is never written"
+    );
+    let removed = block_on(take_back_relation(
+        &vault,
+        &store,
+        &done.event,
+        done.edit.as_ref(),
+        true,
+        "e2",
+        20,
+    ))
+    .unwrap();
     assert_eq!(text(&vault, &a), src);
     let d = block_on(store.decisions()).unwrap();
     assert_eq!(d.events().len(), 2);
-    assert!(matches!(removed, delu_graph::RelationEvent::Removed { undo: true, .. }));
+    assert!(matches!(
+        removed,
+        delu_graph::RelationEvent::Removed { undo: true, .. }
+    ));
     assert_eq!(d.iter().next().unwrap().status, Status::Live);
 }
 
@@ -56,7 +81,13 @@ fn confirm_then_undo_restores_every_byte_and_logs_both() {
 fn directed_relations_write_to_a_even_when_confirmed_from_b() {
     let (vault, a, b, r) = setup("Body\n");
     let store = GraphStore::new(&vault);
-    block_on(confirm_relation(&vault, &store, &r, &req(EdgeType::ExpandsOn, &a, &b, &b, "e1"))).unwrap();
+    block_on(confirm_relation(
+        &vault,
+        &store,
+        &r,
+        &req(EdgeType::ExpandsOn, &a, &b, &b, "e1"),
+    ))
+    .unwrap();
     assert!(text(&vault, &a).contains("expands_on:\n  - \"[[Lots]]\""));
     assert_eq!(text(&vault, &b), "# Lots\n");
 }
@@ -65,8 +96,17 @@ fn directed_relations_write_to_a_even_when_confirmed_from_b() {
 fn undirected_relations_write_to_the_note_confirmed_from() {
     let (vault, a, b, r) = setup("Body\n");
     let store = GraphStore::new(&vault);
-    block_on(confirm_relation(&vault, &store, &r, &req(EdgeType::PullsAgainst, &a, &b, &b, "e1"))).unwrap();
-    assert_eq!(text(&vault, &b), "---\npulls_against:\n  - \"[[Essay]]\"\n---\n# Lots\n");
+    block_on(confirm_relation(
+        &vault,
+        &store,
+        &r,
+        &req(EdgeType::PullsAgainst, &a, &b, &b, "e1"),
+    ))
+    .unwrap();
+    assert_eq!(
+        text(&vault, &b),
+        "---\npulls_against:\n  - \"[[Essay]]\"\n---\n# Lots\n"
+    );
     assert_eq!(text(&vault, &a), "Body\n");
 }
 
@@ -75,21 +115,55 @@ fn a_second_confirm_writes_nothing_and_undo_leaves_the_users_key() {
     let (vault, a, b, r) = setup("---\nsupports:\n  - \"[[lots]]\"\n---\n");
     let store = GraphStore::new(&vault);
     let before = text(&vault, &a);
-    let done = block_on(confirm_relation(&vault, &store, &r, &req(EdgeType::Supports, &a, &b, &a, "e1"))).unwrap();
+    let done = block_on(confirm_relation(
+        &vault,
+        &store,
+        &r,
+        &req(EdgeType::Supports, &a, &b, &a, "e1"),
+    ))
+    .unwrap();
     assert!(done.edit.is_none());
     assert_eq!(text(&vault, &a), before);
-    block_on(take_back_relation(&vault, &store, &done.event, done.edit.as_ref(), true, "e2", 20)).unwrap();
-    assert_eq!(text(&vault, &a), before, "undo never removes what the user typed");
+    block_on(take_back_relation(
+        &vault,
+        &store,
+        &done.event,
+        done.edit.as_ref(),
+        true,
+        "e2",
+        20,
+    ))
+    .unwrap();
+    assert_eq!(
+        text(&vault, &a),
+        before,
+        "undo never removes what the user typed"
+    );
 }
 
 #[test]
 fn undo_after_the_user_edited_elsewhere_removes_only_the_item() {
     let (vault, a, b, r) = setup("---\ntags: [a]\n---\nBody\n");
     let store = GraphStore::new(&vault);
-    let done = block_on(confirm_relation(&vault, &store, &r, &req(EdgeType::Supports, &a, &b, &a, "e1"))).unwrap();
+    let done = block_on(confirm_relation(
+        &vault,
+        &store,
+        &r,
+        &req(EdgeType::Supports, &a, &b, &a, "e1"),
+    ))
+    .unwrap();
     let edited = text(&vault, &a).replace("Body", "Body, longer now");
     block_on(vault.write(a.path(), edited.as_bytes())).unwrap();
-    block_on(take_back_relation(&vault, &store, &done.event, done.edit.as_ref(), true, "e2", 20)).unwrap();
+    block_on(take_back_relation(
+        &vault,
+        &store,
+        &done.event,
+        done.edit.as_ref(),
+        true,
+        "e2",
+        20,
+    ))
+    .unwrap();
     assert_eq!(text(&vault, &a), "---\ntags: [a]\n---\nBody, longer now\n");
 }
 
@@ -97,8 +171,23 @@ fn undo_after_the_user_edited_elsewhere_removes_only_the_item() {
 fn remove_relation_later_logs_removed_and_is_not_proposed_again() {
     let (vault, a, b, r) = setup("Body\n");
     let store = GraphStore::new(&vault);
-    let done = block_on(confirm_relation(&vault, &store, &r, &req(EdgeType::Supports, &a, &b, &a, "e1"))).unwrap();
-    block_on(take_back_relation(&vault, &store, &done.event, None, false, "e2", 30)).unwrap();
+    let done = block_on(confirm_relation(
+        &vault,
+        &store,
+        &r,
+        &req(EdgeType::Supports, &a, &b, &a, "e1"),
+    ))
+    .unwrap();
+    block_on(take_back_relation(
+        &vault,
+        &store,
+        &done.event,
+        None,
+        false,
+        "e2",
+        30,
+    ))
+    .unwrap();
     assert_eq!(text(&vault, &a), "Body\n");
     let d: Decisions = block_on(store.decisions()).unwrap();
     assert_eq!(d.iter().next().unwrap().status, Status::Removed);
@@ -108,11 +197,38 @@ fn remove_relation_later_logs_removed_and_is_not_proposed_again() {
 fn types_that_are_derived_cannot_be_confirmed_and_bad_yaml_writes_nothing() {
     let (vault, a, b, r) = setup("---\nsupports: |\n  block\n---\n");
     let store = GraphStore::new(&vault);
-    assert!(block_on(confirm_relation(&vault, &store, &r, &req(EdgeType::SimilarTo, &a, &b, &a, "e1"))).is_err());
+    assert!(
+        block_on(confirm_relation(
+            &vault,
+            &store,
+            &r,
+            &req(EdgeType::SimilarTo, &a, &b, &a, "e1")
+        ))
+        .is_err()
+    );
     let before = text(&vault, &a);
-    assert!(block_on(confirm_relation(&vault, &store, &r, &req(EdgeType::Supports, &a, &b, &a, "e2"))).is_err());
+    assert!(
+        block_on(confirm_relation(
+            &vault,
+            &store,
+            &r,
+            &req(EdgeType::Supports, &a, &b, &a, "e2")
+        ))
+        .is_err()
+    );
     assert_eq!(text(&vault, &a), before);
-    assert!(block_on(store.load()).unwrap().events.is_empty(), "nothing logged on failure");
+    assert!(
+        block_on(store.load()).unwrap().events.is_empty(),
+        "nothing logged on failure"
+    );
     let c = NoteKey::new("Other.md").unwrap();
-    assert!(block_on(confirm_relation(&vault, &store, &r, &req(EdgeType::SameQuestion, &a, &b, &c, "e3"))).is_err());
+    assert!(
+        block_on(confirm_relation(
+            &vault,
+            &store,
+            &r,
+            &req(EdgeType::SameQuestion, &a, &b, &c, "e3")
+        ))
+        .is_err()
+    );
 }

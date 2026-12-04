@@ -1,9 +1,6 @@
 //! The in-memory graph data: a node table, an edge list and the indexes to find them.
 
-use crate::{
-    Edge, EdgeId, EdgeType, Node, NodeData, NodeId, NoteKey, NoteNode, SourceRef,
-    Status,
-};
+use crate::{Edge, EdgeId, EdgeType, Node, NodeData, NodeId, NoteKey, NoteNode, SourceRef, Status};
 use std::collections::HashMap;
 
 /// Nodes and edges of the idea graph, before an engine indexes them.

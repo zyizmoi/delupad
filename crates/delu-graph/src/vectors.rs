@@ -44,7 +44,10 @@ pub(crate) fn quantise(v: &[f32]) -> (Vec<i8>, f32) {
 }
 
 pub(crate) fn dot_i8(a: &[i8], b: &[i8]) -> i32 {
-    a.iter().zip(b).map(|(x, y)| i32::from(*x) * i32::from(*y)).sum()
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| i32::from(*x) * i32::from(*y))
+        .sum()
 }
 
 impl Int8Matrix {
@@ -144,7 +147,12 @@ impl Int8Matrix {
     }
 
     /// Like [`top_k`](Self::top_k) but only rows for which `keep` is true.
-    pub(crate) fn top_k_where(&self, i: usize, k: usize, keep: impl Fn(usize) -> bool) -> Vec<(u32, f32)> {
+    pub(crate) fn top_k_where(
+        &self,
+        i: usize,
+        k: usize,
+        keep: impl Fn(usize) -> bool,
+    ) -> Vec<(u32, f32)> {
         let mut best: Vec<(u32, f32)> = Vec::with_capacity(k + 1);
         if k == 0 || !self.has(i) {
             return best;

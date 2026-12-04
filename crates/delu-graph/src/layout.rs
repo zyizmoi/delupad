@@ -64,7 +64,7 @@ impl Default for LayoutConfig {
             anchor_strength: 0.5,
             area_strength: 0.06,
             max_areas: 300,
-            rest_speed: 0.02,
+            rest_speed: 0.06,
             battery_tidy_ticks: 120,
         }
     }
@@ -115,7 +115,16 @@ struct Cell {
 
 impl Cell {
     fn new(x: f32, y: f32, half: f32) -> Self {
-        Self { x, y, half, mass: 0.0, cx: 0.0, cy: 0.0, kids: [NIL; 4], leaf: NIL }
+        Self {
+            x,
+            y,
+            half,
+            mass: 0.0,
+            cx: 0.0,
+            cy: 0.0,
+            kids: [NIL; 4],
+            leaf: NIL,
+        }
     }
 }
 
@@ -142,7 +151,11 @@ impl Tree {
             return;
         }
         let half = ((hi[0] - lo[0]).max(hi[1] - lo[1]) / 2.0).max(1.0) + 1.0;
-        self.cells.push(Cell::new((lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, half));
+        self.cells.push(Cell::new(
+            (lo[0] + hi[0]) / 2.0,
+            (lo[1] + hi[1]) / 2.0,
+            half,
+        ));
         for (i, p) in pos.iter().enumerate() {
             let w = weight.get(i).copied().unwrap_or(1.0);
             self.insert(i as u32, *p, w, pos, weight);
@@ -154,7 +167,9 @@ impl Tree {
         if existing != NIL {
             return existing as usize;
         }
-        let Some(p) = self.cells.get(parent).copied() else { return 0 };
+        let Some(p) = self.cells.get(parent).copied() else {
+            return 0;
+        };
         let h = p.half / 2.0;
         let cell = Cell::new(
             p.x + if q & 1 == 1 { h } else { -h },
@@ -182,7 +197,9 @@ impl Tree {
         let mut at = 0_usize;
         let mut depth = 0;
         loop {
-            let Some(c) = self.cells.get(at).copied() else { return };
+            let Some(c) = self.cells.get(at).copied() else {
+                return;
+            };
             let empty = c.mass == 0.0;
             self.add_mass(at, p, w);
             if empty {
@@ -290,7 +307,14 @@ impl Layout {
         let have_saved = input.saved.iter().filter(|s| s.is_some()).count();
         let mut rng = Rng::new(input.seed);
         let mut pos: Vec<Option<Point>> = (0..n)
-            .map(|i| input.saved.get(i).copied().flatten().filter(|p| p[0].is_finite() && p[1].is_finite()))
+            .map(|i| {
+                input
+                    .saved
+                    .get(i)
+                    .copied()
+                    .flatten()
+                    .filter(|p| p[0].is_finite() && p[1].is_finite())
+            })
             .collect();
         let saved_mask: Vec<bool> = pos.iter().map(Option::is_some).collect();
 
@@ -301,29 +325,49 @@ impl Layout {
         // Place the notes with no saved position: near their placed neighbours, else in their area.
         let mut nbrs: Vec<Vec<u32>> = vec![Vec::new(); n];
         for (a, b, _) in &edges {
-            if let Some(v) = nbrs.get_mut(*a as usize) { v.push(*b); }
-            if let Some(v) = nbrs.get_mut(*b as usize) { v.push(*a); }
+            if let Some(v) = nbrs.get_mut(*a as usize) {
+                v.push(*b);
+            }
+            if let Some(v) = nbrs.get_mut(*b as usize) {
+                v.push(*a);
+            }
         }
         let mut in_area = vec![0_usize; areas.len()];
         for _pass in 0..3 {
             for i in 0..n {
-                if pos.get(i).copied().flatten().is_some() { continue; }
-                let placed: Vec<Point> = nbrs.get(i).into_iter().flatten()
-                    .filter_map(|j| pos.get(*j as usize).copied().flatten()).collect();
-                if placed.is_empty() { continue; }
-                let c = placed.iter().fold([0.0, 0.0], |s, p| [s[0] + p[0], s[1] + p[1]]);
+                if pos.get(i).copied().flatten().is_some() {
+                    continue;
+                }
+                let placed: Vec<Point> = nbrs
+                    .get(i)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|j| pos.get(*j as usize).copied().flatten())
+                    .collect();
+                if placed.is_empty() {
+                    continue;
+                }
+                let c = placed
+                    .iter()
+                    .fold([0.0, 0.0], |s, p| [s[0] + p[0], s[1] + p[1]]);
                 let k = placed.len() as f32;
                 let j = jitter(&mut rng, cfg.link_distance);
-                if let Some(slot) = pos.get_mut(i) { *slot = Some([c[0] / k + j[0], c[1] / k + j[1]]); }
+                if let Some(slot) = pos.get_mut(i) {
+                    *slot = Some([c[0] / k + j[0], c[1] / k + j[1]]);
+                }
             }
         }
         let mut next_free = 0_usize;
         let pos: Vec<Point> = (0..n)
             .map(|i| {
-                if let Some(p) = pos.get(i).copied().flatten() { return p; }
+                if let Some(p) = pos.get(i).copied().flatten() {
+                    return p;
+                }
                 if let Some(a) = area_of(i).filter(|a| *a < areas.len()) {
                     let k = in_area.get(a).copied().unwrap_or(0);
-                    if let Some(s) = in_area.get_mut(a) { *s += 1; }
+                    if let Some(s) = in_area.get_mut(a) {
+                        *s += 1;
+                    }
                     let c = areas.get(a).copied().unwrap_or([0.0, 0.0]);
                     let s = spiral(k, cfg.link_distance * 0.35);
                     return [c[0] + s[0], c[1] + s[1]];
@@ -339,7 +383,13 @@ impl Layout {
             .map(|i| area_of(i).and_then(|a| areas.get(a).copied()))
             .collect();
         let anchor: Vec<Option<Point>> = (0..n)
-            .map(|i| if saved_mask.get(i).copied().unwrap_or(false) { pos.get(i).copied() } else { None })
+            .map(|i| {
+                if saved_mask.get(i).copied().unwrap_or(false) {
+                    pos.get(i).copied()
+                } else {
+                    None
+                }
+            })
             .collect();
         let alpha = if have_saved > 0 { cfg.warm_alpha } else { 1.0 };
         let links = edges
@@ -373,7 +423,14 @@ impl Layout {
         cfg: &LayoutConfig,
         rng: &mut Rng,
     ) -> Vec<Point> {
-        let count = input.area_of.iter().flatten().map(|a| *a as usize + 1).max().unwrap_or(0).min(cfg.max_areas.max(1));
+        let count = input
+            .area_of
+            .iter()
+            .flatten()
+            .map(|a| *a as usize + 1)
+            .max()
+            .unwrap_or(0)
+            .min(cfg.max_areas.max(1));
         if count == 0 {
             return Vec::new();
         }
@@ -381,8 +438,12 @@ impl Layout {
         let mut seen = vec![0_u32; count];
         let mut size = vec![0_u32; count];
         for (i, a) in input.area_of.iter().enumerate() {
-            let Some(a) = a.map(|a| a as usize).filter(|a| *a < count) else { continue };
-            if let Some(s) = size.get_mut(a) { *s += 1; }
+            let Some(a) = a.map(|a| a as usize).filter(|a| *a < count) else {
+                continue;
+            };
+            if let Some(s) = size.get_mut(a) {
+                *s += 1;
+            }
             if let Some(p) = pos.get(i).copied().flatten()
                 && let (Some(s), Some(k)) = (sum.get_mut(a), seen.get_mut(a))
             {
@@ -408,26 +469,50 @@ impl Layout {
                 .collect();
         }
         // Area level: super-nodes with summed edge weights, laid out first.
-        let mut agg: std::collections::BTreeMap<(u32, u32), f32> = std::collections::BTreeMap::new();
+        let mut agg: std::collections::BTreeMap<(u32, u32), f32> =
+            std::collections::BTreeMap::new();
         for (a, b, w) in edges {
             let (Some(x), Some(y)) = (
-                input.area_of.get(*a as usize).copied().flatten().filter(|x| (*x as usize) < count),
-                input.area_of.get(*b as usize).copied().flatten().filter(|x| (*x as usize) < count),
-            ) else { continue };
+                input
+                    .area_of
+                    .get(*a as usize)
+                    .copied()
+                    .flatten()
+                    .filter(|x| (*x as usize) < count),
+                input
+                    .area_of
+                    .get(*b as usize)
+                    .copied()
+                    .flatten()
+                    .filter(|x| (*x as usize) < count),
+            ) else {
+                continue;
+            };
             if x != y {
                 *agg.entry((x.min(y), x.max(y))).or_insert(0.0) += *w;
             }
         }
         let max_w = agg.values().copied().fold(1.0_f32, f32::max);
-        let super_edges: Vec<(u32, u32, f32)> = agg.into_iter().map(|((a, b), w)| (a, b, (w / max_w).max(0.1))).collect();
-        let start: Vec<Point> = (0..count).map(|a| spiral(a, cfg.link_distance * 4.0)).collect();
+        let super_edges: Vec<(u32, u32, f32)> = agg
+            .into_iter()
+            .map(|((a, b), w)| (a, b, (w / max_w).max(0.1)))
+            .collect();
+        let start: Vec<Point> = (0..count)
+            .map(|a| spiral(a, cfg.link_distance * 4.0))
+            .collect();
         let mut upper = Layout {
             cfg: cfg.clone(),
             vel: vec![[0.0, 0.0]; count],
             pos: start,
             mass: size.iter().map(|s| (*s as f32).max(1.0)).collect(),
-            radius: size.iter().map(|s| 10.0 * (*s as f32).max(1.0).sqrt()).collect(),
-            edges: super_edges.iter().map(|(a, b, w)| (*a, *b, *w, 0.3)).collect(),
+            radius: size
+                .iter()
+                .map(|s| 10.0 * (*s as f32).max(1.0).sqrt())
+                .collect(),
+            edges: super_edges
+                .iter()
+                .map(|(a, b, w)| (*a, *b, *w, 0.3))
+                .collect(),
             anchor: vec![None; count],
             centre_of: vec![None; count],
             alpha: 1.0,
@@ -496,21 +581,39 @@ impl Layout {
         // Springs.
         for &(a, b, w, s) in &self.edges {
             let (ai, bi) = (a as usize, b as usize);
-            let (Some(pa), Some(pb)) = (self.pos.get(ai).copied(), self.pos.get(bi).copied()) else { continue };
-            let (va, vb) = (self.vel.get(ai).copied().unwrap_or([0.0; 2]), self.vel.get(bi).copied().unwrap_or([0.0; 2]));
+            let (Some(pa), Some(pb)) = (self.pos.get(ai).copied(), self.pos.get(bi).copied())
+            else {
+                continue;
+            };
+            let (va, vb) = (
+                self.vel.get(ai).copied().unwrap_or([0.0; 2]),
+                self.vel.get(bi).copied().unwrap_or([0.0; 2]),
+            );
             let mut dx = pb[0] + vb[0] - pa[0] - va[0];
             let mut dy = pb[1] + vb[1] - pa[1] - va[1];
-            if dx == 0.0 && dy == 0.0 { dx = 0.01; dy = 0.01; }
+            if dx == 0.0 && dy == 0.0 {
+                dx = 0.01;
+                dy = 0.01;
+            }
             let l = (dx * dx + dy * dy).sqrt();
             let rest = self.cfg.link_distance
                 + self.radius.get(ai).copied().unwrap_or(0.0)
                 + self.radius.get(bi).copied().unwrap_or(0.0);
             let f = (l - rest) / l * alpha * s * w;
             let (fx, fy) = (dx * f, dy * f);
-            let (ma, mb) = (self.mass.get(ai).copied().unwrap_or(1.0), self.mass.get(bi).copied().unwrap_or(1.0));
+            let (ma, mb) = (
+                self.mass.get(ai).copied().unwrap_or(1.0),
+                self.mass.get(bi).copied().unwrap_or(1.0),
+            );
             let bias = mb / (ma + mb);
-            if let Some(v) = self.vel.get_mut(bi) { v[0] -= fx * (1.0 - bias); v[1] -= fy * (1.0 - bias); }
-            if let Some(v) = self.vel.get_mut(ai) { v[0] += fx * bias; v[1] += fy * bias; }
+            if let Some(v) = self.vel.get_mut(bi) {
+                v[0] -= fx * (1.0 - bias);
+                v[1] -= fy * (1.0 - bias);
+            }
+            if let Some(v) = self.vel.get_mut(ai) {
+                v[0] += fx * bias;
+                v[1] += fy * bias;
+            }
         }
         // Repulsion, Barnes-Hut.
         self.tree.build(&self.pos, &self.mass);
@@ -518,33 +621,56 @@ impl Layout {
         let k = self.cfg.charge * alpha;
         let mut stack: Vec<u32> = Vec::with_capacity(64);
         for i in 0..n {
-            let Some(p) = self.pos.get(i).copied() else { continue };
+            let Some(p) = self.pos.get(i).copied() else {
+                continue;
+            };
             let (mut ax, mut ay) = (0.0_f32, 0.0_f32);
             stack.clear();
             stack.push(0);
             while let Some(ci) = stack.pop() {
-                let Some(c) = self.tree.cells.get(ci as usize) else { continue };
-                if c.mass == 0.0 { continue; }
+                let Some(c) = self.tree.cells.get(ci as usize) else {
+                    continue;
+                };
+                if c.mass == 0.0 {
+                    continue;
+                }
                 let (mut dx, mut dy) = (c.cx - p[0], c.cy - p[1]);
                 let mut l = dx * dx + dy * dy;
                 let size = c.half * 2.0;
                 let single = c.leaf != NIL && c.leaf != NIL - 1;
-                if single && c.leaf as usize == i { continue; }
+                if single && c.leaf as usize == i {
+                    continue;
+                }
                 if single || size * size < theta2 * l || c.kids == [NIL; 4] {
-                    if l == 0.0 { dx = 0.01 * ((i % 7) as f32 - 3.0); dy = 0.01 * ((i % 5) as f32 - 2.0); l = dx * dx + dy * dy + 1e-6; }
-                    if l < 1.0 { l = 1.0; }
+                    if l == 0.0 {
+                        dx = 0.01 * ((i % 7) as f32 - 3.0);
+                        dy = 0.01 * ((i % 5) as f32 - 2.0);
+                        l = dx * dx + dy * dy + 1e-6;
+                    }
+                    if l < 1.0 {
+                        l = 1.0;
+                    }
                     let w = k * c.mass / l;
                     ax += dx * w;
                     ay += dy * w;
                 } else {
-                    for kid in c.kids { if kid != NIL { stack.push(kid); } }
+                    for kid in c.kids {
+                        if kid != NIL {
+                            stack.push(kid);
+                        }
+                    }
                 }
             }
-            if let Some(v) = self.vel.get_mut(i) { v[0] += ax; v[1] += ay; }
+            if let Some(v) = self.vel.get_mut(i) {
+                v[0] += ax;
+                v[1] += ay;
+            }
         }
         // Weak springs to the saved position and to the area's centre.
         for i in 0..n {
-            let Some(p) = self.pos.get(i).copied() else { continue };
+            let Some(p) = self.pos.get(i).copied() else {
+                continue;
+            };
             let mut add = [0.0_f32; 2];
             if let Some(a) = self.anchor.get(i).copied().flatten() {
                 add[0] += (a[0] - p[0]) * self.cfg.anchor_strength * alpha;
@@ -554,7 +680,10 @@ impl Layout {
                 add[0] += (c[0] - p[0]) * self.cfg.area_strength * alpha;
                 add[1] += (c[1] - p[1]) * self.cfg.area_strength * alpha;
             }
-            if let Some(v) = self.vel.get_mut(i) { v[0] += add[0]; v[1] += add[1]; }
+            if let Some(v) = self.vel.get_mut(i) {
+                v[0] += add[0];
+                v[1] += add[1];
+            }
         }
         // Integrate.
         let keep = 1.0 - self.cfg.velocity_decay;
@@ -562,7 +691,9 @@ impl Layout {
         for (p, v) in self.pos.iter_mut().zip(self.vel.iter_mut()) {
             v[0] *= keep;
             v[1] *= keep;
-            if !v[0].is_finite() || !v[1].is_finite() { *v = [0.0, 0.0]; }
+            if !v[0].is_finite() || !v[1].is_finite() {
+                *v = [0.0, 0.0];
+            }
             p[0] += v[0];
             p[1] += v[1];
             fastest = fastest.max(v[0].abs().max(v[1].abs()));
@@ -615,12 +746,21 @@ pub enum LayoutPlan {
 /// assert!(matches!(plan_layout(Power::Normal, 0.0, false, &cfg), LayoutPlan::Fresh { max_ticks: None }));
 /// ```
 #[must_use]
-pub fn plan_layout(power: Power, saved_fraction: f32, tidy: bool, cfg: &LayoutConfig) -> LayoutPlan {
+pub fn plan_layout(
+    power: Power,
+    saved_fraction: f32,
+    tidy: bool,
+    cfg: &LayoutConfig,
+) -> LayoutPlan {
     match (power, tidy) {
-        (Power::Battery, true) => LayoutPlan::Fresh { max_ticks: Some(cfg.battery_tidy_ticks) },
+        (Power::Battery, true) => LayoutPlan::Fresh {
+            max_ticks: Some(cfg.battery_tidy_ticks),
+        },
         (Power::Battery, false) => LayoutPlan::Keep,
         (Power::Normal, true) => LayoutPlan::Fresh { max_ticks: None },
-        (Power::Normal, false) if saved_fraction >= 0.5 => LayoutPlan::Warm { alpha: cfg.warm_alpha },
+        (Power::Normal, false) if saved_fraction >= 0.5 => LayoutPlan::Warm {
+            alpha: cfg.warm_alpha,
+        },
         (Power::Normal, false) => LayoutPlan::Fresh { max_ticks: None },
     }
 }

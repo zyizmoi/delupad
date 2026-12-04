@@ -8,7 +8,7 @@
 
 use crate::rng::Rng;
 use crate::{NoteKey, NoteSource};
-use delu_annot::{Annotation, Anchor, Author, Kind, NoteId, SourceQuote};
+use delu_annot::{Anchor, Annotation, Author, Kind, NoteId, SourceQuote};
 use std::fmt::Write as _;
 
 /// A generated vault.
@@ -71,10 +71,16 @@ pub fn synthetic_vault(n: usize, seed: u64) -> SyntheticVault {
     let topics = (n / 40).max(1);
     let mut rng = Rng::new(seed);
     let vocab: Vec<Vec<String>> = (0..topics)
-        .map(|t| (0..80).map(|k| pseudo_word((t as u64) * 1000 + k)).collect())
+        .map(|t| {
+            (0..80)
+                .map(|k| pseudo_word((t as u64) * 1000 + k))
+                .collect()
+        })
         .collect();
     let common: Vec<String> = (0..40).map(|k| pseudo_word(900_000 + k)).collect();
-    let topic_of: Vec<u32> = (0..n).map(|i| u32::try_from(i % topics).unwrap_or(0)).collect();
+    let topic_of: Vec<u32> = (0..n)
+        .map(|i| u32::try_from(i % topics).unwrap_or(0))
+        .collect();
     let by_topic: Vec<Vec<usize>> = (0..topics)
         .map(|t| (0..n).filter(|i| i % topics == t).collect())
         .collect();
@@ -110,7 +116,12 @@ pub fn synthetic_vault(n: usize, seed: u64) -> SyntheticVault {
             s
         };
         paragraphs.push([make(&mut rng), make(&mut rng)]);
-        titles.push((0..5).map(|_| own[zipf(&mut rng, own.len()).min(own.len() - 1)].clone()).collect::<Vec<_>>().join(" "));
+        titles.push(
+            (0..5)
+                .map(|_| own[zipf(&mut rng, own.len()).min(own.len() - 1)].clone())
+                .collect::<Vec<_>>()
+                .join(" "),
+        );
         let _ = i;
     }
     let mut question_pairs = Vec::new();
@@ -139,10 +150,18 @@ pub fn synthetic_vault(n: usize, seed: u64) -> SyntheticVault {
         text.push_str(&paragraphs[i][1]);
         for k in 0..3 {
             let same = rng.below(10) < 8;
-            let pool = if same { &by_topic[t as usize] } else { &by_topic[rng.below(topics)] };
+            let pool = if same {
+                &by_topic[t as usize]
+            } else {
+                &by_topic[rng.below(topics)]
+            };
             let j = pool[rng.below(pool.len())];
             if j != i {
-                let _ = write!(text, "{}[[note{j}]]", if k == 0 { "\n\nSee " } else { ", " });
+                let _ = write!(
+                    text,
+                    "{}[[note{j}]]",
+                    if k == 0 { "\n\nSee " } else { ", " }
+                );
             }
         }
         if rng.below(2) == 0 {
@@ -163,12 +182,16 @@ pub fn synthetic_vault(n: usize, seed: u64) -> SyntheticVault {
         }
         let first = |s: &str| s.split('.').next().unwrap_or("").trim().to_owned() + ".";
         let (qa, qb) = (first(&paragraphs[i][0]), first(&paragraphs[j][0]));
-        let Some((start, _)) = crate::extract_find(&notes[i].text, &qa) else { continue };
+        let Some((start, _)) = crate::extract_find(&notes[i].text, &qa) else {
+            continue;
+        };
         let mut a = Annotation::new(
             format!("an{i}"),
             synthetic_note_id(i),
             Kind::Contradiction,
-            Author::Ai { model: "mock".into() },
+            Author::Ai {
+                model: "mock".into(),
+            },
             Anchor::from_range(&notes[i].text, start, start + qa.chars().count()),
             1_000 + i64::try_from(i).unwrap_or(0),
         );

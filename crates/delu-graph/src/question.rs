@@ -5,9 +5,7 @@
 //! nearest three and their cosine is at least 0.75. The quotes are the questions themselves.
 
 use crate::vectors::Int8Matrix;
-use crate::{
-    Edge, EdgeId, EdgeType, Evidence, GraphData, NoteKey, Origin, ParsedNote, Weight,
-};
+use crate::{Edge, EdgeId, EdgeType, Evidence, GraphData, NoteKey, Origin, ParsedNote, Weight};
 use delu_embed::Embedder;
 use std::collections::HashMap;
 
@@ -81,11 +79,15 @@ pub fn add_same_question_edges(
     for (i, list) in lists.iter().enumerate() {
         for (j, c) in list {
             let j = *j as usize;
-            let mutual = lists.get(j).is_some_and(|l| l.iter().any(|(x, _)| *x as usize == i));
+            let mutual = lists
+                .get(j)
+                .is_some_and(|l| l.iter().any(|(x, _)| *x as usize == i));
             if !mutual || *c < cfg.min_cosine {
                 continue;
             }
-            let (Some(oi), Some(oj)) = (owner.get(i), owner.get(j)) else { continue };
+            let (Some(oi), Some(oj)) = (owner.get(i), owner.get(j)) else {
+                continue;
+            };
             let key = (oi.0.min(oj.0), oi.0.max(oj.0));
             let pair = if oi.0 <= oj.0 { (i, j) } else { (j, i) };
             let entry = best.entry(key).or_insert((pair.0, pair.1, *c));
@@ -98,7 +100,9 @@ pub fn add_same_question_edges(
     keys.sort_by_key(|(k, _)| *k);
     let mut added = 0;
     for ((a, b), (qa, qb, c)) in keys {
-        let (Some(pa), Some(pb)) = (parsed.get(a), parsed.get(b)) else { continue };
+        let (Some(pa), Some(pb)) = (parsed.get(a), parsed.get(b)) else {
+            continue;
+        };
         let evidence = [(pa, qa), (pb, qb)].map(|(p, q)| {
             owner
                 .get(q)
@@ -109,9 +113,17 @@ pub fn add_same_question_edges(
                     anchor: q.anchor.clone(),
                 })
         });
-        let [Some(ea), Some(eb)] = evidence else { continue };
+        let [Some(ea), Some(eb)] = evidence else {
+            continue;
+        };
         let id = EdgeId::derive(EdgeType::SameQuestion, pa.key.as_str(), pb.key.as_str(), "");
-        let mut e = Edge::new(EdgeType::SameQuestion, pa.node, pb.node, Origin::Computed, id);
+        let mut e = Edge::new(
+            EdgeType::SameQuestion,
+            pa.node,
+            pb.node,
+            Origin::Computed,
+            id,
+        );
         e.weight = Weight::new(c);
         e.evidence = vec![ea, eb];
         e.at = now;

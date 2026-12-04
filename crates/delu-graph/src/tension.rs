@@ -52,19 +52,27 @@ pub fn add_tensions(
     let mut docs: HashMap<NoteKey, Document> = HashMap::new();
     let mut added = 0;
     for ann in annotations.iter().filter(|a| a.kind == Kind::Contradiction) {
-        let Some(src) = ann.sources.first() else { continue };
+        let Some(src) = ann.sources.first() else {
+            continue;
+        };
         let (Some(ka), Some(kb)) = (key_of(&ann.note_id), key_of(&src.note_id)) else {
             continue;
         };
         if ka == kb {
             continue;
         }
-        let (Some(ta), Some(tb)) = (texts.text(&ka), texts.text(&kb)) else { continue };
-        let (Some(na), Some(nb)) = (data.note_id(&ka), data.note_id(&kb)) else { continue };
+        let (Some(ta), Some(tb)) = (texts.text(&ka), texts.text(&kb)) else {
+            continue;
+        };
+        let (Some(na), Some(nb)) = (data.note_id(&ka), data.note_id(&kb)) else {
+            continue;
+        };
         for (k, t) in [(&ka, ta), (&kb, tb)] {
             docs.entry(k.clone()).or_insert_with(|| delu_md::parse(t));
         }
-        let (Some(da), Some(db)) = (docs.get(&ka), docs.get(&kb)) else { continue };
+        let (Some(da), Some(db)) = (docs.get(&ka), docs.get(&kb)) else {
+            continue;
+        };
         let (Some((ba, aa)), Some((bb, ab))) = (
             ground(ta, da, &ann.anchor.exact),
             ground(tb, db, &src.quote),
@@ -77,15 +85,11 @@ pub fn add_tensions(
         h.update(pair[0].as_bytes());
         h.update([0]);
         h.update(pair[1].as_bytes());
-        let key = h
-            .finalize()
-            .iter()
-            .take(8)
-            .fold(String::new(), |mut s, b| {
-                use std::fmt::Write as _;
-                let _ = write!(s, "{b:02x}");
-                s
-            });
+        let key = h.finalize().iter().take(8).fold(String::new(), |mut s, b| {
+            use std::fmt::Write as _;
+            let _ = write!(s, "{b:02x}");
+            s
+        });
         let id = EdgeId::derive(EdgeType::PullsAgainst, ka.as_str(), kb.as_str(), &key);
         let status = match ann.state {
             State::Dismissed => Status::Dismissed,
@@ -123,7 +127,11 @@ pub fn add_tensions(
             delu_annot::Author::Ai { model } => Some(model.clone()),
             _ => None,
         };
-        e.basis = format!("{:016x}{:016x}", crate::content_hash(ta), crate::content_hash(tb));
+        e.basis = format!(
+            "{:016x}{:016x}",
+            crate::content_hash(ta),
+            crate::content_hash(tb)
+        );
         e.reason = ann
             .question_for_author
             .as_deref()
