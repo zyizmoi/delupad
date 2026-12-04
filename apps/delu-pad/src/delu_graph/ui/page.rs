@@ -48,6 +48,8 @@ pub(crate) struct PageViews {
     overlay: Option<Entity<GxOverlay>>,
     side: Option<Entity<GxSide>>,
     strip: Option<Entity<GxStrip>>,
+    /// The relation chips' sideways scroll, read for the edge fades.
+    pub(super) chips_scroll: gpui::ScrollHandle,
 }
 
 impl PageViews {
@@ -59,6 +61,13 @@ impl PageViews {
         })
     }
 
+    /// The chips scrolled: only their row draws its edge fades again.
+    pub(crate) fn notify_chips(&self, cx: &mut gpui::App) {
+        if let Some(c) = self.chips.as_ref() {
+            c.update(cx, |_, cx| cx.notify());
+        }
+    }
+
     /// The hairball guard changed: only the strip reads it. False when there is no strip yet.
     pub(crate) fn notify_strip(&self, cx: &mut gpui::App) -> bool {
         self.strip.as_ref().is_some_and(|o| {
@@ -68,13 +77,33 @@ impl PageViews {
     }
 }
 
-/// The top bar's height, the chips row's and the strip's: cached views need a definite size.
-const TOP_H: f32 = 44.;
-const CHIPS_H: f32 = 36.;
-const STRIP_H: f32 = 28.;
+/// Row heights. A cached view needs a definite size, so the slot (here) and the row drawn inside it (graph_view.rs)
+/// take the height from these same functions, and a row is always as tall as its tallest pill plus its padding. The
+/// touch layouts (every class but Wide: a phone, a tablet, a desktop window or a browser zoomed down to one) have
+/// the 36 px pills and the 48 px bar; Wide has the 24 and 28 px ones.
+pub(super) fn top_h(touch: bool) -> f32 {
+    if touch { 48. } else { 44. }
+}
+/// A relation chip, and "Only tensions" beside it.
+pub(super) fn chip_h(touch: bool) -> f32 {
+    if touch { 36. } else { 24. }
+}
+/// The chips row: the chip and 6 px of air above and below it.
+pub(super) fn chips_h(touch: bool) -> f32 {
+    chip_h(touch) + 12.
+}
+/// The notice strip over the canvas: the button in it, and the strip itself.
+pub(super) fn notice_btn_h(touch: bool) -> f32 {
+    if touch { 32. } else { 24. }
+}
+pub(super) fn notice_h(touch: bool) -> f32 {
+    notice_btn_h(touch) + 12.
+}
+pub(super) const STRIP_H: f32 = 28.;
 
 impl Workspace {
     pub(crate) fn gx_cached_top(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let touch = self.gx_touch();
         let ws = cx.entity();
         let v = self
             .gx
@@ -94,11 +123,17 @@ impl Workspace {
             })
             .clone();
         AnyView::from(v)
-            .cached(StyleRefinement::default().w_full().h(px(TOP_H)).flex_none())
+            .cached(
+                StyleRefinement::default()
+                    .w_full()
+                    .h(px(top_h(touch)))
+                    .flex_none(),
+            )
             .into_any_element()
     }
 
     pub(crate) fn gx_cached_chips(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let touch = self.gx_touch();
         let ws = cx.entity();
         let v = self
             .gx
@@ -121,7 +156,7 @@ impl Workspace {
             .cached(
                 StyleRefinement::default()
                     .w_full()
-                    .h(px(CHIPS_H))
+                    .h(px(chips_h(touch)))
                     .flex_none(),
             )
             .into_any_element()
