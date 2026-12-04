@@ -2,7 +2,7 @@
 
 Read [CONSTITUTION.md](CONSTITUTION.md) first: memory footprint, power consumption, token efficiency and latency are core values, and every change must respect them.
 
-Read `docs/spec/BRIEF.md` first. It is the spec. `design/design-notes.md` holds the visual tokens. On visual details the design wins over the code: `design/mockup*.html`, `design/design-notes.md` and `DESIGN.md` are the reference, and a mismatch in the code is a bug in the code. Rules for the GPUI app are in `apps/delu-pad/AGENTS.md`.
+Read `docs/spec/BRIEF.md` first. It is the spec. `design/design-notes.md` holds the visual tokens. On visual details the design wins over the code: `design/mockup*.html`, `design/design-notes.md` and `DESIGN.md` are the reference, and a mismatch in the code is a bug in the code. Rules for the GPUI app are in `apps/delu-pad/AGENTS.md`. Dev-server ports (reserved and agent ranges, clash handling): `docs/development/ports.md`.
 
 ## Layout
 One Cargo workspace, one `Cargo.lock`, one `rust-toolchain.toml` (1.100.1).
@@ -16,6 +16,7 @@ One Cargo workspace, one `Cargo.lock`, one `rust-toolchain.toml` (1.100.1).
 - AI is mocked by default (`delu-ai` `MockLlm`). Live calls go only through the dev keychain (`scripts/keys.sh`), with spend caps, and only when the owner runs them or asks. There are still no env variables and no key files. `dev-keys` and `live` are off by default; dev recipes turn them on.
 - The AI never writes the user's text. No API may return replacement text for a note.
 - Write tests next to the code (`#[cfg(test)]`) and in `tests/`. Before committing run the scoped checks: `cargo clippy -p <crate> --all-targets -- -D warnings` and `cargo test -p <crate>`. The whole-workspace runs (`cargo test --workspace`, `scripts/ci-local.sh`, release builds) are the owner's, on main.
+- Avoid the word "quiet" in code, identifiers, scripts, config and strings: `cargo xtask guard brand` greps for it (the old fork name) in any case outside docs. Use "silent", "hush", "still" and so on.
 - Commit often with Conventional Commits (`feat(delu-md): …`, `fix: …`, `test: …`, `docs: …`, `chore: …`). `cargo xtask fmt` (not `cargo fmt --all`, which fails in nested worktrees) is enforced by the pre-commit hook and CI.
 - Visual checks: only the web build, viewed through the Orca CLI built-in browser. On macOS, only check that the native build compiles. The native app may be launched only by the perf probes (`cicd/perf.yaml`, `tools/perf/idle_probe.py`), against a temporary `DELU_HOME`, killing only their own pid.
 - Protect user data: never touch real note libraries (in `~/Documents` or anywhere else) and never run the app against them; scripts refuse a library path outside `target/`, the repo and `$TMPDIR`. Tests use a temporary library with `DELU_HOME` set to its path. Leave other applications' processes and data alone: end only a process you started from this repo, and do not use `open`.

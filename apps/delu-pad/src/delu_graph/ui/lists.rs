@@ -352,7 +352,7 @@ impl Workspace {
                                 .gap(px(10.))
                                 .text_size(px(16.))
                                 .text_color(c(Token::Ink2))
-                                .child(icon("dl-glasses", 16., c(Token::Ink3)))
+                                .child(icon("delu-mark", 16., c(Token::Ink3)))
                                 .child(r)
                                 .child(
                                     div()
@@ -562,7 +562,7 @@ impl Workspace {
                                 .gap(px(10.))
                                 .text_size(px(16.))
                                 .text_color(c(Token::Ink2))
-                                .child(icon("dl-glasses", 16., c(Token::Ink3)))
+                                .child(icon("delu-mark", 16., c(Token::Ink3)))
                                 .child(p.reason.clone())
                                 .child(
                                     div()

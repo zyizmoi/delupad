@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "359e3ffa013434e238b6ca1bb4cebc7393c086a2d6cc3be92e1c1846767fd8f4",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"con-08\",\"body\":\"Both say what you cook at home over the same ten years. Unless the Sunday roast is exempt from \\\"all I cook at home,\\\" one of these is wrong.\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"contradiction\",\"question_for_author\":\"\",\"quote\":\"Every Sunday I roast a chicken for the family, as I have done for ten years.\",\"severity\":\"major\",\"sources\":[{\"block_id\":\"e1\",\"note_id\":\"earlier-con-08\",\"quote\":\"Vegetarian meals are all I cook at home, and I have done so for ten years.\"}],\"title\":\"Chicken versus vegetarian-only cooking\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1190,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 377,
+    "reasoning": 216,
+    "reported_cost": null
+  }
+}

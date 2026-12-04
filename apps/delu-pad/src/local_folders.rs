@@ -602,7 +602,9 @@ impl Workspace {
     }
 
     /// The main area with no top-level folder open (2.8), centred: what to do first.
-    pub(crate) fn empty_main(&self, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn empty_main(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        // Delu says hello once, on the frame this page first draws (design/motion.md, "Onboarding")
+        crate::delu_face::hello();
         div()
             .flex_1()
             .flex()
@@ -613,12 +615,8 @@ impl Workspace {
             // first run (design/motion.md, "Onboarding and empty states"): the illustration pops in, then the
             // line and the one button fade in 16 px up, 60 ms apart
             .child(
-                crate::design::motion::arrive(
-                    "first-illus",
-                    img(crate::trash::illus_for("illus/empty-list.svg")).size(px(120.)),
-                )
-                .from(0., crate::design::motion::SHIFT_M)
-                .pop(),
+                crate::design::motion::arrive("first-illus", crate::delu_face::face(96., window))
+                    .over(crate::design::motion::LONG),
             )
             .child(
                 crate::design::motion::arrive(

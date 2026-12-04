@@ -65,6 +65,7 @@ fn engine_output_is_built_only_by_engine_adapters() {
         &[
             "crates/delu-voice/",
             "apps/delu-pad/src/delu_voice/",
+            "apps/delu-pad/src/voice/",
             "crates/delu-evals/",
         ],
     );
@@ -109,6 +110,7 @@ fn filing_and_taking_back_are_called_only_from_the_voice_surface() {
             &[
                 "crates/delu-voice/",
                 "apps/delu-pad/src/delu_voice/",
+                "apps/delu-pad/src/voice/",
                 "crates/delu-evals/",
             ],
         );
@@ -154,6 +156,7 @@ fn a_model_title_reaches_a_file_name_only_through_the_users_tap() {
         &[
             "crates/delu-voice/",
             "apps/delu-pad/src/delu_voice/",
+            "apps/delu-pad/src/voice/",
             "crates/delu-evals/",
         ],
     );

@@ -61,6 +61,59 @@ pub(crate) enum Status {
     Reading,
 }
 
+/// What a Check me run has seen of its reply, for the status text. The text it shows is a snapshot
+/// the once-a-second tick refreshes (Article 4: a number that changes at most once a second), so
+/// the line never flickers however fast the cards arrive.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Progress {
+    /// When the run started, ms on the app clock.
+    pub(crate) started_ms: u64,
+    /// Reasoning has arrived (the model is turning the note over).
+    pub(crate) thinking: bool,
+    /// The visible reply has begun.
+    pub(crate) writing: bool,
+    /// Cards shown in the margin so far.
+    pub(crate) cards: usize,
+    /// What the status line shows.
+    pub(crate) shown: String,
+}
+
+impl Progress {
+    /// A run that just started.
+    pub(crate) fn new(now_ms: u64) -> Self {
+        let mut p = Self {
+            started_ms: now_ms,
+            ..Self::default()
+        };
+        p.refresh(now_ms);
+        p
+    }
+
+    /// The words for the phase the run is in at `now_ms`. Only real phases: nothing here is a guess
+    /// at how long the model will take, so there is no percentage.
+    pub(crate) fn text(&self, now_ms: u64) -> String {
+        if self.cards > 0 {
+            return format!("Writing in the margin \u{b7} {} so far", self.cards);
+        }
+        if self.writing {
+            return "Writing in the margin\u{2026}".into();
+        }
+        if self.thinking {
+            let s = now_ms.saturating_sub(self.started_ms) / 1_000;
+            return format!("Turning it over \u{b7} {s} s");
+        }
+        "Reading the whole note\u{2026}".into()
+    }
+
+    /// Updates the shown text; true when it changed.
+    pub(crate) fn refresh(&mut self, now_ms: u64) -> bool {
+        let t = self.text(now_ms);
+        let changed = t != self.shown;
+        self.shown = t;
+        changed
+    }
+}
+
 /// One reply in a note's thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Line {
@@ -246,6 +299,10 @@ pub(crate) struct DeluReader {
     pub(crate) fresh: bool,
     pub(crate) note_field: Entity<TextField>,
     pub(crate) status: Status,
+    /// The phase of a Check me run in flight (None for an automatic read).
+    pub(crate) progress: Option<Progress>,
+    /// Stops the run in flight (the button or Cmd+Enter pressed again).
+    pub(crate) cancel: Option<futures::channel::oneshot::Sender<()>>,
     pub(crate) selected: Option<String>,
     pub(crate) hover: Option<String>,
     /// The note whose reply field is open.
@@ -326,6 +383,8 @@ impl DeluReader {
                 f
             }),
             status: Status::Idle,
+            progress: None,
+            cancel: None,
             selected: None,
             hover: None,
             replying: None,
@@ -387,7 +446,10 @@ impl DeluReader {
             return delu_annot::UPDATE_NOTICE.into();
         }
         if self.status == Status::Reading {
-            return "reading\u{2026}".into();
+            return self
+                .progress
+                .as_ref()
+                .map_or_else(|| "reading\u{2026}".into(), |p| p.shown.clone());
         }
         if let Some(e) = &self.error {
             return e.clone();
@@ -484,6 +546,23 @@ mod tests {
             MarginMode::Hidden
         );
         assert_eq!(margin_mode(Layout::Compact, false, true), MarginMode::Panel);
+    }
+
+    #[test]
+    fn progress_reads_in_real_phases_and_never_guesses() {
+        let mut p = Progress::new(1_000);
+        assert_eq!(p.shown, "Reading the whole note\u{2026}");
+        p.thinking = true;
+        assert!(p.refresh(24_400));
+        assert_eq!(p.shown, "Turning it over \u{b7} 23 s");
+        assert!(!p.refresh(24_900), "the same second reads the same");
+        p.writing = true;
+        p.refresh(30_000);
+        assert_eq!(p.shown, "Writing in the margin\u{2026}");
+        p.cards = 2;
+        p.refresh(31_000);
+        assert_eq!(p.shown, "Writing in the margin \u{b7} 2 so far");
+        assert!(!p.shown.contains('%'));
     }
 
     #[test]

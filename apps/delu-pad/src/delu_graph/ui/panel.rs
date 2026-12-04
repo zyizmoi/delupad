@@ -100,6 +100,7 @@ impl Workspace {
         let toast = match self.graph_confirm(&card.edge, from, window, cx) {
             Ok(done) => {
                 crate::delu_face::play(crate::delu_face::Moment::Wiggle, cx);
+                self.gx.drawn = Some((done.edge.clone(), web_time::Instant::now()));
                 UndoToast {
                     text: done.toast(),
                     edge: Some(done.edge.clone()),
@@ -330,7 +331,7 @@ impl Workspace {
                     .child(
                         div()
                             .mt(px(2.))
-                            .child(icon("dl-glasses", 16., c(Token::Ink3))),
+                            .child(icon("delu-mark", 16., c(Token::Ink3))),
                     )
                     .child(
                         div()
