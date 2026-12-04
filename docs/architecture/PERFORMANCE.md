@@ -454,7 +454,17 @@ The old binary printed no bench line: it never got past opening the library in 2
 
 The typing click (`click 700 248`) lands in a paragraph: the screenshot `typed` shows the caret in the first chapter's paragraph and the typed `x` run inside it.
 
-**Typing regression, not caused by the window change.** The `step` time of `type x` is 261 ms P50 in release (284 ms in dev) and `key backspace` 130 ms, against 0.03 and 0.02 ms in the table above (3 Nov). Each keystroke does work proportional to the whole note before the frame is drawn. Running with the app as a regular (not accessory) app gave the same step time, so it is not the probe window. It needs its own investigation (the step is the key event handling: suspect something per edit on the whole document, such as a save, word count or index update).
+**Typing regression, not caused by the window change.** The `step` time of `type x` is 261 ms P50 in release (284 ms in dev) and `key backspace` 130 ms, against 0.03 and 0.02 ms in the table above (3 Nov). Each keystroke does work proportional to the whole note before the frame is drawn. Running with the app as a regular (not accessory) app gave the same step time, so it is not the probe window. 
+
+**Cause and fix (4 Dec 2026, Time Profiler on a release `--features devtools` build, headless, `xctrace record --attach` to the harness's pid).** Of about 28,800 main-thread samples, 43 % were under `Workspace::reader_changed` (writing the whole note out as Markdown for the reader's mirror, `Bridge::sync_note`: re-parse, `BlockTracker::sync` matching every block, the vault write) and the autosave's `write_file` took another 300 ms each time. `reader_changed` ran on every edit. Now it only refreshes the remembered text of the caret's block and (re)arms a 350 ms timer; the mirror syncs once typing pauses, or at once when the reader needs it (`reader_sync_due`: a paragraph left, focus change, `reader_evaluate`, Check me). A second cost: `schedule_save` called `entries.edit()` on every key to keep the list title live, which bumps the entries' generation and so recounted the whole body's words for the status bar every frame; it now touches the entries only when the title changed.
+
+| Release, 1,000,000-character note, one run each (machine busy with other builds) | Before | After |
+|---|---:|---:|
+| type x: step P50 / P95 | 181.7 / 390.6 ms | 0.27 / 0.34 ms |
+| type x: frame P50 / P95 | 29.2 / 49.2 ms | 6.1 / 8.4 ms |
+| key backspace: step P50 | 216.9 ms | 6.6 ms (a frame is drawn inside the step on the off-screen bench window) |
+
+Still O(blocks) per frame and not touched here: the editor's render walks the block tree (`for_each_block`, `sync_items`, `visible_with_gaps`, `catalogue::entries`) and the autosave serialises the whole note on the main thread (about 300 ms on this note, every 2 s of continuous typing at most). Both are worth their own fix.
 
 ### Release note scrolling profile (Instruments Time Profiler, `xctrace`, headless, release build)
 
@@ -561,3 +571,28 @@ New dev profile (deps at opt 3, `cargo build --features devtools`), same scene: 
 Tests: `delu_graph::ui::perf_tests::a_pan_renders_no_cached_sibling` (a cached sibling renders 0 times over a pan), `an_idle_canvas_draws_no_frames` still passes.
 
 Reproduce: `python3 tools/perf/perf_run.py bench`, then `perf_run.py counts`.
+
+## Palette, folder page, save notifies and shared components (batch 5 of perf-shell-plan.md, 4 Dec 2026)
+
+Measured by render counts (deterministic, `cargo test -p delu-pad --bin delu-pad --features devtools region_counts`). No release build was run for this batch (the worktree build policy allows scoped checks only), so there are no new frame times: the owner's consolidated run on main should fill the "after" column of the shell scene.
+
+| Interaction | Before (by reading the code, and batch 2's counts) | After (asserted by a test) |
+|---|---|---|
+| Key in the palette field | Workspace, Sidebar, TopBar, StatusBar all render; rows computed on each of 4 calls per key | Palette 1; Sidebar, TopBar, StatusBar, Editor 0. Same for an arrow step and a row hover |
+| Sidebar hover frame | Sidebar plus the folder page (the 5 ms paint behind the sidebar) laid out and painted | Sidebar 1, FolderView 0 and reused |
+| Workspace notify with a folder page open | folder page inline | FolderView 1 (it follows what it shows) |
+| A key in the note (schedule_save) | Workspace notified per key: TopBar, StatusBar and Sidebar render per key | one notify at the start of a burst ("saving…") or when the live title changed; none for the next keys |
+
+**What changed.**
+- `PaletteView` (`shell::Palette`): the palette is a cached region over the window. Its query, arrow steps and hovers call `Workspace::notify_palette`, which notifies the view and not the Workspace. `palette_rows` is memoised by (query text, library generation, case option): the empty-query recency list is sorted once per generation, and the four callers per key share one result. `ModalLayer` stays unused (the palette's field, focus and Esc handling still live on the Workspace; moving them is a larger change with no measured gain yet).
+- `FolderView` (`shell::FolderView`): the folder page is a cached region. This is the "investigate caching the cards view" item: GPUI repaints every view on each frame but a cached view replays its recorded prepaint and paint, so the folder page's cards no longer cost layout and paint on a sidebar hover. The scene reuse GPUI offers is exactly this per-view replay; there is no whole-scene reuse.
+- `schedule_save` compares before it notifies (status, live title). `mirror_note` the same. `entries.edit()` is no longer called when the title is unchanged, which also stops a sidebar model rebuild per key.
+- `window.refresh()` removed from the menu rows' hover tracking (now `cx.notify(view)` of the view that painted the row, as `gpui/src/elements/animation.rs:447` does) and from `design::scroll::redraw` (the notify alone). Left as they are: `focus.rs` (the focus ring is global state drawn in every region), `toast.rs` (close), menu key navigation (`window.focus` itself calls `refresh`, in GPUI and in Zed), `delu_mobile/swipe.rs` and `layer.rs` (touch only), and `editor/scrollbar.rs`, `editor/text.rs` (editor files belong to the typing batch).
+
+**Audit of the 54 `cx.notify()` sites of `app.rs`.** Per-frame or per-key paths: `schedule_save` and `mirror_note` (fixed). Per save: `flush` (one notify per save, needed for "saved"). Timers: `check_folders` returns before notifying when nothing changed; `relist` runs only on a changed folder shape. The rest are user-driven (clicks, menus, dialogs) or load events: a compare would save nothing.
+
+**Test isolation.** The flake in `the_sidebar_builds_the_rows_in_view_and_rebuilds_on_change` came from `delu_mobile::metrics`: the layout, margin shape, margin width and "beside" flags were process-wide atomics, so a phone-size draw in a parallel test turned the sidebar off in this one. They are thread-local now (the UI thread is the only one that draws), so each test thread has its own.
+
+**Harness scripts.** `sort_stable.py`, `manual_order.py` and `pins_order.py` were updated to the Delu sidebar (a folder row only unfolds; a folder's page opens from its card; back is `cmd-[`; the sidebar has no drag handlers and no 置顶 heading, so the sidebar, pin_drag, pin_undo, top_drag and top_undo cases are removed and pin order is read from the library's files). They could not be run here (a native launch is for the perf probes only): they compile (`py_compile`) and need a run on main.
+
+**Not done in this batch.** The note-scroll items (glyph atlas warm-up on an idle tick, laid-out height cache, shaped-line reuse): the editor's list already splices by item key and GPUI's `List` keeps measured heights, and rebuilding visible items per frame is GPUI's list design; all three live in `editor/` and the glyph warm-up needs a paint-time hook, so they need their own batch with release profiles (the p95 targets 6 ms release and 10 ms dev cannot be judged without them). `ReaderState` as a model: the margin is already a cached view following the editor's `follow_key` and `reader_notify_margin`; its per-render clone of cards happens only when it renders.

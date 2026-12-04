@@ -714,7 +714,7 @@ impl Workspace {
                 &self.palette_rows(cx),
                 next,
             ));
-        cx.notify();
+        self.notify_palette(cx);
     }
 
     /// Title hits first, then body hits; with no query, 最近浏览.
@@ -869,14 +869,6 @@ impl Workspace {
             .on_click(cx.listener(move |w, _, window, cx| w.pick_search(row, window, cx)))
             .child(entry_icon(e))
             .child(result_info(e, q, o, summary, INFO_W, window))
-    }
-
-    pub(crate) fn render_search(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        self.render_palette(window, cx)
     }
 }
 
