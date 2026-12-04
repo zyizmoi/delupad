@@ -10,12 +10,28 @@ rust-version.workspace = true
 name = "delu-evals"
 path = "src/main.rs"
 
+[features]
+# Live providers for `--client live` (delu-llm; the key comes from the dev keychain, debug builds
+# only). Without it the binary has mock and cassette replay of mock runs only.
+default = ["live"]
+live = ["dep:delu-llm", "dep:delu-native", "dep:delu-ports"]
+
 [dependencies]
 delu-ai = { path = "../delu-ai" }
 delu-annot = { path = "../delu-annot" }
 delu-embed = { path = "../delu-embed" }
 delu-graph = { path = "../delu-graph" }
+sha2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 futures = { workspace = true, features = ["executor"] }
+
+# The binary only: none of this is built for the web.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+delu-ports = { path = "../delu-ports", optional = true }
+delu-llm = { path = "../delu-llm", optional = true }
+delu-native = { path = "../delu-native", optional = true, features = ["dev-keys"] }
+
+[dev-dependencies]
+tempfile.workspace = true
