@@ -91,24 +91,22 @@ fn read_table(bytes: &[u8]) -> Result<(Vec<f32>, usize, usize), EmbedError> {
     let dims: Vec<usize> = t
         .get("shape")
         .and_then(|s| s.as_array())
-        .map(|a| {
+        .map_or_default(|a| {
             a.iter()
                 .filter_map(|v| v.as_u64().and_then(|n| usize::try_from(n).ok()))
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     let [rows, dim] = dims[..] else {
         return Err(weights_err("\"embeddings\" must have two dimensions"));
     };
     let offsets: Vec<usize> = t
         .get("data_offsets")
         .and_then(|s| s.as_array())
-        .map(|a| {
+        .map_or_default(|a| {
             a.iter()
                 .filter_map(|v| v.as_u64().and_then(|n| usize::try_from(n).ok()))
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     let [start, end] = offsets[..] else {
         return Err(weights_err("bad data_offsets"));
     };

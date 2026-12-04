@@ -248,11 +248,7 @@ impl GitVault {
             .transpose()?
             .map(|c| c.tree())
             .transpose()?;
-        let their_device = theirs
-            .author()
-            .name()
-            .map(str::to_owned)
-            .unwrap_or_default();
+        let their_device = theirs.author().name().map_or_default(str::to_owned);
         let their_device = if their_device.trim().is_empty() {
             "other device".to_owned()
         } else {

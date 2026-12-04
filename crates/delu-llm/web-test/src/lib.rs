@@ -11,7 +11,12 @@ use scenarios::{Outcome, Seen, scenarios};
 use wasm_bindgen::prelude::*;
 
 async fn seen(base: &str, name: &str) -> Option<Seen> {
-    let text = reqwest::get(format!("{base}/__seen/{name}")).await.ok()?.text().await.ok()?;
+    let text = reqwest::get(format!("{base}/__seen/{name}"))
+        .await
+        .ok()?
+        .text()
+        .await
+        .ok()?;
     Seen::from_json(&serde_json::from_str(&text).ok()?)
 }
 
@@ -23,7 +28,10 @@ pub async fn run_all(base: String) -> String {
     for s in scenarios() {
         scenarios_n += 1;
         let result = RigClient::new(s.auth(&base)).complete(s.request()).await;
-        let o = Outcome { result, seen: seen(&base, &s.name).await };
+        let o = Outcome {
+            result,
+            seen: seen(&base, &s.name).await,
+        };
         for (name, f) in &s.checks {
             checks += 1;
             if !f(&o) {
