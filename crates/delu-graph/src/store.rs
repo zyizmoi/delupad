@@ -433,9 +433,12 @@ pub fn to_log(events: &[RelationEvent]) -> Result<String, GraphError> {
     Ok(out)
 }
 
-/// Merges two logs for a sync conflict: the union of their events by `eid`, ordered by
-/// (time, `eid`), malformed lines dropped. It is commutative and idempotent. If two lines share
-/// an `eid` but differ, the smaller line wins, the same on every device.
+/// Merges two logs for a sync conflict: the union of their lines by `eid`, ordered by
+/// (time, `eid`). It is commutative and idempotent. If two lines share an `eid` but differ, the
+/// smaller line wins, the same on every device.
+///
+/// The merge is lossless: it copies raw lines, so event types and fields a newer Delu wrote, and
+/// lines it cannot read at all, are kept byte for byte (see [`delu_annot::merge_jsonl`]).
 ///
 /// ```
 /// use delu_graph::merge_logs;
@@ -449,31 +452,9 @@ pub fn to_log(events: &[RelationEvent]) -> Result<String, GraphError> {
 /// ```
 ///
 /// # Errors
-/// [`GraphError::Serialize`] if an event cannot be re-encoded.
+/// Never fails today; the `Result` keeps the signature stable.
 pub fn merge_logs(a: &str, b: &str) -> Result<String, GraphError> {
-    let mut rows: BTreeMap<String, (i64, String)> = BTreeMap::new();
-    for e in parse_log(a).events.into_iter().chain(parse_log(b).events) {
-        let line = serde_json::to_string(&e)?;
-        let cand = (e.at(), line);
-        rows.entry(e.eid().to_owned())
-            .and_modify(|cur| {
-                if cand < *cur {
-                    cur.clone_from(&cand);
-                }
-            })
-            .or_insert(cand);
-    }
-    let mut ordered: Vec<(i64, &String, &String)> = rows
-        .iter()
-        .map(|(id, (at, line))| (*at, id, line))
-        .collect();
-    ordered.sort();
-    let mut out = String::new();
-    for (_, _, line) in ordered {
-        out.push_str(line);
-        out.push('\n');
-    }
-    Ok(out)
+    Ok(delu_annot::merge_jsonl(a, b, delu_annot::IdField::Eid))
 }
 
 /// Reads and appends the decision log through the vault port.
@@ -545,12 +526,16 @@ impl<'v, V: Vault> GraphStore<'v, V> {
     /// # Errors
     /// [`GraphError::Port`] or [`GraphError::Serialize`].
     pub async fn merge_remote(&self, remote: &str) -> Result<usize, GraphError> {
-        let local = self.load().await?;
-        let merged = merge_logs(&to_log(&local.events)?, remote)?;
-        let gained = parse_log(&merged)
-            .events
-            .len()
-            .saturating_sub(local.events.len());
+        // Merge the local file as it is on disk, not its parsed events: re-encoding would drop
+        // the lines (and fields) this version does not know.
+        let local = match self.vault.read(&Self::path()?).await {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(PortError::NotFound(_)) => String::new(),
+            Err(e) => return Err(e.into()),
+        };
+        let merged = merge_logs(&local, remote)?;
+        let count = |t: &str| t.lines().filter(|l| !l.trim().is_empty()).count();
+        let gained = count(&merged).saturating_sub(count(&local));
         self.vault.write(&Self::path()?, merged.as_bytes()).await?;
         Ok(gained)
     }
@@ -660,7 +645,7 @@ mod tests {
     }
 
     #[test]
-    fn merge_is_commutative_idempotent_and_drops_garbage() {
+    fn merge_is_commutative_idempotent_and_keeps_every_line() {
         let a = to_log(&[ev("p", "e1", 10), ev("c", "e2", 20)]).unwrap() + "not json\n";
         let b = to_log(&[ev("c", "e2", 20), ev("d", "e3", 5)]).unwrap();
         let ab = merge_logs(&a, &b).unwrap();
@@ -673,6 +658,45 @@ mod tests {
             .collect();
         assert_eq!(ids, ["e3", "e1", "e2"]);
         assert_eq!(parse_log(&a).skipped, vec![3]);
+        assert!(
+            ab.contains("not json\n"),
+            "an unreadable line is kept, not dropped"
+        );
+    }
+
+    const FUTURE: &str =
+        r#"{"ev":"pinned","eid":"e9","at":9,"edge":"x","colour":{"h":1},"tags":["a"]}"#;
+
+    #[test]
+    fn an_older_device_keeps_the_newer_devices_unknown_events() {
+        let newer = format!("{}{FUTURE}\n", to_log(&[ev("p", "e1", 10)]).unwrap());
+        let older = to_log(&[ev("p", "e1", 10), ev("c", "e2", 20)]).unwrap();
+        let m = merge_logs(&older, &newer).unwrap();
+        assert!(m.lines().any(|l| l == FUTURE));
+        assert_eq!(m, merge_logs(&newer, &older).unwrap());
+        assert_eq!(merge_logs(&m, &older).unwrap(), m);
+    }
+
+    #[test]
+    fn merge_remote_does_not_erase_unknown_lines_already_in_the_local_file() {
+        use delu_ports::MemoryVault;
+        use futures::executor::block_on;
+        let vault = MemoryVault::new();
+        block_on(vault.write(
+            &VaultPath::new(RELATIONS_PATH).unwrap(),
+            format!("{}{FUTURE}\n", to_log(&[ev("p", "e1", 1)]).unwrap()).as_bytes(),
+        ))
+        .unwrap();
+        let store = GraphStore::new(&vault);
+        let remote = to_log(&[ev("c", "e2", 2)]).unwrap();
+        assert_eq!(block_on(store.merge_remote(&remote)).unwrap(), 1);
+        let text = block_on(vault.read(&VaultPath::new(RELATIONS_PATH).unwrap())).unwrap();
+        assert!(
+            String::from_utf8(text)
+                .unwrap()
+                .lines()
+                .any(|l| l == FUTURE)
+        );
     }
 
     #[test]
