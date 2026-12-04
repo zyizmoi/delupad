@@ -93,6 +93,8 @@ pub(crate) struct Voice {
     pub(crate) scope: Option<crate::design::focus::Scope>,
     /// The tasks that carry the engine's events and the clock; dropped when the session ends.
     pub(crate) tasks: Vec<Task<()>>,
+    /// The mic button went down and began listening at this moment (push to talk).
+    pub(crate) hold: Option<Instant>,
     /// When listening started, for "0:42" and the length cap.
     pub(crate) since: Option<Instant>,
     /// When the face got into its current state (the Listening pose opens once).
@@ -126,6 +128,7 @@ impl Default for Voice {
             mic: Rc::default(),
             scope: None,
             tasks: Vec::new(),
+            hold: None,
             since: None,
             entered: None,
             presses: 0,

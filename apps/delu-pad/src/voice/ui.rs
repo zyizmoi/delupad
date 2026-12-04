@@ -141,7 +141,38 @@ impl Workspace {
             .absolute()
             .inset_0(),
         )
-        .on_click(cx.listener(|w, _, window, cx| w.voice_toggle(window, cx)))
+        // tap toggles; hold (over 300 ms) is push to talk: it stops on release (spec §5.2)
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(|w, _, window, cx| {
+                cx.stop_propagation();
+                if w.voice.listening() {
+                    w.voice.hold = None;
+                } else {
+                    w.voice_toggle(window, cx);
+                    w.voice.hold = w.voice.listening().then(web_time::Instant::now);
+                }
+            }),
+        )
+        .on_mouse_up(
+            gpui::MouseButton::Left,
+            cx.listener(|w, _, window, cx| w.voice_mic_release(window, cx)),
+        )
+        .on_mouse_up_out(
+            gpui::MouseButton::Left,
+            cx.listener(|w, _, window, cx| w.voice_mic_release(window, cx)),
+        )
+    }
+
+    /// The mic button came up: a hold that began listening ends it; a tap that began it leaves it on;
+    /// a tap on a running one stops it.
+    pub(crate) fn voice_mic_release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.voice.hold.take() {
+            Some(at) if at.elapsed().as_millis() >= 300 => self.voice_stop(cx),
+            Some(_) => {}
+            None if self.voice.listening() => self.voice_toggle(window, cx),
+            None => {}
+        }
     }
 
     /// The popover (a sheet on a phone) and the scope that holds the keyboard for it.
@@ -174,6 +205,22 @@ impl Workspace {
             .font_family(crate::theme::ui_family())
             .text_color(c(Token::Ink))
             .child(body);
+        // it drops 4 px into place as it fades in, like a menu (design/motion.md, "Listening surface");
+        // a phone sheet rises by its own height
+        let card = crate::design::motion::arrive("voice-arrive", card)
+            .from(
+                0.,
+                if touch {
+                    crate::design::motion::SHIFT_M * 3.
+                } else {
+                    -crate::design::motion::SHIFT_S
+                },
+            )
+            .over(if touch {
+                crate::design::motion::MEDIUM
+            } else {
+                crate::design::motion::SHORT
+            });
         let keys =
             crate::design::focus::trap(div().id("voice-keys").key_context("VoiceCard"), &handle)
                 .on_key_down(cx.listener(|w, ev: &gpui::KeyDownEvent, window, cx| {
