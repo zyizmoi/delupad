@@ -10,6 +10,9 @@
 //!
 //! (`/usr/bin/time -l` on the test binary gives CPU time and context switches.)
 
+// Reason: a native-only measurement that really waits; it is not core logic and never runs on wasm.
+#![allow(clippy::disallowed_methods)]
+
 use std::time::{Duration, Instant};
 
 use delu_native::VaultWatcher;
