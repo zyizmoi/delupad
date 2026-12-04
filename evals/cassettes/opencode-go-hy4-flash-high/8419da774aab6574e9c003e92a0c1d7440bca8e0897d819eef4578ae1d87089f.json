@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "8419da774aab6574e9c003e92a0c1d7440bca8e0897d819eef4578ae1d87089f",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"sub-02\",\"body\":\"The premise may describe who chooses videos, not what the video causes. What evidence distinguishes the video's effect from that self-selection?\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"assumption\",\"question_for_author\":\"\",\"quote\":\"The new tutorial video will cut support tickets, since customers who watch videos ask fewer questions.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Self-selection assumption\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1139,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 3075,
+    "reasoning": 2965,
+    "reported_cost": null
+  }
+}

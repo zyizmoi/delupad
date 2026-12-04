@@ -180,7 +180,10 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .pl(px(4. + crate::delu_mobile::bar_left()))
+                .pl(px(4.
+                    + crate::design::chrome::bar_clear(
+                        crate::delu_mobile::metrics::beside(),
+                    )))
                 .pr(px(10.))
                 .border_b_1()
                 .border_color(c(Token::Rule))
@@ -346,11 +349,10 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(10.))
-            .pl(if crate::delu_mobile::sidebar_at_left(self.sidebar_open) {
-                px(20.)
-            } else {
-                px(crate::theme::lights_w())
-            })
+            .pl(crate::design::chrome::bar_lead(
+                crate::delu_mobile::sidebar_at_left(self.sidebar_open),
+                20.,
+            ))
             .pr(px(14.))
             .border_b_1()
             .border_color(c(Token::Rule))
@@ -460,13 +462,24 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let _ = window;
         let selected = self
             .gx
             .selected
             .as_ref()
             .and_then(|p| scene.by_path.get(p).copied());
+        self.gx.revealing.set(false);
         let path = self.gx_path_mark(&scene, cx);
+        // frames only while something moves: a layout settling, a path being drawn, a hover fading
+        if scene.settling() || self.gx.revealing.get() || self.gx.hover.moving() {
+            window.request_animation_frame();
+        }
+        let hover_fade = self.gx.hover.level();
+        let hover_set: Option<HashSet<u32>> = self
+            .gx
+            .hover
+            .node()
+            .filter(|_| selected.is_none())
+            .map(|h| scene.neighbourhood(h, 1, self.gx.mask));
         let (mask, show_all, depth) = (self.gx.mask, self.gx.show_all, self.gx.depth);
         let (cam_cell, frame_cell, origin_cell, size_cell) = (
             self.gx.cam.clone(),
@@ -510,6 +523,7 @@ impl Workspace {
                     path: path.as_ref().filter(|m: &&PathMark| !m.nodes.is_empty()),
                     show_all,
                     touch,
+                    hover: hover_set.as_ref().map(|s| (s, hover_fade)),
                 };
                 let frame = scene.frame(&p);
                 window.paint_quad(fill(b, c(Token::Paper)));
@@ -593,6 +607,17 @@ impl Workspace {
                 hit_edge(f, l, 5.)
             }
         });
+        // a note under the pointer: the others fade to a faint ink (not while one is selected)
+        let over = self
+            .gx
+            .frame
+            .borrow()
+            .as_ref()
+            .and_then(|f| hit_node(f, l, 8.))
+            .filter(|_| !self.gx_touch());
+        if self.gx.hover.set(over) {
+            cx.notify();
+        }
         if hit != self.gx.hover_edge {
             self.gx.hover_edge = hit;
             self.gx.peek = hit;
@@ -1535,13 +1560,20 @@ impl Workspace {
                         .pop(),
                     )
                     .child(
-                        div()
-                            .text_size(px(19.))
-                            .font_weight(FontWeight(700.))
-                            .text_color(c(Token::Ink))
-                            .child(title),
+                        crate::design::motion::arrive(
+                            "gx-empty-title",
+                            div()
+                                .text_size(px(19.))
+                                .font_weight(FontWeight(700.))
+                                .text_color(c(Token::Ink))
+                                .child(title),
+                        )
+                        .after(std::time::Duration::from_millis(60)),
                     )
-                    .child(line),
+                    .child(
+                        crate::design::motion::arrive("gx-empty-line", div().child(line))
+                            .after(std::time::Duration::from_millis(120)),
+                    ),
             )
             .into_any_element()
     }

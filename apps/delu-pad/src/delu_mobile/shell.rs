@@ -484,10 +484,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .bg(c(Token::Paper2))
-            .children((super::pane_top() > 0.).then(|| {
-                use crate::ui::TitleBarExt;
-                div().h(px(super::pane_top())).flex_none().title_bar()
-            }))
+            .child(crate::design::chrome::titlebar_row())
             .child(head)
             .child(search)
             .child(
@@ -700,7 +697,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .bg(c(Token::Paper2))
-            .pt(px(env.safe.top + super::pane_top()))
+            .pt(px(env.safe.top + crate::design::chrome::top_clear()))
             .border_r_1()
             .border_color(c(Token::Rule))
             .child(vault)
@@ -730,9 +727,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.mobile.drawer {
+        // the drawer stays alive for its exit: it slides back out and the scrim fades (design/motion.md, "Shell")
+        let pres = crate::design::motion::presence("drawer", 0, self.mobile.drawer, window);
+        if !pres.shown() {
             return None;
         }
+        let out = pres.leaving();
         let side = self.render_touch_sidebar(320., window, cx);
         Some(
             div()
@@ -753,7 +753,8 @@ impl Workspace {
                                 cx.notify()
                             })),
                     )
-                    .over(crate::design::motion::SHORT),
+                    .over(crate::design::motion::SHORT)
+                    .leave_if(out),
                 )
                 .child(
                     crate::design::motion::arrive(
@@ -767,7 +768,8 @@ impl Workspace {
                             .shadow(crate::design::shadow::popover())
                             .child(side),
                     )
-                    .travel(crate::design::motion::Travel::OwnWidthLeft),
+                    .travel(crate::design::motion::Travel::OwnWidthLeft)
+                    .leave_if(out),
                 )
                 .into_any_element(),
         )
@@ -796,7 +798,9 @@ impl Workspace {
             .flex_none()
             .flex()
             .items_center()
-            .pl(px(4. + super::bar_left()))
+            .pl(px(
+                4. + crate::design::chrome::bar_clear(super::metrics::beside())
+            ))
             .pr(px(4.))
             .text_size(px(15.5))
             .text_color(ink2)
@@ -897,7 +901,11 @@ impl Workspace {
     }
 
     /// The phone's dock: search, the notes pill, Check me.
-    pub(crate) fn phone_dock(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn phone_dock(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let safe = super::env(cx).safe.bottom;
         let ws = cx.entity().downgrade();
         let kinds: Vec<delu_annot::Kind> = {
@@ -926,6 +934,14 @@ impl Workspace {
                 let _ = w3.update(cx, |w, cx| w.reader_check_me(cx));
             }),
         };
-        phone_bottom_bar(count, &kinds, reading, safe, super::env(cx).size.0, actions)
+        phone_bottom_bar(
+            count,
+            &kinds,
+            reading,
+            safe,
+            super::env(cx).size.0,
+            self.shell.check_hop(window),
+            actions,
+        )
     }
 }

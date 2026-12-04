@@ -491,6 +491,7 @@ impl MarginView {
         field: Entity<crate::input::TextField>,
         heights: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>,
         now: i64,
+        leaving: Option<f32>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Open {
@@ -662,7 +663,8 @@ impl MarginView {
                             "touch-sheet-arrive",
                             div().id("touch-sheet").occlude().child(inner),
                         )
-                        .travel(crate::design::motion::Travel::OwnHeight),
+                        .travel(crate::design::motion::Travel::OwnHeight)
+                        .leave_if(leaving),
                     ),
             )
             .with_priority(5)

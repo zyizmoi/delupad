@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "b6de3f0012a262300a0b6c5485b433d16d76a2d51d9df67c7e63c9c83bc6f078",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-17\",\"body\":\"The inference is 'natural, therefore safe and superior to tested drugs.' Natural origin is not evidence of safety or efficacy — many plant compounds are toxic — and no safety or outcome comparison with drugs is offered. The span itself carries the appeal-to-nature pattern.\",\"confidence\":\"high\",\"fallacy_name\":\"appeal_to_nature\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"This remedy is made only from natural plants, so it is safe and better for you than any tested drug.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Natural origin does not prove safety\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1164,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 351,
+    "reasoning": 203,
+    "reported_cost": null
+  }
+}

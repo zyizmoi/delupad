@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "17c1fbbe48a090f90155547b3d4d3532ae5f025abb8f3a76f4d754865fed3cfd",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-05\",\"body\":\"The span asserts a two-option choice and explicitly forecloses any third: shipping later, shipping part of the redesign, or fixing the underlying problem without a redesign. What options were ruled out, and on what grounds?\",\"confidence\":\"high\",\"fallacy_name\":\"false_dilemma\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Either we ship the redesign this month or the product is dead. There is no other option.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Two options presented as exhaustive\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1161,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 183,
+    "reasoning": 45,
+    "reported_cost": null
+  }
+}

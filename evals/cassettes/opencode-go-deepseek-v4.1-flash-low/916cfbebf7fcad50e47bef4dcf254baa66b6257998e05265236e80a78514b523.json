@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "916cfbebf7fcad50e47bef4dcf254baa66b6257998e05265236e80a78514b523",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"sub-05\",\"body\":\"\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"assumption\",\"question_for_author\":\"\",\"quote\":\"This is why the new floor plan is a good investment.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Creative gain said to justify cost\"},{\"block_id\":\"sub-05\",\"body\":\"\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"evidence_gap\",\"question_for_author\":\"\",\"quote\":\"Open offices increase creativity.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Causal claim asserted without evidence\"}] ,\"nothing_to_flag\":true}",
+  "usage": {
+    "input": 1159,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 480,
+    "reasoning": 331,
+    "reported_cost": null
+  }
+}

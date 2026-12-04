@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "8fbf8e3661813b40460e608b89c83299038cfb531109140b72ddefb608094950",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-12\",\"body\":\"\",\"confidence\":\"high\",\"fallacy_name\":\"circular_reasoning\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"This editor is trustworthy since she never prints falsehoods. How do we know she never prints falsehoods? Because she is trustworthy.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Trustworthiness and accuracy justify each other in a loop\"}] ,\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1170,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 207,
+    "reasoning": 97,
+    "reported_cost": null
+  }
+}

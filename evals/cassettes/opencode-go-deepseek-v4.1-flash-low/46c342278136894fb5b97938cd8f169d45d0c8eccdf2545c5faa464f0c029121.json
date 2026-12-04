@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "46c342278136894fb5b97938cd8f169d45d0c8eccdf2545c5faa464f0c029121",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-27\",\"body\":\"The passage claims reversal of aging and curing chronic disease, then retracts to the uncontested claim that vegetables are healthy. The strong claim is left standing without its own defense once the modest one is granted.\",\"confidence\":\"high\",\"fallacy_name\":\"motte_and_bailey\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Our diet plan will reverse aging and cure chronic disease. Of course, all we really mean is that eating vegetables is good for you, which nobody disputes.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Strong claim traded for defensible one\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1173,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 195,
+    "reasoning": 46,
+    "reported_cost": null
+  }
+}

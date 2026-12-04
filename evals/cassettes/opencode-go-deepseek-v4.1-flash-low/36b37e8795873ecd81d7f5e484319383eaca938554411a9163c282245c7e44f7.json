@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "36b37e8795873ecd81d7f5e484319383eaca938554411a9163c282245c7e44f7",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\n  \"annotations\": [\n    {\n      \"block_id\": \"fal-09\",\n      \"body\": \"\",\n      \"confidence\": \"high\",\n      \"fallacy_name\": \"hasty_generalisation\",\n      \"kind\": \"fallacy\",\n      \"question_for_author\": \"\",\n      \"quote\": \"I tried two sourdough recipes from the same blog and both failed. Sourdough baking from blogs simply does not work.\",\n      \"severity\": \"minor\",\n      \"sources\": [],\n      \"title\": \"Two failures, one blog, universal claim\"\n    }\n  ],\n  \"nothing_to_flag\": false\n}",
+  "usage": {
+    "input": 1168,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 254,
+    "reasoning": 115,
+    "reported_cost": null
+  }
+}

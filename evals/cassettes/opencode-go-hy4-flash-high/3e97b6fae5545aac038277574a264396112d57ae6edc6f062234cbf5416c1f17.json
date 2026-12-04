@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "3e97b6fae5545aac038277574a264396112d57ae6edc6f062234cbf5416c1f17",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"con-03\",\"body\":\"This says the migration is not safe; earlier note says it is safe.\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"contradiction\",\"question_for_author\":\"\",\"quote\":\"The migration to Postgres is not safe for production data, and we should halt it.\",\"severity\":\"major\",\"sources\":[{\"block_id\":\"e1\",\"note_id\":\"earlier-con-03\",\"quote\":\"The migration to Postgres is safe for production data.\"}],\"title\":\"Direct contradiction with earlier note\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1172,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 817,
+    "reasoning": 691,
+    "reported_cost": null
+  }
+}

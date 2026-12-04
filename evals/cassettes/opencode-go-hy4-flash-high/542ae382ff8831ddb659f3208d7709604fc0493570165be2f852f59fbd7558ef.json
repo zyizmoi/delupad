@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "542ae382ff8831ddb659f3208d7709604fc0493570165be2f852f59fbd7558ef",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-06\",\"body\":\"The argument treats support and opposition as exhaustive before the vote. What about voters who back open source generally but oppose the Friday proposal?\",\"confidence\":\"high\",\"fallacy_name\":\"false_dilemma\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"You are either with the open source community or you are against it.\",\"severity\":\"major\",\"sources\":[],\"title\":\"False dilemma\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1138,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1232,
+    "reasoning": 1126,
+    "reported_cost": null
+  }
+}

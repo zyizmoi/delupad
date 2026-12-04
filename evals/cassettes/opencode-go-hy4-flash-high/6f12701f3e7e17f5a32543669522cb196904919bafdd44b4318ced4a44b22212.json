@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "6f12701f3e7e17f5a32543669522cb196904919bafdd44b4318ced4a44b22212",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-10\",\"body\":\"Premises: one neighbour's EV broke down twice; conclusion: electric cars are unreliable. A single car over one month is too narrow a sample for a class-wide reliability claim.\",\"confidence\":\"high\",\"fallacy_name\":\"hasty_generalisation\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"My neighbour's electric car broke down twice in a single month. Electric cars are unreliable machines.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Hasty generalisation\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1140,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1142,
+    "reasoning": 1017,
+    "reported_cost": null
+  }
+}

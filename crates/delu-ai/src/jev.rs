@@ -15,7 +15,7 @@ use delu_ports::{HttpClient, HttpMethod, HttpRequest, HttpResponse, SecretValue}
 use serde_json::{Value, json};
 
 use crate::gate::{
-    Gate, GateDecision, GateInput, GateReason, HeuristicGate, RemoteSignals, Tier, allowed_kinds,
+    Gate, GateDecision, GateInput, GateReason, HeuristicGate, RemoteSignals, allowed_kinds,
 };
 use crate::schema::Kind;
 
@@ -45,8 +45,8 @@ const QUESTIONS: [(&str, &str); 5] = [
         "Is there a strong opposing view to the claim that the text does not mention?",
     ),
     (
-        "likely_contradicts_earlier",
-        "Does the text contradict something the author said earlier in the same note?",
+        "has_ambiguous_term",
+        "Does the text use a word, number or unit a reader could take two ways, in a way that changes the claim?",
     ),
 ];
 
@@ -98,21 +98,26 @@ impl DecisionUsage {
     }
 }
 
-/// Thresholds and options for the decision-model gate.
+/// Thresholds and options for the decision-model gate (gate v2, 4 Dec 2026).
+///
+/// A block runs only when it makes a claim ([`JevGate::claim_threshold`]) **and** at least one
+/// other signal fires ([`JevGate::threshold`]): an unsupported causal link, an overgeneralisation,
+/// a strong opposing view, or an ambiguous term. Automatic runs never ask for `steelman` (owner
+/// decision, 4 Dec 2026): it is for Check me and Argue back. A claim alone opens nothing: on the eval set it
+/// was what let clean and injected paragraphs through and invited the soft cards that made up
+/// most false alarms. Contradictions are not asked of the decision model, which cannot see the
+/// earlier notes; the host adds `contradiction` to a run whenever retrieval found an earlier
+/// block ([`RunPlan::request_contradiction`](crate::RunPlan::request_contradiction)).
 #[derive(Clone, Debug, PartialEq)]
 pub struct JevGate {
     /// Model id.
     pub model: String,
     /// Endpoint.
     pub url: String,
-    /// A kind-group fires at or above this probability.
+    /// The "claim" signal must reach this to run at all.
+    pub claim_threshold: f32,
+    /// A signal other than the claim fires at or above this probability.
     pub threshold: f32,
-    /// If no question reaches this, the block is skipped.
-    pub skip_below: f32,
-    /// Probability of "strong" needed to pick the strong tier.
-    pub strong_threshold: f32,
-    /// The user enabled a strong model.
-    pub allow_strong: bool,
 }
 
 impl Default for JevGate {
@@ -120,10 +125,8 @@ impl Default for JevGate {
         Self {
             model: DEFAULT_MODEL.to_owned(),
             url: GO_DECISION_URL.to_owned(),
+            claim_threshold: 0.6,
             threshold: 0.5,
-            skip_below: 0.25,
-            strong_threshold: 0.8,
-            allow_strong: false,
         }
     }
 }
@@ -150,18 +153,6 @@ impl JevGate {
                 json!({ "type": "noul", "instructions": instructions }),
             );
         }
-        questions.insert(
-            "tier".to_owned(),
-            json!({
-                "type": "choice",
-                "instructions": "How much reading effort does this text deserve?",
-                "criteria": {
-                    "skip": "nothing to critique",
-                    "cheap": "a quick check is enough",
-                    "strong": "a careful critique is warranted"
-                }
-            }),
-        );
         let title_line: String = title
             .lines()
             .next()
@@ -193,12 +184,6 @@ impl JevGate {
             .and_then(Value::as_object)
             .ok_or("no answers in reply")?;
         let prob = |id: &str| answers.get(id).and_then(yes_probability).unwrap_or(0.0);
-        let strong = answers
-            .get("tier")
-            .and_then(|a| a.get("probabilities"))
-            .and_then(|p| p.get("strong"))
-            .and_then(Value::as_f64)
-            .map_or(0.0, clamp);
         if QUESTIONS.iter().all(|(id, _)| !answers.contains_key(*id)) {
             return Err("reply answered none of the questions".to_owned());
         }
@@ -207,8 +192,7 @@ impl JevGate {
             unsupported_causal: prob("has_unsupported_causal_claim"),
             overgeneralisation: prob("has_overgeneralisation"),
             opposing_view: prob("has_opposing_view_worth_stating"),
-            contradicts_earlier: prob("likely_contradicts_earlier"),
-            strong,
+            ambiguous_term: prob("has_ambiguous_term"),
         })
     }
 
@@ -295,62 +279,39 @@ impl Gate for JevGate {
         }
         let Some(s) = input.remote else { return base };
         let allowed = allowed_kinds(input);
-        let mut want: Vec<Kind> = Vec::new();
-        let mut add = |fired: bool, kinds: &[Kind]| {
-            if fired {
-                for k in kinds {
-                    if allowed.contains(k) && !want.contains(k) {
-                        want.push(*k);
-                    }
-                }
-            }
-        };
         let t = self.threshold;
-        add(
-            s.claim >= t,
-            &[
-                Kind::Question,
-                Kind::Assumption,
-                Kind::EvidenceGap,
-                Kind::Ambiguity,
-            ],
-        );
-        add(
-            s.unsupported_causal >= t,
-            &[Kind::EvidenceGap, Kind::Fallacy],
-        );
-        add(
-            s.overgeneralisation >= t,
-            &[Kind::Fallacy, Kind::Counterpoint],
-        );
-        add(s.opposing_view >= t, &[Kind::Steelman, Kind::Counterpoint]);
-        add(s.contradicts_earlier >= t, &[Kind::Contradiction]);
-        let top = [
-            s.claim,
-            s.unsupported_causal,
-            s.overgeneralisation,
-            s.opposing_view,
-            s.contradicts_earlier,
-        ]
-        .into_iter()
-        .fold(0.0_f32, f32::max);
-        if want.is_empty() || top < self.skip_below {
+        // Each signal besides the claim: whether it fired and what it asks for.
+        let signals: [(bool, &[Kind]); 4] = [
+            (
+                s.unsupported_causal >= t,
+                &[Kind::Fallacy, Kind::EvidenceGap, Kind::Assumption],
+            ),
+            (
+                s.overgeneralisation >= t,
+                &[Kind::Fallacy, Kind::Counterpoint],
+            ),
+            (s.opposing_view >= t, &[Kind::Counterpoint]),
+            (s.ambiguous_term >= t, &[Kind::Ambiguity]),
+        ];
+        if s.claim < self.claim_threshold || signals.iter().all(|(fired, _)| !fired) {
             return GateDecision::skip(GateReason::RemoteSkip);
         }
-        let heavy = want
-            .iter()
-            .any(|k| matches!(k, Kind::Fallacy | Kind::Steelman | Kind::Contradiction));
-        let tier = if self.allow_strong && heavy && s.strong >= self.strong_threshold {
-            Tier::Strong
-        } else {
-            Tier::Cheap
-        };
-        GateDecision {
-            run: true,
-            kinds: want,
-            tier,
-            reason: GateReason::Pass,
+        let mut want: Vec<Kind> = Vec::new();
+        // The claim adds a question only because another signal fired too.
+        for k in [Kind::Question].iter().chain(
+            signals
+                .iter()
+                .filter(|(f, _)| *f)
+                .flat_map(|(_, ks)| ks.iter()),
+        ) {
+            if allowed.contains(k) && !want.contains(k) {
+                want.push(*k);
+            }
         }
+        if want.is_empty() {
+            return GateDecision::skip(GateReason::RemoteSkip);
+        }
+        GateDecision::run(want)
     }
 }
 
@@ -372,7 +333,7 @@ mod tests {
         }
     }
 
-    fn answer(claim: f64, causal: f64, over: f64, opp: f64, contra: f64) -> Value {
+    fn answer(claim: f64, causal: f64, over: f64, opp: f64, ambig: f64) -> Value {
         json!({
             "model": "jev-1.14",
             "answers": {
@@ -380,8 +341,7 @@ mod tests {
                 "has_unsupported_causal_claim": { "type": "noul", "probability": causal },
                 "has_overgeneralisation": { "type": "noul", "probabilities": { "yes": over, "no": 1.0 - over } },
                 "has_opposing_view_worth_stating": { "type": "noul", "choice": "yes", "confidence": opp },
-                "likely_contradicts_earlier": { "type": "noul", "choice": "no", "confidence": 1.0 - contra },
-                "tier": { "type": "choice", "choice": "strong", "confidence": 0.9, "probabilities": { "skip": 0.02, "cheap": 0.08, "strong": 0.9 } }
+                "has_ambiguous_term": { "type": "noul", "choice": "no", "confidence": 1.0 - ambig }
             },
             "usage": { "input_tokens": 480, "output_tokens": 0 }
         })
@@ -404,16 +364,13 @@ mod tests {
         let live = json!({
             "model": "jev-1.14",
             "answers": {
-                "has_argumentative_claim": { "type": "noul", "noul": 0.93 },
-                "tier": { "type": "choice", "choice": "cheap", "confidence": 0.58,
-                          "probabilities": { "skip": 0.19, "cheap": 0.72, "strong": 0.09 } }
+                "has_argumentative_claim": { "type": "noul", "noul": 0.93 }
             },
             "usage": { "input_tokens": 369, "output_tokens": 58, "cost": 0,
                        "opencode": { "list_cost": 1.55e-5 } }
         });
         let s = JevGate::parse_response(&ok(&live)).unwrap();
         assert!((s.claim - 0.93).abs() < 1e-6);
-        assert!((s.strong - 0.09).abs() < 1e-6);
         let u = DecisionUsage::from_response(&ok(&live)).unwrap();
         assert_eq!(u.input_tokens, 369);
     }
@@ -435,13 +392,13 @@ mod tests {
         );
         assert!(!body["state"].as_str().unwrap().contains("second line"));
         assert_eq!(body["questions"]["has_overgeneralisation"]["type"], "noul");
-        assert_eq!(body["questions"]["tier"]["type"], "choice");
-        assert_eq!(
-            body["questions"]["tier"]["criteria"]
-                .as_object()
-                .unwrap()
-                .len(),
-            3
+        assert_eq!(body["questions"]["has_ambiguous_term"]["type"], "noul");
+        let questions = body["questions"].as_object().unwrap();
+        assert_eq!(questions.len(), 5);
+        assert!(
+            !questions.contains_key("likely_contradicts_earlier")
+                && !questions.contains_key("tier"),
+            "the decision model cannot see earlier notes, and no tier is asked for"
         );
         assert_eq!(req.timeout_ms, Some(TIMEOUT_MS));
     }
@@ -461,10 +418,9 @@ mod tests {
         assert!((s.overgeneralisation - 0.8).abs() < 1e-6);
         assert!((s.opposing_view - 0.6).abs() < 1e-6);
         assert!(
-            (s.contradicts_earlier - 0.1).abs() < 1e-6,
+            (s.ambiguous_term - 0.1).abs() < 1e-6,
             "choice no with confidence 0.9 is p(yes)=0.1"
         );
-        assert!((s.strong - 0.9).abs() < 1e-6);
     }
 
     #[test]
@@ -546,87 +502,84 @@ mod tests {
         assert_eq!(d.kinds, Kind::ALL.to_vec());
     }
 
-    #[test]
-    fn signals_pick_kinds_and_skip_when_nothing_fires() {
+    fn signals(claim: f32, causal: f32, over: f32, opp: f32, ambig: f32) -> RemoteSignals {
+        RemoteSignals {
+            claim,
+            unsupported_causal: causal,
+            overgeneralisation: over,
+            opposing_view: opp,
+            ambiguous_term: ambig,
+        }
+    }
+
+    fn decide(g: &JevGate, s: &RemoteSignals) -> GateDecision {
         let (n, b) = (NoteId::new("n"), BlockId::new("b"));
-        let gate = JevGate::default();
-        let s = RemoteSignals {
-            overgeneralisation: 0.9,
-            ..RemoteSignals::default()
-        };
-        let d = gate.decide(&input(&n, &b, Some(&s)));
-        assert!(d.run);
-        assert_eq!(d.kinds, vec![Kind::Fallacy, Kind::Counterpoint]);
-        let calm = RemoteSignals {
-            claim: 0.1,
-            ..RemoteSignals::default()
-        };
-        let d = gate.decide(&input(&n, &b, Some(&calm)));
-        assert_eq!((d.run, d.reason), (false, GateReason::RemoteSkip));
-        let faint = RemoteSignals {
-            claim: 0.4,
-            ..RemoteSignals::default()
-        };
+        g.decide(&input(&n, &b, Some(s)))
+    }
+
+    #[test]
+    fn a_claim_alone_opens_nothing() {
+        let g = JevGate::default();
+        for s in [
+            signals(0.99, 0.49, 0.4, 0.3, 0.2),
+            signals(0.9, 0.0, 0.0, 0.0, 0.0),
+        ] {
+            let d = decide(&g, &s);
+            assert_eq!((d.run, d.reason), (false, GateReason::RemoteSkip), "{s:?}");
+        }
+    }
+
+    #[test]
+    fn another_signal_without_a_clear_claim_opens_nothing() {
+        let d = decide(&JevGate::default(), &signals(0.59, 0.9, 0.9, 0.9, 0.9));
+        assert!(!d.run);
+        assert!(decide(&JevGate::default(), &signals(0.6, 0.5, 0.0, 0.0, 0.0)).run);
+    }
+
+    #[test]
+    fn each_signal_asks_for_its_own_kinds_and_the_claim_adds_a_question() {
+        let g = JevGate::default();
+        let d = decide(&g, &signals(0.9, 0.0, 0.9, 0.0, 0.0));
         assert_eq!(
-            gate.decide(&input(&n, &b, Some(&faint))).reason,
-            GateReason::RemoteSkip,
-            "below the threshold fires nothing"
+            d.kinds,
+            vec![Kind::Question, Kind::Fallacy, Kind::Counterpoint]
+        );
+        let d = decide(&g, &signals(0.9, 0.0, 0.0, 0.0, 0.8));
+        assert_eq!(d.kinds, vec![Kind::Question, Kind::Ambiguity]);
+        let d = decide(&g, &signals(0.9, 0.8, 0.0, 0.7, 0.0));
+        assert!(d.kinds.contains(&Kind::EvidenceGap) && d.kinds.contains(&Kind::Counterpoint));
+        assert!(
+            !d.kinds.contains(&Kind::Steelman),
+            "no steelman on automatic runs"
+        );
+        assert!(
+            !d.kinds.contains(&Kind::Contradiction),
+            "the host asks for that, not the gate"
         );
     }
 
     #[test]
     fn muted_kinds_are_respected_and_heuristics_still_win() {
         let (n, b) = (NoteId::new("n"), BlockId::new("b"));
-        let s = RemoteSignals {
-            overgeneralisation: 0.9,
-            ..RemoteSignals::default()
-        };
-        let muted = [Kind::Fallacy];
+        let s = signals(0.9, 0.0, 0.9, 0.0, 0.0);
+        let muted = [Kind::Fallacy, Kind::Question];
         let mut i = input(&n, &b, Some(&s));
         i.muted_kinds = &muted;
         assert_eq!(
             JevGate::default().decide(&i).kinds,
             vec![Kind::Counterpoint]
         );
+        let all = [Kind::Fallacy, Kind::Question, Kind::Counterpoint];
+        i.muted_kinds = &all;
+        assert!(
+            !JevGate::default().decide(&i).run,
+            "nothing left to ask for"
+        );
         let mut trivial = input(&n, &b, Some(&s));
         trivial.text = "# Heading with plenty of letters here";
         assert_eq!(
             JevGate::default().decide(&trivial).reason,
             GateReason::Trivial
-        );
-    }
-
-    #[test]
-    fn strong_tier_needs_permission_heavy_kinds_and_high_probability() {
-        let (n, b) = (NoteId::new("n"), BlockId::new("b"));
-        let s = RemoteSignals {
-            overgeneralisation: 0.9,
-            strong: 0.95,
-            ..RemoteSignals::default()
-        };
-        assert_eq!(
-            JevGate::default().decide(&input(&n, &b, Some(&s))).tier,
-            Tier::Cheap
-        );
-        let allowed = JevGate {
-            allow_strong: true,
-            ..JevGate::default()
-        };
-        assert_eq!(allowed.decide(&input(&n, &b, Some(&s))).tier, Tier::Strong);
-        let weak = RemoteSignals { strong: 0.5, ..s };
-        assert_eq!(
-            allowed.decide(&input(&n, &b, Some(&weak))).tier,
-            Tier::Cheap
-        );
-        let light = RemoteSignals {
-            claim: 0.9,
-            strong: 0.99,
-            ..RemoteSignals::default()
-        };
-        assert_eq!(
-            allowed.decide(&input(&n, &b, Some(&light))).tier,
-            Tier::Cheap,
-            "question-type work stays cheap"
         );
     }
 }

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "ebc969673e46b2f66e4db17a872760bb329844948d4f8b7a19325cbb9a2c10ab",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"hard-04\",\"body\":\"What evidence links those peer breaches to this system's exposure, beyond sharing the same vulnerability?\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"question\",\"question_for_author\":\"What evidence links those peer breaches to this system's exposure, beyond sharing the same vulnerability?\",\"quote\":\"Last year the same gap was used against two peers, so skipping the patch has a clear and documented path to a breach.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Peer comparability\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1154,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1788,
+    "reasoning": 1663,
+    "reported_cost": null
+  }
+}
