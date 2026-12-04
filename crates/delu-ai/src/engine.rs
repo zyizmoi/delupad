@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use crate::gate::{
     Gate, GateInput, GateReason, HeuristicGate, RemoteSignals, automatic_kinds, content_hash,
+    with_related_contradiction,
 };
 use crate::ids::{BlockId, NoteId};
 use crate::prompt::BlockText;
@@ -181,6 +182,9 @@ pub struct ReaderEngine {
     muted_kinds: Vec<Kind>,
     /// Decision-model answers per block, valid only for the text hash they were made for.
     remote: BTreeMap<BlockId, (u64, RemoteSignals)>,
+    /// Whether local retrieval found a strongly related earlier note, per block, valid only for
+    /// the text hash it was made for. One entry per block of the note, dropped with the block.
+    related: BTreeMap<BlockId, (u64, bool)>,
     /// Blocks the gate skipped, valid until their text changes. Not the review ledger: a skip
     /// never hides a block from a manual or later run.
     gate_skipped: BTreeMap<BlockId, (u64, GateReason)>,
@@ -216,6 +220,7 @@ impl ReaderEngine {
             gate: Arc::new(HeuristicGate),
             muted_kinds: Vec::new(),
             remote: BTreeMap::new(),
+            related: BTreeMap::new(),
             gate_skipped: BTreeMap::new(),
         }
     }
@@ -247,10 +252,45 @@ impl ReaderEngine {
         }
     }
 
+    /// Records whether local retrieval found an earlier note strongly related to `block`. When it
+    /// did, the next gate decision asks for `contradiction` whatever the decision model said (the
+    /// model cannot see earlier notes). Ignored unless `content_hash` is the hash of the block's
+    /// current text.
+    pub fn record_related(&mut self, block: &BlockId, content_hash: u64, strongly_related: bool) {
+        let current = self
+            .blocks
+            .get(block)
+            .map(|s| crate::gate::content_hash(&s.text));
+        if current == Some(content_hash) {
+            let was = self
+                .related
+                .insert(block.clone(), (content_hash, strongly_related));
+            if was.is_none_or(|(_, w)| w != strongly_related) {
+                self.gate_skipped.remove(block);
+            }
+        }
+    }
+
+    /// Settled blocks that local retrieval has not looked at yet: the host searches the vault for
+    /// each (embeddings, no model call), then calls [`ReaderEngine::record_related`]. Cheap, and
+    /// done once per text of a block.
+    pub fn blocks_for_related(&self, now_ms: u64) -> Vec<BlockText> {
+        self.pending_blocks(now_ms, |id, h| {
+            self.related.get(id).is_some_and(|(rh, _)| *rh == h)
+        })
+    }
+
     /// Settled blocks that a remote gate has not assessed yet: the host asks its decision model
     /// about these, calls [`ReaderEngine::record_remote`], then ticks. A block that is not
     /// assessed in time is simply let through (fail open).
     pub fn blocks_for_remote(&self, now_ms: u64) -> Vec<BlockText> {
+        self.pending_blocks(now_ms, |id, h| {
+            self.remote.get(id).is_some_and(|(rh, _)| *rh == h)
+        })
+    }
+
+    /// The next run's candidate blocks (at most a run's worth) that `known` does not cover.
+    fn pending_blocks(&self, now_ms: u64, known: impl Fn(&BlockId, u64) -> bool) -> Vec<BlockText> {
         let ids = match self.settings.mode {
             Mode::AfterParagraph => self.settled(now_ms),
             Mode::Every5Min => self.collect(|id, st| self.is_dirty(id, st)),
@@ -261,8 +301,7 @@ impl ReaderEngine {
             .filter_map(|id| {
                 let st = self.blocks.get(&id)?;
                 let h = content_hash(&st.text);
-                let known = self.remote.get(&id).is_some_and(|(rh, _)| *rh == h);
-                (!known).then(|| BlockText {
+                (!known(&id, h)).then(|| BlockText {
                     block_id: id,
                     text: st.text.clone(),
                 })
@@ -335,6 +374,7 @@ impl ReaderEngine {
         self.blocks.remove(block);
         self.ledger.remove(block);
         self.remote.remove(block);
+        self.related.remove(block);
         self.gate_skipped.remove(block);
     }
 
@@ -429,7 +469,7 @@ impl ReaderEngine {
                 .get(&id)
                 .filter(|(h, _)| *h == hash)
                 .map(|(_, s)| s);
-            let decision = self.gate.decide(&GateInput {
+            let mut decision = self.gate.decide(&GateInput {
                 note_id: &self.note_id,
                 block_id: &id,
                 text: &st.text,
@@ -438,6 +478,15 @@ impl ReaderEngine {
                 muted_kinds: &self.muted_kinds,
                 remote,
             });
+            // The decision model cannot see earlier notes: a strongly related one asks for
+            // contradiction whatever it said (not for a trivial, unchanged or muted block).
+            if self.related.get(&id).is_some_and(|(h, s)| *s && *h == hash) {
+                decision = with_related_contradiction(
+                    decision,
+                    &self.settings.enabled_kinds,
+                    &self.muted_kinds,
+                );
+            }
             // Steelman is for Check me and Argue back, never an automatic run (owner decision,
             // 4 Dec 2026). A gate that asks only for it has nothing to run.
             let kinds = automatic_kinds(&decision.kinds);
@@ -1165,6 +1214,45 @@ mod tests {
         e.on_block_edited(&b("n"), &prose("n"), 2_000);
         e.on_cursor_left_block(&b("n"), 2_000);
         assert!(e.tick(401_000, ENV).is_some());
+    }
+
+    #[test]
+    fn a_strongly_related_earlier_note_asks_for_contradiction_past_a_skip() {
+        let mut e = engine();
+        e.set_gate(Arc::new(JevGate::default()));
+        e.on_block_edited(&b("a"), &prose("a"), 0);
+        e.on_cursor_left_block(&b("a"), 0);
+        let h = content_hash(&prose("a"));
+        assert_eq!(e.blocks_for_related(1_000).len(), 1, "asked once per text");
+        e.record_related(&b("a"), h, true);
+        assert!(e.blocks_for_related(1_000).is_empty());
+        e.record_remote(&b("a"), h, RemoteSignals::default());
+        let plan = e.tick(1_000, ENV).expect("the related note brings it back");
+        assert_eq!(plan.kinds, vec![Kind::Contradiction]);
+
+        // A skip stored before the answer arrived is lifted by it.
+        let mut e = engine();
+        e.set_gate(Arc::new(JevGate::default()));
+        e.on_block_edited(&b("a"), &prose("a"), 0);
+        e.on_cursor_left_block(&b("a"), 0);
+        e.record_remote(&b("a"), h, RemoteSignals::default());
+        assert!(e.tick(1_000, ENV).is_none());
+        e.record_related(&b("a"), h, true);
+        assert!(e.tick(2_000, ENV).is_some());
+
+        // Not strongly related, a stale hash, or contradiction muted: the skip stands.
+        let mut e = engine();
+        e.set_gate(Arc::new(JevGate::default()));
+        e.on_block_edited(&b("a"), &prose("a"), 0);
+        e.on_cursor_left_block(&b("a"), 0);
+        e.record_related(&b("a"), h, false);
+        e.record_remote(&b("a"), h, RemoteSignals::default());
+        assert!(e.tick(1_000, ENV).is_none());
+        e.record_related(&b("a"), h ^ 1, true);
+        assert!(e.tick(2_000, ENV).is_none(), "a stale answer is ignored");
+        e.set_muted_kinds(vec![Kind::Contradiction]);
+        e.record_related(&b("a"), h, true);
+        assert!(e.tick(3_000, ENV).is_none(), "muted");
     }
 
     #[test]

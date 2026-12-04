@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use delu_ai::{MicroUsd, MockLlm, ModelRef, PriceTable, ProviderKind};
-use delu_evals::{
-    Budget, Cassette, Dataset, Recorder, Report, RunConfig, find_secret_marker, run, run_budgeted,
-};
+use delu_evals::{Budget, Dataset, RunConfig, find_secret_marker, run_budgeted};
+#[cfg(feature = "live")]
+use delu_evals::{Cassette, Recorder, Report, run};
 
 fn data_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/data")

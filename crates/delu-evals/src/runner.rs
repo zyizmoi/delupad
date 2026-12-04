@@ -4,8 +4,9 @@ use delu_ai::{
     AiAnnotation, BlockId, BlockText, CacheTtl, CritiqueResponse, EarlierBlock, Feedback, Gate,
     GateInput, JevGate, Kind, LlmClient, MicroUsd, ModelRef, NoteId, PriceTable, PromptInput,
     RunPlan, SessionKey, Thinking, ValidatedAnnotation, automatic_kinds, build_prompt,
-    try_process_response,
+    try_process_response, with_related_contradiction,
 };
+use delu_embed::{Embedder, STRONG_SIMILARITY, cosine};
 
 use crate::app::{AppPolicy, SignalSource};
 use crate::dataset::{Case, Dataset};
@@ -168,6 +169,9 @@ struct Verdict {
     /// The kinds to ask the reader for; `None` when the gate stopped the paragraph.
     plan: Option<RunPlan>,
     failed_open: bool,
+    /// The gate stopped the paragraph, and a strongly related earlier note brought it back for
+    /// `contradiction`.
+    rescued: bool,
 }
 
 /// The app's decision for one paragraph: gate, kinds, and the plan its reply is checked against.
@@ -176,15 +180,17 @@ async fn decide(
     config: &RunConfig,
     policy: AppPolicy,
     signals: Option<&dyn SignalSource>,
+    strongly_related: bool,
 ) -> Verdict {
     let p = case.paragraph();
+    let mut rescued = false;
     let mut kinds = automatic_kinds(&config.enabled_kinds);
     let mut failed_open = false;
     if let Some(src) = signals {
         let remote = src.signals(case).await.ok();
         failed_open = remote.is_none();
         let (note, block) = (NoteId::new("eval"), BlockId::new(p.id.as_str()));
-        let d = JevGate::default().decide(&GateInput {
+        let mut d = JevGate::default().decide(&GateInput {
             note_id: &note,
             block_id: &block,
             text: &p.text,
@@ -193,10 +199,18 @@ async fn decide(
             muted_kinds: &[],
             remote: remote.as_ref(),
         });
+        // Local retrieval ran before the gate: a strongly related earlier note asks for
+        // contradiction whatever the decision model said (it cannot see earlier notes).
+        if strongly_related {
+            let stopped = !d.run;
+            d = with_related_contradiction(d, &config.enabled_kinds, &[]);
+            rescued = stopped && d.run;
+        }
         if !d.run {
             return Verdict {
                 plan: None,
                 failed_open,
+                rescued,
             };
         }
         kinds = automatic_kinds(&d.kinds);
@@ -205,6 +219,7 @@ async fn decide(
         return Verdict {
             plan: None,
             failed_open,
+            rescued,
         };
     }
     let mut plan = RunPlan {
@@ -223,6 +238,7 @@ async fn decide(
     Verdict {
         plan: Some(plan),
         failed_open,
+        rescued,
     }
 }
 
@@ -274,6 +290,28 @@ pub async fn run_with<C: LlmClient + ?Sized>(
     budget: Option<&Budget>,
     signals: Option<&dyn SignalSource>,
 ) -> Run {
+    run_with_related(client, dataset, config, budget, signals, None).await
+}
+
+/// Like [`run_with`], and with `related` set the app's local retrieval runs before the gate: a
+/// paragraph whose text is at least [`STRONG_SIMILARITY`] close to an earlier note of the
+/// dataset asks for `contradiction` whatever the decision model said. The earlier notes are the
+/// ones the cases carry, embedded once. `None` leaves the gate as it was.
+pub async fn run_with_related<C: LlmClient + ?Sized>(
+    client: &C,
+    dataset: &Dataset,
+    config: &RunConfig,
+    budget: Option<&Budget>,
+    signals: Option<&dyn SignalSource>,
+    related: Option<&dyn Embedder>,
+) -> Run {
+    let pool: Vec<Vec<f32>> = related.map_or_else(Vec::new, |e| {
+        dataset
+            .cases()
+            .iter()
+            .flat_map(|c| c.paragraph().earlier.iter().map(|n| e.embed(&n.text)))
+            .collect()
+    });
     let mut gate_stats = GateStats::default();
     let mut scores = Vec::with_capacity(dataset.len());
     let mut usage = UsageTotals::default();
@@ -286,13 +324,18 @@ pub async fn run_with<C: LlmClient + ?Sized>(
         }
         let mut plan = None;
         if let Some(policy) = config.app {
-            let v = decide(case, config, policy, signals).await;
+            let strong = related.is_some_and(|e| {
+                let q = e.embed(&case.paragraph().text);
+                pool.iter().any(|n| cosine(&q, n) >= STRONG_SIMILARITY)
+            });
+            let v = decide(case, config, policy, signals, strong).await;
             let cat = gate_stats
                 .by_category
                 .entry(case.paragraph().category)
                 .or_default();
             cat.total += 1;
             gate_stats.failed_open += usize::from(v.failed_open);
+            gate_stats.related_rescued += usize::from(v.rescued);
             let Some(p) = v.plan else {
                 scores.push(score_case(case, Some(NOTHING), None));
                 continue;
@@ -515,8 +558,38 @@ mod tests {
             &app_config(),
             AppPolicy::default(),
             Some(&src),
+            false,
         ));
         let kinds = v.plan.unwrap().kinds;
         assert!(kinds.contains(&Kind::Contradiction) && !kinds.contains(&Kind::Steelman));
+    }
+
+    #[test]
+    fn a_related_earlier_note_sends_a_stopped_paragraph_on_for_contradiction() {
+        let p = r#"{"id":"x","category":"contradiction","split":"dev","text":"Remote teams ship slower than office teams, and our numbers show it clearly.","earlier":[{"note_id":"n1","block_id":"e1","text":"Remote teams ship slower than office teams, and our numbers show it clearly."}]}"#;
+        let l = r#"{"id":"x","expected":[{"kind":"contradiction","quote":"ship slower","source_quote":"ship slower"}]}"#;
+        let d = Dataset::from_jsonl(p, l).unwrap();
+        let quiet = Fixed(|_| Ok(delu_ai::RemoteSignals::default()));
+        let client = MockLlm::new();
+        let off = block_on(run_with(&client, &d, &app_config(), None, Some(&quiet)));
+        assert_eq!(
+            (
+                client.calls(),
+                off.report.app.unwrap().gate.unwrap().related_rescued
+            ),
+            (0, 0)
+        );
+        let embedder = delu_embed::HashingEmbedder::new(128);
+        let out = block_on(run_with_related(
+            &client,
+            &d,
+            &app_config(),
+            None,
+            Some(&quiet),
+            Some(&embedder),
+        ));
+        let gate = out.report.app.unwrap().gate.unwrap();
+        assert_eq!((gate.related_rescued, gate.contradiction_requested), (1, 1));
+        assert_eq!(client.calls(), 1);
     }
 }

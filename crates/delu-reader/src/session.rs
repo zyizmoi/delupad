@@ -10,7 +10,7 @@ use delu_ai::{
 };
 use delu_annot::{Annotation, AnnotationId, ReplyId};
 use delu_core::{Author, State, Workspace};
-use delu_embed::Embedder;
+use delu_embed::{Embedder, STRONG_SIMILARITY};
 use delu_ports::{Clock, IdGen, Vault, VaultPath};
 
 use crate::blocks::{BlockRef, BlockTracker, reviewable};
@@ -165,6 +165,23 @@ impl<L: LlmClient> ReaderSession<L> {
     /// True if a run would use embeddings (one is set and it loaded). Loads a lazy model.
     pub fn uses_embeddings(&self) -> bool {
         self.embedder.as_ref().is_some_and(|e| e.available())
+    }
+
+    /// True when a block of another note is strongly related to `text`
+    /// ([`STRONG_SIMILARITY`]). Only with embeddings: the keyword fallback parses every note per
+    /// call, which is too much to run for each settled paragraph.
+    fn strongly_related<V: Vault, C: Clock, I: IdGen>(
+        &self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        text: &str,
+    ) -> bool {
+        let Some(e) = self.embedder.as_ref().filter(|e| e.available()) else {
+            return false;
+        };
+        let mut slot = self.semantic.lock().unwrap_or_else(PoisonError::into_inner);
+        let index = slot.get_or_insert_with(|| SemanticIndex::new(Arc::clone(e)));
+        index.strongest(ws, path, text) >= STRONG_SIMILARITY
     }
 
     fn related<V: Vault, C: Clock, I: IdGen>(
@@ -537,6 +554,29 @@ impl<L: LlmClient> ReaderSession<L> {
         now: u64,
         env: EnvState,
     ) -> Vec<PendingRun> {
+        // Local retrieval runs before the gate: a paragraph the decision model would skip still
+        // asks for contradiction when an earlier note is strongly related (it cannot see them).
+        // Once per text of a block; embeddings only, so no model call and no tokens.
+        let looked: Vec<(VaultPath, delu_ai::BlockId, u64, bool)> = self
+            .notes
+            .iter()
+            .flat_map(|(p, st)| {
+                st.engine.blocks_for_related(now).into_iter().map(|b| {
+                    let strong = self.strongly_related(ws, p, &b.text);
+                    (
+                        p.clone(),
+                        b.block_id,
+                        delu_ai::content_hash(&b.text),
+                        strong,
+                    )
+                })
+            })
+            .collect();
+        for (p, id, hash, strong) in looked {
+            if let Some(st) = self.notes.get_mut(&p) {
+                st.engine.record_related(&id, hash, strong);
+            }
+        }
         let plans: Vec<(VaultPath, delu_ai::RunPlan)> = self
             .notes
             .iter_mut()
