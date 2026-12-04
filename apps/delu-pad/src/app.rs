@@ -4227,6 +4227,13 @@ impl Workspace {
                     cx.stop_propagation();
                     return;
                 }
+                // Esc shuts an open reader dropdown first (the cadence list, the model list).
+                if ev.keystroke.key == "escape"
+                    && (w.close_cadence_menu(cx) | crate::delu_settings::close_model_menu(cx))
+                {
+                    cx.stop_propagation();
+                    return;
+                }
                 // Esc leaves 设置 (unless its filter field has the caret).
                 if ev.keystroke.key == "escape"
                     && w.view == View::Settings

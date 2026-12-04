@@ -760,6 +760,12 @@ pub(crate) fn nav_top_h(touch: bool, safe_top: f32, host: crate::design::chrome:
     (if touch { safe_top + 14. } else { 44. }).max(host.top_clear())
 }
 
+/// Esc on the open model list shuts it: whether one was open.
+pub(crate) fn close_model_menu(cx: &mut gpui::App) -> bool {
+    let ui = cx.global_mut::<ReaderUi>();
+    std::mem::take(&mut ui.model_open)
+}
+
 /// Touch density (design/mockup-mobile.html `.dev`): bigger controls on phones and tablets.
 fn td() -> bool {
     delu_mobile::metrics::current() != Layout::Wide
@@ -1112,10 +1118,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .pl(px(8.))
-                    .title_bar()
-                    .when(cfg!(target_family = "wasm") && !t, |d| {
-                        d.child(crate::delu_shell::web_dots())
-                    }),
+                    .title_bar(),
             )
             .child(
                 div()
@@ -1903,6 +1906,8 @@ impl Workspace {
     fn model_field(&self, prefs: &ReaderPrefs, open: bool, cx: &mut Context<Self>) -> AnyElement {
         let list = prefs.provider.models();
         let current = prefs.model();
+        let anchor = std::rc::Rc::new(std::cell::Cell::new(None::<Bounds<Pixels>>));
+        let seen = anchor.clone();
         let face = input_face("reader-model")
             .cursor_pointer()
             .child(div().flex_1().min_w_0().child(if current.is_empty() {
@@ -1911,15 +1916,30 @@ impl Workspace {
                 current.to_owned()
             }))
             .child(glyph("chevron-down", 16., ink(Token::Ink3)))
-            .on_click(cx.listener(|_, _, _, cx| {
-                let ui = cx.global_mut::<ReaderUi>();
-                ui.model_open = !ui.model_open;
+            .child(
+                canvas(move |b, _, _| anchor.set(Some(b)), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
+            .relative()
+            // From render time: the list's outside press has already shut it when the click arrives.
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.global_mut::<ReaderUi>().model_open = !open;
                 cx.notify();
             }));
         let menu = (open && !list.is_empty()).then(|| {
             deferred(
                 anchored().snap_to_window_with_margin(px(8.)).child(
                     div()
+                        .id("reader-model-list")
+                        .occlude()
+                        // A press elsewhere closes it; one on the face is that click's to toggle.
+                        .on_mouse_down_out(cx.listener(move |_, ev: &MouseDownEvent, _, cx| {
+                            if seen.get().is_none_or(|b| !b.contains(&ev.position)) {
+                                cx.global_mut::<ReaderUi>().model_open = false;
+                                cx.notify();
+                            }
+                        }))
                         .mt(px(2.))
                         .w(px(380.))
                         .max_w(px((delu_mobile::env(cx).size.0 - 16.).max(200.)))
