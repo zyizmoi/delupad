@@ -38,5 +38,5 @@ pub use http::{HttpClient, HttpMethod, HttpRequest, HttpResponse};
 pub use path::{PathError, VaultPath};
 pub use secret::{MemorySecretStore, SecretStore, SecretValue};
 #[cfg(any(test, feature = "testing"))]
-pub use testing::{FixedClock, MemorySecretStore, MemoryVault, SeqIdGen};
+pub use testing::{FixedClock, MemoryVault, SeqIdGen};
 pub use vault::{Meta, Vault};

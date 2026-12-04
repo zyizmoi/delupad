@@ -270,6 +270,11 @@ impl Bridge {
         Ok(drive(self.session.reply(&self.ws, &vp, id, body, now)).ok_or(BridgeError::NotReady)??)
     }
 
+    /// Runs the session with new settings (the Second reader page changed).
+    pub(crate) fn apply_settings(&mut self, settings: ReaderSettings) {
+        self.session.set_settings(settings);
+    }
+
     /// "Fewer like this": turns `kind` off in the reader's settings.
     pub(crate) fn disable_kind(&mut self, kind: Kind) {
         let Some(k) = delu_kind(kind) else { return };
@@ -284,7 +289,7 @@ impl Bridge {
     }
 }
 
-fn delu_kind(k: Kind) -> Option<delu_ai::Kind> {
+pub(crate) fn delu_kind(k: Kind) -> Option<delu_ai::Kind> {
     Some(match k {
         Kind::Counterpoint => delu_ai::Kind::Counterpoint,
         Kind::Steelman => delu_ai::Kind::Steelman,
