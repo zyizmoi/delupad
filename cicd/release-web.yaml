@@ -36,7 +36,7 @@ steps:
     depends: build
     run: |
       cargo build -p xtask --locked
-      scripts/xtask.sh guard no-dev-keys --no-build dist/delu-web/*.wasm dist/delu-web/*.js
+      scripts/xtask.sh guard no-dev-keys --no-build --debug-api dist/delu-web/*.wasm dist/delu-web/*.js
 
   - name: size-report
     description: raw and gzip -9 bytes of every file in dist/delu-web

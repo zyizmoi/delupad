@@ -18,6 +18,8 @@ const SIZES: [(f32, f32); 3] = [(390., 844.), (820., 1100.), (1360., 900.)];
 fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
     cx.update(|cx| {
         crate::input::bind_keys(cx);
+        crate::editor::keymap::bind_keys(cx);
+        super::bind_keys(cx);
         crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
         cx.set_global(SharedStore::with_top_folders(
             delu_doc::top_folders::TopFolders::transient(),
@@ -49,13 +51,15 @@ fn main_views_draw(cx: &mut TestAppContext) {
 #[gpui::test]
 fn trash_closes_back_to_where_it_was_opened(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
-    ws.update(cx, |w, cx| {
+    ws.update_in(cx, |w, window, cx| {
         w.show_view(View::Default, cx);
         w.show_view(View::Trash, cx);
         assert_eq!(w.view, View::Trash);
-        w.close_settings(cx);
-        assert_eq!(w.view, View::Default);
+        // close is Back: a step deferred to after the event
+        w.close_settings(window, cx);
     });
+    cx.run_until_parked();
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Default);
 }
 
 #[gpui::test]
@@ -104,4 +108,199 @@ fn palette_draws(cx: &mut TestAppContext) {
             cx.notify();
         });
     }
+}
+
+/// A window with one real note open (a temporary library, never a user's), the caret in it.
+fn open_with_note(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    let dir =
+        std::env::temp_dir().join(format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).expect("temp library");
+    std::fs::write(
+        dir.join("Parking.md"),
+        "# Parking\n\nCities copy the same parking quota.\n",
+    )
+    .expect("note");
+    cx.update(|cx| {
+        crate::input::bind_keys(cx);
+        crate::editor::keymap::bind_keys(cx);
+        super::bind_keys(cx);
+        crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
+        cx.set_global(SharedStore::with_top_folders(
+            delu_doc::top_folders::TopFolders::transient(),
+        ));
+        cx.global::<SharedStore>().add_folder(&dir).expect("added");
+    });
+    let (ws, cx) = cx.add_window_view(Workspace::new);
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let id = w
+                .entries
+                .iter()
+                .next()
+                .map(|e| e.id.clone())
+                .expect("the note is listed");
+            w.open(&id, window, cx);
+        })
+    });
+    cx.run_until_parked();
+    (ws, cx)
+}
+
+/// Filing a voice note into the open note reloads it from inside a click or a key handler, with this
+/// window on GPUI's stack: it must not read that window again ("already on the stack", then RefCell
+/// panics, and the app froze).
+#[gpui::test]
+fn refreshing_the_open_note_inside_an_update_does_not_re_enter(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    cx.update(|_window, cx| {
+        ws.update(cx, |w, cx| {
+            w.unsaved = false;
+            assert!(w.current.is_some());
+            assert!(w.refresh_external(None, cx));
+        })
+    });
+}
+
+const WORDS: &str =
+    "Cities keep copying the same parking quota from each other and nobody checks the numbers.";
+
+/// Esc, 1 to 3 and Enter reach the voice card while the caret is in the note.
+#[gpui::test]
+fn voice_card_keys_beat_the_editor(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.voice_test_card(WORDS, cx));
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.voice.surface, crate::voice::Surface::Card)
+    });
+    // put the caret back in the note, as a click there does
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            if let Some(ed) = w.editor.clone() {
+                window.focus(&ed.read(cx).focus.clone(), cx);
+            }
+        })
+    });
+    cx.update(|window, cx| {
+        ws.read_with(cx, |w, cx| {
+            let ed = w.editor.as_ref().expect("the note is open");
+            assert!(
+                ed.read(cx).focus.is_focused(window),
+                "the caret is in the note"
+            );
+        })
+    });
+    cx.simulate_keystrokes("2");
+    ws.read_with(cx, |w, cx| {
+        assert!(w.voice.surface == crate::voice::Surface::Card);
+        // the digit picked a row; it was not typed into the note
+        let text = w
+            .editor
+            .as_ref()
+            .expect("editor")
+            .read(cx)
+            .core
+            .doc
+            .plain_text();
+        assert!(!text.contains('2'), "{text}");
+    });
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.voice.surface, crate::voice::Surface::Closed)
+    });
+}
+
+/// Esc shuts the open cadence menu before the editor sees it.
+#[gpui::test]
+fn escape_closes_the_cadence_menu_with_the_caret_in_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.shell.cadence_open = true;
+            if let Some(ed) = w.editor.clone() {
+                window.focus(&ed.read(cx).focus.clone(), cx);
+            }
+        })
+    });
+    cx.simulate_keystrokes("escape");
+    ws.read_with(cx, |w, _| assert!(!w.shell.cadence_open));
+}
+
+/// "Put it here" on the open note, from inside a handler (the path that froze the app).
+#[gpui::test]
+fn putting_a_voice_note_into_the_open_note_does_not_freeze(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.voice_test_card(WORDS, cx));
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let ix = w
+                .voice
+                .session
+                .suggestion()
+                .and_then(|s| {
+                    s.options
+                        .iter()
+                        .position(|o| matches!(o.target, delu_voice::Target::Note(_)))
+                })
+                .expect("the note is offered");
+            w.voice_choose(Some(ix), cx);
+            w.voice_put_here(window, cx);
+            assert_eq!(w.voice.surface, crate::voice::Surface::Closed);
+        })
+    });
+    draw(cx, &ws, (1360., 900.));
+}
+
+/// Back and Forward: the arrows draw at phone, tablet and desktop sizes with and without a
+/// history, the history list draws under each, and a full-page view's Back is never greyed.
+#[gpui::test]
+fn navigation_draws(cx: &mut TestAppContext) {
+    use crate::nav_history::{Dir, Place};
+    let (ws, cx) = open(cx);
+    for s in SIZES {
+        // a fresh window: nowhere to go from the default page
+        ws.update(cx, |w, cx| w.show_view(View::Default, cx));
+        draw(cx, &ws, s);
+        for v in [View::Graph, View::Trash, View::Settings, View::Default] {
+            ws.update(cx, |w, cx| w.show_view(v, cx));
+            draw(cx, &ws, s);
+        }
+        // Default, Graph, Trash, Settings, Default: Back leads to Settings
+        ws.update(cx, |w, cx| {
+            assert_eq!(w.nav_dest(Dir::Back), Some(Place::Settings));
+            assert_eq!(w.back_name(), "Settings");
+            w.nav_menu = Some(Dir::Back);
+            cx.notify();
+        });
+        draw(cx, &ws, s);
+        ws.update(cx, |w, cx| {
+            w.nav_menu = Some(Dir::Forward);
+            cx.notify();
+        });
+        draw(cx, &ws, s);
+        ws.update(cx, |w, cx| {
+            w.nav_menu = None;
+            cx.notify();
+        });
+    }
+}
+
+/// In Settings, the Graph and Trash Back is never greyed: with nothing before it goes to "Notes".
+#[gpui::test]
+fn back_is_never_greyed_on_a_full_page(cx: &mut TestAppContext) {
+    use crate::nav_history::{Dir, Place};
+    let (ws, cx) = open(cx);
+    ws.update(cx, |w, cx| {
+        w.show_view(View::Settings, cx);
+        // Default (first visit) is behind Settings, so drop it: a window that opened on Settings
+        w.nav = Default::default();
+        w.nav_here(cx);
+        assert_eq!(w.nav_dest(Dir::Back), Some(Place::Default));
+        assert_eq!(w.back_name(), "Notes");
+    });
 }

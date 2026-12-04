@@ -22,7 +22,7 @@ pub(crate) struct Shell {
     /// Folder order the library asks for (`.delu/folder-order`, one name a line); read once.
     order: Option<Vec<String>>,
     /// The cadence dropdown is open, and where its button is.
-    cadence_open: bool,
+    pub(crate) cadence_open: bool,
     cadence_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// When "Check me" was last pressed: the pear button hops from then (design/motion.md).
     pub(crate) check_at: std::cell::Cell<Option<web_time::Instant>>,
@@ -60,6 +60,11 @@ impl Shell {
 fn c(t: Token) -> Hsla {
     delu::color(t)
 }
+
+/// The crumb's folder leaves first when the bar is full: below this pane width, without and with
+/// the reader's status and buttons on the right (DESIGN.md 10b).
+const FOLDER_MIN_PANE: f32 = 560.;
+const FOLDER_MIN_PANE_READER: f32 = 900.;
 
 /// Sidebar and top-bar rows share the mockup's 13 px UI size.
 const UI: f32 = 13.;
@@ -1050,6 +1055,15 @@ impl Workspace {
                 .text_color(color)
         };
         let toggle_touch = touch && (medium || !self.sidebar_open);
+        // a full bar gives the folder up first, then the title is cut (navigation spec 11.3, 5)
+        let show_folder = !medium
+            && pane_w
+                >= if reader {
+                    FOLDER_MIN_PANE_READER
+                } else {
+                    FOLDER_MIN_PANE
+                };
+        let arrows = (!self.focus_mode.on()).then(|| self.nav_arrows(touch, cx));
         div()
             .id("top-bar")
             .h(px(if touch { 56. } else { crate::app::HEADER_H }))
@@ -1108,6 +1122,9 @@ impl Workspace {
                         .mr(px(8.)),
                 )
             })
+            .children(arrows)
+            // 12 px between the pair and the crumb
+            .child(div().flex_none().w(px(if touch { 0. } else { 2. })))
             .child(
                 div()
                     .min_w_0()
@@ -1118,8 +1135,8 @@ impl Workspace {
                     .whitespace_nowrap()
                     .text_size(px(if touch { 14.5 } else { UI }))
                     .line_height(px(18.))
-                    .children((!medium).then(|| div().text_color(ink3).child(folder)))
-                    .children((!medium).then(|| glyph("dl-chev-r", ink3)))
+                    .children(show_folder.then(|| div().text_color(ink3).child(folder)))
+                    .children(show_folder.then(|| glyph("dl-chev-r", ink3)))
                     .child(
                         div()
                             .min_w_0()
@@ -1130,7 +1147,8 @@ impl Workspace {
                             .child(title),
                     ),
             )
-            .child(div().flex_1().min_w(px(8.)))
+            // 16 px stay between the title and the reader status
+            .child(div().flex_1().min_w(px(16.)))
             .when(reader, |d| {
                 d.child(
                     div()

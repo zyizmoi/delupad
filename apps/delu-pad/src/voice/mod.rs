@@ -173,6 +173,8 @@ pub(crate) struct Voice {
     pub(crate) hop_at: Option<Instant>,
     /// When the engine last reported words or sound: the level strokes and the face's eyes follow it.
     pub(crate) last_heard: Option<Instant>,
+    /// The live words' scroll: kept at the bottom, so the controls under them never move.
+    pub(crate) live_scroll: gpui::ScrollHandle,
 }
 
 impl Default for Voice {
@@ -212,6 +214,7 @@ impl Default for Voice {
             words_seen: 0,
             hop_at: None,
             last_heard: None,
+            live_scroll: gpui::ScrollHandle::new(),
         }
     }
 }

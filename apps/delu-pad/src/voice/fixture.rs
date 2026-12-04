@@ -63,6 +63,32 @@ impl Say {
     }
 }
 
+/// Makes the ranking land in the band the story is named for: the fixture's pinned band wins over
+/// whatever the local ranking made of the demo library. Only the order and the band change, never a
+/// word of the transcript.
+pub(crate) fn force(sug: &mut delu_voice::Suggestion, say: Say) {
+    use delu_voice::{Band, Target};
+    let rank = |t: &Target, say: Say| -> u8 {
+        match (say, t) {
+            (Say::New, Target::NewNote) => 0,
+            (Say::New, Target::Note(_)) => 1,
+            (Say::New, _) => 2,
+            (_, Target::Note(_)) => 0,
+            _ => 1,
+        }
+    };
+    let band = match say {
+        Say::Sure => Band::Sure,
+        Say::Likely => Band::Likely,
+        Say::Unsure => Band::Unsure,
+        Say::New => Band::NewTopic,
+        Say::Silent => return,
+    };
+    // stable: best first within each group
+    sug.options.sort_by_key(|o| rank(&o.target, say));
+    sug.band = band;
+}
+
 /// A page-address parameter, in dev web builds.
 #[cfg(all(feature = "dev-seed", target_family = "wasm"))]
 fn param(name: &str) -> Option<String> {
@@ -221,6 +247,38 @@ mod tests {
     #[test]
     fn the_new_topic_story_is_long_enough_for_a_new_note() {
         assert!(Say::New.words().split_whitespace().count() >= 40);
+    }
+
+    #[test]
+    fn a_pinned_band_wins_over_the_ranking() {
+        use delu_voice::{Band, ScoredOption, Signals, Suggestion, Target};
+        let opt = |t: Target| ScoredOption {
+            target: t,
+            p: 0.1,
+            signals: Signals::default(),
+            evidence: None,
+            title: String::new(),
+            folder: String::new(),
+        };
+        let mk = || Suggestion {
+            options: vec![
+                opt(Target::Inbox),
+                opt(Target::NewNote),
+                opt(Target::Note(delu_voice::NoteKey::new("a.md"))),
+            ],
+            band: Band::Sure,
+            with_model: false,
+        };
+        let mut s = mk();
+        force(&mut s, Say::New);
+        assert_eq!(
+            (s.band, &s.options[0].target),
+            (Band::NewTopic, &Target::NewNote)
+        );
+        let mut s = mk();
+        force(&mut s, Say::Likely);
+        assert_eq!(s.band, Band::Likely);
+        assert!(matches!(s.options[0].target, Target::Note(_)));
     }
 
     #[test]

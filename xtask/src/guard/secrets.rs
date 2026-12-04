@@ -118,10 +118,12 @@ fn skipped(path: &str) -> bool {
         })
 }
 
-/// The staged paths (added, copied, modified, renamed).
+/// The staged paths (added, copied, modified, renamed). Runs in the current directory (the hook runs
+/// from the top of the repository being committed, which can be another worktree than the one this
+/// binary was built in, so the compile-time root is not used).
 fn staged_paths() -> Result<Vec<String>> {
     let mut c = Command::new("git");
-    c.current_dir(util::root()).args([
+    c.args([
         "diff",
         "--cached",
         "--name-only",
@@ -138,7 +140,6 @@ fn staged_paths() -> Result<Vec<String>> {
 /// The staged content of a path, when it is text.
 fn staged_text(path: &str) -> Option<String> {
     let out = Command::new("git")
-        .current_dir(util::root())
         .args(["show", &format!(":{path}")])
         .output()
         .ok()?;
@@ -178,6 +179,11 @@ pub fn run(args: &[String]) -> Result<()> {
                  A made-up test value needs a word like fake or example in it, or '{ALLOW_MARKER}' on the line."
             ));
         }
+    }
+    if report.failed() > 0 {
+        // Exit 1 means "a key was found"; any other failure of xtask exits 2, so the hook can tell them apart.
+        eprintln!("guard secrets: {} problem(s)", report.failed());
+        std::process::exit(1);
     }
     report.finish(&format!("no key or private key in {scanned} file(s)"))
 }

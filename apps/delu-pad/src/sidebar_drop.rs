@@ -38,12 +38,11 @@ impl Workspace {
     /// Something dragged over the sidebar at `at`: where it would land
     /// (`Some(None)`: the top of 我的文档).
     pub(crate) fn sidebar_drop_at(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) -> bool {
-        let target =
-            if self.view == crate::app::View::Settings || self.view == crate::app::View::Trash {
-                None
-            } else {
-                self.sidebar_target(at)
-            };
+        let target = if self.view == crate::app::View::Settings {
+            None
+        } else {
+            self.sidebar_target(at)
+        };
         if target != self.sidebar_drop {
             if let Some(f) = target
                 .as_ref()

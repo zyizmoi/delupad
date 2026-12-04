@@ -14,6 +14,12 @@ use crate::error::port_error;
 /// location is still inside `root`. A dangling link is refused, because its target cannot be
 /// checked. Parts that do not exist yet are allowed, since a write creates them.
 ///
+/// The check and the later open are two steps, so a process that can already write inside
+/// the vault could swap a checked folder for a link in between. That needs local write
+/// access to the vault, which already means access to every note in it, so the gap is
+/// accepted and documented rather than closed with `O_NOFOLLOW` (not portable without a
+/// platform crate, and a rename-based write replaces a link instead of following it).
+///
 /// # Errors
 /// [`PortError::Io`] when a link leaves the vault or cannot be resolved.
 pub(crate) fn resolve(root: &Path, path: &VaultPath) -> Result<PathBuf, PortError> {
