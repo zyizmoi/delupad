@@ -6,12 +6,12 @@
 #   ATTACH_ORCA=1 scripts/android-dev.sh         also runs 'orca emulator attach <avd>'
 #   ANDROID_SERIAL=emulator-5554 scripts/android-dev.sh   a particular attached device
 #   ABI=x86_64 scripts/android-dev.sh            passed to the build (default arm64-v8a)
-# The emulator's own output goes to app/target/android/emulator-<avd>.log.
+# The emulator's own output goes to target/android/emulator-<avd>.log.
 set -e
 root=${0:A:h:h}
 export PATH="$HOME/.cargo/bin:$PATH"
 avd=${AVD:-delu_phone}
-apk=$root/app/target/android/delu-pad-debug.apk
+apk=$root/target/android/delu-pad-debug.apk
 pkg=app.delu.pad
 
 "$root/scripts/android-build.sh"
@@ -22,7 +22,7 @@ devices() { adb devices | awk 'NR > 1 && $2 == "device" { print $1 }'; }
 serial=${ANDROID_SERIAL:-$(devices | head -1)}
 if [ -z "$serial" ]; then
   emulator -list-avds | grep -qx "$avd" || { echo "no AVD named $avd (see emulator -list-avds)" >&2; exit 1; }
-  logf=$root/app/target/android/emulator-$avd.log
+  logf=$root/target/android/emulator-$avd.log
   echo "no device attached: booting $avd (output in $logf)"
   emulator -avd "$avd" -no-audio >"$logf" 2>&1 &
   tries=0

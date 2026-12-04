@@ -1,4 +1,4 @@
-# Calls that panic on wasm32-unknown-unknown (the website's demo, web/README.md).
+# Calls that panic on wasm32-unknown-unknown (the website's demo, platforms/web/README.md).
 # Enforced only when linting for wasm32: natively web_time re-exports std, so the
 # workspace allows the lint and core's lib.rs and main.rs deny it on wasm32.
 disallowed-methods = [

@@ -4,7 +4,7 @@
 # Results: perf-results/<run id>/ (idle.json, bench.json, graph.json, web.json, tokens.json, report.json,
 # diff.txt) and perf-results/latest.json, which the next run diffs against. See cicd/README.md.
 #
-# This DAG launches the native app, and only through the probes (app/tools/perf/idle_probe.py and the
+# This DAG launches the native app, and only through the probes (tools/perf/idle_probe.py and the
 # harness run.py): each uses a synthetic library in a temp folder as DELU_HOME and stops only the
 # pid it started. Run it on an idle M-series Mac: the budgets assume the reference setup.
 description: Idle CPU and memory (2k and 15k notes), open, search, typing and scroll frames, graph benches, token report, then the budgets in cicd/budgets.json.
@@ -13,6 +13,7 @@ working_dir: ..
 shell: /bin/bash -eo pipefail
 env:
   - CARGO_TERM_COLOR=never
+  - PATH=${HOME}/.cargo/bin:${PATH}
 timeout_sec: 10800
 
 steps:
@@ -20,19 +21,17 @@ steps:
     description: app release binary without the script driver, the build the idle probe measures
     timeout_sec: 5400
     run: |
-      export PATH=$HOME/.cargo/bin:$PATH
-      (cd app && cargo build --release --locked --bin delu-pad)
-      mkdir -p app/target/perf
-      cp app/target/release/delu-pad app/target/perf/delu-pad-release
+      cargo build --release --locked -p delu-pad --bin delu-pad
+      mkdir -p target/perf
+      cp target/release/delu-pad target/perf/delu-pad-release
 
   - name: build-devtools
     description: app release binary with the script driver (--features devtools) for the harness benches
     depends: build-release
     timeout_sec: 5400
     run: |
-      export PATH=$HOME/.cargo/bin:$PATH
-      (cd app && cargo build --release --locked --bin delu-pad --features devtools)
-      cp app/target/release/delu-pad app/target/perf/delu-pad-devtools
+      cargo build --release --locked -p delu-pad --bin delu-pad --features devtools
+      cp target/release/delu-pad target/perf/delu-pad-devtools
 
   # The probes run one after another: a bench running beside the idle probe would be its CPU.
   - name: idle
@@ -41,7 +40,7 @@ steps:
     timeout_sec: 1800
     run: |
       export PERF_OUT="$PWD/perf-results/$DAG_RUN_ID"
-      python3 app/tools/perf/perf_run.py idle --binary app/target/perf/delu-pad-release
+      python3 tools/perf/perf_run.py idle --binary target/perf/delu-pad-release
 
   - name: bench
     description: harness benches on a scratch 5,000-note vault and a 1,000,000-character document - typing, scroll, open a note, search
@@ -49,20 +48,19 @@ steps:
     timeout_sec: 1800
     run: |
       export PERF_OUT="$PWD/perf-results/$DAG_RUN_ID"
-      python3 app/tools/perf/perf_run.py bench --binary app/target/perf/delu-pad-devtools
+      python3 tools/perf/perf_run.py bench --binary target/perf/delu-pad-devtools
 
   - name: graph
     description: delu-graph benches when crates/delu-graph exists, else recorded as skipped
     depends: bench
     run: |
-      export PATH=$HOME/.cargo/bin:$PATH PERF_OUT="$PWD/perf-results/$DAG_RUN_ID"
-      python3 app/tools/perf/perf_run.py graph
+      export PERF_OUT="$PWD/perf-results/$DAG_RUN_ID"
+      python3 tools/perf/perf_run.py graph
 
   - name: tokens
     description: token report over the mock eval run (and cassettes when there are any), against evals/results/token-baseline.json
     depends: graph
     run: |
-      export PATH=$HOME/.cargo/bin:$PATH
       out="$PWD/perf-results/$DAG_RUN_ID"; mkdir -p "$out"
       cargo run -q -p delu-evals -- --usage-out "$out/token-runs.jsonl" --price-as claude-haiku-5-5 --out "$out/evals.json" > /dev/null
       python3 scripts/token-report.py "$out/token-runs.jsonl" --baseline evals/results/token-baseline.json --out "$out/tokens.json"
@@ -72,14 +70,14 @@ steps:
     depends: tokens
     run: |
       export PERF_OUT="$PWD/perf-results/$DAG_RUN_ID"
-      python3 app/tools/perf/perf_run.py web
+      python3 tools/perf/perf_run.py web
 
   - name: report
     description: judge the numbers against cicd/budgets.json, write report.json and diff.txt, fail when a budget is over
     depends: web-typing
     run: |
       export PERF_OUT="$PWD/perf-results/$DAG_RUN_ID"
-      python3 app/tools/perf/perf_run.py report
+      python3 tools/perf/perf_run.py report
 
 handler_on:
   failure:

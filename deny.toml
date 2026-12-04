@@ -1,0 +1,49 @@
+# cargo-deny policy (cicd/ci.yaml step "deny": cargo deny check bans licenses sources).
+# Advisories need the network and a database, so they run in the nightly DAG: cargo deny check advisories.
+# Install once: cargo install cargo-deny --locked
+
+[graph]
+# Every target the repo builds for (native, wasm32, Android): do not hide a licence behind a cfg.
+all-features = false
+
+[licenses]
+confidence-threshold = 0.93
+# Permissive licences only. A crate that needs another one is an owner decision: add it here with the reason.
+allow = [
+  "MIT",
+  "MIT-0",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "0BSD",
+  "Unicode-3.0",
+  "Unlicense",
+  "MPL-2.0",   # cbindgen, dwrote, option-ext: file-level copyleft, used unmodified
+  "CC0-1.0",   # notify, tiny-keccak
+  "BSL-1.0",   # xxhash-rust, ryu
+  "NCSA",      # libfuzzer-sys (fuzz-only, OR-ed with MIT/Apache elsewhere)
+  "CDLA-Permissive-2.0", # webpki-root-certs, webpki-roots: the Mozilla root list as data
+]
+# vendor/pele-rs is "MIT OR Apache-2.0 OR BSD-3-Clause OR 0BSD": every alternative is allowed above.
+# Dual-licensed crates that offer a copyleft alternative (LGPL, GPL) are accepted through their permissive one.
+
+[bans]
+# 88 names have two versions in the lock today, mostly windows-* and GPUI-forced ones: a warning, not a gate.
+# The constitution's wasm guardrail ("no duplicate crate version in the web graph") is for the deny list below.
+multiple-versions = "warn"
+# A `*` version requirement is never acceptable for a registry dependency; path dependencies carry none.
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+# Crates that must not appear twice in the wasm graph (add a name when a duplicate costs web bytes).
+deny = []
+
+[sources]
+# crates.io only: the vendored GPUI and pele-rs are path dependencies, so no git source is needed.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

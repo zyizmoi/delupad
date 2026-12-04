@@ -1,5 +1,5 @@
 //! Embed the files under assets/ that the app reads into the binary (see
-//! src/assets.rs); SKIP lists the rest. The guides are core's (crates/core/build.rs).
+//! src/assets.rs); SKIP lists the rest. The guides are core's (crates/delu-doc/build.rs).
 
 use std::fmt::Write;
 use std::path::Path;
@@ -70,7 +70,7 @@ END
 }
 
 /// Files under assets/ the binary never reads: source art, the preview's dev
-/// icon (scripts/preview.sh), the Windows icon (linked as a resource below and
+/// icon (platforms/macos/preview.sh), the Windows icon (linked as a resource below and
 /// used by the installer), themes (`include_str!` in src/themes.rs) and notes.
 const SKIP: &[&str] = &["branding/app-icon-dev.png", "branding/app-icon.ico", "themes/"];
 

@@ -1,2 +1,3 @@
+# The one rustfmt configuration (cargo fmt --all, CI step "fmt", the pre-commit hook).
 edition = "2024"
 max_width = 100

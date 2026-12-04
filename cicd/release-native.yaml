@@ -7,6 +7,7 @@ working_dir: ..
 shell: /bin/bash -eo pipefail
 env:
   - CARGO_TERM_COLOR=never
+  - PATH=${HOME}/.cargo/bin:${PATH}
 
 steps:
   - name: android-release
@@ -17,22 +18,21 @@ steps:
   - name: size-gate-apk
     description: the APK against the Android budget
     depends: android-release
-    run: 'python3 scripts/size-gate.py apk app/target/android/delu-pad-release.apk --json dist/size-apk.json'
+    run: 'python3 scripts/size-gate.py apk target/android/delu-pad-release.apk --json dist/size-apk.json'
 
   - name: macos-app
-    description: dist-profile build, ad-hoc signed Delu Pad.app and .dmg (app/scripts/release.sh, SIGNING_IDENTITY=-)
+    description: dist-profile build, ad-hoc signed Delu Pad.app and .dmg (scripts/release.sh, SIGNING_IDENTITY=-)
     depends: android-release
     timeout_sec: 7200
     run: |
-      export PATH=$HOME/.cargo/bin:$PATH
-      rm -rf app/dist-release.*
-      (cd app && SIGNING_IDENTITY=- scripts/release.sh)
+      rm -rf dist-release.*
+      SIGNING_IDENTITY=- scripts/release.sh
 
   - name: size-gate-macos
     description: the .app folder and the .dmg against the desktop budgets
     depends: macos-app
     run: |
-      out=$(ls -d app/dist-release.* | tail -1)
+      out=$(ls -d dist-release.* | tail -1)
       mkdir -p dist
       python3 scripts/size-gate.py macos --app "$out/Delu Pad.app" --dmg "$(ls "$out"/*.dmg | head -1)" --json dist/size-macos.json
 

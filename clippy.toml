@@ -1,3 +1,7 @@
+# The strict library tier: every crate that inherits [workspace.lints]. delu-doc and the app have their own
+# clippy.toml (the web_time tier: Instant::now is allowed through web_time); clippy reads the nearest file
+# and does not merge them.
+#
 # Core crates must build for wasm32-unknown-unknown (see CLAUDE.md), which has no
 # threads, filesystem or usable clock. Inject a clock or spawner from the platform
 # layer instead. --all-targets lints tests too: a test that really needs one of

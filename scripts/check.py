@@ -13,13 +13,11 @@ def cargo(*args, env=None):
         failed.append(" ".join(["cargo", *args]))
 
 cargo("test", "--release", "--workspace", "--locked", "--no-fail-fast")
-# tools/vendor-sync is its own workspace (the patch series tool, vendor/PATCHES.md); a cold build takes seconds.
-cargo("test", "--locked", "--manifest-path", "tools/vendor-sync/Cargo.toml", "--target-dir", "target/tools", "--no-fail-fast")
-for library in ["shared-mock/library"]:
+for library in ["apps/delu-pad/shared-mock/library"]:
     cargo("test", "--release", "--locked", "--no-fail-fast", "-p", "delu-doc", "library_round_trips", "--", "--ignored",
           env={**os.environ, "FDL_ROUNDTRIP_DIR": str(Path(library).resolve())})
-source = Path("shared-mock/guides/assets")
-bundled = Path("shared-mock/library/.assets/guides")
+source = Path("apps/delu-pad/shared-mock/guides/assets")
+bundled = Path("apps/delu-pad/shared-mock/library/.assets/guides")
 for image in source.rglob("*"):
     if image.is_file():
         target = bundled / image.relative_to(source)
@@ -27,8 +25,8 @@ for image in source.rglob("*"):
             failed.append(f"Bundled guide asset is stale: {target}")
 cargo("clippy", "--release", "--workspace", "--locked", "--all-targets", "--", "-D", "warnings")
 # The harness build (script driver compiled in) must stay clean too.
-cargo("clippy", "--release", "--workspace", "--locked", "--all-targets", "--features", "devtools", "--", "-D", "warnings")
-# The website's demo builds the app for wasm32 (web/README.md); clippy.toml's panicking std calls are
+cargo("clippy", "--release", "--locked", "--all-targets", "-p", "delu-pad", "--features", "devtools", "--", "-D", "warnings")
+# The website's demo builds the app for wasm32 (platforms/web/README.md); clippy.toml's panicking std calls are
 # denied there in source. Native-only code is cfg-gated, so the web build has no warnings either.
 try: targets = subprocess.run(["rustup", "target", "list", "--installed"], capture_output=True, text=True).stdout.split()
 except OSError: targets = []
