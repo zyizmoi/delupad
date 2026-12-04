@@ -11,6 +11,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use delu_ai::{DecisionUsage, JevGate, RemoteOutcome, Usage, content_hash};
+use delu_ports::SecretValue;
 
 use super::provider::Choice;
 use crate::delu_settings::Provider;
@@ -18,7 +19,7 @@ use crate::delu_settings::Provider;
 /// The host side of one decision gate.
 pub(crate) struct Decider {
     pub(crate) gate: Arc<JevGate>,
-    pub(crate) key: String,
+    pub(crate) key: SecretValue,
     /// Blocks (id, text hash) whose assessment failed: the gate lets them through, and they are not asked again.
     failed: HashSet<(String, u64)>,
     /// A batch is on its way; nothing else is asked until it lands.
@@ -50,11 +51,11 @@ pub(crate) fn decider(choice: &Choice) -> Option<Decider> {
                 "{}/opencode-go/systemone/v1/systemone",
                 super::provider::PROXY_ORIGIN
             ),
-            "dev-proxy".to_owned(),
+            SecretValue::new("dev-proxy"),
         ),
         Provider::OpenCodeGo => (
             JevGate::default().url,
-            choice.key.clone().filter(|k| !k.is_empty())?,
+            choice.key.clone().filter(|k| !k.expose().is_empty())?,
         ),
         _ => return None,
     };

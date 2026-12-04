@@ -70,7 +70,7 @@ pub(crate) struct Choice {
     pub(crate) provider: Provider,
     pub(crate) model: String,
     /// The API key from the secret store, if one is saved.
-    pub(crate) key: Option<String>,
+    pub(crate) key: Option<SecretValue>,
     /// Someone is signed in with ChatGPT (only asked for that provider).
     pub(crate) chatgpt: bool,
 }
@@ -153,8 +153,11 @@ pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
     if cfg!(target_family = "wasm") && !kind.available_on_web() {
         return Err(format!("{} cannot run in the browser", c.provider.name()));
     }
-    let auth = match (caps.auth, c.key.as_deref().filter(|k| !k.is_empty())) {
-        (delu_ai::AuthMethod::ApiKey, Some(k)) => ProviderAuth::api_key(k),
+    let auth = match (caps.auth, c.key.as_ref().filter(|k| !k.expose().is_empty())) {
+        (delu_ai::AuthMethod::ApiKey, Some(k)) => ProviderAuth {
+            api_key: Some(k.clone()),
+            ..ProviderAuth::default()
+        },
         (delu_ai::AuthMethod::ApiKey, None) => {
             return Err(format!(
                 "Add your {} key in Settings, or pick Mock",
@@ -231,7 +234,7 @@ fn new_client(t: &Target, model: &str, bearer: Option<&Bearer>) -> Result<Shared
         let store = MemorySecretStore::new();
         if let Some(key) = &t.auth.api_key {
             let id = format!("provider/{}", delu_llm::credential_id(&t.kind));
-            super::bridge::drive(store.set(&id, SecretValue::new(key.expose())));
+            super::bridge::drive(store.set(&id, key.clone()));
         }
         // The dev proxy entries may reach providers the web build does not offer (OpenCode Go).
         #[cfg(feature = "dev-proxy")]
@@ -277,7 +280,7 @@ mod tests {
         Choice {
             provider,
             model: provider.models().first().copied().unwrap_or("").to_owned(),
-            key: key.map(str::to_owned),
+            key: key.map(SecretValue::new),
             chatgpt: false,
         }
     }
