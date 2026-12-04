@@ -108,7 +108,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// A `quietmd://` link another program handed over (`quiet open`): what it names is
+    /// A `delu://` link another program handed over (`quiet open`): what it names is
     /// shown here, or a toast says why not. Links only navigate (`fdl_core::app_url`).
     pub(crate) fn open_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
         use fdl_core::app_url::Target;
@@ -192,7 +192,7 @@ impl Workspace {
 
 }
 
-/// A `quietmd://` link (`fdl_core::app_url`), as the system hands it over.
+/// A `delu://` link (`fdl_core::app_url`), as the system hands it over.
 #[cfg(not(target_family = "wasm"))]
 fn is_link(s: &str) -> bool { s.get(..fdl_core::app_url::SCHEME.len() + 3).is_some_and(|p| p.eq_ignore_ascii_case(&format!("{}://", fdl_core::app_url::SCHEME))) }
 
@@ -212,7 +212,7 @@ pub(crate) fn runs_program(p: &std::path::Path) -> bool {
 }
 
 /// Files the system asked us to open (Finder's Open With, a double-click,
-/// the command line), and `quietmd://` links (`quiet open`), waiting for a main window.
+/// the command line), and `delu://` links (`quiet open`), waiting for a main window.
 #[derive(Clone, Default)]
 pub struct Incoming(std::rc::Rc<std::cell::RefCell<(Vec<PathBuf>, Vec<String>)>>);
 
@@ -292,7 +292,7 @@ mod tests {
         assert!(q(&["/notes/a.md", "/notes/b.markdown"], &[]));
         assert!(!q(&[], &[]));
         assert!(!q(&["/notes/a.md", ""], &[]), "a folder goes to the main window");
-        assert!(!q(&["/notes/a.md"], &["quietmd://open?path=x"]));
+        assert!(!q(&["/notes/a.md"], &["delu://open?path=x"]));
         assert!(!q(&["/notes/a.pdf"], &[]));
         let _ = std::fs::remove_dir_all(&dir);
     }
