@@ -59,7 +59,22 @@ pub use toolbar::{ButtonGroup, ButtonGroupSeparator, Toggle, Toolbar};
 
 use crate::delu_theme::{self as delu, Token};
 use crate::theme::{dark, rgbaf};
-use gpui::{BoxShadow, Hsla, point, px, rgb};
+use gpui::{
+    BoxShadow, Div, ElementId, Hsla, InteractiveElement, Stateful, Styled, div, point, px, rgb,
+};
+
+/// A list of rows inside a form or panel: a menu's surface without its float, on a 0.5pt `border` ring.
+pub fn inset_list(id: impl Into<ElementId>) -> Stateful<Div> {
+    let g = geo();
+    div()
+        .id(id)
+        .py(px(g.menu_pad))
+        .rounded(px(g.menu_r))
+        .bg(color::popover())
+        .flex()
+        .flex_col()
+        .shadow(vec![shadow::ring(color::border(), 0.5)])
+}
 
 /// The neutral ramp (Tailwind's neutral, which shadcn's Neutral theme is built from).
 pub mod neutral {

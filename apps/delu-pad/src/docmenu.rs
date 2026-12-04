@@ -54,16 +54,7 @@ enum Item {
     Rule,
 }
 
-/// The page open: a document, one with a 画板 opened in its place, a 画板 file, a 数据库 file.
-#[derive(Clone, Copy, PartialEq)]
-enum Page {
-    Doc,
-    Board,
-    BoardFile,
-    Table,
-}
-
-fn items(page: Page, child: bool) -> Vec<Item> {
+fn items(child: bool) -> Vec<Item> {
     use Item::*;
     let print: &[Item] = if crate::printing::SUPPORTED {
         &[Print, Rule]
@@ -76,45 +67,16 @@ fn items(page: Page, child: bool) -> Vec<Item> {
     } else {
         &[]
     };
-    let top_rule: &[Item] = if crate::on_top::SUPPORTED {
-        &[OnTop, Rule]
-    } else {
-        &[]
-    };
-    let list: Vec<&[Item]> = match page {
-        // 在新窗口中打开 where the sidebar row's menu has it: after 新建子文档, before 创建副本
-        Page::Doc => vec![
-            &[Width, Read, Typewriter, Focus, Refs],
-            top,
-            &[Rule, Find, Rule, Move, Pin, Rule],
-            child,
-            &[Window, Copy, Download, CopyMd, Rule],
-            print,
-            &[Connections, Info, History, Rule, Delete, Rule, Shortcuts],
-        ],
-        // a board isn't the page: no page width, no find in its text, its own shortcut help (`?`)
-        Page::Board => vec![
-            &[Read, Refs],
-            top,
-            &[Rule, Move, Pin, Rule],
-            child,
-            &[Window, Copy, Download, CopyMd, Rule],
-            print,
-            &[Info, History, Rule, Delete],
-        ],
-        // a board file: no Markdown, no reading mode or references either
-        Page::BoardFile => vec![
-            top_rule,
-            &[Move, Pin, Rule, Window, Copy, Download, Rule],
-            print,
-            &[Info, History, Rule, Delete],
-        ],
-        // a 数据库 file: the file's own things; finding, exporting and copying are the table's (its bar)
-        Page::Table => vec![
-            top_rule,
-            &[Move, Pin, Rule, Window, Copy, Rule, History, Rule, Delete],
-        ],
-    };
+    // 在新窗口中打开 where the sidebar row's menu has it: after 新建子文档, before 创建副本
+    let list: [&[Item]; 7] = [
+        &[Width, Read, Typewriter, Focus, Refs],
+        top,
+        &[Rule, Find, Rule, Move, Pin, Rule],
+        child,
+        &[Window, Copy, Download, CopyMd, Rule],
+        print,
+        &[Connections, Info, History, Rule, Delete, Rule, Shortcuts],
+    ];
     list.concat()
 }
 
@@ -375,8 +337,7 @@ impl Workspace {
         {
             return;
         }
-        // What is copied is what is on disk: the open document and the 数据库 are written first.
-        crate::table::flush_all(cx);
+        // What is copied is what is on disk: the open document is written first.
         let retry = ids.to_vec();
         if !self.save_before(cx, move |w, window, cx| {
             w.copy_docs(&retry, open, label, window, cx)
@@ -493,14 +454,6 @@ impl Workspace {
     /// 查找和替换 (also ⌘F / ⌘⇧H).
     pub fn find_in_doc(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.close_doc_menu(cx);
-        // the document's text is hidden under an open board
-        if self
-            .editor
-            .as_ref()
-            .is_some_and(|e| e.read(cx).board_open())
-        {
-            return;
-        }
         if let Some(ed) = &self.editor {
             ed.update(cx, |e, cx| e.open_find(replace, window, cx));
         }
@@ -523,19 +476,6 @@ impl Workspace {
         let pinned = entry.is_some_and(|e| e.meta.pinned);
         let width = entry.map(|e| e.meta.width).unwrap_or_default();
         let refs_shown = !entry.is_some_and(|e| e.meta.refs_hidden);
-        // which list the 「…」 shows (`items`)
-        let page = self.editor.as_ref().map_or(Page::Doc, |e| {
-            let e = e.read(cx);
-            if e.table_file {
-                Page::Table
-            } else if e.board_file {
-                Page::BoardFile
-            } else if e.board_open() {
-                Page::Board
-            } else {
-                Page::Doc
-            }
-        });
         let reading = self.reading();
         let typewriter = crate::settings::typewriter();
         let on_top = self.on_top;
@@ -555,8 +495,8 @@ impl Workspace {
         let (pin_id, mv_id, del_id, dup_id, print_id) =
             (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
         // 新建子文档 (#357): under a document of the library.
-        let child = matches!(page, Page::Doc | Page::Board) && self.takes_children(&id);
-        let list = items(page, child);
+        let child = self.takes_children(&id);
+        let list = items(child);
         let child_id = id.clone();
         let window_id = id.clone();
         // → opens a row's submenu from the keyboard, as the pointer resting on it does
@@ -1110,8 +1050,6 @@ pub(crate) fn loss_label(l: crate::markdown::Loss) -> &'static str {
             "提及、日期提醒和按钮",
             "mentions, date reminders and buttons",
         ),
-        Board => tr("画板", "whiteboards"),
-        DataTable => tr("数据表", "data tables"),
         Countdown => tr("倒计时", "countdowns"),
         SubPages => tr("子页面列表", "subpage lists"),
         Unknown => tr(
