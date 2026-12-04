@@ -791,6 +791,8 @@ impl Workspace {
             })
             .or_else(|| self.store.shown_tops().first().map(|t| t.1.clone()))
             .unwrap_or_default();
+        let back_name = self.back_name();
+        let _ = folder;
         let count = self.reader.live().count();
         let (ink, ink2) = (c(Token::Ink), c(Token::Ink2));
         let doc_open = self.doc_menu;
@@ -818,8 +820,16 @@ impl Workspace {
                     .rounded(px(10.))
                     .cursor_pointer()
                     .child(icon("chevron-left", 20., ink2))
-                    .on_click(cx.listener(|w, _, _, cx| w.show_view(View::Default, cx))),
+                    // Back through the history; with nothing before, the library
+                    .on_click(cx.listener(|w, _, window, cx| {
+                        if w.nav_dest(crate::nav_history::Dir::Back).is_some() {
+                            w.go(crate::nav_history::Dir::Back, window, cx)
+                        } else {
+                            w.show_view(View::Default, cx)
+                        }
+                    })),
             )
+            // the chevron has a name: where Back goes ("‹ Essays", "‹ Parking reform", "‹ Notes")
             .child(
                 div()
                     .min_w_0()
@@ -828,7 +838,7 @@ impl Workspace {
                     .text_ellipsis()
                     .font_weight(FontWeight(600.))
                     .text_color(ink)
-                    .child(folder),
+                    .child(back_name),
             )
             .child(
                 div()

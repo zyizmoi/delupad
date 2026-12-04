@@ -613,7 +613,7 @@ The full mapping of every desktop element is in [design-notes §11.3](design/des
 
 ## 10b. Navigation
 
-Source: [docs/spec/specs/navigation.md](docs/spec/specs/navigation.md) (§11 lists the screens N1 to N15; §14 holds the owner's decisions), the mockup [design/mockup-navigation.html](design/mockup-navigation.html) with its "Try it" window, frames in [design/navigation/](design/navigation/), motion in [design/motion.md](design/motion.md) (§4 "Navigation"). This is designed and mocked up; it is not built yet. The mockup and its frames are made by [design/mockup-navigation.build.mjs](design/mockup-navigation.build.mjs): `node design/mockup-navigation.build.mjs --shots`.
+Source: [docs/spec/specs/navigation.md](docs/spec/specs/navigation.md) (§11 lists the screens N1 to N15; §14 holds the owner's decisions), the mockup [design/mockup-navigation.html](design/mockup-navigation.html) with its "Try it" window, frames in [design/navigation/](design/navigation/), motion in [design/motion.md](design/motion.md) (§4 "Navigation"). This is built (native, web and Android back; the Graph's focus and camera are not yet part of a history entry). The mockup and its frames are made by [design/mockup-navigation.build.mjs](design/mockup-navigation.build.mjs): `node design/mockup-navigation.build.mjs --shots`.
 
 Every window remembers where you have been. Two arrows step back and forward through it, and every way out of a page says where it goes.
 
