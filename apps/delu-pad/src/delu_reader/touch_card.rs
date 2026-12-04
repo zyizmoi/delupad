@@ -10,7 +10,7 @@ use gpui::*;
 use super::bridge::Action;
 use super::kinds;
 use super::margin::MarginView;
-use super::state::{Card, ago};
+use super::state::Card;
 use crate::delu_theme::{self as delu, Token};
 use crate::design::icon;
 use crate::theme;
