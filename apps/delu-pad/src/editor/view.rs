@@ -206,6 +206,15 @@ pub(super) struct Marquee {
     pub at: Point<Pixels>,
 }
 
+/// See [`Editor::follow_key`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FollowKey {
+    generation: u64,
+    sel: (u64, usize, u64, usize),
+    scroll: (usize, u32),
+    extent: u32,
+}
+
 pub struct Editor {
     pub core: Core,
     pub focus: FocusHandle,
@@ -722,6 +731,25 @@ impl Editor {
         let top = self.list.logical_scroll_top();
         (top.item_ix > 0 || top.offset_in_item > px(0.))
             .then(|| (top.item_ix, f32::from(top.offset_in_item)))
+    }
+
+    /// What the views that follow this editor (the margin, the touch layer) read of it: the
+    /// document's generation, the selection and the scroll position and extent. The caret's
+    /// blink changes none of it, so a follower notifies itself only when the key moves.
+    pub(crate) fn follow_key(&self) -> FollowKey {
+        let top = self.list.logical_scroll_top();
+        let max = self.list.max_offset_for_scrollbar();
+        FollowKey {
+            generation: self.core.generation,
+            sel: (
+                self.core.sel.anchor.block.0,
+                self.core.sel.anchor.offset,
+                self.core.sel.head.block.0,
+                self.core.sel.head.offset,
+            ),
+            scroll: (top.item_ix, f32::from(top.offset_in_item).to_bits()),
+            extent: f32::from(max.y).to_bits(),
+        }
     }
 
     /// Shows the caret and blinks it for a while: it stops after [`BLINKS`] blinks of idling and
