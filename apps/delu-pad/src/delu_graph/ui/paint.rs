@@ -199,15 +199,24 @@ pub(crate) fn paint_frame(f: &Frame, o: Point<Pixels>, window: &mut Window, cx: 
         ));
     }
     // lines: one path per style
-    let mut groups: HashMap<(u8, bool, u16), Vec<&DrawEdge>> = HashMap::new();
-    for e in &f.edges {
+    let mut groups: HashMap<(u8, bool, u16, bool), Vec<&DrawEdge>> = HashMap::new();
+    for (i, e) in f.edges.iter().enumerate() {
+        // a relation being confirmed is drawn below, dashed first and solid along it
+        if f.drawn.iter().any(|(d, _)| *d == i) {
+            continue;
+        }
         let w = if e.style == EdgeStyle::Agg {
             e.count.min(36) / 4
         } else {
             0
         };
         groups
-            .entry((e.style as u8, e.proposed, w))
+            .entry((
+                e.style as u8,
+                e.proposed,
+                w,
+                f.faded.binary_search(&i).is_ok(),
+            ))
             .or_default()
             .push(e);
     }
@@ -215,7 +224,11 @@ pub(crate) fn paint_frame(f: &Frame, o: Point<Pixels>, window: &mut Window, cx: 
     keys.sort_unstable();
     for k in keys {
         let es = &groups[&k];
-        let st = stroke_of(es[0].style, k.1, es[0].count);
+        let mut st = stroke_of(es[0].style, k.1, es[0].count);
+        if k.3 {
+            // the lines of notes that are not hovered fade towards 35 % with the note labels (--dur-micro)
+            st.color = st.color.opacity(1. - 0.65 * f.dim_t);
+        }
         if es[0].style == EdgeStyle::Tension {
             for off in [-1.75, 1.75] {
                 if let Some(p) = line_path(es, o, &st, off) {
@@ -227,6 +240,32 @@ pub(crate) fn paint_frame(f: &Frame, o: Point<Pixels>, window: &mut Window, cx: 
         }
         for e in es.iter().filter(|e| e.arrow) {
             arrow(window, o, e, st.color);
+        }
+    }
+    for (i, t) in &f.drawn {
+        let Some(e) = f.edges.get(*i) else { continue };
+        let base = Stroke {
+            color: tok(Token::Ink4),
+            width: stroke_of(e.style, false, e.count).width,
+            dash: Some([4., 3.]),
+        };
+        if let Some(p) = line_path(&[e], o, &base, 0.) {
+            window.paint_path(p, base.color);
+        }
+        let mut solid = stroke_of(e.style, false, e.count);
+        solid.dash = None;
+        let part = DrawEdge {
+            b: [
+                e.a[0] + (e.b[0] - e.a[0]) * t,
+                e.a[1] + (e.b[1] - e.a[1]) * t,
+            ],
+            ..e.clone()
+        };
+        if let Some(p) = line_path(&[&part], o, &solid, 0.) {
+            window.paint_path(p, solid.color);
+        }
+        if *t >= 1. {
+            arrow(window, o, e, solid.color);
         }
     }
     // notes

@@ -40,17 +40,39 @@ pub(crate) enum Moment {
     Wake,
     /// Theme switch: the eyes open and shut once.
     Blink,
+    /// First run: a wiggle hello, then the eyes open, glance at you and shut. Plays once, on the first-run page.
+    Hello,
 }
 
-const MOMENTS: usize = 10;
+const MOMENTS: usize = 11;
 
 impl Moment {
+    /// The moment called `name` (lower case), for the dev page hook.
+    #[cfg(feature = "dev-seed")]
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "peek" => Moment::Peek,
+            "hop" => Moment::Hop,
+            "nod" => Moment::Nod,
+            "sheepish" => Moment::Sheepish,
+            "perk" => Moment::Perk,
+            "flick" => Moment::Flick,
+            "wiggle" => Moment::Wiggle,
+            "nap" => Moment::Nap,
+            "wake" => Moment::Wake,
+            "blink" => Moment::Blink,
+            "hello" => Moment::Hello,
+            _ => return None,
+        })
+    }
+
     /// How long it plays.
     pub(crate) fn length(self) -> Duration {
         match self {
             Moment::Peek | Moment::Nap => PEEK,
             Moment::Sheepish | Moment::Perk => Duration::from_millis(880),
             Moment::Blink => SHORT * 2,
+            Moment::Hello => BEAT + PEEK,
             Moment::Hop | Moment::Nod | Moment::Flick | Moment::Wiggle | Moment::Wake => BEAT,
         }
     }
@@ -208,6 +230,15 @@ pub(crate) fn pose(m: Moment, t: f32, asleep: bool) -> Pose {
             rot: 0.122 * (3. * std::f32::consts::PI * t).sin() * (1. - t),
             ..rest
         },
+        Moment::Hello => {
+            // the wiggle takes the first BEAT, the peek the rest
+            let split = BEAT.as_secs_f32() / (BEAT + PEEK).as_secs_f32();
+            if t < split {
+                pose(Moment::Wiggle, t / split, asleep)
+            } else {
+                pose(Moment::Peek, (t - split) / (1. - split), asleep)
+            }
+        }
         Moment::Flick => {
             let ear = if t < 0.25 {
                 1. - 0.45 * ease_out(seg(t, 0., 0.25))
@@ -313,7 +344,8 @@ pub(crate) fn play(m: Moment, cx: &mut App) {
             // the still drawing changes; nothing moves
             return matches!(m, Moment::Nap | Moment::Wake);
         }
-        if !f.limiter.allow(m, now) {
+        // a frozen dev clock replays any moment on demand, past the limiter
+        if !motion::frozen() && !f.limiter.allow(m, now) {
             return matches!(m, Moment::Nap | Moment::Wake);
         }
         f.playing = Some((m, Instant::now()));
@@ -322,6 +354,18 @@ pub(crate) fn play(m: Moment, cx: &mut App) {
     if started {
         cx.refresh_windows();
     }
+}
+
+/// First run: Delu says hello, once per run of the app, on the frame the first-run page draws (so no
+/// refresh is needed: [`face`] is built after this and asks for the frames). Motion Reduced: nothing moves.
+pub(crate) fn hello() {
+    thread_local! {
+        static SAID: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    if SAID.replace(true) || !motion::full() {
+        return;
+    }
+    FACE.with_borrow_mut(|f| f.playing = Some((Moment::Hello, motion::now())));
 }
 
 /// Nap or wake to match `held` (focus mode, or the reader held by a gate). Does nothing when
@@ -382,7 +426,7 @@ pub(crate) fn face(s: f32, window: &mut Window) -> Div {
         let Some((m, at)) = f.playing else {
             return Pose::rest(f.asleep);
         };
-        let t = at.elapsed().as_secs_f32() / m.length().as_secs_f32();
+        let t = motion::since(at).as_secs_f32() / m.length().as_secs_f32();
         if t >= 1. || !motion::full() {
             f.playing = None;
             return Pose::rest(f.asleep);
@@ -474,6 +518,16 @@ mod tests {
         Moment::Wake,
         Moment::Blink,
     ];
+
+    #[test]
+    fn the_first_run_hello_wiggles_then_peeks_and_ends_at_rest() {
+        let h = Moment::Hello;
+        assert_eq!(h.length(), super::BEAT + super::PEEK);
+        // early: the pad turns, the eyes stay shut; late: the eyes open, the pad is still
+        assert!(pose(h, 0.1, false).rot.abs() > 0.01 && pose(h, 0.1, false).open == 0.);
+        assert!(pose(h, 0.6, false).open > 0.5 && pose(h, 0.6, false).rot == 0.);
+        assert_eq!(pose(h, 1., false), Pose::rest(false));
+    }
 
     #[test]
     fn the_layers_are_bundled() {
