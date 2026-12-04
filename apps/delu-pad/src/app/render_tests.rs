@@ -45,6 +45,21 @@ fn main_views_draw(cx: &mut TestAppContext) {
     }
 }
 
+/// 回收站 opened from a page goes back to it (not into 设置) when closed.
+#[gpui::test]
+fn trash_closes_back_to_where_it_was_opened(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    ws.update_in(cx, |w, window, cx| {
+        w.show_view(View::Default, cx);
+        w.show_view(View::Trash, cx);
+        assert_eq!(w.view, View::Trash);
+        // close is Back: a step deferred to after the event
+        w.close_settings(window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Default);
+}
+
 #[gpui::test]
 fn settings_pages_draw(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);

@@ -30,6 +30,8 @@ pub struct GraphPrefs {
     pub ai_relations: bool,
     /// Relation checks per hour, 1 to 12. Their own cap; the dollars count toward the one daily cap.
     pub checks_per_hour: u8,
+    /// The first-open card of the Graph was dismissed; it is not shown again.
+    pub onboarded: bool,
 }
 
 impl Default for GraphPrefs {
@@ -43,6 +45,7 @@ impl Default for GraphPrefs {
             layout_on_battery: false,
             ai_relations: false,
             checks_per_hour: delu_graph::DEFAULT_HOURLY_CAP as u8,
+            onboarded: false,
         }
     }
 }

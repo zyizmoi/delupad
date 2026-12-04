@@ -36,6 +36,8 @@ pub struct Session {
     pub(crate) assets: Vec<(PathBuf, PathBuf)>,
     /// In `delu run`: nothing outside the library (no `import`, no local pictures).
     pub sandbox: bool,
+    /// Served to an agent over MCP: a sandbox that also never empties the trash.
+    pub agent: bool,
     /// `--library DIR`: that folder on its own; paths start in it, not with a top-level folder.
     pub(crate) alone: bool,
 }
@@ -288,7 +290,89 @@ fn lib_in<'a>(tops: &'a mut TopFolders, key: &str) -> R<&'a mut Store> {
     Ok(s)
 }
 
+/// The operations a sandboxed session (a script, an agent) may run: the allowlist
+/// for `lib.call` and MCP, so an operation added later is refused until it is listed
+/// here. `export` and `import` are left out: they touch files outside the library.
+const SANDBOX_OPS: &[&str] = &[
+    "ls",
+    "find",
+    "load",
+    "open",
+    "outline",
+    "read",
+    "blocks",
+    "insert",
+    "replace",
+    "remove",
+    "move",
+    "set",
+    "create",
+    "mkdir",
+    "rename",
+    "mv",
+    "trash",
+    "pin",
+    "unpin",
+    "duplicate",
+    "links",
+    "path",
+    "table",
+    "check",
+    "history",
+    "restore",
+    "trash_list",
+    "trash_purge",
+    "settings",
+    "version_save",
+    "version_label",
+    "version_delete",
+    "version_copy",
+    "assets",
+    "assets_clean",
+    "info",
+    "props",
+    "convert",
+    "replace_text",
+    "tidy_spacing",
+    "untrash",
+    "guide_import",
+    "table_add",
+    "table_update",
+    "table_delete",
+    "table_duplicate",
+    "table_move",
+    "table_field_duplicate",
+    "table_field_add",
+    "table_field_change",
+    "table_field_delete",
+    "table_views",
+    "table_view_add",
+    "table_view_set",
+    "table_view_rename",
+    "table_view_delete",
+    "table_new",
+    "table_rename",
+    "table_remove",
+    "table_import",
+];
+
 impl Session {
+    /// The folders a session opened with `library` works on, canonical (for path checks).
+    pub fn roots(library: Option<&str>) -> Vec<PathBuf> {
+        let paths: Vec<PathBuf> = match library {
+            Some(d) => vec![PathBuf::from(d)],
+            None => TopFolders::entries()
+                .0
+                .into_iter()
+                .map(|e| e.path)
+                .collect(),
+        };
+        paths
+            .into_iter()
+            .filter_map(|p| std::fs::canonicalize(p).ok())
+            .collect()
+    }
+
     /// `library`: that folder alone; else the top-level folders the app has
     /// open here (`DELU_HOME`: that folder alone). Paths start with a top-level folder's name:
     /// the top-level folder's name first.
@@ -332,6 +416,7 @@ impl Session {
             pending: vec![],
             assets: vec![],
             sandbox: false,
+            agent: false,
             alone: library.is_some(),
         };
         s.refresh();
@@ -906,6 +991,16 @@ impl Session {
     }
 
     pub fn call(&mut self, op: &str, a: &Value) -> R<Value> {
+        if self.sandbox && !SANDBOX_OPS.contains(&op) {
+            return Err(fail("sandbox", format!("a script cannot run {op:?}"))
+                .hint("it reads or writes outside the library: use the shell"));
+        }
+        if self.agent && op == "trash_purge" {
+            return Err(
+                fail("sandbox", "an agent cannot delete from the trash for good")
+                    .hint("move notes there with rm; the user empties it"),
+            );
+        }
         if flag(a, "split") {
             let a = self.split_doc(a)?;
             return self.call(op, &a);

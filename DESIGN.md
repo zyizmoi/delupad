@@ -402,9 +402,9 @@ Anatomy: 312 wide, `--raised`, 1 px `--rule-2`, radius 10, pop shadow, padding 6
 
 ### Settings rows
 
-- Page: sidebar becomes a 216 wide section list with 28 px rows. Its first row is the way out, named after the place you came from (§10b). Page heading 28/750. Intro 14.5 `--ink-2`, max 64 characters. Two columns (300 + rest, gap 48).
+- Page: sidebar becomes a 216 wide section list with 28 px rows. Its first row is the way out, named after the place you came from (§10b). Page heading 28/750. Intro 14.5 `--ink-2`, max 64 characters. Two columns (300 + rest, gap 48) on the Delu page; the table below has the other page shapes.
 - Section label: 12.5/650 `--ink-3`, 8 below.
-- Option row: min 30 high (48 on touch). Label 13 ink. Hint 12 `--ink-3` beside it (below it on touch). Control at the right. Rows in a group are separated by a `--rule` hairline.
+- Option row: label 13 ink, hint 12 `--ink-3`, control at the end of the row and centred on it. A hint of a few words sits beside the label and the row is min 30 high. A hint that is a sentence sits under the label and the row is min 44 high, padding 7 0. On touch every row is at least 48 and the hint is always under. Rows in a group are separated by a `--rule` hairline.
 - Provider row: 28 tile with a letter, name 13.5/650, status 12 `--ink-3`, state on the right ("Connected" is a 13 px check icon and ink text; "Add key" is `--ink-3`). Selected: `--paper-3` row and an ink tile.
 - Input: 34 high, `--rule-3` border, `--raised`, mono 12.5 for keys and paths. Help line 12.5 `--ink-3` under it.
 - Segmented control: `--paper-2` track, 1 px `--rule-2`, radius 6, padding 2. Segments 30 high, 12.5/550. Selected: `--raised`, 650, note shadow.
@@ -414,6 +414,27 @@ Anatomy: 312 wide, `--raised`, 1 px `--rule-2`, radius 10, pop shadow, padding 6
 - Do: put cost-related settings beside the key. Don't: hide a setting behind "Advanced".
 
 <a href="design/settings.png"><img src="design/settings.png" width="420" alt="Delu settings"></a>
+
+**Every settings page is flat rows** (decided 4 Dec 2026, audit 30). No page puts a group of rows in a card or a box. The page is `--paper`, a hairline is the only divider, and every page opens with the 28/750 heading and one line of intro. Frames: [settings-general](design/settings-general.png), [settings-editor](design/settings-editor.png), [settings-appearance](design/settings-appearance.png). They show the page pane, 964 × 776; the section column and the top bar are in `settings.png`.
+
+| Page shape | Columns | Pages |
+|---|---|---|
+| One list of rows | One column, 620 wide (the page measure), from the page's left padding. Not centred, so the heading stays put from page to page | General, Editor, Vault and files, Shortcuts, About |
+| A list and its detail | 300 + rest, gap 48 | Delu |
+| Rows and a preview | 460 + rest, gap 48. The sample page stays in view while the rows scroll | Appearance |
+| More rows than one screen holds | Two columns of rows (560 + 470, gap 56 in Connections and graph) | Connections and graph, Voice |
+
+- Group: the section label, a hairline, then the rows. 26 between groups. A group may go without a label (the first group of Appearance); it keeps its hairline.
+- Controls in a row: a switch; a segmented control as wide as its labels (segments 26 high, padding 0 10); a select, drawn as the default button with a chevron-down and as wide as its value; one or two default buttons. A full-width field is for long or mono values only: a key, a model name, a path.
+- The control is 16 from the text and never further right than the column. A row does not stretch to the window's edge.
+- The sample page on Appearance is the one framed surface in Settings: `--paper`, 1 px `--rule-2`, radius 10, with a mono 11 line under it naming the theme and the size. It is a picture of a page (the Getting started guide, a document in the library), not a group of rows.
+- On touch a segmented control that does not fit beside its label drops under it.
+- Don't: draw a `--raised` card around a group, centre the column in the window, or put the intro inside a box.
+
+<a href="design/settings-general.png"><img src="design/settings-general.png" width="420" alt="General: one column of flat rows"></a>
+<a href="design/settings-appearance.png"><img src="design/settings-appearance.png" width="420" alt="Appearance: rows on the left, the sample page on the right"></a>
+
+**Leaving Settings** (decided 4 Dec 2026, audit 35). The way out is the first row of the section column, named after the place you came from, with the `esc` key cap. It is designed with navigation (§10b, frames in `design/navigation/`). "esc back to writing" at the far top right is retired, not doubled: the right side of the settings top bar is empty. A frame that still shows it there was drawn before this.
 
 ### Switches
 
@@ -739,7 +760,30 @@ Source: [design-notes §12](design/design-notes.md), [docs/spec/specs/idea-visua
 
 Tiles are 16 px squares, radius 5, filled with the canvas colour so the line seems to pass behind. Two notes with several relations share one line in the strongest style, tension first, with a count pill. The relation chips above the Graph carry a sample of each line, so the filter row is also the legend.
 
-**Notes and labels.** Note radius 3 to 9 px by connection count. The current note is 12 px, pear with a 1.5 px ring. Loose notes are rings with no fill, and they sit in a "Loose notes n" list, not on the canvas. Labels are sans 12/500 `--ink-2` with a 4 px canvas-coloured stroke, so a line never runs through a letter.
+**Notes and labels.** Note radius 3 to 9 px by connection count. The current note is 12 px, pear with a 1.5 px ring. Loose notes are rings with no fill, and they are listed, never drawn on the canvas (see "Loose notes" below). Labels are sans 12/500 `--ink-2` with a 4 px canvas-coloured stroke, so a line never runs through a letter.
+
+**Loose notes.** A note with no connection is never a dot on the canvas, at any library size (decided 4 Dec 2026, audit 14: the build drew about 400 of them as a spiral). The canvas draws connected notes only, and "fit" means fit those, with 72 px margins and never past 100 %. A library where 7 notes of 412 connect reads like a 10-note library, every note labelled, and not like a knot in a field of dots.
+
+| Library | Where its loose notes are |
+|---|---|
+| Has areas | The "Loose notes n" pill, bottom left |
+| No areas, expanded or wide window | One row along the bottom, under a hairline and the title "Loose notes · n" in mono 11: as many of the most recently edited as fit on one line (250 px each), then "+n more" |
+| No areas, compact or medium window | The pill |
+| No connections at all | The empty state, and no row or pill: the sidebar is already that list. With more than one note the body reads "None of your 412 notes connect yet. Link two with [[ and the graph starts there." |
+
+"+n more" is a small button: 24 high, radius 6, `--raised`, 1 px `--rule-2`, 12/600 `--ink-2`; `--paper-3` and `--rule-3` while the list is open.
+
+The pill, the row's title, "+n more" and the palette command "Loose notes" open one list, in the 340 side panel (the drawer on a portrait tablet, a sheet on a phone). Head: the ring, "Loose notes", the count, close. One line of help: "Not tied to anything yet. Link one with [[ and it joins the graph." Then the notes, newest first, grouped by when they were last edited ("This week", "November", "Earlier in 2026"): the ring, the title in sans 13/500, the folder in mono 11. Rows are 36 high (48 on touch). The first row is selected when the list opens; ↑ and ↓ move, ↵ opens the note, Esc closes the list (a second Esc leaves the Graph, §10b). Opening a note from the list is an ordinary step in history, so Back returns to the Graph. The foot reads "405 loose · newest first".
+
+When loose notes outnumber connected ones the status strip counts both sides: "412 notes · 7 connected · 405 loose". The first-open card has a second wording, for a library of twelve notes or more that has no areas: "7 notes connect so far" and "The graph draws the notes that connect. The other 405 are loose. They wait in a row at the bottom instead of floating about, and each one joins in the moment you link it with [[.", with "Show loose notes" and "Got it". A library with areas gets the card about areas; never both.
+
+- Do: let a loose note stay loose. The list has one line of help and asks for nothing.
+- Don't: draw loose notes as dots, a spiral or a cloud. Don't badge the count, suggest links for them, or repeat the earlier-note search notice in the list.
+
+<a href="design/ideas/desktop-graph-loose.png"><img src="design/ideas/desktop-graph-loose.png" width="460" alt="Graph of a library where most notes are loose: seven connected notes, the rest in a row"></a>
+<a href="design/ideas/desktop-graph-loose-list.png"><img src="design/ideas/desktop-graph-loose-list.png" width="460" alt="The loose notes as a list in the side panel"></a>
+
+Frames: [desktop-graph-loose](design/ideas/desktop-graph-loose.png), [desktop-graph-loose-dark](design/ideas/desktop-graph-loose-dark.png), [desktop-graph-loose-first](design/ideas/desktop-graph-loose-first.png), [desktop-graph-loose-list](design/ideas/desktop-graph-loose-list.png).
 
 **The compass.** The small graph around one note is placed, not simulated. It never moves on its own.
 
@@ -1014,6 +1058,8 @@ Where mockups, design notes and code disagree. "Wins" is what is true in the pro
 | 35 | Navigation: Back and Forward, the history list, the settings exit row | Fully mocked up (§10b, `mockup-navigation.html`, `design/navigation/`). `settings.png` and the settings frames of the mobile and ideas mockups show the exit row | The top bar has no arrows; Settings shows "esc back to writing" at the top right (`delu_settings.rs`, `settings-esc`); ⌘[ and ⌘] exist | Mockup and spec are the reference until code exists. |
 | 36 | Top bars drawn before navigation | Every frame outside `design/navigation/` and the settings frames was drawn before §10b and shows the top bar without the pair | | §10b: the pair is in every top bar except in focus mode. The older frames are right about everything else. |
 | 31 | Pinch | §11.6: not on text or lists. §12.6: allowed on the Graph and the local graph only (decided 4 Dec 2026) | Not built | Documented exception, not a conflict. |
+| 37 | Loose notes in the Graph | §11 "Loose notes": never on the canvas; a row or a pill, and one list in the side panel (`design/ideas/desktop-graph-loose*.png`) | The web build draws about 400 loose notes as dots and fits the camera to them (audit 14, 4 Dec 2026) | Design. Code to follow. |
+| 38 | Settings pages | §7 "Settings rows": flat rows on every page, one 620 column for a plain page (`design/settings-general.png`, `settings-editor.png`, `settings-appearance.png`) | General, Editor and Appearance draw each group as a rounded card in a centred column (audit 30, 4 Dec 2026) | Design. Code to follow. |
 
 ### Resolved
 

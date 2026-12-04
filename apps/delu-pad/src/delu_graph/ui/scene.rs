@@ -140,6 +140,18 @@ impl Camera {
         ]
     }
 
+    /// The zoom factor of a wheel or two-finger scroll of `dy` pixels (GPUI's sign: positive is a scroll up, which
+    /// follows the system's natural-scrolling setting). Scrolling up zooms in, as in Maps and Figma. `fine` (Ctrl,
+    /// Cmd, or a browser's pinch, which arrives as Ctrl and wheel) is the faster zoom.
+    pub(crate) fn wheel_factor(dy: f32, fine: bool) -> f32 {
+        (dy * if fine { 0.01 } else { 0.0035 }).exp()
+    }
+
+    /// The zoom factor of a trackpad pinch step (`delta` as AppKit reports it: 0.1 is ten percent more).
+    pub(crate) fn pinch_factor(delta: f32) -> f32 {
+        (1. + delta).clamp(0.2, 5.)
+    }
+
     /// Zooms by f about the screen point at, which stays where it is.
     pub(crate) fn zoom_at(self, f: f32, at: [f32; 2], size: [f32; 2]) -> Self {
         let z = (self.zoom * f).clamp(Self::MIN, Self::MAX);
@@ -329,30 +341,37 @@ impl Scene {
                 });
             }
         }
-        s.bounds = s
-            .nodes
-            .iter()
-            .fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, n| {
+        // loose notes are listed, never drawn (DESIGN.md "Loose notes"): fit frames the connected ones
+        s.bounds = s.nodes.iter().filter(|n| !n.loose).fold(
+            [f32::MAX, f32::MAX, f32::MIN, f32::MIN],
+            |b, n| {
                 [
                     b[0].min(n.p[0]),
                     b[1].min(n.p[1]),
                     b[2].max(n.p[0]),
                     b[3].max(n.p[1]),
                 ]
-            });
-        if s.nodes.is_empty() {
+            },
+        );
+        if s.nodes.len() == s.loose.len() {
             s.bounds = [0.; 4];
         }
         s
     }
 
-    /// The camera that shows every note with a margin.
+    /// Notes that connect to something: the ones the canvas draws.
+    pub(crate) fn connected(&self) -> usize {
+        self.nodes.len() - self.loose.len()
+    }
+
+    /// The camera that shows every connected note with a margin.
     pub(crate) fn fit(&self, size: [f32; 2], margin: f32) -> Camera {
         let w = (self.bounds[2] - self.bounds[0]).max(1.);
         let h = (self.bounds[3] - self.bounds[1]).max(1.);
         let z = ((size[0] - 2. * margin).max(10.) / w)
             .min((size[1] - 2. * margin).max(10.) / h)
-            .clamp(Camera::MIN, 6.);
+            // never past 100 %: a handful of notes is not blown up to fill the pane
+            .clamp(Camera::MIN, 1.);
         Camera {
             x: (self.bounds[0] + self.bounds[2]) / 2.,
             y: (self.bounds[1] + self.bounds[3]) / 2.,
@@ -401,7 +420,6 @@ pub(crate) enum NodeStyle {
     Dim,
     Current,
     OnPath,
-    Loose,
     /// An area's disc.
     Fold,
 }
@@ -606,7 +624,7 @@ impl Scene {
         let mut shown: Vec<u32> = Vec::new();
         for (i, n) in self.nodes.iter().enumerate() {
             let i = i as u32;
-            if area_of(n).is_some() {
+            if n.loose || area_of(n).is_some() {
                 continue;
             }
             let s = sc(self.pos(i as usize));
@@ -619,8 +637,6 @@ impl Scene {
                 NodeStyle::OnPath
             } else if (focused || p.path.is_some()) && !in_focus(i) {
                 NodeStyle::Dim
-            } else if n.loose {
-                NodeStyle::Loose
             } else {
                 NodeStyle::Normal
             };
@@ -818,11 +834,8 @@ impl Scene {
                     3
                 };
                 let big = radius(n.deg) >= 6. || n.deg >= 5;
-                (tier < 3 || big || p.cam.zoom > 1.6 || self.nodes.len() <= 24).then_some((
-                    tier,
-                    u16::MAX - n.deg,
-                    i,
-                ))
+                (tier < 3 || big || p.cam.zoom > 1.6 || self.nodes.len() - self.loose.len() <= 24)
+                    .then_some((tier, u16::MAX - n.deg, i))
             })
             .collect();
         ranked.sort_unstable();
@@ -855,8 +868,68 @@ impl Scene {
             });
         }
         f.labels.extend(labels);
+        declutter(&mut f.labels, w, h);
         f
     }
+}
+
+/// True when two rectangles `[x0, y0, x1, y1]` overlap, each grown by `pad`.
+pub(crate) fn rects_meet(a: [f32; 4], b: [f32; 4], pad: f32) -> bool {
+    a[0] - pad < b[2] && b[0] - pad < a[2] && a[1] - pad < b[3] && b[1] - pad < a[3]
+}
+
+/// Places a label block `r` inside `bounds`: it is nudged sideways to fit, and refused (`None`) when it still
+/// leaves the bounds or runs into a block already `kept`. Returns the sideways shift to apply.
+pub(crate) fn fit_block(r: [f32; 4], bounds: [f32; 4], kept: &[[f32; 4]]) -> Option<f32> {
+    let mut dx = 0.;
+    if r[2] > bounds[2] {
+        dx = bounds[2] - r[2];
+    }
+    if r[0] + dx < bounds[0] {
+        dx = bounds[0] - r[0];
+    }
+    let m = [r[0] + dx, r[1], r[2] + dx, r[3]];
+    if m[1] < bounds[1] || m[3] > bounds[3] || m[2] > bounds[2] + 0.5 {
+        return None;
+    }
+    if kept.iter().any(|k| rects_meet(m, *k, 1.)) {
+        return None;
+    }
+    Some(dx)
+}
+
+/// The box a label takes, from its text length (the scene has no font; close enough to keep labels apart).
+fn label_rect(l: &DrawLabel) -> [f32; 4] {
+    let n = l.text.chars().count() as f32;
+    let (w, h, dy, centred) = match l.style {
+        LabelStyle::Note | LabelStyle::NoteDim => (n * 6.4, 16., 0., false),
+        LabelStyle::NoteBold => (n * 6.9, 16., 0., false),
+        LabelStyle::Area => (n * 7.2, 17., 7., true),
+        LabelStyle::Keywords => (n * 6.6, 14., 6., true),
+        LabelStyle::Count => (n * 6., 14., 0., true),
+    };
+    let x0 = if centred { l.p[0] - w / 2. } else { l.p[0] };
+    let y = l.p[1] + dy;
+    [x0, y - h / 2., x0 + w, y + h / 2.]
+}
+
+/// Labels never collide or leave the canvas: in rank order (the list order), a label that would touch one already
+/// kept, or run past an edge, is dropped. Counts inside discs stay.
+fn declutter(labels: &mut Vec<DrawLabel>, w: f32, h: f32) {
+    let mut kept: Vec<[f32; 4]> = Vec::with_capacity(labels.len());
+    labels.retain(|l| {
+        let r = label_rect(l);
+        if l.style == LabelStyle::Count {
+            kept.push(r);
+            return true;
+        }
+        if fit_block(r, [0., 0., w, h], &kept) == Some(0.) {
+            kept.push(r);
+            true
+        } else {
+            false
+        }
+    });
 }
 
 fn cands_over(guard: bool, _all: usize, _budget: usize) -> bool {
@@ -1023,6 +1096,146 @@ mod tests {
         assert_eq!(s.frame(&p).nodes.len(), 40);
         p.mask = ONLY_TENSIONS;
         assert!(s.frame(&p).edges.is_empty());
+    }
+
+    #[test]
+    fn labels_do_not_overlap_or_leave_the_canvas() {
+        let mut v = vec![
+            DrawLabel {
+                text: "Parking reform".into(),
+                p: [100., 100.],
+                style: LabelStyle::NoteBold,
+            },
+            DrawLabel {
+                text: "Parking mandates".into(),
+                p: [110., 104.],
+                style: LabelStyle::Note,
+            },
+            DrawLabel {
+                text: "Far away note".into(),
+                p: [100., 200.],
+                style: LabelStyle::Note,
+            },
+            DrawLabel {
+                text: "Runs off the right edge".into(),
+                p: [300., 50.],
+                style: LabelStyle::Note,
+            },
+        ];
+        declutter(&mut v, 400., 400.);
+        let names: Vec<&str> = v.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(names, ["Parking reform", "Far away note"]);
+    }
+
+    #[test]
+    fn a_block_is_nudged_inside_the_bounds() {
+        let b = [0., 0., 100., 100.];
+        assert_eq!(fit_block([80., 10., 120., 20.], b, &[]), Some(-20.));
+        assert_eq!(fit_block([-5., 10., 30., 20.], b, &[]), Some(5.));
+        assert_eq!(
+            fit_block([10., 10., 30., 20.], b, &[[20., 12., 40., 22.]]),
+            None
+        );
+    }
+
+    /// Frame cost of a 500-note scene (pan and zoom recompute it every frame). Prints the mean; the bound only
+    /// catches an order-of-magnitude regression, since debug builds are slow.
+    #[test]
+    fn a_500_note_frame_is_cheap() {
+        let s = ring(500, 7);
+        let mut p = params(1.);
+        p.cam = s.fit([1000., 700.], 72.);
+        for zoom in [p.cam.zoom, 1.0, 2.5] {
+            p.cam.zoom = zoom;
+            let t = std::time::Instant::now();
+            let mut lines = 0;
+            for i in 0..200 {
+                p.cam.x = i as f32;
+                lines += s.frame(&p).edges.len();
+            }
+            let per = t.elapsed().as_secs_f64() * 1000. / 200.;
+            eprintln!("frame zoom {zoom:.2}: {per:.3} ms, {} lines", lines / 200);
+            assert!(per < 25., "{per} ms per frame");
+        }
+    }
+
+    #[test]
+    fn scrolling_up_zooms_in_and_pinching_out_zooms_in() {
+        assert!(Camera::wheel_factor(20., false) > 1.);
+        assert!(Camera::wheel_factor(-20., false) < 1.);
+        assert!(Camera::wheel_factor(20., true) > Camera::wheel_factor(20., false));
+        assert!(Camera::pinch_factor(0.1) > 1. && Camera::pinch_factor(-0.1) < 1.);
+        assert!(Camera::pinch_factor(-5.) >= 0.2 && Camera::pinch_factor(50.) <= 5.);
+    }
+
+    #[test]
+    fn zoom_is_anchored_at_the_cursor_and_clamped() {
+        let size = [1000., 700.];
+        let cam = Camera {
+            x: 10.,
+            y: 20.,
+            zoom: 1.,
+        };
+        let at = [200., 150.];
+        let before = cam.to_world(at, size);
+        let z = cam.zoom_at(Camera::wheel_factor(40., false), at, size);
+        let after = z.to_world(at, size);
+        assert!((before[0] - after[0]).abs() < 1e-3 && (before[1] - after[1]).abs() < 1e-3);
+        assert_eq!(cam.zoom_at(1e6, at, size).zoom, Camera::MAX);
+        assert_eq!(cam.zoom_at(1e-6, at, size).zoom, Camera::MIN);
+    }
+
+    /// 3 notes in a chain and 5 with no connection at all.
+    fn with_loose() -> Scene {
+        let mut g = GraphData::default();
+        let mut pos = Vec::new();
+        let ids: Vec<_> = (0..8)
+            .map(|i| {
+                let k = NoteKey::new(format!("n{i}.md")).unwrap();
+                pos.push((k.clone(), [i as f32 * 10., 0.]));
+                g.add_note(k, format!("Note {i}"), 10, i as u64, false)
+            })
+            .collect();
+        for i in 0..2 {
+            let id = EdgeId::derive(
+                EdgeType::LinksTo,
+                &format!("n{i}"),
+                &format!("n{}", i + 1),
+                "",
+            );
+            g.add_edge(Edge::new(
+                EdgeType::LinksTo,
+                ids[i],
+                ids[i + 1],
+                Origin::Authored,
+                id,
+            ));
+        }
+        Scene::build(&g, &pos, &[], |_| None)
+    }
+
+    #[test]
+    fn loose_notes_are_never_drawn_and_never_fitted() {
+        let s = with_loose();
+        assert_eq!((s.connected(), s.loose.len()), (3, 5));
+        // fit frames the three connected notes (x 0 to 20), not the loose ones far to the right
+        assert_eq!(s.bounds, [0., 0., 20., 0.]);
+        let mut p = params(1.);
+        p.cam = s.fit([1000., 700.], 72.);
+        assert!(p.cam.zoom <= 1., "fit never passes 100 %");
+        let f = s.frame(&p);
+        assert_eq!(f.nodes.len(), 3);
+        assert!(f.nodes.iter().all(|n| !s.nodes[n.ix as usize].loose));
+    }
+
+    #[test]
+    fn a_library_with_no_connection_has_nothing_to_fit() {
+        let mut g = GraphData::default();
+        for i in 0..3 {
+            g.add_note(NoteKey::new(format!("n{i}.md")).unwrap(), "x", 1, i, false);
+        }
+        let s = Scene::build(&g, &[], &[], |_| None);
+        assert_eq!((s.connected(), s.bounds), (0, [0.; 4]));
     }
 
     #[test]

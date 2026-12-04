@@ -372,9 +372,9 @@ impl Workspace {
             .child(crate::delu_face::face(28., window))
             .child(lib_name.clone())
             .child(icon("dl-chev-d", 18., ink3))
+            .child(div().ml_auto().child(self.voice_mic_button(true, cx)))
             .child(
                 div()
-                    .ml_auto()
                     .id("lib-settings")
                     .size(px(48.))
                     .flex()
@@ -934,7 +934,7 @@ impl Workspace {
         let count = self.reader.live().count();
         let reading = (self.reader.status == crate::delu_reader::state::Status::Reading)
             .then_some(self.reader.read_to.unwrap_or(1));
-        let (w1, w2, w3, w4) = (ws.clone(), ws.clone(), ws.clone(), ws);
+        let (w1, w2, w3, w4, w5) = (ws.clone(), ws.clone(), ws.clone(), ws.clone(), ws);
         let actions = BottomBarActions {
             search: Rc::new(move |window: &mut Window, cx: &mut App| {
                 let _ = &w1;
@@ -946,8 +946,11 @@ impl Workspace {
             check: Rc::new(move |_: &mut Window, cx: &mut App| {
                 let _ = w3.update(cx, |w, cx| w.reader_check_me(cx));
             }),
-            speak: Rc::new(move |window: &mut Window, cx: &mut App| {
-                let _ = w4.update(cx, |w, cx| w.voice_toggle(window, cx));
+            speak: Rc::new(move |pos, window: &mut Window, cx: &mut App| {
+                let _ = w4.update(cx, |w, cx| w.voice_press(pos, window, cx));
+            }),
+            speak_up: Rc::new(move |window: &mut Window, cx: &mut App| {
+                let _ = w5.update(cx, |w, cx| w.voice_mic_release(window, cx));
             }),
             listening: self.voice.listening(),
         };

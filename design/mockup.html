@@ -331,6 +331,29 @@ mark.hl{background:var(--hl-mark);color:inherit;border-radius:3px;padding:3px 1p
 .stepper{display:flex;align-items:center;border:1px solid var(--rule-3);border-radius:var(--r-sm);background:var(--raised);font:500 12.5px var(--font-mono)}
 .stepper span{width:28px;height:26px;display:grid;place-items:center;color:var(--ink-2)}
 .stepper b{min-width:26px;text-align:center;font-weight:500}
+/* plain settings pages: flat rows in one column, no cards (audit 30, 4 Dec 2026). A hairline is the only divider. */
+.pane--set{width:964px;height:776px}
+.set-body--one{grid-template-columns:minmax(0,620px)}
+.set-body--pre{grid-template-columns:minmax(0,460px) minmax(0,1fr)}
+.grp{margin-bottom:26px}
+.grp .sec-label{margin-bottom:6px}
+.rows{display:grid;border-top:1px solid var(--rule)}
+.rows .opt{border-top:1px solid var(--rule);padding:7px 0;min-height:44px;gap:16px}
+.rows .opt:first-child{border-top:0}
+.rows .opt>span:first-child{min-width:0}
+.rows .opt small{display:block;margin:1px 0 0;line-height:1.4}
+.rows .opt>.sw,.rows .opt>.seg,.rows .opt>.btn,.rows .opt>.ctl{margin-left:auto;flex:none}
+.rows .ctl{display:flex;gap:6px}
+.seg--in{display:inline-grid;grid-template-columns:none;grid-auto-flow:column}
+.seg--in div{height:26px;padding:0 10px}
+.btn--sel{font-weight:550;padding:0 8px 0 10px}
+.btn--sel svg{color:var(--ink-3)}
+.sample{border:1px solid var(--rule-2);border-radius:var(--r-md);background:var(--paper);padding:26px 30px 28px;overflow:hidden}
+.sample .title{font-size:26px;margin-bottom:10px}
+.sample .prose{font-size:17px;line-height:1.55}
+.sample .prose+.prose{margin-top:10px}
+.sample .h2{font-size:19px;margin:18px 0 6px}
+.sample-cap{margin-top:8px;font:400 11px var(--font-mono);color:var(--ink-3)}
 
 /* ---------- phone ---------- */
 .phone{box-sizing:content-box;width:390px;height:844px;border:10px solid var(--bezel);border-radius:54px;background:var(--paper);color:var(--ink);overflow:hidden;position:relative;font-size:15px;line-height:1.4;flex:none}
@@ -868,6 +891,107 @@ body.shot-mode .pair{padding:0}
       </div>
     </div>
   </div>
+</div></div>
+</figure>
+  
+<figure class="shot" id="settings-general">
+  <figcaption><h2>Settings pages are flat rows</h2><p>Every settings page uses the rows of the Delu page: a heading, one line of intro, section labels, and rows parted by a hairline. No cards and no boxes. A page that is one list of rows is one column at the page measure, 620, starting at the left; the control sits at the end of its row, never at the far edge of the window. This frame is the page pane, 964 × 776; the section column and the top bar are in the Delu frame above.</p></figcaption>
+  <div class="stage"><div class="pair">
+<div class="pane pane--set" data-theme="light">
+  <div class="set-body set-body--one">
+    <div class="set-h"><h3>General</h3><p>What opens at launch, what ⌘N makes, and where links and searches go.</p></div>
+      <div>
+        <div class="grp">
+          <div class="sec-label">Basics</div>
+          <div class="rows">
+            <div class="opt"><span>On launch<small>The document read last, or the documents folder.</small></span><div class="seg seg--in"><div class="is-on">Last document</div><div>Documents folder</div></div></div>
+            <div class="opt"><span>Quick new (⌘N)<small>What ⌘N creates; “Last used” repeats the type you last picked from the New menu.</small></span><button class="btn btn--sel">Last used <svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg></button></div>
+          </div>
+        </div>
+        <div class="grp">
+          <div class="sec-label">Links and search</div>
+          <div class="rows">
+            <div class="opt"><span>Open links<small>Which browser a link opens in; “Web search” uses it too.</small></span><button class="btn btn--sel">Default <svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg></button></div>
+            <div class="opt"><span>Web search<small>Which site “Web search” opens the selected text in.</small></span><button class="btn btn--sel">Google <svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg></button></div>
+          </div>
+        </div>
+        <div class="grp">
+          <div class="sec-label">Network and privacy</div>
+          <div class="rows">
+            <div class="opt"><span>Download web images<small>When off the app stays offline; web images show a placeholder you can click to load.</small></span><span class="sw"></span></div>
+          </div>
+        </div>
+      </div>
+  </div>
+</div>
+</div></div>
+</figure>
+  
+<figure class="shot" id="settings-editor">
+  <figcaption><h2>A page of switches</h2><p>The same rows with a switch at the end. A hint that is a sentence sits under its label and wraps inside the column; the switch stays level with the label’s row, centred.</p></figcaption>
+  <div class="stage"><div class="pair">
+<div class="pane pane--set" data-theme="light">
+  <div class="set-body set-body--one">
+    <div class="set-h"><h3>Editor</h3><p>How the keys behave while you write.</p></div>
+      <div>
+        <div class="grp">
+          <div class="sec-label">Editing</div>
+          <div class="rows">
+            <div class="opt"><span>Backspace returns to title<small>Backspace at the start of the body moves to the title, joining the first paragraph to it. When off the caret stays in the body.</small></span><span class="sw is-on"></span></div>
+            <div class="opt"><span>Space between Chinese and English<small>While typing, adds a space between Chinese characters and Latin letters or digits, except in code, links and formulas. For existing text use Edit › Add Spaces Between Chinese and English.</small></span><span class="sw"></span></div>
+            <div class="opt"><span>Vim mode<small>Use Vim keys in the document: Normal, Insert and Visual modes; Esc returns to Normal. ⌘⇧J turns it on and off.</small></span><span class="sw"></span></div>
+            <div class="opt"><span>Switch input method automatically<small>Switches to English input outside Insert mode and back when you insert.</small></span><span class="sw"></span></div>
+          </div>
+        </div>
+      </div>
+  </div>
+</div>
+</div></div>
+</figure>
+  
+<figure class="shot" id="settings-appearance">
+  <figcaption><h2>A page with a preview</h2><p>Two columns only when the second one earns it: here, the sample page. It stays beside the rows, so a change of face or size shows without scrolling. The sample is the one framed surface on a settings page, because it is a picture of a page.</p></figcaption>
+  <div class="stage"><div class="pair">
+<div class="pane pane--set" data-theme="light">
+  <div class="set-body set-body--pre" style="gap:0 48px">
+    <div class="set-h"><h3>Appearance</h3><p>Theme, motion and type. The page on the right shows your choices as you make them.</p></div>
+      <div>
+        <div class="grp">
+          <div class="rows">
+            <div class="opt"><span>Appearance</span><div class="seg seg--in"><div class="is-on">System</div><div>Light</div><div>Dark</div></div></div>
+            <div class="opt"><span>Motion<small>Gentle: fades only, nothing travels or bounces. Playful: things move, and Delu reacts to what you do.</small></span><div class="seg seg--in"><div>Gentle</div><div class="is-on">Playful</div></div></div>
+          </div>
+        </div>
+        <div class="grp">
+          <div class="sec-label">Interface</div>
+          <div class="rows">
+            <div class="opt"><span>Interface font<small>The sidebar, menus and settings use it; the note has its own below.</small></span><button class="btn btn--sel">System font <svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg></button></div>
+            <div class="opt"><span>Interface size</span><div class="seg seg--in"><div>Small</div><div class="is-on">Default</div><div>Large</div></div></div>
+          </div>
+        </div>
+        <div class="grp">
+          <div class="sec-label">Document</div>
+          <div class="rows">
+            <div class="opt"><span>Document font<small>Body text and headings use it; code keeps the theme’s monospace face.</small></span><button class="btn btn--sel">Theme default <svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg></button></div>
+            <div class="opt"><span>Text size</span><div class="seg seg--in"><div>Small</div><div class="is-on">Default</div><div>Large</div><div>Extra large</div><div>Custom</div></div></div>
+            <div class="opt"><span>Outline<small>Shows the headings beside the text.</small></span><span class="sw"></span></div>
+            <div class="opt"><span>Document theme</span><button class="btn btn--sel">Delu <svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg></button></div>
+            <div class="opt"><span>Theme CSS<small>Built in</small></span><span class="ctl"><button class="btn">Duplicate</button><button class="btn">Edit CSS</button></span></div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div class="sec-label">Sample page</div>
+        <div class="sample">
+          <h3 class="title">Getting started</h3>
+          <p class="prose">Delu Pad is a <b>writing app</b>, and your notes are files. Type <span class="kbd" style="font-size:12px">/</span> to insert a block.</p>
+          <h4 class="h2">Three ways to write</h4>
+          <p class="prose">A good reading face keeps long text easy on the eyes: even spacing, upright punctuation, strokes that stay clear at small sizes. <i>Code keeps the theme’s monospace face.</i></p>
+        </div>
+        <div class="sample-cap">document theme Delu · text size default</div>
+      </div>
+  </div>
+</div>
 </div></div>
 </figure>
   

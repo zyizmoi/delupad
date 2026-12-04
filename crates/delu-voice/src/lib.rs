@@ -45,6 +45,7 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+mod ask;
 mod cloud;
 mod error;
 mod file;
@@ -58,6 +59,7 @@ mod title;
 mod transcript;
 mod words;
 
+pub use ask::{TitleMiss, ask_route, ask_title};
 pub use cloud::{SttModel, SttRequest};
 pub use error::VoiceError;
 pub use file::{

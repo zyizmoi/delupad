@@ -435,10 +435,8 @@ impl Workspace {
 
     /// The groups of one note's connections, as the panel and the Graph's side panel show them.
     pub(crate) fn gx_groups(&mut self, me: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let (groups, props) = {
-            let g = self.graph.read(cx);
-            (g.connections(me), g.proposals(Some(me)))
-        };
+        let groups = self.gx_connections(me, cx);
+        let props = self.gx_proposals_of(me, cx);
         let hops = |tys: &[EdgeType]| -> Vec<Hop> {
             groups
                 .iter()
@@ -916,8 +914,7 @@ impl Workspace {
     }
 
     fn gx_groups_empty(&self, me: &str, cx: &Context<Self>) -> bool {
-        let g = self.graph.read(cx);
-        g.connections(me).is_empty() && g.proposals(Some(me)).is_empty()
+        self.gx_connections(me, cx).is_empty() && self.gx_proposals_of(me, cx).is_empty()
     }
 
     /// The List / Graph switch of the panel header.
@@ -980,7 +977,7 @@ impl Workspace {
         axis: bool,
         cx: &mut Context<Self>,
     ) -> Div {
-        let hops = self.graph.read(cx).neighbours(me, 1);
+        let hops = self.gx_neighbours1(me, cx);
         let nodes = compass::build(&hops, me, 72.);
         let hits = nodes.clone();
         let mut host = div()
