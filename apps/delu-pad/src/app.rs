@@ -4265,9 +4265,7 @@ impl Workspace {
                     return;
                 }
                 // Esc shuts the open cadence list first (the model list closes itself: Popover::keyboard).
-                if ev.keystroke.key == "escape"
-                    && w.close_cadence_menu(cx)
-                {
+                if ev.keystroke.key == "escape" && w.close_cadence_menu(cx) {
                     cx.stop_propagation();
                     return;
                 }

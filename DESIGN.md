@@ -276,8 +276,8 @@ Only transient layers cast the pop shadow. The scrim is a flat tint. The inherit
 - **Sizes.** 16 in chrome and menus. 14 inside a 20 px glyph tile. 18 for the block handle and palette search. 12 in the smallest tiles. On touch: 18 to 20, and 16 inside a 26 px tile.
 - **Project-drawn icons** (in `apps/delu-pad/assets/icons/`):
   - Kind glyphs: `kind-counterpoint` (opposing arrows), `diamond` (steelman), `kind-fallacy` (wave), `kind-assumption` (dashed circle), `kind-contradiction` (not-equal). `circle-question` serves questions, evidence gaps and ambiguity.
-  - Shell: `glasses` (Delu), `pin-tack`, `today`, `inbox`, `dl-search`, `dl-chev-d`, `dl-chev-r`, `dl-plus`, `dl-check`, `dl-reply`, `delu-grip`, `delu-key`, `marker`, `note-bubble`, `link-chain`, `sliders`, `panel-left`, `dots`.
-- The spectacles are the reader's only mark. Do not use sparkles, wands, robots or chat bubbles for the AI.
+  - Shell: `delu-mark` (Delu, the one-colour dog-ear pad with eyes), `pin-tack`, `today`, `inbox`, `dl-search`, `dl-chev-d`, `dl-chev-r`, `dl-plus`, `dl-check`, `dl-reply`, `delu-grip`, `delu-key`, `marker`, `note-bubble`, `link-chain`, `sliders`, `panel-left`, `dots`.
+- The Delu mark (the one-colour dog-ear pad with eyes) is the reader's only mark. Do not use sparkles, wands, robots or chat bubbles for the AI.
 - Slash-menu tiles show letters and symbols ("T", "H1", "•", "!", "{ }") in sans 11/700 inside a 24 × 22 bordered tile, not icons.
 - An icon never stands alone as the only way to reach an action. Give it a tooltip with its shortcut, and a palette entry.
 
@@ -329,7 +329,7 @@ Anatomy: mono 500 10.5/1, padding 3 5, radius 4, 1 px `--rule-2` border, `--ink-
 | Frontmatter ("draft", "#cities") | Mono 11.5, `--ink-2`, pill, 1 px `--rule`, padding 2 7 | Static |
 | Wikilink | In the prose face and size, `--paper-3` fill, radius 4, padding 1 5 | Hover as a link; long press on touch |
 | Relation filter (graph) | 24 high pill, `--paper-3`, 12/550, carries a sample of its line | Off: `--paper` with `--rule-2` outline, `--ink-3`, sample faded. Unavailable: `--rule` outline, `--ink-4`. |
-| Count pill (phone) | 36 high pill, `--paper-3`, spectacles + number, 14/650 | Text changes to "reading ¶6" while working |
+| Count pill (phone) | 36 high pill, `--paper-3`, Delu mark + number, 14/650 | Text changes to "reading ¶6" while working |
 | Focus chip | 36 high pill, 1 px `--rule-2`, "Focus ×" | Exit by tap |
 
 Don't: colour chips by category. The option-colour `Badge` in the component library (Tailwind hues) belongs to the fork's tables and is not part of the Delu language.
@@ -668,7 +668,7 @@ At most 80 labels a frame. If drawn edges would exceed 4 × the drawn notes, or 
 
 **Chrome.** Top bar 44 (scope, find, the layout switch "Links · Meaning · Table", then "Proposed n" and "Tensions n") plus a 36 px chip row. Side panel 340. Zoom control: three stacked 32 px buttons (48 on touch). The Table layout shows the same graph as rows; it is the keyboard and screen-reader path. Pinch zooms the Graph and the local graph, and nothing else in the app.
 
-**Proposed relations.** With relation checks on, Delu may propose a relation. Everything proposed wears one mark, a dashed `--ink-4` outline: the line's tile, the card, the chip glyph. The **proposal card** reads top to bottom: the relation label ("This note backs up"), the other note's title, two quotes in serif, a mono check line ("both passages found word for word"), then one line from the reader in sans with the spectacles icon (a question or an observation, at most 140 characters, "Delu · shown here only"), then Confirm (A), Not related (D), Open, and in mono what Confirm will write.
+**Proposed relations.** With relation checks on, Delu may propose a relation. Everything proposed wears one mark, a dashed `--ink-4` outline: the line's tile, the card, the chip glyph. The **proposal card** reads top to bottom: the relation label ("This note backs up"), the other note's title, two quotes in serif, a mono check line ("both passages found word for word"), then one line from the reader in sans with the Delu mark icon (a question or an observation, at most 140 characters, "Delu · shown here only"), then Confirm (A), Not related (D), Open, and in mono what Confirm will write.
 
 - Do: keep the reader's line in sans and in the app. It has no insert or copy-to-note action.
 - Do: say what Confirm will do before it does it ("Confirm adds `supports:` to this note's frontmatter").
@@ -735,9 +735,9 @@ You press Speak, say a thought, and Delu asks where it should go. Nothing is fil
 | Outline | Means | Where |
 |---|---|---|
 | 1 px dashed `--rule-2`, serif inside | Your words, not placed yet | The preview in the card, the proposed block in the note |
-| 1 px dashed `--ink-4`, sans inside, spectacles | Delu's suggestion, not yours yet (the mark of a proposed relation, §11) | The suggested title |
+| 1 px dashed `--ink-4`, sans inside, Delu mark | Delu's suggestion, not yours yet (the mark of a proposed relation, §11) | The suggested title |
 
-**The title Delu suggests.** A new note needs a title, and Delu may propose one. The Title field holds your own first words in sans 14/650, and that is what "Create note" writes if you do nothing. Under it sits "Delu suggests", in the AI's sans with the dashed `--ink-4` outline and the spectacles. "Use it" (A) moves the suggestion into the field, where it is yours and can be edited; the row then says so and offers Undo. It is never applied by itself, and the body of the note is always what you said. This is the same contract as confirming a relation: Delu proposes, your tap adopts.
+**The title Delu suggests.** A new note needs a title, and Delu may propose one. The Title field holds your own first words in sans 14/650, and that is what "Create note" writes if you do nothing. Under it sits "Delu suggests", in the AI's sans with the dashed `--ink-4` outline and the Delu mark. "Use it" (A) moves the suggestion into the field, where it is yours and can be edited; the row then says so and offers Undo. It is never applied by itself, and the body of the note is always what you said. This is the same contract as confirming a relation: Delu proposes, your tap adopts.
 
 - Do: show the suggestion as a second row, so there is always a title that is yours.
 - Do: keep the row's height while Delu is thinking, and when it has nothing to offer.

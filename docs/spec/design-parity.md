@@ -25,7 +25,7 @@ What the 0.38% is (light): the status bar path text and the sidebar footer (web-
 | Writing | Block hover + and grip, Alt+Up / Alt+Down | fixed |
 | Writing | Margin cards: selected card, "2 of 4", "You" note, contradiction quote with "Flat hunt — shortlist · 14 Mar" | fixed |
 | Dark | Colours, cards, chips | fixed (0.34% real) |
-| Settings | Sidebar: dots, "Settings" label, 28 px rows, active row, glasses icon | fixed |
+| Settings | Sidebar: dots, "Settings" label, 28 px rows, active row, Delu mark icon | fixed |
 | Settings | Page body (providers, key row) | owned by the settings screen, see its section below |
 
 ## Remaining differences and reasons
