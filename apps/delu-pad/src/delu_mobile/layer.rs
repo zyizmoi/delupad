@@ -189,6 +189,7 @@ pub(crate) fn bar_item(
     item: BarItem,
     press: &Rc<dyn Fn(BarItem, &mut Window, &mut App)>,
     n: usize,
+    tight: bool,
 ) -> AnyElement {
     let p = press.clone();
     let mut d = div()
@@ -205,7 +206,7 @@ pub(crate) fn bar_item(
     let ico = |name: &str| crate::design::icon(name, 18., delu::color(Token::Ink));
     d = match item {
         BarItem::Highlight => d
-            .px(px(11.))
+            .px(px(if tight { 10. } else { 11. }))
             .child(
                 div()
                     .size(px(24.))
@@ -220,29 +221,33 @@ pub(crate) fn bar_item(
                         delu::color(Token::HlInk),
                     )),
             )
-            .child("Highlight"),
+            .children((!tight).then_some("Highlight")),
         BarItem::Note => d.px(px(11.)).child(ico("note-bubble")).child("Note"),
         BarItem::Copy => d.px(px(11.)).child("Copy"),
         BarItem::Cut => d.px(px(11.)).child("Cut"),
         BarItem::Paste => d.px(px(11.)).child("Paste"),
         BarItem::Bold => d
-            .w(px(44.))
+            .w(px(if tight { selection::TIGHT_ICON_W } else { 44. }))
             .font_weight(gpui::FontWeight::BOLD)
             .text_size(px(17.))
             .child("B"),
         BarItem::Italic => d
-            .w(px(44.))
+            .w(px(if tight { selection::TIGHT_ICON_W } else { 44. }))
             .font_family(crate::theme::PROSE_FONT)
             .italic()
             .text_size(px(19.))
             .child("I"),
         BarItem::Link => d
-            .w(px(44.))
+            .w(px(if tight { selection::TIGHT_ICON_W } else { 44. }))
             .font_family(crate::theme::MONO_FONT)
             .text_size(px(14.))
             .child("[["),
-        BarItem::More => d.w(px(44.)).child(ico("ellipsis")),
-        BarItem::Back => d.w(px(44.)).child(ico("chevron-left")),
+        BarItem::More => d
+            .w(px(if tight { selection::TIGHT_ICON_W } else { 44. }))
+            .child(ico("ellipsis")),
+        BarItem::Back => d
+            .w(px(if tight { selection::TIGHT_ICON_W } else { 44. }))
+            .child(ico("chevron-left")),
     };
     d.into_any_element()
 }
@@ -280,7 +285,7 @@ pub(crate) fn bar_items(
         .iter()
         .enumerate()
         .map(|(n, s)| match s {
-            BarSlot::Item(i) => bar_item(*i, &press, n),
+            BarSlot::Item(i) => bar_item(*i, &press, n, false),
             BarSlot::Sep => div()
                 .flex_none()
                 .w(px(1.))
@@ -457,7 +462,7 @@ impl Render for TouchLayer {
                 .children(handle(k.1, ex, ey, elh, "he"));
             let compact = env.size_class() == super::SizeClass::Compact;
             let slots = selection::bar_slots(compact, self.more);
-            let w = selection::bar_width(&slots);
+            let (w, tight) = selection::fit(&slots, vw);
             let mid = if (sy - ey).abs() < 1. {
                 (sx + ex) / 2.
             } else {
@@ -478,7 +483,7 @@ impl Render for TouchLayer {
                     t.update(cx, |l, cx| l.bar_press(i, window, cx));
                 });
             let items = slots.iter().enumerate().map(|(n, s)| match s {
-                BarSlot::Item(i) => bar_item(*i, &press, n),
+                BarSlot::Item(i) => bar_item(*i, &press, n, tight),
                 BarSlot::Sep => div()
                     .flex_none()
                     .w(px(1.))

@@ -260,6 +260,7 @@ impl Editor {
         // phones and tablets (design-notes 11.2): the page anatomy of the layout, in the pane
         {
             let layout = crate::delu_mobile::metrics::current();
+            crate::delu_mobile::metrics::set_margin_w(crate::delu_reader::state::MARGIN_W);
             if let Some(c) = crate::delu_mobile::metrics::columns(
                 layout,
                 o,
@@ -267,6 +268,11 @@ impl Editor {
             ) {
                 (self.layout.ml, self.layout.content, self.layout.mr) =
                     (c.text_x, c.text_w, (o - c.text_x - c.text_w).max(0.));
+                if crate::delu_mobile::metrics::current_shape()
+                    == crate::delu_mobile::metrics::MarginShape::Column
+                {
+                    crate::delu_mobile::metrics::set_margin_w(c.margin_w);
+                }
             }
         }
         self.margin

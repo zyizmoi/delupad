@@ -434,6 +434,10 @@ impl Workspace {
             .flex()
             .flex_col()
             .bg(c(Token::Paper2))
+            .children((super::pane_top() > 0.).then(|| {
+                use crate::ui::TitleBarExt;
+                div().h(px(super::pane_top())).flex_none().title_bar()
+            }))
             .child(head)
             .child(search)
             .child(
@@ -628,7 +632,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .bg(c(Token::Paper2))
-            .pt(px(env.safe.top))
+            .pt(px(env.safe.top + super::pane_top()))
             .border_r_1()
             .border_color(c(Token::Rule))
             .child(vault)
@@ -729,7 +733,8 @@ impl Workspace {
             .flex_none()
             .flex()
             .items_center()
-            .px(px(4.))
+            .pl(px(4. + super::bar_left()))
+            .pr(px(4.))
             .text_size(px(15.5))
             .text_color(ink2)
             .child(
@@ -843,6 +848,7 @@ impl Workspace {
             &kinds,
             reading,
             safe,
+            super::env(cx).size.0,
             self.shell.check_hop(window),
             actions,
         )
