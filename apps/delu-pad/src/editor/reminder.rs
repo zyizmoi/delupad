@@ -374,7 +374,15 @@ impl RmUi {
                 cx.background_executor()
                     .timer(Duration::from_secs(30))
                     .await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                // the countdown labels live in the panel: a closed panel has nothing to redraw
+                if this
+                    .update(cx, |e, cx| {
+                        if e.rm.panel.is_some() {
+                            cx.notify()
+                        }
+                    })
+                    .is_err()
+                {
                     break;
                 }
             }

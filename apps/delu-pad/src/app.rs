@@ -574,6 +574,16 @@ pub struct Workspace {
     pub(crate) chrome_epoch: u32,
     /// The traffic lights have been put on the header row's middle after the window showed.
     lights_placed: bool,
+    /// The cached region views (sidebar, top bar, status bar), made when first drawn.
+    pub(crate) shell_views: crate::shell::Views,
+    /// The open note's word count, kept per (note, entries generation): not counted every frame.
+    pub(crate) words_memo: std::cell::RefCell<(String, u64, usize)>,
+    /// The entries generation the reminder wake-up was last planned for.
+    reminders_gen: u64,
+    /// When reminders were last looked at (ms); the next look covers from here.
+    reminders_from: i64,
+    /// The one timer, at the next reminder's due time.
+    reminders_wake: Option<Task<()>>,
     /// The window width before that widening, until the window takes the new size.
     widen_from: Option<f32>,
     /// The keyboard's height last frame (iOS): when it grows, the caret is scrolled back into view.
@@ -766,7 +776,7 @@ fn notify_system(cx: &App, tag: String, title: &str, body: &str) {
 
 impl Workspace {
     /// The desktop top bar of a document (the focus strip replaces it in focus mode).
-    fn desk_top_bar(
+    pub(crate) fn desk_top_bar(
         &self,
         layout: crate::delu_mobile::Layout,
         window: &mut Window,
@@ -950,6 +960,7 @@ impl Workspace {
             cx.observe_window_activation(window, |this, window, cx| {
                 let _s = crate::devtools::span("activate");
                 if window.is_window_active() {
+                    this.look_at_reminders(cx);
                     if let Some(id) = &this.current {
                         crate::quick_note::used(id, cx);
                     }
@@ -1156,28 +1167,7 @@ impl Workspace {
             }
         })
         .detach();
-        // 日期提醒: post what fell due since the last look (not what was
-        // missed while the app was closed).
-        cx.spawn(async |this, cx| {
-            let mut last = crate::time::now_ms() as i64;
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_secs(15))
-                    .await;
-                let now = crate::time::now_ms() as i64;
-                if this
-                    .update(cx, |w, cx| {
-                        let _s = crate::devtools::span("reminders");
-                        w.check_reminders(last, now, cx)
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-                last = now;
-            }
-        })
-        .detach();
+        // 日期提醒: one wake-up at the next due time (`sync_reminders`), not a look every 15 s.
         let settings = store.settings();
         let (sidebar_open, sidebar_width) = if quick {
             crate::quick_note::new_window_sidebar(
@@ -1223,6 +1213,11 @@ impl Workspace {
             sidebar_epoch: 0,
             chrome_epoch: 0,
             lights_placed: false,
+            shell_views: Default::default(),
+            words_memo: Default::default(),
+            reminders_gen: u64::MAX,
+            reminders_from: crate::time::now_ms() as i64,
+            reminders_wake: None,
             widen_from: None,
             keyboard_inset: 0.,
             sidebar_auto_hidden: false,
@@ -2722,6 +2717,49 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Plans the reminder wake-up again when the entries changed since it was planned: a timer
+    /// at the next saved reminder's time, nothing when none is ahead. The open note's unsaved
+    /// reminders are read when the timer fires and join the plan once saved. Cheap when the
+    /// entries are as they were (one comparison), so the root render calls it.
+    pub(crate) fn sync_reminders(&mut self, cx: &mut Context<Self>) {
+        let generation = self.entries.generation();
+        if generation == self.reminders_gen {
+            return;
+        }
+        self.reminders_gen = generation;
+        self.plan_reminders(cx);
+    }
+
+    fn plan_reminders(&mut self, cx: &mut Context<Self>) {
+        let from = self.reminders_from;
+        let next = self
+            .entries
+            .iter()
+            .flat_map(|e| e.reminders.iter())
+            .filter(|r| r.should_notify && r.notify > from)
+            .map(|r| r.notify)
+            .min();
+        self.reminders_wake = next.map(|at| {
+            let wait =
+                Duration::from_millis((at - crate::time::now_ms() as i64).max(0) as u64 + 50);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |w, cx| w.look_at_reminders(cx));
+            })
+        });
+    }
+
+    /// Posts what fell due since the last look (not what was missed while the app was closed),
+    /// then plans the next wake-up. Also run when the window comes forward: a timer does not
+    /// count the time the machine slept.
+    pub(crate) fn look_at_reminders(&mut self, cx: &mut Context<Self>) {
+        let _s = crate::devtools::span("reminders");
+        let (from, now) = (self.reminders_from, crate::time::now_ms() as i64);
+        self.reminders_from = now;
+        self.check_reminders(from, now, cx);
+        self.plan_reminders(cx);
+    }
+
     fn check_reminders(&mut self, from: i64, to: i64, cx: &mut Context<Self>) {
         // The open document's reminders are read live (unsaved edits too).
         let open = self
@@ -3625,6 +3663,7 @@ impl Workspace {
         }
         crate::design::menu::set_viewport(window);
         self.sync_note_rows();
+        self.sync_reminders(cx);
         // The menu bar is the front window's: a Markdown file's 插入 / 格式 leave out what it can't hold.
         if window.is_window_active() {
             let markdown =
@@ -3748,7 +3787,8 @@ impl Workspace {
             _ if sb_on => Some(if settings_view {
                 self.render_settings_sidebar(window, cx)
             } else {
-                crate::hot::call(|| self.render_delu_sidebar(window, cx))
+                let width = self.sidebar_w(window);
+                self.cached_sidebar(width, cx)
             }),
             _ => None,
         };
@@ -3839,6 +3879,11 @@ impl Workspace {
         } else {
             None
         };
+        // the cached regions are made before the elements that borrow `self` for the bars' fades
+        let mut top_cached = (self.view == View::Doc && !self.focus_mode.on() && !compact)
+            .then(|| self.cached_top_bar(layout, cx));
+        let mut status_cached = (self.view == View::Doc && !compact)
+            .then(|| self.cached_status_bar(if touch { mobile_env.safe.bottom } else { 0. }, cx));
         let main = match self.view {
             View::Doc => div()
                 .flex_1()
@@ -3875,7 +3920,9 @@ impl Workspace {
                             } else if compact {
                                 self.phone_top_bar(cx).into_any_element()
                             } else {
-                                self.desk_top_bar(layout, window, cx)
+                                top_cached
+                                    .take()
+                                    .unwrap_or_else(|| self.desk_top_bar(layout, window, cx))
                             },
                         ))
                         .children(ghost)
@@ -3895,7 +3942,11 @@ impl Workspace {
                                 .h_full()
                                 // a note that was just opened fades up from a third seen over 160 ms; it takes keys at once
                                 .children(self.editor.clone().map(|e| {
-                                    crate::design::motion::arrive(("note-arrive", e.entity_id()), e)
+                                    // cached: the caret's blink and the keys notify the editor alone
+                                    let id = e.entity_id();
+                                    let e = AnyView::from(e)
+                                        .cached(StyleRefinement::default().size_full());
+                                    crate::design::motion::arrive(("note-arrive", id), e)
                                         .over(crate::design::motion::SHORT)
                                         .seen(0.35)
                                 }))
@@ -3922,8 +3973,9 @@ impl Workspace {
                 } else {
                     self.chrome_fade(
                         "chrome-status",
-                        self.delu_status_bar(if touch { mobile_env.safe.bottom } else { 0. })
-                            .into_any_element(),
+                        status_cached
+                            .take()
+                            .unwrap_or_else(|| div().into_any_element()),
                     )
                 })
                 .into_any_element(),
