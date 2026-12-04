@@ -33,6 +33,9 @@ pub(crate) fn bind_keys(cx: &mut gpui::App) {
     ]);
 }
 pub(crate) mod bridge;
+pub(crate) mod env;
+pub(crate) mod runtime;
+pub(crate) mod provider;
 #[cfg(target_family = "wasm")]
 pub(crate) mod debug;
 #[cfg(target_family = "wasm")]

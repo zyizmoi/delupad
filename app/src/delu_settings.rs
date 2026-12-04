@@ -24,8 +24,10 @@ use crate::ui::TitleBarExt;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Provider {
-    /// Anthropic's API.
+    /// No model at all: a canned reader that makes no network call. The default.
     #[default]
+    Mock,
+    /// Anthropic's API.
     Anthropic,
     /// OpenAI's API, with a key.
     OpenAi,
@@ -43,6 +45,9 @@ pub enum Provider {
     Ollama,
     /// A local LM Studio server.
     LmStudio,
+    /// Development only: the fake server of scripts/fake-llm-server.py on loopback. Listed only
+    /// when the debug flag is on (see [`dev_options`]).
+    LocalFake,
 }
 
 /// How a provider is reached.
@@ -54,6 +59,8 @@ pub enum Auth {
     SignIn,
     /// A server on this machine; no key.
     Local,
+    /// Nothing to connect (the mock, the dev fake server).
+    None,
 }
 
 /// Where a provider can run.
@@ -65,8 +72,9 @@ pub enum Where {
     DesktopAndAndroid,
 }
 
-/// What a provider can do. This is the one place the list of capabilities lives; it is meant to be
-/// replaced by the provider capability list in `delu-ai` when the harness lands.
+/// What the settings page needs to know about a provider. It is read off `delu-ai`'s own
+/// capability table ([`delu_ai::Capabilities`]), the one source of truth; only the mock and the dev
+/// server, which are not providers there, are described here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Caps {
     /// How the user connects.
@@ -79,7 +87,8 @@ pub struct Caps {
 
 impl Provider {
     /// Every provider, in list order.
-    pub const ALL: [Provider; 9] = [
+    pub const ALL: [Provider; 11] = [
+        Provider::Mock,
         Provider::Anthropic,
         Provider::OpenAi,
         Provider::ChatGpt,
@@ -89,12 +98,14 @@ impl Provider {
         Provider::VercelGateway,
         Provider::Ollama,
         Provider::LmStudio,
+        Provider::LocalFake,
     ];
 
     /// The name in the list.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
+            Provider::Mock => "Mock",
             Provider::Anthropic => "Anthropic",
             Provider::OpenAi => "OpenAI",
             Provider::ChatGpt => "ChatGPT subscription",
@@ -104,6 +115,7 @@ impl Provider {
             Provider::VercelGateway => "Vercel AI Gateway",
             Provider::Ollama => "Ollama",
             Provider::LmStudio => "LM Studio",
+            Provider::LocalFake => "Local fake server (dev)",
         }
     }
 
@@ -111,6 +123,7 @@ impl Provider {
     #[must_use]
     pub fn tile(self) -> &'static str {
         match self {
+            Provider::Mock => "M",
             Provider::Anthropic => "A",
             Provider::OpenAi => "O",
             Provider::ChatGpt => "C",
@@ -120,34 +133,45 @@ impl Provider {
             Provider::VercelGateway => "V",
             Provider::Ollama => "L",
             Provider::LmStudio => "S",
+            Provider::LocalFake => "F",
         }
     }
 
-    /// What this provider can do.
+    /// The `delu-ai` backend behind this entry; `None` for the mock and the dev server.
+    #[must_use]
+    pub fn kind(self) -> Option<delu_ai::ProviderKind> {
+        use delu_ai::ProviderKind as K;
+        Some(match self {
+            Provider::Mock | Provider::LocalFake => return None,
+            Provider::Anthropic => K::Anthropic,
+            Provider::OpenAi => K::OpenAi,
+            Provider::ChatGpt => K::OpenAiChatGpt,
+            Provider::Google => K::Google,
+            Provider::OpenRouter => K::OpenRouter,
+            Provider::OpenCodeGo => K::OpenCodeGo,
+            Provider::VercelGateway => K::VercelAiGateway,
+            Provider::Ollama => K::Ollama,
+            Provider::LmStudio => K::LmStudio,
+        })
+    }
+
+    /// What this provider can do, from `delu-ai`'s capability table.
     #[must_use]
     pub fn caps(self) -> Caps {
-        const TERMS: &str = "Opt-in: OpenCode Go sends your drafts through a third-party service under its own terms. Read them before you turn this on.";
-        match self {
-            Provider::ChatGpt => Caps {
-                auth: Auth::SignIn,
-                runs: Where::DesktopAndAndroid,
-                opt_in: None,
+        use delu_ai::{AuthMethod, WebSupport};
+        let Some(kind) = self.kind() else {
+            return Caps { auth: Auth::None, runs: Where::Everywhere, opt_in: None };
+        };
+        let c = kind.capabilities();
+        Caps {
+            auth: match c.auth {
+                AuthMethod::ApiKey => Auth::ApiKey,
+                AuthMethod::ChatGptOAuth => Auth::SignIn,
+                _ => Auth::Local,
             },
-            Provider::OpenCodeGo => Caps {
-                auth: Auth::ApiKey,
-                runs: Where::Everywhere,
-                opt_in: Some(TERMS),
-            },
-            Provider::Ollama | Provider::LmStudio => Caps {
-                auth: Auth::Local,
-                runs: Where::Everywhere,
-                opt_in: None,
-            },
-            _ => Caps {
-                auth: Auth::ApiKey,
-                runs: Where::Everywhere,
-                opt_in: None,
-            },
+            // A browser cannot run what is blocked there, or what has not been checked yet.
+            runs: if matches!(c.web, WebSupport::No | WebSupport::Unknown) { Where::DesktopAndAndroid } else { Where::Everywhere },
+            opt_in: c.warning,
         }
     }
 
@@ -157,9 +181,10 @@ impl Provider {
         self.caps().runs == Where::Everywhere || !cfg!(target_family = "wasm")
     }
 
-    /// The providers this build lists: the ones that cannot run here are hidden.
-    pub fn listed() -> impl Iterator<Item = Provider> {
-        Provider::ALL.into_iter().filter(|p| p.available())
+    /// The providers this build lists: the ones that cannot run here are hidden, and the dev
+    /// fake server is hidden unless `dev` (see [`dev_options`]).
+    pub fn listed(dev: bool) -> impl Iterator<Item = Provider> {
+        Provider::ALL.into_iter().filter(move |p| p.available() && (dev || *p != Provider::LocalFake))
     }
 
     /// Local servers need no key.
@@ -177,26 +202,21 @@ impl Provider {
         }
     }
 
-    /// The models the mock lists for this provider (the first is the default).
+    /// The models this provider lists (the first is the default). The ids are the ones the bundled
+    /// price table knows, so the daily cap counts real cost.
     #[must_use]
     pub fn models(self) -> &'static [&'static str] {
         match self {
-            Provider::Anthropic => &["claude-sonnet-4-5", "claude-opus-4-5", "claude-haiku-4-5"],
-            Provider::OpenAi | Provider::ChatGpt => &["gpt-5", "gpt-5-mini"],
-            Provider::Google => &["gemini-2.5-pro", "gemini-2.5-flash"],
-            Provider::OpenRouter => &[
-                "anthropic/claude-sonnet-4.5",
-                "openai/gpt-5",
-                "google/gemini-2.5-pro",
-            ],
+            Provider::Mock => &["mock"],
+            Provider::Anthropic => &["claude-haiku-5-5", "claude-sonnet-5-5"],
+            Provider::OpenAi | Provider::ChatGpt => &["gpt-6.1-terra"],
+            Provider::Google => &["gemini-3.8-flash"],
+            Provider::OpenRouter => &["anthropic/claude-haiku-5.5", "openai/gpt-6.1-terra"],
             Provider::OpenCodeGo => &[],
-            Provider::VercelGateway => &[
-                "anthropic/claude-sonnet-4.5",
-                "openai/gpt-5",
-                "google/gemini-2.5-flash",
-            ],
+            Provider::VercelGateway => &["anthropic/claude-haiku-5.5", "openai/gpt-6.1-terra"],
             Provider::Ollama => &["llama3.1:8b", "qwen2.5:7b", "mistral:7b"],
             Provider::LmStudio => &[],
+            Provider::LocalFake => &["fake-anthropic", "fake-openai-compatible"],
         }
     }
 
@@ -264,18 +284,31 @@ pub struct ReaderPrefs {
     pub kinds: [bool; 5],
     /// The user accepted the OpenCode Go terms warning.
     pub opencode_terms: bool,
+    /// The most the reader may spend in a day, in cents. Automatic runs stop at it; Check me never does.
+    pub daily_cap_cents: u32,
+    /// Development options (the local fake provider). Set by hand in the settings file; the web
+    /// build uses `?debug` in the address instead.
+    pub dev: bool,
+    /// The day (days since the epoch) the saved spending is for.
+    pub spent_day: u64,
+    /// Micro-dollars spent that day, saved so a restart does not reset the day's cap.
+    pub spent_micro: u64,
 }
 
 impl Default for ReaderPrefs {
     fn default() -> Self {
         ReaderPrefs {
-            provider: Provider::Anthropic,
+            provider: Provider::Mock,
             model: String::new(),
             cadence: Cadence::Paragraph,
             battery_on_ask: true,
             max_notes: 3,
             kinds: [true; 5],
             opencode_terms: false,
+            daily_cap_cents: 100,
+            dev: false,
+            spent_day: 0,
+            spent_micro: 0,
         }
     }
 }
@@ -324,6 +357,12 @@ impl ReaderPrefs {
         }
     }
 
+    /// Moves the daily dollar cap by `steps` of 25 cents, between 0 and 50 dollars.
+    pub fn step_daily_cap(&mut self, steps: i32) {
+        let cents = i64::from(self.daily_cap_cents) + i64::from(steps) * 25;
+        self.daily_cap_cents = u32::try_from(cents.clamp(0, 5_000)).unwrap_or(100);
+    }
+
     /// Adds or takes off a step of the cap, kept within 1 and [`MAX_NOTES`].
     pub fn step_max(&mut self, delta: i8) {
         self.max_notes = self
@@ -331,6 +370,90 @@ impl ReaderPrefs {
             .saturating_add_signed(delta)
             .clamp(1, MAX_NOTES);
     }
+}
+
+/// True when the development options (the local fake provider) are on: `?debug` in the page address
+/// on the web, the `dev` setting on desktop. Never an environment variable.
+#[must_use]
+pub fn dev_options(prefs: &ReaderPrefs) -> bool {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = prefs;
+        web_sys::window().and_then(|w| w.location().search().ok()).is_some_and(|q| q.trim_start_matches('?').split('&').any(|kv| kv == "debug" || (kv.starts_with("debug=") && kv != "debug=0")))
+    }
+    #[cfg(not(target_family = "wasm"))]
+    { prefs.dev }
+}
+
+/// Where the keys live: the OS keychain on desktop, memory for the session on the web (or on a
+/// desktop whose keychain cannot be opened; the settings page says which).
+#[derive(Clone)]
+pub(crate) enum Secrets {
+    /// Session only.
+    Memory(MemorySecretStore),
+    /// The OS keychain.
+    #[cfg(not(target_family = "wasm"))]
+    Native(std::sync::Arc<delu_native::NativeSecretStore>),
+}
+
+impl Secrets {
+    /// Opens the store for this platform.
+    pub(crate) fn open() -> Self {
+        #[cfg(not(target_family = "wasm"))]
+        if let Ok(s) = delu_native::NativeSecretStore::open("pad.delu.reader", None) {
+            return Secrets::Native(std::sync::Arc::new(s));
+        }
+        Secrets::Memory(MemorySecretStore::new())
+    }
+
+    /// True when keys outlive the session.
+    pub(crate) fn persistent(&self) -> bool {
+        !matches!(self, Secrets::Memory(_))
+    }
+}
+
+impl SecretStore for Secrets {
+    fn get<'a>(&'a self, key: &'a str) -> delu_ports::PortFuture<'a, Result<Option<SecretValue>, delu_ports::PortError>> {
+        match self {
+            Secrets::Memory(s) => s.get(key),
+            #[cfg(not(target_family = "wasm"))]
+            Secrets::Native(s) => s.get(key),
+        }
+    }
+    fn set<'a>(&'a self, key: &'a str, value: SecretValue) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
+        match self {
+            Secrets::Memory(s) => s.set(key, value),
+            #[cfg(not(target_family = "wasm"))]
+            Secrets::Native(s) => s.set(key, value),
+        }
+    }
+    fn delete<'a>(&'a self, key: &'a str) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
+        match self {
+            Secrets::Memory(s) => s.delete(key),
+            #[cfg(not(target_family = "wasm"))]
+            Secrets::Native(s) => s.delete(key),
+        }
+    }
+}
+
+struct SharedSecrets(Secrets);
+impl Global for SharedSecrets {}
+
+/// The one secret store of the app, opened on first use.
+pub(crate) fn secrets(cx: &mut App) -> Secrets {
+    if !cx.has_global::<SharedSecrets>() {
+        cx.set_global(SharedSecrets(Secrets::open()));
+    }
+    cx.global::<SharedSecrets>().0.clone()
+}
+
+/// What the reader should run on now: the saved provider and model, and its key from the store.
+/// The store is not touched for providers that need no key (the mock, local servers).
+pub(crate) fn reader_choice(cx: &mut App) -> crate::delu_reader::provider::Choice {
+    let prefs = crate::settings::prefs().reader;
+    let p = prefs.provider;
+    let key = (p.caps().auth == Auth::ApiKey).then(|| key_of(&secrets(cx), p)).flatten();
+    crate::delu_reader::provider::Choice { provider: p, model: prefs.model().to_owned(), key }
 }
 
 /// A key shown as the field shows it: the first seven characters, dots, the last four.
@@ -362,7 +485,7 @@ enum Test {
 
 /// The settings page's state that is not saved: the key store, the key field, the open menu.
 pub(crate) struct ReaderUi {
-    secrets: MemorySecretStore,
+    secrets: Secrets,
     field: Entity<TextField>,
     editing: bool,
     test: Option<Test>,
@@ -380,14 +503,14 @@ fn ink(t: Token) -> Hsla {
     delu::color(t)
 }
 
-fn has_key(secrets: &MemorySecretStore, p: Provider) -> bool {
+fn has_key<S: SecretStore>(secrets: &S, p: Provider) -> bool {
     crate::delu_reader::bridge::drive(secrets.get(&p.secret_key()))
         .and_then(Result::ok)
         .flatten()
         .is_some()
 }
 
-fn key_of(secrets: &MemorySecretStore, p: Provider) -> Option<String> {
+fn key_of<S: SecretStore>(secrets: &S, p: Provider) -> Option<String> {
     crate::delu_reader::bridge::drive(secrets.get(&p.secret_key()))
         .and_then(Result::ok)
         .flatten()
@@ -395,7 +518,7 @@ fn key_of(secrets: &MemorySecretStore, p: Provider) -> Option<String> {
 }
 
 /// Stores or clears the key for `p`.
-fn put_key(secrets: &MemorySecretStore, p: Provider, key: &str) {
+fn put_key<S: SecretStore>(secrets: &S, p: Provider, key: &str) {
     if key.is_empty() {
         let _ = crate::delu_reader::bridge::drive(secrets.delete(&p.secret_key()));
     } else {
@@ -409,7 +532,7 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
     if cx.has_global::<ReaderUi>() {
         return;
     }
-    let secrets = MemorySecretStore::new();
+    let secrets = self::secrets(cx);
     let field = cx.new(|cx| {
         let mut f = TextField::new("Paste your key", cx);
         f.mono = true;
@@ -452,6 +575,10 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
 }
 
 // ---- small parts
+
+fn step_button(id: &'static str, text: &'static str) -> Stateful<Div> {
+    div().id(id).w(px(28.)).h(px(26.)).flex().items_center().justify_center().text_color(ink(Token::Ink2)).cursor_pointer().child(text)
+}
 
 pub(crate) fn kbd(text: &'static str) -> Div {
     div()
@@ -694,7 +821,7 @@ impl Workspace {
             .w(px(300.))
             .flex_none()
             .child(label("Provider").mb(px(8.)))
-            .child(div().flex().flex_col().gap(px(2.)).children(Provider::listed().map(|q| self.provider_row(q, &prefs, &secrets, &tested, signed_in, cx))))
+            .child(div().flex().flex_col().gap(px(2.)).children(Provider::listed(dev_options(&prefs)).map(|q| self.provider_row(q, &prefs, &secrets, &tested, signed_in, cx))))
             .child(
                 div()
                     .mt(px(18.))
@@ -707,7 +834,11 @@ impl Workspace {
                     .line_height(px(18.))
                     .text_color(ink(Token::Ink2))
                     .child(div().flex_none().mt(px(1.)).child(glyph("lock", 16., ink(Token::Ink3))))
-                    .child(div().flex_1().min_w_0().child("Your key is held in memory for this session only and is never written to your notes folder. Drafts will go straight to the provider you pick (this build calls a mock). Local models send nothing anywhere.")),
+                    .child(div().flex_1().min_w_0().child(if cx.has_global::<SharedSecrets>() && cx.global::<SharedSecrets>().0.persistent() {
+                        "Your key lives in the system keychain, never in your notes folder. Drafts go straight to the provider you pick; Mock and local models send nothing anywhere."
+                    } else {
+                        "Your key is held in memory for this session only and is never written to your notes folder. Drafts go straight to the provider you pick; Mock and local models send nothing anywhere."
+                    })),
             );
 
         let right = div()
@@ -745,7 +876,7 @@ impl Workspace {
         &self,
         q: Provider,
         prefs: &ReaderPrefs,
-        secrets: &MemorySecretStore,
+        secrets: &Secrets,
         tested: &[Provider],
         signed_in: bool,
         cx: &mut Context<Self>,
@@ -755,6 +886,8 @@ impl Workspace {
         let checked = tested.contains(&q);
         let first = q.models().first().copied().unwrap_or("");
         let sub: String = match q {
+            Provider::Mock => "Canned notes, no network".into(),
+            Provider::LocalFake => "Fake server on 127.0.0.1:8819".into(),
             Provider::Ollama => format!("Local \u{b7} {}", q.address()),
             Provider::LmStudio if checked => "Local \u{b7} not running".into(),
             Provider::LmStudio => format!("Local \u{b7} {}", q.address()),
@@ -792,6 +925,8 @@ impl Workspace {
                 .into_any_element()
         };
         let state: AnyElement = match q {
+            Provider::Mock => div().child("Default").into_any_element(),
+            Provider::LocalFake => div().child("Dev").into_any_element(),
             Provider::Ollama if checked => div()
                 .flex()
                 .items_center()
@@ -885,7 +1020,7 @@ impl Workspace {
         &self,
         p: Provider,
         prefs: &ReaderPrefs,
-        secrets: &MemorySecretStore,
+        secrets: &Secrets,
         editing: bool,
         test: Option<Test>,
         signed_in: bool,
@@ -896,6 +1031,7 @@ impl Workspace {
         let caps = p.caps();
         let title: String = match caps.auth {
             Auth::Local => format!("{} server", p.name()),
+            Auth::None => p.name().to_owned(),
             Auth::SignIn => p.name().to_owned(),
             Auth::ApiKey => format!("{} API key", p.name()),
         };
@@ -983,6 +1119,14 @@ impl Workspace {
                 .children(status(line))
                 .child(div().text_size(px(12.5)).text_color(ink(Token::Ink3)).child("Uses your ChatGPT plan, not an API key. Desktop and Android only; the web build cannot sign in."))
                 .into_any_element();
+        }
+        if caps.auth == Auth::None {
+            let note = if p == Provider::Mock {
+                "The mock reads with canned rules and makes no network call. Pick a provider and add its key to use a real model."
+            } else {
+                "Development only. Run scripts/fake-llm-server.py (port 8819); requests go through the real AI SDK bundle to it. The model picks the dialect: Anthropic or OpenAI-compatible."
+            };
+            return div().flex().flex_col().gap(px(8.)).child(label(title)).child(div().text_size(px(12.5)).line_height(px(18.)).text_color(ink(Token::Ink3)).child(note)).into_any_element();
         }
         let face = if p.is_local() {
             input_face("reader-key")
@@ -1263,6 +1407,8 @@ impl Workspace {
                     .child("+")
                     .on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.reader.step_max(1), cx))),
             );
+        let usage = self.reader.spend.summary(crate::delu_reader::clock::now_ms());
+        let note = (!crate::delu_reader::env::battery_known()).then_some("Battery status is not available here, so it counts as plugged in.");
         div()
             .flex()
             .flex_col()
@@ -1303,6 +1449,39 @@ impl Workspace {
                         ),
                     )
                     .child(stepper),
+            )
+            .child(
+                opt()
+                    .child(
+                        div().flex().items_baseline().child("Daily limit").child(
+                            div().ml(px(8.)).text_size(px(12.)).text_color(ink(Token::Ink3)).child("automatic reads stop here; Check me never does"),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .ml_auto()
+                            .flex()
+                            .items_center()
+                            .border_1()
+                            .border_color(ink(Token::Rule3))
+                            .rounded(px(6.))
+                            .bg(ink(Token::Raised))
+                            .font_family(theme::MONO_FONT)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(px(12.5))
+                            .child(step_button("reader-cap-less", "\u{2212}").on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.reader.step_daily_cap(-1), cx))))
+                            .child(div().min_w(px(52.)).text_center().child(format!("${}.{:02}", prefs.daily_cap_cents / 100, prefs.daily_cap_cents % 100)))
+                            .child(step_button("reader-cap-more", "+").on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.reader.step_daily_cap(1), cx)))),
+                    ),
+            )
+            .child(
+                div()
+                    .id("reader-usage")
+                    .text_size(px(12.))
+                    .line_height(px(17.))
+                    .text_color(ink(Token::Ink3))
+                    .child(usage)
+                    .when_some(note, |d, n| d.child(div().mt(px(2.)).child(n))),
             )
             .into_any_element()
     }
@@ -1390,8 +1569,9 @@ mod tests {
     #[test]
     fn defaults_match_the_mockup() {
         let p = ReaderPrefs::default();
-        assert_eq!(p.provider, Provider::Anthropic);
-        assert_eq!(p.model(), "claude-sonnet-4-5");
+        assert_eq!(p.provider, Provider::Mock, "the mock stays the default");
+        assert_eq!(p.model(), "mock");
+        assert_eq!(p.daily_cap_cents, 100);
         assert_eq!(p.cadence, Cadence::Paragraph);
         assert!(p.battery_on_ask);
         assert_eq!(p.max_notes, 3);
@@ -1409,18 +1589,19 @@ mod tests {
             (p.provider, p.cadence, p.max_notes),
             (Provider::OpenRouter, Cadence::OnAsk, 5)
         );
-        assert_eq!(p.model(), "anthropic/claude-sonnet-4.5");
+        assert_eq!(p.model(), "anthropic/claude-haiku-5.5");
     }
 
     #[test]
     fn a_model_of_another_provider_falls_back_to_the_first() {
         let mut p = ReaderPrefs {
-            model: "gpt-5".into(),
+            model: "gpt-6.1-terra".into(),
+            provider: Provider::Anthropic,
             ..ReaderPrefs::default()
         };
-        assert_eq!(p.model(), "claude-sonnet-4-5");
+        assert_eq!(p.model(), "claude-haiku-5-5");
         p.pick_provider(Provider::OpenAi);
-        assert_eq!(p.model(), "gpt-5");
+        assert_eq!(p.model(), "gpt-6.1-terra");
         p.pick_provider(Provider::LmStudio);
         assert_eq!(p.model(), "");
     }
@@ -1491,12 +1672,37 @@ mod tests {
                 && Provider::LmStudio.is_local()
                 && !Provider::OpenAi.is_local()
         );
-        // The web build hides what it cannot run; native lists all.
+        // The web build hides what delu-ai says a browser cannot reach; the dev server is hidden
+        // unless the debug flag is on.
         assert_eq!(
-            Provider::listed().count(),
-            if cfg!(target_family = "wasm") { 8 } else { 9 }
+            Provider::listed(false).count(),
+            if cfg!(target_family = "wasm") { 7 } else { 10 }
         );
-        assert!(Provider::listed().all(Provider::available));
+        assert_eq!(Provider::listed(true).count(), Provider::listed(false).count() + 1);
+        assert!(Provider::listed(true).all(Provider::available));
+        assert!(!Provider::listed(false).any(|p| p == Provider::LocalFake));
+    }
+
+    #[test]
+    fn caps_come_from_the_delu_ai_table() {
+        for p in Provider::ALL {
+            let Some(kind) = p.kind() else { continue };
+            let c = kind.capabilities();
+            assert_eq!(p.caps().opt_in, c.warning, "{p:?}");
+            assert_eq!(kind.available_on_web(), p.caps().runs == Where::Everywhere, "{p:?}");
+        }
+        assert_eq!(Provider::Mock.caps().auth, Auth::None);
+    }
+
+    #[test]
+    fn the_daily_cap_steps_in_quarters_within_bounds() {
+        let mut p = ReaderPrefs::default();
+        p.step_daily_cap(1);
+        assert_eq!(p.daily_cap_cents, 125);
+        p.step_daily_cap(-100);
+        assert_eq!(p.daily_cap_cents, 0);
+        p.step_daily_cap(1000);
+        assert_eq!(p.daily_cap_cents, 5_000);
     }
 
     #[test]

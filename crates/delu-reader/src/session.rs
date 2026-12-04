@@ -177,6 +177,13 @@ impl<L: LlmClient> ReaderSession<L> {
         Arc::clone(&self.llm)
     }
 
+    /// Switches the model client and the model every later run asks (the provider changed in
+    /// settings). A run already sent still finishes with the reply it gets.
+    pub fn set_llm(&mut self, llm: Arc<L>, model: ModelRef) {
+        self.llm = llm;
+        self.model = model;
+    }
+
     /// The model every run asks.
     pub fn model(&self) -> &ModelRef {
         &self.model
