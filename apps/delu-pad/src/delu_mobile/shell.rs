@@ -885,7 +885,11 @@ impl Workspace {
                                 .text_size(px(14.))
                                 .text_color(ink)
                                 .cursor_pointer()
-                                .child(icon("delu-mark", 18., ink))
+                                .child(icon(
+                                    crate::delu_face::mark(self.reader.troubled()),
+                                    18.,
+                                    ink,
+                                ))
                                 .child(count.to_string())
                                 .on_click(cx.listener(|w, _, _, cx| w.reader_toggle_margin(cx)))
                         }),
@@ -953,6 +957,7 @@ impl Workspace {
                 let _ = w5.update(cx, |w, cx| w.voice_mic_release(window, cx));
             }),
             listening: self.voice.listening(),
+            troubled: self.reader.troubled(),
         };
         phone_bottom_bar(
             count,

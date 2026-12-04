@@ -1077,6 +1077,8 @@ impl Workspace {
         let long_status = !touch || (!medium && !self.sidebar_open);
         let reading = self.reader.status == crate::delu_reader::state::Status::Reading;
         let status = self.reader.status_text();
+        // the worried mark while the status says that something Delu tried went wrong
+        let delu_mark = crate::delu_face::mark(self.reader.troubled());
         let status = if touch && !long_status {
             status
                 .split_once(" \u{b7} ")
@@ -1333,7 +1335,7 @@ impl Workspace {
                         .text_size(px(if touch { 13.5 } else { 12.5 }))
                         .text_color(ink3)
                         .whitespace_nowrap()
-                        .child(glyph("delu-mark", ink2))
+                        .child(glyph(delu_mark, ink2))
                         .children(counter.map(|n| {
                             div()
                                 .font_weight(FontWeight(600.))

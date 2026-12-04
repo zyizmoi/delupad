@@ -65,6 +65,8 @@ pub(crate) struct BottomBarActions {
     pub(crate) check: Rc<dyn Fn(&mut Window, &mut App)>,
     /// A voice note is being recorded: the mic is filled and shows the stop square.
     pub(crate) listening: bool,
+    /// The reader's status is a failure: the pill's Delu mark is the worried one.
+    pub(crate) troubled: bool,
 }
 
 /// The bar. `kinds` are the glyphs in the pill (one per distinct kind); `safe_bottom` the bottom inset.
@@ -79,6 +81,7 @@ pub(crate) fn phone_bottom_bar(
 ) -> impl IntoElement + use<> {
     let (s, n, c, sp, sp_up, listening) =
         (a.search, a.notes, a.check, a.speak, a.speak_up, a.listening);
+    let delu_mark = crate::delu_face::mark(a.troubled);
     let sp_up2 = sp_up.clone();
     let label = pill_text(count, reading);
     let shown = visible_tiles(width, label.chars().count(), glyphs.len());
@@ -143,11 +146,7 @@ pub(crate) fn phone_bottom_bar(
                 .whitespace_nowrap()
                 .cursor_pointer()
                 .on_click(move |_, w, cx| n(w, cx))
-                .child(crate::design::icon(
-                    "delu-mark",
-                    18.,
-                    delu::color(Token::Ink),
-                ))
+                .child(crate::design::icon(delu_mark, 18., delu::color(Token::Ink)))
                 .child(
                     div()
                         .min_w_0()

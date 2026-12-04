@@ -572,7 +572,7 @@ impl Workspace {
                 Err(e) => {
                     self.reader.bridge = None;
                     self.reader.read_only = false;
-                    self.reader.error = Some(e.friendly());
+                    self.reader_trouble(e.friendly(), cx);
                 }
             }
             self.reader.top = top;
@@ -581,7 +581,7 @@ impl Workspace {
         if let Some(b) = &mut self.reader.bridge
             && let Err(e) = b.sync_note(&path, &md)
         {
-            self.reader.error = Some(e.friendly());
+            self.reader_trouble(e.friendly(), cx);
         }
         self.reader.path = Some(path);
         self.reader.doc = self.current.clone();
@@ -864,7 +864,7 @@ impl Workspace {
                 self.reader_refresh(cx);
                 self.reader_evaluate(cx);
             }
-            Some(Err(e)) => self.reader.error = Some(e.friendly()),
+            Some(Err(e)) => self.reader_trouble(e.friendly(), cx),
             _ => {}
         }
     }
@@ -939,7 +939,8 @@ impl Workspace {
         };
         self.reader_sync_client(cx);
         if let Some(why) = self.reader.refusal.clone() {
-            self.reader.error = Some(why);
+            // the chosen model cannot run (no key, not signed in): Delu was asked and could not
+            self.reader_trouble(why, cx);
             cx.notify();
             return;
         }
@@ -949,8 +950,13 @@ impl Workspace {
                 self.reader.error = None;
                 self.reader_start(run, cx)
             }
-            Some(Err(e)) => {
+            // "not now" is said plainly; anything else is a failure, and Delu looks worried
+            Some(Err(e)) if e.is_not_now() => {
                 self.reader.error = Some(e.friendly());
+                cx.notify();
+            }
+            Some(Err(e)) => {
+                self.reader_trouble(e.friendly(), cx);
                 cx.notify();
             }
             None => {}
@@ -1109,6 +1115,14 @@ impl Workspace {
         true
     }
 
+    /// Something Delu tried went wrong: the status line says why with the worried mark beside it
+    /// (`State::troubled`), and the sidebar's Delu worries once (design/motion.md section 5).
+    fn reader_trouble(&mut self, why: String, cx: &mut Context<Self>) {
+        self.reader.failure = Some(why.clone());
+        self.reader.error = Some(why);
+        crate::delu_face::play(crate::delu_face::Moment::Worry, cx);
+    }
+
     /// The reply moved to a new phase (Delu's face follows: it thinks while the model does).
     fn reader_phase(&mut self, thinking: bool, writing: bool, cx: &mut Context<Self>) {
         if let Some(p) = &mut self.reader.progress {
@@ -1171,9 +1185,6 @@ impl Workspace {
         // A streamed run showed its notes (and Delu peeked) as they came.
         let streamed = self.reader.progress.take().is_some();
         self.reader.cancel = None;
-        if streamed {
-            crate::delu_face::play(crate::delu_face::Moment::Settle, cx);
-        }
         let notes_before = self.reader.cards.len();
         self.reader_log_call(task, model, ms, &result);
         // Whatever the run cost counts toward today's cap, even when its notes are discarded.
@@ -1185,11 +1196,19 @@ impl Workspace {
             }
             _ => None,
         };
+        let mut trouble = None;
         if let Some(b) = &mut self.reader.bridge {
             match b.finish(run, result) {
                 Ok(_) => self.reader.error = None,
-                Err(e) => self.reader.error = Some(e.friendly()),
+                Err(e) => trouble = Some(e.friendly()),
             }
+        }
+        // Delu's face: a run that failed ends in the worried look (which closes the thinking eyes
+        // too); one that came through, and had Delu thinking, just closes them.
+        match trouble {
+            Some(why) => self.reader_trouble(why, cx),
+            None if streamed => crate::delu_face::play(crate::delu_face::Moment::Settle, cx),
+            None => {}
         }
         self.graph_push_annotations(cx);
         if let Some((day, micro)) = spent {
@@ -1222,7 +1241,7 @@ impl Workspace {
             .find(|c| c.id == id)
             .map(|c| c.kind);
         if let Err(e) = b.act(&path, &ann, action) {
-            self.reader.error = Some(e.friendly());
+            self.reader_trouble(e.friendly(), cx);
             return;
         }
         crate::delu_face::play(
@@ -1327,7 +1346,7 @@ impl Workspace {
         let pending = match b.start_reply(&path, &AnnotationId::new(id), body) {
             Ok(p) => p,
             Err(e) => {
-                self.reader.error = Some(e.friendly());
+                self.reader_trouble(e.friendly(), cx);
                 self.reader_refresh(cx);
                 return;
             }
@@ -1369,11 +1388,18 @@ impl Workspace {
         if let (Ok(r), false) = (&result, self.reader.mock) {
             self.reader_spend(&model, &r.usage, cx);
         }
-        if let Some(b) = self.reader.bridge.as_ref() {
-            match b.finish_reply(pending, result) {
-                Ok(o) => self.reader.error = o.ai_error.map(|e| delu_reader::friendly_llm(&e)),
-                Err(e) => self.reader.error = Some(e.friendly()),
-            }
+        let reply = self
+            .reader
+            .bridge
+            .as_ref()
+            .map(|b| b.finish_reply(pending, result));
+        match reply {
+            Some(Ok(o)) => match o.ai_error {
+                Some(e) => self.reader_trouble(delu_reader::friendly_llm(&e), cx),
+                None => self.reader.error = None,
+            },
+            Some(Err(e)) => self.reader_trouble(e.friendly(), cx),
+            None => {}
         }
         self.reader_refresh(cx);
         self.reader_evaluate(cx);
@@ -1978,7 +2004,7 @@ impl Workspace {
                 self.reader_begin_edit(id.as_str(), "", window, cx);
             }
             Err(e) => {
-                self.reader.error = Some(e.friendly());
+                self.reader_trouble(e.friendly(), cx);
                 cx.notify();
             }
         }
@@ -2037,7 +2063,7 @@ impl Workspace {
                 b.edit(&path, &ann, &body)
             };
             if let Err(e) = r {
-                self.reader.error = Some(e.friendly());
+                self.reader_trouble(e.friendly(), cx);
             }
         }
         self.reader_refresh(cx);
@@ -2062,7 +2088,7 @@ impl Workspace {
             return;
         };
         if let Err(e) = b.remove(&path, &AnnotationId::new(id)) {
-            self.reader.error = Some(e.friendly());
+            self.reader_trouble(e.friendly(), cx);
         }
         if self.reader.editing.as_deref() == Some(id) {
             self.reader.editing = None;
@@ -2098,7 +2124,7 @@ impl Workspace {
             &text[..r.start],
             &text[r.end..],
         ) {
-            self.reader.error = Some(e.friendly());
+            self.reader_trouble(e.friendly(), cx);
         }
         self.reader_refresh(cx);
     }

@@ -3,7 +3,7 @@
 //! `?motion=reduced` picks the level. In the page, `window.deluMotion` has:
 //!
 //! - `freeze(ms)`: freeze every animation at `ms` since it began (negative: real time again);
-//! - `play(name)`: Delu does a moment (peek, hop, nod, sheepish, perk, flick, wiggle, nap, wake, blink);
+//! - `play(name)`: Delu does a moment (peek, hop, nod, sheepish, perk, flick, wiggle, nap, wake, blink, hello, worry);
 //! - `level("full" | "gentle" | "reduced")`.
 //!
 //! The commands wait in a queue that the web loop drains, so they run inside the app, not in JS.
