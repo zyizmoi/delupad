@@ -250,6 +250,38 @@ mod tests {
     }
 
     #[test]
+    fn a_pinned_band_wins_over_the_ranking() {
+        use delu_voice::{Band, ScoredOption, Signals, Suggestion, Target};
+        let opt = |t: Target| ScoredOption {
+            target: t,
+            p: 0.1,
+            signals: Signals::default(),
+            evidence: None,
+            title: String::new(),
+            folder: String::new(),
+        };
+        let mk = || Suggestion {
+            options: vec![
+                opt(Target::Inbox),
+                opt(Target::NewNote),
+                opt(Target::Note(delu_voice::NoteKey::new("a.md"))),
+            ],
+            band: Band::Sure,
+            with_model: false,
+        };
+        let mut s = mk();
+        force(&mut s, Say::New);
+        assert_eq!(
+            (s.band, &s.options[0].target),
+            (Band::NewTopic, &Target::NewNote)
+        );
+        let mut s = mk();
+        force(&mut s, Say::Likely);
+        assert_eq!(s.band, Band::Likely);
+        assert!(matches!(s.options[0].target, Target::Note(_)));
+    }
+
+    #[test]
     fn pins_parse() {
         assert_eq!(Say::parse("sure"), Some(Say::Sure));
         assert_eq!(Say::parse("x"), None);
