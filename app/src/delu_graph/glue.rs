@@ -1,0 +1,110 @@
+//! The workspace's side of the graph: what feeds the model (the open library, saves, the watcher, power,
+//! the embedder and the reader's provider) and the actions the UI calls. No UI here.
+
+use gpui::Context;
+
+use super::core::{ActionError, Confirmation};
+use super::model::{GraphEvent, LlmHandle};
+use crate::app::Workspace;
+use delu_graph::EdgeId;
+
+/// Names the local embedding model in the cache; a different model's vectors are never reused.
+pub(crate) const EMBED_ID: &str = "static-model-v1";
+
+impl Workspace {
+    /// A document was opened: make sure the graph is built for its library. Cheap when it is.
+    pub(crate) fn graph_open(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.reader.top.as_deref().and_then(|t| self.store.top_path(t)) else { return };
+        if self.graph_sub.is_none() {
+            self.graph_sub = Some(cx.subscribe(&self.graph, |w, _, ev: &GraphEvent, cx| w.graph_event(ev, cx)));
+        }
+        let (prefs, reader) = (crate::settings::prefs().graph, crate::settings::prefs().reader);
+        let sensed = self.reader_sense();
+        let embedder = self.graph_embedder();
+        let spend = self.reader.spend.clone();
+        self.graph.update(cx, |g, cx| {
+            g.set_prefs(prefs, cx);
+            g.set_env(sensed, cx);
+            g.set_embedder(embedder.map(|e| (e, EMBED_ID.to_owned())), cx);
+            g.set_battery_on_ask(reader.battery_on_ask, cx);
+            g.set_spend(spend, cx);
+            g.open_library(root, cx);
+        });
+    }
+
+    fn graph_event(&mut self, ev: &GraphEvent, cx: &mut Context<Self>) {
+        match ev {
+            // The same figure the reader keeps, so one restart restores both.
+            GraphEvent::Spend(day, micro) => {
+                let (day, micro) = (*day, *micro);
+                self.set_pref(|p| { p.reader.spent_day = day; p.reader.spent_micro = micro; }, cx);
+            }
+            GraphEvent::Changed | GraphEvent::NoteWritten(_) => {}
+        }
+    }
+
+    /// The reader's provider changed (or was built): relation checks use the same one.
+    pub(crate) fn graph_push_llm(&mut self, handle: LlmHandle, cx: &mut Context<Self>) {
+        let spend = self.reader.spend.clone();
+        let battery = crate::settings::prefs().reader.battery_on_ask;
+        self.graph.update(cx, |g, cx| g.set_llm(Some(handle), spend, battery, cx));
+    }
+
+    /// Focus, power or visibility changed.
+    pub(crate) fn graph_push_env(&mut self, cx: &mut Context<Self>) {
+        let sensed = self.reader_sense();
+        self.graph.update(cx, |g, cx| g.set_env(sensed, cx));
+    }
+
+    /// The embedding model appeared or went away.
+    pub(crate) fn graph_push_embedder(&mut self, cx: &mut Context<Self>) {
+        let embedder = self.graph_embedder();
+        self.graph.update(cx, |g, cx| g.set_embedder(embedder.map(|e| (e, EMBED_ID.to_owned())), cx));
+    }
+
+    /// The open note was saved to disk.
+    pub(crate) fn graph_saved(&mut self, cx: &mut Context<Self>) {
+        if let Some(p) = self.reader.path.clone() {
+            self.graph.update(cx, |g, cx| g.note_saved(p, cx));
+        }
+    }
+
+    /// The watcher saw these notes change (paths relative to the library).
+    pub(crate) fn graph_changed(&mut self, changed: Vec<String>, removed: Vec<String>, rescan: bool, cx: &mut Context<Self>) {
+        self.graph.update(cx, |g, cx| g.notes_changed(changed, removed, rescan, cx));
+    }
+
+    // ---- actions for the UI
+
+    /// The open note goes to disk first, so the write below never lands on older text than the editor holds.
+    fn graph_settle(&mut self, cx: &mut Context<Self>) -> Result<(), ActionError> {
+        if self.flush(cx) { Ok(()) } else { Err(ActionError("Couldn't save the note first.".into())) }
+    }
+
+    /// Confirm a proposed relation: the key goes into the frontmatter, the open editor reloads with the caret
+    /// kept. `from_note` is the note being viewed (it gets the key for relations without a direction).
+    pub(crate) fn graph_confirm(&mut self, edge: &EdgeId, from_note: Option<&str>, cx: &mut Context<Self>) -> Result<Confirmation, ActionError> {
+        self.graph_settle(cx)?;
+        let done = self.graph.update(cx, |g, cx| g.confirm(edge, from_note, cx))?;
+        self.refresh_external(None, cx);
+        Ok(done)
+    }
+
+    /// "Not related": nothing is written to any note.
+    pub(crate) fn graph_dismiss(&mut self, edge: &EdgeId, cx: &mut Context<Self>) -> Result<(), ActionError> {
+        self.graph.update(cx, |g, cx| g.dismiss(edge, cx))
+    }
+
+    /// Undo a confirmation (`undo`: proposed again) or remove the relation for good (`undo` false).
+    pub(crate) fn graph_take_back(&mut self, edge: &EdgeId, undo: bool, cx: &mut Context<Self>) -> Result<(), ActionError> {
+        self.graph_settle(cx)?;
+        self.graph.update(cx, |g, cx| g.take_back(edge, undo, cx))?;
+        self.refresh_external(None, cx);
+        Ok(())
+    }
+
+    /// Quitting: the cache and the small state files are written.
+    pub(crate) fn graph_on_quit(&mut self, cx: &mut Context<Self>) {
+        self.graph.update(cx, |g, _| g.flush_cache());
+    }
+}
