@@ -1431,6 +1431,22 @@ impl Workspace {
             .text_size(px(13.))
             .text_color(ink(Token::Ink3))
             .title_bar()
+            // the sidebar is hidden: the way back to it waits at the bar's start, as on the document
+            .when(!self.sidebar_open, |d| {
+                d.child(
+                    crate::design::Button::ghost("open-sidebar")
+                        .no_drag()
+                        .icon("sidebar")
+                        .tip(
+                            "Show sidebar",
+                            Some(crate::shortcuts::hint(
+                                "workspace::ToggleSidebar",
+                                "\u{2318} + \u{2325} + B",
+                            )),
+                        )
+                        .on_click(cx.listener(|w, _, _, cx| w.set_sidebar(true, cx))),
+                )
+            })
             .child(self.nav_arrows(false, cx))
             .child(
                 div()
