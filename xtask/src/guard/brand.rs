@@ -73,6 +73,15 @@ const REQUIRED: &[&str] = &[
     "apps/delu-pad/assets/branding/delu/ear.svg",
     "apps/delu-pad/assets/branding/delu/eyes-shut.svg",
     "apps/delu-pad/assets/branding/delu/eyes-open.svg",
+    "apps/delu-pad/assets/branding/delu/mouth.svg",
+    "apps/delu-pad/assets/branding/delu/pad-mono.svg",
+    "apps/delu-pad/assets/branding/delu/mouth-wave.svg",
+    // Delu as an agent or character, one colour (cut from the kit by scripts/brand-assets.sh)
+    "apps/delu-pad/assets/icons/delu-mark.svg",
+    // the worried mark and its kit masters: what Delu looks like when something went wrong
+    "apps/delu-pad/assets/icons/delu-mark-error.svg",
+    "design/logo/svg/delu-pad-symbol-small-worried-color.svg",
+    "design/logo/svg/delu-pad-symbol-small-worried-black.svg",
     "platforms/windows/wizard-logo.bmp",
     "platforms/web/icons/favicon.svg",
     "platforms/web/icons/favicon.ico",
