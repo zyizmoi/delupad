@@ -164,6 +164,75 @@ pub(crate) struct Scene {
     /// Connections (relations) counted, against lines drawn (merged pairs).
     pub(crate) connections: usize,
     pub(crate) loose: Vec<u32>,
+    /// Where each note was before this layout landed, while it settles into place (design/motion.md,
+    /// "Graph"). None at rest, and always None at the Reduced level.
+    pub(crate) settle: Option<Settle>,
+}
+
+/// A layout settling: every note's old place and when the move began.
+#[derive(Debug)]
+pub(crate) struct Settle {
+    from: Vec<[f32; 2]>,
+    at: web_time::Instant,
+}
+
+/// Notes that moved less than this (world units) stay put: nothing to animate.
+const SETTLE_MIN: f32 = 1.;
+
+impl Scene {
+    /// How far through the settle it is, 0 to 1, or None when there is none (or it is over).
+    fn settle_t(&self) -> Option<f32> {
+        let s = self.settle.as_ref()?;
+        let t = s.at.elapsed().as_secs_f32() / crate::design::motion::SETTLE.as_secs_f32();
+        (t < 1.).then_some(t)
+    }
+
+    /// Still moving: the canvas asks for another frame.
+    pub(crate) fn settling(&self) -> bool {
+        self.settle_t().is_some()
+    }
+
+    /// Where note `i` is drawn now: its place, or on the way there from where it was.
+    pub(crate) fn pos(&self, i: usize) -> [f32; 2] {
+        let p = self.nodes[i].p;
+        match (self.settle_t(), self.settle.as_ref()) {
+            (Some(t), Some(s)) => {
+                let (from, e) = (
+                    s.from.get(i).copied().unwrap_or(p),
+                    1. - crate::design::motion::ease_out(t),
+                );
+                [p[0] + (from[0] - p[0]) * e, p[1] + (from[1] - p[1]) * e]
+            }
+            _ => p,
+        }
+    }
+
+    /// This scene replaces `prev` after a layout: its notes start where `prev` had them (or at the
+    /// origin, for a first layout) and settle, for at most `--dur-settle`. Nothing if nothing moved,
+    /// if the library is new to the Graph, or at the Reduced level.
+    pub(crate) fn settle_from(mut self, prev: Option<&Scene>) -> Self {
+        let Some(prev) = prev else { return self };
+        if !crate::design::motion::full() || prev.nodes.is_empty() {
+            return self;
+        }
+        let old: HashMap<&NoteKey, [f32; 2]> = prev.nodes.iter().map(|n| (&n.key, n.p)).collect();
+        let from: Vec<[f32; 2]> = self
+            .nodes
+            .iter()
+            .map(|n| old.get(&n.key).copied().unwrap_or(n.p))
+            .collect();
+        let moved =
+            self.nodes.iter().zip(&from).any(|(n, f)| {
+                (n.p[0] - f[0]).abs() > SETTLE_MIN || (n.p[1] - f[1]).abs() > SETTLE_MIN
+            });
+        if moved {
+            self.settle = Some(Settle {
+                from,
+                at: web_time::Instant::now(),
+            });
+        }
+        self
+    }
 }
 
 impl Scene {
@@ -413,6 +482,9 @@ pub(crate) struct DrawLabel {
 /// What is drawn this frame.
 #[derive(Debug, Default)]
 pub(crate) struct Frame {
+    /// While a note is hovered: how far the others have faded (0 to 1) and the notes that do not fade.
+    pub(crate) dim_t: f32,
+    pub(crate) dim_keep: HashSet<u32>,
     pub(crate) edges: Vec<DrawEdge>,
     pub(crate) nodes: Vec<DrawNode>,
     pub(crate) labels: Vec<DrawLabel>,
@@ -441,6 +513,8 @@ pub(crate) struct Params<'a> {
     pub(crate) path: Option<&'a PathMark>,
     pub(crate) show_all: bool,
     pub(crate) touch: bool,
+    /// A note the pointer is on: its neighbours stay at full ink, the rest fade by this share (0 to 1).
+    pub(crate) hover: Option<(&'a HashSet<u32>, f32)>,
 }
 
 const AREA_OPEN_PX: f32 = 160.;
@@ -516,6 +590,10 @@ impl Scene {
         let in_focus = |i: u32| p.focus.is_none_or(|s| s.contains(&i));
         let on_path = |i: u32| p.path.is_some_and(|m| m.nodes.contains(&i));
         f.hidden_types = Filter::ALL.iter().filter(|x| p.mask & x.bit() == 0).count();
+        if let Some((keep, t)) = p.hover.filter(|(_, t)| *t > 0.) {
+            f.dim_t = t;
+            f.dim_keep = keep.clone();
+        }
 
         // Notes in view, outside collapsed areas.
         let mut shown: Vec<u32> = Vec::new();
@@ -524,7 +602,7 @@ impl Scene {
             if area_of(n).is_some() {
                 continue;
             }
-            let s = sc(n.p);
+            let s = sc(self.pos(i as usize));
             if !on(s[0], s[1]) {
                 continue;
             }
@@ -610,9 +688,9 @@ impl Scene {
             let (ca, cb) = (area_of(na), area_of(nb));
             let (pa, pb) = (
                 ca.and_then(|a| area_c.get(&a))
-                    .map_or_else(|| sc(na.p), |a| sc(a.c)),
+                    .map_or_else(|| sc(self.pos(e.a as usize)), |a| sc(a.c)),
                 cb.and_then(|a| area_c.get(&a))
-                    .map_or_else(|| sc(nb.p), |a| sc(a.c)),
+                    .map_or_else(|| sc(self.pos(e.b as usize)), |a| sc(a.c)),
             );
             if !(on(pa[0], pa[1]) || on(pb[0], pb[1]) || seg_hits(pa, pb, w, h)) {
                 continue;
@@ -748,6 +826,7 @@ impl Scene {
             let style = match (tier, dn.style) {
                 (0 | 1, _) => LabelStyle::NoteBold,
                 (_, NodeStyle::Dim) => LabelStyle::NoteDim,
+                _ if f.dim_t > 0.5 && !f.dim_keep.contains(&i) => LabelStyle::NoteDim,
                 _ => LabelStyle::Note,
             };
             labels.push(DrawLabel {
@@ -857,7 +936,36 @@ mod tests {
             path: None,
             show_all: false,
             touch: false,
+            hover: None,
         }
+    }
+
+    #[test]
+    fn a_layout_settles_from_the_old_places_and_ends_at_the_new_ones() {
+        let prev = ring(6, 0);
+        let mut next = ring(6, 0);
+        for n in &mut next.nodes {
+            n.p = [n.p[0] + 50., n.p[1]];
+        }
+        let next = next.settle_from(Some(&prev));
+        assert!(next.settling());
+        // the first frame is where the notes were, not where they land
+        assert!((next.pos(0)[0] - prev.nodes[0].p[0]).abs() < 1.);
+        // a scene that moved nothing, or has no predecessor, does not settle
+        assert!(!ring(6, 0).settle_from(Some(&prev)).settling());
+        assert!(!ring(6, 0).settle_from(None).settling());
+    }
+
+    #[test]
+    fn hovering_a_note_fades_the_others_only() {
+        let s = ring(6, 0);
+        let keep: HashSet<u32> = [0, 1].into_iter().collect();
+        let mut p = params(1.);
+        p.hover = Some((&keep, 0.8));
+        let f = s.frame(&p);
+        assert_eq!((f.dim_t, f.dim_keep.len()), (0.8, 2));
+        // no hover: nothing fades
+        assert_eq!(s.frame(&params(1.)).dim_t, 0.);
     }
 
     #[test]
