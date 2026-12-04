@@ -1662,7 +1662,7 @@ impl Workspace {
     }
 
     /// First open with at least 12 notes (spec 6.16).
-    fn gx_onboarding(&self, notes: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn gx_onboarding(&self, notes: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.gx.onboarding_dismissed || notes < 12 {
             return None;
         }
