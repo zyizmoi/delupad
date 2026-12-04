@@ -16,7 +16,10 @@ fn a_changed_or_unknown_host_key_is_its_own_error_not_a_bad_password() {
         ErrorClass::Ssh,
         "hostkey for 'forge.example.org' does not match the known_hosts entry",
     ));
-    assert!(matches!(e, Error::HostKey(ref m) if m.contains("known_hosts")), "{e:?}");
+    assert!(
+        matches!(e, Error::HostKey(ref m) if m.contains("known_hosts")),
+        "{e:?}"
+    );
     assert!(e.user_message().contains("Nothing was sent"));
     // A refused sign-in stays a refused sign-in.
     let a = Error::from(git2::Error::new(ErrorCode::Auth, ErrorClass::Ssh, "denied"));
@@ -49,7 +52,10 @@ fn a_server_that_is_not_ssh_never_syncs() {
     let res = vault.sync(&Credentials::agent(), &ctx);
     server.join().unwrap();
     assert!(
-        matches!(res, Err(Error::HostKey(_) | Error::Network(_) | Error::Git(_))),
+        matches!(
+            res,
+            Err(Error::HostKey(_) | Error::Network(_) | Error::Git(_))
+        ),
         "{res:?}"
     );
 }
