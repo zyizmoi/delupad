@@ -1166,10 +1166,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .pl(px(8.))
-                    .title_bar()
-                    .when(cfg!(target_family = "wasm") && !t, |d| {
-                        d.child(crate::delu_shell::web_dots())
-                    }),
+                    .title_bar(),
             )
             .child(
                 div()

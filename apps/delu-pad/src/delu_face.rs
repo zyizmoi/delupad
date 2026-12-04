@@ -180,6 +180,8 @@ pub(crate) struct Pose {
     pub sink: f32,
     /// The "z": (opacity, how far it has drifted, 0 to 1).
     pub z: Option<(f32, f32)>,
+    /// The shut eyes turned the other way up (glad, in the filed toast).
+    pub glad: bool,
 }
 
 impl Pose {
@@ -194,6 +196,59 @@ impl Pose {
             ear: 1.,
             sink: if asleep { 1. } else { 0. },
             z: None,
+            glad: false,
+        }
+    }
+}
+
+/// A pose a voice surface holds for as long as its state lasts (design/motion.md, "Delu while you
+/// speak"). Every one is built from the scales and shifts the moments already use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Held {
+    /// Listening and the voice is heard: the eyes wide, the corner standing.
+    Listening,
+    /// Listening, nothing to hear: the corner still up, the eyes at their plain size.
+    Quiet,
+    /// Paused: at rest.
+    Paused,
+    /// Finishing, and the routing card: the eyes open and down, on the words.
+    Reading,
+    /// The card is Unsure: sheepish, held.
+    Unsure,
+    /// Filed: the shut eyes turned the other way up.
+    Glad,
+}
+
+impl Held {
+    /// The pose, `t` (0 to 1) of the way through the entry (Listening opens its eyes and stands the
+    /// corner over `--dur-beat`; the rest swap at once).
+    pub(crate) fn pose(self, t: f32) -> Pose {
+        let rest = Pose::rest(false);
+        match self {
+            Held::Listening => Pose {
+                open: ease_out(seg(t, 0., 0.5)),
+                wide: 1. + 0.18 * ease_out(seg(t, 0.3, 1.)),
+                ear: 1. + 0.25 * ease_out(seg(t, 0.3, 1.)),
+                ..rest
+            },
+            Held::Quiet => Pose {
+                open: 1.,
+                ear: 1.25,
+                ..rest
+            },
+            Held::Paused => rest,
+            Held::Reading => Pose {
+                open: 1.,
+                look: (0., 1.6),
+                ..rest
+            },
+            Held::Unsure => Pose {
+                open: 1.,
+                look: (-1.6, 2.4),
+                ear: 0.7,
+                ..rest
+            },
+            Held::Glad => Pose { glad: true, ..rest },
         }
     }
 }
@@ -483,13 +538,35 @@ pub(crate) fn face(s: f32, window: &mut Window) -> Div {
     draw(s, pose)
 }
 
+/// Delu in a voice surface at `s` px, holding `h`. `entered` is when the surface got into this
+/// state: the Listening pose opens over `--dur-beat` once, every other swap is at once. It asks for
+/// frames only while that one entry plays, and the sidebar's pad is untouched (design/motion.md).
+pub(crate) fn held(s: f32, h: Held, entered: Option<Instant>, window: &mut Window) -> Div {
+    let mut t = 1.;
+    if h == Held::Listening
+        && motion::full()
+        && let Some(at) = entered
+    {
+        let k = at.elapsed().as_secs_f32() / BEAT.as_secs_f32();
+        if k < 1. {
+            t = k;
+            window.request_animation_frame();
+        }
+    }
+    draw(s, h.pose(t))
+}
+
 /// `pose` drawn at `s` px.
 fn draw(s: f32, pose: Pose) -> Div {
     let u = s / 22.;
     let body = (0., pose.dy * u);
     let eyes = if pose.open < 0.5 {
         // shut, closing to a line as they start to open; asleep they sink and flatten
-        let sy = ((1. - 2. * pose.open) * (1. - 0.5 * pose.sink)).max(0.08);
+        let sy = if pose.glad {
+            -1.
+        } else {
+            ((1. - 2. * pose.open) * (1. - 0.5 * pose.sink)).max(0.08)
+        };
         layer(
             "branding/delu/eyes-shut.svg",
             eye_color(),
@@ -585,6 +662,34 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn the_held_voice_poses_are_finite_and_use_the_scales_perk_up_has() {
+        use super::Held;
+        for h in [
+            Held::Listening,
+            Held::Quiet,
+            Held::Paused,
+            Held::Reading,
+            Held::Unsure,
+            Held::Glad,
+        ] {
+            for t in [0., 0.5, 1.] {
+                let p = h.pose(t);
+                for v in [
+                    p.dy, p.rot, p.open, p.look.0, p.look.1, p.wide, p.ear, p.sink,
+                ] {
+                    assert!(v.is_finite(), "{h:?} at {t}");
+                }
+            }
+        }
+        // Listening ends at the Perk up scales (1.18 on the eyes, 1.25 on the corner), then stays
+        let p = Held::Listening.pose(1.);
+        assert!((p.wide - 1.18).abs() < 1e-6 && (p.ear - 1.25).abs() < 1e-6);
+        // Paused is the logo at rest; Glad is the shut eyes turned over
+        assert_eq!(Held::Paused.pose(1.), Pose::rest(false));
+        assert!(Held::Glad.pose(1.).glad && !Held::Reading.pose(1.).glad);
     }
 
     #[test]

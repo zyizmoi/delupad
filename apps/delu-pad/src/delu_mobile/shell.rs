@@ -343,6 +343,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ink3 = c(Token::Ink3);
+        let was_open = self.create_menu.is_some();
         let tops = self.store.shown_tops();
         let lib_name = tops
             .first()
@@ -451,9 +452,11 @@ impl Workspace {
                     .justify_center()
                     .cursor_pointer()
                     .child(icon("folder-plus", 20., c(Token::Ink)))
-                    .on_click(cx.listener(|w, _, window, cx| {
+                    .on_click(cx.listener(move |w, _, window, cx| {
+                        // A second press closes it (render-time state, as the outside press shuts it first).
                         w.set_create_menu(
-                            Some((None, gpui::point(px(0.), px(0.)), "dl-vault".into())),
+                            (!was_open)
+                                .then(|| (None, gpui::point(px(0.), px(0.)), "dl-vault".into())),
                             window,
                             cx,
                         )
@@ -921,7 +924,7 @@ impl Workspace {
         let count = self.reader.live().count();
         let reading = (self.reader.status == crate::delu_reader::state::Status::Reading)
             .then_some(self.reader.read_to.unwrap_or(1));
-        let (w1, w2, w3) = (ws.clone(), ws.clone(), ws);
+        let (w1, w2, w3, w4) = (ws.clone(), ws.clone(), ws.clone(), ws);
         let actions = BottomBarActions {
             search: Rc::new(move |window: &mut Window, cx: &mut App| {
                 let _ = &w1;
@@ -933,6 +936,10 @@ impl Workspace {
             check: Rc::new(move |_: &mut Window, cx: &mut App| {
                 let _ = w3.update(cx, |w, cx| w.reader_check_me(cx));
             }),
+            speak: Rc::new(move |window: &mut Window, cx: &mut App| {
+                let _ = w4.update(cx, |w, cx| w.voice_toggle(window, cx));
+            }),
+            listening: self.voice.listening(),
         };
         phone_bottom_bar(
             count,

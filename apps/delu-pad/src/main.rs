@@ -159,6 +159,7 @@ mod tree;
 mod tree_writes;
 mod ui;
 mod update;
+mod voice;
 #[cfg(target_family = "wasm")]
 mod web;
 
