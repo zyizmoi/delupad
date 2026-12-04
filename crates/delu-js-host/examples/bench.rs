@@ -10,6 +10,9 @@ mod common;
 use std::sync::Arc;
 use std::time::Instant;
 
+use delu_ai::{
+    CompletionRequest, HarnessAuth, Message, ModelRef, ProviderKind, Role, encode_harness_request,
+};
 use delu_js_host::{HostConfig, JsHost, ReqwestClient};
 use futures::executor::block_on;
 
@@ -38,17 +41,23 @@ fn main() {
         JsHost::start(HostConfig::new(harness, Arc::new(ReqwestClient::new()))).expect("start");
     println!("startup_ms={:.1}", t.elapsed().as_secs_f64() * 1e3);
     println!("rss_after_start_kb={}", rss_kb());
-    for (name, kind, stream) in [
-        ("mock", "mock", false),
-        ("anthropic", "anthropic", false),
-        ("anthropic_stream", "anthropic", true),
-        ("openai", "openai", false),
-        ("openai_stream", "openai", true),
+    for (name, kind) in [
+        ("anthropic", ProviderKind::Anthropic),
+        ("openai", ProviderKind::OpenAi),
+        ("openrouter", ProviderKind::OpenRouter),
     ] {
-        let req = format!(
-            r#"{{"provider":{{"kind":"{kind}","baseURL":"{}","apiKey":"test-key"}},"model":"m","system":"s","messages":[{{"role":"user","content":"hi"}}],"maxTokens":64,"stream":{stream}}}"#,
-            server.base
+        let mut auth = HarnessAuth::api_key("test-key");
+        auth.base_url = Some(server.base.clone());
+        let mut r = CompletionRequest::new(
+            ModelRef {
+                provider: kind,
+                model: "m".into(),
+            },
+            "s",
+            vec![Message::text(Role::User, "hi")],
         );
+        r.max_output_tokens = Some(64);
+        let req = encode_harness_request(&r, &auth).expect("encode");
         let t = Instant::now();
         block_on(host.run(req.clone())).expect("first");
         let first = t.elapsed().as_secs_f64() * 1e3;

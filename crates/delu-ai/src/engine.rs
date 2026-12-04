@@ -2,7 +2,10 @@
 //! Time is passed in as milliseconds; nothing here reads a clock.
 
 use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
 
+use crate::gate::{Gate, GateInput, GateReason, HeuristicGate, RemoteSignals, Tier, content_hash};
 use crate::ids::{BlockId, NoteId};
 use crate::prompt::BlockText;
 use crate::schema::{Confidence, Kind};
@@ -87,8 +90,11 @@ pub struct RunPlan {
     pub blocks: Vec<BlockText>,
     /// True when the author asked for it (low confidence is then shown).
     pub manual: bool,
-    /// Kinds allowed in the reply.
-    pub enabled_kinds: Vec<Kind>,
+    /// Kinds allowed in the reply: the enabled kinds narrowed by the gate (all enabled kinds on
+    /// a manual run).
+    pub kinds: Vec<Kind>,
+    /// Model tier the gate asked for ([`Tier::Cheap`] on a manual run).
+    pub tier: Tier,
     /// Cap per run.
     pub max_per_run: usize,
     /// Cap per block.
@@ -122,7 +128,7 @@ struct BlockState {
 }
 
 /// The state machine for one note.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ReaderEngine {
     note_id: NoteId,
     settings: ReaderSettings,
@@ -133,6 +139,24 @@ pub struct ReaderEngine {
     next_run_id: u64,
     run_starts: Vec<u64>,
     sweep_anchor: Option<u64>,
+    gate: Arc<dyn Gate>,
+    muted_kinds: Vec<Kind>,
+    /// Decision-model answers per block, valid only for the text hash they were made for.
+    remote: BTreeMap<BlockId, (u64, RemoteSignals)>,
+    /// Blocks the gate skipped, valid until their text changes. Not the review ledger: a skip
+    /// never hides a block from a manual or later run.
+    gate_skipped: BTreeMap<BlockId, (u64, GateReason)>,
+}
+
+impl fmt::Debug for ReaderEngine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ReaderEngine")
+            .field("note_id", &self.note_id)
+            .field("blocks", &self.blocks.len())
+            .field("in_flight", &self.in_flight)
+            .field("gate_skipped", &self.gate_skipped.len())
+            .finish_non_exhaustive()
+    }
 }
 
 fn changed_enough(prev: &str, cur: &str) -> bool {
@@ -151,7 +175,66 @@ impl ReaderEngine {
             next_run_id: 1,
             run_starts: Vec::new(),
             sweep_anchor: None,
+            gate: Arc::new(HeuristicGate),
+            muted_kinds: Vec::new(),
+            remote: BTreeMap::new(),
+            gate_skipped: BTreeMap::new(),
         }
+    }
+
+    /// Replaces the gate (the default is [`HeuristicGate`]). Earlier skips are forgotten.
+    pub fn set_gate(&mut self, gate: Arc<dyn Gate>) {
+        self.gate = gate;
+        self.gate_skipped.clear();
+    }
+
+    /// Kinds muted for this note (from dismissals). Gates drop them from the run's kinds.
+    pub fn set_muted_kinds(&mut self, kinds: Vec<Kind>) {
+        if self.muted_kinds != kinds {
+            self.muted_kinds = kinds;
+            self.gate_skipped.clear();
+        }
+    }
+
+    /// Records a decision model's answer for `block`. Ignored unless `content_hash` is the hash
+    /// of the block's current text, so a stale answer can never gate newer text.
+    pub fn record_remote(&mut self, block: &BlockId, content_hash: u64, signals: RemoteSignals) {
+        let current = self
+            .blocks
+            .get(block)
+            .map(|s| crate::gate::content_hash(&s.text));
+        if current == Some(content_hash) {
+            self.remote.insert(block.clone(), (content_hash, signals));
+            self.gate_skipped.remove(block);
+        }
+    }
+
+    /// Settled blocks that a remote gate has not assessed yet: the host asks its decision model
+    /// about these, calls [`ReaderEngine::record_remote`], then ticks. A block that is not
+    /// assessed in time is simply let through (fail open).
+    pub fn blocks_for_remote(&self, now_ms: u64) -> Vec<BlockText> {
+        let ids = match self.settings.mode {
+            Mode::AfterParagraph => self.settled(now_ms),
+            Mode::Every5Min => self.collect(|id, st| self.is_dirty(id, st)),
+            Mode::Manual => Vec::new(),
+        };
+        ids.into_iter()
+            .take(MAX_BLOCKS_PER_RUN)
+            .filter_map(|id| {
+                let st = self.blocks.get(&id)?;
+                let h = content_hash(&st.text);
+                let known = self.remote.get(&id).is_some_and(|(rh, _)| *rh == h);
+                (!known).then(|| BlockText {
+                    block_id: id,
+                    text: st.text.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// Blocks the gate is currently skipping, with the reason (for the usage view).
+    pub fn gate_skips(&self) -> impl Iterator<Item = (&BlockId, GateReason)> {
+        self.gate_skipped.iter().map(|(id, (_, r))| (id, *r))
     }
 
     /// Current settings.
@@ -213,6 +296,8 @@ impl ReaderEngine {
     pub fn remove_block(&mut self, block: &BlockId) {
         self.blocks.remove(block);
         self.ledger.remove(block);
+        self.remote.remove(block);
+        self.gate_skipped.remove(block);
     }
 
     /// Drops the in-flight run if it covers `block`. Returns true if it did.
@@ -264,7 +349,12 @@ impl ReaderEngine {
     }
 
     fn is_dirty(&self, id: &BlockId, st: &BlockState) -> bool {
-        word_count(&st.text) >= MIN_WORDS
+        let skipped = self
+            .gate_skipped
+            .get(id)
+            .is_some_and(|(h, _)| *h == content_hash(&st.text));
+        !skipped
+            && word_count(&st.text) >= MIN_WORDS
             && changed_enough(self.ledger.get(id).map_or("", String::as_str), &st.text)
     }
 
@@ -275,14 +365,63 @@ impl ReaderEngine {
         })
     }
 
+    /// Every block that passes `keep`, oldest edit first, uncapped (the gate runs before the cap).
     fn collect(&self, keep: impl Fn(&BlockId, &BlockState) -> bool) -> Vec<BlockId> {
         let mut v: Vec<(&BlockId, &BlockState)> =
             self.blocks.iter().filter(|(id, st)| keep(id, st)).collect();
         v.sort_by_key(|(_, st)| st.last_edit_ms);
-        v.into_iter()
-            .take(MAX_BLOCKS_PER_RUN)
-            .map(|(id, _)| id.clone())
-            .collect()
+        v.into_iter().map(|(id, _)| id.clone()).collect()
+    }
+
+    /// Asks the gate about each candidate, in order, until a run's worth of blocks passed.
+    /// Skipped blocks are remembered until their text changes.
+    fn apply_gate(&mut self, candidates: Vec<BlockId>) -> (Vec<BlockId>, Vec<Kind>, Tier) {
+        let mut ids = Vec::new();
+        let mut wanted: Vec<Kind> = Vec::new();
+        let mut tier = Tier::Cheap;
+        for id in candidates {
+            if ids.len() >= MAX_BLOCKS_PER_RUN {
+                break;
+            }
+            let Some(st) = self.blocks.get(&id) else {
+                continue;
+            };
+            let hash = content_hash(&st.text);
+            let remote = self
+                .remote
+                .get(&id)
+                .filter(|(h, _)| *h == hash)
+                .map(|(_, s)| s);
+            let decision = self.gate.decide(&GateInput {
+                note_id: &self.note_id,
+                block_id: &id,
+                text: &st.text,
+                reviewed_hash: self.ledger.get(&id).map(|t| content_hash(t)),
+                enabled_kinds: &self.settings.enabled_kinds,
+                muted_kinds: &self.muted_kinds,
+                remote,
+            });
+            if decision.run {
+                for k in decision.kinds {
+                    if self.settings.enabled_kinds.contains(&k) && !wanted.contains(&k) {
+                        wanted.push(k);
+                    }
+                }
+                tier = tier.max(decision.tier);
+                ids.push(id);
+            } else {
+                self.gate_skipped.insert(id, (hash, decision.reason));
+            }
+        }
+        // Keep the user's kind order.
+        let kinds = self
+            .settings
+            .enabled_kinds
+            .iter()
+            .copied()
+            .filter(|k| wanted.contains(k))
+            .collect();
+        (ids, kinds, tier)
     }
 
     /// Advances the machine. Returns a plan when an automatic run should start now.
@@ -301,6 +440,8 @@ impl ReaderEngine {
             }
             Mode::Manual => return None,
         };
+        // Gate verdicts are not reader runs: they use neither the cooldown nor the hourly cap.
+        let (ids, kinds, tier) = self.apply_gate(ids);
         if ids.is_empty() {
             return None;
         }
@@ -308,7 +449,7 @@ impl ReaderEngine {
             .retain(|&t| now_ms.saturating_sub(t) < HOUR_MS);
         self.run_starts.push(now_ms);
         self.sweep_anchor = Some(now_ms);
-        Some(self.start(&ids, now_ms, false))
+        Some(self.start(&ids, now_ms, false, kinds, Tier::max(tier, Tier::Cheap)))
     }
 
     /// The author asked ("Check me" or a selection). Bypasses every gate except
@@ -339,10 +480,18 @@ impl ReaderEngine {
         if ids.is_empty() {
             return Err(EngineError::NothingToReview);
         }
-        Ok(self.start(&ids, now_ms, true))
+        let kinds = self.settings.enabled_kinds.clone();
+        Ok(self.start(&ids, now_ms, true, kinds, Tier::Cheap))
     }
 
-    fn start(&mut self, ids: &[BlockId], now_ms: u64, manual: bool) -> RunPlan {
+    fn start(
+        &mut self,
+        ids: &[BlockId],
+        now_ms: u64,
+        manual: bool,
+        kinds: Vec<Kind>,
+        tier: Tier,
+    ) -> RunPlan {
         let blocks = ids
             .iter()
             .filter_map(|id| {
@@ -357,7 +506,8 @@ impl ReaderEngine {
             note_id: self.note_id.clone(),
             blocks,
             manual,
-            enabled_kinds: self.settings.enabled_kinds.clone(),
+            kinds,
+            tier,
             max_per_run: self.settings.max_per_run,
             max_per_block: self.settings.max_per_block,
             min_confidence_auto: self.settings.min_confidence_auto,
@@ -642,5 +792,180 @@ mod tests {
         assert_eq!(p2.max_per_run, 3);
         assert_eq!(p2.min_confidence_auto, Confidence::Medium);
         assert_eq!(p2.note_id, NoteId::new("n"));
+    }
+
+    // ---- gate wiring -------------------------------------------------------------------
+
+    use crate::gate::{GateDecision, RemoteSignals};
+    use crate::jev::JevGate;
+
+    fn prose(tag: &str) -> String {
+        format!(
+            "Everyone always agrees that {tag} is obviously the best plan we could ever pick today, so nothing more needs saying about it here at all."
+        )
+    }
+
+    #[test]
+    fn plan_carries_kinds_and_tier_and_manual_bypasses_the_gate() {
+        let mut e = engine();
+        e.on_block_edited(&b("a"), &prose("a"), 0);
+        e.on_cursor_left_block(&b("a"), 0);
+        let plan = e.tick(1_000, ENV).unwrap();
+        assert_eq!(plan.kinds, Kind::ALL.to_vec());
+        assert_eq!(plan.tier, Tier::Cheap);
+        e.run_failed(plan.run_id);
+        // Trivial text is skipped automatically but a manual request still runs.
+        let code = format!("```\n{}\n```", words(30, "c"));
+        e.on_block_edited(&b("code"), &code, 0);
+        e.on_cursor_left_block(&b("code"), 0);
+        e.on_block_edited(&b("a"), "short", 0);
+        assert!(e.tick(200_000, ENV).is_none(), "gate skips the code block");
+        assert_eq!(e.gate_skips().count(), 1);
+        let manual = e.manual_request(&[b("code")], 200_000).unwrap();
+        assert!(manual.manual);
+        assert_eq!(manual.kinds, Kind::ALL.to_vec());
+    }
+
+    #[test]
+    fn skips_do_not_use_the_cooldown_or_the_hourly_cap() {
+        let mut e = engine();
+        let code = format!("```\n{}\n```", words(30, "c"));
+        for i in 0..30 {
+            e.on_block_edited(&b(&format!("c{i}")), &code, 0);
+            e.on_cursor_left_block(&b(&format!("c{i}")), 0);
+        }
+        assert!(e.tick(1_000, ENV).is_none());
+        assert_eq!(e.runs_in_last_hour(1_000), 0);
+        e.on_block_edited(&b("real"), &prose("real"), 2_000);
+        e.on_cursor_left_block(&b("real"), 2_000);
+        assert!(
+            e.tick(2_000, ENV).is_some(),
+            "no cooldown was consumed by the skips"
+        );
+    }
+
+    #[test]
+    fn a_skip_lasts_until_the_text_changes() {
+        let mut e = engine();
+        let code = format!("```\n{}\n```", words(30, "c"));
+        e.on_block_edited(&b("a"), &code, 0);
+        e.on_cursor_left_block(&b("a"), 0);
+        assert!(e.tick(1_000, ENV).is_none());
+        assert_eq!(
+            e.gate_skips().next().map(|(_, r)| r),
+            Some(GateReason::Trivial)
+        );
+        e.on_block_edited(&b("a"), &prose("now prose"), 2_000);
+        e.on_cursor_left_block(&b("a"), 2_000);
+        assert!(e.tick(2_000, ENV).is_some());
+    }
+
+    #[test]
+    fn the_cap_of_eight_applies_after_the_gate() {
+        let mut e = engine();
+        let code = format!("```\n{}\n```", words(30, "c"));
+        for i in 0..10 {
+            e.on_block_edited(&b(&format!("c{i}")), &code, i);
+            e.on_cursor_left_block(&b(&format!("c{i}")), i);
+        }
+        for i in 0..9 {
+            e.on_block_edited(&b(&format!("p{i}")), &prose(&format!("p{i}")), 100 + i);
+            e.on_cursor_left_block(&b(&format!("p{i}")), 100 + i);
+        }
+        let plan = e.tick(1_000, ENV).unwrap();
+        assert_eq!(plan.blocks.len(), MAX_BLOCKS_PER_RUN);
+        assert!(
+            plan.blocks
+                .iter()
+                .all(|b| b.block_id.as_str().starts_with('p'))
+        );
+    }
+
+    #[test]
+    fn muted_kinds_narrow_the_plan_and_all_muted_skips() {
+        let mut e = engine();
+        e.set_muted_kinds(vec![Kind::Fallacy, Kind::Question]);
+        e.on_block_edited(&b("a"), &prose("a"), 0);
+        e.on_cursor_left_block(&b("a"), 0);
+        let plan = e.tick(1_000, ENV).unwrap();
+        assert!(!plan.kinds.contains(&Kind::Fallacy) && !plan.kinds.contains(&Kind::Question));
+        e.run_failed(plan.run_id);
+        e.set_muted_kinds(Kind::ALL.to_vec());
+        assert!(e.tick(500_000, ENV).is_none());
+        assert_eq!(
+            e.gate_skips().next().map(|(_, r)| r),
+            Some(GateReason::Muted)
+        );
+        e.set_muted_kinds(vec![]);
+        assert_eq!(e.gate_skips().count(), 0, "unmuting forgets the skips");
+        assert!(e.tick(500_000, ENV).is_some());
+    }
+
+    #[test]
+    fn remote_signals_choose_kinds_and_tier_and_stale_ones_are_ignored() {
+        let mut e = engine();
+        e.set_gate(Arc::new(JevGate {
+            allow_strong: true,
+            ..JevGate::default()
+        }));
+        let text = prose("a");
+        e.on_block_edited(&b("a"), &text, 0);
+        e.on_cursor_left_block(&b("a"), 0);
+        let pending = e.blocks_for_remote(1_000);
+        assert_eq!(pending.len(), 1);
+        let h = content_hash(&pending[0].text);
+        let s = RemoteSignals {
+            overgeneralisation: 0.9,
+            strong: 0.95,
+            ..RemoteSignals::default()
+        };
+        e.record_remote(&b("a"), h ^ 1, s);
+        assert!(
+            e.blocks_for_remote(1_000).len() == 1,
+            "a hash mismatch is ignored"
+        );
+        e.record_remote(&b("a"), h, s);
+        assert!(e.blocks_for_remote(1_000).is_empty());
+        let plan = e.tick(1_000, ENV).unwrap();
+        assert_eq!(plan.kinds, vec![Kind::Counterpoint, Kind::Fallacy]);
+        assert_eq!(plan.tier, Tier::Strong);
+    }
+
+    #[test]
+    fn a_remote_skip_is_sticky_but_fails_open_without_signals() {
+        let mut e = engine();
+        e.set_gate(Arc::new(JevGate::default()));
+        e.on_block_edited(&b("a"), &prose("a"), 0);
+        e.on_cursor_left_block(&b("a"), 0);
+        let h = content_hash(&prose("a"));
+        e.record_remote(&b("a"), h, RemoteSignals::default());
+        assert!(e.tick(1_000, ENV).is_none());
+        assert_eq!(
+            e.gate_skips().next().map(|(_, r)| r),
+            Some(GateReason::RemoteSkip)
+        );
+        // Same text, still skipped, and it stays out of the remote queue.
+        assert!(e.tick(400_000, ENV).is_none());
+        // A second block with no signals is let through.
+        e.on_block_edited(&b("n"), &prose("n"), 2_000);
+        e.on_cursor_left_block(&b("n"), 2_000);
+        assert!(e.tick(401_000, ENV).is_some());
+    }
+
+    #[test]
+    fn a_custom_gate_can_veto_everything() {
+        struct Never;
+        impl Gate for Never {
+            fn decide(&self, _: &GateInput<'_>) -> GateDecision {
+                GateDecision::skip(GateReason::Muted)
+            }
+        }
+        let mut e = engine();
+        e.set_gate(Arc::new(Never));
+        e.on_block_edited(&b("a"), &prose("a"), 0);
+        e.on_cursor_left_block(&b("a"), 0);
+        assert!(e.tick(1_000, ENV).is_none());
+        assert!(e.manual_request(&[b("a")], 1_000).is_ok());
+        assert!(format!("{e:?}").contains("gate_skipped"));
     }
 }

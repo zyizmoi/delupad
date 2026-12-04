@@ -175,7 +175,11 @@ pub(super) fn margins(b: &Block, env: Env) -> (f32, f32) {
             (m.mt, m.mb)
         }
         // Decorated blocks and code keep a little more air than text.
-        BlockKind::Code { .. } | BlockKind::Callout { .. } => (16., 16.),
+        BlockKind::Code { .. } => (16., 16.),
+        // design/mockup.html `.row--box`: 20 above
+        BlockKind::Callout { .. } => (17., 16.),
+        // `.todo`: 6 between the items (the first one's 20 above is set in `visible_with_gaps`)
+        BlockKind::Todo { .. } => (6., 6.),
         // `.table`: 12 above and below.
         BlockKind::Table(_) => if crate::settings::feishu() { (29.5, 22.) } else { (16., 16.) },
         // `.paragraph` padding: one block every 35pt.
@@ -191,6 +195,7 @@ pub(super) fn margins(b: &Block, env: Env) -> (f32, f32) {
 pub(super) fn visible_with_gaps(list: &[Block], env: Env) -> Vec<(usize, f32)> {
     let mut out = vec![];
     let mut prev_mb: Option<f32> = None;
+    let mut prev_todo = false;
     let mut hide_below: Option<u8> = None;
     for (i, b) in list.iter().enumerate() {
         if let Some(level) = hide_below {
@@ -205,8 +210,16 @@ pub(super) fn visible_with_gaps(list: &[Block], env: Env) -> Vec<(usize, f32)> {
             hide_below = Some(level);
         }
         let (mt, mb) = margins(b, env);
-        out.push((i, prev_mb.map(|p| p.max(mt)).unwrap_or(0.)));
+        let gap = prev_mb.map(|p| p.max(mt)).unwrap_or(0.);
+        // a to-do list: 20 above the first item, 6 between the items
+        let gap = match (&b.kind, prev_todo, env.cell) {
+            (BlockKind::Todo { .. }, true, false) => 6.,
+            (BlockKind::Todo { .. }, false, false) if prev_mb.is_some() => gap.max(20.),
+            _ => gap,
+        };
+        out.push((i, gap));
         prev_mb = Some(mb);
+        prev_todo = matches!(b.kind, BlockKind::Todo { .. });
     }
     out
 }
@@ -336,9 +349,14 @@ impl R<'_> {
         if let Some(c) = env.color {
             spec.color = c;
         }
-        if let BlockKind::Todo { done: true } = b.kind {
-            spec.color = Theme::todo_done();
-            spec.strike_all = st.flag("done.strike");
+        // design/mockup.html `.todo .prose`: 19 px on 1.55; done ones in ink-3, struck through
+        if let BlockKind::Todo { done } = b.kind {
+            spec.size = theme::doc_len(19.);
+            spec.line_height = theme::doc_len(29.45);
+            if done {
+                spec.color = crate::delu_theme::color(crate::delu_theme::Token::Ink3);
+                spec.strike_all = true;
+            }
         }
         footnote_def_style(b, &mut spec, Theme::text_caption());
         spec
@@ -515,7 +533,7 @@ impl R<'_> {
             .child(record_bounds(b.id, self.bounds.clone()))
             .children(handle)
             .children(self.fold_button(b, env, cx))
-            .when(!self.ghost && self.ed.is_dragged(b.id), |d| d.opacity(0.))
+            .when(!self.ghost && self.ed.is_dragged(b.id), |d| d.opacity(0.32))
             .children(self.ed.drop_flash_el(b.id).filter(|_| !self.ghost))
             .when(atomic_caret && self.focused, |d| {
                 d.child(
@@ -1311,6 +1329,8 @@ impl Editor {
                 spec.line_height = theme::title().line_height;
                 spec.weight = FontWeight(theme::style().num("title.weight"));
                 if let Some(c) = theme::style().color("title.color") { spec.color = c; }
+                // design/mockup.html `.title`: letter-spacing -0.03em (-0.0225em here, measured: it gives the same rendered width in the web build)
+                spec.letter_spacing = spec.size * -0.0225;
                 let tf = theme::title_font();
                 if tf != theme::body_font() { spec.font = Some(tf); }
                 cover = self.cover_el(window, cx);
@@ -1318,8 +1338,8 @@ impl Editor {
                     .relative()
                     .when(self.focus_mode && self.core.sel.head.block != TITLE, |d| d.opacity(0.4))
                     .group("doc-header")
-                    .pt(px(if crate::settings::feishu() { 48. } else { 52. }))
-                    .pb(px(if crate::settings::feishu() { 22. } else { 24. }))
+                    .pt(px(if crate::settings::feishu() { 32. } else { 52. }))
+                    .pb(px(if crate::settings::feishu() { 26. } else { 24. }))
                     .children(self.header_entries(cx))
                     .child(
                         div()
@@ -1328,6 +1348,7 @@ impl Editor {
                             .children(self.doc_icon_el(cx))
                             .child(div().flex_1().min_w_0().child(r.text_el(TITLE, &self.core.doc.title, spec, Align::Left, Some(crate::settings::text("请输入标题").into())))),
                     )
+                    .children(self.props_row())
                     .into_any_element()
             }
             Item::Block { path, gap } => {
@@ -1722,11 +1743,18 @@ impl Editor {
         };
         // Walking a long document for the selected blocks costs ~10ms
         // (1M chars): only when the selection or the document changed.
-        let selected = match self.frame.generation == Some(generation) && self.frame.sel == self.core.block_sel {
-            true => self.frame.selected.clone(),
-            false => Rc::new(self.core.block_sel_ids().into_iter().collect()),
+        // While blocks are dragged none is drawn as selected: the source is dimmed instead.
+        let dragging = self.block_drag.as_ref().is_some_and(|d| d.started);
+        let (selected, frame_sel) = if dragging {
+            (Rc::new(HashSet::new()), None)
+        } else {
+            let selected = match self.frame.generation == Some(generation) && self.frame.sel == self.core.block_sel {
+                true => self.frame.selected.clone(),
+                false => Rc::new(self.core.block_sel_ids().into_iter().collect()),
+            };
+            (selected, self.core.block_sel)
         };
-        self.frame = Frame { generation: Some(generation), units, eqnos, selected, sel: self.core.block_sel, focused };
+        self.frame = Frame { generation: Some(generation), units, eqnos, selected, sel: frame_sel, focused };
         // Filled in as the list renders its visible items.
         self.handle_targets.clear();
 
@@ -2116,6 +2144,11 @@ fn spec_for_feishu(&self, b: &Block, env: Env) -> TextSpec {
             let f = theme::heading_font(level);
             if f != theme::body_font() { spec.font = Some(f); }
         }
+        // design/mockup.html `.callout .prose`: 18.5 px on 27.75
+        if env.in_callout && matches!(b.kind, BlockKind::Text) {
+            spec.size = theme::doc_len(18.5);
+            spec.line_height = theme::doc_len(27.75);
+        }
         spec.dim_marks = env.quote;
         if env.quote {
             spec.italic = st.flag("quote.italic");
@@ -2123,9 +2156,14 @@ fn spec_for_feishu(&self, b: &Block, env: Env) -> TextSpec {
         if let Some(c) = env.color {
             spec.color = c;
         }
-        if let BlockKind::Todo { done: true } = b.kind {
-            spec.color = Theme::todo_done();
-            spec.strike_all = st.flag("done.strike");
+        // design/mockup.html `.todo .prose`: 19 px on 1.55; done ones in ink-3, struck through
+        if let BlockKind::Todo { done } = b.kind {
+            spec.size = theme::doc_len(19.);
+            spec.line_height = theme::doc_len(29.45);
+            if done {
+                spec.color = crate::delu_theme::color(crate::delu_theme::Token::Ink3);
+                spec.strike_all = true;
+            }
         }
         footnote_def_style(b, &mut spec, Theme::text_caption());
         spec
@@ -2215,7 +2253,7 @@ pub(super) fn block_feishu(&self, b: &Block, siblings: &[Block], idx: usize, env
                                 }),
                             ),
                     )
-                    .child(div().flex_1().min_w_0().ml(px(8.)).child(self.blocks(&b.children, Env { color: tc, in_callout: true, width: env.width - (2. * st.num("callout.pad-x") + 32. + 2. * st.num("callout.border").round().clamp(0., 2.)), ..env }, cx)))
+                    .child(div().flex_1().min_w_0().ml(px(12.)).child(self.blocks(&b.children, Env { color: tc, in_callout: true, width: env.width - (2. * st.num("callout.pad-x") + 36. + 2. * st.num("callout.border").round().clamp(0., 2.)), ..env }, cx)))
                     .into_any_element()
             }
             BlockKind::Divider => divider(25., theme::style().color("hr.color").unwrap_or_else(Theme::line_divider)),
@@ -2281,7 +2319,7 @@ pub(super) fn block_feishu(&self, b: &Block, siblings: &[Block], idx: usize, env
             .child(record_bounds(b.id, self.bounds.clone()))
             .children(handle)
             .children(self.fold_button(b, env, cx))
-            .when(!self.ghost && self.ed.is_dragged(b.id), |d| d.opacity(0.))
+            .when(!self.ghost && self.ed.is_dragged(b.id), |d| d.opacity(0.32))
             .children(self.ed.drop_flash_el(b.id).filter(|_| !self.ghost))
             .when(atomic_caret && self.focused, |d| {
                 d.child(
@@ -2399,24 +2437,23 @@ fn list_item_feishu(&self, b: &Block, siblings: &[Block], idx: usize, env: Env, 
                 .into_any_element(),
             _ => {
                 let done = matches!(b.kind, BlockKind::Todo { done: true });
-                let st = theme::style();
-                let box_size = st.num("task.size");
-                let check = st.color("task.check").unwrap_or_else(Theme::primary_500);
+                let (ink, ink3, paper) = (crate::delu_theme::color(crate::delu_theme::Token::Ink), crate::delu_theme::color(crate::delu_theme::Token::Ink3), crate::delu_theme::color(crate::delu_theme::Token::Paper));
+                // design/mockup.html `.todo .box`: 18 px, radius 5, a 1.5 px ink-3 rim; done: filled ink with a paper tick
                 div()
                     .id(("todo", id.0))
-                    .size(px(box_size))
-                    .when(!rtl, |d| d.mr(px(8.)))
-                    .when(rtl, |d| d.ml(px(8.)))
-                    .rounded(px(st.num("task.radius")))
-                    .border_1()
-                    .border_color(st.color("task.border").unwrap_or_else(Theme::text))
-                    .hover(|s| s.border_color(Theme::primary()))
-                    .bg(crate::theme::raised(Theme::bg_body()))
+                    .size(px(18.))
+                    .mt(px(1.3))
+                    .when(!rtl, |d| d.mr(px(14.)))
+                    .when(rtl, |d| d.ml(px(14.)))
+                    .rounded(px(5.))
+                    .bg(if done { ink } else { ink3 })
+                    .p(px(1.5))
                     .flex()
                     .items_center()
                     .justify_center()
                     .cursor_default()
-                    .when(done, |d| d.child(icon("todo-check", box_size * 0.875, check)))
+                    .child(div().size_full().rounded(px(3.5)).bg(if done { ink } else { paper }).flex().items_center().justify_center()
+                        .when(done, |d| d.child(crate::ui::icon("dl-check-bold", 13., paper))))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |e, _, window, cx| {
@@ -2717,7 +2754,7 @@ fn code_block_feishu(&self, b: &Block, lang: &str, wrap: bool, cx: &mut Context<
                 d.child(
                     div()
                         .pt(px(40.))
-                        .pb(px(26.))
+                        .pb(px(25.))
                         .pr(px(20.))
                         .flex()
                         // Without line numbers the text keeps the right edge's 20px inset.

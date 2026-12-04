@@ -2,7 +2,19 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- viewport-fit=cover lets env(safe-area-inset-*) report the notch and home indicator, which
+     gpui_web reads into window.insets(). No interactive-widget value: gpui_web assumes the default
+     (resizes-visual), so the keyboard shows up in visual_viewport_bounds(). -->
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f9f6f1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#15120f" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Delu Pad">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="icon" href="icon.png">
 <title>Delu Pad — web preview</title>
 <link rel="modulepreload" href="./quiet_md.js">
@@ -14,7 +26,9 @@
   function preload(href) { const l = document.createElement("link"); l.rel = "preload"; l.as = "fetch"; l.crossOrigin = "anonymous"; l.href = href; document.head.append(l); }
 </script>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #f4f5f4; }
+  /* 100dvh follows the visible viewport as mobile browser bars come and go; no rubber-banding or pull-to-refresh. */
+  html, body { margin: 0; height: 100%; height: 100dvh; overflow: hidden; overscroll-behavior: none; background: #f9f6f1; -webkit-text-size-adjust: 100%; }
+  @media (prefers-color-scheme: dark) { html, body { background: #15120f; } }
   canvas { display: block; width: 100%; height: 100%; outline: none; }
   #status { position: fixed; inset: 0; display: grid; place-items: center; font: 500 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; color: #6b716e; pointer-events: none; }
   #status:empty { display: none; }
@@ -28,6 +42,22 @@
   const err = console.error.bind(console);
   console.error = (...a) => { window.quietErrors.push(a.map(String).join(" ").slice(0, 600)); err(...a); };
 </script>
+<script>
+  // Input facts for src/delu_mobile/input.rs, read by the app each frame (window.__deluInput):
+  // coarse = the primary pointer is a finger, pointer = the type of the last pointer event,
+  // hardwareKey = a physical (non-IME) key was pressed since the app last looked.
+  // ?input=touch or ?input=pointer forces the first for testing.
+  window.__deluInput = (() => {
+    const forced = new URLSearchParams(location.search).get("input");
+    const s = { coarse: forced ? forced === "touch" : matchMedia("(pointer: coarse)").matches, pointer: forced === "touch" ? "touch" : forced === "pointer" ? "mouse" : "", hardwareKey: false };
+    addEventListener("pointerdown", e => { s.pointer = e.pointerType; }, true);
+    addEventListener("pointermove", e => { if (e.pointerType !== "touch") s.pointer = e.pointerType; }, true);
+    // IME and soft keyboards report code "" or keyCode 229; real keys carry a code.
+    addEventListener("keydown", e => { if (e.code && !e.isComposing && e.keyCode !== 229) s.hardwareKey = true; }, true);
+    return s;
+  })();
+</script>
+<script src="./ai-harness.js" onerror="console.warn('ai-harness.js missing: AI stays mocked')"></script>
 <script type="module">
   import init from "./quiet_md.js";
   init().catch(e => { document.getElementById("status").textContent = "This browser could not start the demo (" + e + ")."; console.error(e); });

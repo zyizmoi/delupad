@@ -19,28 +19,77 @@ use crate::input::{TextField, TextFieldEvent};
 use crate::theme;
 use crate::ui::TitleBarExt;
 
-/// Where the reader sends drafts (the mockup's provider list, in its order).
+/// Where the reader sends drafts (the mockup's list plus the owner's: ChatGPT sign-in, OpenCode Go
+/// and the Vercel AI Gateway).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Provider {
     /// Anthropic's API.
     #[default]
     Anthropic,
-    /// OpenAI's API.
+    /// OpenAI's API, with a key.
     OpenAi,
+    /// A ChatGPT subscription, by signing in (desktop and Android only).
+    ChatGpt,
     /// Google's API.
     Google,
     /// OpenRouter: one key, many models.
     OpenRouter,
+    /// OpenCode Go (opt-in, with a warning about its terms).
+    OpenCodeGo,
+    /// The Vercel AI Gateway.
+    VercelGateway,
     /// A local Ollama server.
     Ollama,
     /// A local LM Studio server.
     LmStudio,
 }
 
+/// How a provider is reached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Auth {
+    /// A pasted API key.
+    ApiKey,
+    /// A sign-in flow (OAuth) that opens the system browser.
+    SignIn,
+    /// A server on this machine; no key.
+    Local,
+}
+
+/// Where a provider can run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Where {
+    /// Desktop, Android and the web build.
+    Everywhere,
+    /// Needs something a browser tab cannot do (a local sign-in callback).
+    DesktopAndAndroid,
+}
+
+/// What a provider can do. This is the one place the list of capabilities lives; it is meant to be
+/// replaced by the provider capability list in `delu-ai` when the harness lands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Caps {
+    /// How the user connects.
+    pub auth: Auth,
+    /// Where it runs.
+    pub runs: Where,
+    /// A warning the user must accept before using it (opt-in providers).
+    pub opt_in: Option<&'static str>,
+}
+
 impl Provider {
     /// Every provider, in list order.
-    pub const ALL: [Provider; 6] = [Provider::Anthropic, Provider::OpenAi, Provider::Google, Provider::OpenRouter, Provider::Ollama, Provider::LmStudio];
+    pub const ALL: [Provider; 9] = [
+        Provider::Anthropic,
+        Provider::OpenAi,
+        Provider::ChatGpt,
+        Provider::Google,
+        Provider::OpenRouter,
+        Provider::OpenCodeGo,
+        Provider::VercelGateway,
+        Provider::Ollama,
+        Provider::LmStudio,
+    ];
 
     /// The name in the list.
     #[must_use]
@@ -48,30 +97,75 @@ impl Provider {
         match self {
             Provider::Anthropic => "Anthropic",
             Provider::OpenAi => "OpenAI",
+            Provider::ChatGpt => "ChatGPT subscription",
             Provider::Google => "Google",
             Provider::OpenRouter => "OpenRouter",
+            Provider::OpenCodeGo => "OpenCode Go",
+            Provider::VercelGateway => "Vercel AI Gateway",
             Provider::Ollama => "Ollama",
             Provider::LmStudio => "LM Studio",
         }
     }
 
-    /// The one letter on the tile.
+    /// The letters on the tile.
     #[must_use]
     pub fn tile(self) -> &'static str {
         match self {
             Provider::Anthropic => "A",
             Provider::OpenAi => "O",
+            Provider::ChatGpt => "C",
             Provider::Google => "G",
             Provider::OpenRouter => "R",
+            Provider::OpenCodeGo => "Oc",
+            Provider::VercelGateway => "V",
             Provider::Ollama => "L",
             Provider::LmStudio => "S",
         }
     }
 
+    /// What this provider can do.
+    #[must_use]
+    pub fn caps(self) -> Caps {
+        const TERMS: &str = "Opt-in: OpenCode Go sends your drafts through a third-party service under its own terms. Read them before you turn this on.";
+        match self {
+            Provider::ChatGpt => Caps {
+                auth: Auth::SignIn,
+                runs: Where::DesktopAndAndroid,
+                opt_in: None,
+            },
+            Provider::OpenCodeGo => Caps {
+                auth: Auth::ApiKey,
+                runs: Where::Everywhere,
+                opt_in: Some(TERMS),
+            },
+            Provider::Ollama | Provider::LmStudio => Caps {
+                auth: Auth::Local,
+                runs: Where::Everywhere,
+                opt_in: None,
+            },
+            _ => Caps {
+                auth: Auth::ApiKey,
+                runs: Where::Everywhere,
+                opt_in: None,
+            },
+        }
+    }
+
+    /// Whether this build can run the provider (the web build cannot sign in with ChatGPT).
+    #[must_use]
+    pub fn available(self) -> bool {
+        self.caps().runs == Where::Everywhere || !cfg!(target_family = "wasm")
+    }
+
+    /// The providers this build lists: the ones that cannot run here are hidden.
+    pub fn listed() -> impl Iterator<Item = Provider> {
+        Provider::ALL.into_iter().filter(|p| p.available())
+    }
+
     /// Local servers need no key.
     #[must_use]
     pub fn is_local(self) -> bool {
-        matches!(self, Provider::Ollama | Provider::LmStudio)
+        self.caps().auth == Auth::Local
     }
 
     /// Where a local server listens.
@@ -88,9 +182,19 @@ impl Provider {
     pub fn models(self) -> &'static [&'static str] {
         match self {
             Provider::Anthropic => &["claude-sonnet-4-5", "claude-opus-4-5", "claude-haiku-4-5"],
-            Provider::OpenAi => &["gpt-5", "gpt-5-mini"],
+            Provider::OpenAi | Provider::ChatGpt => &["gpt-5", "gpt-5-mini"],
             Provider::Google => &["gemini-2.5-pro", "gemini-2.5-flash"],
-            Provider::OpenRouter => &["anthropic/claude-sonnet-4.5", "openai/gpt-5", "google/gemini-2.5-pro"],
+            Provider::OpenRouter => &[
+                "anthropic/claude-sonnet-4.5",
+                "openai/gpt-5",
+                "google/gemini-2.5-pro",
+            ],
+            Provider::OpenCodeGo => &[],
+            Provider::VercelGateway => &[
+                "anthropic/claude-sonnet-4.5",
+                "openai/gpt-5",
+                "google/gemini-2.5-flash",
+            ],
             Provider::Ollama => &["llama3.1:8b", "qwen2.5:7b", "mistral:7b"],
             Provider::LmStudio => &[],
         }
@@ -158,11 +262,21 @@ pub struct ReaderPrefs {
     pub max_notes: u8,
     /// Which of [`KINDS`] are on.
     pub kinds: [bool; 5],
+    /// The user accepted the OpenCode Go terms warning.
+    pub opencode_terms: bool,
 }
 
 impl Default for ReaderPrefs {
     fn default() -> Self {
-        ReaderPrefs { provider: Provider::Anthropic, model: String::new(), cadence: Cadence::Paragraph, battery_on_ask: true, max_notes: 3, kinds: [true; 5] }
+        ReaderPrefs {
+            provider: Provider::Anthropic,
+            model: String::new(),
+            cadence: Cadence::Paragraph,
+            battery_on_ask: true,
+            max_notes: 3,
+            kinds: [true; 5],
+            opencode_terms: false,
+        }
     }
 }
 
@@ -171,7 +285,11 @@ impl ReaderPrefs {
     #[must_use]
     pub fn model(&self) -> &str {
         let list = self.provider.models();
-        list.iter().copied().find(|m| *m == self.model).or_else(|| list.first().copied()).unwrap_or("")
+        list.iter()
+            .copied()
+            .find(|m| *m == self.model)
+            .or_else(|| list.first().copied())
+            .unwrap_or("")
     }
 
     /// Changes provider; the model starts over at that provider's first.
@@ -182,9 +300,36 @@ impl ReaderPrefs {
         }
     }
 
+    /// What the reader session runs with: when it reads, how many notes, which kinds, battery.
+    #[must_use]
+    pub fn to_settings(&self) -> delu_ai::ReaderSettings {
+        use delu_ai::Mode;
+        let mode = match self.cadence {
+            Cadence::Paragraph => Mode::AfterParagraph,
+            Cadence::FiveMinutes => Mode::Every5Min,
+            Cadence::OnAsk => Mode::Manual,
+        };
+        let enabled_kinds = KINDS
+            .iter()
+            .zip(self.kinds)
+            .filter(|(_, on)| *on)
+            .filter_map(|((k, _), _)| crate::delu_reader::bridge::delu_kind(*k))
+            .collect();
+        delu_ai::ReaderSettings {
+            mode,
+            max_per_run: usize::from(self.max_notes),
+            on_battery_manual_only: self.battery_on_ask,
+            enabled_kinds,
+            ..delu_ai::ReaderSettings::default()
+        }
+    }
+
     /// Adds or takes off a step of the cap, kept within 1 and [`MAX_NOTES`].
     pub fn step_max(&mut self, delta: i8) {
-        self.max_notes = self.max_notes.saturating_add_signed(delta).clamp(1, MAX_NOTES);
+        self.max_notes = self
+            .max_notes
+            .saturating_add_signed(delta)
+            .clamp(1, MAX_NOTES);
     }
 }
 
@@ -203,12 +348,12 @@ pub fn mask(key: &str) -> String {
 /// What the last "Test" said.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Test {
-    /// The sample state of the mockup, before anything was tested.
-    Sample,
     /// The mock accepted the key.
     Mock,
     /// There is no key to test.
     NoKey,
+    /// The mock sign-in succeeded.
+    SignedIn,
     /// The mock found the local server.
     Found,
     /// The mock found no local server.
@@ -221,25 +366,32 @@ pub(crate) struct ReaderUi {
     field: Entity<TextField>,
     editing: bool,
     test: Option<Test>,
+    /// Providers whose mock check passed this session (shown "Connected").
+    tested: Vec<Provider>,
+    /// The mock ChatGPT sign-in was done this session.
+    signed_in: bool,
     model_open: bool,
     _sub: Subscription,
 }
 
 impl Global for ReaderUi {}
 
-/// A made-up key for the sample state; not a real credential.
-const SAMPLE_KEY: &str = "sk-ant-api03-sample-not-a-real-key-3f9a";
-
 fn ink(t: Token) -> Hsla {
     delu::color(t)
 }
 
 fn has_key(secrets: &MemorySecretStore, p: Provider) -> bool {
-    crate::delu_reader::bridge::drive(secrets.get(&p.secret_key())).and_then(Result::ok).flatten().is_some()
+    crate::delu_reader::bridge::drive(secrets.get(&p.secret_key()))
+        .and_then(Result::ok)
+        .flatten()
+        .is_some()
 }
 
 fn key_of(secrets: &MemorySecretStore, p: Provider) -> Option<String> {
-    crate::delu_reader::bridge::drive(secrets.get(&p.secret_key())).and_then(Result::ok).flatten().map(|v| v.expose().to_owned())
+    crate::delu_reader::bridge::drive(secrets.get(&p.secret_key()))
+        .and_then(Result::ok)
+        .flatten()
+        .map(|v| v.expose().to_owned())
 }
 
 /// Stores or clears the key for `p`.
@@ -247,7 +399,8 @@ fn put_key(secrets: &MemorySecretStore, p: Provider, key: &str) {
     if key.is_empty() {
         let _ = crate::delu_reader::bridge::drive(secrets.delete(&p.secret_key()));
     } else {
-        let _ = crate::delu_reader::bridge::drive(secrets.set(&p.secret_key(), SecretValue::new(key)));
+        let _ =
+            crate::delu_reader::bridge::drive(secrets.set(&p.secret_key(), SecretValue::new(key)));
     }
 }
 
@@ -257,7 +410,6 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         return;
     }
     let secrets = MemorySecretStore::new();
-    put_key(&secrets, Provider::Anthropic, SAMPLE_KEY);
     let field = cx.new(|cx| {
         let mut f = TextField::new("Paste your key", cx);
         f.mono = true;
@@ -287,7 +439,16 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         }
         _ => {}
     });
-    cx.set_global(ReaderUi { secrets, field, editing: false, test: Some(Test::Sample), model_open: false, _sub: sub });
+    cx.set_global(ReaderUi {
+        secrets,
+        field,
+        editing: false,
+        test: None,
+        tested: vec![],
+        signed_in: false,
+        model_open: false,
+        _sub: sub,
+    });
 }
 
 // ---- small parts
@@ -333,12 +494,40 @@ fn button(id: &'static str, label: &'static str, h: f32) -> Stateful<Div> {
 }
 
 fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
-    let knob = div().absolute().top(px(2.)).left(px(if on { 14. } else { 2. })).size(px(14.)).rounded_full().bg(if on { ink(Token::Paper) } else { ink(Token::Raised) });
-    div().id(id).flex_none().relative().w(px(30.)).h(px(18.)).rounded_full().bg(if on { ink(Token::Ink) } else { ink(Token::Rule3) }).cursor_pointer().child(knob)
+    let knob = div()
+        .absolute()
+        .top(px(2.))
+        .left(px(if on { 14. } else { 2. }))
+        .size(px(14.))
+        .rounded_full()
+        .bg(if on {
+            ink(Token::Paper)
+        } else {
+            ink(Token::Raised)
+        });
+    div()
+        .id(id)
+        .flex_none()
+        .relative()
+        .w(px(30.))
+        .h(px(18.))
+        .rounded_full()
+        .bg(if on {
+            ink(Token::Ink)
+        } else {
+            ink(Token::Rule3)
+        })
+        .cursor_pointer()
+        .child(knob)
 }
 
 fn label(text: impl Into<SharedString>) -> Div {
-    div().text_size(px(12.5)).line_height(px(17.5)).font_weight(FontWeight(650.)).text_color(ink(Token::Ink3)).child(text.into())
+    div()
+        .text_size(px(12.5))
+        .line_height(px(17.5))
+        .font_weight(FontWeight(650.))
+        .text_color(ink(Token::Ink3))
+        .child(text.into())
 }
 
 fn glyph(name: &'static str, size: f32, c: Hsla) -> Svg {
@@ -385,10 +574,18 @@ impl Workspace {
                 .line_height(px(18.))
                 .whitespace_nowrap()
                 .cursor_pointer()
-                .text_color(if on { ink(Token::Ink) } else { ink(Token::Ink2) })
-                .when(on, |d| d.bg(ink(Token::Paper3)).font_weight(FontWeight(650.)))
+                .text_color(if on {
+                    ink(Token::Ink)
+                } else {
+                    ink(Token::Ink2)
+                })
+                .when(on, |d| {
+                    d.bg(ink(Token::Paper3)).font_weight(FontWeight(650.))
+                })
                 .when(!on, |d| d.hover(|s| s.bg(ink(Token::Paper3))))
-                .when(reader, |d| d.child(glyph("delu-glasses", 16., ink(Token::Ink3))))
+                .when(reader, |d| {
+                    d.child(glyph("glasses", 16., ink(Token::Ink3)))
+                })
                 .child(page.title_en())
                 .on_click(cx.listener(move |w, _, _, cx| w.open_settings(page, cx)))
         });
@@ -403,8 +600,18 @@ impl Workspace {
             .border_color(ink(Token::Rule))
             .px(px(8.))
             .font_family(theme::UI_FONT)
-            .child(div().h(px(44.)).flex_none().title_bar())
-            .child(div().pt(px(8.)).pb(px(6.)).pl(px(8.)).text_size(px(12.)).line_height(px(16.8)).font_weight(FontWeight(650.)).text_color(ink(Token::Ink3)).child("Settings"))
+            .child(div().h(px(44.)).flex_none().flex().items_center().pl(px(8.)).title_bar().when(cfg!(target_family = "wasm"), |d| d.child(crate::delu_shell::web_dots())))
+            .child(
+                div()
+                    .pt(px(8.))
+                    .pb(px(6.))
+                    .pl(px(8.))
+                    .text_size(px(12.))
+                    .line_height(px(16.8))
+                    .font_weight(FontWeight(600.))
+                    .text_color(ink(Token::Ink3))
+                    .child("Settings"),
+            )
             .child(div().flex().flex_col().gap(px(1.)).children(rows))
             .into_any_element()
     }
@@ -426,7 +633,18 @@ impl Workspace {
             .text_color(ink(Token::Ink3))
             .title_bar()
             .child(
-                div().flex().items_center().gap(px(8.)).child("Settings").child(glyph("chevron-right", 16., ink(Token::Ink3))).child(div().font_weight(FontWeight(650.)).text_color(ink(Token::Ink)).child(self.settings_page.title_en())),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child("Settings")
+                    .child(glyph("chevron-right", 16., ink(Token::Ink3)))
+                    .child(
+                        div()
+                            .font_weight(FontWeight(650.))
+                            .text_color(ink(Token::Ink))
+                            .child(self.settings_page.title_en()),
+                    ),
             )
             .child(
                 div()
@@ -448,9 +666,17 @@ impl Workspace {
     pub(crate) fn reader_page(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         ensure_ui(cx);
         let prefs = crate::settings::prefs().reader;
-        let (secrets, editing, test, model_open, field) = {
+        let (secrets, editing, test, model_open, field, tested, signed_in) = {
             let ui = cx.global::<ReaderUi>();
-            (ui.secrets.clone(), ui.editing, ui.test, ui.model_open, ui.field.clone())
+            (
+                ui.secrets.clone(),
+                ui.editing,
+                ui.test,
+                ui.model_open,
+                ui.field.clone(),
+                ui.tested.clone(),
+                ui.signed_in,
+            )
         };
         let p = prefs.provider;
         let _ = window;
@@ -468,7 +694,7 @@ impl Workspace {
             .w(px(300.))
             .flex_none()
             .child(label("Provider").mb(px(8.)))
-            .child(div().flex().flex_col().gap(px(2.)).children(Provider::ALL.iter().map(|&q| self.provider_row(q, &prefs, &secrets, cx))))
+            .child(div().flex().flex_col().gap(px(2.)).children(Provider::listed().map(|q| self.provider_row(q, &prefs, &secrets, &tested, signed_in, cx))))
             .child(
                 div()
                     .mt(px(18.))
@@ -481,7 +707,7 @@ impl Workspace {
                     .line_height(px(18.))
                     .text_color(ink(Token::Ink2))
                     .child(div().flex_none().mt(px(1.)).child(glyph("lock", 16., ink(Token::Ink3))))
-                    .child(div().flex_1().min_w_0().child("Your key lives in the macOS Keychain, never in your notes folder. Drafts go from this Mac straight to the provider you pick. Local models send nothing anywhere.")),
+                    .child(div().flex_1().min_w_0().child("Your key is held in memory for this session only and is never written to your notes folder. Drafts will go straight to the provider you pick (this build calls a mock). Local models send nothing anywhere.")),
             );
 
         let right = div()
@@ -490,7 +716,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap(px(22.))
-            .child(self.key_field(p, &secrets, editing, test, &field, cx))
+            .child(self.key_field(p, &prefs, &secrets, editing, test, signed_in, &field, cx))
             .child(self.model_field(&prefs, model_open, cx))
             .child(self.when_it_reads(&prefs, cx))
             .child(self.what_it_looks_for(&prefs, cx));
@@ -505,26 +731,80 @@ impl Workspace {
             .font_family(theme::UI_FONT)
             .text_color(ink(Token::Ink))
             .child(heading)
-            .child(div().flex().child(left).child(div().w(px(48.)).flex_none()).child(right))
+            .child(
+                div()
+                    .flex()
+                    .child(left)
+                    .child(div().w(px(48.)).flex_none())
+                    .child(right),
+            )
             .into_any_element()
     }
 
-    fn provider_row(&self, q: Provider, prefs: &ReaderPrefs, secrets: &MemorySecretStore, cx: &mut Context<Self>) -> AnyElement {
+    fn provider_row(
+        &self,
+        q: Provider,
+        prefs: &ReaderPrefs,
+        secrets: &MemorySecretStore,
+        tested: &[Provider],
+        signed_in: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let on = q == prefs.provider;
         let keyed = has_key(secrets, q);
+        let checked = tested.contains(&q);
+        let first = q.models().first().copied().unwrap_or("");
         let sub: String = match q {
             Provider::Ollama => format!("Local \u{b7} {}", q.address()),
-            Provider::LmStudio => "Local \u{b7} not running".into(),
-            Provider::OpenRouter if !keyed => "One key, many models".into(),
-            _ if keyed => if on { prefs.model().to_owned() } else { q.models().first().copied().unwrap_or("").to_owned() },
+            Provider::LmStudio if checked => "Local \u{b7} not running".into(),
+            Provider::LmStudio => format!("Local \u{b7} {}", q.address()),
+            Provider::ChatGpt if signed_in => {
+                if on {
+                    prefs.model().to_owned()
+                } else {
+                    first.to_owned()
+                }
+            }
+            Provider::ChatGpt => "Sign in with ChatGPT".into(),
+            Provider::OpenRouter | Provider::VercelGateway if !keyed => {
+                "One key, many models".into()
+            }
+            Provider::OpenCodeGo if !keyed => "Opt-in".into(),
+            _ if keyed && !first.is_empty() => {
+                if on {
+                    prefs.model().to_owned()
+                } else {
+                    first.to_owned()
+                }
+            }
+            _ if keyed => "Key saved".into(),
             _ => "No key yet".into(),
         };
         let steel = kinds::style(Kind::Steelman).hue();
         let dot = || div().flex_none().size(px(7.)).rounded_full().bg(steel.line);
+        let connected = || {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(dot())
+                .child(div().text_color(steel.ink).child("Connected"))
+                .into_any_element()
+        };
         let state: AnyElement = match q {
-            Provider::Ollama => div().flex().items_center().gap(px(6.)).child(dot()).child("3 models").into_any_element(),
-            Provider::LmStudio => div().child("Start it to use").into_any_element(),
-            _ if keyed => div().flex().items_center().gap(px(6.)).child(dot()).child(div().text_color(steel.ink).child("Connected")).into_any_element(),
+            Provider::Ollama if checked => div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(dot())
+                .child("3 models")
+                .into_any_element(),
+            Provider::LmStudio if checked => div().child("Start it to use").into_any_element(),
+            Provider::Ollama | Provider::LmStudio => div().child("Not tested").into_any_element(),
+            Provider::ChatGpt if signed_in => connected(),
+            Provider::ChatGpt => div().child("Sign in").into_any_element(),
+            _ if keyed && checked => connected(),
+            _ if keyed => div().child("Key saved").into_any_element(),
             _ => div().child("Add key").into_any_element(),
         };
         div()
@@ -547,34 +827,171 @@ impl Workspace {
                     .justify_center()
                     .font_weight(FontWeight(750.))
                     .text_size(px(13.))
-                    .bg(if on { ink(Token::Ink) } else { ink(Token::Paper3) })
-                    .text_color(if on { ink(Token::Paper) } else { ink(Token::Ink2) })
+                    .bg(if on {
+                        ink(Token::Ink)
+                    } else {
+                        ink(Token::Paper3)
+                    })
+                    .text_color(if on {
+                        ink(Token::Paper)
+                    } else {
+                        ink(Token::Ink2)
+                    })
                     .child(q.tile()),
             )
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().font_weight(FontWeight(650.)).text_size(px(13.5)).line_height(px(18.9)).child(q.name()))
-                    .child(div().text_size(px(12.)).line_height(px(16.8)).text_color(ink(Token::Ink3)).child(sub)),
+                    .child(
+                        div()
+                            .font_weight(FontWeight(650.))
+                            .text_size(px(13.5))
+                            .line_height(px(18.9))
+                            .child(q.name()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .line_height(px(16.8))
+                            .text_color(ink(Token::Ink3))
+                            .child(sub),
+                    ),
             )
-            .child(div().flex_none().text_size(px(12.)).text_color(ink(Token::Ink3)).child(state))
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(12.))
+                    .text_color(ink(Token::Ink3))
+                    .child(state),
+            )
             .on_click(cx.listener(move |w, _, _, cx| {
-                cx.global_mut::<ReaderUi>().model_open = false;
-                cx.global_mut::<ReaderUi>().editing = false;
-                cx.global_mut::<ReaderUi>().test = None;
+                let ui = cx.global_mut::<ReaderUi>();
+                ui.model_open = false;
+                ui.editing = false;
+                // A provider already checked this session shows its result again.
+                ui.test = ui.tested.contains(&q).then_some(match q {
+                    Provider::Ollama => Test::Found,
+                    Provider::LmStudio => Test::Down,
+                    _ => Test::Mock,
+                });
                 w.set_pref(|p| p.reader.pick_provider(q), cx);
             }))
             .into_any_element()
     }
 
-    fn key_field(&self, p: Provider, secrets: &MemorySecretStore, editing: bool, test: Option<Test>, field: &Entity<TextField>, cx: &mut Context<Self>) -> AnyElement {
+    #[allow(clippy::too_many_arguments)]
+    fn key_field(
+        &self,
+        p: Provider,
+        prefs: &ReaderPrefs,
+        secrets: &MemorySecretStore,
+        editing: bool,
+        test: Option<Test>,
+        signed_in: bool,
+        field: &Entity<TextField>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let steel = kinds::style(Kind::Steelman).hue();
-        let title: String = if p.is_local() { format!("{} server", p.name()) } else { format!("{} API key", p.name()) };
+        let caps = p.caps();
+        let title: String = match caps.auth {
+            Auth::Local => format!("{} server", p.name()),
+            Auth::SignIn => p.name().to_owned(),
+            Auth::ApiKey => format!("{} API key", p.name()),
+        };
+        let (line, good): (Option<&'static str>, bool) = match test {
+            Some(Test::Mock) => (
+                Some(
+                    "Key works (mock check: no network call was made). Model list refreshed just now.",
+                ),
+                true,
+            ),
+            Some(Test::NoKey) => (Some("No key yet. Paste one, then test it."), false),
+            Some(Test::Found) => (
+                Some("Found 3 models (mock check: no network call was made)."),
+                true,
+            ),
+            Some(Test::Down) => (
+                Some("Not running (mock check: no network call was made)."),
+                false,
+            ),
+            Some(Test::SignedIn) => (
+                Some("Signed in (mock: no browser opened, nothing stored)."),
+                true,
+            ),
+            None => (None, false),
+        };
+        let status = |line: Option<&'static str>| {
+            line.map(|l| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(12.5))
+                    .text_color(if good { steel.ink } else { ink(Token::Ink3) })
+                    .when(good, |d| d.child(glyph("check", 14., steel.ink)))
+                    .child(l)
+            })
+        };
+        // Opt-in providers show their warning first; nothing can be pasted until it is accepted.
+        if let Some(terms) = caps.opt_in
+            && !prefs.opencode_terms
+        {
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(label(title))
+                .child(
+                    div()
+                        .p(px(10.))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(ink(Token::Rule2))
+                        .bg(ink(Token::Paper2))
+                        .text_size(px(12.5))
+                        .line_height(px(18.))
+                        .text_color(ink(Token::Ink2))
+                        .child(terms),
+                )
+                .child(div().flex().child(
+                    button("reader-opt-in", "I have read the terms, turn it on", 34.).on_click(
+                        cx.listener(|w, _, _, cx| {
+                            w.set_pref(|p| p.reader.opencode_terms = true, cx)
+                        }),
+                    ),
+                ))
+                .into_any_element();
+        }
+        if caps.auth == Auth::SignIn {
+            let label_text = if signed_in {
+                "Sign out"
+            } else {
+                "Sign in with ChatGPT"
+            };
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(label(title))
+                .child(div().flex().items_center().gap(px(8.)).child(button("reader-signin", label_text, 34.).on_click(cx.listener(move |_, _, _, cx| {
+                    let ui = cx.global_mut::<ReaderUi>();
+                    ui.signed_in = !ui.signed_in;
+                    ui.test = ui.signed_in.then_some(Test::SignedIn);
+                    cx.notify();
+                }))))
+                .children(status(line))
+                .child(div().text_size(px(12.5)).text_color(ink(Token::Ink3)).child("Uses your ChatGPT plan, not an API key. Desktop and Android only; the web build cannot sign in."))
+                .into_any_element();
+        }
         let face = if p.is_local() {
-            input_face("reader-key").child(glyph("delu-key", 16., ink(Token::Ink3))).child(p.address())
+            input_face("reader-key")
+                .child(glyph("delu-key", 16., ink(Token::Ink3)))
+                .child(p.address())
         } else if editing {
-            input_face("reader-key").child(glyph("delu-key", 16., ink(Token::Ink3))).child(div().flex_1().min_w_0().child(field.clone()))
+            input_face("reader-key")
+                .child(glyph("delu-key", 16., ink(Token::Ink3)))
+                .child(div().flex_1().min_w_0().child(field.clone()))
         } else {
             let shown = key_of(secrets, p).map(|k| mask(&k));
             input_face("reader-key")
@@ -596,58 +1013,59 @@ impl Workspace {
         };
         let mut row = div().flex().items_center().gap(px(8.)).child(face);
         if !p.is_local() {
-            row = row.child(button("reader-paste", "Paste", 34.).on_click(cx.listener(move |_, _, _, cx| {
-                if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
-                    let t = t.trim().to_owned();
-                    if !t.is_empty() {
-                        let secrets = cx.global::<ReaderUi>().secrets.clone();
-                        put_key(&secrets, p, &t);
-                        let ui = cx.global_mut::<ReaderUi>();
-                        ui.editing = false;
-                        ui.test = None;
-                        cx.notify();
+            row = row.child(button("reader-paste", "Paste", 34.).on_click(cx.listener(
+                move |_, _, _, cx| {
+                    if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                        let t = t.trim().to_owned();
+                        if !t.is_empty() {
+                            let secrets = cx.global::<ReaderUi>().secrets.clone();
+                            put_key(&secrets, p, &t);
+                            let ui = cx.global_mut::<ReaderUi>();
+                            ui.editing = false;
+                            ui.test = None;
+                            ui.tested.retain(|q| *q != p);
+                            cx.notify();
+                        }
                     }
-                }
-            })));
+                },
+            )));
         }
-        row = row.child(button("reader-test", if p.is_local() { "Test connection" } else { "Test key" }, 34.).on_click(cx.listener(move |_, _, _, cx| {
-            let secrets = cx.global::<ReaderUi>().secrets.clone();
-            let result = if p == Provider::Ollama {
-                Test::Found
-            } else if p == Provider::LmStudio {
-                Test::Down
-            } else if has_key(&secrets, p) {
-                Test::Mock
-            } else {
-                Test::NoKey
-            };
-            cx.global_mut::<ReaderUi>().test = Some(result);
-            cx.notify();
-        })));
-        let (line, good): (Option<&'static str>, bool) = match test {
-            Some(Test::Sample) => (Some("Key works. Model list refreshed just now."), true),
-            Some(Test::Mock) => (Some("Key works (mock check: no network call was made). Model list refreshed just now."), true),
-            Some(Test::NoKey) => (Some("No key yet. Paste one, then test it."), false),
-            Some(Test::Found) => (Some("Found 3 models (mock check: no network call was made)."), true),
-            Some(Test::Down) => (Some("Not running (mock check: no network call was made)."), false),
-            None => (None, false),
-        };
+        row = row.child(
+            button(
+                "reader-test",
+                if p.is_local() {
+                    "Test connection"
+                } else {
+                    "Test key"
+                },
+                34.,
+            )
+            .on_click(cx.listener(move |_, _, _, cx| {
+                let secrets = cx.global::<ReaderUi>().secrets.clone();
+                let result = if p == Provider::Ollama {
+                    Test::Found
+                } else if p == Provider::LmStudio {
+                    Test::Down
+                } else if has_key(&secrets, p) {
+                    Test::Mock
+                } else {
+                    Test::NoKey
+                };
+                let ui = cx.global_mut::<ReaderUi>();
+                ui.test = Some(result);
+                if !matches!(result, Test::NoKey) && !ui.tested.contains(&p) {
+                    ui.tested.push(p);
+                }
+                cx.notify();
+            })),
+        );
         div()
             .flex()
             .flex_col()
             .gap(px(8.))
             .child(label(title))
             .child(row)
-            .children(line.map(|l| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .text_size(px(12.5))
-                    .text_color(if good { steel.ink } else { ink(Token::Ink3) })
-                    .when(good, |d| d.child(glyph("check", 14., steel.ink)))
-                    .child(l)
-            }))
+            .children(status(line))
             .into_any_element()
     }
 
@@ -656,7 +1074,11 @@ impl Workspace {
         let current = prefs.model();
         let face = input_face("reader-model")
             .cursor_pointer()
-            .child(div().flex_1().min_w_0().child(if current.is_empty() { "No models yet".to_owned() } else { current.to_owned() }))
+            .child(div().flex_1().min_w_0().child(if current.is_empty() {
+                "No models yet".to_owned()
+            } else {
+                current.to_owned()
+            }))
             .child(glyph("chevron-down", 16., ink(Token::Ink3)))
             .on_click(cx.listener(|_, _, _, cx| {
                 let ui = cx.global_mut::<ReaderUi>();
@@ -703,7 +1125,14 @@ impl Workspace {
             .flex_col()
             .gap(px(8.))
             .child(label("Model"))
-            .child(div().flex().items_center().gap(px(8.)).child(face).children(menu))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(face)
+                    .children(menu),
+            )
             .child(
                 div()
                     .flex()
@@ -711,35 +1140,86 @@ impl Workspace {
                     .gap(px(10.))
                     .min_h(px(30.))
                     .text_size(px(13.))
-                    .child(div().flex().items_baseline().child("Earlier-note search").child(div().ml(px(8.)).text_size(px(12.)).text_color(ink(Token::Ink3)).child("finds contradictions in your vault")))
-                    .child(div().ml_auto().text_size(px(12.5)).text_color(ink(Token::Ink3)).child("On this device, no network")),
+                    .child(
+                        div()
+                            .flex()
+                            .items_baseline()
+                            .child("Earlier-note search")
+                            .child(
+                                div()
+                                    .ml(px(8.))
+                                    .text_size(px(12.))
+                                    .text_color(ink(Token::Ink3))
+                                    .child("finds contradictions in your vault"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .ml_auto()
+                            .text_size(px(12.5))
+                            .text_color(ink(Token::Ink3))
+                            .child("On this device, no network"),
+                    ),
             )
             .into_any_element()
     }
 
     fn when_it_reads(&self, prefs: &ReaderPrefs, cx: &mut Context<Self>) -> AnyElement {
-        let seg = div().flex().gap(px(2.)).p(px(2.)).border_1().border_color(ink(Token::Rule2)).rounded(px(6.)).bg(ink(Token::Paper2)).children(Cadence::ALL.iter().map(|&c| {
-            let on = prefs.cadence == c;
+        let seg = div()
+            .flex()
+            .gap(px(2.))
+            .p(px(2.))
+            .border_1()
+            .border_color(ink(Token::Rule2))
+            .rounded(px(6.))
+            .bg(ink(Token::Paper2))
+            .children(Cadence::ALL.iter().map(|&c| {
+                let on = prefs.cadence == c;
+                div()
+                    .id(SharedString::from(format!("reader-cadence-{c:?}")))
+                    .flex_1()
+                    .h(px(30.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(6.))
+                    .rounded(px(4.))
+                    .text_size(px(12.5))
+                    .whitespace_nowrap()
+                    .cursor_pointer()
+                    .text_color(if on {
+                        ink(Token::Ink)
+                    } else {
+                        ink(Token::Ink2)
+                    })
+                    .font_weight(if on {
+                        FontWeight(650.)
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .when(on, |d| {
+                        d.bg(ink(Token::Raised)).shadow(vec![BoxShadow {
+                            color: hsla(0., 0., 0., 0.07),
+                            offset: point(px(0.), px(1.)),
+                            blur_radius: px(2.),
+                            spread_radius: px(0.),
+                            inset: false,
+                        }])
+                    })
+                    .child(c.label())
+                    .when(c == Cadence::OnAsk, |d| d.child(kbd("\u{2318}\u{21b5}")))
+                    .on_click(
+                        cx.listener(move |w, _, _, cx| w.set_pref(|p| p.reader.cadence = c, cx)),
+                    )
+            }));
+        let opt = || {
             div()
-                .id(SharedString::from(format!("reader-cadence-{c:?}")))
-                .flex_1()
-                .h(px(30.))
                 .flex()
                 .items_center()
-                .justify_center()
-                .gap(px(6.))
-                .rounded(px(4.))
-                .text_size(px(12.5))
-                .whitespace_nowrap()
-                .cursor_pointer()
-                .text_color(if on { ink(Token::Ink) } else { ink(Token::Ink2) })
-                .font_weight(if on { FontWeight(650.) } else { FontWeight::MEDIUM })
-                .when(on, |d| d.bg(ink(Token::Raised)).shadow(vec![BoxShadow { color: hsla(0., 0., 0., 0.07), offset: point(px(0.), px(1.)), blur_radius: px(2.), spread_radius: px(0.), inset: false }]))
-                .child(c.label())
-                .when(c == Cadence::OnAsk, |d| d.child(kbd("\u{2318}\u{21b5}")))
-                .on_click(cx.listener(move |w, _, _, cx| w.set_pref(|p| p.reader.cadence = c, cx)))
-        }));
-        let opt = || div().flex().items_center().gap(px(10.)).min_h(px(30.)).text_size(px(13.));
+                .gap(px(10.))
+                .min_h(px(30.))
+                .text_size(px(13.))
+        };
         let stepper = div()
             .ml_auto()
             .flex()
@@ -751,18 +1231,79 @@ impl Workspace {
             .font_family(theme::MONO_FONT)
             .font_weight(FontWeight::MEDIUM)
             .text_size(px(12.5))
-            .child(div().id("reader-less").w(px(28.)).h(px(26.)).flex().items_center().justify_center().text_color(ink(Token::Ink2)).cursor_pointer().child("\u{2212}").on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.reader.step_max(-1), cx))))
-            .child(div().min_w(px(26.)).text_center().child(prefs.max_notes.to_string()))
-            .child(div().id("reader-more").w(px(28.)).h(px(26.)).flex().items_center().justify_center().text_color(ink(Token::Ink2)).cursor_pointer().child("+").on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.reader.step_max(1), cx))));
+            .child(
+                div()
+                    .id("reader-less")
+                    .w(px(28.))
+                    .h(px(26.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(ink(Token::Ink2))
+                    .cursor_pointer()
+                    .child("\u{2212}")
+                    .on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.reader.step_max(-1), cx))),
+            )
+            .child(
+                div()
+                    .min_w(px(26.))
+                    .text_center()
+                    .child(prefs.max_notes.to_string()),
+            )
+            .child(
+                div()
+                    .id("reader-more")
+                    .w(px(28.))
+                    .h(px(26.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(ink(Token::Ink2))
+                    .cursor_pointer()
+                    .child("+")
+                    .on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.reader.step_max(1), cx))),
+            );
         div()
             .flex()
             .flex_col()
             .gap(px(8.))
             .child(label("When it reads"))
             .child(seg)
-            .child(opt().child("Never while I am mid-sentence").child(div().ml_auto().flex().items_center().gap(px(6.)).text_size(px(12.5)).text_color(ink(Token::Ink3)).child(glyph("lock", 14., ink(Token::Ink3))).child("always on")))
-            .child(opt().child("On battery, read only when I ask").child(switch("reader-battery", prefs.battery_on_ask).ml_auto().on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.reader.battery_on_ask = !p.reader.battery_on_ask, cx)))))
-            .child(opt().child(div().flex().items_baseline().child("At most").child(div().ml(px(8.)).text_size(px(12.)).text_color(ink(Token::Ink3)).child("notes per read, one per paragraph"))).child(stepper))
+            .child(
+                opt().child("Never while I am mid-sentence").child(
+                    div()
+                        .ml_auto()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_size(px(12.5))
+                        .text_color(ink(Token::Ink3))
+                        .child(glyph("lock", 14., ink(Token::Ink3)))
+                        .child("always on"),
+                ),
+            )
+            .child(
+                opt().child("On battery, read only when I ask").child(
+                    switch("reader-battery", prefs.battery_on_ask)
+                        .ml_auto()
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.set_pref(|p| p.reader.battery_on_ask = !p.reader.battery_on_ask, cx)
+                        })),
+                ),
+            )
+            .child(
+                opt()
+                    .child(
+                        div().flex().items_baseline().child("At most").child(
+                            div()
+                                .ml(px(8.))
+                                .text_size(px(12.))
+                                .text_color(ink(Token::Ink3))
+                                .child("notes per read, one per paragraph"),
+                        ),
+                    )
+                    .child(stepper),
+            )
             .into_any_element()
     }
 
@@ -778,7 +1319,26 @@ impl Workspace {
                 .line_height(px(22.4))
                 .text_color(ink(Token::Ink2))
                 .child("underlined like this")
-                .child(canvas(|b, _, _| b, move |b, _, window, _| crate::delu_reader::marks::paint_mark(&[b], kind, false, 1., px(22.4), 16., window)).absolute().top_0().left_0().size_full());
+                .child(
+                    canvas(
+                        |b, _, _| b,
+                        move |b, _, window, _| {
+                            crate::delu_reader::marks::paint_mark(
+                                &[b],
+                                kind,
+                                false,
+                                1.,
+                                px(22.4),
+                                16.,
+                                window,
+                            )
+                        },
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                );
             div()
                 .flex()
                 .items_center()
@@ -787,12 +1347,37 @@ impl Workspace {
                 .py(px(5.))
                 .text_size(px(13.))
                 .when(i > 0, |d| d.border_t_1().border_color(ink(Token::Rule)))
-                .child(div().flex_none().size(px(20.)).rounded(px(6.)).flex().items_center().justify_center().bg(hue.tint).child(glyph(st.glyph, 14., hue.ink)))
+                .child(
+                    div()
+                        .flex_none()
+                        .size(px(20.))
+                        .rounded(px(6.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(hue.tint)
+                        .child(glyph(st.glyph, 14., hue.ink)),
+                )
                 .child(name)
                 .child(sample)
-                .child(switch(SharedString::from(format!("reader-kind-{i}")), prefs.kinds[i]).ml_auto().on_click(cx.listener(move |w, _, _, cx| w.set_pref(|p| p.reader.kinds[i] = !p.reader.kinds[i], cx))))
+                .child(
+                    switch(
+                        SharedString::from(format!("reader-kind-{i}")),
+                        prefs.kinds[i],
+                    )
+                    .ml_auto()
+                    .on_click(cx.listener(move |w, _, _, cx| {
+                        w.set_pref(|p| p.reader.kinds[i] = !p.reader.kinds[i], cx)
+                    })),
+                )
         });
-        div().flex().flex_col().gap(px(8.)).child(label("What it looks for")).child(div().flex().flex_col().children(rows)).into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(label("What it looks for"))
+            .child(div().flex().flex_col().children(rows))
+            .into_any_element()
     }
 }
 
@@ -817,14 +1402,22 @@ mod tests {
     fn old_preferences_files_get_the_defaults() {
         let p: ReaderPrefs = serde_json::from_str("{}").unwrap();
         assert_eq!(p, ReaderPrefs::default());
-        let p: ReaderPrefs = serde_json::from_str(r#"{"provider":"open_router","cadence":"on_ask","max_notes":5}"#).unwrap();
-        assert_eq!((p.provider, p.cadence, p.max_notes), (Provider::OpenRouter, Cadence::OnAsk, 5));
+        let p: ReaderPrefs =
+            serde_json::from_str(r#"{"provider":"open_router","cadence":"on_ask","max_notes":5}"#)
+                .unwrap();
+        assert_eq!(
+            (p.provider, p.cadence, p.max_notes),
+            (Provider::OpenRouter, Cadence::OnAsk, 5)
+        );
         assert_eq!(p.model(), "anthropic/claude-sonnet-4.5");
     }
 
     #[test]
     fn a_model_of_another_provider_falls_back_to_the_first() {
-        let mut p = ReaderPrefs { model: "gpt-5".into(), ..ReaderPrefs::default() };
+        let mut p = ReaderPrefs {
+            model: "gpt-5".into(),
+            ..ReaderPrefs::default()
+        };
         assert_eq!(p.model(), "claude-sonnet-4-5");
         p.pick_provider(Provider::OpenAi);
         assert_eq!(p.model(), "gpt-5");
@@ -847,7 +1440,10 @@ mod tests {
 
     #[test]
     fn a_key_is_masked_to_head_and_tail() {
-        assert_eq!(mask(SAMPLE_KEY), format!("sk-ant-{}3f9a", "\u{2022}".repeat(20)));
+        assert_eq!(
+            mask("sk-ant-api03-made-up-for-a-test-3f9a"),
+            format!("sk-ant-{}3f9a", "\u{2022}".repeat(20))
+        );
         assert_eq!(mask("short"), "\u{2022}".repeat(5));
         assert_eq!(mask(""), "");
     }
@@ -867,9 +1463,50 @@ mod tests {
     }
 
     #[test]
+    fn the_saved_choices_drive_the_reader() {
+        let mut p = ReaderPrefs {
+            cadence: Cadence::OnAsk,
+            max_notes: 2,
+            battery_on_ask: false,
+            ..ReaderPrefs::default()
+        };
+        p.kinds[2] = false;
+        let s = p.to_settings();
+        assert_eq!(s.mode, delu_ai::Mode::Manual);
+        assert_eq!(s.max_per_run, 2);
+        assert!(!s.on_battery_manual_only);
+        assert_eq!(s.enabled_kinds.len(), 4);
+        assert!(!s.enabled_kinds.contains(&delu_ai::Kind::Fallacy));
+        assert_eq!(ReaderPrefs::default().to_settings().enabled_kinds.len(), 5);
+    }
+
+    #[test]
+    fn capabilities_name_what_a_browser_cannot_do() {
+        assert_eq!(Provider::ChatGpt.caps().auth, Auth::SignIn);
+        assert_eq!(Provider::ChatGpt.caps().runs, Where::DesktopAndAndroid);
+        assert!(Provider::OpenCodeGo.caps().opt_in.is_some());
+        assert!(Provider::Anthropic.caps().opt_in.is_none());
+        assert!(
+            Provider::Ollama.is_local()
+                && Provider::LmStudio.is_local()
+                && !Provider::OpenAi.is_local()
+        );
+        // The web build hides what it cannot run; native lists all.
+        assert_eq!(
+            Provider::listed().count(),
+            if cfg!(target_family = "wasm") { 8 } else { 9 }
+        );
+        assert!(Provider::listed().all(Provider::available));
+    }
+
+    #[test]
     fn every_key_provider_lists_models() {
         for p in Provider::ALL {
-            assert_eq!(p.models().is_empty(), p == Provider::LmStudio, "{p:?}");
+            assert_eq!(
+                p.models().is_empty(),
+                matches!(p, Provider::LmStudio | Provider::OpenCodeGo),
+                "{p:?}"
+            );
         }
     }
 }
