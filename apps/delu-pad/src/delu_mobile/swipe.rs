@@ -123,7 +123,9 @@ impl SwipeTracker {
     /// the way home.
     pub(crate) fn shown_dx(&self) -> f32 {
         match self.released {
-            Some((from, at)) => crate::design::motion::release(from, at.elapsed()).unwrap_or(self.dx),
+            Some((from, at)) => {
+                crate::design::motion::release(from, at.elapsed()).unwrap_or(self.dx)
+            }
             None => self.dx,
         }
     }

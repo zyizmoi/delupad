@@ -313,8 +313,7 @@ impl Render for MobileDemo {
                                 // it springs from where the finger left its top edge to the detent
                                 // (design/motion.md, "Phone bottom sheet": release)
                                 let from = dy.max(0.) + height(x, vh, content_h_now, 55.) - h;
-                                d.released = (from > 0.5)
-                                    .then(|| (from, web_time::Instant::now()));
+                                d.released = (from > 0.5).then(|| (from, web_time::Instant::now()));
                             }
                             Release::Close => {
                                 d.sheet_open = false;
