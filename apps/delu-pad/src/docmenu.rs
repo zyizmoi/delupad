@@ -147,6 +147,7 @@ pub(crate) fn on_ws(
 
 impl Workspace {
     fn close_doc_menu(&mut self, cx: &mut Context<Self>) {
+        self.doc_menu_refocus |= self.doc_menu;
         self.doc_menu = false;
         self.doc_sub = None;
         cx.notify();

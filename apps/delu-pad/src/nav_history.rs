@@ -1080,6 +1080,16 @@ mod tests {
         route_from_hash, web_direction,
     };
 
+    #[test]
+    fn a_late_timer_is_not_a_hold() {
+        use crate::nav_ui::held_for;
+        use std::time::Duration;
+        assert!(held_for(Duration::from_millis(500)));
+        assert!(held_for(Duration::from_millis(600)));
+        assert!(!held_for(Duration::from_millis(900)), "the app stalled: a click");
+        assert!(!held_for(Duration::from_millis(100)));
+    }
+
     fn all(_: &Place) -> bool {
         true
     }
