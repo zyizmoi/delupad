@@ -2786,9 +2786,15 @@ impl Workspace {
         let delay = SAVE_DELAY.min(left);
         // Keep the list title live while typing; the body/snippet updates on save.
         if let (Some(id), Some(ed)) = (&self.current, &self.editor) {
-            let title = ed.read(cx).core.doc.title.text.clone();
-            // read first: `edit()` counts as a change, and a body edit leaves the title as it is
-            if self.entries.iter().any(|e| &e.id == id && e.title != title) {
+            // Only a changed title touches the entries: `edit()` bumps their generation, which drops every
+            // cache keyed on it (the status bar's word count of the whole body, the sidebar's rows).
+            let title = &ed.read(cx).core.doc.title.text;
+            if self
+                .entries
+                .iter()
+                .any(|e| &e.id == id && e.title != *title)
+            {
+                let title = title.clone();
                 if let Some(e) = self.entries.edit().iter_mut().find(|e| &e.id == id) {
                     e.title = title;
                 }

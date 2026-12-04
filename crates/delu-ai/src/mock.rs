@@ -262,7 +262,7 @@ fn heuristic_reply(req: &CompletionRequest) -> Result<String, LlmError> {
     serde_json::to_string(&resp).map_err(|e| LlmError::InvalidResponse(e.to_string()))
 }
 
-/// Words of a sentence around the phrase that made the mock speak (the trigger word and two words either side),
+/// Words of a sentence around the phrase that made the mock speak (the trigger word and one word either side),
 /// else its first six words. Always a slice of the author's own text.
 fn context_of(quote: &str) -> String {
     const TRIGGERS: [&str; 14] = [
@@ -289,7 +289,7 @@ fn context_of(quote: &str) -> String {
         TRIGGERS.contains(&w.as_str())
     });
     let (from, to) = match hit {
-        Some(i) => (i.saturating_sub(2), (i + 3).min(words.len())),
+        Some(i) => (i.saturating_sub(1), (i + 2).min(words.len())),
         None => (0, words.len().min(6)),
     };
     words
@@ -300,11 +300,11 @@ fn context_of(quote: &str) -> String {
         .to_owned()
 }
 
-/// The first eight words of a quote, for a note that names two passages.
+/// The first five words of a quote, for a note that names two passages.
 fn excerpt(quote: &str) -> String {
     let words: Vec<&str> = quote.split_whitespace().collect();
-    let cut = words.len() > 8;
-    let head = words.iter().take(8).copied().collect::<Vec<_>>().join(" ");
+    let cut = words.len() > 5;
+    let head = words.iter().take(5).copied().collect::<Vec<_>>().join(" ");
     let head = head.trim_end_matches(['.', ',', ';', ':']).to_owned();
     if cut { format!("{head}\u{2026}") } else { head }
 }
@@ -315,7 +315,7 @@ fn excerpt(quote: &str) -> String {
 fn personalise(hit: &Hit, quote: &str) -> (String, String) {
     if let Some(src) = hit.sources.first() {
         let body = format!(
-            "This says \u{201c}{}\u{201d}; the earlier note says \u{201c}{}\u{201d}. {}",
+            "\u{201c}{}\u{201d} against \u{201c}{}\u{201d}. {}",
             excerpt(quote),
             excerpt(&src.quote),
             hit.body
@@ -327,9 +327,9 @@ fn personalise(hit: &Hit, quote: &str) -> (String, String) {
         .bytes()
         .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
     let tie = match seed % 3 {
-        0 => format!("The phrase \u{201c}{ctx}\u{201d} is where it shows."),
+        0 => format!("See \u{201c}{ctx}\u{201d}."),
         1 => format!("It turns on \u{201c}{ctx}\u{201d}."),
-        _ => format!("Look at \u{201c}{ctx}\u{201d} in particular."),
+        _ => format!("Look at \u{201c}{ctx}\u{201d}."),
     };
     (hit.title.to_owned(), format!("{} {tie}", hit.body))
 }
