@@ -274,19 +274,25 @@ impl Workspace {
             let (title, line) = if reading {
                 (
                     "Reading your notes",
-                    "Tensions appear as soon as the first pass ends.",
+                    "Tensions appear as soon as the first pass ends.".to_owned(),
                 )
             } else {
-                ("No tensions found", "Delu looks for them while you write.")
+                // cut to one note: say what the rest of the library has
+                let all = self.gx_tensions_of(None, cx).len();
+                if all > 0 {
+                    (
+                        "No tensions here",
+                        format!("0 tensions in this note (of {all} in all notes)."),
+                    )
+                } else {
+                    (
+                        "No tensions found",
+                        "Delu looks for them while you write.".to_owned(),
+                    )
+                }
             };
             col = col.child(div().flex().justify_center().pt(px(48.)).child(
-                super::graph_view::gx_notice_block(
-                    "dl-ne",
-                    plum().tint,
-                    plum().ink,
-                    title,
-                    line.to_owned(),
-                ),
+                super::graph_view::gx_notice_block("dl-ne", plum().tint, plum().ink, title, line),
             ));
         }
         let mut idx = 0;
