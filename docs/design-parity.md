@@ -117,3 +117,22 @@ Status: the shell, library, drawer, pinned sidebar, gutter, in-flow card and pho
 Desktop re-match after the mobile shell (1438x1098, note open, same filter): light 0.277 % (was 0.248 %), dark 0.320 % (was 0.396 %). Desktop at 1324 px and wider takes the unchanged Wide paths.
 
 Not done here: block drag frames, per-frame content alignment for the card frames (the demo library has a fifth, own note and other thread text than the mockup), frame-cost measurements. Wasm size, FAST build (unoptimised): 55.47 MB after, about 55 MB before.
+
+### Mobile, part 3 (palette, search, slash, settings, focus, dark)
+
+Pairs: `docs/screenshots/web-match-mobile-*.png` (design, ours, diff), light, status bar and home indicator masked, filtered diff of `scripts/design-diff.py`.
+
+| Frame | Real diff | Note |
+|---|---|---|
+| phone-palette | 2.1% | rows, chips bar and back/clear input match; diff is note order and time labels |
+| tablet-portrait-palette | 1.9% (palette region) | 6.1% whole frame, document behind differs |
+| phone-slash | 3.3% (panel region) | docked 226 px list, no footer |
+| tablet-portrait-slash | not re-measured after the popover height clamp | 340 px popover with footer |
+| phone-settings | 7.9% | single column, 2-column provider grid; content differs (extra providers, web-only rows) |
+| tablet-portrait-settings | 6.1% | |
+| tablet-landscape-settings | 9.8% | nav pane, samples; vertical offsets and web content differ |
+| phone-writing-dark | 11.9% | writing offsets belong to the core frames; dark highlight still yellow, not olive |
+
+Gaps: tablet focus and phone/landscape focus pill built but not measured; dark variants for slash, palette, settings not done; palette `[[` and `/` chips only insert a prefix; slash caret is not scrolled above the phone dock; phone and portrait settings reach pages through a tap on "Settings" (a hub I added); Daily limit sits below the design content; other settings pages on phone still use the desktop layout; web shows "Desktop app only" for earlier-note search and extra providers (Mock, dev proxies). wasm (FAST) before 54,557,317 B, after 55530963 B. Desktop 1438x1098 not re-checked in this pass.
+
+Desktop re-check (1438 x 1098, built from the same tree with and without the mobile files, filtered pixel compare, each on a fresh origin): light 46 px differ (clock text, 0.003%), dark 0 px, palette 0 px, settings 0 px, slash menu: menu pixels identical (only the line being typed differs). Wasm (FAST): main 56,239,367 B, this branch 56,367,413 B (+128,046 B, +0.23%). Note: main's Connections panel was always open on the desktop (the `gx_panel` guard was missing); fixed in `delu_graph/ui/panel.rs`, without it the desktop writing frame measured 15%.
