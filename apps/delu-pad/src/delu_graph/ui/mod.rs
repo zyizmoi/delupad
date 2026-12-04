@@ -454,6 +454,10 @@ impl Workspace {
             let Some(data) = g.data() else {
                 return self.gx.scene.clone();
             };
+            // a layout is on its way for the graph that was built: the notes are not where it puts them yet
+            if self.gx.scene.is_some() && g.layout_holds_scene() {
+                return self.gx.scene.clone();
+            }
             let areas = g.areas();
             // a layout that moved the notes settles them from where they were (design/motion.md, "Graph")
             let s = Scene::build(data, g.positions(), &areas, |k| g.area_of(k))

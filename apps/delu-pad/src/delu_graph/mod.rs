@@ -12,6 +12,8 @@ pub(crate) mod checks;
 pub(crate) mod core;
 pub(crate) mod glue;
 pub(crate) mod library;
+#[cfg(test)]
+mod live_tests;
 pub(crate) mod model;
 pub(crate) mod page;
 pub(crate) mod prefs;

@@ -73,6 +73,16 @@ impl PetGraphEngine {
         engine
     }
 
+    /// Notes renamed or moved (old path, new path): the notes keep their edges, areas and similar rows and
+    /// carry their new path from now on. Returns the moves that were of notes the graph has.
+    pub fn rename_notes(&mut self, moves: &[(NoteKey, NoteKey)]) -> Vec<(NoteKey, NoteKey)> {
+        moves
+            .iter()
+            .filter(|(old, new)| self.data.rename_note(old, new))
+            .cloned()
+            .collect()
+    }
+
     /// Takes the engine apart, to change the graph in place and put it back with
     /// [`from_parts`](Self::from_parts) (one re-index, no copy of the data).
     #[must_use]

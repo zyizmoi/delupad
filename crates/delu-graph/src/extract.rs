@@ -88,6 +88,40 @@ fn strip_md(s: &str) -> &str {
 }
 
 impl StemResolver {
+    /// Indexes the given notes, and the names notes had before they were renamed or moved
+    /// ([`Places::aliases`]): a link written with the old name still finds its note, unless a note
+    /// holds that name now.
+    ///
+    /// ```
+    /// use delu_graph::{LinkResolver, NoteKey, Places, StemResolver};
+    /// let keys = [NoteKey::new("Essays/Talent x.md")?, NoteKey::new("Other.md")?];
+    /// let places = Places::default().moved([("Essays/Talent.md", "Essays/Talent x.md")]);
+    /// let r = StemResolver::following(keys.iter(), &places);
+    /// let from = NoteKey::new("Other.md")?;
+    /// assert_eq!(r.resolve_name(&from, "Talent"), Some(keys[0].clone()));
+    /// assert_eq!(r.resolve_name(&from, "Essays/Talent"), Some(keys[0].clone()));
+    /// # Ok::<(), delu_graph::GraphError>(())
+    /// ```
+    pub fn following<'a>(keys: impl Iterator<Item = &'a NoteKey>, places: &crate::Places) -> Self {
+        let mut r = Self::new(keys);
+        let live: HashMap<String, NoteKey> = r
+            .keys
+            .iter()
+            .map(|(_, k)| (k.as_str().to_owned(), k.clone()))
+            .collect();
+        for (old, new) in places.aliases() {
+            let Some(to) = live.get(new) else { continue };
+            let Ok(old) = NoteKey::new(old) else { continue };
+            let lower = strip_md(old.as_str()).to_lowercase();
+            r.by_stem
+                .entry(old.title_hint().to_lowercase())
+                .or_insert_with(|| vec![to.clone()]);
+            r.by_path.entry(lower.clone()).or_insert_with(|| to.clone());
+            r.keys.push((lower, to.clone()));
+        }
+        r
+    }
+
     /// Indexes the given notes.
     pub fn new<'a>(keys: impl Iterator<Item = &'a NoteKey>) -> Self {
         let mut r = Self::default();
