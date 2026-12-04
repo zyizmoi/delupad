@@ -1,0 +1,275 @@
+//! The idea graph's screens (docs/specs/idea-visualisation.md 6, design/mockup-ideas.html): the Connections panel,
+//! the Graph with its canvas, Tensions, the Proposed queue and the Table. They read the model's API
+//! ([super::GraphModel]) and keep only view state here. Nothing in this tree writes a note: Confirm and undo go
+//! through [crate::app::Workspace::graph_confirm] and friends.
+
+pub(crate) mod atoms;
+pub(crate) mod compass;
+pub(crate) mod graph_view;
+pub(crate) mod lists;
+pub(crate) mod paint;
+pub(crate) mod panel;
+pub(crate) mod scene;
+
+pub(crate) use graph_view::fmt_n;
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use gpui::{Context, ScrollHandle, Window};
+
+use crate::app::{View, Workspace};
+use scene::{ALL_ON, Camera, Filter, Frame, ONLY_TENSIONS, PathMark, Scene};
+
+/// What the Graph view shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    Graph,
+    Tensions,
+    Proposed,
+    Table,
+}
+
+/// Where a path is being made.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PathState {
+    pub(crate) from: Option<String>,
+    pub(crate) to: Option<String>,
+    /// Waiting for the second note.
+    pub(crate) picking: bool,
+    /// Notes the next route must not pass through.
+    pub(crate) avoid: Vec<String>,
+    /// Which route of the alternatives is shown.
+    pub(crate) route: usize,
+}
+
+/// A Confirm result waiting on the toast with Undo.
+#[derive(Debug, Clone)]
+pub(crate) struct UndoToast {
+    pub(crate) text: String,
+    pub(crate) edge: Option<delu_graph::EdgeId>,
+}
+
+/// The Graph's view state, one per window.
+pub(crate) struct GraphUi {
+    pub(crate) mode: Mode,
+    /// The Connections panel beside the note (desktop).
+    pub(crate) panel: bool,
+    /// The panel's List / Graph switch: true is the local graph.
+    pub(crate) panel_graph: bool,
+    /// Relation chips on (bit per [Filter]).
+    pub(crate) mask: u16,
+    pub(crate) selected: Option<String>,
+    pub(crate) depth: u8,
+    pub(crate) path: Option<PathState>,
+    pub(crate) show_all: bool,
+    pub(crate) notice_dismissed: bool,
+    pub(crate) onboarding_dismissed: bool,
+    /// Which card of Tensions or Proposed has the keyboard.
+    pub(crate) card: usize,
+    /// The scope of Tensions and Proposed: only the open note.
+    pub(crate) only_this: bool,
+    pub(crate) sort: (usize, bool),
+    pub(crate) peek: Option<u32>,
+    pub(crate) hover_edge: Option<u32>,
+    pub(crate) toast: Option<UndoToast>,
+    pub(crate) local_opened: u8,
+    pub(crate) find: String,
+    // canvas plumbing
+    pub(crate) scene: Option<Rc<Scene>>,
+    pub(crate) cam: Rc<Cell<Option<Camera>>>,
+    pub(crate) frame: Rc<RefCell<Option<Frame>>>,
+    pub(crate) origin: Rc<Cell<[f32; 2]>>,
+    pub(crate) size: Rc<Cell<[f32; 2]>>,
+    pub(crate) drag: Option<([f32; 2], Camera, bool)>,
+    pub(crate) scroll: ScrollHandle,
+    pub(crate) list_scroll: ScrollHandle,
+    pub(crate) fit_next: bool,
+    /// The model changed; the scene is rebuilt as soon as the engine answers (the last one stays on screen meanwhile).
+    pub(crate) dirty: bool,
+}
+
+impl Default for GraphUi {
+    fn default() -> Self {
+        Self {
+            mode: Mode::Graph,
+            panel: false,
+            panel_graph: false,
+            mask: ALL_ON,
+            selected: None,
+            depth: 1,
+            path: None,
+            show_all: false,
+            notice_dismissed: false,
+            onboarding_dismissed: false,
+            card: 0,
+            only_this: false,
+            sort: (1, false),
+            peek: None,
+            hover_edge: None,
+            toast: None,
+            local_opened: 0,
+            find: String::new(),
+            scene: None,
+            cam: Rc::default(),
+            frame: Rc::default(),
+            origin: Rc::default(),
+            size: Rc::default(),
+            drag: None,
+            scroll: ScrollHandle::new(),
+            list_scroll: ScrollHandle::new(),
+            fit_next: false,
+            dirty: false,
+        }
+    }
+}
+
+impl GraphUi {
+    pub(crate) fn toggle(&mut self, f: Filter) {
+        self.mask ^= f.bit();
+    }
+
+    pub(crate) fn only_tensions(&self) -> bool {
+        self.mask == ONLY_TENSIONS
+    }
+}
+
+/// "14 Mar" from Unix ms.
+pub(crate) fn day_month(ms: i64) -> String {
+    let days = ms.div_euclid(86_400_000);
+    // civil from days (Howard Hinnant)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let _ = era;
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    format!("{d} {}", MONTHS[(m - 1).clamp(0, 11) as usize])
+}
+
+impl Workspace {
+    /// Opens the Graph (or one of its views), centred on the open note.
+    pub(crate) fn gx_open(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        self.gx.mode = mode;
+        if self.gx.selected.is_none() {
+            self.gx.selected = self.reader.path.clone();
+        }
+        self.gx.cam.set(None);
+        self.gx.fit_next = false;
+        self.gx.card = 0;
+        self.graph.update(cx, |g, cx| {
+            g.ensure_fresh(cx);
+            g.request_layout(false, cx);
+        });
+        self.show_view(View::Graph, cx);
+    }
+
+    /// Esc: clear the path, then the focus, then leave the Graph.
+    pub(crate) fn gx_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.gx.peek.take().is_some() {
+            cx.notify();
+        } else if self.gx.path.take().is_some() {
+            cx.notify();
+        } else if self.gx.mode != Mode::Graph {
+            self.gx.mode = Mode::Graph;
+            cx.notify();
+        } else if self.gx.selected.take().is_some() {
+            cx.notify();
+        } else {
+            self.gx_close(window, cx);
+        }
+    }
+
+    /// Back to the note that was open.
+    pub(crate) fn gx_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.current.clone() {
+            Some(id) => self.open(&id, window, cx),
+            None => self.show_view(View::Default, cx),
+        }
+    }
+
+    /// The scene of the current build, made once per change.
+    pub(crate) fn gx_scene(&mut self, cx: &mut Context<Self>) -> Option<Rc<Scene>> {
+        if self.gx.scene.is_none() || self.gx.dirty {
+            let g = self.graph.read(cx);
+            // engine busy (a big library updating in the background): keep the last drawn state
+            let Some(data) = g.data() else { return self.gx.scene.clone() };
+            let areas = g.areas();
+            let s = Scene::build(data, g.positions(), &areas, |k| g.area_of(k));
+            self.gx.scene = Some(Rc::new(s));
+            self.gx.dirty = false;
+        }
+        self.gx.scene.clone()
+    }
+
+    /// The model changed: the scene is rebuilt on the next draw.
+    pub(crate) fn gx_changed(&mut self, cx: &mut Context<Self>) {
+        self.gx.dirty = true;
+        if self.view == View::Graph || self.gx.panel {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn gx_select(&mut self, path: Option<String>, cx: &mut Context<Self>) {
+        if let Some(p) = &path
+            && let Some(ps) = self.gx.path.as_mut()
+            && ps.picking
+            && ps.from.as_deref() != Some(p)
+        {
+            ps.to = Some(p.clone());
+            ps.picking = false;
+        }
+        self.gx.selected = path;
+        self.gx.peek = None;
+        cx.notify();
+    }
+
+    /// The marks of the path on the canvas.
+    pub(crate) fn gx_path_mark(&self, scene: &Scene, cx: &gpui::App) -> Option<PathMark> {
+        let ps = self.gx.path.as_ref()?;
+        let (from, to) = (ps.from.as_deref()?, ps.to.as_deref()?);
+        let p = self.graph.read(cx).path_avoiding(from, to, &ps.avoid)?;
+        let mut m = PathMark::default();
+        let push = |n: &delu_graph::Endpoint, m: &mut PathMark| {
+            if let Some(ix) = n.note().and_then(|k| scene.by_path.get(k.as_str())) {
+                m.nodes.push(*ix);
+            }
+        };
+        if let Some(s) = p.steps.first() {
+            push(&s.from, &mut m);
+        }
+        for s in &p.steps {
+            push(&s.to, &mut m);
+        }
+        for w in m.nodes.windows(2) {
+            if let Some(e) = scene.adj[w[0] as usize].iter().find(|e| {
+                let e = &scene.edges[**e as usize];
+                (e.a == w[0] && e.b == w[1]) || (e.a == w[1] && e.b == w[0])
+            }) {
+                m.edges.push(*e);
+            }
+        }
+        Some(m)
+    }
+
+    /// Counts for the top bar's chip: connections, tensions, proposals of the open note.
+    pub(crate) fn gx_chip(&self, cx: &gpui::App) -> Option<(usize, usize, usize)> {
+        let path = self.reader.path.as_deref()?;
+        let g = self.graph.read(cx);
+        let groups = g.connections(path);
+        let all: usize = groups.iter().map(|(_, h)| h.len()).sum();
+        let tens = groups.iter().find(|(t, _)| *t == delu_graph::EdgeType::PullsAgainst).map_or(0, |(_, h)| h.len());
+        let prop = g.proposals(Some(path)).len();
+        Some((all, tens, prop))
+    }
+
+    /// Cmd+Shift+C.
+    pub(crate) fn gx_toggle_panel(&mut self, cx: &mut Context<Self>) {
+        self.gx.panel = !self.gx.panel;
+        cx.notify();
+    }
+}
