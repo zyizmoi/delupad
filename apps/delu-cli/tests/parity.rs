@@ -565,7 +565,8 @@ fn imports_folders_and_siyuan() {
             .unwrap()
             .starts_with("2020-01-02")
     );
-    let siyuan = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/siyuan/data");
+    let siyuan = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../crates/delu-doc/tests/fixtures/siyuan/data");
     let v = json(&lib, &["import", siyuan.to_str().unwrap()]);
     let r = &v["changes"][0]["siyuan"];
     assert_eq!(
