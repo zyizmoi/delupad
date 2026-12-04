@@ -3,6 +3,7 @@
 //! history); which folders are open is this computer's, in `folders.json`.
 //! See the retired design notes.
 
+use crate::folder_access::{self, FolderAccess, Restored};
 use crate::store::{Entry, Store};
 use crate::vfs::PathExt as _;
 use anyhow::Result;
@@ -16,7 +17,8 @@ use std::path::{Path, PathBuf};
 pub struct TopFolderEntry {
     pub key: String,
     pub path: PathBuf,
-    /// A macOS / iOS bookmark that finds the folder after a move (not yet written).
+    /// A macOS app-scoped security bookmark (base64): finds the folder after a move and, under
+    /// the App Sandbox, is what lets the next launch read a folder the user picked (`folder_access`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bookmark: Option<String>,
     #[serde(default)]
@@ -31,6 +33,10 @@ struct FolderList {
     folders: Vec<TopFolderEntry>,
 }
 
+/// What a folder's error says when its bookmark no longer works (`TopFolder::needs_access`).
+pub const NEEDS_ACCESS: &str =
+    "Delu Pad is not allowed to open this folder any more: choose it again";
+
 /// An open top-level folder: its library, or why it could not be opened (an unplugged
 /// disk, a folder renamed in the Finder, a newer format).
 pub struct TopFolder {
@@ -38,6 +44,10 @@ pub struct TopFolder {
     pub path: PathBuf,
     pub store: Option<Store>,
     pub error: Option<String>,
+    /// The bookmark `folders.json` keeps for it (`folder_access`).
+    pub bookmark: Option<String>,
+    /// Its bookmark no longer gives the folder back: it opens again when the user chooses it again.
+    pub needs_access: bool,
 }
 
 impl TopFolder {
@@ -97,6 +107,8 @@ pub struct TopFolders {
     owner: HashMap<String, std::sync::Arc<str>>,
     /// `DELU_HOME`: one top-level folder, nothing remembered.
     fixed: bool,
+    /// `open` found a folder moved or a bookmark made again: `load` writes the list.
+    refreshed: bool,
     /// Each library's paths by id and its `Store::writes` when last looked at (`follow_moves`).
     seen: HashMap<String, (u64, HashMap<String, String>)>,
 }
@@ -241,6 +253,16 @@ impl TopFolders {
     pub fn open_with(
         entries: Vec<TopFolderEntry>,
         fixed: bool,
+        open: impl FnMut(&TopFolderEntry) -> Result<Store>,
+    ) -> Self {
+        Self::open_with_access(entries, fixed, folder_access::installed(), open)
+    }
+
+    /// `open_with`, the folders' bookmarks resolved by `access` first (tests give their own).
+    pub fn open_with_access(
+        entries: Vec<TopFolderEntry>,
+        fixed: bool,
+        access: Option<&dyn FolderAccess>,
         mut open: impl FnMut(&TopFolderEntry) -> Result<Store>,
     ) -> Self {
         let mut tops = TopFolders {
@@ -248,10 +270,32 @@ impl TopFolders {
             ..Default::default()
         };
         for e in entries {
-            let store = open(&e);
-            tops.push(e.key, e.path, store);
+            tops.open_entry(e, access, &mut open);
         }
         tops
+    }
+
+    /// One entry opened: its bookmark resolved first, so a folder the sandbox would refuse is
+    /// listed as needing the user's permission instead of failing on its first read.
+    fn open_entry(
+        &mut self,
+        mut e: TopFolderEntry,
+        access: Option<&dyn FolderAccess>,
+        open: &mut impl FnMut(&TopFolderEntry) -> Result<Store>,
+    ) {
+        let restored = access.map(|a| folder_access::restore(a, &mut e));
+        let needs = restored == Some(Restored::NeedsAsk);
+        self.refreshed |= restored == Some(Restored::Updated);
+        let store = if needs {
+            Err(anyhow::anyhow!(NEEDS_ACCESS))
+        } else {
+            open(&e)
+        };
+        self.push(e.key, e.path, store);
+        if let Some(r) = self.folders.last_mut() {
+            r.bookmark = e.bookmark;
+            r.needs_access = needs;
+        }
     }
 
     /// The top-level folders as last left, opened.
@@ -259,6 +303,9 @@ impl TopFolders {
         let (entries, fixed) = Self::entries();
         let first = !fixed && !Self::list_file().fs_exists();
         let tops = Self::open(entries, fixed);
+        if tops.refreshed {
+            let _ = tops.save();
+        }
         // The first run here, or the first after the rename: the list is written under its name now.
         // The old file stays as it was: a way back, and what older builds read.
         if first
@@ -301,6 +348,8 @@ impl TopFolders {
             path,
             store,
             error,
+            bookmark: None,
+            needs_access: false,
         });
     }
 
@@ -316,7 +365,7 @@ impl TopFolders {
                 .map(|r| TopFolderEntry {
                     key: r.key.clone(),
                     path: r.path.clone(),
-                    bookmark: None,
+                    bookmark: r.bookmark.clone(),
                     added: 0,
                 })
                 .collect(),
@@ -353,7 +402,12 @@ impl TopFolders {
         let key = new_key();
         let store =
             Store::open_top_folder_as(&dir, &key).map_err(|e| AddError::Other(e.to_string()))?;
+        // The folder was just picked, so it is reachable now: the bookmark is made while it is.
+        let bookmark = folder_access::installed().and_then(|a| folder_access::remember(a, &dir));
         self.push(key.clone(), dir, Ok(store));
+        if let Some(r) = self.folders.last_mut() {
+            r.bookmark = bookmark;
+        }
         self.save().map_err(|e| AddError::Other(e.to_string()))?;
         Ok(key)
     }
@@ -398,8 +452,9 @@ impl TopFolders {
         if self.folder(&e.key).is_some() {
             return;
         }
-        let store = Store::open_top_folder_as(&e.path, &e.key);
-        self.push(e.key, e.path, store);
+        self.open_entry(e, folder_access::installed(), &mut |e: &TopFolderEntry| {
+            Store::open_top_folder_as(&e.path, &e.key)
+        });
     }
 
     /// None open, and nothing remembered (folders.json): a test's or a tool's.
@@ -525,7 +580,7 @@ impl TopFolders {
             .map(|r| TopFolderEntry {
                 key: r.key.clone(),
                 path: r.path.clone(),
-                bookmark: None,
+                bookmark: r.bookmark.clone(),
                 added: now(),
             })
             .collect();
@@ -562,6 +617,25 @@ impl TopFolders {
             r.store = None;
             r.error = Some(why);
         }
+    }
+
+    /// The user chose `dir` again, the folder of an entry that needs permission (`needs_access`):
+    /// a new bookmark, and the folder opens. The key, when it did.
+    pub fn regrant(&mut self, dir: &Path) -> Option<String> {
+        let dir = canonical(dir);
+        let r = self
+            .folders
+            .iter_mut()
+            .find(|r| r.needs_access && canonical(&r.path) == dir)?;
+        let bookmark = folder_access::installed().and_then(|a| folder_access::remember(a, &dir));
+        let store = Store::open_top_folder_as(&r.path, &r.key).ok()?;
+        r.store = Some(store);
+        r.error = None;
+        r.needs_access = false;
+        r.bookmark = bookmark;
+        let key = r.key.clone();
+        let _ = self.save();
+        Some(key)
     }
 
     /// Try a top-level folder that could not be opened again (the disk is back).
@@ -2033,5 +2107,68 @@ mod tests {
         assert!(tops.folders[0].store.is_none() && tops.folders[0].error.is_some());
         assert!(!a.join("not-here").fs_exists(), "never made anew");
         assert!(tops.list().is_empty());
+    }
+
+    /// A bookmark that no longer resolves lists the folder as needing permission without
+    /// trying to open it; one that resolves to a moved folder opens it where it is now.
+    #[test]
+    fn bookmarks_decide_where_and_whether_a_folder_opens() {
+        use crate::folder_access::{AccessError, Resolved};
+        use base64::Engine as _;
+        struct Fake(Option<PathBuf>);
+        impl FolderAccess for Fake {
+            fn create(&self, _: &Path) -> Option<Vec<u8>> {
+                Some(b"new".to_vec())
+            }
+            fn resolve(&self, _: &[u8]) -> std::result::Result<Resolved, AccessError> {
+                self.0
+                    .clone()
+                    .map(|path| Resolved { path, stale: true })
+                    .ok_or(AccessError::Invalid)
+            }
+        }
+        let a = dir("bookmarked");
+        let moved = dir("bookmarked-moved");
+        let entry = |p: &Path| TopFolderEntry {
+            key: "k".into(),
+            path: p.to_path_buf(),
+            bookmark: Some(base64::engine::general_purpose::STANDARD.encode(b"old")),
+            added: 0,
+        };
+        let mut opened = Vec::new();
+        let tops = TopFolders::open_with_access(vec![entry(&a)], true, Some(&Fake(None)), |e| {
+            opened.push(e.path.clone());
+            anyhow::bail!("not reached")
+        });
+        assert!(opened.is_empty());
+        assert!(tops.folders[0].needs_access && tops.folders[0].store.is_none());
+        assert!(
+            tops.folders[0].bookmark.is_some(),
+            "kept for the next launch"
+        );
+
+        let mut opened = Vec::new();
+        let tops = TopFolders::open_with_access(
+            vec![entry(&a)],
+            true,
+            Some(&Fake(Some(moved.clone()))),
+            |e| {
+                opened.push(e.path.clone());
+                anyhow::bail!("only the path matters here")
+            },
+        );
+        assert_eq!(opened, vec![moved.clone()]);
+        assert!(!tops.folders[0].needs_access);
+        assert_eq!(tops.folders[0].path, moved);
+        assert_eq!(
+            tops.folders[0].bookmark.as_deref(),
+            Some(
+                base64::engine::general_purpose::STANDARD
+                    .encode(b"new")
+                    .as_str()
+            ),
+            "a stale bookmark is replaced"
+        );
+        assert!(tops.refreshed);
     }
 }

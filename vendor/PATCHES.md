@@ -4,6 +4,13 @@ Delu Pad takes GPUI from the [Zed repository](https://github.com/zed-industries/
 
 Vendoring the selected crates avoids fetching the entire Zed repository for a contributor's first build or CI run.
 
+## Other vendored crates
+
+| Crate | Upstream | Pinned at | Notes |
+|---|---|---|---|
+| `vendor/xim-ctext` | https://github.com/Riey/xim-rs, `xim-ctext` 0.3.0 | commit `65f77e44524ba487285a63aac4080faf2c05b4ed`; crate SHA-256 `2ac61a7062c40f3c37b6e82eeeef835d5cc7824b632a72784a89b3963c33284c` | Decoder rewritten (its README lists the changes). Re-sync cadence: whenever a GPUI sync changes `zed-xim`, and at least every six months |
+| `vendor/pele-rs` | see `vendor/pele-rs/upstream.json` | commits recorded there | |
+
 ## Layout
 
 | Path | Contents |
