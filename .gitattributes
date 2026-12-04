@@ -1,0 +1,16 @@
+*.pdf binary
+*.xml text eol=lf
+# Text compiled in with include_str!: the same bytes on every platform (a
+# Windows checkout with autocrlf would otherwise build CRLF into the binary).
+apps/delu-cli/src/*.md text eol=lf
+apps/delu-cli/src/*.js text eol=lf
+crates/delu-doc/src/emoji.tsv text eol=lf
+crates/delu-doc/tests/fixtures/board/* text eol=lf
+apps/delu-pad/assets/themes/*.css text eol=lf
+apps/delu-pad/packaging/fonts.json text eol=lf
+tools/fonts/data/*.txt text eol=lf
+README.md text eol=lf
+# Compared byte for byte by the 思源笔记 import's tests: never converted on checkout.
+crates/delu-doc/tests/fixtures/siyuan/** -text
+# Compatibility corpora are compared byte for byte (CRLF and BOM files included): never converted.
+crates/delu-doc/tests/fixtures/compat/** -text

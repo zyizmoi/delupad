@@ -1,0 +1,73 @@
+//! Finding and reading the notes of a library, for the graph. Blocking: native runs it off the UI
+//! thread, the web build reads from the in-memory library a few notes per idle slice.
+
+use std::path::Path;
+
+/// Notes bigger than this are not read for the graph.
+pub(crate) const MAX_NOTE_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Every Markdown note under `root`, as paths relative to it with `/` separators, sorted. Hidden
+/// folders (`.delu`, `.git`, ...) are skipped.
+pub(crate) fn list_notes(root: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    walk(root, "", &mut out);
+    out.sort();
+    out
+}
+
+fn walk(dir: &Path, rel: &str, out: &mut Vec<String>) {
+    let Ok(entries) = delu_doc::vfs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let Ok(kind) = e.file_type() else { continue };
+        let child = if rel.is_empty() {
+            name.clone()
+        } else {
+            format!("{rel}/{name}")
+        };
+        if kind.is_dir() {
+            walk(&e.path(), &child, out);
+        } else if name.to_lowercase().ends_with(".md") {
+            out.push(child);
+        }
+    }
+}
+
+/// The text of one note, or `None` when it cannot be read as text, is too big, or is a cloud
+/// placeholder that reading would block on.
+pub(crate) fn read_note(root: &Path, rel: &str) -> Option<String> {
+    let p = root.join(rel);
+    if delu_doc::vfs::is_dataless(&p) {
+        return None;
+    }
+    let meta = delu_doc::vfs::metadata(&p).ok()?;
+    if meta.len() > MAX_NOTE_BYTES {
+        return None;
+    }
+    delu_doc::vfs::read_to_string(&p).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delu_lists_markdown_notes_and_skips_hidden_folders() {
+        let d = std::env::temp_dir().join(format!("delu-graph-lib-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(d.join("Essays")).unwrap();
+        std::fs::create_dir_all(d.join(".delu/graph")).unwrap();
+        std::fs::write(d.join("Essays/a.md"), "# a").unwrap();
+        std::fs::write(d.join("b.MD"), "# b").unwrap();
+        std::fs::write(d.join("pic.png"), "x").unwrap();
+        std::fs::write(d.join(".delu/graph/n.md"), "# hidden").unwrap();
+        assert_eq!(list_notes(&d), ["Essays/a.md", "b.MD"]);
+        assert_eq!(read_note(&d, "Essays/a.md").as_deref(), Some("# a"));
+        assert_eq!(read_note(&d, "missing.md"), None);
+        let _ = std::fs::remove_dir_all(d);
+    }
+}

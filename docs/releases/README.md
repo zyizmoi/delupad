@@ -1,9 +1,9 @@
 # Release notes
 
 One file per release, `X.Y.Z.md`, written for the people who use Delu Pad: plain English, past tense, no crate names.
-It is the body of the GitHub release when the owner makes one by hand (docs/VERSIONING.md, section 9.2) and, from then on, the text of the app's "What's new" card. It is never published by a
+It is the body of the GitHub release when the owner makes one by hand (docs/spec/VERSIONING.md, section 9.2) and, from then on, the text of the app's "What's new" card. It is never published by a
 machine without a person reading it. `TEMPLATE.md` is the shape; `scripts/draft-release-notes.sh X.Y.Z` fills it in.
-The proposal behind all this is [docs/VERSIONING.md](../VERSIONING.md).
+The proposal behind all this is [docs/spec/VERSIONING.md](../spec/VERSIONING.md).
 
 `CHANGELOG.md` at the repository root is the other document: generated from Conventional Commits for developers.
 
@@ -33,7 +33,7 @@ Release-Note: Margin notes now fade in softly instead of appearing at once.
 The Budgets table is the CONSTITUTION's, one row per metric: budget, status (stated, measured or proposed), this release,
 last release, verdict. `scripts/release-budgets.sh X.Y.Z` fills what a script can measure (web size, APK size, installer
 size) and keeps what a person recorded with `--set` (idle memory, CPU, latency, cold start and reader cost are manual
-measurements: `app/tools/perf`, `app/docs/PERFORMANCE.md`, `delu-evals`). The numbers also go to
+measurements: `tools/perf`, `docs/architecture/PERFORMANCE.md`, `delu-evals`). The numbers also go to
 `budgets/X.Y.Z.json`, so the next release compares data and not prose.
 
 - Every cell holds a number or the words "not measured". A blank cell fails `scripts/check-release-notes.sh`.

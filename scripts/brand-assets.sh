@@ -5,7 +5,8 @@
 set -e
 root=${0:A:h:h}
 logo=$root/design/logo
-app=$root/app
+app=$root/apps/delu-pad
+web=$root/platforms/web
 command -v magick > /dev/null || { echo "ImageMagick (magick) is not installed" >&2; exit 127; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
@@ -40,21 +41,21 @@ for s in 16 20 24 32 40 48 64 128 256; do
   png "$src" "$tmp/ico-$s.png" $s; ico+=("$tmp/ico-$s.png")
 done
 magick "${ico[@]}" "$app/assets/branding/app-icon.ico"
-(cd "$app" && python3 tools/branding/dev_icon.py > /dev/null)
+(cd "$root" && python3 tools/branding/dev_icon.py > /dev/null)
 # The Windows installer's small image: the symbol on white, 64 x 64 24-bit BMP.
 png "$logo/svg/delu-pad-symbol-color.svg" "$tmp/wiz.png" 52
-magick -size 64x64 xc:white "$tmp/wiz.png" -gravity center -composite -alpha off BMP3:"$app/packaging/windows/wizard-logo.bmp"
+magick -size 64x64 xc:white "$tmp/wiz.png" -gravity center -composite -alpha off BMP3:"$root/platforms/windows/wizard-logo.bmp"
 
-# 3. Web: PWA icons (web/make-icons.py), the tab icons, the Safari pinned-tab mask and the share image.
-(cd "$app/web" && python3 make-icons.py)
-cp "$logo/icons/favicon.svg" "$logo/icons/favicon.ico" "$logo/icons/favicon-16.png" "$logo/icons/favicon-32.png" "$app/web/icons/"
-cp "$logo/svg/delu-pad-symbol-black.svg" "$app/web/icons/mask-icon.svg"
+# 3. Web: PWA icons (platforms/web/make-icons.py), the tab icons, the Safari pinned-tab mask and the share image.
+(cd "$web" && python3 make-icons.py)
+cp "$logo/icons/favicon.svg" "$logo/icons/favicon.ico" "$logo/icons/favicon-16.png" "$logo/icons/favicon-32.png" "$web/icons/"
+cp "$logo/svg/delu-pad-symbol-black.svg" "$web/icons/mask-icon.svg"
 png "$logo/svg/delu-pad-horizontal-color.svg" "$tmp/og.png" 900
-magick -size 1200x630 xc:'#f9f6f1' "$tmp/og.png" -gravity center -composite -alpha off -strip -colors 32 PNG8:"$app/web/icons/og-image.png"
+magick -size 1200x630 xc:'#f9f6f1' "$tmp/og.png" -gravity center -composite -alpha off -strip -colors 32 PNG8:"$web/icons/og-image.png"
 
 # 4. Android: adaptive foreground (108 dp) and legacy launcher icon (48 dp) at every density, plus the themed
 #    monochrome icon (Android 13+) as a vector, cut from the one-colour symbol.
-res=$app/android/app/src/main/res
+res=$root/platforms/android/app/src/main/res
 for d in mdpi:1 hdpi:1.5 xhdpi:2 xxhdpi:3 xxxhdpi:4; do
   n=${d%%:*}; k=${d##*:}
   fg=$(( 108 * k )); fg=${fg%.*}; lg=$(( 48 * k )); lg=${lg%.*}; inner=$(( lg * 7 / 8 ))

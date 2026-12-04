@@ -1,0 +1,56 @@
+#!/bin/zsh
+# Build the web demo (wasm32) into an output folder: delu_pad.js, the optimized
+# wasm, fonts/ and index.html. Libraries go into <out>/libraries/ separately
+# (platforms/web/bundle.py).
+# usage: [FAST=1] platforms/web/build.sh <out dir>
+# Needs: the wasm32 target (rust-toolchain.toml installs it), wasm-bindgen-cli matching
+# Cargo.lock's wasm-bindgen (WASM_BINDGEN=<path> to override), wasm-opt (binaryen).
+set -e
+here=${0:A:h}; repo=${here:h:h}
+out=${1:?usage: platforms/web/build.sh <out dir>}
+mkdir -p "$out"; out=${out:A}
+# Drop generated output from earlier builds (renamed bundles would otherwise pile up and inflate the folder).
+rm -rf "$out"/snippets "$out"/*.wasm(N) "$out"/*.js(N)
+ver=$(grep -A1 '^name = "wasm-bindgen"$' "$repo/Cargo.lock" | sed -n 's/version = "\(.*\)"/\1/p')
+wb=${WASM_BINDGEN:-$HOME/.local/wasm-bindgen-$ver/bin/wasm-bindgen}
+[ -x "$wb" ] || { echo "need wasm-bindgen $ver: cargo install wasm-bindgen-cli --version $ver --root ~/.local/wasm-bindgen-$ver" >&2; exit 1; }
+cd "$repo"
+# FAST=1: the everyday release profile and no wasm-opt, for quick rebuilds.
+profile=${FAST:+release}; profile=${profile:-web}
+# FAST builds also get the "via dev proxy" providers (feature dev-proxy); the release build never does.
+features=(); if [ -n "$FAST" ]; then features=(--features dev-proxy,dev-seed); fi
+cargo build --profile $profile --target wasm32-unknown-unknown -p delu-pad --bin delu-pad "${features[@]}"
+"$wb" --target web --no-typescript --out-name delu_pad --out-dir "$out" "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/$profile/delu-pad.wasm"
+if [ -z "$FAST" ] && command -v wasm-opt > /dev/null; then
+  wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types \
+    "$out/delu_pad_bg.wasm" -o "$out/delu_pad_bg.wasm.opt" && mv "$out/delu_pad_bg.wasm.opt" "$out/delu_pad_bg.wasm"
+fi
+# The build stamp (docs/spec/VERSIONING.md, section 3): version.json and a <meta name="delu-version"> so a bug
+# report from a browser can say which build it is. About 150 bytes. The commit date, not the build time,
+# keeps the output reproducible. The wasm itself learns its commit only from DELU_BUILD_ID (set by the
+# nightly), so a local commit never forces a rebuild; __delu.version() in the page reports it.
+root=$repo
+ver=$("$root/scripts/version.sh" print)
+if [ -n "${DELU_PRERELEASE:-}" ]; then ver="${ver%%-*}-$DELU_PRERELEASE"; fi
+case "$ver" in *-nightly*) channel=nightly ;; *-*) channel=beta ;; *) channel=stable ;; esac
+commit=${DELU_BUILD_ID:-$(git -C "$root" rev-parse --short=7 HEAD 2>/dev/null || echo dev)}
+commit_date=$(git -C "$root" log -1 --format=%cs 2>/dev/null || echo unknown)
+printf '{"version":"%s","channel":"%s","commit":"%s","commit_date":"%s"}\n' "$ver" "$channel" "$commit" "$commit_date" > "$out/version.json"
+mkdir -p "$out/fonts" "$out/libraries"
+cp "$here"/fonts/* "$out/fonts/"
+mkdir -p "$out/icons"
+cp "$here"/icons/* "$out/icons/"
+cp "$here/index.html" "$here/manifest.webmanifest" "$out/"
+sed "s|name=\"delu-version\" content=\"[^\"]*\"|name=\"delu-version\" content=\"$ver+$commit\"|" "$out/index.html" > "$out/index.html.tmp" && mv "$out/index.html.tmp" "$out/index.html"
+cp "$here/icons/favicon.ico" "$out/favicon.ico"
+# the demo library plus filler notes (counts as in design/mockup.html), staged outside the repo
+stage=$(mktemp -d); cp -R "$here/delu-library/." "$stage"; python3 "$here/demo_filler.py" "$stage"
+python3 "$here/bundle.py" "$stage" "$out/libraries/delu.qmdb"
+# dev builds also get the phone mockup's abridged essay, for design/mobile parity checks (?lib=delu-phone, ?lib=delu-tablet)
+if [ -n "$FAST" ]; then
+  python3 "$here/parity_variant.py" "$stage" "$out/libraries/delu-phone.qmdb" phone
+  python3 "$here/parity_variant.py" "$stage" "$out/libraries/delu-tablet.qmdb" tablet
+  python3 "$here/graph_variant.py" "$stage" "$out/libraries/delu-graph.qmdb"
+fi
+rm -rf "$stage"
+ls -la "$out/delu_pad_bg.wasm"

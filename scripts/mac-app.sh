@@ -1,15 +1,15 @@
 #!/bin/zsh
-# Release build of the native macOS app, bundled as app/target/delu-mac/Delu Pad.app and ad-hoc signed.
+# Release build of the native macOS app, bundled as target/delu-mac/Delu Pad.app and ad-hoc signed.
 #   scripts/mac-app.sh             build and bundle (does not launch it)
 #   OPEN=1 scripts/mac-app.sh      also quit the running copy of this bundle and open the new one
-# The bundle matches the one app/scripts/release.sh writes, minus the delu CLI, the document types,
+# The bundle matches the one scripts/release.sh writes, minus the delu CLI, the document types,
 # notarization and the DMG. OPEN quits only this bundle's executable; other copies of Delu Pad stay up.
 set -e
 root=${0:A:h:h}
 . "$root/scripts/cargo-cache.sh"
 export PATH="$HOME/.cargo/bin:$PATH"
-app=$root/app
-out=$app/target/delu-mac
+app=$root/apps/delu-pad
+out=$root/target/delu-mac
 bundle=$out/"Delu Pad.app"
 contents=$bundle/Contents
 exe=$contents/MacOS/delu-pad
@@ -29,7 +29,7 @@ if [ -n "${DELU_PRERELEASE:-}" ]; then
   display="Delu Pad Nightly"
 fi
 
-(cd "$app" && cargo build --release --bin delu-pad)
+(cd "$root" && cargo build --release -p delu-pad --bin delu-pad)
 
 # AppIcon.icns from the 1024 px source: the sizes iconutil expects, 1x and 2x.
 iconset=$out/AppIcon.iconset
@@ -43,9 +43,9 @@ done
 
 rm -rf "$bundle"
 mkdir -p "$contents/MacOS" "$contents/Resources"
-cp "$app/target/release/delu-pad" "$exe"
+cp "$root/target/release/delu-pad" "$exe"
 iconutil -c icns "$iconset" -o "$contents/Resources/AppIcon.icns"
-cp "$root/LICENSE" "$app/THIRD_PARTY.md" "$contents/Resources/"
+cp "$root/LICENSE" "$root/THIRD_PARTY.md" "$contents/Resources/"
 cat > "$contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

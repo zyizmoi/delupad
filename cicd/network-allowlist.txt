@@ -1,6 +1,6 @@
-# Hosts that may appear in the shipped sources (scripts/check-network.sh). One per line;
-# "*.example.com" matches subdomains. docs/network.md says what is sent to each, and when.
-# Adding a host here needs an entry in docs/network.md and the owner's sign-off.
+# Hosts that may appear in the shipped sources (cargo xtask guard network). One per line;
+# "*.example.com" matches subdomains. docs/architecture/network.md says what is sent to each, and when.
+# Adding a host here needs an entry in docs/architecture/network.md and the owner's sign-off.
 
 # Local machine
 localhost

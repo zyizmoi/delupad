@@ -14,14 +14,14 @@ Delu Pad is a writing app for people who think by writing. As you draft, an AI r
 - Web
 - Android companion app
 
-iOS is not planned. Feature status on each platform is in [docs/parity.md](docs/parity.md).
+iOS is not planned. Feature status on each platform is in [docs/spec/parity.md](docs/spec/parity.md).
 
 ## Repo layout
 
 | Path | Contents |
 |---|---|
-| `crates/` | Rust core crates: `delu-md` (Markdown blocks), `delu-annot` (annotations), `delu-ai` (Delu). More are planned, see [docs/BRIEF.md](docs/BRIEF.md) §3.3 |
-| `app/` | Desktop app, a fork of Quiet.md. Not added yet. It builds separately, and its steps will be in `app/DELU.md` |
+| `crates/` | Rust core crates: `delu-md` (Markdown blocks), `delu-annot` (annotations), `delu-ai` (Delu). More are planned, see [docs/spec/BRIEF.md](docs/spec/BRIEF.md) §3.3 |
+| `app/` | Desktop app, a fork of Quiet.md. Not added yet. It builds separately, and its steps will be in `docs/architecture/DELU.md` |
 | `design/` | Mockups and design notes |
 | `docs/` | Product brief, research and feature parity table |
 
@@ -49,13 +49,13 @@ Run these from the repo root. [just](https://just.systems) runs them (`brew inst
 
 | Command | What it does | Runs |
 |---|---|---|
-| `just mac` | Debug run of the mac app on a scratch library: `LIB` (default `app/target/dev-library`), seeded from the demo library with its filler counts. Never your own notes | `scripts/mac-dev.sh` |
-| `just dev` | The same, with watch: rebuilds and relaunches when `app/src`, `app/crates`, `app/assets`, `app/vendor`, `crates/` or a Cargo file changes. Output in `app/target/mac-dev.log` | `scripts/mac-dev.sh` with `WATCH=1` |
-| `just app` | Release build bundled as `app/target/delu-mac/Delu Pad.app` (ad-hoc signed), then opened. `OPEN=0` builds without opening | `scripts/mac-app.sh` |
+| `just mac` | Debug run of the mac app on a scratch library: `LIB` (default `target/dev-library`), seeded from the demo library with its filler counts. Never your own notes | `scripts/mac-dev.sh` |
+| `just dev` | The same, with watch: rebuilds and relaunches when `apps/delu-pad/src`, `app/crates`, `apps/delu-pad/assets`, `vendor`, `crates/` or a Cargo file changes. Output in `target/mac-dev.log` | `scripts/mac-dev.sh` with `WATCH=1` |
+| `just app` | Release build bundled as `target/delu-mac/Delu Pad.app` (ad-hoc signed), then opened. `OPEN=0` builds without opening | `scripts/mac-app.sh` |
 | `just web` | Web dev build on `http://127.0.0.1:8791` (`PORT` changes it), rebuilt on changes. The open page reloads when a build lands | `scripts/web-dev.sh` with `WATCH=1` |
-| `just web-release` | Release web build in `app/target/web-release` | `scripts/web-build.sh` |
+| `just web-release` | Release web build in `target/web-release` | `scripts/web-build.sh` |
 | `just android` | Debug APK on an emulator: builds, boots `AVD` (default `delu_phone`) if no device is attached, installs, launches `app.delu.pad` and follows its logcat. `ATTACH_ORCA=1` also runs `orca emulator attach` | `scripts/android-dev.sh` |
-| `just apk` | Debug APK only, into `app/target/android/delu-pad-debug.apk` | `scripts/android-build.sh` |
+| `just apk` | Debug APK only, into `target/android/delu-pad-debug.apk` | `scripts/android-build.sh` |
 | `just fake-llm` | Fake LLM server on `http://127.0.0.1:8819` (`just fake-llm --port 8820` to change it) | `scripts/fake-llm-server.py` |
 | `just keys` | Dev API keys in the Keychain: `just keys set anthropic`, `list`, `rm` (see [API keys](#api-keys-for-development)) | `scripts/keys.sh` |
 | `just ci` | The CI: the DAG in `cicd/ci.yaml`, run with Dagu | `scripts/ci-local.sh` |
@@ -65,7 +65,7 @@ Run these from the repo root. [just](https://just.systems) runs them (`brew inst
 | `?lib=<name>` | Web URL flag: opens the library bundled as `libraries/<name>.qmdb` (default `delu`) | web page |
 | `?demo=mobile` | Web URL flag: the phone and tablet components instead of the app | web page |
 
-There is no Rust hot reload. Changing Rust code rebuilds and relaunches the app (`just dev`) or rebuilds the page (`just web`); a running app is not patched. Theme CSS files reload live: a `.css` file in the library's `themes/` folder takes effect while the app runs, with no rebuild. The web dev page's reload poll goes only into the dev copy of `index.html` in `app/target/web-dev`; the release build never has it.
+There is no Rust hot reload. Changing Rust code rebuilds and relaunches the app (`just dev`) or rebuilds the page (`just web`); a running app is not patched. Theme CSS files reload live: a `.css` file in the library's `themes/` folder takes effect while the app runs, with no rebuild. The web dev page's reload poll goes only into the dev copy of `index.html` in `target/web-dev`; the release build never has it.
 
 ## API keys for development
 
@@ -88,14 +88,14 @@ scripts/dev-proxy                  # web build: http://127.0.0.1:8830, adds the 
 
 - **Native debug app:** when Settings has no key of its own for a provider, the key comes from the dev keychain. The key row reads "From dev keychain" and cannot be revealed. A pasted key takes precedence.
 - **Web debug build:** a browser cannot read the Keychain, and the key must not reach the page. Start `scripts/dev-proxy`, open a quick web build (`scripts/web-dev.sh`, which builds with the `dev-proxy` cargo feature) with `?debug` and pick "<Provider> via dev proxy". The release web build (`scripts/web-build.sh`) is built without that feature and has none of this code or text. The proxy listens on 127.0.0.1 only, accepts pages on localhost only, drops the page's own credentials, and logs a method, a path and a status (never headers or bodies).
-- **Release builds** never read dev keys: the reader is compiled in only with the `dev-keys` feature and `debug_assertions`. `scripts/check-no-dev-keys.sh` proves a release build carries no trace.
+- **Release builds** never read dev keys: the reader is compiled in only with the `dev-keys` feature and `debug_assertions`. `cargo xtask guard no-dev-keys` proves a release build carries no trace.
 - Cassettes hold replies and token counts only, never keys or headers; a test scans them.
 - Check the setup without real keys: `scripts/test-dev-keys.sh` (throwaway keychain service and the fake LLM server).
 
 ## Docs
 
-- [docs/BRIEF.md](docs/BRIEF.md): the product and build brief. It is the spec.
-- [docs/brief.html](docs/brief.html): the same brief as a web page.
+- [docs/spec/BRIEF.md](docs/spec/BRIEF.md): the product and build brief. It is the spec.
+- [docs/spec/brief.html](docs/spec/brief.html): the same brief as a web page.
 - [design/](design/): mockups. Visual tokens are in [design/design-notes.md](design/design-notes.md).
 
 ## Contributing

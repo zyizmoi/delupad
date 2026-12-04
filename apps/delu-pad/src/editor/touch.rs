@@ -1,0 +1,142 @@
+//! Touch hooks for the editor (src/delu_mobile/): word selection by long press, dragging a
+//! selection edge, the selection's geometry for the handles and bar, and text insertion for the
+//! keyboard toolbar. The canvas has no native selection, so the app draws all of it.
+
+use std::ops::Range;
+
+use gpui::{Context, EntityInputHandler, Pixels, Point, Window};
+
+use super::view::Editor;
+use crate::editor::core::{self, Pos};
+use crate::model::BlockId;
+
+/// Where the selection's two ends are on screen (window coordinates, last frame).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct TouchGeometry {
+    /// Caret top-left of the first selected position and its line height.
+    pub(crate) start: (Point<Pixels>, Pixels),
+    /// Caret top-left of the last selected position and its line height.
+    pub(crate) end: (Point<Pixels>, Pixels),
+}
+
+impl Editor {
+    /// Long press: selects the word under `p`. Returns false when there is no text there.
+    pub(crate) fn touch_select_word_at(
+        &mut self,
+        p: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((pos, _)) = self.pos_at(p) else {
+            return false;
+        };
+        let Some(text) = self.core.text_of(pos.block).map(|t| t.text.clone()) else {
+            return false;
+        };
+        if text.is_empty() {
+            return false;
+        }
+        let r = core::word_at(&text, pos.offset.min(text.len()));
+        if r.is_empty() {
+            return false;
+        }
+        window.focus(&self.focus, cx);
+        self.core.clear_block_sel();
+        self.set_caret(Pos::new(pos.block, r.start), false);
+        self.core.sel.head = Pos::new(pos.block, r.end);
+        // the app draws its own bar on touch; the desktop's floating toolbar stays out of the way
+        self.toolbar_hidden = true;
+        self.restart_blink(window, cx);
+        cx.notify();
+        true
+    }
+
+    /// Drags one end of the selection to `p`. `start` is the earlier end's handle. The other end stays.
+    pub(crate) fn touch_drag_edge(
+        &mut self,
+        start: bool,
+        p: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((pos, _)) = self.pos_at(p) else {
+            return;
+        };
+        let (a, b) = self.core.ordered();
+        let fixed = if start { b } else { a };
+        self.core.sel.anchor = fixed;
+        self.core.sel.head = pos;
+        self.toolbar_hidden = true;
+        cx.notify();
+    }
+
+    /// Long press then drag extends the word selection to `p`.
+    pub(crate) fn touch_extend_to(&mut self, p: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some((pos, _)) = self.pos_at(p) else {
+            return;
+        };
+        self.core.sel.head = pos;
+        cx.notify();
+    }
+
+    /// Collapses the selection to a caret at its end.
+    pub(crate) fn touch_collapse(&mut self, cx: &mut Context<Self>) {
+        let (_, e) = self.core.ordered();
+        self.core.sel = core::Selection::caret(e);
+        cx.notify();
+    }
+
+    /// The selection's ends on screen, when text is selected.
+    pub(crate) fn touch_geometry(&self) -> Option<TouchGeometry> {
+        if self.core.sel.is_collapsed()
+            || self.core.cell_sel.is_some()
+            || self.core.sel.head.block == core::TITLE
+        {
+            return None;
+        }
+        let (a, b) = self.core.ordered();
+        // not `point_of`: that records a probe the editor would re-check on every layer render
+        let at = |p: Pos| {
+            self.probe(super::overlays::Probe::Point(p))
+                .map(|b| (b.origin, b.size.height))
+        };
+        Some(TouchGeometry {
+            start: at(a)?,
+            end: at(b)?,
+        })
+    }
+
+    /// Whether the caret is in text the keyboard types into (the toolbar shows then).
+    pub(crate) fn touch_caret_in_text(&self) -> bool {
+        !self.read_only
+            && self
+                .core
+                .kind_of(self.core.sel.head.block)
+                .is_some_and(|k| k.has_text())
+    }
+
+    /// The selected ranges per block, in document order (a selection across paragraphs gives one each).
+    pub(crate) fn touch_block_ranges(&self) -> Vec<(BlockId, Range<usize>)> {
+        let us = self.core.units();
+        us.iter()
+            .filter(|u| u.text && u.id != core::TITLE)
+            .filter_map(|u| {
+                self.core
+                    .range_in(u.id, &us)
+                    .filter(|r| !r.is_empty())
+                    .map(|r| (u.id, r))
+            })
+            .collect()
+    }
+
+    /// Types `s` at the caret as the on-screen keyboard would (the toolbar's "add block" and `[[`).
+    pub(crate) fn touch_insert(&mut self, s: &str, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        self.replace_text_in_range(None, s, window, cx);
+    }
+
+    /// "Turn into": the block menu of the block holding the caret.
+    pub(crate) fn touch_turn_into(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let b = self.core.sel.head.block;
+        self.open_block_menu(b, false, window, cx);
+    }
+}

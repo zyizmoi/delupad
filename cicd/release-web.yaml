@@ -3,6 +3,8 @@
 description: Release web build via scripts/web-build.sh into dist/delu-web, then a raw and gzip size report.
 working_dir: ..
 shell: /bin/bash -eo pipefail
+env:
+  - PATH=${HOME}/.cargo/bin:${PATH}
 
 steps:
   # The release build runs wasm-opt -Oz. build.sh skips it silently when it is missing, so fail here instead.
@@ -14,7 +16,7 @@ steps:
     description: release web build into dist/delu-web (scripts/web-build.sh)
     depends: wasm-opt-check
     timeout_sec: 5400
-    run: 'PATH=$HOME/.cargo/bin:$PATH zsh scripts/web-build.sh "$PWD/dist/delu-web"'
+    run: 'zsh scripts/web-build.sh "$PWD/dist/delu-web"'
 
   - name: size-report
     description: raw and gzip -9 bytes of every file in dist/delu-web
