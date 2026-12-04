@@ -46,9 +46,23 @@ pub enum Place {
     /// The default page ("Notes").
     Default,
     Graph,
+    /// The Graph's other views: each is a place of its own, so Back steps through them in order.
+    Tensions,
+    Proposed,
+    Table,
     Trash,
     /// All of Settings is one place; the page is the window's, so Forward reopens the page left.
     Settings,
+}
+
+impl Place {
+    /// Whether this is one of the Graph's views.
+    pub fn is_graph(&self) -> bool {
+        matches!(
+            self,
+            Self::Graph | Self::Tensions | Self::Proposed | Self::Table
+        )
+    }
 }
 
 /// Where you were in a place.
@@ -281,6 +295,9 @@ mod mirror {
             Place::Folder(id) => json!(["f", id]),
             Place::Default => json!(["d"]),
             Place::Graph => json!(["g"]),
+            Place::Tensions => json!(["gt"]),
+            Place::Proposed => json!(["gp"]),
+            Place::Table => json!(["gb"]),
             Place::Trash => json!(["t"]),
             Place::Settings => json!(["s"]),
         }
@@ -294,6 +311,9 @@ mod mirror {
             "f" => Place::Folder(id()?),
             "d" => Place::Default,
             "g" => Place::Graph,
+            "gt" => Place::Tensions,
+            "gp" => Place::Proposed,
+            "gb" => Place::Table,
             "t" => Place::Trash,
             "s" => Place::Settings,
             _ => return None,
@@ -444,6 +464,9 @@ pub fn route_from_hash(hash: &str, known: impl Fn(&str) -> bool) -> Route {
             Route::Open(Place::Folder(id.to_string()))
         }
         (Some("n" | "f"), _) => Route::Missing,
+        (Some("graph"), Some("tensions")) => Route::Open(Place::Tensions),
+        (Some("graph"), Some("proposed")) => Route::Open(Place::Proposed),
+        (Some("graph"), Some("table")) => Route::Open(Place::Table),
         (Some("graph"), _) => Route::Open(Place::Graph),
         (Some("trash"), None) => Route::Open(Place::Trash),
         (Some("settings"), _) => Route::Open(Place::Settings),
@@ -459,6 +482,9 @@ pub fn hash_for(place: &Place, settings_page: &str) -> String {
         Place::Folder(id) => format!("#/f/{id}"),
         Place::Default => "#/".to_string(),
         Place::Graph => "#/graph".to_string(),
+        Place::Tensions => "#/graph/tensions".to_string(),
+        Place::Proposed => "#/graph/proposed".to_string(),
+        Place::Table => "#/graph/table".to_string(),
         Place::Trash => "#/trash".to_string(),
         Place::Settings => format!("#/settings/{settings_page}"),
     }
@@ -550,7 +576,12 @@ impl Workspace {
             View::Default => Some(Place::Default),
             View::Trash => Some(Place::Trash),
             View::Settings => Some(Place::Settings),
-            View::Graph => Some(Place::Graph),
+            View::Graph => Some(match self.gx.mode {
+                crate::delu_graph::ui::Mode::Graph => Place::Graph,
+                crate::delu_graph::ui::Mode::Tensions => Place::Tensions,
+                crate::delu_graph::ui::Mode::Proposed => Place::Proposed,
+                crate::delu_graph::ui::Mode::Table => Place::Table,
+            }),
         }
     }
 
@@ -591,8 +622,8 @@ impl Workspace {
                     mode,
                     mask,
                 }),
-                Place::Graph,
-            ) => self.gx_restore(focus, cam, mode, mask, cx),
+                p,
+            ) if p.is_graph() => self.gx_restore(focus, cam, mode, mask, cx),
             _ => {}
         }
     }
@@ -656,7 +687,7 @@ impl Workspace {
                     .map(|i| (i as u32, head.offset as u32));
                 self.nav.set_pos(Some(Pos::Text { scroll, caret }));
             }
-            View::Graph if self.nav.here() == Some(&Place::Graph) => {
+            View::Graph if self.nav.here().is_some_and(Place::is_graph) => {
                 self.nav.set_pos(Some(Pos::Graph {
                     focus: self.gx.selected.clone(),
                     // not `gx.cam` alone: a layout change that lands before the capture clears an
@@ -702,6 +733,9 @@ impl Workspace {
                 .unwrap_or_default(),
             Place::Default => "Notes".into(),
             Place::Graph => "Graph".into(),
+            Place::Tensions => "Tensions".into(),
+            Place::Proposed => "Proposed".into(),
+            Place::Table => "Table".into(),
             Place::Trash => "Trash".into(),
             Place::Settings => "Settings".into(),
         }
@@ -768,6 +802,9 @@ impl Workspace {
             Place::Default => self.show_view(crate::app::View::Default, cx),
             // the Graph's own opening readies the model; a step then restores where it was left
             Place::Graph => self.gx_open(crate::delu_graph::ui::Mode::Graph, cx),
+            Place::Tensions => self.gx_open(crate::delu_graph::ui::Mode::Tensions, cx),
+            Place::Proposed => self.gx_open(crate::delu_graph::ui::Mode::Proposed, cx),
+            Place::Table => self.gx_open(crate::delu_graph::ui::Mode::Table, cx),
             Place::Trash => self.show_view(crate::app::View::Trash, cx),
             Place::Settings => {
                 self.show_view(crate::app::View::Settings, cx);
