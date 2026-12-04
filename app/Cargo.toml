@@ -2,11 +2,11 @@
 name = "delu-pad"
 version = "0.1.0"
 edition = "2024"
-description = "Delu Pad: a fast, local-first Markdown notes app drawn with GPUI"
+description = "A writing app with an AI that questions your drafts but never writes a word."
 license = "MIT"
 readme = "README.md"
 authors = ["s1dashu"]
-keywords = ["notes", "markdown", "editor", "gpui", "local-first"]
+keywords = ["writing", "markdown", "editor", "gpui", "local-first"]
 categories = ["text-editors"]
 
 # `devtools`: the FDL_SCRIPT driver for tools/harness (`cargo build --release
