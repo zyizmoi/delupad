@@ -162,7 +162,7 @@ impl Workspace {
             .child(format!("{} pinned", pinned.len())).into_any_element())
     }
 
-    /// Focus mode's footer: "Delu is calm in focus", and the word count.
+    /// Focus mode's footer: "Delu is napping while you focus", and the word count.
     pub(crate) fn reader_focus_footer(&self, cx: &gpui::App) -> Option<gpui::AnyElement> {
         use gpui::{IntoElement, ParentElement, Styled, div, px};
         use crate::delu_theme::{self as delu, Token};
@@ -170,7 +170,7 @@ impl Workspace {
         let words: usize = self.reader_block_texts(cx).iter().map(|(_, t)| t.split_whitespace().count()).sum();
         let ink3 = delu::color(Token::Ink3);
         Some(div().absolute().bottom_0().right_0().h(px(28.)).pr(px(14.)).flex().items_center().gap(px(16.)).font_family(crate::theme::MONO_FONT).text_size(px(11.)).text_color(ink3)
-            .child(div().flex().items_center().child(div().size(px(6.)).rounded_full().bg(delu::color(Token::Ink4)).mr(px(6.))).child("Delu is calm in focus"))
+            .child(div().flex().items_center().child(div().size(px(6.)).rounded_full().bg(delu::color(Token::Ink4)).mr(px(6.))).child("Delu is napping while you focus"))
             .child(format!("{words} words")).into_any_element())
     }
 

@@ -19,11 +19,11 @@ Sources, in the order to trust them for detail:
 
 ## 1. Principles
 
-**Calm.** Paper and ink do the work. Nothing pulses, loops, counts up or asks for attention. Reader notes arrive closed and silent: no badge, sound or toast. "Nothing to add" is a normal result and shows nothing. There are no scores, streaks or "issues found" totals. The bars state facts.
+**Playful, never pushy.** Delu has character: small, earned moments of whimsy in motion and copy ([design/motion.md](design/motion.md)). Paper and ink still do the work, and nothing loops at rest, counts up or asks for attention. Reader notes arrive closed and silent: no badge, sound or toast. "Nothing to add" is a normal result and shows nothing. There are no scores, streaks or "issues found" totals. The bars state facts.
 
 **The page is the user's.** The text column is the product. The measure (620 px) never shrinks to make room for chrome. Notes are plain `.md` files in a folder the user owns. Annotations live in sidecar files and never touch the Markdown. Serif belongs to the writer and to nothing else.
 
-**The AI is a reader in the margin, never an author.** Delu, Delu, underlines, asks and objects. It has no write path: the annotation schema has no field for replacement text ([BRIEF §2, §5](docs/BRIEF.md)). Accepting a note inserts nothing. One action does edit a note on the reader's prompting, and it is the writer's: confirming a proposed relation writes a frontmatter key (the relation type and a wikilink), never a word the reader wrote (§11). There is no chat panel, because a chat panel invites the AI to write. Every AI word is set in the sans face so it cannot be mistaken for prose, even in a screenshot.
+**The AI is a reader in the margin, never an author.** Delu underlines, asks and objects. It has no write path: the annotation schema has no field for replacement text ([BRIEF §2, §5](docs/BRIEF.md)). Accepting a note inserts nothing. One action does edit a note on the reader's prompting, and it is the writer's: confirming a proposed relation writes a frontmatter key (the relation type and a wikilink), never a word the reader wrote (§11). There is no chat panel, because a chat panel invites the AI to write. Every AI word is set in the sans face so it cannot be mistaken for prose, even in a screenshot.
 
 **Earns its pixels.** Every element must be cheap to draw and worth its space. Surfaces are opaque. No blur, translucency, gradients or glows. Shadows only on transient layers. Idle frames are flat quads and text, and idle CPU is 0 %. If a mark does not carry meaning, remove it.
 
@@ -675,7 +675,7 @@ At most 80 labels a frame. If drawn edges would exceed 4 × the drawn notes, or 
 <a href="design/ideas/desktop-connections-proposed.png"><img src="design/ideas/desktop-connections-proposed.png" width="460" alt="A proposed relation in the Connections panel"></a>
 <a href="design/ideas/desktop-connections-confirmed.png"><img src="design/ideas/desktop-connections-confirmed.png" width="460" alt="After Confirm: the frontmatter and the undo toast"></a>
 
-**Calm.** The layout settles once and stays put. The Graph requests frames only during a drag, pan, zoom or a 160 ms camera move. At rest it uses no CPU. On battery there is no re-layout until the user presses Tidy.
+**Still at rest.** The layout settles once and stays put. The Graph requests frames only during a drag, pan, zoom or a 160 ms camera move. At rest it uses no CPU. On battery there is no re-layout until the user presses Tidy.
 
 ---
 
