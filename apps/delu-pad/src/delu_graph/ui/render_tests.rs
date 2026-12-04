@@ -96,3 +96,130 @@ fn graph_loose_row_and_list_draw(cx: &mut TestAppContext) {
     let (_, cx) = cx.add_window_view(move |_, _| Loose(ws));
     cx.run_until_parked();
 }
+
+/// Every pill lies inside its row (the bug: a row of a fixed height holding pills taller than it, in the touch
+/// layouts a narrow window or a zoomed browser falls into). The Graph page's top bar, chip row and notice, and the
+/// app's top bar and status bar, at four window widths and the three text sizes.
+#[gpui::test]
+fn pills_lie_inside_their_rows(cx: &mut TestAppContext) {
+    use gpui::{Bounds, Pixels, size};
+    cx.update(|cx| {
+        crate::input::bind_keys(cx);
+        crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
+        cx.set_global(SharedStore::with_top_folders(
+            delu_doc::top_folders::TopFolders::transient(),
+        ));
+    });
+    let (ws, cx) = cx.add_window_view(Workspace::new);
+    let ws = ws.clone();
+    ws.update(cx, |w, cx| {
+        w.gx.notice_dismissed = false;
+        w.gx_open(super::Mode::Graph, cx);
+    });
+    let inside = |pill: Bounds<Pixels>, row: Bounds<Pixels>| {
+        let e = 0.01;
+        f32::from(pill.top()) >= f32::from(row.top()) - e
+            // the row's bottom hairline is not room for a pill
+            && f32::from(pill.bottom()) <= f32::from(row.bottom()) - 1. + e
+    };
+    for text in ["small", "", "large"] {
+        let mut p = crate::settings::prefs();
+        p.ui_font = text.into();
+        crate::settings::set_prefs_for_test(p);
+        for (w, h) in [(390., 844.), (768., 1000.), (1000., 800.), (1382., 900.)] {
+            cx.simulate_resize(size(px(w), px(h)));
+            for _ in 0..3 {
+                ws.update(cx, |_, cx| cx.notify());
+                cx.run_until_parked();
+            }
+            let at = format!("{w}x{h}, text '{text}'");
+            let mut pair = |row: &'static str, pills: &[&'static str], must: bool| {
+                let r = cx.debug_bounds(row);
+                if r.is_none() {
+                    assert!(!must, "{row} drawn, {at}");
+                    return;
+                }
+                let r = r.unwrap();
+                // a row is as wide as its slot, never as its content: the chips scroll, the title does not push
+                assert!(
+                    f32::from(r.right()) <= w + 0.5,
+                    "{row} {r:?} is no wider than the window, {at}"
+                );
+                for id in pills {
+                    // a pill is drawn when its row is (the Proposed pill needs proposals, the Table one a wider screen)
+                    let Some(b) = cx.debug_bounds(id) else {
+                        assert!(
+                            !must || id.ends_with("props") || id.ends_with("table"),
+                            "{id} drawn, {at}"
+                        );
+                        continue;
+                    };
+                    assert!(inside(b, r), "{id} {b:?} lies inside {row} {r:?}, {at}");
+                }
+            };
+            pair(
+                "gx-top",
+                &["gx-pill-tb-tens", "gx-pill-tb-props", "gx-pill-table"],
+                true,
+            );
+            pair(
+                "gx-chips-row",
+                &[
+                    "gx-chip-1",
+                    "gx-chip-2",
+                    "gx-chip-3",
+                    "gx-chip-4",
+                    "gx-chip-5",
+                    "gx-chip-6",
+                    "gx-chip-7",
+                    "gx-chip-8",
+                    "gx-chip-only",
+                ],
+                w >= 600.,
+            );
+            pair("region-top-bar", &["top-bar-title"], false);
+            pair("region-status-bar", &[], false);
+            pair("gx-strip", &[], false);
+        }
+    }
+}
+
+/// The notice strip, which the empty test library never reaches through the overlay: its button lies inside it and
+/// its line never wraps taller than it, at every width, in a touch and in a wide layout.
+struct Notice(gpui::Entity<Workspace>);
+impl Render for Notice {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let n = self.0.update(cx, |w, cx| w.gx_notice(cx));
+        div().relative().size_full().children(n)
+    }
+}
+
+#[gpui::test]
+fn notice_button_lies_inside_its_strip(cx: &mut TestAppContext) {
+    use gpui::size;
+    cx.update(|cx| {
+        crate::input::bind_keys(cx);
+        crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
+        cx.set_global(SharedStore::with_top_folders(
+            delu_doc::top_folders::TopFolders::transient(),
+        ));
+    });
+    let (ws, cx) = cx.add_window_view(Workspace::new);
+    let ws = ws.clone();
+    let (_, cx) = cx.add_window_view(move |_, _| Notice(ws));
+    for (w, h) in [(390., 844.), (768., 1000.), (1000., 800.), (1382., 900.)] {
+        cx.simulate_resize(size(px(w), px(h)));
+        cx.run_until_parked();
+        let row = cx.debug_bounds("gx-notice").expect("notice drawn");
+        let btn = cx.debug_bounds("gx-notice-btn").expect("button drawn");
+        let at = format!("{w}x{h}");
+        assert!(
+            btn.top() >= row.top() && btn.bottom() <= row.bottom() - px(1.),
+            "{at}: {btn:?} in {row:?}"
+        );
+        assert!(
+            btn.right() <= row.right(),
+            "{at}: the button is not pushed out of the strip"
+        );
+    }
+}
