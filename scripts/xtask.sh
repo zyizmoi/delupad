@@ -6,7 +6,7 @@ set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 bin=${CARGO_TARGET_DIR:-$root/target}/debug/xtask
 [ -x "$bin" ] || { echo "xtask: $bin is not built (run: cargo build -p xtask --locked)" >&2; exit 127; }
-cd "$root"
+cd "$root" || exit 1
 "$bin" "$@"
 rc=$?
 if [ "$rc" -ne 0 ]; then

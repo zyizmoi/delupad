@@ -1,51 +1,49 @@
-# 与其他笔记工具的兼容
+# Compatibility with other note tools
 
-> 初稿（2026-12-02，兼容性线）。Obsidian 审计已并入；标「探针」的行转成测试前不对外引用。
+> First draft (2026-12-02, compatibility track). The Obsidian audit is merged in. Rows marked "probe" are not cited externally until they become tests.
 
-我们对外宣称兼容，只以这里写的为准。每一行都要有代码位置和测试名；写着「探针」的是一次性探测的结果，还没有固定成测试，转成测试之前不算数。
+We claim compatibility only as far as this page says. Every row needs a code location and a test name. A row marked "probe" is the result of a one-off probe that is not yet a test. It does not count until it becomes a test.
 
-## 记号
+## Notation
 
-| 记号 | 含义 |
+| Mark | Meaning |
 |---|---|
-| **往返** | 能显示、能编辑，存回去还是对方工具认的写法 |
-| **保留** | 不认识或不渲染，但原文一字不改地留在文件里（界面上显示为原文或代码块） |
-| **导入转换** | 一次性导入时转成 Delu Pad 的块，原文件不动，不写回对方格式 |
-| **缺失** | 没有处理：可能显示不对，也可能丢 |
+| **Round trip** | Can be shown and edited, and is saved back in a form the other tool understands |
+| **Preserved** | Not understood or not rendered, but kept in the file byte for byte (the UI shows it as raw text or a code block) |
+| **Import conversion** | Converted to Delu Pad blocks in a one-time import. The source file is untouched and nothing is written back in the other tool's format |
+| **Missing** | Not handled: may display wrongly, or may be lost |
 
-「改这一块时」一列专门回答：**用户改了含这种语法的那一块（例如在那一行打了一个字）以后，存回去会怎样**。
-- **不变**：语法原样。
-- **等价改写**：写法变了，对方工具里显示和含义不变（如 `_x_` → `*x*`）。
-- **⚠ 改义**：存回去后在对方工具里含义变了或语法坏了。这一类是第一优先修的缺口。
+The "When this block is edited" column answers one question: **if the user edits a block that contains this syntax (for example types one character on that line), what happens when it is saved?**
+- **Unchanged**: the syntax stays as it was.
+- **Equivalent rewrite**: the spelling changes, but the display and meaning in the other tool stay the same (for example `_x_` → `*x*`).
+- **⚠ Meaning changed**: after saving, the meaning changes in the other tool or the syntax breaks. This class is the first priority to fix.
 
-## 全局保证（Markdown 文件原地编辑）
+## Global guarantees (in-place editing of Markdown files)
 
-这几条对所有 Markdown 来源都成立（`crates/delu-doc/src/markdown.rs` `write_file_with` / `preserve`，FORMAT.md「Markdown files」）：
+These hold for every Markdown source (`crates/delu-doc/src/markdown.rs` `write_file_with` / `preserve`, FORMAT.md "Markdown files"):
 
-1. **没改的文件不写。** 打开、浏览、关掉，文件字节不变。
-2. **没改的块逐字节保留。** 改了一块，其他块连同它们之间的空行原样写回（按块做最长公共子序列匹配）。测试：`markdown::tests::saving_keeps_untouched_lines`、`random_edits_keep_files_readable`；探针：70 种 Obsidian 写法「改邻居」全部不变。
-3. **front matter 原样保留**，BOM、CRLF 保留（`serialize_with_copies`，`store.rs`）。
-4. **只改动过的块重新生成**，用 Delu Pad 的标准写法，但只加读回必需的转义：Delu Pad 读成普通文字的写法（`- [/]`、`<mark>`、`#my_tag`、`^[…]`）原样写回，文件里作者写的转义保留，行首像块标记的文字会被转义（`markdown::least_escaped`、`hold_start`）。各页「改这一块时」一列列出剩下的改写。
-5. Delu Pad 在顶层文件夹里只新增 `.delu/library/`（元数据、历史版本）和第一次插图时的 `.assets/`；不读写 `.obsidian/`、`.git/`、`.trash/`（扫描跳过所有点开头的名字）。
+1. **An unchanged file is not written.** Open it, browse it, close it: the file bytes stay the same.
+2. **Unchanged blocks are kept byte for byte.** If one block is edited, the other blocks and the blank lines between them are written back as they were (blocks are matched by longest common subsequence). Tests: `markdown::tests::saving_keeps_untouched_lines`, `random_edits_keep_files_readable`. Probe: for 70 Obsidian syntaxes, "edit a neighbor" leaves everything unchanged.
+3. **Front matter is kept as is.** BOM and CRLF are kept (`serialize_with_copies`, `store.rs`).
+4. **Only edited blocks are regenerated**, in Delu Pad's standard form, with only the escapes needed to read them back. Forms that Delu Pad reads as plain text (`- [/]`, `<mark>`, `#my_tag`, `^[…]`) are written back as they are. Escapes written by the author in the file are kept. Text at the start of a line that looks like a block marker is escaped (`markdown::least_escaped`, `hold_start`). The remaining rewrites are listed in the "When this block is edited" column of each page.
+5. In the top-level folder, Delu Pad adds only `.delu/library/` (metadata, version history) and `.assets/` on the first image insert. It does not read or write `.obsidian/`, `.git/`, `.trash/` (the scan skips every name that starts with a dot).
 
-已知的全局例外（待修，见各页）：
-- **整篇回退**：保留后的结果读回和文档不一致、而标准写法读得回时，整篇按标准写法重写，第 2 条失效（标准写法也读不回时保留没动的行）。待改为逐块回退。
-- 没有末尾换行的文件，改了任意一块后会补一个换行（等价改写）。
+Known global exceptions (to be fixed, see each page):
+- **Whole-file fallback**: when the preserved result reads back differently from the document, and the standard form does read back, the whole file is rewritten in the standard form. Guarantee 2 no longer holds then. If the standard form does not read back either, the untouched lines are kept. To be changed to a per-block fallback.
+- A file with no trailing newline gets one after any block is edited (equivalent rewrite).
 
-## 各工具
+## Tools
 
-| 工具 | 方式 | 现状 | 页面 |
+| Tool | Method | Status | Page |
 |---|---|---|---|
-| Obsidian | 直接打开库，原地编辑；或复制导入 | 不改的内容安全；改到含特定语法的块有 ⚠ 改义（转义、嵌套标注、自定义任务状态、未知代码块语言） | [obsidian.md](obsidian.md) |
-| Notion | 导出包导入、导出给 Notion | **没有专门支持**：导出包只能当普通 Markdown 文件夹导入，ID 后缀、子页面层级、数据库 CSV 都不处理 | [notion.md](notion.md) |
-| 思源笔记 | 工作空间 / 笔记本 / `.sy.zip` 导入（单向） | 导入完整，块引用、嵌入、数据库有降级 | [siyuan.md](siyuan.md) |
-| Typora、iA Writer、普通 Markdown | 打开文件夹或复制导入 | 走上面的全局保证；HTML 行内标签改到会被转义 | 并入 obsidian.md 的通用 Markdown 部分 |
-| Logseq | 复制导入（普通 Markdown 文件夹） | 未专门测试：大纲 `- ` 嵌套、`key:: value` 属性、`((uuid))` 块引用都按普通文本处理 | 第二梯队，待建 |
-| 飞书 / Lark | DocxXML 原生格式、粘贴 | DocxXML 是 Delu Pad 自己的格式，见 FORMAT.md；粘贴见 `paste.rs` `feishu_*` 测试 | 第二梯队，待建 |
-| Bear、Apple 备忘录、Evernote (.enex)、Craft | — | 缺失 | 第二梯队，待排期 |
+| Obsidian | Open the vault directly and edit in place, or import a copy | Unchanged content is safe. Editing a block that has certain syntax has ⚠ meaning changes (escapes, nested callouts, custom task states, unknown code block languages) | [obsidian.md](obsidian.md) |
+| Typora, iA Writer, plain Markdown | Open a folder or import a copy | Follows the global guarantees above. Inline HTML tags are escaped when edited | Merged into the general Markdown part of obsidian.md |
+| Logseq | Import a copy (plain Markdown folder) | Not specifically tested: outline `- ` nesting, `key:: value` properties and `((uuid))` block references are all treated as plain text | Second tier, to be written |
+| Feishu / Lark | DocxXML native format, paste | DocxXML is Delu Pad's own format, see FORMAT.md. For paste, see the `paste.rs` `feishu_*` tests | Second tier, to be written |
+| Bear, Apple Notes, Evernote (.enex), Craft | — | Missing | Second tier, not scheduled |
 
-## 维护规矩
+## Maintenance rules
 
-- 新增或修复一项：同时改这里的行、补测试名。测试名写全路径（`模块::tests::名字`）。
-- 收到 Obsidian / Notion 相关 issue 或用户反馈：在对应页「反馈」一节加一行（来源、日期、归到哪一行）。
-- 对方工具格式更新（如 Obsidian Bases `.base`、Canvas `.canvas`、Notion 导出格式变化）：在对应页「格式跟踪」一节记下版本和影响。
+- When you add or fix an item, change its row here and add the test name in the same change. Write test names as full paths (`module::tests::name`).
+- When an Obsidian issue or user report arrives, add a row to the "Feedback" section of the matching page (source, date, which row it belongs to).
+- When the other tool's format changes (for example Obsidian Bases `.base`, Canvas `.canvas`), record the version and the impact in the "Format tracking" section of the matching page.

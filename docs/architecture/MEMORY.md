@@ -1,6 +1,6 @@
 # Memory experiments
 
-Issue #173 reported about 33 MB at startup on Windows and over 400 MB after opening a few sample documents. Another report reproduced the increase simply by opening Home.
+Quiet issue #173 (before the fork) reported about 33 MB at startup on Windows and over 400 MB after opening a few sample documents. Another report reproduced the increase simply by opening Home.
 
 ## Results
 
@@ -40,7 +40,6 @@ The original Home measurement reproduced the reported 400 MB. After the changes,
 [mem_probe.py](../../tools/perf/mem_probe.py) replays a harness script in a temporary library and measures the macOS process with `footprint` at each `shot`.
 
 - **Photos.** [gen_photo_library.py](../../tools/perf/gen_photo_library.py) creates eight documents each containing one phone-sized 4032×3024 photo, plus a text-only Notes document. [photos.txt](../../tools/perf/mem/photos.txt) goes from startup to Home (eight cards), opens Photo 1, opens Notes and waits 35 seconds for cache expiry.
-- **Guides.** Build the bundled guides with `shared-mock/guides/build.py`. [guides.txt](../../tools/perf/mem/guides.txt) goes from startup to Home, opens the welcome page and five Writing and Formatting guides, opens a text-only guide and waits 35 seconds.
 
 Columns in MB:
 
@@ -80,7 +79,7 @@ All figures below are M5 Pro devtools `total` MB. Each column includes the prece
 
 - The cache key includes the long edge times window scale, rounded up in 128 px steps below 1024 and 512 px steps above it. Dragging to resize an image can reuse decodes across frames.
 - After a background decode, `thumbnail_exact` downsamples by area averaging. `RenderImage::with_scale_factor` preserves the natural size reported to layout.
-- Body images target their displayed frame, covers their cover frame, home images their size inside the card, and file previews their preview frame. The lightbox follows the current zoom up to original size.
+- Body images target their displayed frame, home images their size inside the card, and file previews their preview frame. The lightbox follows the current zoom up to original size.
 - While a new size decodes, an existing size of the same image fills in to prevent flashing. Once a different size is visible, the next sweep releases the old one.
 - Animated GIFs still use the GPUI loader with all frames and their original dimensions.
 
@@ -140,7 +139,7 @@ Previously `image` decoded the whole PNG before `thumbnail_exact`. A 3000×1600 
 
 ## Large libraries (大库内存)
 
-The idle-CPU work (docs/performance/idle-497.md) left two windows on a folder of 15,000 notes at about 935 MiB. Measured 2026-12-01 on the Mac mini (16 GB, 1× display, devtools builds with `runtime_shaders`) with [flat.txt](../../tools/perf/mem/flat.txt): the 15,000 notes of `gen_library.py --vault 15000` in one folder `Notes/` with the vault's `attachments/`, plus a folder `Other/` of 37 of them. Each run starts from a fresh copy. Total footprint in MB; two runs each, three for v0.1.14:
+The idle-CPU work (docs/architecture/fork-history.md) left two windows on a folder of 15,000 notes at about 935 MiB. Measured 2026-12-01 on the Mac mini (16 GB, 1× display, devtools builds with `runtime_shaders`) with [flat.txt](../../tools/perf/mem/flat.txt): the 15,000 notes of `gen_library.py --vault 15000` in one folder `Notes/` with the vault's `attachments/`, plus a folder `Other/` of 37 of them. Each run starts from a fresh copy. Total footprint in MB; two runs each, three for v0.1.14:
 
 | Step | v0.1.14 | v0.2.0 | main `980dafa5` | Branch |
 |---|---:|---:|---:|---:|
