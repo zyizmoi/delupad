@@ -31,6 +31,10 @@ const OVER_R: f32 = 28.;
 const NOTE_LH: f32 = 19.17;
 /// Height of the kind row; its middle sits on the middle of the underlined line.
 const HEAD: f32 = 20.;
+/// A note this young (ms) is arriving: it gets its entrance. Older notes, such as every note of a
+/// file that was just opened, are simply there.
+const FRESH_MS: i64 = 2_000;
+
 /// What the open card adds above its first row: border 1 and padding 12.
 const LIFT: f32 = 11.5;
 /// Left of the card column when the margin is a panel over a narrow window.
@@ -155,6 +159,16 @@ impl Render for MarginView {
                 return div().absolute().top(px(top)).left(px(base)).child(glyph(c)).into_any_element();
             }
             let body = if c.is_own() { own_card(c, open, editing.as_deref() == Some(c.id.as_str()), hls.iter().any(|h| h.quote == c.quote), note_field.clone(), now, cx).into_any_element() } else if dismissed { dismissed_strip(c, cx).into_any_element() } else { card(c, open, lit, replying.as_deref() == Some(c.id.as_str()), field.clone(), (seen_live, n_live), now, cx).into_any_element() };
+            // design/motion.md, "Margin cards": an opening card rises 4 px into place (its words were on
+            // screen, so they start half seen); a note that just arrived comes 4 px out of the margin's
+            // edge, a beat after its underline starts. Neighbours never animate.
+            let body = if open && !dismissed && !c.is_own() {
+                crate::design::motion::arrive(format!("mn-open-{}", c.id), body).from(0., crate::design::motion::SHIFT_S).seen(0.5).into_any_element()
+            } else if !c.is_own() && !dismissed && (0..FRESH_MS).contains(&(now - c.at)) {
+                crate::design::motion::arrive(format!("mn-new-{}", c.id), body).from(crate::design::motion::SHIFT_S, 0.).after(std::time::Duration::from_millis(80)).into_any_element()
+            } else {
+                body
+            };
             div().absolute().top(px(top)).left(px(if open && !c.is_own() { base - OVER_L } else { base })).w(px(MARGIN_W + if open { OVER_L + OVER_R } else { 0. })).child(
                 div().relative().child(body).child(measure)
                     .when(open && !dismissed && composed, |d| d.child(leader(c, lh_mid())))
