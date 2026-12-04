@@ -43,6 +43,13 @@ pub(crate) fn quantise(v: &[f32]) -> (Vec<i8>, f32) {
     (row, scale)
 }
 
+/// The vector as the cache gives it back: quantised and scaled up again. A note's vector is made this way when it is
+/// embedded, so what is built from a first read and what is built from the cache are the same numbers.
+pub(crate) fn as_cached(v: &[f32]) -> Vec<f32> {
+    let (row, scale) = quantise(v);
+    row.iter().map(|x| f32::from(*x) * scale).collect()
+}
+
 pub(crate) fn dot_i8(a: &[i8], b: &[i8]) -> i32 {
     a.iter()
         .zip(b)
