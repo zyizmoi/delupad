@@ -8,7 +8,7 @@
 // Delu replaced Quiet's sidebar, header and folder page; the old code stays compiled to keep upstream merges small.
 #![allow(dead_code)]
 
-pub(crate) const APP_ID: &str = "com.s1dashu.quietmd";
+pub(crate) const APP_ID: &str = "app.delu.pad";
 
 mod app;
 #[cfg(unix)]

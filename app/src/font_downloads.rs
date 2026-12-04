@@ -302,7 +302,13 @@ pub fn delete(id: &str) -> std::io::Result<()> {
 /// Where the verified files are kept.
 pub fn cache_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("QUIET_MD_FONT_DIR") { return PathBuf::from(d); }
-    dirs::data_local_dir().unwrap_or_else(fdl_core::vfs::temp_dir).join("quiet.md").join("fonts")
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let new = fdl_core::app_dirs::data_dir().join("fonts");
+        // Fonts downloaded before the rename: copied once, the old folder stays.
+        if !cfg!(test) { let _ = fdl_core::app_dirs::migrate(&dirs::data_local_dir().unwrap_or_else(fdl_core::vfs::temp_dir).join("quiet.md").join("fonts"), &new); }
+        new
+    }).clone()
 }
 
 fn part_path(path: &Path) -> PathBuf { path.with_extension(format!("{}.part", fdl_core::vfs::process_id())) }

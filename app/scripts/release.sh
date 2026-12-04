@@ -59,7 +59,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleVersion</key><string>$version</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSDocumentsFolderUsageDescription</key><string>Delu Pad 将笔记保存在文稿中的 Quiet Notes 文件夹。</string>
+<key>NSDocumentsFolderUsageDescription</key><string>Delu Pad keeps your notes in the Delu Notes folder in Documents.</string>
   <key>CFBundleDocumentTypes</key><array><dict>
     <key>CFBundleTypeName</key><string>Markdown</string>
     <key>CFBundleTypeRole</key><string>Editor</string>
@@ -73,7 +73,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>LSItemContentTypes</key><array><string>public.folder</string></array>
   </dict></array>
 <key>CFBundleURLTypes</key><array><dict>
-    <key>CFBundleURLName</key><string>com.s1dashu.quietmd.open</string>
+    <key>CFBundleURLName</key><string>app.delu.pad.open</string>
     <key>CFBundleURLSchemes</key><array><string>quietmd</string></array>
   </dict></array>
 </dict></plist>

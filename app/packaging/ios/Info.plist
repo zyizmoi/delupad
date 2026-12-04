@@ -7,11 +7,11 @@
 	<key>CFBundleExecutable</key>
 	<string>quiet_md</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.s1dashu.quietmd</string>
+	<string>app.delu.pad</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Quiet.md</string>
+	<string>Delu Pad</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -46,7 +46,7 @@
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>CFBundleDisplayName</key>
-	<string>Quiet.md</string>
+	<string>Delu Pad</string>
 	<key>UIRequiresFullScreen</key>
 	<false/>
 	<key>UISupportedInterfaceOrientations</key>
