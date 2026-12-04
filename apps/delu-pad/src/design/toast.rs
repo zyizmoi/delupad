@@ -2,7 +2,7 @@
 //! description under it in `muted-foreground`, an optional action (「撤销」) and close button. Each
 //! window keeps its own stack, the newest in front: three show, the ones behind peeking out under
 //! the front one until the pointer comes onto the stack, which spreads them out and stops every
-//! clock. A toast shows 4s (6s with an action, to leave time to reach it) and fades over its last
+//! clock. A toast shows 4s (8s with an action, to leave time to reach it) and fades over its last
 //! .3s. Esc closes the front one only while the keyboard is on the stack (Radix: "When focus is on a
 //! Toast, Escape closes it"; Sonner's Toaster): a click on it takes the focus, and it goes back to
 //! whoever had it once no toast is left. Esc elsewhere stays with the editor, the menus and so on.
@@ -101,7 +101,7 @@ impl Toast {
             && self.description == o.description
             && self.action.as_ref().map(|a| &a.0) == o.action.as_ref().map(|a| &a.0)
     }
-    fn life(&self) -> f32 {
+    pub(crate) fn life(&self) -> f32 {
         if self.action.is_some() {
             LIFE_ACTION
         } else {
@@ -621,4 +621,14 @@ pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         .with_priority(20)
         .into_any_element(),
     )
+}
+
+/// The titles of the toasts up, front first (tests).
+#[cfg(test)]
+pub(crate) fn titles(cx: &mut App) -> Vec<String> {
+    cx.default_global::<Toaster>()
+        .stacks
+        .values()
+        .flat_map(|s| s.live.iter().map(|l| l.toast.title.to_string()))
+        .collect()
 }
