@@ -129,8 +129,8 @@ def bench(a):
     tmp = tempfile.mkdtemp(prefix="delu-perf-")
     try:
         gen = os.path.join(ROOT, "tools", "perf", "gen_library.py")
-        lib = os.path.join(tmp, "library")           # the 1,000,000-character document (typing and scroll)
-        subprocess.run([sys.executable, gen, lib], check=True)
+        lib = os.path.join(tmp, "library")           # "Perf Million" (1,000,000 characters: typing and scroll) and "Perf Scroll Note"
+        subprocess.run([sys.executable, gen, "--md", lib], check=True)
         with open(os.path.join(lib, "preferences.json"), "w") as fh:
             fh.write('{"english":true,"theme":"craft"}\n')
         vault = os.path.join(tmp, "vault")           # 5,000 notes plus one 10,000-word note (open, search)
@@ -143,6 +143,8 @@ def bench(a):
         ex = os.path.join(ROOT, "tools", "harness", "examples")
         result = {
             "typing_scroll": run_script(a.binary, os.path.join(ex, "readme-performance.txt"), lib, os.path.join(tmp, "w1")),
+            # a realistic long note (headings, lists, code, tables, photos): mouse wheel, fast flick, trackpad swipes
+            "note_scroll": run_script(a.binary, os.path.join(ex, "perf-note-scroll.txt"), lib, os.path.join(tmp, "w0")),
             "open": run_script(a.binary, os.path.join(ex, "perf-open.txt"), vault, os.path.join(tmp, "w2")),
             "search": run_script(a.binary, os.path.join(ex, "perf-search.txt"), vault, os.path.join(tmp, "w3")),
             # the Graph canvas on a 500-note vault: wheel and pinch zoom, drag pan (the canvas is its own view)
@@ -202,6 +204,9 @@ def metrics(idle_j, bench_j):
     def p95(vals):
         v = sorted(vals)
         return v[round((len(v) - 1) * 0.95)] if v else None
+    scroll = [r["fp95"] for r in (bench_j or {}).get("note_scroll", []) if r["label"].startswith("wheel")]
+    if scroll:
+        m["latency.note_scroll_p95_ms"] = max(scroll)
     for scene, tag in (("shell", "shell"), ("graph_canvas", "graph")):
         idles = [r for r in (bench_j or {}).get(scene, []) if r.get("idle_ms") == 5000]
         if idles:
