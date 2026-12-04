@@ -88,29 +88,29 @@
   --token-block-placeholder: #1c171247;
   --token-text-disabled: #9c9890;
   --token-text-code: #443f39;
-  --token-primary-500: #ede94e;
-  --token-primary-fill-1: #f9f7d9;
+  --token-primary-500: #1c1712;
+  --token-primary-fill-1: #f1eee7;
   --token-bg-overlay: #f1eee7;
   --token-line-divider: #dedad2;
   --token-line-border: #dedad2;
   --token-fill-hover: #e7e3dab3;
   --token-fill-hover-strong: #e7e3da;
   --token-fill-pressed: #dedad2;
-  --token-fill-turninto-active: #f6f2a8;
-  --token-block-hover: #ede94e14;
-  --token-block-selected: #ede94e24;
+  --token-fill-turninto-active: #e7e3da;
+  --token-block-hover: #e7e3da;
+  --token-block-selected: #d8d0c1;
   --token-handle-active: #e7e3da;
   --token-size-cell: #f1eee7;
   --token-size-cell-border: #dedad2;
-  --token-size-cell-active: #efe960;
-  --token-size-cell-disabled: #f6f2a8;
+  --token-size-cell-active: #c2bdb4;
+  --token-size-cell-disabled: #e7e3da;
   --token-swatch-border: #00000014;
   --token-block-bg-area: #00000008;
   --token-shadow: #00000014;
-  --token-code-hover-ring: #ede94e59;
+  --token-code-hover-ring: #8c877e;
   --token-pinned: #c9c510;
   --token-table-bar-hover: #e7e3da;
-  --token-table-bar-selected: #f3ec76;
+  --token-table-bar-selected: #d8d0c1;
   --token-danger-bar: #ff6467;
   --token-danger-cell: #fef2f2;
   --token-danger: #e7000b;
@@ -121,7 +121,7 @@
   --token-button-border: #c2bdb4;
   --token-code-gutter-line: #dedad2;
   --token-caption: #66615a;
-  --token-menu-highlight: #ede94e;
+  --token-menu-highlight: #e7e3da;
   --token-popover-bg: #fdfcf8;
 }
 
@@ -136,7 +136,7 @@
 }
 
 ::selection {
-  background-color: #f3ec76;
+  background-color: #d8d0c1;
 }
 
 p {
@@ -311,7 +311,7 @@ ol li::marker {
 }
 
 .task:checked {
-  background-color: #ede94e;
+  background-color: #1c1712;
   color: #ffffff;
 }
 

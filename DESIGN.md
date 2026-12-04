@@ -1,5 +1,7 @@
 # Delu Pad design language
 
+Read [CONSTITUTION.md](CONSTITUTION.md) first: memory footprint, power consumption, token efficiency and latency are core values, and every change must respect them.
+
 This is the design language of Delu Pad as designed and built so far. Read it before you draw or code a new screen. It tells you what the rules are and where the exact values live.
 
 Sources, in the order to trust them for detail:
@@ -159,7 +161,7 @@ There is no separate success, warning or info palette. Use ink, rules and words.
 
 - **Neutral state**: a 6 px dot in `--ink-4` plus text ("reader idle").
 - **Connected / OK**: ink text with the check icon ("Connected", "Key works"). Neutral, not green (owner decision, 4 Dec 2026). A local or idle state that is not a confirmation ("3 models") uses the neutral dot above. No kind hue is used outside annotations.
-- **Destructive**: `design::color::destructive()`, `#e7000b` light and `#ff6467` dark. This comes from the inherited component library and has no token in the design notes. Use it only on delete actions.
+- **Destructive**: `design::color::destructive()`, `#e7000b` light and `#ff6467` dark. It is listed in the design notes token table. Use it only on delete actions.
 - **Links in prose**: `delu_theme::link()`, an olive on the pear hue (`oklch(42% 0.11 108)`) in light, pear in dark. Wikilinks are a `--paper-3` chip in ink, not coloured text.
 
 ### 3.5 Dark mode
@@ -176,8 +178,8 @@ Code picks the value with `theme::dark()`. Old code that still passes a light he
 
 | Role | Face | Used for | Code |
 |---|---|---|---|
-| The page | **Newsreader** 400, 400 italic, 600 | Body text, to-dos, callouts, quoted notes, the writer's replies. Italic for the writer's own margin notes. | `theme::PROSE_FONT` |
-| The UI | **Bricolage Grotesque** 400, 500, 650, 750 | Titles, headings, chrome, menus, every AI word | `theme::UI_FONT` |
+| The page | **Newsreader** 370 (dark prose), 400, 400 italic, 600 | Body text, to-dos, callouts, quoted notes, the writer's replies. Italic for the writer's own margin notes. | `theme::PROSE_FONT` |
+| The UI | **Bricolage Grotesque** 400, 500, 550, 600, 650, 700, 750, 800 | Titles, headings, chrome, menus, every AI word | `theme::UI_FONT` |
 | Meta | **Geist Mono** 400, 500 | Paths, key caps, Markdown hints, model ids, frontmatter chips, counts, dates | `theme::MONO_FONT` |
 
 All three are SIL OFL and bundled as static Latin instances ([app/src/delu_fonts.rs](app/src/delu_fonts.rs)). Other scripts fall back to system fonts. The editor face is a user setting, but the rule "the AI never uses the prose face" must survive that choice.
@@ -772,34 +774,39 @@ Where mockups, design notes and code disagree. "Wins" is what is true in the pro
 
 | # | Topic | Mockups and design notes | Code | Wins |
 |---|---|---|---|---|
-| 1 | Component library colours | Paper-and-ink tokens | `design::color` is filled with Delu tokens, but [DESIGN_SYSTEM.md](app/docs/design/DESIGN_SYSTEM.md) still documents shadcn Neutral greys (`#0a0a0a`, `#f5f5f5` …) | Code. The doc's colour table is stale. |
-| 2 | Radii | 4 / 6 / 10 / 14 / 22 | Library hangs off `R = 12`: rows 8, buttons, fields and menus 10, dialogs and cards 16, toasts 20. Hand-drawn Delu parts (shell rows, margin card, wells) use 6 and 10. | Code. Two radius systems coexist. |
-| 3 | Control heights | Buttons 28, inputs 34 | `Button` default 36, small 32, tool 28, xs 24; fields 36 / 32. Margin actions force 26. | Code |
-| 4 | Switch | 30 × 18, 14 px thumb | `design::Switch` 32 × 18.4, 16 px thumb, slides in 150 ms | Code |
-| 5 | Shadows | Two levels, one pop recipe (`0 16 40 -16`) | Five-level ladder in `design::shadow` with a 0.5 px ring. The palette uses the mockup recipe (`delu_palette::pop_shadow`). The reader's open card uses the mockup note shadow; the writer's own open card uses `shadow::frame()`. | Code. Inconsistent between surfaces. |
-| 6 | Focus ring | 2 px solid `--focus`, 2 px offset | 3 pt hollow ring in `--focus` at 50 % (`design::focus::ring`) | Code |
-| 7 | Scrim | `--scrim`: ink at 28 %, dark 50 % | Palette uses `delu_palette::scrim_color()`; `Dialog` uses `color::overlay()`, black at 10 % | Code. Two scrims. |
-| 8 | Key caps | Outlined, mono 10.5 | Shell and margin draw outlined caps. `design::Kbd` is a filled `--paper-3` chip, 20 high, 12 px. Check me glyphs differ slightly. | Code (noted in design-parity) |
 | 9 | Icon grid | Notes §9: "one monochrome 16 px set at 1.5 px stroke" | app/CLAUDE.md: Nucleo UI Outline 18 first. Delu shell icons are drawn on a 16 grid, kind glyphs on an 18 grid. | Code: Nucleo 18 is the rule; both grids ship. |
-| 10 | Text selection colour | §11.7: neutral `--sel`, never pear | `Theme::selection()` is `--hl-mark` (pear) with a pointer, `--sel` only in touch mode. `--sel` is not in the §3 table or the `Token` enum. | Code |
-| 11 | Pear in chrome states | Pear only for logo, Check me, callout glyph, highlights | `theme::craft::B*` (the fork's old blue accent) is now pear, so block hover / selected tints, `menu_highlight`, sidebar rename field edge and some table states are pear | Code. Likely unintended. |
-| 12 | Question, evidence gap, ambiguity | BRIEF §5.3: no underline, shown as a question | 1.5 px solid azure underline and a circled question mark | Code |
-| 13 | Font weights | Mockup CSS uses 550, 600, 700, 800; notes §9 ship Bricolage 500 / 650 / 750 | Bundled: Bricolage 400 / 500 / 650 / 750. Code asks for 600 and 700 in places and gets the nearest instance. Library labels mostly draw at 400. | Code |
-| 14 | Dark prose weight | Newsreader 370 in dark | Only the 400 instance is bundled; no 370 | Code |
-| 15 | Base type in `theme.rs` | Prose 20 / 1.55, H2 24 | `theme::BODY_SIZE` is 15 and `heading_metrics` are the fork's (H2 19). The "Delu" document theme overrides the page to 20 / 31 and 620 wide. | Code via the theme; the constants mislead. |
-| 16 | Easing and durations | 90 / 160 ms with named cubic-beziers | Underline fade is 160 ms with a quadratic ease-out. Switch 150 ms. Toast fade 300 ms. | Code |
 | 17 | Toasts | Notes arrive with no toast; undo is 8 s | `design::Toast` follows Sonner: 4 s (6 s with an action), stacks of three. Dismiss undo is an inline "Dismissed · Undo" strip, not a toast. | Code |
-| 18 | Margin stacking | Note at the top of its block; later ones pushed down | The open card stays level and earlier notes move up (`stack_around`). Gap is 19. | Code |
-| 19 | Expanded threshold | Layout enum everywhere | The reader margin uses its own `state::WIDE = 1000` on the pane width, beside `delu_mobile::Layout` | Code |
-| 20 | Focus mode column | Text padded 186 px in a 1120 frame | Text and gutter centred as one composition (text starts at 216) | Code (design-parity) |
 | 21 | Lifted block | Tilted -0.6° | No tilt; GPUI cannot rotate elements | Code |
-| 22 | Toggle hint in the slash menu | Desktop mockup `<details>`; mobile mockup `> [!toggle]-`; BRIEF `> [!toggle]- Title` | `> [!note]-`, which is what the Markdown crate writes | Code |
 | 23 | Palette footer | "⌘↵ open beside" | Not shown; no split view in v1 | Code |
 | 24 | Settings copy | "Test key", "Key works. Model list refreshed just now." | "Test connection", "Key works (mock check: no network call was made)." Extra providers listed. | Code |
-| 25 | Contradiction wording | Notes §3 table: "Contradiction with an earlier note". Margin: "Contradicts an earlier note". Graph: "Pulls against", "Tensions". | Margin label is "Contradicts an earlier note" | Code for the margin. The graph wording is settled (4 Dec 2026): "Pulls against" and "Tensions" stay, and the view is "Graph". |
 | 26 | Green outside annotations | Decided 4 Dec 2026: "Connected" and "Key works" are neutral, ink with a check icon. The mockups and notes now agree | `app/src/delu_settings.rs` still draws "Connected" in `steel.ink` | Mockup and notes. Code to follow. |
-| 27 | Destructive and link colours | No token | `#e7000b` / `#ff6467` destructive; olive `oklch(42% 0.11 108)` link | Code. Missing from the token table. |
 | 28 | Old phone frame | `mockup.html` still holds a "Mobile, writing" frame with 44 px dock controls | Superseded by `mockup-mobile.html` (48 px) and `delu_mobile` | Mobile mockup and code |
 | 29 | Web-only shell differences | `~/Notes · 412 files`, real traffic lights | Library name instead of a path; three grey dots drawn by the page | Code (intended; design-parity) |
 | 30 | Graph | Fully mocked up | Not implemented | Mockup and spec are the reference until code exists. |
 | 31 | Pinch | §11.6: not on text or lists. §12.6: allowed on the Graph and the local graph only (decided 4 Dec 2026) | Not built | Documented exception, not a conflict. |
+
+### Resolved
+
+Fixed in code and docs in the design discrepancy pass (commit 7ad6aeb4). Measured diffs are in [docs/design-parity.md](docs/design-parity.md).
+
+- 1: DESIGN_SYSTEM.md documents the Delu tokens.
+- 2: library radii are the 4 / 6 / 10 / 14 / 22 scale (`design::radius`).
+- 3: buttons 28, inputs 34.
+- 4: switch 30 × 18 with a 14 px thumb, 160 ms.
+- 5: two shadow levels (note, pop); both open margin cards use the note shadow.
+- 6: focus ring 2 px solid, 2 px offset.
+- 7: `Dialog` uses the `--scrim` tint.
+- 8: `Kbd` is outlined, mono 10.5.
+- 10: selection is neutral `--sel` everywhere; `Token::Sel` added.
+- 11: the `craft::B*` ramp is neutral ink; no pear in hover, selection or menu states.
+- 12: question, evidence-gap and ambiguity notes have no underline, only the gutter glyph.
+- 13, 14: Bricolage 550 / 600 / 700 / 800 and Newsreader 370 are bundled (about 355 KB of TTF); dark prose uses 370.
+- 15: the `BODY_SIZE` override is commented in `theme.rs`.
+- 16: `design::motion` holds 90 / 160 ms and the two named beziers.
+- 18: a note sits at the top of its block; later notes are pushed down (`stack`).
+- 19: one size-class source, `delu_mobile::Layout`; `WIDE` and `QUIET_W` removed.
+- 20: focus mode centres the text column as the mockup does.
+- 22: the Toggle hint is `> [!note]-` in the mockups and the brief too.
+- 25: the notes table says "Contradicts an earlier note".
+- 27: destructive and link colours are in the design notes token table.
+

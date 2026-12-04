@@ -85,7 +85,7 @@ pub enum Token {
     Hl,
     /// Highlighter border and hover.
     HlEdge,
-    /// The writer's highlight fill in text; the text selection.
+    /// The writer's highlight fill in text.
     HlMark,
     /// Text on the highlighter.
     HlInk,
@@ -93,11 +93,13 @@ pub enum Token {
     Caret,
     /// Focus ring.
     Focus,
+    /// Text selection and a selected block: neutral, never pear (pear means "already highlighted").
+    Sel,
 }
 
 impl Token {
     /// Every token, in table order.
-    pub const ALL: [Token; 18] = [
+    pub const ALL: [Token; 19] = [
         Token::Paper,
         Token::Paper2,
         Token::Paper3,
@@ -116,6 +118,7 @@ impl Token {
         Token::HlInk,
         Token::Caret,
         Token::Focus,
+        Token::Sel,
     ];
 
     /// The (light, dark) OKLCH values, copied from the notes' token table.
@@ -140,6 +143,7 @@ impl Token {
             Token::HlInk => (O::pct(27., 0.05, 108.), O::pct(24., 0.05, 108.)),
             Token::Caret => (O::pct(21., 0.012, 70.), O::pct(88., 0.16, 108.)),
             Token::Focus => (O::pct(21., 0.012, 70.), O::pct(88., 0.16, 108.)),
+            Token::Sel => (O::pct(86., 0.022, 85.), O::pct(35., 0.018, 80.)),
         }
     }
 }
@@ -221,7 +225,7 @@ mod tests {
     use super::*;
 
     /// The sRGB hex values from the notes' token table: (token, light, dark).
-    const HEX: [(Token, u32, u32); 16] = [
+    const HEX: [(Token, u32, u32); 17] = [
         (Token::Paper, 0xf9f6f1, 0x15120f),
         (Token::Paper2, 0xf1eee7, 0x0e0c08),
         (Token::Paper3, 0xe7e3da, 0x221f1a),
@@ -238,6 +242,7 @@ mod tests {
         (Token::HlEdge, 0xc9c510, 0xe2df50),
         (Token::HlMark, 0xf3ec76, 0x585600),
         (Token::HlInk, 0x292807, 0x222101),
+        (Token::Sel, 0xd8d0c1, 0x403a30),
     ];
 
     fn rgb8(hex: u32) -> [i32; 3] {
@@ -280,6 +285,6 @@ mod tests {
     fn all_lists_every_token_once() {
         let mut v = Token::ALL.to_vec();
         v.dedup();
-        assert_eq!(v.len(), 18);
+        assert_eq!(v.len(), 19);
     }
 }
