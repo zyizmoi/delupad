@@ -197,7 +197,10 @@ impl Scene {
         let p = self.nodes[i].p;
         match (self.settle_t(), self.settle.as_ref()) {
             (Some(t), Some(s)) => {
-                let (from, e) = (s.from.get(i).copied().unwrap_or(p), 1. - crate::design::motion::ease_out(t));
+                let (from, e) = (
+                    s.from.get(i).copied().unwrap_or(p),
+                    1. - crate::design::motion::ease_out(t),
+                );
                 [p[0] + (from[0] - p[0]) * e, p[1] + (from[1] - p[1]) * e]
             }
             _ => p,
@@ -218,9 +221,10 @@ impl Scene {
             .iter()
             .map(|n| old.get(&n.key).copied().unwrap_or(n.p))
             .collect();
-        let moved = self.nodes.iter().zip(&from).any(|(n, f)| {
-            (n.p[0] - f[0]).abs() > SETTLE_MIN || (n.p[1] - f[1]).abs() > SETTLE_MIN
-        });
+        let moved =
+            self.nodes.iter().zip(&from).any(|(n, f)| {
+                (n.p[0] - f[0]).abs() > SETTLE_MIN || (n.p[1] - f[1]).abs() > SETTLE_MIN
+            });
         if moved {
             self.settle = Some(Settle {
                 from,
