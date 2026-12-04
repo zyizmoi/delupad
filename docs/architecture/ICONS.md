@@ -1,6 +1,6 @@
 # Icon inventory
 
-Where every interface icon comes from, for the licence summary in [THIRD_PARTY.md](../THIRD_PARTY.md). Each SVG also names its source in a comment on its first line, except the Lucide and project-drawn editor icons, which follow the conventions below.
+Where every interface icon comes from, for the licence summary in [THIRD_PARTY.md](../../THIRD_PARTY.md). Each SVG also names its source in a comment on its first line, except the Lucide and project-drawn editor icons, which follow the conventions below.
 
 ## Drawing to match Nucleo UI Outline 18
 

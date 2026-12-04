@@ -4,7 +4,7 @@ Everything Delu Pad syncs is a plain file. Any tool that copies files between de
 
 Status: sections 1 to 6 describe code that exists and is tested (`delu-sync`, `delu-annot`, `delu-git`, `delu-native`). Section 7 (Delu Sync) is a draft for a later release; nothing implements it yet.
 
-Sources of truth in code: merge rules in [`crates/delu-sync`](../crates/delu-sync), event log in [`crates/delu-annot`](../crates/delu-annot), git sync in [`crates/delu-git`](../crates/delu-git), folder watcher in [`crates/delu-native/src/watch.rs`](../crates/delu-native/src/watch.rs). See also [BRIEF §4](BRIEF.md).
+Sources of truth in code: merge rules in [`crates/delu-sync`](../../crates/delu-sync), event log in [`crates/delu-annot`](../../crates/delu-annot), git sync in [`crates/delu-git`](../../crates/delu-git), folder watcher in [`crates/delu-native/src/watch.rs`](../../crates/delu-native/src/watch.rs). See also [BRIEF §4](BRIEF.md).
 
 ## 1. What is in a vault
 
@@ -45,11 +45,11 @@ A version that does not understand a line **ignores it when reading and preserve
 
 Old and new versions therefore converge: an older Delu that merges a newer device's log hands every line it could not read back unchanged, and the newer device still sees its own events after the next sync. The one place two devices can lose information is two lines with the same id and different content, which should not happen because ids are unique; there the rule above picks the same winner everywhere.
 
-**Merge: union by `event_id`**, as above. Implemented by [`merge_jsonl`](../crates/delu-annot/src/raw.rs) in `delu-annot`, used by [`merge_annotation_logs`](../crates/delu-sync/src/lib.rs) and by the graph decision log (`.delu/graph/relations.jsonl`, keyed by `eid`, `merge_logs` in `delu-graph`).
+**Merge: union by `event_id`**, as above. Implemented by [`merge_jsonl`](../../crates/delu-annot/src/raw.rs) in `delu-annot`, used by [`merge_annotation_logs`](../../crates/delu-sync/src/lib.rs) and by the graph decision log (`.delu/graph/relations.jsonl`, keyed by `eid`, `merge_logs` in `delu-graph`).
 
 ## 3. Merging two copies of a note
 
-When two devices changed the same note, the merge needs the last version both had (the base), plus the two edits. [`merge_markdown(base, ours, theirs)`](../crates/delu-sync/src/markdown.rs) does a block-aware three-way merge:
+When two devices changed the same note, the merge needs the last version both had (the base), plus the two edits. [`merge_markdown(base, ours, theirs)`](../../crates/delu-sync/src/markdown.rs) does a block-aware three-way merge:
 
 1. The note is split into Markdown blocks (heading, paragraph, list, quote, code, table, callout, and so on). A block changed on one side only is taken from that side. Blocks neither side touched keep their exact bytes.
 2. If both sides changed the same stretch of blocks, the text is merged word by word, so two edits that do not overlap, even inside one paragraph, both survive.
@@ -84,7 +84,7 @@ When a merge leaves a callout, the other device's whole note is also kept beside
 <folder>/<name> (conflict <YYYY-MM-DD> <device>).<ext>
 ```
 
-`<device>` names the device that made the other version, `<date>` is the day of the sync. Characters that file systems reject (`/ \ : * ? " < > |` and control characters) become `-`, and an empty device name becomes `device`. If that name is already taken, the device part gets a counter (`laptop 2`) so no earlier copy is overwritten. Example: `Essays/Plan (conflict 2026-12-04 laptop).md`. Implemented by [`conflict_copy_name`](../crates/delu-sync/src/strategy.rs).
+`<device>` names the device that made the other version, `<date>` is the day of the sync. Characters that file systems reject (`/ \ : * ? " < > |` and control characters) become `-`, and an empty device name becomes `device`. If that name is already taken, the device part gets a counter (`laptop 2`) so no earlier copy is overwritten. Example: `Essays/Plan (conflict 2026-12-04 laptop).md`. Implemented by [`conflict_copy_name`](../../crates/delu-sync/src/strategy.rs).
 
 BRIEF §4.4 now uses the same form.
 
@@ -101,7 +101,7 @@ BRIEF §4.4 now uses the same form.
 | Both sides made the identical change | Take it |
 | No common ancestor (two vaults that started apart) | Merge as if both sides had added every file, with an empty base |
 
-A path is classified by [`classify`](../crates/delu-sync/src/strategy.rs): `.md` (not a dot-file) is a note, `.jsonl` under `.delu/annotations/` is a log, everything else is "other".
+A path is classified by [`classify`](../../crates/delu-sync/src/strategy.rs): `.md` (not a dot-file) is a note, `.jsonl` under `.delu/annotations/` is a log, everything else is "other".
 
 If a note is not valid UTF-8, or a file is binary, it is treated as "other".
 
@@ -115,7 +115,7 @@ A folder-sync tool that cannot merge leaves a copy next to the original. Delu re
 | Dropbox | `name (conflicted copy).md` or `name (Ann's conflicted copy 2026-12-04).md` | `name.md` |
 | Delu | `name (conflict 2026-12-04 laptop).md` | `name.md` |
 
-[`detect_conflict_copy`](../crates/delu-sync/src/detect.rs) does the recognising; `SyncBackend::conflict_copies` lists them in a git vault. The merge view itself belongs to the app (`app/src/delu_sync/`; `delu_sync::find_conflicts` and `resolve_conflict` read and clear the callouts).
+[`detect_conflict_copy`](../../crates/delu-sync/src/detect.rs) does the recognising; `SyncBackend::conflict_copies` lists them in a git vault. The merge view itself belongs to the app (`apps/delu-pad/src/delu_sync/`; `delu_sync::find_conflicts` and `resolve_conflict` read and clear the callouts).
 
 ## 5. Built-in git sync
 
@@ -129,7 +129,7 @@ An optional switch. The app commits after 2 minutes without edits and on quit, t
 .delu/annotations/*.jsonl merge=union
 ```
 
-**Commits.** One commit holds every change since the last (new, edited and deleted files, minus `.delu-tmp-*`). The author is the device name, the time is passed in by the caller. Nothing is committed if nothing changed. Debounce: [`CommitDebounce`](../crates/delu-git/src/debounce.rs), 120 s after the last edit, and immediately on quit if anything is pending.
+**Commits.** One commit holds every change since the last (new, edited and deleted files, minus `.delu-tmp-*`). The author is the device name, the time is passed in by the caller. Nothing is committed if nothing changed. Debounce: [`CommitDebounce`](../../crates/delu-git/src/debounce.rs), 120 s after the last edit, and immediately on quit if anything is pending.
 
 **Sync.** One call does, in order:
 
@@ -167,7 +167,7 @@ With Syncthing, iCloud, Dropbox and the like, the app does not merge anything it
 - re-reads the whole folder on start and whenever the watcher reports lost events;
 - recognises conflict copies from those tools (section 4) and offers the merge view.
 
-[`VaultWatcher`](../crates/delu-native/src/watch.rs) reports changed and removed paths, skipping `.git/` and temporary files. On Android the shared-folder API cannot be watched, so a shared folder is re-read whenever the app opens; app storage plus built-in git is the recommended mode there.
+[`VaultWatcher`](../../crates/delu-native/src/watch.rs) reports changed and removed paths, skipping `.git/` and temporary files. On Android the shared-folder API cannot be watched, so a shared folder is re-read whenever the app opens; app storage plus built-in git is the recommended mode there.
 
 ## 7. Delu Sync (draft, not implemented)
 

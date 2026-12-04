@@ -1,6 +1,6 @@
 # Contributing to Delu Pad
 
-Read [docs/BRIEF.md](docs/BRIEF.md) first. It is the spec. [CLAUDE.md](CLAUDE.md) has the working rules.
+Read [docs/spec/BRIEF.md](docs/spec/BRIEF.md) first. It is the spec. [CLAUDE.md](CLAUDE.md) has the working rules.
 
 ## Commits
 
@@ -33,7 +33,7 @@ These apply to every crate under `crates/`.
 - Borrow rather than clone. Take `&str`, `&[T]` or `impl AsRef<str>`. Return iterators or slices when that is cheap.
 - Derive `Debug`, `Clone`, `PartialEq` and `Eq` on public data types, plus `Hash` and `Default` where they make sense. Implement `Display` for user-facing types and errors.
 - Keep modules small and cohesive. Use `pub(crate)` by default. Make an item `pub` only when it is part of the intended API, and re-export that API from `lib.rs`.
-- Keep dependencies minimal. Pin them (exact versions before 1.0, as [BRIEF §3.2](docs/BRIEF.md) says) and use `default-features = false` where possible.
+- Keep dependencies minimal. Pin them (exact versions before 1.0, as [BRIEF §3.2](docs/spec/BRIEF.md) says) and use `default-features = false` where possible.
 
 ## Core rules
 
@@ -49,7 +49,7 @@ These apply to every crate under `crates/`.
 
 ## Parity
 
-When you add a user-facing feature, update [docs/parity.md](docs/parity.md). A feature isn't done until each platform has it or has an issue filed for it.
+When you add a user-facing feature, update [docs/spec/parity.md](docs/spec/parity.md). A feature isn't done until each platform has it or has an issue filed for it.
 
 ## Before you open a pull request
 

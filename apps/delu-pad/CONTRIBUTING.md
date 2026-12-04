@@ -1,6 +1,6 @@
 # Contributing
 
-Code style and commit conventions are in [AGENTS.md](AGENTS.md) (the same as CLAUDE.md). Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before you start.
+Code style and commit conventions are in [AGENTS.md](AGENTS.md) (the same as CLAUDE.md). Read [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) before you start.
 
 ## Building from source
 
@@ -14,7 +14,7 @@ DELU_HOME=/tmp/lib ./target/release/delu-pad   # uses another library
 
 While developing, point `DELU_HOME` at a scratch directory; don't test against your real library.
 
-The repository is a Cargo workspace: `crates/core` is the document engine (`delu-doc`), which does not depend on GPUI, and the root crate is the app. GPUI is vendored from the Zed repository in `vendor/zed`: a snapshot of one upstream commit plus a series of local patches, kept in sync by `tools/vendor-sync`; [vendor/PATCHES.md](vendor/PATCHES.md) lists the patches and the workflow. `target/debug` can grow past 10 GB; if you only build release, `cargo clean --profile dev` clears it.
+The repository is a Cargo workspace: `crates/delu-doc` is the document engine (`delu-doc`), which does not depend on GPUI, and the root crate is the app. GPUI is vendored from the Zed repository in `vendor/zed`: a snapshot of one upstream commit plus a series of local patches, kept in sync by `cargo xtask vendor`; [vendor/PATCHES.md](../../vendor/PATCHES.md) lists the patches and the workflow. `target/debug` can grow past 10 GB; if you only build release, `cargo clean --profile dev` clears it.
 
 ## Testing
 
@@ -25,8 +25,8 @@ FDL_FUZZ_SEEDS=2000 cargo test --release random_edits   # more random edits, for
 ```
 
 - The editing core has a random test: starting from a document with every block type, it makes random selections, typing, structural, style, table and undo edits, checks the model's invariants after each step, and saves and reloads every 25 steps.
-- The document format has a regression test: `crates/core/tests/fixtures/all-blocks.xml` must read and write back byte for byte.
-- UI screenshots and scripted runs are covered in [tools/harness/README.md](tools/harness/README.md).
+- The document format has a regression test: `crates/delu-doc/tests/fixtures/all-blocks.xml` must read and write back byte for byte.
+- UI screenshots and scripted runs are covered in [tools/harness/README.md](../../tools/harness/README.md).
 
 To run the checks on every commit: `git config core.hooksPath scripts/hooks`.
 
@@ -36,9 +36,9 @@ CI runs locally: `scripts/ci-local.sh` (`cicd/ci.yaml` on Dagu) runs the checks 
 
 | Document | Contents |
 |---|---|
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Layers, the editing flow, invariants, undo, rendering, the module map |
-| [docs/FORMAT.md](docs/FORMAT.md) | Library layout, index recovery, DocxXML read/write rules and local extensions |
-| [docs/THEMES.md](docs/THEMES.md) | Writing document themes in CSS: selectors, properties, named colors |
+| [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) | Layers, the editing flow, invariants, undo, rendering, the module map |
+| [docs/architecture/FORMAT.md](docs/architecture/FORMAT.md) | Library layout, index recovery, DocxXML read/write rules and local extensions |
+| [docs/architecture/THEMES.md](docs/architecture/THEMES.md) | Writing document themes in CSS: selectors, properties, named colors |
 | [AGENTS.md](AGENTS.md) | Code style, pre-commit checks, testing conventions |
 
 ## Building release packages
@@ -95,12 +95,12 @@ On every platform, never commit credentials, private keys or certificate files.
 
 ### Uploads and in-app updates
 
-Removed in Delu Pad: the app has no updater and nothing uploads packages to a download site (docs/network.md). New versions come from the release page. TODO: when Delu has its own release feed (docs/VERSIONING.md, section 9), add an opt-in updater back.
+Removed in Delu Pad: the app has no updater and nothing uploads packages to a download site (docs/architecture/network.md). New versions come from the release page. TODO: when Delu has its own release feed (docs/spec/VERSIONING.md, section 9), add an opt-in updater back.
 
 ### Linux (experimental)
 
-Install Rust through rustup, then run `scripts/linux-deps.sh` on Ubuntu/Debian or Arch-based systems. Run `scripts/preview-linux.sh` for an isolated temporary library, or set `DELU_HOME` to reuse a test library. `scripts/package-linux.sh` produces a tarball and SHA-256 in `dist/linux`; it includes a desktop entry and a 512×512 icon generated with ImageMagick. The binary is dynamically linked; build on the oldest distribution you intend to support and check `runtime-libraries.txt` on the target system.
+Install Rust through rustup, then run `platforms/linux/linux-deps.sh` on Ubuntu/Debian or Arch-based systems. Run `platforms/linux/preview-linux.sh` for an isolated temporary library, or set `DELU_HOME` to reuse a test library. `platforms/linux/package-linux.sh` produces a tarball and SHA-256 in `dist/linux`; it includes a desktop entry and a 512×512 icon generated with ImageMagick. The binary is dynamically linked; build on the oldest distribution you intend to support and check `runtime-libraries.txt` on the target system.
 
-The Linux build and full checks run on Ubuntu 22.04. `scripts/package-appimage.sh` also produces an x86_64 AppImage in `dist/linux`, using a pinned, SHA-256-verified linuxdeploy. It bundles shared dependencies and checks the payload against a glibc 2.35 baseline; graphics drivers remain system-provided. SHA-256 and dependency reports are generated alongside it. AppImage can be run after `chmod +x`; if FUSE is unavailable, use `--appimage-extract-and-run`. Linux updates are manual. Interactive testing has been done on Omarchy 4.5 with Wayland, floating windows and 250% scaling, including Chinese title input. GNOME Wayland, X11 and systems without Noto fonts still need interactive verification; this is not a claim of support for every desktop distribution. Software Vulkan (`vulkan-swrast` on Arch) is useful in VMs or when no hardware Vulkan driver is available. Global quick-note shortcuts and automatic updates are not supported on Linux yet.
+The Linux build and full checks run on Ubuntu 22.04. `platforms/linux/package-appimage.sh` also produces an x86_64 AppImage in `dist/linux`, using a pinned, SHA-256-verified linuxdeploy. It bundles shared dependencies and checks the payload against a glibc 2.35 baseline; graphics drivers remain system-provided. SHA-256 and dependency reports are generated alongside it. AppImage can be run after `chmod +x`; if FUSE is unavailable, use `--appimage-extract-and-run`. Linux updates are manual. Interactive testing has been done on Omarchy 4.5 with Wayland, floating windows and 250% scaling, including Chinese title input. GNOME Wayland, X11 and systems without Noto fonts still need interactive verification; this is not a claim of support for every desktop distribution. Software Vulkan (`vulkan-swrast` on Arch) is useful in VMs or when no hardware Vulkan driver is available. Global quick-note shortcuts and automatic updates are not supported on Linux yet.
 
 Linux support started in PR #7 by [VJ-2303](https://github.com/VJ-2303); maintainer follow-ups add desktop integration and runtime fixes.
