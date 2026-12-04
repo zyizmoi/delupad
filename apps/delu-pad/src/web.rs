@@ -204,9 +204,13 @@ pub fn main() {
     gpui_platform::web_init();
     status("Loading…");
     wasm_bindgen_futures::spawn_local(async {
+        let name = library_name();
+        // The show-off library is one person's notebook with a name of its own, not "Field Notes" (the default's).
+        if name == "delu-demo" {
+            store::Store::set_web_title("Umbrella Notes");
+        }
         let root = store::Store::active_dir();
         let url = library_url();
-        let name = library_name();
         let restored = storage::restore(&name, &root).await;
         // Seed from the bundle only when nothing was saved yet.
         if restored == storage::Restored::Fresh {
