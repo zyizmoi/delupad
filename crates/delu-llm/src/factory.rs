@@ -148,6 +148,26 @@ pub fn client_for(
     }))
 }
 
+/// Like [`client_for`], for the web build's "via dev proxy" entries (development only, behind the
+/// app's `dev-proxy` feature): the page talks to `scripts/dev-proxy` on loopback, which holds the
+/// key, so a provider that is not offered on the web (OpenCode Go) may be reached for testing.
+/// Everything else is checked as in [`client_for`].
+///
+/// # Errors
+/// As [`client_for`], except that the browser-support check is skipped.
+pub fn client_for_dev_proxy(
+    config: &ProviderConfig,
+    secrets: SharedSecrets,
+    user_agent: &str,
+) -> Result<BoxedClient, ConfigError> {
+    config.validate(false)?;
+    Ok(Box::new(Configured {
+        config: config.clone(),
+        creds: Creds::Store(secrets),
+        user_agent: user_agent.to_owned(),
+    }))
+}
+
 /// Like [`client_for`], for a provider whose credential is an account sign-in that must be kept
 /// fresh ("Sign in with ChatGPT"): every call asks `source` for the bearer token, which is sent on
 /// rig's plain OpenAI Responses provider (`store: false`), never on rig's own ChatGPT module.

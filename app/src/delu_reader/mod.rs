@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 
 pub(crate) mod anchor;
+pub(crate) mod decide;
 mod glue;
 pub(crate) mod margin;
 mod touch_card;

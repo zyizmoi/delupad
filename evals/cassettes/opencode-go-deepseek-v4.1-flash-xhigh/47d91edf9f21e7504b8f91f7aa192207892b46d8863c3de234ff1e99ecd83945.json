@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "47d91edf9f21e7504b8f91f7aa192207892b46d8863c3de234ff1e99ecd83945",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\n  \"annotations\": [\n    {\n      \"block_id\": \"fal-24\",\n      \"body\": \"\",\n      \"confidence\": \"high\",\n      \"fallacy_name\": \"cherry_picking\",\n      \"kind\": \"fallacy\",\n      \"question_for_author\": \"\",\n      \"quote\": \"Studies prove that coffee is healthy: the one trial from 2019 found lower risk, and I will skip the six later ones that found nothing.\",\n      \"severity\": \"major\",\n      \"sources\": [],\n      \"title\": \"One positive trial, six excluded nulls\"\n    },\n    {\n      \"block_id\": \"fal-24\",\n      \"body\": \"Were the six null trials measuring the same outcome, dose, and population as the 2019 one? If their scope differs, the exclusion could be argued on relevance grounds; if it matches, the exclusion is doing all the work in the conclusion.\",\n      \"confidence\": \"low\",\n      \"fallacy_name\": \"\",\n      \"kind\": \"question\",\n      \"question_for_author\": \"What distinguishes the six skipped trials from the 2019 trial, other than their result?\",\n      \"quote\": \"I will skip the six later ones that found nothing.\",\n      \"severity\": \"minor\",\n      \"sources\": [],\n      \"title\": \"Scope of the six skipped trials?\"\n    }\n  ],\n  \"nothing_to_flag\": false\n}",
+  "usage": {
+    "input": 1066,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1223,
+    "reasoning": 919,
+    "reported_cost": null
+  }
+}

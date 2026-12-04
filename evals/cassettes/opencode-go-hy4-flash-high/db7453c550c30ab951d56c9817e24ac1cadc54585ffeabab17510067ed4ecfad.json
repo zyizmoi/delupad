@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "db7453c550c30ab951d56c9817e24ac1cadc54585ffeabab17510067ed4ecfad",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"hard-08\",\"body\":\"What else differed that Sunday—oven temperature, mixing, pan, or ingredient amounts—that could also affect whether the cake rose?\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"evidence_gap\",\"question_for_author\": \"\", \"quote\":\"Without it, the same batter stays flat, as I found when I forgot it last Sunday.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Uncontrolled comparison\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1049,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1589,
+    "reasoning": 1477,
+    "reported_cost": null
+  }
+}

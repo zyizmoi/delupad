@@ -122,10 +122,12 @@ pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
                 Provider::ProxyAnthropic => (ProviderKind::Anthropic, "anthropic"),
                 Provider::ProxyOpenAi => (ProviderKind::OpenAi, "openai"),
                 Provider::ProxyOpenRouter => (ProviderKind::OpenRouter, "openrouter"),
+                Provider::ProxyOpenCodeGo => (ProviderKind::OpenCodeGo, "opencode-go"),
                 _ => (ProviderKind::VercelAiGateway, "vercel-ai-gateway"),
             };
             let mut auth = ProviderAuth::api_key(PROXY_KEY);
-            auth.base_url = Some(format!("{PROXY_ORIGIN}/{route}/v1"));
+            // OpenCode Go's base is the account root; its client adds `/openai/v1` itself.
+            auth.base_url = Some(if route == "opencode-go" { format!("{PROXY_ORIGIN}/{route}") } else { format!("{PROXY_ORIGIN}/{route}/v1") });
             return Ok(Some(Target { kind, auth }));
         }
         p => p
@@ -215,6 +217,11 @@ fn new_client(t: &Target, model: &str, bearer: Option<&Bearer>) -> Result<Shared
         if let Some(key) = &t.auth.api_key {
             let id = format!("provider/{}", delu_llm::credential_id(&t.kind));
             super::bridge::drive(store.set(&id, SecretValue::new(key.expose())));
+        }
+        // The dev proxy entries may reach providers the web build does not offer (OpenCode Go).
+        #[cfg(feature = "dev-proxy")]
+        if t.auth.api_key.as_ref().is_some_and(|k| k.expose() == PROXY_KEY) {
+            return delu_llm::client_for_dev_proxy(&config, Arc::new(store), &crate::buildinfo::user_agent()).map(SharedLlm::from).map_err(|e| e.to_string());
         }
         delu_llm::client_for(&config, Arc::new(store), &crate::buildinfo::user_agent()).map_err(|e| e.to_string())?
     };
