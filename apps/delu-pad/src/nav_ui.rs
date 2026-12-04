@@ -1,0 +1,232 @@
+//! The Back and Forward arrows of the top bar, and the history list under them
+//! (docs/spec/specs/navigation.md section 6.1; DESIGN.md 10b; design/mockup-navigation.html).
+//!
+//! The arrows are arrows, not chevrons ("arrows are history, a chevron has a name"). Both are
+//! always drawn: a greyed one keeps its plain tooltip, so the bar never shifts. The list opens on
+//! a right-click or a 500 ms press; Zed's pane has the same pair (workspace/src/pane.rs 3505-3560,
+//! disabled by `can_navigate_backward`, tooltip with the bound key).
+
+use crate::app::Workspace;
+use crate::delu_theme::{self as delu, Token};
+use crate::design::{MenuItem, MenuLabel, Popover};
+use crate::nav_history::{Dir, MENU_ROWS, Place};
+use crate::ui::{TipExt, TitleBarExt, icon};
+use gpui::{prelude::FluentBuilder, *};
+use std::time::Duration;
+
+/// Holding an arrow this long opens its list (the touch way to a right-click).
+const HOLD: Duration = Duration::from_millis(500);
+const MENU_W: f32 = 320.;
+
+fn c(t: Token) -> Hsla {
+    delu::color(t)
+}
+
+impl Workspace {
+    /// The pair, 28 square (44 on touch), 2 apart.
+    pub(crate) fn nav_arrows(&self, touch: bool, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .child(self.nav_arrow(Dir::Back, touch, cx))
+            .child(self.nav_arrow(Dir::Forward, touch, cx))
+            .into_any_element()
+    }
+
+    fn nav_arrow(&self, dir: Dir, touch: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let dest = self.nav_dest(dir);
+        let enabled = dest.is_some();
+        let (id, name, key, hint, word) = match dir {
+            Dir::Back => (
+                "nav-back",
+                "arrow-left",
+                "nav_history::GoBack",
+                "⌘ + [",
+                "Back",
+            ),
+            Dir::Forward => (
+                "nav-fwd",
+                "arrow-right",
+                "nav_history::GoForward",
+                "⌘ + ]",
+                "Forward",
+            ),
+        };
+        // the tooltip names the place; a greyed arrow keeps the plain word
+        let tip = match dest.as_ref().map(|p| self.place_title(p)) {
+            Some(t) if !t.is_empty() => format!("{word} to {t}"),
+            _ => word.to_string(),
+        };
+        let record = self.nav_bounds[dir as usize].clone();
+        let held = self.nav_menu == Some(dir);
+        let size = if touch { 44. } else { 28. };
+        div()
+            .id(id)
+            // first, so the press handlers below run before it stops the title bar's drag
+            .no_drag()
+            .relative()
+            .size(px(size))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.))
+            .when(enabled, |d| {
+                d.cursor_pointer()
+                    .hover(|s| s.bg(c(Token::Paper3)))
+                    .active(|s| s.top(px(1.)))
+            })
+            .when(held, |d| d.bg(c(Token::Paper3)))
+            .child(icon(
+                name,
+                18.,
+                c(if enabled { Token::Ink2 } else { Token::Ink4 }),
+            ))
+            .child(
+                canvas(move |b, _, _| record.set(Some(b)), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |w, _, _, cx| {
+                    if enabled {
+                        w.nav_menu = Some(dir);
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |w, _, _, cx| {
+                    w.nav_swallow = false;
+                    if !enabled {
+                        return;
+                    }
+                    w.nav_press = Some(cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(HOLD).await;
+                        let _ = this.update(cx, |w, cx| {
+                            w.nav_press = None;
+                            w.nav_swallow = true;
+                            w.nav_menu = Some(dir);
+                            cx.notify();
+                        });
+                    }));
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|w, _, _, _| w.nav_press = None),
+            )
+            .on_click(cx.listener(move |w, _, window, cx| {
+                w.nav_press = None;
+                if std::mem::take(&mut w.nav_swallow) {
+                    return;
+                }
+                if enabled {
+                    w.go(dir, window, cx);
+                }
+            }))
+            .tip(&tip, Some(crate::shortcuts::hint(key, hint)))
+    }
+
+    /// The history list: up to twelve places, nearest first, the nearest selected.
+    pub(crate) fn render_nav_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let dir = self.nav_menu?;
+        let b = self.nav_bounds[dir as usize].get()?;
+        let mut rows: Vec<Place> = self
+            .nav
+            .reachable(dir, |p| self.nav_exists(p))
+            .take(MENU_ROWS)
+            .map(|(_, e)| e.place.clone())
+            .collect();
+        if rows.is_empty() {
+            rows.extend(self.nav_dest(dir));
+        }
+        let close = crate::docmenu::on_ws(cx, |w, cx| {
+            w.nav_menu = None;
+            cx.notify();
+        });
+        let mut menu = Popover::new("nav-menu")
+            .menu()
+            .keyboard(close)
+            .w(px(MENU_W))
+            .on_mouse_down_out(cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
+                // a press on the arrow itself is its own click's to handle
+                let on_arrow = w.nav_bounds[dir as usize]
+                    .get()
+                    .is_some_and(|b| b.contains(&ev.position));
+                if !on_arrow {
+                    w.nav_menu = None;
+                    cx.notify();
+                }
+            }))
+            .child(MenuLabel::new(match dir {
+                Dir::Back => "Back",
+                Dir::Forward => "Forward",
+            }));
+        for (i, place) in rows.iter().enumerate() {
+            let (ic, folder) = match place {
+                Place::Note(id) => ("doc", self.folder_of(id)),
+                Place::Folder(_) => ("folder", String::new()),
+                Place::Default => ("file-text", String::new()),
+                Place::Graph => ("dl-graph", String::new()),
+                Place::Trash => ("bin", String::new()),
+                Place::Settings => ("settings-gear", String::new()),
+            };
+            let title = self.place_title(place);
+            let mut item = MenuItem::new(("nav-row", i))
+                .icon(ic)
+                .label(if title.is_empty() {
+                    "Untitled".to_string()
+                } else {
+                    title
+                })
+                .selected(i == 0)
+                .on_click(cx.listener(move |w, _, window, cx| w.go_nth(dir, i, window, cx)));
+            if !folder.is_empty() {
+                item = item.shortcut(folder);
+            }
+            menu = menu.child(item);
+        }
+        let (at, anchor) = crate::design::hang(b, crate::design::Align::Start, None);
+        Some(
+            deferred(
+                anchored()
+                    .anchor(anchor)
+                    .position(at)
+                    .child(menu.fit(crate::design::room(at, anchor))),
+            )
+            .with_priority(2)
+            .into_any_element(),
+        )
+    }
+
+    /// The top-level folder a note sits in, as the top bar's crumb names it.
+    pub(crate) fn folder_of(&self, id: &str) -> String {
+        self.ancestors(id)
+            .into_iter()
+            .find(|e| crate::shared_store::top_of_row(&e.id).is_none())
+            .map(|e| crate::settings::display_title(&e.title))
+            .unwrap_or_default()
+    }
+
+    /// A mouse's back or forward button, or a macOS swipe event (GPUI maps both to
+    /// `MouseButton::Navigate`; the web leaves them to the browser, which steps its own history).
+    pub(crate) fn nav_mouse(
+        &mut self,
+        ev: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dir = match ev.button {
+            MouseButton::Navigate(NavigationDirection::Back) => Dir::Back,
+            MouseButton::Navigate(NavigationDirection::Forward) => Dir::Forward,
+            _ => return,
+        };
+        cx.stop_propagation();
+        self.go(dir, window, cx);
+    }
+}
