@@ -8,7 +8,12 @@
 // Delu replaced Quiet's sidebar, header and folder page; the old code stays compiled to keep upstream merges small.
 #![allow(dead_code)]
 
-pub(crate) const APP_ID: &str = "com.s1dashu.quietmd";
+// Hot-patching is a dev-only feature (docs/research/research-hot-reload.md): GPUI compiles
+// it out without debug assertions, and a build that asked for it must not look shipped.
+#[cfg(all(feature = "hotpatch", not(debug_assertions)))]
+compile_error!("the `hotpatch` feature is for debug builds only (dx serve --hotpatch)");
+
+pub(crate) const APP_ID: &str = "app.delu.pad";
 
 mod app;
 #[cfg(unix)]
@@ -95,7 +100,6 @@ mod file_history;
 mod pin_drag;
 mod settings;
 mod table;
-mod l10n;
 mod themes;
 mod fonts;
 mod font_classes;
@@ -122,6 +126,7 @@ mod delu_theme;
 mod delu_palette;
 mod delu_reader;
 mod delu_shell;
+mod hot;
 mod delu_mobile;
 mod delu_settings;
 mod delu_sync;
@@ -312,9 +317,8 @@ fn main() {
     // start-up, which takes longer; `start` waits for them.
     let seed = (fixed || !existed) && (!scripted || selftest::active());
     let first = !existed && !scripted && !fixed;
-    let chinese = seed && settings::prefs().lang() == settings::Lang::Zh;
     let opening = std::thread::spawn(move || {
-        if seed && let Err(err) = guides::initialize(&root, chinese) {
+        if seed && let Err(err) = guides::initialize(&root, false) {
             logging::fatal(&format!("无法初始化文档库 / Could not set up the library at {}", root.display()), &err);
         }
         let mut tops = fdl_core::top_folders::TopFolders::load();

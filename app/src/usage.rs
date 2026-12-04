@@ -3,7 +3,7 @@
 //! stats.quiet.md dashboard (sent to telemetry.quiet.md/v1/app). Only counts:
 //! nothing about the library, its documents, file names or the user.
 //!
-//! Kept in `<data dir>/quiet-md/app-usage.json`; finished days go out with
+//! Kept in `<data dir>/delu-pad/app-usage.json`; finished days go out with
 //! `curl` (as the update check fetches) soon after launch and every few hours,
 //! and are forgotten once accepted. Off with 设置 › 通用 › 匿名使用统计 (untouched,
 //! it follows 自动检查更新), `DO_NOT_TRACK` or `QUIET_NO_TELEMETRY`; turning it
@@ -21,7 +21,7 @@ const KEEP: usize = 31;
 
 fn file() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("QUIET_APP_TELEMETRY_FILE") { return Some(PathBuf::from(p)); }
-    Some(dirs::data_local_dir()?.join("quiet-md").join("app-usage.json"))
+    Some(fdl_core::app_dirs::data_dir().join("app-usage.json"))
 }
 
 fn url() -> String { std::env::var("QUIET_TELEMETRY_URL").map(|u| u.replace("/v1/cli", "/v1/app")).unwrap_or_else(|_| URL.to_string()) }

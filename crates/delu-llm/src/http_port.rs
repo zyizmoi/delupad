@@ -19,9 +19,27 @@ impl NativeHttp {
     /// A client with default settings (no redirects are followed: the sign-in endpoints answer directly).
     #[must_use]
     pub fn new() -> Self {
+        Self::with_redirects(reqwest::redirect::Policy::none())
+    }
+
+    /// A client for downloads: follows up to five redirects, and only to HTTPS addresses.
+    #[must_use]
+    pub fn following_https_redirects() -> Self {
+        Self::with_redirects(reqwest::redirect::Policy::custom(|a| {
+            if a.previous().len() >= 5 {
+                a.error("too many redirects")
+            } else if a.url().scheme() != "https" {
+                a.error("redirect to a non-HTTPS address")
+            } else {
+                a.follow()
+            }
+        }))
+    }
+
+    fn with_redirects(policy: reqwest::redirect::Policy) -> Self {
         crate::transport::install_crypto();
         let inner = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
+            .redirect(policy)
             .build()
             .unwrap_or_default();
         Self { inner }
@@ -42,6 +60,9 @@ impl HttpClient for NativeHttp {
             let mut b = self.inner.request(method, &request.url);
             for (k, v) in &request.headers {
                 b = b.header(k, v);
+            }
+            if let Some(ms) = request.timeout_ms {
+                b = b.timeout(std::time::Duration::from_millis(ms));
             }
             let res = b
                 .body(request.body)

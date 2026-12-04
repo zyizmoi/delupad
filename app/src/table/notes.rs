@@ -705,7 +705,7 @@ pub(crate) fn ask(v: &TableView, window: &mut Window, cx: &Context<TableView>) -
         [one] => crate::localized_format!("同时把笔记「{}」移进回收站？撤销可以恢复。", "Also move the note “{}” to the Trash? Undo brings it back.", one.1),
         many => crate::localized_format!("同时把这 {} 篇笔记移进回收站？撤销可以恢复。", "Also move these {} notes to the Trash? Undo brings them back.", many.len()),
     };
-    let gap = if matches!(crate::settings::lang(), crate::settings::Lang::Zh | crate::settings::Lang::ZhTw | crate::settings::Lang::Ja) { "" } else { " " };
+    let gap = " ";
     let body = data.map_or(then.clone(), |d| format!("{d}{gap}{then}"));
     let (records, fields) = (a.records.clone(), a.fields.clone());
     let (r2, f2) = (records.clone(), fields.clone());

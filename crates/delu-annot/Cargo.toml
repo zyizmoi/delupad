@@ -12,3 +12,6 @@ serde_json.workspace = true
 similar.workspace = true
 strsim.workspace = true
 thiserror.workspace = true
+
+[lints]
+workspace = true

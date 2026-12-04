@@ -358,16 +358,3 @@ pub(crate) fn follow_folder_list(cx: &mut App) {
         });
     }).detach();
 }
-
-#[cfg(test)]
-mod tests {
-    /// What `Confirm::AddFolder` says, by its Chinese key.
-    const TEXTS: [&str; 5] = ["添加「{}」？", "这个文件夹看起来是代码项目。", "这个文件夹里有 {} 多个文件。", "Delu Pad 只显示其中的 Markdown 文件和 Delu Pad 文档，不进入依赖、构建产物和 .gitignore 忽略的文件夹；添加后，文件夹里会多一个隐藏的 .quiet 文件夹。", "添加"];
-
-    #[test]
-    fn every_language_asks_before_adding_a_code_folder() {
-        for l in crate::settings::Lang::ALL.into_iter().filter(|l| !matches!(l, crate::settings::Lang::Zh | crate::settings::Lang::En)) {
-            for k in TEXTS { assert!(crate::l10n::get(l, k).is_some(), "{l:?}: {k}"); }
-        }
-    }
-}

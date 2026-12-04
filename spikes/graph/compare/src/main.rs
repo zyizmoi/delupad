@@ -5,6 +5,7 @@ use graph_a_relate::RelateEngine;
 use graph_b_petgraph::PetEngine;
 use graph_common::{Dataset, bench_engine};
 
+#[expect(clippy::disallowed_methods, reason = "a native benchmark binary: it times itself, and is never built for wasm32")]
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let which = args.get(1).map_or("b", String::as_str);
@@ -43,6 +44,7 @@ fn main() {
 }
 
 /// Neighbourhood latency by hop count (median of 9): Cypher enumerates paths, petgraph BFS visits nodes once.
+#[expect(clippy::disallowed_methods, reason = "a native benchmark binary: it times itself, and is never built for wasm32")]
 fn hops<E: graph_common::Engine>(ds: &Dataset) {
     let e = E::load(ds).expect("load");
     let rels = [

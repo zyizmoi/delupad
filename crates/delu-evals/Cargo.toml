@@ -18,6 +18,9 @@ live = ["dep:delu-llm", "dep:delu-native", "dep:delu-ports"]
 
 [dependencies]
 delu-ai = { path = "../delu-ai" }
+delu-annot = { path = "../delu-annot" }
+delu-embed = { path = "../delu-embed" }
+delu-graph = { path = "../delu-graph" }
 sha2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -32,3 +35,6 @@ delu-native = { path = "../delu-native", optional = true, features = ["dev-keys"
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[lints]
+workspace = true

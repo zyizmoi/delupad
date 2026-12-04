@@ -237,7 +237,7 @@ impl Workspace {
         let (rec, look) = (self.more_bounds.clone(), self.more_bounds.clone());
         let vault = div().id("dl-vault").flex_none().mx(px(8.)).mt(px(4.)).mb(px(8.)).px(px(8.)).py(px(6.)).flex().items_center().gap(px(8.)).rounded(px(6.)).cursor_default()
             .hover(|s| s.bg(c(Token::Paper3).opacity(0.6)))
-            .child(div().size(px(22.)).flex_none().rounded(px(6.)).bg(c(Token::Hl)).text_color(c(Token::HlInk)).flex().items_center().justify_center().font_weight(FontWeight(750.)).text_size(px(15.)).line_height(px(15.)).child("d"))
+            .child(img("branding/delu-pad-symbol-small.svg").size(px(22.)).flex_none())
             .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().font_weight(FontWeight(650.)).text_size(px(14.)).text_color(c(Token::Ink)).child(if lib_name.is_empty() { "Delu Notes".to_string() } else { lib_name.clone() }))
             .child(glyph("dl-chev-d", ink3).size(px(16.)))
             .child(canvas(move |b, _, _| { rec.borrow_mut().insert(slot.to_string(), b); }, |_, _, _, _| {}).absolute().inset_0())
