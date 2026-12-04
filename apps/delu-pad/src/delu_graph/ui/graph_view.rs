@@ -1826,7 +1826,7 @@ impl Workspace {
             .items_center()
             .pb(px(60.))
             .child(gx_notice_block(
-                "delu-mark",
+                empty_mark(reading),
                 c(Token::Paper3),
                 c(Token::Ink2),
                 title,
@@ -1843,6 +1843,12 @@ impl Workspace {
 /// How long a peek card waits for the pointer after it leaves the line, and after it leaves the card.
 const PEEK_BRIDGE: std::time::Duration = std::time::Duration::from_millis(700);
 const PEEK_AFTER_CARD: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The mark of the empty Graph: the worried one when nothing is found, the standard one while the notes are
+/// still being read.
+fn empty_mark(reading: bool) -> &'static str {
+    crate::delu_face::mark(!reading)
+}
 
 /// A centred empty-state block (DESIGN.md empty states): a 44 px tile, a heading, one line of body.
 pub(crate) fn gx_notice_block(
@@ -1937,4 +1943,15 @@ fn crumb_touch(mode: Mode) -> Div {
 
 fn _unused(_: &str) -> (String, usize) {
     (folder_of(""), short("").len() + theme::MONO_FONT.len())
+}
+
+#[cfg(test)]
+mod empty_mark_tests {
+    use super::empty_mark;
+
+    #[test]
+    fn an_empty_graph_wears_the_worried_mark_and_reading_the_standard_one() {
+        assert_eq!(empty_mark(false), crate::delu_face::mark(true));
+        assert_eq!(empty_mark(true), crate::delu_face::mark(false));
+    }
 }
