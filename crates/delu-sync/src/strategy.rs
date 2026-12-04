@@ -36,7 +36,9 @@ pub fn classify(path: &str) -> MergeStrategy {
         .and_then(|e| e.to_str());
     match ext {
         Some("md") if !name.starts_with('.') => MergeStrategy::Markdown3Way,
-        Some("jsonl") if lower.contains(".delu/annotations/") || lower.contains(".delu/graph/") => MergeStrategy::JsonlUnion,
+        Some("jsonl") if lower.contains(".delu/annotations/") || lower.contains(".delu/graph/") => {
+            MergeStrategy::JsonlUnion
+        }
         _ => MergeStrategy::ConflictCopy,
     }
 }
@@ -119,7 +121,10 @@ mod tests {
             classify(".delu\\annotations\\x.jsonl"),
             MergeStrategy::JsonlUnion
         );
-        assert_eq!(classify(".delu/graph/relations.jsonl"), MergeStrategy::JsonlUnion);
+        assert_eq!(
+            classify(".delu/graph/relations.jsonl"),
+            MergeStrategy::JsonlUnion
+        );
         assert_eq!(classify("other/x.jsonl"), MergeStrategy::ConflictCopy);
         assert_eq!(classify("a.markdown"), MergeStrategy::ConflictCopy);
         assert_eq!(classify(""), MergeStrategy::ConflictCopy);
