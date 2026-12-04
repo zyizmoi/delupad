@@ -14,7 +14,14 @@ impl Workspace {
     pub(crate) fn sync_merge_dialog(&self, _cx: &mut Context<Self>) -> Option<AnyElement> { None }
     pub(crate) fn sync_embed_attach(&mut self) {}
     /// No embedding model in the browser: the graph is links, tags and sources there.
-    pub(crate) fn graph_embedder(&self) -> Option<std::sync::Arc<dyn delu_embed::Embedder>> { None }
+    pub(crate) fn graph_embedder(&self) -> Option<std::sync::Arc<dyn delu_embed::Embedder>> {
+        // the idea graph demo library of the quick builds has a hashing embedder (Cargo feature dev-seed)
+        #[cfg(feature = "dev-seed")]
+        if crate::web::library_name() == "delu-graph" {
+            return Some(std::sync::Arc::new(delu_embed::HashingEmbedder::new(64)));
+        }
+        None
+    }
 
     /// The sync and search sections of Settings, in their web state.
     pub(crate) fn sync_groups(&self, _cx: &mut Context<Self>) -> Vec<AnyElement> {

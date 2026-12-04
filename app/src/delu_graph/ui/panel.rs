@@ -158,7 +158,7 @@ impl Workspace {
             .child(div().mt(px(8.)).flex().items_center().gap(px(6.)).font_family(mono()).text_size(px(11.)).text_color(c(Token::Ink3)).child(icon("dl-check", 12., c(Token::Ink3))).child("both passages found word for word"))
             .child(div().mt(px(9.)).pt(px(9.)).border_t_1().border_color(c(Token::Rule)).flex().gap(px(8.)).items_start().text_size(px(13.)).line_height(px(18.5)).text_color(c(Token::Ink2))
                 .child(div().mt(px(2.)).child(icon("dl-glasses", 16., c(Token::Ink3))))
-                .child(div().flex().flex_col().child(p.reason.clone()).child(div().font_family(mono()).text_size(px(11.)).mt(px(3.)).text_color(c(Token::Ink3)).child("second reader \u{b7} shown here only"))))
+                .child(div().flex().flex_col().flex_1().min_w_0().child(p.reason.clone()).child(div().font_family(mono()).text_size(px(11.)).mt(px(3.)).text_color(c(Token::Ink3)).child("second reader \u{b7} shown here only"))))
             .child(div().mt(px(10.)).flex().gap(px(6.))
                 .child(btn_primary(SharedString::from(format!("{id}-ok")), "Confirm").h(px(26.)).px(px(8.)).text_size(px(12.)).child(kbd_s("A", c(Token::Paper3))).on_click(cx.listener(move |w, _, _, cx| w.gx_confirm(&e1, me1.as_deref(), cx))))
                 .child(btn(SharedString::from(format!("{id}-no")), "Not related").h(px(26.)).px(px(8.)).text_size(px(12.)).child(kbd_s("D", c(Token::Ink3))).on_click(cx.listener(move |w, _, _, cx| w.gx_dismiss(&e2, cx))))

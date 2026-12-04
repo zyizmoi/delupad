@@ -45,7 +45,13 @@ impl Workspace {
                 let (day, micro) = (*day, *micro);
                 self.set_pref(|p| { p.reader.spent_day = day; p.reader.spent_micro = micro; }, cx);
             }
-            GraphEvent::Changed => self.gx_changed(cx),
+            GraphEvent::Changed => {
+                #[cfg(all(feature = "dev-seed", target_family = "wasm"))]
+                if crate::web::library_name() == "delu-graph" && !crate::web::query_flag("noprop") {
+                    self.graph.update(cx, |g, cx| g.dev_seed(cx));
+                }
+                self.gx_changed(cx)
+            }
             GraphEvent::NoteWritten(_) => {}
         }
     }
