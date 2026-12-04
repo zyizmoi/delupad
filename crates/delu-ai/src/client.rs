@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::usage::Usage;
+
 /// Future returned by [`LlmClient::complete`]. `Send` on native, local on wasm32.
 #[cfg(not(target_arch = "wasm32"))]
 pub type LlmFuture<'a, T> = futures::future::BoxFuture<'a, T>;
@@ -14,14 +16,20 @@ pub type LlmFuture<'a, T> = futures::future::LocalBoxFuture<'a, T>;
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ProviderKind {
-    /// Anthropic Messages API.
+    /// Anthropic Messages API (API key).
     Anthropic,
-    /// `OpenAI`.
+    /// `OpenAI` API (API key, Responses).
     OpenAi,
+    /// `OpenAI` through a `ChatGPT` plan ("Sign in with `ChatGPT`"); desktop only.
+    OpenAiChatGpt,
     /// Google Gemini.
     Google,
     /// `OpenRouter`.
     OpenRouter,
+    /// `OpenCode` Go subscription (opt-in; native only).
+    OpenCodeGo,
+    /// Vercel AI Gateway (one key, `creator/model` ids; `OpenAI`- and Anthropic-compatible).
+    VercelAiGateway,
     /// Local Ollama server.
     Ollama,
     /// Local LM Studio server.
@@ -59,44 +67,237 @@ pub enum Role {
     Assistant,
 }
 
-/// One chat message.
+/// How long a cache entry should live.
+///
+/// ```
+/// use delu_ai::CacheTtl;
+/// assert_eq!(CacheTtl::OneHour.as_str(), "1h");
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum CacheTtl {
+    /// The provider default (5 minutes on Anthropic).
+    #[default]
+    FiveMinutes,
+    /// One hour (2x write price on Anthropic).
+    OneHour,
+}
+
+impl CacheTtl {
+    /// The wire name, `5m` or `1h`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::FiveMinutes => "5m",
+            Self::OneHour => "1h",
+        }
+    }
+}
+
+/// A piece of message text. A `cache` mark is a breakpoint: the provider may cache everything
+/// up to and including this part.
+///
+/// ```
+/// use delu_ai::{CacheTtl, Part};
+/// let p = Part::cached("the note", CacheTtl::OneHour);
+/// assert_eq!(p.cache, Some(CacheTtl::OneHour));
+/// assert_eq!(Part::text("tail").cache, None);
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Part {
+    /// The text.
+    pub text: String,
+    /// Cache breakpoint after this part, with its TTL.
+    pub cache: Option<CacheTtl>,
+}
+
+impl Part {
+    /// A plain part.
+    pub fn text(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            cache: None,
+        }
+    }
+
+    /// A part followed by a cache breakpoint.
+    pub fn cached(text: impl Into<String>, ttl: CacheTtl) -> Self {
+        Self {
+            text: text.into(),
+            cache: Some(ttl),
+        }
+    }
+}
+
+/// One chat message: a role and its parts, in order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
     /// Author.
     pub role: Role,
-    /// Plain text content.
-    pub content: String,
+    /// Content parts.
+    pub content: Vec<Part>,
+}
+
+impl Message {
+    /// A message with one plain part.
+    pub fn text(role: Role, text: impl Into<String>) -> Self {
+        Self {
+            role,
+            content: vec![Part::text(text)],
+        }
+    }
+
+    /// All parts joined.
+    pub fn joined_text(&self) -> String {
+        self.content.iter().map(|p| p.text.as_str()).collect()
+    }
+}
+
+/// Why a [`SessionKey`] was refused.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("a session key is 1 to 64 characters from A-Z a-z 0-9 . _ : -")]
+pub struct SessionKeyError;
+
+/// A stable key for one note's conversation: it feeds provider cache affinity
+/// (`prompt_cache_key`, `x-opencode-session`). It is never note text.
+///
+/// ```
+/// use delu_ai::SessionKey;
+/// let a = SessionKey::derive(&["vault-1", "note-9"]);
+/// assert_eq!(a, SessionKey::derive(&["vault-1", "note-9"]));
+/// assert_ne!(a, SessionKey::derive(&["vault-1", "note-8"]));
+/// assert!(SessionKey::new("has space").is_err());
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct SessionKey(String);
+
+impl SessionKey {
+    /// Validates a key.
+    ///
+    /// # Errors
+    /// [`SessionKeyError`] when empty, over 64 characters or outside the allowed set.
+    pub fn new(key: impl Into<String>) -> Result<Self, SessionKeyError> {
+        let key = key.into();
+        let ok = !key.is_empty()
+            && key.len() <= 64
+            && key
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'));
+        if ok {
+            Ok(Self(key))
+        } else {
+            Err(SessionKeyError)
+        }
+    }
+
+    /// A key derived from ids (for example vault id and note id) by a stable hash.
+    pub fn derive(parts: &[&str]) -> Self {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for p in parts {
+            for b in p.bytes().chain(std::iter::once(0)) {
+                h ^= u64::from(b);
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        Self(format!("delu-{h:016x}"))
+    }
+
+    /// The key text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for SessionKey {
+    type Error = SessionKeyError;
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        Self::new(s)
+    }
+}
+
+impl From<SessionKey> for String {
+    fn from(k: SessionKey) -> Self {
+        k.0
+    }
+}
+
+/// How hard the model should think.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Thinking {
+    /// No extended thinking (the default: it is the biggest hidden cost).
+    #[default]
+    Off,
+    /// Low effort.
+    Low,
+    /// Medium effort.
+    Medium,
+    /// High effort.
+    High,
 }
 
 /// A completion request.
+///
+/// ```
+/// use delu_ai::{CompletionRequest, Message, ModelRef, ProviderKind, Role, Thinking};
+/// let req = CompletionRequest::new(
+///     ModelRef { provider: ProviderKind::Anthropic, model: "claude-haiku-5-5".into() },
+///     "rules",
+///     vec![Message::text(Role::User, "hi")],
+/// );
+/// assert_eq!(req.temperature, None);
+/// assert_eq!(req.thinking, Thinking::Off);
+/// ```
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CompletionRequest {
     /// Target model.
     pub model: ModelRef,
     /// System prompt (static rules and settings).
     pub system: String,
+    /// Cache breakpoint after the system prompt, with its TTL.
+    pub system_cache: Option<CacheTtl>,
     /// Conversation messages.
     pub messages: Vec<Message>,
     /// JSON schema the reply must follow, if any.
     pub json_schema: Option<serde_json::Value>,
-    /// Output token limit.
-    pub max_tokens: u32,
-    /// Sampling temperature.
-    pub temperature: f32,
-    /// Indices into `messages`: cache everything up to and including that
-    /// message (the system prompt always precedes them).
-    pub cache_breakpoints: Vec<usize>,
+    /// Output token cap (`None`: provider default).
+    pub max_output_tokens: Option<u32>,
+    /// Sampling temperature. `None` by default: new models reject non-default sampling.
+    pub temperature: Option<f32>,
+    /// Thinking or reasoning effort.
+    pub thinking: Thinking,
+    /// Stable per-note key for cache affinity.
+    pub session_key: Option<SessionKey>,
 }
 
-/// Token usage.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Usage {
-    /// Input tokens billed.
-    pub input: u32,
-    /// Output tokens billed.
-    pub output: u32,
-    /// Input tokens served from the prompt cache.
-    pub cached_input: u32,
+impl CompletionRequest {
+    /// A request with no schema, no cache marks and every option at its default.
+    pub fn new(model: ModelRef, system: impl Into<String>, messages: Vec<Message>) -> Self {
+        Self {
+            model,
+            system: system.into(),
+            system_cache: None,
+            messages,
+            json_schema: None,
+            max_output_tokens: None,
+            temperature: None,
+            thinking: Thinking::Off,
+            session_key: None,
+        }
+    }
+
+    /// The number of cache breakpoints (system plus marked parts).
+    pub fn breakpoint_count(&self) -> usize {
+        usize::from(self.system_cache.is_some())
+            + self
+                .messages
+                .iter()
+                .flat_map(|m| &m.content)
+                .filter(|p| p.cache.is_some())
+                .count()
+    }
 }
 
 /// A completion result.
@@ -118,6 +319,18 @@ pub enum LlmError {
     /// Missing or rejected credentials.
     #[error("authentication failed")]
     Auth,
+    /// The provider is overloaded or failing (HTTP 5xx, 529); retrying later may help.
+    #[error("provider unavailable (status {status})")]
+    Unavailable {
+        /// HTTP status, 0 if unknown.
+        status: u16,
+    },
+    /// A plan or spending limit was reached; retrying will not help.
+    #[error("quota exceeded: {0}")]
+    QuotaExceeded(String),
+    /// The reply was cut off at the output cap, so it was dropped.
+    #[error("reply truncated at the output limit")]
+    Truncated,
     /// Provider asked us to slow down.
     #[error("rate limited (retry after {retry_after_ms:?} ms)")]
     RateLimited {
@@ -146,6 +359,9 @@ impl std::fmt::Display for ProviderKind {
         match self {
             Self::Anthropic => f.write_str("anthropic"),
             Self::OpenAi => f.write_str("openai"),
+            Self::OpenAiChatGpt => f.write_str("chatgpt"),
+            Self::OpenCodeGo => f.write_str("opencode-go"),
+            Self::VercelAiGateway => f.write_str("vercel-ai-gateway"),
             Self::Google => f.write_str("google"),
             Self::OpenRouter => f.write_str("openrouter"),
             Self::Ollama => f.write_str("ollama"),

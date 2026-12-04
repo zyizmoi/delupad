@@ -21,8 +21,11 @@ use crate::text::sentences;
 /// let input = PromptInput {
 ///     model: ModelRef { provider: ProviderKind::Ollama, model: "mock".into() },
 ///     enabled_kinds: Kind::ALL.to_vec(), language: None, max_per_block: 1, max_per_run: 3,
-///     max_tokens: 512, context: vec![], earlier: vec![],
+///     max_tokens: 512,
+///     note: vec![BlockText::new("b1", "Everyone always loves this idea.")],
+///     earlier: vec![],
 ///     review: vec![BlockText::new("b1", "Everyone always loves this idea.")],
+///     previous: vec![], cache_ttl: CacheTtl::OneHour, session_key: None, thinking: Thinking::Off,
 /// };
 /// let reply = block_on(MockLlm::new().complete(build_prompt(&input))).unwrap();
 /// let parsed: CritiqueResponse = serde_json::from_str(&reply.text).unwrap();
@@ -77,14 +80,19 @@ impl LlmClient for MockLlm {
                 .cloned()
                 .unwrap_or_else(|| Err(LlmError::InvalidResponse("no canned response".into())))
         };
-        let input_chars =
-            req.system.len() + req.messages.iter().map(|m| m.content.len()).sum::<usize>();
+        let input_chars = req.system.len()
+            + req
+                .messages
+                .iter()
+                .flat_map(|m| &m.content)
+                .map(|p| p.text.len())
+                .sum::<usize>();
         let out = result.map(|text| {
             let tokens = |chars: usize| u32::try_from(chars / 4).unwrap_or(u32::MAX);
             let usage = Usage {
                 input: tokens(input_chars),
                 output: tokens(text.len()),
-                cached_input: 0,
+                ..Usage::default()
             };
             CompletionResponse { text, usage }
         });
@@ -123,9 +131,16 @@ fn heuristic_reply(req: &CompletionRequest) -> Result<String, LlmError> {
 
     let mut reviews = Vec::new();
     let mut earlier = Vec::new();
+    let mut note: BTreeMap<String, String> = BTreeMap::new();
     for m in &req.messages {
-        reviews.extend(parse_tagged(&m.content, "review"));
-        for e in parse_tagged(&m.content, "earlier") {
+        let content = m.joined_text();
+        for p in parse_tagged(&content, "p") {
+            if let Some(id) = p.attr("id") {
+                note.insert(id.to_owned(), p.body);
+            }
+        }
+        reviews.extend(parse_tagged(&content, "review"));
+        for e in parse_tagged(&content, "earlier") {
             let (Some(n), Some(b)) = (e.attr("note_id"), e.attr("block_id")) else {
                 continue;
             };
@@ -147,7 +162,17 @@ fn heuristic_reply(req: &CompletionRequest) -> Result<String, LlmError> {
         let Some(id) = r.attr("block_id") else {
             continue;
         };
-        for (quote, hit) in analyse(&r.body, &earlier, &is_on, &mut spread) {
+        // The text of a review block is the note paragraph with the same id; only an
+        // "inline" block (not in the note) carries its own text.
+        let body = if r.attr("status") == Some("inline") {
+            r.body.as_str()
+        } else {
+            match note.get(id) {
+                Some(t) => t.as_str(),
+                None => continue,
+            }
+        };
+        for (quote, hit) in analyse(body, &earlier, &is_on, &mut spread) {
             annotations.push(AiAnnotation {
                 block_id: BlockId::new(id),
                 quote,
@@ -478,7 +503,7 @@ mod tests {
     use futures::executor::block_on;
 
     use super::*;
-    use crate::client::{ModelRef, ProviderKind};
+    use crate::client::{CacheTtl, ModelRef, ProviderKind, Thinking};
     use crate::prompt::{BlockText, EarlierBlock, PromptInput, build_prompt};
 
     fn input(review: Vec<BlockText>, earlier: Vec<EarlierBlock>) -> PromptInput {
@@ -492,9 +517,13 @@ mod tests {
             max_per_block: 1,
             max_per_run: 3,
             max_tokens: 512,
-            context: vec![],
+            note: review.clone(),
             earlier,
             review,
+            previous: vec![],
+            cache_ttl: CacheTtl::FiveMinutes,
+            session_key: None,
+            thinking: Thinking::Off,
         }
     }
 
@@ -756,6 +785,6 @@ mod tests {
         let u = block_on(m2.complete(build_prompt(&input(vec![], vec![]))))
             .unwrap()
             .usage;
-        assert!(u.input > 0 && u.cached_input == 0);
+        assert!(u.input > 0 && u.cache_read == 0);
     }
 }
