@@ -74,8 +74,6 @@ sha2 = "0.10.9"
 log = "0.4"
 jpeg-decoder = { version = "0.3", default-features = false }
 png = "0.18"
-icu_plurals = "2.4.0"
-icu_locale_core = "2.4.0"
 # 画板's CPU renderer above a scene size (src/board/render_vello.rs), on every
 # platform; its frames are shown with GPUI's `Window::paint_pixels`.
 vello_cpu = { version = "=0.3.0", default-features = false, features = ["std", "u8_pipeline", "multithreading"] }
