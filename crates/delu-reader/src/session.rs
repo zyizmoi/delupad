@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use delu_ai::{
-    AiTask, BlockText, CompletionResponse, EnvState, Feedback, FeedbackAction, Kind, LlmClient, LlmError,
-    ModelRef, NoteId, PromptInput, ReaderEngine, ReaderSettings, Thinking, Tier, TierSettings,
-    build_prompt, try_process_response,
+    AiTask, BlockText, CompletionResponse, EnvState, Feedback, FeedbackAction, Kind, LlmClient,
+    LlmError, ModelRef, NoteId, PromptInput, ReaderEngine, ReaderSettings, Thinking, Tier,
+    TierSettings, build_prompt, try_process_response,
 };
 use delu_annot::{Annotation, AnnotationId, ReplyId};
 use delu_core::{Author, State, Workspace};
@@ -210,8 +210,10 @@ impl<L: LlmClient> ReaderSession<L> {
     /// `delu_ai::JevGate`). Notes already open switch at once; skips remembered so far are forgotten.
     pub fn set_gate(&mut self, gate: Option<Arc<dyn delu_ai::Gate>>) {
         for st in self.notes.values_mut() {
-            st.engine
-                .set_gate(gate.clone().unwrap_or_else(|| Arc::new(delu_ai::HeuristicGate)));
+            st.engine.set_gate(
+                gate.clone()
+                    .unwrap_or_else(|| Arc::new(delu_ai::HeuristicGate)),
+            );
         }
         self.gate = gate;
     }

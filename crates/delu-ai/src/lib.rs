@@ -63,10 +63,6 @@ pub use gate::{
 };
 pub use ids::{BlockId, ByteRange, NoteId};
 pub use jev::{DecisionUsage, JevGate, RemoteOutcome};
-pub use tiers::{
-    AiTask, GO_DECISION_MODEL, GO_HEAVY_MODEL, GO_LIGHT_MODEL, ModelTier, TierModel, TierSettings,
-    thinking_headroom, wire_effort,
-};
 pub use mock::MockLlm;
 pub use postprocess::{ProcessError, ValidatedAnnotation, process_response, try_process_response};
 pub use prompt::{
@@ -79,5 +75,9 @@ pub use provider::{
 pub use schema::{
     AiAnnotation, Confidence, CritiqueResponse, FallacyName, Kind, Severity, Source,
     critique_json_schema,
+};
+pub use tiers::{
+    AiTask, GO_DECISION_MODEL, GO_HEAVY_MODEL, GO_LIGHT_MODEL, ModelTier, TierModel, TierSettings,
+    thinking_headroom, wire_effort,
 };
 pub use usage::Usage;
