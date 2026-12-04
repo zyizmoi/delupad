@@ -638,6 +638,9 @@ pub struct Workspace {
     widen_from: Option<f32>,
     /// The layout last frame: a drawer or the phone's note sheet does not survive a change of it.
     pub(crate) layout_seen: crate::delu_mobile::Layout,
+    /// Which of the width bands (600, 768, 900, 1000, 1324) the window was in last frame: the
+    /// drawer closes when the window crosses one of them.
+    width_band: u8,
     /// The keyboard's height last frame (iOS): when it grows, the caret is scrolled back into view.
     keyboard_inset: f32,
     /// Narrowing the window hid the sidebar (not the user): widening it until
@@ -708,6 +711,8 @@ pub struct Workspace {
     /// Last-frame bounds of the open submenu (clicks there keep the menu open).
     pub doc_sub_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub doc_info: Option<DocInfo>,
+    /// The Properties sheet: the open note's front matter as key and value (`docinfo.rs`).
+    pub doc_props: Option<Vec<(String, String)>>,
     /// 版本历史 drawer, open for `HistoryView::id`.
     pub history: Option<crate::history::HistoryView>,
     /// A snapshot is on screen: the editor state to put back, and which one.
@@ -721,6 +726,8 @@ pub struct Workspace {
     pub search_cache: std::cell::RefCell<crate::search::SearchCache>,
     /// The palette's rows for the last (query, entries generation, case option); see `palette_rows`.
     pub palette_memo: std::cell::RefCell<Option<crate::delu_palette::RowsMemo>>,
+    /// The library's tags with note counts for the palette's "#", for one entries generation.
+    pub palette_tags: std::cell::RefCell<Option<(u64, Rc<crate::delu_palette::TagIndex>)>>,
     /// Last-frame bounds of the row menu's 下载 submenu.
     pub row_sub_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// 批量操作 mode: the checked docs of 我的文档, in check order.
@@ -1285,6 +1292,7 @@ impl Workspace {
             reminders_wake: None,
             widen_from: None,
             layout_seen: crate::delu_mobile::Layout::Wide,
+            width_band: 0,
             keyboard_inset: 0.,
             sidebar_auto_hidden: false,
             for_files: false,
@@ -1326,6 +1334,7 @@ impl Workspace {
             doc_sub: None,
             doc_sub_bounds: Rc::new(Cell::new(None)),
             doc_info: None,
+            doc_props: None,
             history: None,
             preview: None,
             version_rename: None,
@@ -1334,6 +1343,7 @@ impl Workspace {
             search_scroll: ScrollHandle::new(),
             search_cache: Default::default(),
             palette_memo: Default::default(),
+            palette_tags: Default::default(),
             row_sub_bounds: Rc::new(Cell::new(None)),
             batch: None,
             batch_top: None,
@@ -1509,6 +1519,11 @@ impl Workspace {
             self.open_start(window, cx);
         }
         self.show_warnings(cx);
+        // the Graph was open before the index was: it gets the library now
+        if self.view == View::Graph && self.graph.read(cx).library().is_none() {
+            self.graph_open(cx);
+            self.graph.update(cx, |g, cx| g.request_layout(false, cx));
+        }
         cx.notify();
     }
 
@@ -3791,6 +3806,14 @@ impl Workspace {
                 self.reader_select(None, window, cx);
             }
         }
+        let width_band = [600., 768., 900., 1000., 1324.]
+            .iter()
+            .filter(|b| f32::from(window.viewport_size().width) >= **b)
+            .count() as u8;
+        if self.width_band != width_band {
+            self.width_band = width_band;
+            self.mobile.drawer = false;
+        }
         let compact = layout == crate::delu_mobile::Layout::Compact;
         // layers on a phone-sized page get a browser entry; Android's back stays the app's
         #[cfg(target_family = "wasm")]
@@ -3928,7 +3951,11 @@ impl Workspace {
             // phones have the library screen, tablets the drawer (below)
             crate::delu_mobile::Layout::Compact | crate::delu_mobile::Layout::Medium => None,
             crate::delu_mobile::Layout::Expanded if sb_on && !settings_view => {
-                Some(self.render_touch_sidebar(280., window, cx))
+                Some(if crate::devtools::baseline() {
+                    self.render_touch_sidebar(280., window, cx)
+                } else {
+                    self.cached_touch_sidebar(crate::shell::TOUCH_SIDEBAR_W, cx)
+                })
             }
             _ if sb_on => Some(if settings_view {
                 self.render_settings_sidebar(window, cx)
@@ -3989,10 +4016,14 @@ impl Workspace {
         let doc_menu = self.render_doc_menu(window, cx);
         let nav_menu = self.render_nav_menu(window, cx);
         let doc_info = self.render_doc_info(cx);
+        let doc_props = self.render_doc_props(cx);
         let history = self.render_history(cx);
         // a dialog holds the keyboard while open (Esc and ↩ go to it, not to the editor behind)
         self.dialog_focus.sync(
-            self.export_md.is_some() || self.doc_info.is_some() || self.import_apps.is_some(),
+            self.export_md.is_some()
+                || self.doc_info.is_some()
+                || self.doc_props.is_some()
+                || self.import_apps.is_some(),
             window,
             cx,
         );
@@ -4493,6 +4524,7 @@ impl Workspace {
                     && !w.doc_menu
                     && !w.mode_menu
                     && w.doc_info.is_none()
+                    && w.doc_props.is_none()
                     && w.history.is_none()
                     && w.escape_to_page(window, cx)
                 {
@@ -4500,9 +4532,14 @@ impl Workspace {
                     return;
                 }
                 if ev.keystroke.key == "escape"
-                    && (w.doc_info.is_some() || w.history.is_some() || w.doc_menu || w.mode_menu)
+                    && (w.doc_info.is_some()
+                        || w.doc_props.is_some()
+                        || w.history.is_some()
+                        || w.doc_menu
+                        || w.mode_menu)
                 {
                     w.doc_info = None;
+                    w.doc_props = None;
                     if w.history.is_some() {
                         w.close_history(cx);
                     }
@@ -4520,6 +4557,21 @@ impl Workspace {
             // Esc is how it goes).
             .capture_action(
                 cx.listener(|w, _: &crate::editor::keymap::Escape, window, cx| {
+                    // the tablet's drawer and the phone's sheet are the top layers: Esc shuts them
+                    // before the editor can spend it selecting the paragraph behind
+                    if w.mobile.drawer {
+                        w.mobile.drawer = false;
+                        cx.stop_propagation();
+                        cx.notify();
+                        return;
+                    }
+                    if w.reader.selected.is_some()
+                        && w.layout_seen == crate::delu_mobile::Layout::Compact
+                    {
+                        w.reader_select(None, window, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
                     // an open popover or menu has Esc before the editor does (Zed's order: the
                     // action of the focused context runs before any key listener)
                     if w.voice_key("escape", window, cx) || w.close_cadence_menu(cx) {
@@ -4680,6 +4732,7 @@ impl Workspace {
             .children(nav_menu)
             .children(mode_menu)
             .children(doc_info)
+            .children(doc_props)
             .children(trash_menu)
             .children(page_menus)
             .children(theme_menu)

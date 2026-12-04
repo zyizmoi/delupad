@@ -397,6 +397,11 @@ impl Scene {
         s
     }
 
+    /// Lines that pass the relation chips `mask`: the ones that are drawn.
+    pub(crate) fn lines_visible(&self, mask: u16) -> usize {
+        self.edges.iter().filter(|e| e.mask & mask != 0).count()
+    }
+
     /// Notes that connect to something: the ones the canvas draws.
     pub(crate) fn connected(&self) -> usize {
         self.nodes.len() - self.loose.len()
@@ -1366,6 +1371,19 @@ mod tests {
                 "{a:?} {b:?}"
             );
         }
+    }
+
+    /// The strip's "lines drawn" counts what the chips leave visible, not every line of the scene.
+    #[test]
+    fn lines_visible_follow_the_chips() {
+        let s = ring(10, 2);
+        assert_eq!(s.lines_visible(ALL_ON), s.edges.len());
+        assert_eq!(s.lines_visible(0), 0);
+        assert_eq!(
+            s.lines_visible(ONLY_TENSIONS),
+            0,
+            "no tensions in a ring of links"
+        );
     }
 
     #[test]

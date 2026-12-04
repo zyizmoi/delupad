@@ -170,6 +170,11 @@ pub(crate) struct GraphModel {
     positions: Vec<(NoteKey, Point)>,
     layout_task: Option<Task<()>>,
     layout_hot: bool,
+    /// The Graph asked for a layout before the index was there: it runs when the build lands.
+    layout_pending: bool,
+    /// The shape (notes and visible lines) the last finished layout was made for: the same shape needs no
+    /// new layout, so the notes stay where they are between visits.
+    layout_shape: Option<u64>,
     error: Option<String>,
 }
 
@@ -258,6 +263,8 @@ impl GraphModel {
             positions: Vec::new(),
             layout_task: None,
             layout_hot: false,
+            layout_pending: false,
+            layout_shape: None,
             error: None,
         }
     }
@@ -626,6 +633,9 @@ impl GraphModel {
     fn after_install(&mut self, cx: &mut Context<Self>) {
         self.phase = Phase::Ready;
         self.error = None;
+        if self.layout_pending {
+            self.request_layout(false, cx);
+        }
         self.flush = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(CACHE_FLUSH).await;
             let _ = this.update(cx, |m, _| {
@@ -662,6 +672,12 @@ impl GraphModel {
     /// Lays the graph out, as the Graph canvas asks when it opens. `tidy`: a fresh layout the person asked
     /// for. On battery nothing runs unless `tidy`, and then for a capped number of ticks.
     pub(crate) fn request_layout(&mut self, tidy: bool, cx: &mut Context<Self>) {
+        // no index yet (the Graph opened first, as after a reload on it): lay out when it lands
+        if self.core.as_ref().and_then(GraphCore::petgraph).is_none() {
+            self.layout_pending = true;
+            return;
+        }
+        self.layout_pending = false;
         let Some(core) = &self.core else { return };
         let Some(pg) = core.petgraph() else { return };
         let data = pg.data();
@@ -714,7 +730,22 @@ impl GraphModel {
             saved: &saved,
             seed: delu_graph::content_hash(core.vault_id()),
         };
-        let plan = plan_layout(power, fraction, tidy, &cfg);
+        let shape = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            n.hash(&mut h);
+            for (a, b, w) in &edges {
+                (a, b, w.to_bits()).hash(&mut h);
+            }
+            h.finish()
+        };
+        // every note has its place and the lines are the ones it was made for: nothing to settle
+        let plan = if !tidy && fraction >= 1.0 && self.layout_shape == Some(shape) {
+            LayoutPlan::Keep
+        } else {
+            plan_layout(power, fraction, tidy, &cfg)
+        };
+        self.layout_shape = Some(shape);
         let mut layout = Layout::start(&input, cfg);
         let cap = match plan {
             LayoutPlan::Keep => {

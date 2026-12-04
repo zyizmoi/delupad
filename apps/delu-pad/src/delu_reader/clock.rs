@@ -20,12 +20,31 @@ impl Clock for SysClock {
 }
 
 /// ULIDs from the clock and a random UUID (the entropy source the app already has).
+///
+/// Monotonic within the process: ids made in the same millisecond still sort in the order they were
+/// made. The annotation log folds events by (time, event id), so a random tail would put two events
+/// of one millisecond (a detach and the reattach after it) in a random order.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct UlidIds;
 
+/// The last (millisecond, entropy) handed out.
+static LAST_ID: std::sync::Mutex<(u64, u128)> = std::sync::Mutex::new((0, 0));
+
 impl IdGen for UlidIds {
     fn new_id(&self) -> String {
-        ulid(now_ms(), uuid::Uuid::new_v4().as_u128())
+        // 64 of the 80 entropy bits are random; the top 16 stay free so a run of ids in one
+        // millisecond can count up without wrapping
+        let fresh = uuid::Uuid::new_v4().as_u128() >> 64;
+        let mut last = LAST_ID
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = now_ms();
+        *last = if now > last.0 {
+            (now, fresh)
+        } else {
+            (last.0, last.1 + 1)
+        };
+        ulid(last.0, last.1)
     }
 }
 
@@ -39,6 +58,13 @@ mod tests {
         let (a, b) = (g.new_id(), g.new_id());
         assert_eq!(a.len(), 26);
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn ids_made_in_one_millisecond_sort_in_the_order_made() {
+        let g = UlidIds;
+        let ids: Vec<String> = (0..2000).map(|_| g.new_id()).collect();
+        assert!(ids.windows(2).all(|w| w[0] < w[1]));
     }
 
     #[test]
