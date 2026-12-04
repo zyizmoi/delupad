@@ -758,7 +758,8 @@ impl MarkdownLoad {
 }
 
 /// `load` of a document still in iCloud.
-pub const NOT_DOWNLOADED: &str = "这篇文档还在从 iCloud 下载，请稍后再打开";
+pub const NOT_DOWNLOADED: &str =
+    "This document is still downloading from iCloud. Open it again in a moment.";
 /// The hidden folder holding the library's own data. It sits inside `.delu/`, beside the
 /// vault sidecar (`.delu/format.json`, `.delu/graph`), and not in a folder of its own.
 pub const INTERNAL: &str = ".delu/library";
