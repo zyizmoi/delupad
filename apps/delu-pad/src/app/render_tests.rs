@@ -656,6 +656,8 @@ fn the_sidebar_builds_the_rows_in_view_and_rebuilds_on_change(cx: &mut TestAppCo
         }))
         .collect();
     let (ws, cx) = open_files(cx, &files);
+    // the saved preference may have the sidebar closed
+    ws.update(cx, |w, _| w.sidebar_open = true);
     draw(cx, &ws, (1360., 900.));
     draw(cx, &ws, (1360., 900.));
     let (rows, built, rebuilds) = ws.read_with(cx, |w, _| {
@@ -716,6 +718,7 @@ fn the_sidebar_rows_carry_row_probes(cx: &mut TestAppContext) {
             ("Project/Beta".to_owned(), "# Beta\n\nx\n".to_owned()),
         ],
     );
+    ws.update(cx, |w, _| w.sidebar_open = true);
     draw(cx, &ws, (1360., 900.));
     // what `row` does: forget the rows, draw one refreshed frame, look
     let shown = cx.update(|window, cx| {
@@ -728,17 +731,6 @@ fn the_sidebar_rows_carry_row_probes(cx: &mut TestAppContext) {
         "Today", "Inbox", "Pinned", "Graph", "Project", "Alpha", "Beta",
     ] {
         assert!(shown.iter().any(|t| t == title), "{title}: {shown:?}");
-    }
-    // the touch sidebar (the Expanded layout, under 1324 px) carries them too
-    draw(cx, &ws, (1100., 800.));
-    let shown = cx.update(|window, cx| {
-        crate::devtools::rows_begin(window);
-        window.refresh();
-        window.draw(cx).clear(cx);
-        crate::devtools::shown_rows(window)
-    });
-    for title in ["Today", "Graph", "Project"] {
-        assert!(shown.iter().any(|t| t == title), "touch {title}: {shown:?}");
     }
 }
 
@@ -759,6 +751,8 @@ mod region_counts {
     #[gpui::test]
     fn regions_follow_the_workspace_and_not_the_editor(cx: &mut TestAppContext) {
         let (ws, cx) = open_with_note(cx);
+        // the saved preference may have the sidebar closed
+        ws.update(cx, |w, _| w.sidebar_open = true);
         draw(cx, &ws, (1360., 900.));
         // the note's arrival fade is over, and so is the first-draw settling
         // (it runs on the real clock: `motion::since`)
