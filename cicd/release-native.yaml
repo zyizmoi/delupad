@@ -1,12 +1,18 @@
 # Release size gates for the native apps: the Android release APK and the macOS .app and .dmg.
-# On demand, not in the default CI (both are long builds): `dagu start cicd/release-native.yaml`.
+# On demand, not in the default CI (both are long builds): `scripts/dagu.sh start cicd/release-native.yaml`.
 # Budgets: cicd/budgets.json (CONSTITUTION.md Article 1). A budget over its max fails the step.
 # The macOS build is ad-hoc signed and never launched; the APK is signed with the debug key.
 description: Android release APK and macOS .app/.dmg builds, each checked against its size budget.
+# Logs (cicd/README.md, "Logs"): stdout and stderr of each step in one interleaved log, kept 14 days.
+log_output: merged
+hist_retention_days: 14
 working_dir: ..
 shell: /bin/bash -eo pipefail
 env:
   - CARGO_TERM_COLOR=never
+  - CARGO_TERM_PROGRESS_WHEN=never
+  - NO_COLOR=1
+  - PYTHONUNBUFFERED=1
   - PATH=${HOME}/.cargo/bin:${PATH}
 
 steps:
@@ -38,4 +44,4 @@ steps:
 
 handler_on:
   failure:
-    run: 'echo "release-native: a step failed or a size budget is over. dagu status release-native"'
+    run: 'echo "release-native: a step failed or a size budget is over. scripts/dagu.sh status release-native"'

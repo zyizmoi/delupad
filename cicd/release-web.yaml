@@ -1,16 +1,23 @@
 # Release web build of the app (web profile, wasm-opt -Oz) into dist/delu-web, with a size report.
-# Run from anywhere: dagu start cicd/release-web.yaml (with DAGU_HOME set as in cicd/README.md).
+# Run: scripts/dagu.sh start cicd/release-web.yaml (also called by release-prepare.yaml as a sub-DAG).
 description: Release web build via scripts/web-build.sh into dist/delu-web, then a raw and gzip size report.
+# Logs (cicd/README.md, "Logs"): stdout and stderr of each step in one interleaved log, kept 14 days.
+log_output: merged
+hist_retention_days: 14
 working_dir: ..
 shell: /bin/bash -eo pipefail
 env:
+  - CARGO_TERM_COLOR=never
+  - CARGO_TERM_PROGRESS_WHEN=never
+  - NO_COLOR=1
+  - PYTHONUNBUFFERED=1
   - PATH=${HOME}/.cargo/bin:${PATH}
 
 steps:
   # The release build runs wasm-opt -Oz. build.sh skips it silently when it is missing, so fail here instead.
   - name: wasm-opt-check
     description: wasm-opt (binaryen) must be on PATH
-    run: 'command -v wasm-opt > /dev/null || { echo "wasm-opt (binaryen) is not on PATH: a release build needs it" >&2; exit 1; }; wasm-opt --version'
+    run: 'command -v wasm-opt || { echo "wasm-opt (binaryen) is not on PATH: a release build needs it" >&2; exit 1; }; wasm-opt --version'
 
   - name: build
     description: release web build into dist/delu-web (scripts/web-build.sh)

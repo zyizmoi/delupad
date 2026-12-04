@@ -1,6 +1,6 @@
 # Performance DAG: idle CPU and memory, frame benches, graph benches, token report, then budgets.
-# Not in the default CI. On demand: `DAGU_HOME="$PWD/cicd/.dagu" dagu start cicd/perf.yaml`.
-# Nightly: `dagu scheduler` (or `dagu start-all`) with the same DAGU_HOME starts it at 03:00 local time.
+# Not in the default CI. On demand: `scripts/dagu.sh start cicd/perf.yaml`.
+# Nightly: `scripts/dagu.sh scheduler` (or `scripts/dagu.sh start-all`) starts it at 03:00 local time.
 # Results: perf-results/<run id>/ (idle.json, bench.json, graph.json, web.json, tokens.json, report.json,
 # diff.txt) and perf-results/latest.json, which the next run diffs against. See cicd/README.md.
 #
@@ -9,10 +9,16 @@
 # pid it started. Run it on an idle M-series Mac: the budgets assume the reference setup.
 description: Idle CPU and memory (2k and 15k notes), open, search, typing and scroll frames, graph benches, token report, then the budgets in cicd/budgets.json.
 schedule: "0 3 * * *"
+# Logs (cicd/README.md, "Logs"): stdout and stderr of each step in one interleaved log, kept 14 days.
+log_output: merged
+hist_retention_days: 14
 working_dir: ..
 shell: /bin/bash -eo pipefail
 env:
   - CARGO_TERM_COLOR=never
+  - CARGO_TERM_PROGRESS_WHEN=never
+  - NO_COLOR=1
+  - PYTHONUNBUFFERED=1
   - PATH=${HOME}/.cargo/bin:${PATH}
 timeout_sec: 10800
 
@@ -62,7 +68,7 @@ steps:
     depends: graph
     run: |
       out="$PWD/perf-results/$DAG_RUN_ID"; mkdir -p "$out"
-      cargo run -q -p delu-evals -- --usage-out "$out/token-runs.jsonl" --price-as claude-haiku-5-5 --out "$out/evals.json" > /dev/null
+      cargo run -q -p delu-evals -- --usage-out "$out/token-runs.jsonl" --price-as claude-haiku-5-5 --out "$out/evals.json"
       python3 scripts/token-report.py "$out/token-runs.jsonl" --baseline evals/results/token-baseline.json --out "$out/tokens.json"
 
   - name: web-typing
@@ -81,4 +87,4 @@ steps:
 
 handler_on:
   failure:
-    run: 'echo "perf: a step failed or a budget is over. dagu status perf; the numbers are in perf-results/"'
+    run: 'echo "perf: a step failed or a budget is over. scripts/dagu.sh status perf; the numbers are in perf-results/"'
