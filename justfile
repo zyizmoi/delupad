@@ -12,8 +12,13 @@ export SCCACHE_CACHE_SIZE := env("SCCACHE_CACHE_SIZE", "30G")
 default:
     @just --list
 
+# One-time setup: enables the repo's git hooks (the pre-commit cargo fmt check, scripts/install-hooks.sh).
+setup:
+    scripts/install-hooks.sh
+
 # Debug run of the mac app on a scratch library, rebuilt and relaunched on change (scripts/mac-dev.sh).
 dev *args:
+    scripts/install-hooks.sh
     env WATCH=1 "$@" scripts/mac-dev.sh
 
 # Debug run of the mac app on a scratch library, once (scripts/mac-dev.sh).
