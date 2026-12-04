@@ -29,6 +29,10 @@ dev-keys = ["delu-native/dev-keys"]
 # (FAST=1: scripts/web-dev.sh and CI's check build) turn it on; the release web build
 # (scripts/web-build.sh, cicd/release-web.yaml) has none of its code or text.
 dev-proxy = []
+# The quick web builds only (FAST=1): the idea graph demo library `?lib=delu-graph` (web/graph_variant.py) gets a
+# hashing embedder and the second reader's proposals from the mockup, so Similar, Same question and Proposed
+# have something to show. The release web build has none of it.
+dev-seed = []
 devtools = ["embed-xiaolai"]
 # `embed-xiaolai`: the board's CJK font (14 MB) compiled in instead of fetched
 # when first needed (src/font_downloads.rs). On with `devtools`, so harness

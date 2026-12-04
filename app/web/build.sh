@@ -16,7 +16,7 @@ cd "$repo"
 # FAST=1: the everyday release profile and no wasm-opt, for quick rebuilds.
 profile=${FAST:+release}; profile=${profile:-web}
 # FAST builds also get the "via dev proxy" providers (feature dev-proxy); the release build never does.
-features=(); if [ -n "$FAST" ]; then features=(--features dev-proxy); fi
+features=(); if [ -n "$FAST" ]; then features=(--features dev-proxy,dev-seed); fi
 cargo build --profile $profile --target wasm32-unknown-unknown --bin quiet_md "${features[@]}"
 "$wb" --target web --no-typescript --out-dir "$out" "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/$profile/quiet_md.wasm"
 if [ -z "$FAST" ] && command -v wasm-opt > /dev/null; then
@@ -48,6 +48,7 @@ python3 "$here/bundle.py" "$stage" "$out/libraries/delu.qmdb"
 if [ -n "$FAST" ]; then
   python3 "$here/parity_variant.py" "$stage" "$out/libraries/delu-phone.qmdb" phone
   python3 "$here/parity_variant.py" "$stage" "$out/libraries/delu-tablet.qmdb" tablet
+  python3 "$here/graph_variant.py" "$stage" "$out/libraries/delu-graph.qmdb"
 fi
 rm -rf "$stage"
 ls -la "$out/quiet_md_bg.wasm"

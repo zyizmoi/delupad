@@ -45,9 +45,22 @@ impl Workspace {
                 let (day, micro) = (*day, *micro);
                 self.set_pref(|p| { p.reader.spent_day = day; p.reader.spent_micro = micro; }, cx);
             }
-            GraphEvent::Changed => self.gx_changed(cx),
+            GraphEvent::Changed => {
+                #[cfg(all(feature = "dev-seed", target_family = "wasm"))]
+                if crate::web::library_name() == "delu-graph" && !crate::web::query_flag("noprop") {
+                    self.graph.update(cx, |g, cx| g.dev_seed(cx));
+                }
+                self.gx_changed(cx)
+            }
             GraphEvent::NoteWritten(_) => {}
         }
+    }
+
+    /// The reader's contradiction annotations go to the graph, for tensions.
+    pub(crate) fn graph_push_annotations(&mut self, cx: &mut Context<Self>) {
+        let Some(b) = self.reader.bridge.as_ref() else { return };
+        let (anns, keys) = b.contradictions();
+        self.graph.update(cx, |g, cx| g.set_annotations(anns, keys, cx));
     }
 
     /// The reader's provider changed (or was built): relation checks use the same one.
@@ -90,10 +103,11 @@ impl Workspace {
 
     /// Confirm a proposed relation: the key goes into the frontmatter, the open editor reloads with the caret
     /// kept. `from_note` is the note being viewed (it gets the key for relations without a direction).
-    pub(crate) fn graph_confirm(&mut self, edge: &EdgeId, from_note: Option<&str>, cx: &mut Context<Self>) -> Result<Confirmation, ActionError> {
+    pub(crate) fn graph_confirm(&mut self, edge: &EdgeId, from_note: Option<&str>, window: &gpui::Window, cx: &mut Context<Self>) -> Result<Confirmation, ActionError> {
         self.graph_settle(cx)?;
         let done = self.graph.update(cx, |g, cx| g.confirm(edge, from_note, cx))?;
-        self.refresh_external(None, cx);
+        // this window is on the stack: refresh_external must not read it as a peer
+        self.refresh_external(Some(window.window_handle().window_id()), cx);
         Ok(done)
     }
 
@@ -103,10 +117,10 @@ impl Workspace {
     }
 
     /// Undo a confirmation (`undo`: proposed again) or remove the relation for good (`undo` false).
-    pub(crate) fn graph_take_back(&mut self, edge: &EdgeId, undo: bool, cx: &mut Context<Self>) -> Result<(), ActionError> {
+    pub(crate) fn graph_take_back(&mut self, edge: &EdgeId, undo: bool, window: &gpui::Window, cx: &mut Context<Self>) -> Result<(), ActionError> {
         self.graph_settle(cx)?;
         self.graph.update(cx, |g, cx| g.take_back(edge, undo, cx))?;
-        self.refresh_external(None, cx);
+        self.refresh_external(Some(window.window_handle().window_id()), cx);
         Ok(())
     }
 

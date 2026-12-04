@@ -17,6 +17,8 @@ use gpui::{prelude::FluentBuilder, *};
 
 const SLASH_W: f32 = 312.;
 const SLASH_MAX_H: f32 = 470.;
+/// The phone's docked list (design/mockup-mobile.html, phone-slash).
+const PHONE_SLASH_H: f32 = 226.;
 pub(super) const MENU_W: f32 = crate::design::menu_w::MD;
 /// Table handle: 44.5 left of the grid, centred on the column-dot row 16.5 above it.
 const TABLE_HANDLE_DX: f32 = 44.5;
@@ -481,12 +483,22 @@ impl Editor {
                 e.run_slash(kind, window, cx);
             })
         };
+        // Touch density (design/mockup-mobile.html): the phone docks the list over the keyboard
+        // toolbar, tablets open a 340 px popover with 44 px rows; both show 30 px tiles.
+        let env = crate::delu_mobile::env(cx);
+        let touch = env.layout != crate::delu_mobile::Layout::Wide && self.slash.is_some();
+        let phone = touch && env.layout == crate::delu_mobile::Layout::Compact;
+        let (slash_w, row_h, tile_w, tile_h, label_px, md_px, sec_px) = if touch { (if phone { env.size.0 } else { 340. }, 44., 30., 30., 15.5, 12.5, 13.) } else { (SLASH_W, 32., 24., 22., 13.5, 11.5, 12.) };
+        // the bottom of what the menu may use: over the keyboard toolbar on touch layouts
+        let vh_full = f32::from(window.viewport_size().height);
+        let limit = if touch { env.size.1 - env.keyboard.max(env.safe.bottom) - if env.keyboard > 0. { crate::delu_mobile::toolbar::HEIGHT } else { 0. } } else { vh_full };
+        let max_h = if phone { PHONE_SLASH_H } else if touch { (limit - f32::from(anchor_bottom.y) - 8. - 56.).clamp(180., 520.) } else { SLASH_MAX_H };
         let lane = self.slash_bar.room(PAD);
         // design/mockup.html .menu: 312 wide, 6 padding, 13.5 text, rows 32 high.
         let mut list = self.slash_bar.make_room(div()
             .id("slash-list")
-            .w(px(SLASH_W - 2.))
-            .max_h(px(SLASH_MAX_H))
+            .w(px(slash_w - 2.))
+            .max_h(px(max_h))
             .overflow_y_scroll()
             .track_scroll(&self.slash_scroll)
             .p(px(6.))
@@ -499,16 +511,16 @@ impl Editor {
             if row.section != last {
                 last = row.section;
                 let title = ["Basic", "Rich"][row.section];
-                list = list.child(div().flex_none().px(px(8.)).pt(px(8.)).pb(px(4.)).text_size(px(12.)).line_height(px(16.8)).font_weight(FontWeight(650.)).text_color(ink(Token::Ink3)).child(title));
+                list = list.child(div().flex_none().px(px(8.)).pt(px(if phone { 4. } else if touch { 10. } else { 8. })).pb(px(4.)).text_size(px(sec_px)).line_height(px(16.8)).font_weight(FontWeight(650.)).text_color(ink(Token::Ink3)).child(title));
             }
             let tile = div()
                 .flex_none()
-                .w(px(24.)).h(px(22.))
+                .w(px(tile_w)).h(px(tile_h))
                 .flex().items_center().justify_center()
-                .rounded(px(4.))
+                .rounded(px(if touch { 8. } else { 4. }))
                 .border_1().border_color(ink(Token::Rule))
                 .bg(ink(Token::Paper))
-                .text_size(px(11.)).font_weight(FontWeight(750.)).text_color(ink(Token::Ink2));
+                .text_size(px(if touch { 12.5 } else { 11. })).font_weight(FontWeight(750.)).text_color(ink(Token::Ink2));
             // Shapes the font may not have: drawn, in the tile's ink.
             let shape = |w: f32, fill: bool| {
                 let b = div().size(px(w)).rounded(px(1.5)).border_1().border_color(ink(Token::Ink2));
@@ -524,15 +536,15 @@ impl Editor {
                 div()
                     .id(("slash", n))
                     .flex_none()
-                    .h(px(32.))
-                    .px(px(8.))
-                    .gap(px(10.))
+                    .h(px(row_h))
+                    .px(px(if touch { 10. } else { 8. }))
+                    .gap(px(if touch { 11. } else { 10. }))
                     .flex().items_center()
-                    .rounded(px(6.))
+                    .rounded(px(if touch { 8. } else { 6. }))
                     .when(n == selected, |d| d.bg(ink(Token::Paper3)))
-                    .child(div().flex_none().w(px(26.)).child(tile))
-                    .child(div().flex_1().text_size(px(13.5)).font_weight(FontWeight(400.)).text_color(ink(Token::Ink)).child(row.label))
-                    .child(div().font_family(crate::theme::MONO_FONT).font_weight(FontWeight(400.)).text_size(px(11.5)).text_color(ink(Token::Ink3)).child(row.md))
+                    .child(div().flex_none().w(px(if touch { tile_w } else { 26. })).child(tile))
+                    .child(div().flex_1().text_size(px(label_px)).font_weight(FontWeight(400.)).text_color(ink(Token::Ink)).child(row.label))
+                    .child(div().font_family(crate::theme::MONO_FONT).font_weight(FontWeight(400.)).text_size(px(md_px)).text_color(ink(Token::Ink3)).child(row.md))
                     .on_mouse_move(hover_sel(n))
                     .on_mouse_down(MouseButton::Left, run(kind)),
             );
@@ -540,9 +552,9 @@ impl Editor {
         if results.is_empty() {
             list = list.child(div().flex_none().h(px(40.)).px(px(8.)).flex().items_center().text_size(px(13.5)).text_color(ink(Token::Ink3)).child("No block matches"));
         }
-        let content_h = 32. * results.len() as f32 + 2. * 28.8 + 12.;
-        let view_h = content_h.min(SLASH_MAX_H) + 52.;
-        let vh = f32::from(window.viewport_size().height);
+        let content_h = row_h * results.len() as f32 + 2. * 28.8 + 12.;
+        let view_h = content_h.min(max_h) + 52.;
+        let vh = limit;
         let thumb = self.slash_bar.render(&self.slash_scroll);
         let footer = div()
             .flex_none()
@@ -554,20 +566,25 @@ impl Editor {
         let menu = div()
             .id("slash-menu")
             .relative()
-            .w(px(SLASH_W + lane))
+            .w(px(slash_w + lane))
             .overflow_hidden()
-            .rounded(px(10.))
-            .border_1().border_color(ink(Token::Rule2))
+            .when(!phone, |d| d.rounded(px(10.)).border_1().border_color(ink(Token::Rule2)).shadow(crate::delu_palette::pop_shadow()))
+            .when(phone, |d| d.border_t_1().border_color(ink(Token::Rule2)))
             .bg(ink(Token::Raised))
-            .shadow(crate::delu_palette::pop_shadow())
             .font_family(crate::theme::UI_FONT)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
             .child(list)
             .child(thumb)
-            .child(footer);
+            .when(!phone, |d| d.child(footer.text_size(px(if touch { 13. } else { 12. }))));
         let el = div().relative().child(menu);
-        out.push(if let Some(p) = beside {
+        out.push(if phone {
+            // docked: its bottom edge on the top of the keyboard toolbar (or the home indicator)
+            let top = env.size.1 - env.keyboard.max(env.safe.bottom) - if env.keyboard > 0. { crate::delu_mobile::toolbar::HEIGHT } else { 0. } - PHONE_SLASH_H - 1.;
+            div().absolute().top_0().left_0()
+                .child(deferred(anchored().position_mode(AnchoredPositionMode::Local).position(self.rel(point(px(0.), px(top)))).anchor(Anchor::TopLeft).child(el)).with_priority(1))
+                .into_any_element()
+        } else if let Some(p) = beside {
             // The panel's padding lines up with the row's top, inside the window; right next to the
             // block menu, or on its left when the right has no room.
             let top = (f32::from(p.y) - PAD).min(vh - 8. - view_h).max(8.);

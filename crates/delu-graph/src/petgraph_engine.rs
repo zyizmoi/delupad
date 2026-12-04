@@ -443,7 +443,8 @@ impl GraphEngine for PetGraphEngine {
             } else {
                 q.types.contains(&e.ty)
             };
-            let direct = q.skip_direct && ((e.from == from && e.to == to) || (e.from == to && e.to == from));
+            let direct =
+                q.skip_direct && ((e.from == from && e.to == to) || (e.from == to && e.to == from));
             type_ok && !direct && self.passes(e, q.as_of, false)
         };
         let cost = |e: &Edge| 1.0 / e.weight.get().max(0.05);
