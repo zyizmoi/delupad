@@ -11,7 +11,7 @@ use gpui::App;
 use std::borrow::Cow;
 
 /// Font files under `assets/`, in the order they are registered.
-const FILES: [&str; 14] = [
+const FILES: [&str; 15] = [
     "fonts/delu/BricolageGrotesque-Regular.ttf",
     "fonts/delu/BricolageGrotesque-Medium.ttf",
     "fonts/delu/BricolageGrotesque-SemiBold.ttf",
@@ -27,6 +27,8 @@ const FILES: [&str; 14] = [
     "fonts/delu/Newsreader-W370.ttf",
     "fonts/delu/GeistMono-Regular.ttf",
     "fonts/delu/GeistMono-Medium.ttf",
+    // ⌘ ⌥ ⌃ ⇧ ↩ ⎋ ⌫ ⌦ ⇥ and the arrows, which none of the faces above carries (3 KB, cut from Inter).
+    "fonts/delu/DeluSymbols.ttf",
 ];
 
 /// The embedded font files that are present (all of them in a normal build).
@@ -55,9 +57,50 @@ mod tests {
         }
     }
 
+    /// Every key-cap glyph the shortcut hints draw must be in a bundled face: the web build
+    /// has no system fonts to fall back on, so a missing one shows as a box.
+    #[test]
+    fn every_shortcut_glyph_is_in_a_bundled_font() {
+        let mut glyphs: Vec<char> = "⌘⌥⌃⇧↩↵⎋⌫⌦⇥←↑→↓".chars().collect();
+        if crate::shortcuts::mac() {
+            let all = crate::shortcuts::strokes("cmd-alt-ctrl-shift-enter");
+            assert!(all[0].iter().any(|k| k == "⌘"), "{all:?}");
+            for key in [
+                "backspace",
+                "delete",
+                "tab",
+                "up",
+                "down",
+                "left",
+                "right",
+                "escape",
+            ] {
+                for stroke in crate::shortcuts::strokes(&format!("cmd-{key}")) {
+                    glyphs.extend(stroke.iter().flat_map(|k| k.chars()));
+                }
+            }
+            glyphs.extend(all.iter().flatten().flat_map(|k| k.chars()));
+        }
+        let faces: Vec<ttf_parser::Face> = embedded()
+            .filter_map(|b| ttf_parser::Face::parse(b, 0).ok())
+            .collect();
+        for c in glyphs.into_iter().filter(|c| !c.is_ascii()) {
+            assert!(
+                faces.iter().any(|f| f.glyph_index(c).is_some()),
+                "U+{:04X} {c} is in no bundled font",
+                c as u32
+            );
+        }
+    }
+
     #[test]
     fn licences_ship_with_the_fonts() {
-        for name in ["OFL-Bricolage.txt", "OFL-Newsreader.txt", "OFL-Geist.txt"] {
+        for name in [
+            "OFL-Bricolage.txt",
+            "OFL-Newsreader.txt",
+            "OFL-Geist.txt",
+            "OFL-Inter.txt",
+        ] {
             let text = crate::assets::get(&format!("fonts/delu/{name}")).expect(name);
             assert!(
                 std::str::from_utf8(text).is_ok_and(|t| t.contains("SIL OPEN FONT LICENSE")),
