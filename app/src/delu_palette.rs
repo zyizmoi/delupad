@@ -560,8 +560,12 @@ impl Workspace {
             }))
         });
 
+        use crate::design::motion;
+        // the panel drops 8 px into place (on a phone the full screen rises 16) while the scrim fades in;
+        // the input has the focus from the first frame (design/motion.md, "Palette and search")
+        let palette = if pm.compact() { motion::arrive("palette-arrive", palette).from(0., motion::SHIFT_L) } else { motion::arrive("palette-arrive", palette).from(0., -motion::SHIFT_M).over(motion::SHORT) };
         Some(
-            deferred(
+            deferred(motion::arrive("palette-mask-arrive",
                 div()
                     .id("search-mask")
                     .absolute()
@@ -579,7 +583,7 @@ impl Workspace {
                     )
                     .child(palette)
                     .children(chips),
-            )
+            ).over(motion::SHORT))
             .with_priority(3)
             .into_any_element(),
         )
