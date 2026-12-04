@@ -443,7 +443,8 @@ impl Workspace {
         let _ = notes;
         div().relative().flex_1().bg(c(Token::Paper)).flex().justify_center().pt(px(300.)).child(
             div().w(px(360.)).flex().flex_col().items_center().text_center().gap(px(6.)).text_color(c(Token::Ink2)).text_size(px(14.))
-                .child(div().size(px(44.)).mb(px(8.)).flex().items_center().justify_center().rounded(px(10.)).bg(c(Token::Paper3)).child(icon("dl-glasses", 22., c(Token::Ink2))))
+                // the icon tile pops in as the block arrives (design/motion.md, "Onboarding and empty states")
+                .child(crate::design::motion::arrive("gx-empty-tile", div().size(px(44.)).mb(px(8.)).flex().items_center().justify_center().rounded(px(10.)).bg(c(Token::Paper3)).child(icon("dl-glasses", 22., c(Token::Ink2)))).from(0., crate::design::motion::SHIFT_M).pop())
                 .child(div().text_size(px(19.)).font_weight(FontWeight(700.)).text_color(c(Token::Ink)).child("Nothing to draw yet"))
                 .child("Write a few notes and link them with [[. The graph fills in as you go."),
         ).into_any_element()
