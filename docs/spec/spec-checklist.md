@@ -113,7 +113,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | LIB-10 | Back / forward navigation history | BRIEF §1 (writing app) | Desktop, Web | done-unverified | apps/delu-pad/src/nav_history.rs inherited. |
 | LIB-11 | Fork cut down to Markdown only (no databases, boards, `.xml` notes) | BRIEF §3.1 bullet 2 | All | partial | apps/delu-pad/src/delu.rs flags hide creation; board/, table/, feishu_theme.rs, siyuan.rs, datatable code still compiled and shipped (wasm 25.9 MB). |
 | LIB-12 | English only at launch | BRIEF §10 | All | partial | Eight extra locale tables in apps/delu-pad/src/l10n/ and Chinese source strings remain compiled; user-visible default English. |
-| LIB-13 | Rebrand: no "Quiet" in UI, default folder "Delu Notes", bundle id | BRIEF §10 | All | partial | Done per docs/architecture/DELU.md. Still Quiet: `quiet` CLI and `.quiet/` data folder, settings "Agent" page (see SET-12), GUIDE URL to s1dashu/quiet-md. |
+| LIB-13 | Rebrand: no "Quiet" in UI, default folder "Delu Notes", bundle id | BRIEF §10 | All | partial | Done per docs/architecture/fork-history.md. Still Quiet: `quiet` CLI and `.quiet/` data folder, settings "Agent" page (see SET-12), GUIDE URL to s1dashu/quiet-md. |
 | LIB-14 | Command palette (⌘K) is the primary jump surface | BRIEF §7, mockup Palette | All | missing | See KB-01. parity.md lists the palette as "built"; no such surface exists (Cmd+K is Link). |
 
 ## 3. Annotations
@@ -165,7 +165,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | RD-07 | Gate: not on battery (default) and not in low-power mode | BRIEF §5.2, §9 | Desktop | done-verified | Real sensors in `apps/delu-pad/src/delu_reader/env.rs` (starship-battery, `pmset`/`powerprofilesctl`, web Battery API). Unknown reads as allowed and the settings page says so. Same bridge test. |
 | RD-08 | Gate: ≥90 s since last run; ≤12 runs per hour | BRIEF §5.2 | All | done-verified | engine tests `gate_cooldown_is_90_seconds`, `gate_hourly_cap` |
 | RD-09 | Gate: daily dollar cap | BRIEF §5.2 | All | done-verified | `Spend` in `runtime.rs` prices usage with `PriceTable`, persists the day's total, and holds automatic runs at the cap; Check me bypasses. Stepper in settings (default $1.00). |
-| RD-10 | At most 1 note per paragraph and 3 per run | BRIEF §5.4 | All | partial | Defaults in ReaderSettings (3 / 1), tested. App bridge allows 6 per run for the mock (docs/architecture/DELU.md). |
+| RD-10 | At most 1 note per paragraph and 3 per run | BRIEF §5.4 | All | partial | Defaults in ReaderSettings (3 / 1), tested. App bridge allows 6 per run for the mock (docs/architecture/APP.md). |
 | RD-11 | "Nothing to flag" is normal and shows nothing | BRIEF §5.4 | All | done-verified | schema `nothing_to_flag`; delu-ai integration tests |
 | RD-12 | Automatic runs keep medium/high confidence only; low only when asked | BRIEF §5.4 | All | done-verified | `min_confidence_auto`; postprocess tests |
 | RD-13 | Dedupe by kind + quote + block | BRIEF §5.4 | All | done-verified | loop test `reading_the_same_text_twice_does_not_stack_notes_on_one_quote` |
@@ -245,12 +245,12 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | SET-08 | When it reads: After each paragraph / Every 5 minutes / Only when I ask, with "never while mid-sentence" note | mockup Settings | All | missing | Core `Mode` exists; no control. |
 | SET-09 | "On battery, read only when I ask" switch; "at most N notes per read" stepper; per-kind switches with underline samples | mockup Settings | All | missing | Core settings exist; no UI. |
 | SET-10 | Reader settings persisted per vault or app | mockup Settings | All | missing | No persistence of ReaderSettings. |
-| SET-11 | Appearance: follow system, force light or dark | design-notes, docs/architecture/DELU.md | All | done-verified | Settings > Appearance; web-theme-dark.png, web-theme-home-dark.png |
+| SET-11 | Appearance: follow system, force light or dark | design-notes, docs/architecture/APP.md | All | done-verified | Settings > Appearance; web-theme-dark.png, web-theme-home-dark.png |
 | SET-12 | Remove Quiet "Agent" settings page (lets agents read and write the library, points at s1dashu/quiet-md) | BRIEF §1 promise 3, §10 | Desktop | missing | apps/delu-pad/src/agent_connect.rs and Page::Agents still ship. |
 | SET-13 | Shortcut remapping; every command shows its key | BRIEF §7 | Desktop, Web | partial | Quiet shortcuts page exists; no palette to show keys in. |
 | SET-14 | Vault and files page: folder path, rebuild index, conflict copies | mockup Settings, BRIEF §4.4 | Desktop, Web | partial | Quiet "Documents" page plus the new Sync and Earlier-note search sections; conflict list via the banner and merge view. No "rebuild index". |
 | SET-15 | Cmd+, opens settings | BRIEF §7 | All | done-unverified | Bound in app.rs. |
-| SET-16 | No telemetry, no update check, no startup network | BRIEF §10 | All | partial | `usage::on()` returns false; `update::NETWORK_ENABLED = false` (docs/architecture/DELU.md). Dead telemetry and updater code with quiet.md URLs still compiled. |
+| SET-16 | No telemetry, no update check, no startup network | BRIEF §10 | All | partial | `usage::on()` returns false; `update::NETWORK_ENABLED = false` (docs/architecture/APP.md). Dead telemetry and updater code with quiet.md URLs still compiled. |
 
 ## 7. Themes and visual
 
@@ -260,7 +260,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | TH-02 | Five annotation hue triples (line, tint, ink), light and dark | design-notes §3 | All | done-verified | kinds.rs constants equal the table (checked by reading). |
 | TH-03 | Bundled fonts: Bricolage 500/650/750, Newsreader 400/400i/600, Geist Mono 400/500, Latin subset, system fallback | BRIEF §9, design-notes §2 | All | done-verified | apps/delu-pad/src/delu_fonts.rs, assets/fonts/delu; web-theme-note.png |
 | TH-04 | Roles: serif = writer, sans = app and AI, mono = files; AI never serif | BRIEF §6 rule 1 | All | done-unverified | Margin uses UI font; writer reply in prose face. No test. |
-| TH-05 | Scale: 20 px prose at 1.55, 620 measure, 13 UI, 13.5 margin, 24 H2, 38 title | design-notes §2 | Desktop, Web | done-unverified | Theme CSS sets 20/31 and 620 (docs/architecture/DELU.md). Other sizes unaudited. |
+| TH-05 | Scale: 20 px prose at 1.55, 620 measure, 13 UI, 13.5 margin, 24 H2, 38 title | design-notes §2 | Desktop, Web | done-unverified | Theme CSS sets 20/31 and 620 (docs/architecture/APP.md). Other sizes unaudited. |
 | TH-06 | Headings roman, tracking −0.02 to −0.03 em; old-style figures in prose, tabular in mono; dark prose weight 370 | design-notes §2 | All | missing | Not found; only static 400 instances are bundled. |
 | TH-07 | 4 pt spacing scale; radii 4/6/10/14/22; two elevations, one shadow recipe | design-notes §4 | All | partial | Design system in apps/delu-pad/src/design/*; not audited against the scale. |
 | TH-08 | All surfaces opaque; no blur, gradient or glow | BRIEF §9, design-notes §3 | All | done-verified | commits 42e0d8dd (Windows), 70018f95 (macOS) |
@@ -273,7 +273,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | TH-15 | Nothing animates at rest; caret blink stops after a few seconds idle and when window inactive | BRIEF §9 | Desktop, Web | partial | Needs an idle repaint profile (see PERF-04). |
 | TH-16 | Dashed, dotted, double underlines via custom paint (solid + wavy native) | BRIEF §9 | Desktop, Web | done-verified | marks.rs paints all five as quads |
 | TH-17 | Highlight / tint quads with 3 px radius, no blend modes | BRIEF §9 | Desktop, Web | done-verified | marks.rs active tint `corner_radii(px(3.))` |
-| TH-18 | Appearance of "Delu" doc theme is the default document theme | docs/architecture/DELU.md | All | done-verified | assets/themes, web-theme-*.png |
+| TH-18 | Appearance of "Delu" doc theme is the default document theme | docs/architecture/APP.md | All | done-verified | assets/themes, web-theme-*.png |
 | TH-19 | Screen parity: Desktop writing, light | mockup Desktop writing, design/desktop-main.png | Desktop, Web | partial | web-reader-margin-light.png exists; no side-by-side audit against the mockup (sidebar content, top bar, status bar differ). |
 | TH-20 | Screen parity: Desktop writing, dark | mockup Dark, design/dark.png | Desktop, Web | partial | web-reader-margin-dark.png, web-theme-home-dark.png; no audit. |
 | TH-21 | Screen parity: Command palette | mockup Palette, design/desktop-palette.png | All | missing | Screen does not exist. |
@@ -281,7 +281,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | TH-23 | Screen parity: Settings, Delu | mockup Settings, design/settings.png | All | missing | Screen does not exist. |
 | TH-24 | Screen parity: Focus mode | design/focus.png | All | partial | Quiet focus mode differs from the spec (AN-24). |
 | TH-25 | Repeatable visual check: screenshots of every screen vs the mockup, light and dark, via Orca | CLAUDE.md | Web | missing | Only ad hoc screenshots in docs/screenshots. |
-| TH-26 | Web ships Inter and JetBrains Mono as well (board font substitute) | docs/architecture/DELU.md | Web | partial | Extra download for a feature that is off; remove with the board code. |
+| TH-26 | Web ships Inter and JetBrains Mono as well (board font substitute) | docs/architecture/APP.md | Web | partial | Extra download for a feature that is off; remove with the board code. |
 
 ## 8. Keyboard model and command palette
 
@@ -346,7 +346,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | PERF-03 | Typing latency, 10k-word note: < 8 ms per frame | BRIEF §7 | Desktop, Web | deferred | Native deferred; web could be measured via Orca (not done). |
 | PERF-04 | Idle CPU 0 % (no redraw loop) after 30 s | BRIEF §7, §3.1 | Desktop, Web | partial | Reader polls every 2 s (RD-32). Needs a profile of an idle window on web. |
 | PERF-05 | Download < 30 MB (desktop) | BRIEF §7 | Desktop | missing | No release binary measured; Quiet reported 18 MB before our additions. |
-| PERF-06 | Web download 9–16 MB compressed | BRIEF §3.3 | Web | partial | wasm is 25.9 MB after wasm-opt (docs/architecture/DELU.md); compressed size not recorded; dead board/table/l10n code inflates it. |
+| PERF-06 | Web download 9–16 MB compressed | BRIEF §3.3 | Web | partial | wasm is 25.9 MB after wasm-opt (docs/architecture/APP.md); compressed size not recorded; dead board/table/l10n code inflates it. |
 | PERF-07 | AI calls while idle: 0 | BRIEF §7 | All | done-verified | Engine only plans runs from dirty blocks; delu-ai tests (no plan with no edits) |
 | PERF-08 | Index lazily; re-parse only files whose hash changed | BRIEF §7 | All | partial | delu-core index.rs hashing not confirmed; app mirror caps at 300 notes / 200 KB each. |
 | PERF-09 | Virtualise blocks; margin notes laid out only for visible blocks; anchors resolved lazily | BRIEF §9 | Desktop, Web | partial | Quiet editor virtualises; margin lays out all cards (margin.rs). |
@@ -370,7 +370,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | SEC-08 | Doc tests on all public items; missing_docs warned | CLAUDE.md | All | done-verified | `cargo test --workspace` run on this branch: 435 passed, 0 failed (unit + integration + 56 doc tests) |
 | SEC-09 | MIT licence; Quiet MIT notice retained; OFL fonts credited | BRIEF §10 | All | done-verified | LICENSE-UPSTREAM, THIRD_PARTY.md, fonts/delu OFL texts |
 | SEC-10 | Dependencies pinned (exact before 1.0), default-features off | CLAUDE.md, BRIEF §3.2 | All | partial | Workspace uses major-version ranges; GPUI vendored. Brief asks exact pins. |
-| SEC-11 | Signed and notarised macOS dmg | BRIEF §3.2 packaging | macOS | missing | scripts/release.sh referenced in DELU.md; no signing set-up checked. |
+| SEC-11 | Signed and notarised macOS dmg | BRIEF §3.2 packaging | macOS | missing | scripts/release.sh referenced in CONTRIBUTING.md; no signing set-up checked. |
 | SEC-12 | Windows installer/MSIX + winget; Linux AppImage + Flatpak; Android APK | BRIEF §3.2 packaging | Windows, Linux, Android | deferred | Cannot be exercised without those systems. |
 
 ## 13. Web-specific
@@ -381,15 +381,15 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | WEB-02 | Build: cargo → wasm-bindgen (pinned) → wasm-opt -Oz; dev script serves locally | BRIEF §3.3 | Web | done-verified | scripts/web-build.sh, web-dev.sh (default port 8791, not 8787) |
 | WEB-03 | Repaint only when something changes | BRIEF §3.3 | Web | done-unverified | GPUI default; not profiled. |
 | WEB-04 | Hidden textarea bridge for typing and IME; fonts shipped | BRIEF §3.3 | Web | done-unverified | gpui_web; typing works in screenshots; IME not checked. |
-| WEB-05 | Bundled Delu library opens by default (welcome note, essay, ideas) | docs/architecture/DELU.md | Web | done-verified | platforms/web/delu-library; web-delu-home.png |
+| WEB-05 | Bundled Delu library opens by default (welcome note, essay, ideas) | docs/architecture/APP.md | Web | done-verified | platforms/web/delu-library; web-delu-home.png |
 | WEB-06 | Zip import/export for browsers without folder access | BRIEF §3.3 | Web | missing | Not found. |
 | WEB-07 | Warn that Safari may evict stored data; offer export | BRIEF §3.3, §9 | Web | missing | Not started. |
 | WEB-08 | Search index rebuilt in memory on load; no SQLite | BRIEF §3.3 | Web | done-unverified | Matches design; load time unmeasured. |
 | WEB-09 | `delu-ports` Vault adapter over OPFS / File System Access | BRIEF §3.3 table | Web | partial | App uses Quiet `delu_doc::vfs` plus a `MemoryVault` mirror for the reader; no delu-ports web adapter. |
 | WEB-10 | Browser `fetch` HttpClient and AI calls from the page | BRIEF §3.3 | Web | missing | See AI-19. |
 | WEB-11 | Browser limits accepted and documented: one canvas for screen readers, no spellcheck, big download | BRIEF §3.3, §9 | Web | done-unverified | Stated in the brief; app welcome note wording checked (commit 1216f42e). |
-| WEB-12 | Orca browser is the only visual check; macOS build-only | CLAUDE.md | Web | done-verified | docs/screenshots from Orca; docs/architecture/DELU.md |
-| WEB-13 | Web debug API `window.__delu` not shipped to production | docs/architecture/DELU.md | Web | partial | Compiled for all wasm builds; not in the spec, should be gated behind a flag. |
+| WEB-12 | Orca browser is the only visual check; macOS build-only | CLAUDE.md | Web | done-verified | docs/screenshots from Orca; docs/architecture/APP.md |
+| WEB-13 | Web debug API `window.__delu` not shipped to production | docs/architecture/APP.md | Web | partial | Compiled for all wasm builds; not in the spec, should be gated behind a flag. |
 
 ## 14. Docs and process
 

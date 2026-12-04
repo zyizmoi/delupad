@@ -39,11 +39,11 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 
 | Metric | Budget | Status | Source or baseline |
 |---|---|---|---|
-| Idle memory, 5k notes, one window | < 150 MB | stated | BRIEF §3.1 and §7. The fork measured 148.9 MB with 2,001 notes (physical footprint, `docs/performance/idle-497.md`): at the limit, no headroom |
+| Idle memory, 5k notes, one window | < 150 MB | stated | BRIEF §3.1 and §7. The fork measured 148.9 MB with 2,001 notes (physical footprint, `docs/architecture/fork-history.md`): at the limit, no headroom |
 | Memory, 50k notes | < 300 MB | stated | BRIEF §7. Graph at 20k notes: petgraph +32 MB native, +22.6 MB wasm; relate +440 MB, rejected for this reason |
 | Vector table, 50k chunks | about 13 MB | stated | BRIEF §3 stack table, flat int8 table |
 | Web download (folder and first load) | <= 35 MB (guardrail) | measured | BRIEF §7 said under 30 MB; the owner relaxed it on 4 Dec 2026 to a guardrail against dramatic growth. Measured 4 Dec 2026: 30.7 MB folder, 28.3 MB first load. Gate: `size-gate-web` in `cicd/ci.yaml` and `size-gate` in `cicd/release-web.yaml` (`scripts/size-gate.py web`) fail the build over the budget |
-| Web wasm | <= 30 MB (guardrail; 26.2 MB measured) | measured | 26,177,032 bytes after `wasm-opt -Oz` on 4 Dec 2026 (was 24.1 MB in `docs/architecture/DELU.md`; the graph runtime, phone shell, versioning and logo added about 2 MB, with no single accidental cause). Same gate |
+| Web wasm | <= 30 MB (guardrail; 26.2 MB measured) | measured | 26,177,032 bytes after `wasm-opt -Oz` on 4 Dec 2026 (was 24.1 MB in `docs/architecture/APP.md`; the graph runtime, phone shell, versioning and logo added about 2 MB, with no single accidental cause). Same gate |
 | Compressed web download | 9 to 16 MB | stated | BRIEF §3.3. Measured 9.3 MB brotli for the folder. Same gate checks the 16 MB ceiling |
 | Desktop installer (.dmg) | < 30 MB | proposed | Same ceiling as web; Quiet ships 18 MB. Not measured on this tree yet (needs the dist build). Gate: `size-gate-macos` in `cicd/release-native.yaml` (`scripts/size-gate.py macos`), on the .dmg |
 | macOS .app folder | no number yet | proposed | The same gate prints it. Set a budget in `cicd/budgets.json` (`macos.app`) from the first measurement; it holds the `delu` command line tool too |
@@ -83,10 +83,10 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 
 | Metric | Budget | Status | Source or baseline |
 |---|---|---|---|
-| Idle CPU after 30 s, note open | 0 % (no redraw loop); the gate allows 0.3 % at 2,000 notes | stated, measured | BRIEF §3.1 and §7. The fork measured 0.1 to 0.3 % on short and 2,001-note libraries (`idle-497.md`): close, not zero. Gate: `idle` and `report` steps of `cicd/perf.yaml` (`idle.cpu_pct.2k`) |
+| Idle CPU after 30 s, note open | 0 % (no redraw loop); the gate allows 0.3 % at 2,000 notes | stated, measured | BRIEF §3.1 and §7. The fork measured 0.1 to 0.3 % on short and 2,001-note libraries (`fork-history.md`): close, not zero. Gate: `idle` and `report` steps of `cicd/perf.yaml` (`idle.cpu_pct.2k`) |
 | Idle CPU, 15k-note library, one window | < 0.5 % over 60 s | proposed | Fork measured elevated multi-window CPU (up to 20 % in some runs, unexplained): investigate before shipping. Gate: `cicd/perf.yaml` (`idle.cpu_pct.15k`) |
 | Idle CPU, window hidden or minimised | < 0.1 % | proposed | Fork measured 0.1 to 0.2 % (0.20 % on 2,001 notes hidden, so this is over today). Gate: `cicd/perf.yaml` (`idle.cpu_pct.hidden`) |
-| Timers and wake-ups while idle | 0 recurring | proposed | The reader no longer polls: one wake-up is scheduled at `ReaderSession::next_wake` (`delu_reader/glue.rs`). Still recurring today, from the code: the library watcher timer, 500 ms (`delu_sync/native.rs` `TICK`; the sync agent is moving it to file events, see `docs/architecture/DELU.md` "Watcher"); the app loop in `app.rs`, every 2 s (top-folder check, open-file stat, folder shape poll); the reader's 60 s recheck while a gate holds it (`HELD_RECHECK`); the caret blink, 500 ms, only while the editor is focused. Upstream 2 s timers remain in `table/mod.rs`, `local_folders.rs` and `editor/image.rs`. Target: the OS file-event watcher (`delu-native` `VaultWatcher`, debounced) and no loop |
+| Timers and wake-ups while idle | 0 recurring | proposed | The reader no longer polls: one wake-up is scheduled at `ReaderSession::next_wake` (`delu_reader/glue.rs`). Still recurring today, from the code: the library watcher timer, 500 ms (`delu_sync/native.rs` `TICK`; the sync agent is moving it to file events, see `docs/architecture/APP.md` "Watcher"); the app loop in `app.rs`, every 2 s (top-folder check, open-file stat, folder shape poll); the reader's 60 s recheck while a gate holds it (`HELD_RECHECK`); the caret blink, 500 ms, only while the editor is focused. Upstream 2 s timers remain in `table/mod.rs`, `local_folders.rs` and `editor/image.rs`. Target: the OS file-event watcher (`delu-native` `VaultWatcher`, debounced) and no loop |
 | Battery drain, 30 min idle with a note open | recorded, then proposed: no worse than a minimised GPUI window plus 1 % | stated / proposed | BRIEF §3.1 marks it "Recorded". No number exists |
 | AI calls while idle | 0 | stated | BRIEF §7 |
 | Automatic AI runs on battery or in low-power mode | off by default | stated | BRIEF §5.2 gates |
@@ -98,7 +98,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 
 - Idle CPU and hidden-window CPU: `cicd/perf.yaml`, which runs `tools/perf/idle_probe.py` (macOS only) and writes `perf-results/<run>/report.json` plus a diff against the last run. There is no hosted Mac runner; the gate is the local DAG.
 - Wake-ups: macOS `sample` or Instruments (Energy Log, Timer Profiler) for 60 s at idle. Manual. Proposed: a scripted check that counts wake-ups per second.
-- Polling cost: the `add_folder_bench` example, as in `idle-497.md`. Manual.
+- Polling cost: the `add_folder_bench` example, as in `fork-history.md`. Manual.
 - Battery drain: 30 min idle with a note open, reading the system's battery or `pmset` data. Not yet recorded. Web and Android: not yet measured.
 - Reader gates: unit tests in `crates/delu-reader` and `delu-ai` cover focus, power, the 90 s gap, and the hourly and daily caps. They run in CI.
 
@@ -186,7 +186,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 | Graph draw, 3,000 edges and 2,000 nodes | ≤ 4 ms per frame native, ≤ 8 ms web | stated | idea-visualisation spec §9 |
 | Graph work on the web | 6 ms time slice per frame | stated | same |
 | Graph links, embeds, tags for 5k notes | < 20 ms native, < 80 ms web | stated | same |
-| Fade-in of a margin note | 160 ms | stated | `DELU.md`, `marks::fade` |
+| Fade-in of a margin note | 160 ms | stated | `APP.md`, `marks::fade` |
 | Time from a typed key to the first AI reply | not on the typing path | stated | The reader runs behind a trigger and never blocks input |
 
 **How to measure.**

@@ -1,6 +1,6 @@
 # Memory experiments
 
-Issue #173 reported about 33 MB at startup on Windows and over 400 MB after opening a few sample documents. Another report reproduced the increase simply by opening Home.
+Quiet issue #173 (before the fork) reported about 33 MB at startup on Windows and over 400 MB after opening a few sample documents. Another report reproduced the increase simply by opening Home.
 
 ## Results
 
@@ -140,7 +140,7 @@ Previously `image` decoded the whole PNG before `thumbnail_exact`. A 3000×1600 
 
 ## Large libraries (大库内存)
 
-The idle-CPU work (docs/performance/idle-497.md) left two windows on a folder of 15,000 notes at about 935 MiB. Measured 2026-12-01 on the Mac mini (16 GB, 1× display, devtools builds with `runtime_shaders`) with [flat.txt](../../tools/perf/mem/flat.txt): the 15,000 notes of `gen_library.py --vault 15000` in one folder `Notes/` with the vault's `attachments/`, plus a folder `Other/` of 37 of them. Each run starts from a fresh copy. Total footprint in MB; two runs each, three for v0.1.14:
+The idle-CPU work (docs/architecture/fork-history.md) left two windows on a folder of 15,000 notes at about 935 MiB. Measured 2026-12-01 on the Mac mini (16 GB, 1× display, devtools builds with `runtime_shaders`) with [flat.txt](../../tools/perf/mem/flat.txt): the 15,000 notes of `gen_library.py --vault 15000` in one folder `Notes/` with the vault's `attachments/`, plus a folder `Other/` of 37 of them. Each run starts from a fresh copy. Total footprint in MB; two runs each, three for v0.1.14:
 
 | Step | v0.1.14 | v0.2.0 | main `980dafa5` | Branch |
 |---|---:|---:|---:|---:|

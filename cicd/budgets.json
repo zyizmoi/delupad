@@ -45,7 +45,7 @@
   "idle.cpu_pct.2k": {
     "max": 0.3,
     "status": "measured",
-    "source": "idle-497.md: 0.1 to 0.3 % (stated target is 0 %)",
+    "source": "fork-history.md: 0.1 to 0.3 % (stated target is 0 %)",
     "measured": 0.169
   },
   "idle.cpu_pct.15k": {

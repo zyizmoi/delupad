@@ -107,7 +107,7 @@ Decision (4 Dec 2026): the desktop app uses GPUI, with no web engine. GPUI ships
 
 - All Delu code lives in separate `delu-*` crates. The fork only gets thin hooks: an underline style per text range, a margin column, and editor events.
 - Turn off what we don't need: databases, boards, Feishu `.xml` notes, telemetry. That keeps the binary small and leaves less code to maintain.
-- We own the fork. It was imported once (see [fork-history](../architecture/DELU.md)) and is not merged from upstream; we take a specific upstream fix by hand only when it matters.
+- We own the fork. It was imported once (see [fork-history](../architecture/APP.md)) and is not merged from upstream; we take a specific upstream fix by hand only when it matters.
 - During the spike, also build one block type on B to size the fallback. If the fork can't keep untouched Markdown byte-identical, or its code is too tangled to cut down, switch to B.
 
 **Spike acceptance tests.** A must pass every test with a pass mark. Tests marked "Recorded" are measured but don't decide the pick.
