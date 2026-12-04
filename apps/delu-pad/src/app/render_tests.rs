@@ -124,15 +124,36 @@ fn open_library<'a>(
     cx: &'a mut TestAppContext,
     names: &[&str],
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let files: Vec<(String, String)> = names
+        .iter()
+        .map(|n| {
+            (
+                (*n).to_owned(),
+                format!("# {n}\n\nCities copy the same parking quota.\n"),
+            )
+        })
+        .collect();
+    open_files(cx, &files)
+}
+
+/// [`open_with_note`] over a note of the given Markdown, named Parking.
+fn open_with_text<'a>(
+    cx: &'a mut TestAppContext,
+    text: &str,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    open_files(cx, &[("Parking".to_owned(), text.to_owned())])
+}
+
+/// A window over a temporary library of these notes (name, Markdown), the first one open.
+fn open_files<'a>(
+    cx: &'a mut TestAppContext,
+    files: &[(String, String)],
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     let dir =
         std::env::temp_dir().join(format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&dir).expect("temp library");
-    for name in names {
-        std::fs::write(
-            dir.join(format!("{name}.md")),
-            format!("# {name}\n\nCities copy the same parking quota.\n"),
-        )
-        .expect("note");
+    for (name, text) in files {
+        std::fs::write(dir.join(format!("{name}.md")), text).expect("note");
     }
     cx.update(|cx| {
         crate::input::bind_keys(cx);
@@ -610,4 +631,185 @@ fn back_is_never_greyed_on_a_full_page(cx: &mut TestAppContext) {
         assert_eq!(w.nav_dest(Dir::Back), Some(Place::Default));
         assert_eq!(w.back_name(), "Notes");
     });
+}
+
+/// The editor's text as Markdown, as the reader's mirror gets it.
+fn note_markdown(w: &Workspace, cx: &gpui::App) -> String {
+    w.reader_note(cx).expect("a note is open").1
+}
+
+/// Puts the caret (or the selection) of the open editor on `words` of the body block that holds
+/// them, by the editor's own block ids.
+fn select_words(ws: &Entity<Workspace>, cx: &mut VisualTestContext, words: &str) {
+    use delu_doc::editor::core::{Pos, Selection};
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, cx| {
+            let mut at = None;
+            e.core.doc.for_each_block(|b| {
+                if let Some(i) = b.text.text.find(words) {
+                    at = Some((b.id, i));
+                }
+            });
+            let (id, i) = at.expect("the words are in a block");
+            e.core.sel = Selection {
+                anchor: Pos::new(id, i),
+                head: Pos::new(id, i + words.len()),
+            };
+            cx.notify();
+        });
+    });
+}
+
+/// Backspace at the start of the first paragraph merges it into the title (with that setting
+/// on); Undo brings the text back, and the highlight and the margin note on it with it: the
+/// annotations of a byte-identical text sit where they sat, however the edit got there.
+#[gpui::test]
+fn undo_after_merging_a_paragraph_into_the_title_brings_the_marks_back(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    let (ws, cx) = open_with_text(
+        cx,
+        include_str!(
+            "../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
+        ),
+    );
+    let mut prefs = crate::settings::prefs();
+    prefs.backspace_to_title = true;
+    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    crate::settings::set_prefs_for_test(prefs);
+    draw(cx, &ws, (1360., 900.));
+    // a highlight on some words and a margin note of the author's on others
+    select_words(
+        &ws,
+        cx,
+        "everyone pays for parking whether or not they drive",
+    );
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.reader_highlight(window, cx)));
+    select_words(&ws, cx, "folklore, copied from one city");
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.reader_margin_note(window, cx)));
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("mine", cx));
+        w.reader_note_submit(cx);
+    });
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..60 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+    }
+    cx.run_until_parked();
+    let (before, shape) = ws.read_with(cx, |w, cx| (note_markdown(w, cx), shape_of(w)));
+    let shape_before = shape;
+    assert_eq!(shape.0, 1, "a highlight");
+    assert_eq!(shape.2, 0, "none detached");
+    assert!(
+        shape.1 >= 3,
+        "a note and a Delu card on each paragraph: {shape:?}"
+    );
+    let quotes_before = quotes_of(&ws, cx);
+
+    // the caret at the start of the first paragraph, and the real Backspace
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, _| {
+            let mut first = None;
+            e.core.doc.for_each_block(|b| {
+                first = first.or(Some(b.id));
+            });
+            e.core.sel = Selection::caret(Pos::new(first.expect("a paragraph"), 0));
+        });
+    });
+    cx.update(|window, cx| {
+        let f = ws
+            .read(cx)
+            .editor
+            .as_ref()
+            .expect("editor")
+            .read(cx)
+            .focus
+            .clone();
+        window.focus(&f, cx);
+    });
+    cx.dispatch_action(crate::editor::keymap::Backspace);
+    cx.run_until_parked();
+    let merged = ws.read_with(cx, note_markdown);
+    assert_ne!(
+        merged, before,
+        "Backspace merged the paragraph into the title"
+    );
+
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    assert!(
+        ws.read_with(cx, |w, _| shape_of(w).2) >= 3,
+        "the marks on the merged paragraph wait in the detached list"
+    );
+    // the save ran between the two edits: the file is named after the title, so it was renamed
+    cx.dispatch_action(crate::editor::keymap::Undo);
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    let (after, shape) = ws.read_with(cx, |w, cx| (note_markdown(w, cx), shape_of(w)));
+    assert_eq!(after, before, "Undo brings the text back byte for byte");
+    assert_eq!(
+        shape, shape_before,
+        "and the highlight and the note with it"
+    );
+
+    // Redo and Undo again: the round trip holds
+    cx.dispatch_action(crate::editor::keymap::Redo);
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    cx.dispatch_action(crate::editor::keymap::Undo);
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    let (after, shape) = ws.read_with(cx, |w, cx| (note_markdown(w, cx), shape_of(w)));
+    assert_eq!(after, before);
+    assert_eq!(shape, shape_before, "after Redo and Undo again");
+    assert_eq!(
+        quotes_of(&ws, cx),
+        quotes_before,
+        "every note on the words it was on"
+    );
+}
+
+/// What each annotation of the open note quotes, in a fixed order.
+fn quotes_of(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<(String, String)> {
+    ws.read_with(cx, |w, _| {
+        let path = w.reader.path.clone().expect("a note is open");
+        let mut q: Vec<_> = w
+            .reader
+            .bridge
+            .as_ref()
+            .expect("bridge")
+            .annotations(&path)
+            .into_iter()
+            .map(|a| (a.id.to_string(), a.anchor.exact))
+            .collect();
+        q.sort();
+        q
+    })
+}
+
+/// (highlights drawn, cards in the margin, detached) of the open note.
+fn shape_of(w: &Workspace) -> (usize, usize, usize) {
+    (
+        w.reader.highlights.len(),
+        w.reader.cards.len(),
+        w.reader.detached.len(),
+    )
 }

@@ -131,6 +131,30 @@ struct Seen {
     anchors: Vec<(AnnotationId, usize, usize, State)>,
 }
 
+/// True when the characters `start..end` of `text` are `quote`.
+fn holds(text: &str, start: usize, end: usize, quote: &str) -> bool {
+    end >= start
+        && end - start == quote.chars().count()
+        && text.chars().skip(start).take(end - start).eq(quote.chars())
+}
+
+/// Where `a` really sits in `text`, in characters: the stored span when it holds the quote, else
+/// the quote's occurrence nearest to it. A sidecar written by something that counted from
+/// another start (the body without its frontmatter) has spans that name other words; they must
+/// never be restored as they are, for that would rewrite the quote with what lies there.
+fn on_quote(text: &str, a: &Annotation) -> Option<(usize, usize)> {
+    let (s, e) = (a.anchor.start, a.anchor.end);
+    if holds(text, s, e, &a.anchor.exact) {
+        return Some((s, e));
+    }
+    let len = a.anchor.exact.chars().count();
+    text.match_indices(a.anchor.exact.as_str())
+        .filter(|_| len > 0)
+        .map(|(byte, _)| text[..byte].chars().count())
+        .min_by_key(|at| at.abs_diff(s))
+        .map(|at| (at, at + len))
+}
+
 /// A hash of a text (FNV-1a), the key of [`Seen`].
 fn text_hash(s: &str) -> u64 {
     // fnv() holds the 64-bit hash in a u128
@@ -228,6 +252,17 @@ impl Bridge {
         Ok(true)
     }
 
+    /// The note `from` is now at `to` (its title changed, and the file is named after the title).
+    /// Annotations follow by the note's id; so do the anchors it had at its earlier texts.
+    pub(crate) fn rename(&mut self, from: &str, to: &str) -> Result<(), BridgeError> {
+        let (f, t) = (Self::path(from)?, Self::path(to)?);
+        drive(self.ws.rename_note(&f, &t)).ok_or(BridgeError::NotReady)??;
+        if let Some(ring) = self.history.remove(from) {
+            self.history.insert(to.to_owned(), ring);
+        }
+        Ok(())
+    }
+
     /// The anchors of the note's annotations at its current text (None when there are none).
     fn seen(&self, path: &str, vp: &VaultPath) -> Option<Seen> {
         let text = self.ws.text(vp)?;
@@ -235,7 +270,10 @@ impl Bridge {
             .annotations(path)
             .iter()
             .filter(|a| a.state == State::Open)
-            .map(|a| (a.id.clone(), a.anchor.start, a.anchor.end, a.state))
+            .filter_map(|a| {
+                let (s, e) = on_quote(text, a)?;
+                Some((a.id.clone(), s, e, a.state))
+            })
             .collect();
         (!anchors.is_empty()).then(|| Seen {
             text: text_hash(text),
@@ -251,7 +289,7 @@ impl Bridge {
             .get(path)
             .and_then(|r| r.iter().rev().find(|s| s.text == text_hash(text)))
         {
-            self.restore_from(path, vp, then);
+            self.restore_from(path, vp, text, then);
         }
         self.reattach_by_quote(path, vp, text);
     }
@@ -276,7 +314,7 @@ impl Bridge {
         }
     }
 
-    fn restore_from(&self, path: &str, vp: &VaultPath, then: &Seen) {
+    fn restore_from(&self, path: &str, vp: &VaultPath, text: &str, then: &Seen) {
         let now = self.annotations(path);
         let moved: Vec<_> = then
             .anchors
@@ -285,6 +323,7 @@ impl Bridge {
                 now.iter().find(|a| &a.id == id).is_some_and(|a| {
                     (a.state != State::Open || (a.anchor.start, a.anchor.end) != (*s, *e))
                         && matches!(a.state, State::Open | State::Stale | State::Detached)
+                        && holds(text, *s, *e, &a.anchor.exact)
                 })
             })
             .map(|(id, s, e, _)| (id.clone(), *s, *e))
@@ -945,6 +984,38 @@ mod tests {
             assert_eq!(a.state, State::Open, "{:?}", a.anchor.exact);
             assert!(before.contains(&(a.id.clone(), a.anchor.start, a.anchor.end)));
         }
+    }
+
+    #[test]
+    fn a_sidecar_counted_from_the_body_never_rewrites_a_quote_on_undo() {
+        // the seeded library's sidecars count from after the frontmatter: their spans name
+        // other words in the mirror's text, and restoring them as they are would rewrite the quote
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let md = with_id(ESSAY, "Cars.md");
+        let id = delu_md::frontmatter_get(&md, "id").unwrap();
+        let quote = "nobody has ever shown otherwise";
+        let i = ESSAY.find(quote).unwrap();
+        let event = format!(
+            r#"{{"type":"created","event_id":"e1","at":1,"annotation":{{"id":"01JET5W3CQ8M2K4N6P7R9S0TZA","note_id":"{id}","kind":"contradiction","by":"ai","anchor":{{"exact":"{quote}","prefix":"","suffix":"","start":{i},"end":{}}},"title":"t","body":"b","severity":"medium","state":"open","replies":[],"at":1,"updated_at":1,"model":"m","sources":[]}}}}"#,
+            i + quote.len()
+        );
+        let sidecar = dir.join(".delu/annotations");
+        std::fs::create_dir_all(&sidecar).unwrap();
+        std::fs::write(sidecar.join(format!("{id}.jsonl")), format!("{event}\n")).unwrap();
+        let mut b = Bridge::open(
+            &[("Cars.md".into(), ESSAY.into())],
+            Some(dir.clone()),
+            ReaderSettings::default(),
+        )
+        .unwrap();
+        assert_eq!(b.annotations("Cars.md").len(), 1);
+        let merged = ESSAY.replacen("# Cars\n\nEveryone", "# CarsEveryone", 1);
+        b.sync_note("Cars.md", &merged).unwrap();
+        b.sync_note("Cars.md", ESSAY).unwrap();
+        let now = b.annotations("Cars.md");
+        assert_eq!(now[0].anchor.exact, quote);
+        assert_eq!(now[0].state, State::Open);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
