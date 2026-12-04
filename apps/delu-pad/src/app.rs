@@ -2697,6 +2697,9 @@ impl Workspace {
             .windows()
             .into_iter()
             .filter(|h| Some(h.window_id()) != on_stack)
+            // this view's own window is on the stack whenever a handler of it got here (a click, a
+            // key, filing a voice note): reading it again is GPUI's "window already on the stack"
+            .filter(|h| h.window_id() != self.window.window_id())
             .filter_map(|h| h.downcast::<Workspace>()?.entity(cx).ok())
             .filter(|p| p.entity_id() != cx.entity_id())
             .any(|p| {
@@ -4153,6 +4156,12 @@ impl Workspace {
             // Esc is how it goes).
             .capture_action(
                 cx.listener(|w, _: &crate::editor::keymap::Escape, window, cx| {
+                    // an open popover or menu has Esc before the editor does (Zed's order: the
+                    // action of the focused context runs before any key listener)
+                    if w.voice_key("escape", window, cx) || w.close_cadence_menu(cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
                     // a row's menu (sidebar, folder page, right-click) or the 新建 menu: Esc shuts it first
                     if w.close_list_menus(window, cx) {
                         cx.stop_propagation();
@@ -4167,7 +4176,22 @@ impl Workspace {
                     }
                 }),
             )
+            // ↩ is the editor's action too: the voice card takes it first while it is open
+            .capture_action(
+                cx.listener(|w, _: &crate::editor::keymap::Enter, window, cx| {
+                    if w.voice_key("enter", window, cx) {
+                        cx.stop_propagation();
+                    }
+                }),
+            )
             .capture_key_down(cx.listener(|w, ev: &KeyDownEvent, window, cx| {
+                let k = &ev.keystroke;
+                if !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
+                    && w.voice_key(k.key.as_str(), window, cx)
+                {
+                    cx.stop_propagation();
+                    return;
+                }
                 let undo = ev.keystroke.modifiers.secondary(cx)
                     && matches!(ev.keystroke.key.as_str(), "z" | "y");
                 if w.store.file_task_busy() || (w.file_history.busy && !undo) {

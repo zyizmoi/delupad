@@ -265,33 +265,9 @@ impl Workspace {
                     if k.modifiers.platform || k.modifiers.control || k.modifiers.alt {
                         return;
                     }
-                    // typing in the title or search field: its own keys (Enter and Esc arrive as
-                    // the field's events)
-                    if w.voice_typing(window, cx) {
-                        return;
+                    if w.voice_key(k.key.as_str(), window, cx) {
+                        cx.stop_propagation();
                     }
-                    match k.key.as_str() {
-                        "a" if w.voice.surface == Surface::Card
-                            && w.voice.card.title_state == super::TitleState::Proposed =>
-                        {
-                            w.voice_use_title(cx)
-                        }
-                        "escape" => w.voice_dismiss(cx),
-                        "enter" => match w.voice.surface {
-                            Surface::Card if w.voice.card.selected.is_some() => {
-                                w.voice_put_here(window, cx)
-                            }
-                            Surface::Listening => w.voice_stop(cx),
-                            Surface::Consent => w.voice_consent(true, window, cx),
-                            _ => return,
-                        },
-                        d @ ("1" | "2" | "3") if w.voice.surface == Surface::Card => {
-                            let n: usize = d.parse().unwrap_or(1);
-                            w.voice_pick_row(n - 1, cx);
-                        }
-                        _ => return,
-                    }
-                    cx.stop_propagation();
                 }))
                 .child(card);
         let layer = if touch {
@@ -1183,6 +1159,56 @@ fn live_words(settled: &str, partial: &str) -> gpui::Div {
 }
 
 impl Workspace {
+    /// A key the voice surface answers: Esc, ↩, 1 to 3 and "a". The window's root asks first (also
+    /// when the caret is in the note, where the editor would take Esc, ↩ and digits), so an open
+    /// voice surface always has them. False: not ours.
+    pub(crate) fn voice_key(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.voice.open() || self.voice_typing(window, cx) {
+            return false;
+        }
+        // another text field (the sidebar search, a settings filter) keeps its own keys
+        let ours = window.focused(cx).is_none()
+            || self
+                .voice
+                .scope
+                .as_ref()
+                .is_some_and(|s| s.handle.contains_focused(window, cx))
+            || self
+                .editor
+                .as_ref()
+                .is_some_and(|e| e.read(cx).focus.is_focused(window));
+        if !ours {
+            return false;
+        }
+        match key {
+            "a" if self.voice.surface == Surface::Card
+                && self.voice.card.title_state == super::TitleState::Proposed =>
+            {
+                self.voice_use_title(cx)
+            }
+            "escape" => self.voice_dismiss(cx),
+            "enter" => match self.voice.surface {
+                Surface::Card if self.voice.card.selected.is_some() => {
+                    self.voice_put_here(window, cx)
+                }
+                Surface::Listening => self.voice_stop(cx),
+                Surface::Consent => self.voice_consent(true, window, cx),
+                _ => return false,
+            },
+            d @ ("1" | "2" | "3") if self.voice.surface == Surface::Card => {
+                let n: usize = d.parse().unwrap_or(1);
+                self.voice_pick_row(n - 1, cx);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// The consent sheet's answer.
     pub(crate) fn voice_consent(&mut self, yes: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !yes {
