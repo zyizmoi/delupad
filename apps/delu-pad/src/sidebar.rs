@@ -809,6 +809,8 @@ impl Workspace {
             .mr(px(4.))
             .icon("ellipsis")
             .when(!open, |d| match reveal {
+                // the row the keys are on shows its buttons too
+                _ if self.tree_lit.as_deref() == Some(e.id.as_str()) => d,
                 Some(a) => d.opacity(a),
                 None => d.opacity(0.).group_hover("doc-row", |s| s.opacity(1.)),
             })
@@ -901,7 +903,7 @@ impl Workspace {
             .sized(ButtonSize::Xs)
             .on_wash()
             .relative()
-            .opacity(if open {
+            .opacity(if open || self.tree_lit.as_deref() == Some(e.id.as_str()) {
                 1.
             } else {
                 self.folder_drag.reveal(&e.id)

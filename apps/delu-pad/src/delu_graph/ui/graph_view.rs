@@ -1535,9 +1535,11 @@ impl Workspace {
             }
             if conn > 0 {
                 left.push(format!(
-                    "{} connections \u{b7} {} lines drawn",
+                    "{} connection{} \u{b7} {} line{} drawn",
                     crate::delu_graph::ui::fmt_n(conn),
-                    crate::delu_graph::ui::fmt_n(lines)
+                    if conn == 1 { "" } else { "s" },
+                    crate::delu_graph::ui::fmt_n(lines),
+                    if lines == 1 { "" } else { "s" }
                 ));
             }
         }
