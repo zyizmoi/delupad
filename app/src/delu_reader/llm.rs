@@ -9,7 +9,7 @@ pub(crate) fn client(
     config: &ProviderConfig,
     secrets: SharedSecrets,
 ) -> Result<delu_llm::BoxedClient, ConfigError> {
-    delu_llm::client_for(config, secrets)
+    delu_llm::client_for(config, secrets, &crate::buildinfo::user_agent())
 }
 
 /// A one-off call for the web debug API: stores `key` in a session-only store, sends one request

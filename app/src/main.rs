@@ -25,6 +25,7 @@ static ALLOC: big_alloc::Alloc = big_alloc::Alloc;
 mod shared_store;
 mod quick_note;
 mod assets;
+mod buildinfo;
 mod changelog;
 mod guides;
 mod clipboard;

@@ -26,18 +26,20 @@
 
 mod annotations;
 mod error;
+mod format;
 mod index;
 mod search;
 mod workspace;
 
 pub use annotations::NewAnnotation;
 pub use delu_annot::{
-    Annotation, AnnotationId, Author, BlockId, Confidence, Event, Kind, NoteId, ReplyId, Severity,
-    SourceQuote, State,
+    Access, Annotation, AnnotationId, Author, BlockId, Channel, Confidence, Epoch, Event, Kind,
+    NoteId, ReplyId, Severity, SourceQuote, State, Support,
 };
 pub use delu_md::WikiLink;
 pub use delu_ports::{Clock, IdGen, Vault, VaultPath};
 pub use error::Error;
+pub use format::{stamp_vault, vault_access};
 pub use index::NoteMeta;
 pub use search::SearchHit;
 pub use workspace::{Backlink, Workspace};
