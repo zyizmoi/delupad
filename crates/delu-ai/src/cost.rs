@@ -121,6 +121,10 @@ impl PriceTable {
                 price(100_000, 0, 10_000, 125_000, 125_000),
             ),
             ("gemini-decision-1", price(100_000, 0, 0, 0, 0)),
+            // OpenCode Go tier models (GET /v1/models, 4 Dec 2026). deepseek doubles on weekdays
+            // 01:00-04:00 and 06:00-10:00 UTC; the table keeps the base price.
+            ("deepseek-v4-1-flash", price(150_000, 600_000, 3_000, 0, 0)),
+            ("hy4-flash", price(70_000, 281_000, 3_000, 0, 0)),
         ];
         Self {
             entries: entries

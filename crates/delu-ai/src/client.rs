@@ -236,6 +236,8 @@ pub enum Thinking {
     Medium,
     /// High effort.
     High,
+    /// Extra-high effort (the heavy tier). A provider that has no such level gets its top one.
+    XHigh,
 }
 
 /// A completion request.

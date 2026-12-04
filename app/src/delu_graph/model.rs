@@ -717,8 +717,15 @@ impl GraphModel {
         }
         self.checking = true;
         let runner = if llm.mock { Runner::Mock } else { Runner::Real(llm.client.clone()) };
-        let req = plan.request.clone();
-        let (model, mock) = (llm.model.clone(), llm.mock);
+        let mut req = plan.request.clone();
+        let (mut model, mock) = (llm.model.clone(), llm.mock);
+        // Relation checks run on the light tier where the provider has a tier map (delu_ai::AiTask).
+        if let Some(t) = model.provider.tier_model(delu_ai::AiTask::RelationCheck.default_tier()) {
+            model.model = t.model.to_owned();
+            req.model = model.clone();
+            req.thinking = t.thinking;
+            req.max_output_tokens = req.max_output_tokens.map(|n| n + delu_ai::thinking_headroom(t.thinking));
+        }
         cx.spawn(async move |this, cx| {
             let t0 = web_time::Instant::now();
             #[cfg(not(target_family = "wasm"))]
@@ -735,6 +742,11 @@ impl GraphModel {
         self.checking = false;
         let now = now_ms();
         let name = model.to_string();
+        if !mock {
+            let usage = result.as_ref().map(|r| r.usage).unwrap_or_default();
+            let cost_micro = delu_ai::PriceTable::bundled().price_for(&model.model).map_or(0, |p| p.cost(&usage).0);
+            crate::delu_reader::decide::log_call(crate::delu_reader::decide::Call { at_ms: now, task: "relation_check", model: model.model.clone(), ms, usage, cost_micro, error: result.as_ref().err().map(ToString::to_string) });
+        }
         match result {
             Ok(resp) => {
                 let cost = match (&self.spend, mock) {
