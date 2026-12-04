@@ -12,6 +12,8 @@ use crate::delu_theme::{self as delu, Token};
 
 /// Drawn tile size.
 pub(crate) const TILE: f32 = 26.;
+/// Space between two tiles of one gutter (the mockup's `.gl` gap).
+pub(crate) const GAP: f32 = 6.;
 /// Hit area.
 pub(crate) const HIT: f32 = 48.;
 /// Gutter width on a phone.
@@ -41,11 +43,11 @@ pub(crate) struct GutterItem {
     pub(crate) selected: bool,
 }
 
-/// Pushes glyphs down so that no two tiles overlap (4 px apart), keeping the order of `ys`.
+/// Pushes glyphs down so that no two tiles overlap (6 px apart), keeping the order of `ys`.
 pub(crate) fn stack(ys: &[f32]) -> Vec<f32> {
     let mut out: Vec<f32> = Vec::with_capacity(ys.len());
     for y in ys {
-        let min = out.last().map_or(f32::MIN, |p| p + TILE + 4.);
+        let min = out.last().map_or(f32::MIN, |p| p + TILE + GAP);
         out.push(y.max(min));
     }
     out
@@ -97,7 +99,7 @@ mod tests {
 
     #[test]
     fn stacking_keeps_order_and_clears_overlaps() {
-        assert_eq!(stack(&[0., 10., 100.]), vec![0., 30., 100.]);
+        assert_eq!(stack(&[0., 10., 100.]), vec![0., 32., 100.]);
         assert_eq!(stack(&[]), Vec::<f32>::new());
         assert_eq!(stack(&[50.]), vec![50.]);
     }

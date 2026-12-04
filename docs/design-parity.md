@@ -98,3 +98,17 @@ Same method as above: both images Gaussian-blurred 2.2 px, a pixel counts only i
 | Focus mode (dark) | 19.205 % | 18.647 % (different essay) |
 
 Light desktop with no note selected measures 0.875 % before and 0.877 % after, because the mockup has a note open.
+
+## Mobile (phone 390x844, tablet 820x1180 and 1180x820)
+
+Status: work in progress. The shell is size-class driven and shared with Android; most frames are not yet at the <1% target. Numbers are from `scripts/design-diff.py` (blur 2.2 plus 2 px shift, status bar and home indicator masked) at `?input=touch&safe=...`; "real" is the share of pixels still differing after the filter. Pairs are design | web | diff.
+
+| Frame | Real diff | Pair | Notes |
+|---|---|---|---|
+| phone-writing | 4.7% | web-match-mobile-phone-writing.png | Run with `?lib=delu-phone` (abridged essay). Remaining: caret, title/props offsets by a few px, gutter glyph colours. |
+| phone-library | 28.6% | web-match-mobile-phone-library.png | Structure matches; row subtitles and exact row metrics still differ. |
+| phone card sheet | 18.0% | web-match-mobile-phone-card-sheet.png | Sheet shape and content in place; spacing and tabs differ; compare against the matching design frame still to do. |
+| tablet-portrait-writing | 21.4% | web-match-mobile-tablet-portrait-writing.png | Measured before the in-flow card and gutter fixes; not re-measured. Content differs (full essay). |
+| tablet-landscape-writing | 21.6% | web-match-mobile-tablet-landscape-writing.png | As above. |
+
+Not yet done: the other 36 frames (Argue-back full-height sheet states, palette and search sheets, slash menu shapes, block drag, settings screens, focus mode and dark per size), the desktop re-match, and the before/after memory and wasm-size measurements the constitution asks for.

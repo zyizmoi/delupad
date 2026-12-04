@@ -197,6 +197,7 @@ pub(super) fn visible_with_gaps(list: &[Block], env: Env) -> Vec<(usize, f32)> {
     let mut prev_mb: Option<f32> = None;
     let mut prev_todo = false;
     let mut hide_below: Option<u8> = None;
+    let mut prev_id: Option<u64> = None;
     for (i, b) in list.iter().enumerate() {
         if let Some(level) = hide_below {
             match b.kind {
@@ -217,6 +218,9 @@ pub(super) fn visible_with_gaps(list: &[Block], env: Env) -> Vec<(usize, f32)> {
             (BlockKind::Todo { .. }, false, false) if prev_mb.is_some() => gap.max(20.),
             _ => gap,
         };
+        // a note open in the flow (phones and tablets) takes its room under the block it is about
+        let gap = gap + prev_id.map_or(0., crate::delu_mobile::metrics::inflow_after);
+        prev_id = Some(b.id.0);
         out.push((i, gap));
         prev_mb = Some(mb);
         prev_todo = matches!(b.kind, BlockKind::Todo { .. });
@@ -1338,8 +1342,8 @@ impl Editor {
                     .relative()
                     .when(self.focus_mode && self.core.sel.head.block != TITLE, |d| d.opacity(0.4))
                     .group("doc-header")
-                    .pt(px(if crate::settings::feishu() { 32. } else { 52. }))
-                    .pb(px(if crate::settings::feishu() { 26. } else { 24. }))
+                    .pt(px(crate::delu_mobile::metrics::header_pad().map_or(if crate::settings::feishu() { 32. } else { 52. }, |p| p.0)))
+                    .pb(px(crate::delu_mobile::metrics::header_pad().map_or(if crate::settings::feishu() { 26. } else { 24. }, |p| p.1)))
                     .children(self.header_entries(cx))
                     .child(
                         div()
