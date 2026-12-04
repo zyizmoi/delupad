@@ -1,6 +1,6 @@
-//! `quiet`: the Quiet library from the command line. Each command is one
-//! `Session` operation and its commit; `quiet run` hands the same operations
-//! to a JavaScript script, and `quiet mcp` both to an MCP client. Output is
+//! `delu`: the Delu Pad library from the command line. Each command is one
+//! `Session` operation and its commit; `delu run` hands the same operations
+//! to a JavaScript script, and `delu mcp` both to an MCP client. Output is
 //! compact text, `--json` for JSON; errors go to stderr with a code and a
 //! hint, and the exit status says which kind.
 
@@ -29,8 +29,8 @@ use fail::{R, fail};
 use session::Session;
 
 /// The full guide for agents: the skill's reference in the repository
-/// (skills/quiet-md, installed with `npx skills add`), the one copy.
-pub const GUIDE: &str = include_str!("../../../skills/quiet-md/references/guide.md");
+/// (skills/delu-pad, installed with `npx skills add`), the one copy.
+pub const GUIDE: &str = include_str!("../../../skills/delu-pad/references/guide.md");
 
 /// `read` prints at most this much unless `--max-chars` says otherwise (0: all).
 const READ_CAP: u64 = 40_000;
@@ -45,7 +45,7 @@ const FLAGS: &[&str] = &["force", "json", "dry-run", "section", "no-heading", "r
 
 pub fn parse(raw: Vec<String>) -> R<Args> {
     let a = parse_as(raw.clone(), false)?;
-    // `quiet table …`: `--end FIELD` (a view's end date) takes a value, and `--stats` may
+    // `delu table …`: `--end FIELD` (a view's end date) takes a value, and `--stats` may
     if a.pos.first().map(String::as_str) == Some("table") { parse_as(raw, true) } else { Ok(a) }
 }
 
@@ -80,7 +80,7 @@ impl Args {
     fn has(&self, f: &str) -> bool { self.flags.iter().any(|x| x == f) }
     fn get(&self, k: &str) -> Option<&str> { self.opt.get(k).and_then(|v| v.last()).map(String::as_str) }
     fn all(&self, k: &str) -> &[String] { self.opt.get(k).map_or(&[], Vec::as_slice) }
-    fn nth(&self, i: usize, what: &str) -> R<&str> { self.pos.get(i).map(String::as_str).ok_or_else(|| fail("usage", format!("missing {what}")).hint("`quiet help COMMAND` shows how to call it")) }
+    fn nth(&self, i: usize, what: &str) -> R<&str> { self.pos.get(i).map(String::as_str).ok_or_else(|| fail("usage", format!("missing {what}")).hint("`delu help COMMAND` shows how to call it")) }
 }
 
 /// Standard input, or what an MCP client sent in its place.
@@ -165,7 +165,7 @@ fn csv_arg(a: &Args, input: &mut Input) -> R<Option<String>> {
     }
 }
 
-/// The `quiet table field|view …` and `table new|rename|remove|import` calls.
+/// The `delu table field|view …` and `table new|rename|remove|import` calls.
 fn table_calls(sub: &str, a: &mut Args, input: &mut Input, v: &mut Value) -> R<&'static str> {
     let two = |a: &Args, what: &str| -> R<String> { a.nth(1, what).map(str::to_string) };
     // `field add DOC …`: the second word picks the operation
@@ -173,7 +173,7 @@ fn table_calls(sub: &str, a: &mut Args, input: &mut Input, v: &mut Value) -> R<&
         match a.pos.first().map(String::as_str) {
             Some(x @ ("add" | "change" | "set" | "rename" | "duplicate" | "copy" | "delete" | "rm" | "remove")) => { let x = x.to_string(); a.pos.remove(0); Some(x) }
             _ if sub == "view" => None,
-            _ => return Err(fail("usage", "quiet table field add|change|rename|duplicate|delete DOC …")),
+            _ => return Err(fail("usage", "delu table field add|change|rename|duplicate|delete DOC …")),
         }
     } else { None };
     let a = &*a;
@@ -247,7 +247,7 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
         v["doc"] = json!(a.nth(0, "a document")?);
         v["split"] = json!(true);
         if need_ref { v["need_ref"] = json!(true); }
-        // `quiet delete 周报 风险` as `quiet delete 周报#风险`; `--at` wins.
+        // `delu delete 周报 风险` as `delu delete 周报#风险`; `--at` wins.
         let second = (need_ref || matches!(cmd, "read" | "cat" | "blocks")) && a.pos.len() == 2;
         put(v, "at", a.get("at").map(str::to_string).or(second.then(|| a.pos[1].clone())));
         put(v, "rev", a.get("expect-rev"));
@@ -277,26 +277,26 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
             put(&mut v, "rev", a.get("expect-rev"));
             let op = match what.as_str() {
                 "save" => { put(&mut v, "label", a.get("label")); "version_save" }
-                "label" | "name" => { v["version"] = json!(a.nth(2, "a version (from `quiet history DOC`)")?); put(&mut v, "label", a.pos.get(3).cloned().or(a.get("label").map(str::to_string))); "version_label" }
-                "delete" | "rm" => { if a.pos.len() < 3 { return Err(fail("usage", "quiet history delete DOC VERSION…")); } v["versions"] = json!(a.pos[2..]); "version_delete" }
-                _ => { v["version"] = json!(a.nth(2, "a version (from `quiet history DOC`)")?); put(&mut v, "title", a.pos.get(3).cloned()); "version_copy" }
+                "label" | "name" => { v["version"] = json!(a.nth(2, "a version (from `delu history DOC`)")?); put(&mut v, "label", a.pos.get(3).cloned().or(a.get("label").map(str::to_string))); "version_label" }
+                "delete" | "rm" => { if a.pos.len() < 3 { return Err(fail("usage", "delu history delete DOC VERSION…")); } v["versions"] = json!(a.pos[2..]); "version_delete" }
+                _ => { v["version"] = json!(a.nth(2, "a version (from `delu history DOC`)")?); put(&mut v, "title", a.pos.get(3).cloned()); "version_copy" }
             };
             return Ok((vec![(op.to_string(), v)], true));
         }
         ("history", _) => { with_doc(&mut v, false)?; put(&mut v, "version", a.pos.get(1).cloned()); "history" }
-        ("restore", _) => { with_doc(&mut v, false)?; v["version"] = json!(a.nth(1, "a version (from `quiet history DOC`)")?); "restore" }
+        ("restore", _) => { with_doc(&mut v, false)?; v["version"] = json!(a.nth(1, "a version (from `delu history DOC`)")?); "restore" }
         ("trash", _) => match a.pos.first().map(String::as_str) {
             None | Some("ls" | "list") => "trash_list",
             // 彻底删除 / 清空回收站: for good, so --force.
             Some(w @ ("purge" | "empty" | "delete")) => {
                 let all = w == "empty" || a.has("all");
-                if !all && a.pos.len() < 2 { return Err(fail("usage", "quiet trash purge NAME… --force | quiet trash empty --force")); }
+                if !all && a.pos.len() < 2 { return Err(fail("usage", "delu trash purge NAME… --force | delu trash empty --force")); }
                 let flags = |mut v: Value| { if a.has("force") { v["force"] = json!(true); }
                 if a.has("dry-run") { v["dry_run"] = json!(true); } v };
                 let calls = if all { vec![("trash_purge".to_string(), flags(json!({ "all": true })))] } else { a.pos[1..].iter().map(|n| ("trash_purge".to_string(), flags(json!({ "name": n })))).collect() };
                 return Ok((calls, true));
             }
-            Some(x) => return Err(fail("usage", format!("unknown trash command {x:?}")).hint("quiet trash [purge NAME… | empty] — `quiet rm DOC` moves a document there, `quiet untrash NAME` brings it back")),
+            Some(x) => return Err(fail("usage", format!("unknown trash command {x:?}")).hint("delu trash [purge NAME… | empty] — `delu rm DOC` moves a document there, `delu untrash NAME` brings it back")),
         },
         ("settings", _) => {
             put(&mut v, "folder", a.get("in"));
@@ -312,7 +312,7 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
         }
         ("convert", _) => {
             with_doc(&mut v, false)?;
-            v["to"] = json!(a.get("to").or(a.pos.get(1).map(String::as_str)).ok_or_else(|| fail("usage", "quiet convert DOC --to md|doc"))?);
+            v["to"] = json!(a.get("to").or(a.pos.get(1).map(String::as_str)).ok_or_else(|| fail("usage", "delu convert DOC --to md|doc"))?);
             if a.has("force") { v["force"] = json!(true); }
             if a.has("dry-run") { v["dry_run"] = json!(true); }
             "convert"
@@ -320,24 +320,24 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
         ("tidy-spacing" | "spacing", _) => { with_doc(&mut v, false)?; "tidy_spacing" }
         ("replace-text" | "substitute", _) => {
             with_doc(&mut v, false)?;
-            v["find"] = json!(a.get("find").or(a.pos.get(1).map(String::as_str)).ok_or_else(|| fail("usage", "quiet replace-text DOC FIND WITH [--regex]"))?);
+            v["find"] = json!(a.get("find").or(a.pos.get(1).map(String::as_str)).ok_or_else(|| fail("usage", "delu replace-text DOC FIND WITH [--regex]"))?);
             v["with"] = json!(a.get("with").or(a.pos.get(2).map(String::as_str)).unwrap_or(""));
             if a.has("regex") { v["regex"] = json!(true); }
             "replace_text"
         }
         ("export", _) => {
             with_doc(&mut v, false)?;
-            v["to"] = json!(a.get("to").or(a.get("o")).or(a.pos.get(1).map(String::as_str)).ok_or_else(|| fail("usage", "quiet export DOC --to FILE.md|FILE.svg [--all] [--force]"))?);
+            v["to"] = json!(a.get("to").or(a.get("o")).or(a.pos.get(1).map(String::as_str)).ok_or_else(|| fail("usage", "delu export DOC --to FILE.md|FILE.svg [--all] [--force]"))?);
             for f in ["all", "force"] { if a.has(f) { v[f] = json!(true); } }
             "export"
         }
         ("assets", _) => match a.pos.first().map(String::as_str) {
             None | Some("ls" | "list") => "assets",
             Some("clean") => { if a.pos.len() > 1 { v["names"] = json!(a.pos[1..]); } "assets_clean" }
-            Some(x) => return Err(fail("usage", format!("unknown assets command {x:?}")).hint("quiet assets [clean [NAME…]]")),
+            Some(x) => return Err(fail("usage", format!("unknown assets command {x:?}")).hint("delu assets [clean [NAME…]]")),
         },
         ("untrash", _) => {
-            a.nth(0, "a title or id from `quiet trash`")?;
+            a.nth(0, "a title or id from `delu trash`")?;
             return Ok((a.pos.iter().map(|n| ("untrash".to_string(), json!({ "name": n }))).collect(), true));
         }
         // 导入最新的开始指南, as Settings › About does in the app.
@@ -391,7 +391,7 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
         ("board", None) => { with_doc(&mut v, false)?; if a.has("full") { v["full"] = json!(true); } "board" }
         ("board", Some("set")) => {
             with_doc(&mut v, false)?;
-            if a.pos.len() < 2 { return Err(fail("usage", "quiet board set DOC ID… [--x N] [--y N] [--stroke #hex] [--fill #hex|none] [--opacity 0-100] [--link URL|none]")); }
+            if a.pos.len() < 2 { return Err(fail("usage", "delu board set DOC ID… [--x N] [--y N] [--stroke #hex] [--fill #hex|none] [--opacity 0-100] [--link URL|none]")); }
             v["ids"] = json!(a.pos[1..]);
             for k in ["x", "y", "opacity"] { if let Some(n) = a.get(k) { v[k] = json!(n.parse::<f64>().map_err(|_| fail("bad_args", format!("--{k}: a number")))?); } }
             for k in ["stroke", "fill", "link"] { put(&mut v, k, a.get(k)); }
@@ -405,7 +405,7 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
                 "align" | "distribute" | "flip" => (format!("{s}-{}", a.nth(1, "a direction")?), 2),
                 _ => (s.clone(), 1),
             };
-            if a.pos.len() <= from { return Err(fail("usage", format!("quiet board {s} DOC{} ID…", if from == 2 { " WAY" } else { "" }))); }
+            if a.pos.len() <= from { return Err(fail("usage", format!("delu board {s} DOC{} ID…", if from == 2 { " WAY" } else { "" }))); }
             v["action"] = json!(action);
             v["ids"] = json!(a.pos[from..]);
             "board_act"
@@ -444,11 +444,11 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
             // stay where they are or go to --in FOLDER, and one is placed at a time.
             let placed = a.get("before").is_some() || a.get("after").is_some() || a.has("start") || a.has("end");
             let (items, folder) = if placed { (&a.pos[..], a.get("in").map(str::to_string)) } else {
-                if a.pos.len() < 2 { return Err(fail("usage", "mv needs what to move and a folder: quiet mv ITEM… FOLDER").hint("or a place among its siblings: --before/--after ITEM, --start, --end")); }
+                if a.pos.len() < 2 { return Err(fail("usage", "mv needs what to move and a folder: delu mv ITEM… FOLDER").hint("or a place among its siblings: --before/--after ITEM, --start, --end")); }
                 (&a.pos[..a.pos.len() - 1], a.pos.last().cloned())
             };
             if items.is_empty() { return Err(fail("usage", "mv needs a document or folder")); }
-            if placed && items.len() > 1 { return Err(fail("usage", "--before/--after/--start/--end place one item at a time").hint("move several into a folder with `quiet mv A B FOLDER`, then place each")); }
+            if placed && items.len() > 1 { return Err(fail("usage", "--before/--after/--start/--end place one item at a time").hint("move several into a folder with `delu mv A B FOLDER`, then place each")); }
             let calls = items.iter().map(|p| {
                 let mut v = json!({ "doc": p, "split": true });
                 put(&mut v, "folder", folder.clone()); put(&mut v, "before", a.get("before")); put(&mut v, "after", a.get("after")); put(&mut v, "rev", a.get("expect-rev"));
@@ -487,7 +487,7 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
             let write = calls.iter().any(|(op, _)| WRITES.contains(&op.as_str()));
             return Ok((calls, write));
         }
-        _ => return Err(fail("usage", format!("unknown command {cmd:?}")).hint("`quiet help` lists the commands")),
+        _ => return Err(fail("usage", format!("unknown command {cmd:?}")).hint("`delu help` lists the commands")),
     };
     Ok((vec![(op.to_string(), v)], WRITES.contains(&op)))
 }
@@ -509,18 +509,18 @@ pub fn run() {
 pub fn execute(raw: Vec<String>, mut input: Input, out: &mut String) -> R<()> {
     let mut a = parse(raw)?;
     if a.pos.is_empty() {
-        *out += &if a.has("version") { format!("quiet {}\n", env!("CARGO_PKG_VERSION")) } else { format!("{}\n", help::HELP) };
+        *out += &if a.has("version") { format!("delu {}\n", env!("CARGO_PKG_VERSION")) } else { format!("{}\n", help::HELP) };
         return Ok(());
     }
     let cmd = a.pos.remove(0);
     if cmd != "set" && (a.has("seq-auto") || a.has("no-seq-auto") || a.get("seq-auto").is_some() || a.get("no-seq-auto").is_some()) {
-        return Err(fail("usage", "--seq-auto / --no-seq-auto apply to `quiet set` only").hint("quiet set DOC#REF --seq-auto turns a heading's numbering on"));
+        return Err(fail("usage", "--seq-auto / --no-seq-auto apply to `delu set` only").hint("delu set DOC#REF --seq-auto turns a heading's numbering on"));
     }
     match cmd.as_str() {
         "help" => { *out += &help::of(a.pos.first().map(String::as_str))?; return Ok(()); }
         // `guide import`: a write like the others, below.
         "guide" | "skill" if a.pos.first().map(String::as_str) != Some("import") => { *out += GUIDE; return Ok(()); }
-        "version" => { *out += &format!("quiet {}\n", env!("CARGO_PKG_VERSION")); return Ok(()); }
+        "version" => { *out += &format!("delu {}\n", env!("CARGO_PKG_VERSION")); return Ok(()); }
         _ if a.has("help") => { *out += &help::of(Some(&cmd))?; return Ok(()); }
         // The sidebar's list, which may be empty: no library to open first.
         "folders" => return app_control::folders(&a, out),
@@ -563,7 +563,7 @@ pub fn execute(raw: Vec<String>, mut input: Input, out: &mut String) -> R<()> {
         } else { *out += &output::report(&report, dry); }
     }
     if json_out { *out += &format!("{v}\n"); }
-    // `new … --open`: written, then shown in Quiet, as 新建 there opens what it made.
+    // `new … --open`: written, then shown in Delu Pad, as 新建 there opens what it made.
     if cmd == "new" && a.has("open") && !dry && let Some(path) = v.get("path").and_then(Value::as_str) {
         let mut s = Session::open(a.get("library"))?;
         let mut how = parse(vec![path.to_string()])?;

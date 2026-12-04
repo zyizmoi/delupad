@@ -355,7 +355,7 @@ pub(crate) mod webview2 {
             },
             Job::Pdf(_) => None,
         };
-        let page = fdl_core::vfs::temp_dir().join(format!("quiet-md-print-{}.html", fdl_core::vfs::process_id()));
+        let page = fdl_core::vfs::temp_dir().join(format!("delu-pad-print-{}.html", fdl_core::vfs::process_id()));
         std::fs::write(&page, html).map_err(|_| fail())?;
         let host = unsafe {
             CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("STATIC"), PCWSTR::null(), WS_POPUP, -20000, -20000, 800, 1000, (parent != 0).then_some(owner), None, None, None)

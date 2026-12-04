@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Build the web demo (wasm32) into an output folder: quiet_md.js, the optimized
+# Build the web demo (wasm32) into an output folder: delu_pad.js, the optimized
 # wasm, fonts/ and index.html. Libraries go into <out>/libraries/ separately
 # (web/bundle.py).
 # usage: [FAST=1] web/build.sh <out dir>
@@ -17,11 +17,11 @@ cd "$repo"
 profile=${FAST:+release}; profile=${profile:-web}
 # FAST builds also get the "via dev proxy" providers (feature dev-proxy); the release build never does.
 features=(); if [ -n "$FAST" ]; then features=(--features dev-proxy,dev-seed); fi
-cargo build --profile $profile --target wasm32-unknown-unknown --bin quiet_md "${features[@]}"
-"$wb" --target web --no-typescript --out-dir "$out" "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/$profile/quiet_md.wasm"
+cargo build --profile $profile --target wasm32-unknown-unknown --bin delu-pad "${features[@]}"
+"$wb" --target web --no-typescript --out-name delu_pad --out-dir "$out" "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/$profile/delu-pad.wasm"
 if [ -z "$FAST" ] && command -v wasm-opt > /dev/null; then
   wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types \
-    "$out/quiet_md_bg.wasm" -o "$out/quiet_md_bg.wasm.opt" && mv "$out/quiet_md_bg.wasm.opt" "$out/quiet_md_bg.wasm"
+    "$out/delu_pad_bg.wasm" -o "$out/delu_pad_bg.wasm.opt" && mv "$out/delu_pad_bg.wasm.opt" "$out/delu_pad_bg.wasm"
 fi
 # The build stamp (docs/VERSIONING.md, section 3): version.json and a <meta name="delu-version"> so a bug
 # report from a browser can say which build it is. About 150 bytes. The commit date, not the build time,
@@ -51,4 +51,4 @@ if [ -n "$FAST" ]; then
   python3 "$here/graph_variant.py" "$stage" "$out/libraries/delu-graph.qmdb"
 fi
 rm -rf "$stage"
-ls -la "$out/quiet_md_bg.wasm"
+ls -la "$out/delu_pad_bg.wasm"

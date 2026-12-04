@@ -11,7 +11,6 @@ AppName=Delu Pad
 AppVersion={#AppVersion}
 AppPublisher=Delu Pad
 AppPublisherURL=https://github.com/delu-pad/delu-pad
-; quiet.md before 0.2.1 (the app was Quiet.md): an earlier install keeps its folder (UsePreviousAppDir).
 DefaultDirName={localappdata}\Programs\Delu Pad
 DisableDirPage=no
 DisableProgramGroupPage=yes
@@ -24,7 +23,7 @@ MinVersion=10.0.17763
 OutputDir=..\..\dist\windows
 OutputBaseFilename=delu-pad-{#AppVersion}-windows-x64-setup
 SetupIconFile=..\..\assets\branding\app-icon.ico
-UninstallDisplayIcon={app}\quiet_md.exe
+UninstallDisplayIcon={app}\delu-pad.exe
 WizardStyle=modern light
 WizardSmallImageFile=wizard-logo.bmp
 WizardSmallImageBackColor=$FFFFFF
@@ -35,11 +34,11 @@ SolidCompression=yes
 CloseApplications=yes
 RestartApplications=no
 ChangesAssociations=yes
-; The quiet command on the user's PATH (task addtopath): running programs hear of it.
+; The delu command on the user's PATH (task addtopath): running programs hear of it.
 ChangesEnvironment=yes
 SetupLogging=yes
 #ifdef Signed
-SignTool=quietmd
+SignTool=delupad
 SignedUninstaller=yes
 SignedUninstallerDir={#AppSource}
 #endif
@@ -54,47 +53,47 @@ FinishedLabel=Delu Pad is ready.
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
-Name: "addtopath"; Description: "Add the quiet command to PATH (for the terminal and AI agents)"
+Name: "addtopath"; Description: "Add the delu command to PATH (for the terminal and AI agents)"
 
 [Files]
-Source: "{#AppSource}\quiet_md.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#AppSource}\quiet.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#AppSource}\delu-pad.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#AppSource}\delu.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#AppSource}\vcruntime140.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"
 Source: "..\..\THIRD_PARTY.md"; DestDir: "{app}"
 
-; The shortcuts were named Quiet.md before 0.2.1.
+; The shortcuts were named Delu Pad before 0.2.1.
 [InstallDelete]
-Type: files; Name: "{userprograms}\Quiet.md.lnk"
-Type: files; Name: "{userdesktop}\Quiet.md.lnk"
+Type: files; Name: "{userprograms}\Delu Pad.lnk"
+Type: files; Name: "{userdesktop}\Delu Pad.lnk"
 
 [Icons]
-Name: "{userprograms}\Delu Pad"; Filename: "{app}\quiet_md.exe"; WorkingDir: "{app}"
-Name: "{userdesktop}\Delu Pad"; Filename: "{app}\quiet_md.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{userprograms}\Delu Pad"; Filename: "{app}\delu-pad.exe"; WorkingDir: "{app}"
+Name: "{userdesktop}\Delu Pad"; Filename: "{app}\delu-pad.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 ; "Open with" for Markdown files and folders (not the default app): they are edited in place.
 [Registry]
-Root: HKA; Subkey: "Software\Classes\QuietMd.Markdown"; ValueType: string; ValueName: ""; ValueData: "Markdown"; Flags: uninsdeletekey
-Root: HKA; Subkey: "Software\Classes\QuietMd.Markdown\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\quiet_md.exe,0"
-Root: HKA; Subkey: "Software\Classes\QuietMd.Markdown\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\quiet_md.exe"" ""%1"""
-Root: HKA; Subkey: "Software\Classes\.md\OpenWithProgids"; ValueType: string; ValueName: "QuietMd.Markdown"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Classes\.markdown\OpenWithProgids"; ValueType: string; ValueName: "QuietMd.Markdown"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Classes\Applications\quiet_md.exe\SupportedTypes"; ValueType: string; ValueName: ".md"; ValueData: ""; Flags: uninsdeletekey
-Root: HKA; Subkey: "Software\Classes\Applications\quiet_md.exe\SupportedTypes"; ValueType: string; ValueName: ".markdown"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\DeluPad.Markdown"; ValueType: string; ValueName: ""; ValueData: "Markdown"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\DeluPad.Markdown\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\delu-pad.exe,0"
+Root: HKA; Subkey: "Software\Classes\DeluPad.Markdown\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\delu-pad.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\.md\OpenWithProgids"; ValueType: string; ValueName: "DeluPad.Markdown"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.markdown\OpenWithProgids"; ValueType: string; ValueName: "DeluPad.Markdown"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\delu-pad.exe\SupportedTypes"; ValueType: string; ValueName: ".md"; ValueData: ""; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Applications\delu-pad.exe\SupportedTypes"; ValueType: string; ValueName: ".markdown"; ValueData: ""
 ; Folders: "Open with Delu Pad" in the Explorer's context menu, listed under 本机文件.
-Root: HKA; Subkey: "Software\Classes\Directory\shell\QuietMd"; ValueType: string; ValueName: ""; ValueData: "Open with Delu Pad"; Flags: uninsdeletekey
-Root: HKA; Subkey: "Software\Classes\Directory\shell\QuietMd"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\quiet_md.exe,0"
-Root: HKA; Subkey: "Software\Classes\Directory\shell\QuietMd\command"; ValueType: string; ValueName: ""; ValueData: """{app}\quiet_md.exe"" ""%1"""
-; delu:// links (`quiet open`): they only navigate, see crates/core/src/app_url.rs.
+Root: HKA; Subkey: "Software\Classes\Directory\shell\DeluPad"; ValueType: string; ValueName: ""; ValueData: "Open with Delu Pad"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Directory\shell\DeluPad"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\delu-pad.exe,0"
+Root: HKA; Subkey: "Software\Classes\Directory\shell\DeluPad\command"; ValueType: string; ValueName: ""; ValueData: """{app}\delu-pad.exe"" ""%1"""
+; delu:// links (`delu open`): they only navigate, see crates/core/src/app_url.rs.
 Root: HKA; Subkey: "Software\Classes\delu"; ValueType: string; ValueName: ""; ValueData: "URL:Delu Pad link"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\delu"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
-Root: HKA; Subkey: "Software\Classes\delu\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\quiet_md.exe,0"
-Root: HKA; Subkey: "Software\Classes\delu\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\quiet_md.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\delu\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\delu-pad.exe,0"
+Root: HKA; Subkey: "Software\Classes\delu\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\delu-pad.exe"" ""%1"""
 
 [Run]
-Filename: "{app}\quiet_md.exe"; Description: "Launch Delu Pad"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\delu-pad.exe"; Description: "Launch Delu Pad"; Flags: nowait postinstall skipifsilent
 ; The in-app updater installs silently with /UPDATE=1 and expects the app back afterwards.
-Filename: "{app}\quiet_md.exe"; Flags: nowait; Check: IsUpdate
+Filename: "{app}\delu-pad.exe"; Flags: nowait; Check: IsUpdate
 
 [Code]
 function IsUpdate: Boolean;

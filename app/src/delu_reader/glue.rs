@@ -84,7 +84,7 @@ impl Workspace {
         let m = self.reader.margin.clone()?;
         self.reader.path.as_ref()?;
         // focus mode with nothing pinned: no margin at all
-        if self.reader.quiet && self.reader.cards.is_empty() { return None }
+        if self.reader.calm && self.reader.cards.is_empty() { return None }
         // the glyph gutter is drawn over the pane; the editor's columns leave it room (metrics::columns)
         if shape == crate::delu_mobile::metrics::MarginShape::Gutter {
             return Some(div().absolute().inset_0().child(m).children(self.linked_strip(cx)).into_any_element());
@@ -94,7 +94,7 @@ impl Workspace {
             MarginMode::Beside => {
                 // focus mode reserves nothing: the text column stays centred (design/mockup.html `.is-focus`) and the
                 // 28 px gap and 40 px glyph gutter hang into the free space beside it
-                self.reader.reserve.set(if self.reader.quiet { 0. } else { super::state::RESERVE });
+                self.reader.reserve.set(if self.reader.calm { 0. } else { super::state::RESERVE });
                 self.reader.beside.set(true);
                 return Some(div().absolute().inset_0().child(m).children(self.linked_strip(cx)).into_any_element());
             }
@@ -106,9 +106,9 @@ impl Workspace {
     }
 
     /// Focus mode went on or off: only pinned notes stay while it is on.
-    pub(crate) fn reader_set_quiet(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.reader.quiet == on { return }
-        self.reader.quiet = on;
+    pub(crate) fn reader_set_calm(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.reader.calm == on { return }
+        self.reader.calm = on;
         self.reader_refresh(cx);
     }
 
@@ -162,15 +162,15 @@ impl Workspace {
             .child(format!("{} pinned", pinned.len())).into_any_element())
     }
 
-    /// Focus mode's footer: "reader is quiet in focus", and the word count.
+    /// Focus mode's footer: "reader is calm in focus", and the word count.
     pub(crate) fn reader_focus_footer(&self, cx: &gpui::App) -> Option<gpui::AnyElement> {
         use gpui::{IntoElement, ParentElement, Styled, div, px};
         use crate::delu_theme::{self as delu, Token};
-        if !self.reader.quiet || self.reader.path.is_none() { return None }
+        if !self.reader.calm || self.reader.path.is_none() { return None }
         let words: usize = self.reader_block_texts(cx).iter().map(|(_, t)| t.split_whitespace().count()).sum();
         let ink3 = delu::color(Token::Ink3);
         Some(div().absolute().bottom_0().right_0().h(px(28.)).pr(px(14.)).flex().items_center().gap(px(16.)).font_family(crate::theme::MONO_FONT).text_size(px(11.)).text_color(ink3)
-            .child(div().flex().items_center().child(div().size(px(6.)).rounded_full().bg(delu::color(Token::Ink4)).mr(px(6.))).child("reader is quiet in focus"))
+            .child(div().flex().items_center().child(div().size(px(6.)).rounded_full().bg(delu::color(Token::Ink4)).mr(px(6.))).child("reader is calm in focus"))
             .child(format!("{words} words")).into_any_element())
     }
 
@@ -611,7 +611,7 @@ impl Workspace {
             .map(|a| Card::from_annotation(a, &|id| b.note_title(id)))
             .collect();
         // focus mode keeps pinned notes only
-        if self.reader.quiet { cards.retain(|c| c.state == State::Pinned); }
+        if self.reader.calm { cards.retain(|c| c.state == State::Pinned); }
         for c in &mut cards { c.block = anchors.get(&c.id).and_then(|(i, _)| texts.get(*i)).map(|(id, _)| *id); }
         // cards in reading order
         let order = |c: &Card| anchors.get(&c.id).map_or((usize::MAX, 0), |(i, r)| (*i, r.start));

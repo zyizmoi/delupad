@@ -1,20 +1,20 @@
-# quiet: the Delu Pad library for agents
+# delu: the Delu Pad library for agents
 
-`quiet` reads, searches and edits a Delu Pad library: a folder of documents
+`delu` reads, searches and edits a Delu Pad library: a folder of documents
 (`.xml` DocxXML and `.md` Markdown), boards (`.excalidraw`) and 数据库
-(`.sqlite`). `quiet guide` prints this guide as the installed `quiet` knows
-it; `quiet help COMMAND` shows one command in detail.
+(`.sqlite`). `delu guide` prints this guide as the installed `delu` knows
+it; `delu help COMMAND` shows one command in detail.
 
 The library is plain files, and you may read them directly. Edit through
-`quiet` instead: it keeps the structure valid, rewrites links when a document
+`delu` instead: it keeps the structure valid, rewrites links when a document
 moves, keeps the replaced text as a version, and refuses to overwrite a
 change made since you read. A person may have the same document open in the
 app; a clean editor there takes in what you wrote.
 
 ## Two ways in
 
-- **Commands** for one step: `quiet outline 周报`, `quiet insert 周报 --after '#3~k7f2' --md '...'`.
-- **`quiet run`** for anything with a loop, a filter or several steps: a short
+- **Commands** for one step: `delu outline 周报`, `delu insert 周报 --after '#3~k7f2' --md '...'`.
+- **`delu run`** for anything with a loop, a filter or several steps: a short
   JavaScript script against `lib`. Intermediate results stay in the script;
   only what you print or return comes back. The whole script is one
   transaction: if it throws, nothing is written.
@@ -31,7 +31,7 @@ judgement on the previous result.
   the block moved, it is still found; if the block itself changed or is
   gone, the command fails with `stale_ref` instead of touching another block.
   So you can use refs from an earlier read; on `stale_ref`, read again.
-- On the command line the block may also be the next argument: `quiet delete 周报 风险 --section`.
+- On the command line the block may also be the next argument: `delu delete 周报 风险 --section`.
 - A bare position (`#3`) or a heading's text (`'本周进展'`) also works, unchecked;
   a text that several headings contain fails with `ambiguous_ref`, listing their refs.
 - `--section` (or `{section: true}`) extends a heading to its section: the
@@ -41,85 +41,85 @@ judgement on the previous result.
   that heading's section, e.g. a new item at the end of a section's list.
 - Each read prints the document's **rev**. `--expect-rev REV` on a write fails
   with `stale_rev` if the document changed at all since.
-- Inside one `quiet run`, every block also has an **id** (`b17`) that stays put
+- Inside one `delu run`, every block also has an **id** (`b17`) that stays put
   however the script edits the document. Block objects carry both.
 
 ## Commands
 
 ```
-quiet ls [FOLDER] [-r] [--kind doc|md|board|table|folder] [--sort path|place|modified|created|title]   place: the sidebar's order
-quiet find WORDS… [--in FOLDER] [--limit N]    documents holding every word, best first, with matching blocks
-quiet outline DOC                              headings with refs and section sizes; rev
-quiet read DOC[#REF] [--section|--no-heading] [--as md|text|xml|json] [--max-chars N]   the body (the title is the document's name); 40000 chars by default, 0: all
-quiet blocks DOC[#REF] [--kind K] [--grep TEXT] [--done|--undone]
-quiet links DOC                                @mentions out of DOC and into it
-quiet path DOC|FOLDER [--relative]             the file or folder on disk (what Delu Pad's 复制路径 copies); every command takes it back as DOC
-quiet check                                    unreadable files, broken links, empty pages, unused assets
+delu ls [FOLDER] [-r] [--kind doc|md|board|table|folder] [--sort path|place|modified|created|title]   place: the sidebar's order
+delu find WORDS… [--in FOLDER] [--limit N]    documents holding every word, best first, with matching blocks
+delu outline DOC                              headings with refs and section sizes; rev
+delu read DOC[#REF] [--section|--no-heading] [--as md|text|xml|json] [--max-chars N]   the body (the title is the document's name); 40000 chars by default, 0: all
+delu blocks DOC[#REF] [--kind K] [--grep TEXT] [--done|--undone]
+delu links DOC                                @mentions out of DOC and into it
+delu path DOC|FOLDER [--relative]             the file or folder on disk (what Delu Pad's 复制路径 copies); every command takes it back as DOC
+delu check                                    unreadable files, broken links, empty pages, unused assets
 
-quiet new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind doc|md|board|table] [--fields A,B | --csv TEXT|-]
-quiet mkdir NAME [--in FOLDER]
-quiet insert DOC [--after|--before|--into|--end-of REF | --start | --end] --md TEXT|-
-quiet replace DOC#REF [--section] --md TEXT|-
-quiet delete DOC#REF [--section]
-quiet move DOC#REF --after|--before|--into|--end-of REF | --start | --end [--section]
-quiet set DOC#REF [--text TEXT] [--done|--undone] [--kind text|h1..h9|bullet|ordered|todo|quote|code] [--seq-auto|--no-seq-auto]
+delu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind doc|md|board|table] [--fields A,B | --csv TEXT|-]
+delu mkdir NAME [--in FOLDER]
+delu insert DOC [--after|--before|--into|--end-of REF | --start | --end] --md TEXT|-
+delu replace DOC#REF [--section] --md TEXT|-
+delu delete DOC#REF [--section]
+delu move DOC#REF --after|--before|--into|--end-of REF | --start | --end [--section]
+delu set DOC#REF [--text TEXT] [--done|--undone] [--kind text|h1..h9|bullet|ordered|todo|quote|code] [--seq-auto|--no-seq-auto]
               [--align left|center|right] [--bg COLOR] [--color COLOR] [--highlight COLOR]   none clears
-quiet replace-text DOC FIND WITH [--regex]   every hit, any case, one change ($1 with --regex)
-quiet tidy-spacing DOC       a space between Chinese and Latin letters or digits
+delu replace-text DOC FIND WITH [--regex]   every hit, any case, one change ($1 with --regex)
+delu tidy-spacing DOC       a space between Chinese and Latin letters or digits
 ITEM below is a document, or a folder written with a trailing slash (工作/项目/):
-quiet rename ITEM TITLE
-quiet mv ITEM… FOLDER        (into another top folder too; its name alone: its top)
-quiet mv ITEM --before ITEM | --after ITEM | --start | --end [--in FOLDER]   the sidebar's order
-quiet rm ITEM…               to the trash (kept 30 days unless `quiet settings` says otherwise)
-quiet duplicate ITEM [TITLE] a copy beside it ("<title> 副本")
-quiet pin|unpin ITEM…        the sidebar's 置顶 list
-quiet info ITEM              where, created/modified, words, characters, size, versions
-quiet props DOC [--icon EMOJI|none] [--cover FILE|none] [--width standard|wide|full]
+delu rename ITEM TITLE
+delu mv ITEM… FOLDER        (into another top folder too; its name alone: its top)
+delu mv ITEM --before ITEM | --after ITEM | --start | --end [--in FOLDER]   the sidebar's order
+delu rm ITEM…               to the trash (kept 30 days unless `delu settings` says otherwise)
+delu duplicate ITEM [TITLE] a copy beside it ("<title> 副本")
+delu pin|unpin ITEM…        the sidebar's 置顶 list
+delu info ITEM              where, created/modified, words, characters, size, versions
+delu props DOC [--icon EMOJI|none] [--cover FILE|none] [--width standard|wide|full]
               [--reading on|off] [--refs on|off] [--outline on|off] [--info-row off|created,modified]
-quiet convert DOC --to md|doc [--force]      error confirm lists what would be lost
-quiet export DOC --to FILE.md [--all] [--force]   --all: pictures and files in FILE.assets/; a board: FILE.svg
+delu convert DOC --to md|doc [--force]      error confirm lists what would be lost
+delu export DOC --to FILE.md [--all] [--force]   --all: pictures and files in FILE.assets/; a board: FILE.svg
 
-quiet folders                the folders the app's sidebar lists (name, path, key, default)
-quiet folders add PATH [--force]     open a folder there, where it is (nothing copied)
-quiet folders remove NAME|PATH|KEY   off the sidebar; its files stay
-quiet folders rename NAME NEW | quiet folders order NAME…   rename on disk; put first, in this order
-quiet open DOC[#REF]         show it in the app, scrolled to that block and selected (launches the app)
-quiet open --folder FOLDER | --trash   a folder's page, or the trash;  quiet new … --open: open what it made
+delu folders                the folders the app's sidebar lists (name, path, key, default)
+delu folders add PATH [--force]     open a folder there, where it is (nothing copied)
+delu folders remove NAME|PATH|KEY   off the sidebar; its files stay
+delu folders rename NAME NEW | delu folders order NAME…   rename on disk; put first, in this order
+delu open DOC[#REF]         show it in the app, scrolled to that block and selected (launches the app)
+delu open --folder FOLDER | --trash   a folder's page, or the trash;  delu new … --open: open what it made
 
-quiet table DOC[#REF] [--table T] [--view V] [--where 'FIELD OP VALUE']… [--any] [--sort F[:desc]]… [--group F]…
+delu table DOC[#REF] [--table T] [--view V] [--where 'FIELD OP VALUE']… [--any] [--sort F[:desc]]… [--group F]…
                  [--fields A,B] [--stats [sum,…]] [--as json|csv|md] [--limit N] [--offset N]
-quiet table add DOC[#REF] --set Field=Value … | --rows JSON|-
-quiet table update DOC[#REF] ROW --set Field=Value … | --rows JSON|-   (or --where COND… --set …)
-quiet table delete DOC[#REF] ROW… | --where COND…
-quiet table duplicate DOC ROW… | quiet table move DOC ROW… --before ROW|--after ROW|--to N|start|end
-quiet table import DOC (--csv FILE|- | --rows JSON|-) [--create-fields]
-quiet table field add DOC NAME --type T [--options A,B] [--formula EXPR] [--link TABLE] [--lookup LINK.FIELD] [--format F] [--after F]
-quiet table field change DOC NAME [--name N] [--type T] [--add-option X] [--remove-option X] [--rename-option OLD=NEW] …
-quiet table field rename DOC NAME NEW | quiet table field delete DOC NAME… | quiet table field duplicate DOC NAME
-quiet table view DOC | view add DOC NAME [--kind K] | view set DOC NAME … | view rename DOC NAME NEW | view delete DOC NAME
-quiet table new DOC NAME [--fields A,B] | quiet table rename DOC NAME NEW | quiet table remove DOC NAME [--force]
-quiet board DOC[#REF] [--full]
-quiet board add DOC[#REF] --elements JSON|- [--replace]
-quiet board rm DOC[#REF] ID…
-quiet board set DOC ID… [--x N] [--y N] [--stroke #hex] [--fill #hex|none] [--opacity 0-100] [--link URL|none]
-quiet board duplicate|front|back|forward|backward|group|ungroup|lock|unlock DOC ID…
-quiet board align DOC left|right|top|bottom|center|middle ID… | board distribute DOC x|y ID… | board flip DOC x|y ID…
+delu table add DOC[#REF] --set Field=Value … | --rows JSON|-
+delu table update DOC[#REF] ROW --set Field=Value … | --rows JSON|-   (or --where COND… --set …)
+delu table delete DOC[#REF] ROW… | --where COND…
+delu table duplicate DOC ROW… | delu table move DOC ROW… --before ROW|--after ROW|--to N|start|end
+delu table import DOC (--csv FILE|- | --rows JSON|-) [--create-fields]
+delu table field add DOC NAME --type T [--options A,B] [--formula EXPR] [--link TABLE] [--lookup LINK.FIELD] [--format F] [--after F]
+delu table field change DOC NAME [--name N] [--type T] [--add-option X] [--remove-option X] [--rename-option OLD=NEW] …
+delu table field rename DOC NAME NEW | delu table field delete DOC NAME… | delu table field duplicate DOC NAME
+delu table view DOC | view add DOC NAME [--kind K] | view set DOC NAME … | view rename DOC NAME NEW | view delete DOC NAME
+delu table new DOC NAME [--fields A,B] | delu table rename DOC NAME NEW | delu table remove DOC NAME [--force]
+delu board DOC[#REF] [--full]
+delu board add DOC[#REF] --elements JSON|- [--replace]
+delu board rm DOC[#REF] ID…
+delu board set DOC ID… [--x N] [--y N] [--stroke #hex] [--fill #hex|none] [--opacity 0-100] [--link URL|none]
+delu board duplicate|front|back|forward|backward|group|ungroup|lock|unlock DOC ID…
+delu board align DOC left|right|top|bottom|center|middle ID… | board distribute DOC x|y ID… | board flip DOC x|y ID…
 
-quiet history DOC [VERSION]  versions kept (1 = newest), or what changed since one
-quiet restore DOC VERSION    put DOC back as it was (undoable: the current text is kept first)
-quiet history save DOC [--label NAME] | history label DOC VERSION [NAME] | history delete DOC VERSION… | history copy DOC VERSION [TITLE]
-quiet trash                  what is in the trash
-quiet trash purge NAME… --force | quiet trash empty --force   delete for good
-quiet untrash NAME…          bring documents and folders back
-quiet import PATH… [--in FOLDER]   .md/.txt, .xml, .csv/.tsv (as a 数据库), .excalidraw; a folder of notes
+delu history DOC [VERSION]  versions kept (1 = newest), or what changed since one
+delu restore DOC VERSION    put DOC back as it was (undoable: the current text is kept first)
+delu history save DOC [--label NAME] | history label DOC VERSION [NAME] | history delete DOC VERSION… | history copy DOC VERSION [TITLE]
+delu trash                  what is in the trash
+delu trash purge NAME… --force | delu trash empty --force   delete for good
+delu untrash NAME…          bring documents and folders back
+delu import PATH… [--in FOLDER]   .md/.txt, .xml, .csv/.tsv (as a 数据库), .excalidraw; a folder of notes
                              (Obsidian, Typora…) with its folders; 思源笔记 (workspace, notebook, .sy.zip)
-quiet settings [--trash-days N] [--history-limit N]   days the trash keeps things, versions kept
-quiet assets | quiet assets clean [NAME…]   pictures and files no document uses
-quiet guide import [--in FOLDER] [--lang zh|en]   Delu Pad's 开始指南 as a new folder
+delu settings [--trash-days N] [--history-limit N]   days the trash keeps things, versions kept
+delu assets | delu assets clean [NAME…]   pictures and files no document uses
+delu guide import [--in FOLDER] [--lang zh|en]   Delu Pad's 开始指南 as a new folder
 
-quiet run [FILE|-] [-e CODE] [--timeout SECS]
-quiet call OP [JSON]         any operation by name, as run's lib calls it
-quiet batch [JSON|-]         [{"op": NAME, "args": {…}}, …] as one commit: one fails, none is written
+delu run [FILE|-] [-e CODE] [--timeout SECS]
+delu call OP [JSON]         any operation by name, as run's lib calls it
+delu batch [JSON|-]         [{"op": NAME, "args": {…}}, …] as one commit: one fails, none is written
 ```
 
 For programs: `--json` (or `--format json`) prints one JSON object; an error
@@ -143,8 +143,8 @@ the path would find another document from here, so copied sections keep
 their links.
 **Where the library is.** Every folder the user has open in Delu Pad on
 this computer: its top folders. Paths start with one of them: the
-first part is the top folder's name (any case), e.g. `Quiet.md/工作/周报`;
-`quiet ls` lists the top folders, where each is on disk, and why one is
+first part is the top folder's name (any case), e.g. `Delu Pad/工作/周报`;
+`delu ls` lists the top folders, where each is on disk, and why one is
 unavailable. Every path the CLI prints is such a path. A path or title only
 one document has works without the top folder; one that several have is
 `ambiguous`, listing them by path: pass the full path, or the id from
@@ -163,7 +163,7 @@ subpages, raw:TAG (kept verbatim).
 
 **Heading auto-numbering.** A heading can number itself (`seq="auto"`; typing
 `1. ` on it in the app turns this on). Blocks and outline JSON say so as
-`seq_auto: true|false`; `quiet set DOC#REF --seq-auto` turns it on and
+`seq_auto: true|false`; `delu set DOC#REF --seq-auto` turns it on and
 `--no-seq-auto` turns it off. A heading made by `insert` (`# …`) or
 `set --kind h1..h9` starts with it off: set the flag in a second call. A
 Markdown page cannot keep heading numbering.
@@ -174,8 +174,8 @@ checkboxes, select options (missing ones are added), several options joined
 with commas, a link (关联) as the other table's first-field text or `r12`.
 Computed fields are read-only. `table` prints the file's tables and views and
 each field's type, options, formula, link or lookup (`--json`: `schema`).
-A new table: `quiet new 书单 --kind table --fields 书名,作者,状态`, or from CSV
-(types guessed from the values) with `--csv` or `quiet import file.csv`.
+A new table: `delu new 书单 --kind table --fields 书名,作者,状态`, or from CSV
+(types guessed from the values) with `--csv` or `delu import file.csv`.
 
 Read what you need, not the whole table: `--view V` shows a view as the app
 does (its 筛选, 排序, 分组, hidden fields); `--where 'FIELD OP VALUE'`
@@ -194,7 +194,7 @@ name: text single_select multi_select person date attachment number checkbox
 url formula lookup auto_number phone email location barcode progress
 currency rating link created_time modified_time. A type change converts the
 cells and reports how many it lost; a formula is checked first (`bad_formula`
-says where). The first field, the last view and the last table stay. `quiet
+says where). The first field, the last view and the last table stay. `delu
 help table` has every option.
 
 **画板.** `board` lists elements: id, type, x,y, w×h, text or label, and
@@ -208,25 +208,25 @@ x/y is drawn from edge to edge and bound to both (ids may name elements
 already on the board). `added` names the new shapes, then the arrows; the
 text inside a shape is its label, listed with it. Place new shapes beside
 the current bounds.
-A new board: `quiet new 架构图 --kind board`.
+A new board: `delu new 架构图 --kind board`.
 
 ## The app
 
-`quiet folders add` / `remove` change the sidebar's list as 添加文件夹 / 从侧栏移除
+`delu folders add` / `remove` change the sidebar's list as 添加文件夹 / 从侧栏移除
 do; a running app follows within a couple of seconds. A folder that is a code
 project or holds a great many files fails with `confirm` (the app asks first):
 ask the user, then pass `--force`. A disk's top, the home folder or a system
 folder is refused (`too_broad`).
 
-`quiet open` hands the app a `delu://` link, which only navigates: use it
-to show the user what you wrote (`quiet open 周报#风险` after an insert there).
+`delu open` hands the app a `delu://` link, which only navigates: use it
+to show the user what you wrote (`delu open 周报#风险` after an insert there).
 It changes nothing in the library. `--dry-run` prints the link without
 opening it.
 
 ## Script API
 
-Write the script to a file and run `quiet run script.js`; short ones go in
-`quiet run -e '…'`, and `quiet run -` reads it from stdin.
+Write the script to a file and run `delu run script.js`; short ones go in
+`delu run -e '…'`, and `delu run -` reads it from stdin.
 Top-level `await` and `return` work; a returned value is printed. `help()` and
 `help("name")` print this section from inside a script.
 
@@ -240,7 +240,7 @@ Top-level `await` and `return` work; a returned value is printed. `help()` and
 - `lib.rename(path, title)`, `lib.move(path, folder, {before, after, to})`, `lib.remove(path)`, `lib.pin(path, on = true)`, `lib.duplicate(path, title?)` — documents and folders (`"工作/项目/"`) alike, applied when the script ends
 - `lib.info(path)` → `{path, id, kind, folder, created, modified, words?, chars?, size?, versions?, documents?, disk}`
 - `lib.settings({folder, trashDays, historyLimit})` → `{folders: [{folder, trash_days, history_limit}], quick_note_folder}`; `lib.unusedAssets()` → `[{path, size}]`
-- `lib.call(op, args)` → any operation, as `quiet call`; `load` is the one `lib.doc` uses (a document's path, title, rev… loaded into the script). It used to be called `open`, a name that still works for one more version, with a warning; `quiet open` is something else: it shows a document in the app
+- `lib.call(op, args)` → any operation, as `delu call`; `load` is the one `lib.doc` uses (a document's path, title, rev… loaded into the script). It used to be called `open`, a name that still works for one more version, with a warning; `delu open` is something else: it shows a document in the app
 - `doc.path`, `doc.title`, `doc.kind`, `doc.rev`, `doc.block_count`
 - `doc.outline()` → `{headings: [{ref, level, seq_auto, text, chars}], top?, chars, …}`
 - `doc.blocks({kind, grep, done, within})` → `[{ref, id, kind, text, depth, level?, seq_auto?, done?, children?}]`
@@ -271,7 +271,7 @@ is taken, a row object works too. Errors thrown by `lib` carry `code` and
 `hint`; catch them to recover inside the script.
 
 The script runs in a sandbox: no files, network or processes, only `lib`
-(so no `import`; run `quiet import` from the shell). It stops after 60 s
+(so no `import`; run `delu import` from the shell). It stops after 60 s
 (`--timeout`). A document or board made with `lib.create` can be read and
 edited in the same script; it is written when the script ends (so it cannot
 be mentioned with `[[…]]` until the next run). A new 数据库 can be filled from
@@ -305,7 +305,7 @@ for (const h of doc.outline().headings.filter(h => h.level === 2)) {
 ```
 
 ```sh
-quiet insert 方案 --end --md $'## 拆分后的文档\n- [[方案拆分/背景]]\n- [[方案拆分/目标]]'
+delu insert 方案 --end --md $'## 拆分后的文档\n- [[方案拆分/背景]]\n- [[方案拆分/目标]]'
 ```
 
 Check off every todo that mentions a shipped feature, then show what is left:
@@ -327,10 +327,10 @@ return books.table({ where: "状态 != 读完", limit: 0 }).total;
 Give a 数据库 a 看板 of what is being read, with a score column:
 
 ```sh
-quiet table field add 书单 评分 --type rating --format stars=5
-quiet table view add 书单 在读 --kind kanban
-quiet table view set 书单 在读 --where '状态 != 读完' --sort 评分:desc --stack 状态
-quiet table 书单 --view 在读 --stats --as md
+delu table field add 书单 评分 --type rating --format stars=5
+delu table view add 书单 在读 --kind kanban
+delu table view set 书单 在读 --where '状态 != 读完' --sort 评分:desc --stack 状态
+delu table 书单 --view 在读 --stats --as md
 ```
 
 Draw a flow on a new board from a document's headings (an arrow with
@@ -350,7 +350,7 @@ board.addToBoard(steps.flatMap((h, i) => [
 - Look before you edit: `outline` for structure, `read DOC#REF --section` for a part.
 - Long documents: `outline` first, then read only the sections you need.
 - Use `--dry-run` on a large change and read the diff before writing it.
-- Made a mistake? `quiet history DOC` and `quiet restore DOC 1` undo your last save.
+- Made a mistake? `delu history DOC` and `delu restore DOC 1` undo your last save.
 - Consecutive list items read as one list. To add a separate list after
   another (at the end of a document, say), start it with a heading or a line of text.
 - In a script, print a small result (counts, paths, refs), not whole documents.

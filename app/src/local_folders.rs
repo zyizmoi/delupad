@@ -1,7 +1,7 @@
 //! The top-level folders from the window's side: 添加文件夹… (or the Finder's Open
 //! With, or a folder dropped on the window) adds a top-level folder to the
 //! sidebar, edited where it is (a new one is made in the system's open panel); 从侧栏移除
-//! forgets one and leaves every file alone. See docs/design/workspaces.md.
+//! forgets one and leaves every file alone. See the retired design notes.
 
 use crate::app::{RowMenu, View, Workspace};
 use crate::theme::Theme;
@@ -323,10 +323,10 @@ impl Workspace {
 
 }
 
-/// The sidebar follows `folders.json`: a top-level folder another program (`quiet folders
+/// The sidebar follows `folders.json`: a top-level folder another program (`delu folders
 /// add` / `remove`) put on the list or took off it comes into every window or leaves it
 /// within a couple of seconds, as if added or removed here. The list is read off the main
-/// thread; a test run's fixed list (`QUIET_MD_HOME`) follows nothing.
+/// thread; a test run's fixed list (`DELU_HOME`) follows nothing.
 pub(crate) fn follow_folder_list(cx: &mut App) {
     if cfg!(target_family = "wasm") { return }
     cx.spawn(async move |cx| loop {

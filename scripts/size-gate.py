@@ -3,7 +3,7 @@
 
   scripts/size-gate.py web DIR            release web build: folder, first load, wasm, compressed folder
   scripts/size-gate.py apk FILE           Android release APK
-  scripts/size-gate.py macos --app Quiet.app [--dmg FILE]
+  scripts/size-gate.py macos --app Delu Pad.app [--dmg FILE]
   add --json FILE to write the numbers; --budgets FILE to use another budget file.
 
 Sizes are decimal bytes. Exit status: 0 every gate passed, 1 a budget is over, 2 bad input.
@@ -51,7 +51,7 @@ def compressed(path, tool):
 def first_load(root):
     """What index.html fetches at start: the script, the wasm, the library, the tab icon (its first
     icon link), the web manifest and the preloaded fonts."""
-    files = ["quiet_md.js", "quiet_md_bg.wasm", "libraries/delu.qmdb", "icons/favicon.svg", "manifest.webmanifest"]
+    files = ["delu_pad.js", "delu_pad_bg.wasm", "libraries/delu.qmdb", "icons/favicon.svg", "manifest.webmanifest"]
     index = open(os.path.join(root, "index.html"), encoding="utf-8").read()
     m = re.search(r"for \(const f of \[([^\]]*)\]\) preload\(`fonts/\$\{f\}\.ttf`\)", index)
     if not m:
@@ -64,15 +64,15 @@ def first_load(root):
 
 
 def web(root):
-    if not os.path.isfile(os.path.join(root, "quiet_md_bg.wasm")):
-        die(f"size-gate: {root} has no quiet_md_bg.wasm (a release web build is needed)")
+    if not os.path.isfile(os.path.join(root, "delu_pad_bg.wasm")):
+        die(f"size-gate: {root} has no delu_pad_bg.wasm (a release web build is needed)")
     files = [os.path.join(b, n) for b, _d, ns in os.walk(root) for n in ns]
     tool = "brotli" if shutil.which("brotli") else "gzip"
     loads = first_load(root)
     out = {
         "web.folder_raw": sum(fsize(f) for f in files),
         "web.first_load_raw": sum(fsize(os.path.join(root, f)) for f in loads),
-        "web.wasm_raw": fsize(os.path.join(root, "quiet_md_bg.wasm")),
+        "web.wasm_raw": fsize(os.path.join(root, "delu_pad_bg.wasm")),
         "web.folder_compressed": sum(compressed(f, tool) for f in files),
     }
     out["_compressed_with"] = tool

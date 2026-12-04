@@ -54,13 +54,13 @@ const CALLOUT_PANEL_W: f32 = 230.;
 
 /// Size picker: 24px cells 6 apart in 12px insets, inside a 1px box with 12px
 /// margins, capped at `max-width: 312px` (cells then shrink).
-#[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
+#[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
 fn picker_width(cols: usize) -> f32 {
     (12. + cols as f32 * 24. + (cols - 1) as f32 * 6. + 12.).min(312.)
 }
 
 /// Header 12 + 20 + 12, the grid (no box round it), 12 below.
-#[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
+#[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
 fn picker_height(kind: menus::SlashKind) -> f32 {
     let rows = if kind == menus::SlashKind::Table { 9. * 24. + 8. * 6. } else { 80. };
     44. + rows + 12.
@@ -209,7 +209,7 @@ fn add_below_row(open: bool, cx: &Context<Editor>) -> MenuItem {
 
 /// Split the basic grid into rows of 6, a plain 6-column grid, so items
 /// just flow with no forced breaks.
-#[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
+#[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
 fn grid_rows<T>(cells: Vec<(menus::SlashKind, T)>) -> Vec<Vec<T>> {
     let mut rows: Vec<Vec<T>> = vec![];
     for (_, c) in cells {
@@ -226,7 +226,7 @@ pub(super) fn separator_h() -> Div {
     div().flex_none().child(MenuSeparator::new())
 }
 
-#[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
+#[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
 fn group_title(t: &str) -> MenuLabel {
     MenuLabel::new(crate::settings::label(t))
 }
@@ -613,7 +613,7 @@ impl Editor {
     /// The insert-size picker: 9×9 for 表格, 1×5 for 分栏.
     /// Hovering a cell picks rows × cols; leaving the grid resets to 0 × 0;
     /// a click inserts unless the pick is within the default counts.
-    #[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
+    #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
     fn size_picker(&self, kind: menus::SlashKind, cx: &mut Context<Self>) -> Popover {
         let table = kind == menus::SlashKind::Table;
         let (title, rows, cols, def) = if table { (crate::settings::text("插入支持富文本的表格"), 9, 9, (0, 0)) } else { (crate::settings::text("选择栏数"), 1, 5, (1, 1)) };

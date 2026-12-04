@@ -5,52 +5,52 @@ use std::cell::RefCell;
 // ------------------------------------------------------------ rules
 
 #[test]
-fn only_quiet_mds_files_are_synced() {
+fn only_delu_files_are_synced() {
     for p in [
         "周报.xml", "a/b/提案.md", "白板.excalidraw", "表.sqlite", "README.MD", ".gitignore",
-        ".assets/a1b2.png", ".assets/x/y.pdf", ".quiet/format.json", ".quiet/meta/device-1.json",
-        ".quiet/meta/device-1/device.json", ".quiet/meta/device-1/3f.json", ".quiet/meta/device-1/07 2.json",
-        ".quiet/trash/周报.xml", ".quiet/trash/a/b.png", ".quiet/themes/暖色.json",
+        ".assets/a1b2.png", ".assets/x/y.pdf", ".delu/library/format.json", ".delu/library/meta/device-1.json",
+        ".delu/library/meta/device-1/device.json", ".delu/library/meta/device-1/3f.json", ".delu/library/meta/device-1/07 2.json",
+        ".delu/library/trash/周报.xml", ".delu/library/trash/a/b.png", ".delu/library/themes/暖色.json",
     ] { assert!(synced(p), "{p}") }
     for p in [
-        ".quiet/history/周报/1.xml", ".quiet/history-trash/x.xml", ".quiet/index.json", ".quiet/settings.json", ".quiet/.lock",
-        ".quiet/meta/x.txt", ".quiet/trash", ".assets/thumbs/a.png", ".assets", "表.sqlite-journal", "周报.xml.1234.tmp",
+        ".delu/library/history/周报/1.xml", ".delu/library/history-trash/x.xml", ".delu/library/index.json", ".delu/library/settings.json", ".delu/library/.lock",
+        ".delu/library/meta/x.txt", ".delu/library/trash", ".assets/thumbs/a.png", ".assets", "表.sqlite-journal", "周报.xml.1234.tmp",
         ".DS_Store", "a/.DS_Store", "Thumbs.db", ".git/config", ".obsidian/x.md", "a/.hidden/x.xml", "photo.png", "notes.txt",
-        "a/.gitignore", "x.lock", ".quiet/trash/index.json", ".quiet/trash/index.json.v5",
-        ".quiet/meta/device-1.json.single", ".quiet/meta/device-1.tmp/07.json", ".quiet/meta/device-1.tmp/device.json",
-        ".quiet/meta/device-1/07.json.bak", ".quiet/meta/device-1/07.json.1234.tmp", ".quiet/meta/device-1/x/07.json",
+        "a/.gitignore", "x.lock", ".delu/library/trash/index.json", ".delu/library/trash/index.json.v5",
+        ".delu/library/meta/device-1.json.single", ".delu/library/meta/device-1.tmp/07.json", ".delu/library/meta/device-1.tmp/device.json",
+        ".delu/library/meta/device-1/07.json.bak", ".delu/library/meta/device-1/07.json.1234.tmp", ".delu/library/meta/device-1/x/07.json",
     ] { assert!(!synced(p), "{p}") }
     // A conversion's folder is not even looked into.
-    assert!(skipped_dir(".quiet/meta/device-1.tmp") && !skipped_dir(".quiet/meta/device-1"));
+    assert!(skipped_dir(".delu/library/meta/device-1.tmp") && !skipped_dir(".delu/library/meta/device-1"));
 }
 
 #[test]
 fn gitignore_keeps_the_persons_rules() {
     let block = gitignore("");
-    assert!(block.starts_with("# >>> Quiet.md") && block.ends_with("# <<< Quiet.md\n") && block.contains("\n.quiet/history/\n"), "{block}");
+    assert!(block.starts_with("# >>> Delu Pad") && block.ends_with("# <<< Delu Pad\n") && block.contains("\n.delu/library/history/\n"), "{block}");
     // Added after what is there.
     assert_eq!(gitignore("node_modules/"), format!("node_modules/\n\n{block}"));
     assert_eq!(gitignore("a\n"), format!("a\n\n{block}"));
     // An old part replaced, the rest left as it was.
-    let old = "a\n# >>> Quiet.md（旧）\nold-rule\n# <<< Quiet.md\nb\n";
+    let old = "a\n# >>> Delu Pad（旧）\nold-rule\n# <<< Delu Pad\nb\n";
     assert_eq!(gitignore(old), format!("a\n{block}b\n"));
     assert_eq!(gitignore(&gitignore(old)), gitignore(old));
     // An end marker gone: the part ran to the end.
-    assert_eq!(gitignore("a\n# >>> Quiet.md\nold\n"), format!("a\n{block}"));
+    assert_eq!(gitignore("a\n# >>> Delu Pad\nold\n"), format!("a\n{block}"));
 }
 
 #[test]
-fn the_quiet_folders_own_gitignore() {
-    let g = quiet_gitignore();
+fn the_librarys_own_gitignore() {
+    let g = library_gitignore();
     for r in ["history/", "index.json", "settings.json", ".lock", "trash/index.json", "moving/", "migration.json", "*.tmp", ".DS_Store"] { assert!(g.lines().any(|l| l == r), "{r}: {g}") }
-    // Only rules for .quiet/ and for any folder; the trash itself is synced.
-    assert!(!g.contains(".quiet/") && !g.contains(".assets") && !g.lines().any(|l| l == "trash/"), "{g}");
+    // Only rules for .delu/library/ and for any folder; the trash itself is synced.
+    assert!(!g.contains(".delu/library/") && !g.contains(".assets") && !g.lines().any(|l| l == "trash/"), "{g}");
     assert!(g.ends_with('\n'));
 }
 
 #[test]
 fn titles_of_the_documents() {
-    let paths = ["方案/方案.xml", "周报.xml", ".assets/a.png", "周报.xml", ".quiet/meta/d.json", "白板.excalidraw"].map(String::from);
+    let paths = ["方案/方案.xml", "周报.xml", ".assets/a.png", "周报.xml", ".delu/library/meta/d.json", "白板.excalidraw"].map(String::from);
     assert_eq!(titles(&paths), ["方案", "周报", "白板"]);
 }
 
@@ -60,7 +60,7 @@ fn titles_of_the_documents() {
 struct Device { name: &'static str, root: PathBuf, state: PathBuf }
 
 fn temp(what: &str) -> PathBuf {
-    let p = vfs::temp_dir().join(format!("quiet-sync-{what}-{}", uuid::Uuid::new_v4()));
+    let p = vfs::temp_dir().join(format!("delu-sync-{what}-{}", uuid::Uuid::new_v4()));
     vfs::create_dir_all(&p).unwrap();
     p
 }
@@ -292,22 +292,22 @@ fn first_sync_three_ways() {
 #[test]
 fn metadata_shards_sync_and_the_conversions_leftovers_stay() {
     let (r, a, b) = (FakeRemote::new(), Device::new("MacBook"), Device::new("iPad"));
-    a.write(".quiet/format.json", "{\"format\":6}");
-    a.write(".quiet/meta/aaaa/device.json", "{\"id\":\"aaaa\"}");
-    a.write(".quiet/meta/aaaa/07.json", "{\"v\":1}");
-    a.write(".quiet/meta/aaaa/07.json.bak", "old");
-    a.write(".quiet/meta/aaaa.json.single", "whole");
-    a.write(".quiet/meta/aaaa.tmp/07.json", "half");
+    a.write(".delu/library/format.json", "{\"format\":6}");
+    a.write(".delu/library/meta/aaaa/device.json", "{\"id\":\"aaaa\"}");
+    a.write(".delu/library/meta/aaaa/07.json", "{\"v\":1}");
+    a.write(".delu/library/meta/aaaa/07.json.bak", "old");
+    a.write(".delu/library/meta/aaaa.json.single", "whole");
+    a.write(".delu/library/meta/aaaa.tmp/07.json", "half");
     a.sync(&r);
-    b.write(".quiet/meta/bbbb/3f.json", "{\"v\":1}");
+    b.write(".delu/library/meta/bbbb/3f.json", "{\"v\":1}");
     b.sync(&r);
     a.sync(&r);
-    let want = map(&[(".quiet/format.json", "{\"format\":6}"), (".quiet/meta/aaaa/device.json", "{\"id\":\"aaaa\"}"), (".quiet/meta/aaaa/07.json", "{\"v\":1}"), (".quiet/meta/bbbb/3f.json", "{\"v\":1}")]);
+    let want = map(&[(".delu/library/format.json", "{\"format\":6}"), (".delu/library/meta/aaaa/device.json", "{\"id\":\"aaaa\"}"), (".delu/library/meta/aaaa/07.json", "{\"v\":1}"), (".delu/library/meta/bbbb/3f.json", "{\"v\":1}")]);
     assert_eq!((remote_text(&r), b.files()), (want.clone(), want));
-    assert_eq!(a.read(".quiet/meta/bbbb/3f.json").as_deref(), Some("{\"v\":1}"));
+    assert_eq!(a.read(".delu/library/meta/bbbb/3f.json").as_deref(), Some("{\"v\":1}"));
     // A later write of one shard moves that shard alone.
-    a.write(".quiet/meta/aaaa/07.json", "{\"v\":1,\"items\":{}}");
-    assert_eq!(a.sync(&r).uploaded, [".quiet/meta/aaaa/07.json"].map(String::from));
+    a.write(".delu/library/meta/aaaa/07.json", "{\"v\":1,\"items\":{}}");
+    assert_eq!(a.sync(&r).uploaded, [".delu/library/meta/aaaa/07.json"].map(String::from));
 }
 
 #[test]
@@ -315,7 +315,7 @@ fn only_managed_files_move_and_the_rest_of_the_remote_stays() {
     let (r, a, b) = (FakeRemote::new(), Device::new("MacBook"), Device::new("iPad"));
     r.push("main", &[("README.txt".into(), Some(b"hi".to_vec())), (".github/x.yml".into(), Some(b"y".to_vec()))], "made on github.com");
     a.write("周报.xml", "1");
-    for p in [".DS_Store", ".quiet/history/周报/1.xml", ".quiet/index.json", ".assets/thumbs/t.png", "photo.png", ".git/HEAD"] { a.write(p, "local") }
+    for p in [".DS_Store", ".delu/library/history/周报/1.xml", ".delu/library/index.json", ".assets/thumbs/t.png", "photo.png", ".git/HEAD"] { a.write(p, "local") }
     a.sync(&r);
     let want = map(&[("README.txt", "hi"), (".github/x.yml", "y"), ("周报.xml", "1")]);
     assert_eq!(remote_text(&r), want);
@@ -484,7 +484,7 @@ impl Rng {
 
 fn seeds() -> u64 { std::env::var("FDL_FUZZ_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(20) }
 
-const NAMES: &[&str] = &["周报.xml", "提案.md", "a/甲.xml", "a/乙.md", ".assets/i.png", "b/c/丙.xml", ".DS_Store", ".quiet/history/h.xml"];
+const NAMES: &[&str] = &["周报.xml", "提案.md", "a/甲.xml", "a/乙.md", ".assets/i.png", "b/c/丙.xml", ".DS_Store", ".delu/library/history/h.xml"];
 
 /// Two devices edit, rename, remove, sync, get pushed ahead of and go
 /// offline, at random. Every sync loses nothing: what this device changed is
@@ -532,7 +532,7 @@ fn checked_sync(d: &Device, r: &FakeRemote, seed: u64) {
     let mine: Vec<String> = d.files().into_iter().filter(|(p, s)| synced(p) && state.files.get(p) != Some(&blob_sha(s.as_bytes()))).map(|(_, s)| s).collect();
     let before = remote_text(r);
     let known: HashSet<String> = state.files.values().cloned().collect();
-    // Another device's push landing mid-sync replaces files too; only a quiet remote tells who did.
+    // Another device's push landing mid-sync replaces files too; only a calm remote tells who did.
     let racing = r.racing();
     match d.sync_with(r, |o| o.retries = 2) {
         Ok(_) | Err(Error::Offline(_)) | Err(Error::Rejected) => {}

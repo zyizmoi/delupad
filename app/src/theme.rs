@@ -368,7 +368,7 @@ impl Theme {
     pub fn primary_fill_1() -> Hsla { c(craft::B50) }
     /// The note: white page.
     pub fn bg_body() -> Hsla { delu::color(Token::Paper) }
-    /// Light fills inside the note (code blocks, quiet cards).
+    /// Light fills inside the note (code blocks, calm cards).
     pub fn bg_overlay() -> Hsla { delu::color(Token::Well) }
     pub fn line_divider() -> Hsla { delu::color(Token::Rule) }
     pub fn line_border() -> Hsla { delu::color(Token::Rule) }
@@ -418,8 +418,8 @@ impl Theme {
     pub fn danger_cell() -> Hsla { c(craft::R50) }
     pub fn danger() -> Hsla { c(craft::R500) }
 
-    // ---- Quiet shell
-    /// A light gray tint separates the sidebar from the white page while keeping wallpaper colors quiet.
+    // ---- Delu Pad shell
+    /// A light gray tint separates the sidebar from the white page while keeping wallpaper colors calm.
     /// The document pane paints its own opaque white surface.
     pub fn window() -> Hsla { delu::color(Token::Paper2) }
 
@@ -628,7 +628,7 @@ pub fn heading_metrics(level: u8) -> BlockMetrics {
 /// Body text: 15pt, 1.25 × natural line height ≈ 22pt; single-line
 /// paragraphs repeat every 35pt, so 13pt between blocks.
 ///
-/// These are the Quiet fork's constants, not Delu Pad's: the "Delu" document theme (`themes.rs`, the
+/// These are the Delu Pad fork's constants, not Delu Pad's: the "Delu" document theme (`themes.rs`, the
 /// `feishu` entry) overrides the page to the design's 20 / 31 prose, 24 H2 and a 620 wide column, so
 /// what the screen shows follows the theme, not `BODY_SIZE` or `heading_metrics` (H2 19). Only a theme
 /// that leaves those properties unset falls back to them.
@@ -644,7 +644,7 @@ pub fn heading_weight(level: u8) -> gpui::FontWeight {
     if level <= 2 { gpui::FontWeight::BOLD } else { gpui::FontWeight::SEMIBOLD }
 }
 
-/// Page title: Quiet uses 34 / 55.25 Bold, larger than the 21pt
+/// Page title: Delu Pad uses 34 / 55.25 Bold, larger than the 21pt
 /// reference `.pageTitle`, to match preview typography; the larger title is
 /// an intentional deviation, not a measurement.
 pub const TITLE: BlockMetrics = BlockMetrics { size: 38.0, line_height: 41.0, mt: 0.0, mb: 0.0 };

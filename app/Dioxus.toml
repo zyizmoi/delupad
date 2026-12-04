@@ -1,0 +1,8 @@
+# Read by `dx serve --hot-patch` (scripts/mac-hot.sh) only. The dev app is "Delu Pad Dev", like scripts/dev-bundle.sh.
+[application]
+name = "Delu Pad Dev"
+
+[bundle]
+identifier = "app.delu.pad.dev"
+publisher = "Delu Pad"
+icon = ["assets/branding/app-icon-dev.png"]

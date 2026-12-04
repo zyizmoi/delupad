@@ -1,4 +1,4 @@
-# Quiet 设计系统
+# Delu Pad 设计系统
 
 状态：**2026-11-22 定稿**（用户定的）。先在数据表上落地，正在推到整个应用（进度见 [COMPONENTS.md](COMPONENTS.md)）。和代码对不上时以代码为准：token 在 `src/design/mod.rs`，组件在 `src/design/` 的各个文件，所有组件的查看面板在 `src/gallery/`。
 
@@ -186,7 +186,7 @@
   2. 浮层和卡片的边缘用 `shadow::popover()` / `shadow::frame()`，不照抄 shadcn 的 `ring-1` 加 `shadow-md`。
   3. 写成 `src/design/` 里的一个组件（`RenderOnce` 结构体），加进组件库面板（`src/gallery/pages.rs`，至少一个能操作的实例），登记到 COMPONENTS.md。
 - **缺一个 token：** 从 shadcn 的主题和比例尺里取，加进 `src/design/mod.rs`。新圆角写成 `R ± n` 的形式。
-- **组件库面板：** `scripts/components.sh` 编译并单独打开（就是 `quiet_md --components`，UI 脚本里用 `QUIET_MD_COMPONENTS=1`），不开主窗口、不碰文档库。左边是组件目录，右边是当前组件：先是能操作的实例（能点、能切换、能打字、菜单能开能选、弹窗能开关），再是悬停态、展开态、不可用等静态对照。顶部切换浅色、深色、浅深对照。改了 token 或组件，先在这里看一遍浅色和深色。
+- **组件库面板：** `scripts/components.sh` 编译并单独打开（就是 `delu-pad --components`，UI 脚本里用 `DELU_COMPONENTS=1`），不开主窗口、不碰文档库。左边是组件目录，右边是当前组件：先是能操作的实例（能点、能切换、能打字、菜单能开能选、弹窗能开关），再是悬停态、展开态、不可用等静态对照。顶部切换浅色、深色、浅深对照。改了 token 或组件，先在这里看一遍浅色和深色。
 
 ## 五、接下来
 
@@ -197,7 +197,7 @@
 
 ## 六、对比用的 affectUI 风格（代码已删除）
 
-定稿前代码里并排做过一整套 affectUI 风格（`design::Look::Affect`、`QUIET_MD_LOOK=affect`），用来逐个组件对比。2026-11-22 建组件库时删掉了：token 和组件不再按风格分支，组件陈列（现在的组件库面板）改成浅色、深色对照。两套当时的对比留在下表。
+定稿前代码里并排做过一整套 affectUI 风格（`design::Look::Affect`、`DELU_LOOK=affect`），用来逐个组件对比。2026-11-22 建组件库时删掉了：token 和组件不再按风格分支，组件陈列（现在的组件库面板）改成浅色、深色对照。两套当时的对比留在下表。
 
 | | 定稿（shadcn） | affectUI（Clean） |
 |---|---|---|

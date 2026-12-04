@@ -33,7 +33,7 @@ pub enum EditorEvent {
     /// A 子页面列表 item or an @文档 link was clicked.
     OpenDoc(String),
     OpenRelative(String),
-    /// An attachment Quiet edits itself (`local_files::opens_here`): in a window of its own.
+    /// An attachment Delu Pad edits itself (`local_files::opens_here`): in a window of its own.
     OpenFile(std::path::PathBuf),
     /// A 反向引用 line: that document, scrolled to its nth block.
     OpenDocAt(String, usize),
@@ -873,7 +873,7 @@ impl Editor {
 
     /// Whether the grid offers 文本: not on an empty line, where the block
     /// already is one.
-    #[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
+    #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
     pub fn slash_grid_text(&self) -> bool {
         match &self.slash {
             Some(s) => self.core.text_of(s.block).is_some_and(|t| t.text.len() > s.start - s.trigger),

@@ -75,7 +75,7 @@ pub(crate) struct Native {
     watch_failed: Option<PathBuf>,
     debounce: CommitDebounce,
     running: bool,
-    quiet_until_ms: u64,
+    calm_until_ms: u64,
     started_for: Option<PathBuf>,
     scanning: bool,
     scanned_for: Option<PathBuf>,
@@ -90,14 +90,14 @@ pub(crate) struct Native {
 
 /// How long the timer may sleep: until the next commit is due, or `None` for "until woken".
 ///
-/// A commit waits for its quiet spell and for the settle time after a sync. With nothing waiting,
+/// A commit waits for its calm spell and for the settle time after a sync. With nothing waiting,
 /// a sync running (it wakes the loop when done), or no remote to push to, nothing can come due
 /// by itself, so there is no timer at all and an idle app does not wake.
-fn next_wait(debounce: &CommitDebounce, now_ms: u64, quiet_until_ms: u64, running: bool, has_target: bool) -> Option<Duration> {
+fn next_wait(debounce: &CommitDebounce, now_ms: u64, calm_until_ms: u64, running: bool, has_target: bool) -> Option<Duration> {
     if running || !has_target {
         return None;
     }
-    let ms = debounce.wait_ms(now_ms)?.max(quiet_until_ms.saturating_sub(now_ms));
+    let ms = debounce.wait_ms(now_ms)?.max(calm_until_ms.saturating_sub(now_ms));
     Some(Duration::from_millis(ms).max(RETRY))
 }
 
@@ -134,7 +134,7 @@ impl Workspace {
                     w.sync.native.seen_note = w.current.clone();
                     let now_ms = crate::time::now_ms();
                     let n = &w.sync.native;
-                    next_wait(&n.debounce, now_ms, n.quiet_until_ms, n.running, w.sync_target().is_some())
+                    next_wait(&n.debounce, now_ms, n.calm_until_ms, n.running, w.sync_target().is_some())
                 }) else {
                     break;
                 };
@@ -197,7 +197,7 @@ impl Workspace {
         self.sync_drain(now_ms, cx);
         self.sync_status_refresh(now_ms);
         let n = &self.sync.native;
-        if !n.running && now_ms >= n.quiet_until_ms && n.debounce.due(now_ms) && self.sync_target().is_some() {
+        if !n.running && now_ms >= n.calm_until_ms && n.debounce.due(now_ms) && self.sync_target().is_some() {
             self.sync_run(cx);
         }
         self.sync_embed(cx);
@@ -245,7 +245,7 @@ impl Workspace {
         if !digest.any {
             return;
         }
-        if now_ms >= self.sync.native.quiet_until_ms && self.sync_root().as_ref() == Some(&root) {
+        if now_ms >= self.sync.native.calm_until_ms && self.sync_root().as_ref() == Some(&root) {
             self.sync.native.debounce.edited(now_ms);
         }
         // The open note first: the editor takes in what the other program wrote, which the reader
@@ -315,7 +315,7 @@ impl Workspace {
             Status::NeedsRemote
         } else if matches!(self.sync.status, Status::Failed(_)) {
             self.sync.status.clone()
-        } else if n.debounce.pending() && now_ms >= n.quiet_until_ms {
+        } else if n.debounce.pending() && now_ms >= n.calm_until_ms {
             Status::Waiting
         } else if p.last_sync_secs > 0 {
             Status::Synced(p.last_sync_secs)
@@ -358,7 +358,7 @@ impl Workspace {
     fn sync_done(&mut self, result: Result<delu_git::SyncReport, delu_git::Error>, at: u64, cx: &mut Context<Self>) {
         let n = &mut self.sync.native;
         n.running = false;
-        n.quiet_until_ms = crate::time::now_ms() + SETTLE_MS;
+        n.calm_until_ms = crate::time::now_ms() + SETTLE_MS;
         match result {
             Ok(report) => {
                 let _ = prefs::update(|p| p.last_sync_secs = at);
@@ -372,7 +372,7 @@ impl Workspace {
             Err(e) => {
                 crate::logging::write(&format!("Sync failed: {e}"));
                 self.sync.status = Status::Failed(e.user_message().to_owned());
-                // Try again after the next quiet spell.
+                // Try again after the next calm spell.
                 self.sync.native.debounce.edited(crate::time::now_ms());
             }
         }
@@ -643,7 +643,7 @@ mod tests {
         let mut d = CommitDebounce::new(1_000);
         // Nothing waiting: sleep until woken.
         assert_eq!(next_wait(&d, 5_000, 0, false, true), None);
-        // An edit waits for its quiet spell.
+        // An edit waits for its calm spell.
         d.edited(5_000);
         assert_eq!(next_wait(&d, 5_200, 0, false, true), Some(Duration::from_millis(1_000).max(RETRY)));
         d.edited(5_000);

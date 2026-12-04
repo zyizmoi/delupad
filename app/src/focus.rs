@@ -4,7 +4,7 @@
 //! the header's buttons were. That button, ⌘. (Ctrl+Shift+Enter on Windows) or Esc leave it, and the
 //! sidebar comes back as it was. Page width, size and 阅读模式 are the document's, untouched.
 //! Not remembered, like 窗口保持在最前 and iA Writer's or Typora's own: a reopened window shows
-//! everything. See docs/design/FOCUS_MODE.md.
+//! everything. See the retired design notes.
 use crate::app::{HEADER_H, Workspace};
 use crate::ui::TitleBarExt;
 use gpui::*;
@@ -149,7 +149,7 @@ impl Workspace {
         self.sidebar_open = false;
         self.sidebar_auto_hidden = false;
         if let Some(ed) = &self.editor { ed.update(cx, |e, cx| { e.focus_mode = true; cx.notify(); }); }
-        self.reader_set_quiet(true, cx);
+        self.reader_set_calm(true, cx);
         cx.notify();
     }
 
@@ -161,7 +161,7 @@ impl Workspace {
         self.focus_mode.lights.set(1.);
         lights(window, 1.);
         if let Some(ed) = &self.editor { ed.update(cx, |e, cx| { e.focus_mode = false; cx.notify(); }); }
-        self.reader_set_quiet(false, cx);
+        self.reader_set_calm(false, cx);
         cx.notify();
     }
 

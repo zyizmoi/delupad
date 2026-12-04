@@ -20,7 +20,7 @@ import time
 from PIL import Image
 
 here = Path(__file__).resolve().parent
-work = Path(tempfile.mkdtemp(prefix="quiet-create-menu-"))
+work = Path(tempfile.mkdtemp(prefix="delu-create-menu-"))
 source = work / "source"
 (source / "Inbox").mkdir(parents=True)
 (source / "Inbox" / "Start.md").write_text("# Start\n\nstart\n")

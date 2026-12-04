@@ -2,17 +2,17 @@
 
 Read [CONSTITUTION.md](../CONSTITUTION.md) first: memory footprint, power consumption, token efficiency and latency are core values, and every change must respect them.
 
-The root `CLAUDE.md` (one level up) is authoritative; read it and `docs/BRIEF.md` first. This file only adds rules for the GPUI app in `app/`, a fork of Quiet.md (see DELU.md and UPSTREAM.md). Keep AGENTS.md and CLAUDE.md identical whenever you edit either file.
+The root `CLAUDE.md` (one level up) is authoritative; read it and `docs/BRIEF.md` first. This file only adds rules for the GPUI app in `app/`, which began as a fork of Quiet.md (see DELU.md and UPSTREAM.md); we own it now and depart from upstream conventions freely. Keep AGENTS.md and CLAUDE.md identical whenever you edit either file.
 
 ## Product principles
 
 - AI is mocked by default. Live calls go only through the dev keychain (`scripts/keys.sh`), with spend caps, and only when the owner runs them or asks. There are no env variables and no key files, and the AI never writes the user's text (root rules).
 - Visual tokens come from `design/design-notes.md`. On visual details the design wins over the code: `design/mockup*.html`, `design/design-notes.md` and `DESIGN.md` are the reference, and a mismatch in the implementation or its `Theme` tokens is a bug in the code.
-- Visual checks: only the web build, viewed through the Orca CLI built-in browser. On macOS only check that the native build compiles (`cd app && cargo build`). The native app may be launched only by the perf probes (`cicd/perf.yaml`, `tools/perf/idle_probe.py`), against a temporary `QUIET_MD_HOME`, killing only their own pid.
+- Visual checks: only the web build, viewed through the Orca CLI built-in browser. On macOS only check that the native build compiles (`cd app && cargo build`). The native app may be launched only by the perf probes (`cicd/perf.yaml`, `tools/perf/idle_probe.py`), against a temporary `DELU_HOME`, killing only their own pid.
 
 ## Code
 
-- **Formatting.** Run `cargo fmt` only on new Delu files (for example `src/delu.rs` and files you add). Do not reformat upstream Quiet files; match the compact style and comment density of the surrounding code and keep merge diffs small.
+- **Formatting.** `cargo fmt` applies to all code. We do not track upstream, so there is no need to keep merge diffs small or match the old compact style.
 - **The document engine lives in `crates/core` (`fdl_core`) and is independent of GPUI.** Keep the model, format, editing engine, library, import and Markdown export there. Core modules may reference only other core modules. UI code belongs in the root crate. See docs/ARCHITECTURE.md.
 - **Change document structure through `editor::Core`.** Call `checkpoint`, invoke the Core method, then call `Editor::changed()`. Add each new structural operation to the random choices in `step` in `fuzz_tests.rs`.
 - Only blocks for which `BlockKind::nests()` is true and containers (quotes, callouts, column groups and columns) can have children. Code blocks contain neither styles nor inline objects.
@@ -26,10 +26,10 @@ The root `CLAUDE.md` (one level up) is authoritative; read it and `docs/BRIEF.md
 
 ## Protect user data
 
-- Never touch `~/Documents/Quiet.md`, `~/Documents/Quiet Notes` or any other real library: do not commit, delete or modify its files, and do not run the app against it.
-- Tests always use a temporary library with `QUIET_MD_HOME` set to its path.
+- Never touch real note libraries in `~/Documents` or anywhere else: do not commit, delete or modify their files, and do not run the app against them. Scripts refuse any library path outside `app/target`, the repo and `$TMPDIR`.
+- Tests always use a temporary library with `DELU_HOME` set to its path.
 - Leave other applications' processes and data alone. When terminating a process, match only one you started from this repository.
-- Do not launch the native app except through the perf probes (temporary `QUIET_MD_HOME`, kill only their own pid), and do not use the `open` command.
+- Do not launch the native app except through the perf probes (temporary `DELU_HOME`, kill only their own pid), and do not use the `open` command.
 
 ## Before committing
 

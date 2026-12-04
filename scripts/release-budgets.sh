@@ -76,8 +76,8 @@ add() { auto=$(jq -c --arg k "$1" --argjson v "$2" '. + {($k): $v}' <<<"$auto");
 if [[ -d $dist ]]; then
   total=$(find "$dist" -type f -print0 | xargs -0 wc -c | awk '$2 != "total" { t += $1 } END { print t + 0 }')
   (( total > 0 )) && add web_folder_mb "$(mb "$total")"
-  if [[ -f $dist/quiet_md_bg.wasm ]]; then
-    add web_wasm_mb "$(mb "$(size "$dist/quiet_md_bg.wasm")")"
+  if [[ -f $dist/delu_pad_bg.wasm ]]; then
+    add web_wasm_mb "$(mb "$(size "$dist/delu_pad_bg.wasm")")"
   fi
   # the compressed folder, as scripts/size-gate.py counts it: each file brotli -q 11 (gzip -9 without brotli), summed
   if command -v brotli >/dev/null; then comp='brotli -q 11 -c'; else comp='gzip -9 -c'; fi

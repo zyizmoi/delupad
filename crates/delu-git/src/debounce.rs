@@ -1,4 +1,4 @@
-//! When to commit: after a quiet spell, and on quit.
+//! When to commit: after a calm spell, and on quit.
 
 /// How long edits must stop before they are committed: 2 minutes (BRIEF §4.4).
 pub const COMMIT_IDLE_MS: u64 = 120_000;
@@ -16,7 +16,7 @@ pub const COMMIT_IDLE_MS: u64 = 120_000;
 /// d.edited(10);
 /// d.edited(900);                // still typing
 /// assert!(!d.due(1_800));
-/// assert!(d.due(1_900));        // quiet for a full second
+/// assert!(d.due(1_900));        // calm for a full second
 /// d.committed();
 /// assert!(!d.due(9_999));
 /// d.edited(10_000);
@@ -35,7 +35,7 @@ impl Default for CommitDebounce {
 }
 
 impl CommitDebounce {
-    /// A debounce that waits `idle_ms` of quiet.
+    /// A debounce that waits `idle_ms` of calm.
     pub fn new(idle_ms: u64) -> Self {
         Self {
             idle_ms,
@@ -53,7 +53,7 @@ impl CommitDebounce {
         self.last_edit_ms.is_some()
     }
 
-    /// True once edits have been quiet for the idle time.
+    /// True once edits have been calm for the idle time.
     pub fn due(&self, now_ms: u64) -> bool {
         self.last_edit_ms
             .is_some_and(|t| now_ms.saturating_sub(t) >= self.idle_ms)

@@ -2,7 +2,7 @@
 # Release build of the native macOS app, bundled as app/target/delu-mac/Delu Pad.app and ad-hoc signed.
 #   scripts/mac-app.sh             build and bundle (does not launch it)
 #   OPEN=1 scripts/mac-app.sh      also quit the running copy of this bundle and open the new one
-# The bundle matches the one app/scripts/release.sh writes, minus the quiet CLI, the document types,
+# The bundle matches the one app/scripts/release.sh writes, minus the delu CLI, the document types,
 # notarization and the DMG. OPEN quits only this bundle's executable; other copies of Delu Pad stay up.
 set -e
 root=${0:A:h:h}
@@ -11,7 +11,7 @@ app=$root/app
 out=$app/target/delu-mac
 bundle=$out/"Delu Pad.app"
 contents=$bundle/Contents
-exe=$contents/MacOS/quiet_md
+exe=$contents/MacOS/delu-pad
 # The version comes from scripts/version.sh (root Cargo.toml is the source). Apple wants up to three
 # integers in CFBundleShortVersionString, so a pre-release suffix lives only in DeluVersion.
 # A nightly (DELU_PRERELEASE=nightly.YYYYMMDD, DELU_BUILD_ID=sha; see scripts/version.sh nightly-env)
@@ -28,7 +28,7 @@ if [ -n "${DELU_PRERELEASE:-}" ]; then
   display="Delu Pad Nightly"
 fi
 
-(cd "$app" && cargo build --release --bin quiet_md)
+(cd "$app" && cargo build --release --bin delu-pad)
 
 # AppIcon.icns from the 1024 px source: the sizes iconutil expects, 1x and 2x.
 iconset=$out/AppIcon.iconset
@@ -42,7 +42,7 @@ done
 
 rm -rf "$bundle"
 mkdir -p "$contents/MacOS" "$contents/Resources"
-cp "$app/target/release/quiet_md" "$exe"
+cp "$app/target/release/delu-pad" "$exe"
 iconutil -c icns "$iconset" -o "$contents/Resources/AppIcon.icns"
 cp "$root/LICENSE" "$app/THIRD_PARTY.md" "$contents/Resources/"
 cat > "$contents/Info.plist" <<PLIST
@@ -53,7 +53,7 @@ cat > "$contents/Info.plist" <<PLIST
   <key>CFBundleName</key><string>$display</string>
   <key>CFBundleDisplayName</key><string>$display</string>
   <key>CFBundleIdentifier</key><string>$bundle_id</string>
-  <key>CFBundleExecutable</key><string>quiet_md</string>
+  <key>CFBundleExecutable</key><string>delu-pad</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$core</string>

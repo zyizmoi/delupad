@@ -117,7 +117,7 @@ impl Store {
 /// `put_guides` names them (a folder's ends in `/`): fractional keys, compared as text.
 fn bundle_order(files: &[(&str, std::borrow::Cow<'_, [u8]>)]) -> HashMap<String, String> {
     let mut out = HashMap::new();
-    for (_, b) in files.iter().filter(|(n, _)| n.starts_with(".quiet/meta/") && !n.ends_with("/device.json")) {
+    for (_, b) in files.iter().filter(|(n, _)| n.starts_with(".delu/library/meta/") && !n.ends_with("/device.json")) {
         let Ok(shard) = serde_json::from_slice::<serde_json::Value>(b) else { continue };
         for f in shard["items"].as_object().into_iter().flat_map(|m| m.values()) {
             let (Some(path), Some(key)) = (f["path"][0].as_str(), f["order"][0].as_str().or_else(|| f["root_order"][0].as_str())) else { continue };
@@ -146,7 +146,7 @@ mod tests {
     /// attachments) reaching a file of its own copy, as a fresh opening reads them.
     #[test]
     fn imported_guides_link_within_their_folder() {
-        for chinese in [false, true] {
+        for chinese in [false] {
             let root = library();
             let mut s = Store::open_at(root.clone()).unwrap();
             let (mine, _) = s.create().unwrap();

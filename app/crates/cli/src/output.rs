@@ -46,7 +46,7 @@ pub fn text(op: &str, v: &Value) -> String {
             for r in res {
                 o += &format!("\n{}  rev {}\n", s(r, "path"), s(r, "rev"));
                 for h in list(r, "hits") { o += &format!("  {:<12} {:<8} {}\n", s(h, "ref"), s(h, "kind"), s(h, "text")); }
-                if let Some(n) = r.get("more_hits") { o += &format!("  … {n} more blocks match (quiet blocks DOC --grep WORD)\n"); }
+                if let Some(n) = r.get("more_hits") { o += &format!("  … {n} more blocks match (delu blocks DOC --grep WORD)\n"); }
             }
         }
         "outline" | "load" | "open" => {
@@ -61,7 +61,7 @@ pub fn text(op: &str, v: &Value) -> String {
         "read" => {
             o += &s(v, "text");
             if !o.ends_with('\n') { o.push('\n'); }
-            if v.get("truncated").is_some() { o += "…[truncated: read a section with DOC#REF --section (refs from `quiet outline`), or pass --max-chars N (0: all)]\n"; }
+            if v.get("truncated").is_some() { o += "…[truncated: read a section with DOC#REF --section (refs from `delu outline`), or pass --max-chars N (0: all)]\n"; }
         }
         "links" => {
             o += &format!("{}\nout:\n", s(v, "path"));
