@@ -235,7 +235,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 
 | ID | Requirement | Source | Scope | Status | Evidence |
 |---|---|---|---|---|---|
-| SET-01 | Settings shell: nav General, Editor, Appearance, Delu, Vault and files, Shortcuts, About; "esc back to writing" | mockup Settings | Desktop, Web | partial | Quiet pages General, Appearance, Agent, Shortcuts, Documents, About (settings.rs). Nav and page set differ from mockup. |
+| SET-01 | Settings shell: nav General, Editor, Appearance, Delu, Vault and files, Shortcuts, About; the exit row "‹ *place*" as the first row of the nav (navigation.md §9.2; it replaces "esc back to writing") | mockup Settings, mockup-navigation | Desktop, Web | partial | Quiet pages General, Appearance, Agent, Shortcuts, Documents, About (settings.rs). Nav and page set differ from mockup. |
 | SET-02 | Delu page exists | mockup Settings, BRIEF §5 | All | missing | No such page. parity.md lists BYOK as planned. |
 | SET-03 | Provider list: Anthropic, OpenAI, Google, OpenRouter, Ollama, LM Studio with status (Connected / No key yet / N models / not running) | mockup Settings | All | partial | List built with Mock (default) first and a dev-only fake server (`?debug` on web, `reader.dev` on desktop). Status is key-present only; no connection test. |
 | SET-04 | API key field masked, Paste, Test key, result line ("Key works. Model list refreshed just now") | mockup Settings | All | missing | Not started. |
