@@ -101,7 +101,8 @@ pub use question::{QuestionConfig, add_same_question_edges, question_pair};
 pub use relate_engine::{MAX_CYPHER_HOPS, RelateEngine, check_hops};
 pub use similar::{
     Centring, EmbeddedBlock, EmbeddedNote, HubStats, PassagePair, Progress, RankMode,
-    SimilarConfig, SimilarPair, SimilarUpdate, SimilarityBuilder, SimilarityIndex, embed_notes, passage_evidence,
+    SimilarConfig, SimilarPair, SimilarUpdate, SimilarityBuilder, SimilarityIndex, embed_notes,
+    passage_evidence,
 };
 pub use store::{
     Actor, Decision, Decisions, GraphStore, ParsedLog, Proposal, RELATIONS_PATH, RelationEvent,

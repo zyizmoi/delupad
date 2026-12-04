@@ -32,16 +32,29 @@ fn ms(t: Instant) -> f64 {
     t.elapsed().as_secs_f64() * 1000.0
 }
 
-fn embed_one(emb: &HashingEmbedder, note: &NoteSource) -> EmbeddedNote {
+fn embed_one(emb: HashingEmbedder, note: &NoteSource) -> EmbeddedNote {
     let resolver = StemResolver::new(std::iter::once(&note.key));
     let mut g = GraphData::default();
-    let parsed = ingest(std::slice::from_ref(note), &resolver, &ExtractConfig::default(), 0, &mut g);
-    embed_notes(emb, &parsed, None).remove(0)
+    let parsed = ingest(
+        std::slice::from_ref(note),
+        &resolver,
+        &ExtractConfig::default(),
+        0,
+        &mut g,
+    );
+    embed_notes(&emb, &parsed, None).remove(0)
 }
 
 fn main() {
-    let sizes: Vec<usize> = std::env::args().skip(1).filter_map(|a| a.parse().ok()).collect();
-    let sizes = if sizes.is_empty() { vec![2_000, 15_000] } else { sizes };
+    let sizes: Vec<usize> = std::env::args()
+        .skip(1)
+        .filter_map(|a| a.parse().ok())
+        .collect();
+    let sizes = if sizes.is_empty() {
+        vec![2_000, 15_000]
+    } else {
+        sizes
+    };
     for n in sizes {
         let v = synthetic_vault(n, 7);
         let resolver = StemResolver::new(v.notes.iter().map(|x| &x.key));
@@ -49,12 +62,23 @@ fn main() {
         let parsed = ingest(&v.notes, &resolver, &ExtractConfig::default(), 0, &mut data);
         let emb = HashingEmbedder::new(384);
         let embedded = embed_notes(&emb, &parsed, None);
-        let rows: Vec<(NodeId, EmbeddedNote)> = parsed.iter().map(|p| p.node).zip(embedded).collect();
-        println!("{n:>6} notes  resident before similar build   {:>8.1} MB", rss_mb());
+        let rows: Vec<(NodeId, EmbeddedNote)> =
+            parsed.iter().map(|p| p.node).zip(embedded).collect();
+        println!(
+            "{n:>6} notes  resident before similar build   {:>8.1} MB",
+            rss_mb()
+        );
         let t = Instant::now();
-        let mut index = SimilarityBuilder::new(rows.clone(), emb.dim(), SimilarConfig::default()).run();
-        println!("{n:>6} notes  full similar build              {:>8.1} ms", ms(t));
-        println!("{n:>6} notes  resident after                  {:>8.1} MB", rss_mb());
+        let mut index =
+            SimilarityBuilder::new(rows.clone(), emb.dim(), SimilarConfig::default()).run();
+        println!(
+            "{n:>6} notes  full similar build              {:>8.1} ms",
+            ms(t)
+        );
+        println!(
+            "{n:>6} notes  resident after                  {:>8.1} MB",
+            rss_mb()
+        );
         let (mut best, mut worst, mut rescanned) = (f64::MAX, 0.0_f64, 0);
         for k in 0..10 {
             let i = (k * 197 + 13) % n;
@@ -64,7 +88,7 @@ fn main() {
                 format!("{}\n\n{}", v.notes[i].text, v.notes[donor].text),
             );
             let t = Instant::now();
-            let vector = embed_one(&emb, &edited);
+            let vector = embed_one(emb, &edited);
             let stats = index.update(vec![(rows[i].0, vector)], &|_, _| false);
             let took = ms(t);
             best = best.min(took);
@@ -77,7 +101,14 @@ fn main() {
         );
         let t = Instant::now();
         let areas = detect_areas(&data, &TextIndex::new(&v.notes), &AreaConfig::default());
-        println!("{n:>6} notes  areas + hubs (when churn is high) {:>7.1} ms  ({} areas)", ms(t), areas.areas.len());
-        println!("{n:>6} notes  resident at the end             {:>8.1} MB\n", rss_mb());
+        println!(
+            "{n:>6} notes  areas + hubs (when churn is high) {:>7.1} ms  ({} areas)",
+            ms(t),
+            areas.areas.len()
+        );
+        println!(
+            "{n:>6} notes  resident at the end             {:>8.1} MB\n",
+            rss_mb()
+        );
     }
 }
