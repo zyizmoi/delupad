@@ -56,6 +56,41 @@ impl GraphData {
         id
     }
 
+    /// Gives a note its new path (a rename or a move), in place: its edges, its node and its title
+    /// (when the title was only its file name) follow. False if no note is at `old`, or one is at `new`.
+    ///
+    /// ```
+    /// use delu_graph::{GraphData, NoteKey};
+    /// let (a, b) = (NoteKey::new("a.md")?, NoteKey::new("dir/a, renamed.md")?);
+    /// let mut g = GraphData::default();
+    /// let id = g.add_note(a.clone(), "a", 1, 1, false);
+    /// assert!(g.rename_note(&a, &b));
+    /// assert_eq!(g.note_id(&b), Some(id));
+    /// assert_eq!(g.note_id(&a), None);
+    /// assert_eq!(g.note(id).map(|n| n.title.as_str()), Some("a, renamed"));
+    /// # Ok::<(), delu_graph::GraphError>(())
+    /// ```
+    pub fn rename_note(&mut self, old: &NoteKey, new: &NoteKey) -> bool {
+        if self.notes.contains_key(new) {
+            return false;
+        }
+        let Some(id) = self.notes.remove(old) else {
+            return false;
+        };
+        self.notes.insert(new.clone(), id);
+        if let Some(Node {
+            data: NodeData::Note(n),
+            ..
+        }) = self.nodes.get_mut(id.index())
+        {
+            if n.title == old.title_hint() {
+                new.title_hint().clone_into(&mut n.title);
+            }
+            n.key = new.clone();
+        }
+        true
+    }
+
     /// Replaces what the graph knows about a note that was edited. False if `id` is not a note.
     pub fn update_note(
         &mut self,
