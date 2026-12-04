@@ -378,7 +378,7 @@ impl Theme {
     pub fn fill_pressed() -> Hsla { delu::color(Token::Rule) }
     pub fn fill_turninto_active() -> Hsla { c(craft::B100) }
     /// Text selection: the accent, light.
-    pub fn selection() -> Hsla { delu::color(Token::HlMark) }
+    pub fn selection() -> Hsla { if crate::delu_mobile::touch_selection() { crate::delu_mobile::selection_fill() } else { delu::color(Token::HlMark) } }
     /// A block whose handle menu is open.
     pub fn block_hover() -> Hsla { ca(craft::B500, 0.08) }
     /// Selected blocks.

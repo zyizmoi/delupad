@@ -115,6 +115,7 @@ mod delu;
 mod delu_fonts;
 mod delu_theme;
 mod delu_reader;
+mod delu_mobile;
 mod update;
 mod usage;
 #[cfg(target_family = "wasm")]
@@ -248,6 +249,7 @@ pub(crate) fn init_app(cx: &mut App) {
     font_downloads::init(cx);
     board::fonts::load(cx);
     editor::image::init_pictures(cx);
+    delu_mobile::init(cx);
     input::bind_keys(cx);
     editor::keymap::bind_keys(cx);
     editor::image::bind_keys(cx);
