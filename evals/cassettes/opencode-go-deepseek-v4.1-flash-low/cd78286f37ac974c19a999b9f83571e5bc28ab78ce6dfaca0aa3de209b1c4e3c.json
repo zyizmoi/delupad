@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "cd78286f37ac974c19a999b9f83571e5bc28ab78ce6dfaca0aa3de209b1c4e3c",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\n  \"annotations\": [\n    {\n      \"block_id\": \"con-06\",\n      \"body\": \"\",\n      \"confidence\": \"high\",\n      \"fallacy_name\": \"\",\n      \"kind\": \"contradiction\",\n      \"question_for_author\": \"\",\n      \"quote\": \"The conference takes place in Lisbon in June\",\n      \"severity\": \"moderate\",\n      \"sources\": [\n        {\n          \"block_id\": \"e1\",\n          \"note_id\": \"earlier-con-06\",\n          \"quote\": \"The conference is in Berlin in March, and I booked the flight.\"\n        }\n      ],\n      \"title\": \"Location and date conflict with earlier note\"\n    }\n  ],\n  \"nothing_to_flag\": false\n}",
+  "usage": {
+    "input": 289,
+    "cache_read": 896,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 199,
+    "reasoning": 36,
+    "reported_cost": null
+  }
+}

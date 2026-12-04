@@ -845,7 +845,7 @@ impl GraphModel {
         // Relation checks run on the light tier where the provider has a tier map (delu_ai::AiTask).
         if let Some(t) = model
             .provider
-            .tier_model(delu_ai::AiTask::RelationCheck.default_tier())
+            .tier_model_for(delu_ai::AiTask::RelationCheck.default_tier(), &model.model)
         {
             model.model = t.model.to_owned();
             req.model = model.clone();

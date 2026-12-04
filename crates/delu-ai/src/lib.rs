@@ -34,6 +34,7 @@
     )
 )]
 
+mod cards;
 mod client;
 mod cost;
 mod engine;
@@ -51,16 +52,18 @@ mod tiers;
 mod usage;
 mod voice;
 
+pub use cards::{CardStream, wrap_card};
 pub use client::{
     CacheTtl, CompletionRequest, CompletionResponse, LlmClient, LlmError, LlmFuture, Message,
-    ModelRef, Part, ProviderKind, Role, SessionKey, SessionKeyError, Thinking,
+    ModelRef, Part, ProviderKind, Role, SessionKey, SessionKeyError, StreamEvent, StreamSink,
+    Thinking,
 };
 pub use cost::{DailyBudget, MicroUsd, ModelPrice, PriceTable};
 pub use engine::{EngineError, EnvState, Mode, ReaderEngine, ReaderSettings, RunPlan};
 pub use feedback::{Feedback, FeedbackAction, KindCounts, MUTE_DURATION_MS};
 pub use gate::{
     Gate, GateDecision, GateInput, GateReason, HeuristicGate, RemoteSignals, allowed_kinds,
-    automatic_kinds, content_hash,
+    automatic_kinds, content_hash, with_related_contradiction,
 };
 pub use ids::{BlockId, ByteRange, NoteId};
 pub use jev::{DecisionUsage, JevGate, RemoteOutcome};

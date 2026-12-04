@@ -572,6 +572,7 @@ impl Workspace {
             .keyboard(on_ws(cx, |w, cx| w.close_doc_menu(cx)))
             .w(px(MENU_W))
             .on_mouse_down_out(cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
+                // A press on the "…" button is its click's to toggle (it reads the open state at render).
                 if sub_bounds.get().is_none_or(|b| !b.contains(&ev.position)) {
                     w.close_doc_menu(cx);
                 }

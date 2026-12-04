@@ -3650,6 +3650,9 @@ pub(crate) const HEADER_INSET_L: f32 = 18.;
 /// (添加文件夹, the toggle). 2, the folder header's spacing since #421.
 pub(crate) const HEADER_ACTIONS_GAP: f32 = 2.;
 
+#[cfg(test)]
+mod render_tests;
+
 impl Render for Workspace {
     /// The window root. Goes through `hot::call` so a hot patch reaches the whole frame.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -4258,6 +4261,13 @@ impl Workspace {
                 }
                 if ev.keystroke.key == "escape" && w.view == View::Graph {
                     w.gx_escape(window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                // Esc shuts the open cadence list first (the model list closes itself: Popover::keyboard).
+                if ev.keystroke.key == "escape"
+                    && w.close_cadence_menu(cx)
+                {
                     cx.stop_propagation();
                     return;
                 }

@@ -13,7 +13,7 @@ One typed place: `crates/delu-ai/src/tiers.rs`. `AiTask` names every AI call sit
 | Critique | automatic reader run (margin notes) | Light | `deepseek-v4.1-flash`, low |
 | ArgueBack | reply to the author's answer on a card | Light | `deepseek-v4.1-flash`, low |
 | RelationCheck | graph relation proposals | Light | `deepseek-v4.1-flash`, low |
-| CheckMe | manual whole-note read (Check me) | Heavy | `deepseek-v4.1-flash`, xhigh |
+| CheckMe | manual whole-note read (Check me) | Heavy | `deepseek-v4.1-flash`, high |
 
 Because reasoning tokens count against the output cap, `thinking_headroom` adds 1,024 (low, medium), 6,144 (high) or 8,192 (xhigh) to `max_tokens`. With 2,048 for high, 16 of 90 eval calls were truncated; with 4,096, 1 to 5 of 90 (the main failure of hy4-flash at high). High went to 6,144 on 4 Dec 2026.
 
@@ -100,3 +100,15 @@ The gate (deepseek and hy4 runs share one set of decision answers): planted 32 o
 The per-model severity cut-off for deepseek low stays at `minor` (no cut-off): with the new prompt its verdicts are major 29 right and 4 wrong, moderate 8 right, 2 acceptable and 4 wrong, minor 1 right. A cut-off at `moderate` would take precision to 88 % and recall to 56 %, below the 60 % bar. Change `LIGHT_MIN_SEVERITY` in `tiers.rs` to move it.
 
 Cost, time and tokens per reader call (deepseek low, live): median 4.4 s and p95 6.8 s after, 5.0 s and 9.4 s before; median 271 output tokens (p95 406) after against 292 (p95 617) before; reasoning median 117 against 155. Input grew from 1,068 to 1,171 tokens per call (the severity guide, in the cached prefix). 55 reader calls instead of 88 on the same 90 paragraphs (the gate stops 39 %). The decision calls cost $0.0016 for 90 (list price). Per-call dollar costs of the two runs are not comparable: the before run read the prompt from cache and the after run, with a changed prefix, did not.
+
+### Check me's thinking level (whole-note eval, owner decision)
+
+Check me moved from xhigh to high. The whole-note eval (`delu-evals --notes 8 --per-note 8`) sends each note of eight mixed paragraphs as one manual request and scores every paragraph with the usual scorer. Live, deepseek-v4.1-flash, 64 paragraphs (no earlier-note cases), the three levels run in parallel, so times are wall time under shared load:
+
+| Level | Precision | Recall | Hard-negative false alarms | Output tokens | Cost (8 notes) | Time (per note) |
+|---|---|---|---|---|---|---|
+| low | 74.1% | 71.4% | 30% | 9,121 | $0.0067 | 110 s (14 s) |
+| high | 77.8% | 75.0% | 30% | 10,748 | $0.0081 | 128 s (16 s) |
+| xhigh | 85.0% | 60.7% | 20% | 13,970 | $0.0102 | 162 s (20 s) |
+
+A note costs about $0.001 at every level, under the $0.005 and 6,000-token budgets. xhigh buys precision by flagging less (fallacy recall 75% against 94% at high), for 26% more cost and 25% more time than high; high has the best precision and recall balance. The per-kind rows for evidence_gap, question and counterpoint rest on one to three cases each and are noise. An easier mix (the file's first 48 paragraphs, planted and clean only) scored 97 to 100% at every level and hides these differences. Details: `docs/plans/ai-quality-latency.md` section 1.9.

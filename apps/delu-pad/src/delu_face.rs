@@ -40,11 +40,16 @@ pub(crate) enum Moment {
     Wake,
     /// Theme switch: the eyes open and shut once.
     Blink,
+    /// Check me is out and the model is thinking: the eyes open and look up and aside, and Delu
+    /// stays that way, still, until the answer is in (a state, like the nap).
+    Ponder,
+    /// The answer is in or the run was stopped: the eyes close again.
+    Settle,
     /// First run: a wiggle hello, then the eyes open, glance at you and shut. Plays once, on the first-run page.
     Hello,
 }
 
-const MOMENTS: usize = 11;
+const MOMENTS: usize = 13;
 
 impl Moment {
     /// The moment called `name` (lower case), for the dev page hook.
@@ -70,6 +75,7 @@ impl Moment {
     pub(crate) fn length(self) -> Duration {
         match self {
             Moment::Peek | Moment::Nap => PEEK,
+            Moment::Ponder | Moment::Settle => SHORT,
             Moment::Sheepish | Moment::Perk => Duration::from_millis(880),
             Moment::Blink => SHORT * 2,
             Moment::Hello => BEAT + PEEK,
@@ -83,14 +89,17 @@ impl Moment {
             Moment::Peek => 20_000,
             Moment::Hop => 1_000,
             // a change of state: always shown
-            Moment::Nap | Moment::Wake => 0,
+            Moment::Nap | Moment::Wake | Moment::Ponder | Moment::Settle => 0,
             _ => 4_000,
         }
     }
 
     /// Plays even while the writer types: the hop answers a key (Cmd+Enter), nap and wake are states.
     fn while_typing(self) -> bool {
-        matches!(self, Moment::Hop | Moment::Nap | Moment::Wake)
+        matches!(
+            self,
+            Moment::Hop | Moment::Nap | Moment::Wake | Moment::Ponder | Moment::Settle
+        )
     }
 }
 
@@ -127,7 +136,10 @@ impl Limiter {
         if since(self.last[m as usize]).is_some_and(|d| d < m.gap_ms()) {
             return false;
         }
-        let state = matches!(m, Moment::Nap | Moment::Wake);
+        let state = matches!(
+            m,
+            Moment::Nap | Moment::Wake | Moment::Ponder | Moment::Settle
+        );
         if !state {
             if since(self.last.iter().flatten().copied().max()).is_some_and(|d| d < ANY_GAP_MS) {
                 return false;
@@ -296,6 +308,20 @@ pub(crate) fn pose(m: Moment, t: f32, asleep: bool) -> Pose {
             dy: hop(t, 0.),
             ..rest
         },
+        // the eyes open and slide up and aside, to the held pose
+        Moment::Ponder => thinking_pose(ease_out(t)),
+        // and back: closing from the held pose
+        Moment::Settle => thinking_pose(1. - ease_out(t)),
+    }
+}
+
+/// Delu thinking, `k` (0 to 1) of the way from the logo to the held pose: eyes open, looking up
+/// and to the left, as one does when turning something over.
+pub(crate) fn thinking_pose(k: f32) -> Pose {
+    Pose {
+        open: k,
+        look: (-0.7 * k, -0.8 * k),
+        ..Pose::rest(false)
     }
 }
 
@@ -305,6 +331,8 @@ struct Face {
     limiter: Limiter,
     playing: Option<(Moment, Instant)>,
     asleep: bool,
+    /// Check me is out and the model is thinking.
+    thinking: bool,
     /// The clock's zero: the first time anything asked.
     zero: Option<Instant>,
 }
@@ -335,6 +363,10 @@ pub(crate) fn play(m: Moment, cx: &mut App) {
         match m {
             Moment::Nap if f.asleep => return false,
             Moment::Wake if !f.asleep => return false,
+            Moment::Ponder if f.thinking => return false,
+            Moment::Settle if !f.thinking => return false,
+            Moment::Ponder => f.thinking = true,
+            Moment::Settle => f.thinking = false,
             Moment::Nap => f.asleep = true,
             Moment::Wake => f.asleep = false,
             _ => {}
@@ -342,11 +374,17 @@ pub(crate) fn play(m: Moment, cx: &mut App) {
         let now = f.now_ms();
         if !motion::full() {
             // the still drawing changes; nothing moves
-            return matches!(m, Moment::Nap | Moment::Wake);
+            return matches!(
+                m,
+                Moment::Nap | Moment::Wake | Moment::Ponder | Moment::Settle
+            );
         }
         // a frozen dev clock replays any moment on demand, past the limiter
         if !motion::frozen() && !f.limiter.allow(m, now) {
-            return matches!(m, Moment::Nap | Moment::Wake);
+            return matches!(
+                m,
+                Moment::Nap | Moment::Wake | Moment::Ponder | Moment::Settle
+            );
         }
         f.playing = Some((m, Instant::now()));
         true
@@ -423,13 +461,21 @@ fn layer(
 /// while it is; at rest it is three flat layers and asks for nothing.
 pub(crate) fn face(s: f32, window: &mut Window) -> Div {
     let pose = FACE.with_borrow_mut(|f| {
+        // asleep wins; else the held thinking pose; else the logo
+        let held = |f: &Face| {
+            if f.thinking && !f.asleep {
+                thinking_pose(1.)
+            } else {
+                Pose::rest(f.asleep)
+            }
+        };
         let Some((m, at)) = f.playing else {
-            return Pose::rest(f.asleep);
+            return held(f);
         };
         let t = motion::since(at).as_secs_f32() / m.length().as_secs_f32();
         if t >= 1. || !motion::full() {
             f.playing = None;
-            return Pose::rest(f.asleep);
+            return held(f);
         }
         window.request_animation_frame();
         pose(m, t, f.asleep)
@@ -506,7 +552,7 @@ fn draw(s: f32, pose: Pose) -> Div {
 mod tests {
     use super::{Limiter, Moment, Pose, pose};
 
-    const ALL: [Moment; 10] = [
+    const ALL: [Moment; 12] = [
         Moment::Peek,
         Moment::Hop,
         Moment::Nod,
@@ -517,6 +563,8 @@ mod tests {
         Moment::Nap,
         Moment::Wake,
         Moment::Blink,
+        Moment::Ponder,
+        Moment::Settle,
     ];
 
     #[test]
@@ -550,6 +598,14 @@ mod tests {
             assert_eq!(pose(m, 1., asleep), Pose::rest(asleep), "{m:?}");
             assert_eq!(pose(m, 9., asleep), Pose::rest(asleep), "{m:?}");
             // and arrives there smoothly: the last frames are within a pixel's tenth of rest
+            // Ponder arrives at the held thinking pose, not at rest
+            if m == Moment::Ponder {
+                assert_eq!(
+                    pose(m, 0.995, false),
+                    super::thinking_pose(super::ease_out(0.995))
+                );
+                continue;
+            }
             let near = pose(m, 0.995, asleep);
             let rest = Pose::rest(asleep);
             assert!(
