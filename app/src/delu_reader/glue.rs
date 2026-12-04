@@ -4,7 +4,6 @@
 use std::time::Duration;
 use web_time::Instant;
 
-use delu_ai::EnvState;
 use delu_annot::{AnnotationId, Kind, State};
 use std::ops::Range;
 use gpui::{AppContext, Context, Focusable, Window};
@@ -13,6 +12,8 @@ use super::anchor;
 use super::bridge::{Action, Bridge};
 use super::kinds;
 use super::marks::Mark;
+use super::provider;
+use super::runtime::Sensed;
 use super::own::{self, Existing, Portion};
 use super::state::{Card, Detached, Hl, Status, UNDO_SECS};
 use crate::app::Workspace;
@@ -21,19 +22,11 @@ use crate::model::BlockKind;
 /// The most notes mirrored for retrieval of earlier notes, and the largest one.
 const MIRROR_NOTES: usize = 300;
 const MIRROR_BYTES: u64 = 200_000;
-/// The reader looks at the window this often (no render unless something changed).
-const TICK: Duration = Duration::from_secs(2);
+/// Slow re-check while a power or spending gate holds automatic runs back (no event says the
+/// battery was plugged in on every platform).
+const HELD_RECHECK: Duration = Duration::from_secs(60);
 /// A pretend model latency, so "reading\u{2026}" is visible with the mock.
 const MOCK_LATENCY: Duration = Duration::from_millis(900);
-
-/// True when the page is hidden (web: `document.visibilityState`).
-#[cfg(target_family = "wasm")]
-fn page_hidden() -> bool {
-    web_sys::window().and_then(|w| w.document()).and_then(|d| js_sys::Reflect::get(&d, &"hidden".into()).ok()).and_then(|v| v.as_bool()).unwrap_or(false)
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn page_hidden() -> bool { false }
 
 impl Workspace {
     /// The open note as the mirror knows it: its path and Markdown.
@@ -212,7 +205,7 @@ impl Workspace {
             // What the Second reader page saved: when it reads, notes per read, kinds, battery.
             let settings = crate::settings::prefs().reader.to_settings();
             match Bridge::open(&notes, root, settings) {
-                Ok(b) => { self.reader.bridge = Some(b); self.reader.error = None; }
+                Ok(b) => { self.reader.bridge = Some(b); self.reader.error = None; self.reader.choice = None; }
                 Err(e) => { self.reader.bridge = None; self.reader.error = Some(e.to_string()); }
             }
             self.reader.top = top;
@@ -225,15 +218,103 @@ impl Workspace {
         self.reader.replying = None;
         self.reader.undo.clear();
         self.reader.caret_text = None;
+        self.reader.caret_block = None;
+        self.reader.window_active = window.is_window_active();
         self.reader_attach(window, cx);
+        self.reader_sync_client(cx);
         self.reader_refresh(cx);
         self.reader_jump(cx);
+        self.reader_evaluate(cx);
     }
 
-    /// The Second reader page changed: the running session follows it.
-    pub(crate) fn reader_apply_prefs(&mut self) {
-        let settings = crate::settings::prefs().reader.to_settings();
-        if let Some(b) = &mut self.reader.bridge { b.apply_settings(settings); }
+    /// The Second reader page changed: the running session follows it (settings, cap, provider).
+    pub(crate) fn reader_apply_prefs(&mut self, cx: &mut Context<Self>) {
+        let prefs = crate::settings::prefs().reader;
+        if let Some(b) = &mut self.reader.bridge { b.apply_settings(prefs.to_settings()); }
+        self.reader.spend.set_cap_cents(prefs.daily_cap_cents);
+        self.reader_sync_client(cx);
+        self.reader_evaluate(cx);
+    }
+
+    /// Makes the session run on the provider and model the settings name now. Cheap when nothing changed.
+    fn reader_sync_client(&mut self, cx: &mut Context<Self>) {
+        let choice = crate::delu_settings::reader_choice(cx);
+        if self.reader.choice.as_ref() == Some(&choice) { return }
+        let built = provider::build(&choice);
+        if let Some(b) = self.reader.bridge.as_mut() { b.set_client(&built); }
+        self.reader.refusal = built.refusal;
+        self.reader.mock = built.mock;
+        self.reader.choice = Some(choice);
+    }
+
+    /// What the machine says right now: window focus, battery, low power.
+    fn reader_sense(&self) -> Sensed {
+        let (on_battery, low_power) = super::env::power();
+        Sensed { focused: self.reader.window_active && super::env::page_active(), on_battery, low_power }
+    }
+
+    /// Looks at the engine: starts the automatic runs that are due and every gate allows, then sets
+    /// the one wake-up for the next moment something could become due. Called on edits, on the
+    /// caret leaving a paragraph, on window focus and blur, power changes, settings changes, a
+    /// finished run and the wake-up itself; there is no polling timer.
+    pub(crate) fn reader_evaluate(&mut self, cx: &mut Context<Self>) {
+        self.reader.wake = None;
+        if self.view != crate::app::View::Doc || self.reader.path.is_none() || self.reader.bridge.is_none() { return }
+        let now = super::clock::now_ms();
+        let sensed = self.reader_sense();
+        let prefs = crate::settings::prefs().reader;
+        self.reader_sync_client(cx);
+        let held = if !sensed.focused { "window not focused" }
+            else if sensed.low_power == Some(true) { "low-power mode" }
+            else if prefs.battery_on_ask && sensed.on_battery == Some(true) { "on battery" }
+            else if !self.reader.spend.allows_auto(now) { "daily limit reached" }
+            else if self.reader.refusal.is_some() { "no provider ready" }
+            else { "" };
+        if self.reader.held != held { self.reader.held = held; cx.notify(); }
+        let mut ticked = false;
+        if held.is_empty() {
+            let runs = self.reader.bridge.as_mut().map(|b| b.tick_at(now, sensed.env_state())).unwrap_or_default();
+            ticked = true;
+            for run in runs { self.reader_start(run, cx); }
+        }
+        let next = self.reader.bridge.as_ref().and_then(|b| b.next_wake(super::clock::now_ms()));
+        let delay = match (held, next) {
+            (_, None) | ("window not focused", _) => return,
+            ("", Some(t)) => Duration::from_millis(t.saturating_sub(now)).max(if ticked { Duration::from_secs(1) } else { Duration::ZERO }),
+            _ => HELD_RECHECK,
+        };
+        self.reader.wake = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |w, cx| w.reader_evaluate(cx));
+        }));
+    }
+
+    /// The caret moved to another paragraph: the one it left has been finished.
+    fn reader_caret_moved(&mut self, cx: &mut Context<Self>) {
+        let Some(ed) = self.editor.as_ref() else { return };
+        let id = ed.read(cx).core.sel.head.block.0;
+        if self.reader.caret_block == Some(id) { return }
+        let had = self.reader.caret_block.replace(id);
+        let now_text = self.reader_caret_text(cx);
+        let old = std::mem::replace(&mut self.reader.caret_text, now_text);
+        if had.is_some() {
+            self.reader_leave_paragraph(old);
+            self.reader_evaluate(cx);
+        }
+    }
+
+    /// Tells the engine that the paragraph with text `old` was left (caret moved on, or the window lost focus).
+    fn reader_leave_paragraph(&mut self, old: Option<String>) {
+        if let (Some(old), Some(path), Some(b)) = (old, self.reader.path.clone(), self.reader.bridge.as_mut()) {
+            let _ = b.cursor_left(&path, &old);
+        }
+    }
+
+    /// Focus, blur, visibility or charging changed (web DOM events, window activation): a blur
+    /// finishes the paragraph, then the gates are looked at again.
+    pub(crate) fn reader_env_changed(&mut self, cx: &mut Context<Self>) {
+        if !self.reader_sense().focused { self.reader_leave_paragraph(self.reader.caret_text.clone()); }
+        self.reader_evaluate(cx);
     }
 
     /// The margin view for the open editor, the reply field's events and the timer (once).
@@ -260,10 +341,12 @@ impl Workspace {
                 _ => {}
             }));
         }
-        if self.reader.tick.is_none() {
-            self.reader.tick = Some(cx.spawn_in(window, async move |this, cx| loop {
-                cx.background_executor().timer(TICK).await;
-                if this.update_in(cx, |w, window, cx| w.reader_tick(window, cx)).is_err() { break }
+        // The caret leaving a paragraph (the editor notifies on every selection change).
+        self.reader.caret_sub = Some(cx.observe(&ed, |w, _, cx| w.reader_caret_moved(cx)));
+        if self.reader.window_sub.is_none() {
+            self.reader.window_sub = Some(cx.observe_window_activation(window, |w, window, cx| {
+                w.reader.window_active = window.is_window_active();
+                w.reader_env_changed(cx);
             }));
         }
     }
@@ -274,7 +357,7 @@ impl Workspace {
         if self.reader.path.as_deref() != Some(path.as_str()) { return }
         let changed = self.reader.bridge.as_mut().map(|b| b.sync_note(&path, &md));
         match changed {
-            Some(Ok(true)) => { self.reader.caret_text = self.reader_caret_text(cx); self.reader_refresh(cx); }
+            Some(Ok(true)) => { self.reader.caret_text = self.reader_caret_text(cx); self.reader_refresh(cx); self.reader_evaluate(cx); }
             Some(Err(e)) => self.reader.error = Some(e.to_string()),
             _ => {}
         }
@@ -288,31 +371,14 @@ impl Workspace {
         out
     }
 
-    /// Every couple of seconds while the window is in front: notice the caret leaving a block,
-    /// and start whatever run the engine says is due.
-    fn reader_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !window.is_window_active() || page_hidden() || self.view != crate::app::View::Doc { return }
-        let Some(path) = self.reader.path.clone() else { return };
-        // a notice ("Select the new words first") shows for a tick or two
-        if self.reader.error.take().is_some() { cx.notify(); }
-        let now_text = self.reader_caret_text(cx);
-        if now_text != self.reader.caret_text {
-            if let (Some(old), Some(b)) = (self.reader.caret_text.take(), self.reader.bridge.as_mut()) {
-                let _ = b.cursor_left(&path, &old);
-            }
-            self.reader.caret_text = now_text;
-        }
-        let env = EnvState { focused: true, on_battery: false, low_power: false };
-        let runs = self.reader.bridge.as_mut().map(|b| b.tick(env)).unwrap_or_default();
-        for run in runs { self.reader_start(run, cx); }
-    }
-
     /// ⌘↵ and the Check me button.
     pub(crate) fn reader_check_me(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.reader.path.clone() else { return };
         // Make sure the mirror holds what is on screen right now.
         if let Some((_, md)) = self.reader_note(cx)
             && let Some(b) = &mut self.reader.bridge { let _ = b.sync_note(&path, &md); }
+        self.reader_sync_client(cx);
+        if let Some(why) = self.reader.refusal.clone() { self.reader.error = Some(why); cx.notify(); return }
         let run = self.reader.bridge.as_mut().map(|b| b.check_me(&path));
         match run {
             Some(Ok(run)) => { self.reader.error = None; self.reader_start(run, cx) }
@@ -321,27 +387,47 @@ impl Workspace {
         }
     }
 
-    /// Sends a run to the (mock) model without holding the bridge, then applies the reply.
+    /// Sends a run to the model without holding the bridge, then applies the reply. On desktop the
+    /// call waits on a background thread (the first real call also starts the JS engine).
     fn reader_start(&mut self, run: delu_reader::PendingRun, cx: &mut Context<Self>) {
-        let Some(client) = self.reader.bridge.as_ref().map(Bridge::client) else { return };
+        let Some((client, model)) = self.reader.bridge.as_ref().map(|b| (b.client(), b.model_name())) else { return };
+        let mock = self.reader.mock;
         self.reader.status = Status::Reading;
         self.reader_refresh(cx);
         cx.spawn(async move |this, cx| {
+            #[cfg(not(target_family = "wasm"))]
+            let result = {
+                let r = run.clone();
+                cx.background_executor().spawn(async move { r.call(&*client).await }).await
+            };
+            #[cfg(target_family = "wasm")]
             let result = run.call(&*client).await;
-            cx.background_executor().timer(MOCK_LATENCY).await;
-            let _ = this.update(cx, |w, cx| w.reader_finish(run, result, cx));
+            // A pretend latency, so "reading\u{2026}" is visible with the mock.
+            if mock { cx.background_executor().timer(MOCK_LATENCY).await; }
+            let _ = this.update(cx, |w, cx| w.reader_finish(run, &model, result, cx));
         }).detach();
     }
 
-    fn reader_finish(&mut self, run: delu_reader::PendingRun, result: Result<delu_ai::CompletionResponse, delu_ai::LlmError>, cx: &mut Context<Self>) {
+    fn reader_finish(&mut self, run: delu_reader::PendingRun, model: &str, result: Result<delu_ai::CompletionResponse, delu_ai::LlmError>, cx: &mut Context<Self>) {
         self.reader.status = Status::Idle;
+        // Whatever the run cost counts toward today's cap, even when its notes are discarded.
+        let spent = match (&result, self.reader.mock) {
+            (Ok(r), false) => {
+                let now = super::clock::now_ms();
+                self.reader.spend.record(now, model, &r.usage);
+                Some(self.reader.spend.snapshot(now))
+            }
+            _ => None,
+        };
         if let Some(b) = &mut self.reader.bridge {
             match b.finish(run, result) {
                 Ok(_) => self.reader.error = None,
                 Err(e) => self.reader.error = Some(e.to_string()),
             }
         }
+        if let Some((day, micro)) = spent { self.set_pref(|p| { p.reader.spent_day = day; p.reader.spent_micro = micro; }, cx); }
         self.reader_refresh(cx);
+        self.reader_evaluate(cx);
     }
 
     /// Fair point, Dismiss or Pin on a note.
@@ -743,6 +829,9 @@ impl Workspace {
             "highlights": self.reader.highlights.iter().map(|h| serde_json::json!({"id": h.id, "quote": h.quote})).collect::<Vec<_>>(),
             "detached": self.reader.detached.iter().map(|d| serde_json::json!({"id": d.id, "kind": format!("{:?}", d.kind), "quote": d.quote, "body": d.body})).collect::<Vec<_>>(),
             "editing": self.reader.editing,
+            "held": self.reader.held, "mock": self.reader.mock, "refusal": self.reader.refusal,
+            "provider": self.reader.choice.as_ref().map(|c| format!("{:?}", c.provider)),
+            "spend": self.reader.spend.summary(super::clock::now_ms()),
         })
     }
 
