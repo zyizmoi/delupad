@@ -29,7 +29,7 @@ pub(crate) fn pill_text(count: usize, reading: Option<usize>) -> String {
 
 /// Width of the Check me pill (18 px padding twice and "Check me" at 15 px semibold).
 const CHECK_W: f32 = 106.;
-/// What the notes pill spends on its own: padding, the glasses glyph and two gaps.
+/// What the notes pill spends on its own: padding, the Delu mark glyph and two gaps.
 const PILL_FIXED: f32 = 14. + 18. + 8. + 10. + 8.;
 /// One kind tile and the gap after it.
 const TILE_PITCH: f32 = 25.;
@@ -139,7 +139,11 @@ pub(crate) fn phone_bottom_bar(
                 .whitespace_nowrap()
                 .cursor_pointer()
                 .on_click(move |_, w, cx| n(w, cx))
-                .child(crate::design::icon("glasses", 18., delu::color(Token::Ink)))
+                .child(crate::design::icon(
+                    "delu-mark",
+                    18.,
+                    delu::color(Token::Ink),
+                ))
                 .child(
                     div()
                         .min_w_0()

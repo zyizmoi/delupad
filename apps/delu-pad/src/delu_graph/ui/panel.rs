@@ -331,7 +331,7 @@ impl Workspace {
                     .child(
                         div()
                             .mt(px(2.))
-                            .child(icon("dl-glasses", 16., c(Token::Ink3))),
+                            .child(icon("delu-mark", 16., c(Token::Ink3))),
                     )
                     .child(
                         div()
