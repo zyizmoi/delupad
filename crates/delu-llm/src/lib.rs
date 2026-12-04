@@ -16,7 +16,7 @@
 //!
 //! let secrets = Arc::new(MemorySecretStore::new());
 //! let config = ProviderConfig::new(ProviderKind::Anthropic, "claude-haiku-5-5");
-//! let client = delu_llm::client_for(&config, secrets)?;
+//! let client = delu_llm::client_for(&config, secrets, "my-app/1.0")?;
 //! # let _ = client;
 //! # Ok::<(), delu_ai::ConfigError>(())
 //! ```

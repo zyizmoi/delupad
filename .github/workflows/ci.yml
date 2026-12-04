@@ -21,6 +21,14 @@ jobs:
           components: rustfmt
       - run: cargo fmt --all -- --check
 
+  # Every copy of the version (app manifests, lock files, Gradle, bundle scripts) equals the root
+  # Cargo.toml. A text compare, no toolchain.
+  version-drift:
+    name: version drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: scripts/version.sh check
   brand:
     name: brand assets (no old logo or "d" tile)
     runs-on: ubuntu-latest
