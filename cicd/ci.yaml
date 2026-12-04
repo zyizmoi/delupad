@@ -2,137 +2,146 @@
 #   export DAGU_HOME="$PWD/cicd/.dagu"; dagu start cicd/ci.yaml
 # Steps run in the repository root (working_dir below) unless a step sets its own.
 # Each step runs under bash -eo pipefail.
+# The gates are `cargo xtask <command>` (xtask/), not shell scripts; xtask itself is built by the first step that calls it.
 description: The CI. The gates (fmt, clippy) run first, so the slow builds start only after they pass.
 working_dir: ..
 shell: /bin/bash -eo pipefail
 # Plain text keeps the step logs free of colour codes.
 env:
   - CARGO_TERM_COLOR=never
+  - PATH=${HOME}/.cargo/bin:${PATH}
 
 # A step starts once every step in its depends has succeeded; steps without a
-# dependency between them run in parallel. After a failure Dagu starts no new
+# dependency between them run in parallel (the ones that share the native dev
+# target directory take turns on Cargo's build lock). After a failure Dagu starts no new
 # step and marks its dependents aborted, but steps already running are not killed.
 steps:
   - name: fmt
-    description: root workspace, cargo fmt --check
-    run: 'PATH=$HOME/.cargo/bin:$PATH cargo fmt --all -- --check'
+    description: cargo fmt --check over the whole workspace (rustfmt.toml)
+    run: 'cargo fmt --all -- --check'
 
   - name: version-drift
-    description: every copy of the version equals the root Cargo.toml (scripts/version.sh check)
-    run: 'scripts/version.sh check'
+    description: every copy of the version equals the root Cargo.toml (cargo xtask guard version)
+    run: 'cargo xtask guard version'
+
   - name: brand
-    description: no retired brand asset, "d" tile or old name is back, every platform has its logo files (scripts/check-brand.sh)
-    run: 'scripts/check-brand.sh'
+    description: no retired brand asset, "d" tile or old name is back, every platform has its logo files (cargo xtask guard brand)
+    run: 'cargo xtask guard brand'
 
   - name: dev-feature-guard
-    description: dev-only hot patching is not in CI, release scripts or the default dependency graph
-    run: 'scripts/check-no-hotpatch.sh'
+    description: dev-only hot patching is not in CI, release scripts or the default dependency graph (cargo xtask guard no-hotpatch)
+    run: 'cargo xtask guard no-hotpatch'
 
   - name: check-network
-    description: no host outside cicd/network-allowlist.txt in the shipped sources (scripts/check-network.sh)
-    run: 'scripts/check-network.sh'
+    description: no host outside cicd/network-allowlist.txt in the shipped sources (cargo xtask guard network)
+    run: 'cargo xtask guard network'
+
+  - name: big-files
+    description: no new tracked file over 1 MB unless cicd/budgets.json lists it (cargo xtask guard size)
+    run: 'cargo xtask guard size'
+
+  - name: deny
+    description: licences, bans and sources of every dependency (cargo deny check bans licenses sources; deny.toml)
+    run: 'cargo deny check bans licenses sources'
 
   - name: clippy
-    description: root workspace, clippy with pedantic lints
+    description: every crate but the GPUI app, clippy with each crate's lint tier and -D warnings
     depends: fmt
-    run: 'PATH=$HOME/.cargo/bin:$PATH cargo clippy --workspace --all-targets -- -D warnings -W clippy::pedantic'
+    run: 'cargo clippy --workspace --exclude delu-pad --all-targets --locked -- -D warnings'
 
   # Everything below depends only on the gates, so these run in parallel.
   - name: test
-    description: root workspace tests
+    description: every crate's tests but the GPUI app's (the app's are in app-test)
     depends: clippy
-    run: 'PATH=$HOME/.cargo/bin:$PATH cargo test --workspace'
+    run: 'cargo test --workspace --exclude delu-pad --locked'
 
   - name: wasm32
-    description: root workspace build for wasm32-unknown-unknown
+    description: the core crates (workspace.metadata.delu.core) build for wasm32-unknown-unknown
     depends: clippy
-    run: 'PATH=$HOME/.cargo/bin:$PATH cargo build --workspace --target wasm32-unknown-unknown'
+    run: 'cargo xtask core-wasm build'
 
   - name: wasm32-clippy
-    description: root workspace clippy for wasm32 with -D warnings
+    description: the core crates, clippy for wasm32 with -D warnings
     depends: clippy
-    run: 'PATH=$HOME/.cargo/bin:$PATH cargo clippy --workspace --target wasm32-unknown-unknown -- -D warnings'
+    run: 'cargo xtask core-wasm clippy'
 
   - name: evals
     description: delu-evals mock run against the committed baseline
     depends: clippy
-    run: 'PATH=$HOME/.cargo/bin:$PATH cargo run -p delu-evals -- --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02'
+    run: 'cargo run -p delu-evals -- --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02'
 
   - name: evals-graph
     description: delu-evals graph run against the committed baseline (must-hold metrics, then regressions)
     depends: clippy
-    run: 'PATH=$HOME/.cargo/bin:$PATH cargo run -p delu-evals -- graph --out evals-graph-report.json --compare evals/results/baseline-graph.json --tolerance 0.02'
+    run: 'cargo run -p delu-evals -- graph --out evals-graph-report.json --compare evals/results/baseline-graph.json --tolerance 0.02'
 
   - name: no-dev-keys
-    description: a release build carries no dev-key reader (scripts/check-no-dev-keys.sh)
+    description: a release build carries no dev-key reader (cargo xtask guard no-dev-keys)
     depends: clippy
-    run: 'scripts/check-no-dev-keys.sh'
+    run: 'cargo xtask guard no-dev-keys'
 
   - name: token-report
     description: tokens, cache hit rate and cost per run against evals/results/token-baseline.json (scripts/token-report.py)
     depends: evals
     run: |
-      PATH=$HOME/.cargo/bin:$PATH cargo run -q -p delu-evals -- --usage-out evals-token-runs.jsonl --price-as claude-haiku-5-5 --out evals-report.json > /dev/null
+      cargo run -q -p delu-evals -- --usage-out evals-token-runs.jsonl --price-as claude-haiku-5-5 --out evals-report.json > /dev/null
       python3 scripts/token-report.py evals-token-runs.jsonl --baseline evals/results/token-baseline.json --out evals-token-report.json
 
   # The release web build (web profile, wasm-opt -Oz) checked against the download budgets. Slow: it is the
-  # same build as cicd/release-web.yaml, into app/target/web-size so it never touches dist/.
+  # same build as cicd/release-web.yaml, into target/web-size so it never touches dist/.
   - name: web-release
-    description: release web build into app/target/web-size (scripts/web-build.sh)
+    description: release web build into target/web-size (scripts/web-build.sh)
     depends: clippy
     timeout_sec: 5400
-    run: 'PATH=$HOME/.cargo/bin:$PATH zsh scripts/web-build.sh "$PWD/app/target/web-size"'
+    run: 'zsh scripts/web-build.sh "$PWD/target/web-size"'
 
   - name: size-gate-web
     description: release web wasm, first load and folder against the budgets in cicd/budgets.json (scripts/size-gate.py web)
     depends: web-release
-    run: 'python3 scripts/size-gate.py web app/target/web-size'
+    run: 'python3 scripts/size-gate.py web target/web-size'
 
   - name: no-dev-proxy-web
-    description: the release web wasm has no "via dev proxy" providers (scripts/check-no-dev-keys.sh --web)
+    description: the release web wasm has no "via dev proxy" providers (cargo xtask guard no-dev-keys --web)
     depends: app-web
     timeout_sec: 5400
-    run: 'scripts/check-no-dev-keys.sh --web'
+    run: 'cargo xtask guard no-dev-keys --web'
 
-  # app/ is its own Cargo workspace with a pinned toolchain. It is compiled, never launched.
+  # The app (GPUI) is a member of the one workspace but not a default member: it is named with -p. It is
+  # compiled, never launched.
   - name: app-build
-    description: app native build, cargo build --locked in app/
+    description: app native build, cargo build -p delu-pad --locked
     depends: clippy
-    working_dir: app
     timeout_sec: 5400
-    run: 'PATH=$HOME/.cargo/bin:$PATH cargo build --locked'
+    run: 'cargo build -p delu-pad --locked'
+
+  # dev-keys is off by default (the default graph is the shipped graph); compile it here so it cannot rot.
+  - name: app-build-dev-keys
+    description: app native build with the dev-keys feature (what just dev and scripts/mac-dev.sh build)
+    depends: app-build
+    timeout_sec: 5400
+    run: 'cargo build -p delu-pad --locked --features dev-keys'
 
   # The app's clippy gates: the native lint over every app target, and the wasm32 build of delu-pad (web).
   - name: app-clippy
-    description: app native clippy over the workspace, all targets, -D warnings
+    description: app native clippy over every target, -D warnings
     depends: app-build
-    working_dir: app
-    run: 'PATH=$HOME/.cargo/bin:$PATH cargo clippy --locked --workspace --all-targets -- -D warnings'
+    run: 'cargo clippy -p delu-pad --locked --all-targets -- -D warnings'
 
   - name: app-clippy-wasm
     description: app wasm32 clippy of delu-pad, -D warnings
     depends: clippy
-    working_dir: app
-    run: 'PATH=$HOME/.cargo/bin:$PATH cargo clippy --locked --target wasm32-unknown-unknown --bin delu-pad -- -D warnings'
-
-  - name: app-test-fdl
-    description: fdl_core tests in app/
-    depends: app-build
-    working_dir: app
-    run: 'PATH=$HOME/.cargo/bin:$PATH cargo test -p fdl_core --locked'
+    run: 'cargo clippy --locked --target wasm32-unknown-unknown -p delu-pad --bin delu-pad -- -D warnings'
 
   - name: app-test
     description: the whole delu-pad suite, every test not only the "delu" ones
     depends: app-build
-    working_dir: app
-    run: 'PATH=$HOME/.cargo/bin:$PATH cargo test -p delu-pad --locked'
+    run: 'cargo test -p delu-pad --locked'
 
   - name: app-web
-    description: FAST web build into app/target/web-ci, no wasm-opt
+    description: FAST web build into target/web-ci, no wasm-opt
     depends: clippy
-    working_dir: app
     timeout_sec: 5400
-    run: 'PATH=$HOME/.cargo/bin:$PATH FAST=1 zsh web/build.sh target/web-ci'
+    run: 'FAST=1 zsh platforms/web/build.sh target/web-ci'
 
 handler_on:
   failure:

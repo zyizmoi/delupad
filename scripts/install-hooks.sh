@@ -1,5 +1,5 @@
 #!/bin/sh
-# Points git at the versioned hooks in .githooks when core.hooksPath is unset. Idempotent and quiet.
+# Points git at the versioned hooks in .githooks when core.hooksPath is unset. Idempotent and silent.
 # The setting lives in the common git dir, so one run covers every worktree of this repository.
 # Called by scripts/ci-local.sh, scripts/cargo-cache.sh and the justfile's dev and setup recipes.
 root=$(cd "$(dirname "$0")/.." && pwd)

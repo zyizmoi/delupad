@@ -2,7 +2,7 @@
 
 Read [CONSTITUTION.md](../CONSTITUTION.md) first. Delu Pad is a fun, whimsical writing app, and motion is where a lot of that fun lives. The constitution asks that it be built lean: every move here is finite, starts from an event and stops by itself, so the fun costs nothing at rest.
 
-This file is the motion system: principles, tokens, what each surface does, and Delu's own small moments. [DESIGN.md §9](../DESIGN.md) is the summary. [mockup-motion.html](mockup-motion.html) is the prototype to feel it in. Code: `crate::design::motion` (`app/src/design/motion.rs`).
+This file is the motion system: principles, tokens, what each surface does, and Delu's own small moments. [DESIGN.md §9](../DESIGN.md) is the summary. [mockup-motion.html](mockup-motion.html) is the prototype to feel it in. Code: `crate::design::motion` (`apps/delu-pad/src/design/motion.rs`).
 
 ## 1. Principles
 
@@ -318,7 +318,7 @@ Still true: no loops, no idle animation, no blur or gradients, no layout animati
 
 ## 8. What is built in the app
 
-The tokens and the two levels live in `app/src/design/motion.rs`; Delu's face and moments in `app/src/delu_face.rs`.
+The tokens and the two levels live in `apps/delu-pad/src/design/motion.rs`; Delu's face and moments in `apps/delu-pad/src/delu_face.rs`.
 
 | Surface | State |
 | --- | --- |

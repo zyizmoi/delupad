@@ -1,5 +1,5 @@
 # Publish a prepared release: tag it and push the tag. Nothing builds or uploads on the remote.
-# The owner runs this by hand after reading the release commit. A GitHub release, if one is made, is a manual gh step (docs/VERSIONING.md, section 9.2).
+# The owner runs this by hand after reading the release commit. A GitHub release, if one is made, is a manual gh step (docs/spec/VERSIONING.md, section 9.2).
 #   export DAGU_HOME="$PWD/cicd/.dagu"
 #   dagu start cicd/release-publish.yaml -- VERSION=0.1.0
 # It tags and pushes: do not run it from an agent. A stable tag is never moved; a mistake is fixed by the next patch.
@@ -8,6 +8,8 @@
 description: Check the release commit, tag it vVERSION, and push the tag. Nothing else runs.
 working_dir: ..
 shell: /bin/bash -eo pipefail
+env:
+  - PATH=${HOME}/.cargo/bin:${PATH}
 params:
   - VERSION=                # required: X.Y.Z or X.Y.Z-beta.N, the version of the release commit
 

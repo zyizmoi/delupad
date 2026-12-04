@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # One version for the whole repo. The root Cargo.toml [workspace.package].version is the source;
-# everything else is derived from it or checked against it (docs/VERSIONING.md, section 3).
+# everything else is derived from it or checked against it (docs/spec/VERSIONING.md, section 3).
 #
 #   scripts/version.sh                  show the version and every value derived from it
 #   scripts/version.sh print            the version, e.g. 0.1.0 or 0.2.0-beta.1
 #   scripts/version.sh core             X.Y.Z without any pre-release part
 #   scripts/version.sh android-code [V] the Android versionCode (and macOS CFBundleVersion) of V (default: the version)
 #   scripts/version.sh set X.Y.Z[-beta.N]   rewrite every copy of the version, then run check
-#   scripts/version.sh check            fail if any copy differs from the source (the CI drift check)
+#   scripts/version.sh check            fail if any copy differs from the source (cargo xtask guard version, the CI drift check)
 #   scripts/version.sh nightly [--date YYYYMMDD] [--sha SHA] [--run N]
 #                                       print the nightly version, e.g. 0.1.0-nightly.20261204+3f2a1bc
 #   scripts/version.sh nightly-env [same options]
@@ -27,18 +27,15 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
 
-# Every file that holds a literal copy of the version, besides the source and the lock files.
-# The first line starting with version = " is the [package] version.
+# Every file that holds a literal copy of the version, besides the source and the lock files. The
+# workspace crates inherit it (version.workspace = true); only the web test crate, its own workspace,
+# types it. The first line starting with version = " is the [package] version.
 FIRST_FILES=(
-  app/Cargo.toml
-  app/crates/core/Cargo.toml
-  app/crates/cli/Cargo.toml
   crates/delu-llm/web-test/Cargo.toml
 )
-LOCK_FILES=(Cargo.lock app/Cargo.lock crates/delu-llm/web-test/Cargo.lock)
-ISS=app/packaging/windows/delu-pad.iss
-GRADLE=app/android/app/build.gradle.kts
-APP_CRATES=(fdl_core delu_cli delu-pad)
+LOCK_FILES=(Cargo.lock crates/delu-llm/web-test/Cargo.lock)
+ISS=platforms/windows/delu-pad.iss
+GRADLE=platforms/android/app/build.gradle.kts
 
 die() { echo "version.sh: $*" >&2; exit 1; }
 
@@ -114,13 +111,12 @@ set_first() {
 
 first_of() { awk '/^version = "/ { gsub(/^version = "|"$/, ""); print; exit }' "$1"; }
 
-# Names of the packages whose version follows ours: the root crates, the web test crate and the app crates.
+# Names of the packages whose version follows ours: the workspace crates (crates/, apps/, xtask) and the web test crate.
 ours() {
   local f
-  for f in crates/*/Cargo.toml crates/delu-llm/web-test/Cargo.toml; do
+  for f in crates/*/Cargo.toml apps/*/Cargo.toml xtask/Cargo.toml crates/delu-llm/web-test/Cargo.toml; do
     awk '/^name = "/ { gsub(/^name = "|"$/, ""); print; exit }' "$f"
   done
-  printf '%s\n' "${APP_CRATES[@]}"
 }
 
 # Lock files: each [[package]] block of ours (the ones with no source line) carries the version.
@@ -174,38 +170,9 @@ do_set() {
   do_check
 }
 
+# The drift check is cargo xtask guard version (xtask/src/guard/version.rs).
 do_check() {
-  local v f bad=0 name ver
-  v=$(source_version)
-  [[ -n $v ]] || die "no version in the [workspace.package] table of Cargo.toml"
-  validate "$v"
-  drift() { echo "drift: $1 has $2, the source (Cargo.toml) has $v" >&2; bad=1; }
-  for f in "${FIRST_FILES[@]}"; do
-    [[ $(first_of "$f") == "$v" ]] || drift "$f" "$(first_of "$f")"
-  done
-  # the workspace crates must inherit the version rather than type it
-  for f in crates/*/Cargo.toml; do
-    grep -q '^version.workspace = true' "$f" || { echo "drift: $f does not use version.workspace = true" >&2; bad=1; }
-  done
-  for f in "${LOCK_FILES[@]}"; do
-    [[ -f $f ]] || continue
-    while IFS=$'\t' read -r name ver; do
-      [[ $ver == "$v" ]] || drift "$f ($name)" "$ver"
-    done < <(lock_pass list "$f")
-  done
-  if [[ -f $ISS ]] && ! grep -Eq "^[[:space:]]*#define AppVersion \"$v\"" "$ISS"; then drift "$ISS" "$(grep -Eo '#define AppVersion "[^"]*"' "$ISS")"; fi
-  # Android: Gradle takes the version from -P properties; a typed literal would be a second source.
-  if grep -Eq '^[[:space:]]*version(Name|Code)[[:space:]]*=[[:space:]]*("|[0-9])' "$GRADLE"; then
-    echo "drift: $GRADLE types a versionName or versionCode; it must read -PdeluVersionName and -PdeluVersionCode" >&2; bad=1
-  fi
-  if ! { grep -q 'deluVersionName' "$GRADLE" && grep -q 'deluVersionCode' "$GRADLE"; }; then
-    echo "drift: $GRADLE does not read deluVersionName and deluVersionCode" >&2; bad=1
-  fi
-  grep -q 'version.sh' scripts/android-build.sh || { echo "drift: scripts/android-build.sh does not take the Android version from scripts/version.sh" >&2; bad=1; }
-  # macOS: the bundle script derives both plist values.
-  grep -q 'version.sh' scripts/mac-app.sh || { echo "drift: scripts/mac-app.sh does not take the bundle version from scripts/version.sh" >&2; bad=1; }
-  (( bad == 0 )) || die "version drift found (fix with: scripts/version.sh set $v)"
-  echo "version $v: no drift (${#FIRST_FILES[@]} manifests, ${#LOCK_FILES[@]} lock files, the Windows installer, Gradle and the bundle scripts)"
+  cargo run -q -p xtask -- guard version
 }
 
 do_show() {

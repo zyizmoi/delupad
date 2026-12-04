@@ -4,7 +4,7 @@ Every place the Delu Pad logo is used, its source and how to regenerate it. One 
 
 ```sh
 scripts/brand-assets.sh     # needs ImageMagick and python3 with Pillow; no network
-scripts/check-brand.sh      # CI step "brand": no retired icon hash, no "d" tile, every file present
+cargo xtask guard brand      # CI step "brand": no retired icon hash, no "d" tile, every file present
 ```
 
 After a logo change: edit the master SVG, re-export `design/logo/icons/app-icon-1024.png` (the kit's own PNG master), run the script, re-render the mockup frames that show the sidebar tile (`design/design-notes.md`), commit.
@@ -14,7 +14,7 @@ After a logo change: edit the master SVG, re-export `design/logo/icons/app-icon-
 | Asset | Used by | Source | Regenerate |
 |---|---|---|---|
 | `app/assets/branding/delu-pad-symbol-small.svg` | Sidebar library tile, 22 px (`app/src/delu_shell.rs`), light and dark | `svg/delu-pad-symbol-small-color.svg` | brand-assets.sh |
-| `app/assets/branding/delu/{pad,ear,eyes-shut,eyes-open}.svg` | The live mark: the small symbol split into flat one-colour layers so the app can tint, pose and animate it (`app/src/delu_face.rs`; sidebar tile, touch sidebar, phone library). Eyes open only during a moment; at rest it is the small symbol | `svg/delu-pad-symbol-small-color.svg` | drawn by hand from the master; redraw if the master's geometry changes |
+| `apps/delu-pad/assets/branding/delu/{pad,ear,eyes-shut,eyes-open}.svg` | The live mark: the small symbol split into flat one-colour layers so the app can tint, pose and animate it (`apps/delu-pad/src/delu_face.rs`; sidebar tile, touch sidebar, phone library). Eyes open only during a moment; at rest it is the small symbol | `svg/delu-pad-symbol-small-color.svg` | drawn by hand from the master; redraw if the master's geometry changes |
 | `app/assets/branding/app-icon.png` (1024) | In-app About box (`settings.rs`), window icon (`main.rs`), macOS .icns (`release.sh`, `preview.sh`), Linux icons | `icons/app-icon-1024.png` | brand-assets.sh |
 | `app/assets/branding/app-icon-dev.png` | Preview builds (`scripts/preview.sh`); ribbon at the bottom right, clear of the turned corner | `app-icon.png` | brand-assets.sh (`app/tools/branding/dev_icon.py`) |
 | Mockups: `design/mockup.html`, `mockup-mobile.html`, `mockup-ideas.build.mjs` (and its output), `docs/brief.html` | Sidebar tile (`#i-logo` and `#i-logo-s` symbols, small drawing at 24 px and below) | `svg/delu-pad-symbol-*-color.svg` | edit by hand; frames re-rendered with headless Chromium |

@@ -6,11 +6,11 @@ This is the design language of Delu Pad as designed and built so far. Read it be
 
 Sources, in the order to trust them for detail:
 
-1. Code: `app/src/delu_theme.rs`, `app/src/design/`, `app/src/theme.rs`, `app/src/delu_shell.rs`, `app/src/delu_reader/`, `app/src/delu_mobile/`. Per [app/CLAUDE.md](app/CLAUDE.md), the code wins when sources disagree.
+1. Code: `apps/delu-pad/src/delu_theme.rs`, `apps/delu-pad/src/design/`, `apps/delu-pad/src/theme.rs`, `apps/delu-pad/src/delu_shell.rs`, `apps/delu-pad/src/delu_reader/`, `apps/delu-pad/src/delu_mobile/`. Per [apps/delu-pad/CLAUDE.md](apps/delu-pad/CLAUDE.md), the code wins when sources disagree.
 2. [design/design-notes.md](design/design-notes.md): rationale and token tables. §11 is responsive and touch, §12 is the graph.
 3. Mockups: [design/mockup.html](design/mockup.html), [design/mockup-mobile.html](design/mockup-mobile.html), [design/mockup-ideas.html](design/mockup-ideas.html), [design/mockup-motion.html](design/mockup-motion.html) (interactive motion prototype, with [design/motion.md](design/motion.md)), with PNGs in [design/](design/), [design/mobile/](design/mobile/) and [design/ideas/](design/ideas/).
-4. [docs/BRIEF.md](docs/BRIEF.md): product principles. [docs/design-parity.md](docs/design-parity.md): what the web build matches today.
-5. [app/docs/design/DESIGN_SYSTEM.md](app/docs/design/DESIGN_SYSTEM.md) and [COMPONENTS.md](app/docs/design/COMPONENTS.md): the component library inherited from the Quiet fork. Its geometry is live. Its colour table is out of date (see [Known discrepancies](#14-known-discrepancies)).
+4. [docs/spec/BRIEF.md](docs/spec/BRIEF.md): product principles. [docs/spec/design-parity.md](docs/spec/design-parity.md): what the web build matches today.
+5. [docs/ui/DESIGN_SYSTEM.md](docs/ui/DESIGN_SYSTEM.md) and [COMPONENTS.md](docs/ui/COMPONENTS.md): the component library inherited from the Quiet fork. Its geometry is live. Its colour table is out of date (see [Known discrepancies](#14-known-discrepancies)).
 6. [design/logo/README.md](design/logo/README.md): the logo, its files and its usage rules.
 
 <a href="design/desktop-main.png"><img src="design/desktop-main.png" width="560" alt="Desktop writing view: sidebar, page, margin notes"></a>
@@ -23,7 +23,7 @@ Sources, in the order to trust them for detail:
 
 **The page is the user's.** The text column is the product. The measure (620 px) never shrinks to make room for chrome. Notes are plain `.md` files in a folder the user owns. Annotations live in sidecar files and never touch the Markdown. Serif belongs to the writer and to nothing else.
 
-**The AI is a reader in the margin, never an author.** Delu underlines, asks and objects. It has no write path: the annotation schema has no field for replacement text ([BRIEF §2, §5](docs/BRIEF.md)). Accepting a note inserts nothing. One action does edit a note on the reader's prompting, and it is the writer's: confirming a proposed relation writes a frontmatter key (the relation type and a wikilink), never a word the reader wrote (§11). There is no chat panel, because a chat panel invites the AI to write. Every AI word is set in the sans face so it cannot be mistaken for prose, even in a screenshot.
+**The AI is a reader in the margin, never an author.** Delu underlines, asks and objects. It has no write path: the annotation schema has no field for replacement text ([BRIEF §2, §5](docs/spec/BRIEF.md)). Accepting a note inserts nothing. One action does edit a note on the reader's prompting, and it is the writer's: confirming a proposed relation writes a frontmatter key (the relation type and a wikilink), never a word the reader wrote (§11). There is no chat panel, because a chat panel invites the AI to write. Every AI word is set in the sans face so it cannot be mistaken for prose, even in a screenshot.
 
 **Earns its pixels.** Every element must be cheap to draw and worth its space. Surfaces are opaque. No blur, translucency, gradients or glows. Shadows only on transient layers. Idle frames are flat quads and text, and idle CPU is 0 %. If a mark does not carry meaning, remove it.
 
@@ -56,7 +56,7 @@ Three rules carry the visual system ([design-notes §1](design/design-notes.md))
 **How Delu phrases things**
 
 - It quotes the writer's words exactly, and it quotes earlier notes with title and date: *"No off-street parking is a dealbreaker. Not doing the permit lottery again." Flat hunt — shortlist · 14 Mar*.
-- It asks questions and raises objections. It never proposes wording. A title is at most 8 words and a body at most 60 ([BRIEF §5.3](docs/BRIEF.md)).
+- It asks questions and raises objections. It never proposes wording. A title is at most 8 words and a body at most 60 ([BRIEF §5.3](docs/spec/BRIEF.md)).
 - It does not give verdicts. A steelman is labelled "not a verdict".
 - It names a fallacy only when the quoted words contain it, in lower case after the kind: "Fallacy · appeal to motive".
 - In a thread the writer types in serif and the reader answers in sans, with questions.
@@ -99,7 +99,7 @@ Tokens are authored in OKLCH with anchor hue 85 (warm). There is no pure black o
 
 ### 3.1 Core tokens
 
-CSS names are used in the mockups. `Token::*` is the enum in [app/src/delu_theme.rs](app/src/delu_theme.rs): call `delu_theme::color(Token::Paper)`. Components reach the same values through the shadcn-style aliases in `design::color` ([app/src/design/mod.rs](app/src/design/mod.rs)).
+CSS names are used in the mockups. `Token::*` is the enum in [apps/delu-pad/src/delu_theme.rs](apps/delu-pad/src/delu_theme.rs): call `delu_theme::color(Token::Paper)`. Components reach the same values through the shadcn-style aliases in `design::color` ([apps/delu-pad/src/design/mod.rs](apps/delu-pad/src/design/mod.rs)).
 
 | CSS token | `Token` | `design::color` alias | Role | Light | Dark |
 |---|---|---|---|---|---|
@@ -144,7 +144,7 @@ Never use pear for selection, hover, success, links in chrome, or anything the A
 
 ### 3.3 Annotation hues
 
-Each kind has three steps: **line** (underline, leader), **tint** (glyph tile, active anchor background) and **ink** (label text, glyph). Values are in the mockup CSS as `--k-*` and in code as hex in [app/src/delu_reader/kinds.rs](app/src/delu_reader/kinds.rs).
+Each kind has three steps: **line** (underline, leader), **tint** (glyph tile, active anchor background) and **ink** (label text, glyph). Values are in the mockup CSS as `--k-*` and in code as hex in [apps/delu-pad/src/delu_reader/kinds.rs](apps/delu-pad/src/delu_reader/kinds.rs).
 
 | Kind | CSS | Hue | Light line | Light line / tint / ink | Dark line / tint / ink |
 |---|---|---|---|---|---|
@@ -183,7 +183,7 @@ Code picks the value with `theme::dark()`. Old code that still passes a light he
 | The UI | **Bricolage Grotesque** 400, 500, 550, 600, 650, 700, 750, 800 | Titles, headings, chrome, menus, every AI word | `theme::UI_FONT` |
 | Meta | **Geist Mono** 400, 500 | Paths, key caps, Markdown hints, model ids, frontmatter chips, counts, dates | `theme::MONO_FONT` |
 
-All three are SIL OFL and bundled as static Latin instances ([app/src/delu_fonts.rs](app/src/delu_fonts.rs)). Other scripts fall back to system fonts. The editor face is a user setting, but the rule "the AI never uses the prose face" must survive that choice.
+All three are SIL OFL and bundled as static Latin instances ([apps/delu-pad/src/delu_fonts.rs](apps/delu-pad/src/delu_fonts.rs)). Other scripts fall back to system fonts. The editor face is a user setting, but the rule "the AI never uses the prose face" must survive that choice.
 
 **Scale (desktop px)**
 
@@ -214,7 +214,7 @@ Rules:
 - Section labels are sentence case in `--ink-3`. No uppercase, no letter-spacing.
 - Smallest text is 11 px on desktop and 11.5 px on touch.
 
-Phone and tablet sizes are in §10. The page type itself is set by the "Delu" document theme (`app/src/themes.rs`; the editable copies are in [app/assets/themes/](app/assets/themes/)).
+Phone and tablet sizes are in §10. The page type itself is set by the "Delu" document theme (`apps/delu-pad/src/themes.rs`; the editable copies are in [apps/delu-pad/assets/themes/](apps/delu-pad/assets/themes/)).
 
 ---
 
@@ -270,11 +270,11 @@ Only transient layers cast the pop shadow. The scrim is a flat tint. The inherit
 
 ## 6. Iconography
 
-- **Set.** Nucleo UI Outline 18 first. If it has no fitting icon, draw one and mark it as project artwork in a comment on the first line of the SVG ([app/CLAUDE.md](app/CLAUDE.md), [app/docs/ICONS.md](app/docs/ICONS.md)). Update `THIRD_PARTY.md` when adding or removing icons. The Nucleo licence caps the project at 100 icons, so reuse before adding.
+- **Set.** Nucleo UI Outline 18 first. If it has no fitting icon, draw one and mark it as project artwork in a comment on the first line of the SVG ([apps/delu-pad/CLAUDE.md](apps/delu-pad/CLAUDE.md), [docs/architecture/ICONS.md](docs/architecture/ICONS.md)). Update `THIRD_PARTY.md` when adding or removing icons. The Nucleo licence caps the project at 100 icons, so reuse before adding.
 - **Stroke.** 1.5, round caps and joins, no fill, `stroke="currentColor"`. Monochrome. Icons take the text colour, normally `--ink-3` and `--ink-2` when they lead a label.
-- **Grid.** Nucleo icons use an 18 × 18 viewBox. Keep edges on .75 or .25 so strokes land on whole pixels. Rules for matching drawings are in [ICONS.md](app/docs/ICONS.md).
+- **Grid.** Nucleo icons use an 18 × 18 viewBox. Keep edges on .75 or .25 so strokes land on whole pixels. Rules for matching drawings are in [ICONS.md](docs/architecture/ICONS.md).
 - **Sizes.** 16 in chrome and menus. 14 inside a 20 px glyph tile. 18 for the block handle and palette search. 12 in the smallest tiles. On touch: 18 to 20, and 16 inside a 26 px tile.
-- **Project-drawn icons** (in `app/assets/icons/`):
+- **Project-drawn icons** (in `apps/delu-pad/assets/icons/`):
   - Kind glyphs: `kind-counterpoint` (opposing arrows), `diamond` (steelman), `kind-fallacy` (wave), `kind-assumption` (dashed circle), `kind-contradiction` (not-equal). `circle-question` serves questions, evidence gaps and ambiguity.
   - Shell: `glasses` (Delu), `pin-tack`, `today`, `inbox`, `dl-search`, `dl-chev-d`, `dl-chev-r`, `dl-plus`, `dl-check`, `dl-reply`, `delu-grip`, `delu-key`, `marker`, `note-bubble`, `link-chain`, `sliders`, `panel-left`, `dots`.
 - The spectacles are the reader's only mark. Do not use sparkles, wands, robots or chat bubbles for the AI.
@@ -285,7 +285,7 @@ Only transient layers cast the pop shadow. The scrim is a flat tint. The inherit
 
 ## 7. Components
 
-Build with `crate::design` components (`Button`, `Popover`, `MenuItem`, `Field`, `Switch`, `Dialog`, `Toast`, `Kbd` …). Express state with `selected`, `disabled`, `destructive`. Do not restyle hover by hand. The API is in [COMPONENTS.md](app/docs/design/COMPONENTS.md). The values below are the Delu look from the mockups; where the library differs, see the discrepancies.
+Build with `crate::design` components (`Button`, `Popover`, `MenuItem`, `Field`, `Switch`, `Dialog`, `Toast`, `Kbd` …). Express state with `selected`, `disabled`, `destructive`. Do not restyle hover by hand. The API is in [COMPONENTS.md](docs/ui/COMPONENTS.md). The values below are the Delu look from the mockups; where the library differs, see the discrepancies.
 
 General states, for every control:
 
@@ -465,7 +465,7 @@ Small empties are a single line in 12 `--ink-3`: "Nothing here yet".
 
 ### Other inherited components
 
-Dialogs, fields, checkboxes, radios, sliders, tooltips and menus come from `crate::design` and are documented in [COMPONENTS.md](app/docs/design/COMPONENTS.md). They already draw in Delu colours. Add any new component to the gallery panel (`app/src/gallery/`, `scripts/components.sh`).
+Dialogs, fields, checkboxes, radios, sliders, tooltips and menus come from `crate::design` and are documented in [COMPONENTS.md](docs/ui/COMPONENTS.md). They already draw in Delu colours. Add any new component to the gallery panel (`apps/delu-pad/src/gallery/`, `scripts/components.sh`).
 
 ---
 
@@ -473,7 +473,7 @@ Dialogs, fields, checkboxes, radios, sliders, tooltips and menus come from `crat
 
 **The underline is the constant.** It is in the text at every size, so the reader's presence never depends on a panel being open.
 
-**Underline styles** (code: `delu_reader::kinds` and the paint pass in [marks.rs](app/src/delu_reader/marks.rs))
+**Underline styles** (code: `delu_reader::kinds` and the paint pass in [marks.rs](apps/delu-pad/src/delu_reader/marks.rs))
 
 | Kind | Style | Thickness | Colour |
 |---|---|---|---|
@@ -500,7 +500,7 @@ Dialogs, fields, checkboxes, radios, sliders, tooltips and menus come from `crat
 
 The selected tile gets a 1.5 px outline in its line colour. Your own notes show the plain pear tile. Several notes on one block stack 6 px apart.
 
-**Card placement and stacking** (code: [margin.rs](app/src/delu_reader/margin.rs), [layout.rs](app/src/delu_reader/layout.rs))
+**Card placement and stacking** (code: [margin.rs](apps/delu-pad/src/delu_reader/margin.rs), [layout.rs](apps/delu-pad/src/delu_reader/layout.rs))
 
 - A note sits level with the top of the block that holds its anchor. The middle of the kind row lines up with the first text line.
 - Notes never overlap. When two collide, the later one is pushed down, keeping 19 px between them. A far note is never pulled up to fill a gap.
@@ -548,7 +548,7 @@ Rules:
 
 Two independent things decide the layout ([design-notes §11](design/design-notes.md)):
 
-- **Width class** decides panes and where the margin goes. Code: `delu_mobile::Layout` in [size_class.rs](app/src/delu_mobile/size_class.rs), with 20 px of hysteresis.
+- **Width class** decides panes and where the margin goes. Code: `delu_mobile::Layout` in [size_class.rs](apps/delu-pad/src/delu_mobile/size_class.rs), with 20 px of hysteresis.
 - **Input mode** (touch, pointer, hardware keyboard) decides target sizes, hover and shortcut hints. Code: `delu_mobile::InputMode`. A landscape tablet is wide and touch at once, so touch metrics never follow width.
 
 | Class | Width | Panes | Library | Margin | A note opens as |
@@ -613,7 +613,7 @@ The full mapping of every desktop element is in [design-notes §11.3](design/des
 
 ## 11. Graph and idea visualisation
 
-Source: [design-notes §12](design/design-notes.md), [docs/specs/idea-visualisation.md](docs/specs/idea-visualisation.md), frames in [design/ideas/](design/ideas/). This is designed and mocked up; it is not built yet. The whole-library view is the **Graph**. The small one around a note is the local graph, or compass.
+Source: [design-notes §12](design/design-notes.md), [docs/spec/specs/idea-visualisation.md](docs/spec/specs/idea-visualisation.md), frames in [design/ideas/](design/ideas/). This is designed and mocked up; it is not built yet. The whole-library view is the **Graph**. The small one around a note is the local graph, or compass.
 
 **No new colour.** The `--g-*` names are aliases of existing tokens. Notes are `--ink-3` dots on `--paper`. Pear marks the note you are in. Plum marks tensions. Everything else is ink on paper. The Graph must read in greyscale.
 
@@ -706,7 +706,7 @@ At most 80 labels a frame. If drawn edges would exceed 4 × the drawn notes, or 
 
 - Every control is reachable by keyboard and shows a visible ring in `--focus` (ink in light, pear in dark).
 - The ring shows only when the last input was a key, and it appears instantly. A mouse click on a button does not steal focus from the text.
-- Popovers and dialogs take focus when opened and give it back when closed. Tab stays inside a dialog. Rules: [app/docs/design/FOCUS.md](app/docs/design/FOCUS.md).
+- Popovers and dialogs take focus when opened and give it back when closed. Tab stays inside a dialog. Rules: [docs/ui/FOCUS.md](docs/ui/FOCUS.md).
 - Keyboard focus on graph nodes, list rows and tension cards is a 2 px `--focus` outline.
 
 **Keyboard paths.** Everything is reachable without a pointer, and every palette row shows its shortcut. The full table is in [design-notes §7](design/design-notes.md).
@@ -727,7 +727,7 @@ At most 80 labels a frame. If drawn edges would exceed 4 × the drawn notes, or 
 - State these in words, because the visuals are custom-painted: an underline is "Fallacy, appeal to motive: *quoted text*"; a glyph tile is its kind label; a highlight is "highlighted"; the count pill is "4 notes".
 - The reader status and "reading ¶6" are text, so they can be announced as text. Do not announce each arriving note; that would break "silent".
 - The graph's Table layout is the screen-reader path. Every relation is a row with From, Relation, Source, Strength and Evidence.
-- Known limit: the web build is one canvas, so screen readers see nothing there, and there is no browser spellcheck ([BRIEF §3.3](docs/BRIEF.md)). Native screen-reader support is recorded in the spike tests, not yet verified. Do not claim more than this.
+- Known limit: the web build is one canvas, so screen readers see nothing there, and there is no browser spellcheck ([BRIEF §3.3](docs/spec/BRIEF.md)). Native screen-reader support is recorded in the spike tests, not yet verified. Do not claim more than this.
 
 **Motion and touch.** Respect the OS reduced-motion setting (§9). Touch targets are 48 (§10). Text size is a setting; pinch does not zoom text.
 
@@ -769,23 +769,23 @@ Behaviour
 
 Proof
 
-- [ ] Compared against the nearest mockup frame in the web build through the Orca browser, light and dark. Differences recorded in [docs/design-parity.md](docs/design-parity.md).
+- [ ] Compared against the nearest mockup frame in the web build through the Orca browser, light and dark. Differences recorded in [docs/spec/design-parity.md](docs/spec/design-parity.md).
 - [ ] If you had to break a rule here, add it to §14 instead of leaving it silent.
 
 ---
 
 ## 14. Known discrepancies
 
-Where mockups, design notes and code disagree. "Wins" is what is true in the product today. Per [app/CLAUDE.md](app/CLAUDE.md), code wins for details until someone changes it on purpose.
+Where mockups, design notes and code disagree. "Wins" is what is true in the product today. Per [apps/delu-pad/CLAUDE.md](apps/delu-pad/CLAUDE.md), code wins for details until someone changes it on purpose.
 
 | # | Topic | Mockups and design notes | Code | Wins |
 |---|---|---|---|---|
-| 9 | Icon grid | Notes §9: "one monochrome 16 px set at 1.5 px stroke" | app/CLAUDE.md: Nucleo UI Outline 18 first. Delu shell icons are drawn on a 16 grid, kind glyphs on an 18 grid. | Code: Nucleo 18 is the rule; both grids ship. |
+| 9 | Icon grid | Notes §9: "one monochrome 16 px set at 1.5 px stroke" | apps/delu-pad/CLAUDE.md: Nucleo UI Outline 18 first. Delu shell icons are drawn on a 16 grid, kind glyphs on an 18 grid. | Code: Nucleo 18 is the rule; both grids ship. |
 | 17 | Toasts | Notes arrive with no toast; undo is 8 s | `design::Toast` follows Sonner: 4 s (6 s with an action), stacks of three. Dismiss undo is an inline "Dismissed · Undo" strip, not a toast. | Code |
 | 21 | Lifted block | Tilted -0.6° | No tilt; GPUI cannot rotate elements | Code |
 | 23 | Palette footer | "⌘↵ open beside" | Not shown; no split view in v1 | Code |
 | 24 | Settings copy | "Test key", "Key works. Model list refreshed just now." | "Test connection", "Key works (mock check: no network call was made)." Extra providers listed. | Code |
-| 26 | Green outside annotations | Decided 4 Dec 2026: "Connected" and "Key works" are neutral, ink with a check icon. The mockups and notes now agree | `app/src/delu_settings.rs` still draws "Connected" in `steel.ink` | Mockup and notes. Code to follow. |
+| 26 | Green outside annotations | Decided 4 Dec 2026: "Connected" and "Key works" are neutral, ink with a check icon. The mockups and notes now agree | `apps/delu-pad/src/delu_settings.rs` still draws "Connected" in `steel.ink` | Mockup and notes. Code to follow. |
 | 28 | Old phone frame | `mockup.html` still holds a "Mobile, writing" frame with 44 px dock controls | Superseded by `mockup-mobile.html` (48 px) and `delu_mobile` | Mobile mockup and code |
 | 29 | Web-only shell differences | `~/Notes · 412 files`, real traffic lights | Library name instead of a path; three grey dots drawn by the page | Code (intended; design-parity) |
 | 30 | Graph | Fully mocked up | Not implemented | Mockup and spec are the reference until code exists. |
@@ -794,7 +794,7 @@ Where mockups, design notes and code disagree. "Wins" is what is true in the pro
 
 ### Resolved
 
-Fixed in code and docs in the design discrepancy pass (commit 7ad6aeb4). Measured diffs are in [docs/design-parity.md](docs/design-parity.md).
+Fixed in code and docs in the design discrepancy pass (commit 7ad6aeb4). Measured diffs are in [docs/spec/design-parity.md](docs/spec/design-parity.md).
 
 - 1: DESIGN_SYSTEM.md documents the Delu tokens.
 - 2: library radii are the 4 / 6 / 10 / 14 / 22 scale (`design::radius`).

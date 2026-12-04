@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fails until docs/releases/X.Y.Z.md is fit to publish (docs/VERSIONING.md, sections 8 and 11):
+# Fails until docs/releases/X.Y.Z.md is fit to publish (docs/spec/VERSIONING.md, sections 8 and 11):
 #   scripts/check-release-notes.sh X.Y.Z [--no-waiver-check]
 #   - no DRAFT marker, the five sections present, a "Data format:" line under Your files
 #   - the Budgets table complete: every cell a number or the words "not measured", no blank, no placeholder
