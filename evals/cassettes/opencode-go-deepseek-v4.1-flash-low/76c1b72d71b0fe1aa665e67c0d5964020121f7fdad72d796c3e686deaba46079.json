@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "76c1b72d71b0fe1aa665e67c0d5964020121f7fdad72d796c3e686deaba46079",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-16\",\"body\":\"Premise: most local startups use microservices. Conclusion: it is the right choice for our small team. Even granting the count, adoption rates say nothing about fit for a particular team's size and workload — and the conclusion is scoped to a case the evidence doesn't cover.\",\"confidence\":\"high\",\"fallacy_name\":\"appeal_to_popularity\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Nine out of ten startups in our city use microservices. It follows that microservices are the right architecture for our small team.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Popularity isn't fit\"}] ,\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1168,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 269,
+    "reasoning": 110,
+    "reported_cost": null
+  }
+}

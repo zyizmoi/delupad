@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "95a99178e6875daed9472aface3a8105b2a1ea99edfee1cc9e9cc12b9d474909",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-02\",\"body\":\"Premises: Priya is new and has never shipped here; conclusion: dismiss her case. Gap: her status doesn't answer the proposal's merits; exact match: ad_hominem.\",\"confidence\":\"high\",\"fallacy_name\":\"ad_hominem\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Priya argued for it, but she is new and has never shipped a product here, so her case for shorter weeks can be dismissed.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Ad hominem dismissal\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1159,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 2204,
+    "reasoning": 2068,
+    "reported_cost": null
+  }
+}

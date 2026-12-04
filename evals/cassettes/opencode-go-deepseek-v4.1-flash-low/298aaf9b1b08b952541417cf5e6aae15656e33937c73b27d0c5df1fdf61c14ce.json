@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "298aaf9b1b08b952541417cf5e6aae15656e33937c73b27d0c5df1fdf61c14ce",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-18\",\"body\":\"\\\"Evolved eating X\\\" describes what ancestral diets contained, not what is good for us now; many natural foods are toxic and many processed ones are safe. What independent criterion besides naturalness would make industrial bread wrong for us?\",\"confidence\":\"high\",\"fallacy_name\":\"appeal_to_nature\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Natural food is good and processed food is bad.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Naturalness alone doesn't establish wrongness\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1172,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 395,
+    "reasoning": 260,
+    "reported_cost": null
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "9637a2ff71fb4abad45137d4db0551f8be23b7c8fea8c7d3ddb507455d5c3d91",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-21\",\"body\":\"The inference treats descriptive regularities (what always happens) and prescriptive rules (what is commanded and can be broken) as one kind of thing. The opening line says laws cannot be broken, yet a lawgiver implies obedience is optional — so which sense of \\\"law\\\" carries the argument?\",\"confidence\":\"high\",\"fallacy_name\":\"equivocation\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Every law has a lawgiver, and the lawgiver of nature must be a divine one.\",\"severity\":\"major\",\"sources\":[],\"title\":\"\\\"Law\\\" shifts between rule and regularity\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1175,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 365,
+    "reasoning": 212,
+    "reported_cost": null
+  }
+}

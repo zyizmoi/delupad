@@ -5,10 +5,12 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
-use crate::gate::{Gate, GateInput, GateReason, HeuristicGate, RemoteSignals, Tier, content_hash};
+use crate::gate::{
+    Gate, GateInput, GateReason, HeuristicGate, RemoteSignals, automatic_kinds, content_hash,
+};
 use crate::ids::{BlockId, NoteId};
 use crate::prompt::BlockText;
-use crate::schema::{Confidence, Kind};
+use crate::schema::{Confidence, Kind, Severity};
 use crate::text::{char_change_ratio, new_word_count, word_count};
 
 const MIN_WORDS: usize = 25;
@@ -93,16 +95,52 @@ pub struct RunPlan {
     /// Kinds allowed in the reply: the enabled kinds narrowed by the gate (all enabled kinds on
     /// a manual run).
     pub kinds: Vec<Kind>,
-    /// Model tier the gate asked for ([`Tier::Cheap`] on a manual run).
-    pub tier: Tier,
     /// Cap per run.
     pub max_per_run: usize,
     /// Cap per block.
     pub max_per_block: usize,
     /// Lowest confidence kept on automatic runs.
     pub min_confidence_auto: Confidence,
+    /// Lowest severity kept on automatic runs. [`Severity::Minor`] keeps everything; the host
+    /// sets it from the model that answers ([`TierModel::min_severity_auto`](crate::TierModel)),
+    /// because models rate severity differently.
+    pub min_severity_auto: Severity,
     /// When the run started.
     pub started_at_ms: u64,
+}
+
+impl RunPlan {
+    /// Asks for `contradiction` as well, when an earlier note was retrieved for this run. The
+    /// decision gate cannot see earlier notes, so it never asks for the kind; the host calls this
+    /// once its retrieval has put a block in `<earlier>`. Only automatic runs need it (a manual
+    /// run already asks for every enabled kind). Nothing changes when the kind is not enabled
+    /// or already asked for. The list stays in the order of `enabled`.
+    ///
+    /// ```
+    /// use delu_ai::{BlockText, Confidence, Kind, NoteId, RunPlan, Severity};
+    /// let mut plan = RunPlan {
+    ///     run_id: 1, note_id: NoteId::new("n"), blocks: vec![BlockText::new("b", "Text.")],
+    ///     manual: false, kinds: vec![Kind::Fallacy], max_per_run: 3, max_per_block: 1,
+    ///     min_confidence_auto: Confidence::Medium, min_severity_auto: Severity::Minor,
+    ///     started_at_ms: 0,
+    /// };
+    /// plan.request_contradiction(Kind::ALL, true);
+    /// assert_eq!(plan.kinds, vec![Kind::Fallacy, Kind::Contradiction]);
+    /// ```
+    pub fn request_contradiction(&mut self, enabled: &[Kind], found_earlier: bool) {
+        if !found_earlier
+            || self.manual
+            || !enabled.contains(&Kind::Contradiction)
+            || self.kinds.contains(&Kind::Contradiction)
+        {
+            return;
+        }
+        self.kinds = enabled
+            .iter()
+            .copied()
+            .filter(|k| *k == Kind::Contradiction || self.kinds.contains(k))
+            .collect();
+    }
 }
 
 /// Why a manual request was refused.
@@ -375,10 +413,9 @@ impl ReaderEngine {
 
     /// Asks the gate about each candidate, in order, until a run's worth of blocks passed.
     /// Skipped blocks are remembered until their text changes.
-    fn apply_gate(&mut self, candidates: Vec<BlockId>) -> (Vec<BlockId>, Vec<Kind>, Tier) {
+    fn apply_gate(&mut self, candidates: Vec<BlockId>) -> (Vec<BlockId>, Vec<Kind>) {
         let mut ids = Vec::new();
         let mut wanted: Vec<Kind> = Vec::new();
-        let mut tier = Tier::Cheap;
         for id in candidates {
             if ids.len() >= MAX_BLOCKS_PER_RUN {
                 break;
@@ -401,13 +438,15 @@ impl ReaderEngine {
                 muted_kinds: &self.muted_kinds,
                 remote,
             });
-            if decision.run {
-                for k in decision.kinds {
+            // Steelman is for Check me and Argue back, never an automatic run (owner decision,
+            // 4 Dec 2026). A gate that asks only for it has nothing to run.
+            let kinds = automatic_kinds(&decision.kinds);
+            if decision.run && !kinds.is_empty() {
+                for k in kinds {
                     if self.settings.enabled_kinds.contains(&k) && !wanted.contains(&k) {
                         wanted.push(k);
                     }
                 }
-                tier = tier.max(decision.tier);
                 ids.push(id);
             } else {
                 self.gate_skipped.insert(id, (hash, decision.reason));
@@ -421,7 +460,7 @@ impl ReaderEngine {
             .copied()
             .filter(|k| wanted.contains(k))
             .collect();
-        (ids, kinds, tier)
+        (ids, kinds)
     }
 
     /// Advances the machine. Returns a plan when an automatic run should start now.
@@ -441,7 +480,7 @@ impl ReaderEngine {
             Mode::Manual => return None,
         };
         // Gate verdicts are not reader runs: they use neither the cooldown nor the hourly cap.
-        let (ids, kinds, tier) = self.apply_gate(ids);
+        let (ids, kinds) = self.apply_gate(ids);
         if ids.is_empty() {
             return None;
         }
@@ -449,7 +488,7 @@ impl ReaderEngine {
             .retain(|&t| now_ms.saturating_sub(t) < HOUR_MS);
         self.run_starts.push(now_ms);
         self.sweep_anchor = Some(now_ms);
-        Some(self.start(&ids, now_ms, false, kinds, Tier::max(tier, Tier::Cheap)))
+        Some(self.start(&ids, now_ms, false, kinds))
     }
 
     /// The earliest time (ms) at which [`ReaderEngine::tick`] could start an automatic run if
@@ -543,17 +582,10 @@ impl ReaderEngine {
             return Err(EngineError::NothingToReview);
         }
         let kinds = self.settings.enabled_kinds.clone();
-        Ok(self.start(&ids, now_ms, true, kinds, Tier::Cheap))
+        Ok(self.start(&ids, now_ms, true, kinds))
     }
 
-    fn start(
-        &mut self,
-        ids: &[BlockId],
-        now_ms: u64,
-        manual: bool,
-        kinds: Vec<Kind>,
-        tier: Tier,
-    ) -> RunPlan {
+    fn start(&mut self, ids: &[BlockId], now_ms: u64, manual: bool, kinds: Vec<Kind>) -> RunPlan {
         let blocks = ids
             .iter()
             .filter_map(|id| {
@@ -569,10 +601,10 @@ impl ReaderEngine {
             blocks,
             manual,
             kinds,
-            tier,
             max_per_run: self.settings.max_per_run,
             max_per_block: self.settings.max_per_block,
             min_confidence_auto: self.settings.min_confidence_auto,
+            min_severity_auto: Severity::Minor,
             started_at_ms: now_ms,
         };
         self.next_run_id += 1;
@@ -940,13 +972,21 @@ mod tests {
     }
 
     #[test]
-    fn plan_carries_kinds_and_tier_and_manual_bypasses_the_gate() {
+    fn plan_carries_kinds_and_manual_bypasses_the_gate() {
         let mut e = engine();
         e.on_block_edited(&b("a"), &prose("a"), 0);
         e.on_cursor_left_block(&b("a"), 0);
         let plan = e.tick(1_000, ENV).unwrap();
-        assert_eq!(plan.kinds, Kind::ALL.to_vec());
-        assert_eq!(plan.tier, Tier::Cheap);
+        let no_steelman: Vec<Kind> = Kind::ALL
+            .iter()
+            .copied()
+            .filter(|k| *k != Kind::Steelman)
+            .collect();
+        assert_eq!(
+            plan.kinds, no_steelman,
+            "automatic runs never ask for steelman"
+        );
+        assert_eq!(plan.min_severity_auto, Severity::Minor);
         e.run_failed(plan.run_id);
         // Trivial text is skipped automatically but a manual request still runs.
         let code = format!("```\n{}\n```", words(30, "c"));
@@ -1036,12 +1076,9 @@ mod tests {
     }
 
     #[test]
-    fn remote_signals_choose_kinds_and_tier_and_stale_ones_are_ignored() {
+    fn remote_signals_choose_kinds_and_stale_ones_are_ignored() {
         let mut e = engine();
-        e.set_gate(Arc::new(JevGate {
-            allow_strong: true,
-            ..JevGate::default()
-        }));
+        e.set_gate(Arc::new(JevGate::default()));
         let text = prose("a");
         e.on_block_edited(&b("a"), &text, 0);
         e.on_cursor_left_block(&b("a"), 0);
@@ -1049,8 +1086,8 @@ mod tests {
         assert_eq!(pending.len(), 1);
         let h = content_hash(&pending[0].text);
         let s = RemoteSignals {
+            claim: 0.9,
             overgeneralisation: 0.9,
-            strong: 0.95,
             ..RemoteSignals::default()
         };
         e.record_remote(&b("a"), h ^ 1, s);
@@ -1061,8 +1098,52 @@ mod tests {
         e.record_remote(&b("a"), h, s);
         assert!(e.blocks_for_remote(1_000).is_empty());
         let plan = e.tick(1_000, ENV).unwrap();
-        assert_eq!(plan.kinds, vec![Kind::Counterpoint, Kind::Fallacy]);
-        assert_eq!(plan.tier, Tier::Strong);
+        assert_eq!(
+            plan.kinds,
+            vec![Kind::Counterpoint, Kind::Fallacy, Kind::Question]
+        );
+    }
+
+    #[test]
+    fn a_gate_that_asks_only_for_steelman_runs_nothing() {
+        struct OnlySteelman;
+        impl Gate for OnlySteelman {
+            fn decide(&self, _: &GateInput<'_>) -> GateDecision {
+                GateDecision::run(vec![Kind::Steelman])
+            }
+        }
+        let mut e = engine();
+        e.set_gate(Arc::new(OnlySteelman));
+        e.on_block_edited(&b("a"), &prose("a"), 0);
+        e.on_cursor_left_block(&b("a"), 0);
+        assert!(e.tick(1_000, ENV).is_none());
+        // Check me still asks for it.
+        assert!(
+            e.manual_request(&[b("a")], 2_000)
+                .unwrap()
+                .kinds
+                .contains(&Kind::Steelman)
+        );
+    }
+
+    #[test]
+    fn contradiction_is_requested_when_an_earlier_note_was_found() {
+        let mut e = engine();
+        e.on_block_edited(&b("a"), &prose("a"), 0);
+        e.on_cursor_left_block(&b("a"), 0);
+        let mut plan = e.tick(1_000, ENV).unwrap();
+        plan.kinds = vec![Kind::Fallacy];
+        let enabled = Kind::ALL;
+        let mut none_found = plan.clone();
+        none_found.request_contradiction(enabled, false);
+        assert_eq!(none_found.kinds, vec![Kind::Fallacy]);
+        let mut off = plan.clone();
+        off.request_contradiction(&[Kind::Fallacy], true);
+        assert_eq!(off.kinds, vec![Kind::Fallacy], "not enabled");
+        plan.request_contradiction(enabled, true);
+        assert_eq!(plan.kinds, vec![Kind::Fallacy, Kind::Contradiction]);
+        plan.request_contradiction(enabled, true);
+        assert_eq!(plan.kinds.len(), 2, "asked once");
     }
 
     #[test]

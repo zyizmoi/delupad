@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "8039b25de8a8875241ca02a8db9c33a0d1ec09e33437081017b31879a632a26d",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-23\",\"body\":\"Selecting the three improved cohorts out of twelve and offering them as proof that the program works is the reasoning pattern itself; the nine remaining cohorts are the disconfirming evidence. What happened in those nine, and does the conclusion survive once they are counted?\",\"confidence\":\"high\",\"fallacy_name\":\"cherry_picking\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Of the twelve cohorts we ran, I am showing the three that improved, and they improved a lot.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Three of twelve cohorts cherry-picked\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1170,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 253,
+    "reasoning": 107,
+    "reported_cost": null
+  }
+}
