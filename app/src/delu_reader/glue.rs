@@ -44,7 +44,35 @@ impl Workspace {
     /// the editor centres the text and the margin as one composition (the margin's width is
     /// reserved in the editor). Narrow window: hidden until the status is clicked, then a panel
     /// over the right edge.
-    pub(crate) fn render_margin(&self, _window: &Window, layout: crate::delu_mobile::Layout) -> Option<gpui::AnyElement> {
+    /// The "Linked here" strip under the last block on tablets (mockup `.backl`): a hairline, the heading with
+    /// the count, and one 44 px row per note that links here, with the folder it sits in at the right.
+    fn linked_strip(&self, cx: &gpui::App) -> Option<gpui::AnyElement> {
+        use gpui::{FontWeight, IntoElement, ParentElement, Styled, div, px};
+        use crate::delu_theme::{self as delu, Token};
+        if !matches!(crate::delu_mobile::metrics::current(), crate::delu_mobile::Layout::Medium | crate::delu_mobile::Layout::Expanded) || self.shell.linked.is_empty() || self.view != crate::app::View::Doc { return None }
+        let ed = self.editor.as_ref()?.read(cx);
+        let (ml, content) = ed.margin.column.get();
+        let oy = f32::from(ed.content_origin.get().y);
+        let bottom = ed.block_bounds.borrow().values().map(|b| f32::from(b.bottom())).fold(f32::MIN, f32::max);
+        if bottom == f32::MIN { return None }
+        let c = delu::color;
+        let folder = |id: &str| {
+            let rel = self.entries.iter().find(|e| e.id == id).map(|e| e.meta.rel.clone()).unwrap_or_default();
+            rel.rsplit_once('/').and_then(|(d, _)| d.rsplit('/').next().map(str::to_owned)).unwrap_or_else(|| "Inbox".into())
+        };
+        let mut rows = div().flex().flex_col();
+        for (id, title) in &self.shell.linked {
+            rows = rows.child(div().flex().items_center().gap(px(10.)).min_h(px(44.)).text_size(px(15.)).text_color(c(Token::Ink2))
+                .child(crate::design::icon("link-chain", 18., c(Token::Ink3)))
+                .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(title.clone()))
+                .child(div().ml_auto().flex_none().font_family(crate::theme::MONO_FONT).text_size(px(11.5)).text_color(c(Token::Ink3)).child(folder(id))));
+        }
+        Some(div().absolute().left(px(ml)).top(px(bottom - oy + 30.)).w(px(content)).pt(px(14.)).border_t_1().border_color(c(Token::Rule))
+            .child(div().mb(px(6.)).text_size(px(13.)).font_weight(FontWeight(650.)).text_color(c(Token::Ink3)).child(format!("Linked here \u{b7} {}", self.shell.linked.len())))
+            .child(rows).into_any_element())
+    }
+
+    pub(crate) fn render_margin(&self, _window: &Window, layout: crate::delu_mobile::Layout, cx: &gpui::App) -> Option<gpui::AnyElement> {
         use gpui::{IntoElement, ParentElement, Styled, div, px};
         use crate::delu_theme::{self as delu, Token};
         self.reader.reserve.set(0.);
@@ -58,7 +86,7 @@ impl Workspace {
         if self.reader.quiet && self.reader.cards.is_empty() { return None }
         // the glyph gutter is drawn over the pane; the editor's columns leave it room (metrics::columns)
         if shape == crate::delu_mobile::metrics::MarginShape::Gutter {
-            return Some(div().absolute().inset_0().child(m).into_any_element());
+            return Some(div().absolute().inset_0().child(m).children(self.linked_strip(cx)).into_any_element());
         }
         use super::state::{MarginMode, margin_mode};
         match margin_mode(layout, self.sidebar_open, self.reader.margin_open) {
@@ -67,7 +95,7 @@ impl Workspace {
                 // 28 px gap and 40 px glyph gutter hang into the free space beside it
                 self.reader.reserve.set(if self.reader.quiet { 0. } else { super::state::RESERVE });
                 self.reader.beside.set(true);
-                return Some(div().absolute().inset_0().child(m).into_any_element());
+                return Some(div().absolute().inset_0().child(m).children(self.linked_strip(cx)).into_any_element());
             }
             MarginMode::Hidden => return None,
             MarginMode::Panel => {}

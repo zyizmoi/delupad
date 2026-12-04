@@ -196,6 +196,22 @@ pub(crate) fn columns(layout: Layout, pane_w: f32, shape: MarginShape) -> Option
     }
 }
 
+thread_local! {
+    static SCROLLED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The scroll position the page asked for (`?scroll=<px>`, dev builds) while it has not yet been applied
+/// to the document `key`; `None` once done or when absent.
+pub(crate) fn scroll_pending(key: &str) -> Option<f32> {
+    let y = super::scroll_override()?;
+    SCROLLED.with(|s| (s.borrow().as_deref() != Some(key)).then_some(y))
+}
+
+/// The requested scroll was applied to `key`.
+pub(crate) fn scroll_done(key: &str) {
+    SCROLLED.with(|s| *s.borrow_mut() = Some(key.to_owned()));
+}
+
 static TOUCH_INIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// True once, on the first frame of a touch layout: the library starts closed there (the design's

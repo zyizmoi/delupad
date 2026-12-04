@@ -18,7 +18,7 @@ pub(crate) struct Shell {
     /// Tries made to open the latest note on the empty page (guards a note that will not open).
     home_tries: u8,
     /// Notes that link to the open one (`[[…]]`), found once when the note changes: (id, title).
-    linked: Vec<(String, String)>,
+    pub(crate) linked: Vec<(String, String)>,
     /// Folder order the library asks for (`.delu/folder-order`, one name a line); read once.
     order: Option<Vec<String>>,
     /// The cadence dropdown is open, and where its button is.

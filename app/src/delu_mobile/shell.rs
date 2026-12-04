@@ -305,6 +305,7 @@ impl Workspace {
             .filter(|e| self.shell_is_note(e))
             .count();
         let safe = super::env(cx).safe;
+        self.sync_sidebar_state(cx);
         let (quick, notes) = self.touch_list(PHONE, true, cx);
         let head = div()
             .h(px(56.))
