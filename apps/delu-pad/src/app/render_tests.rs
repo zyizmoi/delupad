@@ -687,6 +687,7 @@ mod region_counts {
         }
         assert_eq!(count(&d.renders, "Editor"), 0, "{d:?}");
     }
+}
 
 /// The editor's text as Markdown, as the reader's mirror gets it.
 fn note_markdown(w: &Workspace, cx: &gpui::App) -> String {

@@ -1,6 +1,6 @@
 # Shell performance plan: cached views, notify boundaries and Zed patterns
 
-Status: plan, 4 Dec 2026. No code has changed yet. Owner of the numbers: the perf DAG (`cicd/perf.yaml`).
+Status: plan, 4 Dec 2026. Batches 1 and 2 are in (see PERFORMANCE.md, "Shell frame (batch 2)"). Owner of the numbers: the perf DAG (`cicd/perf.yaml`).
 
 This plan refactors the app shell (`apps/delu-pad`) so that a frame redraws only the part of the window that changed, as Zed's workspace does. It serves CONSTITUTION Article 4 (latency and smoothness) and Article 2 (power: no work at rest, less work per frame). Every batch below measures before and after with `tools/perf/perf_run.py bench`.
 
@@ -230,7 +230,7 @@ Work:
 - `perf_tests.rs`: the host test asserts that a sibling view embedded beside the canvas renders 0 times during a pan.
 
 Acceptance (graph_canvas scene, 500-note vault):
-- Per drag step: canvas render 1, GraphSide 0, Sidebar 0, Editor 0; Workspace and GraphPage render time together at most 0.5 ms.
+- Per drag step: `GraphCanvas` renders 1 (restated after batch 2: the counter does not miss it. `pointer_move` notifies the canvas and it is a plain child, so a real drag step renders it once. In batch 2's runs of `perf-graph.txt` no `GraphCanvas` or `GraphModel` notify happened at all and only the Workspace rendered, so the scene did not show the Graph page: the palette's Enter opened something else. Fix the scene first, and make it fail when `GraphCanvas` is absent from the counts), GraphSide 0, Sidebar 0, Editor 0; Workspace and GraphPage render time together at most 0.5 ms.
 - Drag frame p95 at most 8.3 ms, and no worse than the baseline.
 - Edge hover: Workspace renders only as the canvas's ancestor; Sidebar and GraphSide 0.
 - Table mode on the bench vault: rows built at most rows on screen plus 2.
