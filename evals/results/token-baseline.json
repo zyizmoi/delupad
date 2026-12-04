@@ -1,0 +1,16 @@
+{
+  "cache_hit_rate": 0.0,
+  "cost_micro_usd_per_run": {
+    "median": 116.0,
+    "p95": 195.5999999999999
+  },
+  "has_cache_data": false,
+  "priced_as": [
+    "claude-haiku-5-5"
+  ],
+  "runs": 90,
+  "tokens_per_run": {
+    "median": 1113.0,
+    "p95": 1273.85
+  }
+}

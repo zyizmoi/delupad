@@ -7,9 +7,11 @@ use std::time::Duration;
 
 use delu_git::{COMMIT_IDLE_MS, CommitDebounce, Credentials};
 use delu_ports::{MemorySecretStore, SecretStore, SecretValue};
+use futures::StreamExt as _;
+use futures::channel::mpsc;
 use gpui::Context;
 
-use super::embed::{self, CurlFetch, MODEL_FILES};
+use super::embed::{self, HttpFetch, MODEL_FILES};
 use super::engine::{self, Target};
 use super::model::{Item, ItemKind, Status, notices_from};
 use super::prefs;
@@ -18,8 +20,9 @@ use super::{Choice, EmbedPhase, MergeView};
 use crate::app::Workspace;
 use crate::delu_reader::bridge::drive;
 
-/// How often the timer looks at the watcher and the debounce.
-const TICK: Duration = Duration::from_millis(500);
+/// The soonest the timer comes back to a commit that is due but could not run (a save that
+/// failed, say): a retry every second, not a spin.
+const RETRY: Duration = Duration::from_secs(1);
 /// After a sync, our own checkout shows up as edits for a moment; they are not edits.
 const SETTLE_MS: u64 = 3_000;
 /// Longest text shown in a pane of the merge view.
@@ -78,6 +81,24 @@ pub(crate) struct Native {
     scanned_for: Option<PathBuf>,
     embedder: Option<Arc<delu_embed::LazyEmbedder>>,
     pub(crate) secrets: Option<Secrets>,
+    /// Wakes the timer loop. Sent to by the watcher, a finished sync or download, and a changed
+    /// setting; the loop sleeps until one arrives or the next commit is due.
+    wake: Option<mpsc::Sender<()>>,
+    /// The open note when the loop last looked: a different one may be in another library.
+    seen_note: Option<String>,
+}
+
+/// How long the timer may sleep: until the next commit is due, or `None` for "until woken".
+///
+/// A commit waits for its quiet spell and for the settle time after a sync. With nothing waiting,
+/// a sync running (it wakes the loop when done), or no remote to push to, nothing can come due
+/// by itself, so there is no timer at all and an idle app does not wake.
+fn next_wait(debounce: &CommitDebounce, now_ms: u64, quiet_until_ms: u64, running: bool, has_target: bool) -> Option<Duration> {
+    if running || !has_target {
+        return None;
+    }
+    let ms = debounce.wait_ms(now_ms)?.max(quiet_until_ms.saturating_sub(now_ms));
+    Some(Duration::from_millis(ms).max(RETRY))
 }
 
 fn now_secs() -> u64 {
@@ -86,14 +107,60 @@ fn now_secs() -> u64 {
 
 impl Workspace {
     /// Starts the timer. Call once when the window is made.
+    ///
+    /// The loop is event-driven: it sleeps until the watcher reports a change, something calls
+    /// [`sync_poke`](Self::sync_poke), or the next commit is due. An idle app with nothing
+    /// waiting to commit has no timer running and wakes for nothing.
     pub(crate) fn sync_start(cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(TICK).await;
-            if this.update(cx, |w, cx| w.sync_tick(cx)).is_err() {
-                break;
+        // Capacity 1 and `try_send`: any number of pokes while the loop is busy are one wake-up.
+        let (tx, mut rx) = mpsc::channel::<()>(1);
+        cx.spawn(async move |this, cx| {
+            let armed = this.update(cx, |w, cx| {
+                w.sync.native.wake = Some(tx);
+                // A note in another library is a library to follow: look when the open note changes.
+                cx.observe(&cx.entity(), |w, _, _| {
+                    if w.current != w.sync.native.seen_note {
+                        w.sync_poke();
+                    }
+                })
+                .detach();
+            });
+            if armed.is_err() {
+                return;
+            }
+            loop {
+                let Ok(wait) = this.update(cx, |w, cx| {
+                    w.sync_tick(cx);
+                    w.sync.native.seen_note = w.current.clone();
+                    let now_ms = crate::time::now_ms();
+                    let n = &w.sync.native;
+                    next_wait(&n.debounce, now_ms, n.quiet_until_ms, n.running, w.sync_target().is_some())
+                }) else {
+                    break;
+                };
+                match wait {
+                    Some(d) => {
+                        let timer = cx.background_executor().timer(d);
+                        futures::pin_mut!(timer);
+                        // Woken or timed out: either way, look again.
+                        let _ = futures::future::select(rx.next(), timer).await;
+                    }
+                    None => {
+                        if rx.next().await.is_none() {
+                            break;
+                        }
+                    }
+                }
             }
         })
         .detach();
+    }
+
+    /// Wakes the sync loop: something it looks at has changed (a setting, a finished sync).
+    pub(crate) fn sync_poke(&mut self) {
+        if let Some(tx) = self.sync.native.wake.as_mut() {
+            let _ = tx.try_send(());
+        }
     }
 
     /// The library folder the person is in: the top-level folder of the open note.
@@ -143,7 +210,12 @@ impl Workspace {
         if n.watch.as_ref().is_some_and(|w| w.root == root) || n.watch_failed.as_ref() == Some(&root) {
             // already following it
         } else {
-            match LibraryWatch::start(&root) {
+            let wake = n.wake.clone();
+            match LibraryWatch::start(&root, move || {
+                if let Some(mut tx) = wake.clone() {
+                    let _ = tx.try_send(());
+                }
+            }) {
                 Ok(w) => {
                     n.watch = Some(w);
                     n.watch_failed = None;
@@ -304,6 +376,7 @@ impl Workspace {
                 self.sync.native.debounce.edited(crate::time::now_ms());
             }
         }
+        self.sync_poke();
         cx.notify();
     }
 
@@ -368,12 +441,13 @@ impl Workspace {
                 } else {
                     self.sync.embed = EmbedPhase::Downloading;
                     cx.spawn(async move |this, cx| {
-                        let r = cx.background_executor().spawn(async move { embed::ensure(&dir, &MODEL_FILES, &CurlFetch) }).await;
+                        let r = cx.background_executor().spawn(async move { embed::ensure(&dir, &MODEL_FILES, &HttpFetch) }).await;
                         let _ = this.update(cx, |w, cx| {
                             w.sync.embed = match r {
                                 Ok(()) => EmbedPhase::Off, // the next tick finds it in the cache
                                 Err(e) => EmbedPhase::Failed(e),
                             };
+                            w.sync_poke();
                             cx.notify();
                         });
                     })
@@ -468,6 +542,7 @@ impl Workspace {
         });
         self.sync.status = Status::Off;
         self.sync.native.started_for = None;
+        self.sync_poke();
         cx.notify();
     }
 
@@ -476,6 +551,7 @@ impl Workspace {
         if on && matches!(self.sync.embed, EmbedPhase::Failed(_)) {
             self.sync.embed = EmbedPhase::Off;
         }
+        self.sync_poke();
         cx.notify();
     }
 }
@@ -560,6 +636,29 @@ mod tests {
         let d = std::env::temp_dir().join(format!("delu-merge-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn an_idle_app_has_no_timer() {
+        let mut d = CommitDebounce::new(1_000);
+        // Nothing waiting: sleep until woken.
+        assert_eq!(next_wait(&d, 5_000, 0, false, true), None);
+        // An edit waits for its quiet spell.
+        d.edited(5_000);
+        assert_eq!(next_wait(&d, 5_200, 0, false, true), Some(Duration::from_millis(1_000).max(RETRY)));
+        d.edited(5_000);
+        let long = CommitDebounce::default();
+        assert_eq!(next_wait(&long, 0, 0, false, true), None);
+        let mut long = long;
+        long.edited(0);
+        assert_eq!(next_wait(&long, 20_000, 0, false, true), Some(Duration::from_millis(100_000)));
+        // The settle time after a sync pushes it later.
+        assert_eq!(next_wait(&long, 20_000, 150_000, false, true), Some(Duration::from_millis(130_000)));
+        // A running sync wakes the loop itself; with no remote nothing can come due.
+        assert_eq!(next_wait(&long, 20_000, 0, true, true), None);
+        assert_eq!(next_wait(&long, 20_000, 0, false, false), None);
+        // Due but not run (a failed flush): retry on a slow cadence, never a spin.
+        assert_eq!(next_wait(&long, 500_000, 0, false, true), Some(RETRY));
     }
 
     #[test]
