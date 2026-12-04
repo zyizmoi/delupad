@@ -85,7 +85,7 @@ pub static PROPS: LazyLock<Vec<Prop>> = LazyLock::new(|| {
         p(".page", "max-width", "page.width", Len, N(820.), N(620.)),
         p(".page", "caret-color", "page.caret", Color, Tok("caret"), Tok("caret")),
         p("::selection", "background-color", "selection", Color, Tok("selection"), Tok("selection")),
-        p("p", "margin-bottom", "p.gap", Len, N(crate::theme::BLOCK_GAP), N(14.)),
+        p("p", "margin-bottom", "p.gap", Len, N(crate::theme::BLOCK_GAP), N(16.)),
         p(".title", "font-family", "title.font", Font, Family(SYSTEM), Family(SYSTEM)),
         p(".title", "font-size", "title.size", Len, N(crate::theme::TITLE.size), N(crate::theme::TITLE.size)),
         p(".title", "line-height", "title.line", Len, N(crate::theme::TITLE.line_height), N(crate::theme::TITLE.line_height)),
@@ -152,10 +152,10 @@ pub static PROPS: LazyLock<Vec<Prop>> = LazyLock::new(|| {
         p("table", "border-color", "table.line", Color, Tok("table_line"), Tok("table_line")),
         p("table", "border-radius", "table.radius", Len, N(0.), N(0.)),
         p("th", "background-color", "th.bg", Color, Tok("table_header"), Tok("table_header")),
-        p(".callout", "border-radius", "callout.radius", Len, N(4.), N(8.)),
+        p(".callout", "border-radius", "callout.radius", Len, N(4.), N(10.)),
         p(".callout", "border-width", "callout.border", Len, N(1.), N(1.)),
-        p(".callout", "padding-top", "callout.pad-y", Len, N(12.), N(16.)),
-        p(".callout", "padding-left", "callout.pad-x", Len, N(14.), N(16.)),
+        p(".callout", "padding-top", "callout.pad-y", Len, N(12.), N(14.)),
+        p(".callout", "padding-left", "callout.pad-x", Len, N(14.), N(14.)),
     ]);
     // Code highlighting, in Prism's class names.
     for (sel, key, rgb) in [
@@ -1133,7 +1133,7 @@ mod tests {
         assert_eq!(plain.color("bullet.color"), Some(crate::theme::lift(plain.token("text_caption"), 3.)));
         // Ordered markers are ink-3 too, not the pear.
         assert_eq!(plain.color("number.color"), Some(crate::theme::lift(plain.token("text_caption"), 3.)));
-        assert_eq!([plain.num("callout.radius"), plain.num("callout.border"), plain.num("callout.pad-y"), plain.num("callout.pad-x")], [8., 1., 16., 16.]);
+        assert_eq!([plain.num("callout.radius"), plain.num("callout.border"), plain.num("callout.pad-y"), plain.num("callout.pad-x")], [10., 1., 14., 14.]);
         assert_eq!((plain.num("quote.bar"), plain.num("quote.indent"), plain.color("quote.color")), (2., 14., Some(plain.token("text_caption"))));
         assert_eq!((plain.line("hr.style"), plain.num("hr.width"), plain.color("hr.color")), (LineStyle::Solid, 1., Some(plain.token("line_divider"))));
         assert_eq!((plain.color("pre.bg"), plain.color("pre.border"), plain.num("pre.radius")), (Some(plain.token("bg_overlay")), Some(plain.token("line_border")), 8.));

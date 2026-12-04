@@ -272,6 +272,16 @@ impl Bridge {
         Ok(drive(self.session.reply(&self.ws, &vp, id, body, now)).ok_or(BridgeError::NotReady)??)
     }
 
+    /// When the reader reads by itself.
+    pub(crate) fn mode(&self) -> delu_ai::Mode { self.session.settings().mode }
+
+    /// Changes when the reader reads by itself.
+    pub(crate) fn set_mode(&mut self, mode: delu_ai::Mode) {
+        let mut s = self.session.settings().clone();
+        s.mode = mode;
+        self.session.set_settings(s);
+    }
+
     /// A note another program deleted leaves the reader's index (its annotation log stays).
     pub(crate) fn remove_note(&mut self, path: &str) -> Result<(), BridgeError> {
         let vp = Self::path(path)?;
