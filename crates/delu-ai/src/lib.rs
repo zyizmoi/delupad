@@ -49,6 +49,7 @@ mod schema;
 mod text;
 mod tiers;
 mod usage;
+mod voice;
 
 pub use client::{
     CacheTtl, CompletionRequest, CompletionResponse, LlmClient, LlmError, LlmFuture, Message,
@@ -81,3 +82,8 @@ pub use tiers::{
     TierSettings, thinking_headroom, wire_effort,
 };
 pub use usage::Usage;
+pub use voice::{
+    ChoiceAnswer, ChoiceOption, ChoiceQuestion, JevChoice, MAX_PASSAGE_CHARS, MAX_VOICE_CHARS,
+    TITLE_MAX_TOKENS, TITLE_TIMEOUT_MS, TitleAnswer, ask_choice, choice_json_schema,
+    choice_request, parse_choice_reply, parse_title_reply, title_model, title_request,
+};

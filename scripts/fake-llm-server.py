@@ -15,7 +15,9 @@ No key is checked beyond being present. Nothing here calls out to the network.
 """
 import argparse
 import json
+import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -143,6 +145,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=8819)
     args = ap.parse_args()
+    # Port guard (docs/development/ports.md): fail fast if taken, or AUTO_PORT=1 picks the next free one.
+    guard = subprocess.run([os.path.join(os.path.dirname(os.path.abspath(__file__)), "port-check.sh"), str(args.port), "fake-llm"],
+                           stdout=subprocess.PIPE, text=True)
+    if guard.returncode != 0:
+        sys.exit(guard.returncode)
+    args.port = int(guard.stdout.strip())
     srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     sys.stderr.write("fake-llm: listening on http://127.0.0.1:%d\n" % args.port)
     srv.serve_forever()
