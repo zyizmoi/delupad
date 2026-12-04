@@ -101,6 +101,10 @@ Highlights are yours, in pear yellow (`Token::HlMark`), drawn as a soft fill, no
 
 Debug API additions: `__delu.select(quote)` selects text in the note; `__delu.own(what, id, body?)` with what one of `delete`, `reattach`, `submit`.
 
+### Phones and tablets (`src/delu_mobile/`)
+
+Platform pieces, not the responsive shell (phase two). `Env` (global, refreshed each frame by `delu_mobile::sync`) holds the size class (compact under 600, medium 600 to 999, expanded 1000 and up, three-pane at 1324; 20 px hysteresis), the input mode (touch or pointer; a physical key press switches to pointer, shows shortcut hints and hides the toolbar), the safe-area insets and the keyboard height (from the visual viewport on web). `layer.rs` draws the touch layer over the document: long press (500 ms) selects a word, 44 px handles, the selection bar (Highlight, Note, Copy, more; Highlight and Note call the reader's own actions, so the sidecar and the margin card are the desktop's); the 48 px keyboard toolbar (`toolbar.rs`) sits at `fully_visible_bounds` and calls existing editor actions. Components in `sheet.rs`, `swipe.rs`, `gutter.rs`, `bottom_bar.rs`, shown in the gallery and at `?demo=mobile`. Hooks into upstream code are marked "delu_mobile". Web: `?input=touch|pointer` forces the input mode; `web/index.html` has viewport-fit=cover, theme-color, the manifest and `window.__deluInput`. `__delu.mobile()` and `__delu.longPress(x, y)` are the debug entries.
+
 ### Web debug API (wasm32 only)
 
 `window.__delu`: `state()` (JSON: note, status, notes with id/kind/state/quote/thread/rect, undo, fewer), `checkMe()`, `open(title)`, `act(id, action, body?)` with action one of `accept`, `dismiss`, `pin`, `undo`, `select`, `reply` (body is the reply), `fewer`, `keep`, `focus` (body `on` or `off`).

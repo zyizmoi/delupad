@@ -2610,7 +2610,7 @@ impl Editor {
 
     /// The text position under `p`, and whether it is the end of a wrapped row
     /// (the caret is drawn there rather than at the next row's start).
-    fn pos_at(&self, p: Point<Pixels>) -> Option<(Pos, bool)> {
+    pub(super) fn pos_at(&self, p: Point<Pixels>) -> Option<(Pos, bool)> {
         let us = self.core.units();
         let atomic = {
             let bb = self.block_bounds.borrow();
