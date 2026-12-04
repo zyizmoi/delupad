@@ -526,6 +526,15 @@ pub(crate) fn paint_frame_cached(
                 tok(Token::Rule2),
                 BorderStyle::Solid,
             ),
+            // no note of it in the scope: its fill leaves the page and its ring is the faintest rule
+            NodeStyle::FoldDim => quad(
+                b,
+                px(n.r),
+                tok(Token::Paper),
+                px(1.),
+                tok(Token::Rule),
+                BorderStyle::Solid,
+            ),
         };
         window.paint_quad(
             if matches!(

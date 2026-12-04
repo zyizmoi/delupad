@@ -3023,3 +3023,119 @@ fn a_second_press_on_the_breadcrumb_and_trash_row_triggers_closes_them(cx: &mut 
         |w| w.trash_menu.is_some(),
     );
 }
+
+/// The Graph's strip says what the scope keeps ("scope: Journal · 1 note"), and "Near this note" has a count.
+#[gpui::test]
+fn the_graph_strip_names_the_scope_and_its_notes(cx: &mut TestAppContext) {
+    use crate::delu_graph::ui::scope::Scope;
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Essays/Parking".to_owned(), "# Parking\n\nx\n".to_owned()),
+            ("Essays/Kerbs".to_owned(), "# Kerbs\n\nx\n".to_owned()),
+            ("Journal/Monday".to_owned(), "# Monday\n\nx\n".to_owned()),
+        ],
+    );
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.gx_scope_line(), None, "all notes say nothing")
+    });
+    ws.update(cx, |w, cx| {
+        w.gx.scope.scope = Scope::Folder("Essays".into());
+        cx.notify();
+    });
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.gx_scope_line().as_deref(),
+            Some("scope: Essays \u{b7} 2 notes")
+        );
+        assert!(w.gx_near_count().is_some(), "Near this note has a count");
+    });
+    ws.update(cx, |w, cx| {
+        w.gx.scope.scope = Scope::Folder("Journal".into());
+        cx.notify();
+    });
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.gx_scope_line().as_deref(),
+            Some("scope: Journal \u{b7} 1 note")
+        )
+    });
+}
+
+/// Esc with the library menu open in the phone drawer shuts the menu first, then the drawer (QA 41).
+#[gpui::test]
+fn escape_shuts_the_library_menu_before_the_drawer(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    let b = cx
+        .debug_bounds("phone-sidebar")
+        .expect("the sidebar control");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.shell.lib_open = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(!w.shell.lib_open, "the menu is the top layer");
+        assert!(w.mobile.drawer, "the drawer stays");
+    });
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "a second Esc shuts the drawer"
+    );
+}
+
+/// A press outside the library menu in the phone drawer shuts the menu and goes no further (QA 41).
+#[gpui::test]
+fn a_press_outside_a_menu_in_the_drawer_does_not_reach_the_row_under_it(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..8)
+        .map(|i| (format!("Note {i}"), format!("# Note {i}\n\nWords {i}.\n")))
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (390., 844.));
+    let b = cx
+        .debug_bounds("phone-sidebar")
+        .expect("the sidebar control");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.shell.lib_open = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    let (here, other) = ws.read_with(cx, |w, _| {
+        let here = w.current.clone().expect("a note is open");
+        let other = w
+            .entries
+            .iter()
+            .map(|e| e.id.clone())
+            .find(|id| *id != here);
+        (here, other.expect("another note"))
+    });
+    let row = cx
+        .debug_bounds(Box::leak(format!("tr-doc-{other}").into_boxed_str()))
+        .expect("the row is drawn in the drawer");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(!w.shell.lib_open, "the press shuts the menu");
+        assert_eq!(
+            w.current.as_deref(),
+            Some(here.as_str()),
+            "and opens nothing"
+        );
+        assert!(w.mobile.drawer, "the drawer stays");
+    });
+}

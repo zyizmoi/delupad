@@ -1557,6 +1557,9 @@ impl Workspace {
             if st.areas > 0 {
                 left.push(format!("{} areas", st.areas));
             }
+            if let Some(line) = self.gx_scope_line() {
+                left.push(line);
+            }
             if let Some(sel) = &self.gx.selected {
                 let t = self
                     .entries
