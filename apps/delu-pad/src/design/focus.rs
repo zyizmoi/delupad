@@ -149,6 +149,20 @@ pub fn on_button(window: &Window) -> bool {
     window.context_stack().iter().any(|c| c.contains("Button"))
 }
 
+/// A text input has the caret (a `TextField`, or the note's editor): the page's single-key shortcuts
+/// (the Graph's T, P, A, D, 1-8, /) must not fire, the keys are the input's. One rule for every page,
+/// read from the key contexts as Zed scopes its bindings (`vendor/zed/crates/gpui/src/key_dispatch.rs`).
+pub fn typing(window: &Window) -> bool {
+    typing_in(&window.context_stack())
+}
+
+/// `typing` for a context stack.
+pub fn typing_in(stack: &[KeyContext]) -> bool {
+    stack
+        .iter()
+        .any(|c| c.contains("TextField") || c.contains("Editor") || c.contains("EditorVim"))
+}
+
 /// A window's root: Tab and ⇧Tab step through the tab stops when nothing inside took them (the
 /// editor indents, a table moves between cells, a field with `tab_events` moves its own way), a key
 /// shows the focused control's ring, a click hides it.
@@ -624,6 +638,17 @@ pub fn member(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn typing_is_a_field_or_the_editor() {
+        use gpui::KeyContext;
+        let ctx = |s: &str| KeyContext::parse(s).unwrap();
+        assert!(super::typing_in(&[ctx("Workspace"), ctx("TextField")]));
+        assert!(super::typing_in(&[ctx("Workspace"), ctx("Editor")]));
+        assert!(super::typing_in(&[ctx("Editor vim")]));
+        assert!(!super::typing_in(&[ctx("Workspace"), ctx("PageItems")]));
+        assert!(!super::typing_in(&[ctx("EditorRO")]));
+    }
+
     use super::pick;
 
     #[test]

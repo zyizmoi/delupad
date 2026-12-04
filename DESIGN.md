@@ -694,6 +694,8 @@ Both arrows are always drawn. A greyed arrow is not hidden, so the bar never shi
 
 **Phone.** One chevron, and the name of the place it goes to, in the 48 bar: "‹ Essays" when you opened the note from its folder, "‹ Parking reform" after following a link, "‹ Notes" when there is nothing before. The name gives way first when it is long; the right side never moves. There is no Forward button: Forward is the palette command "Go forward" and ⌘] on a keyboard. The Graph and Trash are full screens with the same chevron.
 
+**Owner's change (5 Dec 2026), which overrides the phone frames above:** on the phone the top-left control of a note, the Graph, Trash, a folder page and the Settings list is the sidebar icon (label "Show sidebar"), which opens the library as a drawer over the page with a scrim; Back and Forward stay on the system and Android back and the history entries, and Settings sub-pages keep their "‹ Settings" chevron.
+
 **The web.** The address is the place, never its name: `#/n/<id>` for a note, `#/f/<key>` for a folder, `#/today`, `#/graph`, `#/trash`, `#/settings/<page>`. The tab says "Delu Pad" on every page, because browser history is often synced and titles are private. A link to a note that is not in this library opens the default page with one toast: "That note isn't in this library."
 
 **Keys.** ⌘[ and ⌘] step back and forward. Esc leaves Settings, the Graph or Trash when nothing is open on top. ⌘W in one of those three closes the view and goes back; a second ⌘W, or ⌘W in a note, closes the window. The palette has "Go back" and "Go forward", each with the place's name under it.

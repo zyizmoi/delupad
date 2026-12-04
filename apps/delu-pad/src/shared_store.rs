@@ -989,6 +989,38 @@ impl SharedStore {
         let s = sh.tops.store(&key)?;
         Some((key, s.writes(), s.tree_writer()))
     }
+    /// A copy of `id`'s library for saving it off the window's thread (`autosave.rs`), with its top-level
+    /// folder's key and the library's `Store::writes` now, for `adopt_saved`. None when the save has to be
+    /// made here: the page is not a Markdown file, or its file is also listed by a nested top-level folder.
+    pub fn save_writer(&self, id: &str) -> Option<(String, u64, Store)> {
+        if top_of_row(id).is_some() || self.0.borrow().tops.nests() {
+            return None;
+        }
+        self.follow();
+        let key = self.top_of(id)?;
+        let mut sh = self.0.borrow_mut();
+        let s = sh.tops.store(&key)?;
+        s.is_markdown(id)
+            .then(|| (key, s.writes(), s.save_writer(id)))
+    }
+    /// Whether a background save of `id` is on its way (from any window): the disk may hold text the library
+    /// has not taken over yet, so it is not read for outside edits meanwhile.
+    pub fn saving(&self, id: &str) -> bool {
+        let Some(key) = self.top_of(id) else {
+            return false;
+        };
+        self.0
+            .borrow_mut()
+            .tops
+            .store(&key)
+            .is_some_and(|s| s.saving(id))
+    }
+    /// What `save_writer`'s copy left of saving `id`, taken over by its library.
+    pub fn adopt_saved(&self, key: &str, n: u64, id: &str, writer: Store) {
+        if let Some(s) = self.0.borrow_mut().tops.store(key) {
+            s.adopt_saved(n, id, writer);
+        }
+    }
     /// That writer done and listed: its library takes it over when nothing was written
     /// here meanwhile, else lists itself (reading what the writer left). The window's rows.
     pub fn adopt_written(

@@ -1,0 +1,209 @@
+//! Autosave off the window's thread.
+//!
+//! Serialising a long Markdown note and writing it (atomically, with the history copy of what it replaces)
+//! took about 300 ms on the 1,000,000-character note, on the window's thread, at most every 2 s of typing.
+//! Now the timer takes a copy of the text (one clone of the block tree) and hands it, with a copy of the
+//! library (`Store::save_writer`, as a tree write has), to the background executor. One save is on its
+//! way at a time, in the order the edits were made. What the window needs from it (the entry's row, the
+//! status) is applied when it lands (`Workspace::saved_ok`), and the library takes over the writer's view
+//! (`Store::adopt_saved`).
+//!
+//! Two windows on one note: every save of a file, from any window and either way, goes through the file's
+//! queue (`delu_doc::store::Store::save_editor`): one write at a time, and one whose text a newer save has
+//! overtaken writes nothing. A window with its own save on its way is never made clean by a sibling's
+//! (`Workspace::saved_ok`): when its save lands (or is dropped) it saves again what it still holds.
+//!
+//! A save that cannot wait (⌘S, leaving the document, quitting: `Workspace::flush`) lands the one on its
+//! way first, then makes its own on the window's thread, so nothing is ever written out of order. Not
+//! Markdown, or also open through a nested top-level folder, or on the web (no threads): the save is made
+//! on the window's thread, as before.
+
+use crate::{
+    app::{SAVE_DELAY, SaveParts, SaveStatus, Workspace},
+    store::{Meta, Store},
+};
+use gpui::*;
+use std::sync::mpsc;
+use web_time::Instant;
+
+/// A save on its way: what it saves, how many edits the window had when its text was taken, and what
+/// it brings back.
+pub(crate) struct SaveJob {
+    id: String,
+    edits: u64,
+    key: String,
+    n: u64,
+    rx: mpsc::Receiver<Saved>,
+    /// Waits for the write and lands it; dropped with the job.
+    _waiter: Task<()>,
+}
+
+struct Saved {
+    result: anyhow::Result<(Meta, bool)>,
+    writer: Store,
+    parts: SaveParts,
+    /// How long the write took off the window's thread, for `devtools` runs.
+    took: std::time::Duration,
+}
+
+impl Workspace {
+    /// The save timer fired: save in the background when it can be, else here.
+    pub(crate) fn autosave(&mut self, cx: &mut Context<Self>) {
+        self.save_task = None;
+        // One at a time: when it lands, edits made meanwhile start the timer again.
+        if self.autosave.is_some() {
+            return;
+        }
+        let t0 = Instant::now();
+        if self.autosave_start(cx) {
+            log_main("start", t0);
+        } else {
+            self.flush(cx);
+            log_main("flush", t0);
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn autosave_start(&mut self, _cx: &mut Context<Self>) -> bool {
+        false
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn autosave_start(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.preview.is_some() || !self.unsaved {
+            return false;
+        }
+        let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) else {
+            return false;
+        };
+        // A rename or move on its way lands first, as for `flush`.
+        if self.tree_writes_pending() || self.store.file_task_busy() {
+            return false;
+        }
+        self.follow_moved_links(cx);
+        let Some((key, n, mut writer)) = self.store.save_writer(&id) else {
+            return false;
+        };
+        let doc = ed.read(cx).core.doc.clone();
+        let edits = self.edits;
+        let (tx, rx) = mpsc::channel();
+        let job_id = id.clone();
+        let task = cx.background_executor().spawn(async move {
+            let t = Instant::now();
+            let parts: SaveParts = (
+                doc.title.text.clone(),
+                doc.icon.clone(),
+                doc.plain_text(),
+                doc.reminders(),
+                doc.doc_links(),
+            );
+            let result = writer.save_editor_naming_later(&job_id, &doc);
+            let _ = tx.send(Saved {
+                result,
+                writer,
+                parts,
+                took: t.elapsed(),
+            });
+        });
+        let waiter = cx.spawn(async move |this, cx| {
+            task.await;
+            let _ = this.update(cx, |w, cx| w.autosave_landed(cx));
+        });
+        self.autosave = Some(SaveJob {
+            id,
+            edits,
+            key,
+            n,
+            rx,
+            _waiter: waiter,
+        });
+        true
+    }
+
+    /// The background save finished.
+    fn autosave_landed(&mut self, cx: &mut Context<Self>) {
+        let Some(job) = self.autosave.take() else {
+            return;
+        };
+        let Ok(saved) = job.rx.try_recv() else {
+            return;
+        };
+        let t0 = Instant::now();
+        let again = self.apply_saved(job, saved, cx);
+        log_main("land", t0);
+        if again {
+            // Typed on while it was written: the next save follows after the usual pause.
+            self.save_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SAVE_DELAY).await;
+                let _ = this.update(cx, |w, cx| w.autosave(cx));
+            }));
+        }
+    }
+
+    /// Waits for the save on its way and lands it. For what cannot go on before it has: `flush`.
+    pub(crate) fn settle_autosave(&mut self, cx: &mut Context<Self>) {
+        let Some(job) = self.autosave.take() else {
+            return;
+        };
+        if let Ok(saved) = job.rx.recv() {
+            self.apply_saved(job, saved, cx);
+        }
+    }
+
+    /// Takes over a landed save. True when edits were made since its text was taken, so another is due.
+    fn apply_saved(&mut self, job: SaveJob, saved: Saved, cx: &mut Context<Self>) -> bool {
+        let Saved {
+            result,
+            writer,
+            parts,
+            took,
+        } = saved;
+        #[cfg(feature = "devtools")]
+        eprintln!(
+            "devtools: autosave job {:.2} ms off the window's thread",
+            took.as_secs_f64() * 1e3
+        );
+        let _ = took;
+        match result {
+            Ok((meta, name_due)) => {
+                self.store.adopt_saved(&job.key, job.n, &job.id, writer);
+                let here = self.current.as_deref() == Some(job.id.as_str());
+                let clean = here && self.edits == job.edits;
+                let ed = here.then(|| self.editor.clone()).flatten();
+                self.saved_ok(job.id, ed, meta, name_due, parts, clean, cx);
+                self.dirty_since = (self.unsaved && here).then(Instant::now);
+                cx.notify();
+                here && !clean
+            }
+            // Another window saved a newer text of the file before this one wrote (`Superseded`): nothing was
+            // written and nothing is taken over. What this window holds is not known to be on disk, so it is
+            // saved again (a no-op when the sibling's text is the same) and only then clean.
+            Err(e) if e.downcast_ref::<crate::store::Superseded>().is_some() => {
+                let here = self.current.as_deref() == Some(job.id.as_str());
+                self.dirty_since = (self.unsaved && here).then(Instant::now);
+                cx.notify();
+                here && self.unsaved
+            }
+            Err(e) => {
+                self.status = SaveStatus::Failed(crate::localized_format!(
+                    "保存失败：{}",
+                    "Could not save: {}",
+                    crate::settings::diagnostic(&e.to_string())
+                ));
+                self.dirty_since = self.unsaved.then(Instant::now);
+                cx.notify();
+                false
+            }
+        }
+    }
+}
+
+/// What the autosave cost the window's thread (`devtools` runs, read by tools/perf/perf_run.py).
+#[cfg_attr(not(feature = "devtools"), allow(unused_variables))]
+fn log_main(what: &str, since: Instant) {
+    #[cfg(feature = "devtools")]
+    eprintln!(
+        "devtools: autosave main {what} {:.2} ms",
+        since.elapsed().as_secs_f64() * 1e3
+    );
+}

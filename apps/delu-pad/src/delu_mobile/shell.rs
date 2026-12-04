@@ -13,7 +13,8 @@ use super::bottom_bar::{BottomBarActions, phone_bottom_bar};
 use crate::app::{View, Workspace};
 use crate::delu_theme::{self as delu, Token};
 use crate::store::Entry;
-use crate::ui::icon;
+use crate::theme::Theme;
+use crate::ui::{TitleBarExt as _, icon};
 
 fn c(t: Token) -> gpui::Hsla {
     delu::color(t)
@@ -131,9 +132,16 @@ impl Workspace {
         let _ = menu_id;
         let two = sub.is_some();
         let probe = crate::devtools::row_probe(label.clone());
+        // a mouse or trackpad still lights the row under it (the touch layout is the width's, not the pointer's)
+        let hover = super::env(cx).input.hover();
         div()
             .relative()
             .id(gpui::SharedString::from(format!("tr-{key}-{id}")))
+            // tests find a row by it
+            .when(cfg!(test), |d| {
+                let name = format!("tr-{key}-{id}");
+                d.debug_selector(move || name.clone())
+            })
             .w_full()
             .flex_none()
             .min_h(px(if two { 60. } else { m.height }))
@@ -154,6 +162,9 @@ impl Workspace {
             })
             .when(active, |d| {
                 d.bg(c(Token::Paper3)).font_weight(FontWeight(650.))
+            })
+            .when(hover && !active, |d| {
+                d.hover(|s| s.bg(Theme::sidebar_hover()))
             })
             .children(probe)
             .children(lead)
@@ -288,6 +299,8 @@ impl Workspace {
             cx,
         ));
         let counts = self.sidebar_model.counts.clone();
+        let mut active_y = None;
+        let mut row_y = 0f32;
         let mut notes = div().flex_none().flex().flex_col().px(px(8.));
         let now_notes = self.reader.live().count();
         for (e, depth) in self.touch_tree() {
@@ -312,6 +325,9 @@ impl Workspace {
                 ));
             } else {
                 let active = current.as_deref() == Some(e.id.as_str());
+                if active {
+                    active_y = Some(row_y);
+                }
                 let sub = phone.then(|| {
                     let w = when(e);
                     if active && now_notes > 0 {
@@ -324,7 +340,9 @@ impl Workspace {
                     "doc", &e.id, title, sub, None, None, true, active, false, m, cx,
                 ));
             }
+            row_y += m.height;
         }
+        self.mobile.active_y = active_y;
         (q.into_any_element(), notes.into_any_element())
     }
 
@@ -700,8 +718,10 @@ impl Workspace {
             .flex()
             .flex_col()
             .bg(c(Token::Paper2))
-            .pt(px(env.safe.top + crate::design::chrome::top_clear()))
+            .pt(px(env.safe.top))
             .border_r_1()
+            // the strip by the traffic lights drags the window like a native title bar
+            .child(crate::design::chrome::titlebar_row())
             .border_color(c(Token::Rule))
             .child(vault)
             .child(search)
@@ -730,13 +750,35 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        // opening: the current note's folders unfold and its row comes into view, once
+        let opening = self.mobile.drawer && !self.mobile.drawer_shown;
+        self.mobile.drawer_shown = self.mobile.drawer;
+        if opening
+            && self.view == View::Doc
+            && let Some(id) = self.current.clone()
+        {
+            let up: Vec<String> = self
+                .ancestors(&id)
+                .into_iter()
+                .map(|e| e.id.clone())
+                .collect();
+            self.expanded.extend(up);
+        }
         // the drawer stays alive for its exit: it slides back out and the scrim fades (design/motion.md, "Shell")
         let pres = crate::design::motion::presence("drawer", 0, self.mobile.drawer, window);
         if !pres.shown() {
             return None;
         }
         let out = pres.leaving();
-        let side = self.render_touch_sidebar(320., window, cx);
+        // 320 on a tablet; on a phone it leaves the scrim a strip to tap
+        let width = (super::env(cx).size.0 * 0.86).min(320.);
+        let side = self.render_touch_sidebar(width, window, cx);
+        if opening && let Some(y) = self.mobile.active_y {
+            let room = f32::from(window.viewport_size().height) * 0.3;
+            self.list_scroll
+                .set_offset(gpui::point(px(0.), px(-(y - room).max(0.))));
+        }
+        let swipe = self.mobile.drawer_swipe.clone();
         Some(
             div()
                 .absolute()
@@ -769,6 +811,30 @@ impl Workspace {
                             .bottom_0()
                             .occlude()
                             .shadow(crate::design::shadow::popover())
+                            // a swipe left shuts it (touch pans arrive as scroll events)
+                            .on_scroll(cx.listener(move |w, ev: &gpui::ScrollEvent, window, cx| {
+                                let d = match ev.delta {
+                                    gpui::ScrollDelta::Pixels(p) => {
+                                        (f32::from(p.x), f32::from(p.y))
+                                    }
+                                    gpui::ScrollDelta::Lines(l) => (l.x * 16., l.y * 16.),
+                                };
+                                let mut t = swipe.borrow_mut();
+                                if matches!(
+                                    ev.touch_phase,
+                                    gpui::TouchPhase::Ended | gpui::TouchPhase::Cancelled
+                                ) {
+                                    let a = t.end(width);
+                                    drop(t);
+                                    if a == Some(super::swipe::SwipeAction::Dismiss) {
+                                        w.mobile.drawer = false;
+                                        cx.notify();
+                                    }
+                                } else if t.pan(d.0, d.1) {
+                                    cx.stop_propagation();
+                                    window.refresh();
+                                }
+                            }))
                             .child(side),
                     )
                     .travel(crate::design::motion::Travel::OwnWidthLeft)
@@ -778,7 +844,37 @@ impl Workspace {
         )
     }
 
-    /// The phone's top bar (design/mobile/phone-writing.png): back, folder, reader count, more.
+    /// The top-left control of a phone page: the sidebar glyph, labelled "Show sidebar". It opens the
+    /// library drawer over the page, and shuts it again (owner's change, 5 Dec 2026).
+    pub(crate) fn drawer_control(
+        &self,
+        id: &'static str,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        use crate::ui::{TipExt as _, TitleBarExt as _};
+        div()
+            .id(id)
+            .debug_selector(|| id.into())
+            .no_drag()
+            .size(px(48.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(10.))
+            .cursor_pointer()
+            .child(icon("sidebar", 20., c(Token::Ink2)))
+            .on_click(cx.listener(|w, _, _, cx| w.toggle_drawer(cx)))
+            .tip_label("Show sidebar".into(), crate::ui::TipSide::Below)
+    }
+
+    /// Opens the library drawer, or shuts it.
+    pub(crate) fn toggle_drawer(&mut self, cx: &mut Context<Self>) {
+        self.mobile.drawer = !self.mobile.drawer;
+        cx.notify();
+    }
+
+    /// The phone's top bar (design/mobile/phone-writing.png): the sidebar, reader count, more.
     pub(crate) fn phone_top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let folder = self
             .current
@@ -791,7 +887,6 @@ impl Workspace {
             })
             .or_else(|| self.store.shown_tops().first().map(|t| t.1.clone()))
             .unwrap_or_default();
-        let back_name = self.back_name();
         let _ = folder;
         let count = self.reader.live().count();
         let (ink, ink2) = (c(Token::Ink), c(Token::Ink2));
@@ -809,36 +904,11 @@ impl Workspace {
             .pr(px(4.))
             .text_size(px(15.5))
             .text_color(ink2)
+            .title_bar()
             .child(
-                div()
-                    .id("phone-back")
-                    .size(px(48.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(10.))
-                    .cursor_pointer()
-                    .child(icon("chevron-left", 20., ink2))
-                    // Back through the history; with nothing before, the library
-                    .on_click(cx.listener(|w, _, window, cx| {
-                        if w.nav_dest(crate::nav_history::Dir::Back).is_some() {
-                            w.go(crate::nav_history::Dir::Back, window, cx)
-                        } else {
-                            w.show_view(View::Default, cx)
-                        }
-                    })),
-            )
-            // the chevron has a name: where Back goes ("‹ Essays", "‹ Parking reform", "‹ Notes")
-            .child(
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .font_weight(FontWeight(600.))
-                    .text_color(ink)
-                    .child(back_name),
+                // the library as a drawer over the note (owner's change, 5 Dec 2026); History Back and
+                // Forward stay on the system back, Android back and the history entries
+                self.drawer_control("phone-sidebar", cx),
             )
             .child(
                 div()
@@ -849,6 +919,7 @@ impl Workspace {
                     .children(self.gx_chip(cx).map(|(n, t, _)| {
                         div()
                             .id("phone-conn")
+                            .no_drag()
                             .h(px(36.))
                             .px(px(12.))
                             .mr(px(6.))
@@ -874,6 +945,7 @@ impl Workspace {
                         (self.reader.path.is_some() && self.reader.bridge.is_some()).then(|| {
                             div()
                                 .id("phone-count")
+                                .no_drag()
                                 .h(px(36.))
                                 .px(px(12.))
                                 .flex()
@@ -912,11 +984,24 @@ impl Workspace {
                                 .absolute()
                                 .inset_0(),
                             )
-                            .on_click(cx.listener(move |w, _, _, cx| {
-                                w.doc_menu = !doc_open;
-                                w.doc_sub = None;
-                                cx.notify();
-                            })),
+                            // opens on the press, as the desktop's does; the menu's outside-press
+                            // dismissal leaves a press on this button to it (`Popover::dismiss`)
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |w, _, _, cx| {
+                                    cx.stop_propagation();
+                                    w.doc_menu = !doc_open;
+                                    w.doc_sub = None;
+                                    cx.notify();
+                                }),
+                            )
+                            .on_click(crate::design::focus::keyboard_click(cx.listener(
+                                move |w, _, _, cx| {
+                                    w.doc_menu = !doc_open;
+                                    w.doc_sub = None;
+                                    cx.notify();
+                                },
+                            ))),
                     ),
             )
     }

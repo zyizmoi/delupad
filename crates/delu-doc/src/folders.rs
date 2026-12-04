@@ -4,20 +4,59 @@ impl Store {
     /// Independent handle for background tree writes; begin_write reloads under the library lock.
     /// It takes the parsed documents along, so its `list` reads only files that changed.
     pub fn tree_writer(&self) -> Self {
+        self.writer(None)
+    }
+
+    /// The handle behind `tree_writer` and `save_writer`: `only`, the one page it is for, leaves out
+    /// what a save of that page does not read (the index, the parsed documents and the maps kept for `list`).
+    fn writer(&self, only: Option<&str>) -> Self {
+        // The whole map, or `only`'s entry (looked up, not scanned: the maps are as long as the library).
+        fn hash<V: Clone>(m: &HashMap<String, V>, only: Option<&str>) -> HashMap<String, V> {
+            match only {
+                None => m.clone(),
+                Some(id) => m
+                    .get(id)
+                    .map(|v| (id.to_string(), v.clone()))
+                    .into_iter()
+                    .collect(),
+            }
+        }
+        fn tree<V: Clone>(m: &BTreeMap<String, V>, only: Option<&str>) -> BTreeMap<String, V> {
+            match only {
+                None => m.clone(),
+                Some(id) => m
+                    .get(id)
+                    .map(|v| (id.to_string(), v.clone()))
+                    .into_iter()
+                    .collect(),
+            }
+        }
         Self {
             file_changes: vec![],
             top_dir: self.top_dir.clone(),
-            index: self.index.clone(),
-            foreign: self.foreign.clone(),
-            trash: self.trash.clone(),
+            index: hash(&self.index, only),
+            foreign: if only.is_some() {
+                Default::default()
+            } else {
+                self.foreign.clone()
+            },
+            trash: if only.is_some() {
+                Default::default()
+            } else {
+                self.trash.clone()
+            },
             flat: self.flat,
             loaded: Default::default(),
             written: Default::default(),
             titled: Default::default(),
             copied: Default::default(),
-            parsed: self.parsed.clone(),
-            checked: self.checked.clone(),
-            inodes: self.inodes.clone(),
+            parsed: hash(&self.parsed, only),
+            checked: if only.is_some() {
+                Default::default()
+            } else {
+                self.checked.clone()
+            },
+            inodes: tree(&self.inodes, only),
             inodes_due: Default::default(),
             writes: Default::default(),
             warnings: vec![],
@@ -27,18 +66,121 @@ impl Store {
             v5: self.v5,
             me: self.me.clone(),
             clock: self.clock.clone(),
-            seen: self.seen.clone(),
-            merged: self.merged.clone(),
+            seen: if only.is_some() {
+                Default::default()
+            } else {
+                self.seen.clone()
+            },
+            merged: if only.is_some() {
+                Default::default()
+            } else {
+                self.merged.clone()
+            },
             key: self.key.clone(),
             place_by_hand: self.place_by_hand,
             v6: self.v6,
-            seen_trash: self.seen_trash.clone(),
+            seen_trash: if only.is_some() {
+                Default::default()
+            } else {
+                self.seen_trash.clone()
+            },
             purging: Default::default(),
             synced: Default::default(),
             name_later: Default::default(),
-            here: self.here.clone(),
+            here: if only.is_some() {
+                self.here.without_seen()
+            } else {
+                self.here.clone()
+            },
             clean_due: None,
             v4_stars: self.v4_stars.clone(),
+            gates: self.gates.clone(),
+            save_job: None,
+            slim: only.is_some(),
+        }
+    }
+
+    /// A copy for saving `id` off the window's thread (`Workspace::autosave`), and its place in the
+    /// file's save queue (`save_order`): a copy of what a save of `id` reads of this library's memory (the
+    /// text it was opened or last saved as, the files it copied beside it, the `title:` it wrote), so its
+    /// history and attachments behave as they would here. A save re-reads the library's index under its lock
+    /// (`begin_write`), so the copy holds none of it but `id`'s own entry, which costs the window's thread
+    /// nothing by the size of the library. An older layout, whose index is read only when it can be, keeps all.
+    pub fn save_writer(&self, id: &str) -> Self {
+        let mut w = if self.v6 {
+            self.writer(Some(id))
+        } else {
+            self.writer(None)
+        };
+        if let Some(t) = self.loaded.borrow().get(id) {
+            w.loaded.borrow_mut().insert(id.to_string(), t.clone());
+        }
+        if let Some(t) = self.written.borrow().get(id) {
+            w.written.borrow_mut().insert(id.to_string(), *t);
+        }
+        if let Some(t) = self.copied.borrow().get(id) {
+            w.copied.borrow_mut().insert(id.to_string(), t.clone());
+        }
+        if let Some(t) = self.titled.borrow().get(id) {
+            w.titled.borrow_mut().insert(id.to_string(), t.clone());
+        }
+        w.save_job = Some(crate::store::save_order::Job::new(self.gates.of(id), id));
+        w
+    }
+
+    /// Takes over what `writer` (from `save_writer`, `n` being `writes` when it began) left of
+    /// saving `id`: the text on disk as the next save's baseline, the copied files, the `title:` it
+    /// wrote, the new modified time. Only when it is the newest text written (nothing newer, from
+    /// this library or another writer, in between), else the baseline is that newer save's. When also
+    /// nothing was written here meanwhile the writer's whole view of the library is taken (as `adopt`
+    /// does for a tree write), else this library reads the disk again at its next write.
+    pub fn adopt_saved(&mut self, n: u64, id: &str, mut writer: Store) {
+        let newest = writer.save_job.as_ref().is_some_and(|j| j.newest());
+        let loaded = writer.loaded.get_mut().remove(id);
+        let written = writer.written.get_mut().remove(id);
+        let copied = writer.copied.get_mut().remove(id);
+        let titled = writer.titled.get_mut().remove(id);
+        let meta = writer.index.get(id).cloned();
+        let seen = writer.inodes.get(id).cloned();
+        self.warnings.append(&mut writer.warnings);
+        // Files copied beside the page stay copied whoever saved last.
+        if let Some(c) = copied {
+            self.copied
+                .get_mut()
+                .entry(id.to_string())
+                .or_default()
+                .extend(c);
+        }
+        self.parsed.remove(id);
+        if !newest {
+            self.writes.set(self.writes.get() + 1);
+            writer.inodes_due.set(false);
+            return;
+        }
+        if self.writes.get() == n {
+            self.adopt(writer);
+        } else {
+            self.writes.set(self.writes.get() + 1);
+            writer.inodes_due.set(false);
+        }
+        if let Some(text) = loaded {
+            self.loaded.borrow_mut().insert(id.to_string(), text);
+        }
+        match written {
+            Some(w) => self.written.get_mut().insert(id.to_string(), w),
+            None => self.written.get_mut().remove(id),
+        };
+        match titled {
+            Some(t) => self.titled.get_mut().insert(id.to_string(), t),
+            None => self.titled.get_mut().remove(id),
+        };
+        if let (Some(m), Some(w)) = (self.index.get_mut(id), meta) {
+            m.modified = w.modified;
+            m.table_widths = w.table_widths;
+        }
+        if let Some(seen) = seen {
+            self.inodes.insert(id.to_string(), seen);
+            self.inodes_due.set(true);
         }
     }
 

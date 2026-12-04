@@ -39,6 +39,11 @@ COUNTS = re.compile(r' renders (?P<renders>\{[^}]*\}) reused (?P<reused>\{[^}]*\
 IDLE = re.compile(r'devtools: idle (?P<ms>\d+)ms draws (?P<draws>\d+) renders (?P<renders>\{[^}]*\}) reused (?P<reused>\{[^}]*\})')
 
 
+# What a save cost the window's thread (devtools build): "start" and "land" are the two halves of a background
+# save, "flush" a save made on the window's thread (autosave.rs).
+AUTOSAVE = re.compile(r'devtools: autosave main (?P<what>start|land|flush) (?P<ms>[\d.]+) ms')
+
+
 def counts(text):
     """`{Editor: 1, Workspace: 0.5}` as a dict of view name to renders per step."""
     return {k.strip(): float(v) for k, v in (p.split(":") for p in text.strip("{}").split(",") if ":" in p)}
@@ -112,7 +117,15 @@ def run_script(binary, script, lib, work):
     if r.returncode:
         sys.exit(f"{script} failed ({r.returncode})")
     out = []
+    saves = []   # main-thread ms of each save: start plus land, or a flush alone
     for line in text.splitlines():
+        a = AUTOSAVE.search(line)
+        if a:
+            ms = float(a["ms"])
+            if a["what"] == "land" and saves:
+                saves[-1] += ms
+            else:
+                saves.append(ms)
         m = BENCH.search(line)
         if m:
             row = {k: (v if k == "label" else float(v)) for k, v in m.groupdict().items()}
@@ -126,6 +139,8 @@ def run_script(binary, script, lib, work):
         if i:
             out.append({"label": "idle %sms" % i["ms"], "idle_ms": int(i["ms"]), "draws": int(i["draws"]),
                         "renders": counts(i["renders"]), "reused": counts(i["reused"])})
+    if saves:
+        out.append({"label": "autosave main", "saves": len(saves), "autosave_main_max_ms": max(saves)})
     return out
 
 
@@ -229,6 +244,9 @@ def metrics(idle_j, bench_j):
     def p95(vals):
         v = sorted(vals)
         return v[round((len(v) - 1) * 0.95)] if v else None
+    saves = [r["autosave_main_max_ms"] for r in (bench_j or {}).get("typing_scroll", []) if r["label"] == "autosave main"]
+    if saves:
+        m["latency.autosave_main_ms"] = max(saves)
     scroll = [r["fp95"] for r in (bench_j or {}).get("note_scroll", []) if r["label"].startswith("wheel")]
     if scroll:
         m["latency.note_scroll_p95_ms"] = max(scroll)
