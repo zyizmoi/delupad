@@ -497,20 +497,11 @@ impl Workspace {
                 size_cell.set(size);
                 origin_cell.set([f32::from(b.origin.x), f32::from(b.origin.y)]);
                 let cam = cam_cell.get().unwrap_or_else(|| {
-                    let cam = match selected {
-                        Some(s) => scene.centre_on(s, (size[0].min(size[1]) / 420.).clamp(0.3, 3.)),
-                        None => scene.fit(size, 72.),
-                    };
-                    // a small library fits whole; a big one opens on the note at mid zoom, areas collapsed beyond it
-                    let fit = scene.fit(size, 72.);
-                    let cam = if scene.nodes.len() <= 40 || selected.is_none() {
-                        fit
-                    } else {
-                        Camera {
-                            zoom: cam.zoom.max(fit.zoom),
-                            ..cam
-                        }
-                    };
+                    // The design frames (desktop-graph-10, desktop-graph-2000) open at "fit": the whole
+                    // library in view, the current note highlighted. A big library reads as area discs
+                    // there, and the current note's area is the one that is open. Opening zoomed on the
+                    // note left the rest far off screen ("I don't see the graph").
+                    let cam = scene.fit(size, 72.);
                     cam_cell.set(Some(cam));
                     cam
                 });
