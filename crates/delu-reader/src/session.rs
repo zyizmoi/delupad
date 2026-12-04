@@ -10,7 +10,7 @@ use delu_ai::{
 };
 use delu_annot::{Annotation, AnnotationId, ReplyId};
 use delu_core::{Author, State, Workspace};
-use delu_embed::Embedder;
+use delu_embed::{Embedder, STRONG_SIMILARITY};
 use delu_ports::{Clock, IdGen, Vault, VaultPath};
 
 use crate::blocks::{BlockRef, BlockTracker, reviewable};
@@ -122,6 +122,9 @@ pub struct ReaderSession<L> {
     embedder: Option<Arc<dyn Embedder>>,
     /// Built on the first retrieval that uses `embedder`.
     semantic: Mutex<Option<SemanticIndex>>,
+    /// The run whose cards are being shown while its reply streams: its id, the cards shown and
+    /// the cards per paragraph. One entry at most (one run is in flight), cleared by `finish`.
+    streaming: Option<(u64, usize, BTreeMap<delu_ai::BlockId, usize>)>,
 }
 
 impl<L> std::fmt::Debug for ReaderSession<L> {
@@ -147,6 +150,7 @@ impl<L: LlmClient> ReaderSession<L> {
             meta: BTreeMap::new(),
             embedder: None,
             semantic: Mutex::new(None),
+            streaming: None,
         }
     }
 
@@ -165,6 +169,23 @@ impl<L: LlmClient> ReaderSession<L> {
     /// True if a run would use embeddings (one is set and it loaded). Loads a lazy model.
     pub fn uses_embeddings(&self) -> bool {
         self.embedder.as_ref().is_some_and(|e| e.available())
+    }
+
+    /// True when a block of another note is strongly related to `text`
+    /// ([`STRONG_SIMILARITY`]). Only with embeddings: the keyword fallback parses every note per
+    /// call, which is too much to run for each settled paragraph.
+    fn strongly_related<V: Vault, C: Clock, I: IdGen>(
+        &self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        text: &str,
+    ) -> bool {
+        let Some(e) = self.embedder.as_ref().filter(|e| e.available()) else {
+            return false;
+        };
+        let mut slot = self.semantic.lock().unwrap_or_else(PoisonError::into_inner);
+        let index = slot.get_or_insert_with(|| SemanticIndex::new(Arc::clone(e)));
+        index.strongest(ws, path, text) >= STRONG_SIMILARITY
     }
 
     fn related<V: Vault, C: Clock, I: IdGen>(
@@ -537,6 +558,29 @@ impl<L: LlmClient> ReaderSession<L> {
         now: u64,
         env: EnvState,
     ) -> Vec<PendingRun> {
+        // Local retrieval runs before the gate: a paragraph the decision model would skip still
+        // asks for contradiction when an earlier note is strongly related (it cannot see them).
+        // Once per text of a block; embeddings only, so no model call and no tokens.
+        let looked: Vec<(VaultPath, delu_ai::BlockId, u64, bool)> = self
+            .notes
+            .iter()
+            .flat_map(|(p, st)| {
+                st.engine.blocks_for_related(now).into_iter().map(|b| {
+                    let strong = self.strongly_related(ws, p, &b.text);
+                    (
+                        p.clone(),
+                        b.block_id,
+                        delu_ai::content_hash(&b.text),
+                        strong,
+                    )
+                })
+            })
+            .collect();
+        for (p, id, hash, strong) in looked {
+            if let Some(st) = self.notes.get_mut(&p) {
+                st.engine.record_related(&id, hash, strong);
+            }
+        }
         let plans: Vec<(VaultPath, delu_ai::RunPlan)> = self
             .notes
             .iter_mut()
@@ -683,25 +727,114 @@ impl<L: LlmClient> ReaderSession<L> {
             Ok(v) => v,
             Err(e) => {
                 st.engine.run_failed(run_id);
+                self.streaming = None;
                 return Err(e);
             }
         };
         st.engine.run_completed(run_id);
+        // Cards already shown while the reply streamed count against the run's cap.
+        let shown = match self.streaming.take() {
+            Some((id, n, _)) if id == run_id => n,
+            _ => 0,
+        };
+        let budget = if shown == 0 {
+            usize::MAX
+        } else {
+            run.plan.max_per_run.saturating_sub(shown)
+        };
+        self.store(ws, &path, &run, &validated, budget).await
+    }
 
-        let located = self.locate_all(ws, &path, &validated);
+    /// Shows one card of a reply that is still arriving (see [`delu_ai::CardStream`]): `card` is the
+    /// JSON of one `annotations` item. It goes through the same validation as a whole reply, so
+    /// its quote is checked word for word, and the run's caps hold across cards (per run and per
+    /// paragraph). A card that does not pass is dropped without a word. Nothing is completed: the
+    /// run still ends in [`ReaderSession::finish`], which adds what streaming did not show.
+    ///
+    /// # Errors
+    /// [`ReaderError::Core`] if storing failed.
+    pub async fn finish_card<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &mut Workspace<V, C, I>,
+        run: &PendingRun,
+        card: &str,
+        now: u64,
+    ) -> Result<Vec<Annotation>, ReaderError> {
+        let path = run.path.clone();
+        if ws.text(&path).is_none() || !self.notes.contains_key(&path) {
+            return Ok(Vec::new());
+        }
+        self.sync(ws, &path, None, now)?;
+        let mut plan = run.plan.clone();
+        plan.note_id = self.sync_key(ws, &path)?;
+        let run_id = plan.run_id;
+        let Some(st) = self.notes.get(&path) else {
+            return Ok(Vec::new());
+        };
+        if st.engine.in_flight().is_none_or(|p| p.run_id != run_id) {
+            return Ok(Vec::new());
+        }
+        let (shown, per_block) = match &self.streaming {
+            Some((id, n, b)) if *id == run_id => (*n, b.clone()),
+            _ => (0, BTreeMap::new()),
+        };
+        if shown >= plan.max_per_run {
+            return Ok(Vec::new());
+        }
+        let Ok(validated) = try_process_response(
+            &plan,
+            &delu_ai::wrap_card(card),
+            &run.snapshot,
+            &run.earlier_blocks(),
+            &self.feedback,
+            now,
+        ) else {
+            return Ok(Vec::new());
+        };
+        let validated: Vec<_> = validated
+            .into_iter()
+            .filter(|v| per_block.get(&v.block_id).copied().unwrap_or(0) < plan.max_per_block)
+            .collect();
+        if validated.is_empty() {
+            return Ok(Vec::new());
+        }
+        let made = match self.store(ws, &path, run, &validated, 1).await? {
+            RunOutcome::Created(v) => v,
+            _ => Vec::new(),
+        };
+        if let Some(v) = validated.first().filter(|_| !made.is_empty()) {
+            let (_, n, blocks) = self
+                .streaming
+                .get_or_insert_with(|| (run_id, 0, BTreeMap::new()));
+            *n += 1;
+            *blocks.entry(v.block_id.clone()).or_insert(0) += 1;
+        }
+        Ok(made)
+    }
+
+    /// Anchors and stores validated annotations, at most `budget` of them.
+    async fn store<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &mut Workspace<V, C, I>,
+        path: &VaultPath,
+        run: &PendingRun,
+        validated: &[delu_ai::ValidatedAnnotation],
+        budget: usize,
+    ) -> Result<RunOutcome, ReaderError> {
+        let located = self.locate_all(ws, path, validated);
         if located.iter().all(Option::is_none) {
             return Ok(RunOutcome::Created(Vec::new()));
         }
         // Minting the note id rewrites the frontmatter, which moves every offset: do it once,
         // then locate again.
-        ws.ensure_note_id(&path).await?;
+        ws.ensure_note_id(path).await?;
         // The note has its id now: its feedback moves from the path to the id.
-        self.sync_key(ws, &path)?;
-        let located = self.locate_all(ws, &path, &validated);
+        self.sync_key(ws, path)?;
+        let located = self.locate_all(ws, path, validated);
         let mut made: Vec<AnnotationId> = Vec::new();
         // No two notes on the same quote: a second read of the same text adds nothing.
         let existing: Vec<String> = ws
-            .annotations(&path)
+            .annotations(path)
             .await?
             .iter()
             .filter(|a| a.kind.is_ai())
@@ -718,6 +851,9 @@ impl<L: LlmClient> ReaderSession<L> {
         }
         let mut quoted: std::collections::BTreeSet<String> = existing.into_iter().collect();
         for (va, range) in validated.iter().zip(located) {
+            if made.len() >= budget {
+                break;
+            }
             let Some(range) = range else { continue };
             if !quoted.insert(va.quote.trim().to_owned()) {
                 continue;
@@ -726,7 +862,7 @@ impl<L: LlmClient> ReaderSession<L> {
                 continue;
             }
             let new = to_new_annotation(va, &run.request.model, range);
-            let id = ws.add_annotation(&path, new).await?;
+            let id = ws.add_annotation(path, new).await?;
             self.meta.insert(
                 id.clone(),
                 AnnotationMeta {
@@ -737,7 +873,7 @@ impl<L: LlmClient> ReaderSession<L> {
             made.push(id);
         }
         // Read back from the log, so the caller gets exactly what was stored.
-        let stored = ws.annotations(&path).await?;
+        let stored = ws.annotations(path).await?;
         let created = made
             .iter()
             .filter_map(|id| stored.iter().find(|a| &a.id == id).cloned())

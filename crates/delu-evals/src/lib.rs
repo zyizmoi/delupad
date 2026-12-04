@@ -44,6 +44,7 @@ mod cassette;
 mod dataset;
 mod graph;
 mod matching;
+mod notes;
 mod report;
 mod runner;
 mod score;
@@ -63,11 +64,12 @@ pub use graph::{
     CassetteRow, Gold, GraphEvalError, GraphEvalInput, GraphReport, Metric, Rule, api_violations,
     parse_cassette, parse_gold, run_graph,
 };
+pub use notes::{NotesRun, group_notes, run_notes};
 pub use report::{
     AppSection, CallStats, DatasetInfo, GatePass, GateStats, Headline, KindRow, Report, Spread,
     UsageTotals, VerdictRow,
 };
-pub use runner::{Budget, Run, RunConfig, run, run_budgeted, run_with};
+pub use runner::{Budget, Run, RunConfig, run, run_budgeted, run_with, run_with_related};
 pub use score::{AnnotationVerdict, CaseScore, KindCounts, Outcome, score_case};
 pub use voice::{
     PlacementReport, RoutingReport, VoiceEvalError, VoiceEvalInput, VoiceReport, library_notes,
