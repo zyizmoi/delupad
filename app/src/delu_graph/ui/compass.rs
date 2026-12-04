@@ -157,8 +157,8 @@ pub(crate) fn element(nodes: Vec<CNode>, w: f32, h: f32, axis: bool, phone: bool
                     };
                     let y = if phone && matches!(side, Compass::West | Compass::East) { p[1] + 16. + i as f32 * lh } else { y };
                     let x = if phone && matches!(side, Compass::West | Compass::East) { p[0] - wd / 2. } else { x };
-                    let centre = centre && !phone || (phone && matches!(side, Compass::West | Compass::East) && false);
-                    paint::text(window, cx, o, [x + if centre { 0. } else { 0. }, y], l, 12., 500., false, ink2, centre, true);
+                    let centre = centre && !phone;
+                    paint::text(window, cx, o, [x, y], l, 12., 500., false, ink2, centre, true);
                 }
             }
             if axis {
@@ -179,6 +179,8 @@ pub(crate) fn element(nodes: Vec<CNode>, w: f32, h: f32, axis: bool, phone: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+    // gpui::* brings its own #[test]; the plain one is meant here
+    use core::prelude::v1::test;
 
     #[test]
     fn sides_fold_after_their_limit() {

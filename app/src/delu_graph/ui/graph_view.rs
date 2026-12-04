@@ -142,6 +142,7 @@ impl Workspace {
         if let Some((start, cam, moved)) = self.gx.drag {
             let (dx, dy) = (at[0] - start[0], at[1] - start[1]);
             if moved || dx.abs() + dy.abs() > 3. {
+                self.gx.touched = true;
                 self.gx.cam.set(Some(Camera { x: cam.x - dx / cam.zoom, y: cam.y - dy / cam.zoom, zoom: cam.zoom }));
                 self.gx.drag = Some((start, cam, true));
                 cx.notify();
@@ -197,6 +198,7 @@ impl Workspace {
         let Some(cam) = self.gx.cam.get() else { return };
         let size = self.gx.size.get();
         let at = at.unwrap_or([size[0] / 2., size[1] / 2.]);
+        self.gx.touched = true;
         self.gx.cam.set(Some(cam.zoom_at(f, at, size)));
         cx.notify();
     }
@@ -457,7 +459,7 @@ pub(crate) fn fmt_n(n: usize) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(ch);
