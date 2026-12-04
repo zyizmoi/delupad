@@ -465,6 +465,15 @@ pub(crate) enum NodeStyle {
     OnPath,
     /// An area's disc.
     Fold,
+    /// An area's disc with no note in the scope: faded.
+    FoldDim,
+}
+
+impl NodeStyle {
+    /// An area's disc, whatever its state.
+    pub(crate) fn is_fold(self) -> bool {
+        matches!(self, NodeStyle::Fold | NodeStyle::FoldDim)
+    }
 }
 
 /// How a line is drawn.
@@ -581,6 +590,8 @@ pub(crate) struct Params<'a> {
     pub(crate) mask: u16,
     pub(crate) selected: Option<u32>,
     pub(crate) focus: Option<&'a HashSet<u32>>,
+    /// The notes the scope button keeps in full ink; the rest dim, whether or not a note is selected.
+    pub(crate) scope: Option<&'a HashSet<u32>>,
     pub(crate) path: Option<&'a PathMark>,
     pub(crate) show_all: bool,
     pub(crate) touch: bool,
@@ -642,9 +653,22 @@ impl Scene {
             .selected
             .and_then(|s| self.nodes.get(s as usize))
             .and_then(|n| n.area);
+        // a scope opens the areas that hold its notes, so they can be seen
+        let reached: HashSet<u32> = p
+            .scope
+            .map(|s| {
+                s.iter()
+                    .filter_map(|&i| self.nodes.get(i as usize).and_then(|n| n.area))
+                    .collect()
+            })
+            .unwrap_or_default();
         self.areas
             .iter()
-            .filter(|a| a.r * 2. * p.cam.zoom < AREA_OPEN_PX && Some(a.id) != keep)
+            .filter(|a| {
+                a.r * 2. * p.cam.zoom < AREA_OPEN_PX
+                    && Some(a.id) != keep
+                    && !reached.contains(&a.id)
+            })
             .map(|a| a.id)
             .collect()
     }
@@ -685,7 +709,9 @@ impl Scene {
                 NodeStyle::Current
             } else if on_path(i) {
                 NodeStyle::OnPath
-            } else if (focused || p.path.is_some()) && !in_focus(i) {
+            } else if (focused || p.path.is_some()) && !in_focus(i)
+                || p.scope.is_some_and(|s| !s.contains(&i))
+            {
                 NodeStyle::Dim
             } else {
                 NodeStyle::Normal
@@ -714,7 +740,11 @@ impl Scene {
                 ix: u32::MAX - a.id,
                 p: s,
                 r,
-                style: NodeStyle::Fold,
+                style: if p.scope.is_some() {
+                    NodeStyle::FoldDim
+                } else {
+                    NodeStyle::Fold
+                },
             });
             f.labels.push(DrawLabel {
                 text: a.size.to_string(),
@@ -827,11 +857,15 @@ impl Scene {
                     let e = &self.edges[ei as usize];
                     s.contains(&e.a) && s.contains(&e.b)
                 });
+            let out_of_scope = p.scope.is_some_and(|s| {
+                let e = &self.edges[ei as usize];
+                !(s.contains(&e.a) && s.contains(&e.b))
+            });
             let style = if is_path {
                 EdgeStyle::Path
             } else if p.show_all && cands_over(f.guard, self.edges.len(), budget) {
                 EdgeStyle::All
-            } else if (focused || p.path.is_some()) && !in_f {
+            } else if (focused || p.path.is_some()) && !in_f || out_of_scope {
                 EdgeStyle::Dim
             } else if ty == EdgeType::SimilarTo && !near && p.selected.is_none() {
                 continue; // never drawn globally unless a note is focused
@@ -874,7 +908,10 @@ impl Scene {
             f.edges.push(DrawEdge {
                 a: pa,
                 b: pb,
-                style: if tension {
+                // an area line has an end in a collapsed area, and none of those holds a note in the scope
+                style: if p.scope.is_some() {
+                    EdgeStyle::Dim
+                } else if tension {
                     EdgeStyle::Tension
                 } else {
                     EdgeStyle::Agg
@@ -902,6 +939,12 @@ impl Scene {
                     2
                 } else if p.focus.is_some() && !in_focus(i) {
                     return None;
+                } else if let Some(s) = p.scope {
+                    // the notes in the scope are named, the others are only dots
+                    if !s.contains(&i) {
+                        return None;
+                    }
+                    2
                 } else {
                     3
                 };
@@ -1019,7 +1062,7 @@ fn seg_hits(a: [f32; 2], b: [f32; 2], w: f32, h: f32, pad: f32) -> bool {
 pub(crate) fn hit_node(f: &Frame, at: [f32; 2], slop: f32) -> Option<u32> {
     f.nodes
         .iter()
-        .filter(|n| n.style != NodeStyle::Fold)
+        .filter(|n| !n.style.is_fold())
         .map(|n| {
             (
                 n,
@@ -1035,7 +1078,7 @@ pub(crate) fn hit_node(f: &Frame, at: [f32; 2], slop: f32) -> Option<u32> {
 pub(crate) fn hit_area(f: &Frame, at: [f32; 2]) -> Option<u32> {
     f.nodes
         .iter()
-        .filter(|n| n.style == NodeStyle::Fold)
+        .filter(|n| n.style.is_fold())
         .find(|n| ((n.p[0] - at[0]).powi(2) + (n.p[1] - at[1]).powi(2)).sqrt() <= n.r)
         .map(|n| u32::MAX - n.ix)
 }
@@ -1102,6 +1145,7 @@ mod tests {
             mask: ALL_ON,
             selected: None,
             focus: None,
+            scope: None,
             path: None,
             show_all: false,
             touch: false,
@@ -1124,6 +1168,74 @@ mod tests {
         // a scene that moved nothing, or has no predecessor, does not settle
         assert!(!ring(6, 0).settle_from(Some(&prev)).settling());
         assert!(!ring(6, 0).settle_from(None).settling());
+    }
+
+    #[test]
+    fn a_scope_dims_the_notes_outside_it_with_no_note_selected() {
+        let s = ring(6, 0);
+        let keep: HashSet<u32> = [0, 1].into_iter().collect();
+        let mut p = params(1.);
+        p.scope = Some(&keep);
+        let f = s.frame(&p);
+        for n in &f.nodes {
+            let want = if keep.contains(&n.ix) {
+                NodeStyle::Normal
+            } else {
+                NodeStyle::Dim
+            };
+            assert_eq!(n.style, want, "note {}", n.ix);
+        }
+        // the lines between notes outside it dim too, and a line inside it does not
+        assert!(f.edges.iter().any(|e| e.style == EdgeStyle::Dim));
+        assert!(f.edges.iter().any(|e| e.style != EdgeStyle::Dim));
+        // the notes in it are named, the others are not
+        assert!(f.labels.iter().any(|l| l.text == "Note 0"));
+        assert!(!f.labels.iter().any(|l| l.text == "Note 4"));
+    }
+
+    #[test]
+    fn a_scope_opens_the_areas_it_reaches_and_dims_the_discs_of_the_rest() {
+        let mut s = ring(8, 0);
+        for (id, label) in [(0u32, "Cities"), (1, "Sleep")] {
+            for i in 0..4 {
+                s.nodes[(id as usize) * 4 + i].area = Some(id);
+            }
+            s.areas.push(SArea {
+                id,
+                label: label.into(),
+                keywords: Vec::new(),
+                size: 4,
+                c: [if id == 0 { -200. } else { 200. }, 0.],
+                r: 40.,
+            });
+        }
+        let mut p = params(0.5);
+        let f = s.frame(&p);
+        assert_eq!(
+            f.nodes
+                .iter()
+                .filter(|n| n.style == NodeStyle::Fold)
+                .count(),
+            2
+        );
+        let keep: HashSet<u32> = [1].into_iter().collect();
+        p.scope = Some(&keep);
+        let f = s.frame(&p);
+        assert!(
+            f.nodes
+                .iter()
+                .any(|n| n.ix == 1 && n.style == NodeStyle::Normal),
+            "the area holding a note in scope is open"
+        );
+        assert_eq!(
+            f.nodes
+                .iter()
+                .filter(|n| n.style == NodeStyle::FoldDim)
+                .count(),
+            1,
+            "the other area stays a disc, dimmed"
+        );
+        assert!(f.nodes.iter().all(|n| n.style != NodeStyle::Fold));
     }
 
     #[test]
