@@ -20,10 +20,10 @@ Platform scope: All, Desktop (macOS, Windows, Linux), Web, Mobile (phone and tab
 
 | Status | Rows |
 |---|---:|
-| done-verified | 67 |
+| done-verified | 69 |
 | done-unverified | 25 |
-| partial | 68 |
-| missing | 102 |
+| partial | 72 |
+| missing | 96 |
 | deferred | 11 |
 | **Total** | **273** |
 
@@ -32,13 +32,13 @@ Platform scope: All, Desktop (macOS, Windows, Linux), Web, Mobile (phone and tab
 | 1. Editor and files | 36 | 10 | 7 | 12 | 5 | 2 |
 | 2. Library and navigation | 14 | 1 | 4 | 6 | 3 | 0 |
 | 3. Annotations | 31 | 14 | 2 | 12 | 3 | 0 |
-| 4. Second reader (behaviour) | 33 | 13 | 2 | 8 | 9 | 1 |
+| 4. Second reader (behaviour) | 33 | 13 | 2 | 10 | 7 | 1 |
 | 5. AI harness and providers | 36 | 4 | 1 | 3 | 27 | 1 |
 | 6. Settings | 16 | 1 | 1 | 4 | 10 | 0 |
 | 7. Themes and visual | 26 | 7 | 3 | 8 | 8 | 0 |
 | 8. Keyboard model and command palette | 6 | 0 | 0 | 2 | 4 | 0 |
 | 9. Mobile and tablet (phones and tablets get the full app: mobile browser and native Android) | 19 | 0 | 0 | 0 | 17 | 2 |
-| 10. Sync | 14 | 6 | 0 | 3 | 5 | 0 |
+| 10. Sync | 14 | 8 | 0 | 5 | 1 | 0 |
 | 11. Performance budgets | 14 | 2 | 0 | 5 | 3 | 4 |
 | 12. Privacy, security and licensing | 12 | 5 | 1 | 2 | 3 | 1 |
 | 13. Web-specific | 13 | 4 | 4 | 2 | 3 | 0 |
@@ -52,7 +52,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 2. No command palette, no status bar, no Today/Inbox, and several keyboard shortcuts differ from the brief (Cmd+K, Cmd+/, Alt+Up/Down, Alt+]/[).
 3. No writer highlights or margin comments, no stale/detached UI, focus mode does not hide notes.
 4. Nothing exists for phones, tablets or Android.
-5. Built-in git sync, embeddings and the watcher are not started. Merge logic is done and tested.
+5. Built-in git sync, embeddings and the watcher exist as tested crates (batch 7) but are not wired into the app or its settings.
 6. The fork still ships Quiet code the brief says to cut (boards, tables, 8 extra languages, telemetry and updater code, the "Agent" settings page that lets agents write notes).
 
 
@@ -81,7 +81,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | ED-19 | Full-text search over the vault | BRIEF §3.2, §8 phase 1 | All | partial | delu-core search.rs (in-memory); app search dialog (Cmd+J, app/src/search.rs) uses substring `find_ci`. No FTS5. |
 | ED-20 | Fuzzy quick switcher on titles (nucleo) | BRIEF §3.2 | All | missing | No fuzzy matcher dependency; search.rs is substring only. |
 | ED-21 | Cache DB (SQLite/FTS5) in app data, rebuildable from the folder | BRIEF §2 rule 1, §3.2 | Desktop | missing | No `rusqlite` in any Cargo.toml. Index is rebuilt in memory (delu-core index.rs). Decide: keep in-memory for v1 and amend the brief, or build it. |
-| ED-22 | Pick up edits made by other apps (watcher with debounce, rescan on startup) | BRIEF §3.2, §4.4 | Desktop | partial | delu-core `external_remove`, delu-reader test `external_changes_are_picked_up`. No `notify` dependency; no watcher adapter in delu-native. |
+| ED-22 | Pick up edits made by other apps (watcher with debounce, rescan on startup) | BRIEF §3.2, §4.4 | Desktop | partial | delu-native `VaultWatcher` (notify, debounced) and `apply`, tests/watch.rs: an outside edit re-anchors annotations on a real temp folder; rescan re-reads and drops removed notes. Not yet called from the app (needs the app hook in `app/src/delu_sync.rs`). |
 | ED-23 | Typing Markdown (`#`, `-`, `- [ ]`, `>`, three backticks) converts with no menu | BRIEF §7 | All | done-unverified | Quiet editor behaviour; not tested for this list. |
 | ED-24 | `/` at line start opens slash menu; each item shows the Markdown it writes (Basic / Rich groups) | BRIEF §7, mockup Slash menu | All | partial | Quiet slash menu exists (editor/menus.rs, Board item hidden). Grouping, grey syntax hints and the "grey text lands in the file" caption not checked against mockup. |
 | ED-25 | Block drag with handle in a 64 px gutter; same moves on the keyboard; hover never the only way | BRIEF §9, design-notes §4, mockup Blocks | Desktop, Web | partial | editor/drag.rs inherited; handle gutter width and keyboard parity unchecked. |
@@ -169,7 +169,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | RD-11 | "Nothing to flag" is normal and shows nothing | BRIEF §5.4 | All | done-verified | schema `nothing_to_flag`; delu-ai integration tests |
 | RD-12 | Automatic runs keep medium/high confidence only; low only when asked | BRIEF §5.4 | All | done-verified | `min_confidence_auto`; postprocess tests |
 | RD-13 | Dedupe by kind + quote + block | BRIEF §5.4 | All | done-verified | loop test `reading_the_same_text_twice_does_not_stack_notes_on_one_quote` |
-| RD-14 | Dedupe by meaning (similarity > 0.9) once embeddings are on | BRIEF §5.4 | All | missing | No embeddings (see RD-22). |
+| RD-14 | Dedupe by meaning (similarity > 0.9) once embeddings are on | BRIEF §5.4 | All | partial | delu-reader drops a new note whose quote is within 0.9 of one already in the note when `set_embedder` is on (`QuoteMemory`, unit tested). No session-level test with the mock model; the app does not pass an embedder yet. |
 | RD-15 | Reply validated: schema, verbatim quote ≤200 chars found locally, misses dropped | BRIEF §5.1, §9 | All | done-verified | postprocess.rs (690 lines); loop test `a_hostile_model_reply_is_dropped_piece_by_piece` |
 | RD-16 | Output schema: block_id, quote, kind, fallacy_name (16 fixed names), severity, confidence, title ≤8 words, body ≤60, question_for_author, sources, nothing_to_flag | BRIEF §5.3 | All | done-verified | delu-ai schema.rs (`FallacyName` 16 variants), `critique_json_schema` |
 | RD-17 | Contradiction requires sources[] with both quotes found | BRIEF §5.3, §5.5 | All | done-verified | loop tests `a_contradiction_with_an_earlier_note_carries_its_source` |
@@ -177,7 +177,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | RD-19 | AI has no write path; no API returns replacement text | BRIEF §2 rule 3, CLAUDE.md | All | done-verified | postprocess FORBIDDEN list; `the_note_text_is_never_changed_by_the_reader`; no write call in delu-ai |
 | RD-20 | Reader reads only the open note plus retrieved snippets; never uploads the vault | BRIEF §10 | All | done-unverified | prompt.rs sends ctx + ≤5 earlier blocks (retrieve.rs MAX_EARLIER). No test asserting a size bound on the request. |
 | RD-21 | Run is discarded if a reviewed block is edited or deleted during the run | BRIEF §5.1 | All | done-verified | loop tests (4) on edit/delete/close during a run |
-| RD-22 | Earlier-note retrieval by local embeddings (model2vec + int8 flat table, `delu-embed`) | BRIEF §3.2, §5.6 tier 0 | All | missing | No `delu-embed` crate. retrieve.rs uses keyword overlap only. |
+| RD-22 | Earlier-note retrieval by local embeddings (model2vec + int8 flat table, `delu-embed`) | BRIEF §3.2, §5.6 tier 0 | All | partial | New crate delu-embed (static model loader checked against model2vec-rs to 1e-4, lazy load, int8 flat index); delu-reader `set_embedder` switches retrieval to nearest neighbours with keyword fallback (tests/semantic.rs, 5 tests). potion-base-8M: MIT, 30 MB, 130k texts/s (docs/embeddings.md). Not wired to the app or a setting; no model bundled or downloaded yet. |
 | RD-23 | Contradiction with an earlier note end to end ("contradicts your note from 14 March") | BRIEF §8 phase 4 | All | partial | Mock + keyword retrieval path tested; real retrieval, date line and weekly view missing. |
 | RD-24 | Weekly "what changed in my thinking" view | BRIEF §8 phase 4 | All | missing | Not started. |
 | RD-25 | Tier 0: "This resembles your note X" with no model | BRIEF §5.6 | All | missing | Needs embeddings. |
@@ -323,18 +323,18 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | ID | Requirement | Source | Scope | Status | Evidence |
 |---|---|---|---|---|---|
 | SYN-01 | Block-aware three-way merge of `.md` against last synced version | BRIEF §4.4 | All | done-verified | delu-sync markdown.rs, diff3.rs; tests/merge.rs (27) |
-| SYN-02 | Same block changed both sides: keep both, write conflict copy beside original | BRIEF §4.4 | All | partial | `conflict_copy_name` gives "Note (conflict 2026-12-04 laptop).md"; brief says `note (conflict, device, date).md`. Pick one and fix the other. No code writes the copy in the app. |
-| SYN-03 | Conflict banner and merge view in the UI | BRIEF §4.4 | Desktop, Web | missing | Not started. |
+| SYN-02 | Same block changed both sides: keep both, write conflict copy beside original | BRIEF §4.4 | All | done-verified | delu-git merge writes the callout and "Note (conflict 2026-12-04 laptop).md" (named for the other device); tests/sync.rs `the_same_text_edited_twice_…`, `a_second_conflict_the_same_day_…`. Name format fixed in docs/sync-protocol.md §3; BRIEF §4.4 wording (`note (conflict, device, date).md`) still to be corrected (DOC-02). |
+| SYN-03 | Conflict banner and merge view in the UI | BRIEF §4.4 | Desktop, Web | partial | Core part done: `SyncReport.conflicts` lists each file, kind and copy path; merge outcome carries callout ranges. No banner or merge view in the app. |
 | SYN-04 | Annotation logs merge as union of lines, deduped by event id | BRIEF §4.4 | All | done-verified | delu-sync `merge_annotation_logs`; delu-annot `merge_laws`, `concurrent_edits_converge` |
-| SYN-05 | App writes `.gitattributes` with `merge=union` for the annotations folder | BRIEF §4.4 | Desktop | partial | `gitattributes()` returns the text; nothing writes it. |
+| SYN-05 | App writes `.gitattributes` with `merge=union` for the annotations folder | BRIEF §4.4 | Desktop | done-verified | `GitVault::open_or_init` writes or appends it once; tests/sync.rs `attributes_are_written_once_…`. |
 | SYN-06 | Frontmatter merged separately | BRIEF §4.4 | All | done-verified | delu-sync frontmatter.rs, tests/rules.rs |
 | SYN-07 | Other files: keep both | BRIEF §4.4 | All | done-verified | strategy.rs `MergeStrategy` classify |
-| SYN-08 | Detect Syncthing `.sync-conflict-` and Dropbox "conflicted copy" files and offer the same merge | BRIEF §4.4 | Desktop | missing | No detection of these names. |
-| SYN-09 | External folder sync: app watches the folder and handles conflicts | BRIEF §4.4 v1 external | Desktop | partial | Rescan on open exists; no watcher (ED-22) and no conflict handling wired. |
-| SYN-10 | Built-in git: commit after 2 min idle and on quit, pull and push over HTTPS with token; never shows git terms | BRIEF §4.4, §8 phase 5 | Desktop, Android | missing | No git2 dependency, no crate. |
+| SYN-08 | Detect Syncthing `.sync-conflict-` and Dropbox "conflicted copy" files and offer the same merge | BRIEF §4.4 | Desktop | partial | delu-sync `detect_conflict_copy` (Syncthing, Dropbox, Delu names, unit and doc tests); `SyncBackend::conflict_copies` lists them. The merge view is not built. |
+| SYN-09 | External folder sync: app watches the folder and handles conflicts | BRIEF §4.4 v1 external | Desktop | partial | Watcher and re-anchoring done in delu-native (ED-22); conflict-copy detection done (SYN-08). Neither is wired into the app yet. |
+| SYN-10 | Built-in git: commit after 2 min idle and on quit, pull and push over HTTPS with token; never shows git terms | BRIEF §4.4, §8 phase 5 | Desktop, Android | partial | New crate delu-git (git2 0.21, vendored libgit2): `CommitDebounce` (2 min), commit, fetch, path-by-path merge with Delu's rules, push with retry, token and SSH key via `SecretStore`, SSH agent, plain-English errors. 27 tests on temporary local bare repos (3 devices, conflicts, unions, deletions). No network test, no app wiring or settings UI, not built for Android. |
 | SYN-11 | Git sync absent on web (no CORS on git hosts) | BRIEF §3.3 | Web | done-verified | Nothing built; parity.md "n/a". |
 | SYN-12 | No Delu account required for any feature | BRIEF §1 promise 5 | All | done-verified | No account or auth code in repo. |
-| SYN-13 | Delu Sync: documented protocol (`docs/sync-protocol.md`), E2E encryption, QR device pairing, self-host server | BRIEF §4.4 (later) | All | missing | Post-v1 per brief. No doc, no code. |
+| SYN-13 | Delu Sync: documented protocol (`docs/sync-protocol.md`), E2E encryption, QR device pairing, self-host server | BRIEF §4.4 (later) | All | partial | docs/sync-protocol.md written: on-disk contract (sections 1 to 6, implemented) and a draft of the Delu Sync API (section 7, open questions listed). No code for encryption, pairing or the server. |
 | SYN-14 | Warn when another sync tool is detected on a Delu Sync folder | BRIEF §4.4 (later) | Desktop | missing | Post-v1. |
 
 ## 11. Performance budgets

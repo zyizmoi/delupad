@@ -29,12 +29,13 @@ Phases are from [BRIEF §8](BRIEF.md#8-roadmap). Last updated 4 Dec 2026.
 | Second reader triggers | 3 | built | inherited | inherited | verified (Check me) | planned |
 | BYOK keys | 3 | planned | planned | planned | planned | planned |
 | Mock AI (`MockLlm`) | 3 | built | built | built | verified | planned |
-| Contradictions (card, double plum underline, click opens the earlier note; mock detection only, no embeddings) | 4 | built | inherited | inherited | verified | planned |
+| Contradictions (card, double plum underline, click opens the earlier note; mock detection only; earlier notes found by keywords, meaning-based search built in `delu-embed` but not switched on in the app) | 4 | built | inherited | inherited | verified | planned |
 | Focus mode hides all but pinned notes (BRIEF 5.4) | 3 | built | inherited | inherited | verified | planned |
 | Reader keys A / D / P / R, Alt+] / Alt+[ (next/previous note), 8 s undo | 3 | built | inherited | inherited | verified | planned |
 | Underlines fade in over 160 ms | 3 | built | inherited | inherited | built (frame timing not measured) | planned |
 | Narrow window: margin behind a toggle (below 1000 px) | 3 | built | inherited | inherited | verified | planned |
-| Git sync | 5 | in progress (merge logic) | in progress | in progress | n/a for v1 (no CORS on git hosts) | planned |
+| Git sync (`delu-git`: commit on idle, merge with Delu's rules, push; tested on local bare repos, not wired into the app) | 5 | built | in progress (CI builds it) | in progress (CI builds it) | n/a for v1 (no CORS on git hosts) | planned |
+| External-edit watcher (`delu-native` `VaultWatcher`; re-anchors annotations; not wired into the app) | 1 | built | in progress (CI builds it) | in progress (CI builds it) | n/a (no folder events) | n/a (rescan on open) |
 | Delu Sync | 6 | planned | planned | planned | planned | planned |
 
 "core tests" means the platform-neutral Rust crates in `crates/`, which CI tests on macOS, Windows and Linux and builds for wasm32.
