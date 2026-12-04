@@ -23,8 +23,9 @@ mod text;
 pub use blocks::{Block, BlockId, BlockKind, Document, ListItem, parse};
 pub use error::MdError;
 pub use frontmatter::{
-    Frontmatter, FrontmatterEdit, frontmatter_get, frontmatter_get_list, frontmatter_link_add,
-    frontmatter_link_remove, frontmatter_links, frontmatter_set,
+    Frontmatter, FrontmatterEdit, RelationKey, Splice, add_relation, frontmatter_get,
+    frontmatter_get_list, frontmatter_link_add, frontmatter_link_remove, frontmatter_links,
+    frontmatter_set, remove_relation,
 };
 pub use links::{LinkKind, Tag, WikiLink, links, tags};
 pub use text::{title, word_count};
