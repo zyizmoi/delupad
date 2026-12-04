@@ -6,7 +6,7 @@ use std::rc::Rc;
 use web_time::Instant;
 
 use delu_annot::{Annotation, Author, Kind, State};
-use gpui::{AppContext, Context, Entity, FocusHandle, Point, Pixels, Subscription, Task};
+use gpui::{AppContext, Context, Entity, FocusHandle, Pixels, Point, Subscription, Task};
 
 use super::bridge::Bridge;
 use super::kinds;
@@ -41,8 +41,15 @@ pub(crate) enum MarginMode {
 /// 11.1), whether the library is pinned, and the toggle state. Wide has room for library, text and margin;
 /// Expanded has it only while the library is closed.
 pub(crate) fn margin_mode(layout: Layout, sidebar_open: bool, open: bool) -> MarginMode {
-    let beside = layout.three_pane() || (layout.size_class() == SizeClass::Expanded && !sidebar_open);
-    if beside { MarginMode::Beside } else if open { MarginMode::Panel } else { MarginMode::Hidden }
+    let beside =
+        layout.three_pane() || (layout.size_class() == SizeClass::Expanded && !sidebar_open);
+    if beside {
+        MarginMode::Beside
+    } else if open {
+        MarginMode::Panel
+    } else {
+        MarginMode::Hidden
+    }
 }
 
 /// What the reader is doing.
@@ -109,7 +116,17 @@ impl Detached {
             Kind::Comment => "Your note",
             k => kinds::style(k).label,
         };
-        Self { id: a.id.to_string(), kind: a.kind, label, quote: a.anchor.exact.clone(), body: if a.body.is_empty() { a.question_for_author.clone().unwrap_or_default() } else { a.body.clone() } }
+        Self {
+            id: a.id.to_string(),
+            kind: a.kind,
+            label,
+            quote: a.anchor.exact.clone(),
+            body: if a.body.is_empty() {
+                a.question_for_author.clone().unwrap_or_default()
+            } else {
+                a.body.clone()
+            },
+        }
     }
 }
 
@@ -128,9 +145,15 @@ pub(crate) struct Source {
 
 /// "2026-03-14" as "14 Mar" (the date of an earlier note on a contradiction card).
 pub(crate) fn short_date(iso: &str) -> Option<String> {
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
     let mut p = iso.trim().get(..10)?.split('-');
-    let (_year, month, day) = (p.next()?, p.next()?.parse::<usize>().ok()?, p.next()?.parse::<u32>().ok()?);
+    let (_year, month, day) = (
+        p.next()?,
+        p.next()?.parse::<usize>().ok()?,
+        p.next()?.parse::<u32>().ok()?,
+    );
     Some(format!("{day} {}", MONTHS.get(month.checked_sub(1)?)?))
 }
 
@@ -152,7 +175,10 @@ impl Card {
     }
 
     /// Builds a card from a stored annotation. `title_of` resolves a source note id.
-    pub(crate) fn from_annotation(a: &Annotation, title_of: &dyn Fn(&delu_annot::NoteId) -> Option<(String, Option<String>)>) -> Self {
+    pub(crate) fn from_annotation(
+        a: &Annotation,
+        title_of: &dyn Fn(&delu_annot::NoteId) -> Option<(String, Option<String>)>,
+    ) -> Self {
         let model = match &a.author {
             Author::Ai { model } => model.clone(),
             _ => String::new(),
@@ -164,13 +190,33 @@ impl Card {
             fallacy: a.fallacy_name.as_deref().map(kinds::humanise),
             title: a.title.clone(),
             body: a.body.clone(),
-            question: a.question_for_author.clone().filter(|q| !q.trim().is_empty()),
-            sources: a.sources.iter().map(|s| {
-                let (title, date) = title_of(&s.note_id).unwrap_or_else(|| (s.note_id.to_string(), None));
-                Source { note_id: s.note_id.to_string(), title, quote: s.quote.clone(), date }
-            }).collect(),
+            question: a
+                .question_for_author
+                .clone()
+                .filter(|q| !q.trim().is_empty()),
+            sources: a
+                .sources
+                .iter()
+                .map(|s| {
+                    let (title, date) =
+                        title_of(&s.note_id).unwrap_or_else(|| (s.note_id.to_string(), None));
+                    Source {
+                        note_id: s.note_id.to_string(),
+                        title,
+                        quote: s.quote.clone(),
+                        date,
+                    }
+                })
+                .collect(),
             state: a.state,
-            thread: a.replies.iter().map(|r| Line { mine: matches!(r.author, Author::User), body: r.body.clone() }).collect(),
+            thread: a
+                .replies
+                .iter()
+                .map(|r| Line {
+                    mine: matches!(r.author, Author::User),
+                    body: r.body.clone(),
+                })
+                .collect(),
             quote: a.anchor.exact.clone(),
             block: None,
             model,
@@ -303,7 +349,8 @@ impl DeluReader {
             wake: None,
             spend: {
                 let p = crate::settings::prefs().reader;
-                let mut s = super::runtime::Spend::new(p.daily_cap_cents, super::env::tz_offset_ms());
+                let mut s =
+                    super::runtime::Spend::new(p.daily_cap_cents, super::env::tz_offset_ms());
                 s.restore(p.spent_day, p.spent_micro);
                 std::rc::Rc::new(std::cell::RefCell::new(s))
             },
@@ -319,29 +366,44 @@ impl DeluReader {
 
     /// Notes that count in the status: open, accepted or pinned (not dismissed).
     pub(crate) fn live(&self) -> impl Iterator<Item = &Card> {
-        self.cards.iter().filter(|c| c.state != State::Dismissed && !c.is_own())
+        self.cards
+            .iter()
+            .filter(|c| c.state != State::Dismissed && !c.is_own())
     }
 
     /// Pinned notes: the "open points" (what the writer keeps coming back to).
     pub(crate) fn open_points(&self) -> usize {
-        self.cards.iter().filter(|c| c.state == State::Pinned && !c.is_own()).count()
+        self.cards
+            .iter()
+            .filter(|c| c.state == State::Pinned && !c.is_own())
+            .count()
     }
 
     /// The status line after "Delu": "read to ¶5 · 4 notes · 1 open point".
     pub(crate) fn status_text(&self) -> String {
-        if self.read_only { return delu_annot::UPDATE_NOTICE.into() }
+        if self.read_only {
+            return delu_annot::UPDATE_NOTICE.into();
+        }
         if self.status == Status::Reading {
             return "reading\u{2026}".into();
         }
-        if let Some(e) = &self.error { return e.clone() }
+        if let Some(e) = &self.error {
+            return e.clone();
+        }
         let n = self.live().count();
         let pts = self.open_points();
         let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
-        if n == 0 { return "idle".into() }
+        if n == 0 {
+            return "idle".into();
+        }
         let mut parts = Vec::new();
-        if let Some(p) = self.read_to { parts.push(format!("read to \u{b6}{p}")); }
+        if let Some(p) = self.read_to {
+            parts.push(format!("read to \u{b6}{p}"));
+        }
         parts.push(plural(n, "note"));
-        if pts > 0 { parts.push(plural(pts, "open point")); }
+        if pts > 0 {
+            parts.push(plural(pts, "open point"));
+        }
         parts.join(" \u{b7} ")
     }
 
@@ -358,12 +420,35 @@ mod tests {
 
     #[test]
     fn card_humanises_the_fallacy_and_resolves_sources() {
-        let mut a = Annotation::new("a1", "n1", Kind::Fallacy, Author::Ai { model: "mock".into() }, Anchor::from_range("Everyone hates it.", 0, 8), 0);
+        let mut a = Annotation::new(
+            "a1",
+            "n1",
+            Kind::Fallacy,
+            Author::Ai {
+                model: "mock".into(),
+            },
+            Anchor::from_range("Everyone hates it.", 0, 8),
+            0,
+        );
         a.fallacy_name = Some("hasty_generalisation".into());
-        a.sources.push(delu_annot::SourceQuote { note_id: "n9".into(), block_id: "b".into(), quote: "q".into() });
-        let c = Card::from_annotation(&a, &|id| (id.as_str() == "n9").then(|| ("Flat hunt".to_owned(), Some("14 Mar".to_owned()))));
+        a.sources.push(delu_annot::SourceQuote {
+            note_id: "n9".into(),
+            block_id: "b".into(),
+            quote: "q".into(),
+        });
+        let c = Card::from_annotation(&a, &|id| {
+            (id.as_str() == "n9").then(|| ("Flat hunt".to_owned(), Some("14 Mar".to_owned())))
+        });
         assert_eq!(c.fallacy.as_deref(), Some("Hasty generalisation"));
-        assert_eq!(c.sources, vec![Source { note_id: "n9".into(), title: "Flat hunt".into(), quote: "q".into(), date: Some("14 Mar".into()) }]);
+        assert_eq!(
+            c.sources,
+            vec![Source {
+                note_id: "n9".into(),
+                title: "Flat hunt".into(),
+                quote: "q".into(),
+                date: Some("14 Mar".into())
+            }]
+        );
         assert_eq!(c.quote, "Everyone");
         assert_eq!(c.label, "Fallacy");
     }
@@ -382,11 +467,20 @@ mod tests {
         assert_eq!(margin_mode(Layout::Wide, true, false), MarginMode::Beside);
         assert_eq!(margin_mode(Layout::Wide, false, true), MarginMode::Beside);
         // Expanded: beside only while the library is closed
-        assert_eq!(margin_mode(Layout::Expanded, false, false), MarginMode::Beside);
-        assert_eq!(margin_mode(Layout::Expanded, true, false), MarginMode::Hidden);
+        assert_eq!(
+            margin_mode(Layout::Expanded, false, false),
+            MarginMode::Beside
+        );
+        assert_eq!(
+            margin_mode(Layout::Expanded, true, false),
+            MarginMode::Hidden
+        );
         assert_eq!(margin_mode(Layout::Expanded, true, true), MarginMode::Panel);
         // Medium and Compact: behind the toggle
-        assert_eq!(margin_mode(Layout::Medium, false, false), MarginMode::Hidden);
+        assert_eq!(
+            margin_mode(Layout::Medium, false, false),
+            MarginMode::Hidden
+        );
         assert_eq!(margin_mode(Layout::Compact, false, true), MarginMode::Panel);
     }
 

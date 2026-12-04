@@ -8,11 +8,11 @@ use std::rc::Rc;
 use super::core::{Pos, Selection};
 use super::overlays::at;
 use super::view::{Editor, EditorEvent};
-use crate::settings::display_title;
-use crate::model::{BlockId, DocLink};
+use crate::design::{Button, ButtonSize, MenuItem, Popover, color};
 use crate::editor_theme::Theme;
 use crate::editor_ui::{TipExt, icon, ui_text};
-use crate::design::{Button, ButtonSize, MenuItem, Popover, color};
+use crate::model::{BlockId, DocLink};
+use crate::settings::display_title;
 use gpui::{prelude::FluentBuilder, *};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -89,14 +89,27 @@ impl Links {
 }
 
 impl Editor {
-    pub fn set_links(&mut self, me: String, docs: Vec<DocRef>, backlinks: Vec<Backlink>, hidden: bool, cx: &mut Context<Self>) {
+    pub fn set_links(
+        &mut self,
+        me: String,
+        docs: Vec<DocRef>,
+        backlinks: Vec<Backlink>,
+        hidden: bool,
+        cx: &mut Context<Self>,
+    ) {
         let l = &mut self.links;
         if l.me != me {
-            *l = Links { generation: l.generation, ..Links::default() };
+            *l = Links {
+                generation: l.generation,
+                ..Links::default()
+            };
             l.me = me;
         }
         if *l.docs != docs {
-            let titles = docs.iter().map(|d| (d.id.clone(), (d.title.clone(), d.icon.clone()))).collect();
+            let titles = docs
+                .iter()
+                .map(|d| (d.id.clone(), (d.title.clone(), d.icon.clone())))
+                .collect();
             super::text::DOC_TITLES.with(|t| *t.borrow_mut() = titles);
             l.docs = Rc::new(docs);
             l.generation += 1;
@@ -110,7 +123,14 @@ impl Editor {
     pub(super) fn doc_refs(&mut self) -> &[String] {
         if self.links.refs.0 != Some(self.core.generation) {
             let mut seen = HashSet::new();
-            let refs = self.core.doc.doc_links().into_iter().map(|l| l.target).filter(|t| seen.insert(t.clone())).collect();
+            let refs = self
+                .core
+                .doc
+                .doc_links()
+                .into_iter()
+                .map(|l| l.target)
+                .filter(|t| seen.insert(t.clone()))
+                .collect();
             self.links.refs = (Some(self.core.generation), refs);
         }
         &self.links.refs.1
@@ -136,21 +156,37 @@ impl Editor {
 
     pub(super) fn maybe_open_mention(&mut self, trigger_len: usize) {
         let h = self.core.sel.head;
-        if h.block == crate::editor::core::TITLE || self.core.is_code(h.block) || h.offset < trigger_len {
+        if h.block == crate::editor::core::TITLE
+            || self.core.is_code(h.block)
+            || h.offset < trigger_len
+        {
             return;
         }
         if !self.core.kind_of(h.block).is_some_and(|k| k.has_text()) {
             return;
         }
-        self.mention = Some(Mention { block: h.block, trigger: h.offset - trigger_len, start: h.offset, selected: 0 });
+        self.mention = Some(Mention {
+            block: h.block,
+            trigger: h.offset - trigger_len,
+            start: h.offset,
+            selected: 0,
+        });
         self.mention_scroll.set_offset(Point::default());
     }
 
     pub(super) fn sync_mention(&mut self) {
-        let Some(m) = self.mention.clone() else { return };
+        let Some(m) = self.mention.clone() else {
+            return;
+        };
         let sel = self.core.sel;
-        let text = self.core.text_of(m.block).map(|t| t.text.clone()).unwrap_or_default();
-        let query = text.get(m.start..sel.head.offset.max(m.start)).unwrap_or("");
+        let text = self
+            .core
+            .text_of(m.block)
+            .map(|t| t.text.clone())
+            .unwrap_or_default();
+        let query = text
+            .get(m.start..sel.head.offset.max(m.start))
+            .unwrap_or("");
         let close = !sel.is_collapsed()
             || self.core.in_block_mode()
             || sel.head.block != m.block
@@ -171,15 +207,30 @@ impl Editor {
     }
 
     fn mention_query(&self) -> String {
-        let Some(m) = &self.mention else { return String::new() };
-        let text = self.core.text_of(m.block).map(|t| t.text.as_str()).unwrap_or("");
-        text.get(m.start..self.core.sel.head.offset).unwrap_or("").trim().to_string()
+        let Some(m) = &self.mention else {
+            return String::new();
+        };
+        let text = self
+            .core
+            .text_of(m.block)
+            .map(|t| t.text.as_str())
+            .unwrap_or("");
+        text.get(m.start..self.core.sel.head.offset)
+            .unwrap_or("")
+            .trim()
+            .to_string()
     }
 
     /// Matching documents: the most recently opened first, or title matches.
     fn mention_results(&self) -> Vec<DocRef> {
         let q = self.mention_query().to_lowercase();
-        let mut out: Vec<DocRef> = self.links.docs.iter().filter(|d| d.id != self.links.me).cloned().collect();
+        let mut out: Vec<DocRef> = self
+            .links
+            .docs
+            .iter()
+            .filter(|d| d.id != self.links.me)
+            .cloned()
+            .collect();
         if q.is_empty() {
             out.sort_by(|a, b| b.opened.cmp(&a.opened).then(b.modified.cmp(&a.modified)));
         } else {
@@ -191,8 +242,17 @@ impl Editor {
     }
 
     /// Keys while the @ panel is open. Returns true when consumed.
-    pub(super) fn mention_key(&mut self, up: Option<bool>, enter: bool, close: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(m) = self.mention.clone() else { return false };
+    pub(super) fn mention_key(
+        &mut self,
+        up: Option<bool>,
+        enter: bool,
+        close: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(m) = self.mention.clone() else {
+            return false;
+        };
         if close {
             self.mention = None;
             cx.notify();
@@ -201,7 +261,11 @@ impl Editor {
         let results = self.mention_results();
         if let Some(up) = up {
             let n = results.len().max(1);
-            let v = if up { (m.selected + n - 1) % n } else { (m.selected + 1) % n };
+            let v = if up {
+                (m.selected + n - 1) % n
+            } else {
+                (m.selected + 1) % n
+            };
             if let Some(m) = &mut self.mention {
                 m.selected = v;
             }
@@ -223,8 +287,14 @@ impl Editor {
     fn pick_mention(&mut self, d: DocRef, window: &mut Window, cx: &mut Context<Self>) {
         let Some(m) = self.mention.take() else { return };
         let head = self.core.sel.head;
-        self.core.sel = Selection { anchor: Pos::new(m.block, m.trigger), head };
-        let link = crate::model::InlineDocLink { id: d.id, title: display_title(&d.title).to_string() };
+        self.core.sel = Selection {
+            anchor: Pos::new(m.block, m.trigger),
+            head,
+        };
+        let link = crate::model::InlineDocLink {
+            id: d.id,
+            title: display_title(&d.title).to_string(),
+        };
         if self.core.insert_doc_link(&link).is_none() {
             self.core.sel = Selection::caret(head);
         }
@@ -233,21 +303,54 @@ impl Editor {
 
     /// 280 wide, the documents as 48px options, in the editor's list
     /// popover (grey row highlight).
-    pub(super) fn mention_panel(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn mention_panel(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let m = self.mention.as_ref()?;
         let (p, lh) = self.point_of(Pos::new(m.block, m.trigger))?;
         let q = self.mention_query();
         let results = self.mention_results();
         let pad = crate::design::menu::PAD;
-        let mut list = crate::design::scroll::make_room(div().id("mention-list").max_h(px(366.)).overflow_y_scroll().track_scroll(&self.mention_scroll).py(px(pad)).flex().flex_col(), "mention-list", pad).child(crate::design::scroll::bar("mention-list", &self.mention_scroll, crate::design::geo().menu_r));
+        let mut list = crate::design::scroll::make_room(
+            div()
+                .id("mention-list")
+                .max_h(px(366.))
+                .overflow_y_scroll()
+                .track_scroll(&self.mention_scroll)
+                .py(px(pad))
+                .flex()
+                .flex_col(),
+            "mention-list",
+            pad,
+        )
+        .child(crate::design::scroll::bar(
+            "mention-list",
+            &self.mention_scroll,
+            crate::design::geo().menu_r,
+        ));
         if results.is_empty() {
-            list = list.child(div().p(px(16.)).text_size(px(13.)).line_height(px(20.)).text_color(Theme::text_caption()).child(ui_text(crate::settings::text("没有匹配结果，换个关键词试试吧"))));
+            list = list.child(
+                div()
+                    .p(px(16.))
+                    .text_size(px(13.))
+                    .line_height(px(20.))
+                    .text_color(Theme::text_caption())
+                    .child(ui_text(crate::settings::text(
+                        "没有匹配结果，换个关键词试试吧",
+                    ))),
+            );
         }
         for (k, d) in results.into_iter().enumerate() {
             let title = display_title(&d.title).to_string();
             let mut runs = vec![];
             let lower = title.to_lowercase();
-            if let Some(at) = (!q.is_empty()).then(|| lower.find(&q.to_lowercase())).flatten().filter(|&a| title.is_char_boundary(a) && title.is_char_boundary(a + q.len())) {
+            if let Some(at) = (!q.is_empty())
+                .then(|| lower.find(&q.to_lowercase()))
+                .flatten()
+                .filter(|&a| title.is_char_boundary(a) && title.is_char_boundary(a + q.len()))
+            {
                 runs.push((0..at, Theme::text()));
                 runs.push((at..at + q.len(), Theme::primary_500()));
                 runs.push((at + q.len()..title.len(), Theme::text()));
@@ -258,13 +361,28 @@ impl Editor {
             let hl: Vec<TextRun> = runs
                 .into_iter()
                 .filter(|(r, _)| !r.is_empty())
-                .map(|(r, c)| TextRun { len: r.len(), font: font.clone(), color: c, background_color: None, underline: None, strikethrough: None })
+                .map(|(r, c)| TextRun {
+                    len: r.len(),
+                    font: font.clone(),
+                    color: c,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                })
                 .collect();
             let avatar = if d.folder {
                 folder_avatar(32.).into_any_element()
             } else {
                 match &d.icon {
-                    Some(e) => div().size(px(32.)).flex_none().flex().items_center().justify_center().text_size(px(24.)).child(e.clone()).into_any_element(),
+                    Some(e) => div()
+                        .size(px(32.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(24.))
+                        .child(e.clone())
+                        .into_any_element(),
                     None => div()
                         .relative()
                         .flex_none()
@@ -315,7 +433,11 @@ impl Editor {
                                     .line_height(px(16.))
                                     .text_color(Theme::text_placeholder())
                                     .truncate()
-                                    .child(ui_text(crate::localized_format!("最近修改：{}", "Last modified: {}", crate::editor_ui::format_ago(d.modified)))),
+                                    .child(ui_text(crate::localized_format!(
+                                        "最近修改：{}",
+                                        "Last modified: {}",
+                                        crate::editor_ui::format_ago(d.modified)
+                                    ))),
                             ),
                     ),
             );
@@ -326,7 +448,11 @@ impl Editor {
             .child(list);
         let vh = f32::from(window.viewport_size().height);
         let below = point(p.x, p.y + lh);
-        Some(if vh - f32::from(below.y) < 380. { at(self.rel(p), Anchor::BottomLeft, el) } else { at(self.rel(below), Anchor::TopLeft, el) })
+        Some(if vh - f32::from(below.y) < 380. {
+            at(self.rel(p), Anchor::BottomLeft, el)
+        } else {
+            at(self.rel(below), Anchor::TopLeft, el)
+        })
     }
 
     // ---- 反向引用 / 本文引用
@@ -356,7 +482,11 @@ impl Editor {
                 .text_size(px(13.))
                 .line_height(px(20.))
                 .cursor_default()
-                .text_color(if active { crate::design::color::foreground() } else { Theme::text_caption() })
+                .text_color(if active {
+                    crate::design::color::foreground()
+                } else {
+                    Theme::text_caption()
+                })
                 .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
                 .when(!active, |d| d.hover(|s| s.text_color(Theme::text())))
                 .on_click(cx.listener(move |e, _, _, cx| {
@@ -364,7 +494,18 @@ impl Editor {
                     cx.notify();
                 }))
                 .child(ui_text(format!("{name} ({n})")))
-                .when(active, |d| d.child(div().absolute().left_0().right_0().bottom(px(-1.)).h(px(2.)).rounded(px(1.)).bg(crate::design::color::foreground())))
+                .when(active, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom(px(-1.))
+                            .h(px(2.))
+                            .rounded(px(1.))
+                            .bg(crate::design::color::foreground()),
+                    )
+                })
         };
         let help = div()
             .id("refs-help")
@@ -383,19 +524,46 @@ impl Editor {
             .mr(px(20.))
             .border_b_1()
             .border_color(Theme::line_divider())
-            .child(div().flex().items_center().child(tab("refs-tab-back", crate::settings::text("反向引用"), nb, back, true).child(help)).child(tab("refs-tab-refs", crate::settings::text("本文引用"), nr, !back, false)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .child(
+                        tab(
+                            "refs-tab-back",
+                            crate::settings::text("反向引用"),
+                            nb,
+                            back,
+                            true,
+                        )
+                        .child(help),
+                    )
+                    .child(tab(
+                        "refs-tab-refs",
+                        crate::settings::text("本文引用"),
+                        nr,
+                        !back,
+                        false,
+                    )),
+            )
             .child(close);
         let mut list = div().py(px(12.)).pr(px(20.)).flex().flex_col();
         let docs = self.links.docs.clone();
         let font = window.text_style().font();
         let title_row = |id: String, row: usize, chevron: Option<bool>, cx: &mut Context<Self>| {
             let d = docs.iter().find(|d| d.id == id);
-            let name = d.map(|d| display_title(&d.title).to_string()).unwrap_or_else(|| crate::settings::text("此文档已被删除").into());
+            let name = d
+                .map(|d| display_title(&d.title).to_string())
+                .unwrap_or_else(|| crate::settings::text("此文档已被删除").into());
             let glyph = if d.is_some_and(|d| d.folder) {
                 folder_avatar(16.).mr(px(4.)).into_any_element()
             } else {
                 match d.and_then(|d| d.icon.clone()) {
-                    Some(e) => div().mr(px(4.)).text_size(px(16.)).child(e).into_any_element(),
+                    Some(e) => div()
+                        .mr(px(4.))
+                        .text_size(px(16.))
+                        .child(e)
+                        .into_any_element(),
                     None => div()
                         .relative()
                         .mr(px(4.))
@@ -423,8 +591,23 @@ impl Editor {
                                 }
                                 cx.notify();
                             }))
-                            .child(icon(if expanded { "triangle-down" } else { "triangle-right" }, 12., color::muted_foreground()))
-                            .tip_above(if expanded { crate::settings::text("收起") } else { crate::settings::text("展开") }, None),
+                            .child(icon(
+                                if expanded {
+                                    "triangle-down"
+                                } else {
+                                    "triangle-right"
+                                },
+                                12.,
+                                color::muted_foreground(),
+                            ))
+                            .tip_above(
+                                if expanded {
+                                    crate::settings::text("收起")
+                                } else {
+                                    crate::settings::text("展开")
+                                },
+                                None,
+                            ),
                     )
                 })
                 .child(
@@ -440,13 +623,26 @@ impl Editor {
                         .cursor_default()
                         .hover(|s| s.bg(Theme::fill_hover_strong()))
                         .active(|s| s.bg(Theme::fill_pressed()))
-                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(EditorEvent::OpenDoc(open.clone()))))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(EditorEvent::OpenDoc(open.clone()))
+                        }))
                         .child(glyph)
-                        .child(div().min_w_0().truncate().text_size(px(15.)).text_color(Theme::link()).child(ui_text(name))),
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(15.))
+                                .text_color(Theme::link())
+                                .child(ui_text(name)),
+                        ),
                 )
         };
         let (count, more_ix) = if back { (nb, 0) } else { (nr, 1) };
-        let shown = if count > INIT_RENDER + 2 && !self.links.more[more_ix] { INIT_RENDER } else { count };
+        let shown = if count > INIT_RENDER + 2 && !self.links.more[more_ix] {
+            INIT_RENDER
+        } else {
+            count
+        };
         if count == 0 {
             list = list.child(
                 div()
@@ -458,7 +654,11 @@ impl Editor {
                     .text_size(px(13.))
                     .line_height(px(20.))
                     .text_color(Theme::text_caption())
-                    .child(ui_text(if back { crate::settings::text("本文暂未被其它文档引用") } else { crate::settings::text("本文暂未引用其它文档") })),
+                    .child(ui_text(if back {
+                        crate::settings::text("本文暂未被其它文档引用")
+                    } else {
+                        crate::settings::text("本文暂未引用其它文档")
+                    })),
             );
         } else if back {
             let backlinks = self.links.backlinks.clone();
@@ -475,17 +675,32 @@ impl Editor {
                     let mut hl = vec![];
                     for (seg, link) in &d.line {
                         let s = match link {
-                            Some(id) => self.links.doc(id).map(|d| display_title(&d.title).to_string()).unwrap_or_else(|| seg.clone()),
+                            Some(id) => self
+                                .links
+                                .doc(id)
+                                .map(|d| display_title(&d.title).to_string())
+                                .unwrap_or_else(|| seg.clone()),
                             None => seg.clone(),
                         };
-                        let color = if link.is_some() { Theme::link() } else { Theme::text() };
+                        let color = if link.is_some() {
+                            Theme::link()
+                        } else {
+                            Theme::text()
+                        };
                         hl.push((text.len()..text.len() + s.len(), color));
                         text.push_str(&s);
                     }
                     let runs: Vec<TextRun> = hl
                         .into_iter()
                         .filter(|(r, _)| !r.is_empty())
-                        .map(|(r, color)| TextRun { len: r.len(), font: font.clone(), color, background_color: None, underline: None, strikethrough: None })
+                        .map(|(r, color)| TextRun {
+                            len: r.len(),
+                            font: font.clone(),
+                            color,
+                            background_color: None,
+                            underline: None,
+                            strikethrough: None,
+                        })
                         .collect();
                     lines = lines.child(
                         div()
@@ -501,8 +716,17 @@ impl Editor {
                             .cursor_default()
                             .hover(|s| s.bg(Theme::fill_hover_strong()))
                             .active(|s| s.bg(Theme::fill_pressed()))
-                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(EditorEvent::OpenDocAt(target.clone(), ordinal))))
-                            .child(div().absolute().left(px(8.)).top(px(3.)).text_color(Theme::text_placeholder()).child("•"))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(EditorEvent::OpenDocAt(target.clone(), ordinal))
+                            }))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left(px(8.))
+                                    .top(px(3.))
+                                    .text_color(Theme::text_placeholder())
+                                    .child("•"),
+                            )
                             .child(StyledText::new(text).with_runs(runs)),
                     );
                 }
@@ -510,7 +734,12 @@ impl Editor {
             }
         } else {
             for (row, id) in refs.into_iter().take(shown).enumerate() {
-                list = list.child(div().h(px(32.)).flex().items_center().child(title_row(id, 1000 + row, None, cx)));
+                list = list.child(div().h(px(32.)).flex().items_center().child(title_row(
+                    id,
+                    1000 + row,
+                    None,
+                    cx,
+                )));
             }
         }
         if shown < count {
@@ -540,10 +769,15 @@ impl Editor {
                 .rounded(px(CARD))
                 .bg(Theme::bg_overlay())
                 // the caret stays where it is; the keys, though, come back to the page (from the sidebar, say)
-                .on_mouse_down(MouseButton::Left, cx.listener(|e, _, window, cx| {
-                    cx.stop_propagation();
-                    if !e.holds_focus(window, cx) { window.focus(&e.focus, cx); }
-                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|e, _, window, cx| {
+                        cx.stop_propagation();
+                        if !e.holds_focus(window, cx) {
+                            window.focus(&e.focus, cx);
+                        }
+                    }),
+                )
                 .child(tabs)
                 .child(list)
                 .into_any_element(),

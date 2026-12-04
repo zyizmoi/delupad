@@ -4,9 +4,9 @@
 use super::core::TITLE;
 use super::render::{TOP, flattens, visible_with_gaps};
 use super::view::{Editor, EditorEvent};
-use crate::model::*;
-use crate::feishu_theme::{self as theme, Theme};
 use crate::editor_ui::{TipExt, TipSide, icon, ui_text};
+use crate::feishu_theme::{self as theme, Theme};
+use crate::model::*;
 use gpui::{prelude::FluentBuilder, *};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -67,15 +67,27 @@ pub struct PageLayout {
 pub fn page_layout(o: f32, max: Option<f32>, cat: Option<f32>, pinned: bool) -> PageLayout {
     let centered = |cat| {
         let m = max.map_or(PAD, |w| ((o - w) / 2.).max(PAD));
-        PageLayout { ml: m, mr: m, content: o - 2. * m, cat }
+        PageLayout {
+            ml: m,
+            mr: m,
+            content: o - 2. * m,
+            cat,
+        }
     };
-    let Some(w) = cat else { return centered(CatMode::None) };
+    let Some(w) = cat else {
+        return centered(CatMode::None);
+    };
     if !pinned {
         return centered(CatMode::Unpinned);
     }
     let c = centered(CatMode::Pinned(w));
     match max {
-        None if o - w - GAP - PAD >= EDITOR_MIN => PageLayout { ml: w + GAP, mr: PAD, content: o - w - GAP - PAD, cat: CatMode::Pinned(w) },
+        None if o - w - GAP - PAD >= EDITOR_MIN => PageLayout {
+            ml: w + GAP,
+            mr: PAD,
+            content: o - w - GAP - PAD,
+            cat: CatMode::Pinned(w),
+        },
         Some(_) if c.ml >= w + GAP => c,
         _ => centered(CatMode::Forced),
     }
@@ -102,13 +114,20 @@ pub struct CatEntry {
 /// Levels are ranks among the heading levels present, so a document of h2
 /// and h4 indents only once.
 pub fn entries(doc: &Document) -> Vec<CatEntry> {
-    fn walk(list: &[Block], item: &mut usize, shown: bool, raw: &mut Vec<(BlockId, String, u8, usize)>) {
+    fn walk(
+        list: &[Block],
+        item: &mut usize,
+        shown: bool,
+        raw: &mut Vec<(BlockId, String, u8, usize)>,
+    ) {
         if list.is_empty() {
             return;
         }
         let mut visible = vec![false; list.len()];
         if shown {
-            visible_with_gaps(list, TOP).into_iter().for_each(|(i, _)| visible[i] = true);
+            visible_with_gaps(list, TOP)
+                .into_iter()
+                .for_each(|(i, _)| visible[i] = true);
         }
         for (i, b) in list.iter().enumerate() {
             let row = visible[i];
@@ -145,7 +164,13 @@ pub fn entries(doc: &Document) -> Vec<CatEntry> {
         Some(icon) => format!("{icon} {title}"),
         None => title.to_string(),
     };
-    let mut out = vec![CatEntry { id: TITLE, text: title.into(), level: 1, h1: false, item: 0 }];
+    let mut out = vec![CatEntry {
+        id: TITLE,
+        text: title.into(),
+        level: 1,
+        h1: false,
+        item: 0,
+    }];
     out.extend(raw.into_iter().map(|(id, text, l, item)| CatEntry {
         id,
         text: text.replace('\n', " ").into(),
@@ -166,7 +191,9 @@ impl Editor {
     /// The text column's max width: a theme sets 标准 (max-width); 较宽 / 全宽 stay.
     pub(super) fn column_max(&self) -> Option<f32> {
         match self.page_width {
-            crate::store::PageWidth::Standard => Some(crate::editor_theme::style().num("page.width")),
+            crate::store::PageWidth::Standard => {
+                Some(crate::editor_theme::style().num("page.width"))
+            }
             w => w.max(),
         }
     }
@@ -210,24 +237,41 @@ impl Editor {
         }
         let o = f32::from(self.pane_size().width);
         // 外观 › 文档大纲 off, or 专注模式: as a document without headings, no outline and no button
-        let shown = !crate::settings::prefs().hide_outline && !self.focus_mode && !self.cat_entries.is_empty();
+        let shown = !crate::settings::prefs().hide_outline
+            && !self.focus_mode
+            && !self.cat_entries.is_empty();
         // Delu's margin sits beside the text: the page is laid out in what is left
         // of the pane and the margin's width is added back on the right.
         let reserve = self.margin.reserve.get().min((o - 480.).max(0.));
-        self.layout = page_layout(o - reserve, self.column_max(), shown.then_some(self.cat_width.1), self.cat_pinned);
+        self.layout = page_layout(
+            o - reserve,
+            self.column_max(),
+            shown.then_some(self.cat_width.1),
+            self.cat_pinned,
+        );
         self.layout.mr += reserve;
         // design/mockup.html `.doc`: the text starts 98 px in (34 padding, 64 for the handles), the margin 52 px after it
-        if let Some(w) = self.column_max().filter(|w| reserve > 0. && o >= 98. + w + reserve + 24.) {
+        if let Some(w) = self
+            .column_max()
+            .filter(|w| reserve > 0. && o >= 98. + w + reserve + 24.)
+        {
             (self.layout.ml, self.layout.content, self.layout.mr) = (98., w, o - 98. - w);
         }
         // phones and tablets (design-notes 11.2): the page anatomy of the layout, in the pane
         {
             let layout = crate::delu_mobile::metrics::current();
-            if let Some(c) = crate::delu_mobile::metrics::columns(layout, o, crate::delu_mobile::metrics::current_shape()) {
-                (self.layout.ml, self.layout.content, self.layout.mr) = (c.text_x, c.text_w, (o - c.text_x - c.text_w).max(0.));
+            if let Some(c) = crate::delu_mobile::metrics::columns(
+                layout,
+                o,
+                crate::delu_mobile::metrics::current_shape(),
+            ) {
+                (self.layout.ml, self.layout.content, self.layout.mr) =
+                    (c.text_x, c.text_w, (o - c.text_x - c.text_w).max(0.));
             }
         }
-        self.margin.column.set((self.layout.ml, self.layout.content));
+        self.margin
+            .column
+            .set((self.layout.ml, self.layout.content));
     }
 
     /// The outline's width with every row whole (semibold, as the current row
@@ -236,11 +280,29 @@ impl Editor {
         let mut style = window.text_style();
         style.font_family = theme::ui_family().into();
         style.font_weight = FontWeight::SEMIBOLD;
-        let widest = self.cat_entries.iter().map(|e| {
-            let size = if e.id == TITLE { 14. } else { 13. };
-            let runs = crate::editor_ui::ui_runs(&e.text, &TextStyle { font_size: px(size).into(), ..style.clone() }, &[], style.color);
-            INDENT * (e.level - 1) as f32 + f32::from(window.text_system().shape_line(e.text.clone(), px(size), &runs, None).width)
-        }).fold(0., f32::max);
+        let widest = self
+            .cat_entries
+            .iter()
+            .map(|e| {
+                let size = if e.id == TITLE { 14. } else { 13. };
+                let runs = crate::editor_ui::ui_runs(
+                    &e.text,
+                    &TextStyle {
+                        font_size: px(size).into(),
+                        ..style.clone()
+                    },
+                    &[],
+                    style.color,
+                );
+                INDENT * (e.level - 1) as f32
+                    + f32::from(
+                        window
+                            .text_system()
+                            .shape_line(e.text.clone(), px(size), &runs, None)
+                            .width,
+                    )
+            })
+            .fold(0., f32::max);
         // the 4 inset, the 16 fold arrow, the list's 11 trailing, and 2 to spare the ellipsis
         cat_width(widest + 33.)
     }
@@ -282,7 +344,11 @@ impl Editor {
         if moved && !scrolled {
             let at = self.item_of_block(head);
             self.cat_active = entries.iter().rev().find(|e| e.item <= at).map(|e| e.id);
-        } else if scrolled || self.cat_active.is_none_or(|id| !entries.iter().any(|e| e.id == id)) {
+        } else if scrolled
+            || self
+                .cat_active
+                .is_none_or(|id| !entries.iter().any(|e| e.id == id))
+        {
             let view = self.list.viewport_bounds();
             let bounds = self.block_bounds.borrow();
             self.cat_active = entries
@@ -291,7 +357,9 @@ impl Editor {
                 .find(|e| {
                     e.id == TITLE
                         || e.item < top.item_ix
-                        || bounds.get(&e.id).is_some_and(|b| b.top() - view.top() <= px(ACTIVE_LINE))
+                        || bounds
+                            .get(&e.id)
+                            .is_some_and(|b| b.top() - view.top() <= px(ACTIVE_LINE))
                 })
                 .map(|e| e.id);
         }
@@ -311,7 +379,10 @@ impl Editor {
         self.cat_active = Some(id);
         self.cat_jump = Some(id);
         if id == TITLE {
-            self.list.scroll_to(ListOffset { item_ix: 0, offset_in_item: px(0.) });
+            self.list.scroll_to(ListOffset {
+                item_ix: 0,
+                offset_in_item: px(0.),
+            });
         } else {
             self.core.unfold_to(id);
             if self.core.dirty {
@@ -329,7 +400,11 @@ impl Editor {
         self.core.sel = super::core::Selection::caret(super::core::Pos::new(id, 0));
     }
 
-    pub(super) fn render_catalogue(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_catalogue(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let mode = self.layout.cat;
         if mode == CatMode::None {
             return None;
@@ -342,22 +417,47 @@ impl Editor {
             // where it is in the margin, as the panel floats out of it
             .left(px(if floating { 14. - FLOAT_X } else { 14. }))
             .top(px(10.))
-            .child(icon(if pinned { "catalogue-collapse" } else { "catalogue-list" }, 16., crate::design::color::muted_foreground()))
-            .tip_label(if pinned { crate::settings::text("收起目录") } else { crate::settings::text("展开目录") }.into(), TipSide::Above)
+            .child(icon(
+                if pinned {
+                    "catalogue-collapse"
+                } else {
+                    "catalogue-list"
+                },
+                16.,
+                crate::design::color::muted_foreground(),
+            ))
+            .tip_label(
+                if pinned {
+                    crate::settings::text("收起目录")
+                } else {
+                    crate::settings::text("展开目录")
+                }
+                .into(),
+                TipSide::Above,
+            )
             .on_click(cx.listener(move |ed, _, _, cx| ed.set_cat_pinned(!pinned, cx)));
 
         let pane = self.pane_size();
         let list_w = match mode {
             CatMode::Pinned(u) => Some(u.min(RESPONSE_MAX) - 4.),
-            CatMode::Forced => Some(self.cat_width.1.min(f32::from(pane.width) - 2. * FLOAT_X) - 4.),
+            CatMode::Forced => {
+                Some(self.cat_width.1.min(f32::from(pane.width) - 2. * FLOAT_X) - 4.)
+            }
             _ => None,
         };
         // Below the cover while it is in view.
-        let top = CAT_TOP + self.core.doc.cover.as_ref().map_or(0., |_| {
-            let at = self.list.logical_scroll_top();
-            if at.item_ix == 0 { (super::cover::cover_height(window) - f32::from(at.offset_in_item)).max(0.) } else { 0. }
+        let top = CAT_TOP
+            + self.core.doc.cover.as_ref().map_or(0., |_| {
+                let at = self.list.logical_scroll_top();
+                if at.item_ix == 0 {
+                    (super::cover::cover_height(window) - f32::from(at.offset_in_item)).max(0.)
+                } else {
+                    0.
+                }
+            });
+        let body = list_w.map(|w| {
+            self.catalogue_list(w, f32::from(pane.height) - top - PIN_H - 40., window, cx)
         });
-        let body = list_w.map(|w| self.catalogue_list(w, f32::from(pane.height) - top - PIN_H - 40., window, cx));
         Some(
             div()
                 .id("catalogue")
@@ -371,7 +471,11 @@ impl Editor {
                 .when(list_w.is_none(), |d| d.w(px(42.)).h(px(PIN_H)).pt_0())
                 // Glass over the text: the popover's face, translucent, with its ring and drop, so
                 // the list reads as a layer above the page, not as text over text.
-                .when(floating, |d| d.bg(crate::design::alpha(crate::design::color::popover(), 0.95)).rounded(px(crate::design::R)).shadow(crate::design::shadow::popover()))
+                .when(floating, |d| {
+                    d.bg(crate::design::alpha(crate::design::color::popover(), 0.95))
+                        .rounded(px(crate::design::R))
+                        .shadow(crate::design::shadow::popover())
+                })
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(pin)
                 .children(body)
@@ -379,7 +483,13 @@ impl Editor {
         )
     }
 
-    fn catalogue_list(&mut self, width: f32, max_h: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn catalogue_list(
+        &mut self,
+        width: f32,
+        max_h: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         // Catalogue-only folding: hide everything deeper below a folded row.
         let entries = self.cat_entries.clone();
         let mut rows: Vec<(CatEntry, bool)> = vec![];
@@ -413,7 +523,11 @@ impl Editor {
         let h = (n as f32 * ROW_H + 22.).min(max_h.max(ROW_H));
         let scrolls = n as f32 * ROW_H + 22. > h;
         // a list that scrolls runs out to the side, its rows `room_for` clear of the shared scrollbar's lane
-        let text_w = if scrolls { width - crate::design::scroll::room_for(0.) } else { width - 11. };
+        let text_w = if scrolls {
+            width - crate::design::scroll::room_for(0.)
+        } else {
+            width - 11.
+        };
         let list = uniform_list("catalogue-list", n, move |range, window, _| {
             range
                 .map(|ix| {
@@ -423,11 +537,26 @@ impl Editor {
                     let size = if title { 14. } else { 13. };
                     let indent = INDENT * (e.level - 1) as f32;
                     let avail = text_w - indent - 16.;
-                    let runs = crate::editor_ui::ui_runs(&e.text, &TextStyle { font_size: px(size).into(), ..style.clone() }, &[], style.color);
-                    let full_w = window.text_system().shape_line(e.text.clone(), px(size), &runs, None).width;
+                    let runs = crate::editor_ui::ui_runs(
+                        &e.text,
+                        &TextStyle {
+                            font_size: px(size).into(),
+                            ..style.clone()
+                        },
+                        &[],
+                        style.color,
+                    );
+                    let full_w = window
+                        .text_system()
+                        .shape_line(e.text.clone(), px(size), &runs, None)
+                        .width;
                     // The outline: calm secondary rows, the current one in full text colour.
                     let on = Some(e.id) == active;
-                    let color = if on { Theme::text() } else { Theme::text_caption() };
+                    let color = if on {
+                        Theme::text()
+                    } else {
+                        Theme::text_caption()
+                    };
                     let (id, ent, ent2) = (e.id, entity.clone(), entity.clone());
                     let group = SharedString::from(format!("cat-row-{ix}"));
                     let row = div()
@@ -451,21 +580,34 @@ impl Editor {
                                     d.child(
                                         div()
                                             .size(px(10.))
-                                            .when(!folded, |d| d.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.)))
+                                            .when(!folded, |d| {
+                                                d.opacity(0.)
+                                                    .group_hover(group.clone(), |s| s.opacity(1.))
+                                            })
                                             .child(
-                                                icon(if folded { "triangle-right" } else { "triangle-down" }, 10., Theme::icon())
-                                                    .hover(|s| s.text_color(Theme::text())),
+                                                icon(
+                                                    if folded {
+                                                        "triangle-right"
+                                                    } else {
+                                                        "triangle-down"
+                                                    },
+                                                    10.,
+                                                    Theme::icon(),
+                                                )
+                                                .hover(|s| s.text_color(Theme::text())),
                                             ),
                                     )
-                                    .on_click(move |_, _, cx| {
-                                        cx.stop_propagation();
-                                        ent2.update(cx, |ed, cx| {
-                                            if !ed.cat_collapsed.remove(&id) {
-                                                ed.cat_collapsed.insert(id);
-                                            }
-                                            cx.notify();
-                                        });
-                                    })
+                                    .on_click(
+                                        move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            ent2.update(cx, |ed, cx| {
+                                                if !ed.cat_collapsed.remove(&id) {
+                                                    ed.cat_collapsed.insert(id);
+                                                }
+                                                cx.notify();
+                                            });
+                                        },
+                                    )
                                 }),
                         )
                         .child(
@@ -483,8 +625,14 @@ impl Editor {
                                 .text_ellipsis()
                                 .child(ui_text(e.text.clone())),
                         )
-                        .on_click(move |_, _, cx| ent.update(cx, |ed, cx| ed.jump_to_heading(id, cx)));
-                    if f32::from(full_w) > avail { row.tip_label(e.text.to_string(), TipSide::Right) } else { row }
+                        .on_click(move |_, _, cx| {
+                            ent.update(cx, |ed, cx| ed.jump_to_heading(id, cx))
+                        });
+                    if f32::from(full_w) > avail {
+                        row.tip_label(e.text.to_string(), TipSide::Right)
+                    } else {
+                        row
+                    }
                 })
                 .collect()
         })
@@ -496,10 +644,15 @@ impl Editor {
         .pb(px(if scrolls { 44. } else { 22. }));
         // A list that scrolls keeps the wheel: the page under it stays put.
         let handle = self.cat_scroll.0.borrow().base_handle.clone();
-        div().relative().w(px(width)).when(scrolls, |d| d.on_scroll(|_, _, cx| cx.stop_propagation())).child(list).child(self.cat_bar.render(&handle)).into_any_element()
+        div()
+            .relative()
+            .w(px(width))
+            .when(scrolls, |d| d.on_scroll(|_, _, cx| cx.stop_propagation()))
+            .child(list)
+            .child(self.cat_bar.render(&handle))
+            .into_any_element()
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -521,7 +674,10 @@ mod tests {
         for o in [500., 800., 1000., 1150.] {
             let l = page_layout(o, Some(820.), Some(140.), true);
             assert_eq!(l.cat, CatMode::Forced, "{o}");
-            assert_eq!(l, page_layout(o, Some(820.), Some(140.), false).with_cat(CatMode::Forced));
+            assert_eq!(
+                l,
+                page_layout(o, Some(820.), Some(140.), false).with_cat(CatMode::Forced)
+            );
         }
     }
 
@@ -531,7 +687,10 @@ mod tests {
         let mut o = 400.;
         while o < 2400. {
             for w in [CAT_MIN, 180., UNFOLD] {
-                let (a, b) = (page_layout(o, Some(820.), Some(w), true), page_layout(o, Some(820.), None, true));
+                let (a, b) = (
+                    page_layout(o, Some(820.), Some(w), true),
+                    page_layout(o, Some(820.), None, true),
+                );
                 assert_eq!((a.ml, a.mr), (b.ml, b.mr));
             }
             o += 0.5;
@@ -548,7 +707,10 @@ mod tests {
                 for (max, w) in [(820., 140.), (1020., 236.5)] {
                     let l = page_layout(o, Some(max), Some(w), true);
                     assert!((l.ml - l.mr).abs() < 1e-3, "{scale} {phys}: {l:?}");
-                    assert!(matches!(l.cat, CatMode::Pinned(x) if x == w) || l.cat == CatMode::Forced, "{scale} {phys}: {l:?}");
+                    assert!(
+                        matches!(l.cat, CatMode::Pinned(x) if x == w) || l.cat == CatMode::Forced,
+                        "{scale} {phys}: {l:?}"
+                    );
                 }
             }
         }
@@ -558,7 +720,10 @@ mod tests {
     fn full_width_narrows_for_the_outline_while_readable() {
         let l = page_layout(1200., None, Some(160.), true);
         assert_eq!((l.ml, l.mr, l.cat), (212., 66., CatMode::Pinned(160.)));
-        assert_eq!(page_layout(700., None, Some(160.), true).cat, CatMode::Forced);
+        assert_eq!(
+            page_layout(700., None, Some(160.), true).cat,
+            CatMode::Forced
+        );
     }
 
     #[test]
@@ -570,6 +735,8 @@ mod tests {
     }
 
     impl PageLayout {
-        fn with_cat(self, cat: CatMode) -> Self { PageLayout { cat, ..self } }
+        fn with_cat(self, cat: CatMode) -> Self {
+            PageLayout { cat, ..self }
+        }
     }
 }

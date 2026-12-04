@@ -5,9 +5,9 @@
 use super::core::{MAX_COLUMNS, MIN_COLUMN_RATIO};
 use super::render::{Env, Item, R, margins, record_bounds};
 use super::view::Editor;
-use crate::model::*;
 use crate::editor_theme::{self as theme, Theme, craft};
 use crate::editor_ui::TipExt;
+use crate::model::*;
 use gpui::{prelude::FluentBuilder, *};
 use rustc_hash::FxHasher;
 use std::hash::{Hash, Hasher};
@@ -31,7 +31,11 @@ pub struct ColDrag {
 }
 
 fn ratio_of(b: &Block) -> f32 {
-    if let BlockKind::Column { ratio } = b.kind { ratio } else { 0. }
+    if let BlockKind::Column { ratio } = b.kind {
+        ratio
+    } else {
+        0.
+    }
 }
 
 fn contains(b: &Block, id: BlockId) -> bool {
@@ -41,8 +45,16 @@ fn contains(b: &Block, id: BlockId) -> bool {
 /// The list item showing `id` (the deepest row on its path).
 pub(super) fn item_containing(items: &[Item], blocks: &[Block], id: BlockId) -> Option<usize> {
     let p = super::core::find_path(blocks, id)?;
-    let chain: Vec<usize> =
-        p.iter().map_while(|s| if let super::core::Seg::Child(i) = s { Some(*i) } else { None }).collect();
+    let chain: Vec<usize> = p
+        .iter()
+        .map_while(|s| {
+            if let super::core::Seg::Child(i) = s {
+                Some(*i)
+            } else {
+                None
+            }
+        })
+        .collect();
     items
         .iter()
         .enumerate()
@@ -96,7 +108,13 @@ impl Editor {
         !self.col_anim.is_empty()
     }
 
-    fn add_column(&mut self, grid: BlockId, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn add_column(
+        &mut self,
+        grid: BlockId,
+        at: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut from = self.core.column_ratios(grid);
         if self.core.add_column(grid, at).is_none() {
             return;
@@ -109,13 +127,25 @@ impl Editor {
     }
 
     fn start_col_drag(&mut self, grid: BlockId, gap: usize, x: Pixels) {
-        let width = self.block_bounds.borrow().get(&grid).map(|b| f32::from(b.size.width)).unwrap_or(0.);
+        let width = self
+            .block_bounds
+            .borrow()
+            .get(&grid)
+            .map(|b| f32::from(b.size.width))
+            .unwrap_or(0.);
         let start = self.core.column_ratios(grid);
         if width <= 0. || gap + 1 >= start.len() {
             return;
         }
         self.col_anim.remove(&grid);
-        self.col_drag = Some(ColDrag { grid, gap, x0: f32::from(x), width, live: start.clone(), start });
+        self.col_drag = Some(ColDrag {
+            grid,
+            gap,
+            x0: f32::from(x),
+            width,
+            live: start.clone(),
+            start,
+        });
     }
 
     /// The column drag: the two neighbours trade width, snapping to an
@@ -143,7 +173,9 @@ impl Editor {
 
     /// Saves the dragged widths as one undo step.
     pub(super) fn end_col_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(d) = self.col_drag.take() else { return };
+        let Some(d) = self.col_drag.take() else {
+            return;
+        };
         self.core.set_column_ratios(d.grid, &d.live);
         if self.core.dirty {
             self.changed_preserving_viewport(window, cx);
@@ -156,9 +188,16 @@ impl Editor {
     pub(super) fn col_drag_overlay(&self) -> Option<AnyElement> {
         self.col_drag.as_ref()?;
         Some(
-            deferred(div().id("col-drag-overlay").absolute().inset_0().occlude().cursor(CursorStyle::ResizeLeftRight))
-                .with_priority(4)
-                .into_any_element(),
+            deferred(
+                div()
+                    .id("col-drag-overlay")
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .cursor(CursorStyle::ResizeLeftRight),
+            )
+            .with_priority(4)
+            .into_any_element(),
         )
     }
 }
@@ -173,27 +212,55 @@ impl R<'_> {
         let dragging = ed.col_drag.as_ref().is_some_and(|d| d.grid == b.id);
         // Hovering a gap's circle (above the grid) still counts as hovering the grid.
         let focused = !ed.read_only
-            && (dragging || ed.gap_hover.is_some_and(|h| h.0 == b.id) || (!ed.core.in_block_mode() && contains(b, ed.core.sel.head.block)));
+            && (dragging
+                || ed.gap_hover.is_some_and(|h| h.0 == b.id)
+                || (!ed.core.in_block_mode() && contains(b, ed.core.sel.head.block)));
         let group = SharedString::from(format!("grid-{}", b.id.0));
         // A top-level grid's column boxes overhang the text column by 2px.
         let span = env.width + if env.root { 4. } else { 0. };
         let free = span - GAP * (n - 1) as f32;
-        let mut grid = div().relative().group(group.clone()).flex().when(!horizontal, |d| d.flex_col()).when(env.root, |d| d.mx(px(-2.)));
+        let mut grid = div()
+            .relative()
+            .group(group.clone())
+            .flex()
+            .when(!horizontal, |d| d.flex_col())
+            .when(env.root, |d| d.mx(px(-2.)));
         for (i, c) in b.children.iter().enumerate() {
             let r = ratios.get(i).copied().unwrap_or(0.) / sum;
             let width = if horizontal { free * r - 4. } else { env.width };
-            let col_env = Env { root: false, column: true, width, ..env };
+            let col_env = Env {
+                root: false,
+                column: true,
+                width,
+                ..env
+            };
             let cid = c.id;
-            let first_mt = c.children.first().map(|f| margins(f, col_env).0).unwrap_or(0.);
+            let first_mt = c
+                .children
+                .first()
+                .map(|f| margins(f, col_env).0)
+                .unwrap_or(0.);
             // The column's hover frame: crisp, like in-page containers.
-            let area = div().absolute().top(px(-4.)).left(px(-4.)).right(px(-4.)).bottom(px(-4.)).rounded(px(5.));
+            let area = div()
+                .absolute()
+                .top(px(-4.))
+                .left(px(-4.))
+                .right(px(-4.))
+                .bottom(px(-4.))
+                .rounded(px(5.));
             let mut col = div()
                 .relative()
                 .flex()
                 .flex_col()
                 .min_w_0()
                 .px(px(2.))
-                .child(if focused { area.bg(Theme::block_bg_area()) } else if ed.read_only { area } else { area.group_hover(group.clone(), |s| s.bg(Theme::block_bg_area())) })
+                .child(if focused {
+                    area.bg(Theme::block_bg_area())
+                } else if ed.read_only {
+                    area
+                } else {
+                    area.group_hover(group.clone(), |s| s.bg(Theme::block_bg_area()))
+                })
                 .child(self.blocks(&c.children, col_env, cx))
                 .child(record_bounds(cid, self.bounds.clone()))
                 .when(dragging, |d| {
@@ -210,7 +277,10 @@ impl R<'_> {
                             .text_size(px(11.))
                             .line_height(px(18.))
                             .text_color(Theme::bg_body())
-                            .child(format!("{}%", (100. * ratios.get(i).copied().unwrap_or(0.)).round() as i32)),
+                            .child(format!(
+                                "{}%",
+                                (100. * ratios.get(i).copied().unwrap_or(0.)).round() as i32
+                            )),
                     ))
                 });
             if horizontal {
@@ -272,8 +342,14 @@ impl R<'_> {
             .rounded(px(2.))
             .when(!last, |d| {
                 let blue = this_drag || circle_hover;
-                d.bg(if blue { Theme::primary_500() } else { Theme::line_border() })
-                    .when(drag.is_none(), |d| d.group_hover(hs_group.clone(), |s| s.bg(Theme::primary_500())))
+                d.bg(if blue {
+                    Theme::primary_500()
+                } else {
+                    Theme::line_border()
+                })
+                .when(drag.is_none(), |d| {
+                    d.group_hover(hs_group.clone(), |s| s.bg(Theme::primary_500()))
+                })
             });
         // Hovering the circle stretches the handle up to it (top 4px, 100% + 20px).
         let (top, bottom) = if circle_hover { (-6., -14.) } else { (8., 8.) };
@@ -320,15 +396,25 @@ impl R<'_> {
                     }),
                 )
                 .tip_above(crate::settings::text("新增分栏"), None)
-                .when(!circle_hover, |d| d.child(div().size(px(3.)).rounded_full().bg(theme::c(craft::N400))))
+                .when(!circle_hover, |d| {
+                    d.child(div().size(px(3.)).rounded_full().bg(theme::c(craft::N400)))
+                })
                 .when(circle_hover, |d| {
                     // The pin grows from its centre (scale 0 → 1, 0.15s).
                     d.child(
                         img("editor-icons/column-add.svg")
                             .absolute()
-                            .with_animation(("gap-add-pin", key), Animation::new(Duration::from_millis(150)), |im, t| {
-                                im.left(px(8. - 11. * t)).top(px(4. - 12. * t)).w(px(22. * t)).h(px(24. * t)).opacity(t)
-                            }),
+                            .with_animation(
+                                ("gap-add-pin", key),
+                                Animation::new(Duration::from_millis(150)),
+                                |im, t| {
+                                    im.left(px(8. - 11. * t))
+                                        .top(px(4. - 12. * t))
+                                        .w(px(22. * t))
+                                        .h(px(24. * t))
+                                        .opacity(t)
+                                },
+                            ),
                     )
                 })
         });
@@ -355,7 +441,16 @@ impl R<'_> {
                     .child(hot_spot),
             )
             .children(circle);
-        let gap = div().id(("gap", key)).w(px(GAP)).flex_none().relative().child(strip);
-        if last { gap.absolute().top_0().bottom_0().left(relative(1.)) } else { gap }
+        let gap = div()
+            .id(("gap", key))
+            .w(px(GAP))
+            .flex_none()
+            .relative()
+            .child(strip);
+        if last {
+            gap.absolute().top_0().bottom_0().left(relative(1.))
+        } else {
+            gap
+        }
     }
 }

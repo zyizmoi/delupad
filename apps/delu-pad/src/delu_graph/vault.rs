@@ -39,7 +39,9 @@ impl VfsVault {
 
     fn ensure_parent(disk: &Path) -> Result<(), PortError> {
         match disk.parent() {
-            Some(parent) => delu_doc::vfs::create_dir_all(parent).map_err(|e| io(&e, "create folder")),
+            Some(parent) => {
+                delu_doc::vfs::create_dir_all(parent).map_err(|e| io(&e, "create folder"))
+            }
             None => Ok(()),
         }
     }
@@ -47,7 +49,11 @@ impl VfsVault {
     fn list_now(&self, prefix: &str) -> Vec<VaultPath> {
         let prefix = prefix.trim_matches('/');
         let mut out = Vec::new();
-        let start = if prefix.is_empty() { self.root.clone() } else { self.root.join(prefix) };
+        let start = if prefix.is_empty() {
+            self.root.clone()
+        } else {
+            self.root.join(prefix)
+        };
         walk(&start, prefix, &mut out);
         out.sort();
         out
@@ -55,14 +61,20 @@ impl VfsVault {
 }
 
 fn walk(dir: &Path, rel: &str, out: &mut Vec<VaultPath>) {
-    let Ok(entries) = delu_doc::vfs::read_dir(dir) else { return };
+    let Ok(entries) = delu_doc::vfs::read_dir(dir) else {
+        return;
+    };
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         if name == ".git" {
             continue;
         }
         let Ok(kind) = e.file_type() else { continue };
-        let child = if rel.is_empty() { name } else { format!("{rel}/{name}") };
+        let child = if rel.is_empty() {
+            name
+        } else {
+            format!("{rel}/{name}")
+        };
         if kind.is_dir() {
             walk(&e.path(), &child, out);
         } else if let Ok(p) = VaultPath::new(&child) {
@@ -77,17 +89,27 @@ impl Vault for VfsVault {
     }
 
     fn read<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<Vec<u8>, PortError>> {
-        Box::pin(async move { delu_doc::vfs::read(self.disk(path)).map_err(|e| io(&e, path.as_str())) })
+        Box::pin(
+            async move { delu_doc::vfs::read(self.disk(path)).map_err(|e| io(&e, path.as_str())) },
+        )
     }
 
-    fn write<'a>(&'a self, path: &'a VaultPath, bytes: &'a [u8]) -> PortFuture<'a, Result<(), PortError>> {
+    fn write<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
         Box::pin(async move {
             let disk = self.disk(path);
             Self::ensure_parent(&disk)?;
             // Atomic on disk: write beside it, then rename. The in-memory web library is atomic already.
             #[cfg(not(target_family = "wasm"))]
             {
-                let tmp = disk.with_file_name(format!(".delu-tmp-{}-{}", delu_doc::vfs::process_id(), path.file_name()));
+                let tmp = disk.with_file_name(format!(
+                    ".delu-tmp-{}-{}",
+                    delu_doc::vfs::process_id(),
+                    path.file_name()
+                ));
                 delu_doc::vfs::write(&tmp, bytes).map_err(|e| io(&e, path.as_str()))?;
                 delu_doc::vfs::rename(&tmp, &disk).map_err(|e| {
                     let _ = delu_doc::vfs::remove_file(&tmp);
@@ -101,7 +123,11 @@ impl Vault for VfsVault {
         })
     }
 
-    fn append<'a>(&'a self, path: &'a VaultPath, bytes: &'a [u8]) -> PortFuture<'a, Result<(), PortError>> {
+    fn append<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
         Box::pin(async move {
             let disk = self.disk(path);
             Self::ensure_parent(&disk)?;
@@ -115,10 +141,16 @@ impl Vault for VfsVault {
     }
 
     fn remove<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<(), PortError>> {
-        Box::pin(async move { delu_doc::vfs::remove_file(self.disk(path)).map_err(|e| io(&e, path.as_str())) })
+        Box::pin(async move {
+            delu_doc::vfs::remove_file(self.disk(path)).map_err(|e| io(&e, path.as_str()))
+        })
     }
 
-    fn rename<'a>(&'a self, from: &'a VaultPath, to: &'a VaultPath) -> PortFuture<'a, Result<(), PortError>> {
+    fn rename<'a>(
+        &'a self,
+        from: &'a VaultPath,
+        to: &'a VaultPath,
+    ) -> PortFuture<'a, Result<(), PortError>> {
         Box::pin(async move {
             let (a, b) = (self.disk(from), self.disk(to));
             if delu_doc::vfs::metadata(&b).is_ok() {
@@ -136,9 +168,13 @@ impl Vault for VfsVault {
         Box::pin(async move {
             let disk = self.disk(path);
             let meta = delu_doc::vfs::metadata(&disk).map_err(|e| io(&e, path.as_str()))?;
-            let modified_ms = delu_doc::vfs::file_times(&disk)
-                .map_or(0, |(_, m)| i64::try_from(m).unwrap_or(0).saturating_mul(1000));
-            Ok(Meta { len: meta.len(), modified_ms })
+            let modified_ms = delu_doc::vfs::file_times(&disk).map_or(0, |(_, m)| {
+                i64::try_from(m).unwrap_or(0).saturating_mul(1000)
+            });
+            Ok(Meta {
+                len: meta.len(),
+                modified_ms,
+            })
         })
     }
 }
@@ -166,17 +202,31 @@ mod tests {
         drive(v.write(&n, b"# x")).unwrap().unwrap();
         drive(v.write(&n, b"# y")).unwrap().unwrap();
         assert_eq!(drive(v.read(&n)).unwrap().unwrap(), b"# y");
-        let all: Vec<String> = drive(v.list("")).unwrap().unwrap().iter().map(|p| p.as_str().to_owned()).collect();
+        let all: Vec<String> = drive(v.list(""))
+            .unwrap()
+            .unwrap()
+            .iter()
+            .map(|p| p.as_str().to_owned())
+            .collect();
         assert_eq!(all, [".delu/graph/relations.jsonl", "Essays/x.md"]);
         let essays = drive(v.list("Essays")).unwrap().unwrap();
         assert_eq!(essays.len(), 1);
-        assert!(matches!(drive(v.read(&VaultPath::new("nope.md").unwrap())).unwrap(), Err(PortError::NotFound(_))));
+        assert!(matches!(
+            drive(v.read(&VaultPath::new("nope.md").unwrap())).unwrap(),
+            Err(PortError::NotFound(_))
+        ));
         assert!(drive(v.stat(&n)).unwrap().unwrap().len == 3);
         let to = VaultPath::new("Essays/z.md").unwrap();
         drive(v.rename(&n, &to)).unwrap().unwrap();
         let other = VaultPath::new("Essays/w.md").unwrap();
-        assert!(matches!(drive(v.rename(&n, &other)).unwrap(), Err(PortError::NotFound(_))));
-        assert!(matches!(drive(v.rename(&to, &to)).unwrap(), Err(PortError::AlreadyExists(_))));
+        assert!(matches!(
+            drive(v.rename(&n, &other)).unwrap(),
+            Err(PortError::NotFound(_))
+        ));
+        assert!(matches!(
+            drive(v.rename(&to, &to)).unwrap(),
+            Err(PortError::AlreadyExists(_))
+        ));
         drive(v.remove(&to)).unwrap().unwrap();
         let _ = std::fs::remove_dir_all(dir);
     }

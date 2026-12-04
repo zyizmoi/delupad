@@ -10,7 +10,13 @@ pub fn c(hex: u32) -> Hsla {
 
 /// A literal colour (shadows); `ta` is the adapted one, as in theme.rs.
 pub fn rgbaf(r: u8, g: u8, b: u8, a: f32) -> Hsla {
-    Rgba { r: r as f32 / 255., g: g as f32 / 255., b: b as f32 / 255., a }.into()
+    Rgba {
+        r: r as f32 / 255.,
+        g: g as f32 / 255.,
+        b: b as f32 / 255.,
+        a,
+    }
+    .into()
 }
 
 /// The UD palette (`--N*`, `--B*`, `--R*`, `--O*`), light theme.
@@ -83,72 +89,156 @@ pub mod ud {
     }
 }
 
-pub use crate::theme::{ui_family, DOC_UI_FONT};
+pub use crate::theme::{DOC_UI_FONT, ui_family};
 pub const MONO_FONT: &str = crate::theme::MONO_FONT;
 
 pub struct Theme;
 
 impl Theme {
-    pub fn text() -> Hsla { crate::theme::Theme::text() }
-    pub fn text_caption() -> Hsla { crate::theme::Theme::text_caption() }
-    pub fn text_placeholder() -> Hsla { crate::theme::Theme::text_placeholder() }
-    pub fn block_placeholder() -> Hsla { crate::theme::Theme::block_placeholder() }
+    pub fn text() -> Hsla {
+        crate::theme::Theme::text()
+    }
+    pub fn text_caption() -> Hsla {
+        crate::theme::Theme::text_caption()
+    }
+    pub fn text_placeholder() -> Hsla {
+        crate::theme::Theme::text_placeholder()
+    }
+    pub fn block_placeholder() -> Hsla {
+        crate::theme::Theme::block_placeholder()
+    }
     /// Dark mode: N400 mirrors to L 0.41 and vanishes on raised surfaces (GitHub #319); take the base theme's.
-    pub fn text_disabled() -> Hsla { crate::theme::Theme::text_disabled() }
-    pub fn text_code() -> Hsla { crate::theme::Theme::text_code() }
-    pub fn link() -> Hsla { crate::theme::Theme::link() }
-    pub fn primary() -> Hsla { c(ud::B600) }
-    pub fn primary_500() -> Hsla { c(ud::B500) }
+    pub fn text_disabled() -> Hsla {
+        crate::theme::Theme::text_disabled()
+    }
+    pub fn text_code() -> Hsla {
+        crate::theme::Theme::text_code()
+    }
+    pub fn link() -> Hsla {
+        crate::theme::Theme::link()
+    }
+    pub fn primary() -> Hsla {
+        c(ud::B600)
+    }
+    pub fn primary_500() -> Hsla {
+        c(ud::B500)
+    }
     /// `--primary-fill-solid-01`.
-    pub fn primary_fill_1() -> Hsla { c(ud::B50) }
-    pub fn bg_body() -> Hsla { crate::theme::Theme::bg_body() }
-    pub fn bg_overlay() -> Hsla { crate::theme::Theme::bg_overlay() }
+    pub fn primary_fill_1() -> Hsla {
+        c(ud::B50)
+    }
+    pub fn bg_body() -> Hsla {
+        crate::theme::Theme::bg_body()
+    }
+    pub fn bg_overlay() -> Hsla {
+        crate::theme::Theme::bg_overlay()
+    }
     /// `--bg-content-base`: the gray behind search result cards.
-    pub fn line_divider() -> Hsla { crate::theme::Theme::line_divider() }
-    pub fn line_border() -> Hsla { crate::theme::Theme::line_border() }
-    pub fn fill_hover() -> Hsla { crate::theme::Theme::fill_hover() }
-    pub fn fill_hover_strong() -> Hsla { crate::theme::Theme::fill_hover_strong() }
-    pub fn fill_pressed() -> Hsla { crate::theme::Theme::fill_pressed() }
-    pub fn fill_active() -> Hsla { ta(20, 86, 240, 0.15) }
-    pub fn fill_turninto_active() -> Hsla { c(ud::B100) }
-    pub fn selection() -> Hsla { crate::theme::Theme::selection() }
+    pub fn line_divider() -> Hsla {
+        crate::theme::Theme::line_divider()
+    }
+    pub fn line_border() -> Hsla {
+        crate::theme::Theme::line_border()
+    }
+    pub fn fill_hover() -> Hsla {
+        crate::theme::Theme::fill_hover()
+    }
+    pub fn fill_hover_strong() -> Hsla {
+        crate::theme::Theme::fill_hover_strong()
+    }
+    pub fn fill_pressed() -> Hsla {
+        crate::theme::Theme::fill_pressed()
+    }
+    pub fn fill_active() -> Hsla {
+        ta(20, 86, 240, 0.15)
+    }
+    pub fn fill_turninto_active() -> Hsla {
+        c(ud::B100)
+    }
+    pub fn selection() -> Hsla {
+        crate::theme::Theme::selection()
+    }
     /// `--ccmtoken-doc-block-bg-hover`: a block whose handle menu is open
     /// (`.block.hovered`, radius 8), a selected table's cells.
-    pub fn block_hover() -> Hsla { ta(20, 86, 240, 0.10) }
+    pub fn block_hover() -> Hsla {
+        ta(20, 86, 240, 0.10)
+    }
     /// `--ccmtoken-doc-block-bg-selected`: selected blocks' `.selected-mask` (radius 6).
-    pub fn block_selected() -> Hsla { ta(20, 86, 240, 0.18) }
+    pub fn block_selected() -> Hsla {
+        ta(20, 86, 240, 0.18)
+    }
     /// Handle while hovered / its menu is open (fill-hover over white, opaque).
-    pub fn handle_active() -> Hsla { crate::theme::Theme::handle_active() }
+    pub fn handle_active() -> Hsla {
+        crate::theme::Theme::handle_active()
+    }
     /// Insert-size picker cells: `--bg-base` in a 2px `--N200` frame; picked
     /// cells `--primary-content-loading`, default counts `--primary-fill-solid-02`.
-    pub fn size_cell() -> Hsla { c(ud::N100) }
-    pub fn size_cell_border() -> Hsla { c(ud::N200) }
-    pub fn size_cell_active() -> Hsla { c(ud::B300) }
-    pub fn size_cell_disabled() -> Hsla { c(ud::B100) }
+    pub fn size_cell() -> Hsla {
+        c(ud::N100)
+    }
+    pub fn size_cell_border() -> Hsla {
+        c(ud::N200)
+    }
+    pub fn size_cell_active() -> Hsla {
+        c(ud::B300)
+    }
+    pub fn size_cell_disabled() -> Hsla {
+        c(ud::B100)
+    }
     /// Hairline drawn inside font-color swatches (and the "none" swatch).
-    pub fn swatch_border() -> Hsla { ta(31, 35, 41, 0.08) }
+    pub fn swatch_border() -> Hsla {
+        ta(31, 35, 41, 0.08)
+    }
     /// `--ccmtoken-doc-block-bg-area`: hovered / focused to-do row.
-    pub fn block_bg_area() -> Hsla { ta(100, 106, 115, 0.05) }
+    pub fn block_bg_area() -> Hsla {
+        ta(100, 106, 115, 0.05)
+    }
     /// Done to-do text: text-caption at the 0.7 opacity used on done spans.
-    pub fn todo_done() -> Hsla { ta(100, 106, 115, 0.7) }
-    pub fn shadow() -> Hsla { ta(31, 35, 41, 0.10) }
+    pub fn todo_done() -> Hsla {
+        ta(100, 106, 115, 0.7)
+    }
+    pub fn shadow() -> Hsla {
+        ta(31, 35, 41, 0.10)
+    }
     /// `--B200`: ring of a code block / callout whose handle menu is open.
-    pub fn code_hover_ring() -> Hsla { c(ud::B200) }
-    pub fn quote_bar() -> Hsla { crate::theme::Theme::quote_bar() }
-    pub fn caret() -> Hsla { crate::theme::Theme::caret() }
-    pub fn pinned() -> Hsla { crate::theme::Theme::pinned() }
+    pub fn code_hover_ring() -> Hsla {
+        c(ud::B200)
+    }
+    pub fn quote_bar() -> Hsla {
+        crate::theme::Theme::quote_bar()
+    }
+    pub fn caret() -> Hsla {
+        crate::theme::Theme::caret()
+    }
+    pub fn pinned() -> Hsla {
+        crate::theme::Theme::pinned()
+    }
     /// Table header row / column fill (N100).
-    pub fn table_header() -> Hsla { crate::theme::Theme::table_header() }
+    pub fn table_header() -> Hsla {
+        crate::theme::Theme::table_header()
+    }
     /// Table chrome bar hover (#dee0e3) and the will-delete reds.
-    pub fn table_bar_hover() -> Hsla { c(ud::N300) }
+    pub fn table_bar_hover() -> Hsla {
+        c(ud::N300)
+    }
     /// Both bars while the whole table is selected.
-    pub fn table_bar_selected() -> Hsla { c(0xc5d3fb) }
-    pub fn danger_bar() -> Hsla { c(ud::R350) }
-    pub fn danger_cell() -> Hsla { c(ud::R50) }
-    pub fn danger() -> Hsla { c(ud::R400) }
+    pub fn table_bar_selected() -> Hsla {
+        c(0xc5d3fb)
+    }
+    pub fn danger_bar() -> Hsla {
+        c(ud::R350)
+    }
+    pub fn danger_cell() -> Hsla {
+        c(ud::R50)
+    }
+    pub fn danger() -> Hsla {
+        c(ud::R400)
+    }
 }
 
-pub use crate::palette::{HUES, FONT_COLORS, BG_COLORS, CALLOUT_BG_COLORS, CELL_BG_COLORS, bg_canon};
+pub use crate::palette::{
+    BG_COLORS, CALLOUT_BG_COLORS, CELL_BG_COLORS, FONT_COLORS, HUES, bg_canon,
+};
 
 fn hsla(c: crate::palette::Rgba) -> Hsla {
     ta(c.r, c.g, c.b, c.a)
@@ -160,7 +250,8 @@ pub fn text_color(name: &str) -> Option<Hsla> {
 }
 
 pub fn bg_color(name: &str) -> Option<Hsla> {
-    crate::palette::bg_color(name).map(|c| crate::theme::mark(crate::theme::rgbaf(c.r, c.g, c.b, c.a)))
+    crate::palette::bg_color(name)
+        .map(|c| crate::theme::mark(crate::theme::rgbaf(c.r, c.g, c.b, c.a)))
 }
 
 pub fn block_bg(name: &str) -> Option<Hsla> {
@@ -210,58 +301,159 @@ pub fn heading_metrics(level: u8) -> BlockMetrics {
         5 => (16.0, 23.0, 16.0, 4.0),
         _ => (16.0, 23.0, 14.0, 4.0),
     };
-    BlockMetrics { size, line_height: lh, mt, mb }
+    BlockMetrics {
+        size,
+        line_height: lh,
+        mt,
+        mb,
+    }
 }
 
-pub const TITLE: BlockMetrics = BlockMetrics { size: 38.0, line_height: 46.0, mt: 0.0, mb: 0.0 };
+pub const TITLE: BlockMetrics = BlockMetrics {
+    size: 38.0,
+    line_height: 46.0,
+    mt: 0.0,
+    mb: 0.0,
+};
 
-pub use crate::theme::{craft, ca, mix, ta};
-
-impl Theme { pub fn window() -> Hsla { crate::theme::Theme::window() } }
-
-impl Theme { pub fn link_hover() -> Hsla { crate::theme::Theme::link_hover() } }
-
-impl Theme { pub fn table_line() -> Hsla { crate::theme::Theme::table_line() } }
-
-
-impl Theme { pub fn sidebar_text() -> Hsla { crate::theme::Theme::sidebar_text() } }
-
-impl Theme { pub fn sidebar_hover() -> Hsla { crate::theme::Theme::sidebar_hover() } }
-
-impl Theme { pub fn sidebar_selected() -> Hsla { crate::theme::Theme::sidebar_selected() } }
-
-impl Theme { pub fn sidebar_section() -> Hsla { crate::theme::Theme::sidebar_section() } }
-
-impl Theme { pub fn button_border() -> Hsla { crate::theme::Theme::button_border() } }
-
-impl Theme { pub fn code_chip() -> Hsla { crate::theme::Theme::code_chip() } }
-
-impl Theme { pub fn code_chip_border() -> Hsla { crate::theme::Theme::code_chip_border() } }
-
-impl Theme { pub fn code_bg() -> Hsla { crate::theme::Theme::code_bg() } }
-
-impl Theme { pub fn code_gutter() -> Hsla { crate::theme::Theme::code_gutter() } }
-
-impl Theme { pub fn code_gutter_line() -> Hsla { crate::theme::Theme::code_gutter_line() } }
-
-impl Theme { pub fn code_border() -> Hsla { crate::theme::Theme::code_border() } }
-
-impl Theme { pub fn code_line_number() -> Hsla { crate::theme::Theme::code_line_number() } }
-
-impl Theme { pub fn caption() -> Hsla { crate::theme::Theme::caption() } }
-
-impl Theme { pub fn menu_highlight() -> Hsla { c(craft::B500) } }
-
-impl Theme { pub fn popover_bg() -> Hsla { crate::theme::Theme::popover_bg() } }
-
-impl Theme { pub fn separator_dots() -> Hsla { ca(craft::N900, 0.5) } }
-
-impl Theme { pub fn todo_box() -> Hsla { crate::theme::Theme::todo_box() } }
-
-impl Theme { pub fn code_text() -> Hsla { crate::theme::Theme::code_text() } }
-
-pub fn font_swatch(name: Option<&str>) -> Hsla { name.and_then(text_color).unwrap_or(Theme::text()) }
+pub use crate::theme::{ca, craft, mix, ta};
 
 impl Theme {
-    pub fn icon() -> gpui::Hsla { if crate::theme::dark() { Self::text_code() } else { crate::theme::Theme::icon() } }
+    pub fn window() -> Hsla {
+        crate::theme::Theme::window()
+    }
+}
+
+impl Theme {
+    pub fn link_hover() -> Hsla {
+        crate::theme::Theme::link_hover()
+    }
+}
+
+impl Theme {
+    pub fn table_line() -> Hsla {
+        crate::theme::Theme::table_line()
+    }
+}
+
+impl Theme {
+    pub fn sidebar_text() -> Hsla {
+        crate::theme::Theme::sidebar_text()
+    }
+}
+
+impl Theme {
+    pub fn sidebar_hover() -> Hsla {
+        crate::theme::Theme::sidebar_hover()
+    }
+}
+
+impl Theme {
+    pub fn sidebar_selected() -> Hsla {
+        crate::theme::Theme::sidebar_selected()
+    }
+}
+
+impl Theme {
+    pub fn sidebar_section() -> Hsla {
+        crate::theme::Theme::sidebar_section()
+    }
+}
+
+impl Theme {
+    pub fn button_border() -> Hsla {
+        crate::theme::Theme::button_border()
+    }
+}
+
+impl Theme {
+    pub fn code_chip() -> Hsla {
+        crate::theme::Theme::code_chip()
+    }
+}
+
+impl Theme {
+    pub fn code_chip_border() -> Hsla {
+        crate::theme::Theme::code_chip_border()
+    }
+}
+
+impl Theme {
+    pub fn code_bg() -> Hsla {
+        crate::theme::Theme::code_bg()
+    }
+}
+
+impl Theme {
+    pub fn code_gutter() -> Hsla {
+        crate::theme::Theme::code_gutter()
+    }
+}
+
+impl Theme {
+    pub fn code_gutter_line() -> Hsla {
+        crate::theme::Theme::code_gutter_line()
+    }
+}
+
+impl Theme {
+    pub fn code_border() -> Hsla {
+        crate::theme::Theme::code_border()
+    }
+}
+
+impl Theme {
+    pub fn code_line_number() -> Hsla {
+        crate::theme::Theme::code_line_number()
+    }
+}
+
+impl Theme {
+    pub fn caption() -> Hsla {
+        crate::theme::Theme::caption()
+    }
+}
+
+impl Theme {
+    pub fn menu_highlight() -> Hsla {
+        c(craft::B500)
+    }
+}
+
+impl Theme {
+    pub fn popover_bg() -> Hsla {
+        crate::theme::Theme::popover_bg()
+    }
+}
+
+impl Theme {
+    pub fn separator_dots() -> Hsla {
+        ca(craft::N900, 0.5)
+    }
+}
+
+impl Theme {
+    pub fn todo_box() -> Hsla {
+        crate::theme::Theme::todo_box()
+    }
+}
+
+impl Theme {
+    pub fn code_text() -> Hsla {
+        crate::theme::Theme::code_text()
+    }
+}
+
+pub fn font_swatch(name: Option<&str>) -> Hsla {
+    name.and_then(text_color).unwrap_or(Theme::text())
+}
+
+impl Theme {
+    pub fn icon() -> gpui::Hsla {
+        if crate::theme::dark() {
+            Self::text_code()
+        } else {
+            crate::theme::Theme::icon()
+        }
+    }
 }

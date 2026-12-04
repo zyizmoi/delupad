@@ -11,10 +11,19 @@ pub struct Fail {
 
 pub type R<T> = Result<T, Fail>;
 
-pub fn fail(code: impl Into<std::borrow::Cow<'static, str>>, message: impl Into<String>) -> Fail { Fail { code: code.into(), message: message.into(), hint: None } }
+pub fn fail(code: impl Into<std::borrow::Cow<'static, str>>, message: impl Into<String>) -> Fail {
+    Fail {
+        code: code.into(),
+        message: message.into(),
+        hint: None,
+    }
+}
 
 impl Fail {
-    pub fn hint(mut self, h: impl Into<String>) -> Self { self.hint = Some(h.into()); self }
+    pub fn hint(mut self, h: impl Into<String>) -> Self {
+        self.hint = Some(h.into());
+        self
+    }
 
     /// 2 usage, 3 nothing there, 4 the library moved under us, 1 the rest.
     pub fn exit(&self) -> i32 {
@@ -26,19 +35,27 @@ impl Fail {
         }
     }
 
-    pub fn json(&self) -> Value { json!({ "error": { "code": self.code, "message": self.message, "hint": self.hint } }) }
+    pub fn json(&self) -> Value {
+        json!({ "error": { "code": self.code, "message": self.message, "hint": self.hint } })
+    }
 
     pub fn text(&self) -> String {
         let mut s = format!("error[{}]: {}", self.code, self.message);
-        if let Some(h) = &self.hint { s.push_str(&format!("\nhint: {h}")); }
+        if let Some(h) = &self.hint {
+            s.push_str(&format!("\nhint: {h}"));
+        }
         s
     }
 }
 
 impl From<anyhow::Error> for Fail {
-    fn from(e: anyhow::Error) -> Self { fail("io", format!("{e:#}")) }
+    fn from(e: anyhow::Error) -> Self {
+        fail("io", format!("{e:#}"))
+    }
 }
 
 impl From<std::io::Error> for Fail {
-    fn from(e: std::io::Error) -> Self { fail("io", e.to_string()) }
+    fn from(e: std::io::Error) -> Self {
+        fail("io", e.to_string())
+    }
 }

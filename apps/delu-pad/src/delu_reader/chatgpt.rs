@@ -8,10 +8,10 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use delu_native::LoopbackRedirect;
-use delu_native::chatgpt_auth::{self as auth, OAuthTokens, PendingSignIn, Pkce, SignInConfig};
 use delu_ai::{LlmError, LlmFuture};
 use delu_llm::NativeHttp;
+use delu_native::LoopbackRedirect;
+use delu_native::chatgpt_auth::{self as auth, OAuthTokens, PendingSignIn, Pkce, SignInConfig};
 use delu_ports::{HttpClient, OAuthRedirect, SecretStore, SecretValue};
 
 /// Where the signed-in tokens are kept in the secret store.
@@ -148,7 +148,11 @@ impl<S: SecretStore> Bearer<S> {
 
     async fn current(&self) -> Result<SecretValue, LlmError> {
         let _one_at_a_time = self.refreshing.lock().await;
-        let stored = self.store.get(TOKENS_KEY).await.map_err(|_| LlmError::Auth)?;
+        let stored = self
+            .store
+            .get(TOKENS_KEY)
+            .await
+            .map_err(|_| LlmError::Auth)?;
         let tokens = stored
             .and_then(|s| OAuthTokens::from_secret_json(&s).ok())
             .ok_or(LlmError::Auth)?;
@@ -240,7 +244,10 @@ mod tests {
         let b = s.as_bytes();
         let mut i = 0;
         while i < b.len() {
-            if b[i] == b'%' && i + 2 < b.len() && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+            if b[i] == b'%'
+                && i + 2 < b.len()
+                && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+            {
                 out.push(v);
                 i += 3;
                 continue;
@@ -459,20 +466,33 @@ mod tests {
             let (mut s, _) = l.accept().unwrap();
             let (_, body) = read_http(&mut s);
             let json = r#"{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600,"scope":"openid chatgpt.tokens.use.direct"}"#;
-            let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{json}", json.len());
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{json}",
+                json.len()
+            );
             body
         });
         (url, h)
     }
 
     fn tokens(access: &str, expires_in: u64, now: u64) -> OAuthTokens {
-        let body = format!(r#"{{"access_token":"{access}","refresh_token":"old-refresh","expires_in":{expires_in},"scope":"chatgpt.tokens.use.direct"}}"#);
-        let resp = delu_ports::HttpResponse { status: 200, headers: vec![], body: body.into_bytes() };
+        let body = format!(
+            r#"{{"access_token":"{access}","refresh_token":"old-refresh","expires_in":{expires_in},"scope":"chatgpt.tokens.use.direct"}}"#
+        );
+        let resp = delu_ports::HttpResponse {
+            status: 200,
+            headers: vec![],
+            body: body.into_bytes(),
+        };
         auth::parse_token_response(&resp, now, "cid", "host", None).unwrap()
     }
 
     fn bearer_now(b: &Bearer<MemorySecretStore>) -> Result<SecretValue, LlmError> {
-        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
         rt.block_on(b.current())
     }
 
@@ -488,13 +508,21 @@ mod tests {
     #[test]
     fn an_expired_token_is_refreshed_and_the_rotated_set_is_stored() {
         let store = MemorySecretStore::new();
-        super::super::bridge::drive(store.set(TOKENS_KEY, tokens("old-access", 10, 0).to_secret_json()));
+        super::super::bridge::drive(
+            store.set(TOKENS_KEY, tokens("old-access", 10, 0).to_secret_json()),
+        );
         let (url, server) = refresh_server();
         let b = Bearer::with_token_url(store.clone(), &url);
         assert_eq!(bearer_now(&b).unwrap().expose(), "new-access");
         let sent = server.join().unwrap();
-        assert!(sent.contains("grant_type=refresh_token") && sent.contains("refresh_token=old-refresh"), "{sent}");
-        let saved = super::super::bridge::drive(store.get(TOKENS_KEY)).unwrap().unwrap().unwrap();
+        assert!(
+            sent.contains("grant_type=refresh_token") && sent.contains("refresh_token=old-refresh"),
+            "{sent}"
+        );
+        let saved = super::super::bridge::drive(store.get(TOKENS_KEY))
+            .unwrap()
+            .unwrap()
+            .unwrap();
         let saved = OAuthTokens::from_secret_json(&saved).unwrap();
         assert_eq!(saved.refresh_token().expose(), "new-refresh");
     }

@@ -45,7 +45,12 @@ pub struct Entry {
 
 #[derive(Deserialize, Debug, Default, Clone, Copy, PartialEq)]
 #[serde(rename_all = "lowercase")]
-pub enum Group { #[default] Cjk, Latin, Mono }
+pub enum Group {
+    #[default]
+    Cjk,
+    Latin,
+    Mono,
+}
 
 #[derive(Deserialize, Debug)]
 pub struct File {
@@ -60,15 +65,30 @@ pub struct File {
 impl Entry {
     pub fn class(&self) -> crate::font_classes::Class {
         use crate::font_classes::Class;
-        match self.class.as_str() { "hei" => Class::Hei, "song" => Class::Song, "kai" => Class::Kai, "yuan" => Class::Yuan, "mono" => Class::Mono, "latin-serif" => Class::LatinSerif, "latin-sans" => Class::LatinSans, _ => Class::Other }
+        match self.class.as_str() {
+            "hei" => Class::Hei,
+            "song" => Class::Song,
+            "kai" => Class::Kai,
+            "yuan" => Class::Yuan,
+            "mono" => Class::Mono,
+            "latin-serif" => Class::LatinSerif,
+            "latin-sans" => Class::LatinSans,
+            _ => Class::Other,
+        }
     }
-    pub fn size(&self) -> u64 { self.files.iter().map(|f| f.size).sum() }
-    pub fn name(&self) -> &str { &self.en }
+    pub fn size(&self) -> u64 {
+        self.files.iter().map(|f| f.size).sum()
+    }
+    pub fn name(&self) -> &str {
+        &self.en
+    }
 }
 
 pub fn parse(json: &str) -> Result<Vec<Entry>, serde_json::Error> {
     #[derive(Deserialize)]
-    struct Catalog { fonts: Vec<Entry> }
+    struct Catalog {
+        fonts: Vec<Entry>,
+    }
     serde_json::from_str::<Catalog>(json).map(|c| c.fonts)
 }
 
@@ -77,47 +97,76 @@ pub fn catalog() -> &'static [Entry] {
     C.get_or_init(|| parse(include_str!("../packaging/fonts.json")).expect("packaging/fonts.json"))
 }
 
-pub fn entry(id: &str) -> Option<&'static Entry> { catalog().iter().find(|e| e.id == id) }
+pub fn entry(id: &str) -> Option<&'static Entry> {
+    catalog().iter().find(|e| e.id == id)
+}
 
 /// The catalog font a family name belongs to, ignoring case.
 pub fn by_family(family: &str) -> Option<&'static Entry> {
     let family = family.trim();
-    catalog().iter().find(|e| e.family.eq_ignore_ascii_case(family))
+    catalog()
+        .iter()
+        .find(|e| e.family.eq_ignore_ascii_case(family))
 }
 
 /// Whether the trial fonts are listed: `TRIAL_FONTS`, `DELU_TRIAL_FONTS=1`,
 /// or a preview build (platforms/macos/preview.sh's `Delu Pad Preview….app`).
 pub fn trials_shown() -> bool {
     static T: OnceLock<bool> = OnceLock::new();
-    *T.get_or_init(|| TRIAL_FONTS || std::env::var("DELU_TRIAL_FONTS").is_ok_and(|v| v == "1")
-        || std::env::current_exe().is_ok_and(|p| p.to_string_lossy().contains("Delu Pad Preview")))
+    *T.get_or_init(|| {
+        TRIAL_FONTS
+            || std::env::var("DELU_TRIAL_FONTS").is_ok_and(|v| v == "1")
+            || std::env::current_exe()
+                .is_ok_and(|p| p.to_string_lossy().contains("Delu Pad Preview"))
+    })
 }
 
 /// The document fonts 设置 offers, in catalog order.
-pub fn listed() -> impl Iterator<Item = &'static Entry> { catalog().iter().filter(|e| !e.trial || trials_shown()) }
+pub fn listed() -> impl Iterator<Item = &'static Entry> {
+    catalog().iter().filter(|e| !e.trial || trials_shown())
+}
 
 /// The file's bytes are this file: size and SHA-256 match.
-pub fn verified(f: &File, bytes: &[u8]) -> bool { bytes.len() as u64 == f.size && hex(&Sha256::digest(bytes)) == f.sha256 }
+pub fn verified(f: &File, bytes: &[u8]) -> bool {
+    bytes.len() as u64 == f.size && hex(&Sha256::digest(bytes)) == f.sha256
+}
 
-fn hex(b: &[u8]) -> String { b.iter().map(|b| format!("{b:02x}")).collect() }
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|b| format!("{b:02x}")).collect()
+}
 
 /// When a failed fetch may be tried again: 15 s, doubling to an hour.
 #[derive(Default)]
-pub struct Gate { failures: u32, next: Option<Instant> }
+pub struct Gate {
+    failures: u32,
+    next: Option<Instant>,
+}
 impl Gate {
-    pub fn open(&self, now: Instant) -> bool { self.next.is_none_or(|t| now >= t) }
+    pub fn open(&self, now: Instant) -> bool {
+        self.next.is_none_or(|t| now >= t)
+    }
     pub fn failed(&mut self, now: Instant) {
         self.failures += 1;
-        self.next = Some(now + Duration::from_secs(15u64 << (self.failures - 1).min(8)).min(Duration::from_secs(3600)));
+        self.next = Some(
+            now + Duration::from_secs(15u64 << (self.failures - 1).min(8))
+                .min(Duration::from_secs(3600)),
+        );
     }
 }
 
 #[derive(Default)]
-struct Slot { busy: bool, gate: Gate, fonts: Option<Vec<&'static [u8]>>, on_disk: Option<bool> }
+struct Slot {
+    busy: bool,
+    gate: Gate,
+    fonts: Option<Vec<&'static [u8]>>,
+    on_disk: Option<bool>,
+}
 static SLOTS: LazyLock<Mutex<FxHashMap<String, Slot>>> = LazyLock::new(Mutex::default);
 static REGISTERED: LazyLock<Mutex<FxHashSet<String>>> = LazyLock::new(Mutex::default);
 
-fn with<R>(id: &str, f: impl FnOnce(&mut Slot) -> R) -> R { f(SLOTS.lock().unwrap().entry(id.to_string()).or_default()) }
+fn with<R>(id: &str, f: impl FnOnce(&mut Slot) -> R) -> R {
+    f(SLOTS.lock().unwrap().entry(id.to_string()).or_default())
+}
 
 thread_local! {
     /// Set by `init` on the main thread: where a fetch reports back.
@@ -125,24 +174,41 @@ thread_local! {
 }
 
 /// Lets `want` report back to the app (main thread, at launch).
-pub fn init(cx: &gpui::App) { APP.with(|a| *a.borrow_mut() = Some(cx.to_async())); }
+pub fn init(cx: &gpui::App) {
+    APP.with(|a| *a.borrow_mut() = Some(cx.to_async()));
+}
 
 /// Xiaolai compiled in (`embed-xiaolai`).
 fn embedded_xiaolai() -> Option<&'static [u8]> {
     #[cfg(test)]
-    { Some(include_bytes!("../assets/fonts/excalidraw/Xiaolai-Regular.ttf.zlib")) }
+    {
+        Some(include_bytes!(
+            "../assets/fonts/excalidraw/Xiaolai-Regular.ttf.zlib"
+        ))
+    }
     #[cfg(not(test))]
-    { crate::assets::FILES.iter().find(|(p, _)| *p == "fonts/excalidraw/Xiaolai-Regular.ttf.zlib").map(|(_, b)| *b) }
+    {
+        crate::assets::FILES
+            .iter()
+            .find(|(p, _)| *p == "fonts/excalidraw/Xiaolai-Regular.ttf.zlib")
+            .map(|(_, b)| *b)
+    }
 }
 
 fn inflate(z: &[u8]) -> Option<&'static [u8]> {
-    miniz_oxide::inflate::decompress_to_vec_zlib(z).ok().map(|v| &*Box::leak(v.into_boxed_slice()))
+    miniz_oxide::inflate::decompress_to_vec_zlib(z)
+        .ok()
+        .map(|v| &*Box::leak(v.into_boxed_slice()))
 }
 
 /// A font's files (TrueType / OpenType), once it is here.
 pub fn fonts(id: &str) -> Option<Vec<&'static [u8]>> {
-    if let Some(f) = with(id, |s| s.fonts.clone()) { return Some(f); }
-    if id != XIAOLAI { return None; }
+    if let Some(f) = with(id, |s| s.fonts.clone()) {
+        return Some(f);
+    }
+    if id != XIAOLAI {
+        return None;
+    }
     static EMBEDDED: OnceLock<Option<&'static [u8]>> = OnceLock::new();
     let f = (*EMBEDDED.get_or_init(|| embedded_xiaolai().and_then(inflate)))?;
     with(id, |s| s.fonts = Some(vec![f]));
@@ -150,16 +216,26 @@ pub fn fonts(id: &str) -> Option<Vec<&'static [u8]>> {
 }
 
 /// A one-file font's bytes (Xiaolai).
-pub fn font(id: &str) -> Option<&'static [u8]> { fonts(id).and_then(|f| f.first().copied()) }
+pub fn font(id: &str) -> Option<&'static [u8]> {
+    fonts(id).and_then(|f| f.first().copied())
+}
 
 /// Whether a fetch is under way.
-pub fn pending(id: &str) -> bool { with(id, |s| s.busy) }
+pub fn pending(id: &str) -> bool {
+    with(id, |s| s.busy)
+}
 
 /// Whether its verified files are in the cache (checked by size once, then
 /// kept up to date as they arrive or are deleted).
 pub fn on_disk(id: &str) -> bool {
-    if let Some(d) = with(id, |s| s.on_disk) { return d; }
-    let d = entry(id).is_some_and(|e| e.files.iter().all(|f| std::fs::metadata(cache_dir().join(&f.name)).is_ok_and(|m| m.len() == f.size)));
+    if let Some(d) = with(id, |s| s.on_disk) {
+        return d;
+    }
+    let d = entry(id).is_some_and(|e| {
+        e.files
+            .iter()
+            .all(|f| std::fs::metadata(cache_dir().join(&f.name)).is_ok_and(|m| m.len() == f.size))
+    });
     with(id, |s| s.on_disk = Some(d));
     d
 }
@@ -168,11 +244,24 @@ pub fn on_disk(id: &str) -> bool {
 pub fn progress(id: &str) -> f32 {
     let Some(e) = entry(id) else { return 0. };
     let dir = cache_dir();
-    let got: u64 = e.files.iter().map(|f| {
-        std::fs::metadata(dir.join(&f.name)).map(|m| m.len()).ok().filter(|&n| n == f.size)
-            .unwrap_or_else(|| std::fs::metadata(part_path(&dir.join(&f.name))).map_or(0, |m| m.len()))
-    }).sum();
-    if e.size() == 0 { 0. } else { (got as f32 / e.size() as f32).clamp(0., 1.) }
+    let got: u64 = e
+        .files
+        .iter()
+        .map(|f| {
+            std::fs::metadata(dir.join(&f.name))
+                .map(|m| m.len())
+                .ok()
+                .filter(|&n| n == f.size)
+                .unwrap_or_else(|| {
+                    std::fs::metadata(part_path(&dir.join(&f.name))).map_or(0, |m| m.len())
+                })
+        })
+        .sum();
+    if e.size() == 0 {
+        0.
+    } else {
+        (got as f32 / e.size() as f32).clamp(0., 1.)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -189,7 +278,12 @@ pub enum Mode {
 /// A font arrived (`ok`), or could not be had (`error`: a failed fetch;
 /// None: not in the cache, `Mode::Cache`). `n` counts the events.
 #[derive(Clone, Debug)]
-pub struct Changed { pub id: String, pub ok: bool, pub error: Option<String>, pub n: u32 }
+pub struct Changed {
+    pub id: String,
+    pub ok: bool,
+    pub error: Option<String>,
+    pub n: u32,
+}
 impl gpui::Global for Changed {}
 
 /// Set every 250 ms while a font downloads (progress shown).
@@ -199,74 +293,126 @@ impl gpui::Global for Tick {}
 /// Get font `id`'s files unless they are here, on their way, or (`Fetch`) a
 /// recent attempt failed. Main thread only (elsewhere a no-op).
 pub fn want(id: &str, mode: Mode) {
-    if cfg!(target_family = "wasm") || fonts(id).is_some() || entry(id).is_none() { return; }
-    let Some(app) = APP.with(|a| a.borrow().clone()) else { return };
+    if cfg!(target_family = "wasm") || fonts(id).is_some() || entry(id).is_none() {
+        return;
+    }
+    let Some(app) = APP.with(|a| a.borrow().clone()) else {
+        return;
+    };
     let go = with(id, |s| {
-        if s.busy || mode == Mode::Fetch && !s.gate.open(Instant::now()) { return false; }
+        if s.busy || mode == Mode::Fetch && !s.gate.open(Instant::now()) {
+            return false;
+        }
         s.busy = true;
         true
     });
-    if !go { return; }
+    if !go {
+        return;
+    }
     use gpui::AppContext as _;
     let id = id.to_string();
     let fetch = mode != Mode::Cache;
     app.spawn(async move |cx| {
-        let task = { let id = id.clone(); cx.background_spawn(async move { obtain(&id) }) };
+        let task = {
+            let id = id.clone();
+            cx.background_spawn(async move { obtain(&id) })
+        };
         let got = task.await;
         cx.update(|cx| arrived(&id, got, fetch, cx));
-    }).detach();
-    if fetch { tick(&app); }
+    })
+    .detach();
+    if fetch {
+        tick(&app);
+    }
 }
 
 /// Repaints progress (`Tick`) while anything downloads.
 fn tick(app: &gpui::AsyncApp) {
     static TICKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if TICKING.swap(true, std::sync::atomic::Ordering::Relaxed) { return; }
+    if TICKING.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     app.spawn(async move |cx| {
         while SLOTS.lock().unwrap().values().any(|s| s.busy) {
-            cx.background_executor().timer(Duration::from_millis(250)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(250))
+                .await;
             cx.update(|cx| cx.set_global(Tick));
         }
         TICKING.store(false, std::sync::atomic::Ordering::Relaxed);
-    }).detach();
+    })
+    .detach();
 }
 
 /// Back on the main thread: publish the font, or note the failure.
-fn arrived(id: &str, got: Result<Vec<&'static [u8]>, Option<String>>, fetch: bool, cx: &mut gpui::App) {
+fn arrived(
+    id: &str,
+    got: Result<Vec<&'static [u8]>, Option<String>>,
+    fetch: bool,
+    cx: &mut gpui::App,
+) {
     let ok = got.is_ok();
     let error = with(id, |s| {
         s.busy = false;
         match got {
-            Ok(f) => { s.fonts = Some(f); s.on_disk = Some(true); None }
+            Ok(f) => {
+                s.fonts = Some(f);
+                s.on_disk = Some(true);
+                None
+            }
             Err(e) => {
-                if e.is_some() && fetch { s.gate.failed(Instant::now()); }
-                if e.is_none() { s.on_disk = Some(false); }
+                if e.is_some() && fetch {
+                    s.gate.failed(Instant::now());
+                }
+                if e.is_none() {
+                    s.on_disk = Some(false);
+                }
                 e
             }
         }
     });
-    match &error { Some(e) => log::info!("font {id}: {e}"), None if ok => log::info!("font {id} ready"), None => {} }
+    match &error {
+        Some(e) => log::info!("font {id}: {e}"),
+        None if ok => log::info!("font {id} ready"),
+        None => {}
+    }
     if ok {
-        if id == XIAOLAI { delu_doc::board::text_measure::reset_char_width_cache(); }
+        if id == XIAOLAI {
+            delu_doc::board::text_measure::reset_char_width_cache();
+        }
         // Document fonts register now (Xiaolai when a board first needs it).
-        if id != XIAOLAI { register(id, cx.text_system()); }
+        if id != XIAOLAI {
+            register(id, cx.text_system());
+        }
     }
     let n = cx.try_global::<Changed>().map_or(0, |c| c.n) + 1;
-    cx.set_global(Changed { id: id.into(), ok, error, n });
+    cx.set_global(Changed {
+        id: id.into(),
+        ok,
+        error,
+        n,
+    });
     cx.refresh_windows();
 }
 
 /// Adds font `id` to a text system, once; false while it isn't here.
 pub fn register(id: &str, ts: &gpui::TextSystem) -> bool {
-    if REGISTERED.lock().unwrap().contains(id) { return true; }
+    if REGISTERED.lock().unwrap().contains(id) {
+        return true;
+    }
     let Some(f) = fonts(id) else { return false };
-    if let Err(e) = ts.add_fonts(f.into_iter().map(Cow::Borrowed).collect()) { log::warn!("font {id}: {e}"); return false; }
+    if let Err(e) = ts.add_fonts(f.into_iter().map(Cow::Borrowed).collect()) {
+        log::warn!("font {id}: {e}");
+        return false;
+    }
     REGISTERED.lock().unwrap().insert(id.to_string());
     true
 }
 
 /// Whether this run added font `id` to GPUI.
-pub fn registered(id: &str) -> bool { REGISTERED.lock().unwrap().contains(id) }
+pub fn registered(id: &str) -> bool {
+    REGISTERED.lock().unwrap().contains(id)
+}
 
 /// Deletes font `id`'s cached files. GPUI cannot drop a font, so what this
 /// run registered keeps drawing until it quits; a document font is fetched
@@ -275,25 +421,40 @@ pub fn delete(id: &str) -> std::io::Result<()> {
     let Some(e) = entry(id) else { return Ok(()) };
     let dir = cache_dir();
     for f in &e.files {
-        match std::fs::remove_file(dir.join(&f.name)) { Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e), _ => {} }
+        match std::fs::remove_file(dir.join(&f.name)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
     }
-    with(id, |s| { s.on_disk = Some(false); if id != XIAOLAI { s.fonts = None; } });
+    with(id, |s| {
+        s.on_disk = Some(false);
+        if id != XIAOLAI {
+            s.fonts = None;
+        }
+    });
     Ok(())
 }
 
 /// Where the verified files are kept.
 pub fn cache_dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("DELU_FONT_DIR") { return PathBuf::from(d); }
+    if let Some(d) = std::env::var_os("DELU_FONT_DIR") {
+        return PathBuf::from(d);
+    }
     static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    DIR.get_or_init(|| delu_doc::app_dirs::data_dir().join("fonts")).clone()
+    DIR.get_or_init(|| delu_doc::app_dirs::data_dir().join("fonts"))
+        .clone()
 }
 
-fn part_path(path: &Path) -> PathBuf { path.with_extension(format!("{}.part", delu_doc::vfs::process_id())) }
+fn part_path(path: &Path) -> PathBuf {
+    path.with_extension(format!("{}.part", delu_doc::vfs::process_id()))
+}
 
 /// The cached file if it still verifies (else it is deleted).
 pub fn cached(f: &File, path: &Path) -> Option<Vec<u8>> {
     let b = std::fs::read(path).ok()?;
-    if verified(f, &b) { return Some(b); }
+    if verified(f, &b) {
+        return Some(b);
+    }
     let _ = std::fs::remove_file(path);
     None
 }
@@ -310,7 +471,11 @@ fn obtain(id: &str) -> Result<Vec<&'static [u8]>, Option<String>> {
             Some(b) => b,
             None => return Err(None),
         };
-        out.push(if f.zlib { inflate(&b).ok_or_else(|| Some("inflate".to_string()))? } else { &*Box::leak(b.into_boxed_slice()) });
+        out.push(if f.zlib {
+            inflate(&b).ok_or_else(|| Some("inflate".to_string()))?
+        } else {
+            &*Box::leak(b.into_boxed_slice())
+        });
     }
     Ok(out)
 }
@@ -319,8 +484,17 @@ fn obtain(id: &str) -> Result<Vec<&'static [u8]>, Option<String>> {
 mod tests {
     use super::*;
 
-    fn bytes() -> &'static [u8] { b"font bytes" }
-    fn file() -> File { File { name: "a-0123456789ab.ttf".into(), sha256: hex(&Sha256::digest(bytes())), size: bytes().len() as u64, zlib: false } }
+    fn bytes() -> &'static [u8] {
+        b"font bytes"
+    }
+    fn file() -> File {
+        File {
+            name: "a-0123456789ab.ttf".into(),
+            sha256: hex(&Sha256::digest(bytes())),
+            size: bytes().len() as u64,
+            zlib: false,
+        }
+    }
 
     /// Delu Pad fetches no font: the catalog is empty and offers nothing to download.
     #[test]
@@ -328,7 +502,9 @@ mod tests {
         assert!(catalog().is_empty());
         assert!(listed().next().is_none());
         assert!(entry(XIAOLAI).is_none());
-        assert!(parse(r#"{"fonts":[{"id":"a","family":"A","zh":"甲","en":"A","files":[]}]}"#).is_ok());
+        assert!(
+            parse(r#"{"fonts":[{"id":"a","family":"A","zh":"甲","en":"A","files":[]}]}"#).is_ok()
+        );
         assert!(parse(r#"{"fonts":[{"id":"a"}]}"#).is_err());
     }
 
@@ -370,7 +546,9 @@ mod tests {
         assert!(!g.open(t0 + Duration::from_secs(14)) && g.open(t0 + Duration::from_secs(15)));
         g.failed(t0);
         assert!(!g.open(t0 + Duration::from_secs(29)) && g.open(t0 + Duration::from_secs(30)));
-        for _ in 0..20 { g.failed(t0); }
+        for _ in 0..20 {
+            g.failed(t0);
+        }
         assert!(!g.open(t0 + Duration::from_secs(3599)) && g.open(t0 + Duration::from_secs(3600)));
     }
 }

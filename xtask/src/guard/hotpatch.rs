@@ -12,7 +12,16 @@ const DEV_FEATURES: &[&str] = &["dev-keys", "dev-proxy", "dev-seed", "hotpatch",
 
 fn tree(extra: &[&str]) -> Result<String> {
     let mut c = cargo();
-    c.args(["tree", "-p", "delu-pad", "-e", "normal,build", "--prefix", "none"]).args(extra);
+    c.args([
+        "tree",
+        "-p",
+        "delu-pad",
+        "-e",
+        "normal,build",
+        "--prefix",
+        "none",
+    ])
+    .args(extra);
     util::output(&mut c)
 }
 
@@ -23,18 +32,33 @@ pub fn run() -> Result<()> {
     // 1. No dev-only feature is a default feature of the app; gpui's hot-reload only comes through hotpatch.
     let text = util::read("apps/delu-pad/Cargo.toml")?;
     let doc: DocumentMut = text.parse()?;
-    let default: Vec<String> = doc["features"]["default"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+    let default: Vec<String> = doc["features"]["default"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
     for f in DEV_FEATURES {
         if default.iter().any(|d| d == f) {
-            report.bad(format!("apps/delu-pad/Cargo.toml makes the dev-only feature {f} a default feature"));
+            report.bad(format!(
+                "apps/delu-pad/Cargo.toml makes the dev-only feature {f} a default feature"
+            ));
         }
     }
     if default.iter().any(|d| d.contains("hot")) {
         report.bad("apps/delu-pad/Cargo.toml turns hotpatch or hot-reload on by default");
     }
     for (n, line) in text.lines().enumerate() {
-        if line.contains("hot-reload") && !line.starts_with("hotpatch = ") && !line.trim_start().starts_with('#') {
-            report.bad(format!("apps/delu-pad/Cargo.toml:{} enables gpui/hot-reload outside the hotpatch feature", n + 1));
+        if line.contains("hot-reload")
+            && !line.starts_with("hotpatch = ")
+            && !line.trim_start().starts_with('#')
+        {
+            report.bad(format!(
+                "apps/delu-pad/Cargo.toml:{} enables gpui/hot-reload outside the hotpatch feature",
+                n + 1
+            ));
         }
     }
 
@@ -46,9 +70,14 @@ pub fn run() -> Result<()> {
         if !scripted.contains(&ext) || f == "scripts/mac-hot.sh" || f.starts_with("cicd/.dagu/") {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(root.join(&f)) else { continue };
+        let Ok(text) = std::fs::read_to_string(root.join(&f)) else {
+            continue;
+        };
         let uses = text.lines().any(|l| {
-            ["hotpatch", "hot-patch", "hot-reload", "subsecond"].iter().any(|n| l.contains(n)) && !l.contains("guard no-hotpatch")
+            ["hotpatch", "hot-patch", "hot-reload", "subsecond"]
+                .iter()
+                .any(|n| l.contains(n))
+                && !l.contains("guard no-hotpatch")
         });
         if uses {
             report.bad(format!("{f} mentions the hotpatch feature"));
@@ -59,7 +88,10 @@ pub fn run() -> Result<()> {
     if tree(&[])?.lines().any(|l| l.starts_with("subsecond ")) {
         report.bad("subsecond is in the app's default dependency graph");
     }
-    if !tree(&["--features", "hotpatch"])?.lines().any(|l| l.starts_with("subsecond ")) {
+    if !tree(&["--features", "hotpatch"])?
+        .lines()
+        .any(|l| l.starts_with("subsecond "))
+    {
         report.bad("sanity: --features hotpatch has no subsecond (this check is stale)");
     }
     report.finish("ok")

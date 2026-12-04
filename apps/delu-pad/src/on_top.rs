@@ -2,7 +2,10 @@
 //! windows, like a sticky note, until it is turned off or the window closes;
 //! on macOS and Windows alike, the menu only. Not remembered: a window left above
 //! everything is easy to forget, so it is turned on each time.
-#![allow(unsafe_code, reason = "AppKit window level through Objective-C messages")]
+#![allow(
+    unsafe_code,
+    reason = "AppKit window level through Objective-C messages"
+)]
 
 use crate::app::Workspace;
 use gpui::*;
@@ -19,21 +22,35 @@ pub const SUPPORTED: bool = cfg!(any(target_os = "macos", target_os = "windows")
 /// Float `window` above other apps' windows, or put it back among them.
 pub fn set(window: &Window, on: bool) {
     let handle = crate::printing::parent_of(window);
-    if handle == 0 { return }
+    if handle == 0 {
+        return;
+    }
     #[cfg(target_os = "macos")]
     unsafe {
         use objc::runtime::Object;
         use objc::{msg_send, sel, sel_impl};
         let win: *mut Object = msg_send![handle as *mut Object, window];
-        if win.is_null() { return }
+        if win.is_null() {
+            return;
+        }
         // NSFloatingWindowLevel, or back to NSNormalWindowLevel
         let _: () = msg_send![win, setLevel: if on { 3isize } else { 0isize }];
     }
     #[cfg(target_os = "windows")]
     unsafe {
         use windows::Win32::Foundation::HWND;
-        use windows::Win32::UI::WindowsAndMessaging::{HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos};
-        if let Err(e) = SetWindowPos(HWND(handle as *mut std::ffi::c_void), Some(if on { HWND_TOPMOST } else { HWND_NOTOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
+        };
+        if let Err(e) = SetWindowPos(
+            HWND(handle as *mut std::ffi::c_void),
+            Some(if on { HWND_TOPMOST } else { HWND_NOTOPMOST }),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        ) {
             log::warn!("on top: {e}");
         }
     }

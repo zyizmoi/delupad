@@ -30,13 +30,36 @@ fn with_ws<R>(f: impl FnOnce(&mut Workspace, &mut gpui::Context<Workspace>) -> R
 
 fn act(id: &str, action: &str, body: &str) -> String {
     let r = with_ws(|w, cx| match action {
-        "accept" | "dismiss" | "pin" => { w.reader_act(id, Action::parse(action).unwrap_or(Action::Accept), cx); "ok".to_owned() }
-        "undo" => { w.reader_undo(id, cx); "ok".into() }
-        "select" => { w.reader.selected = Some(id.to_owned()); w.reader_refresh(cx); "ok".into() }
-        "reply" => { w.reader_reply(id, body, cx); "ok".into() }
-        "fewer" => { w.reader_fewer(true, cx); "ok".into() }
-        "keep" => { w.reader_fewer(false, cx); "ok".into() }
-        "focus" => { w.reader_set_calm(body == "on", cx); "ok".into() }        other => format!("unknown action: {other}"),
+        "accept" | "dismiss" | "pin" => {
+            w.reader_act(id, Action::parse(action).unwrap_or(Action::Accept), cx);
+            "ok".to_owned()
+        }
+        "undo" => {
+            w.reader_undo(id, cx);
+            "ok".into()
+        }
+        "select" => {
+            w.reader.selected = Some(id.to_owned());
+            w.reader_refresh(cx);
+            "ok".into()
+        }
+        "reply" => {
+            w.reader_reply(id, body, cx);
+            "ok".into()
+        }
+        "fewer" => {
+            w.reader_fewer(true, cx);
+            "ok".into()
+        }
+        "keep" => {
+            w.reader_fewer(false, cx);
+            "ok".into()
+        }
+        "focus" => {
+            w.reader_set_calm(body == "on", cx);
+            "ok".into()
+        }
+        other => format!("unknown action: {other}"),
     });
     r.unwrap_or_else(|| "the app is not ready".into())
 }
@@ -44,24 +67,42 @@ fn act(id: &str, action: &str, body: &str) -> String {
 /// Registers the open window and installs `window.__delu`.
 pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
     let first = HANDLE.with(|h| h.borrow_mut().replace((ws, cx)).is_none());
-    if !first { return }
+    if !first {
+        return;
+    }
     let Some(win) = web_sys::window() else { return };
     let obj = js_sys::Object::new();
-    let set = |name: &str, f: JsValue| { let _ = js_sys::Reflect::set(&obj, &name.into(), &f); };
-    let state = Closure::<dyn Fn() -> String>::new(|| with_ws(|w, cx| w.reader_debug_state(cx).to_string()).unwrap_or_else(|| "{}".into()));
+    let set = |name: &str, f: JsValue| {
+        let _ = js_sys::Reflect::set(&obj, &name.into(), &f);
+    };
+    let state = Closure::<dyn Fn() -> String>::new(|| {
+        with_ws(|w, cx| w.reader_debug_state(cx).to_string()).unwrap_or_else(|| "{}".into())
+    });
     set("state", state.as_ref().clone());
     state.forget();
     // version(): this build's version, with its commit when it knows one (docs/spec/VERSIONING.md, section 3).
     let version = Closure::<dyn Fn() -> String>::new(crate::buildinfo::display);
     set("version", version.as_ref().clone());
     version.forget();
-    let check = Closure::<dyn Fn() -> bool>::new(|| with_ws(|w, cx| w.reader_check_me(cx)).is_some());
+    let check =
+        Closure::<dyn Fn() -> bool>::new(|| with_ws(|w, cx| w.reader_check_me(cx)).is_some());
     set("checkMe", check.as_ref().clone());
     check.forget();
-    let a = Closure::<dyn Fn(JsValue, JsValue, JsValue) -> String>::new(|id: JsValue, action: JsValue, body: JsValue| act(&id.as_string().unwrap_or_default(), &action.as_string().unwrap_or_default(), &body.as_string().unwrap_or_default()));
+    let a = Closure::<dyn Fn(JsValue, JsValue, JsValue) -> String>::new(
+        |id: JsValue, action: JsValue, body: JsValue| {
+            act(
+                &id.as_string().unwrap_or_default(),
+                &action.as_string().unwrap_or_default(),
+                &body.as_string().unwrap_or_default(),
+            )
+        },
+    );
     set("act", a.as_ref().clone());
     a.forget();
-    let open = Closure::<dyn Fn(JsValue) -> bool>::new(|title: JsValue| with_ws(|w, cx| w.reader_debug_open(&title.as_string().unwrap_or_default(), cx)).unwrap_or(false));
+    let open = Closure::<dyn Fn(JsValue) -> bool>::new(|title: JsValue| {
+        with_ws(|w, cx| w.reader_debug_open(&title.as_string().unwrap_or_default(), cx))
+            .unwrap_or(false)
+    });
     set("open", open.as_ref().clone());
     open.forget();
     // usageLog(): one JSON row per model call (task, model, ms, tokens, cost), for the live-AI measurements.
@@ -70,45 +111,90 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
     log.forget();
     // delu_mobile: `mobile()` JSON, `longPress(x, y)`, `highlight(note)`
     let mobile = Closure::<dyn Fn() -> String>::new(|| {
-        let env = HANDLE.with(|h| h.borrow().clone()).map(|(_, cx)| cx.update(|a| crate::delu_mobile::env(a)));
+        let env = HANDLE
+            .with(|h| h.borrow().clone())
+            .map(|(_, cx)| cx.update(|a| crate::delu_mobile::env(a)));
         let e = env.map(|e| serde_json::json!({"layout": format!("{:?}", e.layout), "class": format!("{:?}", e.size_class()), "input": format!("{:?}", e.input.mode()), "hardwareKeyboard": e.input.hardware_keyboard(), "hints": e.input.shortcut_hints(), "size": [e.size.0, e.size.1], "safe": [e.safe.top, e.safe.right, e.safe.bottom, e.safe.left], "keyboard": e.keyboard}));
         serde_json::json!({"env": e}).to_string()
     });
     set("mobile", mobile.as_ref().clone());
     mobile.forget();
     let lp = Closure::<dyn Fn(f64, f64) -> bool>::new(|x: f64, y: f64| {
-        let Some((_, cx)) = HANDLE.with(|h| h.borrow().clone()) else { return false };
+        let Some((_, cx)) = HANDLE.with(|h| h.borrow().clone()) else {
+            return false;
+        };
         cx.update(|a| {
-            let Some(h) = a.windows().into_iter().find_map(|w| w.downcast::<Workspace>()) else { return false };
-            h.update(a, |w, window, cx| w.mobile_long_press(gpui::point(gpui::px(x as f32), gpui::px(y as f32)), window, cx)).unwrap_or(false)
+            let Some(h) = a
+                .windows()
+                .into_iter()
+                .find_map(|w| w.downcast::<Workspace>())
+            else {
+                return false;
+            };
+            h.update(a, |w, window, cx| {
+                w.mobile_long_press(
+                    gpui::point(gpui::px(x as f32), gpui::px(y as f32)),
+                    window,
+                    cx,
+                )
+            })
+            .unwrap_or(false)
         })
     });
     set("longPress", lp.as_ref().clone());
     lp.forget();
     // select(quote): selects the first occurrence in the editor; highlight() and note() press the keys' actions.
-    let sel = Closure::<dyn Fn(JsValue) -> bool>::new(|q: JsValue| with_ws(|w, cx| w.reader_debug_select(&q.as_string().unwrap_or_default(), cx)).unwrap_or(false));
+    let sel = Closure::<dyn Fn(JsValue) -> bool>::new(|q: JsValue| {
+        with_ws(|w, cx| w.reader_debug_select(&q.as_string().unwrap_or_default(), cx))
+            .unwrap_or(false)
+    });
     set("select", sel.as_ref().clone());
     sel.forget();
-    let own = Closure::<dyn Fn(JsValue, JsValue, JsValue) -> String>::new(|what: JsValue, id: JsValue, body: JsValue| {
-        let (what, id, body) = (what.as_string().unwrap_or_default(), id.as_string().unwrap_or_default(), body.as_string().unwrap_or_default());
-        with_ws(|w, cx| { match what.as_str() {
-            "delete" => w.reader_delete(&id, cx),
-            "reattach" => w.reader_reattach(&id, cx),
-            "submit" => { w.reader.note_field.update(cx, |f, cx| f.set_text(&body, cx)); w.reader_note_submit(cx) }
-            _ => return format!("unknown: {what}"),
-        } "ok".to_owned() }).unwrap_or_else(|| "the app is not ready".into())
-    });
+    let own = Closure::<dyn Fn(JsValue, JsValue, JsValue) -> String>::new(
+        |what: JsValue, id: JsValue, body: JsValue| {
+            let (what, id, body) = (
+                what.as_string().unwrap_or_default(),
+                id.as_string().unwrap_or_default(),
+                body.as_string().unwrap_or_default(),
+            );
+            with_ws(|w, cx| {
+                match what.as_str() {
+                    "delete" => w.reader_delete(&id, cx),
+                    "reattach" => w.reader_reattach(&id, cx),
+                    "submit" => {
+                        w.reader
+                            .note_field
+                            .update(cx, |f, cx| f.set_text(&body, cx));
+                        w.reader_note_submit(cx)
+                    }
+                    _ => return format!("unknown: {what}"),
+                }
+                "ok".to_owned()
+            })
+            .unwrap_or_else(|| "the app is not ready".into())
+        },
+    );
     set("own", own.as_ref().clone());
     own.forget();
     // ai(provider, baseUrl, key): one rig call through delu-llm (web proof of the provider layer);
     // resolves to a JSON string with the reply and usage, or the error.
-    let ai = Closure::<dyn Fn(JsValue, JsValue, JsValue) -> js_sys::Promise>::new(|p: JsValue, u: JsValue, k: JsValue| {
-        let (p, u, k) = (p.as_string().unwrap_or_default(), u.as_string().unwrap_or_default(), k.as_string().unwrap_or_default());
-        wasm_bindgen_futures::future_to_promise(async move { Ok(JsValue::from_str(&super::llm::probe(&p, &u, &k).await)) })
-    });
+    let ai = Closure::<dyn Fn(JsValue, JsValue, JsValue) -> js_sys::Promise>::new(
+        |p: JsValue, u: JsValue, k: JsValue| {
+            let (p, u, k) = (
+                p.as_string().unwrap_or_default(),
+                u.as_string().unwrap_or_default(),
+                k.as_string().unwrap_or_default(),
+            );
+            wasm_bindgen_futures::future_to_promise(async move {
+                Ok(JsValue::from_str(&super::llm::probe(&p, &u, &k).await))
+            })
+        },
+    );
     set("ai", ai.as_ref().clone());
     ai.forget();
     let _ = js_sys::Reflect::set(&win, &"__delu".into(), &obj);
     // Focus, blur, visibility and charging events feed the reader's gates.
-    super::env::install_web(|| { with_ws(|w, cx| w.reader_env_changed(cx)); });
+    super::env::install_web(|| {
+        with_ws(|w, cx| w.reader_env_changed(cx));
+    });
 }

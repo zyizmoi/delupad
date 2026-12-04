@@ -1,7 +1,6 @@
 //! The pure part of sync: status text, dates and the list of things that need a look.
 //! No GPUI and no file system, so it is unit-tested on its own and compiles for the web.
 
-
 /// Where the built-in sync is, as the status line tells it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) enum Status {
@@ -45,9 +44,16 @@ impl Status {
         let last = (last_sync > 0 && !matches!(self, Self::Synced(_) | Self::Syncing))
             .then(|| format!(" \u{b7} last synced {}", ago_secs(now, last_sync)));
         let look = (needs_look > 0).then(|| {
-            format!(" \u{b7} {needs_look} {} to look at", if needs_look == 1 { "note" } else { "notes" })
+            format!(
+                " \u{b7} {needs_look} {} to look at",
+                if needs_look == 1 { "note" } else { "notes" }
+            )
         });
-        format!("{base}{}{}", last.unwrap_or_default(), look.unwrap_or_default())
+        format!(
+            "{base}{}{}",
+            last.unwrap_or_default(),
+            look.unwrap_or_default()
+        )
     }
 }
 
@@ -94,9 +100,17 @@ impl Item {
     /// A sentence for the list.
     pub(crate) fn describe(&self) -> String {
         match &self.kind {
-            ItemKind::Callouts => format!("{} was edited on two devices. Both versions are in the note.", self.path),
-            ItemKind::Copy { copy } => format!("{} has another version, kept as {copy}.", self.path),
-            ItemKind::Kept => format!("{} was deleted on one device and edited on another. The edit was kept.", self.path),
+            ItemKind::Callouts => format!(
+                "{} was edited on two devices. Both versions are in the note.",
+                self.path
+            ),
+            ItemKind::Copy { copy } => {
+                format!("{} has another version, kept as {copy}.", self.path)
+            }
+            ItemKind::Kept => format!(
+                "{} was deleted on one device and edited on another. The edit was kept.",
+                self.path
+            ),
         }
     }
 }
@@ -109,7 +123,10 @@ pub(crate) fn notices_from(report: &delu_git::SyncReport) -> Vec<Item> {
         .conflicts
         .iter()
         .filter(|c| c.kind == delu_git::ConflictKind::EditedAndDeleted)
-        .map(|c| Item { path: c.path.clone(), kind: ItemKind::Kept })
+        .map(|c| Item {
+            path: c.path.clone(),
+            kind: ItemKind::Kept,
+        })
         .collect()
 }
 
@@ -139,10 +156,22 @@ mod tests {
         assert_eq!(Status::Off.line(100, 0, 0), "");
         assert_eq!(Status::Syncing.line(100, 0, 0), "syncing\u{2026}");
         assert_eq!(Status::Synced(40).line(220, 40, 0), "synced 3 min ago");
-        assert_eq!(Status::Waiting.line(1000, 700, 0), "changes waiting \u{b7} last synced 5 min ago");
-        assert_eq!(Status::Synced(100).line(100, 100, 2), "synced just now \u{b7} 2 notes to look at");
-        assert_eq!(Status::Failed("Could not reach the sync server.".into()).line(1, 1, 3), "Could not reach the sync server.");
-        assert_eq!(Status::NeedsRemote.line(1, 0, 1), "needs an address \u{b7} 1 note to look at");
+        assert_eq!(
+            Status::Waiting.line(1000, 700, 0),
+            "changes waiting \u{b7} last synced 5 min ago"
+        );
+        assert_eq!(
+            Status::Synced(100).line(100, 100, 2),
+            "synced just now \u{b7} 2 notes to look at"
+        );
+        assert_eq!(
+            Status::Failed("Could not reach the sync server.".into()).line(1, 1, 3),
+            "Could not reach the sync server."
+        );
+        assert_eq!(
+            Status::NeedsRemote.line(1, 0, 1),
+            "needs an address \u{b7} 1 note to look at"
+        );
     }
 
     #[test]
@@ -158,11 +187,25 @@ mod tests {
         use delu_git::{ConflictKind, ConflictNotice, SyncReport};
         let report = SyncReport {
             conflicts: vec![
-                ConflictNotice { path: "a.md".into(), kind: ConflictKind::SameTextEdited, copy: Some("a (conflict).md".into()) },
-                ConflictNotice { path: "b.md".into(), kind: ConflictKind::EditedAndDeleted, copy: None },
+                ConflictNotice {
+                    path: "a.md".into(),
+                    kind: ConflictKind::SameTextEdited,
+                    copy: Some("a (conflict).md".into()),
+                },
+                ConflictNotice {
+                    path: "b.md".into(),
+                    kind: ConflictKind::EditedAndDeleted,
+                    copy: None,
+                },
             ],
             ..SyncReport::default()
         };
-        assert_eq!(notices_from(&report), vec![Item { path: "b.md".into(), kind: ItemKind::Kept }]);
+        assert_eq!(
+            notices_from(&report),
+            vec![Item {
+                path: "b.md".into(),
+                kind: ItemKind::Kept
+            }]
+        );
     }
 }

@@ -32,12 +32,20 @@ pub const FADE: Duration = super::motion::SHORT;
 /// corner, then the same `PAD` it keeps from the side, so it runs only along the straight part of the
 /// edge and never into an arc, even at either end of its travel (as AppKit's `scrollerInsets` and
 /// GPUI Kit's inset pull it in; shadcn's runs flush and the corner clips it). Square: just `PAD`.
-pub fn ends_for(r: f32) -> f32 { if r > 0. { r + PAD } else { PAD } }
+pub fn ends_for(r: f32) -> f32 {
+    if r > 0. { r + PAD } else { PAD }
+}
 
 /// How far the window's own corner curves in from its edges, for a box that runs into it (the page, a
 /// settings page, the folder page lists, a side panel): macOS draws a continuous corner whose curve starts 18
 /// from the corner (measured on macOS 27 with `deskshot`, 2026-11-25); Windows 11 rounds 8.
-pub const WINDOW_R: f32 = if cfg!(target_os = "macos") { 18. } else if cfg!(windows) { 8. } else { 0. };
+pub const WINDOW_R: f32 = if cfg!(target_os = "macos") {
+    18.
+} else if cfg!(windows) {
+    8.
+} else {
+    0.
+};
 
 /// The room the thumb takes in from the box's right edge: `PAD`, then the thumb.
 pub const LANE: f32 = PAD + THUMB;
@@ -48,19 +56,36 @@ pub const GAP: f32 = 4.;
 /// edge, for the content to stay `GAP` clear of the thumb's lane: nothing interactive (a row's hover
 /// or selected fill, a button, a field) under the thumb. A box that has the room already (the
 /// sidebar's 14) needs none.
-pub fn room_for(inset: f32) -> f32 { (LANE + GAP - inset).max(0.) }
+pub fn room_for(inset: f32) -> f32 {
+    (LANE + GAP - inset).max(0.)
+}
 
 /// Makes `room` for the thumb on a box styled `style`: a width set in points grows by it (the lane goes
 /// outside the content, which keeps its own width), and so does a right padding set in points. Says
 /// whether the box's own right padding (none set) should take the room instead.
 pub fn widen(style: &mut StyleRefinement, room: f32) -> bool {
-    if room <= 0. { return false; }
-    let grow = |l: &mut Length| if let Length::Definite(DefiniteLength::Absolute(AbsoluteLength::Pixels(w))) = l { *l = px(f32::from(*w) + room).into(); };
-    if let Some(w) = style.size.width.as_mut() { grow(w); }
-    if let Some(w) = style.min_size.width.as_mut() { grow(w); }
-    if let Some(w) = style.max_size.width.as_mut() { grow(w); }
+    if room <= 0. {
+        return false;
+    }
+    let grow = |l: &mut Length| {
+        if let Length::Definite(DefiniteLength::Absolute(AbsoluteLength::Pixels(w))) = l {
+            *l = px(f32::from(*w) + room).into();
+        }
+    };
+    if let Some(w) = style.size.width.as_mut() {
+        grow(w);
+    }
+    if let Some(w) = style.min_size.width.as_mut() {
+        grow(w);
+    }
+    if let Some(w) = style.max_size.width.as_mut() {
+        grow(w);
+    }
     match style.padding.right.as_mut() {
-        Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(p))) => { *p = px(f32::from(*p) + room); false }
+        Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(p))) => {
+            *p = px(f32::from(*p) + room);
+            false
+        }
         Some(_) => false,
         None => true,
     }
@@ -68,7 +93,8 @@ pub fn widen(style: &mut StyleRefinement, room: f32) -> bool {
 
 /// Paints the thumb: a capsule (`ends_for` keeps it out of the corners), down or across.
 pub fn paint_thumb(window: &mut Window, thumb: Bounds<Pixels>, color: Hsla) {
-    window.paint_quad(fill(thumb, color).corner_radii(thumb.size.width.min(thumb.size.height) / 2.));
+    window
+        .paint_quad(fill(thumb, color).corner_radii(thumb.size.width.min(thumb.size.height) / 2.));
 }
 
 thread_local! {
@@ -90,7 +116,9 @@ pub fn unsettled(f: impl FnOnce()) -> bool {
 }
 
 /// The thumb's colour at `alpha` (shadcn `bg-border`).
-pub fn thumb_color(alpha: f32) -> Hsla { thumb_tone(0., alpha) }
+pub fn thumb_color(alpha: f32) -> Hsla {
+    thumb_tone(0., alpha)
+}
 
 /// The thumb under the pointer: half way from `border` to `ring`.
 pub const HOVER: f32 = 0.5;
@@ -103,10 +131,21 @@ pub const HELD: f32 = 1.;
 pub fn thumb_tone(tone: f32, alpha: f32) -> Hsla {
     // dark: `border` is white at 10%, and mixing toward an opaque `ring` reaches it half way once laid on
     // the surface, so the steps are the foreground at 10% (border), 22% and 35% instead
-    if super::dark() { return super::alpha(color::foreground(), (0.10 + 0.25 * tone.clamp(0., 1.)) * alpha); }
+    if super::dark() {
+        return super::alpha(
+            color::foreground(),
+            (0.10 + 0.25 * tone.clamp(0., 1.)) * alpha,
+        );
+    }
     let (a, b): (Rgba, Rgba) = (color::border().into(), color::ring().into());
     let t = tone.clamp(0., 1.);
-    let c: Hsla = Rgba { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t, a: a.a + (b.a - a.a) * t }.into();
+    let c: Hsla = Rgba {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
+        a: a.a + (b.a - a.a) * t,
+    }
+    .into();
     super::alpha(c, alpha)
 }
 
@@ -117,7 +156,16 @@ pub fn solid_tone(tone: f32, alpha: f32) -> Hsla {
     let c: Rgba = thumb_tone(tone, 1.).into();
     let g: Rgba = color::background().into();
     let mix = |a: f32, b: f32| a * c.a + b * (1. - c.a);
-    super::alpha(Rgba { r: mix(c.r, g.r), g: mix(c.g, g.g), b: mix(c.b, g.b), a: 1. }.into(), alpha)
+    super::alpha(
+        Rgba {
+            r: mix(c.r, g.r),
+            g: mix(c.g, g.g),
+            b: mix(c.b, g.b),
+            a: 1.,
+        }
+        .into(),
+        alpha,
+    )
 }
 
 /// Draws the window again after `wait` (a paint can't ask for the next one: `refresh` is ignored
@@ -128,24 +176,38 @@ fn wake(window: &mut Window, cx: &mut App, wait: Duration) {
     cx.spawn(async move |cx| {
         cx.background_executor().timer(wait).await;
         let _ = handle.update(cx, |_, window, cx| redraw(view, window, cx));
-    }).detach();
+    })
+    .detach();
 }
 
 /// Draws the window again with `view`, a thumb's, drawn afresh (`wake`).
-fn redraw(view: EntityId, window: &mut Window, cx: &mut App) { cx.notify(view); window.refresh(); }
+fn redraw(view: EntityId, window: &mut Window, cx: &mut App) {
+    cx.notify(view);
+    window.refresh();
+}
 
 /// The thumb's tone easing to its target over `FADE` (`step` each paint).
 #[derive(Default)]
-pub struct Tone { at: Cell<Option<(f32, Instant)>> }
+pub struct Tone {
+    at: Cell<Option<(f32, Instant)>>,
+}
 
 impl Tone {
     pub fn step(&self, target: f32, window: &mut Window, cx: &mut App) -> f32 {
         let now = Instant::now();
         let (v, t) = self.at.get().unwrap_or((target, now));
         let d = now.duration_since(t).as_secs_f32() / FADE.as_secs_f32();
-        let v = if target > v { (v + d).min(target) } else if target < v { (v - d).max(target) } else { v };
+        let v = if target > v {
+            (v + d).min(target)
+        } else if target < v {
+            (v - d).max(target)
+        } else {
+            v
+        };
         self.at.set(Some((v, now)));
-        if v != target { wake(window, cx, Duration::from_millis(16)); }
+        if v != target {
+            wake(window, cx, Duration::from_millis(16));
+        }
         v
     }
 }
@@ -172,22 +234,48 @@ impl Fade {
             None => self.moved.set(Some((offset, None))),
             _ => self.moved.set(Some((offset, Some(now)))),
         }
-        let scrolled = self.moved.get().is_some_and(|(_, t)| t.is_some_and(|t| now.duration_since(t) < HIDE));
-        if active || scrolled { self.seen.set(Some(now)); }
-        let lingering = self.seen.get().is_some_and(|t| now.duration_since(t) < HIDE);
-        let target = if active || scrolled || lingering { 1. } else { 0. };
+        let scrolled = self
+            .moved
+            .get()
+            .is_some_and(|(_, t)| t.is_some_and(|t| now.duration_since(t) < HIDE));
+        if active || scrolled {
+            self.seen.set(Some(now));
+        }
+        let lingering = self
+            .seen
+            .get()
+            .is_some_and(|t| now.duration_since(t) < HIDE);
+        let target = if active || scrolled || lingering {
+            1.
+        } else {
+            0.
+        };
         let (a, t) = self.at.get().unwrap_or((0., now));
         let step = now.duration_since(t).as_secs_f32() / FADE.as_secs_f32();
         // at the target it stays: stepping down from 1 while shown dimmed it every frame, then the next
         // frame brought it back (the flicker over a resting pointer)
-        let a = if target > a { (a + step).min(1.) } else if target < a { (a - step).max(0.) } else { a };
+        let a = if target > a {
+            (a + step).min(1.)
+        } else if target < a {
+            (a - step).max(0.)
+        } else {
+            a
+        };
         self.at.set(Some((a, now)));
         // A paint can't ask for the next one (`refresh` is ignored while drawing): a timer does, a
         // frame on while it fades, or when the hold runs out.
-        let wait = if a != target { Some(Duration::from_millis(16)) }
-            else if lingering && !active { self.seen.get().map(|t| HIDE.saturating_sub(now.duration_since(t)) + Duration::from_millis(1)) }
-            else { None };
-        if let Some(wait) = wait { wake(window, cx, wait); }
+        let wait = if a != target {
+            Some(Duration::from_millis(16))
+        } else if lingering && !active {
+            self.seen
+                .get()
+                .map(|t| HIDE.saturating_sub(now.duration_since(t)) + Duration::from_millis(1))
+        } else {
+            None
+        };
+        if let Some(wait) = wait {
+            wake(window, cx, wait);
+        }
         a
     }
 }
@@ -196,22 +284,49 @@ impl Fade {
 /// own, not a `ScrollHandle`): `ScrollBar`'s fade, tone and colour for it, so it shows, darkens under
 /// the pointer and darkest while held as every other thumb does.
 #[derive(Default)]
-pub struct Thumb { fade: Fade, tone: Tone, on: Cell<bool> }
+pub struct Thumb {
+    fade: Fade,
+    tone: Tone,
+    on: Cell<bool>,
+}
 
 impl Thumb {
     /// Paints the thumb at `thumb`, its band `zone` (the `BAR` that takes the press) lit under the
     /// pointer; `active`: the pointer is over the box or a thumb is held; `held`: this one is;
     /// `offset`: the scroll position along its way.
-    pub fn paint(self: &std::rc::Rc<Self>, thumb: Bounds<Pixels>, zone: Bounds<Pixels>, active: bool, held: bool, offset: f32, window: &mut Window, cx: &mut App) {
+    pub fn paint(
+        self: &std::rc::Rc<Self>,
+        thumb: Bounds<Pixels>,
+        zone: Bounds<Pixels>,
+        active: bool,
+        held: bool,
+        offset: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let on = zone.contains(&window.mouse_position());
         self.on.set(on);
         let a = self.fade.step(active || held, offset, window, cx);
-        let tone = self.tone.step(if held { HELD } else if on { HOVER } else { 0. }, window, cx);
-        if a > 0. { paint_thumb(window, thumb, thumb_tone(tone, a)); }
+        let tone = self.tone.step(
+            if held {
+                HELD
+            } else if on {
+                HOVER
+            } else {
+                0.
+            },
+            window,
+            cx,
+        );
+        if a > 0. {
+            paint_thumb(window, thumb, thumb_tone(tone, a));
+        }
         let (me, view) = (self.clone(), window.current_view());
         // onto or off the thumb: its tone moves
         window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
-            if phase == DispatchPhase::Bubble && zone.contains(&ev.position) != me.on.get() { redraw(view, window, cx); }
+            if phase == DispatchPhase::Bubble && zone.contains(&ev.position) != me.on.get() {
+                redraw(view, window, cx);
+            }
         });
     }
 }
@@ -243,14 +358,21 @@ pub struct ScrollBar {
 impl ScrollBar {
     /// A scrollbar in a box that fills a surface rounded `r` (0 for a square box): flush to the side, its
     /// ends clear of the corners (`ends_for`).
-    pub fn rounded(r: f32) -> Self { Self::corners(r, r) }
+    pub fn rounded(r: f32) -> Self {
+        Self::corners(r, r)
+    }
     /// A scrollbar whose box's top right corner is rounded `top` and its bottom right `bottom` (a box
     /// that runs down to the window's corner: `WINDOW_R`).
-    pub fn corners(top: f32, bottom: f32) -> Self { let s = Self::default(); s.radius.set((top, bottom)); s }
+    pub fn corners(top: f32, bottom: f32) -> Self {
+        let s = Self::default();
+        s.radius.set((top, bottom));
+        s
+    }
 
     /// The scrollbar of popover `id`'s box: it opens with the room it needed when last open.
     pub fn remembered(self, id: &ElementId) -> Self {
-        self.wide.set(ROOMY.with(|m| m.borrow().get(id).copied().unwrap_or(false)));
+        self.wide
+            .set(ROOMY.with(|m| m.borrow().get(id).copied().unwrap_or(false)));
         *self.memo.borrow_mut() = Some(id.clone());
         self
     }
@@ -259,21 +381,29 @@ impl ScrollBar {
     /// its content stays clear of the thumb (`room_for`): only while it overflows, and then whether
     /// the thumb shows or not, so nothing moves as it fades in and out (`scrollbar-gutter: stable`
     /// with `overflow: auto`, as a classic scrollbar takes its room).
-    pub fn room(&self, inset: f32) -> f32 { if self.wide.get() { room_for(inset) } else { 0. } }
+    pub fn room(&self, inset: f32) -> f32 {
+        if self.wide.get() { room_for(inset) } else { 0. }
+    }
 
     /// The box `el`, given its `room` (`widen`): last in the box's styling, after its own padding and width.
     pub fn make_room<E: Styled>(&self, mut el: E, inset: f32) -> E {
         let room = self.room(inset);
-        if widen(el.style(), room) { el = el.pr(px(room)); }
+        if widen(el.style(), room) {
+            el = el.pr(px(room));
+        }
         el
     }
 
     /// Notes whether the box overflows; a change has it laid out again (`room`), the popover around
     /// it skipping this frame (`unsettled`).
     fn overflows(&self, yes: bool, window: &mut Window) {
-        if self.wide.get() == yes { return; }
+        if self.wide.get() == yes {
+            return;
+        }
         self.wide.set(yes);
-        if let Some(id) = self.memo.borrow().clone() { ROOMY.with(|m| m.borrow_mut().insert(id, yes)); }
+        if let Some(id) = self.memo.borrow().clone() {
+            ROOMY.with(|m| m.borrow_mut().insert(id, yes));
+        }
         UNSETTLED.with(|u| u.set(true));
         window.request_animation_frame();
     }
@@ -291,18 +421,39 @@ impl ScrollBar {
                 let view = area.size.height;
                 let content = view + list.max_offset().y;
                 sb.overflows(content > view + px(1.), window);
-                if content <= view + px(1.) { return None; }
+                if content <= view + px(1.) {
+                    return None;
+                }
                 let track = (view - ends - ends_b).max(px(1.));
-                let h = match sb.grab.get() { Some((_, _, h)) => h, None => (track * (view / content)).max(px(MIN)).min(track) };
+                let h = match sb.grab.get() {
+                    Some((_, _, h)) => h,
+                    None => (track * (view / content)).max(px(MIN)).min(track),
+                };
                 let content = sb.grab.get().map_or(content, |(_, c, _)| c);
                 let offset = -list.offset().y;
-                let top = area.top() + ends + (track - h) * (offset / (content - view)).clamp(0., 1.);
-                let zone = Bounds::new(point(area.right() - px(BAR), area.top()), size(px(BAR), view));
-                Some((area, top, h, track, inset, content, offset, window.insert_hitbox(zone, HitboxBehavior::BlockMouseExceptScroll)))
+                let top =
+                    area.top() + ends + (track - h) * (offset / (content - view)).clamp(0., 1.);
+                let zone = Bounds::new(
+                    point(area.right() - px(BAR), area.top()),
+                    size(px(BAR), view),
+                );
+                Some((
+                    area,
+                    top,
+                    h,
+                    track,
+                    inset,
+                    content,
+                    offset,
+                    window.insert_hitbox(zone, HitboxBehavior::BlockMouseExceptScroll),
+                ))
             },
             move |_, state, window, cx| {
                 let sb = sb2;
-                let Some((area, top, h, track, inset, content, offset, hitbox)) = state else { sb.grab.set(None); return };
+                let Some((area, top, h, track, inset, content, offset, hitbox)) = state else {
+                    sb.grab.set(None);
+                    return;
+                };
                 let view = window.current_view();
                 window.set_cursor_style(CursorStyle::Arrow, &hitbox);
                 let held = sb.grab.get().is_some();
@@ -312,22 +463,53 @@ impl ScrollBar {
                 let on_thumb = hitbox.is_hovered(window) && mouse.y >= top && mouse.y <= top + h;
                 sb.on_thumb.set(on_thumb);
                 let a = sb.fade.step(over || held, f32::from(offset), window, cx);
-                let tone = sb.tone.step(if held { HELD } else if on_thumb { HOVER } else { 0. }, window, cx);
+                let tone = sb.tone.step(
+                    if held {
+                        HELD
+                    } else if on_thumb {
+                        HOVER
+                    } else {
+                        0.
+                    },
+                    window,
+                    cx,
+                );
                 if a > 0. {
-                    let thumb = Bounds::new(point(area.right() - inset - px(THUMB), top), size(px(THUMB), h));
-                    paint_thumb(window, thumb, if sb.solid.get() { solid_tone(tone, a) } else { thumb_tone(tone, a) });
+                    let thumb = Bounds::new(
+                        point(area.right() - inset - px(THUMB), top),
+                        size(px(THUMB), h),
+                    );
+                    paint_thumb(
+                        window,
+                        thumb,
+                        if sb.solid.get() {
+                            solid_tone(tone, a)
+                        } else {
+                            thumb_tone(tone, a)
+                        },
+                    );
                 }
                 window.on_mouse_event({
                     let (sb, hitbox, list) = (sb.clone(), hitbox.clone(), list2.clone());
                     move |ev: &MouseDownEvent, phase, window, cx| {
-                        if phase != DispatchPhase::Bubble || ev.button != MouseButton::Left || !hitbox.is_hovered(window) { return; }
+                        if phase != DispatchPhase::Bubble
+                            || ev.button != MouseButton::Left
+                            || !hitbox.is_hovered(window)
+                        {
+                            return;
+                        }
                         // On the thumb: hold it where it was taken; on the bar: the thumb jumps to centre
                         // there at once (the press, not the first move after it), then follows the pointer.
                         let on = ev.position.y >= top && ev.position.y <= top + h;
                         let dy = if on { ev.position.y - top } else { h / 2. };
                         if !on {
                             let travel = (track - h).max(px(1.));
-                            let f = ((ev.position.y - dy - area.top() - px(ends_for(sb.radius.get().0))) / travel).clamp(0., 1.);
+                            let f = ((ev.position.y
+                                - dy
+                                - area.top()
+                                - px(ends_for(sb.radius.get().0)))
+                                / travel)
+                                .clamp(0., 1.);
                             list.set_offset(point(list.offset().x, -list.max_offset().y * f));
                         }
                         sb.grab.set(Some((dy, content, h)));
@@ -338,21 +520,40 @@ impl ScrollBar {
                 window.on_mouse_event({
                     let (sb, list) = (sb.clone(), list2.clone());
                     move |ev: &MouseMoveEvent, phase, window, cx| {
-                        if phase != DispatchPhase::Bubble { return; }
+                        if phase != DispatchPhase::Bubble {
+                            return;
+                        }
                         match sb.grab.get() {
                             Some((dy, _, h)) if ev.pressed_button == Some(MouseButton::Left) => {
                                 let travel = (track - h).max(px(1.));
-                                let f = ((ev.position.y - dy - area.top() - px(ends_for(sb.radius.get().0))) / travel).clamp(0., 1.);
+                                let f = ((ev.position.y
+                                    - dy
+                                    - area.top()
+                                    - px(ends_for(sb.radius.get().0)))
+                                    / travel)
+                                    .clamp(0., 1.);
                                 // At the end, the real bottom: rows there may not be measured yet.
                                 list.set_offset(point(list.offset().x, -list.max_offset().y * f));
                                 redraw(view, window, cx);
                             }
                             // The button went up somewhere we didn't see.
-                            Some(_) => { sb.grab.set(None); redraw(view, window, cx); }
+                            Some(_) => {
+                                sb.grab.set(None);
+                                redraw(view, window, cx);
+                            }
                             // Entering or leaving the box shows or hides the thumb.
-                            None if area.contains(&ev.position) != sb.over.get() => redraw(view, window, cx),
+                            None if area.contains(&ev.position) != sb.over.get() => {
+                                redraw(view, window, cx)
+                            }
                             // onto or off the thumb: its tone moves
-                            None if (ev.position.x >= area.right() - px(BAR) && ev.position.x <= area.right() && ev.position.y >= top && ev.position.y <= top + h) != sb.on_thumb.get() => redraw(view, window, cx),
+                            None if (ev.position.x >= area.right() - px(BAR)
+                                && ev.position.x <= area.right()
+                                && ev.position.y >= top
+                                && ev.position.y <= top + h)
+                                != sb.on_thumb.get() =>
+                            {
+                                redraw(view, window, cx)
+                            }
                             None => {}
                         }
                     }
@@ -360,7 +561,12 @@ impl ScrollBar {
                 window.on_mouse_event({
                     let sb = sb.clone();
                     move |ev: &MouseUpEvent, phase, window, cx| {
-                        if phase == DispatchPhase::Bubble && ev.button == MouseButton::Left && sb.grab.take().is_some() { redraw(view, window, cx); }
+                        if phase == DispatchPhase::Bubble
+                            && ev.button == MouseButton::Left
+                            && sb.grab.take().is_some()
+                        {
+                            redraw(view, window, cx);
+                        }
                     }
                 });
             },
@@ -382,7 +588,9 @@ thread_local! {
     static BARS: std::cell::RefCell<std::collections::HashMap<&'static str, std::rc::Rc<ScrollBar>>> = Default::default();
 }
 
-fn keyed(key: &'static str, r: f32) -> std::rc::Rc<ScrollBar> { keyed_corners(key, r, r) }
+fn keyed(key: &'static str, r: f32) -> std::rc::Rc<ScrollBar> {
+    keyed_corners(key, r, r)
+}
 fn keyed_corners(key: &'static str, top: f32, bottom: f32) -> std::rc::Rc<ScrollBar> {
     let b = BARS.with(|m| m.borrow_mut().entry(key).or_default().clone());
     b.radius.set((top, bottom));
@@ -390,26 +598,48 @@ fn keyed_corners(key: &'static str, top: f32, bottom: f32) -> std::rc::Rc<Scroll
 }
 
 /// `bar` for a box whose top right corner is rounded `top` and bottom right `bottom` (`ScrollBar::corners`).
-pub fn bar_corners(key: &'static str, handle: &ScrollHandle, top: f32, bottom: f32) -> impl IntoElement + use<> { keyed_corners(key, top, bottom).render(handle) }
+pub fn bar_corners(
+    key: &'static str,
+    handle: &ScrollHandle,
+    top: f32,
+    bottom: f32,
+) -> impl IntoElement + use<> {
+    keyed_corners(key, top, bottom).render(handle)
+}
 
 /// The scrollbar of the box `handle` tracks, kept under `key`, in a surface rounded `r` (0: square):
 /// the box's last child (it paints over the box wherever the box is). Its room comes from `room`.
-pub fn bar(key: &'static str, handle: &ScrollHandle, r: f32) -> impl IntoElement + use<> { keyed(key, r).render(handle) }
+pub fn bar(key: &'static str, handle: &ScrollHandle, r: f32) -> impl IntoElement + use<> {
+    keyed(key, r).render(handle)
+}
 
 /// The right padding `key`'s box adds while it overflows, beyond the `inset` its content keeps from
 /// the right edge (`ScrollBar::room`).
-pub fn room(key: &'static str, inset: f32) -> Pixels { px(of(key).room(inset)) }
+pub fn room(key: &'static str, inset: f32) -> Pixels {
+    px(of(key).room(inset))
+}
 
 /// `key`'s box `el`, given its room (`ScrollBar::make_room`); `inset` as `room` takes it.
-pub fn make_room<E: Styled>(el: E, key: &'static str, inset: f32) -> E { of(key).make_room(el, inset) }
+pub fn make_room<E: Styled>(el: E, key: &'static str, inset: f32) -> E {
+    of(key).make_room(el, inset)
+}
 
 /// `key`'s scrollbar, as `bar` keeps it.
 /// `key`'s scrollbar lies over a picture, not a surface (`solid_tone`).
-pub fn solid(key: &'static str) { of(key).solid.set(true); }
+pub fn solid(key: &'static str) {
+    of(key).solid.set(true);
+}
 
-fn of(key: &'static str) -> std::rc::Rc<ScrollBar> { BARS.with(|m| m.borrow_mut().entry(key).or_default().clone()) }
+fn of(key: &'static str) -> std::rc::Rc<ScrollBar> {
+    BARS.with(|m| m.borrow_mut().entry(key).or_default().clone())
+}
 
 /// A scroll handle kept under `key`, for a box with none of its own to `track_scroll` and give `bar`.
 pub fn handle(key: &'static str) -> ScrollHandle {
-    HANDLES.with(|m| m.borrow_mut().entry(key).or_insert_with(ScrollHandle::new).clone())
+    HANDLES.with(|m| {
+        m.borrow_mut()
+            .entry(key)
+            .or_insert_with(ScrollHandle::new)
+            .clone()
+    })
 }

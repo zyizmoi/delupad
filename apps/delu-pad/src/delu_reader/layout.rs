@@ -37,7 +37,10 @@ mod tests {
 
     #[test]
     fn colliding_cards_are_pushed_down() {
-        assert_eq!(stack(&[w(0., 50.), w(20., 50.), w(30., 10.)], 8.), vec![0., 58., 116.]);
+        assert_eq!(
+            stack(&[w(0., 50.), w(20., 50.), w(30., 10.)], 8.),
+            vec![0., 58., 116.]
+        );
     }
 
     /// The seed essay in a 1000 px window: a paragraph is about 140 px tall with 20 px between,

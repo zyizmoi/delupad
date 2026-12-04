@@ -19,7 +19,9 @@ pub(crate) fn scan(root: &Path) -> Vec<Item> {
 }
 
 fn walk(root: &Path, dir: &Path, out: &mut Vec<Item>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         if name.starts_with('.') {
@@ -31,19 +33,29 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<Item>) {
             walk(root, &path, out);
             continue;
         }
-        let Ok(rel) = path.strip_prefix(root) else { continue };
+        let Ok(rel) = path.strip_prefix(root) else {
+            continue;
+        };
         let rel = rel.to_string_lossy().replace('\\', "/");
         if let Some(c) = detect_conflict_copy(&rel) {
             // A copy whose original is gone is just a note now.
             if root.join(&c.original).exists() {
-                out.push(Item { path: c.original, kind: ItemKind::Copy { copy: rel } });
+                out.push(Item {
+                    path: c.original,
+                    kind: ItemKind::Copy { copy: rel },
+                });
             }
             continue;
         }
-        if name.ends_with(".md") && meta.len() <= MAX_NOTE_BYTES
-            && std::fs::read_to_string(&path).is_ok_and(|t| !delu_sync::find_conflicts(&t).is_empty())
+        if name.ends_with(".md")
+            && meta.len() <= MAX_NOTE_BYTES
+            && std::fs::read_to_string(&path)
+                .is_ok_and(|t| !delu_sync::find_conflicts(&t).is_empty())
         {
-            out.push(Item { path: rel, kind: ItemKind::Callouts });
+            out.push(Item {
+                path: rel,
+                kind: ItemKind::Callouts,
+            });
         }
     }
 }
@@ -59,14 +71,26 @@ mod tests {
         std::fs::create_dir_all(d.join(".git")).unwrap();
         let merged = delu_sync::merge_markdown("One.\n", "Ours.\n", "Theirs.\n").text;
         std::fs::write(d.join("Essays/Plan.md"), merged).unwrap();
-        std::fs::write(d.join("Essays/Plan (conflict 2026-12-04 laptop).md"), "Theirs.\n").unwrap();
+        std::fs::write(
+            d.join("Essays/Plan (conflict 2026-12-04 laptop).md"),
+            "Theirs.\n",
+        )
+        .unwrap();
         std::fs::write(d.join("Essays/Fine.md"), "# Fine\n\n> quote\n").unwrap();
         std::fs::write(d.join("Essays/Orphan (conflict 2026-12-04 laptop).md"), "x").unwrap();
         std::fs::write(d.join(".git/x.md"), "> [!conflict] x\n").unwrap();
         let items = scan(&d);
         assert_eq!(items.len(), 2, "{items:?}");
-        assert!(items.contains(&Item { path: "Essays/Plan.md".into(), kind: ItemKind::Callouts }));
-        assert!(items.contains(&Item { path: "Essays/Plan.md".into(), kind: ItemKind::Copy { copy: "Essays/Plan (conflict 2026-12-04 laptop).md".into() } }));
+        assert!(items.contains(&Item {
+            path: "Essays/Plan.md".into(),
+            kind: ItemKind::Callouts
+        }));
+        assert!(items.contains(&Item {
+            path: "Essays/Plan.md".into(),
+            kind: ItemKind::Copy {
+                copy: "Essays/Plan (conflict 2026-12-04 laptop).md".into()
+            }
+        }));
         let _ = std::fs::remove_dir_all(d);
     }
 }

@@ -20,7 +20,16 @@ pub(crate) enum Filter {
 }
 
 impl Filter {
-    pub(crate) const ALL: [Filter; 8] = [Self::Links, Self::Similar, Self::SameQuestion, Self::Cites, Self::Tags, Self::Backs, Self::Expands, Self::Pulls];
+    pub(crate) const ALL: [Filter; 8] = [
+        Self::Links,
+        Self::Similar,
+        Self::SameQuestion,
+        Self::Cites,
+        Self::Tags,
+        Self::Backs,
+        Self::Expands,
+        Self::Pulls,
+    ];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
@@ -118,18 +127,28 @@ impl Camera {
     pub(crate) const MAX: f32 = 40.;
 
     pub(crate) fn to_screen(self, p: [f32; 2], size: [f32; 2]) -> [f32; 2] {
-        [(p[0] - self.x) * self.zoom + size[0] / 2., (p[1] - self.y) * self.zoom + size[1] / 2.]
+        [
+            (p[0] - self.x) * self.zoom + size[0] / 2.,
+            (p[1] - self.y) * self.zoom + size[1] / 2.,
+        ]
     }
 
     pub(crate) fn to_world(self, s: [f32; 2], size: [f32; 2]) -> [f32; 2] {
-        [(s[0] - size[0] / 2.) / self.zoom + self.x, (s[1] - size[1] / 2.) / self.zoom + self.y]
+        [
+            (s[0] - size[0] / 2.) / self.zoom + self.x,
+            (s[1] - size[1] / 2.) / self.zoom + self.y,
+        ]
     }
 
     /// Zooms by f about the screen point at, which stays where it is.
     pub(crate) fn zoom_at(self, f: f32, at: [f32; 2], size: [f32; 2]) -> Self {
         let z = (self.zoom * f).clamp(Self::MIN, Self::MAX);
         let w = self.to_world(at, size);
-        Self { x: w[0] - (at[0] - size[0] / 2.) / z, y: w[1] - (at[1] - size[1] / 2.) / z, zoom: z }
+        Self {
+            x: w[0] - (at[0] - size[0] / 2.) / z,
+            y: w[1] - (at[1] - size[1] / 2.) / z,
+            zoom: z,
+        }
     }
 }
 
@@ -149,7 +168,12 @@ pub(crate) struct Scene {
 
 impl Scene {
     /// Builds the scene from the graph data, the layout and the areas. Notes with no position yet sit at the origin.
-    pub(crate) fn build(data: &GraphData, positions: &[(NoteKey, Point)], areas: &[AreaView], area_of: impl Fn(&NoteKey) -> Option<u32>) -> Self {
+    pub(crate) fn build(
+        data: &GraphData,
+        positions: &[(NoteKey, Point)],
+        areas: &[AreaView],
+        area_of: impl Fn(&NoteKey) -> Option<u32>,
+    ) -> Self {
         let pos: HashMap<&NoteKey, Point> = positions.iter().map(|(k, p)| (k, *p)).collect();
         let mut s = Self::default();
         let mut node_ix: HashMap<usize, u32> = HashMap::new();
@@ -157,26 +181,42 @@ impl Scene {
             let ix = s.nodes.len() as u32;
             node_ix.insert(id.index(), ix);
             s.by_path.insert(n.key.as_str().to_owned(), ix);
-            s.nodes.push(SNode { key: n.key.clone(), title: n.title.clone(), p: pos.get(&n.key).copied().unwrap_or([0., 0.]), deg: 0, area: area_of(&n.key), loose: true });
+            s.nodes.push(SNode {
+                key: n.key.clone(),
+                title: n.title.clone(),
+                p: pos.get(&n.key).copied().unwrap_or([0., 0.]),
+                deg: 0,
+                area: area_of(&n.key),
+                loose: true,
+            });
         }
         let mut pair: HashMap<(u32, u32), usize> = HashMap::new();
         for e in data.edges() {
             if !e.status.is_visible() && e.status != Status::Proposed {
                 continue;
             }
-            let (Some(&a), Some(&b)) = (node_ix.get(&e.from.index()), node_ix.get(&e.to.index())) else { continue };
+            let (Some(&a), Some(&b)) = (node_ix.get(&e.from.index()), node_ix.get(&e.to.index()))
+            else {
+                continue;
+            };
             if a == b {
                 continue;
             }
             s.connections += 1;
             let key = (a.min(b), a.max(b));
             let at = *pair.entry(key).or_insert_with(|| {
-                s.edges.push(SEdge { a: key.0, b: key.1, rels: Vec::new(), mask: 0 });
+                s.edges.push(SEdge {
+                    a: key.0,
+                    b: key.1,
+                    rels: Vec::new(),
+                    mask: 0,
+                });
                 s.edges.len() - 1
             });
             let edge = &mut s.edges[at];
             edge.mask |= Filter::of(e.ty).bit();
-            edge.rels.push((e.ty, e.id.clone(), e.status == Status::Proposed));
+            edge.rels
+                .push((e.ty, e.id.clone(), e.status == Status::Proposed));
         }
         s.adj = vec![Vec::new(); s.nodes.len()];
         for (i, e) in s.edges.iter_mut().enumerate() {
@@ -188,7 +228,9 @@ impl Scene {
             n.deg = s.adj[i].len().min(u16::MAX as usize) as u16;
             n.loose = n.deg == 0;
         }
-        s.loose = (0..s.nodes.len() as u32).filter(|i| s.nodes[*i as usize].loose).collect();
+        s.loose = (0..s.nodes.len() as u32)
+            .filter(|i| s.nodes[*i as usize].loose)
+            .collect();
         let mut sums: HashMap<u32, ([f32; 2], usize)> = HashMap::new();
         for n in &s.nodes {
             if let Some(a) = n.area {
@@ -201,11 +243,33 @@ impl Scene {
         for av in areas {
             if let Some((sum, cnt)) = sums.get(&av.id.0) {
                 let c = [sum[0] / *cnt as f32, sum[1] / *cnt as f32];
-                let r = s.nodes.iter().filter(|n| n.area == Some(av.id.0)).map(|n| ((n.p[0] - c[0]).powi(2) + (n.p[1] - c[1]).powi(2)).sqrt()).fold(10., f32::max);
-                s.areas.push(SArea { id: av.id.0, label: av.label.clone(), keywords: av.keywords.clone(), size: av.size, c, r });
+                let r = s
+                    .nodes
+                    .iter()
+                    .filter(|n| n.area == Some(av.id.0))
+                    .map(|n| ((n.p[0] - c[0]).powi(2) + (n.p[1] - c[1]).powi(2)).sqrt())
+                    .fold(10., f32::max);
+                s.areas.push(SArea {
+                    id: av.id.0,
+                    label: av.label.clone(),
+                    keywords: av.keywords.clone(),
+                    size: av.size,
+                    c,
+                    r,
+                });
             }
         }
-        s.bounds = s.nodes.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, n| [b[0].min(n.p[0]), b[1].min(n.p[1]), b[2].max(n.p[0]), b[3].max(n.p[1])]);
+        s.bounds = s
+            .nodes
+            .iter()
+            .fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, n| {
+                [
+                    b[0].min(n.p[0]),
+                    b[1].min(n.p[1]),
+                    b[2].max(n.p[0]),
+                    b[3].max(n.p[1]),
+                ]
+            });
         if s.nodes.is_empty() {
             s.bounds = [0.; 4];
         }
@@ -216,14 +280,24 @@ impl Scene {
     pub(crate) fn fit(&self, size: [f32; 2], margin: f32) -> Camera {
         let w = (self.bounds[2] - self.bounds[0]).max(1.);
         let h = (self.bounds[3] - self.bounds[1]).max(1.);
-        let z = ((size[0] - 2. * margin).max(10.) / w).min((size[1] - 2. * margin).max(10.) / h).clamp(Camera::MIN, 6.);
-        Camera { x: (self.bounds[0] + self.bounds[2]) / 2., y: (self.bounds[1] + self.bounds[3]) / 2., zoom: z }
+        let z = ((size[0] - 2. * margin).max(10.) / w)
+            .min((size[1] - 2. * margin).max(10.) / h)
+            .clamp(Camera::MIN, 6.);
+        Camera {
+            x: (self.bounds[0] + self.bounds[2]) / 2.,
+            y: (self.bounds[1] + self.bounds[3]) / 2.,
+            zoom: z,
+        }
     }
 
     /// The camera that centres one note at a mid zoom.
     pub(crate) fn centre_on(&self, ix: u32, zoom: f32) -> Camera {
         let p = self.nodes.get(ix as usize).map_or([0., 0.], |n| n.p);
-        Camera { x: p[0], y: p[1], zoom }
+        Camera {
+            x: p[0],
+            y: p[1],
+            zoom,
+        }
     }
 
     /// Notes one or more steps from ix, up to depth, over the lines that pass mask.
@@ -417,8 +491,15 @@ pub(crate) fn short(title: &str) -> String {
 impl Scene {
     /// Which areas are collapsed at this zoom: a disc under 160 px wide, unless it holds the selected note.
     pub(crate) fn collapsed(&self, p: &Params<'_>) -> HashSet<u32> {
-        let keep = p.selected.and_then(|s| self.nodes.get(s as usize)).and_then(|n| n.area);
-        self.areas.iter().filter(|a| a.r * 2. * p.cam.zoom < AREA_OPEN_PX && Some(a.id) != keep).map(|a| a.id).collect()
+        let keep = p
+            .selected
+            .and_then(|s| self.nodes.get(s as usize))
+            .and_then(|n| n.area);
+        self.areas
+            .iter()
+            .filter(|a| a.r * 2. * p.cam.zoom < AREA_OPEN_PX && Some(a.id) != keep)
+            .map(|a| a.id)
+            .collect()
     }
 
     /// Works out what to draw. Cost is the visible notes and lines, never the library.
@@ -463,7 +544,12 @@ impl Scene {
                 NodeStyle::OnPath => 3.5,
                 _ => radius(n.deg),
             };
-            f.nodes.push(DrawNode { ix: i, p: s, r, style });
+            f.nodes.push(DrawNode {
+                ix: i,
+                p: s,
+                r,
+                style,
+            });
             shown.push(i);
         }
         // Collapsed areas as discs.
@@ -473,11 +559,34 @@ impl Scene {
             if !on(s[0], s[1]) {
                 continue;
             }
-            f.nodes.push(DrawNode { ix: u32::MAX - a.id, p: s, r, style: NodeStyle::Fold });
-            f.labels.push(DrawLabel { text: a.size.to_string(), p: s, style: LabelStyle::Count });
-            f.labels.push(DrawLabel { text: a.label.clone(), p: [s[0], s[1] + r + 6.], style: LabelStyle::Area });
+            f.nodes.push(DrawNode {
+                ix: u32::MAX - a.id,
+                p: s,
+                r,
+                style: NodeStyle::Fold,
+            });
+            f.labels.push(DrawLabel {
+                text: a.size.to_string(),
+                p: s,
+                style: LabelStyle::Count,
+            });
+            f.labels.push(DrawLabel {
+                text: a.label.clone(),
+                p: [s[0], s[1] + r + 6.],
+                style: LabelStyle::Area,
+            });
             if !a.keywords.is_empty() {
-                f.labels.push(DrawLabel { text: a.keywords.iter().take(3).cloned().collect::<Vec<_>>().join(" \u{b7} "), p: [s[0], s[1] + r + 22.], style: LabelStyle::Keywords });
+                f.labels.push(DrawLabel {
+                    text: a
+                        .keywords
+                        .iter()
+                        .take(3)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(" \u{b7} "),
+                    p: [s[0], s[1] + r + 22.],
+                    style: LabelStyle::Keywords,
+                });
             }
         }
         // Rings round open areas.
@@ -499,19 +608,28 @@ impl Scene {
             }
             let (na, nb) = (&self.nodes[e.a as usize], &self.nodes[e.b as usize]);
             let (ca, cb) = (area_of(na), area_of(nb));
-            let (pa, pb) = (ca.and_then(|a| area_c.get(&a)).map_or_else(|| sc(na.p), |a| sc(a.c)), cb.and_then(|a| area_c.get(&a)).map_or_else(|| sc(nb.p), |a| sc(a.c)));
+            let (pa, pb) = (
+                ca.and_then(|a| area_c.get(&a))
+                    .map_or_else(|| sc(na.p), |a| sc(a.c)),
+                cb.and_then(|a| area_c.get(&a))
+                    .map_or_else(|| sc(nb.p), |a| sc(a.c)),
+            );
             if !(on(pa[0], pa[1]) || on(pb[0], pb[1]) || seg_hits(pa, pb, w, h)) {
                 continue;
             }
             let shown_rels = || e.rels.iter().filter(|r| Filter::of(r.0).bit() & mask != 0);
-            let (ty, proposed) = shown_rels().next().map_or((e.rels[0].0, e.rels[0].2), |r| (r.0, r.2));
+            let (ty, proposed) = shown_rels()
+                .next()
+                .map_or((e.rels[0].0, e.rels[0].2), |r| (r.0, r.2));
             if ca.is_some() || cb.is_some() {
                 if ca.is_some() && ca == cb {
                     continue;
                 }
                 let ka = ca.unwrap_or(e.a | 0x8000_0000);
                 let kb = cb.unwrap_or(e.b | 0x8000_0000);
-                let en = agg.entry((ka.min(kb), ka.max(kb))).or_insert((0, false, pa, pb));
+                let en = agg
+                    .entry((ka.min(kb), ka.max(kb)))
+                    .or_insert((0, false, pa, pb));
                 en.0 += 1;
                 en.1 |= ty == EdgeType::PullsAgainst;
                 continue;
@@ -520,20 +638,24 @@ impl Scene {
         }
         let budget = (4 * shown.len().max(1)).min(MAX_EDGES);
         f.guard = !p.show_all && cands.len() > budget;
-        let touching = |ei: u32| p.selected.is_some_and(|s| {
-            let e = &self.edges[ei as usize];
-            e.a == s || e.b == s
-        });
+        let touching = |ei: u32| {
+            p.selected.is_some_and(|s| {
+                let e = &self.edges[ei as usize];
+                e.a == s || e.b == s
+            })
+        };
         for (ei, pa, pb, ty, proposed, count) in cands {
             let is_path = p.path.is_some_and(|m| m.edges.contains(&ei));
             let near = touching(ei);
             if f.guard && !near && !is_path && ty != EdgeType::PullsAgainst {
                 continue;
             }
-            let in_f = p.focus.is_none() || near || p.focus.is_some_and(|s| {
-                let e = &self.edges[ei as usize];
-                s.contains(&e.a) && s.contains(&e.b)
-            });
+            let in_f = p.focus.is_none()
+                || near
+                || p.focus.is_some_and(|s| {
+                    let e = &self.edges[ei as usize];
+                    s.contains(&e.a) && s.contains(&e.b)
+                });
             let style = if is_path {
                 EdgeStyle::Path
             } else if p.show_all && cands_over(f.guard, self.edges.len(), budget) {
@@ -545,12 +667,40 @@ impl Scene {
             } else {
                 edge_style(ty, near)
             };
-            let arrow = (near || is_path) && ty.is_directed() && !matches!(ty, EdgeType::Tagged | EdgeType::Cites);
-            let tile = if near || is_path || p.cam.zoom > 1.2 || ty == EdgeType::PullsAgainst { tile_of(ty, proposed) } else { None };
-            f.edges.push(DrawEdge { a: pa, b: pb, style, proposed, arrow, tile, count, src: Some(ei) });
+            let arrow = (near || is_path)
+                && ty.is_directed()
+                && !matches!(ty, EdgeType::Tagged | EdgeType::Cites);
+            let tile = if near || is_path || p.cam.zoom > 1.2 || ty == EdgeType::PullsAgainst {
+                tile_of(ty, proposed)
+            } else {
+                None
+            };
+            f.edges.push(DrawEdge {
+                a: pa,
+                b: pb,
+                style,
+                proposed,
+                arrow,
+                tile,
+                count,
+                src: Some(ei),
+            });
         }
         for (n, tension, pa, pb) in agg.into_values() {
-            f.edges.push(DrawEdge { a: pa, b: pb, style: if tension { EdgeStyle::Tension } else { EdgeStyle::Agg }, proposed: false, arrow: false, tile: tension.then_some(Tile::NotEqual), count: n, src: None });
+            f.edges.push(DrawEdge {
+                a: pa,
+                b: pb,
+                style: if tension {
+                    EdgeStyle::Tension
+                } else {
+                    EdgeStyle::Agg
+                },
+                proposed: false,
+                arrow: false,
+                tile: tension.then_some(Tile::NotEqual),
+                count: n,
+                src: None,
+            });
         }
         f.lines = f.edges.len();
 
@@ -571,7 +721,11 @@ impl Scene {
                     3
                 };
                 let big = radius(n.deg) >= 6. || n.deg >= 5;
-                (tier < 3 || big || p.cam.zoom > 1.6 || self.nodes.len() <= 24).then_some((tier, u16::MAX - n.deg, i))
+                (tier < 3 || big || p.cam.zoom > 1.6 || self.nodes.len() <= 24).then_some((
+                    tier,
+                    u16::MAX - n.deg,
+                    i,
+                ))
             })
             .collect();
         ranked.sort_unstable();
@@ -584,7 +738,10 @@ impl Scene {
             }
             let n = &self.nodes[i as usize];
             let Some(dn) = by_ix.get(&i) else { continue };
-            let cell = ((dn.p[0] / 120.).floor() as i32, (dn.p[1] / 32.).floor() as i32);
+            let cell = (
+                (dn.p[0] / 120.).floor() as i32,
+                (dn.p[1] / 32.).floor() as i32,
+            );
             if !cells.insert(cell) && tier >= 2 {
                 continue;
             }
@@ -593,7 +750,11 @@ impl Scene {
                 (_, NodeStyle::Dim) => LabelStyle::NoteDim,
                 _ => LabelStyle::Note,
             };
-            labels.push(DrawLabel { text: short(&n.title), p: [dn.p[0] + dn.r + 5., dn.p[1]], style });
+            labels.push(DrawLabel {
+                text: short(&n.title),
+                p: [dn.p[0] + dn.r + 5., dn.p[1]],
+                style,
+            });
         }
         f.labels.extend(labels);
         f
@@ -613,7 +774,12 @@ pub(crate) fn hit_node(f: &Frame, at: [f32; 2], slop: f32) -> Option<u32> {
     f.nodes
         .iter()
         .filter(|n| n.style != NodeStyle::Fold)
-        .map(|n| (n, ((n.p[0] - at[0]).powi(2) + (n.p[1] - at[1]).powi(2)).sqrt()))
+        .map(|n| {
+            (
+                n,
+                ((n.p[0] - at[0]).powi(2) + (n.p[1] - at[1]).powi(2)).sqrt(),
+            )
+        })
         .filter(|(n, d)| *d <= n.r.max(slop))
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(n, _)| n.ix)
@@ -621,7 +787,11 @@ pub(crate) fn hit_node(f: &Frame, at: [f32; 2], slop: f32) -> Option<u32> {
 
 /// The area disc under at, as its area id.
 pub(crate) fn hit_area(f: &Frame, at: [f32; 2]) -> Option<u32> {
-    f.nodes.iter().filter(|n| n.style == NodeStyle::Fold).find(|n| ((n.p[0] - at[0]).powi(2) + (n.p[1] - at[1]).powi(2)).sqrt() <= n.r).map(|n| u32::MAX - n.ix)
+    f.nodes
+        .iter()
+        .filter(|n| n.style == NodeStyle::Fold)
+        .find(|n| ((n.p[0] - at[0]).powi(2) + (n.p[1] - at[1]).powi(2)).sqrt() <= n.r)
+        .map(|n| u32::MAX - n.ix)
 }
 
 /// The line under at within slop px.
@@ -637,7 +807,11 @@ pub(crate) fn hit_edge(f: &Frame, at: [f32; 2], slop: f32) -> Option<u32> {
 fn seg_dist(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
     let l2 = dx * dx + dy * dy;
-    let t = if l2 <= f32::EPSILON { 0. } else { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0., 1.) };
+    let t = if l2 <= f32::EPSILON {
+        0.
+    } else {
+        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0., 1.)
+    };
     ((p[0] - (a[0] + t * dx)).powi(2) + (p[1] - (a[1] + t * dy)).powi(2)).sqrt()
 }
 
@@ -661,7 +835,12 @@ mod tests {
         for i in 0..n {
             for j in [1, 2 + i % chords.max(1)] {
                 let (a, b) = (ids[i], ids[(i + j) % n]);
-                let id = EdgeId::derive(EdgeType::LinksTo, &format!("n{i}"), &format!("n{}", (i + j) % n), "");
+                let id = EdgeId::derive(
+                    EdgeType::LinksTo,
+                    &format!("n{i}"),
+                    &format!("n{}", (i + j) % n),
+                    "",
+                );
                 g.add_edge(Edge::new(EdgeType::LinksTo, a, b, Origin::Authored, id));
             }
         }
@@ -669,7 +848,16 @@ mod tests {
     }
 
     fn params(zoom: f32) -> Params<'static> {
-        Params { cam: Camera { x: 0., y: 0., zoom }, size: [1000., 700.], mask: ALL_ON, selected: None, focus: None, path: None, show_all: false, touch: false }
+        Params {
+            cam: Camera { x: 0., y: 0., zoom },
+            size: [1000., 700.],
+            mask: ALL_ON,
+            selected: None,
+            focus: None,
+            path: None,
+            show_all: false,
+            touch: false,
+        }
     }
 
     #[test]
@@ -677,12 +865,26 @@ mod tests {
         let mut g = GraphData::default();
         let a = g.add_note(NoteKey::new("a.md").unwrap(), "A", 1, 1, false);
         let b = g.add_note(NoteKey::new("b.md").unwrap(), "B", 1, 2, false);
-        for ty in [EdgeType::LinksTo, EdgeType::PullsAgainst, EdgeType::SimilarTo] {
-            g.add_edge(Edge::new(ty, a, b, Origin::Authored, EdgeId::derive(ty, "a", "b", "")));
+        for ty in [
+            EdgeType::LinksTo,
+            EdgeType::PullsAgainst,
+            EdgeType::SimilarTo,
+        ] {
+            g.add_edge(Edge::new(
+                ty,
+                a,
+                b,
+                Origin::Authored,
+                EdgeId::derive(ty, "a", "b", ""),
+            ));
         }
         let s = Scene::build(&g, &[], &[], |_| None);
         assert_eq!((s.edges.len(), s.connections), (1, 3));
-        assert_eq!(s.edges[0].rels[0].0, EdgeType::PullsAgainst, "the strongest style leads");
+        assert_eq!(
+            s.edges[0].rels[0].0,
+            EdgeType::PullsAgainst,
+            "the strongest style leads"
+        );
     }
 
     #[test]
@@ -734,7 +936,11 @@ mod tests {
 
     #[test]
     fn zoom_keeps_the_point_under_the_pointer() {
-        let c = Camera { x: 10., y: 20., zoom: 1.5 };
+        let c = Camera {
+            x: 10.,
+            y: 20.,
+            zoom: 1.5,
+        };
         let size = [800., 600.];
         let at = [123., 456.];
         let before = c.to_world(at, size);

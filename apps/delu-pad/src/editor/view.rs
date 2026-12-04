@@ -7,10 +7,10 @@ use super::keymap as k;
 use super::menus::{self, SlashKind};
 use super::text::{LayoutCache, hit_test};
 use crate::docxml;
-use crate::theme;
 use crate::input::{TextField, TextFieldEvent, clamp_range, from16, live_marked, to16};
 use crate::model::*;
 use crate::store::PageWidth;
+use crate::theme;
 use gpui::*;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -101,7 +101,11 @@ pub enum CtxKind {
     /// A read-only page: copy what is selected (`sel`), or select all.
     ReadOnly { sel: bool },
     /// A table cell, by slot. Right-clicking does not select the cell.
-    Cell { block: BlockId, row: usize, col: usize },
+    Cell {
+        block: BlockId,
+        row: usize,
+        col: usize,
+    },
 }
 
 /// An open submenu of the right-click menu.
@@ -115,43 +119,85 @@ pub enum CtxSub {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
     /// "+" on an empty line: slash items without a trigger.
-    Add { block: BlockId, selected: usize },
+    Add {
+        block: BlockId,
+        selected: usize,
+    },
     /// Right-click; `pos` is the page-local point the menu hangs from.
-    Ctx { pos: Point<Pixels>, kind: CtxKind, sub: Option<CtxSub> },
+    Ctx {
+        pos: Point<Pixels>,
+        kind: CtxKind,
+        sub: Option<CtxSub>,
+    },
     /// Handle click.
-    Block { block: BlockId, sub: Option<BlockSub> },
+    Block {
+        block: BlockId,
+        sub: Option<BlockSub>,
+    },
     /// Toolbar dropdowns.
     TurnInto,
-    OrderedNumber { block: BlockId, pos: Point<Pixels>, edit: bool, depth: usize },
+    OrderedNumber {
+        block: BlockId,
+        pos: Point<Pixels>,
+        edit: bool,
+        depth: usize,
+    },
     Align,
     Color,
     /// Link panel; `range` is empty when inserting a new link, `only_link`
     /// asks for the URL of a selection.
-    Link { block: BlockId, range: Range<usize>, only_link: bool },
+    Link {
+        block: BlockId,
+        range: Range<usize>,
+        only_link: bool,
+    },
     /// Toolbar 更多.
     TbMore,
-    Lang { block: BlockId, selected: usize },
-    CalloutColor { block: BlockId, section: usize },
+    Lang {
+        block: BlockId,
+        selected: usize,
+    },
+    CalloutColor {
+        block: BlockId,
+        section: usize,
+    },
     /// Emoji picker; `selected` is the highlighted search result.
-    Emoji { target: super::emoji_picker::EmojiTarget, selected: usize },
+    Emoji {
+        target: super::emoji_picker::EmojiTarget,
+        selected: usize,
+    },
     /// Table toolbar: 单元格背景颜色.
     CellBg,
     /// The LaTeX editor of the equation at `offset`.
-    Equation { block: BlockId, offset: usize },
+    Equation {
+        block: BlockId,
+        offset: usize,
+    },
     /// 编辑封面 and its 选择图片 panel (官方图库 / 本地上传).
     CoverEdit,
-    CoverPick { upload: bool },
+    CoverPick {
+        upload: bool,
+    },
     /// The info row's handle: 选择要展示的文档信息.
     /// 按钮设置 of the button at `offset`.
-    Button { block: BlockId, offset: usize },
+    Button {
+        block: BlockId,
+        offset: usize,
+    },
     /// The 日期提醒 at `offset`.
-    Reminder { block: BlockId, offset: usize },
+    Reminder {
+        block: BlockId,
+        offset: usize,
+    },
 }
 
 pub type BoundsMap = Rc<RefCell<HashMap<BlockId, Bounds<Pixels>>>>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ScrollIntent { RevealCaret, PreserveViewport }
+enum ScrollIntent {
+    RevealCaret,
+    PreserveViewport,
+}
 
 /// Feishu's 框选: a drag that starts in the page's margin draws a box and selects the blocks it spans.
 #[derive(Clone, Copy)]
@@ -387,13 +433,18 @@ impl Focusable for Editor {
     }
 }
 
-
 fn looks_like_url(q: &str) -> bool {
     q.contains("://") || q.starts_with("www.") || (q.contains('@') && q.contains('.'))
 }
 
 impl Editor {
-    pub fn new(doc: Document, modified: u64, page_width: PageWidth, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        doc: Document,
+        modified: u64,
+        page_width: PageWidth,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let link_field = cx.new(|cx| {
             let mut f = TextField::new("粘贴或输入链接", cx);
             f.tab_events = true;
@@ -424,57 +475,116 @@ impl Editor {
             f
         });
         let mut subs = vec![
-            cx.subscribe_in(&number_field, window, |this, _, ev: &TextFieldEvent, window, cx| {
-                if !matches!(this.menu, Some(Menu::OrderedNumber { edit: true, .. })) { return }
-                match ev {
-                    TextFieldEvent::Submit => this.submit_ordered_number(window, cx),
-                    TextFieldEvent::Cancel => this.close_menu_focus(window, cx),
-                    _ => cx.notify(),
-                }
-            }),
-            cx.subscribe_in(&find_field, window, |this, _, ev: &TextFieldEvent, window, cx| this.on_find_event(ev, window, cx)),
-            cx.subscribe_in(&replace_field, window, |this, _, ev: &TextFieldEvent, window, cx| match ev {
-                TextFieldEvent::Cancel => this.close_find(window, cx),
-                _ => cx.notify(),
-            }),
-            cx.subscribe_in(&link_field, window, |this, _, ev: &TextFieldEvent, window, cx| this.on_link_field(ev, false, window, cx)),
-            cx.subscribe_in(&link_text_field, window, |this, _, ev: &TextFieldEvent, window, cx| this.on_link_field(ev, true, window, cx)),
-            cx.subscribe_in(&eq_field, window, |this, field, ev: &TextFieldEvent, window, cx| {
-                let Some(Menu::Equation { block, offset }) = this.menu.clone() else { return };
-                match ev {
-                    TextFieldEvent::Changed => {
-                        let (src, at_end) = { let f = field.read(cx); (f.text.clone(), f.caret() == f.text.len()) };
-                        this.core.set_equation_source(Pos::new(block, offset), &src);
-                        // typing or pasting at the end of a long source keeps it in sight (#516)
-                        if at_end { crate::design::scroll::handle("equation-input").scroll_to_bottom(); }
-                        this.changed(window, cx);
-                    }
-                    TextFieldEvent::Cancel | TextFieldEvent::RightEdge => this.close_equation_editor(true, window, cx),
-                    TextFieldEvent::LeftEdge => this.close_equation_editor(false, window, cx),
-                    _ => {}
-                }
-            }),
-            cx.subscribe_in(&emoji_field, window, |this, _, ev: &TextFieldEvent, window, cx| this.on_emoji_field(ev, window, cx)),
-            cx.subscribe_in(&lang_field, window, |this, _, ev: &TextFieldEvent, window, cx| {
-                let Some(Menu::Lang { block, selected }) = this.menu.clone() else { return };
-                let n = menus::filter_languages(&this.lang_field.read(cx).text).len();
-                match ev {
-                    TextFieldEvent::Changed => this.menu = Some(Menu::Lang { block, selected: 0 }),
-                    TextFieldEvent::Up if n > 0 => {
-                        this.menu = Some(Menu::Lang { block, selected: (selected + n - 1) % n })
-                    }
-                    TextFieldEvent::Down if n > 0 => this.menu = Some(Menu::Lang { block, selected: (selected + 1) % n }),
-                    TextFieldEvent::Submit => {
-                        if let Some(l) = menus::filter_languages(&this.lang_field.read(cx).text).get(selected) {
-                            this.set_lang(block, l, window, cx);
-                        }
+            cx.subscribe_in(
+                &number_field,
+                window,
+                |this, _, ev: &TextFieldEvent, window, cx| {
+                    if !matches!(this.menu, Some(Menu::OrderedNumber { edit: true, .. })) {
                         return;
                     }
-                    TextFieldEvent::Cancel => return this.close_menu_focus(window, cx),
-                    _ => {}
-                }
-                cx.notify();
-            }),
+                    match ev {
+                        TextFieldEvent::Submit => this.submit_ordered_number(window, cx),
+                        TextFieldEvent::Cancel => this.close_menu_focus(window, cx),
+                        _ => cx.notify(),
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &find_field,
+                window,
+                |this, _, ev: &TextFieldEvent, window, cx| this.on_find_event(ev, window, cx),
+            ),
+            cx.subscribe_in(
+                &replace_field,
+                window,
+                |this, _, ev: &TextFieldEvent, window, cx| match ev {
+                    TextFieldEvent::Cancel => this.close_find(window, cx),
+                    _ => cx.notify(),
+                },
+            ),
+            cx.subscribe_in(
+                &link_field,
+                window,
+                |this, _, ev: &TextFieldEvent, window, cx| {
+                    this.on_link_field(ev, false, window, cx)
+                },
+            ),
+            cx.subscribe_in(
+                &link_text_field,
+                window,
+                |this, _, ev: &TextFieldEvent, window, cx| this.on_link_field(ev, true, window, cx),
+            ),
+            cx.subscribe_in(
+                &eq_field,
+                window,
+                |this, field, ev: &TextFieldEvent, window, cx| {
+                    let Some(Menu::Equation { block, offset }) = this.menu.clone() else {
+                        return;
+                    };
+                    match ev {
+                        TextFieldEvent::Changed => {
+                            let (src, at_end) = {
+                                let f = field.read(cx);
+                                (f.text.clone(), f.caret() == f.text.len())
+                            };
+                            this.core.set_equation_source(Pos::new(block, offset), &src);
+                            // typing or pasting at the end of a long source keeps it in sight (#516)
+                            if at_end {
+                                crate::design::scroll::handle("equation-input").scroll_to_bottom();
+                            }
+                            this.changed(window, cx);
+                        }
+                        TextFieldEvent::Cancel | TextFieldEvent::RightEdge => {
+                            this.close_equation_editor(true, window, cx)
+                        }
+                        TextFieldEvent::LeftEdge => this.close_equation_editor(false, window, cx),
+                        _ => {}
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &emoji_field,
+                window,
+                |this, _, ev: &TextFieldEvent, window, cx| this.on_emoji_field(ev, window, cx),
+            ),
+            cx.subscribe_in(
+                &lang_field,
+                window,
+                |this, _, ev: &TextFieldEvent, window, cx| {
+                    let Some(Menu::Lang { block, selected }) = this.menu.clone() else {
+                        return;
+                    };
+                    let n = menus::filter_languages(&this.lang_field.read(cx).text).len();
+                    match ev {
+                        TextFieldEvent::Changed => {
+                            this.menu = Some(Menu::Lang { block, selected: 0 })
+                        }
+                        TextFieldEvent::Up if n > 0 => {
+                            this.menu = Some(Menu::Lang {
+                                block,
+                                selected: (selected + n - 1) % n,
+                            })
+                        }
+                        TextFieldEvent::Down if n > 0 => {
+                            this.menu = Some(Menu::Lang {
+                                block,
+                                selected: (selected + 1) % n,
+                            })
+                        }
+                        TextFieldEvent::Submit => {
+                            if let Some(l) = menus::filter_languages(&this.lang_field.read(cx).text)
+                                .get(selected)
+                            {
+                                this.set_lang(block, l, window, cx);
+                            }
+                            return;
+                        }
+                        TextFieldEvent::Cancel => return this.close_menu_focus(window, cx),
+                        _ => {}
+                    }
+                    cx.notify();
+                },
+            ),
         ];
         let (cd, cd_subs) = super::countdown::CdUi::new(window, cx);
         subs.extend(cd_subs);
@@ -496,7 +606,9 @@ impl Editor {
             frame: Default::default(),
             code_rows: HashMap::new(),
             slash_scroll: ScrollHandle::new(),
-            slash_bar: std::rc::Rc::new(crate::design::ScrollBar::rounded(crate::design::geo().menu_r)),
+            slash_bar: std::rc::Rc::new(crate::design::ScrollBar::rounded(
+                crate::design::geo().menu_r,
+            )),
             code_hscroll: Default::default(),
             mention_scroll: ScrollHandle::new(),
             links: Default::default(),
@@ -618,7 +730,8 @@ impl Editor {
     /// very top, so a document that was never scrolled keeps no entry.
     pub fn scroll_top(&self) -> Option<(usize, f32)> {
         let top = self.list.logical_scroll_top();
-        (top.item_ix > 0 || top.offset_in_item > px(0.)).then(|| (top.item_ix, f32::from(top.offset_in_item)))
+        (top.item_ix > 0 || top.offset_in_item > px(0.))
+            .then(|| (top.item_ix, f32::from(top.offset_in_item)))
     }
 
     pub fn restart_blink(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -630,7 +743,9 @@ impl Editor {
         }
         self.blink = Some(cx.spawn_in(window, async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_millis(500)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(500))
+                    .await;
                 let ok = this.update_in(cx, |e, window, cx| {
                     if e.focus.is_focused(window) {
                         e.caret_visible = !e.caret_visible;
@@ -650,19 +765,46 @@ impl Editor {
         let old_units = self.core.units();
         let new_units = next.units();
         let remap = |pos: Pos| {
-            if pos.block == TITLE { return pos }
-            let ix = old_units.iter().position(|u| u.id == pos.block).unwrap_or(0);
+            if pos.block == TITLE {
+                return pos;
+            }
+            let ix = old_units
+                .iter()
+                .position(|u| u.id == pos.block)
+                .unwrap_or(0);
             let text = self.core.text_of(pos.block);
-            let block = text.and_then(|t| new_units.iter().enumerate()
-                .filter(|(_, u)| u.id != TITLE && next.text_of(u.id).is_some_and(|v| v.text == t.text))
-                .min_by_key(|(j, _)| j.abs_diff(ix)).map(|(_, u)| u))
-                .or_else(|| new_units.get(ix)).or_else(|| new_units.last());
+            let block = text
+                .and_then(|t| {
+                    new_units
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, u)| {
+                            u.id != TITLE && next.text_of(u.id).is_some_and(|v| v.text == t.text)
+                        })
+                        .min_by_key(|(j, _)| j.abs_diff(ix))
+                        .map(|(_, u)| u)
+                })
+                .or_else(|| new_units.get(ix))
+                .or_else(|| new_units.last());
             Pos::new(block.map_or(TITLE, |u| u.id), pos.offset)
         };
         let head = remap(self.core.sel.head);
-        let anchor = if self.core.sel.is_collapsed() { head } else { remap(self.core.sel.anchor) };
-        let scope = |p: Pos| new_units.iter().find(|u| u.id == p.block).and_then(|u| u.scope);
-        self.core.sel = if scope(anchor) == scope(head) { Selection { anchor, head } } else { Selection::caret(head) };
+        let anchor = if self.core.sel.is_collapsed() {
+            head
+        } else {
+            remap(self.core.sel.anchor)
+        };
+        let scope = |p: Pos| {
+            new_units
+                .iter()
+                .find(|u| u.id == p.block)
+                .and_then(|u| u.scope)
+        };
+        self.core.sel = if scope(anchor) == scope(head) {
+            Selection { anchor, head }
+        } else {
+            Selection::caret(head)
+        };
         self.restore_top = self.scroll_top();
         self.receive_document(next, cx);
     }
@@ -682,7 +824,13 @@ impl Editor {
         self.core.fix_selection();
         // A caret kept inside code folded meanwhile would open it again.
         let at = self.core.sel.head.block;
-        if self.core.block(at).is_some_and(|b| b.folded && matches!(b.kind, crate::model::BlockKind::Code { .. })) { self.core.select_block(at); }
+        if self
+            .core
+            .block(at)
+            .is_some_and(|b| b.folded && matches!(b.kind, crate::model::BlockKind::Code { .. }))
+        {
+            self.core.select_block(at);
+        }
         self.core.break_coalescing();
         self.marked = None;
         self.menu = None;
@@ -702,17 +850,31 @@ impl Editor {
     }
 
     /// Pointer edits to an independent target must not scroll to an old caret.
-    pub(super) fn changed_preserving_viewport(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn changed_preserving_viewport(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.changed_with_scroll(ScrollIntent::PreserveViewport, window, cx);
     }
 
-    fn changed_with_scroll(&mut self, intent: ScrollIntent, window: &mut Window, cx: &mut Context<Self>) {
+    fn changed_with_scroll(
+        &mut self,
+        intent: ScrollIntent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let reveal = intent == ScrollIntent::RevealCaret;
         // `$x$` typed delimiters first turns into an equation once the caret leaves it.
         self.core.equation_on_leave();
-        if reveal { self.core.reveal_caret(); }
+        if reveal {
+            self.core.reveal_caret();
+        }
         // A folded code block opens once the caret is inside it.
-        if reveal && !self.core.in_block_mode() && self.core.set_code_folded(self.core.sel.head.block, false) {
+        if reveal
+            && !self.core.in_block_mode()
+            && self.core.set_code_folded(self.core.sel.head.block, false)
+        {
             self.keep_read_only_fold();
         }
         if self.core.dirty {
@@ -739,7 +901,9 @@ impl Editor {
     pub fn typewriter_changed(&mut self, cx: &mut Context<Self>) {
         self.glide = None;
         self.items_key = None;
-        if crate::settings::typewriter() && self.reveal.is_none() { self.autoscroll = true; }
+        if crate::settings::typewriter() && self.reveal.is_none() {
+            self.autoscroll = true;
+        }
         cx.notify();
     }
 
@@ -747,7 +911,9 @@ impl Editor {
     /// user scrolled it until the caret moves again.
     pub(super) fn wheel_stops_glide(&mut self) {
         self.tw_centred = false;
-        if self.glide.take().is_some() && matches!(self.reveal, Some((super::render::Reveal::Caret, _))) {
+        if self.glide.take().is_some()
+            && matches!(self.reveal, Some((super::render::Reveal::Caret, _)))
+        {
             self.reveal = None;
         }
     }
@@ -782,7 +948,10 @@ impl Editor {
             }
             p
         };
-        self.core.sel = Selection { anchor: clamp(sel.anchor), head: clamp(sel.head) };
+        self.core.sel = Selection {
+            anchor: clamp(sel.anchor),
+            head: clamp(sel.head),
+        };
         self.core.dirty = false;
         self.keep_read_only_title();
         cx.emit(EditorEvent::Changed);
@@ -802,7 +971,9 @@ impl Editor {
     }
 
     /// The right-click menu or a block handle's menu is open: keys don't reach the page behind it.
-    fn menu_holds_keys(&self) -> bool { matches!(self.menu, Some(Menu::Ctx { .. } | Menu::Block { .. })) }
+    fn menu_holds_keys(&self) -> bool {
+        matches!(self.menu, Some(Menu::Ctx { .. } | Menu::Block { .. }))
+    }
 
     pub(super) fn set_caret(&mut self, p: Pos, extend: bool) {
         self.core.cell_sel = None;
@@ -832,14 +1003,20 @@ impl Editor {
     fn sync_slash(&mut self) {
         let Some(s) = self.slash.clone() else { return };
         let sel = self.core.sel;
-        let text = self.core.text_of(s.block).map(|t| t.text.clone()).unwrap_or_default();
+        let text = self
+            .core
+            .text_of(s.block)
+            .map(|t| t.text.clone())
+            .unwrap_or_default();
         let close = !sel.is_collapsed()
             || self.core.in_block_mode()
             || sel.head.block != s.block
             || sel.head.offset < s.start
             || sel.head.offset > text.len()
             || !matches!(text.get(s.trigger..s.start), Some("/") | Some("、"))
-            || text.get(s.start..sel.head.offset).is_none_or(|q| q.ends_with("  ") || looks_like_url(q));
+            || text
+                .get(s.start..sel.head.offset)
+                .is_none_or(|q| q.ends_with("  ") || looks_like_url(q));
         if close {
             self.slash = None;
             return;
@@ -851,16 +1028,28 @@ impl Editor {
     }
 
     pub fn slash_query(&self) -> String {
-        let Some(s) = &self.slash else { return String::new() };
-        let text = self.core.text_of(s.block).map(|t| t.text.as_str()).unwrap_or("");
-        text.get(s.start..self.core.sel.head.offset).unwrap_or("").to_string()
+        let Some(s) = &self.slash else {
+            return String::new();
+        };
+        let text = self
+            .core
+            .text_of(s.block)
+            .map(|t| t.text.as_str())
+            .unwrap_or("");
+        text.get(s.start..self.core.sel.head.offset)
+            .unwrap_or("")
+            .to_string()
     }
 
     /// Matching items in display order: grouped under their group title,
     /// groups ordered by their best hit (design-spec §4).
     pub fn slash_results(&self) -> Vec<usize> {
         // Delu Pad's menu: ten Markdown blocks in two sections, matched on name, keyword or the Markdown itself.
-        let q = if self.slash.is_some() { self.slash_query() } else { String::new() };
+        let q = if self.slash.is_some() {
+            self.slash_query()
+        } else {
+            String::new()
+        };
         let all: Vec<usize> = (0..menus::SLASH_ITEMS.len()).collect();
         menus::delu_filter(&q, &all)
     }
@@ -876,7 +1065,10 @@ impl Editor {
     #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
     pub fn slash_grid_text(&self) -> bool {
         match &self.slash {
-            Some(s) => self.core.text_of(s.block).is_some_and(|t| t.text.len() > s.start - s.trigger),
+            Some(s) => self
+                .core
+                .text_of(s.block)
+                .is_some_and(|t| t.text.len() > s.start - s.trigger),
             None => matches!(self.menu, Some(Menu::Block { .. })),
         }
     }
@@ -893,7 +1085,13 @@ impl Editor {
         let text = &self.core.text_of(h.block).unwrap().text;
         let before = &text[..trigger];
         if before.is_empty() || before.ends_with(char::is_whitespace) {
-            self.slash = Some(Slash { block: h.block, trigger, start: h.offset, selected: 0, pick: false });
+            self.slash = Some(Slash {
+                block: h.block,
+                trigger,
+                start: h.offset,
+                selected: 0,
+                pick: false,
+            });
             self.slash_scroll.set_offset(Point::default());
         }
     }
@@ -902,7 +1100,9 @@ impl Editor {
     fn list_menu_key(&mut self, key: ListKey, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.mention.is_some() {
             return match key {
-                ListKey::Up | ListKey::Down => self.mention_key(Some(matches!(key, ListKey::Up)), false, false, window, cx),
+                ListKey::Up | ListKey::Down => {
+                    self.mention_key(Some(matches!(key, ListKey::Up)), false, false, window, cx)
+                }
                 ListKey::Enter => self.mention_key(None, true, false, window, cx),
                 ListKey::Close | ListKey::Left | ListKey::Right => false,
                 ListKey::CloseAndPass => {
@@ -952,21 +1152,52 @@ impl Editor {
                     child += 1;
                 }
             }
-            if grid && results.get(v).is_some_and(|i| menus::SLASH_ITEMS[*i].group > 0) {
+            if grid
+                && results
+                    .get(v)
+                    .is_some_and(|i| menus::SLASH_ITEMS[*i].group > 0)
+            {
                 child += 1;
             }
             e.slash_scroll.scroll_to_item(child);
         };
         // The icon grid (rows of GRID_COLS, then the list): ← / → step through
         // items in order, ↑ / ↓ move a whole row inside the grid (issue #4).
-        let cells = if grid { results.iter().take_while(|i| menus::SLASH_ITEMS[**i].group == 0).count() } else { 0 };
-        let (prev, next) = (if cur >= n { n.saturating_sub(1) } else { (cur + n - 1) % n.max(1) }, if cur >= n { 0 } else { (cur + 1) % n.max(1) });
+        let cells = if grid {
+            results
+                .iter()
+                .take_while(|i| menus::SLASH_ITEMS[**i].group == 0)
+                .count()
+        } else {
+            0
+        };
+        let (prev, next) = (
+            if cur >= n {
+                n.saturating_sub(1)
+            } else {
+                (cur + n - 1) % n.max(1)
+            },
+            if cur >= n { 0 } else { (cur + 1) % n.max(1) },
+        );
         // In the filtered list → on 表格 or 分栏 opens its size picker, ← shuts it.
-        let sized = results.get(cur).is_some_and(|i| matches!(menus::SLASH_ITEMS[*i].kind, menus::SlashKind::Table | menus::SlashKind::Grid));
+        let sized = results.get(cur).is_some_and(|i| {
+            matches!(
+                menus::SLASH_ITEMS[*i].kind,
+                menus::SlashKind::Table | menus::SlashKind::Grid
+            )
+        });
         if let Some(s) = self.slash.as_mut().filter(|_| !grid && !add) {
             match key {
-                ListKey::Right if sized => { s.pick = true; cx.notify(); return true }
-                ListKey::Left if s.pick => { s.pick = false; cx.notify(); return true }
+                ListKey::Right if sized => {
+                    s.pick = true;
+                    cx.notify();
+                    return true;
+                }
+                ListKey::Left if s.pick => {
+                    s.pick = false;
+                    cx.notify();
+                    return true;
+                }
                 _ => {}
             }
         }
@@ -975,16 +1206,38 @@ impl Editor {
             k => k,
         };
         match key {
-            _ if n == 0 && matches!(key, ListKey::Up | ListKey::Down | ListKey::Left | ListKey::Right) => {}
+            _ if n == 0
+                && matches!(
+                    key,
+                    ListKey::Up | ListKey::Down | ListKey::Left | ListKey::Right
+                ) => {}
             ListKey::Left => set(self, prev),
             ListKey::Right => set(self, next),
             // Up: a row up in the grid; from the list's first item, back to the
             // grid's last row; from the grid's top row, around to the last item.
-            ListKey::Up if cur < cells => set(self, if cur >= menus::GRID_COLS { cur - menus::GRID_COLS } else { n - 1 }),
-            ListKey::Up if cur == cells && cells > 0 => set(self, (cells - 1) / menus::GRID_COLS * menus::GRID_COLS),
+            ListKey::Up if cur < cells => set(
+                self,
+                if cur >= menus::GRID_COLS {
+                    cur - menus::GRID_COLS
+                } else {
+                    n - 1
+                },
+            ),
+            ListKey::Up if cur == cells && cells > 0 => {
+                set(self, (cells - 1) / menus::GRID_COLS * menus::GRID_COLS)
+            }
             ListKey::Up => set(self, prev),
             // Down: a row down in the grid; from its last row, into the list.
-            ListKey::Down if cur < cells => set(self, if cur + menus::GRID_COLS < cells { cur + menus::GRID_COLS } else if cells < n { cells } else { 0 }),
+            ListKey::Down if cur < cells => set(
+                self,
+                if cur + menus::GRID_COLS < cells {
+                    cur + menus::GRID_COLS
+                } else if cells < n {
+                    cells
+                } else {
+                    0
+                },
+            ),
             ListKey::Down => set(self, next),
             ListKey::Enter => match results.get(cur) {
                 Some(i) => {
@@ -1027,7 +1280,9 @@ impl Editor {
         // random one).
         let s = super::emoji::callout_setting();
         let mut k = menus::callout(s.emoji.as_deref());
-        if let BlockKind::Callout { bg: b, border: bo, .. } = &mut k
+        if let BlockKind::Callout {
+            bg: b, border: bo, ..
+        } = &mut k
             && (s.bg.is_some() || s.border.is_some())
         {
             *b = s.bg.map(ColorName);
@@ -1042,12 +1297,23 @@ impl Editor {
     }
 
     /// `size` is the (rows, cols) picked in the "+" panel's size picker.
-    pub fn run_slash_sized(&mut self, kind: SlashKind, size: Option<(usize, usize)>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn run_slash_sized(
+        &mut self,
+        kind: SlashKind,
+        size: Option<(usize, usize)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.run_slash_with(kind, size, crate::model::ButtonAction::OpenLink, window, cx)
     }
 
     /// 按钮's type submenu.
-    pub(super) fn run_slash_button(&mut self, action: crate::model::ButtonAction, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn run_slash_button(
+        &mut self,
+        action: crate::model::ButtonAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.run_slash_with(SlashKind::Button, None, action, window, cx)
     }
 
@@ -1061,20 +1327,32 @@ impl Editor {
     ) {
         // Whatever asks (the slash menu lists only these), a Markdown file gets
         // only blocks it can keep.
-        if self.markdown && !menus::markdown_ok(kind) { return; }
+        if self.markdown && !menus::markdown_ok(kind) {
+            return;
+        }
         if let Some(s) = self.slash.take() {
             let end = self.core.sel.head.offset.max(s.start);
-            self.core.sel = Selection { anchor: Pos::new(s.block, s.trigger), head: Pos::new(s.block, end) };
+            self.core.sel = Selection {
+                anchor: Pos::new(s.block, s.trigger),
+                head: Pos::new(s.block, end),
+            };
             self.core.delete_selection();
         }
         // 在下方添加 runs the item on a fresh line under the block.
-        if let Some(Menu::Block { block, sub: Some(BlockSub::Add(_)) }) = self.menu {
+        if let Some(Menu::Block {
+            block,
+            sub: Some(BlockSub::Add(_)),
+        }) = self.menu
+        {
             self.core.clear_block_sel();
             let b = Block::text("");
             let id = b.id;
             self.core.checkpoint(core::EditKind::Other);
             self.core.insert_after(block, b);
-            self.menu = Some(Menu::Add { block: id, selected: 0 });
+            self.menu = Some(Menu::Add {
+                block: id,
+                selected: 0,
+            });
         }
         if let Some(Menu::Add { block, .. }) = self.menu {
             self.core.clear_block_sel();
@@ -1083,10 +1361,9 @@ impl Editor {
         self.menu = None;
         self.hover = None;
         let id = self.core.sel.head.block;
-        let empty = self
-            .core
-            .block(id)
-            .is_some_and(|b| matches!(b.kind, BlockKind::Text) && b.text.is_empty() && b.children.is_empty());
+        let empty = self.core.block(id).is_some_and(|b| {
+            matches!(b.kind, BlockKind::Text) && b.text.is_empty() && b.children.is_empty()
+        });
         let turn = match kind {
             SlashKind::Text => Some(BlockKind::Text),
             SlashKind::Heading(l) => Some(menus::heading(l)),
@@ -1098,7 +1375,9 @@ impl Editor {
             SlashKind::Callout => Some(self.new_callout_kind()),
             SlashKind::Toggle => {
                 let mut k = self.new_callout_kind();
-                if let BlockKind::Callout { md, .. } = &mut k { *md = Some("note-".into()) }
+                if let BlockKind::Callout { md, .. } = &mut k {
+                    *md = Some("note-".into())
+                }
                 Some(k)
             }
             _ => None,
@@ -1135,7 +1414,10 @@ impl Editor {
                 self.core.sel = Selection::caret(Pos::new(p, 0));
             }
             SlashKind::Countdown => {
-                let nid = self.core.insert_block(Block::new(BlockKind::Countdown(Default::default()), RichText::default()));
+                let nid = self.core.insert_block(Block::new(
+                    BlockKind::Countdown(Default::default()),
+                    RichText::default(),
+                ));
                 let p = self.core.ensure_paragraph_after(nid);
                 self.core.sel = Selection::caret(Pos::new(p, 0));
                 self.changed(window, cx);
@@ -1143,7 +1425,10 @@ impl Editor {
             }
             // an empty board, opened over the window at once
             SlashKind::Board => {
-                let nid = self.core.insert_block(Block::new(BlockKind::Board(std::sync::Arc::default()), RichText::default()));
+                let nid = self.core.insert_block(Block::new(
+                    BlockKind::Board(std::sync::Arc::default()),
+                    RichText::default(),
+                ));
                 let p = self.core.ensure_paragraph_after(nid);
                 self.core.sel = Selection::caret(Pos::new(p, 0));
                 self.changed(window, cx);
@@ -1152,7 +1437,10 @@ impl Editor {
             // an empty 数据库 in a file of its own, shown in the page
             SlashKind::DataTable => {
                 let Some(src) = new_table_file() else { return };
-                let nid = self.core.insert_block(Block::new(BlockKind::DataTable(crate::table::TableRef::new(src)), RichText::default()));
+                let nid = self.core.insert_block(Block::new(
+                    BlockKind::DataTable(crate::table::TableRef::new(src)),
+                    RichText::default(),
+                ));
                 let p = self.core.ensure_paragraph_after(nid);
                 self.core.sel = Selection::caret(Pos::new(p, 0));
                 return self.changed(window, cx);
@@ -1164,7 +1452,15 @@ impl Editor {
             SlashKind::Grid => {
                 let n = size.map_or(2, |s| s.1);
                 let cols: Vec<Block> = (0..n)
-                    .map(|_| Block::new(BlockKind::Column { ratio: 1. / n as f32 }, RichText::default()).with_children(vec![Block::text("")]))
+                    .map(|_| {
+                        Block::new(
+                            BlockKind::Column {
+                                ratio: 1. / n as f32,
+                            },
+                            RichText::default(),
+                        )
+                        .with_children(vec![Block::text("")])
+                    })
                     .collect();
                 let first = cols[0].children[0].id;
                 let g = Block::new(BlockKind::Grid, RichText::default()).with_children(cols);
@@ -1189,10 +1485,14 @@ impl Editor {
             header_rows: 0,
             header_col: false,
             caption: None,
-            rows: (0..rows).map(|_| (0..cols).map(|_| TableCell::empty()).collect()).collect(),
+            rows: (0..rows)
+                .map(|_| (0..cols).map(|_| TableCell::empty()).collect())
+                .collect(),
         };
         let first = t.rows[0][0].blocks[0].id;
-        let nid = self.core.insert_block(Block::new(BlockKind::Table(t), RichText::default()));
+        let nid = self
+            .core
+            .insert_block(Block::new(BlockKind::Table(t), RichText::default()));
         self.core.ensure_paragraph_after(nid);
         self.core.sel = Selection::caret(Pos::new(first, 0));
     }
@@ -1210,7 +1510,11 @@ impl Editor {
                 && let Some(p) = paths.into_iter().next()
             {
                 let _ = this.update_in(cx, |e, window, cx| {
-                    let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("png").to_string();
+                    let ext = p
+                        .extension()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("png")
+                        .to_string();
                     if let Ok(bytes) = delu_doc::vfs::read(&p) {
                         e.insert_image_bytes(&bytes, &ext, window, cx);
                     }
@@ -1220,7 +1524,13 @@ impl Editor {
         .detach();
     }
 
-    fn insert_image_bytes(&mut self, bytes: &[u8], ext: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn insert_image_bytes(
+        &mut self,
+        bytes: &[u8],
+        ext: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let b = match super::image::image_block_from(bytes, ext) {
             Ok(b) => b,
             Err(msg) => return self.toast(msg, cx),
@@ -1238,7 +1548,11 @@ impl Editor {
     pub(super) fn selection_to_equation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.core.clear_block_sel();
         let Some(p) = self.core.selection_to_equation() else {
-            return self.toast_kind(crate::editor_ui::ToastKind::Info, crate::settings::text("只有同一段里的文字能转为公式"), cx);
+            return self.toast_kind(
+                crate::editor_ui::ToastKind::Info,
+                crate::settings::text("只有同一段里的文字能转为公式"),
+                cx,
+            );
         };
         self.changed(window, cx);
         self.open_equation_editor(p, window, cx);
@@ -1246,16 +1560,24 @@ impl Editor {
 
     /// Open the LaTeX editor of the equation at `p` (its source selected).
     pub fn open_equation_editor(&mut self, p: Pos, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(src) = self.core.equation_source(p) else { return };
+        let Some(src) = self.core.equation_source(p) else {
+            return;
+        };
         self.eq_field.update(cx, |f, cx| {
             f.set_text(&src, cx);
             f.select_all_text(cx);
         });
         self.core.clear_block_sel();
         self.core.break_coalescing();
-        self.core.sel = Selection { anchor: p, head: Pos::new(p.block, p.offset + core::EQUATION.len()) };
+        self.core.sel = Selection {
+            anchor: p,
+            head: Pos::new(p.block, p.offset + core::EQUATION.len()),
+        };
         self.dragging = false;
-        self.menu = Some(Menu::Equation { block: p.block, offset: p.offset });
+        self.menu = Some(Menu::Equation {
+            block: p.block,
+            offset: p.offset,
+        });
         let fh = self.eq_field.read(cx).focus_handle(cx);
         window.focus(&fh, cx);
         cx.notify();
@@ -1263,23 +1585,42 @@ impl Editor {
 
     /// Leave the equation editor with the caret after (or before) it.
     fn close_equation_editor(&mut self, after: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Menu::Equation { block, offset }) = self.menu.take() else { return };
+        let Some(Menu::Equation { block, offset }) = self.menu.take() else {
+            return;
+        };
         self.core.break_coalescing();
-        let o = if after { offset + core::EQUATION.len() } else { offset };
+        let o = if after {
+            offset + core::EQUATION.len()
+        } else {
+            offset
+        };
         self.core.sel = Selection::caret(Pos::new(block, o));
         window.focus(&self.focus, cx);
         self.restart_blink(window, cx);
         cx.notify();
     }
 
-    fn on_link_field(&mut self, ev: &TextFieldEvent, text: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_link_field(
+        &mut self,
+        ev: &TextFieldEvent,
+        text: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match ev {
             TextFieldEvent::Submit => self.submit_link(window, cx),
             TextFieldEvent::Cancel => self.close_link_panel(window, cx),
             // Basic mode: Tab / Shift+Tab move between 文本 and 链接.
             TextFieldEvent::Tab | TextFieldEvent::ShiftTab => {
-                if let Some(Menu::Link { only_link: false, .. }) = self.menu {
-                    let f = if text { &self.link_field } else { &self.link_text_field };
+                if let Some(Menu::Link {
+                    only_link: false, ..
+                }) = self.menu
+                {
+                    let f = if text {
+                        &self.link_field
+                    } else {
+                        &self.link_text_field
+                    };
                     let fh = f.read(cx).focus_handle(cx);
                     f.update(cx, |f, cx| f.select_all_text(cx));
                     window.focus(&fh, cx);
@@ -1290,7 +1631,13 @@ impl Editor {
         }
     }
 
-    pub fn set_lang(&mut self, block: BlockId, lang: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn set_lang(
+        &mut self,
+        block: BlockId,
+        lang: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.core.checkpoint(core::EditKind::Other);
         if let Some(b) = self.core.block_mut(block)
             && let BlockKind::Code { lang: l, .. } = &mut b.kind
@@ -1311,8 +1658,16 @@ impl Editor {
     }
 
     /// Text color / background from the color panel (None = default).
-    pub fn apply_color(&mut self, text: Option<Option<ColorName>>, bg: Option<Option<ColorName>>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.markdown { return; }
+    pub fn apply_color(
+        &mut self,
+        text: Option<Option<ColorName>>,
+        bg: Option<Option<ColorName>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.markdown {
+            return;
+        }
         if let Some(t) = &text {
             self.last_color.0 = t.clone();
         }
@@ -1336,7 +1691,13 @@ impl Editor {
     }
 
     /// Handle menu 颜色 → 背景颜色: fills the selected blocks (or `block`).
-    pub fn set_block_bg(&mut self, block: BlockId, bg: Option<ColorName>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn set_block_bg(
+        &mut self,
+        block: BlockId,
+        bg: Option<ColorName>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut ids = self.core.block_sel_ids();
         if !ids.contains(&block) {
             ids = vec![block];
@@ -1368,7 +1729,11 @@ impl Editor {
         let m = self
             .core
             .text_of(p.block)
-            .and_then(|t| t.spans().find(|(r, _)| r.start <= p.offset && p.offset < r.end).map(|(_, m)| m.clone()))
+            .and_then(|t| {
+                t.spans()
+                    .find(|(r, _)| r.start <= p.offset && p.offset < r.end)
+                    .map(|(_, m)| m.clone())
+            })
             .unwrap_or_default();
         (m.text_color, m.bg_color)
     }
@@ -1376,19 +1741,34 @@ impl Editor {
     pub fn set_callout(
         &mut self,
         block: BlockId,
-        f: impl FnOnce(&mut Option<ColorName>, &mut Option<ColorName>, &mut Option<ColorName>, &mut String),
+        f: impl FnOnce(
+            &mut Option<ColorName>,
+            &mut Option<ColorName>,
+            &mut Option<ColorName>,
+            &mut String,
+        ),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.core.checkpoint(core::EditKind::Other);
         if let Some(b) = self.core.block_mut(block)
-            && let BlockKind::Callout { emoji, bg, border, text_color, .. } = &mut b.kind
+            && let BlockKind::Callout {
+                emoji,
+                bg,
+                border,
+                text_color,
+                ..
+            } = &mut b.kind
         {
             let old = emoji.clone();
             f(bg, border, text_color, emoji);
             let name = |c: &Option<ColorName>| c.as_ref().map(|c| c.0.clone());
             let picked = (*emoji != old).then(|| emoji.clone());
-            super::emoji::save_callout(name(bg).as_deref(), name(border).as_deref(), picked.as_deref());
+            super::emoji::save_callout(
+                name(bg).as_deref(),
+                name(border).as_deref(),
+                picked.as_deref(),
+            );
         }
         self.changed_preserving_viewport(window, cx);
     }
@@ -1403,9 +1783,14 @@ impl Editor {
         };
         if let Some(ids) = self.whole_blocks() {
             // Code takes no marks (`apply_marks_to_blocks`), so it has no say in whether they're all on.
-            let all = ids.iter().filter(|id| !self.core.is_code(**id)).all(|id| self.core.text_of(*id).is_none_or(|t| t.all_marks(0..t.len(), get)));
+            let all = ids.iter().filter(|id| !self.core.is_code(**id)).all(|id| {
+                self.core
+                    .text_of(*id)
+                    .is_none_or(|t| t.all_marks(0..t.len(), get))
+            });
             if all {
-                self.core.apply_marks_to_blocks(&ids, move |m| set(m, false));
+                self.core
+                    .apply_marks_to_blocks(&ids, move |m| set(m, false));
             } else {
                 self.core.apply_marks_to_blocks(&ids, move |m| set(m, true));
             }
@@ -1421,7 +1806,9 @@ impl Editor {
         let whole: Option<HashSet<BlockId>> = self.whole_blocks().map(|v| v.into_iter().collect());
         let mut any = false;
         for u in us.iter().filter(|u| u.text && u.id != TITLE) {
-            let Some(t) = self.core.text_of(u.id) else { continue };
+            let Some(t) = self.core.text_of(u.id) else {
+                continue;
+            };
             let r = if let Some(whole) = &whole {
                 if !whole.contains(&u.id) {
                     continue;
@@ -1441,7 +1828,13 @@ impl Editor {
         any
     }
 
-    pub fn turn(&mut self, kind: BlockKind, toggle: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn turn(
+        &mut self,
+        kind: BlockKind,
+        toggle: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let ids = self.core.selected_blocks();
         let kind = match kind {
             BlockKind::Code { .. } => menus::code_block(&self.last_lang),
@@ -1459,7 +1852,8 @@ impl Editor {
     pub fn align(&mut self, a: Align, window: &mut Window, cx: &mut Context<Self>) {
         // A Markdown file keeps alignment only as a table column's.
         if self.markdown {
-            if self.core.cell_sel.is_some() || self.core.cell_of(self.core.sel.head.block).is_some() {
+            if self.core.cell_sel.is_some() || self.core.cell_of(self.core.sel.head.block).is_some()
+            {
                 self.core.table_align_columns(a);
                 self.changed(window, cx);
             }
@@ -1471,7 +1865,12 @@ impl Editor {
     }
 
     pub fn current_align(&self) -> Align {
-        self.core.selected_blocks().first().and_then(|id| self.core.block(*id)).map(|b| b.align).unwrap_or_default()
+        self.core
+            .selected_blocks()
+            .first()
+            .and_then(|id| self.core.block(*id))
+            .map(|b| b.align)
+            .unwrap_or_default()
     }
 
     // ---- caret movement
@@ -1493,13 +1892,23 @@ impl Editor {
         }
         let h = s.head;
         let us = self.core.units();
-        let Some(i) = us.iter().position(|u| u.id == h.block) else { return };
+        let Some(i) = us.iter().position(|u| u.id == h.block) else {
+            return;
+        };
         if us[i].text {
-            let text = self.core.text_of(h.block).map(|t| t.text.clone()).unwrap_or_default();
+            let text = self
+                .core
+                .text_of(h.block)
+                .map(|t| t.text.clone())
+                .unwrap_or_default();
             // A wrap boundary is two caret stops: the end of the row above and
             // the start of the row below, at the same offset.
             let at_row_end = self.caret_row_end == Some((h.block, h.offset));
-            let starts_row = self.cache.borrow().get(&h.block).is_some_and(|l| l.starts_row(h.offset));
+            let starts_row = self
+                .cache
+                .borrow()
+                .get(&h.block)
+                .is_some_and(|l| l.starts_row(h.offset));
             if !word && right && at_row_end {
                 return self.set_caret(Pos::new(h.block, h.offset), extend);
             }
@@ -1509,11 +1918,19 @@ impl Editor {
                 return;
             }
             if right && h.offset < text.len() {
-                let o = if word { core::next_word(&text, h.offset) } else { core::next_grapheme(&text, h.offset) };
+                let o = if word {
+                    core::next_word(&text, h.offset)
+                } else {
+                    core::next_grapheme(&text, h.offset)
+                };
                 return self.set_caret(Pos::new(h.block, o), extend);
             }
             if !right && h.offset > 0 {
-                let o = if word { core::prev_word(&text, h.offset) } else { core::prev_grapheme(&text, h.offset) };
+                let o = if word {
+                    core::prev_word(&text, h.offset)
+                } else {
+                    core::prev_grapheme(&text, h.offset)
+                };
                 return self.set_caret(Pos::new(h.block, o), extend);
             }
         }
@@ -1528,23 +1945,33 @@ impl Editor {
         }
     }
 
-    fn move_v(&mut self, down: bool, extend: bool) { self.move_v_in(down, extend, false) }
+    fn move_v(&mut self, down: bool, extend: bool) {
+        self.move_v_in(down, extend, false)
+    }
 
     /// Vim's `j` / `k`: rows as ↑/↓ go, but a selection never turns into a block selection and
     /// nothing is added below the last line.
-    pub(super) fn move_v_vim(&mut self, down: bool, extend: bool) { self.move_v_in(down, extend, true) }
+    pub(super) fn move_v_vim(&mut self, down: bool, extend: bool) {
+        self.move_v_in(down, extend, true)
+    }
 
     fn move_v_in(&mut self, down: bool, extend: bool, vim: bool) {
         let h = self.core.sel.head;
         let us = self.core.units();
-        let Some(i) = us.iter().position(|u| u.id == h.block) else { return };
+        let Some(i) = us.iter().position(|u| u.id == h.block) else {
+            return;
+        };
         let cache = self.cache.clone();
         let cache = cache.borrow();
         let goal = self
             .goal_x
             .or_else(|| {
                 cache.get(&h.block).map(|l| {
-                    if self.caret_row_end == Some((h.block, h.offset)) { l.position_at_row_end(h.offset).x } else { l.position_for(h.offset).x }
+                    if self.caret_row_end == Some((h.block, h.offset)) {
+                        l.position_at_row_end(h.offset).x
+                    } else {
+                        l.position_for(h.offset).x
+                    }
                 })
             })
             .unwrap_or_default();
@@ -1552,8 +1979,13 @@ impl Editor {
             && let Some(l) = cache.get(&h.block)
             && !l.rows.is_empty()
         {
-            let ri = l.row_index_for_caret(h.offset, self.caret_row_end == Some((h.block, h.offset)));
-            let target = if down { (ri + 1 < l.rows.len()).then_some(ri + 1) } else { ri.checked_sub(1) };
+            let ri =
+                l.row_index_for_caret(h.offset, self.caret_row_end == Some((h.block, h.offset)));
+            let target = if down {
+                (ri + 1 < l.rows.len()).then_some(ri + 1)
+            } else {
+                ri.checked_sub(1)
+            };
             if let Some(t) = target {
                 let (o, at_row_end) = l.caret_in_row(t, goal);
                 drop(cache);
@@ -1620,11 +2052,18 @@ impl Editor {
             let cache = self.cache.borrow();
             match cache.get(&h.block) {
                 Some(l) if !l.rows.is_empty() => {
-                    let ri = l.row_index_for_caret(h.offset, self.caret_row_end == Some((h.block, h.offset)));
+                    let ri = l.row_index_for_caret(
+                        h.offset,
+                        self.caret_row_end == Some((h.block, h.offset)),
+                    );
                     let r = &l.rows[ri];
                     // The end of a wrapped row is a caret stop of its own: the
                     // caret stays on this row instead of the next one's start.
-                    if end { (r.range.end, l.row_wraps(ri)) } else { (r.range.start, false) }
+                    if end {
+                        (r.range.end, l.row_wraps(ri))
+                    } else {
+                        (r.range.start, false)
+                    }
                 }
                 _ => {
                     if end {
@@ -1761,7 +2200,12 @@ impl Editor {
         self.changed(window, cx);
     }
 
-    fn on_select_word_left(&mut self, _: &k::SelectWordLeft, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_select_word_left(
+        &mut self,
+        _: &k::SelectWordLeft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.guard(window, cx) || self.core.in_block_mode() {
             return;
         }
@@ -1771,7 +2215,12 @@ impl Editor {
         self.changed(window, cx);
     }
 
-    fn on_select_word_right(&mut self, _: &k::SelectWordRight, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_select_word_right(
+        &mut self,
+        _: &k::SelectWordRight,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.guard(window, cx) || self.core.in_block_mode() {
             return;
         }
@@ -1801,7 +2250,12 @@ impl Editor {
         self.changed(window, cx);
     }
 
-    fn on_select_line_start(&mut self, _: &k::SelectLineStart, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_select_line_start(
+        &mut self,
+        _: &k::SelectLineStart,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.guard(window, cx) || self.core.in_block_mode() {
             return;
         }
@@ -1811,7 +2265,12 @@ impl Editor {
         self.changed(window, cx);
     }
 
-    fn on_select_line_end(&mut self, _: &k::SelectLineEnd, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_select_line_end(
+        &mut self,
+        _: &k::SelectLineEnd,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.guard(window, cx) || self.core.in_block_mode() {
             return;
         }
@@ -1846,7 +2305,12 @@ impl Editor {
         self.changed(window, cx);
     }
 
-    fn on_select_to_doc_start(&mut self, _: &k::SelectToDocStart, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_select_to_doc_start(
+        &mut self,
+        _: &k::SelectToDocStart,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.guard(window, cx) {
             return;
         }
@@ -1855,7 +2319,12 @@ impl Editor {
         self.changed(window, cx);
     }
 
-    fn on_select_to_doc_end(&mut self, _: &k::SelectToDocEnd, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_select_to_doc_end(
+        &mut self,
+        _: &k::SelectToDocEnd,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.guard(window, cx) {
             return;
         }
@@ -1881,7 +2350,8 @@ impl Editor {
         } else {
             self.core.backspace_to_title = crate::settings::prefs().backspace_to_title;
             self.core.backspace();
-            self.vim.note_inserted_key(delu_doc::editor::vim::InsertKey::Backspace);
+            self.vim
+                .note_inserted_key(delu_doc::editor::vim::InsertKey::Backspace);
         }
         self.toolbar_hidden = true;
         self.changed(window, cx);
@@ -1907,7 +2377,12 @@ impl Editor {
         self.changed(window, cx);
     }
 
-    fn on_delete_word_back(&mut self, _: &k::DeleteWordBack, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_delete_word_back(
+        &mut self,
+        _: &k::DeleteWordBack,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.guard(window, cx) {
             return;
         }
@@ -1925,7 +2400,12 @@ impl Editor {
         self.changed(window, cx);
     }
 
-    fn on_delete_word_forward(&mut self, _: &k::DeleteWordForward, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_delete_word_forward(
+        &mut self,
+        _: &k::DeleteWordForward,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.guard(window, cx) {
             return;
         }
@@ -1938,10 +2418,17 @@ impl Editor {
             self.core.delete_selected_blocks();
         } else if self.core.sel.is_collapsed() {
             let h = self.core.sel.head;
-            let text = self.core.text_of(h.block).map(|t| t.text.clone()).unwrap_or_default();
+            let text = self
+                .core
+                .text_of(h.block)
+                .map(|t| t.text.clone())
+                .unwrap_or_default();
             if h.offset < text.len() {
                 let e = core::next_word(&text, h.offset);
-                self.core.sel = Selection { anchor: h, head: Pos::new(h.block, e) };
+                self.core.sel = Selection {
+                    anchor: h,
+                    head: Pos::new(h.block, e),
+                };
                 self.core.delete_selection();
             } else {
                 self.core.delete_forward();
@@ -1952,7 +2439,12 @@ impl Editor {
         self.changed(window, cx);
     }
 
-    fn on_delete_to_line_start(&mut self, _: &k::DeleteToLineStart, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_delete_to_line_start(
+        &mut self,
+        _: &k::DeleteToLineStart,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.guard(window, cx) {
             return;
         }
@@ -1983,22 +2475,33 @@ impl Editor {
         } else if self.core.is_code(self.core.sel.head.block) && self.core.sel.is_collapsed() {
             // Newline keeps the current line's indentation.
             let h = self.core.sel.head;
-            let text = self.core.text_of(h.block).map(|t| t.text.clone()).unwrap_or_default();
+            let text = self
+                .core
+                .text_of(h.block)
+                .map(|t| t.text.clone())
+                .unwrap_or_default();
             let line_start = text[..h.offset].rfind('\n').map(|i| i + 1).unwrap_or(0);
-            let indent: String = text[line_start..h.offset].chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+            let indent: String = text[line_start..h.offset]
+                .chars()
+                .take_while(|c| *c == ' ' || *c == '\t')
+                .collect();
             self.core.break_coalescing();
             self.core.insert_text(&format!("\n{indent}"));
             self.vim.note_inserted_text(&format!("\n{indent}"));
             self.core.break_coalescing();
         } else {
-            if !self.core.markdown_enter_shortcut() { self.core.enter(); }
-            self.vim.note_inserted_key(delu_doc::editor::vim::InsertKey::Enter);
+            if !self.core.markdown_enter_shortcut() {
+                self.core.enter();
+            }
+            self.vim
+                .note_inserted_key(delu_doc::editor::vim::InsertKey::Enter);
         }
         self.changed(window, cx);
     }
 
     fn on_soft_break(&mut self, _: &k::SoftBreak, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.guard(window, cx) || self.core.in_block_mode() || self.core.sel.head.block == TITLE {
+        if !self.guard(window, cx) || self.core.in_block_mode() || self.core.sel.head.block == TITLE
+        {
             return;
         }
         self.core.break_coalescing();
@@ -2038,13 +2541,21 @@ impl Editor {
         if !self.core.in_block_mode() && self.core.is_code(self.core.sel.head.block) {
             // Remove up to 4 leading spaces of the current line.
             let h = self.core.sel.head;
-            let text = self.core.text_of(h.block).map(|t| t.text.clone()).unwrap_or_default();
+            let text = self
+                .core
+                .text_of(h.block)
+                .map(|t| t.text.clone())
+                .unwrap_or_default();
             let ls = text[..h.offset].rfind('\n').map(|i| i + 1).unwrap_or(0);
             let n = text[ls..].chars().take(4).take_while(|c| *c == ' ').count();
             if n > 0 {
                 self.core.checkpoint(core::EditKind::Other);
-                self.core.text_mut(h.block).unwrap().replace(ls..ls + n, &RichText::default());
-                self.core.sel = Selection::caret(Pos::new(h.block, h.offset.saturating_sub(n).max(ls)));
+                self.core
+                    .text_mut(h.block)
+                    .unwrap()
+                    .replace(ls..ls + n, &RichText::default());
+                self.core.sel =
+                    Selection::caret(Pos::new(h.block, h.offset.saturating_sub(n).max(ls)));
             }
         } else if self.core.in_block_mode() || !self.core.cell_step(false) {
             self.core.outdent();
@@ -2078,7 +2589,11 @@ impl Editor {
             return self.close_find(window, cx);
         } else if self.margin.selected.is_some() {
             return cx.emit(EditorEvent::MarginSelect(None));
-        } else if self.focus_mode && self.core.cell_sel.is_none() && !self.core.in_block_mode() && (self.read_only || self.core.sel.is_collapsed()) {
+        } else if self.focus_mode
+            && self.core.cell_sel.is_none()
+            && !self.core.in_block_mode()
+            && (self.read_only || self.core.sel.is_collapsed())
+        {
             // 专注模式: the first Esc leaves it instead of selecting the block
             return cx.emit(EditorEvent::FocusEscape);
         } else if self.read_only {
@@ -2114,21 +2629,38 @@ impl Editor {
     }
 
     fn copy_selection(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some((text, blocks)) = self.core.copied() else { return false };
-        let doc = Document { blocks, ..Default::default() };
-        cx.write_to_clipboard(crate::clipboard::copied(text, docxml::serialize(&doc), &doc.blocks));
+        let Some((text, blocks)) = self.core.copied() else {
+            return false;
+        };
+        let doc = Document {
+            blocks,
+            ..Default::default()
+        };
+        cx.write_to_clipboard(crate::clipboard::copied(
+            text,
+            docxml::serialize(&doc),
+            &doc.blocks,
+        ));
         true
     }
 
     /// The image toolbar's 复制: that image alone, as ⌘C copies it when it
     /// is block-selected. ⌘C itself is unchanged.
     pub(super) fn copy_image(&mut self, id: BlockId, cx: &mut Context<Self>) -> bool {
-        let Some(b) = self.core.block(id).cloned() else { return false };
-        let doc = Document { blocks: vec![b], ..Default::default() };
+        let Some(b) = self.core.block(id).cloned() else {
+            return false;
+        };
+        let doc = Document {
+            blocks: vec![b],
+            ..Default::default()
+        };
         let (text, xml) = (doc.plain_text(), docxml::serialize(&doc));
         // A script's stand-in clipboard (devtools `clip`) instead of the system one.
         if let Some(f) = crate::clipboard::FAKE_CLIPBOARD.lock().unwrap().as_mut() {
-            *f = crate::clipboard::FakeClipboard { text: xml, ..Default::default() };
+            *f = crate::clipboard::FakeClipboard {
+                text: xml,
+                ..Default::default()
+            };
             return true;
         }
         cx.write_to_clipboard(crate::clipboard::copied(text, xml, &doc.blocks));
@@ -2140,14 +2672,29 @@ impl Editor {
     pub fn copy_markdown(&mut self, cx: &mut Context<Self>) {
         let cells = self.core.cell_sel.is_some();
         let whole = !cells && !self.core.in_block_mode() && self.core.sel.is_collapsed();
-        let blocks = if cells { self.core.selected_cells_content() } else if whole { self.core.doc.blocks.clone() } else { self.core.selected_blocks_content() };
+        let blocks = if cells {
+            self.core.selected_cells_content()
+        } else if whole {
+            self.core.doc.blocks.clone()
+        } else {
+            self.core.selected_blocks_content()
+        };
         // A Markdown file's title is its file name, not a line in it.
         let title = (whole && !self.markdown).then(|| self.core.doc.title.plain_text());
-        let text = crate::markdown::clipboard(title.as_deref(), &blocks, &crate::store::Store::active_dir());
+        let text = crate::markdown::clipboard(
+            title.as_deref(),
+            &blocks,
+            &crate::store::Store::active_dir(),
+        );
         cx.write_to_clipboard(ClipboardItem::new_string(text));
     }
 
-    fn on_copy_markdown(&mut self, _: &k::CopyMarkdown, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_copy_markdown(
+        &mut self,
+        _: &k::CopyMarkdown,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.guard(window, cx) {
             self.copy_markdown(cx);
         }
@@ -2156,10 +2703,22 @@ impl Editor {
     /// 整理本文空格 (#293): the spaces typing would add, over the whole
     /// document at once; one 撤销 takes them all back.
     fn on_space_cjk(&mut self, _: &k::SpaceCjk, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.guard(window, cx) || self.read_only { return; }
+        if !self.guard(window, cx) || self.read_only {
+            return;
+        }
         let n = self.core.space_document();
-        if n == 0 { return self.toast_kind(crate::editor_ui::ToastKind::Info, crate::settings::tr("空格都已加好", "Spacing is already right"), cx); }
-        self.toast_kind(crate::editor_ui::ToastKind::Success, &crate::localized_count!(n, "已加 {} 个空格", "Added {} space", "Added {} spaces", n), cx);
+        if n == 0 {
+            return self.toast_kind(
+                crate::editor_ui::ToastKind::Info,
+                crate::settings::tr("空格都已加好", "Spacing is already right"),
+                cx,
+            );
+        }
+        self.toast_kind(
+            crate::editor_ui::ToastKind::Success,
+            &crate::localized_count!(n, "已加 {} 个空格", "Added {} space", "Added {} spaces", n),
+            cx,
+        );
         self.changed_preserving_viewport(window, cx);
     }
 
@@ -2204,29 +2763,47 @@ impl Editor {
         }
         self.marked = None;
         let fake = crate::clipboard::FAKE_CLIPBOARD.lock().unwrap().clone();
-        let item = if fake.is_some() { None } else { cx.read_from_clipboard() };
+        let item = if fake.is_some() {
+            None
+        } else {
+            cx.read_from_clipboard()
+        };
         let (text, meta, image) = match (&fake, &item) {
-            (Some(f), _) => (Some(f.text.clone()), None, (!f.images.is_empty()).then(|| f.images.iter().collect::<Vec<_>>())),
+            (Some(f), _) => (
+                Some(f.text.clone()),
+                None,
+                (!f.images.is_empty()).then(|| f.images.iter().collect::<Vec<_>>()),
+            ),
             (None, Some(item)) => {
                 let s = item.entries().iter().find_map(|e| match e {
                     ClipboardEntry::String(s) => Some(s),
                     _ => None,
                 });
-                let images: Vec<_> = item.entries().iter().filter_map(|e| match e {
-                    ClipboardEntry::Image(img) => Some(img),
-                    _ => None,
-                }).collect();
+                let images: Vec<_> = item
+                    .entries()
+                    .iter()
+                    .filter_map(|e| match e {
+                        ClipboardEntry::Image(img) => Some(img),
+                        _ => None,
+                    })
+                    .collect();
                 let image = (!images.is_empty()).then_some(images);
-                (s.map(|s| s.text().clone()), s.and_then(|s| s.metadata_json::<String>()), image)
+                (
+                    s.map(|s| s.text().clone()),
+                    s.and_then(|s| s.metadata_json::<String>()),
+                    image,
+                )
             }
             (None, None) => return,
         };
         // A macOS file copy (including WeChat) can contain only native file
         // references. GPUI returns these before looking for bitmap data.
-        let file_refs = item.as_ref().and_then(|item| item.entries().iter().find_map(|entry| match entry {
-            ClipboardEntry::ExternalPaths(files) => Some(files.paths()),
-            _ => None,
-        }));
+        let file_refs = item.as_ref().and_then(|item| {
+            item.entries().iter().find_map(|entry| match entry {
+                ClipboardEntry::ExternalPaths(files) => Some(files.paths()),
+                _ => None,
+            })
+        });
         if self.core.in_block_mode() {
             // Paste after the selected blocks.
             if let Some(last) = self.core.block_sel_ids().last().copied() {
@@ -2239,10 +2816,17 @@ impl Editor {
         // Into a Markdown file only what it can keep (no 高亮块, 分栏, attachments, 提醒 ...).
         let md = self.markdown;
         let keep = |b: Vec<Block>| if md { crate::markdown::keepable(b) } else { b };
-        let internal = meta.and_then(|xml| docxml::parse(&xml).ok()).map(|d| keep(d.blocks)).filter(|b| !b.is_empty());
+        let internal = meta
+            .and_then(|xml| docxml::parse(&xml).ok())
+            .map(|d| keep(d.blocks))
+            .filter(|b| !b.is_empty());
         let html = match &fake {
             Some(f) => f.html.clone(),
-            None if !plain && internal.is_none() && rich_target && !text.as_deref().is_some_and(crate::paste::has_math) => {
+            None if !plain
+                && internal.is_none()
+                && rich_target
+                && !text.as_deref().is_some_and(crate::paste::has_math) =>
+            {
                 crate::clipboard::clipboard_html(item.as_ref())
             }
             None => None,
@@ -2259,7 +2843,13 @@ impl Editor {
                 matches!(one.kind, BlockKind::Text)
                     && one.children.is_empty()
                     && one.text.text == t.trim()
-                    && one.text.spans().all(|(_, m)| m.link.as_deref().is_none_or(|l| l == t.trim()) && Marks { link: None, ..m.clone() } == Marks::default())
+                    && one.text.spans().all(|(_, m)| {
+                        m.link.as_deref().is_none_or(|l| l == t.trim())
+                            && Marks {
+                                link: None,
+                                ..m.clone()
+                            } == Marks::default()
+                    })
             }
             _ => false,
         };
@@ -2272,14 +2862,20 @@ impl Editor {
             }
         } else if let Some(b) = internal {
             self.core.paste_blocks(b);
-        } else if let Some(b) = html.filter(|b| !b.is_empty() && !restates(b) && !(image.is_some() && b.iter().all(|b| matches!(b.kind, BlockKind::Image { .. })))) {
+        } else if let Some(b) = html.filter(|b| {
+            !b.is_empty()
+                && !restates(b)
+                && !(image.is_some() && b.iter().all(|b| matches!(b.kind, BlockKind::Image { .. })))
+        }) {
             let remote = super::image::pasted_remote(&b);
             self.core.paste_blocks(b);
             self.adopt_pasted(remote, cx);
         } else if let Some(images) = image.filter(|_| rich_target) {
             let mut blocks = Vec::new();
             for img in images {
-                match super::image::clipboard_image_data(img).and_then(|(bytes, ext)| super::image::image_block_from(&bytes, ext)) {
+                match super::image::clipboard_image_data(img)
+                    .and_then(|(bytes, ext)| super::image::image_block_from(&bytes, ext))
+                {
                     Ok(b) => blocks.push(b),
                     Err(msg) => self.toast(msg, cx),
                 }
@@ -2294,12 +2890,20 @@ impl Editor {
             let files = if !rich_target {
                 None
             } else if let Some(paths) = file_refs.filter(|paths| !paths.is_empty()) {
-                paths.iter().all(|p| super::image::is_local_image_file(p)).then(|| paths.to_vec())
+                paths
+                    .iter()
+                    .all(|p| super::image::is_local_image_file(p))
+                    .then(|| paths.to_vec())
             } else {
-                text.as_deref().and_then(|s| {
-                    s.lines().map(str::trim).filter(|line| !line.is_empty())
-                        .map(super::image::local_image_path).collect::<Option<Vec<_>>>()
-                }).filter(|paths| !paths.is_empty())
+                text.as_deref()
+                    .and_then(|s| {
+                        s.lines()
+                            .map(str::trim)
+                            .filter(|line| !line.is_empty())
+                            .map(super::image::local_image_path)
+                            .collect::<Option<Vec<_>>>()
+                    })
+                    .filter(|paths| !paths.is_empty())
             };
             if let Some(files) = files {
                 let mut blocks = Vec::new();
@@ -2390,13 +2994,23 @@ impl Editor {
         }
     }
 
-    fn on_insert_reminder(&mut self, _: &k::InsertReminder, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_insert_reminder(
+        &mut self,
+        _: &k::InsertReminder,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.guard(window, cx) {
             self.insert_new_reminder(window, cx);
         }
     }
 
-    fn on_apply_last_color(&mut self, _: &k::ApplyLastColor, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_apply_last_color(
+        &mut self,
+        _: &k::ApplyLastColor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.guard(window, cx) {
             let (t, b) = self.last_color.clone();
             self.apply_color(Some(t), Some(b), window, cx);
@@ -2452,8 +3066,13 @@ impl Editor {
     fn on_turn_into(&mut self, _: &k::TurnInto, _w: &mut Window, cx: &mut Context<Self>) {
         let b = self.core.sel.head.block;
         let len = self.core.text_of(b).map_or(0, |t| t.text.len());
-        if len == 0 { return }
-        self.core.sel = Selection { anchor: Pos::new(b, 0), head: Pos::new(b, len) };
+        if len == 0 {
+            return;
+        }
+        self.core.sel = Selection {
+            anchor: Pos::new(b, 0),
+            head: Pos::new(b, len),
+        };
         self.menu = Some(Menu::TurnInto);
         cx.notify();
     }
@@ -2464,7 +3083,12 @@ impl Editor {
         self.turn_key(BlockKind::Quote, w, cx)
     }
 
-    fn on_insert_divider(&mut self, _: &k::InsertDivider, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_insert_divider(
+        &mut self,
+        _: &k::InsertDivider,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.guard(window, cx) {
             self.core.clear_block_sel();
             self.run_slash(SlashKind::Divider, window, cx);
@@ -2498,34 +3122,61 @@ impl Editor {
 
     fn move_block_by(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
         let ids = self.core.selected_blocks();
-        let (Some(first), Some(last)) = (ids.first().copied(), ids.last().copied()) else { return };
+        let (Some(first), Some(last)) = (ids.first().copied(), ids.last().copied()) else {
+            return;
+        };
         // Swap with the sibling before / after the selected range.
-        let Some(path) = core::find_path(&self.core.doc.blocks, if down { last } else { first }) else { return };
+        let Some(path) = core::find_path(&self.core.doc.blocks, if down { last } else { first })
+        else {
+            return;
+        };
         let siblings: Vec<BlockId> = match core::parent_path(&path) {
             None => self.core.doc.blocks.iter().map(|b| b.id).collect(),
             Some(pp) => match core::block_at(&self.core.doc.blocks, pp) {
                 Some(p) => match (&p.kind, path.last()) {
-                    (BlockKind::Table(t), Some(core::Seg::Cell(r, c, _))) => t.rows[*r][*c].blocks.iter().map(|b| b.id).collect(),
+                    (BlockKind::Table(t), Some(core::Seg::Cell(r, c, _))) => {
+                        t.rows[*r][*c].blocks.iter().map(|b| b.id).collect()
+                    }
                     _ => p.children.iter().map(|b| b.id).collect(),
                 },
                 None => return,
             },
         };
-        let Some(i) = siblings.iter().position(|x| *x == if down { last } else { first }) else { return };
-        let other = if down { siblings.get(i + 1).copied() } else { i.checked_sub(1).map(|k| siblings[k]) };
+        let Some(i) = siblings
+            .iter()
+            .position(|x| *x == if down { last } else { first })
+        else {
+            return;
+        };
+        let other = if down {
+            siblings.get(i + 1).copied()
+        } else {
+            i.checked_sub(1).map(|k| siblings[k])
+        };
         if let Some(o) = other {
-            self.core.move_block(o, if down { first } else { last }, !down);
+            self.core
+                .move_block(o, if down { first } else { last }, !down);
         }
         self.changed(window, cx);
     }
 
-    fn on_move_block_up(&mut self, _: &k::MoveBlockUp, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_move_block_up(
+        &mut self,
+        _: &k::MoveBlockUp,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.guard(window, cx) {
             self.move_block_by(false, window, cx);
         }
     }
 
-    fn on_move_block_down(&mut self, _: &k::MoveBlockDown, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_move_block_down(
+        &mut self,
+        _: &k::MoveBlockDown,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.guard(window, cx) {
             self.move_block_by(true, window, cx);
         }
@@ -2553,11 +3204,21 @@ impl Editor {
             .on_action(guard(cx, Self::on_doc_end))
             .on_action(guard(cx, Self::on_select_to_doc_start))
             .on_action(guard(cx, Self::on_select_to_doc_end))
-            .on_action(guard(cx, |e, _: &k::VimCtrlR, w, cx| e.vim_ctrl('r', w, cx)))
-            .on_action(guard(cx, |e, _: &k::VimCtrlD, w, cx| e.vim_ctrl('d', w, cx)))
-            .on_action(guard(cx, |e, _: &k::VimCtrlU, w, cx| e.vim_ctrl('u', w, cx)))
-            .on_action(guard(cx, |e, _: &k::VimCtrlO, w, cx| e.vim_ctrl('o', w, cx)))
-            .on_action(guard(cx, |e, _: &k::VimCtrlI, w, cx| e.vim_ctrl('i', w, cx)))
+            .on_action(guard(cx, |e, _: &k::VimCtrlR, w, cx| {
+                e.vim_ctrl('r', w, cx)
+            }))
+            .on_action(guard(cx, |e, _: &k::VimCtrlD, w, cx| {
+                e.vim_ctrl('d', w, cx)
+            }))
+            .on_action(guard(cx, |e, _: &k::VimCtrlU, w, cx| {
+                e.vim_ctrl('u', w, cx)
+            }))
+            .on_action(guard(cx, |e, _: &k::VimCtrlO, w, cx| {
+                e.vim_ctrl('o', w, cx)
+            }))
+            .on_action(guard(cx, |e, _: &k::VimCtrlI, w, cx| {
+                e.vim_ctrl('i', w, cx)
+            }))
             .on_action(guard(cx, Self::on_backspace))
             .on_action(guard(cx, Self::on_delete))
             .on_action(guard(cx, Self::on_delete_word_back))
@@ -2620,13 +3281,22 @@ impl Editor {
         let us = self.core.units();
         let atomic = {
             let bb = self.block_bounds.borrow();
-            us.iter().filter(|u| !u.text).find(|u| bb.get(&u.id).is_some_and(|b| b.contains(&p))).map(|u| u.id)
+            us.iter()
+                .filter(|u| !u.text)
+                .find(|u| bb.get(&u.id).is_some_and(|b| b.contains(&p)))
+                .map(|u| u.id)
         };
         if let Some(id) = atomic {
             return Some((Pos::new(id, 0), false));
         }
         // A pinned header row covers the rows scrolled under it.
-        let pinned = self.tables.stuck.borrow().iter().find(|(_, b)| b.contains(&p)).map(|(t, _)| *t);
+        let pinned = self
+            .tables
+            .stuck
+            .borrow()
+            .iter()
+            .find(|(_, b)| b.contains(&p))
+            .map(|(t, _)| *t);
         let ids: Vec<BlockId> = match pinned.and_then(|t| self.core.table(t)) {
             Some(t) => super::table::first_row_text(t),
             None => us.iter().filter(|u| u.text).map(|u| u.id).collect(),
@@ -2635,17 +3305,40 @@ impl Editor {
         // In a tall row, the nearest text can belong to a different cell.
         // Resolve the clicked grid slot first so a click starts in that cell.
         if let Some((table, _, _)) = self.core.cell_of(pos.block)
-            && let Some((r, c)) = self.slot_at(table, if pinned == Some(table) {
-                self.tables.geo.borrow().get(&(table, false, 0)).map(|b| point(p.x, b.center().y)).unwrap_or(p)
-            } else { p }, false)
+            && let Some((r, c)) = self.slot_at(
+                table,
+                if pinned == Some(table) {
+                    self.tables
+                        .geo
+                        .borrow()
+                        .get(&(table, false, 0))
+                        .map(|b| point(p.x, b.center().y))
+                        .unwrap_or(p)
+                } else {
+                    p
+                },
+                false,
+            )
             && let Some(t) = self.core.table(table)
         {
             let (r, c) = t.origin(if pinned == Some(table) { 0 } else { r }, c);
-            let cell_ids: Vec<_> = ids.iter().copied().filter(|id| self.core.cell_of(*id) == Some((table, r, c))).collect();
+            let cell_ids: Vec<_> = ids
+                .iter()
+                .copied()
+                .filter(|id| self.core.cell_of(*id) == Some((table, r, c)))
+                .collect();
             if let Some((cell_pos, cell_row_end)) = hit_test(&self.cache, p, &cell_ids) {
-                let last = cell_ids.iter().rev().find(|id| self.cache.borrow().contains_key(id)).copied();
+                let last = cell_ids
+                    .iter()
+                    .rev()
+                    .find(|id| self.cache.borrow().contains_key(id))
+                    .copied();
                 (pos, at_row_end) = if let Some(id) = last
-                    && self.cache.borrow().get(&id).is_some_and(|l| p.y > l.bounds.bottom())
+                    && self
+                        .cache
+                        .borrow()
+                        .get(&id)
+                        .is_some_and(|l| p.y > l.bounds.bottom())
                 {
                     (Pos::new(id, self.core.len_of(id)), false)
                 } else {
@@ -2653,12 +3346,22 @@ impl Editor {
                 };
             }
         }
-        Some((Pos::new(pos.block, pos.offset.min(self.core.len_of(pos.block))), at_row_end))
+        Some((
+            Pos::new(pos.block, pos.offset.min(self.core.len_of(pos.block))),
+            at_row_end,
+        ))
     }
 
-    pub fn on_mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn on_mouse_down(
+        &mut self,
+        ev: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         window.focus(&self.focus, cx);
-        if let Some(h) = self.margin.hit(ev.position) { cx.emit(EditorEvent::MarginSelect(Some(h))); }
+        if let Some(h) = self.margin.hit(ev.position) {
+            cx.emit(EditorEvent::MarginSelect(Some(h)));
+        }
         self.reminder_blur(window, cx);
         self.menu = None;
         self.menu_hovered = false;
@@ -2685,7 +3388,9 @@ impl Editor {
             self.core.clear_block_sel();
             return cx.notify();
         }
-        let Some((pos, at_row_end)) = self.pos_at(ev.position) else { return };
+        let Some((pos, at_row_end)) = self.pos_at(ev.position) else {
+            return;
+        };
         // A press on a cell's left edge selects that one cell (Feishu).
         if ev.click_count == 1
             && !ev.modifiers.shift
@@ -2697,7 +3402,11 @@ impl Editor {
             self.restart_blink(window, cx);
             return cx.notify();
         }
-        let eq = self.cache.borrow().get(&pos.block).and_then(|l| l.equation_at(ev.position));
+        let eq = self
+            .cache
+            .borrow()
+            .get(&pos.block)
+            .and_then(|l| l.equation_at(ev.position));
         if let Some(ix) = eq
             && !ev.modifiers.shift
             && !self.read_only
@@ -2712,7 +3421,11 @@ impl Editor {
         }
         self.core.clear_block_sel();
         self.goal_x = None;
-        let text = self.core.text_of(pos.block).map(|t| t.text.clone()).unwrap_or_default();
+        let text = self
+            .core
+            .text_of(pos.block)
+            .map(|t| t.text.clone())
+            .unwrap_or_default();
         if ev.modifiers.shift {
             self.set_caret(pos, true);
             self.cell_drag_to(ev.position, cx);
@@ -2728,11 +3441,19 @@ impl Editor {
             self.caret_row_end = at_row_end.then_some((pos.block, pos.offset));
         }
         // A click out of a `$x$` typed delimiters first makes it an equation.
-        if self.core.equation_on_leave() { self.changed_preserving_viewport(window, cx); }
+        if self.core.equation_on_leave() {
+            self.changed_preserving_viewport(window, cx);
+        }
         self.dragging = ev.click_count == 1;
         // Beside the text column a drag selects blocks instead (the caret above is a click's).
         if self.dragging && !ev.modifiers.shift && self.beside_column(ev.position) {
-            self.marquee = self.top_block_near(ev.position.y).map(|anchor| Marquee { from: ev.position, scroll: self.list.scroll_px_offset_for_scrollbar().y, anchor, on: false, at: ev.position });
+            self.marquee = self.top_block_near(ev.position.y).map(|anchor| Marquee {
+                from: ev.position,
+                scroll: self.list.scroll_px_offset_for_scrollbar().y,
+                anchor,
+                on: false,
+                at: ev.position,
+            });
         }
         self.restart_blink(window, cx);
         cx.notify();
@@ -2744,7 +3465,12 @@ impl Editor {
     /// *inside* the selection keeps it, anywhere else moves the caret and
     /// clears it. The menu then matches what its items will act on, and
     /// copy / cut never act on something the user can't see selected.
-    pub fn on_right_click(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn on_right_click(
+        &mut self,
+        ev: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // The page's own click handling must not also run.
         cx.stop_propagation();
         window.focus(&self.focus, cx);
@@ -2756,26 +3482,43 @@ impl Editor {
         self.hide_link_card(cx);
         if self.read_only {
             // Nothing to change, but what is selected can still be copied.
-            let Some((pos, _)) = self.pos_at(ev.position) else { return cx.notify() };
+            let Some((pos, _)) = self.pos_at(ev.position) else {
+                return cx.notify();
+            };
             let sel = self.core.selection_holds(pos);
-            self.menu = Some(Menu::Ctx { pos: self.rel(ev.position), kind: CtxKind::ReadOnly { sel }, sub: None });
+            self.menu = Some(Menu::Ctx {
+                pos: self.rel(ev.position),
+                kind: CtxKind::ReadOnly { sel },
+                sub: None,
+            });
             return cx.notify();
         }
         self.dragging = false;
         self.gap_press = None;
         self.tables.danger = false;
-        let Some((pos, at_row_end)) = self.pos_at(ev.position) else { return cx.notify() };
+        let Some((pos, at_row_end)) = self.pos_at(ev.position) else {
+            return cx.notify();
+        };
         // A table cell: 行 / 列 operations act on the slot under the pointer,
         // so the cell selection is left as it is (a multi-cell selection the
         // click sits inside stays, for 合并单元格).
         if let Some((block, row, col)) = self.core.cell_of(pos.block) {
-            self.menu = Some(Menu::Ctx { pos: self.rel(ev.position), kind: CtxKind::Cell { block, row, col }, sub: None });
+            self.menu = Some(Menu::Ctx {
+                pos: self.rel(ev.position),
+                kind: CtxKind::Cell { block, row, col },
+                sub: None,
+            });
             return cx.notify();
         }
         // Nothing to put a caret in (image, file, divider, ...): the block menu
         // already has 剪切 / 复制 / 删除 and 在下方添加 for those.
         // The title is text too, though no block.
-        if pos.block != TITLE && !self.core.block(pos.block).is_some_and(|b| b.kind.has_text()) {
+        if pos.block != TITLE
+            && !self
+                .core
+                .block(pos.block)
+                .is_some_and(|b| b.kind.has_text())
+        {
             return self.open_block_menu(pos.block, false, window, cx);
         }
         let in_sel = self.core.selection_holds(pos);
@@ -2785,19 +3528,42 @@ impl Editor {
             self.caret_row_end = at_row_end.then_some((pos.block, pos.offset));
             self.restart_blink(window, cx);
         }
-        let kind = if in_sel { CtxKind::Selection } else if pos.block == TITLE { CtxKind::Title } else { CtxKind::Caret };
-        self.menu = Some(Menu::Ctx { pos: self.rel(ev.position), kind, sub: None });
+        let kind = if in_sel {
+            CtxKind::Selection
+        } else if pos.block == TITLE {
+            CtxKind::Title
+        } else {
+            CtxKind::Caret
+        };
+        self.menu = Some(Menu::Ctx {
+            pos: self.rel(ev.position),
+            kind,
+            sub: None,
+        });
         cx.notify();
     }
 
     /// Touch: a long press selects the word under it (as a double click does)
     /// and moving the finger extends the selection.
-    pub(super) fn on_long_press(&mut self, ev: &LongPressEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_long_press(
+        &mut self,
+        ev: &LongPressEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match ev.phase {
             TouchPhase::Started => {
-                let Some((pos, _)) = self.pos_at(ev.position) else { return };
-                let text = self.core.text_of(pos.block).map(|t| t.text.clone()).unwrap_or_default();
-                if text.is_empty() { return; }
+                let Some((pos, _)) = self.pos_at(ev.position) else {
+                    return;
+                };
+                let text = self
+                    .core
+                    .text_of(pos.block)
+                    .map(|t| t.text.clone())
+                    .unwrap_or_default();
+                if text.is_empty() {
+                    return;
+                }
                 window.focus(&self.focus, cx);
                 self.core.clear_block_sel();
                 self.goal_x = None;
@@ -2841,18 +3607,38 @@ impl Editor {
     /// lane included): a drag from there is a marquee.
     fn beside_column(&self, p: Point<Pixels>) -> bool {
         let bb = self.block_bounds.borrow();
-        let (l, r) = self.core.doc.blocks.iter().filter_map(|b| bb.get(&b.id)).fold((f32::MAX, f32::MIN), |(l, r), b| (l.min(f32::from(b.left())), r.max(f32::from(b.right()))));
-        l <= r && self.list.viewport_bounds().contains(&p) && (f32::from(p.x) < l - 4. || f32::from(p.x) > r + 4.)
+        let (l, r) = self
+            .core
+            .doc
+            .blocks
+            .iter()
+            .filter_map(|b| bb.get(&b.id))
+            .fold((f32::MAX, f32::MIN), |(l, r), b| {
+                (l.min(f32::from(b.left())), r.max(f32::from(b.right())))
+            });
+        l <= r
+            && self.list.viewport_bounds().contains(&p)
+            && (f32::from(p.x) < l - 4. || f32::from(p.x) > r + 4.)
     }
 
     /// The top-level block drawn at height `y`, or the nearest one above or below.
     fn top_block_near(&self, y: Pixels) -> Option<BlockId> {
         let bb = self.block_bounds.borrow();
         let y = f32::from(y);
-        self.core.doc.blocks.iter().filter_map(|b| bb.get(&b.id).map(|r| (b.id, r))).min_by(|(_, a), (_, b)| {
-            let d = |r: &Bounds<Pixels>| (f32::from(r.top()) - y).max(y - f32::from(r.bottom())).max(0.);
-            d(a).total_cmp(&d(b))
-        }).map(|(id, _)| id)
+        self.core
+            .doc
+            .blocks
+            .iter()
+            .filter_map(|b| bb.get(&b.id).map(|r| (b.id, r)))
+            .min_by(|(_, a), (_, b)| {
+                let d = |r: &Bounds<Pixels>| {
+                    (f32::from(r.top()) - y)
+                        .max(y - f32::from(r.bottom()))
+                        .max(0.)
+                };
+                d(a).total_cmp(&d(b))
+            })
+            .map(|(id, _)| id)
     }
 
     /// A marquee's drag: past a few points the box draws, and the blocks from the one it started
@@ -2862,28 +3648,40 @@ impl Editor {
         m.at = p;
         if !m.on {
             let d = p - m.from;
-            if f32::from(d.x).hypot(f32::from(d.y)) <= 4. { return }
+            if f32::from(d.x).hypot(f32::from(d.y)) <= 4. {
+                return;
+            }
             m.on = true;
             self.link_ui.click = None;
             self.toolbar_hidden = true;
         }
         let anchor = m.anchor;
-        if let Some(head) = self.top_block_near(p.y) { self.core.select_blocks(anchor, head); }
+        if let Some(head) = self.top_block_near(p.y) {
+            self.core.select_blocks(anchor, head);
+        }
         cx.notify();
     }
 
     /// The marquee's box (window coordinates), its first corner moving with the page.
     pub(super) fn marquee_box(&self) -> Option<Bounds<Pixels>> {
         let m = self.marquee.filter(|m| m.on)?;
-        let from = point(m.from.x, m.from.y + self.list.scroll_px_offset_for_scrollbar().y - m.scroll);
-        Some(Bounds::from_corners(point(from.x.min(m.at.x), from.y.min(m.at.y)), point(from.x.max(m.at.x), from.y.max(m.at.y))))
+        let from = point(
+            m.from.x,
+            m.from.y + self.list.scroll_px_offset_for_scrollbar().y - m.scroll,
+        );
+        Some(Bounds::from_corners(
+            point(from.x.min(m.at.x), from.y.min(m.at.y)),
+            point(from.x.max(m.at.x), from.y.max(m.at.y)),
+        ))
     }
 
     /// A text drag held near the page's top or bottom edge (or past it) scrolls
     /// the page like a block drag does, 600px/s, and the selection follows
     /// (#132). Runs every frame; the pointer may not move meanwhile.
     pub(super) fn text_autoscroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(at) = self.drag_at.filter(|_| self.dragging) else { return };
+        let Some(at) = self.drag_at.filter(|_| self.dragging) else {
+            return;
+        };
         // Switching away mid-drag stops the page (as a block drag does).
         let active = window.is_window_active();
         if *self.drag_active.get_or_insert(active) && !active {
@@ -2891,7 +3689,13 @@ impl Editor {
             return;
         }
         let v = self.list.viewport_bounds();
-        let dir = if at.y < v.top() + px(20.) { -1. } else if at.y > v.bottom() - px(20.) { 1. } else { 0. };
+        let dir = if at.y < v.top() + px(20.) {
+            -1.
+        } else if at.y > v.bottom() - px(20.) {
+            1.
+        } else {
+            0.
+        };
         if dir == 0. {
             self.drag_scrolled = None;
             return;
@@ -2899,7 +3703,9 @@ impl Editor {
         // Last frame's layout already shows the rows scrolled in: extend to them.
         self.drag_to(at, cx);
         let now = web_time::Instant::now();
-        let dt = self.drag_scrolled.map_or(0., |t| (now - t).as_secs_f32().min(0.05));
+        let dt = self
+            .drag_scrolled
+            .map_or(0., |t| (now - t).as_secs_f32().min(0.05));
         self.drag_scrolled = Some(now);
         self.list.scroll_by(px(dir * 600. * dt));
         window.request_animation_frame();
@@ -2925,7 +3731,12 @@ impl Editor {
         }
     }
 
-    pub fn on_hover_move(&mut self, ev: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn on_hover_move(
+        &mut self,
+        ev: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.resizing_image() {
             return match ev.pressed_button {
                 Some(MouseButton::Left) => self.resize_to(ev.position.x, cx),
@@ -2939,10 +3750,20 @@ impl Editor {
             };
         }
         if self.block_drag.is_some() {
-            return self.block_drag_move(ev.position, ev.pressed_button == Some(MouseButton::Left), window, cx);
+            return self.block_drag_move(
+                ev.position,
+                ev.pressed_button == Some(MouseButton::Left),
+                window,
+                cx,
+            );
         }
         if self.tables.drag.is_some() {
-            return self.table_drag_move(ev.position, ev.pressed_button == Some(MouseButton::Left), window, cx);
+            return self.table_drag_move(
+                ev.position,
+                ev.pressed_button == Some(MouseButton::Left),
+                window,
+                cx,
+            );
         }
         if self.col_drag.is_some() {
             match ev.pressed_button {
@@ -2979,7 +3800,9 @@ impl Editor {
             self.link_hover(Some(p), cx);
             self.button_hover(Some(p), cx);
         }
-        if ev.pressed_button.is_some() || matches!(self.menu, Some(Menu::Block { .. }) | Some(Menu::Add { .. })) {
+        if ev.pressed_button.is_some()
+            || matches!(self.menu, Some(Menu::Block { .. }) | Some(Menu::Add { .. }))
+        {
             return;
         }
         let best = {
@@ -2987,7 +3810,8 @@ impl Editor {
             let mut best: Option<(f32, BlockId)> = None;
             for id in &self.handle_targets {
                 let Some(b) = bb.get(id) else { continue };
-                let ext = Bounds::from_corners(point(b.left() - px(60.), b.top()), b.bottom_right());
+                let ext =
+                    Bounds::from_corners(point(b.left() - px(60.), b.top()), b.bottom_right());
                 if ext.contains(&p) {
                     let area = f32::from(b.size.width) * f32::from(b.size.height);
                     if best.is_none_or(|(a, _)| area < a) {
@@ -3004,7 +3828,12 @@ impl Editor {
     }
 
     /// Click in the empty area below the content: focus a trailing empty paragraph.
-    pub fn on_click_below(&mut self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn on_click_below(
+        &mut self,
+        _: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         window.focus(&self.focus, cx);
         if self.read_only {
             return;
@@ -3019,7 +3848,13 @@ impl Editor {
     }
 
     /// Handle (⋮⋮) click: select the block and open its menu; "+" opens the add panel.
-    pub fn open_block_menu(&mut self, block: BlockId, add: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_block_menu(
+        &mut self,
+        block: BlockId,
+        add: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         window.focus(&self.focus, cx);
         self.slash = None;
         self.menu_hovered = false;
@@ -3027,7 +3862,10 @@ impl Editor {
             self.core.clear_block_sel();
             self.core.sel = Selection::caret(Pos::new(block, 0));
             // No autoSelect: nothing is highlighted until hover or ↑↓.
-            self.menu = Some(Menu::Add { block, selected: usize::MAX });
+            self.menu = Some(Menu::Add {
+                block,
+                selected: usize::MAX,
+            });
             self.size_pick = (0, 0);
             self.slash_scroll.set_offset(Point::default());
         } else {
@@ -3037,7 +3875,13 @@ impl Editor {
         cx.notify();
     }
 
-    pub fn block_menu_action(&mut self, block: BlockId, act: BlockAct, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn block_menu_action(
+        &mut self,
+        block: BlockId,
+        act: BlockAct,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // The 标题行 / 标题列 switches flip in place; the menu stays open.
         if !matches!(act, BlockAct::HeaderRow | BlockAct::HeaderCol) {
             self.menu = None;
@@ -3078,7 +3922,9 @@ impl Editor {
                     .filter(|b| matches!(b.kind, BlockKind::Callout { .. }))
                     .map(|b| b.children.iter().map(|c| c.id).collect());
                 match children {
-                    Some(ids) if matches!(kind, BlockKind::Callout { .. }) => self.core.unwrap_container(&ids),
+                    Some(ids) if matches!(kind, BlockKind::Callout { .. }) => {
+                        self.core.unwrap_container(&ids)
+                    }
                     Some(ids) => self.core.turn_into(&ids, kind),
                     None => self.core.turn_into(&[block], kind),
                 }
@@ -3107,7 +3953,8 @@ impl Editor {
     /// Scrolls the document to `y` logical px from the top (the page's `?scroll=`); true once it stands there.
     pub(crate) fn set_scroll_px(&self, y: f32) -> bool {
         let max = f32::from(self.list.max_offset_for_scrollbar().y);
-        self.list.set_offset_from_scrollbar(point(px(0.), px(-y.min(max))));
+        self.list
+            .set_offset_from_scrollbar(point(px(0.), px(-y.min(max))));
         max + 1. >= y
     }
 
@@ -3133,9 +3980,13 @@ impl Editor {
         }
         self.core.insert_text(&s);
         self.vim.note_inserted_text(&s);
-        if crate::settings::prefs().cjk_spacing { self.core.space_typed(s.len()); }
+        if crate::settings::prefs().cjk_spacing {
+            self.core.space_typed(s.len());
+        }
         if s == " " {
-            let _ = self.core.markdown_block_shortcut() || self.core.markdown_divider() || self.core.autolink();
+            let _ = self.core.markdown_block_shortcut()
+                || self.core.markdown_divider()
+                || self.core.autolink();
         } else if s == "-" {
             self.core.markdown_divider();
         }
@@ -3154,7 +4005,9 @@ impl Editor {
         if self.core.in_block_mode() {
             return None;
         }
-        self.core.text_of(self.core.sel.head.block).map(|t| t.text.clone())
+        self.core
+            .text_of(self.core.sel.head.block)
+            .map(|t| t.text.clone())
     }
 
     /// Selection reported to the platform: within the head block only.
@@ -3226,10 +4079,18 @@ impl EntityInputHandler for Editor {
         Some(self.head_text()?.encode_utf16().count())
     }
 
-    fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
         let t = self.head_text()?;
         let (r, reversed) = self.reported_range(&t);
-        Some(UTF16Selection { range: to16(&t, r.start)..to16(&t, r.end), reversed })
+        Some(UTF16Selection {
+            range: to16(&t, r.start)..to16(&t, r.end),
+            reversed,
+        })
     }
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
@@ -3246,23 +4107,38 @@ impl EntityInputHandler for Editor {
         self.marked = None;
     }
 
-    fn replace_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn replace_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.pointer_hidden = true;
         if self.core.in_block_mode() || self.menu_holds_keys() {
             return;
         }
         let head = self.core.sel.head.block;
         if let Some((b, r)) = self.marked.take()
-            && let Some(r) = self.core.text_of(b).and_then(|t| live_marked(&t.text, Some(r)))
+            && let Some(r) = self
+                .core
+                .text_of(b)
+                .and_then(|t| live_marked(&t.text, Some(r)))
         {
-            self.core.sel = Selection { anchor: Pos::new(b, r.start), head: Pos::new(b, r.end) };
+            self.core.sel = Selection {
+                anchor: Pos::new(b, r.start),
+                head: Pos::new(b, r.end),
+            };
         } else if let Some(r16) = range
             && let Some(t) = self.head_text()
         {
             let (rep, _) = self.reported_range(&t);
             let r = from16(&t, r16.start)..from16(&t, r16.end);
             if r != rep {
-                self.core.sel = Selection { anchor: Pos::new(head, r.start), head: Pos::new(head, r.end) };
+                self.core.sel = Selection {
+                    anchor: Pos::new(head, r.start),
+                    head: Pos::new(head, r.end),
+                };
             }
         }
         self.type_text(text, window, cx);
@@ -3280,7 +4156,9 @@ impl EntityInputHandler for Editor {
         if self.core.in_block_mode() {
             return;
         }
-        if self.core.text_of(self.core.sel.head.block).is_none() || self.core.sel.head.block != self.core.sel.anchor.block {
+        if self.core.text_of(self.core.sel.head.block).is_none()
+            || self.core.sel.head.block != self.core.sel.anchor.block
+        {
             // Atomic caret or a cross-block selection: clear it first.
             if !self.core.sel.is_collapsed() {
                 self.core.delete_selection();
@@ -3290,21 +4168,39 @@ impl EntityInputHandler for Editor {
             }
         }
         let head = self.core.sel.head.block;
-        let t = self.core.text_of(head).map(|t| t.text.clone()).unwrap_or_default();
-        let marked = self.marked.as_ref().filter(|(b, _)| *b == head).and_then(|(_, r)| live_marked(&t, Some(r.clone())));
-        let r = clamp_range(&t, match (marked, range) {
-            (Some(r), _) => r,
-            (_, Some(r16)) => from16(&t, r16.start)..from16(&t, r16.end),
-            _ => self.reported_range(&t).0,
-        });
+        let t = self
+            .core
+            .text_of(head)
+            .map(|t| t.text.clone())
+            .unwrap_or_default();
+        let marked = self
+            .marked
+            .as_ref()
+            .filter(|(b, _)| *b == head)
+            .and_then(|(_, r)| live_marked(&t, Some(r.clone())));
+        let r = clamp_range(
+            &t,
+            match (marked, range) {
+                (Some(r), _) => r,
+                (_, Some(r16)) => from16(&t, r16.start)..from16(&t, r16.end),
+                _ => self.reported_range(&t).0,
+            },
+        );
         self.core.replace_in_block(head, r.clone(), text);
         self.marked = (!text.is_empty()).then(|| (head, r.start..r.start + text.len()));
         if let Some(ns) = new_sel {
-            let t2 = self.core.text_of(head).map(|t| t.text.clone()).unwrap_or_default();
+            let t2 = self
+                .core
+                .text_of(head)
+                .map(|t| t.text.clone())
+                .unwrap_or_default();
             let base = to16(&t2, r.start);
             let a = from16(&t2, base + ns.start);
             let b = from16(&t2, base + ns.end);
-            self.core.sel = Selection { anchor: Pos::new(head, a), head: Pos::new(head, b) };
+            self.core.sel = Selection {
+                anchor: Pos::new(head, a),
+                head: Pos::new(head, b),
+            };
         }
         // The "/" menu filters by what is being composed too (`table`, `biao` before the input
         // method commits it), as by typed text; it closes only on what would close it then.
@@ -3313,13 +4209,23 @@ impl EntityInputHandler for Editor {
         self.changed(window, cx);
     }
 
-    fn bounds_for_range(&mut self, range: Range<usize>, _: Bounds<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {
+    fn bounds_for_range(
+        &mut self,
+        range: Range<usize>,
+        _: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
         let head = self.core.sel.head.block;
         let t = self.core.text_of(head)?.text.clone();
         let cache = self.cache.borrow();
         let l = cache.get(&head)?;
         let at = |ix: usize| {
-            if self.caret_row_end == Some((head, ix)) { l.position_at_row_end(ix) } else { l.position_for(ix) }
+            if self.caret_row_end == Some((head, ix)) {
+                l.position_at_row_end(ix)
+            } else {
+                l.position_for(ix)
+            }
         };
         let a = at(from16(&t, range.start));
         let b = at(from16(&t, range.end));
@@ -3327,7 +4233,12 @@ impl EntityInputHandler for Editor {
         Some(r)
     }
 
-    fn character_index_for_point(&mut self, p: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+    fn character_index_for_point(
+        &mut self,
+        p: Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
         let head = self.core.sel.head.block;
         let t = self.core.text_of(head)?.text.clone();
         let cache = self.cache.borrow();
@@ -3351,7 +4262,12 @@ fn guard<A: Action, F: Fn(&mut Editor, &A, &mut Window, &mut Context<Editor>) + 
     })
 }
 
-impl Editor { pub(crate) fn refresh_theme(&mut self) { self.items_key = None; self.menu = None; } }
+impl Editor {
+    pub(crate) fn refresh_theme(&mut self) {
+        self.items_key = None;
+        self.menu = None;
+    }
+}
 
 /// A blank `.sqlite` in the library's assets for a new 数据库 block; its path relative to the library.
 #[cfg(not(target_family = "wasm"))]
@@ -3362,4 +4278,6 @@ fn new_table_file() -> Option<String> {
     delu_doc::paths::portable_in(&path, &crate::store::Store::active_dir())
 }
 #[cfg(target_family = "wasm")]
-fn new_table_file() -> Option<String> { None }
+fn new_table_file() -> Option<String> {
+    None
+}

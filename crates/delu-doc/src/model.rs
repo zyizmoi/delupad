@@ -22,14 +22,22 @@ pub const UNTITLED: &str = "未命名文档";
 static UNTITLED_NAME: std::sync::RwLock<&'static str> = std::sync::RwLock::new(UNTITLED);
 
 /// `UNTITLED` in the interface's language, for file names and exports too (#271).
-pub fn untitled() -> &'static str { *UNTITLED_NAME.read().unwrap_or_else(|e| e.into_inner()) }
+pub fn untitled() -> &'static str {
+    *UNTITLED_NAME.read().unwrap_or_else(|e| e.into_inner())
+}
 /// Set by the app when its language is chosen.
-pub fn set_untitled(name: &'static str) { *UNTITLED_NAME.write().unwrap_or_else(|e| e.into_inner()) = name; }
+pub fn set_untitled(name: &'static str) {
+    *UNTITLED_NAME.write().unwrap_or_else(|e| e.into_inner()) = name;
+}
 
 /// A document title as shown in lists and links.
 pub fn display_title(t: &str) -> String {
     let t = t.trim();
-    if t.is_empty() { untitled().to_string() } else { t.to_string() }
+    if t.is_empty() {
+        untitled().to_string()
+    } else {
+        t.to_string()
+    }
 }
 
 /// Named palette color as used by DocxXML (`red`, `light-blue`, `medium-gray`, ...).
@@ -73,7 +81,9 @@ pub enum InlineKind {
     /// as a superscript that jumps to its `[^1]: …` line.
     Footnote(String),
     /// Kept verbatim and shown as its text (`<cite type="user">`, ...).
-    Other { tag: String },
+    Other {
+        tag: String,
+    },
 }
 
 // `kind` follows from `xml`.
@@ -177,7 +187,12 @@ pub const BUTTON_DEFAULT_COLOR: &str = "light-blue";
 
 impl InlineButton {
     pub fn new(action: ButtonAction) -> Self {
-        InlineButton { text: action.label().into(), action, src: String::new(), color: BUTTON_DEFAULT_COLOR.into() }
+        InlineButton {
+            text: action.label().into(),
+            action,
+            src: String::new(),
+            color: BUTTON_DEFAULT_COLOR.into(),
+        }
     }
 }
 
@@ -196,7 +211,11 @@ impl InlineReminder {
     /// `LL` and, unless whole-day, `sep` + `LT` ("2026年10月23日，14:00").
     pub fn label(&self, sep: &str) -> String {
         let (y, m, d, h, mi) = crate::time::civil(self.expire.max(0) as u64 / 1000);
-        if self.whole_day { format!("{y}年{m}月{d}日") } else { format!("{y}年{m}月{d}日{sep}{h:02}:{mi:02}") }
+        if self.whole_day {
+            format!("{y}年{m}月{d}日")
+        } else {
+            format!("{y}年{m}月{d}日{sep}{h:02}:{mi:02}")
+        }
     }
 }
 
@@ -250,7 +269,10 @@ impl RichText {
         let runs = if text.is_empty() {
             vec![]
         } else {
-            vec![Run { len: text.len(), marks: Marks::default() }]
+            vec![Run {
+                len: text.len(),
+                marks: Marks::default(),
+            }]
         };
         RichText { text, runs }
     }
@@ -270,7 +292,10 @@ impl RichText {
         self.text.push_str(s);
         match self.runs.last_mut() {
             Some(last) if last.marks == marks => last.len += s.len(),
-            _ => self.runs.push(Run { len: s.len(), marks }),
+            _ => self.runs.push(Run {
+                len: s.len(),
+                marks,
+            }),
         }
     }
 
@@ -299,7 +324,10 @@ impl RichText {
         for (range, marks) in self.spans() {
             if range.start < offset && offset < range.end {
                 // Strictly inside a run: links and inline code extend too.
-                return Marks { inline: None, ..marks.clone() };
+                return Marks {
+                    inline: None,
+                    ..marks.clone()
+                };
             }
             if range.start < offset && offset == range.end {
                 return typing_marks(marks);
@@ -318,7 +346,12 @@ impl RichText {
     /// `range` clamped to the text and moved back onto character
     /// boundaries, so a stale offset can't panic in a string slice.
     fn clamp(&self, range: Range<usize>) -> Range<usize> {
-        debug_assert!(self.text.is_char_boundary(range.start.min(self.len())) && self.text.is_char_boundary(range.end.min(self.len())), "{range:?} in {:?}", self.text);
+        debug_assert!(
+            self.text.is_char_boundary(range.start.min(self.len()))
+                && self.text.is_char_boundary(range.end.min(self.len())),
+            "{range:?} in {:?}",
+            self.text
+        );
         let e = self.text.floor_char_boundary(range.end);
         self.text.floor_char_boundary(range.start).min(e)..e
     }
@@ -427,7 +460,13 @@ impl TableCell {
 
     /// A grid slot hidden under a merged cell (spans 0 × 0, no content).
     pub fn covered() -> Self {
-        TableCell { blocks: vec![], bg: None, valign: None, colspan: 0, rowspan: 0 }
+        TableCell {
+            blocks: vec![],
+            bg: None,
+            valign: None,
+            colspan: 0,
+            rowspan: 0,
+        }
     }
 
     pub fn is_covered(&self) -> bool {
@@ -482,7 +521,10 @@ impl Table {
         for or in (0..=r).rev() {
             for oc in (0..=c).rev() {
                 let cell = &self.rows[or][oc];
-                if !cell.is_covered() && or + cell.rowspan as usize > r && oc + cell.colspan as usize > c {
+                if !cell.is_covered()
+                    && or + cell.rowspan as usize > r
+                    && oc + cell.colspan as usize > c
+                {
                     return (or, oc);
                 }
             }
@@ -502,7 +544,14 @@ impl Table {
     /// Make the grid rectangular and every span fit: rows padded to the column
     /// count, spans clipped to the grid, and orphaned covered slots revived.
     pub fn repair(&mut self) {
-        let n = self.rows.iter().map(|r| r.len()).max().unwrap_or(0).max(self.col_widths.len()).max(1);
+        let n = self
+            .rows
+            .iter()
+            .map(|r| r.len())
+            .max()
+            .unwrap_or(0)
+            .max(self.col_widths.len())
+            .max(1);
         self.col_widths.resize(n, Self::DEFAULT_WIDTH);
         if self.rows.is_empty() {
             self.rows.push(vec![]);
@@ -530,7 +579,9 @@ impl Table {
                     cs = k;
                 }
                 let rs = (cell.rowspan.max(1) as usize).min(nrows - r);
-                let rs = (1..rs).find(|k| (c..c + cs).any(|x| owned[r + k][x])).unwrap_or(rs);
+                let rs = (1..rs)
+                    .find(|k| (c..c + cs).any(|x| owned[r + k][x]))
+                    .unwrap_or(rs);
                 cell.colspan = cs as u32;
                 cell.rowspan = rs as u32;
                 for row in owned.iter_mut().skip(r).take(rs) {
@@ -557,7 +608,8 @@ impl Table {
     /// Lays cells out on an `nrows × ncols` grid; free slots get empty cells.
     fn put_cells(&mut self, nrows: usize, cells: Vec<(usize, usize, usize, usize, TableCell)>) {
         let n = self.col_widths.len();
-        let mut rows: Vec<Vec<Option<TableCell>>> = (0..nrows).map(|_| (0..n).map(|_| None).collect()).collect();
+        let mut rows: Vec<Vec<Option<TableCell>>> =
+            (0..nrows).map(|_| (0..n).map(|_| None).collect()).collect();
         for (r, c, rs, cs, mut cell) in cells {
             if rs == 0 || cs == 0 || r >= nrows || c >= n {
                 continue;
@@ -571,7 +623,14 @@ impl Table {
             }
             rows[r][c] = Some(cell);
         }
-        self.rows = rows.into_iter().map(|row| row.into_iter().map(|c| c.unwrap_or_else(TableCell::empty)).collect()).collect();
+        self.rows = rows
+            .into_iter()
+            .map(|row| {
+                row.into_iter()
+                    .map(|c| c.unwrap_or_else(TableCell::empty))
+                    .collect()
+            })
+            .collect();
         self.repair();
     }
 
@@ -606,7 +665,15 @@ impl Table {
         if a >= b {
             return;
         }
-        let f = |x: usize| if x <= a { x } else if x >= b { x - (b - a) } else { a };
+        let f = |x: usize| {
+            if x <= a {
+                x
+            } else if x >= b {
+                x - (b - a)
+            } else {
+                a
+            }
+        };
         let nrows = self.rows.len() - (b - a);
         let cells = self.take_cells().into_iter().map(|(r, c, rs, cs, cell)| {
             let (top, end) = (f(r), f(r + rs));
@@ -621,7 +688,15 @@ impl Table {
         if a >= b {
             return;
         }
-        let f = |x: usize| if x <= a { x } else if x >= b { x - (b - a) } else { a };
+        let f = |x: usize| {
+            if x <= a {
+                x
+            } else if x >= b {
+                x - (b - a)
+            } else {
+                a
+            }
+        };
         let nrows = self.rows.len();
         let cells = self.take_cells().into_iter().map(|(r, c, rs, cs, cell)| {
             let (left, end) = (f(c), f(c + cs));
@@ -673,7 +748,10 @@ impl Table {
 
     /// Visible cells inside `r` (reading order).
     pub fn cells_in(&self, r: CellRange) -> Vec<(usize, usize)> {
-        self.cells().filter(|(row, col, _)| r.contains(*row, *col)).map(|(row, col, _)| (row, col)).collect()
+        self.cells()
+            .filter(|(row, col, _)| r.contains(*row, *col))
+            .map(|(row, col, _)| (row, col))
+            .collect()
     }
 
     /// Merges `r` into its top-left cell, which takes every non-empty
@@ -687,12 +765,18 @@ impl Table {
         let mut blocks = vec![];
         for &(row, col) in &cells {
             let cell = std::mem::replace(&mut self.rows[row][col], TableCell::covered());
-            let empty = cell.blocks.iter().all(|b| b.text.is_empty() && b.children.is_empty() && b.kind.has_text());
+            let empty = cell
+                .blocks
+                .iter()
+                .all(|b| b.text.is_empty() && b.children.is_empty() && b.kind.has_text());
             if !empty {
                 blocks.extend(cell.blocks);
             }
             if (row, col) == (r.top, r.left) {
-                self.rows[row][col] = TableCell { blocks: vec![], ..cell };
+                self.rows[row][col] = TableCell {
+                    blocks: vec![],
+                    ..cell
+                };
             }
         }
         let origin = &mut self.rows[r.top][r.left];
@@ -718,7 +802,6 @@ impl Table {
             }
         }
     }
-
 }
 
 /// The old index of each of `n` lines after `range` moves before `to`.
@@ -731,7 +814,10 @@ fn reordered(n: usize, range: std::ops::Range<usize>, to: usize) -> Vec<usize> {
 
 fn permute<T>(v: Vec<T>, order: &[usize]) -> Vec<T> {
     let mut old: Vec<Option<T>> = v.into_iter().map(Some).collect();
-    order.iter().filter_map(|&i| old.get_mut(i)?.take()).collect()
+    order
+        .iter()
+        .filter_map(|&i| old.get_mut(i)?.take())
+        .collect()
 }
 
 /// An inclusive rectangle of grid slots.
@@ -745,7 +831,12 @@ pub struct CellRange {
 
 impl CellRange {
     pub fn span(a: (usize, usize), b: (usize, usize)) -> Self {
-        CellRange { top: a.0.min(b.0), left: a.1.min(b.1), bottom: a.0.max(b.0), right: a.1.max(b.1) }
+        CellRange {
+            top: a.0.min(b.0),
+            left: a.1.min(b.1),
+            bottom: a.0.max(b.0),
+            right: a.1.max(b.1),
+        }
     }
 
     pub fn contains(&self, r: usize, c: usize) -> bool {
@@ -756,13 +847,25 @@ impl CellRange {
 #[derive(Clone, Debug, PartialEq)]
 pub enum BlockKind {
     Text,
-    Heading { level: u8, seq_auto: bool },
+    Heading {
+        level: u8,
+        seq_auto: bool,
+    },
     Bullet,
-    Ordered { seq: Option<u32> },
-    Todo { done: bool },
+    Ordered {
+        seq: Option<u32>,
+    },
+    Todo {
+        done: bool,
+    },
     /// `show_code`: a Mermaid block shows its source instead of the diagram
     /// (`view="code"`; the diagram is the default, see src/mermaid.rs).
-    Code { lang: String, caption: Option<String>, wrap: bool, show_code: bool },
+    Code {
+        lang: String,
+        caption: Option<String>,
+        wrap: bool,
+        show_code: bool,
+    },
     Quote,
     Callout {
         emoji: String,
@@ -790,7 +893,9 @@ pub enum BlockKind {
     Table(Table),
     Grid,
     /// One column of a grid; children hold content.
-    Column { ratio: f32 },
+    Column {
+        ratio: f32,
+    },
     /// 子页面列表 (`<sub-page-list/>`): lists the document's child pages.
     SubPageList,
     /// 倒计时 (an add-on block; `<countdown …/>` is ours).
@@ -804,7 +909,10 @@ pub enum BlockKind {
     /// lives in the file, the page only says which one.
     DataTable(crate::table::TableRef),
     /// Any element we don't model; kept verbatim for round-tripping.
-    Raw { tag: String, xml: String },
+    Raw {
+        tag: String,
+        xml: String,
+    },
 }
 
 impl BlockKind {
@@ -825,17 +933,30 @@ impl BlockKind {
     pub fn is_container(&self) -> bool {
         matches!(
             self,
-            BlockKind::Quote | BlockKind::Callout { .. } | BlockKind::Grid | BlockKind::Column { .. }
+            BlockKind::Quote
+                | BlockKind::Callout { .. }
+                | BlockKind::Grid
+                | BlockKind::Column { .. }
         )
     }
 
     /// Text blocks that take indented children (Tab, drop as first child).
     pub fn nests(&self) -> bool {
-        matches!(self, BlockKind::Text | BlockKind::Heading { .. } | BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. })
+        matches!(
+            self,
+            BlockKind::Text
+                | BlockKind::Heading { .. }
+                | BlockKind::Bullet
+                | BlockKind::Ordered { .. }
+                | BlockKind::Todo { .. }
+        )
     }
 
     pub fn is_list(&self) -> bool {
-        matches!(self, BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. })
+        matches!(
+            self,
+            BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. }
+        )
     }
 
     /// Blocks the handle menu's 颜色 can give a background (the
@@ -843,7 +964,12 @@ impl BlockKind {
     pub fn takes_bg(&self) -> bool {
         matches!(
             self,
-            BlockKind::Text | BlockKind::Heading { .. } | BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. } | BlockKind::Quote
+            BlockKind::Text
+                | BlockKind::Heading { .. }
+                | BlockKind::Bullet
+                | BlockKind::Ordered { .. }
+                | BlockKind::Todo { .. }
+                | BlockKind::Quote
         )
     }
 }
@@ -888,7 +1014,9 @@ pub enum FileView {
 }
 
 /// 红 / 橙 / 黄 / 绿 / 蓝 / 紫 / 灰; orange is the default.
-pub const COUNTDOWN_COLORS: [&str; 7] = ["#F76964", "#FF8800", "#FFC60A", "#62D256", "#4E83FD", "#935AF6", "#BBBFC4"];
+pub const COUNTDOWN_COLORS: [&str; 7] = [
+    "#F76964", "#FF8800", "#FFC60A", "#62D256", "#4E83FD", "#935AF6", "#BBBFC4",
+];
 
 impl Default for Countdown {
     fn default() -> Self {
@@ -1100,26 +1228,39 @@ impl Document {
     /// Every link (`[text](url)`), in order, tables' cells included.
     pub fn links(&self) -> Vec<String> {
         let mut out = vec![];
-        self.for_each_block(|b| out.extend(b.text.runs.iter().filter_map(|r| r.marks.link.clone())));
+        self.for_each_block(|b| {
+            out.extend(b.text.runs.iter().filter_map(|r| r.marks.link.clone()))
+        });
         out
     }
 
     /// Change links: `f` gives the new URL of one it changes. Whether any changed.
     pub fn map_links(&mut self, f: &mut dyn FnMut(&str) -> Option<String>) -> bool {
-        fn walk(blocks: &mut [Block], f: &mut dyn FnMut(&str) -> Option<String>, changed: &mut bool) {
+        fn walk(
+            blocks: &mut [Block],
+            f: &mut dyn FnMut(&str) -> Option<String>,
+            changed: &mut bool,
+        ) {
             for b in blocks {
                 if b.text.runs.iter().any(|r| r.marks.link.is_some()) {
                     let mut out = RichText::default();
                     for (r, m) in b.text.spans() {
                         let mut m = m.clone();
-                        if let Some(new) = m.link.as_deref().and_then(&mut *f) { m.link = Some(new); *changed = true; }
+                        if let Some(new) = m.link.as_deref().and_then(&mut *f) {
+                            m.link = Some(new);
+                            *changed = true;
+                        }
                         out.push(&b.text.text[r], m);
                     }
                     b.text = out;
                 }
                 walk(&mut b.children, f, changed);
                 if let BlockKind::Table(t) = &mut b.kind {
-                    for row in &mut t.rows { for cell in row { walk(&mut cell.blocks, f, changed); } }
+                    for row in &mut t.rows {
+                        for cell in row {
+                            walk(&mut cell.blocks, f, changed);
+                        }
+                    }
                 }
             }
         }
@@ -1131,7 +1272,15 @@ impl Document {
     /// The 日期提醒 in the document.
     pub fn reminders(&self) -> Vec<InlineReminder> {
         let mut out = vec![];
-        self.for_each_block(|b| out.extend(b.text.runs.iter().filter_map(|r| r.marks.inline.as_ref().and_then(Inline::reminder)).copied()));
+        self.for_each_block(|b| {
+            out.extend(
+                b.text
+                    .runs
+                    .iter()
+                    .filter_map(|r| r.marks.inline.as_ref().and_then(Inline::reminder))
+                    .copied(),
+            )
+        });
         out
     }
 
@@ -1148,12 +1297,18 @@ impl Document {
             }
             let mut line: Option<Vec<(String, Option<String>)>> = None;
             for (_, m) in b.text.spans() {
-                let Some(l) = m.inline.as_ref().and_then(Inline::doc_link) else { continue };
+                let Some(l) = m.inline.as_ref().and_then(Inline::doc_link) else {
+                    continue;
+                };
                 if out.iter().any(|d| d.block == here && d.target == l.id) {
                     continue;
                 }
                 let line = line.get_or_insert_with(|| link_line(&b.text)).clone();
-                out.push(DocLink { target: l.id.clone(), block: here, line });
+                out.push(DocLink {
+                    target: l.id.clone(),
+                    block: here,
+                    line,
+                });
             }
         });
         out
@@ -1166,15 +1321,33 @@ impl Document {
         fn walk(blocks: &mut [Block], f: &mut dyn FnMut(&str) -> Option<String>) {
             for b in blocks {
                 match &mut b.kind {
-                    BlockKind::Image { src, .. } => if let Some(new) = f(src) { *src = new },
-                    BlockKind::File(file) if file.src_kind == "path" => if let Some(new) = f(&file.src) { file.src = new },
-                    BlockKind::Table(t) => for cell in t.rows.iter_mut().flatten() { walk(&mut cell.blocks, f) },
+                    BlockKind::Image { src, .. } => {
+                        if let Some(new) = f(src) {
+                            *src = new
+                        }
+                    }
+                    BlockKind::File(file) if file.src_kind == "path" => {
+                        if let Some(new) = f(&file.src) {
+                            file.src = new
+                        }
+                    }
+                    BlockKind::Table(t) => {
+                        for cell in t.rows.iter_mut().flatten() {
+                            walk(&mut cell.blocks, f)
+                        }
+                    }
                     _ => {}
                 }
                 for r in &mut b.text.runs {
-                    let Some(inline) = r.marks.inline.as_mut() else { continue };
-                    let InlineKind::File(file) = &mut inline.kind else { continue };
-                    if file.src_kind != "path" { continue }
+                    let Some(inline) = r.marks.inline.as_mut() else {
+                        continue;
+                    };
+                    let InlineKind::File(file) = &mut inline.kind else {
+                        continue;
+                    };
+                    if file.src_kind != "path" {
+                        continue;
+                    }
                     let Some(new) = f(&file.src) else { continue };
                     let attr = |s: &str| format!("path=\"{}\"", crate::docxml::esc_attr(s));
                     inline.xml = inline.xml.replacen(&attr(&file.src), &attr(&new), 1);
@@ -1183,7 +1356,11 @@ impl Document {
                 walk(&mut b.children, f);
             }
         }
-        if let Some(c) = self.cover.as_mut() && let Some(new) = f(&c.src) { c.src = new }
+        if let Some(c) = self.cover.as_mut()
+            && let Some(new) = f(&c.src)
+        {
+            c.src = new
+        }
         walk(&mut self.blocks, &mut f);
     }
 
@@ -1234,22 +1411,48 @@ mod tests {
         let mut t = grid(2, 3);
         assert!(t.fits());
         assert_eq!(t.widths_in(700.5), vec![233., 233., 234.]);
-        assert_eq!(t.widths_in(250.), vec![100.; 3], "narrower than the defaults: as before, scrolling");
+        assert_eq!(
+            t.widths_in(250.),
+            vec![100.; 3],
+            "narrower than the defaults: as before, scrolling"
+        );
         assert_eq!(t.widths_in(0.), vec![100.; 3]);
         t.col_widths[1] = 160.;
         assert!(!t.fits());
-        assert_eq!(t.widths_in(700.), vec![100., 160., 100.], "a sized table keeps its widths");
+        assert_eq!(
+            t.widths_in(700.),
+            vec![100., 160., 100.],
+            "a sized table keeps its widths"
+        );
     }
 
     fn grid(nr: usize, nc: usize) -> Table {
         let rows = (0..nr)
-            .map(|r| (0..nc).map(|c| TableCell { blocks: vec![Block::text(&format!("{r}{c}"))], ..TableCell::empty() }).collect())
+            .map(|r| {
+                (0..nc)
+                    .map(|c| TableCell {
+                        blocks: vec![Block::text(&format!("{r}{c}"))],
+                        ..TableCell::empty()
+                    })
+                    .collect()
+            })
             .collect();
-        Table { col_widths: vec![100.; nc], header_rows: 0, header_col: false, caption: None, rows }
+        Table {
+            col_widths: vec![100.; nc],
+            header_rows: 0,
+            header_col: false,
+            caption: None,
+            rows,
+        }
     }
 
     fn text(t: &Table, r: usize, c: usize) -> String {
-        t.rows[r][c].blocks.iter().map(|b| b.text.text.clone()).collect::<Vec<_>>().join("+")
+        t.rows[r][c]
+            .blocks
+            .iter()
+            .map(|b| b.text.text.clone())
+            .collect::<Vec<_>>()
+            .join("+")
     }
 
     #[test]
@@ -1261,7 +1464,10 @@ mod tests {
         assert!(t.rows[1][1].is_covered());
         assert_eq!(t.origin(1, 1), (0, 0));
         // A range touching a merged cell grows to hold all of it.
-        assert_eq!(t.expand(CellRange::span((1, 1), (1, 2))), CellRange::span((0, 0), (1, 2)));
+        assert_eq!(
+            t.expand(CellRange::span((1, 1), (1, 2))),
+            CellRange::span((0, 0), (1, 2))
+        );
         // Inserting inside the merge stretches it; at its edge it doesn't.
         t.insert_row(1);
         assert_eq!(t.rows.len(), 4);

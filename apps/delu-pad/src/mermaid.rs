@@ -61,8 +61,25 @@ impl Style {
     /// What the cache key takes from the look.
     fn config(&self) -> String {
         let p = &self.palette;
-        let mut s = format!("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", p.bg, p.fg, p.muted, p.line, p.surface, p.surface_alt, p.border, p.accent, p.critical, self.font, self.mono, FONT_SIZE);
-        for c in p.series.iter().chain(&self.fills) { s.push('|'); s.push_str(c); }
+        let mut s = format!(
+            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            p.bg,
+            p.fg,
+            p.muted,
+            p.line,
+            p.surface,
+            p.surface_alt,
+            p.border,
+            p.accent,
+            p.critical,
+            self.font,
+            self.mono,
+            FONT_SIZE
+        );
+        for c in p.series.iter().chain(&self.fills) {
+            s.push('|');
+            s.push_str(c);
+        }
         s
     }
 }
@@ -80,7 +97,10 @@ pub struct Frame {
 impl Frame {
     pub fn new(width: f32) -> Frame {
         let ms = delu_doc::time::now_ms() as f64;
-        Frame { width: (width / WIDTH_STEP).floor().max(1.) * WIDTH_STEP, today: (ms / 86_400_000.).floor() * 86_400_000. }
+        Frame {
+            width: (width / WIDTH_STEP).floor().max(1.) * WIDTH_STEP,
+            today: (ms / 86_400_000.).floor() * 86_400_000.,
+        }
     }
 }
 
@@ -88,7 +108,13 @@ impl Frame {
 pub fn key(source: &str, style: &Style, frame: Frame) -> u64 {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
-    for part in [VERSION.as_bytes(), style.config().as_bytes(), &frame.width.to_bits().to_le_bytes(), &frame.today.to_bits().to_le_bytes(), source.as_bytes()] {
+    for part in [
+        VERSION.as_bytes(),
+        style.config().as_bytes(),
+        &frame.width.to_bits().to_le_bytes(),
+        &frame.today.to_bits().to_le_bytes(),
+        source.as_bytes(),
+    ] {
         h.update(part);
         h.update([0]);
     }
@@ -119,7 +145,10 @@ fn sized(svg: &str, (w, h): (f64, f64), scale: f64, font: &str) -> Option<String
         let close = i + name.len() + 3 + root[i + name.len() + 3..].find('"')?;
         Some((i, close + 1))
     };
-    let mut cut: Vec<(usize, usize)> = ["width", "height", "font-family"].iter().filter_map(|n| attr(n)).collect();
+    let mut cut: Vec<(usize, usize)> = ["width", "height", "font-family"]
+        .iter()
+        .filter_map(|n| attr(n))
+        .collect();
     cut.sort();
     let mut out = String::with_capacity(svg.len() + 80);
     out.push_str(&svg[..start]);
@@ -130,8 +159,15 @@ fn sized(svg: &str, (w, h): (f64, f64), scale: f64, font: &str) -> Option<String
     }
     let root = &root[at..];
     out.push_str(root.strip_suffix('/').unwrap_or(root));
-    out.push_str(&format!(" width=\"{}\" height=\"{}\" font-family=\"{}\"", scale * w, scale * h, font.replace('&', "&amp;").replace('"', "&quot;")));
-    if root.ends_with('/') { out.push('/'); }
+    out.push_str(&format!(
+        " width=\"{}\" height=\"{}\" font-family=\"{}\"",
+        scale * w,
+        scale * h,
+        font.replace('&', "&amp;").replace('"', "&quot;")
+    ));
+    if root.ends_with('/') {
+        out.push('/');
+    }
     out.push_str(&svg[end..]);
     Some(out)
 }
@@ -140,19 +176,40 @@ fn sized(svg: &str, (w, h): (f64, f64), scale: f64, font: &str) -> Option<String
 fn hex(c: Hsla, under: Hsla) -> String {
     let (c, u) = (Rgba::from(c), Rgba::from(under));
     let ch = |x: f32, y: f32| ((x * c.a + y * (1. - c.a)).clamp(0., 1.) * 255.).round() as u8;
-    format!("#{:02x}{:02x}{:02x}", ch(c.r, u.r), ch(c.g, u.g), ch(c.b, u.b))
+    format!(
+        "#{:02x}{:02x}{:02x}",
+        ch(c.r, u.r),
+        ch(c.g, u.g),
+        ch(c.b, u.b)
+    )
 }
 
 /// A font list resvg finds: the interface font (the platform's own sans is
 /// a name only the system text stack knows) and a CJK sans for fallback.
 fn font() -> String {
     let ui = crate::theme::ui_family();
-    let own = if cfg!(target_os = "macos") { "\"Helvetica Neue\", \"PingFang SC\"" } else if cfg!(target_os = "windows") { "\"Segoe UI\", \"Microsoft YaHei\"" } else { "\"Noto Sans\", \"Noto Sans CJK SC\"" };
-    if ui == crate::theme::SYSTEM_FONT || ui.starts_with('.') { format!("{own}, sans-serif") } else { format!("\"{}\", {own}, sans-serif", ui.replace('"', "")) }
+    let own = if cfg!(target_os = "macos") {
+        "\"Helvetica Neue\", \"PingFang SC\""
+    } else if cfg!(target_os = "windows") {
+        "\"Segoe UI\", \"Microsoft YaHei\""
+    } else {
+        "\"Noto Sans\", \"Noto Sans CJK SC\""
+    };
+    if ui == crate::theme::SYSTEM_FONT || ui.starts_with('.') {
+        format!("{own}, sans-serif")
+    } else {
+        format!("\"{}\", {own}, sans-serif", ui.replace('"', ""))
+    }
 }
 
 fn mono() -> String {
-    let own = if cfg!(target_os = "macos") { "Menlo, \"PingFang SC\"" } else if cfg!(target_os = "windows") { "Consolas, \"Microsoft YaHei\"" } else { "\"Noto Sans Mono\", \"Noto Sans CJK SC\"" };
+    let own = if cfg!(target_os = "macos") {
+        "Menlo, \"PingFang SC\""
+    } else if cfg!(target_os = "windows") {
+        "Consolas, \"Microsoft YaHei\""
+    } else {
+        "\"Noto Sans Mono\", \"Noto Sans CJK SC\""
+    };
     format!("{own}, monospace")
 }
 
@@ -169,15 +226,42 @@ pub fn style() -> Style {
     // #1f1f1f), so a half caption gray stands in; the eighth is blue and
     // green mixed, as a ninth slice comes round to blue again.
     let hue = |h: &str| crate::theme::callout_border(h).unwrap_or(accent);
-    let mix = |a: Hsla, b: Hsla| { let (a, b) = (Rgba::from(a), Rgba::from(b)); Hsla::from(Rgba { r: (a.r + b.r) / 2., g: (a.g + b.g) / 2., b: (a.b + b.b) / 2., a: 1. }) };
-    let series = [hue("blue"), hue("green"), hue("orange"), hue("purple"), hue("red"), hue("yellow"), Theme::text_caption().opacity(0.5), mix(hue("blue"), hue("green"))];
+    let mix = |a: Hsla, b: Hsla| {
+        let (a, b) = (Rgba::from(a), Rgba::from(b));
+        Hsla::from(Rgba {
+            r: (a.r + b.r) / 2.,
+            g: (a.g + b.g) / 2.,
+            b: (a.b + b.b) / 2.,
+            a: 1.,
+        })
+    };
+    let series = [
+        hue("blue"),
+        hue("green"),
+        hue("orange"),
+        hue("purple"),
+        hue("red"),
+        hue("yellow"),
+        Theme::text_caption().opacity(0.5),
+        mix(hue("blue"), hue("green")),
+    ];
     // Everything else in those pastels nearly vanishes: lines (git
     // branches, chart lines), quadrant points (#bedbff on #fbfbfb, #2d4563
     // on #1f1f1f); Pele's own series is a mid tone too. Each is mixed with
     // its swatch for that.
     let swatch = |h: &str| crate::theme::callout_border_swatch(h).unwrap_or(accent);
     let strong = |h: &str| mix(hue(h), swatch(h));
-    let lines = [strong("blue"), strong("green"), strong("orange"), strong("purple"), strong("red"), strong("yellow"), Theme::text_caption(), mix(strong("blue"), strong("green"))].map(x);
+    let lines = [
+        strong("blue"),
+        strong("green"),
+        strong("orange"),
+        strong("purple"),
+        strong("red"),
+        strong("yellow"),
+        Theme::text_caption(),
+        mix(strong("blue"), strong("green")),
+    ]
+    .map(x);
     let fills = series.map(x);
     Style {
         palette: pele_rs::Palette {
@@ -221,7 +305,9 @@ thread_local! {
 static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Changes whenever a drawing finishes: rows with diagrams measure again.
-pub fn generation() -> u64 { GENERATION.load(std::sync::atomic::Ordering::Relaxed) }
+pub fn generation() -> u64 {
+    GENERATION.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 impl State {
     fn insert(&mut self, key: u64, d: Done) {
@@ -266,7 +352,9 @@ pub fn look(block: u64, source: &str, width: f32, cx: &mut App) -> Look {
         Err(look) => look,
         Ok(last) => {
             let (source, renderer) = (source.to_string(), cx.svg_renderer());
-            let task = cx.background_executor().spawn(async move { draw(&source, &style, frame, &renderer) });
+            let task = cx
+                .background_executor()
+                .spawn(async move { draw(&source, &style, frame, &renderer) });
             cx.spawn(async move |cx| {
                 let done = match task.await {
                     Ok(d) => Done::Ready(d),
@@ -305,21 +393,47 @@ impl pele_rs::TextMeasurer for Measurer {
         use pele_rs::Style as S;
         let spent = self.spent.get() + 64 + text.len();
         self.spent.set(spent);
-        if spent > TEXT_BUDGET || text.is_empty() { return 0.; }
+        if spent > TEXT_BUDGET || text.is_empty() {
+            return 0.;
+        }
         let font = SvgTextFont {
-            family: if style.has(S::MONO) { &self.mono } else { &self.font },
+            family: if style.has(S::MONO) {
+                &self.mono
+            } else {
+                &self.font
+            },
             size: size as f32,
             weight: if style.has(S::BOLD) { "bold" } else { "normal" },
-            style: if style.has(S::ITALIC) { "italic" } else { "normal" },
+            style: if style.has(S::ITALIC) {
+                "italic"
+            } else {
+                "normal"
+            },
         };
-        self.renderer.measure_text_width(text, &font).map(f64::from).unwrap_or(0.)
+        self.renderer
+            .measure_text_width(text, &font)
+            .map(f64::from)
+            .unwrap_or(0.)
     }
 }
 
 /// `source` as a diagram (any thread).
-pub fn draw(source: &str, style: &Style, frame: Frame, renderer: &SvgRenderer) -> Result<Diagram, String> {
+pub fn draw(
+    source: &str,
+    style: &Style,
+    frame: Frame,
+    renderer: &SvgRenderer,
+) -> Result<Diagram, String> {
     let spent = std::rc::Rc::new(std::cell::Cell::new(0));
-    let measurer = pele_rs::CachingMeasurer::new(Measurer { renderer: renderer.clone(), font: style.font.clone(), mono: style.mono.clone(), spent: spent.clone() }, 4096);
+    let measurer = pele_rs::CachingMeasurer::new(
+        Measurer {
+            renderer: renderer.clone(),
+            font: style.font.clone(),
+            mono: style.mono.clone(),
+            spent: spent.clone(),
+        },
+        4096,
+    );
     let mut options = pele_rs::RenderOptions {
         font_family: Some(style.font.clone()),
         font_family_mono: Some(style.mono.clone()),
@@ -336,35 +450,80 @@ pub fn draw(source: &str, style: &Style, frame: Frame, renderer: &SvgRenderer) -
         ..Default::default()
     };
     let source = one_glyph_emoji(source);
-    let parsed = pele_rs::parse(&source, &pele_rs::ParseOptions { limits: options.limits, config: options.config.clone() });
+    let parsed = pele_rs::parse(
+        &source,
+        &pele_rs::ParseOptions {
+            limits: options.limits,
+            config: options.config.clone(),
+        },
+    );
     // A header alone would draw an empty frame (or fail on the end of text).
-    if !matches!(&parsed, Err(e) if e.code == pele_rs::ErrorCode::Unsupported) && only_header(&source) { return Err(crate::settings::tr("图表还是空的", "The diagram is empty").into()); }
+    if !matches!(&parsed, Err(e) if e.code == pele_rs::ErrorCode::Unsupported)
+        && only_header(&source)
+    {
+        return Err(crate::settings::tr("图表还是空的", "The diagram is empty").into());
+    }
     let parsed = parsed.map_err(message)?;
     let mut r = parsed.render(&options).map_err(message)?;
     // Pele turns a flowchart, class diagram or git graph that runs across to
     // run down only below a 640 pt column; Delu Pad's column is wider than that,
     // so turn whenever across would shrink its text under 80 %.
-    if r.width > 1.25 * frame.width as f64 && matches!(parsed.kind(), pele_rs::DiagramKind::Flowchart | pele_rs::DiagramKind::Class | pele_rs::DiagramKind::GitGraph) {
+    if r.width > 1.25 * frame.width as f64
+        && matches!(
+            parsed.kind(),
+            pele_rs::DiagramKind::Flowchart
+                | pele_rs::DiagramKind::Class
+                | pele_rs::DiagramKind::GitGraph
+        )
+    {
         options.direction_breakpoint = Some(f64::MAX);
-        if let Ok(down) = parsed.render(&options) && down.width < r.width { r = down; }
+        if let Ok(down) = parsed.render(&options)
+            && down.width < r.width
+        {
+            r = down;
+        }
     }
-    if spent.get() > TEXT_BUDGET { return Err(crate::settings::tr("图表文字太多", "The diagram has too much text").into()); }
+    if spent.get() > TEXT_BUDGET {
+        return Err(crate::settings::tr("图表文字太多", "The diagram has too much text").into());
+    }
     let no_size = || crate::settings::tr("图表没有尺寸", "The diagram has no size").to_string();
-    if !(r.width.is_finite() && r.height.is_finite() && r.width > 0. && r.height > 0.) { return Err(no_size()); }
-    let svg = sized(&r.svg, (r.width, r.height), pixel_scale((r.width, r.height), frame.width as f64), &style.font).ok_or_else(no_size)?;
-    Ok(Diagram { image: Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes())), size: (r.width as f32, r.height as f32) })
+    if !(r.width.is_finite() && r.height.is_finite() && r.width > 0. && r.height > 0.) {
+        return Err(no_size());
+    }
+    let svg = sized(
+        &r.svg,
+        (r.width, r.height),
+        pixel_scale((r.width, r.height), frame.width as f64),
+        &style.font,
+    )
+    .ok_or_else(no_size)?;
+    Ok(Diagram {
+        image: Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes())),
+        size: (r.width as f32, r.height as f32),
+    })
 }
 
 /// Nothing but the diagram's type line (`flowchart TD`, `pie showData`),
 /// past front matter, directives and comments.
 fn only_header(source: &str) -> bool {
-    let mut lines = source.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("%%")).peekable();
+    let mut lines = source
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("%%"))
+        .peekable();
     if lines.peek() == Some(&"---") {
         lines.next();
-        for l in lines.by_ref() { if l == "---" { break; } }
+        for l in lines.by_ref() {
+            if l == "---" {
+                break;
+            }
+        }
     }
     let rest: Vec<&str> = lines.collect();
-    rest.len() <= 1 && rest.first().is_none_or(|l| !l.contains(';') && l.split_whitespace().count() <= 2)
+    rest.len() <= 1
+        && rest
+            .first()
+            .is_none_or(|l| !l.contains(';') && l.split_whitespace().count() <= 2)
 }
 
 /// Emoji sequences that a colour emoji font draws as one glyph, taken
@@ -375,7 +534,9 @@ fn only_header(source: &str) -> bool {
 /// two letters (🇨🇳 → CN). Nothing else changes.
 fn one_glyph_emoji(source: &str) -> std::borrow::Cow<'_, str> {
     let joined = |c: char| matches!(c, '\u{FE0E}' | '\u{FE0F}' | '\u{200D}' | '\u{20E3}' | '\u{1F3FB}'..='\u{1F3FF}' | '\u{E0020}'..='\u{E007F}' | '\u{1F1E6}'..='\u{1F1FF}');
-    if !source.chars().any(joined) { return source.into(); }
+    if !source.chars().any(joined) {
+        return source.into();
+    }
     let mut out = String::with_capacity(source.len());
     let mut prev = ' ';
     for c in source.chars() {
@@ -387,13 +548,17 @@ fn one_glyph_emoji(source: &str) -> std::borrow::Cow<'_, str> {
             c if joined(c) => {}
             c => out.push(c),
         }
-        if !matches!(c, '\u{FE0E}' | '\u{FE0F}' | '\u{1F3FB}'..='\u{1F3FF}') { prev = c; }
+        if !matches!(c, '\u{FE0E}' | '\u{FE0F}' | '\u{1F3FB}'..='\u{1F3FF}') {
+            prev = c;
+        }
     }
     out.into()
 }
 
 /// Pictographs as emoji sequences build on them (roughly Extended_Pictographic).
-fn pictograph(c: char) -> bool { matches!(c, '\u{2190}'..='\u{2BFF}' | '\u{1F000}'..='\u{1FAFF}' | '\u{00A9}' | '\u{00AE}' | '\u{203C}' | '\u{2049}' | '\u{2122}' | '\u{2139}' | '\u{3030}' | '\u{303D}' | '\u{3297}' | '\u{3299}') }
+fn pictograph(c: char) -> bool {
+    matches!(c, '\u{2190}'..='\u{2BFF}' | '\u{1F000}'..='\u{1FAFF}' | '\u{00A9}' | '\u{00AE}' | '\u{203C}' | '\u{2049}' | '\u{2122}' | '\u{2139}' | '\u{3030}' | '\u{303D}' | '\u{3297}' | '\u{3299}')
+}
 
 /// The series colours once more as Mermaid's theme variables: only for
 /// colours named there does Pele pick black or white text from the colour
@@ -406,7 +571,10 @@ fn series_config(series: &[String; 8], lines: &[String; 8]) -> String {
         vars.insert(format!("git{i}"), l.as_str().into());
         vars.insert(format!("cScale{i}"), c.as_str().into());
     }
-    vars.insert("xyChart".into(), serde_json::json!({ "plotColorPalette": lines.join(",") }));
+    vars.insert(
+        "xyChart".into(),
+        serde_json::json!({ "plotColorPalette": lines.join(",") }),
+    );
     serde_json::json!({ "themeVariables": vars }).to_string()
 }
 
@@ -415,12 +583,24 @@ fn series_config(series: &[String; 8], lines: &[String; 8]) -> String {
 fn message(e: pele_rs::Error) -> String {
     // The first line is all an unknown type has to point at.
     let what = match e.code {
-        pele_rs::ErrorCode::Unsupported if e.kind.is_some() => return crate::settings::tr("暂不支持这种图表", "This kind of diagram isn't supported yet").to_string(),
-        pele_rs::ErrorCode::Unsupported => return crate::settings::tr("不是 Mermaid 图表", "Not a Mermaid diagram").to_string(),
+        pele_rs::ErrorCode::Unsupported if e.kind.is_some() => {
+            return crate::settings::tr(
+                "暂不支持这种图表",
+                "This kind of diagram isn't supported yet",
+            )
+            .to_string();
+        }
+        pele_rs::ErrorCode::Unsupported => {
+            return crate::settings::tr("不是 Mermaid 图表", "Not a Mermaid diagram").to_string();
+        }
         pele_rs::ErrorCode::Syntax => plain_syntax(&e),
         _ => e.message.clone(),
     };
-    let mut m = if e.line > 0 { format!("{}:{}: {what}", e.line, e.column) } else { what };
+    let mut m = if e.line > 0 {
+        format!("{}:{}: {what}", e.line, e.column)
+    } else {
+        what
+    };
     if !e.snippet.is_empty() {
         m.push('\n');
         m.push_str(&e.snippet);
@@ -433,22 +613,53 @@ fn message(e: pele_rs::Error) -> String {
 /// Anything else stays as Pele put it.
 fn plain_syntax(e: &pele_rs::Error) -> String {
     let m = e.message.as_str();
-    let (wanted, got) = if let Some((w, g)) = m.strip_prefix("Expecting ").and_then(|r| r.rsplit_once(", got ")) {
+    let (wanted, got) = if let Some((w, g)) = m
+        .strip_prefix("Expecting ")
+        .and_then(|r| r.rsplit_once(", got "))
+    {
         (w, g.trim_matches('\''))
-    } else if let Some((w, g)) = m.strip_prefix("Expecting token of type ").and_then(|r| r.split_once(" but found ")) {
+    } else if let Some((w, g)) = m
+        .strip_prefix("Expecting token of type ")
+        .and_then(|r| r.split_once(" but found "))
+    {
         (w, g.trim_matches('`').trim())
     } else if m.contains("Unrecognized text") {
         ("", "")
     } else {
         return e.message.clone();
     };
-    let at: String = e.snippet.lines().next().unwrap_or("").chars().skip(e.column.saturating_sub(1) as usize).skip_while(|c| c.is_whitespace()).enumerate().take_while(|&(i, c)| !c.is_whitespace() && (i == 0 || !matches!(c, ',' | ';' | ':' | '[' | ']' | '(' | ')' | '{' | '}' | '"'))).map(|(_, c)| c).take(16).collect();
-    let ended = matches!(got, "EOF" | "$end" | "EOF_IN_STRUCT" | "NEWLINE" | "NL" | "SPACELINE") || (got.is_empty() && !wanted.is_empty()) || at.is_empty();
+    let at: String = e
+        .snippet
+        .lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .skip(e.column.saturating_sub(1) as usize)
+        .skip_while(|c| c.is_whitespace())
+        .enumerate()
+        .take_while(|&(i, c)| {
+            !c.is_whitespace()
+                && (i == 0
+                    || !matches!(c, ',' | ';' | ':' | '[' | ']' | '(' | ')' | '{' | '}' | '"'))
+        })
+        .map(|(_, c)| c)
+        .take(16)
+        .collect();
+    let ended = matches!(
+        got,
+        "EOF" | "$end" | "EOF_IN_STRUCT" | "NEWLINE" | "NL" | "SPACELINE"
+    ) || (got.is_empty() && !wanted.is_empty())
+        || at.is_empty();
     use crate::settings::tr;
-    if ended && wanted.contains("'STRUCT_STOP'") { tr("缺少 }", "Missing }").into() }
-    else if ended && wanted.contains("'end'") { tr("缺少 end", "Missing end").into() }
-    else if ended { tr("这一行没写完", "This line is unfinished").into() }
-    else { crate::localized_format!("看不懂「{}」", "Unexpected “{}”", at) }
+    if ended && wanted.contains("'STRUCT_STOP'") {
+        tr("缺少 }", "Missing }").into()
+    } else if ended && wanted.contains("'end'") {
+        tr("缺少 end", "Missing end").into()
+    } else if ended {
+        tr("这一行没写完", "This line is unfinished").into()
+    } else {
+        crate::localized_format!("看不懂「{}」", "Unexpected “{}”", at)
+    }
 }
 
 #[cfg(test)]
@@ -456,19 +667,51 @@ mod tests {
     // Not `super::*`: that brings in gpui's own `test` attribute.
     use super::{Frame, key, pixel_scale, sized};
 
-    fn renderer() -> gpui::SvgRenderer { gpui::SvgRenderer::new(std::sync::Arc::new(crate::assets::Assets)) }
-    fn frame() -> Frame { Frame { width: 680., today: 1_780_000_000_000. } }
+    fn renderer() -> gpui::SvgRenderer {
+        gpui::SvgRenderer::new(std::sync::Arc::new(crate::assets::Assets))
+    }
+    fn frame() -> Frame {
+        Frame {
+            width: 680.,
+            today: 1_780_000_000_000.,
+        }
+    }
 
     #[test]
     fn keys_follow_source_look_and_frame() {
-        let (light, dark) = (crate::theme::with_dark(false, super::style), crate::theme::with_dark(true, super::style));
+        let (light, dark) = (
+            crate::theme::with_dark(false, super::style),
+            crate::theme::with_dark(true, super::style),
+        );
         let src = "flowchart LR\n  A --> B";
         let f = frame();
         assert_eq!(key(src, &light, f), key(src, &light, f));
-        assert_ne!(key(src, &light, f), key(src, &dark, f), "light and dark draw differently");
-        assert_ne!(key(src, &light, f), key("flowchart LR\n  A --> C", &light, f));
-        assert_ne!(key(src, &light, f), key(src, &light, Frame { width: 400., ..f }), "a narrower column may lay out anew");
-        assert_ne!(key(src, &light, f), key(src, &light, Frame { today: f.today + 86_400_000., ..f }), "gantt's today moves");
+        assert_ne!(
+            key(src, &light, f),
+            key(src, &dark, f),
+            "light and dark draw differently"
+        );
+        assert_ne!(
+            key(src, &light, f),
+            key("flowchart LR\n  A --> C", &light, f)
+        );
+        assert_ne!(
+            key(src, &light, f),
+            key(src, &light, Frame { width: 400., ..f }),
+            "a narrower column may lay out anew"
+        );
+        assert_ne!(
+            key(src, &light, f),
+            key(
+                src,
+                &light,
+                Frame {
+                    today: f.today + 86_400_000.,
+                    ..f
+                }
+            ),
+            "gantt's today moves"
+        );
         // Widths within one step share a drawing; days share theirs.
         assert_eq!(Frame::new(681.).width, Frame::new(719.).width);
         assert_eq!(Frame::new(681.).width, 680.);
@@ -480,13 +723,19 @@ mod tests {
     fn roots_are_sized_in_pixels() {
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" class="pele" viewBox="0 0 180.5 87" width="180.5" height="87" style="max-width:100%"><g/></svg>"#;
         let d = sized(svg, (180.5, 87.), 2., "\"Helvetica Neue\", sans-serif").unwrap();
-        assert_eq!(d, r#"<svg xmlns="http://www.w3.org/2000/svg" class="pele" viewBox="0 0 180.5 87" style="max-width:100%" width="361" height="174" font-family="&quot;Helvetica Neue&quot;, sans-serif"><g/></svg>"#);
+        assert_eq!(
+            d,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" class="pele" viewBox="0 0 180.5 87" style="max-width:100%" width="361" height="174" font-family="&quot;Helvetica Neue&quot;, sans-serif"><g/></svg>"#
+        );
         assert_eq!(sized("not svg", (1., 1.), 2., "x"), None);
         // Twice the size it shows: shrunk to the column, and within PIXELS.
         assert_eq!(pixel_scale((400., 300.), 680.), 2.);
         assert_eq!(pixel_scale((1360., 300.), 680.), 1.);
         let s = pixel_scale((568., 43924.), 680.);
-        assert!(s < 1. && (568. * s) * (43924. * s) <= super::PIXELS + 1., "{s}");
+        assert!(
+            s < 1. && (568. * s) * (43924. * s) <= super::PIXELS + 1.,
+            "{s}"
+        );
     }
 
     /// One of each supported type: parsed, laid out, drawable by resvg, in both looks.
@@ -496,13 +745,24 @@ mod tests {
         for (name, src) in SAMPLES {
             for dark in [false, true] {
                 let style = crate::theme::with_dark(dark, super::style);
-                let d = super::draw(src, &style, frame(), &r).unwrap_or_else(|e| panic!("{name}: {e}"));
+                let d =
+                    super::draw(src, &style, frame(), &r).unwrap_or_else(|e| panic!("{name}: {e}"));
                 let svg = std::str::from_utf8(&d.image.bytes).unwrap();
-                assert!(!svg.contains("var("), "{name}: resvg reads no CSS variables");
-                assert!(!svg.contains("<foreignObject"), "{name}: resvg can't draw HTML labels");
-                assert!(svg.contains(&style.palette.fg) || svg.contains(&style.palette.line), "{name}: Theme colours");
+                assert!(
+                    !svg.contains("var("),
+                    "{name}: resvg reads no CSS variables"
+                );
+                assert!(
+                    !svg.contains("<foreignObject"),
+                    "{name}: resvg can't draw HTML labels"
+                );
+                assert!(
+                    svg.contains(&style.palette.fg) || svg.contains(&style.palette.line),
+                    "{name}: Theme colours"
+                );
                 assert!(d.size.0 > 20. && d.size.1 > 20., "{name}: {:?}", d.size);
-                r.parse_svg(svg.as_bytes()).unwrap_or_else(|e| panic!("{name}: {e}"));
+                r.parse_svg(svg.as_bytes())
+                    .unwrap_or_else(|e| panic!("{name}: {e}"));
             }
         }
     }
@@ -513,13 +773,26 @@ mod tests {
     fn broken_sources_never_panic() {
         let r = renderer();
         let style = super::style();
-        let noise = ["-->", "[", "{{", "%%{init: {}}%%", "\u{2028}", ":::", "\"", "((", "|x|", "end"];
+        let noise = [
+            "-->",
+            "[",
+            "{{",
+            "%%{init: {}}%%",
+            "\u{2028}",
+            ":::",
+            "\"",
+            "((",
+            "|x|",
+            "end",
+        ];
         for (_, src) in SAMPLES {
             let lines: Vec<&str> = src.lines().collect();
             for n in 0..=lines.len() {
                 let _ = super::draw(&lines[..n].join("\n"), &style, frame(), &r);
                 let mut skip = lines.clone();
-                if n < skip.len() { skip.remove(n); }
+                if n < skip.len() {
+                    skip.remove(n);
+                }
                 let _ = super::draw(&skip.join("\n"), &style, frame(), &r);
                 for z in noise {
                     let mut l = lines.clone();
@@ -533,15 +806,24 @@ mod tests {
     /// Colours come from the Theme tokens, so light and dark differ.
     #[test]
     fn styles_follow_the_theme() {
-        let (light, dark) = (crate::theme::with_dark(false, super::style), crate::theme::with_dark(true, super::style));
+        let (light, dark) = (
+            crate::theme::with_dark(false, super::style),
+            crate::theme::with_dark(true, super::style),
+        );
         assert_ne!(light, dark);
         assert_ne!(light.palette.bg, dark.palette.bg);
         let r = renderer();
         let src = SAMPLES[0].1;
-        let (a, b) = (super::draw(src, &light, frame(), &r).unwrap(), super::draw(src, &dark, frame(), &r).unwrap());
+        let (a, b) = (
+            super::draw(src, &light, frame(), &r).unwrap(),
+            super::draw(src, &dark, frame(), &r).unwrap(),
+        );
         assert_ne!(a.image.bytes, b.image.bytes);
         let svg = std::str::from_utf8(&b.image.bytes).unwrap();
-        assert!(svg.contains(&dark.palette.fg), "dark text colour is written out");
+        assert!(
+            svg.contains(&dark.palette.fg),
+            "dark text colour is written out"
+        );
     }
 
     /// A flowchart running across turns to run down in a narrow column.
@@ -550,14 +832,41 @@ mod tests {
         let r = renderer();
         let style = super::style();
         let src = "flowchart LR\n  A[One step] --> B[Another step] --> C[A third step] --> D[And the last step]";
-        let wide = super::draw(src, &style, Frame { width: 1200., ..frame() }, &r).unwrap();
-        let narrow = super::draw(src, &style, Frame { width: 320., ..frame() }, &r).unwrap();
+        let wide = super::draw(
+            src,
+            &style,
+            Frame {
+                width: 1200.,
+                ..frame()
+            },
+            &r,
+        )
+        .unwrap();
+        let narrow = super::draw(
+            src,
+            &style,
+            Frame {
+                width: 320.,
+                ..frame()
+            },
+            &r,
+        )
+        .unwrap();
         assert!(wide.size.0 > wide.size.1, "{:?}", wide.size);
         assert!(narrow.size.1 > narrow.size.0, "{:?}", narrow.size);
         // Delu Pad's usual column is over Pele's 640 pt breakpoint: a chain far
         // too wide for it turns too, one a little too wide only shrinks.
         let long = "flowchart LR\n  a[rect] --> b(round) --> c([stadium]) --> d[[subroutine]] --> e[(database)] --> f((circle)) --> g>asymmetric] --> h{rhombus} --> i{{hexagon}} --> j[/parallelogram/]";
-        let d = super::draw(long, &style, Frame { width: 680., ..frame() }, &r).unwrap();
+        let d = super::draw(
+            long,
+            &style,
+            Frame {
+                width: 680.,
+                ..frame()
+            },
+            &r,
+        )
+        .unwrap();
         assert!(d.size.1 > d.size.0, "{:?}", d.size);
         let d = super::draw("flowchart LR\n  A[One step] --> B[Another step] --> C[A third step] --> D[And the last step]", &style, Frame { width: 680., ..frame() }, &r).unwrap();
         assert!(d.size.0 > d.size.1, "{:?}", d.size);
@@ -566,7 +875,10 @@ mod tests {
     #[test]
     fn emoji_sequences_come_apart() {
         use super::one_glyph_emoji as o;
-        assert!(matches!(o("flowchart LR\n  A[服务器] --> B"), std::borrow::Cow::Borrowed(_)));
+        assert!(matches!(
+            o("flowchart LR\n  A[服务器] --> B"),
+            std::borrow::Cow::Borrowed(_)
+        ));
         assert_eq!(o("🖥️ 服务器 ❤️"), "🖥 服务器 ❤");
         assert_eq!(o("👨‍👩‍👧 家庭 👍🏽 1️⃣ #️⃣"), "👨👩👧 家庭 👍 1 #");
         assert_eq!(o("🇨🇳 中国 🏴󠁧󠁢󠁳󠁣󠁴󠁿"), "CN 中国 🏴");
@@ -578,24 +890,72 @@ mod tests {
     fn syntax_errors_say_where() {
         let r = renderer();
         let style = super::style();
-        let e = super::draw("flowchart TD\n  A --> B[[[ oops\n", &style, frame(), &r).err().unwrap();
+        let e = super::draw("flowchart TD\n  A --> B[[[ oops\n", &style, frame(), &r)
+            .err()
+            .unwrap();
         assert!(e.starts_with("2:"), "{e}");
         assert!(e.contains('^'), "{e}");
-        assert_eq!(super::draw("hello there", &style, frame(), &r).err().unwrap(), "Not a Mermaid diagram");
-        assert_eq!(super::draw("sankey-beta\n  A,B,10", &style, frame(), &r).err().unwrap(), "This kind of diagram isn't supported yet");
+        assert_eq!(
+            super::draw("hello there", &style, frame(), &r)
+                .err()
+                .unwrap(),
+            "Not a Mermaid diagram"
+        );
+        assert_eq!(
+            super::draw("sankey-beta\n  A,B,10", &style, frame(), &r)
+                .err()
+                .unwrap(),
+            "This kind of diagram isn't supported yet"
+        );
         assert!(super::draw("sequenceDiagram\n  A->>", &style, frame(), &r).is_err());
         // Token names become plain words.
-        let first = |s: &str| super::draw(s, &style, frame(), &r).err().unwrap().lines().next().unwrap().to_string();
-        assert_eq!(first("flowchart TD\n  A --> B[[[ oops\n"), "2:12: Unexpected “[”");
-        assert_eq!(first("flowchart LR\n  subgraph one\n    A --> B"), "3:12: Missing end");
-        assert_eq!(first("stateDiagram-v2\n  state A {\n    [*] --> B"), "3:14: Missing }");
-        assert_eq!(first("sequenceDiagram\n  A->>"), "2:7: This line is unfinished");
+        let first = |s: &str| {
+            super::draw(s, &style, frame(), &r)
+                .err()
+                .unwrap()
+                .lines()
+                .next()
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(
+            first("flowchart TD\n  A --> B[[[ oops\n"),
+            "2:12: Unexpected “[”"
+        );
+        assert_eq!(
+            first("flowchart LR\n  subgraph one\n    A --> B"),
+            "3:12: Missing end"
+        );
+        assert_eq!(
+            first("stateDiagram-v2\n  state A {\n    [*] --> B"),
+            "3:14: Missing }"
+        );
+        assert_eq!(
+            first("sequenceDiagram\n  A->>"),
+            "2:7: This line is unfinished"
+        );
         assert_eq!(first("pie\n  \"A\" :"), "2:8: This line is unfinished");
-        assert_eq!(first("flowchart SIDEWAYS\n  A --> B"), "1:10: Unexpected “SIDEWAYS”");
+        assert_eq!(
+            first("flowchart SIDEWAYS\n  A --> B"),
+            "1:10: Unexpected “SIDEWAYS”"
+        );
         // Readable messages stay; a header alone is empty, not an error in the grammar.
-        assert!(first("gitGraph\n  commit\n  checkout nowhere").contains("not yet created"), "kept");
-        for s in ["flowchart TD", "classDiagram\n", "%% note\nsequenceDiagram", "---\ntitle: x\n---\nmindmap", "xychart-beta"] {
-            assert_eq!(super::draw(s, &style, frame(), &r).err().unwrap(), "The diagram is empty", "{s}");
+        assert!(
+            first("gitGraph\n  commit\n  checkout nowhere").contains("not yet created"),
+            "kept"
+        );
+        for s in [
+            "flowchart TD",
+            "classDiagram\n",
+            "%% note\nsequenceDiagram",
+            "---\ntitle: x\n---\nmindmap",
+            "xychart-beta",
+        ] {
+            assert_eq!(
+                super::draw(s, &style, frame(), &r).err().unwrap(),
+                "The diagram is empty",
+                "{s}"
+            );
         }
         assert!(super::draw("graph TD;A-->B", &style, frame(), &r).is_ok());
         assert!(super::draw("pie title Only a title", &style, frame(), &r).is_ok());
@@ -607,15 +967,34 @@ mod tests {
     #[test]
     #[ignore]
     fn dump() {
-        let Some(dir) = std::env::var_os("FDL_MERMAID_DUMP") else { return };
+        let Some(dir) = std::env::var_os("FDL_MERMAID_DUMP") else {
+            return;
+        };
         let dir = std::path::PathBuf::from(dir);
         let r = renderer();
-        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mermaid");
-        let mut cases: Vec<(String, String)> = SAMPLES.iter().chain([("flow20", FLOW20)].iter()).enumerate().map(|(i, (n, s))| (format!("{i:02}-{n}"), s.to_string())).collect();
-        for k in std::fs::read_dir(&fixtures).unwrap().map(|k| k.unwrap().path()).filter(|k| k.is_dir()) {
+        let fixtures =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mermaid");
+        let mut cases: Vec<(String, String)> = SAMPLES
+            .iter()
+            .chain([("flow20", FLOW20)].iter())
+            .enumerate()
+            .map(|(i, (n, s))| (format!("{i:02}-{n}"), s.to_string()))
+            .collect();
+        for k in std::fs::read_dir(&fixtures)
+            .unwrap()
+            .map(|k| k.unwrap().path())
+            .filter(|k| k.is_dir())
+        {
             for f in std::fs::read_dir(k).unwrap() {
                 let p = f.unwrap().path();
-                cases.push((format!("{}__{}", p.parent().unwrap().file_name().unwrap().to_string_lossy(), p.file_stem().unwrap().to_string_lossy()), std::fs::read_to_string(&p).unwrap()));
+                cases.push((
+                    format!(
+                        "{}__{}",
+                        p.parent().unwrap().file_name().unwrap().to_string_lossy(),
+                        p.file_stem().unwrap().to_string_lossy()
+                    ),
+                    std::fs::read_to_string(&p).unwrap(),
+                ));
             }
         }
         for dark in [false, true] {
@@ -624,21 +1003,38 @@ mod tests {
             for (name, src) in &cases {
                 let d = match super::draw(src, &style, frame(), &r) {
                     Ok(d) => d,
-                    Err(e) => { std::fs::write(dir.join(format!("{look}-{name}.txt")), e).unwrap(); continue; }
+                    Err(e) => {
+                        std::fs::write(dir.join(format!("{look}-{name}.txt")), e).unwrap();
+                        continue;
+                    }
                 };
                 // GPUI's own renderer, with the app's font fallback (CJK, emoji).
                 let (w, h) = ((2. * d.size.0).ceil() as u32, (2. * d.size.1).ceil() as u32);
-                let pic = r.render_parsed(&r.parse_svg(&d.image.bytes).unwrap(), gpui::SvgSize::ExactSize(gpui::size(gpui::DevicePixels(w as i32), gpui::DevicePixels(h as i32)))).unwrap();
+                let pic = r
+                    .render_parsed(
+                        &r.parse_svg(&d.image.bytes).unwrap(),
+                        gpui::SvgSize::ExactSize(gpui::size(
+                            gpui::DevicePixels(w as i32),
+                            gpui::DevicePixels(h as i32),
+                        )),
+                    )
+                    .unwrap();
                 let (px, sz) = (pic.as_bytes(0).unwrap(), pic.size(0));
                 let (pw, ph) = (sz.width.0 as u32, sz.height.0 as u32);
-                let bg = gpui::Rgba::from(crate::theme::with_dark(dark, crate::theme::Theme::code_bg));
+                let bg =
+                    gpui::Rgba::from(crate::theme::with_dark(dark, crate::theme::Theme::code_bg));
                 let bg = [bg.r, bg.g, bg.b].map(|c| c * 255.);
-                let mut out = image::RgbImage::from_pixel(pw + 48, ph + 48, image::Rgb(bg.map(|c| c as u8)));
+                let mut out =
+                    image::RgbImage::from_pixel(pw + 48, ph + 48, image::Rgb(bg.map(|c| c as u8)));
                 for (i, p) in px.as_chunks::<4>().0.iter().enumerate() {
                     // Straight-alpha BGRA over the page colour.
                     let a = p[3] as f32 / 255.;
                     let mix = |c: u8, b: f32| (c as f32 * a + b * (1. - a)).round().min(255.) as u8;
-                    out.put_pixel(24 + i as u32 % pw, 24 + i as u32 / pw, image::Rgb([mix(p[2], bg[0]), mix(p[1], bg[1]), mix(p[0], bg[2])]));
+                    out.put_pixel(
+                        24 + i as u32 % pw,
+                        24 + i as u32 / pw,
+                        image::Rgb([mix(p[2], bg[0]), mix(p[1], bg[1]), mix(p[0], bg[2])]),
+                    );
                 }
                 out.save(dir.join(format!("{look}-{name}.png"))).unwrap();
                 std::fs::write(dir.join(format!("{look}-{name}.svg")), &d.image.bytes).unwrap();
@@ -653,7 +1049,14 @@ mod tests {
     #[test]
     fn fixtures_conform() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mermaid");
-        let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|k| k.unwrap().path()).filter(|k| k.is_dir()).flat_map(|k| std::fs::read_dir(k).unwrap()).map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "mmd")).collect();
+        let mut files: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|k| k.unwrap().path())
+            .filter(|k| k.is_dir())
+            .flat_map(|k| std::fs::read_dir(k).unwrap())
+            .map(|f| f.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "mmd"))
+            .collect();
         files.sort();
         assert!(files.len() > 13 * 15, "{}", files.len());
         let mut bad = Vec::new();
@@ -661,39 +1064,82 @@ mod tests {
         for dark in [false, true] {
             let style = crate::theme::with_dark(dark, super::style);
             for f in &files {
-                let name = format!("{}/{}", f.parent().unwrap().file_name().unwrap().to_string_lossy(), f.file_stem().unwrap().to_string_lossy());
+                let name = format!(
+                    "{}/{}",
+                    f.parent().unwrap().file_name().unwrap().to_string_lossy(),
+                    f.file_stem().unwrap().to_string_lossy()
+                );
                 let src = std::fs::read_to_string(f).unwrap();
                 let (r, ms) = draw_guarded(&src, &style, frame());
                 let look = if dark { "dark" } else { "light" };
                 let (result, note) = match &r {
-                    Err(e) if e.starts_with("PANIC") || e.starts_with("TIMEOUT") => (e.split(':').next().unwrap(), e.clone()),
+                    Err(e) if e.starts_with("PANIC") || e.starts_with("TIMEOUT") => {
+                        (e.split(':').next().unwrap(), e.clone())
+                    }
                     Err(e) => ("error", e.lines().next().unwrap_or("").to_string()),
                     Ok(d) => ("ok", check_svg(&d.image.bytes).err().unwrap_or_default()),
                 };
-                rows.push_str(&format!("{name}\t{look}\t{result}\t{ms}\t{}\t{}\t{}\n", r.as_ref().map_or(0., |d| d.size.0), r.as_ref().map_or(0., |d| d.size.1), note.replace(['\t', '\n'], " ")));
+                rows.push_str(&format!(
+                    "{name}\t{look}\t{result}\t{ms}\t{}\t{}\t{}\n",
+                    r.as_ref().map_or(0., |d| d.size.0),
+                    r.as_ref().map_or(0., |d| d.size.1),
+                    note.replace(['\t', '\n'], " ")
+                ));
                 // An empty diagram may draw nothing or say why it can't.
-                let (want_error, either) = (name.contains("-error-"), name.ends_with("-empty-body"));
+                let (want_error, either) =
+                    (name.contains("-error-"), name.ends_with("-empty-body"));
                 let fine = match &r {
                     Ok(_) => (either || !want_error) && note.is_empty(),
-                    Err(e) => (either || want_error) && !e.starts_with("PANIC") && !e.starts_with("TIMEOUT") && !e.trim().is_empty(),
+                    Err(e) => {
+                        (either || want_error)
+                            && !e.starts_with("PANIC")
+                            && !e.starts_with("TIMEOUT")
+                            && !e.trim().is_empty()
+                    }
                 };
-                if !fine || ms > 5000 { bad.push(format!("{name} ({look}): {result} {ms} ms {note}")); }
+                if !fine || ms > 5000 {
+                    bad.push(format!("{name} ({look}): {result} {ms} ms {note}"));
+                }
             }
         }
-        if let Some(p) = std::env::var_os("FDL_MERMAID_REPORT") { std::fs::write(p, rows).unwrap(); }
-        assert!(bad.is_empty(), "{} of {} cases:\n{}", bad.len(), files.len() * 2, bad.join("\n"));
+        if let Some(p) = std::env::var_os("FDL_MERMAID_REPORT") {
+            std::fs::write(p, rows).unwrap();
+        }
+        assert!(
+            bad.is_empty(),
+            "{} of {} cases:\n{}",
+            bad.len(),
+            files.len() * 2,
+            bad.join("\n")
+        );
     }
 
     /// `draw` on its own thread: a panic or a hang becomes an `Err`.
-    fn draw_guarded(src: &str, style: &super::Style, frame: Frame) -> (Result<super::Diagram, String>, u128) {
+    fn draw_guarded(
+        src: &str,
+        style: &super::Style,
+        frame: Frame,
+    ) -> (Result<super::Diagram, String>, u128) {
         let (src, style, r) = (src.to_string(), style.clone(), renderer());
         let (tx, rx) = std::sync::mpsc::channel();
         let t = web_time::Instant::now();
         std::thread::spawn(move || {
-            let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| super::draw(&src, &style, frame, &r)));
-            let _ = tx.send(out.unwrap_or_else(|p| Err(format!("PANIC: {}", p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default()))));
+            let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                super::draw(&src, &style, frame, &r)
+            }));
+            let _ = tx.send(out.unwrap_or_else(|p| {
+                Err(format!(
+                    "PANIC: {}",
+                    p.downcast_ref::<String>()
+                        .cloned()
+                        .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
+                        .unwrap_or_default()
+                ))
+            }));
         });
-        let r = rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|_| Err("TIMEOUT: over 20 s".into()));
+        let r = rx
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .unwrap_or_else(|_| Err("TIMEOUT: over 20 s".into()));
         (r, t.elapsed().as_millis())
     }
 
@@ -701,30 +1147,137 @@ mod tests {
     /// miss, and parsed by resvg.
     fn check_svg(svg: &[u8]) -> Result<(), String> {
         let text = std::str::from_utf8(svg).map_err(|e| e.to_string())?;
-        if text.contains("var(") { return Err("var() in SVG".into()); }
-        if text.contains("<foreignObject") { return Err("foreignObject in SVG".into()); }
-        renderer().parse_svg(svg).map_err(|e| format!("resvg: {e}"))?;
+        if text.contains("var(") {
+            return Err("var() in SVG".into());
+        }
+        if text.contains("<foreignObject") {
+            return Err("foreignObject in SVG".into());
+        }
+        renderer()
+            .parse_svg(svg)
+            .map_err(|e| format!("resvg: {e}"))?;
         Ok(())
     }
 
     /// A diagram of type `kind` with about `n` parts (nodes, messages, tasks…).
     fn big(kind: &str, n: usize) -> String {
         let mut s = String::new();
-        let mut line = |l: String| { s.push_str("  "); s.push_str(&l); s.push('\n'); };
+        let mut line = |l: String| {
+            s.push_str("  ");
+            s.push_str(&l);
+            s.push('\n');
+        };
         let head = match kind {
-            "flowchart" => { for i in 1..n { line(format!("N{i}[Step {i}] --> N{}", i / 2)); if i % 5 == 0 { line(format!("N{i} --> N{}", i - 3)); } } "flowchart TD" }
-            "sequence" => { for i in 0..n { line(format!("P{}->>P{}: message {i}", i % 10, (i * 3 + 1) % 10)); } "sequenceDiagram" }
-            "class" => { for i in 1..n { line(format!("C{} <|-- C{i}", i / 3)); } "classDiagram" }
-            "state" => { line("[*] --> S0".into()); for i in 1..n { line(format!("S{} --> S{i} : go {i}", i / 2)); } "stateDiagram-v2" }
-            "er" => { for i in 1..n { line(format!("E{} ||--o{{ E{i} : has", i / 2)); } "erDiagram" }
-            "gantt" => { line("dateFormat YYYY-MM-DD".into()); for i in 0..n { if i % 20 == 0 { line(format!("section S{i}")); } line(if i == 0 { "t0 : t0, 2026-01-01, 2d".into() } else { format!("t{i} : t{i}, after t{}, 1d", i - 1) }); } "gantt" }
-            "gitGraph" => { for i in 0..n { if i % 20 == 10 { line(format!("branch b{i}")); } line("commit".into()); if i % 20 == 19 { line("checkout main".into()); line(format!("merge b{}", i - 9)); } } "gitGraph" }
-            "mindmap" => { line("root".into()); for i in 0..n { line(format!("{}n{i}", " ".repeat(2 + 2 * (1 + (i % 3 != 0) as usize)))); } "mindmap" }
-            "pie" => { for i in 0..n { line(format!("\"s{i}\" : {}", 1 + i % 7)); } "pie" }
-            "timeline" => { for i in 0..n { line(format!("{} : event {i}", 1900 + i)); } "timeline" }
-            "journey" => { line("section S".into()); for i in 0..n { line(format!("Task {i}: {}: Me", 1 + i % 5)); } "journey" }
-            "quadrant" => { for i in 0..n { line(format!("p{i}: [{:.2}, {:.2}]", (i * 37 % 100) as f64 / 100., (i * 61 % 100) as f64 / 100.)); } "quadrantChart" }
-            "xychart" => { line(format!("line [{}]", (0..n).map(|i| (i * 7 % 50).to_string()).collect::<Vec<_>>().join(", "))); "xychart-beta" }
+            "flowchart" => {
+                for i in 1..n {
+                    line(format!("N{i}[Step {i}] --> N{}", i / 2));
+                    if i % 5 == 0 {
+                        line(format!("N{i} --> N{}", i - 3));
+                    }
+                }
+                "flowchart TD"
+            }
+            "sequence" => {
+                for i in 0..n {
+                    line(format!("P{}->>P{}: message {i}", i % 10, (i * 3 + 1) % 10));
+                }
+                "sequenceDiagram"
+            }
+            "class" => {
+                for i in 1..n {
+                    line(format!("C{} <|-- C{i}", i / 3));
+                }
+                "classDiagram"
+            }
+            "state" => {
+                line("[*] --> S0".into());
+                for i in 1..n {
+                    line(format!("S{} --> S{i} : go {i}", i / 2));
+                }
+                "stateDiagram-v2"
+            }
+            "er" => {
+                for i in 1..n {
+                    line(format!("E{} ||--o{{ E{i} : has", i / 2));
+                }
+                "erDiagram"
+            }
+            "gantt" => {
+                line("dateFormat YYYY-MM-DD".into());
+                for i in 0..n {
+                    if i % 20 == 0 {
+                        line(format!("section S{i}"));
+                    }
+                    line(if i == 0 {
+                        "t0 : t0, 2026-01-01, 2d".into()
+                    } else {
+                        format!("t{i} : t{i}, after t{}, 1d", i - 1)
+                    });
+                }
+                "gantt"
+            }
+            "gitGraph" => {
+                for i in 0..n {
+                    if i % 20 == 10 {
+                        line(format!("branch b{i}"));
+                    }
+                    line("commit".into());
+                    if i % 20 == 19 {
+                        line("checkout main".into());
+                        line(format!("merge b{}", i - 9));
+                    }
+                }
+                "gitGraph"
+            }
+            "mindmap" => {
+                line("root".into());
+                for i in 0..n {
+                    line(format!(
+                        "{}n{i}",
+                        " ".repeat(2 + 2 * (1 + (i % 3 != 0) as usize))
+                    ));
+                }
+                "mindmap"
+            }
+            "pie" => {
+                for i in 0..n {
+                    line(format!("\"s{i}\" : {}", 1 + i % 7));
+                }
+                "pie"
+            }
+            "timeline" => {
+                for i in 0..n {
+                    line(format!("{} : event {i}", 1900 + i));
+                }
+                "timeline"
+            }
+            "journey" => {
+                line("section S".into());
+                for i in 0..n {
+                    line(format!("Task {i}: {}: Me", 1 + i % 5));
+                }
+                "journey"
+            }
+            "quadrant" => {
+                for i in 0..n {
+                    line(format!(
+                        "p{i}: [{:.2}, {:.2}]",
+                        (i * 37 % 100) as f64 / 100.,
+                        (i * 61 % 100) as f64 / 100.
+                    ));
+                }
+                "quadrantChart"
+            }
+            "xychart" => {
+                line(format!(
+                    "line [{}]",
+                    (0..n)
+                        .map(|i| (i * 7 % 50).to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+                "xychart-beta"
+            }
             _ => unreachable!(),
         };
         format!("{head}\n{s}")
@@ -738,16 +1291,50 @@ mod tests {
         let style = super::style();
         let one = std::env::var("FDL_MERMAID_BIG").ok();
         let cases: Vec<(String, usize)> = match &one {
-            Some(k) => { let (k, n) = k.split_once(':').unwrap(); vec![(k.to_string(), n.parse().unwrap())] }
-            None => ["flowchart", "sequence", "class", "state", "er", "gantt", "gitGraph", "mindmap", "pie", "timeline", "journey", "quadrant", "xychart"].iter().map(|k| (k.to_string(), 200)).collect(),
+            Some(k) => {
+                let (k, n) = k.split_once(':').unwrap();
+                vec![(k.to_string(), n.parse().unwrap())]
+            }
+            None => [
+                "flowchart",
+                "sequence",
+                "class",
+                "state",
+                "er",
+                "gantt",
+                "gitGraph",
+                "mindmap",
+                "pie",
+                "timeline",
+                "journey",
+                "quadrant",
+                "xychart",
+            ]
+            .iter()
+            .map(|k| (k.to_string(), 200))
+            .collect(),
         };
         for (kind, n) in cases {
             let src = big(&kind, n);
             let (d, ms) = draw_guarded(&src, &style, frame());
             let d = d.unwrap_or_else(|e| panic!("{kind} {n}: {e}"));
-            let px = resvg::usvg::Tree::from_data(&d.image.bytes, &resvg::usvg::Options::default()).unwrap().size();
-            if one.is_some() { println!("{kind} {n}: {ms} ms, {} bytes of SVG, {:?} pt, {}×{} px", d.image.bytes.len(), d.size, px.width(), px.height()); }
-            assert!((px.width() * px.height()) as f64 <= super::PIXELS * 1.01 && px.width() <= 2. * 680. + 1., "{kind} {n}: {px:?}");
+            let px = resvg::usvg::Tree::from_data(&d.image.bytes, &resvg::usvg::Options::default())
+                .unwrap()
+                .size();
+            if one.is_some() {
+                println!(
+                    "{kind} {n}: {ms} ms, {} bytes of SVG, {:?} pt, {}×{} px",
+                    d.image.bytes.len(),
+                    d.size,
+                    px.width(),
+                    px.height()
+                );
+            }
+            assert!(
+                (px.width() * px.height()) as f64 <= super::PIXELS * 1.01
+                    && px.width() <= 2. * 680. + 1.,
+                "{kind} {n}: {px:?}"
+            );
             // Generous for a debug-ish CI box; release draws these in well under a second.
             assert!(ms < 15_000, "{kind} {n}: {ms} ms");
         }
@@ -762,7 +1349,9 @@ mod tests {
         super::draw(FLOW20, &style, frame(), &r).unwrap();
         let first = t.elapsed();
         let t = web_time::Instant::now();
-        for _ in 0..10 { super::draw(FLOW20, &style, frame(), &r).unwrap(); }
+        for _ in 0..10 {
+            super::draw(FLOW20, &style, frame(), &r).unwrap();
+        }
         let warm = t.elapsed() / 10;
         if std::env::var_os("FDL_MERMAID_TIMES").is_some() {
             println!("20-node flowchart: first {first:?}, then {warm:?}");
@@ -798,18 +1387,57 @@ mod tests {
   J --> T[预览]";
 
     pub(super) const SAMPLES: &[(&str, &str)] = &[
-        ("flowchart", "flowchart LR\n  A[开始] --> B{检查}\n  B -- 是 --> C[完成]\n  B -- 否 --> D[重试] --> B"),
-        ("sequence", "sequenceDiagram\n  participant U as 用户\n  U->>App: 打开\n  alt 命中\n    App-->>U: 304\n  else\n    App-->>U: 200\n  end\n  Note over U,App: 同步\n  loop 每 30 秒\n    App->>App: 心跳\n  end"),
-        ("class", "classDiagram\n  class Animal {\n    +String name\n    +eat() void\n  }\n  Animal <|-- Dog\n  Animal <|-- Cat"),
-        ("state", "stateDiagram-v2\n  [*] --> Idle\n  Idle --> Running : start\n  Running --> Idle : stop\n  Running --> [*]"),
-        ("er", "erDiagram\n  CUSTOMER ||--o{ ORDER : places\n  CUSTOMER {\n    string name\n  }"),
-        ("gantt", "gantt\n  title 计划\n  dateFormat YYYY-MM-DD\n  section 开发\n  解析 :a1, 2026-01-01, 7d\n  布局 :after a1, 10d"),
-        ("pie", "pie title 时间\n  \"写作\" : 45\n  \"阅读\" : 30\n  \"整理\" : 25"),
-        ("mindmap", "mindmap\n  root((Delu Pad))\n    编辑\n      块\n    导出\n      PDF"),
-        ("journey", "journey\n  title 写笔记\n  section 开始\n    打开应用: 5: 我\n    输入: 3: 我"),
-        ("timeline", "timeline\n  title 历史\n  2024 : 原型\n  2025 : 公测 : 插件"),
-        ("gitGraph", "gitGraph\n  commit\n  branch dev\n  commit\n  checkout main\n  merge dev"),
-        ("quadrantChart", "quadrantChart\n  title Reach\n  x-axis Low --> High\n  y-axis Low --> High\n  A: [0.3, 0.6]\n  B: [0.45, 0.23]"),
-        ("xychart", "xychart-beta\n  title \"Sales\"\n  x-axis [jan, feb, mar]\n  y-axis \"Revenue\" 0 --> 100\n  bar [30, 60, 90]\n  line [20, 50, 80]"),
+        (
+            "flowchart",
+            "flowchart LR\n  A[开始] --> B{检查}\n  B -- 是 --> C[完成]\n  B -- 否 --> D[重试] --> B",
+        ),
+        (
+            "sequence",
+            "sequenceDiagram\n  participant U as 用户\n  U->>App: 打开\n  alt 命中\n    App-->>U: 304\n  else\n    App-->>U: 200\n  end\n  Note over U,App: 同步\n  loop 每 30 秒\n    App->>App: 心跳\n  end",
+        ),
+        (
+            "class",
+            "classDiagram\n  class Animal {\n    +String name\n    +eat() void\n  }\n  Animal <|-- Dog\n  Animal <|-- Cat",
+        ),
+        (
+            "state",
+            "stateDiagram-v2\n  [*] --> Idle\n  Idle --> Running : start\n  Running --> Idle : stop\n  Running --> [*]",
+        ),
+        (
+            "er",
+            "erDiagram\n  CUSTOMER ||--o{ ORDER : places\n  CUSTOMER {\n    string name\n  }",
+        ),
+        (
+            "gantt",
+            "gantt\n  title 计划\n  dateFormat YYYY-MM-DD\n  section 开发\n  解析 :a1, 2026-01-01, 7d\n  布局 :after a1, 10d",
+        ),
+        (
+            "pie",
+            "pie title 时间\n  \"写作\" : 45\n  \"阅读\" : 30\n  \"整理\" : 25",
+        ),
+        (
+            "mindmap",
+            "mindmap\n  root((Delu Pad))\n    编辑\n      块\n    导出\n      PDF",
+        ),
+        (
+            "journey",
+            "journey\n  title 写笔记\n  section 开始\n    打开应用: 5: 我\n    输入: 3: 我",
+        ),
+        (
+            "timeline",
+            "timeline\n  title 历史\n  2024 : 原型\n  2025 : 公测 : 插件",
+        ),
+        (
+            "gitGraph",
+            "gitGraph\n  commit\n  branch dev\n  commit\n  checkout main\n  merge dev",
+        ),
+        (
+            "quadrantChart",
+            "quadrantChart\n  title Reach\n  x-axis Low --> High\n  y-axis Low --> High\n  A: [0.3, 0.6]\n  B: [0.45, 0.23]",
+        ),
+        (
+            "xychart",
+            "xychart-beta\n  title \"Sales\"\n  x-axis [jan, feb, mar]\n  y-axis \"Revenue\" 0 --> 100\n  bar [30, 60, 90]\n  line [20, 50, 80]",
+        ),
     ];
 }

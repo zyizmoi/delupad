@@ -68,9 +68,26 @@ fn register_svg(markup: String) -> SharedString {
 
 #[derive(Clone)]
 enum Item {
-    Text { x: f32, y: f32, line: ShapedLine },
-    Rect { x: f32, y: f32, w: f32, h: f32, color: Hsla },
-    Svg { x: f32, y: f32, w: f32, h: f32, path: SharedString, color: Hsla },
+    Text {
+        x: f32,
+        y: f32,
+        line: ShapedLine,
+    },
+    Rect {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        color: Hsla,
+    },
+    Svg {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        path: SharedString,
+        color: Hsla,
+    },
 }
 
 impl Item {
@@ -101,7 +118,14 @@ impl Math {
             match it {
                 Item::Text { x, y, line } => {
                     let lh = line.ascent + line.descent;
-                    let _ = line.paint(point(origin.x + px(*x), origin.y + px(*y) - line.ascent), lh, TextAlign::Left, None, window, cx);
+                    let _ = line.paint(
+                        point(origin.x + px(*x), origin.y + px(*y) - line.ascent),
+                        lh,
+                        TextAlign::Left,
+                        None,
+                        window,
+                        cx,
+                    );
                 }
                 Item::Rect { x, y, w, h, color } => {
                     // a rule (a fraction's bar, 0.04em: under a pixel) lies on whole device pixels, at least one:
@@ -110,11 +134,31 @@ impl Math {
                     let s = window.scale_factor();
                     let (x0, x1) = on_pixels(f32::from(origin.x) + x, *w, s);
                     let (y0, y1) = on_pixels(f32::from(origin.y) + y, *h, s);
-                    window.paint_quad(fill(Bounds::new(point(px(x0), px(y0)), size(px(x1 - x0), px(y1 - y0))), *color));
+                    window.paint_quad(fill(
+                        Bounds::new(point(px(x0), px(y0)), size(px(x1 - x0), px(y1 - y0))),
+                        *color,
+                    ));
                 }
-                Item::Svg { x, y, w, h, path, color } => {
-                    let b = Bounds::new(point(origin.x + px(*x), origin.y + px(*y)), size(px(*w), px(*h)));
-                    let _ = window.paint_svg(b, path.clone(), None, TransformationMatrix::unit(), *color, cx);
+                Item::Svg {
+                    x,
+                    y,
+                    w,
+                    h,
+                    path,
+                    color,
+                } => {
+                    let b = Bounds::new(
+                        point(origin.x + px(*x), origin.y + px(*y)),
+                        size(px(*w), px(*h)),
+                    );
+                    let _ = window.paint_svg(
+                        b,
+                        path.clone(),
+                        None,
+                        TransformationMatrix::unit(),
+                        *color,
+                        cx,
+                    );
                 }
             }
         }
@@ -159,14 +203,30 @@ pub fn numbers_in(src: &str) -> u32 {
 
 /// Lay out `src` at `font_px`; `None` when KaTeX rejects it (无效公式).
 /// Equation numbers count up from `eqno + 1` (`counter-reset: katexEqnNo eqno`).
-pub fn layout(src: &str, display: bool, font_px: f32, color: Hsla, eqno: u32, window: &Window) -> Option<Rc<Math>> {
-    let key = (src.to_string(), display, font_px.to_bits(), u32::from(Rgba::from(color)), eqno);
+pub fn layout(
+    src: &str,
+    display: bool,
+    font_px: f32,
+    color: Hsla,
+    eqno: u32,
+    window: &Window,
+) -> Option<Rc<Math>> {
+    let key = (
+        src.to_string(),
+        display,
+        font_px.to_bits(),
+        u32::from(Rgba::from(color)),
+        eqno,
+    );
     if let Some(hit) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
         return hit;
     }
     let math = render_html(src, display).and_then(|html| {
         let root = parse(&html)?;
-        let mut eng = Engine { ts: window.text_system(), eqno };
+        let mut eng = Engine {
+            ts: window.text_system(),
+            eqno,
+        };
         Some(Rc::new(eng.root(&root, display, font_px, color)))
     });
     CACHE.with(|c| {
@@ -186,9 +246,11 @@ fn render_html(src: &str, display: bool) -> Option<String> {
     settings.throw_on_error = true;
     let expr = format!("\\displaystyle {}", src.trim());
     CTX.with(|ctx| {
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| katex::core::render_to_string(ctx, &expr, &settings)))
-            .ok()?
-            .ok()
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            katex::core::render_to_string(ctx, &expr, &settings)
+        }))
+        .ok()?
+        .ok()
     })
 }
 
@@ -199,11 +261,15 @@ thread_local! {
 /// Whether KaTeX accepts `src` as math. Caption display uses this before
 /// laying anything out, so an invalid `$…$` can fall back to its source text.
 pub fn valid(src: &str) -> bool {
-    if let Some(hit) = VALID.with(|c| c.borrow().get(src).copied()) { return hit }
+    if let Some(hit) = VALID.with(|c| c.borrow().get(src).copied()) {
+        return hit;
+    }
     let ok = render_html(src, false).is_some();
     VALID.with(|c| {
         let mut c = c.borrow_mut();
-        if c.len() > 2000 { c.clear(); }
+        if c.len() > 2000 {
+            c.clear();
+        }
         c.insert(src.to_string(), ok);
     });
     ok
@@ -217,9 +283,11 @@ pub fn mathml(src: &str) -> Option<String> {
     settings.throw_on_error = true;
     let expr = format!("\\displaystyle {}", src.trim());
     CTX.with(|ctx| {
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| katex::core::render_to_string(ctx, &expr, &settings)))
-            .ok()?
-            .ok()
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            katex::core::render_to_string(ctx, &expr, &settings)
+        }))
+        .ok()?
+        .ok()
     })
 }
 
@@ -246,13 +314,22 @@ impl El {
         cs.iter().any(|c| self.has(c))
     }
     fn style(&self, k: &str) -> Option<&str> {
-        self.style.iter().rev().find(|(a, _)| a == k).map(|(_, v)| v.as_str())
+        self.style
+            .iter()
+            .rev()
+            .find(|(a, _)| a == k)
+            .map(|(_, v)| v.as_str())
     }
     fn attr(&self, k: &str) -> Option<&str> {
-        self.attrs.iter().find(|(a, _)| a == k).map(|(_, v)| v.as_str())
+        self.attrs
+            .iter()
+            .find(|(a, _)| a == k)
+            .map(|(_, v)| v.as_str())
     }
     fn els(&self) -> impl Iterator<Item = &El> {
-        self.kids.iter().filter_map(|k| if let N::El(e) = k { Some(e) } else { None })
+        self.kids
+            .iter()
+            .filter_map(|k| if let N::El(e) = k { Some(e) } else { None })
     }
     fn find(&self, c: &str) -> Option<&El> {
         if self.has(c) {
@@ -276,14 +353,19 @@ fn parse(html: &str) -> Option<El> {
         };
         for a in e.attributes().flatten() {
             let k = String::from_utf8_lossy(a.key.as_ref()).into_owned();
-            let v = a.unescape_value().map(|v| v.into_owned()).unwrap_or_default();
+            let v = a
+                .unescape_value()
+                .map(|v| v.into_owned())
+                .unwrap_or_default();
             match k.as_str() {
                 // katex-rs prefixes generic class names (`katex-base`, ...).
                 "class" => {
                     el.class = v
                         .split_whitespace()
                         .map(|c| match c.strip_prefix("katex-") {
-                            Some(r) if !matches!(r, "html" | "display" | "mathml" | "version") => r.to_string(),
+                            Some(r) if !matches!(r, "html" | "display" | "mathml" | "version") => {
+                                r.to_string()
+                            }
                             _ => c.to_string(),
                         })
                         .collect()
@@ -300,7 +382,13 @@ fn parse(html: &str) -> Option<El> {
         }
         el
     };
-    let mut stack = vec![El { name: "#root".into(), class: vec![], style: vec![], attrs: vec![], kids: vec![] }];
+    let mut stack = vec![El {
+        name: "#root".into(),
+        class: vec![],
+        style: vec![],
+        attrs: vec![],
+        kids: vec![],
+    }];
     loop {
         match reader.read_event().ok()? {
             Event::Start(e) => stack.push(new_el(&e)),
@@ -381,15 +469,35 @@ const FONT_RULES: &[(&[&str], Option<&str>, Option<bool>, Option<bool>)] = &[
     (&["mathrm"], None, None, Some(false)),
     (&["mathbf"], Some("KaTeX_Main"), Some(true), None),
     (&["boldsymbol"], Some("KaTeX_Math"), Some(true), Some(true)),
-    (&["amsrm", "mathbb", "textbb"], Some("KaTeX_AMS"), None, None),
+    (
+        &["amsrm", "mathbb", "textbb"],
+        Some("KaTeX_AMS"),
+        None,
+        None,
+    ),
     (&["mathcal"], Some("KaTeX_Caligraphic"), None, None),
     (&["mathfrak", "textfrak"], Some("KaTeX_Fraktur"), None, None),
-    (&["mathboldfrak", "textboldfrak"], Some("KaTeX_Fraktur"), Some(true), None),
+    (
+        &["mathboldfrak", "textboldfrak"],
+        Some("KaTeX_Fraktur"),
+        Some(true),
+        None,
+    ),
     (&["mathtt"], Some("KaTeX_Typewriter"), None, None),
     (&["mathscr", "textscr"], Some("KaTeX_Script"), None, None),
     (&["mathsf", "textsf"], Some("KaTeX_SansSerif"), None, None),
-    (&["mathboldsf", "textboldsf"], Some("KaTeX_SansSerif"), Some(true), None),
-    (&["mathsfit", "mathitsf", "textitsf"], Some("KaTeX_SansSerif"), None, Some(true)),
+    (
+        &["mathboldsf", "textboldsf"],
+        Some("KaTeX_SansSerif"),
+        Some(true),
+        None,
+    ),
+    (
+        &["mathsfit", "mathitsf", "textitsf"],
+        Some("KaTeX_SansSerif"),
+        None,
+        Some(true),
+    ),
     (&["mainrm"], Some("KaTeX_Main"), None, Some(false)),
 ];
 
@@ -415,10 +523,24 @@ const INLINE_BLOCK: &[&str] = &[
     "thinbox",
 ];
 
-const FULL_WIDTH: &[&str] =
-    &["frac-line", "overline-line", "underline-line", "hline", "hdashline", "stretchy", "hide-tail", "hbox"];
+const FULL_WIDTH: &[&str] = &[
+    "frac-line",
+    "overline-line",
+    "underline-line",
+    "hline",
+    "hdashline",
+    "stretchy",
+    "hide-tail",
+    "hbox",
+];
 
-const ABS: &[&str] = &["halfarrow-left", "halfarrow-right", "brace-left", "brace-center", "brace-right"];
+const ABS: &[&str] = &[
+    "halfarrow-left",
+    "halfarrow-right",
+    "brace-left",
+    "brace-center",
+    "brace-right",
+];
 
 fn len(v: &str, fs: f32, cb: Option<f32>) -> Option<f32> {
     let v = v.trim();
@@ -447,7 +569,11 @@ fn sides(v: &str) -> [&str; 4] {
 
 /// Chrome rounds border widths down to whole device pixels (min 1).
 fn snap(w: f32) -> f32 {
-    if w <= 0. { 0. } else { (w * 2.).floor().max(1.) / 2. }
+    if w <= 0. {
+        0.
+    } else {
+        (w * 2.).floor().max(1.) / 2.
+    }
 }
 
 fn css_color(v: &str) -> Option<Hsla> {
@@ -502,11 +628,25 @@ struct Engine<'a> {
 
 impl Engine<'_> {
     fn root(&mut self, root: &El, display: bool, fs: f32, color: Hsla) -> Math {
-        let cx = Ctx { fs, family: "KaTeX_Main", bold: false, italic: false, color, align: 0., cb: None };
+        let cx = Ctx {
+            fs,
+            family: "KaTeX_Main",
+            bold: false,
+            italic: false,
+            color,
+            align: 0.,
+            cb: None,
+        };
         // The root strut of `.katex` (KaTeX_Main, line-height 1.2).
         let (asc_min, desc_min) = ((0.903 + 0.0125) * fs, (0.272 + 0.0125) * fs);
         let Some(html) = root.find("katex-html") else {
-            return Math { width: 0., ascent: asc_min, depth: desc_min, items: vec![], tag: None };
+            return Math {
+                width: 0.,
+                ascent: asc_min,
+                depth: desc_min,
+                items: vec![],
+                tag: None,
+            };
         };
         let mut lines = vec![Bx::default()];
         let mut tag = None;
@@ -515,7 +655,13 @@ impl Engine<'_> {
                 lines.push(Bx::default());
             } else if k.has("tag") {
                 let b = self.el(k, &cx, &html.class, false);
-                tag = Some(Box::new(Math { width: b.w, ascent: b.h, depth: b.d, items: b.items, tag: None }));
+                tag = Some(Box::new(Math {
+                    width: b.w,
+                    ascent: b.h,
+                    depth: b.d,
+                    items: b.items,
+                    tag: None,
+                }));
             } else {
                 let b = self.el(k, &cx, &html.class, false);
                 lines.last_mut().unwrap().append(b);
@@ -541,12 +687,22 @@ impl Engine<'_> {
             }
             items.append(&mut l.items);
         }
-        Math { width, ascent, depth: y + depth, items, tag }
+        Math {
+            width,
+            ascent,
+            depth: y + depth,
+            items,
+            tag,
+        }
     }
 
     fn apply(&self, e: &El, parent: &[String], cx: &mut Ctx) {
         if e.has("sizing") || e.has("fontsize-ensurer") {
-            let num = |p: &str| e.class.iter().find_map(|c| c.strip_prefix(p)?.parse::<usize>().ok());
+            let num = |p: &str| {
+                e.class
+                    .iter()
+                    .find_map(|c| c.strip_prefix(p)?.parse::<usize>().ok())
+            };
             if let (Some(a), Some(b)) = (num("reset-size"), num("size"))
                 && (1..=11).contains(&a)
                 && (1..=11).contains(&b)
@@ -568,8 +724,12 @@ impl Engine<'_> {
             }
         }
         if e.has("delimsizing") {
-            for (c, f) in [("size1", "KaTeX_Size1"), ("size2", "KaTeX_Size2"), ("size3", "KaTeX_Size3"), ("size4", "KaTeX_Size4")]
-            {
+            for (c, f) in [
+                ("size1", "KaTeX_Size1"),
+                ("size2", "KaTeX_Size2"),
+                ("size3", "KaTeX_Size3"),
+                ("size4", "KaTeX_Size4"),
+            ] {
                 if e.has(c) {
                     cx.family = f;
                 }
@@ -617,8 +777,16 @@ impl Engine<'_> {
             family: cx.family.into(),
             features: FontFeatures::default(),
             fallbacks: Some(FontFallbacks::from_fonts(vec!["PingFang SC".into()])),
-            weight: if cx.bold { FontWeight::BOLD } else { FontWeight::NORMAL },
-            style: if cx.italic { FontStyle::Italic } else { FontStyle::Normal },
+            weight: if cx.bold {
+                FontWeight::BOLD
+            } else {
+                FontWeight::NORMAL
+            },
+            style: if cx.italic {
+                FontStyle::Italic
+            } else {
+                FontStyle::Normal
+            },
         };
         let run = TextRun {
             len: t.len(),
@@ -628,12 +796,18 @@ impl Engine<'_> {
             underline: None,
             strikethrough: None,
         };
-        let line = self.ts.shape_line(SharedString::from(t.to_string()), px(cx.fs), &[run], None);
+        let line = self
+            .ts
+            .shape_line(SharedString::from(t.to_string()), px(cx.fs), &[run], None);
         let (asc, desc) = (f32::from(line.ascent), f32::from(line.descent));
         // The inline box of `line-height: 1.2`.
         let half = (1.2 * cx.fs - asc - desc) / 2.;
         let w = f32::from(line.width);
-        out.items.push(Item::Text { x: out.w, y: 0., line });
+        out.items.push(Item::Text {
+            x: out.w,
+            y: 0.,
+            line,
+        });
         out.w += w;
         out.h = out.h.max(asc + half);
         out.d = out.d.max(desc + half);
@@ -744,7 +918,10 @@ impl Engine<'_> {
             bcolor = c;
         }
         for (i, side) in ["top", "right", "bottom", "left"].iter().enumerate() {
-            if let Some(v) = e.style(&format!("border-{side}-width")).and_then(|v| len(v, fs, None)) {
+            if let Some(v) = e
+                .style(&format!("border-{side}-width"))
+                .and_then(|v| len(v, fs, None))
+            {
                 bw[i] = v;
             }
             if let Some(v) = e.style(&format!("border-{side}-style")) {
@@ -820,14 +997,21 @@ impl Engine<'_> {
                 width = Some(0.12 * fs);
             }
             if let Some(w) = width {
-                cw = if border_box && !e.any(FULL_WIDTH) { w - hpad } else { w };
+                cw = if border_box && !e.any(FULL_WIDTH) {
+                    w - hpad
+                } else {
+                    w
+                };
                 if border_box && e.any(FULL_WIDTH) {
                     cw = w - hpad;
                 }
             } else if pct && e.any(FULL_WIDTH) {
                 cw = 0.;
             }
-            let mut minw = e.style("min-width").and_then(|v| len(v, fs, cx.cb)).unwrap_or(0.);
+            let mut minw = e
+                .style("min-width")
+                .and_then(|v| len(v, fs, cx.cb))
+                .unwrap_or(0.);
             if e.has("vertical-separator") {
                 minw = minw.max(1.);
             }
@@ -842,11 +1026,25 @@ impl Engine<'_> {
 
         // Vertical extent.
         let (mut top, mut bottom) = if (ib || block) && !content_lines {
-            let mut hgt = e.style("height").and_then(|v| len(v, fs, None)).unwrap_or(flow.h);
-            if e.any(&["frac-line", "overline-line", "underline-line", "hline", "hdashline", "rule"]) {
+            let mut hgt = e
+                .style("height")
+                .and_then(|v| len(v, fs, None))
+                .unwrap_or(flow.h);
+            if e.any(&[
+                "frac-line",
+                "overline-line",
+                "underline-line",
+                "hline",
+                "hdashline",
+                "rule",
+            ]) {
                 hgt = hgt.max(1.);
             }
-            let total = if border_box { hgt.max(bw[0] + bw[2]) } else { hgt + bw[0] + bw[2] };
+            let total = if border_box {
+                hgt.max(bw[0] + bw[2])
+            } else {
+                hgt + bw[0] + bw[2]
+            };
             (-total, 0.)
         } else {
             (-flow.h, flow.d)
@@ -856,7 +1054,13 @@ impl Engine<'_> {
         let content_x = ml + bw[3] + pl;
         let mut items = vec![];
         if let Some(c) = e.style("background-color").and_then(css_color) {
-            items.push(Item::Rect { x: x0, y: top, w: x1 - x0, h: bottom - top, color: c });
+            items.push(Item::Rect {
+                x: x0,
+                y: top,
+                w: x1 - x0,
+                h: bottom - top,
+                color: c,
+            });
         }
         for mut it in flow.items {
             it.shift(content_x, 0.);
@@ -885,7 +1089,11 @@ impl Engine<'_> {
                     (0.251, 1.)
                 };
                 let w = pw * f;
-                let x = if at < 0. { pad_box[0] + pw * 0.25 } else { pad_box[0] + at * (pw - w) };
+                let x = if at < 0. {
+                    pad_box[0] + pw * 0.25
+                } else {
+                    pad_box[0] + at * (pw - w)
+                };
                 let mut ccx = cx.clone();
                 self.apply(c, &e.class, &mut ccx);
                 let h = c.style("height").and_then(|v| len(v, ccx.fs, None));
@@ -897,7 +1105,10 @@ impl Engine<'_> {
         }
 
         // vertical-align shifts the baseline; position: relative offsets paint only.
-        let mut v = e.style("vertical-align").and_then(|v| len(v, fs, None)).unwrap_or(0.);
+        let mut v = e
+            .style("vertical-align")
+            .and_then(|v| len(v, fs, None))
+            .unwrap_or(0.);
         if !ib && !block && e.style("vertical-align").is_none() {
             v = 0.;
         }
@@ -928,7 +1139,14 @@ impl Engine<'_> {
         }
     }
 
-    fn borders(&self, items: &mut Vec<Item>, [x0, y0, x1, y1]: [f32; 4], bw: [f32; 4], bs: [u8; 4], color: Hsla) {
+    fn borders(
+        &self,
+        items: &mut Vec<Item>,
+        [x0, y0, x1, y1]: [f32; 4],
+        bw: [f32; 4],
+        bs: [u8; 4],
+        color: Hsla,
+    ) {
         let w = x1 - x0;
         let h = y1 - y0;
         let rects = [
@@ -949,27 +1167,60 @@ impl Engine<'_> {
                 let mut t = 0.;
                 while t < total {
                     let l = dash.min(total - t);
-                    let (dx, dy, dw, dh) = if horizontal { (t, 0., l, rh) } else { (0., t, rw, l) };
-                    items.push(Item::Rect { x: x + dx, y: y + dy, w: dw, h: dh, color });
+                    let (dx, dy, dw, dh) = if horizontal {
+                        (t, 0., l, rh)
+                    } else {
+                        (0., t, rw, l)
+                    };
+                    items.push(Item::Rect {
+                        x: x + dx,
+                        y: y + dy,
+                        w: dw,
+                        h: dh,
+                        color,
+                    });
                     t += dash * 2.;
                 }
             } else {
-                items.push(Item::Rect { x, y, w: rw, h: rh, color });
+                items.push(Item::Rect {
+                    x,
+                    y,
+                    w: rw,
+                    h: rh,
+                    color,
+                });
             }
         }
     }
 
     /// `.katex svg { position: absolute; width: 100%; height: inherit }`.
-    fn svg(&self, s: &El, cx: &Ctx, cb: [f32; 4], parent_h: Option<f32>, clip: Option<[f32; 4]>, items: &mut Vec<Item>) {
+    fn svg(
+        &self,
+        s: &El,
+        cx: &Ctx,
+        cb: [f32; 4],
+        parent_h: Option<f32>,
+        clip: Option<[f32; 4]>,
+        items: &mut Vec<Item>,
+    ) {
         let fs = cx.fs;
         let cbw = cb[2] - cb[0];
-        let w = s.style("width").and_then(|v| len(v, fs, Some(cbw))).unwrap_or(cbw);
-        let h = parent_h.or_else(|| s.attr("height").and_then(|v| len(v, fs, None))).unwrap_or(cb[3] - cb[1]);
+        let w = s
+            .style("width")
+            .and_then(|v| len(v, fs, Some(cbw)))
+            .unwrap_or(cbw);
+        let h = parent_h
+            .or_else(|| s.attr("height").and_then(|v| len(v, fs, None)))
+            .unwrap_or(cb[3] - cb[1]);
         if w <= 0. || h <= 0. {
             return;
         }
         let (x, y) = (cb[0], cb[1]);
-        let vb: Option<Vec<f32>> = s.attr("viewBox").map(|v| v.split_whitespace().filter_map(|n| n.parse().ok()).collect());
+        let vb: Option<Vec<f32>> = s.attr("viewBox").map(|v| {
+            v.split_whitespace()
+                .filter_map(|n| n.parse().ok())
+                .collect()
+        });
         let mut body = String::new();
         for k in s.els() {
             body.push('<');
@@ -993,7 +1244,11 @@ impl Engine<'_> {
                 let (sx, sy, ox, oy) = if par.starts_with("none") {
                     (w / vb[2], h / vb[3], 0., 0.)
                 } else {
-                    let sc = if par.contains("slice") { (w / vb[2]).max(h / vb[3]) } else { (w / vb[2]).min(h / vb[3]) };
+                    let sc = if par.contains("slice") {
+                        (w / vb[2]).max(h / vb[3])
+                    } else {
+                        (w / vb[2]).min(h / vb[3])
+                    };
                     let fx = if par.contains("xMin") {
                         0.
                     } else if par.contains("xMax") {
@@ -1013,7 +1268,12 @@ impl Engine<'_> {
                 // Visible part: the svg viewport, clipped by an overflow:hidden parent.
                 let mut r = [x, y, x + w, y + h];
                 if let Some(c) = clip {
-                    r = [r[0].max(c[0]), r[1].max(c[1]), r[2].min(c[2]), r[3].min(c[3])];
+                    r = [
+                        r[0].max(c[0]),
+                        r[1].max(c[1]),
+                        r[2].min(c[2]),
+                        r[3].min(c[3]),
+                    ];
                 }
                 if r[2] - r[0] <= 0.01 || r[3] - r[1] <= 0.01 {
                     return;
@@ -1050,12 +1310,23 @@ impl Engine<'_> {
     fn vlist(&mut self, e: &El, cx: &Ctx) -> Bx {
         let rows: Vec<&El> = e.els().filter(|r| r.has("vlist-r")).collect();
         fn cell(r: &El, fs: f32) -> Option<(Option<f32>, &El)> {
-            r.els().find(|c| c.has("vlist")).map(|c| (c.style("height").and_then(|v| len(v, fs, None)), c))
+            r.els()
+                .find(|c| c.has("vlist"))
+                .map(|c| (c.style("height").and_then(|v| len(v, fs, None)), c))
         }
-        let mut out = Bx { lines: true, ..Default::default() };
-        let Some((h, cell1)) = rows.first().and_then(|r| cell(r, cx.fs)) else { return out };
+        let mut out = Bx {
+            lines: true,
+            ..Default::default()
+        };
+        let Some((h, cell1)) = rows.first().and_then(|r| cell(r, cx.fs)) else {
+            return out;
+        };
         out.h = h.unwrap_or(0.);
-        out.d = rows.get(1).and_then(|r| cell(r, cx.fs)).and_then(|(d, _)| d).unwrap_or(0.);
+        out.d = rows
+            .get(1)
+            .and_then(|r| cell(r, cx.fs))
+            .and_then(|(d, _)| d)
+            .unwrap_or(0.);
         struct Entry {
             ml: f32,
             mr: f32,
@@ -1069,7 +1340,10 @@ impl Engine<'_> {
             for k in &w.kids {
                 match k {
                     N::El(c) if c.has("pstrut") => {
-                        pstrut = c.style("height").and_then(|v| len(v, wcx.fs, None)).unwrap_or(0.);
+                        pstrut = c
+                            .style("height")
+                            .and_then(|v| len(v, wcx.fs, None))
+                            .unwrap_or(0.);
                     }
                     N::El(c) => {
                         let b = eng.el(c, wcx, &w.class, true);
@@ -1087,12 +1361,26 @@ impl Engine<'_> {
             self.apply(w, &cell1.class, &mut wcx);
             let fs = wcx.fs;
             let top = w.style("top").and_then(|v| len(v, fs, None)).unwrap_or(0.);
-            let ml = w.style("margin-left").and_then(|v| len(v, fs, None)).unwrap_or(0.);
-            let mr = w.style("margin-right").and_then(|v| len(v, fs, None)).unwrap_or(0.);
+            let ml = w
+                .style("margin-left")
+                .and_then(|v| len(v, fs, None))
+                .unwrap_or(0.);
+            let mr = w
+                .style("margin-right")
+                .and_then(|v| len(v, fs, None))
+                .unwrap_or(0.);
             let (pstrut, b) = lay(self, w, &wcx);
-            entries.push(Entry { ml, mr, y: top + pstrut, cx: wcx, b });
+            entries.push(Entry {
+                ml,
+                mr,
+                y: top + pstrut,
+                cx: wcx,
+                b,
+            });
         }
-        let cell_w = entries.iter().fold(0f32, |a, en| a.max(en.ml + en.b.w + en.mr));
+        let cell_w = entries
+            .iter()
+            .fold(0f32, |a, en| a.max(en.ml + en.b.w + en.mr));
         for (en, w) in entries.iter_mut().zip(&wrappers) {
             if en.b.pct {
                 en.cx.cb = Some(cell_w - en.ml - en.mr);
@@ -1111,7 +1399,7 @@ impl Engine<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_block, on_pixels, parse, render_html, snap, FONT_PX};
+    use super::{FONT_PX, is_block, on_pixels, parse, render_html, snap};
 
     #[test]
     fn block_detection() {
@@ -1133,14 +1421,25 @@ mod tests {
     fn katex_faces_carry_their_style_bits() {
         let be = |d: &[u8], o: usize| u16::from_be_bytes([d[o], d[o + 1]]) as usize;
         let table = |d: &[u8], tag: &[u8]| {
-            (0..be(d, 4)).map(|i| 12 + 16 * i).find(|&o| &d[o..o + 4] == tag).map(|o| u32::from_be_bytes(d[o + 8..o + 12].try_into().unwrap()) as usize).unwrap()
+            (0..be(d, 4))
+                .map(|i| 12 + 16 * i)
+                .find(|&o| &d[o..o + 4] == tag)
+                .map(|o| u32::from_be_bytes(d[o + 8..o + 12].try_into().unwrap()) as usize)
+                .unwrap()
         };
         let mut n = 0;
-        for (p, d) in crate::assets::FILES.iter().filter(|(p, _)| p.starts_with("fonts/katex/") && p.ends_with(".ttf")) {
+        for (p, d) in crate::assets::FILES
+            .iter()
+            .filter(|(p, _)| p.starts_with("fonts/katex/") && p.ends_with(".ttf"))
+        {
             let sub = p.rsplit('-').next().unwrap();
             let (it, bd) = (sub.contains("Italic"), sub.contains("Bold"));
             let (fs, ms) = (be(d, table(d, b"OS/2") + 62), be(d, table(d, b"head") + 44));
-            assert_eq!((fs & 1 != 0, fs & 0x20 != 0, fs & 0x40 != 0), (it, bd, !it && !bd), "{p} fsSelection");
+            assert_eq!(
+                (fs & 1 != 0, fs & 0x20 != 0, fs & 0x40 != 0),
+                (it, bd, !it && !bd),
+                "{p} fsSelection"
+            );
             assert_eq!((ms & 2 != 0, ms & 1 != 0), (it, bd), "{p} macStyle");
             n += 1;
         }
@@ -1161,9 +1460,18 @@ mod tests {
     /// moves it by any part of a pixel, and none of those may lose it.
     #[test]
     fn a_fraction_bar_is_always_on_a_pixel() {
-        for src in ["\\frac{n}{2}", "\\frac{N}{2}", "\\frac{N^2}{2}", "\\frac{\\sqrt{N}}{2}", "\\frac{\\frac{N}{2}}{3}", "\\frac{A_1}{B}"] {
+        for src in [
+            "\\frac{n}{2}",
+            "\\frac{N}{2}",
+            "\\frac{N^2}{2}",
+            "\\frac{\\sqrt{N}}{2}",
+            "\\frac{\\frac{N}{2}}{3}",
+            "\\frac{A_1}{B}",
+        ] {
             let root = parse(&render_html(src, false).unwrap()).unwrap();
-            let bar = root.find("frac-line").unwrap_or_else(|| panic!("{src}: no bar"));
+            let bar = root
+                .find("frac-line")
+                .unwrap_or_else(|| panic!("{src}: no bar"));
             assert_eq!(bar.style("border-bottom-width"), Some("0.04em"), "{src}");
         }
         let h = snap(0.04 * FONT_PX);
@@ -1173,7 +1481,10 @@ mod tests {
                 let y = 30. + i as f32 / 97.;
                 let (a, b) = on_pixels(y, h, scale);
                 let (da, db) = (a * scale, b * scale);
-                assert!((da - da.round()).abs() < 1e-3 && (db - db.round()).abs() < 1e-3, "{y} at {scale}x: {da}..{db}");
+                assert!(
+                    (da - da.round()).abs() < 1e-3 && (db - db.round()).abs() < 1e-3,
+                    "{y} at {scale}x: {da}..{db}"
+                );
                 assert!(db - da >= 0.999, "{y} at {scale}x: {da}..{db}");
                 // never more than half a device pixel from where it was laid out
                 assert!((da - y * scale).abs() <= 0.5 + 1e-3, "{y} at {scale}x");

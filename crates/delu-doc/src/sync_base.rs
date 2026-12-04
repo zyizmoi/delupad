@@ -55,7 +55,9 @@ impl Bases {
         let mut warnings = Vec::new();
         let path = dir.join("state.json");
         let loaded = match crate::vfs::read(&path) {
-            Ok(b) => serde_json::from_slice::<BTreeMap<String, Entry>>(&b).map_err(|e| e.to_string()),
+            Ok(b) => {
+                serde_json::from_slice::<BTreeMap<String, Entry>>(&b).map_err(|e| e.to_string())
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
             Err(e) => Err(e.to_string()),
         };
@@ -63,18 +65,36 @@ impl Bases {
             warnings.push(format!("同步基线状态无法读取，已重置：{e}"));
             BTreeMap::new()
         });
-        let map = state.into_iter().map(|(k, e)| { let (l, n) = norm(&k); (l, (n, e)) }).collect();
-        Bases { dir: dir.to_path_buf(), map, warnings }
+        let map = state
+            .into_iter()
+            .map(|(k, e)| {
+                let (l, n) = norm(&k);
+                (l, (n, e))
+            })
+            .collect();
+        Bases {
+            dir: dir.to_path_buf(),
+            map,
+            warnings,
+        }
     }
 
-    pub fn take_warnings(&mut self) -> Vec<String> { std::mem::take(&mut self.warnings) }
+    pub fn take_warnings(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.warnings)
+    }
 
-    fn blob_path(&self, hash: &str) -> PathBuf { self.dir.join("bases").join(hash) }
+    fn blob_path(&self, hash: &str) -> PathBuf {
+        self.dir.join("bases").join(hash)
+    }
 
     fn save(&self) -> Result<()> {
-        let state: BTreeMap<&str, &Entry> = self.map.values().map(|(k, e)| (k.as_str(), e)).collect();
+        let state: BTreeMap<&str, &Entry> =
+            self.map.values().map(|(k, e)| (k.as_str(), e)).collect();
         crate::vfs::create_dir_all(&self.dir)?;
-        write_atomic(&self.dir.join("state.json"), &serde_json::to_vec_pretty(&state)?)
+        write_atomic(
+            &self.dir.join("state.json"),
+            &serde_json::to_vec_pretty(&state)?,
+        )
     }
 
     /// Stores `bytes` (unless that content is already there) as the base of
@@ -87,11 +107,23 @@ impl Bases {
             write_atomic(&blob, bytes)?;
         }
         let (lower, nfc) = norm(rel);
-        self.map.insert(lower, (nfc, Entry { hash, size: bytes.len() as u64, mtime: crate::time::now() }));
+        self.map.insert(
+            lower,
+            (
+                nfc,
+                Entry {
+                    hash,
+                    size: bytes.len() as u64,
+                    mtime: crate::time::now(),
+                },
+            ),
+        );
         self.save()
     }
 
-    pub fn entry(&self, rel: &str) -> Option<&Entry> { self.map.get(&norm(rel).0).map(|(_, e)| e) }
+    pub fn entry(&self, rel: &str) -> Option<&Entry> {
+        self.map.get(&norm(rel).0).map(|(_, e)| e)
+    }
 
     /// The recorded content; `None` without an entry or when its blob is gone.
     pub fn base(&self, rel: &str) -> Option<Vec<u8>> {
@@ -100,13 +132,17 @@ impl Bases {
 
     /// Drops the entry of `rel` (its blob stays until `gc`).
     pub fn forget(&mut self, rel: &str) -> Result<()> {
-        if self.map.remove(&norm(rel).0).is_some() { self.save()?; }
+        if self.map.remove(&norm(rel).0).is_some() {
+            self.save()?;
+        }
         Ok(())
     }
 
     /// Moves the entry of `from` to `to`, replacing one already there.
     pub fn rename(&mut self, from: &str, to: &str) -> Result<()> {
-        let Some((_, e)) = self.map.remove(&norm(from).0) else { return Ok(()) };
+        let Some((_, e)) = self.map.remove(&norm(from).0) else {
+            return Ok(());
+        };
         let (lower, nfc) = norm(to);
         self.map.insert(lower, (nfc, e));
         self.save()
@@ -115,10 +151,16 @@ impl Bases {
     /// Deletes blobs no entry refers to; returns how many.
     pub fn gc(&self) -> Result<usize> {
         let live: HashSet<&str> = self.map.values().map(|(_, e)| e.hash.as_str()).collect();
-        let Ok(dir) = crate::vfs::read_dir(self.dir.join("bases")) else { return Ok(0) };
+        let Ok(dir) = crate::vfs::read_dir(self.dir.join("bases")) else {
+            return Ok(0);
+        };
         let mut n = 0;
         for f in dir.flatten() {
-            if !live.contains(f.file_name().to_string_lossy().as_ref()) && crate::vfs::remove_file(f.path()).is_ok() { n += 1; }
+            if !live.contains(f.file_name().to_string_lossy().as_ref())
+                && crate::vfs::remove_file(f.path()).is_ok()
+            {
+                n += 1;
+            }
         }
         Ok(n)
     }
@@ -133,8 +175,12 @@ mod tests {
         crate::vfs::create_dir_all(&d).unwrap();
         d
     }
-    fn done(d: PathBuf) { let _ = crate::vfs::remove_dir_all(d); }
-    fn nblobs(d: &Path) -> usize { crate::vfs::read_dir(d.join("bases")).map_or(0, |r| r.count()) }
+    fn done(d: PathBuf) {
+        let _ = crate::vfs::remove_dir_all(d);
+    }
+    fn nblobs(d: &Path) -> usize {
+        crate::vfs::read_dir(d.join("bases")).map_or(0, |r| r.count())
+    }
 
     #[test]
     fn round_trip_and_reopen() {
@@ -215,7 +261,13 @@ mod tests {
     fn blob_sha_matches_git() {
         assert_eq!(blob_sha(b""), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
         assert_eq!(blob_sha(b"a"), "2e65efe2a145dda7ee51d1741299f848e5bf752e");
-        assert_eq!(blob_sha(b"hello\n"), "ce013625030ba8dba906f756967f9e9ca394464a");
-        assert_eq!(blob_sha("中文\n".as_bytes()), "0c3dd90b19be56e9cd94f052f74526aac2458521");
+        assert_eq!(
+            blob_sha(b"hello\n"),
+            "ce013625030ba8dba906f756967f9e9ca394464a"
+        );
+        assert_eq!(
+            blob_sha("中文\n".as_bytes()),
+            "0c3dd90b19be56e9cd94f052f74526aac2458521"
+        );
     }
 }

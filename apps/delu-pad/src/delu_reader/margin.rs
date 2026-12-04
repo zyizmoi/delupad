@@ -54,12 +54,29 @@ fn ink(t: Token) -> Hsla {
 
 impl Render for MarginView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(ws) = self.ws.upgrade() else { return div().into_any_element() };
+        let Some(ws) = self.ws.upgrade() else {
+            return div().into_any_element();
+        };
         let r = &ws.read(cx).reader;
-        let (cards, selected, hover, replying) = (r.cards.clone(), r.selected.clone(), r.hover.clone(), r.replying.clone());
+        let (cards, selected, hover, replying) = (
+            r.cards.clone(),
+            r.selected.clone(),
+            r.hover.clone(),
+            r.replying.clone(),
+        );
         let undo: Vec<String> = r.undo.iter().map(|(i, _)| i.clone()).collect();
-        let (fewer, focus, field, heights) = (r.fewer, r.focus.clone(), r.reply_field.clone(), r.heights.clone());
-        let (detached, detached_open, editing, note_field) = (r.detached.clone(), r.detached_open, r.editing.clone(), r.note_field.clone());
+        let (fewer, focus, field, heights) = (
+            r.fewer,
+            r.focus.clone(),
+            r.reply_field.clone(),
+            r.heights.clone(),
+        );
+        let (detached, detached_open, editing, note_field) = (
+            r.detached.clone(),
+            r.detached_open,
+            r.editing.clone(),
+            r.note_field.clone(),
+        );
         let composed = r.beside.get();
         let hls = r.highlights.clone();
         let now = super::clock::now_ms() as i64;
@@ -68,32 +85,78 @@ impl Render for MarginView {
         let (ml, content) = ed.margin.column.get();
         let bounds = {
             let cur = ed.block_bounds.borrow();
-            if cur.is_empty() { ed.margin.last_bounds.borrow().clone() } else { cur.clone() }
+            if cur.is_empty() {
+                ed.margin.last_bounds.borrow().clone()
+            } else {
+                cur.clone()
+            }
         };
         let lines = ed.margin.first_lines.borrow().clone();
         // each note wants the top of its quote's first line, else the top of its block
-        let placed: Vec<(&Card, f32, bool)> = cards.iter().filter_map(|c| {
-            let b = bounds.get(&BlockId(c.block?))?;
-            let open = selected.as_deref() == Some(c.id.as_str()) || replying.as_deref() == Some(c.id.as_str());
-            // level with its paragraph (mockup `.mn`: 3 px below the row's top), not with the underlined line
-            // the mockup sets the contradiction 9 px higher than the others (`--y:-6px` against 3px)
-            let nudge = if c.kind == delu_annot::Kind::Contradiction { 9. } else { 0. };
-            let want = f32::from(b.top()) - f32::from(oy) - 1. - nudge - if open { LIFT } else { 0. };
-            Some((c, want, open))
-        }).collect();
-        let used: Vec<(String, f32)> = placed.iter().map(|(c, ..)| (c.id.clone(), lines.get(&c.id).map_or(0., |l| l.0))).collect();
+        let placed: Vec<(&Card, f32, bool)> = cards
+            .iter()
+            .filter_map(|c| {
+                let b = bounds.get(&BlockId(c.block?))?;
+                let open = selected.as_deref() == Some(c.id.as_str())
+                    || replying.as_deref() == Some(c.id.as_str());
+                // level with its paragraph (mockup `.mn`: 3 px below the row's top), not with the underlined line
+                // the mockup sets the contradiction 9 px higher than the others (`--y:-6px` against 3px)
+                let nudge = if c.kind == delu_annot::Kind::Contradiction {
+                    9.
+                } else {
+                    0.
+                };
+                let want =
+                    f32::from(b.top()) - f32::from(oy) - 1. - nudge - if open { LIFT } else { 0. };
+                Some((c, want, open))
+            })
+            .collect();
+        let used: Vec<(String, f32)> = placed
+            .iter()
+            .map(|(c, ..)| (c.id.clone(), lines.get(&c.id).map_or(0., |l| l.0)))
+            .collect();
         // phones and tablets: one glyph per note in the gutter beside the text (design-notes 11.4)
-        if crate::delu_mobile::metrics::current_shape() == crate::delu_mobile::metrics::MarginShape::Gutter {
+        if crate::delu_mobile::metrics::current_shape()
+            == crate::delu_mobile::metrics::MarginShape::Gutter
+        {
             let calm = ws.read(cx).reader.calm;
-            return self.gutter_view(&cards, selected.as_deref(), &bounds, f32::from(oy), (ml, content), (calm, replying.is_some()), (field, heights, now), window, cx);
+            return self.gutter_view(
+                &cards,
+                selected.as_deref(),
+                &bounds,
+                f32::from(oy),
+                (ml, content),
+                (calm, replying.is_some()),
+                (field, heights, now),
+                window,
+                cx,
+            );
         }
-        let wants: Vec<Want> = placed.iter().map(|(c, top, _)| Want { top: *top, height: heights.borrow().get(&c.id).copied().unwrap_or(GUESS) }).collect();
+        let wants: Vec<Want> = placed
+            .iter()
+            .map(|(c, top, _)| Want {
+                top: *top,
+                height: heights.borrow().get(&c.id).copied().unwrap_or(GUESS),
+            })
+            .collect();
         let tops = stack(&wants, GAP);
         let entity = cx.entity();
         // the card column: just right of the text column, or at the panel's left edge
         let calm = ws.read(cx).reader.calm;
-        let base = if composed { ml + content + if calm { super::state::DELU_GAP } else { COLUMN_GAP } } else { PANEL_LEFT };
-        let live = cards.iter().filter(|c| c.state != State::Dismissed && !c.is_own()).count();
+        let base = if composed {
+            ml + content
+                + if calm {
+                    super::state::DELU_GAP
+                } else {
+                    COLUMN_GAP
+                }
+        } else {
+            PANEL_LEFT
+        };
+        let live = cards
+            .iter()
+            .filter(|c| c.state != State::Dismissed && !c.is_own())
+            .count();
         let col = div()
             .id("reader-margin")
             .relative()
@@ -103,15 +166,25 @@ impl Render for MarginView {
             .track_focus(&focus)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 let m = ev.keystroke.modifiers;
-                if m.platform || m.control || m.alt { return }
+                if m.platform || m.control || m.alt {
+                    return;
+                }
                 let Some(ws) = this.ws.upgrade() else { return };
                 let id = ws.read(cx).reader.selected.clone();
                 let Some(id) = id else { return };
                 // typing in a note or reply field is not a command
-                if ws.read(cx).reader.editing.is_some() || ws.read(cx).reader.replying.is_some() { return }
+                if ws.read(cx).reader.editing.is_some() || ws.read(cx).reader.replying.is_some() {
+                    return;
+                }
                 let key = ev.keystroke.key.as_str();
                 // a note of the author's: E rewrites it, D deletes it (A, P, R are for the reader's)
-                if ws.read(cx).reader.cards.iter().any(|c| c.id == id && c.is_own()) {
+                if ws
+                    .read(cx)
+                    .reader
+                    .cards
+                    .iter()
+                    .any(|c| c.id == id && c.is_own())
+                {
                     ws.update(cx, |w, cx| match key {
                         "e" => w.reader_edit_note(&id, window, cx),
                         "d" | "backspace" | "delete" => w.reader_delete(&id, cx),
@@ -134,96 +207,266 @@ impl Render for MarginView {
         let prompt = fewer.map(|k| fewer_prompt(k, base, cx).into_any_element());
         let n_live = live;
         let mut seen_live = 0;
-        let cards_el = placed.iter().zip(tops).map(|((c, _, open), top)| {
-            let open = *open;
-            let lit = open || hover.as_deref() == Some(c.id.as_str());
-            let dismissed = undo.contains(&c.id) && c.state == State::Dismissed;
-            if c.state != State::Dismissed && !c.is_own() { seen_live += 1; }
-            let measure = {
-                let (heights, id, entity) = (heights.clone(), c.id.clone(), entity.clone());
-                canvas(move |b, window, _| {
-                    let h = f32::from(b.size.height);
-                    if heights.borrow().get(&id).is_none_or(|old| (old - h).abs() > 0.5) {
-                        heights.borrow_mut().insert(id.clone(), h);
-                        let entity = entity.clone();
-                        window.on_next_frame(move |_, cx| entity.update(cx, |_, cx| cx.notify()));
-                    }
-                }, |_, _, _, _| {}).absolute().top_0().left_0().size_full()
-            };
-            if calm {
-                // focus mode: a pinned note keeps only its glyph, level with its line
-                return div().absolute().top(px(top)).left(px(base)).child(glyph(c)).into_any_element();
-            }
-            let body = if c.is_own() { own_card(c, open, editing.as_deref() == Some(c.id.as_str()), hls.iter().any(|h| h.quote == c.quote), note_field.clone(), now, cx).into_any_element() } else if dismissed { dismissed_strip(c, cx).into_any_element() } else { card(c, open, lit, replying.as_deref() == Some(c.id.as_str()), field.clone(), (seen_live, n_live), now, cx).into_any_element() };
-            div().absolute().top(px(top)).left(px(if open && !c.is_own() { base - OVER_L } else { base })).w(px(MARGIN_W + if open { OVER_L + OVER_R } else { 0. })).child(
-                div().relative().child(body).child(measure)
-                    .when(open && !dismissed && composed, |d| d.child(leader(c, lh_mid())))
-            ).into_any_element()
-        }).collect::<Vec<_>>();
+        let cards_el = placed
+            .iter()
+            .zip(tops)
+            .map(|((c, _, open), top)| {
+                let open = *open;
+                let lit = open || hover.as_deref() == Some(c.id.as_str());
+                let dismissed = undo.contains(&c.id) && c.state == State::Dismissed;
+                if c.state != State::Dismissed && !c.is_own() {
+                    seen_live += 1;
+                }
+                let measure = {
+                    let (heights, id, entity) = (heights.clone(), c.id.clone(), entity.clone());
+                    canvas(
+                        move |b, window, _| {
+                            let h = f32::from(b.size.height);
+                            if heights
+                                .borrow()
+                                .get(&id)
+                                .is_none_or(|old| (old - h).abs() > 0.5)
+                            {
+                                heights.borrow_mut().insert(id.clone(), h);
+                                let entity = entity.clone();
+                                window.on_next_frame(move |_, cx| {
+                                    entity.update(cx, |_, cx| cx.notify())
+                                });
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                };
+                if calm {
+                    // focus mode: a pinned note keeps only its glyph, level with its line
+                    return div()
+                        .absolute()
+                        .top(px(top))
+                        .left(px(base))
+                        .child(glyph(c))
+                        .into_any_element();
+                }
+                let body = if c.is_own() {
+                    own_card(
+                        c,
+                        open,
+                        editing.as_deref() == Some(c.id.as_str()),
+                        hls.iter().any(|h| h.quote == c.quote),
+                        note_field.clone(),
+                        now,
+                        cx,
+                    )
+                    .into_any_element()
+                } else if dismissed {
+                    dismissed_strip(c, cx).into_any_element()
+                } else {
+                    card(
+                        c,
+                        open,
+                        lit,
+                        replying.as_deref() == Some(c.id.as_str()),
+                        field.clone(),
+                        (seen_live, n_live),
+                        now,
+                        cx,
+                    )
+                    .into_any_element()
+                };
+                div()
+                    .absolute()
+                    .top(px(top))
+                    .left(px(if open && !c.is_own() {
+                        base - OVER_L
+                    } else {
+                        base
+                    }))
+                    .w(px(MARGIN_W + if open { OVER_L + OVER_R } else { 0. }))
+                    .child(
+                        div()
+                            .relative()
+                            .child(body)
+                            .child(measure)
+                            .when(open && !dismissed && composed, |d| {
+                                d.child(leader(c, lh_mid()))
+                            }),
+                    )
+                    .into_any_element()
+            })
+            .collect::<Vec<_>>();
         // Once this frame is painted, a note whose line moved asks for another frame; the first
         // line of each quote is only known after the editor has painted it.
         let watch = {
-            let (editor, editor2, entity) = (self.editor.clone(), self.editor.clone(), entity.clone());
-            canvas(move |_, window, cx| {
-                let ed = editor.read(cx);
-                let cur = ed.block_bounds.borrow();
-                if cur.is_empty() { return }
-                *ed.margin.last_bounds.borrow_mut() = cur.clone();
-                let _ = window;
-            }, move |_, _, window, cx| {
-                let ed = editor2.read(cx);
-                let painted = ed.margin.painted.borrow();
-                if painted.is_empty() { return }
-                let blocks = ed.block_bounds.borrow();
-                let block_of: HashMap<&str, u64> = ed.margin.by_block.iter().flat_map(|(b, ms)| ms.iter().map(move |m| (m.ann.as_str(), *b))).collect();
-                let mut next: HashMap<String, (f32, f32)> = HashMap::new();
-                for (id, rects) in painted.iter() {
-                    let Some(r) = rects.iter().min_by(|a, b| a.top().partial_cmp(&b.top()).unwrap_or(std::cmp::Ordering::Equal)) else { continue };
-                    let Some(b) = block_of.get(id.as_str()).and_then(|b| blocks.get(&BlockId(*b))) else { continue };
-                    next.insert(id.clone(), (f32::from(r.top() - b.top()), f32::from(r.size.height)));
-                }
-                drop((painted, blocks));
-                let moved = next.len() != used.len() || used.iter().any(|(id, off)| next.get(id).is_none_or(|n| (n.0 - off).abs() > 0.5));
-                *ed.margin.first_lines.borrow_mut() = next;
-                if moved {
-                    let entity = entity.clone();
-                    window.on_next_frame(move |_, cx| entity.update(cx, |_, cx| cx.notify()));
-                }
-            }).absolute().top_0().left_0().size_full()
+            let (editor, editor2, entity) =
+                (self.editor.clone(), self.editor.clone(), entity.clone());
+            canvas(
+                move |_, window, cx| {
+                    let ed = editor.read(cx);
+                    let cur = ed.block_bounds.borrow();
+                    if cur.is_empty() {
+                        return;
+                    }
+                    *ed.margin.last_bounds.borrow_mut() = cur.clone();
+                    let _ = window;
+                },
+                move |_, _, window, cx| {
+                    let ed = editor2.read(cx);
+                    let painted = ed.margin.painted.borrow();
+                    if painted.is_empty() {
+                        return;
+                    }
+                    let blocks = ed.block_bounds.borrow();
+                    let block_of: HashMap<&str, u64> = ed
+                        .margin
+                        .by_block
+                        .iter()
+                        .flat_map(|(b, ms)| ms.iter().map(move |m| (m.ann.as_str(), *b)))
+                        .collect();
+                    let mut next: HashMap<String, (f32, f32)> = HashMap::new();
+                    for (id, rects) in painted.iter() {
+                        let Some(r) = rects.iter().min_by(|a, b| {
+                            a.top()
+                                .partial_cmp(&b.top())
+                                .unwrap_or(std::cmp::Ordering::Equal)
+                        }) else {
+                            continue;
+                        };
+                        let Some(b) = block_of
+                            .get(id.as_str())
+                            .and_then(|b| blocks.get(&BlockId(*b)))
+                        else {
+                            continue;
+                        };
+                        next.insert(
+                            id.clone(),
+                            (f32::from(r.top() - b.top()), f32::from(r.size.height)),
+                        );
+                    }
+                    drop((painted, blocks));
+                    let moved = next.len() != used.len()
+                        || used
+                            .iter()
+                            .any(|(id, off)| next.get(id).is_none_or(|n| (n.0 - off).abs() > 0.5));
+                    *ed.margin.first_lines.borrow_mut() = next;
+                    if moved {
+                        let entity = entity.clone();
+                        window.on_next_frame(move |_, cx| entity.update(cx, |_, cx| cx.notify()));
+                    }
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
         };
-        let detached_el = (!detached.is_empty()).then(|| detached_section(&detached, detached_open, base, cx));
-        col.child(watch).children(prompt).children(cards_el).children(detached_el).into_any_element()
+        let detached_el =
+            (!detached.is_empty()).then(|| detached_section(&detached, detached_open, base, cx));
+        col.child(watch)
+            .children(prompt)
+            .children(cards_el)
+            .children(detached_el)
+            .into_any_element()
     }
 }
 
 impl MarginView {
     /// The glyph gutter: each note's kind tile at the top of its block, a 48 px hit area (design-notes 11.4).
     #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-    fn gutter_view(&self, cards: &[Card], selected: Option<&str>, bounds: &HashMap<BlockId, Bounds<Pixels>>, oy: f32, (ml, content): (f32, f32), (calm, replying): (bool, bool), (field, heights, now): (Entity<crate::input::TextField>, std::rc::Rc<std::cell::RefCell<HashMap<String, f32>>>, i64), window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn gutter_view(
+        &self,
+        cards: &[Card],
+        selected: Option<&str>,
+        bounds: &HashMap<BlockId, Bounds<Pixels>>,
+        oy: f32,
+        (ml, content): (f32, f32),
+        (calm, replying): (bool, bool),
+        (field, heights, now): (
+            Entity<crate::input::TextField>,
+            std::rc::Rc<std::cell::RefCell<HashMap<String, f32>>>,
+            i64,
+        ),
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let text_right = ml + content;
         use crate::delu_mobile::gutter::{GlyphKind, GutterItem, glyph_gutter, width_for};
         let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
-        let (width, gap, nudge) = (width_for(compact), if compact { 0. } else { 8. }, if compact { 1. } else { 2. });
-        let mut items: Vec<(f32, usize, GutterItem)> = cards.iter().enumerate().filter(|(_, c)| c.state != State::Dismissed).filter(|(_, c)| !calm || c.state == State::Pinned).filter_map(|(n, c)| {
-            let b = bounds.get(&BlockId(c.block?))?;
-            let y = f32::from(b.top()) - oy + nudge;
-            let kind = if c.is_own() { GlyphKind::Own } else { GlyphKind::Reader(c.kind) };
-            Some((y, n, GutterItem { id: c.id.clone(), y, kind, selected: selected == Some(c.id.as_str()) }))
-        }).collect();
-        items.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)));
+        let (width, gap, nudge) = (
+            width_for(compact),
+            if compact { 0. } else { 8. },
+            if compact { 1. } else { 2. },
+        );
+        let mut items: Vec<(f32, usize, GutterItem)> = cards
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.state != State::Dismissed)
+            .filter(|(_, c)| !calm || c.state == State::Pinned)
+            .filter_map(|(n, c)| {
+                let b = bounds.get(&BlockId(c.block?))?;
+                let y = f32::from(b.top()) - oy + nudge;
+                let kind = if c.is_own() {
+                    GlyphKind::Own
+                } else {
+                    GlyphKind::Reader(c.kind)
+                };
+                Some((
+                    y,
+                    n,
+                    GutterItem {
+                        id: c.id.clone(),
+                        y,
+                        kind,
+                        selected: selected == Some(c.id.as_str()),
+                    },
+                ))
+            })
+            .collect();
+        items.sort_by(|a, b| {
+            a.0.partial_cmp(&b.0)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.1.cmp(&b.1))
+        });
         let items: Vec<GutterItem> = items.into_iter().map(|i| i.2).collect();
         let ws = self.ws.clone();
         let pick = std::rc::Rc::new(move |id: &str, window: &mut Window, cx: &mut App| {
             let id = id.to_owned();
             let _ = ws.update(cx, |w, cx| {
-                let next = if w.reader.selected.as_deref() == Some(id.as_str()) { None } else { Some(id) };
+                let next = if w.reader.selected.as_deref() == Some(id.as_str()) {
+                    None
+                } else {
+                    Some(id)
+                };
                 w.reader_select(next, window, cx)
             });
         });
-        let open = selected.and_then(|id| cards.iter().position(|c| c.id == id)).map(|i| &cards[i]);
+        let open = selected
+            .and_then(|id| cards.iter().position(|c| c.id == id))
+            .map(|i| &cards[i]);
         // the sheet's tabs and "n of m" count the reader's notes; your own highlights have no tab (unless one is open)
-        let live: Vec<&Card> = cards.iter().filter(|c| c.state != State::Dismissed && (!c.is_own() || Some(c.id.as_str()) == selected)).collect();
-        let layer = open.filter(|_| !calm).map(|c| self.touch_open(c, &live, bounds, oy, (ml, content, width + gap), replying, field, heights, now, window, cx));
+        let live: Vec<&Card> = cards
+            .iter()
+            .filter(|c| {
+                c.state != State::Dismissed && (!c.is_own() || Some(c.id.as_str()) == selected)
+            })
+            .collect();
+        let layer = open.filter(|_| !calm).map(|c| {
+            self.touch_open(
+                c,
+                &live,
+                bounds,
+                oy,
+                (ml, content, width + gap),
+                replying,
+                field,
+                heights,
+                now,
+                window,
+                cx,
+            )
+        });
         let inflow = layer.as_ref().and_then(|l| l.inflow);
         if crate::delu_mobile::metrics::inflow() != inflow {
             // the editor leaves the card its room on its next layout
@@ -231,9 +474,21 @@ impl MarginView {
             let editor = self.editor.clone();
             window.on_next_frame(move |_, cx| editor.update(cx, |e, cx| e.relayout(cx)));
         }
-        div().id("reader-margin").absolute().inset_0().overflow_hidden().child(
-            div().absolute().top_0().left(px(text_right + gap)).h_full().child(glyph_gutter(&items, width, pick))
-        ).children(layer.map(|l| l.el)).into_any_element()
+        div()
+            .id("reader-margin")
+            .absolute()
+            .inset_0()
+            .overflow_hidden()
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px(text_right + gap))
+                    .h_full()
+                    .child(glyph_gutter(&items, width, pick)),
+            )
+            .children(layer.map(|l| l.el))
+            .into_any_element()
     }
 }
 
@@ -242,7 +497,13 @@ fn italics(s: &str) -> StyledText {
     let (mut plain, mut marks) = (String::new(), Vec::new());
     for (i, part) in s.split('*').enumerate() {
         if i % 2 == 1 && !part.is_empty() {
-            marks.push((plain.len()..plain.len() + part.len(), HighlightStyle { font_style: Some(FontStyle::Italic), ..Default::default() }));
+            marks.push((
+                plain.len()..plain.len() + part.len(),
+                HighlightStyle {
+                    font_style: Some(FontStyle::Italic),
+                    ..Default::default()
+                },
+            ));
         }
         plain.push_str(part);
     }
@@ -257,48 +518,127 @@ fn lh_mid() -> f32 {
 
 /// The 2 px leader from the text to the open note.
 fn leader(c: &Card, y: f32) -> Div {
-    let line = if c.is_own() { ink(Token::HlEdge) } else { kinds::style(c.kind).hue().line };
-    div().absolute().top(px(y)).left(px(-(COLUMN_GAP - 10.))).w(px(COLUMN_GAP - 10.)).h(px(2.)).bg(line)
+    let line = if c.is_own() {
+        ink(Token::HlEdge)
+    } else {
+        kinds::style(c.kind).hue().line
+    };
+    div()
+        .absolute()
+        .top(px(y))
+        .left(px(-(COLUMN_GAP - 10.)))
+        .w(px(COLUMN_GAP - 10.))
+        .h(px(2.))
+        .bg(line)
 }
 
 fn glyph(c: &Card) -> Div {
     let hue = kinds::style(c.kind).hue();
-    div().flex_none().size(px(HEAD)).rounded(px(6.)).bg(hue.tint).flex().items_center().justify_center().child(icon(kinds::style(c.kind).glyph, 14., hue.ink))
+    div()
+        .flex_none()
+        .size(px(HEAD))
+        .rounded(px(6.))
+        .bg(hue.tint)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon(kinds::style(c.kind).glyph, 14., hue.ink))
 }
 
 /// Kind tile, kind label (kind hue), fallacy name (ink-3), and at the end the position, the
 /// number of replies, or the pin.
 fn label_row(c: &Card, open: bool, pos: (usize, usize)) -> Div {
     let hue = kinds::style(c.kind).hue();
-    let small = |t: Token| div().text_size(px(12.5)).line_height(px(HEAD)).text_color(ink(t));
-    div().flex().items_center().gap(px(8.)).h(px(HEAD))
+    let small = |t: Token| {
+        div()
+            .text_size(px(12.5))
+            .line_height(px(HEAD))
+            .text_color(ink(t))
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .h(px(HEAD))
         .child(glyph(c))
-        .child(small(Token::Ink).font_weight(FontWeight(650.)).text_color(hue.ink).child(c.label))
-        .when_some(c.fallacy.clone(), |d, f| d.child(small(Token::Ink3).font_weight(FontWeight::MEDIUM).child(f.to_lowercase())))
+        .child(
+            small(Token::Ink)
+                .font_weight(FontWeight(650.))
+                .text_color(hue.ink)
+                .child(c.label),
+        )
+        .when_some(c.fallacy.clone(), |d, f| {
+            d.child(
+                small(Token::Ink3)
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(f.to_lowercase()),
+            )
+        })
         .child(div().flex_1())
-        .when(open && pos.1 > 1, |d| d.child(small(Token::Ink3).child(format!("{} of {}", pos.0, pos.1))))
-        .when(!open && !c.thread.is_empty(), |d| d.child(div().flex().items_center().gap(px(4.)).text_size(px(13.)).text_color(ink(Token::Ink3)).child(icon("dl-reply", 14., ink(Token::Ink3))).child(c.thread.len().to_string())))
-        .when(c.state == State::Accepted, |d| d.child(icon("check", 14., hue.ink)))
-        .when(c.state == State::Pinned, |d| d.child(icon("pin-tack", 14., ink(Token::Ink3))))
+        .when(open && pos.1 > 1, |d| {
+            d.child(small(Token::Ink3).child(format!("{} of {}", pos.0, pos.1)))
+        })
+        .when(!open && !c.thread.is_empty(), |d| {
+            d.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .text_size(px(13.))
+                    .text_color(ink(Token::Ink3))
+                    .child(icon("dl-reply", 14., ink(Token::Ink3)))
+                    .child(c.thread.len().to_string()),
+            )
+        })
+        .when(c.state == State::Accepted, |d| {
+            d.child(icon("check", 14., hue.ink))
+        })
+        .when(c.state == State::Pinned, |d| {
+            d.child(icon("pin-tack", 14., ink(Token::Ink3)))
+        })
 }
 
-fn card(c: &Card, open: bool, lit: bool, replying: bool, field: Entity<crate::input::TextField>, pos: (usize, usize), now: i64, cx: &mut Context<MarginView>) -> impl IntoElement {
+fn card(
+    c: &Card,
+    open: bool,
+    lit: bool,
+    replying: bool,
+    field: Entity<crate::input::TextField>,
+    pos: (usize, usize),
+    now: i64,
+    cx: &mut Context<MarginView>,
+) -> impl IntoElement {
     let id = c.id.clone();
     let id_hover = c.id.clone();
-    let text = |s: String, t: Token| div().text_size(px(13.5)).line_height(px(NOTE_LH)).text_color(ink(t)).child(italics(&s));
+    let text = |s: String, t: Token| {
+        div()
+            .text_size(px(13.5))
+            .line_height(px(NOTE_LH))
+            .text_color(ink(t))
+            .child(italics(&s))
+    };
     let base = div()
         .id(SharedString::from(format!("note-{}", c.id)))
-        .flex().flex_col().gap(px(5.))
+        .flex()
+        .flex_col()
+        .gap(px(5.))
         .cursor_default()
-        .text_size(px(13.5)).line_height(px(NOTE_LH))
+        .text_size(px(13.5))
+        .line_height(px(NOTE_LH))
         .on_hover(cx.listener(move |this, over: &bool, _, cx| {
             let id = id_hover.clone();
-            let _ = this.ws.update(cx, |w, cx| w.reader_hover_card(over.then_some(id), cx));
+            let _ = this
+                .ws
+                .update(cx, |w, cx| w.reader_hover_card(over.then_some(id), cx));
         }))
         .on_click(cx.listener(move |this, _, window, cx| {
             let id = id.clone();
             let _ = this.ws.update(cx, |w, cx| {
-                let next = if w.reader.selected.as_deref() == Some(id.as_str()) { None } else { Some(id) };
+                let next = if w.reader.selected.as_deref() == Some(id.as_str()) {
+                    None
+                } else {
+                    Some(id)
+                };
                 w.reader_select(next, window, cx)
             });
         }))
@@ -306,85 +646,319 @@ fn card(c: &Card, open: bool, lit: bool, replying: bool, field: Entity<crate::in
     if !open {
         // closed: marginalia, no box
         let mut col = div().flex().flex_col().gap(px(2.));
-        for (i, src) in c.sources.iter().enumerate() { col = col.child(source_block(c, i, src, true, cx)); }
-        let shown = if c.body.is_empty() { c.question.clone().unwrap_or_default() } else { c.body.clone() };
-        if !shown.is_empty() { col = col.child(div().pl(px(28.)).child(text(shown, Token::Ink2))); }
-        return base.ml(px(INSET)).w(px(MARGIN_W - 2. * INSET)).py(px(2.)).opacity(if lit { 1. } else { 0.9 }).child(col);
+        for (i, src) in c.sources.iter().enumerate() {
+            col = col.child(source_block(c, i, src, true, cx));
+        }
+        let shown = if c.body.is_empty() {
+            c.question.clone().unwrap_or_default()
+        } else {
+            c.body.clone()
+        };
+        if !shown.is_empty() {
+            col = col.child(div().pl(px(28.)).child(text(shown, Token::Ink2)));
+        }
+        return base
+            .ml(px(INSET))
+            .w(px(MARGIN_W - 2. * INSET))
+            .py(px(2.))
+            .opacity(if lit { 1. } else { 0.9 })
+            .child(col);
     }
     let mut col = div().pl(px(28.)).flex().flex_col().gap(px(6.));
     // a contradiction reads: the earlier claim in its block, then the question (the label is its title)
     let contra = c.kind == delu_annot::Kind::Contradiction;
-    if contra { for (i, src) in c.sources.iter().enumerate() { col = col.child(source_block(c, i, src, false, cx)); } }
-    if !c.body.is_empty() { col = col.child(text(c.body.clone(), Token::Ink)); }
-    if !contra { for (i, src) in c.sources.iter().enumerate() { col = col.child(source_block(c, i, src, false, cx)); } }
-    if let Some(q) = &c.question { col = col.child(div().text_size(px(13.5)).line_height(px(20.)).font_weight(FontWeight::MEDIUM).text_color(ink(Token::Ink)).child(q.clone())); }
+    if contra {
+        for (i, src) in c.sources.iter().enumerate() {
+            col = col.child(source_block(c, i, src, false, cx));
+        }
+    }
+    if !c.body.is_empty() {
+        col = col.child(text(c.body.clone(), Token::Ink));
+    }
+    if !contra {
+        for (i, src) in c.sources.iter().enumerate() {
+            col = col.child(source_block(c, i, src, false, cx));
+        }
+    }
+    if let Some(q) = &c.question {
+        col = col.child(
+            div()
+                .text_size(px(13.5))
+                .line_height(px(20.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(ink(Token::Ink))
+                .child(q.clone()),
+        );
+    }
     for line in &c.thread {
         col = col.child(if line.mine {
-            div().font_family(theme::PROSE_FONT).italic().text_size(px(15.)).line_height(px(21.)).text_color(ink(Token::Ink)).child(line.body.clone())
+            div()
+                .font_family(theme::PROSE_FONT)
+                .italic()
+                .text_size(px(15.))
+                .line_height(px(21.))
+                .text_color(ink(Token::Ink))
+                .child(line.body.clone())
         } else {
-            div().text_size(px(13.5)).line_height(px(20.)).text_color(ink(Token::Ink2)).child(line.body.clone())
+            div()
+                .text_size(px(13.5))
+                .line_height(px(20.))
+                .text_color(ink(Token::Ink2))
+                .child(line.body.clone())
         });
     }
-    let meta = if c.model.is_empty() { format!("from Delu \u{b7} {}", ago(now, c.at)) } else { format!("from Delu \u{b7} {} \u{b7} {}", ago(now, c.at), c.model) };
-    col = col.child(div().font_family(theme::MONO_FONT).text_size(px(11.)).line_height(px(16.)).text_color(ink(Token::Ink3)).child(meta));
+    let meta = if c.model.is_empty() {
+        format!("from Delu \u{b7} {}", ago(now, c.at))
+    } else {
+        format!("from Delu \u{b7} {} \u{b7} {}", ago(now, c.at), c.model)
+    };
+    col = col.child(
+        div()
+            .font_family(theme::MONO_FONT)
+            .text_size(px(11.))
+            .line_height(px(16.))
+            .text_color(ink(Token::Ink3))
+            .child(meta),
+    );
     if replying {
-        col = col.child(div().w_full().rounded(px(6.)).border_1().border_color(color::input()).bg(color::field()).px(px(8.)).py(px(4.)).font_family(theme::PROSE_FONT).text_size(px(14.)).child(field));
+        col = col.child(
+            div()
+                .w_full()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(color::input())
+                .bg(color::field())
+                .px(px(8.))
+                .py(px(4.))
+                .font_family(theme::PROSE_FONT)
+                .text_size(px(14.))
+                .child(field),
+        );
     }
     let (a, d, p, rpl) = (c.id.clone(), c.id.clone(), c.id.clone(), c.id.clone());
-    let act = |action: Action, id: String| cx.listener(move |this, _, _, cx| { let id = id.clone(); let _ = this.ws.update(cx, |w, cx| w.reader_act(&id, action, cx)); });
+    let act = |action: Action, id: String| {
+        cx.listener(move |this, _, _, cx| {
+            let id = id.clone();
+            let _ = this.ws.update(cx, |w, cx| w.reader_act(&id, action, cx));
+        })
+    };
     let pinned = c.state == State::Pinned;
-    col = col.child(div().flex().flex_wrap().items_center().gap(px(6.)).pt(px(6.)).ml(px(-28.)).pl(px(28.)).w(px(MARGIN_W + OVER_R - 14.))
-        .child(Button::primary("note-accept").sized(ButtonSize::Xs).h(px(26.)).label("Fair point").kbd("A").on_click(act(Action::Accept, a)))
-        .child(Button::outline("note-dismiss").sized(ButtonSize::Xs).h(px(26.)).label("Dismiss").kbd("D").on_click(act(Action::Dismiss, d)))
-        .child(Button::outline("note-argue").sized(ButtonSize::Xs).h(px(26.)).label("Argue back").kbd("R").on_click(cx.listener(move |this, _, window, cx| {
-            let id = rpl.clone();
-            let _ = this.ws.update(cx, |w, cx| w.reader_begin_reply(&id, window, cx));
-        })))
-        .child(Button::outline("note-pin").sized(ButtonSize::Xs).h(px(26.)).icon("pin-tack").selected(pinned).on_click(act(Action::Pin, p))));
-    base.py(px(12.)).pl(px(12.)).pr(px(14.)).w(px(MARGIN_W + OVER_L + OVER_R)).rounded(px(10.)).bg(ink(Token::Raised)).border_1().border_color(ink(Token::Rule2))
-        .shadow(crate::design::shadow::note()).child(col)
+    col = col.child(
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
+            .pt(px(6.))
+            .ml(px(-28.))
+            .pl(px(28.))
+            .w(px(MARGIN_W + OVER_R - 14.))
+            .child(
+                Button::primary("note-accept")
+                    .sized(ButtonSize::Xs)
+                    .h(px(26.))
+                    .label("Fair point")
+                    .kbd("A")
+                    .on_click(act(Action::Accept, a)),
+            )
+            .child(
+                Button::outline("note-dismiss")
+                    .sized(ButtonSize::Xs)
+                    .h(px(26.))
+                    .label("Dismiss")
+                    .kbd("D")
+                    .on_click(act(Action::Dismiss, d)),
+            )
+            .child(
+                Button::outline("note-argue")
+                    .sized(ButtonSize::Xs)
+                    .h(px(26.))
+                    .label("Argue back")
+                    .kbd("R")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let id = rpl.clone();
+                        let _ = this
+                            .ws
+                            .update(cx, |w, cx| w.reader_begin_reply(&id, window, cx));
+                    })),
+            )
+            .child(
+                Button::outline("note-pin")
+                    .sized(ButtonSize::Xs)
+                    .h(px(26.))
+                    .icon("pin-tack")
+                    .selected(pinned)
+                    .on_click(act(Action::Pin, p)),
+            ),
+    );
+    base.py(px(12.))
+        .pl(px(12.))
+        .pr(px(14.))
+        .w(px(MARGIN_W + OVER_L + OVER_R))
+        .rounded(px(10.))
+        .bg(ink(Token::Raised))
+        .border_1()
+        .border_color(ink(Token::Rule2))
+        .shadow(crate::design::shadow::note())
+        .child(col)
 }
 
 /// A note of the author's (mockup `.mn.k-you`): a pear swatch, "You", what it is on, then the words in
 /// the author's own serif, italic. Open: when it was made, and Edit and Delete. Editing: the field.
-fn own_card(c: &Card, open: bool, editing: bool, on_highlight: bool, field: Entity<crate::input::TextField>, now: i64, cx: &mut Context<MarginView>) -> impl IntoElement {
+fn own_card(
+    c: &Card,
+    open: bool,
+    editing: bool,
+    on_highlight: bool,
+    field: Entity<crate::input::TextField>,
+    now: i64,
+    cx: &mut Context<MarginView>,
+) -> impl IntoElement {
     let (id, id_hover) = (c.id.clone(), c.id.clone());
-    let head = div().flex().items_center().gap(px(8.)).h(px(HEAD))
-        .child(div().flex_none().size(px(HEAD)).rounded(px(6.)).bg(ink(Token::HlMark)))
-        .child(div().text_size(px(12.5)).line_height(px(HEAD)).font_weight(FontWeight(650.)).text_color(ink(Token::Ink)).child("You"))
-        .child(div().text_size(px(12.5)).line_height(px(HEAD)).font_weight(FontWeight::MEDIUM).text_color(ink(Token::Ink3)).child(if on_highlight { "on your highlight" } else { "on your note" }));
-    let words = |s: String| div().pl(px(28.)).font_family(theme::PROSE_FONT).italic().text_size(px(16.)).line_height(px(21.6)).text_color(ink(Token::Ink2)).child(s);
+    let head = div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .h(px(HEAD))
+        .child(
+            div()
+                .flex_none()
+                .size(px(HEAD))
+                .rounded(px(6.))
+                .bg(ink(Token::HlMark)),
+        )
+        .child(
+            div()
+                .text_size(px(12.5))
+                .line_height(px(HEAD))
+                .font_weight(FontWeight(650.))
+                .text_color(ink(Token::Ink))
+                .child("You"),
+        )
+        .child(
+            div()
+                .text_size(px(12.5))
+                .line_height(px(HEAD))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(ink(Token::Ink3))
+                .child(if on_highlight {
+                    "on your highlight"
+                } else {
+                    "on your note"
+                }),
+        );
+    let words = |s: String| {
+        div()
+            .pl(px(28.))
+            .font_family(theme::PROSE_FONT)
+            .italic()
+            .text_size(px(16.))
+            .line_height(px(21.6))
+            .text_color(ink(Token::Ink2))
+            .child(s)
+    };
     let mut col = div().flex().flex_col().gap(px(5.)).child(head);
     if editing {
-        col = col.child(div().ml(px(28.)).rounded(px(6.)).border_1().border_color(color::input()).bg(color::field()).px(px(8.)).py(px(4.)).child(field))
-            .child(div().pl(px(28.)).font_family(theme::MONO_FONT).text_size(px(11.)).line_height(px(16.)).text_color(ink(Token::Ink3)).child("Enter saves \u{b7} Esc cancels"));
+        col = col
+            .child(
+                div()
+                    .ml(px(28.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(color::input())
+                    .bg(color::field())
+                    .px(px(8.))
+                    .py(px(4.))
+                    .child(field),
+            )
+            .child(
+                div()
+                    .pl(px(28.))
+                    .font_family(theme::MONO_FONT)
+                    .text_size(px(11.))
+                    .line_height(px(16.))
+                    .text_color(ink(Token::Ink3))
+                    .child("Enter saves \u{b7} Esc cancels"),
+            );
     } else {
         col = col.child(words(c.body.clone()));
-        if open { col = col.child(div().pl(px(28.)).font_family(theme::MONO_FONT).text_size(px(11.)).line_height(px(16.)).text_color(ink(Token::Ink3)).child(format!("you \u{b7} {}", ago(now, c.at)))); }
+        if open {
+            col = col.child(
+                div()
+                    .pl(px(28.))
+                    .font_family(theme::MONO_FONT)
+                    .text_size(px(11.))
+                    .line_height(px(16.))
+                    .text_color(ink(Token::Ink3))
+                    .child(format!("you \u{b7} {}", ago(now, c.at))),
+            );
+        }
     }
     if open && !editing {
         let (e, d) = (c.id.clone(), c.id.clone());
-        col = col.child(div().flex().gap(px(6.)).pt(px(6.)).pl(px(28.))
-            .child(Button::outline("own-edit").sized(ButtonSize::Xs).label("Edit").kbd("E").on_click(cx.listener(move |this, _, window, cx| { cx.stop_propagation(); let id = e.clone(); let _ = this.ws.update(cx, |w, cx| w.reader_edit_note(&id, window, cx)); })))
-            .child(Button::outline("own-delete").sized(ButtonSize::Xs).label("Delete").kbd("D").on_click(cx.listener(move |this, _, _, cx| { cx.stop_propagation(); let id = d.clone(); let _ = this.ws.update(cx, |w, cx| w.reader_delete(&id, cx)); }))));
+        col = col.child(
+            div()
+                .flex()
+                .gap(px(6.))
+                .pt(px(6.))
+                .pl(px(28.))
+                .child(
+                    Button::outline("own-edit")
+                        .sized(ButtonSize::Xs)
+                        .label("Edit")
+                        .kbd("E")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            let id = e.clone();
+                            let _ = this
+                                .ws
+                                .update(cx, |w, cx| w.reader_edit_note(&id, window, cx));
+                        })),
+                )
+                .child(
+                    Button::outline("own-delete")
+                        .sized(ButtonSize::Xs)
+                        .label("Delete")
+                        .kbd("D")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            let id = d.clone();
+                            let _ = this.ws.update(cx, |w, cx| w.reader_delete(&id, cx));
+                        })),
+                ),
+        );
     }
     let base = div()
         .id(SharedString::from(format!("note-{}", c.id)))
         .cursor_default()
         .on_hover(cx.listener(move |this, over: &bool, _, cx| {
             let id = id_hover.clone();
-            let _ = this.ws.update(cx, |w, cx| w.reader_hover_card(over.then_some(id), cx));
+            let _ = this
+                .ws
+                .update(cx, |w, cx| w.reader_hover_card(over.then_some(id), cx));
         }))
         .on_click(cx.listener(move |this, _, window, cx| {
             let id = id.clone();
             let _ = this.ws.update(cx, |w, cx| {
-                let next = if w.reader.selected.as_deref() == Some(id.as_str()) { None } else { Some(id) };
+                let next = if w.reader.selected.as_deref() == Some(id.as_str()) {
+                    None
+                } else {
+                    Some(id)
+                };
                 w.reader_select(next, window, cx)
             });
         }));
     if open {
-        base.py(px(12.)).pl(px(14.)).pr(px(10.)).w(px(MARGIN_W)).rounded(px(10.)).bg(ink(Token::Raised)).border_1().border_color(ink(Token::Rule2))
-            .shadow(crate::design::shadow::note()).child(col)
+        base.py(px(12.))
+            .pl(px(14.))
+            .pr(px(10.))
+            .w(px(MARGIN_W))
+            .rounded(px(10.))
+            .bg(ink(Token::Raised))
+            .border_1()
+            .border_color(ink(Token::Rule2))
+            .shadow(crate::design::shadow::note())
+            .child(col)
     } else {
         base.w(px(MARGIN_W)).child(col)
     }
@@ -392,26 +966,119 @@ fn own_card(c: &Card, open: bool, editing: bool, on_highlight: bool, field: Enti
 
 /// The small "Detached" section at the foot of the margin: annotations whose text could not be
 /// found again after an edit. Each can be deleted or re-attached to the text now selected.
-fn detached_section(items: &[super::state::Detached], open: bool, base: f32, cx: &mut Context<MarginView>) -> AnyElement {
-    let head = div().id("detached-head").flex().items_center().gap(px(6.)).h(px(24.)).cursor_pointer()
-        .on_click(cx.listener(|this, _, _, cx| { let _ = this.ws.update(cx, |w, cx| w.reader_toggle_detached(cx)); }))
-        .child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., ink(Token::Ink3)))
-        .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(ink(Token::Ink2)).child(format!("Detached ({})", items.len())));
-    let mut sec = div().id("detached").absolute().bottom(px(14.)).left(px(base)).w(px(MARGIN_W)).p(px(10.)).rounded(px(10.))
-        .bg(ink(Token::Well)).flex().flex_col().gap(px(6.)).child(head)
+fn detached_section(
+    items: &[super::state::Detached],
+    open: bool,
+    base: f32,
+    cx: &mut Context<MarginView>,
+) -> AnyElement {
+    let head = div()
+        .id("detached-head")
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .h(px(24.))
+        .cursor_pointer()
+        .on_click(cx.listener(|this, _, _, cx| {
+            let _ = this.ws.update(cx, |w, cx| w.reader_toggle_detached(cx));
+        }))
+        .child(icon(
+            if open {
+                "chevron-down"
+            } else {
+                "chevron-right"
+            },
+            14.,
+            ink(Token::Ink3),
+        ))
+        .child(
+            div()
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(ink(Token::Ink2))
+                .child(format!("Detached ({})", items.len())),
+        );
+    let mut sec = div()
+        .id("detached")
+        .absolute()
+        .bottom(px(14.))
+        .left(px(base))
+        .w(px(MARGIN_W))
+        .p(px(10.))
+        .rounded(px(10.))
+        .bg(ink(Token::Well))
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(head)
         // a press here must not reach the editor underneath: it would move the caret and lose the selection to re-attach to
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
     if open {
         sec = sec.child(div().text_size(px(12.)).line_height(px(16.)).text_color(ink(Token::Ink3)).child("The text these were on is gone. Select new words in the note to re-attach, or delete."));
         for d in items {
             let (r, x) = (d.id.clone(), d.id.clone());
-            let mut item = div().flex().flex_col().gap(px(2.)).pt(px(4.))
-                .child(div().flex().items_center().gap(px(6.)).text_size(px(12.)).text_color(ink(Token::Ink3)).child(icon("pen-line", 12., ink(Token::Ink3))).child(d.label))
-                .child(div().font_family(theme::PROSE_FONT).italic().text_size(px(14.)).line_height(px(19.)).text_color(ink(Token::Ink2)).child(format!("\u{201c}{}\u{201d}", super::own::snippet(&d.quote, 70))));
-            if !d.body.is_empty() { item = item.child(div().text_size(px(13.)).line_height(px(18.)).text_color(ink(Token::Ink2)).child(super::own::snippet(&d.body, 90))); }
-            sec = sec.child(item.child(div().flex().gap(px(3.)).pt(px(3.))
-                .child(Button::outline(SharedString::from(format!("reattach-{}", d.id))).sized(ButtonSize::Xs).label("Re-attach to selection").on_click(cx.listener(move |this, _, _, cx| { let id = r.clone(); let _ = this.ws.update(cx, |w, cx| w.reader_reattach(&id, cx)); })))
-                .child(Button::outline(SharedString::from(format!("drop-{}", d.id))).sized(ButtonSize::Xs).label("Delete").on_click(cx.listener(move |this, _, _, cx| { let id = x.clone(); let _ = this.ws.update(cx, |w, cx| w.reader_delete(&id, cx)); })))));
+            let mut item = div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .pt(px(4.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_size(px(12.))
+                        .text_color(ink(Token::Ink3))
+                        .child(icon("pen-line", 12., ink(Token::Ink3)))
+                        .child(d.label),
+                )
+                .child(
+                    div()
+                        .font_family(theme::PROSE_FONT)
+                        .italic()
+                        .text_size(px(14.))
+                        .line_height(px(19.))
+                        .text_color(ink(Token::Ink2))
+                        .child(format!(
+                            "\u{201c}{}\u{201d}",
+                            super::own::snippet(&d.quote, 70)
+                        )),
+                );
+            if !d.body.is_empty() {
+                item = item.child(
+                    div()
+                        .text_size(px(13.))
+                        .line_height(px(18.))
+                        .text_color(ink(Token::Ink2))
+                        .child(super::own::snippet(&d.body, 90)),
+                );
+            }
+            sec = sec.child(
+                item.child(
+                    div()
+                        .flex()
+                        .gap(px(3.))
+                        .pt(px(3.))
+                        .child(
+                            Button::outline(SharedString::from(format!("reattach-{}", d.id)))
+                                .sized(ButtonSize::Xs)
+                                .label("Re-attach to selection")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let id = r.clone();
+                                    let _ = this.ws.update(cx, |w, cx| w.reader_reattach(&id, cx));
+                                })),
+                        )
+                        .child(
+                            Button::outline(SharedString::from(format!("drop-{}", d.id)))
+                                .sized(ButtonSize::Xs)
+                                .label("Delete")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let id = x.clone();
+                                    let _ = this.ws.update(cx, |w, cx| w.reader_delete(&id, cx));
+                                })),
+                        ),
+                ),
+            );
         }
     }
     sec.into_any_element()
@@ -419,34 +1086,127 @@ fn detached_section(items: &[super::state::Detached], open: bool, base: f32, cx:
 
 /// An earlier note's claim in a tinted block, its title and date under it in mono (mockup .mn-quote).
 /// Clicking it opens that note at the quoted block.
-fn source_block(c: &Card, i: usize, src: &super::state::Source, inset: bool, cx: &mut Context<MarginView>) -> impl IntoElement {
+fn source_block(
+    c: &Card,
+    i: usize,
+    src: &super::state::Source,
+    inset: bool,
+    cx: &mut Context<MarginView>,
+) -> impl IntoElement {
     let (note_id, quote) = (src.note_id.clone(), src.quote.clone());
-    let cite = match &src.date { Some(d) => format!("{} \u{b7} {d}", src.title), None => src.title.clone() };
-    div().id(SharedString::from(format!("source-{}-{i}", c.id))).cursor_pointer().when(inset, |d| d.ml(px(28.))).mt(px(2.)).mb(px(4.)).px(px(10.)).py(px(8.)).rounded(px(6.)).bg(ink(Token::Well))
+    let cite = match &src.date {
+        Some(d) => format!("{} \u{b7} {d}", src.title),
+        None => src.title.clone(),
+    };
+    div()
+        .id(SharedString::from(format!("source-{}-{i}", c.id)))
+        .cursor_pointer()
+        .when(inset, |d| d.ml(px(28.)))
+        .mt(px(2.))
+        .mb(px(4.))
+        .px(px(10.))
+        .py(px(8.))
+        .rounded(px(6.))
+        .bg(ink(Token::Well))
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
             let (n, q) = (note_id.clone(), quote.clone());
-            let _ = this.ws.update(cx, |w, cx| w.reader_open_source(&n, &q, window, cx));
+            let _ = this
+                .ws
+                .update(cx, |w, cx| w.reader_open_source(&n, &q, window, cx));
         }))
-        .child(div().font_family(theme::PROSE_FONT).text_size(px(15.5)).line_height(px(21.)).text_color(ink(Token::Ink)).child(format!("\u{201c}{}\u{201d}", src.quote)))
-        .child(div().mt(px(4.)).font_family(theme::MONO_FONT).text_size(px(11.)).line_height(px(16.)).text_color(ink(Token::Ink3)).child(cite))
+        .child(
+            div()
+                .font_family(theme::PROSE_FONT)
+                .text_size(px(15.5))
+                .line_height(px(21.))
+                .text_color(ink(Token::Ink))
+                .child(format!("\u{201c}{}\u{201d}", src.quote)),
+        )
+        .child(
+            div()
+                .mt(px(4.))
+                .font_family(theme::MONO_FONT)
+                .text_size(px(11.))
+                .line_height(px(16.))
+                .text_color(ink(Token::Ink3))
+                .child(cite),
+        )
 }
 
 fn dismissed_strip(c: &Card, cx: &mut Context<MarginView>) -> impl IntoElement {
     let id = c.id.clone();
-    div().ml(px(INSET)).w(px(MARGIN_W - 2. * INSET)).opacity(0.55).flex().items_center().gap(px(8.)).py(px(4.))
-        .child(div().text_size(px(13.)).text_color(ink(Token::Ink3)).child("Dismissed"))
-        .child(Button::link("note-undo").sized(ButtonSize::Xs).label("Undo").on_click(cx.listener(move |this, _, _, cx| {
-            let id = id.clone();
-            let _ = this.ws.update(cx, |w, cx| w.reader_undo(&id, cx));
-        })))
+    div()
+        .ml(px(INSET))
+        .w(px(MARGIN_W - 2. * INSET))
+        .opacity(0.55)
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .py(px(4.))
+        .child(
+            div()
+                .text_size(px(13.))
+                .text_color(ink(Token::Ink3))
+                .child("Dismissed"),
+        )
+        .child(
+            Button::link("note-undo")
+                .sized(ButtonSize::Xs)
+                .label("Undo")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let id = id.clone();
+                    let _ = this.ws.update(cx, |w, cx| w.reader_undo(&id, cx));
+                })),
+        )
 }
 
-fn fewer_prompt(kind: delu_annot::Kind, base: f32, cx: &mut Context<MarginView>) -> impl IntoElement {
+fn fewer_prompt(
+    kind: delu_annot::Kind,
+    base: f32,
+    cx: &mut Context<MarginView>,
+) -> impl IntoElement {
     let label = kinds::style(kind).label;
-    div().absolute().top(px(0.)).left(px(base + INSET)).w(px(MARGIN_W - 2. * INSET)).p(px(10.)).rounded(px(10.)).bg(ink(Token::Well)).flex().flex_col().gap(px(6.))
-        .child(div().text_size(px(13.)).line_height(px(18.)).text_color(ink(Token::Ink2)).child(format!("You dismissed two {} notes. Fewer like this?", label.to_lowercase())))
-        .child(div().flex().gap(px(6.))
-            .child(Button::outline("fewer-yes").sized(ButtonSize::Sm).label("Fewer").on_click(cx.listener(|this, _, _, cx| { let _ = this.ws.update(cx, |w, cx| w.reader_fewer(true, cx)); })))
-            .child(Button::ghost("fewer-no").sized(ButtonSize::Sm).label("Keep as is").on_click(cx.listener(|this, _, _, cx| { let _ = this.ws.update(cx, |w, cx| w.reader_fewer(false, cx)); }))))
+    div()
+        .absolute()
+        .top(px(0.))
+        .left(px(base + INSET))
+        .w(px(MARGIN_W - 2. * INSET))
+        .p(px(10.))
+        .rounded(px(10.))
+        .bg(ink(Token::Well))
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(
+            div()
+                .text_size(px(13.))
+                .line_height(px(18.))
+                .text_color(ink(Token::Ink2))
+                .child(format!(
+                    "You dismissed two {} notes. Fewer like this?",
+                    label.to_lowercase()
+                )),
+        )
+        .child(
+            div()
+                .flex()
+                .gap(px(6.))
+                .child(
+                    Button::outline("fewer-yes")
+                        .sized(ButtonSize::Sm)
+                        .label("Fewer")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let _ = this.ws.update(cx, |w, cx| w.reader_fewer(true, cx));
+                        })),
+                )
+                .child(
+                    Button::ghost("fewer-no")
+                        .sized(ButtonSize::Sm)
+                        .label("Keep as is")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let _ = this.ws.update(cx, |w, cx| w.reader_fewer(false, cx));
+                        })),
+                ),
+        )
 }

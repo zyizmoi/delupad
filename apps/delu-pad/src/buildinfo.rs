@@ -12,26 +12,43 @@ const BUILD_ID: Option<&str> = option_env!("DELU_BUILD_ID");
 
 /// Which release channel this build is from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Channel { Stable, Beta, Nightly }
+pub(crate) enum Channel {
+    Stable,
+    Beta,
+    Nightly,
+}
 
 /// The version of this build, as SemVer without build metadata: `0.1.0`, `0.2.0-beta.1`, `0.1.0-nightly.20261204`.
-pub(crate) fn version() -> String { compose(CRATE_VERSION, PRERELEASE) }
+pub(crate) fn version() -> String {
+    compose(CRATE_VERSION, PRERELEASE)
+}
 
 /// `version()` plus `+<commit>` when the build knows its commit: what About and bug reports show.
-pub(crate) fn display() -> String { with_build(&version(), BUILD_ID) }
+pub(crate) fn display() -> String {
+    with_build(&version(), BUILD_ID)
+}
 
 /// The channel of this build.
-pub(crate) fn channel() -> Channel { channel_of(&version()) }
+pub(crate) fn channel() -> Channel {
+    channel_of(&version())
+}
 
 /// The user agent for AI providers: `delu-pad/<version>`. No build id, OS or device (BRIEF: no telemetry).
-pub(crate) fn user_agent() -> String { format!("delu-pad/{}", version()) }
+pub(crate) fn user_agent() -> String {
+    format!("delu-pad/{}", version())
+}
 
 /// Whether the data format epoch rules treat this build as a pre-release (it never advances an epoch).
-pub(crate) fn format_channel() -> delu_annot::Channel { delu_annot::Channel::of_version(&version()) }
+pub(crate) fn format_channel() -> delu_annot::Channel {
+    delu_annot::Channel::of_version(&version())
+}
 
 fn compose(crate_version: &str, prerelease: Option<&str>) -> String {
     match prerelease.filter(|p| !p.is_empty()) {
-        Some(pre) => format!("{}-{pre}", crate_version.split('-').next().unwrap_or(crate_version)),
+        Some(pre) => format!(
+            "{}-{pre}",
+            crate_version.split('-').next().unwrap_or(crate_version)
+        ),
         None => crate_version.to_owned(),
     }
 }
@@ -66,11 +83,17 @@ mod tests {
     fn a_nightly_replaces_the_prerelease_and_keeps_the_commit_out_of_the_version() {
         let v = compose("0.1.0", Some("nightly.20261204"));
         assert_eq!(v, "0.1.0-nightly.20261204");
-        assert_eq!(with_build(&v, Some("3f2a1bc")), "0.1.0-nightly.20261204+3f2a1bc");
+        assert_eq!(
+            with_build(&v, Some("3f2a1bc")),
+            "0.1.0-nightly.20261204+3f2a1bc"
+        );
         assert_eq!(with_build(&v, None), v);
         assert_eq!(compose("0.1.0", None), "0.1.0");
         assert_eq!(compose("0.1.0", Some("")), "0.1.0");
-        assert_eq!(compose("0.2.0-beta.1", Some("nightly.20261204")), "0.2.0-nightly.20261204");
+        assert_eq!(
+            compose("0.2.0-beta.1", Some("nightly.20261204")),
+            "0.2.0-nightly.20261204"
+        );
     }
 
     #[test]
@@ -78,6 +101,9 @@ mod tests {
         assert_eq!(channel_of("0.1.0"), Channel::Stable);
         assert_eq!(channel_of("0.2.0-beta.1"), Channel::Beta);
         assert_eq!(channel_of("0.1.0-nightly.20261204"), Channel::Nightly);
-        assert_eq!(delu_annot::Channel::of_version("0.1.0-nightly.20261204"), delu_annot::Channel::Prerelease);
+        assert_eq!(
+            delu_annot::Channel::of_version("0.1.0-nightly.20261204"),
+            delu_annot::Channel::Prerelease
+        );
     }
 }

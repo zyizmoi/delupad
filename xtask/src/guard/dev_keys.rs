@@ -30,18 +30,32 @@ pub fn run(args: &[String]) -> Result<()> {
     let mut report = Report::new("guard no-dev-keys");
     let meta = util::output(cargo().args(["metadata", "--format-version", "1", "--no-deps"]))?;
     let meta: serde_json::Value = serde_json::from_str(&meta)?;
-    let target = std::path::PathBuf::from(meta["target_directory"].as_str().context("no target_directory")?);
+    let target = std::path::PathBuf::from(
+        meta["target_directory"]
+            .as_str()
+            .context("no target_directory")?,
+    );
 
     println!("== debug build with dev-keys (the reader must be there)");
     util::run(cargo().args(["build", "-q", "-p", "delu-native", "--features", "dev-keys"]))?;
     let dbg = target.join("debug/libdelu_native.rlib");
     for n in NEEDLES {
         if !has(&dbg, n)? {
-            report.bad(format!("the debug build does not contain '{n}', so this check proves nothing"));
+            report.bad(format!(
+                "the debug build does not contain '{n}', so this check proves nothing"
+            ));
         }
     }
     println!("== release build with dev-keys (the reader must be gone)");
-    util::run(cargo().args(["build", "-q", "-p", "delu-native", "--features", "dev-keys", "--release"]))?;
+    util::run(cargo().args([
+        "build",
+        "-q",
+        "-p",
+        "delu-native",
+        "--features",
+        "dev-keys",
+        "--release",
+    ]))?;
     let rel = target.join("release/libdelu_native.rlib");
     for n in NEEDLES {
         if has(&rel, n)? {
@@ -58,15 +72,45 @@ pub fn run(args: &[String]) -> Result<()> {
     }
     if web {
         println!("== web: release profile with dev-proxy (the entries must be there)");
-        util::run(cargo().args(["build", "-q", "--locked", "--profile", "release", "--target", "wasm32-unknown-unknown", "-p", "delu-pad", "--bin", "delu-pad", "--features", "dev-proxy"]))?;
+        util::run(cargo().args([
+            "build",
+            "-q",
+            "--locked",
+            "--profile",
+            "release",
+            "--target",
+            "wasm32-unknown-unknown",
+            "-p",
+            "delu-pad",
+            "--bin",
+            "delu-pad",
+            "--features",
+            "dev-proxy",
+        ]))?;
         let fast = target.join("wasm32-unknown-unknown/release/delu-pad.wasm");
         for n in PROXY_NEEDLES {
             if !has(&fast, n)? {
-                report.bad(format!("the dev-proxy wasm does not contain '{n}', so this check proves nothing"));
+                report.bad(format!(
+                    "the dev-proxy wasm does not contain '{n}', so this check proves nothing"
+                ));
             }
         }
-        println!("== web: the release web profile, as scripts/web-build.sh builds it (the entries must be gone)");
-        util::run(cargo().args(["build", "-q", "--locked", "--profile", "web", "--target", "wasm32-unknown-unknown", "-p", "delu-pad", "--bin", "delu-pad"]))?;
+        println!(
+            "== web: the release web profile, as scripts/web-build.sh builds it (the entries must be gone)"
+        );
+        util::run(cargo().args([
+            "build",
+            "-q",
+            "--locked",
+            "--profile",
+            "web",
+            "--target",
+            "wasm32-unknown-unknown",
+            "-p",
+            "delu-pad",
+            "--bin",
+            "delu-pad",
+        ]))?;
         let rel_wasm = target.join("wasm32-unknown-unknown/web/delu-pad.wasm");
         for n in NEEDLES.iter().chain(PROXY_NEEDLES) {
             if has(&rel_wasm, n)? {

@@ -32,7 +32,9 @@ pub enum Error {
     /// The branch moved since the commit's parent: pull, merge, push again.
     Rejected,
     /// Too many requests; `reset` is when it lifts (Unix seconds), when known.
-    RateLimited { reset: Option<u64> },
+    RateLimited {
+        reset: Option<u64>,
+    },
     /// The folder on this device could not be read or written.
     Local(String),
     Other(String),
@@ -69,7 +71,12 @@ pub struct Change {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Status { Added, Modified, Removed, Renamed }
+pub enum Status {
+    Added,
+    Modified,
+    Removed,
+    Renamed,
+}
 
 /// A file in a commit's tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,7 +102,13 @@ pub trait SyncRemote {
     /// (contents, or None to remove) over the parent's files, and the branch
     /// moved to it without force. [`Error::Rejected`] when the branch is no
     /// longer at `parent`.
-    fn commit(&self, branch: &str, parent: Option<&str>, changes: &[(String, Option<Vec<u8>>)], message: &str) -> Result<Sha>;
+    fn commit(
+        &self,
+        branch: &str,
+        parent: Option<&str>,
+        changes: &[(String, Option<Vec<u8>>)],
+        message: &str,
+    ) -> Result<Sha>;
 }
 
 /// Git's id for a file's contents (`git hash-object`), so a file on disk can
@@ -107,8 +120,12 @@ pub use crate::sync_base::blob_sha;
 pub fn safe_path(path: &str) -> bool {
     !path.is_empty()
         && path.split('/').all(|p| {
-            !p.is_empty() && p != "." && p != ".." && !p.ends_with(['.', ' '])
-                && !p.chars().any(|c| matches!(c, '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control())
+            !p.is_empty()
+                && p != "."
+                && p != ".."
+                && !p.ends_with(['.', ' '])
+                && !p.chars().any(|c| {
+                    matches!(c, '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control()
+                })
         })
 }
-

@@ -7,19 +7,17 @@
 
 use super::render::R;
 use super::view::{Editor, Menu};
-use crate::input::{TextField, TextFieldEvent};
-use crate::model::{Block, BlockId, BlockKind, COUNTDOWN_COLORS, Countdown};
+use crate::design::{
+    self as design, Button, ButtonSize, Checkbox, Field, FieldSize, MenuItem, Popover, Radio,
+    color, menu as dmenu,
+};
 use crate::editor_theme::{self as theme, Theme, craft};
 use crate::editor_ui::{TipExt, ToastKind, icon};
-use crate::design::{self as design, Button, ButtonSize, Checkbox, Field, FieldSize, MenuItem, Popover, Radio, color, menu as dmenu};
+use crate::input::{TextField, TextFieldEvent};
+use crate::model::{Block, BlockId, BlockKind, COUNTDOWN_COLORS, Countdown};
 use gpui::{prelude::FluentBuilder, *};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 use web_time::Instant;
-use std::{
-    cell::RefCell,
-    collections::HashMap,
-    rc::Rc,
-    time::Duration,
-};
 
 const COLOR_NAMES: [&str; 7] = ["红色", "橙色", "黄色", "绿色", "蓝色", "紫色", "灰色"];
 const UNITS: [&str; 4] = ["天", "时", "分", "秒"];
@@ -43,17 +41,25 @@ const HUES: [&str; 7] = ["red", "orange", "yellow", "green", "blue", "purple", "
 /// A stored colour as drawn: the seven named ones in their hue's swatch
 /// of the palette; anything else as written.
 fn hex(s: &str) -> Hsla {
-    if let Some(c) = COUNTDOWN_COLORS.iter().position(|k| k.eq_ignore_ascii_case(s)).and_then(|i| theme::callout_border_swatch(HUES[i])) {
+    if let Some(c) = COUNTDOWN_COLORS
+        .iter()
+        .position(|k| k.eq_ignore_ascii_case(s))
+        .and_then(|i| theme::callout_border_swatch(HUES[i]))
+    {
         return c;
     }
-    u32::from_str_radix(s.trim_start_matches('#'), 16).map(theme::c).unwrap_or(theme::c(craft::old::O500))
+    u32::from_str_radix(s.trim_start_matches('#'), 16)
+        .map(theme::c)
+        .unwrap_or(theme::c(craft::old::O500))
 }
 
 /// The fill behind the white figures: the colour as drawn in the light look; in the dark not
 /// mirrored light (white on the mirrored blue read 2.1:1) but that same vivid colour, lowered until
 /// the white reads 4.5:1 under the 15% white wash too (about 6.6:1 bare).
 fn tile(s: &str) -> Hsla {
-    if !crate::theme::dark() { return hex(s) }
+    if !crate::theme::dark() {
+        return hex(s);
+    }
     crate::theme::under_white(crate::theme::light(|| hex(s)), 6.)
 }
 
@@ -88,7 +94,8 @@ pub(super) fn from_days(z: i64) -> (i64, u32, u32) {
 fn parse_date(s: &str) -> Option<(i64, u32, u32)> {
     let mut it = s.split('-').map(|p| p.parse::<i64>().ok());
     let (y, m, d) = (it.next()??, it.next()??, it.next()??);
-    ((1..=12).contains(&m) && d >= 1 && d <= crate::time::days_in_month(y, m as u32) as i64).then_some((y, m as u32, d as u32))
+    ((1..=12).contains(&m) && d >= 1 && d <= crate::time::days_in_month(y, m as u32) as i64)
+        .then_some((y, m as u32, d as u32))
 }
 
 fn parse_time(s: &str) -> Option<(u32, u32)> {
@@ -152,33 +159,39 @@ impl CdUi {
             .iter()
             .enumerate()
             .map(|(i, f)| {
-                cx.subscribe_in(f, window, move |e: &mut Editor, _, ev: &TextFieldEvent, window, cx| match ev {
-                    TextFieldEvent::Submit => {
-                        e.cd_normalize(cx);
-                        if let Some(d) = &mut e.cd.dialog {
-                            d.drop = None;
+                cx.subscribe_in(
+                    f,
+                    window,
+                    move |e: &mut Editor, _, ev: &TextFieldEvent, window, cx| match ev {
+                        TextFieldEvent::Submit => {
+                            e.cd_normalize(cx);
+                            if let Some(d) = &mut e.cd.dialog {
+                                d.drop = None;
+                            }
+                            window.focus(&e.cd.focus, cx);
+                            cx.notify();
                         }
-                        window.focus(&e.cd.focus, cx);
-                        cx.notify();
-                    }
-                    TextFieldEvent::Cancel => e.cd_escape(window, cx),
-                    TextFieldEvent::Changed => {
-                        if let Some(d) = &e.cd.dialog
-                            && d.drop == Some(Drop::Dur(i))
-                            && let Ok(v) = e.cd.fields[i].read(cx).text.parse::<u32>()
-                            && v < OPTIONS[i]
-                        {
-                            scroll_to(&e.cd.lists[0], v, OPTIONS[i]);
+                        TextFieldEvent::Cancel => e.cd_escape(window, cx),
+                        TextFieldEvent::Changed => {
+                            if let Some(d) = &e.cd.dialog
+                                && d.drop == Some(Drop::Dur(i))
+                                && let Ok(v) = e.cd.fields[i].read(cx).text.parse::<u32>()
+                                && v < OPTIONS[i]
+                            {
+                                scroll_to(&e.cd.lists[0], v, OPTIONS[i]);
+                            }
+                            cx.notify();
                         }
-                        cx.notify();
-                    }
-                    _ => {}
-                })
+                        _ => {}
+                    },
+                )
             })
             .collect();
         let tick = cx.spawn(async |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_millis(250)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
                 if this.update(cx, |e, cx| e.tick_countdowns(cx)).is_err() {
                     break;
                 }
@@ -209,7 +222,10 @@ fn scroll_to(list: &ScrollHandle, v: u32, n: u32) {
 }
 
 /// Records an element's window bounds under `key` (last frame).
-fn track(map: &Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>>, key: &'static str) -> impl IntoElement {
+fn track(
+    map: &Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>>,
+    key: &'static str,
+) -> impl IntoElement {
     let m = map.clone();
     canvas(
         move |b, _, _| {
@@ -222,7 +238,12 @@ fn track(map: &Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>>, key: &'static
 }
 
 impl R<'_> {
-    pub(super) fn countdown(&self, b: &Block, c: &Countdown, cx: &mut Context<Editor>) -> AnyElement {
+    pub(super) fn countdown(
+        &self,
+        b: &Block,
+        c: &Countdown,
+        cx: &mut Context<Editor>,
+    ) -> AnyElement {
         let ed = self.ed;
         let id = b.id;
         let now = crate::time::now_ms();
@@ -233,29 +254,47 @@ impl R<'_> {
         let parts = [left / 86_400, left / 3600 % 24, left / 60 % 60, left % 60];
         let color = tile(&c.color);
         let unit = crate::theme::lift(color, 4.5);
-        let progress = if c.duration > 0. { (left as f32 / c.duration as f32).clamp(0., 1.) } else { 0. };
+        let progress = if c.duration > 0. {
+            (left as f32 / c.duration as f32).clamp(0., 1.)
+        } else {
+            0.
+        };
         let menu_on = matches!(&ed.menu, Some(Menu::Block { block, .. }) | Some(Menu::Add { block, .. }) if *block == id);
         let selected = !menu_on && self.selected.contains(&id);
 
         let mut content = div().relative().w(px(256.)).h(px(74.)).whitespace_nowrap();
         for (i, v) in parts.iter().enumerate() {
             content = content.child(
-                div().absolute().top_0().right(px(ITEM_RIGHT[i])).flex().flex_col().items_center().child(
-                    div()
-                        .min_w(px(52.))
-                        .h(px(52.))
-                        .px(px(6.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(RADIUS))
-                        .bg(color)
-                        .text_size(px(26.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(gpui::white())
-                        .child(format!("{v:02}")),
-                )
-                .child(div().mt(px(4.)).text_size(px(13.)).line_height(px(20.)).text_color(unit).child(crate::settings::text(UNITS[i]))),
+                div()
+                    .absolute()
+                    .top_0()
+                    .right(px(ITEM_RIGHT[i]))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(
+                        div()
+                            .min_w(px(52.))
+                            .h(px(52.))
+                            .px(px(6.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(RADIUS))
+                            .bg(color)
+                            .text_size(px(26.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(gpui::white())
+                            .child(format!("{v:02}")),
+                    )
+                    .child(
+                        div()
+                            .mt(px(4.))
+                            .text_size(px(13.))
+                            .line_height(px(20.))
+                            .text_color(unit)
+                            .child(crate::settings::text(UNITS[i])),
+                    ),
             );
         }
         for r in SEP_RIGHT {
@@ -286,32 +325,46 @@ impl R<'_> {
                 .right_0()
                 .h(px(52.))
                 .overflow_hidden()
-                .child(div().absolute().left_0().right_0().top(px(top)).bottom_0().bg(theme::rgbaf(255, 255, 255, 0.15))),
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top(px(top))
+                        .bottom_0()
+                        .bg(theme::rgbaf(255, 255, 255, 0.15)),
+                ),
         );
 
-        let tools = !self.ghost && !ed.read_only && (ed.cd.hover == Some(id) || ed.cd.palette == Some(id));
-        let tool = |key: &'static str, name: &'static str| Button::ghost((key, id.0)).sized(ButtonSize::Xs).icon(name);
-        let toolbar = tools.then(|| {
-            div()
-                .absolute()
-                .top_0()
-                .right_0()
-                .p(px(8.))
-                .flex()
-                .child(tool("cd-set", "pen-line").on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |e, _, window, cx| {
-                        cx.stop_propagation();
-                        e.open_countdown(id, window, cx);
-                    }),
-                ))
-                .child(
-                    tool("cd-color", "palette")
-                        .ml(px(8.))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_hover(cx.listener(move |e, h: &bool, _, cx| e.cd_palette_hover(id, 0, *h, cx))),
-                )
-        });
+        let tools =
+            !self.ghost && !ed.read_only && (ed.cd.hover == Some(id) || ed.cd.palette == Some(id));
+        let tool = |key: &'static str, name: &'static str| {
+            Button::ghost((key, id.0)).sized(ButtonSize::Xs).icon(name)
+        };
+        let toolbar =
+            tools.then(|| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .p(px(8.))
+                    .flex()
+                    .child(tool("cd-set", "pen-line").on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |e, _, window, cx| {
+                            cx.stop_propagation();
+                            e.open_countdown(id, window, cx);
+                        }),
+                    ))
+                    .child(
+                        tool("cd-color", "palette")
+                            .ml(px(8.))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_hover(cx.listener(move |e, h: &bool, _, cx| {
+                                e.cd_palette_hover(id, 0, *h, cx)
+                            })),
+                    )
+            });
         let picker = (tools && ed.cd.palette == Some(id)).then(|| {
             let mut row = div().mt(px(8.)).flex();
             for (i, hexs) in COUNTDOWN_COLORS.iter().enumerate() {
@@ -330,8 +383,16 @@ impl R<'_> {
                         .border_2()
                         .rounded(px(6.))
                         .cursor_default()
-                        .when(active, |d| d.border_color(accent()).bg(crate::theme::raised(gpui::white())))
-                        .when(!active, |d| d.border_color(sw).bg(sw).hover(|s| s.border_color(rim_hover()).bg(crate::theme::raised(gpui::white()))))
+                        .when(active, |d| {
+                            d.border_color(accent())
+                                .bg(crate::theme::raised(gpui::white()))
+                        })
+                        .when(!active, |d| {
+                            d.border_color(sw).bg(sw).hover(|s| {
+                                s.border_color(rim_hover())
+                                    .bg(crate::theme::raised(gpui::white()))
+                            })
+                        })
                         .child(div().size(px(16.)).rounded(px(4.)).bg(sw))
                         .tip_above(COLOR_NAMES[i], None)
                         .on_mouse_down(
@@ -352,7 +413,13 @@ impl R<'_> {
                 .pb(px(12.))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_hover(cx.listener(move |e, h: &bool, _, cx| e.cd_palette_hover(id, 1, *h, cx)))
-                .child(div().text_size(px(12.)).line_height(px(20.)).text_color(Theme::text_caption()).child(crate::settings::text("颜色")))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .line_height(px(20.))
+                        .text_color(Theme::text_caption())
+                        .child(crate::settings::text("颜色")),
+                )
                 .child(row)
         });
 
@@ -375,9 +442,21 @@ impl R<'_> {
                 Theme::button_border()
             })
             .when(menu_on, |d| {
-                d.child(div().absolute().top(px(-3.)).left(px(-3.)).right(px(-3.)).bottom(px(-3.)).rounded(px(RADIUS + 3.)).border_2().border_color(Theme::code_hover_ring()))
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(-3.))
+                        .left(px(-3.))
+                        .right(px(-3.))
+                        .bottom(px(-3.))
+                        .rounded(px(RADIUS + 3.))
+                        .border_2()
+                        .border_color(Theme::code_hover_ring()),
+                )
             })
-            .when(!self.ghost, |d| d.on_hover(cx.listener(move |e, h: &bool, _, cx| e.cd_hover(id, *h, cx))))
+            .when(!self.ghost, |d| {
+                d.on_hover(cx.listener(move |e, h: &bool, _, cx| e.cd_hover(id, *h, cx)))
+            })
             .child(content)
             .children(toolbar)
             .children(picker)
@@ -397,7 +476,13 @@ impl Editor {
 
     /// The palette opens on hover; leaving the button or the picker closes
     /// it a moment later unless the pointer reached the other.
-    fn cd_palette_hover(&mut self, id: BlockId, part: usize, hovered: bool, cx: &mut Context<Self>) {
+    fn cd_palette_hover(
+        &mut self,
+        id: BlockId,
+        part: usize,
+        hovered: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.cd.palette_gen += 1;
         self.cd.palette_in[part] = hovered;
         if self.cd.palette_in.contains(&true) {
@@ -406,7 +491,9 @@ impl Editor {
         }
         let generation = self.cd.palette_gen;
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(120)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(120))
+                .await;
             let _ = this.update(cx, |e, cx| {
                 if e.cd.palette_gen == generation && !e.cd.palette_in.contains(&true) {
                     e.cd.palette = None;
@@ -417,7 +504,13 @@ impl Editor {
         .detach();
     }
 
-    fn set_countdown_color(&mut self, id: BlockId, color: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn set_countdown_color(
+        &mut self,
+        id: BlockId,
+        color: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let same = matches!(self.core.block(id).map(|b| &b.kind), Some(BlockKind::Countdown(c)) if c.color == color);
         if same {
             return;
@@ -436,11 +529,17 @@ impl Editor {
         let recent: Vec<BlockId> = {
             let mut drawn = self.cd.drawn.borrow_mut();
             drawn.retain(|_, t| t.elapsed() < Duration::from_secs(5));
-            drawn.iter().filter(|(_, t)| t.elapsed() < Duration::from_millis(1500)).map(|(id, _)| *id).collect()
+            drawn
+                .iter()
+                .filter(|(_, t)| t.elapsed() < Duration::from_millis(1500))
+                .map(|(id, _)| *id)
+                .collect()
         };
         let (mut dirty, mut ended) = (false, false);
         for id in recent {
-            let Some(BlockKind::Countdown(c)) = self.core.block(id).map(|b| &b.kind) else { continue };
+            let Some(BlockKind::Countdown(c)) = self.core.block(id).map(|b| &b.kind) else {
+                continue;
+            };
             let left = c.remaining(now);
             let prev = self.cd.last.insert(id, left);
             if prev != Some(left) {
@@ -449,7 +548,11 @@ impl Editor {
             }
         }
         if ended {
-            self.toast_kind(ToastKind::Success, crate::settings::text("倒计时已结束"), cx);
+            self.toast_kind(
+                ToastKind::Success,
+                crate::settings::text("倒计时已结束"),
+                cx,
+            );
         }
         if dirty {
             cx.notify();
@@ -458,8 +561,15 @@ impl Editor {
 
     // ---- 倒计时设置
 
-    pub(super) fn open_countdown(&mut self, id: BlockId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(BlockKind::Countdown(c)) = self.core.block(id).map(|b| b.kind.clone()) else { return };
+    pub(super) fn open_countdown(
+        &mut self,
+        id: BlockId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(BlockKind::Countdown(c)) = self.core.block(id).map(|b| b.kind.clone()) else {
+            return;
+        };
         let (y, m, d, h, mi) = crate::time::civil(crate::time::now_ms() / 1000);
         let date = parse_date(&c.date).unwrap_or((y, m, d));
         let time = parse_time(&c.time).unwrap_or((h, mi));
@@ -470,7 +580,15 @@ impl Editor {
         self.slash = None;
         self.cd.palette = None;
         self.cd.palette_in = [false; 2];
-        self.cd.dialog = Some(Dialog { block: id, by_date: c.by_date, notify: c.notify, date, time, month: (date.0, date.1), drop: None });
+        self.cd.dialog = Some(Dialog {
+            block: id,
+            by_date: c.by_date,
+            notify: c.notify,
+            date,
+            time,
+            month: (date.0, date.1),
+            drop: None,
+        });
         self.cd_set_mode(c.by_date, cx);
         window.focus(&self.cd.focus, cx);
         cx.notify();
@@ -497,7 +615,11 @@ impl Editor {
         if let Some(d) = &mut self.cd.dialog {
             d.by_date = by_date;
         }
-        let color = if by_date { theme::c(craft::N500) } else { Theme::text() };
+        let color = if by_date {
+            theme::c(craft::N500)
+        } else {
+            Theme::text()
+        };
         for f in self.cd.fields.clone() {
             f.update(cx, |f, cx| {
                 f.color = color;
@@ -520,7 +642,12 @@ impl Editor {
     }
 
     fn cd_value(&self, i: usize, cx: &App) -> u32 {
-        self.cd.fields[i].read(cx).text.parse::<u32>().unwrap_or(0).min(MAX[i])
+        self.cd.fields[i]
+            .read(cx)
+            .text
+            .parse::<u32>()
+            .unwrap_or(0)
+            .min(MAX[i])
     }
 
     fn confirm_countdown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -533,12 +660,20 @@ impl Editor {
         let duration = if d.by_date {
             let end = crate::time::local_to_unix(y, m, dd, h, mi) * 1000;
             if end < now as i64 {
-                self.toast_kind(ToastKind::Error, crate::settings::text("设置的倒计时时间必须晚于当前 GMT+8 的时间"), cx);
+                self.toast_kind(
+                    ToastKind::Error,
+                    crate::settings::text("设置的倒计时时间必须晚于当前 GMT+8 的时间"),
+                    cx,
+                );
                 return;
             }
             (end - now as i64) as f64 / 1000. + 1.
         } else {
-            f64::from(dhms[0]) * 86_400. + f64::from(dhms[1]) * 3600. + f64::from(dhms[2]) * 60. + f64::from(dhms[3]) + 1.
+            f64::from(dhms[0]) * 86_400.
+                + f64::from(dhms[1]) * 3600.
+                + f64::from(dhms[2]) * 60.
+                + f64::from(dhms[3])
+                + 1.
         };
         let (id, by_date, notify) = (d.block, d.by_date, d.notify);
         self.core.checkpoint(super::core::EditKind::Other);
@@ -575,8 +710,14 @@ impl Editor {
     }
 
     /// The dialog and its open dropdown (window-level layers).
-    pub(super) fn countdown_overlays(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(d) = &self.cd.dialog else { return vec![] };
+    pub(super) fn countdown_overlays(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let Some(d) = &self.cd.dialog else {
+            return vec![];
+        };
         let vp = window.viewport_size();
         let mut out = vec![self.cd_dialog(d, vp, cx)];
         out.extend(d.drop.and_then(|drop| self.cd_dropdown(d, drop, vp, cx)));
@@ -592,12 +733,22 @@ impl Editor {
                 .id(key)
                 .p(px(16.))
                 .border_1()
-                .border_color(if active { accent() } else { Theme::line_border() })
+                .border_color(if active {
+                    accent()
+                } else {
+                    Theme::line_border()
+                })
                 .rounded(px(10.))
-                .when(!active, |d| d.cursor_default().hover(|s| s.border_color(rim_hover())))
+                .when(!active, |d| {
+                    d.cursor_default().hover(|s| s.border_color(rim_hover()))
+                })
         };
         let title = |on: bool, label: &'static str| {
-            div().flex().items_center().child(Radio::new(on)).child(div().ml(px(8.)).line_height(px(22.)).child(label))
+            div()
+                .flex()
+                .items_center()
+                .child(Radio::new(on))
+                .child(div().ml(px(8.)).line_height(px(22.)).child(label))
         };
         let open = d.drop;
 
@@ -618,13 +769,23 @@ impl Editor {
                 .child(track(bounds, key))
                 .when(by_date, |d| {
                     // `.picker-input-cover`: a disabled field only switches the option.
-                    d.child(div().id((key, 1usize)).absolute().inset_0().occlude().on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|e, _, _, cx| e.cd_set_mode(false, cx)),
-                    ))
+                    d.child(
+                        div()
+                            .id((key, 1usize))
+                            .absolute()
+                            .inset_0()
+                            .occlude()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|e, _, _, cx| e.cd_set_mode(false, cx)),
+                            ),
+                    )
                 })
                 .when(!by_date, |d| {
-                    d.on_mouse_down(MouseButton::Left, cx.listener(move |e, _, _, cx| e.cd_open_drop(Drop::Dur(i), cx)))
+                    d.on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |e, _, _, cx| e.cd_open_drop(Drop::Dur(i), cx)),
+                    )
                 });
             items = items.child(
                 div()
@@ -632,11 +793,19 @@ impl Editor {
                     .items_center()
                     .when(i > 0, |d| d.ml(px(16.)))
                     .child(picker)
-                    .child(div().ml(px(8.)).line_height(px(22.)).child(crate::settings::text(UNITS[i]))),
+                    .child(
+                        div()
+                            .ml(px(8.))
+                            .line_height(px(22.))
+                            .child(crate::settings::text(UNITS[i])),
+                    ),
             );
         }
         let duration = option("cd-opt-dur", !by_date)
-            .on_mouse_down(MouseButton::Left, cx.listener(|e, _, _, cx| e.cd_set_mode(false, cx)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|e, _, _, cx| e.cd_set_mode(false, cx)),
+            )
             .child(title(!by_date, crate::settings::text("输入倒计时时长")))
             .child(items);
 
@@ -669,31 +838,57 @@ impl Editor {
                     .flex_1()
                     .flex()
                     .items_center()
-                    .child(text("cd-date", format!("{y:04}-{m:02}-{dd:02}"), open == Some(Drop::Date)).when(by_date, |d| {
-                        d.on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|e, _, _, cx| {
-                                cx.stop_propagation();
-                                e.cd_open_drop(Drop::Date, cx);
-                            }),
+                    .child(
+                        text(
+                            "cd-date",
+                            format!("{y:04}-{m:02}-{dd:02}"),
+                            open == Some(Drop::Date),
                         )
-                    }))
+                        .when(by_date, |d| {
+                            d.on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|e, _, _, cx| {
+                                    cx.stop_propagation();
+                                    e.cd_open_drop(Drop::Date, cx);
+                                }),
+                            )
+                        }),
+                    )
                     .child(div().w(px(10.)))
-                    .child(text("cd-time", format!("{h:02}:{mi:02}"), open == Some(Drop::Time)).when(by_date, |d| {
-                        d.on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|e, _, _, cx| {
-                                cx.stop_propagation();
-                                e.cd_open_drop(Drop::Time, cx);
-                            }),
+                    .child(
+                        text(
+                            "cd-time",
+                            format!("{h:02}:{mi:02}"),
+                            open == Some(Drop::Time),
                         )
-                    })),
+                        .when(by_date, |d| {
+                            d.on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|e, _, _, cx| {
+                                    cx.stop_propagation();
+                                    e.cd_open_drop(Drop::Time, cx);
+                                }),
+                            )
+                        }),
+                    ),
             )
-            .child(div().ml(px(10.)).child(icon("calendar", 16., color::muted_foreground())))
-            .when(by_date, |d| d.on_mouse_down(MouseButton::Left, cx.listener(|e, _, _, cx| e.cd_open_drop(Drop::Date, cx))));
+            .child(
+                div()
+                    .ml(px(10.))
+                    .child(icon("calendar", 16., color::muted_foreground())),
+            )
+            .when(by_date, |d| {
+                d.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|e, _, _, cx| e.cd_open_drop(Drop::Date, cx)),
+                )
+            });
         let stamp_opt = option("cd-opt-date", by_date)
             .mt(px(16.))
-            .on_mouse_down(MouseButton::Left, cx.listener(|e, _, _, cx| e.cd_set_mode(true, cx)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|e, _, _, cx| e.cd_set_mode(true, cx)),
+            )
             .child(title(by_date, crate::settings::text("选择具体日期")))
             .child(div().mt(px(12.)).flex().child(stamp));
 
@@ -720,13 +915,33 @@ impl Editor {
                         }),
                     )
                     .child(check)
-                    .child(div().ml(px(8.)).line_height(px(22.)).child(crate::settings::text("倒计时结束时显示气泡提醒"))),
+                    .child(
+                        div()
+                            .ml(px(8.))
+                            .line_height(px(22.))
+                            .child(crate::settings::text("倒计时结束时显示气泡提醒")),
+                    ),
             )
             .child(
                 div()
                     .flex()
-                    .child(Button::outline("cd-cancel").sized(ButtonSize::Sm).label(crate::settings::text("取消")).on_click(cx.listener(|e, _, window, cx| e.close_countdown(window, cx))))
-                    .child(Button::primary("cd-ok").sized(ButtonSize::Sm).ml(px(8.)).label(crate::settings::text("确定")).on_click(cx.listener(|e, _, window, cx| e.confirm_countdown(window, cx)))),
+                    .child(
+                        Button::outline("cd-cancel")
+                            .sized(ButtonSize::Sm)
+                            .label(crate::settings::text("取消"))
+                            .on_click(
+                                cx.listener(|e, _, window, cx| e.close_countdown(window, cx)),
+                            ),
+                    )
+                    .child(
+                        Button::primary("cd-ok")
+                            .sized(ButtonSize::Sm)
+                            .ml(px(8.))
+                            .label(crate::settings::text("确定"))
+                            .on_click(
+                                cx.listener(|e, _, window, cx| e.confirm_countdown(window, cx)),
+                            ),
+                    ),
             );
 
         // The dialog: its title, the two options, the footer.
@@ -764,12 +979,28 @@ impl Editor {
                     e.cd_escape(window, cx);
                 }
             }))
-            .on_mouse_down(MouseButton::Left, cx.listener(|e, _, window, cx| e.close_countdown(window, cx)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|e, _, window, cx| e.close_countdown(window, cx)),
+            )
             .child(dialog);
-        deferred(anchored().position_mode(AnchoredPositionMode::Window).position(point(px(0.), px(0.))).child(layer)).with_priority(10).into_any_element()
+        deferred(
+            anchored()
+                .position_mode(AnchoredPositionMode::Window)
+                .position(point(px(0.), px(0.)))
+                .child(layer),
+        )
+        .with_priority(10)
+        .into_any_element()
     }
 
-    fn cd_dropdown(&self, d: &Dialog, drop: Drop, vp: Size<Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn cd_dropdown(
+        &self,
+        d: &Dialog,
+        drop: Drop,
+        vp: Size<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let anchor_key = match drop {
             Drop::Dur(i) => ["cd-d", "cd-h", "cd-m", "cd-s"][i],
             Drop::Date => "cd-stamp",
@@ -779,30 +1010,46 @@ impl Editor {
         let (panel, w, h): (AnyElement, f32, f32) = match drop {
             Drop::Dur(i) => {
                 let cur = self.cd.fields[i].read(cx).text.parse::<u32>().ok();
-                (self.cd_list(0, OPTIONS[i], cur, move |e, v, window, cx| {
-                    e.cd.fields[i].update(cx, |f, cx| f.set_text(&v.to_string(), cx));
-                    if let Some(d) = &mut e.cd.dialog {
-                        d.drop = None;
-                    }
-                    window.focus(&e.cd.focus, cx);
-                    cx.notify();
-                }, cx)
-                .w(px(64.))
-                .into_any_element(), 64., 240.)
+                (
+                    self.cd_list(
+                        0,
+                        OPTIONS[i],
+                        cur,
+                        move |e, v, window, cx| {
+                            e.cd.fields[i].update(cx, |f, cx| f.set_text(&v.to_string(), cx));
+                            if let Some(d) = &mut e.cd.dialog {
+                                d.drop = None;
+                            }
+                            window.focus(&e.cd.focus, cx);
+                            cx.notify();
+                        },
+                        cx,
+                    )
+                    .w(px(64.))
+                    .into_any_element(),
+                    64.,
+                    240.,
+                )
             }
             Drop::Time => {
                 let (hh, mm) = d.time;
                 let col = |e: &Editor, ix: usize, n: u32, cur: u32, cx: &mut Context<Editor>| {
-                    e.cd_list(ix, n, Some(cur), move |e, v, _, cx| {
-                        if let Some(d) = &mut e.cd.dialog {
-                            if ix == 1 {
-                                d.time.0 = v;
-                            } else {
-                                d.time.1 = v;
+                    e.cd_list(
+                        ix,
+                        n,
+                        Some(cur),
+                        move |e, v, _, cx| {
+                            if let Some(d) = &mut e.cd.dialog {
+                                if ix == 1 {
+                                    d.time.0 = v;
+                                } else {
+                                    d.time.1 = v;
+                                }
                             }
-                        }
-                        cx.notify();
-                    }, cx)
+                            cx.notify();
+                        },
+                        cx,
+                    )
                     // A bare column inside the panel's shell (no fill of its
                     // own, so the shell's rounded corners show).
                     .w(px(56.))
@@ -821,11 +1068,29 @@ impl Editor {
             }
             Drop::Date => (self.cd_calendar(d, cx).into_any_element(), 278., 316.),
         };
-        let x = f32::from(a.left()).min(f32::from(vp.width) - w - 8.).max(8.);
+        let x = f32::from(a.left())
+            .min(f32::from(vp.width) - w - 8.)
+            .max(8.);
         let below = f32::from(a.bottom()) + 4.;
-        let y = if below + h > f32::from(vp.height) - 8. { f32::from(a.top()) - 4. - h } else { below };
-        let layer = div().occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(panel);
-        Some(deferred(anchored().position_mode(AnchoredPositionMode::Window).position(point(px(x), px(y))).child(layer)).with_priority(11).into_any_element())
+        let y = if below + h > f32::from(vp.height) - 8. {
+            f32::from(a.top()) - 4. - h
+        } else {
+            below
+        };
+        let layer = div()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(panel);
+        Some(
+            deferred(
+                anchored()
+                    .position_mode(AnchoredPositionMode::Window)
+                    .position(point(px(x), px(y)))
+                    .child(layer),
+            )
+            .with_priority(11)
+            .into_any_element(),
+        )
     }
 
     /// One scrolling column of 0…n-1 (two digits), the current value in the accent.
@@ -839,7 +1104,16 @@ impl Editor {
     ) -> Popover {
         // the shared scrollbar in its own lane beside the menu rows (their 4 from the side)
         let key = ["cd-list-0", "cd-list-1", "cd-list-2"][ix.min(2)];
-        let mut col = crate::design::scroll::make_room(div().id(("cd-list", ix)).h(px(LIST_H)).py(px(LIST_PAD / 2.)).overflow_y_scroll().track_scroll(&self.cd.lists[ix]), key, dmenu::PAD);
+        let mut col = crate::design::scroll::make_room(
+            div()
+                .id(("cd-list", ix))
+                .h(px(LIST_H))
+                .py(px(LIST_PAD / 2.))
+                .overflow_y_scroll()
+                .track_scroll(&self.cd.lists[ix]),
+            key,
+            dmenu::PAD,
+        );
         for v in 0..n {
             let on = cur == Some(v);
             let pick = pick.clone();
@@ -847,11 +1121,22 @@ impl Editor {
             col = col.child(
                 MenuItem::new(("cd-item", v as usize))
                     .selected(on)
-                    .label(if ix == 0 { v.to_string() } else { format!("{v:02}") })
-                    .on_mouse_down(MouseButton::Left, cx.listener(move |e, _, window, cx| pick(e, v, window, cx))),
+                    .label(if ix == 0 {
+                        v.to_string()
+                    } else {
+                        format!("{v:02}")
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |e, _, window, cx| pick(e, v, window, cx)),
+                    ),
             );
         }
-        list_box(("cd-list-box", ix)).child(col.child(crate::design::scroll::bar(key, &self.cd.lists[ix], crate::design::geo().menu_r)))
+        list_box(("cd-list-box", ix)).child(col.child(crate::design::scroll::bar(
+            key,
+            &self.cd.lists[ix],
+            crate::design::geo().menu_r,
+        )))
     }
 
     fn cd_calendar(&self, d: &Dialog, cx: &mut Context<Self>) -> impl IntoElement {
@@ -882,11 +1167,41 @@ impl Editor {
             .flex()
             .items_center()
             .justify_between()
-            .child(div().text_size(px(13.)).line_height(px(22.)).font_weight(FontWeight::SEMIBOLD).child(crate::localized_format!("{vy}年 {vm}月", "{vy}-{vm:02}")))
-            .child(div().flex().gap(px(4.)).child(nav("cd-prev", "chevron-left", -1)).child(nav("cd-next", "chevron-right", 1)));
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .line_height(px(22.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(crate::localized_format!("{vy}年 {vm}月", "{vy}-{vm:02}")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(4.))
+                    .child(nav("cd-prev", "chevron-left", -1))
+                    .child(nav("cd-next", "chevron-right", 1)),
+            );
         let mut weeks = div().mb(px(4.)).flex().justify_between();
-        for w in [crate::settings::text("一"), crate::settings::text("二"), crate::settings::text("三"), crate::settings::text("四"), crate::settings::text("五"), crate::settings::text("六"), crate::settings::text("日")] {
-            weeks = weeks.child(div().w(px(32.)).h(px(32.)).flex().items_center().justify_center().text_size(px(12.)).text_color(Theme::text_placeholder()).child(w));
+        for w in [
+            crate::settings::text("一"),
+            crate::settings::text("二"),
+            crate::settings::text("三"),
+            crate::settings::text("四"),
+            crate::settings::text("五"),
+            crate::settings::text("六"),
+            crate::settings::text("日"),
+        ] {
+            weeks = weeks.child(
+                div()
+                    .w(px(32.))
+                    .h(px(32.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(12.))
+                    .text_color(Theme::text_placeholder())
+                    .child(w),
+            );
         }
         let mut body = div().flex().flex_col().gap(px(4.)).child(weeks);
         for r in 0..6 {
@@ -936,7 +1251,10 @@ impl Editor {
             }
             body = body.child(row);
         }
-        list_box("cd-calendar").w(px(278.)).child(header).child(div().px(px(15.)).pb(px(16.)).child(body))
+        list_box("cd-calendar")
+            .w(px(278.))
+            .child(header)
+            .child(div().px(px(15.)).pb(px(16.)).child(body))
     }
 }
 

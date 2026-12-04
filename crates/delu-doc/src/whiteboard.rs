@@ -30,22 +30,46 @@ pub struct Board {
 }
 
 impl Default for Board {
-    fn default() -> Self { Board { elements: vec![], files: BTreeMap::new(), app: ExportedAppState::default(), height: DEFAULT_HEIGHT } }
+    fn default() -> Self {
+        Board {
+            elements: vec![],
+            files: BTreeMap::new(),
+            app: ExportedAppState::default(),
+            height: DEFAULT_HEIGHT,
+        }
+    }
 }
 
 impl Board {
-    fn new(elements: Vec<Element>, files: BTreeMap<String, FileData>, app: ExportedAppState, height: f32) -> Board {
-        Board { elements: elements.into_iter().filter(|e| !e.is_deleted).collect(), files, app, height }
+    fn new(
+        elements: Vec<Element>,
+        files: BTreeMap<String, FileData>,
+        app: ExportedAppState,
+        height: f32,
+    ) -> Board {
+        Board {
+            elements: elements.into_iter().filter(|e| !e.is_deleted).collect(),
+            files,
+            app,
+            height,
+        }
     }
 
     /// The document form (`{"elements":[…],"files":{…}}`); None when it isn't
     /// scene JSON (the element then stays as it came).
     pub fn from_scene(json: &str, height: f32) -> Option<Board> {
         let d = load_scene(json, &RestoreOpts::load()).ok()?;
-        Some(Board::new(d.elements, d.files, ExportedAppState::default(), height))
+        Some(Board::new(
+            d.elements,
+            d.files,
+            ExportedAppState::default(),
+            height,
+        ))
     }
 
-    pub fn scene_json(&self) -> String { serialize_scene(&self.elements, &self.files) }
+    pub fn scene_json(&self) -> String {
+        serialize_scene(&self.elements, &self.files)
+    }
 
     /// A `.excalidraw` file.
     pub fn from_file(json: &str) -> anyhow::Result<Board> {
@@ -53,20 +77,33 @@ impl Board {
         Ok(Board::new(d.elements, d.files, d.app_state, DEFAULT_HEIGHT))
     }
 
-    pub fn file_json(&self) -> String { serialize_as_json(&self.elements, &self.app, &self.files, FILE_SOURCE) + "\n" }
+    pub fn file_json(&self) -> String {
+        serialize_as_json(&self.elements, &self.app, &self.files, FILE_SOURCE) + "\n"
+    }
 
     /// `getSceneVersion` plus the count: changes whenever an element does.
     /// Caches (thumbnails, `hash_block`) key on it.
     pub fn version(&self) -> u64 {
-        self.elements.iter().fold(self.elements.len() as u64, |n, e| n.wrapping_mul(31).wrapping_add(e.version as u64 ^ e.version_nonce as u64))
+        self.elements
+            .iter()
+            .fold(self.elements.len() as u64, |n, e| {
+                n.wrapping_mul(31)
+                    .wrapping_add(e.version as u64 ^ e.version_nonce as u64)
+            })
     }
 
     /// What search sees: text elements' original text and frame names.
     pub fn plain_text(&self) -> String {
         let mut out: Vec<&str> = vec![];
         for e in &self.elements {
-            if let Some(t) = e.text() && !t.original_text.trim().is_empty() { out.push(&t.original_text); }
-            if let Some(n) = e.frame_name().filter(|n| !n.trim().is_empty()) { out.push(n); }
+            if let Some(t) = e.text()
+                && !t.original_text.trim().is_empty()
+            {
+                out.push(&t.original_text);
+            }
+            if let Some(n) = e.frame_name().filter(|n| !n.trim().is_empty()) {
+                out.push(n);
+            }
         }
         out.join("\n")
     }
@@ -74,7 +111,11 @@ impl Board {
     /// A standalone SVG (Markdown / HTML export): `href` turns an image file
     /// into what its `<image href>` says (None: left out).
     pub fn svg(&self, m: &dyn Measure, href: &dyn Fn(&FileData) -> Option<String>) -> String {
-        let opts = SvgExportOpts { background: self.app.view_background_color.clone(), image_href: Some(href), ..Default::default() };
+        let opts = SvgExportOpts {
+            background: self.app.view_background_color.clone(),
+            image_href: Some(href),
+            ..Default::default()
+        };
         export_to_svg(&self.elements, &self.files, m, &opts)
     }
 
@@ -82,10 +123,16 @@ impl Board {
     pub fn svg_in(&self, root: &std::path::Path) -> String {
         use base64::Engine;
         let href = |f: &FileData| -> Option<String> {
-            if let Some(u) = &f.data_url { return Some(u.clone()); }
+            if let Some(u) = &f.data_url {
+                return Some(u.clone());
+            }
             let p = crate::store::export_path_in(root, f.path.as_deref()?)?;
             let bytes = crate::store::read_bounded(&p, crate::store::EXPORT_FILE_LIMIT).ok()?;
-            Some(format!("data:{};base64,{}", f.mime_type, base64::engine::general_purpose::STANDARD.encode(bytes)))
+            Some(format!(
+                "data:{};base64,{}",
+                f.mime_type,
+                base64::engine::general_purpose::STANDARD.encode(bytes)
+            ))
         };
         self.svg(&ApproxMeasure, &href)
     }
@@ -94,30 +141,58 @@ impl Board {
 /// A `.excalidraw` file as a document: titled by its file name, holding
 /// the one board.
 pub fn parse_file(text: &str, title: &str) -> anyhow::Result<crate::model::Document> {
-    let bd = if text.trim().is_empty() { Board::default() } else { Board::from_file(text)? };
+    let bd = if text.trim().is_empty() {
+        Board::default()
+    } else {
+        Board::from_file(text)?
+    };
     Ok(file_doc(bd, title))
 }
 
 pub fn file_doc(bd: Board, title: &str) -> crate::model::Document {
     use crate::model::*;
-    Document { title: RichText::plain(title), blocks: vec![Block::new(BlockKind::Board(std::sync::Arc::new(bd)), RichText::default())], ..Default::default() }
+    Document {
+        title: RichText::plain(title),
+        blocks: vec![Block::new(
+            BlockKind::Board(std::sync::Arc::new(bd)),
+            RichText::default(),
+        )],
+        ..Default::default()
+    }
 }
 
 /// The board of a document opened from a `.excalidraw` file (its first
 /// top-level one).
 pub fn board_of(doc: &crate::model::Document) -> Option<&Board> {
-    doc.blocks.iter().find_map(|b| if let crate::model::BlockKind::Board(bd) = &b.kind { Some(&**bd) } else { None })
+    doc.blocks.iter().find_map(|b| {
+        if let crate::model::BlockKind::Board(bd) = &b.kind {
+            Some(&**bd)
+        } else {
+            None
+        }
+    })
 }
 
 /// `parse_file` reversed: the official JSON.
-pub fn write_file(doc: &crate::model::Document) -> String { board_of(doc).cloned().unwrap_or_default().file_json() }
+pub fn write_file(doc: &crate::model::Document) -> String {
+    board_of(doc).cloned().unwrap_or_default().file_json()
+}
 
 /// Text widths without a font system (export): wide characters one em,
 /// others 0.55 em. The app measures with GPUI instead.
 pub struct ApproxMeasure;
 impl Measure for ApproxMeasure {
     fn line_width(&self, text: &str, font: Font) -> f64 {
-        text.chars().map(|c| if unicode_width::UnicodeWidthChar::width(c).unwrap_or(1) >= 2 { 1. } else { 0.55 }).sum::<f64>() * font.size
+        text.chars()
+            .map(|c| {
+                if unicode_width::UnicodeWidthChar::width(c).unwrap_or(1) >= 2 {
+                    1.
+                } else {
+                    0.55
+                }
+            })
+            .sum::<f64>()
+            * font.size
     }
 }
 
@@ -132,11 +207,20 @@ mod tests {
         assert!(!b.elements.is_empty());
         assert_eq!(Board::from_file(&b.file_json()).unwrap(), b);
         let s = Board::from_scene(&b.scene_json(), 300.).unwrap();
-        assert_eq!((&s.elements, &s.files, s.height), (&b.elements, &b.files, 300.));
+        assert_eq!(
+            (&s.elements, &s.files, s.height),
+            (&b.elements, &b.files, 300.)
+        );
         assert_eq!(s.scene_json(), b.scene_json());
         let text = b.plain_text();
-        assert!(text.contains("Hello world") && text.contains("Group A"), "{text}");
+        assert!(
+            text.contains("Hello world") && text.contains("Group A"),
+            "{text}"
+        );
         assert!(Board::from_scene("[1]", 1.).is_none() && Board::from_scene("nope", 1.).is_none());
-        assert!(b.svg_in(std::path::Path::new("/nonexistent")).starts_with("<svg"));
+        assert!(
+            b.svg_in(std::path::Path::new("/nonexistent"))
+                .starts_with("<svg")
+        );
     }
 }

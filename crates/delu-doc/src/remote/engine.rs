@@ -33,14 +33,22 @@ pub const LARGE: u64 = 50 * 1024 * 1024;
 pub fn synced(path: &str) -> bool {
     let parts: Vec<&str> = path.split('/').collect();
     let name = parts[parts.len() - 1];
-    if matches!(name, ".DS_Store" | "Thumbs.db" | "desktop.ini") || [".lock", ".tmp", ".sqlite-journal"].iter().any(|s| name.ends_with(s)) { return false }
+    if matches!(name, ".DS_Store" | "Thumbs.db" | "desktop.ini")
+        || [".lock", ".tmp", ".sqlite-journal"]
+            .iter()
+            .any(|s| name.ends_with(s))
+    {
+        return false;
+    }
     match parts[..] {
         [".gitignore"] => true,
         [".delu", "library", "format.json"] => true,
         // FORMAT 5's whole file per device; FORMAT 6's shards in a folder per
         // device. Not a conversion's `<id>.tmp/` or the `<id>.json.single` it keeps.
         [".delu", "library", "meta", file] => file.ends_with(".json"),
-        [".delu", "library", "meta", dev, file] => !dev.ends_with(".tmp") && file.ends_with(".json"),
+        [".delu", "library", "meta", dev, file] => {
+            !dev.ends_with(".tmp") && file.ends_with(".json")
+        }
         // FORMAT 5's shared trash index and the copy FORMAT 6 keeps of it are this computer's.
         [".delu", "library", "trash", "index.json" | "index.json.v5"] => false,
         [".delu", "library", "trash" | "themes", _, ..] => true,
@@ -56,7 +64,10 @@ fn skipped_dir(path: &str) -> bool {
     let parts: Vec<&str> = path.split('/').collect();
     match parts[..] {
         [".delu", "library", "meta", dev, ..] if dev.ends_with(".tmp") => true,
-        [".delu"] | [".delu", "library"] | [".assets"] | [".delu", "library", "meta" | "trash" | "themes", ..] => false,
+        [".delu"]
+        | [".delu", "library"]
+        | [".assets"]
+        | [".delu", "library", "meta" | "trash" | "themes", ..] => false,
         [".assets", "thumbs", ..] => true,
         [".assets", ..] => false,
         _ => parts.iter().any(|p| p.starts_with('.')),
@@ -64,7 +75,10 @@ fn skipped_dir(path: &str) -> bool {
 }
 
 fn is_document(name: &str) -> bool {
-    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
     matches!(ext.as_str(), "xml" | "md" | "excalidraw" | "sqlite")
 }
 
@@ -74,9 +88,13 @@ pub fn titles(paths: &[String]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for p in paths {
         let name = p.rsplit('/').next().unwrap_or(p);
-        if p.split('/').any(|s| s.starts_with('.')) || !is_document(name) { continue }
+        if p.split('/').any(|s| s.starts_with('.')) || !is_document(name) {
+            continue;
+        }
         let title = name.rsplit_once('.').map_or(name, |(t, _)| t).to_string();
-        if !out.contains(&title) { out.push(title) }
+        if !out.contains(&title) {
+            out.push(title)
+        }
     }
     out
 }
@@ -86,34 +104,77 @@ const GITIGNORE_END: &str = "# <<< Delu Pad";
 /// What a clone of the repository should leave alone (2.4); mostly older
 /// layouts' local files, since FORMAT 5 keeps them outside the library.
 const GITIGNORE: &[&str] = &[
-    ".delu/library/.lock", ".delu/library/index.json", ".delu/library/index.json.bak", ".delu/library/*.corrupt-*", ".delu/library/settings.json",
-    ".delu/library/history/", ".delu/library/history-trash/", ".delu/library/before-folders-*/", ".delu/library/trash/index.json", ".delu/library/trash/index.json.v5", ".assets/thumbs/",
-    ".delu/library/meta/*.json.single", ".delu/library/meta/*.tmp/", ".delu/library/moving/", ".delu/library/removed-assets/", ".delu/library/migration.json", ".delu/library/migration.json.rejected",
-    "*.sqlite-journal", "*.tmp", ".DS_Store", "Thumbs.db",
+    ".delu/library/.lock",
+    ".delu/library/index.json",
+    ".delu/library/index.json.bak",
+    ".delu/library/*.corrupt-*",
+    ".delu/library/settings.json",
+    ".delu/library/history/",
+    ".delu/library/history-trash/",
+    ".delu/library/before-folders-*/",
+    ".delu/library/trash/index.json",
+    ".delu/library/trash/index.json.v5",
+    ".assets/thumbs/",
+    ".delu/library/meta/*.json.single",
+    ".delu/library/meta/*.tmp/",
+    ".delu/library/moving/",
+    ".delu/library/removed-assets/",
+    ".delu/library/migration.json",
+    ".delu/library/migration.json.rejected",
+    "*.sqlite-journal",
+    "*.tmp",
+    ".DS_Store",
+    "Thumbs.db",
 ];
 
 /// `.delu/library/.gitignore`, written once when a library is made: `GITIGNORE`'s
 /// rules for `.delu/library/` and for any folder, so a vault already in git (an
 /// Obsidian one) keeps Delu Pad's local files out without a rule of its own.
 pub fn library_gitignore() -> String {
-    let rules = GITIGNORE.iter().filter_map(|r| r.strip_prefix(".delu/library/").or((!r.contains('/')).then_some(*r)));
-    format!("# Delu Pad：本机文件，不进 git\n{}\n", rules.collect::<Vec<_>>().join("\n"))
+    let rules = GITIGNORE.iter().filter_map(|r| {
+        r.strip_prefix(".delu/library/")
+            .or((!r.contains('/')).then_some(*r))
+    });
+    format!(
+        "# Delu Pad：本机文件，不进 git\n{}\n",
+        rules.collect::<Vec<_>>().join("\n")
+    )
 }
 
 /// `.gitignore` with Delu Pad's marked part put in or brought up to date;
 /// everything outside the markers stays as the person wrote it.
 pub fn gitignore(existing: &str) -> String {
-    let block = format!("{GITIGNORE_START}\n{}\n{GITIGNORE_END}\n", GITIGNORE.join("\n"));
+    let block = format!(
+        "{GITIGNORE_START}\n{}\n{GITIGNORE_END}\n",
+        GITIGNORE.join("\n")
+    );
     let lines: Vec<&str> = existing.split_inclusive('\n').collect();
-    let start = lines.iter().position(|l| l.trim_end().starts_with("# >>> Delu Pad"));
+    let start = lines
+        .iter()
+        .position(|l| l.trim_end().starts_with("# >>> Delu Pad"));
     let Some(start) = start else {
-        if existing.is_empty() { return block }
-        let sep = if existing.ends_with("\n\n") { "" } else if existing.ends_with('\n') { "\n" } else { "\n\n" };
+        if existing.is_empty() {
+            return block;
+        }
+        let sep = if existing.ends_with("\n\n") {
+            ""
+        } else if existing.ends_with('\n') {
+            "\n"
+        } else {
+            "\n\n"
+        };
         return format!("{existing}{sep}{block}");
     };
     // No end marker: the part runs to the end.
-    let end = lines[start..].iter().position(|l| l.trim_end().starts_with(GITIGNORE_END)).map_or(lines.len(), |i| start + i + 1);
-    format!("{}{block}{}", lines[..start].concat(), lines[end..].concat())
+    let end = lines[start..]
+        .iter()
+        .position(|l| l.trim_end().starts_with(GITIGNORE_END))
+        .map_or(lines.len(), |i| start + i + 1);
+    format!(
+        "{}{block}{}",
+        lines[..start].concat(),
+        lines[end..].concat()
+    )
 }
 
 // ------------------------------------------------------------ the local folder
@@ -142,23 +203,47 @@ pub trait Folder {
 /// that up is the next step.)
 pub struct Dir(pub PathBuf);
 
-fn local(path: &Path, e: std::io::Error) -> Error { Error::Local(format!("{}: {e}", path.display())) }
+fn local(path: &Path, e: std::io::Error) -> Error {
+    Error::Local(format!("{}: {e}", path.display()))
+}
 
 impl Folder for Dir {
     fn list(&self) -> Result<Vec<Local>> {
         fn walk(root: &Path, rel: &str, out: &mut Vec<Local>) -> Result<()> {
-            let dir = if rel.is_empty() { root.to_path_buf() } else { root.join(rel) };
+            let dir = if rel.is_empty() {
+                root.to_path_buf()
+            } else {
+                root.join(rel)
+            };
             for e in vfs::read_dir(&dir).map_err(|e| local(&dir, e))? {
                 let e = e.map_err(|e| local(&dir, e))?;
-                let Some(name) = e.file_name().to_str().map(str::to_string) else { continue };
-                let path = if rel.is_empty() { name } else { format!("{rel}/{name}") };
+                let Some(name) = e.file_name().to_str().map(str::to_string) else {
+                    continue;
+                };
+                let path = if rel.is_empty() {
+                    name
+                } else {
+                    format!("{rel}/{name}")
+                };
                 let kind = e.file_type().map_err(|e| local(&dir, e))?;
-                if kind.is_symlink() { continue }
+                if kind.is_symlink() {
+                    continue;
+                }
                 if kind.fs_is_dir() {
-                    if !skipped_dir(&path) { walk(root, &path, out)? }
+                    if !skipped_dir(&path) {
+                        walk(root, &path, out)?
+                    }
                 } else if let Ok(m) = e.metadata() {
-                    let modified = m.modified().ok().and_then(|t| t.duration_since(web_time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
-                    out.push(Local { path, size: m.len(), modified });
+                    let modified = m
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(web_time::UNIX_EPOCH).ok())
+                        .map_or(0, |d| d.as_nanos());
+                    out.push(Local {
+                        path,
+                        size: m.len(),
+                        modified,
+                    });
                 }
             }
             Ok(())
@@ -175,8 +260,11 @@ impl Folder for Dir {
 
     fn write(&self, path: &str, bytes: &[u8]) -> Result<()> {
         let p = self.0.join(path);
-        if let Some(dir) = p.parent() { vfs::create_dir_all(dir).map_err(|e| local(dir, e))? }
-        crate::store::write_atomic(&p, bytes).map_err(|e| Error::Local(format!("{}: {e}", p.display())))
+        if let Some(dir) = p.parent() {
+            vfs::create_dir_all(dir).map_err(|e| local(dir, e))?
+        }
+        crate::store::write_atomic(&p, bytes)
+            .map_err(|e| Error::Local(format!("{}: {e}", p.display())))
     }
 
     /// Folders left empty go too, as git has no empty folders.
@@ -187,11 +275,18 @@ impl Folder for Dir {
             _ => {}
         }
         let mut dir = p.parent();
-        while let Some(d) = dir && d != self.0 && vfs::remove_dir(d).is_ok() { dir = d.parent() }
+        while let Some(d) = dir
+            && d != self.0
+            && vfs::remove_dir(d).is_ok()
+        {
+            dir = d.parent()
+        }
         Ok(())
     }
 
-    fn exists(&self, path: &str) -> bool { self.0.join(path).fs_exists() }
+    fn exists(&self, path: &str) -> bool {
+        self.0.join(path).fs_exists()
+    }
 }
 
 // ------------------------------------------------------------ what this device remembers
@@ -220,20 +315,31 @@ pub struct State {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Seen { pub size: u64, pub modified: u128, pub sha: Sha }
+pub struct Seen {
+    pub size: u64,
+    pub modified: u128,
+    pub sha: Sha,
+}
 
 const STATE: &str = "github.json";
 /// Bases of mergeable files, by blob id.
 const BASES: &str = "base";
 
 impl State {
-    pub fn new(repo: &str, branch: &str) -> Self { State { repo: repo.into(), branch: branch.into(), ..Default::default() } }
+    pub fn new(repo: &str, branch: &str) -> Self {
+        State {
+            repo: repo.into(),
+            branch: branch.into(),
+            ..Default::default()
+        }
+    }
 
     /// The state in `dir`; a fresh one for `branch` when there is none.
     pub fn load(dir: &Path) -> Result<State> {
         let p = dir.join(STATE);
         match vfs::read(&p) {
-            Ok(b) => serde_json::from_slice(&b).map_err(|e| Error::Local(format!("{}: {e}", p.display()))),
+            Ok(b) => serde_json::from_slice(&b)
+                .map_err(|e| Error::Local(format!("{}: {e}", p.display()))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(State::default()),
             Err(e) => Err(local(&p, e)),
         }
@@ -243,7 +349,8 @@ impl State {
         vfs::create_dir_all(dir).map_err(|e| local(dir, e))?;
         let p = dir.join(STATE);
         let bytes = serde_json::to_vec_pretty(self).map_err(|e| Error::Local(e.to_string()))?;
-        crate::store::write_atomic(&p, &bytes).map_err(|e| Error::Local(format!("{}: {e}", p.display())))
+        crate::store::write_atomic(&p, &bytes)
+            .map_err(|e| Error::Local(format!("{}: {e}", p.display())))
     }
 }
 
@@ -251,7 +358,9 @@ impl State {
 /// own: from the next sync on it is uploaded like any other.
 pub fn release(dir: &Path, path: &str) -> Result<()> {
     let mut s = State::load(dir)?;
-    if s.held.remove(path) { s.save(dir)? }
+    if s.held.remove(path) {
+        s.save(dir)?
+    }
     Ok(())
 }
 
@@ -262,7 +371,11 @@ pub enum Merged {
     /// `merged` (ours plus whatever merged on its own) goes in place, `theirs`
     /// becomes a conflict copy; `regions` is how many places kept ours over
     /// theirs (1 when the whole file did), for the interface to say.
-    Conflict { merged: Vec<u8>, theirs: Vec<u8>, regions: usize },
+    Conflict {
+        merged: Vec<u8>,
+        theirs: Vec<u8>,
+        regions: usize,
+    },
 }
 
 /// How a file both sides changed comes together: [`DocMerger`] merges
@@ -277,9 +390,19 @@ pub trait Merger {
 pub struct KeepBoth;
 
 impl Merger for KeepBoth {
-    fn mergeable(&self, _: &str) -> bool { false }
+    fn mergeable(&self, _: &str) -> bool {
+        false
+    }
     fn merge(&self, _: &str, _: Option<&[u8]>, ours: &[u8], theirs: &[u8]) -> Merged {
-        if ours == theirs { Merged::Clean(ours.to_vec()) } else { Merged::Conflict { merged: ours.to_vec(), theirs: theirs.to_vec(), regions: 1 } }
+        if ours == theirs {
+            Merged::Clean(ours.to_vec())
+        } else {
+            Merged::Conflict {
+                merged: ours.to_vec(),
+                theirs: theirs.to_vec(),
+                regions: 1,
+            }
+        }
     }
 }
 
@@ -288,13 +411,25 @@ impl Merger for KeepBoth {
 pub struct DocMerger;
 
 impl Merger for DocMerger {
-    fn mergeable(&self, path: &str) -> bool { Kind::of_name(path) != Kind::Other }
+    fn mergeable(&self, path: &str) -> bool {
+        Kind::of_name(path) != Kind::Other
+    }
     fn merge(&self, path: &str, base: Option<&[u8]>, ours: &[u8], theirs: &[u8]) -> Merged {
         let kind = Kind::of_name(path);
-        if kind == Kind::Other { return KeepBoth.merge(path, base, ours, theirs) }
+        if kind == Kind::Other {
+            return KeepBoth.merge(path, base, ours, theirs);
+        }
         match merge_file(base, ours, theirs, kind) {
             FileMerge::Clean(b) => Merged::Clean(b),
-            FileMerge::Conflicts { merged, regions, theirs } => Merged::Conflict { merged, theirs, regions: regions.len().max(1) },
+            FileMerge::Conflicts {
+                merged,
+                regions,
+                theirs,
+            } => Merged::Conflict {
+                merged,
+                theirs,
+                regions: regions.len().max(1),
+            },
         }
     }
 }
@@ -331,8 +466,19 @@ pub struct Options<'a> {
 impl<'a> Options<'a> {
     /// Documents merged by block, asking on a first sync with files on both
     /// sides, three tries, GitHub's limits.
-    pub fn new(conflict_copy: &'a dyn Fn(&str) -> String, message: &'a dyn Fn(&[String]) -> String) -> Self {
-        Options { merger: &DocMerger, conflict_copy, message, first: First::Ask, retries: 3, too_large: TOO_LARGE, large: LARGE }
+    pub fn new(
+        conflict_copy: &'a dyn Fn(&str) -> String,
+        message: &'a dyn Fn(&[String]) -> String,
+    ) -> Self {
+        Options {
+            merger: &DocMerger,
+            conflict_copy,
+            message,
+            first: First::Ask,
+            retries: 3,
+            too_large: TOO_LARGE,
+            large: LARGE,
+        }
     }
 }
 
@@ -361,7 +507,12 @@ pub struct Outcome {
 }
 
 /// Pull, merge, push: one sync of `folder` with `remote`, remembering in `dir`.
-pub fn sync(folder: &dyn Folder, remote: &dyn SyncRemote, dir: &Path, o: &Options) -> Result<Outcome> {
+pub fn sync(
+    folder: &dyn Folder,
+    remote: &dyn SyncRemote,
+    dir: &Path,
+    o: &Options,
+) -> Result<Outcome> {
     let mut state = State::load(dir)?;
     let mut out = Outcome::default();
     for _ in 0..=o.retries {
@@ -369,7 +520,10 @@ pub fn sync(folder: &dyn Folder, remote: &dyn SyncRemote, dir: &Path, o: &Option
             Err(Error::Rejected) => continue,
             r => {
                 r?;
-                for list in [&mut out.uploaded, &mut out.downloaded, &mut out.merged] { list.sort(); list.dedup() }
+                for list in [&mut out.uploaded, &mut out.downloaded, &mut out.merged] {
+                    list.sort();
+                    list.dedup()
+                }
                 return Ok(out);
             }
         }
@@ -378,14 +532,28 @@ pub fn sync(folder: &dyn Folder, remote: &dyn SyncRemote, dir: &Path, o: &Option
 }
 
 /// What a round does with one file.
-enum Act { Take(Option<Sha>), Push, Merge(Sha) }
+enum Act {
+    Take(Option<Sha>),
+    Push,
+    Merge(Sha),
+}
 
-fn round(folder: &dyn Folder, remote: &dyn SyncRemote, dir: &Path, state: &mut State, o: &Options, out: &mut Outcome) -> Result<()> {
+fn round(
+    folder: &dyn Folder,
+    remote: &dyn SyncRemote,
+    dir: &Path,
+    state: &mut State,
+    o: &Options,
+    out: &mut Outcome,
+) -> Result<()> {
     let ours = scan(folder, state)?;
     let head = remote.head(&state.branch)?;
     // The branch is gone (or the repository emptied) after syncing with it:
     // start over as on a first sync with an empty remote, uploading all.
-    if head.is_none() { state.commit = None; state.files.clear() }
+    if head.is_none() {
+        state.commit = None;
+        state.files.clear()
+    }
     let base = state.files.clone();
     // Contents already in hand (a snapshot), by blob id.
     let mut known: HashMap<Sha, Vec<u8>> = HashMap::new();
@@ -393,9 +561,14 @@ fn round(folder: &dyn Folder, remote: &dyn SyncRemote, dir: &Path, state: &mut S
     match (&state.commit, &head) {
         (_, None) => {}
         (None, Some(h)) => {
-            if !ours.is_empty() && o.first == First::Ask { out.needs_choice = true; return Ok(()) }
+            if !ours.is_empty() && o.first == First::Ask {
+                out.needs_choice = true;
+                return Ok(());
+            }
             for (path, bytes) in remote.snapshot(h)? {
-                if !synced(&path) { continue }
+                if !synced(&path) {
+                    continue;
+                }
                 let sha = blob_sha(&bytes);
                 theirs.insert(path, sha.clone());
                 known.insert(sha, bytes);
@@ -405,12 +578,29 @@ fn round(folder: &dyn Folder, remote: &dyn SyncRemote, dir: &Path, state: &mut S
         (Some(c), Some(h)) => {
             theirs = base.clone();
             match remote.changed(c, h) {
-                Ok(changes) => for ch in changes {
-                    if let Some(p) = &ch.previous { theirs.remove(p); }
-                    match ch.sha { Some(s) => { theirs.insert(ch.path, s); } None => { theirs.remove(&ch.path); } }
-                },
+                Ok(changes) => {
+                    for ch in changes {
+                        if let Some(p) = &ch.previous {
+                            theirs.remove(p);
+                        }
+                        match ch.sha {
+                            Some(s) => {
+                                theirs.insert(ch.path, s);
+                            }
+                            None => {
+                                theirs.remove(&ch.path);
+                            }
+                        }
+                    }
+                }
                 // The last synced commit is gone (history rewritten elsewhere): the head's tree.
-                Err(Error::NotFound(_)) => theirs = remote.tree(h)?.into_iter().map(|e| (e.path, e.sha)).collect(),
+                Err(Error::NotFound(_)) => {
+                    theirs = remote
+                        .tree(h)?
+                        .into_iter()
+                        .map(|e| (e.path, e.sha))
+                        .collect()
+                }
                 Err(e) => return Err(e),
             }
         }
@@ -419,27 +609,37 @@ fn round(folder: &dyn Folder, remote: &dyn SyncRemote, dir: &Path, state: &mut S
     out.skipped = theirs.keys().filter(|p| !safe_path(p)).cloned().collect();
     theirs.retain(|p, _| safe_path(p));
 
-    let paths: BTreeSet<&String> = base.keys().chain(ours.keys()).chain(theirs.keys()).collect();
+    let paths: BTreeSet<&String> = base
+        .keys()
+        .chain(ours.keys())
+        .chain(theirs.keys())
+        .collect();
     let mut acts = vec![];
     for p in paths {
         let (b, l, r) = (base.get(p), ours.get(p), theirs.get(p));
-        let act = if l == r { continue }
-            else if l == b { Act::Take(r.cloned()) }
-            else if r == b { Act::Push }
-            else {
-                match (l, r) {
-                    // Removed on one side, changed on the other: the change stays.
-                    (None, Some(_)) => Act::Take(r.cloned()),
-                    (Some(_), None) => Act::Push,
-                    (Some(_), Some(r)) => Act::Merge(r.clone()),
-                    (None, None) => continue,
-                }
-            };
+        let act = if l == r {
+            continue;
+        } else if l == b {
+            Act::Take(r.cloned())
+        } else if r == b {
+            Act::Push
+        } else {
+            match (l, r) {
+                // Removed on one side, changed on the other: the change stays.
+                (None, Some(_)) => Act::Take(r.cloned()),
+                (Some(_), None) => Act::Push,
+                (Some(_), Some(r)) => Act::Merge(r.clone()),
+                (None, None) => continue,
+            }
+        };
         acts.push((p.clone(), act));
     }
 
     let fetch = |sha: &str, known: &HashMap<Sha, Vec<u8>>| -> Result<Vec<u8>> {
-        match known.get(sha) { Some(b) => Ok(b.clone()), None => remote.blob(sha) }
+        match known.get(sha) {
+            Some(b) => Ok(b.clone()),
+            None => remote.blob(sha),
+        }
     };
     // What goes up: path → new contents (None: removed).
     let mut push: BTreeMap<String, Option<Vec<u8>>> = BTreeMap::new();
@@ -452,26 +652,51 @@ fn round(folder: &dyn Folder, remote: &dyn SyncRemote, dir: &Path, state: &mut S
                 keep_base(dir, o, &p, &sha, &bytes);
                 out.downloaded.push(p);
             }
-            Act::Take(None) => { folder.remove(&p)?; out.downloaded.push(p) }
-            Act::Push => { let bytes = if ours.contains_key(&p) { Some(folder.read(&p)?) } else { None }; push.insert(p, bytes); }
+            Act::Take(None) => {
+                folder.remove(&p)?;
+                out.downloaded.push(p)
+            }
+            Act::Push => {
+                let bytes = if ours.contains_key(&p) {
+                    Some(folder.read(&p)?)
+                } else {
+                    None
+                };
+                push.insert(p, bytes);
+            }
             Act::Merge(sha) => {
                 let mine = folder.read(&p)?;
                 let other = fetch(&sha, &known)?;
                 keep_base(dir, o, &p, &sha, &other);
-                let b = match base.get(&p) { Some(s) if o.merger.mergeable(&p) => Some(base_blob(dir, remote, s)?), _ => None };
+                let b = match base.get(&p) {
+                    Some(s) if o.merger.mergeable(&p) => Some(base_blob(dir, remote, s)?),
+                    _ => None,
+                };
                 match o.merger.merge(&p, b.as_deref(), &mine, &other) {
                     Merged::Clean(m) => {
-                        if m != mine { folder.write(&p, &m)? }
-                        if m != other { push.insert(p.clone(), Some(m)); }
+                        if m != mine {
+                            folder.write(&p, &m)?
+                        }
+                        if m != other {
+                            push.insert(p.clone(), Some(m));
+                        }
                         out.merged.push(p);
                     }
-                    Merged::Conflict { merged: m, theirs: t, regions } => {
-                        if m != mine { folder.write(&p, &m)? }
+                    Merged::Conflict {
+                        merged: m,
+                        theirs: t,
+                        regions,
+                    } => {
+                        if m != mine {
+                            folder.write(&p, &m)?
+                        }
                         let copy = free_name(folder, &(o.conflict_copy)(&p), &taken_copies);
                         folder.write(&copy, &t)?;
                         taken_copies.insert(copy.clone());
                         state.held.insert(copy.clone());
-                        if m != other { push.insert(p.clone(), Some(m)); }
+                        if m != other {
+                            push.insert(p.clone(), Some(m));
+                        }
                         out.conflicts.push((p, copy, regions));
                     }
                 }
@@ -486,20 +711,38 @@ fn round(folder: &dyn Folder, remote: &dyn SyncRemote, dir: &Path, state: &mut S
     let mut changes = vec![];
     for (p, bytes) in push {
         let size = bytes.as_ref().map_or(0, |b| b.len() as u64);
-        if size > o.too_large { out.too_large.push((p, size)); continue }
-        if size > o.large { out.large.push((p.clone(), size)) }
+        if size > o.too_large {
+            out.too_large.push((p, size));
+            continue;
+        }
+        if size > o.large {
+            out.large.push((p.clone(), size))
+        }
         changes.push((p, bytes));
     }
     out.too_large.dedup();
     out.large.dedup();
-    if changes.is_empty() { return finish(dir, state) }
+    if changes.is_empty() {
+        return finish(dir, state);
+    }
     state.save(dir)?;
     let paths: Vec<String> = changes.iter().map(|(p, _)| p.clone()).collect();
-    let commit = remote.commit(&state.branch, head.as_deref(), &changes, &(o.message)(&paths))?;
+    let commit = remote.commit(
+        &state.branch,
+        head.as_deref(),
+        &changes,
+        &(o.message)(&paths),
+    )?;
     for (p, bytes) in changes {
         match bytes {
-            Some(b) => { let sha = blob_sha(&b); keep_base(dir, o, &p, &sha, &b); state.files.insert(p, sha); }
-            None => { state.files.remove(&p); }
+            Some(b) => {
+                let sha = blob_sha(&b);
+                keep_base(dir, o, &p, &sha, &b);
+                state.files.insert(p, sha);
+            }
+            None => {
+                state.files.remove(&p);
+            }
         }
     }
     state.commit = Some(commit.clone());
@@ -514,7 +757,9 @@ fn finish(dir: &Path, state: &State) -> Result<()> {
     let wanted: HashSet<&str> = state.files.values().map(String::as_str).collect();
     if let Ok(rd) = vfs::read_dir(dir.join(BASES)) {
         for e in rd.flatten() {
-            if !e.file_name().to_str().is_some_and(|n| wanted.contains(n)) { let _ = vfs::remove_file(e.path()); }
+            if !e.file_name().to_str().is_some_and(|n| wanted.contains(n)) {
+                let _ = vfs::remove_file(e.path());
+            }
         }
     }
     Ok(())
@@ -528,17 +773,30 @@ fn scan(folder: &dyn Folder, state: &mut State) -> Result<BTreeMap<String, Sha>>
     state.held.retain(|p| present.contains(p.as_str()));
     // A file changed within the last two seconds may change again without its
     // time moving (coarse clocks): read it next time too.
-    let now = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let now = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
     let mut out = BTreeMap::new();
     let mut seen = BTreeMap::new();
     for f in files {
-        if !synced(&f.path) || state.held.contains(&f.path) { continue }
+        if !synced(&f.path) || state.held.contains(&f.path) {
+            continue;
+        }
         let sha = match state.seen.get(&f.path) {
-            Some(s) if f.modified != 0 && s.size == f.size && s.modified == f.modified => s.sha.clone(),
+            Some(s) if f.modified != 0 && s.size == f.size && s.modified == f.modified => {
+                s.sha.clone()
+            }
             _ => blob_sha(&folder.read(&f.path)?),
         };
         if f.modified != 0 && now.saturating_sub(f.modified) > 2_000_000_000 {
-            seen.insert(f.path.clone(), Seen { size: f.size, modified: f.modified, sha: sha.clone() });
+            seen.insert(
+                f.path.clone(),
+                Seen {
+                    size: f.size,
+                    modified: f.modified,
+                    sha: sha.clone(),
+                },
+            );
         }
         out.insert(f.path, sha);
     }
@@ -548,26 +806,41 @@ fn scan(folder: &dyn Folder, state: &mut State) -> Result<BTreeMap<String, Sha>>
 
 /// The base of a merge: cached, or fetched by its id.
 fn base_blob(dir: &Path, remote: &dyn SyncRemote, sha: &str) -> Result<Vec<u8>> {
-    if let Ok(b) = vfs::read(dir.join(BASES).join(sha)) && blob_sha(&b) == sha { return Ok(b) }
+    if let Ok(b) = vfs::read(dir.join(BASES).join(sha))
+        && blob_sha(&b) == sha
+    {
+        return Ok(b);
+    }
     remote.blob(sha)
 }
 
 /// A mergeable file's contents kept as a future base.
 fn keep_base(dir: &Path, o: &Options, path: &str, sha: &str, bytes: &[u8]) {
-    if !o.merger.mergeable(path) { return }
+    if !o.merger.mergeable(path) {
+        return;
+    }
     let d = dir.join(BASES);
-    if vfs::create_dir_all(&d).is_ok() && !d.join(sha).fs_is_file() { let _ = crate::store::write_atomic(&d.join(sha), bytes); }
+    if vfs::create_dir_all(&d).is_ok() && !d.join(sha).fs_is_file() {
+        let _ = crate::store::write_atomic(&d.join(sha), bytes);
+    }
 }
 
 /// `name`, or `name (2)`, `name (3)` … before the extension, whichever is free.
 fn free_name(folder: &dyn Folder, name: &str, taken: &HashSet<String>) -> String {
     let (stem, ext) = match name.rsplit_once('.') {
-        Some((s, e)) if !s.is_empty() && !s.ends_with('/') && !e.contains('/') => (s, format!(".{e}")),
+        Some((s, e)) if !s.is_empty() && !s.ends_with('/') && !e.contains('/') => {
+            (s, format!(".{e}"))
+        }
         _ => (name, String::new()),
     };
     let free = |n: &str| !folder.exists(n) && !taken.contains(n);
-    if free(name) { return name.to_string() }
-    (2..).map(|i| format!("{stem} ({i}){ext}")).find(|n| free(n)).expect("a free name")
+    if free(name) {
+        return name.to_string();
+    }
+    (2..)
+        .map(|i| format!("{stem} ({i}){ext}"))
+        .find(|n| free(n))
+        .expect("a free name")
 }
 
 #[cfg(test)]

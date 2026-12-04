@@ -15,9 +15,10 @@ use std::sync::Arc;
 use delu_annot::{Annotation, NoteId};
 use delu_embed::Embedder;
 use delu_graph::{
-    AreaConfig, BuildConfig, Decisions, Edge, EdgeId, EdgeType, EmbeddedNote, GraphData, NodeId, NoteKey, NoteSource,
-    NoteTexts, Origin, ParsedNote, PetGraphEngine, Progress as SimilarProgress, RelationEvent, SimilarityBuilder, Status,
-    StemResolver, TextIndex, add_same_question_edges, add_tensions, content_hash, detect_areas, embed_notes, ingest,
+    AreaConfig, BuildConfig, Decisions, Edge, EdgeId, EdgeType, EmbeddedNote, GraphData, NodeId,
+    NoteKey, NoteSource, NoteTexts, Origin, ParsedNote, PetGraphEngine,
+    Progress as SimilarProgress, RelationEvent, SimilarityBuilder, Status, StemResolver, TextIndex,
+    add_same_question_edges, add_tensions, content_hash, detect_areas, embed_notes, ingest,
 };
 
 use super::library::read_note;
@@ -114,21 +115,24 @@ pub(crate) fn basis(a: u64, b: u64) -> String {
 /// is withdrawn silently and its pair becomes a candidate again; a dismissal lapses when a passage
 /// changes ("not proposed again unless one of the two passages changes"). The log on disk is not
 /// touched: this only decides which events the graph folds.
-pub(crate) fn live_decisions(decisions: &Decisions, hash_of: &dyn Fn(&NoteKey) -> Option<u64>) -> Decisions {
+pub(crate) fn live_decisions(
+    decisions: &Decisions,
+    hash_of: &dyn Fn(&NoteKey) -> Option<u64>,
+) -> Decisions {
     let mut lapsed: HashSet<EdgeId> = HashSet::new();
     for d in decisions.iter() {
-        let (Some(ha), Some(hb)) = (hash_of(&d.a), hash_of(&d.b)) else { continue };
+        let (Some(ha), Some(hb)) = (hash_of(&d.a), hash_of(&d.b)) else {
+            continue;
+        };
         let basis_now = [basis(ha, hb), basis(hb, ha)];
         let made_from = match d.status {
             Status::Proposed => d.proposal.as_ref().map(|p| p.basis.clone()),
-            Status::Dismissed => decisions
-                .events()
-                .iter()
-                .rev()
-                .find_map(|e| match e {
-                    RelationEvent::Dismissed { edge, basis, .. } if *edge == d.edge => Some(basis.clone()),
-                    _ => None,
-                }),
+            Status::Dismissed => decisions.events().iter().rev().find_map(|e| match e {
+                RelationEvent::Dismissed { edge, basis, .. } if *edge == d.edge => {
+                    Some(basis.clone())
+                }
+                _ => None,
+            }),
             _ => None,
         };
         if let Some(b) = made_from
@@ -141,7 +145,12 @@ pub(crate) fn live_decisions(decisions: &Decisions, hash_of: &dyn Fn(&NoteKey) -
     if lapsed.is_empty() {
         return decisions.clone();
     }
-    let kept: Vec<RelationEvent> = decisions.events().iter().filter(|e| !lapsed.contains(e.edge())).cloned().collect();
+    let kept: Vec<RelationEvent> = decisions
+        .events()
+        .iter()
+        .filter(|e| !lapsed.contains(e.edge()))
+        .cloned()
+        .collect();
     Decisions::fold(&kept)
 }
 
@@ -156,7 +165,11 @@ impl NoteTexts for NoTexts {
 
 /// Areas in two passes: the groups first, then their names from the start of each area's best
 /// connected notes, so no more than a few notes per area are ever read for naming.
-pub(crate) fn areas_of(data: &GraphData, root: &std::path::Path, cfg: &AreaConfig) -> delu_graph::Areas {
+pub(crate) fn areas_of(
+    data: &GraphData,
+    root: &std::path::Path,
+    cfg: &AreaConfig,
+) -> delu_graph::Areas {
     let first = detect_areas(data, &NoTexts, cfg);
     if first.areas.is_empty() {
         return first;
@@ -172,9 +185,14 @@ pub(crate) fn areas_of(data: &GraphData, root: &std::path::Path, cfg: &AreaConfi
         let mut members = area.members.clone();
         members.sort_by(|a, b| degree.get(b).cmp(&degree.get(a)).then(a.cmp(b)));
         for n in members.into_iter().take(cfg.label_notes) {
-            let Some(key) = data.note(n).map(|x| x.key.clone()) else { continue };
+            let Some(key) = data.note(n).map(|x| x.key.clone()) else {
+                continue;
+            };
             if let Some(t) = read_note(root, key.as_str()) {
-                let cut = t.char_indices().nth(cfg.label_chars).map_or(t.len(), |(i, _)| i);
+                let cut = t
+                    .char_indices()
+                    .nth(cfg.label_chars)
+                    .map_or(t.len(), |(i, _)| i);
                 texts.insert(key, t.get(..cut).unwrap_or(&t).to_owned());
             }
         }
@@ -185,7 +203,11 @@ pub(crate) fn areas_of(data: &GraphData, root: &std::path::Path, cfg: &AreaConfi
 impl BuildJob {
     /// A job over `spec`.
     pub(crate) fn new(spec: BuildSpec) -> Self {
-        let keys: Vec<NoteKey> = spec.paths.iter().filter_map(|p| NoteKey::new(p).ok()).collect();
+        let keys: Vec<NoteKey> = spec
+            .paths
+            .iter()
+            .filter_map(|p| NoteKey::new(p).ok())
+            .collect();
         let resolver = StemResolver::new(keys.iter());
         let decisions = spec.decisions.clone();
         Self {
@@ -231,8 +253,15 @@ impl BuildJob {
                 let end = (self.cursor + budget).min(self.keys.len());
                 for key in self.keys.get(self.cursor..end).unwrap_or_default() {
                     let text = read_note(&self.spec.root, key.as_str()).unwrap_or_default();
-                    let is_source = delu_md::frontmatter_get(&text, "type").is_some_and(|t| t == "source")
-                        || self.spec.cfg.extract.source_folders.iter().any(|f| key.path().is_within(f));
+                    let is_source = delu_md::frontmatter_get(&text, "type")
+                        .is_some_and(|t| t == "source")
+                        || self
+                            .spec
+                            .cfg
+                            .extract
+                            .source_folders
+                            .iter()
+                            .any(|f| key.path().is_within(f));
                     self.data.add_note(
                         key.clone(),
                         delu_md::title(&text, key.title_hint()),
@@ -252,9 +281,20 @@ impl BuildJob {
                     .get(self.cursor..end)
                     .unwrap_or_default()
                     .iter()
-                    .map(|k| NoteSource::new(k.clone(), read_note(&self.spec.root, k.as_str()).unwrap_or_default()))
+                    .map(|k| {
+                        NoteSource::new(
+                            k.clone(),
+                            read_note(&self.spec.root, k.as_str()).unwrap_or_default(),
+                        )
+                    })
                     .collect();
-                let mut parsed = ingest(&sources, &self.resolver, &self.spec.cfg.extract, self.spec.now, &mut self.data);
+                let mut parsed = ingest(
+                    &sources,
+                    &self.resolver,
+                    &self.spec.cfg.extract,
+                    self.spec.now,
+                    &mut self.data,
+                );
                 if let Some(emb) = self.embedder() {
                     if !self.dim_checked {
                         // Vectors from another model (a different size) are not reused.
@@ -265,7 +305,12 @@ impl BuildJob {
                     let vectors = embed_notes(&*emb, &parsed, Some(&self.spec.previous));
                     self.fresh += vectors
                         .iter()
-                        .filter(|v| self.spec.previous.get(&v.key).is_none_or(|old| old.hash != v.hash))
+                        .filter(|v| {
+                            self.spec
+                                .previous
+                                .get(&v.key)
+                                .is_none_or(|old| old.hash != v.hash)
+                        })
                         .count();
                     self.embedded.extend(vectors);
                 }
@@ -280,17 +325,34 @@ impl BuildJob {
                 self.cursor = end;
                 let done = end >= self.keys.len();
                 if done {
-                    let wants = self.spec.similar && !self.embedded.is_empty() && self.embedded.len() == self.parsed.len();
-                    self.advance_if(true, if wants { Stage::Neighbours } else { Stage::Link });
+                    let wants = self.spec.similar
+                        && !self.embedded.is_empty()
+                        && self.embedded.len() == self.parsed.len();
+                    self.advance_if(
+                        true,
+                        if wants {
+                            Stage::Neighbours
+                        } else {
+                            Stage::Link
+                        },
+                    );
                 }
                 self.more(self.cursor, self.keys.len())
             }
             Stage::Neighbours => {
                 if self.builder.is_none() {
                     let dim = self.embedder().map_or(0, |e| e.dim());
-                    let notes: Vec<(NodeId, EmbeddedNote)> =
-                        self.parsed.iter().map(|p| p.node).zip(self.embedded.iter().cloned()).collect();
-                    self.builder = Some(SimilarityBuilder::new(notes, dim, self.spec.cfg.similar.clone()));
+                    let notes: Vec<(NodeId, EmbeddedNote)> = self
+                        .parsed
+                        .iter()
+                        .map(|p| p.node)
+                        .zip(self.embedded.iter().cloned())
+                        .collect();
+                    self.builder = Some(SimilarityBuilder::new(
+                        notes,
+                        dim,
+                        self.spec.cfg.similar.clone(),
+                    ));
                 }
                 let progress = self.builder.as_mut().map(|b| b.step(budget));
                 match progress {
@@ -331,21 +393,38 @@ impl BuildJob {
         if self.spec.same_question
             && let Some(emb) = self.embedder()
         {
-            add_same_question_edges(&mut self.data, &*emb, &self.parsed, &self.spec.cfg.question, now);
+            add_same_question_edges(
+                &mut self.data,
+                &*emb,
+                &self.parsed,
+                &self.spec.cfg.question,
+                now,
+            );
         }
         // Tensions come from the reader's contradiction annotations; only those notes' text is read.
         if !self.spec.annotations.is_empty() {
             let wanted: HashSet<&NoteKey> = self.spec.annotation_keys.values().collect();
             let sources: Vec<NoteSource> = wanted
                 .into_iter()
-                .filter_map(|k| read_note(&self.spec.root, k.as_str()).map(|t| NoteSource::new(k.clone(), t)))
+                .filter_map(|k| {
+                    read_note(&self.spec.root, k.as_str()).map(|t| NoteSource::new(k.clone(), t))
+                })
                 .collect();
             let keys = &self.spec.annotation_keys;
             let key_of = |id: &NoteId| keys.get(id.as_str()).cloned();
-            add_tensions(&mut self.data, &self.spec.annotations, &key_of, &TextIndex::new(&sources));
+            add_tensions(
+                &mut self.data,
+                &self.spec.annotations,
+                &key_of,
+                &TextIndex::new(&sources),
+            );
         }
         // The decisions that still apply: a proposal or dismissal made from text that has changed lapses.
-        let hashes: HashMap<NoteKey, u64> = self.data.note_nodes().map(|(_, n)| (n.key.clone(), n.content_hash)).collect();
+        let hashes: HashMap<NoteKey, u64> = self
+            .data
+            .note_nodes()
+            .map(|(_, n)| (n.key.clone(), n.content_hash))
+            .collect();
         self.decisions = live_decisions(&self.spec.decisions, &|k| hashes.get(k).copied());
         if let Some(builder) = self.builder.take() {
             let decisions = &self.decisions;
@@ -355,15 +434,24 @@ impl BuildJob {
                 match (key(a), key(b)) {
                     (Some(ka), Some(kb)) => {
                         let id = EdgeId::derive(EdgeType::SimilarTo, &ka, &kb, "");
-                        decisions.get(&id).is_some_and(|d| d.status == Status::Dismissed)
+                        decisions
+                            .get(&id)
+                            .is_some_and(|d| d.status == Status::Dismissed)
                     }
                     _ => false,
                 }
             };
             let index = builder.finish_skipping(&dismissed);
-            let by_node: HashMap<NodeId, u64> = self.data.note_nodes().map(|(id, n)| (id, n.content_hash)).collect();
+            let by_node: HashMap<NodeId, u64> = self
+                .data
+                .note_nodes()
+                .map(|(id, n)| (id, n.content_hash))
+                .collect();
             index.add_edges(&mut self.data, now, &|a, b| {
-                basis(by_node.get(&a).copied().unwrap_or(0), by_node.get(&b).copied().unwrap_or(0))
+                basis(
+                    by_node.get(&a).copied().unwrap_or(0),
+                    by_node.get(&b).copied().unwrap_or(0),
+                )
             });
             self.index = Some(index);
         }
@@ -450,14 +538,20 @@ pub(crate) enum UpdateOutcome {
     Done(Box<Updated>),
     /// This change needs a full build (a new note, a question, a tension, too many notes). Nothing
     /// was changed; the engine and the vectors come back.
-    Full { engine: Box<PetGraphEngine>, embedded: HashMap<NoteKey, EmbeddedNote>, why: &'static str },
+    Full {
+        engine: Box<PetGraphEngine>,
+        embedded: HashMap<NoteKey, EmbeddedNote>,
+        why: &'static str,
+    },
 }
 
 /// The edges a note's own text makes: what a fresh read of the note would write again.
 fn owned_by(e: &Edge, edited: &HashSet<NodeId>) -> bool {
     match (e.origin, e.ty) {
         (Origin::Authored, ty) if ty.is_directed() => edited.contains(&e.from),
-        (Origin::Authored | Origin::Reader, _) => edited.contains(&e.from) || edited.contains(&e.to),
+        (Origin::Authored | Origin::Reader, _) => {
+            edited.contains(&e.from) || edited.contains(&e.to)
+        }
         _ => false,
     }
 }
@@ -468,13 +562,18 @@ pub(crate) fn churn_limit(edges: usize) -> usize {
 }
 
 /// A dismissed similar pair never takes one of a note's edge slots.
-fn dismissed_in<'a>(decisions: &'a Decisions, data: &'a GraphData) -> impl Fn(NodeId, NodeId) -> bool + 'a {
+fn dismissed_in<'a>(
+    decisions: &'a Decisions,
+    data: &'a GraphData,
+) -> impl Fn(NodeId, NodeId) -> bool + 'a {
     move |a, b| {
         let key = |n: NodeId| data.note(n).map(|x| x.key.as_str().to_owned());
         match (key(a), key(b)) {
             (Some(ka), Some(kb)) => {
                 let id = EdgeId::derive(EdgeType::SimilarTo, &ka, &kb, "");
-                decisions.get(&id).is_some_and(|d| d.status == Status::Dismissed)
+                decisions
+                    .get(&id)
+                    .is_some_and(|d| d.status == Status::Dismissed)
             }
             _ => false,
         }
@@ -483,50 +582,97 @@ fn dismissed_in<'a>(decisions: &'a Decisions, data: &'a GraphData) -> impl Fn(No
 
 impl UpdateJob {
     /// An update of `engine` by `spec`.
-    pub(crate) fn new(spec: UpdateSpec, engine: PetGraphEngine, embedded: HashMap<NoteKey, EmbeddedNote>) -> Self {
-        Self { spec, engine, embedded }
+    pub(crate) fn new(
+        spec: UpdateSpec,
+        engine: PetGraphEngine,
+        embedded: HashMap<NoteKey, EmbeddedNote>,
+    ) -> Self {
+        Self {
+            spec,
+            engine,
+            embedded,
+        }
     }
 
     /// Reads the changed notes, replaces what they made, and finds only the similar rows they touch.
     /// The graph equals a full build's, but for tags nothing uses now and the areas, which are found
     /// again only when enough edges changed (and their hub labels follow a renamed hub at once).
     pub(crate) fn run(self) -> UpdateOutcome {
-        let Self { spec, engine, mut embedded } = self;
-        let full = |engine: PetGraphEngine, embedded, why| UpdateOutcome::Full { engine: Box::new(engine), embedded, why };
+        let Self {
+            spec,
+            engine,
+            mut embedded,
+        } = self;
+        let full = |engine: PetGraphEngine, embedded, why| UpdateOutcome::Full {
+            engine: Box::new(engine),
+            embedded,
+            why,
+        };
         if spec.paths.len() > MAX_UPDATE_NOTES {
             return full(engine, embedded, "many notes changed");
         }
-        let keys: Vec<NoteKey> = engine.data().note_nodes().map(|(_, n)| n.key.clone()).collect();
+        let keys: Vec<NoteKey> = engine
+            .data()
+            .note_nodes()
+            .map(|(_, n)| n.key.clone())
+            .collect();
         let resolver = StemResolver::new(keys.iter());
-        let emb = if spec.similar || spec.same_question { spec.embedder.clone().filter(|e| e.available()) } else { None };
+        let emb = if spec.similar || spec.same_question {
+            spec.embedder.clone().filter(|e| e.available())
+        } else {
+            None
+        };
         let replace_similar = spec.similar && emb.is_some();
-        if replace_similar && engine.similarity().is_none_or(delu_graph::SimilarityIndex::needs_refit) {
+        if replace_similar
+            && engine
+                .similarity()
+                .is_none_or(delu_graph::SimilarityIndex::needs_refit)
+        {
             return full(engine, embedded, "the similar index needs a fresh fit");
         }
         // 1. What changed, and whether the pieces that cannot be patched are involved.
         let mut edits: Vec<(NoteKey, NodeId, String)> = Vec::new();
         for path in &spec.paths {
-            let Ok(key) = NoteKey::new(path) else { continue };
-            let Some(node) = engine.data().note_id(&key) else { return full(engine, embedded, "a new note") };
-            let (Some(text), Some(old)) = (read_note(&spec.root, path), engine.data().note(node)) else {
+            let Ok(key) = NoteKey::new(path) else {
+                continue;
+            };
+            let Some(node) = engine.data().note_id(&key) else {
+                return full(engine, embedded, "a new note");
+            };
+            let (Some(text), Some(old)) = (read_note(&spec.root, path), engine.data().note(node))
+            else {
                 return full(engine, embedded, "a note cannot be read");
             };
             if content_hash(&text) == old.content_hash {
                 continue;
             }
             let is_source = delu_md::frontmatter_get(&text, "type").is_some_and(|t| t == "source")
-                || spec.cfg.extract.source_folders.iter().any(|f| key.path().is_within(f));
+                || spec
+                    .cfg
+                    .extract
+                    .source_folders
+                    .iter()
+                    .any(|f| key.path().is_within(f));
             if is_source != old.is_source || spec.annotation_notes.contains(&key) {
                 return full(engine, embedded, "a source or a contradiction is involved");
             }
             edits.push((key, node, text));
         }
-        let sources: Vec<NoteSource> = edits.iter().map(|(k, _, t)| NoteSource::new(k.clone(), t.clone())).collect();
+        let sources: Vec<NoteSource> = edits
+            .iter()
+            .map(|(k, _, t)| NoteSource::new(k.clone(), t.clone()))
+            .collect();
         let vectors = if edits.is_empty() {
             Vec::new()
         } else {
             let mut scratch = GraphData::default();
-            let parsed = ingest(&sources, &resolver, &spec.cfg.extract, spec.now, &mut scratch);
+            let parsed = ingest(
+                &sources,
+                &resolver,
+                &spec.cfg.extract,
+                spec.now,
+                &mut scratch,
+            );
             if spec.same_question && emb.is_some() {
                 let asks = parsed.iter().any(|p| !p.questions.is_empty());
                 let had: HashSet<NodeId> = engine
@@ -549,7 +695,11 @@ impl UpdateJob {
         let mut parts = engine.into_parts();
         let edited: HashSet<NodeId> = edits.iter().map(|(_, n, _)| *n).collect();
         let authored = |data: &GraphData| -> HashSet<EdgeId> {
-            data.edges().iter().filter(|e| e.origin == Origin::Authored && owned_by(e, &edited)).map(|e| e.id.clone()).collect()
+            data.edges()
+                .iter()
+                .filter(|e| e.origin == Origin::Authored && owned_by(e, &edited))
+                .map(|e| e.id.clone())
+                .collect()
         };
         let before = authored(&parts.data);
         let mut counterparts: HashSet<NoteKey> = HashSet::new();
@@ -561,35 +711,78 @@ impl UpdateJob {
             }
         }
         let old_at: HashMap<EdgeId, i64> = if replace_similar {
-            parts.data.edges().iter().filter(|e| e.ty == EdgeType::SimilarTo).map(|e| (e.id.clone(), e.at)).collect()
+            parts
+                .data
+                .edges()
+                .iter()
+                .filter(|e| e.ty == EdgeType::SimilarTo)
+                .map(|e| (e.id.clone(), e.at))
+                .collect()
         } else {
             HashMap::new()
         };
         for ((_, node, text), key) in edits.iter().zip(edits.iter().map(|e| &e.0)) {
             let is_source = delu_md::frontmatter_get(text, "type").is_some_and(|t| t == "source")
-                || spec.cfg.extract.source_folders.iter().any(|f| key.path().is_within(f));
-            parts.data.update_note(*node, delu_md::title(text, key.title_hint()), delu_md::word_count(text), content_hash(text), is_source);
+                || spec
+                    .cfg
+                    .extract
+                    .source_folders
+                    .iter()
+                    .any(|f| key.path().is_within(f));
+            parts.data.update_note(
+                *node,
+                delu_md::title(text, key.title_hint()),
+                delu_md::word_count(text),
+                content_hash(text),
+                is_source,
+            );
         }
-        parts.data.retain_edges(|e| !(owned_by(e, &edited) || (replace_similar && e.ty == EdgeType::SimilarTo && e.origin == Origin::Computed)));
+        parts.data.retain_edges(|e| {
+            !(owned_by(e, &edited)
+                || (replace_similar && e.ty == EdgeType::SimilarTo && e.origin == Origin::Computed))
+        });
         let mut again = sources;
-        again.extend(counterparts.iter().filter_map(|k| read_note(&spec.root, k.as_str()).map(|t| NoteSource::new(k.clone(), t))));
+        again.extend(counterparts.iter().filter_map(|k| {
+            read_note(&spec.root, k.as_str()).map(|t| NoteSource::new(k.clone(), t))
+        }));
         if !again.is_empty() {
-            let _ = ingest(&again, &resolver, &spec.cfg.extract, spec.now, &mut parts.data);
+            let _ = ingest(
+                &again,
+                &resolver,
+                &spec.cfg.extract,
+                spec.now,
+                &mut parts.data,
+            );
         }
         let after = authored(&parts.data);
         let mut churn = before.symmetric_difference(&after).count();
-        let hashes: HashMap<NoteKey, u64> = parts.data.note_nodes().map(|(_, n)| (n.key.clone(), n.content_hash)).collect();
+        let hashes: HashMap<NoteKey, u64> = parts
+            .data
+            .note_nodes()
+            .map(|(_, n)| (n.key.clone(), n.content_hash))
+            .collect();
         parts.decisions = live_decisions(&spec.decisions, &|k| hashes.get(k).copied());
         for ((_, _, _), v) in edits.iter().zip(&vectors) {
             embedded.insert(v.key.clone(), v.clone());
         }
         if replace_similar && let Some(index) = parts.similarity.as_mut() {
-            let changes: Vec<(NodeId, EmbeddedNote)> = edits.iter().map(|e| e.1).zip(vectors.iter().cloned()).collect();
+            let changes: Vec<(NodeId, EmbeddedNote)> = edits
+                .iter()
+                .map(|e| e.1)
+                .zip(vectors.iter().cloned())
+                .collect();
             let stats = index.update(changes, &dismissed_in(&parts.decisions, &parts.data));
             churn += stats.added + stats.removed;
-            let by_node: HashMap<NodeId, u64> = parts.data.note_nodes().map(|(id, n)| (id, n.content_hash)).collect();
+            let by_node: HashMap<NodeId, u64> = parts
+                .data
+                .note_nodes()
+                .map(|(id, n)| (id, n.content_hash))
+                .collect();
             index.add_edges(&mut parts.data, spec.now, &|a, b| {
-                basis(by_node.get(&a).copied().unwrap_or(0), by_node.get(&b).copied().unwrap_or(0))
+                basis(
+                    by_node.get(&a).copied().unwrap_or(0),
+                    by_node.get(&b).copied().unwrap_or(0),
+                )
             });
             for (id, at) in old_at {
                 if let Some(e) = parts.data.edge_mut(&id) {
@@ -634,7 +827,10 @@ pub(crate) mod tests {
         d
     }
 
-    pub(crate) fn spec_for(root: &std::path::Path, embedder: Option<Arc<dyn Embedder>>) -> BuildSpec {
+    pub(crate) fn spec_for(
+        root: &std::path::Path,
+        embedder: Option<Arc<dyn Embedder>>,
+    ) -> BuildSpec {
         BuildSpec {
             root: root.to_path_buf(),
             paths: super::super::library::list_notes(root),
@@ -650,7 +846,12 @@ pub(crate) mod tests {
         }
     }
 
-    fn update_spec(root: &std::path::Path, paths: &[&str], emb: Option<Arc<dyn Embedder>>, churn: usize) -> UpdateSpec {
+    fn update_spec(
+        root: &std::path::Path,
+        paths: &[&str],
+        emb: Option<Arc<dyn Embedder>>,
+        churn: usize,
+    ) -> UpdateSpec {
         let s = spec_for(root, emb.clone());
         UpdateSpec {
             root: root.to_path_buf(),
@@ -674,7 +875,14 @@ pub(crate) mod tests {
             .edges()
             .iter()
             .filter(|e| e.ty != EdgeType::SimilarTo)
-            .map(|e| (e.ty.as_str().to_owned(), label(e.from), label(e.to), format!("{:?}", e.status)))
+            .map(|e| {
+                (
+                    e.ty.as_str().to_owned(),
+                    label(e.from),
+                    label(e.to),
+                    format!("{:?}", e.status),
+                )
+            })
             .collect();
         v.sort();
         v
@@ -698,7 +906,10 @@ pub(crate) mod tests {
     }
 
     fn vectors(b: &Built) -> HashMap<NoteKey, EmbeddedNote> {
-        b.embedded.iter().map(|e| (e.key.clone(), e.clone())).collect()
+        b.embedded
+            .iter()
+            .map(|e| (e.key.clone(), e.clone()))
+            .collect()
     }
 
     #[test]
@@ -707,22 +918,42 @@ pub(crate) mod tests {
         let first = built(&dir, &emb);
         let vecs = vectors(&first);
         // N5 drops its link to N6 and links N20 and a new tag; N9 gets a title of its own.
-        std::fs::write(dir.join("N5.md"), "# N5\n\nNote 5 now talks about bike lanes. See [[N20]] #cycling\n").unwrap();
+        std::fs::write(
+            dir.join("N5.md"),
+            "# N5\n\nNote 5 now talks about bike lanes. See [[N20]] #cycling\n",
+        )
+        .unwrap();
         std::fs::write(dir.join("N9.md"), "# Nine\n\nNote 9 is about parking permits and housing costs in town 1. See [[N10]] #t0\n").unwrap();
-        let out = UpdateJob::new(update_spec(&dir, &["N5.md", "N9.md", "N7.md"], Some(emb.clone()), 0), first.engine, vecs).run();
-        let UpdateOutcome::Done(done) = out else { panic!("expected an update") };
+        let out = UpdateJob::new(
+            update_spec(&dir, &["N5.md", "N9.md", "N7.md"], Some(emb.clone()), 0),
+            first.engine,
+            vecs,
+        )
+        .run();
+        let UpdateOutcome::Done(done) = out else {
+            panic!("expected an update")
+        };
         assert_eq!(done.edited, 2, "N7 did not change");
         let full = built(&dir, &emb);
         assert_eq!(shape(&done.engine), shape(&full.engine));
         let title = |e: &PetGraphEngine| {
             let k = NoteKey::new("N9.md").unwrap();
-            e.data().note_id(&k).and_then(|n| e.data().note(n)).map(|n| (n.title.clone(), n.content_hash))
+            e.data()
+                .note_id(&k)
+                .and_then(|n| e.data().note(n))
+                .map(|n| (n.title.clone(), n.content_hash))
         };
         assert_eq!(title(&done.engine), title(&full.engine));
         assert_eq!(done.embedded.len(), 40);
         assert!(done.vectors_changed);
         let sim = done.engine.similarity().map(|s| s.pairs().len());
-        let sim_edges = done.engine.data().edges().iter().filter(|e| e.ty == EdgeType::SimilarTo).count();
+        let sim_edges = done
+            .engine
+            .data()
+            .edges()
+            .iter()
+            .filter(|e| e.ty == EdgeType::SimilarTo)
+            .count();
         assert_eq!(sim, Some(sim_edges), "the similar edges are the index's");
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -732,17 +963,54 @@ pub(crate) mod tests {
         let (dir, emb) = library(20);
         let first = built(&dir, &emb);
         let vecs = vectors(&first);
-        let same = UpdateJob::new(update_spec(&dir, &["N1.md"], Some(emb.clone()), 0), first.engine, vecs.clone()).run();
-        let UpdateOutcome::Done(same) = same else { panic!("an unchanged note is still an update") };
+        let same = UpdateJob::new(
+            update_spec(&dir, &["N1.md"], Some(emb.clone()), 0),
+            first.engine,
+            vecs.clone(),
+        )
+        .run();
+        let UpdateOutcome::Done(same) = same else {
+            panic!("an unchanged note is still an update")
+        };
         assert_eq!((same.edited, same.vectors_changed), (0, false));
         // A new note, and a note that asks a question: both need the full build, and nothing is lost.
         std::fs::write(dir.join("Fresh.md"), "# Fresh\n").unwrap();
-        let out = UpdateJob::new(update_spec(&dir, &["Fresh.md"], Some(emb.clone()), 0), same.engine, vecs.clone()).run();
-        let UpdateOutcome::Full { engine, embedded, why } = out else { panic!("a new note is a full build") };
-        assert_eq!((why, embedded.len(), engine.data().note_count()), ("a new note", 20, 20));
-        std::fs::write(dir.join("N2.md"), "# N2\n\nWho actually pays for the kerb when parking is free?\n").unwrap();
-        let out = UpdateJob::new(update_spec(&dir, &["N2.md"], Some(emb.clone()), 0), *engine, embedded).run();
-        assert!(matches!(out, UpdateOutcome::Full { why: "a question is involved", .. }));
+        let out = UpdateJob::new(
+            update_spec(&dir, &["Fresh.md"], Some(emb.clone()), 0),
+            same.engine,
+            vecs.clone(),
+        )
+        .run();
+        let UpdateOutcome::Full {
+            engine,
+            embedded,
+            why,
+        } = out
+        else {
+            panic!("a new note is a full build")
+        };
+        assert_eq!(
+            (why, embedded.len(), engine.data().note_count()),
+            ("a new note", 20, 20)
+        );
+        std::fs::write(
+            dir.join("N2.md"),
+            "# N2\n\nWho actually pays for the kerb when parking is free?\n",
+        )
+        .unwrap();
+        let out = UpdateJob::new(
+            update_spec(&dir, &["N2.md"], Some(emb.clone()), 0),
+            *engine,
+            embedded,
+        )
+        .run();
+        assert!(matches!(
+            out,
+            UpdateOutcome::Full {
+                why: "a question is involved",
+                ..
+            }
+        ));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -751,14 +1019,37 @@ pub(crate) mod tests {
         let (dir, emb) = library(40);
         let first = built(&dir, &emb);
         let vecs = vectors(&first);
-        assert!(!first.engine.area_set().areas.is_empty(), "the library has areas");
+        assert!(
+            !first.engine.area_set().areas.is_empty(),
+            "the library has areas"
+        );
         std::fs::write(dir.join("N3.md"), "# Renamed\n\nNote 3 is about parking permits and housing costs in town 3. See [[N8]] #t0\n").unwrap();
-        let small = UpdateJob::new(update_spec(&dir, &["N3.md"], Some(emb.clone()), 0), first.engine, vecs.clone()).run();
-        let UpdateOutcome::Done(small) = small else { panic!("update") };
-        assert!(!small.areas_refreshed && small.churn > 0 && small.churn <= churn_limit(small.engine.data().edge_count()), "churn {}", small.churn);
+        let small = UpdateJob::new(
+            update_spec(&dir, &["N3.md"], Some(emb.clone()), 0),
+            first.engine,
+            vecs.clone(),
+        )
+        .run();
+        let UpdateOutcome::Done(small) = small else {
+            panic!("update")
+        };
+        assert!(
+            !small.areas_refreshed
+                && small.churn > 0
+                && small.churn <= churn_limit(small.engine.data().edge_count()),
+            "churn {}",
+            small.churn
+        );
         std::fs::write(dir.join("N3.md"), "# Renamed again\n\nNote 3 is about parking permits and housing costs in town 3. See [[N4]] #t0\n").unwrap();
-        let over = UpdateJob::new(update_spec(&dir, &["N3.md"], Some(emb.clone()), 10_000), small.engine, small.embedded).run();
-        let UpdateOutcome::Done(over) = over else { panic!("update") };
+        let over = UpdateJob::new(
+            update_spec(&dir, &["N3.md"], Some(emb.clone()), 10_000),
+            small.engine,
+            small.embedded,
+        )
+        .run();
+        let UpdateOutcome::Done(over) = over else {
+            panic!("update")
+        };
         assert!(over.areas_refreshed && over.churn == 0);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -768,14 +1059,38 @@ pub(crate) mod tests {
         let (dir, emb) = library(40);
         let first = built(&dir, &emb);
         let vecs = vectors(&first);
-        let hub = first.engine.area_set().areas.first().map(|a| a.hub).expect("an area");
-        let hub_key = first.engine.data().note(hub).map(|n| n.key.as_str().to_owned()).unwrap();
+        let hub = first
+            .engine
+            .area_set()
+            .areas
+            .first()
+            .map(|a| a.hub)
+            .expect("an area");
+        let hub_key = first
+            .engine
+            .data()
+            .note(hub)
+            .map(|n| n.key.as_str().to_owned())
+            .unwrap();
         let text = std::fs::read_to_string(dir.join(&hub_key)).unwrap();
         std::fs::write(dir.join(&hub_key), text.replacen('#', "# Hub ", 1)).unwrap();
-        let out = UpdateJob::new(update_spec(&dir, &[hub_key.as_str()], Some(emb), 0), first.engine, vecs).run();
-        let UpdateOutcome::Done(done) = out else { panic!("update") };
+        let out = UpdateJob::new(
+            update_spec(&dir, &[hub_key.as_str()], Some(emb), 0),
+            first.engine,
+            vecs,
+        )
+        .run();
+        let UpdateOutcome::Done(done) = out else {
+            panic!("update")
+        };
         assert!(!done.areas_refreshed);
-        assert!(done.engine.area_set().areas.iter().any(|a| a.hub == hub && a.label.starts_with("Hub ")));
+        assert!(
+            done.engine
+                .area_set()
+                .areas
+                .iter()
+                .any(|a| a.hub == hub && a.label.starts_with("Hub "))
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -790,7 +1105,11 @@ pub(crate) mod tests {
     fn delu_sliced_steps_give_the_same_graph_as_one_call() {
         let dir = temp("slices");
         std::fs::write(dir.join("Essay.md"), "# Essay\n\nSee [[Shoup]] #parking\n\nParking mandates are a hidden tax on every renter.\n").unwrap();
-        std::fs::write(dir.join("Shoup.md"), "# Shoup\n\nFree parking is paid for by everyone, drivers or not.\n").unwrap();
+        std::fs::write(
+            dir.join("Shoup.md"),
+            "# Shoup\n\nFree parking is paid for by everyone, drivers or not.\n",
+        )
+        .unwrap();
         let emb: Arc<dyn Embedder> = Arc::new(delu_embed::HashingEmbedder::new(64));
         let whole = BuildJob::new(spec_for(&dir, Some(emb.clone()))).run();
         let mut job = BuildJob::new(spec_for(&dir, Some(emb)));
@@ -801,10 +1120,22 @@ pub(crate) mod tests {
                 break *b;
             }
         };
-        assert!(steps > 4, "one note per step takes several steps, took {steps}");
+        assert!(
+            steps > 4,
+            "one note per step takes several steps, took {steps}"
+        );
         assert_eq!(whole.engine.stats(), sliced.engine.stats());
         assert_eq!(whole.engine.stats().notes, 2);
-        assert!(whole.engine.stats().edges.get(&EdgeType::LinksTo).copied().unwrap_or(0) >= 1);
+        assert!(
+            whole
+                .engine
+                .stats()
+                .edges
+                .get(&EdgeType::LinksTo)
+                .copied()
+                .unwrap_or(0)
+                >= 1
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

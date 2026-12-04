@@ -6,7 +6,10 @@
 use std::rc::Rc;
 
 use delu_annot::Kind;
-use gpui::{App, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px};
+use gpui::{
+    App, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
+    Window, div, px,
+};
 
 use crate::delu_reader::kinds;
 use crate::delu_theme::{self as delu, Token};
@@ -35,29 +38,96 @@ pub(crate) struct BottomBarActions {
 }
 
 /// The bar. `kinds` are the glyphs in the pill (one per distinct kind); `safe_bottom` the bottom inset.
-pub(crate) fn phone_bottom_bar(count: usize, glyphs: &[Kind], reading: Option<usize>, safe_bottom: f32, a: BottomBarActions) -> impl IntoElement + use<> {
+pub(crate) fn phone_bottom_bar(
+    count: usize,
+    glyphs: &[Kind],
+    reading: Option<usize>,
+    safe_bottom: f32,
+    a: BottomBarActions,
+) -> impl IntoElement + use<> {
     let (s, n, c) = (a.search, a.notes, a.check);
     let tiles = glyphs.iter().map(|k| {
         let st = kinds::style(*k);
         let h = st.hue();
-        div().size(px(22.)).rounded(px(7.)).bg(h.tint).flex().items_center().justify_center().child(crate::design::icon(st.glyph, 14., h.line))
+        div()
+            .size(px(22.))
+            .rounded(px(7.))
+            .bg(h.tint)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(crate::design::icon(st.glyph, 14., h.line))
     });
-    div().w_full().flex_none().flex().items_center().gap(px(8.)).px(px(14.)).pt(px(8.)).pb(px((safe_bottom - 2.).max(8.)))
-        .bg(delu::color(Token::Paper)).border_t_1().border_color(delu::color(Token::Rule)).font_family(crate::theme::UI_FONT)
+    div()
+        .w_full()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .px(px(14.))
+        .pt(px(8.))
+        .pb(px((safe_bottom - 2.).max(8.)))
+        .bg(delu::color(Token::Paper))
+        .border_t_1()
+        .border_color(delu::color(Token::Rule))
+        .font_family(crate::theme::UI_FONT)
         .child(
-            div().id("bb-search").flex_none().size(px(CONTROL)).rounded_full().border_1().border_color(delu::color(Token::Rule2)).bg(delu::color(Token::Raised))
-                .flex().items_center().justify_center().cursor_pointer().on_click(move |_, w, cx| s(w, cx)).child(crate::design::icon("search", 20., delu::color(Token::Ink))),
+            div()
+                .id("bb-search")
+                .flex_none()
+                .size(px(CONTROL))
+                .rounded_full()
+                .border_1()
+                .border_color(delu::color(Token::Rule2))
+                .bg(delu::color(Token::Raised))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .on_click(move |_, w, cx| s(w, cx))
+                .child(crate::design::icon("search", 20., delu::color(Token::Ink))),
         )
         .child(
-            div().id("bb-notes").flex_1().min_w_0().h(px(CONTROL)).rounded_full().bg(delu::color(Token::Paper3)).flex().items_center().gap(px(8.)).pl(px(14.)).pr(px(10.))
-                .text_size(px(14.)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(delu::color(Token::Ink)).whitespace_nowrap().cursor_pointer().on_click(move |_, w, cx| n(w, cx))
+            div()
+                .id("bb-notes")
+                .flex_1()
+                .min_w_0()
+                .h(px(CONTROL))
+                .rounded_full()
+                .bg(delu::color(Token::Paper3))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .pl(px(14.))
+                .pr(px(10.))
+                .text_size(px(14.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(delu::color(Token::Ink))
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .on_click(move |_, w, cx| n(w, cx))
                 .child(crate::design::icon("glasses", 18., delu::color(Token::Ink)))
                 .child(pill_text(count, reading))
                 .child(div().flex().gap(px(3.)).ml_auto().children(tiles)),
         )
         .child(
-            div().id("bb-check").flex_none().h(px(CONTROL)).px(px(18.)).rounded_full().bg(delu::color(Token::Hl)).border_1().border_color(delu::color(Token::HlEdge)).text_color(delu::color(Token::HlInk))
-                .flex().items_center().text_size(px(15.)).font_weight(gpui::FontWeight::SEMIBOLD).cursor_pointer().on_click(move |_, w, cx| c(w, cx)).child("Check me"),
+            div()
+                .id("bb-check")
+                .flex_none()
+                .h(px(CONTROL))
+                .px(px(18.))
+                .rounded_full()
+                .bg(delu::color(Token::Hl))
+                .border_1()
+                .border_color(delu::color(Token::HlEdge))
+                .text_color(delu::color(Token::HlInk))
+                .flex()
+                .items_center()
+                .text_size(px(15.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .cursor_pointer()
+                .on_click(move |_, w, cx| c(w, cx))
+                .child("Check me"),
         )
 }
 

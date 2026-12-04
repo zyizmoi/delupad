@@ -30,18 +30,27 @@ impl SidecarVault {
             let text = delu_doc::vfs::read_to_string(r.join(FORMAT_PATH)).ok();
             Support::CURRENT.access(text.as_deref())
         });
-        let v = Self { mem: MemoryVault::new(), root, access, stamped: Arc::new(AtomicBool::new(false)) };
+        let v = Self {
+            mem: MemoryVault::new(),
+            root,
+            access,
+            stamped: Arc::new(AtomicBool::new(false)),
+        };
         v.load_sidecars();
         v
     }
 
     /// Whether a newer Delu Pad has changed this vault's format: then nothing under `.delu/` is written.
-    pub(crate) fn access(&self) -> Access { self.access }
+    pub(crate) fn access(&self) -> Access {
+        self.access
+    }
 
     /// Fails for a change under `.delu/` when the vault is read-only.
     fn writable(&self, path: &VaultPath) -> Result<(), PortError> {
         match self.access.notice() {
-            Some(notice) if path.as_str().starts_with(&format!("{SIDECARS}/")) => Err(PortError::Unsupported(notice.into())),
+            Some(notice) if path.as_str().starts_with(&format!("{SIDECARS}/")) => {
+                Err(PortError::Unsupported(notice.into()))
+            }
             _ => Ok(()),
         }
     }
@@ -49,10 +58,16 @@ impl SidecarVault {
     /// Creates `.delu/format.json` before the first sidecar is written, when the vault has none.
     /// A pre-release build writes the stable epoch (it never advances one). An existing file is left alone.
     fn stamp(&self, root: &std::path::Path) -> Result<(), PortError> {
-        if self.stamped.swap(true, Ordering::Relaxed) { return Ok(()) }
+        if self.stamped.swap(true, Ordering::Relaxed) {
+            return Ok(());
+        }
         let file = root.join(FORMAT_PATH);
         let existing = delu_doc::vfs::read_to_string(&file).ok();
-        let Some(text) = Support::CURRENT.stamp(existing.as_deref(), crate::buildinfo::format_channel()) else { return Ok(()) };
+        let Some(text) =
+            Support::CURRENT.stamp(existing.as_deref(), crate::buildinfo::format_channel())
+        else {
+            return Ok(());
+        };
         if let Some(parent) = file.parent() {
             delu_doc::vfs::create_dir_all(parent).map_err(|e| PortError::Io(e.to_string()))?;
         }
@@ -66,13 +81,17 @@ impl SidecarVault {
 
     fn disk_path(&self, path: &VaultPath) -> Option<PathBuf> {
         let root = self.root.as_ref()?;
-        path.as_str().starts_with(&format!("{SIDECARS}/")).then(|| root.join(path.as_str()))
+        path.as_str()
+            .starts_with(&format!("{SIDECARS}/"))
+            .then(|| root.join(path.as_str()))
     }
 
     fn load_sidecars(&self) {
         let Some(root) = &self.root else { return };
         let dir = root.join(SIDECARS).join("annotations");
-        let Ok(entries) = delu_doc::vfs::read_dir(&dir) else { return };
+        let Ok(entries) = delu_doc::vfs::read_dir(&dir) else {
+            return;
+        };
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             if !name.ends_with(".jsonl") {
@@ -80,14 +99,20 @@ impl SidecarVault {
             }
             if let Ok(text) = delu_doc::vfs::read_to_string(e.path()) {
                 // An invalid name is skipped: it cannot be a sidecar we wrote.
-                let _ = self.mem.put(&format!("{SIDECARS}/annotations/{name}"), &text);
+                let _ = self
+                    .mem
+                    .put(&format!("{SIDECARS}/annotations/{name}"), &text);
             }
         }
     }
 
     async fn persist(&self, path: &VaultPath) -> Result<(), PortError> {
-        let Some(disk) = self.disk_path(path) else { return Ok(()) };
-        if let Some(root) = &self.root { self.stamp(root)?; }
+        let Some(disk) = self.disk_path(path) else {
+            return Ok(());
+        };
+        if let Some(root) = &self.root {
+            self.stamp(root)?;
+        }
         let bytes = self.mem.read(path).await?;
         if let Some(parent) = disk.parent() {
             delu_doc::vfs::create_dir_all(parent).map_err(|e| PortError::Io(e.to_string()))?;
@@ -105,7 +130,11 @@ impl Vault for SidecarVault {
         self.mem.read(path)
     }
 
-    fn write<'a>(&'a self, path: &'a VaultPath, bytes: &'a [u8]) -> PortFuture<'a, Result<(), PortError>> {
+    fn write<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
         Box::pin(async move {
             self.writable(path)?;
             self.mem.write(path, bytes).await?;
@@ -113,7 +142,11 @@ impl Vault for SidecarVault {
         })
     }
 
-    fn append<'a>(&'a self, path: &'a VaultPath, bytes: &'a [u8]) -> PortFuture<'a, Result<(), PortError>> {
+    fn append<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
         Box::pin(async move {
             self.writable(path)?;
             self.mem.append(path, bytes).await?;
@@ -132,7 +165,11 @@ impl Vault for SidecarVault {
         })
     }
 
-    fn rename<'a>(&'a self, from: &'a VaultPath, to: &'a VaultPath) -> PortFuture<'a, Result<(), PortError>> {
+    fn rename<'a>(
+        &'a self,
+        from: &'a VaultPath,
+        to: &'a VaultPath,
+    ) -> PortFuture<'a, Result<(), PortError>> {
         Box::pin(async move {
             self.writable(from)?;
             self.writable(to)?;
@@ -174,7 +211,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    fn temp() -> PathBuf { std::env::temp_dir().join(format!("delu-sidecar-{}", uuid::Uuid::new_v4())) }
+    fn temp() -> PathBuf {
+        std::env::temp_dir().join(format!("delu-sidecar-{}", uuid::Uuid::new_v4()))
+    }
 
     #[test]
     fn the_first_sidecar_write_stamps_the_epoch_once() {
@@ -184,7 +223,10 @@ mod tests {
         assert!(!dir.join(FORMAT_PATH).exists(), "opening writes nothing");
         let p = VaultPath::new(".delu/annotations/n1.jsonl").unwrap();
         drive(v.append(&p, b"{}\n")).unwrap().unwrap();
-        assert_eq!(std::fs::read_to_string(dir.join(FORMAT_PATH)).unwrap(), "{\"epoch\":1}\n");
+        assert_eq!(
+            std::fs::read_to_string(dir.join(FORMAT_PATH)).unwrap(),
+            "{\"epoch\":1}\n"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -193,21 +235,48 @@ mod tests {
         let dir = temp();
         std::fs::create_dir_all(dir.join(".delu/annotations")).unwrap();
         std::fs::write(dir.join(FORMAT_PATH), "{\"epoch\": 2}").unwrap();
-        std::fs::write(dir.join(".delu/annotations/n1.jsonl"), "{\"type\":\"future\"}\n").unwrap();
+        std::fs::write(
+            dir.join(".delu/annotations/n1.jsonl"),
+            "{\"type\":\"future\"}\n",
+        )
+        .unwrap();
         let v = SidecarVault::new(Some(dir.clone()));
         assert!(v.access().is_read_only());
         let p = VaultPath::new(".delu/annotations/n1.jsonl").unwrap();
         let other = VaultPath::new(".delu/annotations/n2.jsonl").unwrap();
         // It can still read the sidecars, and mirror notes.
-        assert_eq!(drive(v.read(&p)).unwrap().unwrap(), b"{\"type\":\"future\"}\n");
-        drive(v.write(&VaultPath::new("a.md").unwrap(), b"# a")).unwrap().unwrap();
+        assert_eq!(
+            drive(v.read(&p)).unwrap().unwrap(),
+            b"{\"type\":\"future\"}\n"
+        );
+        drive(v.write(&VaultPath::new("a.md").unwrap(), b"# a"))
+            .unwrap()
+            .unwrap();
         // It writes, deletes and moves nothing under .delu/.
-        assert!(matches!(drive(v.append(&p, b"{}\n")).unwrap(), Err(PortError::Unsupported(_))));
-        assert!(matches!(drive(v.write(&other, b"{}\n")).unwrap(), Err(PortError::Unsupported(_))));
-        assert!(matches!(drive(v.remove(&p)).unwrap(), Err(PortError::Unsupported(_))));
-        assert!(matches!(drive(v.rename(&p, &other)).unwrap(), Err(PortError::Unsupported(_))));
-        assert_eq!(std::fs::read_to_string(dir.join(".delu/annotations/n1.jsonl")).unwrap(), "{\"type\":\"future\"}\n");
-        assert_eq!(std::fs::read_to_string(dir.join(FORMAT_PATH)).unwrap(), "{\"epoch\": 2}");
+        assert!(matches!(
+            drive(v.append(&p, b"{}\n")).unwrap(),
+            Err(PortError::Unsupported(_))
+        ));
+        assert!(matches!(
+            drive(v.write(&other, b"{}\n")).unwrap(),
+            Err(PortError::Unsupported(_))
+        ));
+        assert!(matches!(
+            drive(v.remove(&p)).unwrap(),
+            Err(PortError::Unsupported(_))
+        ));
+        assert!(matches!(
+            drive(v.rename(&p, &other)).unwrap(),
+            Err(PortError::Unsupported(_))
+        ));
+        assert_eq!(
+            std::fs::read_to_string(dir.join(".delu/annotations/n1.jsonl")).unwrap(),
+            "{\"type\":\"future\"}\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join(FORMAT_PATH)).unwrap(),
+            "{\"epoch\": 2}"
+        );
         assert!(!dir.join(".delu/annotations/n2.jsonl").exists());
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -68,14 +68,18 @@ impl GraphPrefs {
 
     /// Moves "similar notes per note" by `steps`, kept in range.
     pub fn step_per_note(&mut self, steps: i32) {
-        let v = i32::from(self.per_note()  as u8) + steps;
-        self.per_note = u8::try_from(v.clamp(i32::from(SIMILAR_RANGE.0), i32::from(SIMILAR_RANGE.1))).unwrap_or(5);
+        let v = i32::from(self.per_note() as u8) + steps;
+        self.per_note =
+            u8::try_from(v.clamp(i32::from(SIMILAR_RANGE.0), i32::from(SIMILAR_RANGE.1)))
+                .unwrap_or(5);
     }
 
     /// Moves "relation checks per hour" by `steps`, kept in range.
     pub fn step_checks(&mut self, steps: i32) {
         let v = i32::from(self.hourly_cap() as u8) + steps;
-        self.checks_per_hour = u8::try_from(v.clamp(i32::from(CHECKS_RANGE.0), i32::from(CHECKS_RANGE.1))).unwrap_or(6);
+        self.checks_per_hour =
+            u8::try_from(v.clamp(i32::from(CHECKS_RANGE.0), i32::from(CHECKS_RANGE.1)))
+                .unwrap_or(6);
     }
 
     /// The build settings these preferences ask for.
@@ -101,7 +105,12 @@ impl GraphPrefs {
     /// to anything else (the count in the top bar, the check cap) needs none.
     #[must_use]
     pub fn build_key(&self) -> (bool, bool, Vec<String>, usize) {
-        (self.similar, self.same_question, self.ignore_folders.clone(), self.per_note())
+        (
+            self.similar,
+            self.same_question,
+            self.ignore_folders.clone(),
+            self.per_note(),
+        )
     }
 }
 
@@ -115,7 +124,10 @@ mod tests {
         assert!(p.show_count && p.similar && p.same_question);
         assert_eq!(p.ignore_folders, ["Journal"]);
         assert_eq!((p.per_note(), p.hourly_cap()), (5, 6));
-        assert!(!p.layout_on_battery && !p.ai_relations, "costly things are off until asked for");
+        assert!(
+            !p.layout_on_battery && !p.ai_relations,
+            "costly things are off until asked for"
+        );
     }
 
     #[test]
@@ -131,7 +143,11 @@ mod tests {
     #[test]
     fn the_journal_folder_is_ignored_by_default_and_flows_into_the_build() {
         let p = GraphPrefs::default();
-        assert!(p.ignores("Journal/2026-03-14.md") && !p.ignores("Journals/x.md") && !p.ignores("Essays/a.md"));
+        assert!(
+            p.ignores("Journal/2026-03-14.md")
+                && !p.ignores("Journals/x.md")
+                && !p.ignores("Essays/a.md")
+        );
         let cfg = p.build_config();
         assert_eq!(cfg.similar.ignore_folders, ["Journal"]);
         assert_eq!(cfg.question.ignore_folders, ["Journal"]);

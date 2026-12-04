@@ -11,7 +11,12 @@ pub struct Rgba {
 }
 
 pub const fn hex(v: u32) -> Rgba {
-    Rgba { r: (v >> 16) as u8, g: (v >> 8) as u8, b: v as u8, a: 1. }
+    Rgba {
+        r: (v >> 16) as u8,
+        g: (v >> 8) as u8,
+        b: v as u8,
+        a: 1.,
+    }
 }
 
 pub const fn rgba(r: u8, g: u8, b: u8, a: f32) -> Rgba {
@@ -74,7 +79,10 @@ pub const CALLOUT_BG_COLORS: [Option<&str>; 16] = [
 ];
 
 pub fn text_color(name: &str) -> Option<Rgba> {
-    FONT_COLORS.iter().find(|(n, _)| *n == Some(name)).map(|(_, v)| hex(*v))
+    FONT_COLORS
+        .iter()
+        .find(|(n, _)| *n == Some(name))
+        .map(|(_, v)| hex(*v))
 }
 
 /// Text highlight for a DocxXML color name: the

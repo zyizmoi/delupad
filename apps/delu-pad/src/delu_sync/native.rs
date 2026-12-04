@@ -39,23 +39,35 @@ impl Secrets {
     /// The keychain if there is one, else memory (and `in_keychain` says so).
     pub(crate) fn open() -> Self {
         match delu_native::NativeSecretStore::open("app.delu.pad", None) {
-            Ok(s) => Self { store: Box::new(s), in_keychain: true },
+            Ok(s) => Self {
+                store: Box::new(s),
+                in_keychain: true,
+            },
             Err(_) => Self::memory(),
         }
     }
 
     /// Secrets kept in memory (tests, and machines without a keychain).
     pub(crate) fn memory() -> Self {
-        Self { store: Box::new(MemorySecretStore::new()), in_keychain: false }
+        Self {
+            store: Box::new(MemorySecretStore::new()),
+            in_keychain: false,
+        }
     }
 
     pub(crate) fn token(&self, remote: &str) -> Option<String> {
-        drive(self.store.get(&delu_git::token_secret_key(remote)))?.ok()?.map(|v| v.expose().to_owned())
+        drive(self.store.get(&delu_git::token_secret_key(remote)))?
+            .ok()?
+            .map(|v| v.expose().to_owned())
     }
 
     pub(crate) fn set_token(&self, remote: &str, token: &str) {
         let key = delu_git::token_secret_key(remote);
-        let _ = if token.is_empty() { drive(self.store.delete(&key)) } else { drive(self.store.set(&key, SecretValue::new(token))) };
+        let _ = if token.is_empty() {
+            drive(self.store.delete(&key))
+        } else {
+            drive(self.store.set(&key, SecretValue::new(token)))
+        };
     }
 
     /// What the remote may be offered: the SSH agent, and the token if one is saved.
@@ -93,16 +105,26 @@ pub(crate) struct Native {
 /// A commit waits for its calm spell and for the settle time after a sync. With nothing waiting,
 /// a sync running (it wakes the loop when done), or no remote to push to, nothing can come due
 /// by itself, so there is no timer at all and an idle app does not wake.
-fn next_wait(debounce: &CommitDebounce, now_ms: u64, calm_until_ms: u64, running: bool, has_target: bool) -> Option<Duration> {
+fn next_wait(
+    debounce: &CommitDebounce,
+    now_ms: u64,
+    calm_until_ms: u64,
+    running: bool,
+    has_target: bool,
+) -> Option<Duration> {
     if running || !has_target {
         return None;
     }
-    let ms = debounce.wait_ms(now_ms)?.max(calm_until_ms.saturating_sub(now_ms));
+    let ms = debounce
+        .wait_ms(now_ms)?
+        .max(calm_until_ms.saturating_sub(now_ms));
     Some(Duration::from_millis(ms).max(RETRY))
 }
 
 fn now_secs() -> u64 {
-    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 impl Workspace {
@@ -134,7 +156,13 @@ impl Workspace {
                     w.sync.native.seen_note = w.current.clone();
                     let now_ms = crate::time::now_ms();
                     let n = &w.sync.native;
-                    next_wait(&n.debounce, now_ms, n.calm_until_ms, n.running, w.sync_target().is_some())
+                    next_wait(
+                        &n.debounce,
+                        now_ms,
+                        n.calm_until_ms,
+                        n.running,
+                        w.sync_target().is_some(),
+                    )
                 }) else {
                     break;
                 };
@@ -177,18 +205,30 @@ impl Workspace {
     /// The folder that is synced, when sync is on and set up.
     fn sync_root(&self) -> Option<PathBuf> {
         let p = prefs::get();
-        (p.enabled && !p.root.is_empty()).then(|| PathBuf::from(p.root)).filter(|r| r.is_dir())
+        (p.enabled && !p.root.is_empty())
+            .then(|| PathBuf::from(p.root))
+            .filter(|r| r.is_dir())
     }
 
     fn sync_target(&self) -> Option<Target> {
         let p = prefs::get();
         let root = self.sync_root()?;
-        (!p.remote.trim().is_empty()).then(|| Target { root, device: p.device_name(), remote: p.remote.trim().to_owned() })
+        (!p.remote.trim().is_empty()).then(|| Target {
+            root,
+            device: p.device_name(),
+            remote: p.remote.trim().to_owned(),
+        })
     }
 
     /// The conflicts to show: from the last scan and the last report, minus what was set aside.
     pub(crate) fn sync_items(&self) -> Vec<Item> {
-        self.sync.items.iter().chain(&self.sync.notices).filter(|i| !self.sync.ignored.contains(i)).cloned().collect()
+        self.sync
+            .items
+            .iter()
+            .chain(&self.sync.notices)
+            .filter(|i| !self.sync.ignored.contains(i))
+            .cloned()
+            .collect()
     }
 
     fn sync_tick(&mut self, cx: &mut Context<Self>) {
@@ -197,7 +237,11 @@ impl Workspace {
         self.sync_drain(now_ms, cx);
         self.sync_status_refresh(now_ms);
         let n = &self.sync.native;
-        if !n.running && now_ms >= n.calm_until_ms && n.debounce.due(now_ms) && self.sync_target().is_some() {
+        if !n.running
+            && now_ms >= n.calm_until_ms
+            && n.debounce.due(now_ms)
+            && self.sync_target().is_some()
+        {
             self.sync_run(cx);
         }
         self.sync_embed(cx);
@@ -205,9 +249,13 @@ impl Workspace {
 
     /// Watches the open library, and looks it over once for conflicts.
     fn sync_follow_library(&mut self, cx: &mut Context<Self>) {
-        let Some(root) = self.sync_library_root() else { return };
+        let Some(root) = self.sync_library_root() else {
+            return;
+        };
         let n = &mut self.sync.native;
-        if n.watch.as_ref().is_some_and(|w| w.root == root) || n.watch_failed.as_ref() == Some(&root) {
+        if n.watch.as_ref().is_some_and(|w| w.root == root)
+            || n.watch_failed.as_ref() == Some(&root)
+        {
             // already following it
         } else {
             let wake = n.wake.clone();
@@ -232,15 +280,23 @@ impl Workspace {
             self.sync_rescan(cx);
         }
         // Sync on open: one look at the remote when the app starts on the synced library.
-        if self.sync.native.started_for.is_none() && self.sync_root().as_ref() == Some(&root) && self.sync_target().is_some() {
+        if self.sync.native.started_for.is_none()
+            && self.sync_root().as_ref() == Some(&root)
+            && self.sync_target().is_some()
+        {
             self.sync.native.started_for = Some(root);
-            self.sync.native.debounce.edited(crate::time::now_ms().saturating_sub(COMMIT_IDLE_MS));
+            self.sync
+                .native
+                .debounce
+                .edited(crate::time::now_ms().saturating_sub(COMMIT_IDLE_MS));
         }
     }
 
     /// What the watcher saw: reload the open note, tell the reader, count it as an edit.
     fn sync_drain(&mut self, now_ms: u64, cx: &mut Context<Self>) {
-        let Some(watch) = self.sync.native.watch.as_ref() else { return };
+        let Some(watch) = self.sync.native.watch.as_ref() else {
+            return;
+        };
         let (root, digest) = (watch.root.clone(), watch.poll());
         if !digest.any {
             return;
@@ -251,11 +307,20 @@ impl Workspace {
         // The open note first: the editor takes in what the other program wrote, which the reader
         // follows (reader_changed), so annotations re-anchor.
         let open = self.reader.path.clone();
-        if digest.rescan || open.as_ref().is_some_and(|p| digest.notes.contains(p) || digest.removed.contains(p)) {
+        if digest.rescan
+            || open
+                .as_ref()
+                .is_some_and(|p| digest.notes.contains(p) || digest.removed.contains(p))
+        {
             self.sync_refresh_open(cx);
         }
         // The other notes the reader knows about.
-        let mirror = self.reader.top.as_deref().and_then(|t| self.store.top_path(t)) == Some(root.clone());
+        let mirror = self
+            .reader
+            .top
+            .as_deref()
+            .and_then(|t| self.store.top_path(t))
+            == Some(root.clone());
         if mirror && let Some(b) = self.reader.bridge.as_mut() {
             for p in digest.notes.iter().filter(|p| Some(*p) != open.as_ref()) {
                 if let Ok(text) = std::fs::read_to_string(root.join(p)) {
@@ -267,9 +332,21 @@ impl Workspace {
             }
         }
         if mirror {
-            self.graph_changed(digest.notes.to_vec(), digest.removed.to_vec(), digest.rescan, cx);
+            self.graph_changed(
+                digest.notes.to_vec(),
+                digest.removed.to_vec(),
+                digest.rescan,
+                cx,
+            );
         }
-        if digest.conflict_copy || digest.rescan || self.sync.items.iter().any(|i| digest.notes.contains(&i.path)) {
+        if digest.conflict_copy
+            || digest.rescan
+            || self
+                .sync
+                .items
+                .iter()
+                .any(|i| digest.notes.contains(&i.path))
+        {
             self.sync_rescan(cx);
         }
         cx.notify();
@@ -282,13 +359,18 @@ impl Workspace {
 
     /// Looks through the library for callouts and conflict copies, off the UI thread.
     pub(crate) fn sync_rescan(&mut self, cx: &mut Context<Self>) {
-        let Some(root) = self.sync_library_root() else { return };
+        let Some(root) = self.sync_library_root() else {
+            return;
+        };
         if self.sync.native.scanning {
             return;
         }
         self.sync.native.scanning = true;
         cx.spawn(async move |this, cx| {
-            let found = cx.background_executor().spawn(async move { super::scan::scan(&root) }).await;
+            let found = cx
+                .background_executor()
+                .spawn(async move { super::scan::scan(&root) })
+                .await;
             let _ = this.update(cx, |w, cx| {
                 w.sync.native.scanning = false;
                 if w.sync.items != found {
@@ -349,13 +431,23 @@ impl Workspace {
         let at = now_secs();
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let result = cx.background_executor().spawn(async move { engine::sync_once(&target, &creds, i64::try_from(at).unwrap_or(0)) }).await;
+            let result =
+                cx.background_executor()
+                    .spawn(async move {
+                        engine::sync_once(&target, &creds, i64::try_from(at).unwrap_or(0))
+                    })
+                    .await;
             let _ = this.update(cx, |w, cx| w.sync_done(result, at, cx));
         })
         .detach();
     }
 
-    fn sync_done(&mut self, result: Result<delu_git::SyncReport, delu_git::Error>, at: u64, cx: &mut Context<Self>) {
+    fn sync_done(
+        &mut self,
+        result: Result<delu_git::SyncReport, delu_git::Error>,
+        at: u64,
+        cx: &mut Context<Self>,
+    ) {
         let n = &mut self.sync.native;
         n.running = false;
         n.calm_until_ms = crate::time::now_ms() + SETTLE_MS;
@@ -387,7 +479,11 @@ impl Workspace {
         }
         if let Some(t) = self.sync_target().or_else(|| {
             let p = prefs::get();
-            self.sync_root().map(|root| Target { root, device: p.device_name(), remote: String::new() })
+            self.sync_root().map(|root| Target {
+                root,
+                device: p.device_name(),
+                remote: String::new(),
+            })
         }) && let Err(e) = engine::commit_only(&t, i64::try_from(now_secs()).unwrap_or(0))
         {
             crate::logging::write(&format!("Could not commit on quit: {e}"));
@@ -404,7 +500,8 @@ impl Workspace {
     /// The embedding model for the graph, once meaning search is on and the model is ready.
     pub(crate) fn graph_embedder(&self) -> Option<Arc<dyn delu_embed::Embedder>> {
         let e = self.sync.native.embedder.clone()?;
-        (prefs::get().meaning_search && self.sync.embed == EmbedPhase::Ready).then_some(e as Arc<dyn delu_embed::Embedder>)
+        (prefs::get().meaning_search && self.sync.embed == EmbedPhase::Ready)
+            .then_some(e as Arc<dyn delu_embed::Embedder>)
     }
 
     fn sync_embed_push(&mut self) {
@@ -441,7 +538,10 @@ impl Workspace {
                 } else {
                     self.sync.embed = EmbedPhase::Downloading;
                     cx.spawn(async move |this, cx| {
-                        let r = cx.background_executor().spawn(async move { embed::ensure(&dir, &MODEL_FILES, &HttpFetch) }).await;
+                        let r = cx
+                            .background_executor()
+                            .spawn(async move { embed::ensure(&dir, &MODEL_FILES, &HttpFetch) })
+                            .await;
                         let _ = this.update(cx, |w, cx| {
                             w.sync.embed = match r {
                                 Ok(()) => EmbedPhase::Off, // the next tick finds it in the cache
@@ -455,7 +555,10 @@ impl Workspace {
                 }
                 cx.notify();
             }
-            (true, EmbedPhase::Ready) => { self.sync_embed_push(); self.graph_push_embedder(cx); }
+            (true, EmbedPhase::Ready) => {
+                self.sync_embed_push();
+                self.graph_push_embedder(cx);
+            }
             (true, _) => {}
         }
     }
@@ -479,7 +582,12 @@ impl Workspace {
         let total = items.len();
         let item = items.get(i.min(total.saturating_sub(1)))?.clone();
         let root = self.sync_library_root()?;
-        Some(load_view(&root, item, i.min(total.saturating_sub(1)) + 1, total))
+        Some(load_view(
+            &root,
+            item,
+            i.min(total.saturating_sub(1)) + 1,
+            total,
+        ))
     }
 
     pub(crate) fn sync_skip(&mut self, cx: &mut Context<Self>) {
@@ -492,8 +600,12 @@ impl Workspace {
 
     /// Applies the person's choice to the item on screen.
     pub(crate) fn sync_choose(&mut self, choice: Choice, cx: &mut Context<Self>) {
-        let Some(view) = self.sync.merge.clone() else { return };
-        let Some(root) = self.sync_library_root() else { return };
+        let Some(view) = self.sync.merge.clone() else {
+            return;
+        };
+        let Some(root) = self.sync_library_root() else {
+            return;
+        };
         if !self.flush(cx) {
             return;
         }
@@ -533,7 +645,10 @@ impl Workspace {
 
     /// Settings: turns sync on for the library the person is in, or off.
     pub(crate) fn sync_set_enabled(&mut self, on: bool, cx: &mut Context<Self>) {
-        let root = self.sync_library_root().map(|r| r.to_string_lossy().into_owned()).unwrap_or_default();
+        let root = self
+            .sync_library_root()
+            .map(|r| r.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let _ = prefs::update(|p| {
             p.enabled = on;
             if on {
@@ -572,22 +687,51 @@ fn clip(s: &str) -> String {
 
 /// Reads what the merge view shows for `item`.
 pub(crate) fn load_view(root: &std::path::Path, item: Item, pos: usize, total: usize) -> MergeView {
-    let read = |rel: &str| std::fs::read_to_string(root.join(rel)).map_err(|e| format!("Could not read {rel}: {e}"));
+    let read = |rel: &str| {
+        std::fs::read_to_string(root.join(rel)).map_err(|e| format!("Could not read {rel}: {e}"))
+    };
     let (left, right, error) = match &item.kind {
         ItemKind::Callouts => match read(&item.path) {
             Ok(t) => match delu_sync::find_conflicts(&t).into_iter().next() {
-                Some(c) => (("This device", clip(&c.ours)), ("Other device", clip(&c.theirs)), None),
-                None => (("This device", String::new()), ("Other device", String::new()), Some("No conflict is left in this note.".to_owned())),
+                Some(c) => (
+                    ("This device", clip(&c.ours)),
+                    ("Other device", clip(&c.theirs)),
+                    None,
+                ),
+                None => (
+                    ("This device", String::new()),
+                    ("Other device", String::new()),
+                    Some("No conflict is left in this note.".to_owned()),
+                ),
             },
-            Err(e) => (("This device", String::new()), ("Other device", String::new()), Some(e)),
+            Err(e) => (
+                ("This device", String::new()),
+                ("Other device", String::new()),
+                Some(e),
+            ),
         },
         ItemKind::Copy { copy } => match (read(&item.path), read(copy)) {
-            (Ok(a), Ok(b)) => (("This note", clip(&a)), ("The other version", clip(&b)), None),
-            (Err(e), _) | (_, Err(e)) => (("This note", String::new()), ("The other version", String::new()), Some(e)),
+            (Ok(a), Ok(b)) => (
+                ("This note", clip(&a)),
+                ("The other version", clip(&b)),
+                None,
+            ),
+            (Err(e), _) | (_, Err(e)) => (
+                ("This note", String::new()),
+                ("The other version", String::new()),
+                Some(e),
+            ),
         },
         ItemKind::Kept => (("Kept", String::new()), ("", String::new()), None),
     };
-    MergeView { item, left, right, pos, total, error }
+    MergeView {
+        item,
+        left,
+        right,
+        pos,
+        total,
+        error,
+    }
 }
 
 /// Carries out a choice on disk. Callout: the first callout in the note is replaced. Copy: "this"
@@ -605,7 +749,8 @@ fn apply_choice(root: &std::path::Path, item: &Item, choice: Choice) -> Result<A
                 Choice::Other => delu_sync::Keep::OtherDevice,
                 Choice::Both => delu_sync::Keep::Both,
             };
-            std::fs::write(&path, delu_sync::resolve_conflict(&text, c, keep)).map_err(|e| e.to_string())?;
+            std::fs::write(&path, delu_sync::resolve_conflict(&text, c, keep))
+                .map_err(|e| e.to_string())?;
             Ok(Applied::Changed)
         }
         ItemKind::Copy { copy } => {
@@ -645,15 +790,24 @@ mod tests {
         assert_eq!(next_wait(&d, 5_000, 0, false, true), None);
         // An edit waits for its calm spell.
         d.edited(5_000);
-        assert_eq!(next_wait(&d, 5_200, 0, false, true), Some(Duration::from_millis(1_000).max(RETRY)));
+        assert_eq!(
+            next_wait(&d, 5_200, 0, false, true),
+            Some(Duration::from_millis(1_000).max(RETRY))
+        );
         d.edited(5_000);
         let long = CommitDebounce::default();
         assert_eq!(next_wait(&long, 0, 0, false, true), None);
         let mut long = long;
         long.edited(0);
-        assert_eq!(next_wait(&long, 20_000, 0, false, true), Some(Duration::from_millis(100_000)));
+        assert_eq!(
+            next_wait(&long, 20_000, 0, false, true),
+            Some(Duration::from_millis(100_000))
+        );
         // The settle time after a sync pushes it later.
-        assert_eq!(next_wait(&long, 20_000, 150_000, false, true), Some(Duration::from_millis(130_000)));
+        assert_eq!(
+            next_wait(&long, 20_000, 150_000, false, true),
+            Some(Duration::from_millis(130_000))
+        );
         // A running sync wakes the loop itself; with no remote nothing can come due.
         assert_eq!(next_wait(&long, 20_000, 0, true, true), None);
         assert_eq!(next_wait(&long, 20_000, 0, false, false), None);
@@ -664,14 +818,30 @@ mod tests {
     #[test]
     fn choices_on_a_callout_note_rewrite_it_as_a_plain_note() {
         let d = temp();
-        let merged = delu_sync::merge_markdown("# T\n\nOne.\n", "# T\n\nOurs.\n", "# T\n\nTheirs.\n").text;
+        let merged =
+            delu_sync::merge_markdown("# T\n\nOne.\n", "# T\n\nOurs.\n", "# T\n\nTheirs.\n").text;
         std::fs::write(d.join("T.md"), merged).unwrap();
-        let item = Item { path: "T.md".into(), kind: ItemKind::Callouts };
+        let item = Item {
+            path: "T.md".into(),
+            kind: ItemKind::Callouts,
+        };
         let v = load_view(&d, item.clone(), 1, 1);
-        assert_eq!((v.left.1.as_str(), v.right.1.as_str()), ("Ours.", "Theirs."));
-        assert!(matches!(apply_choice(&d, &item, Choice::Both), Ok(Applied::Changed)));
-        assert_eq!(std::fs::read_to_string(d.join("T.md")).unwrap(), "# T\n\nOurs.\n\nTheirs.\n");
-        assert!(apply_choice(&d, &item, Choice::This).is_err(), "nothing is left to choose");
+        assert_eq!(
+            (v.left.1.as_str(), v.right.1.as_str()),
+            ("Ours.", "Theirs.")
+        );
+        assert!(matches!(
+            apply_choice(&d, &item, Choice::Both),
+            Ok(Applied::Changed)
+        ));
+        assert_eq!(
+            std::fs::read_to_string(d.join("T.md")).unwrap(),
+            "# T\n\nOurs.\n\nTheirs.\n"
+        );
+        assert!(
+            apply_choice(&d, &item, Choice::This).is_err(),
+            "nothing is left to choose"
+        );
         let _ = std::fs::remove_dir_all(d);
     }
 
@@ -680,10 +850,21 @@ mod tests {
         let d = temp();
         std::fs::write(d.join("N.md"), "mine").unwrap();
         std::fs::write(d.join("N (conflict 2026-12-04 laptop).md"), "theirs").unwrap();
-        let item = Item { path: "N.md".into(), kind: ItemKind::Copy { copy: "N (conflict 2026-12-04 laptop).md".into() } };
-        assert!(matches!(apply_choice(&d, &item, Choice::Both), Ok(Applied::Ignored)));
+        let item = Item {
+            path: "N.md".into(),
+            kind: ItemKind::Copy {
+                copy: "N (conflict 2026-12-04 laptop).md".into(),
+            },
+        };
+        assert!(matches!(
+            apply_choice(&d, &item, Choice::Both),
+            Ok(Applied::Ignored)
+        ));
         assert!(d.join("N (conflict 2026-12-04 laptop).md").exists());
-        assert!(matches!(apply_choice(&d, &item, Choice::Other), Ok(Applied::Changed)));
+        assert!(matches!(
+            apply_choice(&d, &item, Choice::Other),
+            Ok(Applied::Changed)
+        ));
         assert_eq!(std::fs::read_to_string(d.join("N.md")).unwrap(), "theirs");
         assert!(!d.join("N (conflict 2026-12-04 laptop).md").exists());
         let _ = std::fs::remove_dir_all(d);
@@ -694,8 +875,13 @@ mod tests {
         let s = Secrets::memory();
         assert!(!s.in_keychain && s.token("https://github.com/me/n.git").is_none());
         s.set_token("https://github.com/me/n.git", "ghp_x");
-        assert_eq!(s.token("https://github.com/other/r.git").as_deref(), Some("ghp_x"));
-        assert!(format!("{:?}", s.credentials("https://github.com/a/b", "me")).contains("redacted"));
+        assert_eq!(
+            s.token("https://github.com/other/r.git").as_deref(),
+            Some("ghp_x")
+        );
+        assert!(
+            format!("{:?}", s.credentials("https://github.com/a/b", "me")).contains("redacted")
+        );
         s.set_token("https://github.com/me/n.git", "");
         assert!(s.token("https://github.com/me/n.git").is_none());
     }
@@ -703,9 +889,16 @@ mod tests {
     #[test]
     fn an_embedder_is_handed_to_the_reader_and_loaded_only_when_used() {
         use crate::delu_reader::bridge::Bridge;
-        let mut b = Bridge::open(&[("a.md".into(), "# a\n\nx\n".into())], None, delu_ai::ReaderSettings::default()).unwrap();
+        let mut b = Bridge::open(
+            &[("a.md".into(), "# a\n\nx\n".into())],
+            None,
+            delu_ai::ReaderSettings::default(),
+        )
+        .unwrap();
         assert!(!b.uses_embeddings());
-        let lazy = Arc::new(delu_embed::LazyEmbedder::new(|| Ok(Arc::new(delu_embed::HashingEmbedder::new(32)))));
+        let lazy = Arc::new(delu_embed::LazyEmbedder::new(|| {
+            Ok(Arc::new(delu_embed::HashingEmbedder::new(32)))
+        }));
         b.set_embedder(Some(lazy.clone()));
         assert!(b.uses_embeddings() && !lazy.is_loaded());
         b.set_embedder(None);

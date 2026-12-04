@@ -36,8 +36,18 @@ fn one_line(b: &Block) -> bool {
 
 /// A text block whose last descendant is a one-line block.
 fn text_child_one_line(b: &Block) -> bool {
-    let text = matches!(b.kind, BlockKind::Text | BlockKind::Heading { .. } | BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. });
-    text && b.children.last().is_some_and(|l| one_line(l) || text_child_one_line(l))
+    let text = matches!(
+        b.kind,
+        BlockKind::Text
+            | BlockKind::Heading { .. }
+            | BlockKind::Bullet
+            | BlockKind::Ordered { .. }
+            | BlockKind::Todo { .. }
+    );
+    text && b
+        .children
+        .last()
+        .is_some_and(|l| one_line(l) || text_child_one_line(l))
 }
 
 struct Walk<'a> {
@@ -62,17 +72,26 @@ impl Walk<'_> {
     /// takes the new paragraph.
     fn find(&self, list: &[Block], root: bool) -> Option<(BlockId, DropPlace)> {
         let y = self.p.y;
-        let vis: Vec<(&Block, Bounds<Pixels>)> =
-            visible_with_gaps(list, TOP).into_iter().filter_map(|(i, _)| Some((&list[i], self.span(&list[i])?))).collect();
+        let vis: Vec<(&Block, Bounds<Pixels>)> = visible_with_gaps(list, TOP)
+            .into_iter()
+            .filter_map(|(i, _)| Some((&list[i], self.span(&list[i])?)))
+            .collect();
         if let Some(&(b, s)) = vis.iter().find(|(_, s)| y >= s.top() && y <= s.bottom()) {
             let own = *self.bb.get(&b.id)?;
             return match &b.kind {
-                BlockKind::Callout { .. } | BlockKind::Quote if own.contains(&self.p) => self.find(&b.children, false),
+                BlockKind::Callout { .. } | BlockKind::Quote if own.contains(&self.p) => {
+                    self.find(&b.children, false)
+                }
                 BlockKind::Grid => {
-                    let col = b.children.iter().find(|c| self.bb.get(&c.id).is_some_and(|cb| cb.contains(&self.p)))?;
+                    let col = b
+                        .children
+                        .iter()
+                        .find(|c| self.bb.get(&c.id).is_some_and(|cb| cb.contains(&self.p)))?;
                     self.find(&col.children, false)
                 }
-                _ if flattens(b) && y > own.bottom() && y <= s.bottom() => self.find(&b.children, false),
+                _ if flattens(b) && y > own.bottom() && y <= s.bottom() => {
+                    self.find(&b.children, false)
+                }
                 _ => None,
             };
         }
@@ -81,14 +100,17 @@ impl Walk<'_> {
             Some(i) => (i.checked_sub(1).map(|j| vis[j]), Some(vis[i])),
             None => (vis.last().copied(), None),
         };
-        let near = below.is_some_and(|(_, s)| f32::from(s.top() - y) < REACH) || above.is_some_and(|(_, s)| f32::from(y - s.bottom()) < REACH);
+        let near = below.is_some_and(|(_, s)| f32::from(s.top() - y) < REACH)
+            || above.is_some_and(|(_, s)| f32::from(y - s.bottom()) < REACH);
         if !near {
             return None;
         }
         match (above, below) {
             (None, Some((h, _))) => (!root && one_line(h)).then_some((h.id, DropPlace::Before)),
             (Some((d, _)), None) => one_line(d).then_some((d.id, DropPlace::After)),
-            (Some((d, _)), Some((h, _))) => ((one_line(d) || text_child_one_line(d)) && one_line(h)).then_some((d.id, DropPlace::After)),
+            (Some((d, _)), Some((h, _))) => ((one_line(d) || text_child_one_line(d))
+                && one_line(h))
+            .then_some((d.id, DropPlace::After)),
             (None, None) => None,
         }
     }
@@ -105,13 +127,22 @@ impl Editor {
     }
 
     /// The release of a press that `on_mouse_down` left to [`Self::gap_at`].
-    pub(super) fn gap_release(&mut self, p: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(from) = self.gap_press.take() else { return };
+    pub(super) fn gap_release(
+        &mut self,
+        p: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(from) = self.gap_press.take() else {
+            return;
+        };
         let d = p - from;
         if f32::from(d.x).abs() > SLOP || f32::from(d.y).abs() > SLOP {
             return;
         }
-        let Some((target, place)) = self.gap_at(p) else { return };
+        let Some((target, place)) = self.gap_at(p) else {
+            return;
+        };
         let b = Block::text("");
         let id = b.id;
         self.core.insert_blocks_at(vec![b], target, place);

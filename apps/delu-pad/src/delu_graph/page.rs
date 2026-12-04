@@ -2,10 +2,12 @@
 //! minimal form: every switch and number the runtime reads, and the two actions. The UI agent
 //! restyles it against the mockup (legend, relation keys, folder chips).
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px};
+use gpui::{
+    AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px,
+};
 
 use crate::app::Workspace;
-use crate::settings::{desc, group, prefs, row, switch, button};
+use crate::settings::{button, desc, group, prefs, row, switch};
 
 impl Workspace {
     /// The page's rows, from the saved preferences and the model's status.
@@ -13,17 +15,41 @@ impl Workspace {
         let p = prefs().graph;
         let st = self.graph.read(cx).status();
         let (calls, cost) = self.graph.read(cx).library_estimate();
-        let counter = |id: &'static str, n: String, minus: fn(&mut crate::settings::Preferences), plus: fn(&mut crate::settings::Preferences), cx: &mut Context<Self>| {
-            div().flex().items_center().gap(px(8.))
-                .child(button(format!("{id}-minus"), "\u{2212}").on_click(cx.listener(move |w, _, _, cx| w.set_pref(minus, cx))))
+        let counter = |id: &'static str,
+                       n: String,
+                       minus: fn(&mut crate::settings::Preferences),
+                       plus: fn(&mut crate::settings::Preferences),
+                       cx: &mut Context<Self>| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    button(format!("{id}-minus"), "\u{2212}")
+                        .on_click(cx.listener(move |w, _, _, cx| w.set_pref(minus, cx))),
+                )
                 .child(div().min_w(px(20.)).flex().justify_center().child(n))
-                .child(button(format!("{id}-plus"), "+").on_click(cx.listener(move |w, _, _, cx| w.set_pref(plus, cx))))
+                .child(
+                    button(format!("{id}-plus"), "+")
+                        .on_click(cx.listener(move |w, _, _, cx| w.set_pref(plus, cx))),
+                )
         };
         let status = format!(
             "{} notes \u{b7} {} areas \u{b7} {} proposed{}",
-            st.notes, st.areas, st.proposed, if st.stale { " \u{b7} an update is waiting" } else { "" }
+            st.notes,
+            st.areas,
+            st.proposed,
+            if st.stale {
+                " \u{b7} an update is waiting"
+            } else {
+                ""
+            }
         );
-        let held = if st.held.is_empty() { "Ready".to_owned() } else { format!("Held: {}", st.held) };
+        let held = if st.held.is_empty() {
+            "Ready".to_owned()
+        } else {
+            format!("Held: {}", st.held)
+        };
         let estimate = format!("About {calls} checks, up to {cost} (never starts on its own)");
         let col = div().w_full().flex().flex_col().gap(px(crate::design::geo().section_gap))
             .child(group("group-graph-status", None, vec![

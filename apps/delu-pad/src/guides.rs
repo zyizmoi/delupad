@@ -1,25 +1,34 @@
 //! Bundled first-launch library; existing libraries are never reseeded.
 #[cfg(not(target_family = "wasm"))]
+use delu_doc::vfs as fs;
+#[cfg(not(target_family = "wasm"))]
 use delu_doc::vfs::PathExt as _;
 #[cfg(not(target_family = "wasm"))]
 use std::path::Path;
-#[cfg(not(target_family = "wasm"))]
-use delu_doc::vfs as fs;
 
 // The bundle is core's (`delu guide import` brings it too).
-use delu_doc::guides::files;
 #[cfg(test)]
 use delu_doc::guides::FILES;
+use delu_doc::guides::files;
 
 /// Any entry but the lock file means an existing library, even if all
 /// documents were deleted (`.delu/library/` keeps its index); a pending directory is
 /// a first launch to finish. Other hidden files (`.DS_Store`) are not a library.
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn seeded(root: &Path) -> std::io::Result<bool> {
-    if root.join(".guides-pending").fs_exists() { return Ok(false); }
+    if root.join(".guides-pending").fs_exists() {
+        return Ok(false);
+    }
     let calm = root.join(crate::store::INTERNAL);
-    let internal = calm.fs_is_dir() && fs::read_dir(&calm)?.any(|e| e.map_or(true, |e| e.file_name() != ".lock"));
-    Ok(internal || fs::read_dir(root)?.any(|e| e.map_or(true, |e| { let n = e.file_name().to_string_lossy().into_owned(); !n.starts_with('.') || n == crate::store::ASSETS })))
+    let internal = calm.fs_is_dir()
+        && fs::read_dir(&calm)?.any(|e| e.map_or(true, |e| e.file_name() != ".lock"));
+    Ok(internal
+        || fs::read_dir(root)?.any(|e| {
+            e.map_or(true, |e| {
+                let n = e.file_name().to_string_lossy().into_owned();
+                !n.starts_with('.') || n == crate::store::ASSETS
+            })
+        }))
 }
 
 /// The device folder build.py writes the guides' metadata under (its
@@ -28,107 +37,233 @@ pub(crate) fn seeded(root: &Path) -> std::io::Result<bool> {
 const BUNDLED_DEVICE: &str = "guides";
 
 /// A guide document (not an asset or the index).
-fn is_doc(name: &str) -> bool { !name.starts_with('.') && name.ends_with(".xml") }
+fn is_doc(name: &str) -> bool {
+    !name.starts_with('.') && name.ends_with(".xml")
+}
 /// A page of the guides: a document, the Markdown example, the 画板 or the 数据库.
 #[cfg(test)]
-fn is_page(name: &str) -> bool { !name.starts_with('.') && delu_doc::store::DocKind::of_name(name).is_some() }
+fn is_page(name: &str) -> bool {
+    !name.starts_with('.') && delu_doc::store::DocKind::of_name(name).is_some()
+}
 
 /// Mac-only passages of the guides and what Windows reads instead; key
 /// combinations go through `shortcuts::windows_keys` afterwards.
 const WINDOWS_TEXT: &[(&str, &str)] = &[
-    ("every document is a file on your Mac", "every document is a file on your computer"),
-    ("Back up the whole folder with Time Machine or copy it to another Mac.", "Back up the whole folder with your backup tool or copy it to another computer."),
-    ("On macOS, <code>⌘ ⌃ ⇧ 4</code> captures a selection to the clipboard.", "<code>Win+Shift+S</code> captures a selection to the clipboard."),
-    ("Drag an image from Finder into the document.", "Drag an image from File Explorer into the document."),
-    ("In the Finder, use Open With › Delu Pad.", "In File Explorer, use Open with › Delu Pad."),
-    ("show the file in the Finder,", "show the file in File Explorer,"),
-    ("what you see in the Finder is what the sidebar shows.", "what you see in File Explorer is what the sidebar shows."),
-    ("you put into the folder in the Finder show up", "you put into the folder in File Explorer show up"),
-    ("a project banner from your Mac.", "a project banner from your computer."),
-    ("<h2>Move to another Mac</h2><ol><li>Quit Delu Pad on the old Mac with", "<h2>Move to another computer</h2><ol><li>Quit Delu Pad on the old computer with"),
-    ("Copy the complete documents folder into Documents on the new Mac.", "Copy the complete documents folder into Documents on the new computer."),
-    ("Press a new combination containing Command, Control or Option.", "Press a new combination containing Ctrl or Alt."),
-    ("Hold <code>⌥</code> to do the same for every folder inside.", "Hold <code>Alt</code> to do the same for every folder inside."),
+    (
+        "every document is a file on your Mac",
+        "every document is a file on your computer",
+    ),
+    (
+        "Back up the whole folder with Time Machine or copy it to another Mac.",
+        "Back up the whole folder with your backup tool or copy it to another computer.",
+    ),
+    (
+        "On macOS, <code>⌘ ⌃ ⇧ 4</code> captures a selection to the clipboard.",
+        "<code>Win+Shift+S</code> captures a selection to the clipboard.",
+    ),
+    (
+        "Drag an image from Finder into the document.",
+        "Drag an image from File Explorer into the document.",
+    ),
+    (
+        "In the Finder, use Open With › Delu Pad.",
+        "In File Explorer, use Open with › Delu Pad.",
+    ),
+    (
+        "show the file in the Finder,",
+        "show the file in File Explorer,",
+    ),
+    (
+        "what you see in the Finder is what the sidebar shows.",
+        "what you see in File Explorer is what the sidebar shows.",
+    ),
+    (
+        "you put into the folder in the Finder show up",
+        "you put into the folder in File Explorer show up",
+    ),
+    (
+        "a project banner from your Mac.",
+        "a project banner from your computer.",
+    ),
+    (
+        "<h2>Move to another Mac</h2><ol><li>Quit Delu Pad on the old Mac with",
+        "<h2>Move to another computer</h2><ol><li>Quit Delu Pad on the old computer with",
+    ),
+    (
+        "Copy the complete documents folder into Documents on the new Mac.",
+        "Copy the complete documents folder into Documents on the new computer.",
+    ),
+    (
+        "Press a new combination containing Command, Control or Option.",
+        "Press a new combination containing Ctrl or Alt.",
+    ),
+    (
+        "Hold <code>⌥</code> to do the same for every folder inside.",
+        "Hold <code>Alt</code> to do the same for every folder inside.",
+    ),
     // ⌃⌘D is Ctrl+Shift+D there (Ctrl+Alt reads as AltGr, #290); this entry serves the Chinese guides too
     ("<code>⌃ ⌘ D</code>", "<code>Ctrl+Shift+D</code>"),
     // 专注模式 is Ctrl+Shift+Enter off the Mac (focus.rs: Ctrl+. is the input method's); for the Chinese guides too
     ("<code>⌘ .</code>", "<code>Ctrl+Shift+Enter</code>"),
     // The system-wide quick-note shortcut exists on macOS only.
-    ("<p>A global shortcut can open a small note window while you are using another app. Write the thought down, then close the window; it is saved with your documents.</p><ul><li>The global shortcut is on from the start: <code>⌥ Space</code>. If another app already uses it, choose another combination in Settings › Shortcuts, such as <code>⌥ ⇧ Space</code>, or clear it there to turn it off. Registration failures are shown in settings.</li>",
-     "<p>A note window is a small window of its own for writing a thought down. Close it when you are done; the note is saved with your documents.</p><ul>"),
+    (
+        "<p>A global shortcut can open a small note window while you are using another app. Write the thought down, then close the window; it is saved with your documents.</p><ul><li>The global shortcut is on from the start: <code>⌥ Space</code>. If another app already uses it, choose another combination in Settings › Shortcuts, such as <code>⌥ ⇧ Space</code>, or clear it there to turn it off. Registration failures are shown in settings.</li>",
+        "<p>A note window is a small window of its own for writing a thought down. Close it when you are done; the note is saved with your documents.</p><ul>",
+    ),
 ];
 
 /// `WINDOWS_TEXT` for the Chinese guides.
 const WINDOWS_TEXT_ZH: &[(&str, &str)] = &[
-    ("每篇文档都是 Mac 上的一个文件", "每篇文档都是电脑上的一个文件"),
-    ("用时间机器备份整个文件夹，或者把它拷到另一台 Mac 上即可。", "用你的备份工具备份整个文件夹，或者把它拷到另一台电脑上即可。"),
-    ("在 macOS 上，按 <code>⌘ ⌃ ⇧ 4</code> 可以把框选的区域截图到剪贴板。", "按 <code>Win+Shift+S</code> 可以把框选的区域截图到剪贴板。"),
+    (
+        "每篇文档都是 Mac 上的一个文件",
+        "每篇文档都是电脑上的一个文件",
+    ),
+    (
+        "用时间机器备份整个文件夹，或者把它拷到另一台 Mac 上即可。",
+        "用你的备份工具备份整个文件夹，或者把它拷到另一台电脑上即可。",
+    ),
+    (
+        "在 macOS 上，按 <code>⌘ ⌃ ⇧ 4</code> 可以把框选的区域截图到剪贴板。",
+        "按 <code>Win+Shift+S</code> 可以把框选的区域截图到剪贴板。",
+    ),
     ("从访达把图片拖进文档。", "从文件资源管理器把图片拖进文档。"),
-    ("在访达中，也可以用“打开方式 › Delu Pad”打开。", "在文件资源管理器中，也可以用“打开方式 › Delu Pad”打开。"),
+    (
+        "在访达中，也可以用“打开方式 › Delu Pad”打开。",
+        "在文件资源管理器中，也可以用“打开方式 › Delu Pad”打开。",
+    ),
     ("在访达中显示该文件，", "在文件资源管理器中显示该文件，"),
-    ("你在访达里看到的，就是侧栏里显示的。", "你在文件资源管理器里看到的，就是侧栏里显示的。"),
+    (
+        "你在访达里看到的，就是侧栏里显示的。",
+        "你在文件资源管理器里看到的，就是侧栏里显示的。",
+    ),
     ("在访达中放进这个文件夹", "在文件资源管理器中放进这个文件夹"),
-    ("可以使用 Mac 里的照片、插画或项目横幅。", "可以使用电脑里的照片、插画或项目横幅。"),
-    ("<h2>迁移到另一台 Mac</h2><ol><li>在旧 Mac 上按", "<h2>迁移到另一台电脑</h2><ol><li>在旧电脑上按"),
-    ("把完整的文档文件夹拷贝到新 Mac 的“文稿”文件夹中。", "把完整的文档文件夹复制到新电脑的“文档”文件夹中。"),
-    ("只要“文稿”文件夹在时间机器的备份范围内，它也会一并受到保护。", "只要“文档”文件夹在你的备份范围内，它也会一并受到保护。"),
-    ("按下新的组合键，需包含 Command、Control 或 Option。", "按下新的组合键，需包含 Ctrl 或 Alt。"),
-    ("按住 <code>⌥</code> 点击，可以一并展开或收起里面的所有文件夹。", "按住 <code>Alt</code> 点击，可以一并展开或收起里面的所有文件夹。"),
+    (
+        "可以使用 Mac 里的照片、插画或项目横幅。",
+        "可以使用电脑里的照片、插画或项目横幅。",
+    ),
+    (
+        "<h2>迁移到另一台 Mac</h2><ol><li>在旧 Mac 上按",
+        "<h2>迁移到另一台电脑</h2><ol><li>在旧电脑上按",
+    ),
+    (
+        "把完整的文档文件夹拷贝到新 Mac 的“文稿”文件夹中。",
+        "把完整的文档文件夹复制到新电脑的“文档”文件夹中。",
+    ),
+    (
+        "只要“文稿”文件夹在时间机器的备份范围内，它也会一并受到保护。",
+        "只要“文档”文件夹在你的备份范围内，它也会一并受到保护。",
+    ),
+    (
+        "按下新的组合键，需包含 Command、Control 或 Option。",
+        "按下新的组合键，需包含 Ctrl 或 Alt。",
+    ),
+    (
+        "按住 <code>⌥</code> 点击，可以一并展开或收起里面的所有文件夹。",
+        "按住 <code>Alt</code> 点击，可以一并展开或收起里面的所有文件夹。",
+    ),
     // The system-wide quick-note shortcut exists on macOS only.
-    ("<p>使用全局快捷键，即使正在用别的应用，也能随时打开一个小笔记窗口。记下想法后关闭窗口即可，笔记会和你的文档保存在一起。</p><ul><li>全局快捷键默认就开着：<code>⌥ Space</code>。如果已被其他应用占用，可以在 设置 › 快捷键 中换一个组合，比如 <code>⌥ ⇧ Space</code>；不需要时也可以在那里清除。注册失败时，设置中会显示提示。</li>", "<p>笔记窗口是一个独立的小窗口，用来随手记下想法。写完关闭即可，笔记会和你的文档保存在一起。</p><ul>"),
+    (
+        "<p>使用全局快捷键，即使正在用别的应用，也能随时打开一个小笔记窗口。记下想法后关闭窗口即可，笔记会和你的文档保存在一起。</p><ul><li>全局快捷键默认就开着：<code>⌥ Space</code>。如果已被其他应用占用，可以在 设置 › 快捷键 中换一个组合，比如 <code>⌥ ⇧ Space</code>；不需要时也可以在那里清除。注册失败时，设置中会显示提示。</li>",
+        "<p>笔记窗口是一个独立的小窗口，用来随手记下想法。写完关闭即可，笔记会和你的文档保存在一起。</p><ul>",
+    ),
 ];
 
 /// A guide document as the Windows build seeds it: Ctrl / Alt keys, no Mac-only steps.
 pub fn for_windows(xml: &str) -> String {
-    let text = WINDOWS_TEXT.iter().chain(WINDOWS_TEXT_ZH).fold(xml.to_string(), |s, (mac, win)| s.replace(mac, win));
+    let text = WINDOWS_TEXT
+        .iter()
+        .chain(WINDOWS_TEXT_ZH)
+        .fold(xml.to_string(), |s, (mac, win)| s.replace(mac, win));
     crate::shortcuts::windows_keys(&text)
 }
 
 /// What Linux reads where `for_windows` names Windows itself: its keys are the
 /// same (Ctrl, Alt), its file manager and screenshot keys are the desktop's own.
 const LINUX_TEXT: &[(&str, &str)] = &[
-    ("<code>Win+Shift+S</code> captures a selection to the clipboard.", "Your desktop's screenshot tool can capture a selection to the clipboard."),
-    ("In File Explorer", "In the file manager"), ("File Explorer", "the file manager"),
-    ("按 <code>Win+Shift+S</code> 可以把框选的区域截图到剪贴板。", "用系统自带的截图工具可以把框选的区域截图到剪贴板。"),
+    (
+        "<code>Win+Shift+S</code> captures a selection to the clipboard.",
+        "Your desktop's screenshot tool can capture a selection to the clipboard.",
+    ),
+    ("In File Explorer", "In the file manager"),
+    ("File Explorer", "the file manager"),
+    (
+        "按 <code>Win+Shift+S</code> 可以把框选的区域截图到剪贴板。",
+        "用系统自带的截图工具可以把框选的区域截图到剪贴板。",
+    ),
     ("文件资源管理器", "文件管理器"),
     // Vim 编辑模式's 自动切换输入法 isn't offered on Linux (settings.rs).
-    ("<li>If you type with an input method, turn on Switch input method automatically below it: outside Insert mode the keyboard switches to English input, and back when you insert.</li>", ""),
-    ("<li>用中文输入法时，可以打开下方的“自动切换输入法”：离开插入模式时切到英文输入，回到插入模式时切回来。</li>", ""),
+    (
+        "<li>If you type with an input method, turn on Switch input method automatically below it: outside Insert mode the keyboard switches to English input, and back when you insert.</li>",
+        "",
+    ),
+    (
+        "<li>用中文输入法时，可以打开下方的“自动切换输入法”：离开插入模式时切到英文输入，回到插入模式时切回来。</li>",
+        "",
+    ),
 ];
 
 /// A guide document as the Linux build seeds it: `for_windows`, Windows' names made general.
-pub fn for_linux(xml: &str) -> String { LINUX_TEXT.iter().fold(for_windows(xml), |s, (win, linux)| s.replace(win, linux)) }
+pub fn for_linux(xml: &str) -> String {
+    LINUX_TEXT
+        .iter()
+        .fold(for_windows(xml), |s, (win, linux)| s.replace(win, linux))
+}
 
 /// A guide document for this system: the bundle's Mac text on the Mac (and the
 /// web demo, framed as a Mac), Ctrl / Alt keys on Windows and Linux.
 fn for_system(xml: &str) -> Option<String> {
-    if cfg!(target_os = "windows") { Some(for_windows(xml)) } else if cfg!(target_os = "linux") { Some(for_linux(xml)) } else { None }
+    if cfg!(target_os = "windows") {
+        Some(for_windows(xml))
+    } else if cfg!(target_os = "linux") {
+        Some(for_linux(xml))
+    } else {
+        None
+    }
 }
 
 /// The guides for 导入最新的开始指南 (`Store::import_guides`), in Chinese or else
 /// English: the documents as `seed` writes them on this system.
 pub fn import_files(chinese: bool) -> Vec<(&'static str, std::borrow::Cow<'static, [u8]>)> {
-    files(chinese).into_iter().map(|(n, b)| match std::str::from_utf8(b).ok().filter(|_| is_doc(n)).and_then(for_system) {
-        Some(xml) => (n, std::borrow::Cow::Owned(xml.into_bytes())),
-        None => (n, std::borrow::Cow::Borrowed(b)),
-    }).collect()
+    files(chinese)
+        .into_iter()
+        .map(|(n, b)| {
+            match std::str::from_utf8(b)
+                .ok()
+                .filter(|_| is_doc(n))
+                .and_then(for_system)
+            {
+                Some(xml) => (n, std::borrow::Cow::Owned(xml.into_bytes())),
+                None => (n, std::borrow::Cow::Borrowed(b)),
+            }
+        })
+        .collect()
 }
 
 /// The guides into a new library at `root`, in Chinese or else English.
 #[cfg(not(target_family = "wasm"))]
-pub fn initialize(root: &Path, chinese: bool) -> anyhow::Result<()> { seed(root, chinese) }
+pub fn initialize(root: &Path, chinese: bool) -> anyhow::Result<()> {
+    seed(root, chinese)
+}
 
 #[cfg(not(target_family = "wasm"))]
 fn seed(root: &Path, chinese: bool) -> anyhow::Result<()> {
     fs::create_dir_all(root)?;
-    if seeded(root)? { return Ok(()); }
+    if seeded(root)? {
+        return Ok(());
+    }
     // Copies of the app may share a library: two started together on a new
     // one seed it in turn. Released when `lock` drops.
     let calm = root.join(crate::store::INTERNAL);
     fs::create_dir_all(&calm)?;
-    let lock = fs::OpenOptions::new().create(true).truncate(false).write(true).open(calm.join(".lock"))?;
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(calm.join(".lock"))?;
     lock.lock()?;
-    if seeded(root)? { return Ok(()); }
+    if seeded(root)? {
+        return Ok(());
+    }
     let pending = root.join(".guides-pending");
     fs::create_dir_all(&pending)?;
     // Stage complete files before publishing. The pending directory lets a
@@ -136,7 +271,11 @@ fn seed(root: &Path, chinese: bool) -> anyhow::Result<()> {
     for (name, bytes) in files(chinese) {
         let path = pending.join(name);
         fs::create_dir_all(path.parent().unwrap())?;
-        match std::str::from_utf8(bytes).ok().filter(|_| is_doc(name)).and_then(for_system) {
+        match std::str::from_utf8(bytes)
+            .ok()
+            .filter(|_| is_doc(name))
+            .and_then(for_system)
+        {
             Some(xml) => fs::write(path, xml)?,
             None => fs::write(path, bytes)?,
         }
@@ -147,9 +286,14 @@ fn seed(root: &Path, chinese: bool) -> anyhow::Result<()> {
     let meta = pending.join(crate::store::INTERNAL).join("meta");
     let me = crate::store::device();
     // A first launch resumed: staged again, under the bundle's name.
-    if meta.join(&me.id).fs_exists() { fs::remove_dir_all(meta.join(&me.id))?; }
+    if meta.join(&me.id).fs_exists() {
+        fs::remove_dir_all(meta.join(&me.id))?;
+    }
     fs::rename(meta.join(BUNDLED_DEVICE), meta.join(&me.id))?;
-    fs::write(meta.join(&me.id).join("device.json"), serde_json::to_vec_pretty(&me)?)?;
+    fs::write(
+        meta.join(&me.id).join("device.json"),
+        serde_json::to_vec_pretty(&me)?,
+    )?;
     let format = pending.join(crate::store::INTERNAL).join("format.json");
     let mut marker: serde_json::Value = serde_json::from_slice(&fs::read(&format)?)?;
     marker["id"] = uuid::Uuid::new_v4().to_string().into();
@@ -157,21 +301,36 @@ fn seed(root: &Path, chinese: bool) -> anyhow::Result<()> {
     // Published top level first, `.delu/library/` (the metadata, then the format)
     // last: an interrupted launch is still pending, never a library missing its notes.
     // INTERNAL is `.delu/library`: its first part is the one top-level name that is not published as a note.
-    let hidden = crate::store::INTERNAL.split('/').next().unwrap_or(crate::store::INTERNAL);
-    let mut names: Vec<_> = fs::read_dir(&pending)?.collect::<Result<Vec<_>, _>>()?.into_iter().map(|e| e.file_name()).collect();
+    let hidden = crate::store::INTERNAL
+        .split('/')
+        .next()
+        .unwrap_or(crate::store::INTERNAL);
+    let mut names: Vec<_> = fs::read_dir(&pending)?
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .map(|e| e.file_name())
+        .collect();
     names.sort_by_key(|n| *n == *hidden);
     for name in names {
         if name == *hidden {
-            let mut inner: Vec<_> = fs::read_dir(pending.join(crate::store::INTERNAL))?.collect::<Result<Vec<_>, _>>()?.into_iter().map(|e| e.file_name()).collect();
+            let mut inner: Vec<_> = fs::read_dir(pending.join(crate::store::INTERNAL))?
+                .collect::<Result<Vec<_>, _>>()?
+                .into_iter()
+                .map(|e| e.file_name())
+                .collect();
             inner.sort_by_key(|n| n == "format.json");
             for n in inner {
                 let dest = calm.join(&n);
-                if !dest.fs_exists() { fs::rename(pending.join(crate::store::INTERNAL).join(&n), dest)?; }
+                if !dest.fs_exists() {
+                    fs::rename(pending.join(crate::store::INTERNAL).join(&n), dest)?;
+                }
             }
             continue;
         }
         let dest = root.join(&name);
-        if !dest.fs_exists() { fs::rename(pending.join(&name), dest)?; }
+        if !dest.fs_exists() {
+            fs::rename(pending.join(&name), dest)?;
+        }
     }
     fs::remove_dir_all(pending)?;
     Ok(())
@@ -188,8 +347,14 @@ mod tests {
         for e in delu_doc::vfs::read_dir(root).unwrap() {
             let p = e.unwrap().path();
             let name = p.file_name().unwrap().to_string_lossy().into_owned();
-            if name.starts_with('.') { continue; }
-            if p.fs_is_dir() { out.extend(docs(&p)); } else if super::is_doc(&name) { out.push(p); }
+            if name.starts_with('.') {
+                continue;
+            }
+            if p.fs_is_dir() {
+                out.extend(docs(&p));
+            } else if super::is_doc(&name) {
+                out.push(p);
+            }
         }
         out
     }
@@ -202,12 +367,21 @@ mod tests {
         let first = all[0].clone();
         delu_doc::vfs::write(&first, "<title>mine</title>").unwrap();
         super::initialize(&root, false).unwrap();
-        assert_eq!(delu_doc::vfs::read_to_string(&first).unwrap(), "<title>mine</title>");
+        assert_eq!(
+            delu_doc::vfs::read_to_string(&first).unwrap(),
+            "<title>mine</title>"
+        );
         // Every note and folder deleted: `.delu/library/` still says it is a library.
         for e in delu_doc::vfs::read_dir(&root).unwrap() {
             let p = e.unwrap().path();
-            if p.file_name().unwrap().to_string_lossy().starts_with('.') { continue; }
-            if p.fs_is_dir() { delu_doc::vfs::remove_dir_all(p).unwrap(); } else { delu_doc::vfs::remove_file(p).unwrap(); }
+            if p.file_name().unwrap().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            if p.fs_is_dir() {
+                delu_doc::vfs::remove_dir_all(p).unwrap();
+            } else {
+                delu_doc::vfs::remove_file(p).unwrap();
+            }
         }
         super::initialize(&root, false).unwrap();
         assert_eq!(docs(&root).len(), 0);
@@ -220,12 +394,31 @@ mod tests {
     fn guides_are_in_the_current_format() {
         {
             let files = super::FILES;
-            let (_, marker) = files.iter().find(|(n, _)| *n == ".delu/library/format.json").unwrap();
+            let (_, marker) = files
+                .iter()
+                .find(|(n, _)| *n == ".delu/library/format.json")
+                .unwrap();
             let marker: serde_json::Value = serde_json::from_slice(marker).unwrap();
-            assert_eq!(marker["format"], delu_doc::store::FORMAT, "rebuild the guides with shared-mock/guides/build.py");
-            assert!(marker.get("id").is_none(), "each library gets its own id when seeded");
-            let meta: Vec<&str> = files.iter().map(|(n, _)| *n).filter(|n| n.starts_with(".delu/library/") && *n != ".delu/library/format.json").collect();
-            assert!(meta.iter().all(|n| n.starts_with(&format!(".delu/library/meta/{}/", super::BUNDLED_DEVICE))), "{meta:?}");
+            assert_eq!(
+                marker["format"],
+                delu_doc::store::FORMAT,
+                "rebuild the guides with shared-mock/guides/build.py"
+            );
+            assert!(
+                marker.get("id").is_none(),
+                "each library gets its own id when seeded"
+            );
+            let meta: Vec<&str> = files
+                .iter()
+                .map(|(n, _)| *n)
+                .filter(|n| n.starts_with(".delu/library/") && *n != ".delu/library/format.json")
+                .collect();
+            assert!(
+                meta.iter()
+                    .all(|n| n
+                        .starts_with(&format!(".delu/library/meta/{}/", super::BUNDLED_DEVICE))),
+                "{meta:?}"
+            );
             assert!(meta.len() > 1);
         }
     }
@@ -239,24 +432,64 @@ mod tests {
     }
 
     fn seeded_library_opens(chinese: bool) {
-        let root = delu_doc::vfs::temp_dir().join(format!("qmd-guides-open-{}", uuid::Uuid::new_v4()));
+        let root =
+            delu_doc::vfs::temp_dir().join(format!("qmd-guides-open-{}", uuid::Uuid::new_v4()));
         super::seed(&root, chinese).unwrap();
         let calm = root.join(crate::store::INTERNAL);
         let me = crate::store::device().id;
-        assert_eq!(delu_doc::vfs::read_dir(calm.join("meta")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect::<Vec<_>>(), std::slice::from_ref(&me));
-        let shared = || (tree(&calm.join("meta")), delu_doc::vfs::read(calm.join("format.json")).unwrap());
+        assert_eq!(
+            delu_doc::vfs::read_dir(calm.join("meta"))
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect::<Vec<_>>(),
+            std::slice::from_ref(&me)
+        );
+        let shared = || {
+            (
+                tree(&calm.join("meta")),
+                delu_doc::vfs::read(calm.join("format.json")).unwrap(),
+            )
+        };
         let before = shared();
         let mut store = crate::store::Store::open_at(root.clone()).unwrap();
         let list = store.list();
         assert!(store.warnings.is_empty(), "{:?}", store.warnings);
         // This computer's caches (`.delu/library/local/`) aside.
-        assert!(shared() == before, "opening the seeded library rewrote its metadata");
-        assert_eq!(store.devices().iter().map(|d| d.device.id.clone()).collect::<Vec<_>>(), [me]);
+        assert!(
+            shared() == before,
+            "opening the seeded library rewrote its metadata"
+        );
+        assert_eq!(
+            store
+                .devices()
+                .iter()
+                .map(|d| d.device.id.clone())
+                .collect::<Vec<_>>(),
+            [me]
+        );
         // The top level in build.py's TOP order: the first guide, then its folders.
-        let top: Vec<_> = { let mut v: Vec<_> = list.iter().filter(|e| e.meta.parent.is_none()).collect(); v.sort_by_key(|e| e.meta.top_order); v.into_iter().map(|e| e.title.clone()).collect() };
-        assert_eq!(top[0], if chinese { "欢迎使用 Delu Pad" } else { "Welcome to Delu Pad" }, "{top:?}");
+        let top: Vec<_> = {
+            let mut v: Vec<_> = list.iter().filter(|e| e.meta.parent.is_none()).collect();
+            v.sort_by_key(|e| e.meta.top_order);
+            v.into_iter().map(|e| e.title.clone()).collect()
+        };
+        assert_eq!(
+            top[0],
+            if chinese {
+                "欢迎使用 Delu Pad"
+            } else {
+                "Welcome to Delu Pad"
+            },
+            "{top:?}"
+        );
         let docs: Vec<_> = list.iter().filter(|e| e.meta.folder.is_none()).collect();
-        assert_eq!(docs.len(), super::files(chinese).iter().filter(|(n, _)| super::is_page(n)).count());
+        assert_eq!(
+            docs.len(),
+            super::files(chinese)
+                .iter()
+                .filter(|(n, _)| super::is_page(n))
+                .count()
+        );
         // The Markdown example beside the guides is a file of its own kind.
         assert!(docs.iter().any(|e| e.meta.markdown));
         assert!(list.iter().filter(|e| e.meta.folder.is_some()).count() >= 2);
@@ -264,10 +497,27 @@ mod tests {
         let ids: std::collections::HashSet<&str> = list.iter().map(|e| e.id.as_str()).collect();
         let links: Vec<_> = docs.iter().flat_map(|e| e.links.iter()).collect();
         assert!(!links.is_empty());
-        for l in links { assert!(ids.contains(l.target.as_str()), "unresolved link {}", l.target); }
+        for l in links {
+            assert!(
+                ids.contains(l.target.as_str()),
+                "unresolved link {}",
+                l.target
+            );
+        }
         for e in docs.iter().filter(|e| !e.meta.named_by_file()) {
-            let name = store.file_path(&e.id).unwrap().file_stem().unwrap().to_string_lossy().into_owned();
-            assert_eq!(name, crate::store::file_name_for(&e.title), "build.py names {} differently", e.title);
+            let name = store
+                .file_path(&e.id)
+                .unwrap()
+                .file_stem()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            assert_eq!(
+                name,
+                crate::store::file_name_for(&e.title),
+                "build.py names {} differently",
+                e.title
+            );
         }
         assert!(!root.join("docs").fs_exists() && !root.join("index.json").fs_exists());
         delu_doc::vfs::remove_dir_all(&root).unwrap();
@@ -278,7 +528,11 @@ mod tests {
         let mut out = std::collections::BTreeMap::new();
         for e in delu_doc::vfs::read_dir(dir).unwrap() {
             let p = e.unwrap().path();
-            if p.fs_is_dir() { out.extend(tree(&p)); } else if p.file_name().unwrap() != ".lock" { out.insert(p.clone(), delu_doc::vfs::read(&p).unwrap()); }
+            if p.fs_is_dir() {
+                out.extend(tree(&p));
+            } else if p.file_name().unwrap() != ".lock" {
+                out.insert(p.clone(), delu_doc::vfs::read(&p).unwrap());
+            }
         }
         out
     }
@@ -289,18 +543,55 @@ mod tests {
     fn windows_guides_use_windows_keys() {
         for (chinese, table) in [(false, super::WINDOWS_TEXT)] {
             let files = super::files(chinese);
-            let docs: Vec<&str> = files.iter().filter(|(n, _)| super::is_doc(n)).map(|(_, b)| std::str::from_utf8(b).unwrap()).collect();
-            for (mac, _) in table { assert!(docs.iter().any(|d| d.contains(mac)), "stale WINDOWS_TEXT entry: {mac}"); }
+            let docs: Vec<&str> = files
+                .iter()
+                .filter(|(n, _)| super::is_doc(n))
+                .map(|(_, b)| std::str::from_utf8(b).unwrap())
+                .collect();
+            for (mac, _) in table {
+                assert!(
+                    docs.iter().any(|d| d.contains(mac)),
+                    "stale WINDOWS_TEXT entry: {mac}"
+                );
+            }
             let all: String = docs.iter().map(|d| super::for_windows(d)).collect();
-            assert!(all.contains("<code>Ctrl+B</code>") && all.contains("<code>Ctrl+Alt+1</code>") && all.contains("<code>Ctrl+Shift+C</code>"));
+            assert!(
+                all.contains("<code>Ctrl+B</code>")
+                    && all.contains("<code>Ctrl+Alt+1</code>")
+                    && all.contains("<code>Ctrl+Shift+C</code>")
+            );
             let mac = |l: &&str| l.contains(['⌘', '⌥', '⇧', '⌃']);
-            assert!(!all.lines().any(|l| mac(&l)), "{}", all.lines().find(mac).unwrap_or_default());
-            for finder in ["Finder", "访达"] { assert!(!all.contains(finder), "{}", all.lines().find(|l| l.contains(finder)).unwrap_or_default()); }
+            assert!(
+                !all.lines().any(|l| mac(&l)),
+                "{}",
+                all.lines().find(mac).unwrap_or_default()
+            );
+            for finder in ["Finder", "访达"] {
+                assert!(
+                    !all.contains(finder),
+                    "{}",
+                    all.lines().find(|l| l.contains(finder)).unwrap_or_default()
+                );
+            }
             // Linux: the same keys, no Windows names.
-            for (win, _) in super::LINUX_TEXT.iter().filter(|(w, _)| w.is_ascii() != chinese) { assert!(all.contains(win), "stale LINUX_TEXT entry: {win}"); }
+            for (win, _) in super::LINUX_TEXT
+                .iter()
+                .filter(|(w, _)| w.is_ascii() != chinese)
+            {
+                assert!(all.contains(win), "stale LINUX_TEXT entry: {win}");
+            }
             let linux: String = docs.iter().map(|d| super::for_linux(d)).collect();
             assert!(!linux.lines().any(|l| mac(&l)) && linux.contains("<code>Ctrl+B</code>"));
-            for windows in ["File Explorer", "文件资源管理器", "Win+"] { assert!(!linux.contains(windows), "{}", linux.lines().find(|l| l.contains(windows)).unwrap_or_default()); }
+            for windows in ["File Explorer", "文件资源管理器", "Win+"] {
+                assert!(
+                    !linux.contains(windows),
+                    "{}",
+                    linux
+                        .lines()
+                        .find(|l| l.contains(windows))
+                        .unwrap_or_default()
+                );
+            }
         }
     }
 
@@ -308,14 +599,26 @@ mod tests {
     #[test]
     fn simultaneous_first_launches() {
         let root = delu_doc::vfs::temp_dir().join(format!("fdl-guides-{}", uuid::Uuid::new_v4()));
-        let runs: Vec<_> = (0..4).map(|_| { let root = root.clone(); std::thread::spawn(move || super::initialize(&root, false)) }).collect();
-        for r in runs { r.join().unwrap().unwrap(); }
-        let count = super::FILES.iter().filter(|(n, _)| super::is_doc(n)).count();
+        let runs: Vec<_> = (0..4)
+            .map(|_| {
+                let root = root.clone();
+                std::thread::spawn(move || super::initialize(&root, false))
+            })
+            .collect();
+        for r in runs {
+            r.join().unwrap().unwrap();
+        }
+        let count = super::FILES
+            .iter()
+            .filter(|(n, _)| super::is_doc(n))
+            .count();
         assert!(count > 0);
         assert_eq!(docs(&root).len(), count);
         assert!(!root.join(".guides-pending").fs_exists());
         // A library with content is never reseeded.
-        for p in docs(&root) { delu_doc::vfs::remove_file(p).unwrap(); }
+        for p in docs(&root) {
+            delu_doc::vfs::remove_file(p).unwrap();
+        }
         super::initialize(&root, false).unwrap();
         assert_eq!(docs(&root).len(), 0);
         let _ = delu_doc::vfs::remove_dir_all(&root);

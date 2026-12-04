@@ -30,20 +30,47 @@ thread_local! {
 }
 
 fn family(mono: bool) -> &'static str {
-    if mono { theme::MONO_FONT } else { theme::UI_FONT }
+    if mono {
+        theme::MONO_FONT
+    } else {
+        theme::UI_FONT
+    }
 }
 
 /// Shapes (or reuses) a line of text.
-pub(crate) fn shape(text: &str, size: f32, weight: f32, mono: bool, color: Hsla, window: &mut Window) -> ShapedLine {
-    let key = (text.to_owned(), (size * 10.) as u32, (weight / 50.) as u8 | if mono { 0x80 } else { 0 } | (u8::from(theme::dark()) << 6));
+pub(crate) fn shape(
+    text: &str,
+    size: f32,
+    weight: f32,
+    mono: bool,
+    color: Hsla,
+    window: &mut Window,
+) -> ShapedLine {
+    let key = (
+        text.to_owned(),
+        (size * 10.) as u32,
+        (weight / 50.) as u8 | if mono { 0x80 } else { 0 } | (u8::from(theme::dark()) << 6),
+    );
     let hit = SHAPED.with(|s| s.borrow().get(&key).cloned());
     if let Some(l) = hit {
         return l;
     }
     let mut f = font(family(mono));
     f.weight = FontWeight(weight);
-    let run = TextRun { len: text.len(), font: f, color, background_color: None, underline: None, strikethrough: None };
-    let line = window.text_system().shape_line(SharedString::from(text.to_owned()), px(size), &[run], None);
+    let run = TextRun {
+        len: text.len(),
+        font: f,
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window.text_system().shape_line(
+        SharedString::from(text.to_owned()),
+        px(size),
+        &[run],
+        None,
+    );
     SHAPED.with(|s| {
         let mut s = s.borrow_mut();
         if s.len() > 512 {
@@ -55,16 +82,38 @@ pub(crate) fn shape(text: &str, size: f32, weight: f32, mono: bool, color: Hsla,
 }
 
 /// Paints text with its left edge (or centre) at x and its middle at y, over a paper halo so a line never runs through a letter.
-pub(crate) fn text(window: &mut Window, cx: &mut App, o: Point<Pixels>, p: [f32; 2], s: &str, size: f32, weight: f32, mono: bool, color: Hsla, centre: bool, halo: bool) {
+pub(crate) fn text(
+    window: &mut Window,
+    cx: &mut App,
+    o: Point<Pixels>,
+    p: [f32; 2],
+    s: &str,
+    size: f32,
+    weight: f32,
+    mono: bool,
+    color: Hsla,
+    centre: bool,
+    halo: bool,
+) {
     let line = shape(s, size, weight, mono, color, window);
     let w = f32::from(line.width);
     let lh = size * 1.25;
     let x = if centre { p[0] - w / 2. } else { p[0] };
     if halo {
-        let b = Bounds::new(pt([x - 2., p[1] - lh / 2. - 1.], o), gpui::size(px(w + 4.), px(lh + 2.)));
+        let b = Bounds::new(
+            pt([x - 2., p[1] - lh / 2. - 1.], o),
+            gpui::size(px(w + 4.), px(lh + 2.)),
+        );
         window.paint_quad(fill(b, tok(Token::Paper)).corner_radii(px(3.)));
     }
-    let _ = line.paint(pt([x, p[1] - lh / 2.], o), px(lh), TextAlign::Left, None, window, cx);
+    let _ = line.paint(
+        pt([x, p[1] - lh / 2.], o),
+        px(lh),
+        TextAlign::Left,
+        None,
+        window,
+        cx,
+    );
 }
 
 struct Stroke {
@@ -85,10 +134,18 @@ fn stroke_of(s: EdgeStyle, proposed: bool, count: u16) -> Stroke {
         EdgeStyle::Expands => (tok(Token::Ink3), 1.5, Some([4., 3.])),
         EdgeStyle::Tension => (plum().line, 1.5, None),
         EdgeStyle::Path => (tok(Token::Ink), 2., None),
-        EdgeStyle::Agg => (tok(Token::Rule2), 1. + (f32::from(count).sqrt() / 3.).min(2.), None),
+        EdgeStyle::Agg => (
+            tok(Token::Rule2),
+            1. + (f32::from(count).sqrt() / 3.).min(2.),
+            None,
+        ),
         EdgeStyle::Dim | EdgeStyle::All => (tok(Token::Rule), 1., None),
     };
-    Stroke { color: if proposed { tok(Token::Ink4) } else { color }, width, dash }
+    Stroke {
+        color: if proposed { tok(Token::Ink4) } else { color },
+        width,
+        dash,
+    }
 }
 
 fn line_path(edges: &[&DrawEdge], o: Point<Pixels>, st: &Stroke, offset: f32) -> Option<Path> {
@@ -132,13 +189,27 @@ pub(crate) fn paint_frame(f: &Frame, o: Point<Pixels>, window: &mut Window, cx: 
     // rings round opened areas
     for (c, r) in &f.rings {
         let b = Bounds::new(pt([c[0] - r, c[1] - r], o), size(px(2. * r), px(2. * r)));
-        window.paint_quad(quad(b, px(*r), gpui::transparent_black(), px(1.), tok(Token::Rule), BorderStyle::Solid));
+        window.paint_quad(quad(
+            b,
+            px(*r),
+            gpui::transparent_black(),
+            px(1.),
+            tok(Token::Rule),
+            BorderStyle::Solid,
+        ));
     }
     // lines: one path per style
     let mut groups: HashMap<(u8, bool, u16), Vec<&DrawEdge>> = HashMap::new();
     for e in &f.edges {
-        let w = if e.style == EdgeStyle::Agg { e.count.min(36) / 4 } else { 0 };
-        groups.entry((e.style as u8, e.proposed, w)).or_default().push(e);
+        let w = if e.style == EdgeStyle::Agg {
+            e.count.min(36) / 4
+        } else {
+            0
+        };
+        groups
+            .entry((e.style as u8, e.proposed, w))
+            .or_default()
+            .push(e);
     }
     let mut keys: Vec<_> = groups.keys().copied().collect();
     keys.sort_unstable();
@@ -160,16 +231,49 @@ pub(crate) fn paint_frame(f: &Frame, o: Point<Pixels>, window: &mut Window, cx: 
     }
     // notes
     for n in &f.nodes {
-        let b = Bounds::new(pt([n.p[0] - n.r, n.p[1] - n.r], o), size(px(2. * n.r), px(2. * n.r)));
+        let b = Bounds::new(
+            pt([n.p[0] - n.r, n.p[1] - n.r], o),
+            size(px(2. * n.r), px(2. * n.r)),
+        );
         let q = match n.style {
             NodeStyle::Normal => fill(b, tok(Token::Ink3)),
             NodeStyle::Dim => fill(b, tok(Token::Rule2)),
             NodeStyle::OnPath => fill(b, tok(Token::Ink)),
-            NodeStyle::Current => quad(b, px(n.r), tok(Token::Hl), px(1.5), tok(Token::HlEdge), BorderStyle::Solid),
-            NodeStyle::Loose => quad(b, px(n.r), tok(Token::Paper), px(1.), tok(Token::Rule3), BorderStyle::Solid),
-            NodeStyle::Fold => quad(b, px(n.r), tok(Token::Paper3), px(1.), tok(Token::Rule2), BorderStyle::Solid),
+            NodeStyle::Current => quad(
+                b,
+                px(n.r),
+                tok(Token::Hl),
+                px(1.5),
+                tok(Token::HlEdge),
+                BorderStyle::Solid,
+            ),
+            NodeStyle::Loose => quad(
+                b,
+                px(n.r),
+                tok(Token::Paper),
+                px(1.),
+                tok(Token::Rule3),
+                BorderStyle::Solid,
+            ),
+            NodeStyle::Fold => quad(
+                b,
+                px(n.r),
+                tok(Token::Paper3),
+                px(1.),
+                tok(Token::Rule2),
+                BorderStyle::Solid,
+            ),
         };
-        window.paint_quad(if matches!(n.style, NodeStyle::Normal | NodeStyle::Dim | NodeStyle::OnPath) { q.corner_radii(px(n.r)) } else { q });
+        window.paint_quad(
+            if matches!(
+                n.style,
+                NodeStyle::Normal | NodeStyle::Dim | NodeStyle::OnPath
+            ) {
+                q.corner_radii(px(n.r))
+            } else {
+                q
+            },
+        );
     }
     // glyph tiles and count pills
     for e in &f.edges {
@@ -185,31 +289,156 @@ pub(crate) fn paint_frame(f: &Frame, o: Point<Pixels>, window: &mut Window, cx: 
             let b = Bounds::new(pt([m[0] - s / 2., m[1] - s / 2.], o), size(px(s), px(s)));
             let q = match t {
                 Tile::NotEqual => fill(b, plum().tint).corner_radii(px(5.)),
-                Tile::Plus => quad(b, px(4.), tok(Token::Paper), px(1.), tok(Token::Ink4), BorderStyle::Dashed),
-                _ => quad(b, px(4.), tok(Token::Paper), px(1.), tok(Token::Rule2), BorderStyle::Solid),
+                Tile::Plus => quad(
+                    b,
+                    px(4.),
+                    tok(Token::Paper),
+                    px(1.),
+                    tok(Token::Ink4),
+                    BorderStyle::Dashed,
+                ),
+                _ => quad(
+                    b,
+                    px(4.),
+                    tok(Token::Paper),
+                    px(1.),
+                    tok(Token::Rule2),
+                    BorderStyle::Solid,
+                ),
             };
             window.paint_quad(q);
             if e.src.is_none() && e.count > 1 {
-                text(window, cx, o, [m[0], m[1] + 1.], &e.count.to_string(), 10.5, 500., true, plum().ink, true, false);
+                text(
+                    window,
+                    cx,
+                    o,
+                    [m[0], m[1] + 1.],
+                    &e.count.to_string(),
+                    10.5,
+                    500.,
+                    true,
+                    plum().ink,
+                    true,
+                    false,
+                );
             } else {
-                text(window, cx, o, [m[0], m[1]], glyph, 11., 700., false, col, true, false);
+                text(
+                    window,
+                    cx,
+                    o,
+                    [m[0], m[1]],
+                    glyph,
+                    11.,
+                    700.,
+                    false,
+                    col,
+                    true,
+                    false,
+                );
             }
         } else if e.src.is_some() && e.count > 1 {
-            let at = [e.a[0] + (e.b[0] - e.a[0]) * 0.3, e.a[1] + (e.b[1] - e.a[1]) * 0.3];
+            let at = [
+                e.a[0] + (e.b[0] - e.a[0]) * 0.3,
+                e.a[1] + (e.b[1] - e.a[1]) * 0.3,
+            ];
             let b = Bounds::new(pt([at[0] - 9., at[1] - 7.], o), size(px(18.), px(14.)));
             window.paint_quad(fill(b, tok(Token::Paper3)).corner_radii(px(7.)));
-            text(window, cx, o, at, &e.count.to_string(), 10., 500., true, tok(Token::Ink2), true, false);
+            text(
+                window,
+                cx,
+                o,
+                at,
+                &e.count.to_string(),
+                10.,
+                500.,
+                true,
+                tok(Token::Ink2),
+                true,
+                false,
+            );
         }
     }
     // labels
     for l in &f.labels {
         match l.style {
-            LabelStyle::Note => text(window, cx, o, l.p, &l.text, 12., 500., false, tok(Token::Ink2), false, true),
-            LabelStyle::NoteBold => text(window, cx, o, l.p, &l.text, 12., 650., false, tok(Token::Ink), false, true),
-            LabelStyle::NoteDim => text(window, cx, o, l.p, &l.text, 12., 500., false, tok(Token::Ink4), false, true),
-            LabelStyle::Area => text(window, cx, o, [l.p[0], l.p[1] + 7.], &l.text, 13., 650., false, tok(Token::Ink2), true, true),
-            LabelStyle::Keywords => text(window, cx, o, [l.p[0], l.p[1] + 6.], &l.text, 11., 400., true, tok(Token::Ink3), true, true),
-            LabelStyle::Count => text(window, cx, o, l.p, &l.text, 11., 400., true, tok(Token::Ink3), true, false),
+            LabelStyle::Note => text(
+                window,
+                cx,
+                o,
+                l.p,
+                &l.text,
+                12.,
+                500.,
+                false,
+                tok(Token::Ink2),
+                false,
+                true,
+            ),
+            LabelStyle::NoteBold => text(
+                window,
+                cx,
+                o,
+                l.p,
+                &l.text,
+                12.,
+                650.,
+                false,
+                tok(Token::Ink),
+                false,
+                true,
+            ),
+            LabelStyle::NoteDim => text(
+                window,
+                cx,
+                o,
+                l.p,
+                &l.text,
+                12.,
+                500.,
+                false,
+                tok(Token::Ink4),
+                false,
+                true,
+            ),
+            LabelStyle::Area => text(
+                window,
+                cx,
+                o,
+                [l.p[0], l.p[1] + 7.],
+                &l.text,
+                13.,
+                650.,
+                false,
+                tok(Token::Ink2),
+                true,
+                true,
+            ),
+            LabelStyle::Keywords => text(
+                window,
+                cx,
+                o,
+                [l.p[0], l.p[1] + 6.],
+                &l.text,
+                11.,
+                400.,
+                true,
+                tok(Token::Ink3),
+                true,
+                true,
+            ),
+            LabelStyle::Count => text(
+                window,
+                cx,
+                o,
+                l.p,
+                &l.text,
+                11.,
+                400.,
+                true,
+                tok(Token::Ink3),
+                true,
+                false,
+            ),
         }
     }
 }

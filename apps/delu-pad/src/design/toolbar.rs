@@ -43,7 +43,9 @@ pub fn toolbar_layout(widths: &[f32]) -> (Vec<f32>, f32) {
     let mut x = TOOLBAR_PAD;
     let mut at = Vec::with_capacity(widths.len());
     for (i, w) in widths.iter().enumerate() {
-        if i > 0 { x += TOOLBAR_GAP }
+        if i > 0 {
+            x += TOOLBAR_GAP
+        }
         at.push(x);
         x += w;
     }
@@ -55,8 +57,18 @@ pub fn toolbar_layout(widths: &[f32]) -> (Vec<f32>, f32) {
 /// surface, a step up (DESIGN_SYSTEM.md, deviation C).
 pub(crate) fn ghost_fills(toggle: bool) -> (Hsla, Hsla) {
     let dark = crate::theme::dark();
-    if dark && super::base::raised() { (color::accent_hover(), color::accent()) }
-    else { (if dark && !toggle { color::muted_half() } else { color::muted() }, color::muted()) }
+    if dark && super::base::raised() {
+        (color::accent_hover(), color::accent())
+    } else {
+        (
+            if dark && !toggle {
+                color::muted_half()
+            } else {
+                color::muted()
+            },
+            color::muted(),
+        )
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -86,37 +98,105 @@ element!(Toggle, parent);
 impl Toggle {
     /// A toolbar's toggle: sm.
     pub fn new(id: impl Into<ElementId>) -> Self {
-        Toggle { base: div().id(id), size: ToggleSize::Sm, outline: false, pressed: false, disabled: false, icon: None, label: None }
+        Toggle {
+            base: div().id(id),
+            size: ToggleSize::Sm,
+            outline: false,
+            pressed: false,
+            disabled: false,
+            icon: None,
+            label: None,
+        }
     }
-    pub fn sized(mut self, s: ToggleSize) -> Self { self.size = s; self }
-    pub fn outline(mut self) -> Self { self.outline = true; self }
-    pub fn pressed(mut self, on: bool) -> Self { self.pressed = on; self }
-    pub fn disabled(mut self, on: bool) -> Self { self.disabled = on; self }
-    pub fn icon(mut self, name: impl Into<SharedString>) -> Self { self.icon = Some((name.into(), false)); self }
+    pub fn sized(mut self, s: ToggleSize) -> Self {
+        self.size = s;
+        self
+    }
+    pub fn outline(mut self) -> Self {
+        self.outline = true;
+        self
+    }
+    pub fn pressed(mut self, on: bool) -> Self {
+        self.pressed = on;
+        self
+    }
+    pub fn disabled(mut self, on: bool) -> Self {
+        self.disabled = on;
+        self
+    }
+    pub fn icon(mut self, name: impl Into<SharedString>) -> Self {
+        self.icon = Some((name.into(), false));
+        self
+    }
     /// The editor's glyph of that name (its set draws the marks, alignment, block types).
-    pub fn editor_icon(mut self, name: impl Into<SharedString>) -> Self { self.icon = Some((name.into(), true)); self }
-    pub fn label(mut self, s: impl Into<SharedString>) -> Self { self.label = Some(s.into()); self }
+    pub fn editor_icon(mut self, name: impl Into<SharedString>) -> Self {
+        self.icon = Some((name.into(), true));
+        self
+    }
+    pub fn label(mut self, s: impl Into<SharedString>) -> Self {
+        self.label = Some(s.into());
+        self
+    }
 }
 
 impl RenderOnce for Toggle {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let g = geo();
-        let h = match self.size { ToggleSize::Default => 36., ToggleSize::Sm => 32., ToggleSize::Lg => 40. };
+        let h = match self.size {
+            ToggleSize::Default => 36.,
+            ToggleSize::Sm => 32.,
+            ToggleSize::Lg => 40.,
+        };
         let (hover, on) = ghost_fills(true);
-        let (pressed, disabled, outline, ic, lab) = (self.pressed, self.disabled, self.outline, self.icon, self.label);
+        let (pressed, disabled, outline, ic, lab) = (
+            self.pressed,
+            self.disabled,
+            self.outline,
+            self.icon,
+            self.label,
+        );
         // px-2.5; the glyph's side pl-2 (pl-1.5 at sm) beside a label
-        let pl = if ic.is_some() && lab.is_some() { if self.size == ToggleSize::Sm { 6. } else { 8. } } else { 10. };
+        let pl = if ic.is_some() && lab.is_some() {
+            if self.size == ToggleSize::Sm { 6. } else { 8. }
+        } else {
+            10.
+        };
         let fg = color::foreground();
         under(self.base, |d| {
-            d.flex_none().h(px(h)).min_w(px(h)).pl(px(pl)).pr(px(10.)).flex().items_center().justify_center().gap(px(4.))
-                .rounded(px(g.button_r)).text_size(px(g.text)).text_color(fg).whitespace_nowrap()
+            d.flex_none()
+                .h(px(h))
+                .min_w(px(h))
+                .pl(px(pl))
+                .pr(px(10.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(4.))
+                .rounded(px(g.button_r))
+                .text_size(px(g.text))
+                .text_color(fg)
+                .whitespace_nowrap()
                 // bg-transparent, but GPUI draws shadow-xs under the box: on `background` in the light
                 // (the dark has no shadow-xs), as the fields (DESIGN_SYSTEM.md, deviation C)
-                .when(outline, |d| d.border_1().border_color(color::input()).shadow(shadow::xs()).when(!crate::theme::dark(), |d| d.bg(color::background())))
+                .when(outline, |d| {
+                    d.border_1()
+                        .border_color(color::input())
+                        .shadow(shadow::xs())
+                        .when(!crate::theme::dark(), |d| d.bg(color::background()))
+                })
                 .when(pressed, |d| d.bg(on))
-                .when(!disabled, |d| d.cursor_default().hover(move |s| s.bg(if pressed { on } else { hover })))
+                .when(!disabled, |d| {
+                    d.cursor_default()
+                        .hover(move |s| s.bg(if pressed { on } else { hover }))
+                })
                 .when(disabled, |d| d.opacity(0.5))
-                .when_some(ic, |d, (n, ed)| d.child(if ed { crate::editor_ui::icon(&n, 16., fg) } else { icon(&n, 16., fg) }))
+                .when_some(ic, |d, (n, ed)| {
+                    d.child(if ed {
+                        crate::editor_ui::icon(&n, 16., fg)
+                    } else {
+                        icon(&n, 16., fg)
+                    })
+                })
                 .when_some(lab, |d, s| d.child(label(s)))
         })
     }
@@ -125,24 +205,44 @@ impl RenderOnce for Toggle {
 /// shadcn's `ButtonGroup`: buttons side by side with no room between them; the inner corners are
 /// square and (for outline buttons) the inner borders shared.
 #[derive(IntoElement)]
-pub struct ButtonGroup { base: Div, items: Vec<Box<dyn FnOnce(bool, bool) -> AnyElement>> }
+pub struct ButtonGroup {
+    base: Div,
+    items: Vec<Box<dyn FnOnce(bool, bool) -> AnyElement>>,
+}
 
-impl Styled for ButtonGroup { fn style(&mut self) -> &mut StyleRefinement { self.base.style() } }
+impl Styled for ButtonGroup {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.base.style()
+    }
+}
 
 impl ButtonGroup {
-    pub fn new() -> Self { ButtonGroup { base: div(), items: vec![] } }
+    pub fn new() -> Self {
+        ButtonGroup {
+            base: div(),
+            items: vec![],
+        }
+    }
     /// A button (or anything styled like one) in the group.
     pub fn child<E: Styled + IntoElement + 'static>(mut self, e: E) -> Self {
         self.items.push(Box::new(move |first, last| {
             let mut e = e;
-            if !first { e = e.rounded_l(px(0.)); e.style().border_widths.left = Some(px(0.).into()); }
-            if !last { e = e.rounded_r(px(0.)); }
+            if !first {
+                e = e.rounded_l(px(0.));
+                e.style().border_widths.left = Some(px(0.).into());
+            }
+            if !last {
+                e = e.rounded_r(px(0.));
+            }
             e.into_any_element()
         }));
         self
     }
     /// A `ButtonGroupSeparator` (or any piece the corners leave alone).
-    pub fn separator(mut self, s: ButtonGroupSeparator) -> Self { self.items.push(Box::new(move |_, _| s.into_any_element())); self }
+    pub fn separator(mut self, s: ButtonGroupSeparator) -> Self {
+        self.items.push(Box::new(move |_, _| s.into_any_element()));
+        self
+    }
 }
 
 impl RenderOnce for ButtonGroup {
@@ -152,20 +252,40 @@ impl RenderOnce for ButtonGroup {
         let caller = std::mem::take(d.style());
         let mut d = d.flex().flex_none().items_stretch();
         d.style().refine(&caller);
-        d.children(self.items.into_iter().enumerate().map(|(i, f)| f(i == 0, i + 1 == n)))
+        d.children(
+            self.items
+                .into_iter()
+                .enumerate()
+                .map(|(i, f)| f(i == 0, i + 1 == n)),
+        )
     }
 }
 
 /// shadcn's `ButtonGroupSeparator`: a 1px `input` rule as tall as the row, 1 short at each end.
 #[derive(IntoElement)]
-pub struct ButtonGroupSeparator { base: Div }
-impl Styled for ButtonGroupSeparator { fn style(&mut self) -> &mut StyleRefinement { self.base.style() } }
-impl ButtonGroupSeparator { pub fn new() -> Self { ButtonGroupSeparator { base: div() } } }
+pub struct ButtonGroupSeparator {
+    base: Div,
+}
+impl Styled for ButtonGroupSeparator {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.base.style()
+    }
+}
+impl ButtonGroupSeparator {
+    pub fn new() -> Self {
+        ButtonGroupSeparator { base: div() }
+    }
+}
 impl RenderOnce for ButtonGroupSeparator {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let mut d = self.base;
         let caller = std::mem::take(d.style());
-        let mut d = d.flex_none().w(px(w::SEPARATOR)).self_stretch().my(px(1.)).bg(color::input());
+        let mut d = d
+            .flex_none()
+            .w(px(w::SEPARATOR))
+            .self_stretch()
+            .my(px(1.))
+            .bg(color::input());
         d.style().refine(&caller);
         d
     }
@@ -174,22 +294,60 @@ impl RenderOnce for ButtonGroupSeparator {
 /// A floating toolbar: the popover's face and edge (`shadow::popover()`), p-1, its items 4 apart
 /// in one row. `overlay` hangs dropdowns off it (absolutely placed, from its top-left corner).
 #[derive(IntoElement)]
-pub struct Toolbar { pop: super::Popover, items: Vec<AnyElement>, over: Vec<AnyElement> }
+pub struct Toolbar {
+    pop: super::Popover,
+    items: Vec<AnyElement>,
+    over: Vec<AnyElement>,
+}
 
 impl Toolbar {
-    pub fn new(id: impl Into<ElementId>) -> Self { Toolbar { pop: super::Popover::new(id), items: vec![], over: vec![] } }
-    pub fn overlay(mut self, e: impl IntoElement) -> Self { self.over.push(e.into_any_element()); self }
-    pub fn overlays(mut self, e: impl IntoIterator<Item = impl IntoElement>) -> Self { self.over.extend(e.into_iter().map(|e| e.into_any_element())); self }
+    pub fn new(id: impl Into<ElementId>) -> Self {
+        Toolbar {
+            pop: super::Popover::new(id),
+            items: vec![],
+            over: vec![],
+        }
+    }
+    pub fn overlay(mut self, e: impl IntoElement) -> Self {
+        self.over.push(e.into_any_element());
+        self
+    }
+    pub fn overlays(mut self, e: impl IntoIterator<Item = impl IntoElement>) -> Self {
+        self.over
+            .extend(e.into_iter().map(|e| e.into_any_element()));
+        self
+    }
 }
-impl ParentElement for Toolbar { fn extend(&mut self, e: impl IntoIterator<Item = AnyElement>) { self.items.extend(e) } }
-impl Styled for Toolbar { fn style(&mut self) -> &mut StyleRefinement { self.pop.style() } }
-impl InteractiveElement for Toolbar { fn interactivity(&mut self) -> &mut Interactivity { self.pop.interactivity() } }
+impl ParentElement for Toolbar {
+    fn extend(&mut self, e: impl IntoIterator<Item = AnyElement>) {
+        self.items.extend(e)
+    }
+}
+impl Styled for Toolbar {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.pop.style()
+    }
+}
+impl InteractiveElement for Toolbar {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.pop.interactivity()
+    }
+}
 impl StatefulInteractiveElement for Toolbar {}
 
 impl RenderOnce for Toolbar {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        self.pop.relative().p(px(TOOLBAR_PAD))
-            .child(div().h(px(TOOLBAR_H - 2. * TOOLBAR_PAD)).flex().items_center().gap(px(TOOLBAR_GAP)).children(self.items))
+        self.pop
+            .relative()
+            .p(px(TOOLBAR_PAD))
+            .child(
+                div()
+                    .h(px(TOOLBAR_H - 2. * TOOLBAR_PAD))
+                    .flex()
+                    .items_center()
+                    .gap(px(TOOLBAR_GAP))
+                    .children(self.items),
+            )
             .children(self.over)
     }
 }
@@ -203,11 +361,26 @@ impl RenderOnce for Toolbar {
 pub fn block_handle(key: u64, glyph: Option<Svg>, w: f32, open: bool) -> Stateful<Div> {
     // design/mockup.html `.hd`: a plus and a grip, 18 px, ink-3, no box; lit only while the menu is open.
     let ink = crate::delu_theme::color(crate::delu_theme::Token::Ink3);
-    let d = div().id(("handle", key)).occlude().flex().items_center().justify_center().w(px(w)).h(px(HANDLE_H)).rounded(px(6.))
-        .when(open, |d| d.bg(crate::delu_theme::color(crate::delu_theme::Token::Paper3)));
+    let d = div()
+        .id(("handle", key))
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(w))
+        .h(px(HANDLE_H))
+        .rounded(px(6.))
+        .when(open, |d| {
+            d.bg(crate::delu_theme::color(crate::delu_theme::Token::Paper3))
+        });
     match glyph {
-        None => d.cursor(CursorStyle::Arrow).child(icon("dl-plus", 18., ink)),
-        Some(_) => d.cursor(CursorStyle::OpenHand).child(icon("dl-plus", 18., ink)).child(icon("grip", 18., ink)),
+        None => d
+            .cursor(CursorStyle::Arrow)
+            .child(icon("dl-plus", 18., ink)),
+        Some(_) => d
+            .cursor(CursorStyle::OpenHand)
+            .child(icon("dl-plus", 18., ink))
+            .child(icon("grip", 18., ink)),
     }
 }
 /// The handle's height and its type glyph's half (the grip's half is the rest of its 42).

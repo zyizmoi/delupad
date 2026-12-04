@@ -57,7 +57,11 @@ pub(crate) fn release(from: Detent, dy: f32, h: f32, content_h: f32) -> Release 
         Detent::Full if far => {
             // Pulled down far enough to leave full height: first drop to content height, and
             // close only if the drag went past that too.
-            if dy > (h - content_h) + content_h * DISMISS_FRACTION { Release::Close } else { Release::Settle(Detent::Content) }
+            if dy > (h - content_h) + content_h * DISMISS_FRACTION {
+                Release::Close
+            } else {
+                Release::Settle(Detent::Content)
+            }
         }
         Detent::Full => Release::Settle(Detent::Full),
         Detent::Content if far => Release::Close,
@@ -79,22 +83,46 @@ pub(crate) enum DragPhase {
 /// An invisible strip that reports vertical drags that start inside it, from a finger (a touch
 /// drag claimed at touch start) or a mouse. `start` remembers where the drag began. `on_drag`
 /// gets the phase and how far down the pointer is from where it began.
-pub(crate) fn drag_strip(start: Rc<Cell<Option<f32>>>, on_drag: Rc<dyn Fn(DragPhase, f32, &mut Window, &mut App)>) -> impl IntoElement {
-    use gpui::{Bounds, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, TouchDragEvent, TouchPhase, canvas};
+pub(crate) fn drag_strip(
+    start: Rc<Cell<Option<f32>>>,
+    on_drag: Rc<dyn Fn(DragPhase, f32, &mut Window, &mut App)>,
+) -> impl IntoElement {
+    use gpui::{
+        Bounds, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, TouchDragEvent,
+        TouchPhase, canvas,
+    };
     canvas(
         |bounds: Bounds<Pixels>, _, _| bounds,
         move |_, bounds, window, _| {
             let (s, f) = (start.clone(), on_drag.clone());
             window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
-                if !phase.bubble() { return }
+                if !phase.bubble() {
+                    return;
+                }
                 match e.phase {
                     TouchPhase::Started if bounds.contains(&e.start_position) => {
                         s.set(Some(f32::from(e.start_position.y)));
                         window.prevent_default();
                         cx.stop_propagation();
                     }
-                    TouchPhase::Moved if s.get().is_some() => { f(DragPhase::Move, f32::from(e.position.y - e.start_position.y), window, cx); cx.stop_propagation(); }
-                    TouchPhase::Ended | TouchPhase::Cancelled if s.get().is_some() => { f(DragPhase::End, f32::from(e.position.y - e.start_position.y), window, cx); s.set(None); }
+                    TouchPhase::Moved if s.get().is_some() => {
+                        f(
+                            DragPhase::Move,
+                            f32::from(e.position.y - e.start_position.y),
+                            window,
+                            cx,
+                        );
+                        cx.stop_propagation();
+                    }
+                    TouchPhase::Ended | TouchPhase::Cancelled if s.get().is_some() => {
+                        f(
+                            DragPhase::End,
+                            f32::from(e.position.y - e.start_position.y),
+                            window,
+                            cx,
+                        );
+                        s.set(None);
+                    }
                     _ => {}
                 }
             });
@@ -139,7 +167,13 @@ pub(crate) struct BottomSheet {
 impl BottomSheet {
     /// An empty sheet that is as tall as its content.
     pub(crate) fn new() -> Self {
-        Self { children: Vec::new(), height: None, drag: 0., safe_bottom: 0., handle: None }
+        Self {
+            children: Vec::new(),
+            height: None,
+            drag: 0.,
+            safe_bottom: 0.,
+            handle: None,
+        }
     }
 
     /// A fixed height (a detent from [`height`]).
@@ -175,7 +209,20 @@ impl ParentElement for BottomSheet {
 
 /// The 36 x 5 grab handle, in a 24 px tall hit strip.
 pub(crate) fn grab_handle() -> gpui::Div {
-    div().w_full().h(px(24.)).flex().justify_center().items_start().pt(px(8.)).child(div().w(px(36.)).h(px(5.)).rounded(px(3.)).bg(delu::color(Token::Rule2)))
+    div()
+        .w_full()
+        .h(px(24.))
+        .flex()
+        .justify_center()
+        .items_start()
+        .pt(px(8.))
+        .child(
+            div()
+                .w(px(36.))
+                .h(px(5.))
+                .rounded(px(3.))
+                .bg(delu::color(Token::Rule2)),
+        )
 }
 
 impl RenderOnce for BottomSheet {
@@ -200,7 +247,11 @@ impl RenderOnce for BottomSheet {
         if let Some(h) = self.height {
             d = d.h(px((h - self.drag.max(0.)).max(0.)));
         }
-        d.child(self.handle.unwrap_or_else(|| grab_handle().into_any_element())).children(self.children)
+        d.child(
+            self.handle
+                .unwrap_or_else(|| grab_handle().into_any_element()),
+        )
+        .children(self.children)
     }
 }
 
@@ -218,21 +269,36 @@ mod tests {
     #[test]
     fn swipe_down_from_content_closes() {
         assert_eq!(release(Detent::Content, 120., 400., 400.), Release::Close);
-        assert_eq!(release(Detent::Content, 30., 400., 400.), Release::Settle(Detent::Content));
+        assert_eq!(
+            release(Detent::Content, 30., 400., 400.),
+            Release::Settle(Detent::Content)
+        );
     }
 
     #[test]
     fn from_full_height_first_drop_to_content_height() {
         // full 797, content 400: a medium pull lands on content height, not closed
-        assert_eq!(release(Detent::Full, 300., 797., 400.), Release::Settle(Detent::Content));
-        assert_eq!(release(Detent::Full, 40., 797., 400.), Release::Settle(Detent::Full));
+        assert_eq!(
+            release(Detent::Full, 300., 797., 400.),
+            Release::Settle(Detent::Content)
+        );
+        assert_eq!(
+            release(Detent::Full, 40., 797., 400.),
+            Release::Settle(Detent::Full)
+        );
         // a long pull past content height closes
         assert_eq!(release(Detent::Full, 600., 797., 400.), Release::Close);
     }
 
     #[test]
     fn pulling_up_takes_full_height() {
-        assert_eq!(release(Detent::Content, -120., 400., 400.), Release::Settle(Detent::Full));
-        assert_eq!(release(Detent::Content, -10., 400., 400.), Release::Settle(Detent::Content));
+        assert_eq!(
+            release(Detent::Content, -120., 400., 400.),
+            Release::Settle(Detent::Full)
+        );
+        assert_eq!(
+            release(Detent::Content, -10., 400., 400.),
+            Release::Settle(Detent::Content)
+        );
     }
 }

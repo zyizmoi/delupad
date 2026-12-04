@@ -150,11 +150,7 @@ pub(crate) fn install_web(on_event: impl Fn() + Clone + 'static) {
     };
     for name in ["focus", "blur"] {
         let cb = on_event.clone();
-        listen(
-            win.as_ref(),
-            name,
-            Closure::<dyn FnMut()>::new(cb),
-        );
+        listen(win.as_ref(), name, Closure::<dyn FnMut()>::new(cb));
     }
     if let Some(doc) = win.document() {
         let cb = on_event.clone();

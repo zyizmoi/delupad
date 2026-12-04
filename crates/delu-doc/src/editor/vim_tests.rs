@@ -13,7 +13,9 @@ fn doc(body: &str) -> (Core, VimState) {
     let mut c = Core::new(parse(&format!("<title>标题</title>{body}")).unwrap());
     for u in c.units().into_iter().filter(|u| u.text) {
         if let Some(i) = c.text_of(u.id).unwrap().text.find('|') {
-            c.text_mut(u.id).unwrap().replace(i..i + 1, &RichText::default());
+            c.text_mut(u.id)
+                .unwrap()
+                .replace(i..i + 1, &RichText::default());
             c.sel = Selection::caret(Pos::new(u.id, i));
             break;
         }
@@ -25,7 +27,10 @@ fn doc(body: &str) -> (Core, VimState) {
 
 /// Paragraphs, one per line; `|` marks the caret.
 fn paras(lines: &[&str]) -> (Core, VimState) {
-    doc(&lines.iter().map(|l| format!("<p>{l}</p>")).collect::<String>())
+    doc(&lines
+        .iter()
+        .map(|l| format!("<p>{l}</p>"))
+        .collect::<String>())
 }
 
 /// Keys as Vim writes them: `<esc>`, `<cr>`, `<bs>`, `<C-r>`, `<space>`; anything else one char each.
@@ -33,14 +38,23 @@ fn paras(lines: &[&str]) -> (Core, VimState) {
 fn keys(c: &mut Core, v: &mut VimState, s: &str) {
     let mut rest = s;
     while let Some(ch) = rest.chars().next() {
-        if ch == '<' && let Some(end) = rest.find('>') && end > 1 {
+        if ch == '<'
+            && let Some(end) = rest.find('>')
+            && end > 1
+        {
             let name = &rest[1..end];
             rest = &rest[end + 1..];
             let k = match name {
                 "esc" => VimKey::named("escape"),
                 "cr" => VimKey::named("enter"),
                 "bs" => VimKey::named("backspace"),
-                "space" => VimKey { key: "space".into(), ch: Some(' '), ctrl: false, shift: false, alt: false },
+                "space" => VimKey {
+                    key: "space".into(),
+                    ch: Some(' '),
+                    ctrl: false,
+                    shift: false,
+                    alt: false,
+                },
                 n if n.starts_with("C-") => VimKey::ctrl_char(n[2..].chars().next().unwrap()),
                 _ => panic!("key <{name}>"),
             };
@@ -71,22 +85,40 @@ fn keys(c: &mut Core, v: &mut VimState, s: &str) {
 
 /// One key, with `j` / `k` done as the view does them (by logical lines here: no layout).
 fn press(c: &mut Core, v: &mut VimState, k: VimKey) {
-    if let Some(VimViewCmd::MoveVertical { count, down, extend }) = v.handle_key(c, k).view_cmd {
+    if let Some(VimViewCmd::MoveVertical {
+        count,
+        down,
+        extend,
+    }) = v.handle_key(c, k).view_cmd
+    {
         let mut p = c.sel.head;
-        for _ in 0..count { p = step_motion(c, p, if down { &Motion::Down } else { &Motion::Up }, false); }
-        if extend { c.sel.head = p } else { c.sel = Selection::caret(p) }
+        for _ in 0..count {
+            p = step_motion(c, p, if down { &Motion::Down } else { &Motion::Up }, false);
+        }
+        if extend {
+            c.sel.head = p
+        } else {
+            c.sel = Selection::caret(p)
+        }
         v.post_vertical_move(c);
     }
 }
 
 fn texts(c: &Core) -> Vec<String> {
-    c.units().into_iter().filter(|u| u.text && u.id != TITLE).map(|u| c.text_of(u.id).unwrap().text.clone()).collect()
+    c.units()
+        .into_iter()
+        .filter(|u| u.text && u.id != TITLE)
+        .map(|u| c.text_of(u.id).unwrap().text.clone())
+        .collect()
 }
 
 /// The caret's block text with `|` where the caret is.
 fn at(c: &Core) -> String {
     let h = c.sel.head;
-    let t = c.text_of(h.block).map(|t| t.text.clone()).unwrap_or_default();
+    let t = c
+        .text_of(h.block)
+        .map(|t| t.text.clone())
+        .unwrap_or_default();
     format!("{}|{}", &t[..h.offset], &t[h.offset..])
 }
 
@@ -94,7 +126,9 @@ fn at(c: &Core) -> String {
 fn undo_steps(c: &Core) -> usize {
     let mut c = c.clone();
     let mut n = 0;
-    while c.undo() { n += 1; }
+    while c.undo() {
+        n += 1;
+    }
     n
 }
 
@@ -264,7 +298,11 @@ fn find_and_till_with_repeat() {
     let (c, _) = run(&["a,b,c,|d"], "F,");
     assert_eq!(at(&c), "a,b,c|,d");
     let (c, _) = run(&["|a,b,c,d"], "t,");
-    assert_eq!(at(&c), "|a,b,c,d", "t on the character before the target stays");
+    assert_eq!(
+        at(&c),
+        "|a,b,c,d",
+        "t on the character before the target stays"
+    );
     let (c, _) = run(&["|ab,c,d"], "t,");
     assert_eq!(at(&c), "a|b,c,d");
     // `;` after `t` goes to before the next match, not stuck before this one (cpo without `;`).
@@ -305,7 +343,10 @@ fn d_with_motions() {
     assert_eq!(texts(&run(&["ab|c"], "dl").0), ["ab"]);
     assert_eq!(texts(&run(&["ab|c"], "dh").0), ["ac"]);
     // `dw` on a line's last word keeps the line break (Vim's special case).
-    assert_eq!(texts(&run(&["one tw|o", "next"], "dw").0), ["one tw", "next"]);
+    assert_eq!(
+        texts(&run(&["one tw|o", "next"], "dw").0),
+        ["one tw", "next"]
+    );
     assert_eq!(texts(&run(&["one |two", "next"], "dw").0), ["one ", "next"]);
     assert_eq!(texts(&run(&["中文|English mix"], "dw").0), ["中文mix"]);
     // A motion that fails deletes nothing.
@@ -326,7 +367,11 @@ fn linewise_operators_dd_yy_cc_and_counts() {
     let (c, _) = run(&["o|ne", "two", "three"], "d2d");
     assert_eq!(texts(&c), ["three"]);
     let (c, _) = run(&["o|ne", "two"], "5dd");
-    assert_eq!(texts(&c), [""], "more lines than there are: all of them, the page keeps one empty line");
+    assert_eq!(
+        texts(&c),
+        [""],
+        "more lines than there are: all of them, the page keeps one empty line"
+    );
     let (c, _) = run(&["o|ne", "two", "three"], "dj");
     assert_eq!(texts(&c), ["three"]);
     let (c, _) = run(&["one", "two", "thr|ee"], "dk");
@@ -343,12 +388,19 @@ fn linewise_operators_dd_yy_cc_and_counts() {
     assert_eq!(at(&c), "t|wo");
     assert!(v.register.linewise);
     let (c, v) = run(&["one", "t|wo"], "yk");
-    assert_eq!(c.sel.head.block, c.units()[1].id, "yk goes to the upper line");
+    assert_eq!(
+        c.sel.head.block,
+        c.units()[1].id,
+        "yk goes to the upper line"
+    );
     assert_eq!(v.register.text, "one\ntwo");
     // cc keeps the block (its kind) and leaves Insert on the empty line.
     let (mut c, mut v) = doc("<h2>he|ading</h2>");
     keys(&mut c, &mut v, "ccnew<esc>");
-    assert!(matches!(c.block(c.sel.head.block).unwrap().kind, BlockKind::Heading { level: 2, .. }));
+    assert!(matches!(
+        c.block(c.sel.head.block).unwrap().kind,
+        BlockKind::Heading { level: 2, .. }
+    ));
     assert_eq!(texts(&c), ["new"]);
     let (c, v) = run(&["o|ne", "two", "three"], "2ccx<esc>");
     assert_eq!(texts(&c), ["x", "three"]);
@@ -368,7 +420,11 @@ fn dd_in_a_code_block_takes_one_line_and_goes_to_its_first_non_blank() {
     assert_eq!(at(&c), "fn a() {\n    |let y = 2;\n}");
     keys(&mut c, &mut v, "p");
     assert_eq!(texts(&c), ["fn a() {\n    let y = 2;\n    let x = 1;\n}"]);
-    assert_eq!(at(&c), "fn a() {\n    let y = 2;\n    |let x = 1;\n}", "p of a line: the caret on its first non-blank");
+    assert_eq!(
+        at(&c),
+        "fn a() {\n    let y = 2;\n    |let x = 1;\n}",
+        "p of a line: the caret on its first non-blank"
+    );
     keys(&mut c, &mut v, "2dd");
     assert_eq!(texts(&c), ["fn a() {\n    let y = 2;"]);
 }
@@ -394,7 +450,10 @@ fn y_and_p_charwise_keep_formatting_and_objects() {
     keys(&mut c, &mut v, "yiw$p");
     let t = c.text_of(c.sel.head.block).unwrap().clone();
     assert_eq!(t.text, "bold plainbold");
-    assert!(t.marks_at(t.len() - 1).bold, "the pasted word is bold as it was");
+    assert!(
+        t.marks_at(t.len() - 1).bold,
+        "the pasted word is bold as it was"
+    );
     // x / p swaps two characters (xp), the caret on the pasted one.
     let (c, _) = run(&["|ab"], "xp");
     assert_eq!(at(&c), "b|a");
@@ -403,7 +462,10 @@ fn y_and_p_charwise_keep_formatting_and_objects() {
     keys(&mut c, &mut v, "xP");
     let t = c.text_of(c.sel.head.block).unwrap();
     assert_eq!(t.text, "\u{fffc}x");
-    assert!(t.spans().any(|(_, m)| m.inline.is_some()), "still an equation");
+    assert!(
+        t.spans().any(|(_, m)| m.inline.is_some()),
+        "still an equation"
+    );
     // P puts before the caret; the caret on the last pasted character.
     let (c, _) = run(&["|ab cd"], "yw$P");
     assert_eq!(at(&c), "ab cab| d");
@@ -421,7 +483,10 @@ fn p_counts_and_linewise_places() {
     // A heading yanked with yy comes back as a heading.
     let (mut c, mut v) = doc("<h1>|Head</h1><p>x</p>");
     keys(&mut c, &mut v, "yyjp");
-    assert!(matches!(c.block(c.units()[3].id).unwrap().kind, BlockKind::Heading { level: 1, .. }));
+    assert!(matches!(
+        c.block(c.units()[3].id).unwrap().kind,
+        BlockKind::Heading { level: 1, .. }
+    ));
     // Linewise in the title: the line goes below it, never into it as a line break.
     let (mut c, mut v) = paras(&["|one", "two"]);
     keys(&mut c, &mut v, "yygg");
@@ -442,7 +507,11 @@ fn x_and_capital_x() {
     assert_eq!(at(&c), "a|c");
     assert_eq!(v.register.text, "b");
     let (c, _) = run(&["a|bc"], "5x");
-    assert_eq!(at(&c), "|a", "x stops at the line's end, the caret back on a character");
+    assert_eq!(
+        at(&c),
+        "|a",
+        "x stops at the line's end, the caret back on a character"
+    );
     let (c, _) = run(&["ab|c"], "X");
     assert_eq!(at(&c), "a|c");
     let (c, _) = run(&["ab|c"], "5X");
@@ -533,7 +602,8 @@ fn replace_toggle_case_and_join() {
 
 #[test]
 fn j_does_not_pull_the_next_table_cell_in() {
-    let (mut c, mut v) = doc("<table><tbody><tr><td><p>|a</p></td><td><p>b</p></td></tr></tbody></table><p>x</p>");
+    let (mut c, mut v) =
+        doc("<table><tbody><tr><td><p>|a</p></td><td><p>b</p></td></tr></tbody></table><p>x</p>");
     keys(&mut c, &mut v, "J");
     assert_eq!(texts(&c), ["a", "b", "x"]);
     assert_eq!(undo_steps(&c), 0);
@@ -545,11 +615,23 @@ fn j_does_not_pull_the_next_table_cell_in() {
 fn word_objects() {
     assert_eq!(texts(&run(&["one t|wo three"], "diw").0), ["one  three"]);
     assert_eq!(texts(&run(&["one t|wo three"], "daw").0), ["one three"]);
-    assert_eq!(texts(&run(&["one t|wo"], "daw").0), ["one"], "no space after: the one before goes");
-    assert_eq!(texts(&run(&["one|  two"], "daw").0), ["one"], "on blanks: the blanks and the next word");
+    assert_eq!(
+        texts(&run(&["one t|wo"], "daw").0),
+        ["one"],
+        "no space after: the one before goes"
+    );
+    assert_eq!(
+        texts(&run(&["one|  two"], "daw").0),
+        ["one"],
+        "on blanks: the blanks and the next word"
+    );
     assert_eq!(texts(&run(&["one|  two"], "diw").0), ["onetwo"]);
     assert_eq!(texts(&run(&["a.b|.c d"], "diW").0), [" d"]);
-    assert_eq!(texts(&run(&["中文|English"], "diw").0), [""], "letters and Han characters are one word");
+    assert_eq!(
+        texts(&run(&["中文|English"], "diw").0),
+        [""],
+        "letters and Han characters are one word"
+    );
     assert_eq!(texts(&run(&["你好，世|界。"], "diw").0), ["你好，。"]);
     assert_eq!(texts(&run(&["a 👍|🏽 b"], "diw").0), ["a  b"]);
 }
@@ -558,12 +640,32 @@ fn word_objects() {
 fn quote_objects() {
     assert_eq!(texts(&run(&[r#"say("he|llo")"#], "di\"").0), [r#"say("")"#]);
     assert_eq!(texts(&run(&[r#"say("he|llo")"#], "da\"").0), ["say()"]);
-    assert_eq!(texts(&run(&[r#"x = "a|b" + y"#], "da\"").0), ["x = + y"], "a\" takes the blanks after it");
-    assert_eq!(texts(&run(&["it's 'qu|oted' ok"], "di'").0), ["it's '' ok"], "quote pairs count from the line's start (Vim)");
+    assert_eq!(
+        texts(&run(&[r#"x = "a|b" + y"#], "da\"").0),
+        ["x = + y"],
+        "a\" takes the blanks after it"
+    );
+    assert_eq!(
+        texts(&run(&["it's 'qu|oted' ok"], "di'").0),
+        ["it's '' ok"],
+        "quote pairs count from the line's start (Vim)"
+    );
     assert_eq!(texts(&run(&["a `co|de` b"], "di`").0), ["a `` b"]);
-    assert_eq!(texts(&run(&[r#"|x "first" y"#], "di\"").0), [r#"x "" y"#], "before the quotes: the first pair after the caret");
-    assert_eq!(texts(&run(&[r#"s = "a\"|b" c"#], "di\"").0), [r#"s = "" c"#], "an escaped quote is not a quote");
-    assert_eq!(texts(&run(&["“中|文”"], "di\"").0), ["“中文”"], "curly quotes are not \"");
+    assert_eq!(
+        texts(&run(&[r#"|x "first" y"#], "di\"").0),
+        [r#"x "" y"#],
+        "before the quotes: the first pair after the caret"
+    );
+    assert_eq!(
+        texts(&run(&[r#"s = "a\"|b" c"#], "di\"").0),
+        [r#"s = "" c"#],
+        "an escaped quote is not a quote"
+    );
+    assert_eq!(
+        texts(&run(&["“中|文”"], "di\"").0),
+        ["“中文”"],
+        "curly quotes are not \""
+    );
 }
 
 #[test]
@@ -577,8 +679,16 @@ fn bracket_objects() {
     assert_eq!(texts(&run(&["{a|b}"], "di{").0), ["{}"]);
     assert_eq!(texts(&run(&["{a|b}"], "diB").0), ["{}"]);
     assert_eq!(texts(&run(&["&lt;a|b&gt;"], "di<").0), ["<>"]);
-    assert_eq!(texts(&run(&["|(ab)"], "di(").0), ["()"], "on the bracket itself");
-    assert_eq!(texts(&run(&["ab|c (d)"], "di(").0), ["abc (d)"], "not inside: nothing");
+    assert_eq!(
+        texts(&run(&["|(ab)"], "di(").0),
+        ["()"],
+        "on the bracket itself"
+    );
+    assert_eq!(
+        texts(&run(&["ab|c (d)"], "di(").0),
+        ["abc (d)"],
+        "not inside: nothing"
+    );
     assert_eq!(texts(&run(&["（中|文）"], "di(").0), ["（中文）"]);
 }
 
@@ -589,7 +699,11 @@ fn bracket_objects_span_lines_in_code() {
     l|et y = 2;
 }</code></pre>"#);
     keys(&mut c, &mut v, "di{");
-    assert_eq!(texts(&c), ["fn a() {\n}"], "i{{ over whole lines leaves the braces on their lines");
+    assert_eq!(
+        texts(&c),
+        ["fn a() {\n}"],
+        "i{{ over whole lines leaves the braces on their lines"
+    );
     keys(&mut c, &mut v, "u");
     keys(&mut c, &mut v, "da{");
     assert_eq!(texts(&c), ["fn a() "]);
@@ -693,10 +807,24 @@ fn insert_entries() {
     let (mut c, mut v) = doc("<ul><li>a|</li></ul>");
     keys(&mut c, &mut v, "ob<esc>Oc<esc>");
     assert_eq!(texts(&c), ["a", "c", "b"]);
-    assert!(c.doc.blocks.iter().all(|b| matches!(b.kind, BlockKind::Bullet)), "{:?}", c.doc.blocks);
+    assert!(
+        c.doc
+            .blocks
+            .iter()
+            .all(|b| matches!(b.kind, BlockKind::Bullet)),
+        "{:?}",
+        c.doc.blocks
+    );
     let (mut c, mut v) = doc("<ul><li>|</li></ul>");
     keys(&mut c, &mut v, "ob<esc>");
-    assert!(c.doc.blocks.iter().all(|b| matches!(b.kind, BlockKind::Bullet)), "{:?}", c.doc.blocks);
+    assert!(
+        c.doc
+            .blocks
+            .iter()
+            .all(|b| matches!(b.kind, BlockKind::Bullet)),
+        "{:?}",
+        c.doc.blocks
+    );
     // Esc steps back onto the last typed character, never off the line's start.
     assert_eq!(at(&run(&["|"], "i<esc>").0), "|");
     assert_eq!(at(&run(&["ab|"], "A<esc>").0), "a|b");
@@ -709,7 +837,26 @@ fn insert_entries() {
 
 #[test]
 fn one_change_is_one_undo_step() {
-    for k in ["x", "dd", "dw", "D", "J", "p", "P", "~", "rX", "2dd", "o<esc>", "O<esc>", "ccnew<esc>", "cwnew<esc>", "Anew<esc>", ">>", "Vd", "vlc!<esc>"] {
+    for k in [
+        "x",
+        "dd",
+        "dw",
+        "D",
+        "J",
+        "p",
+        "P",
+        "~",
+        "rX",
+        "2dd",
+        "o<esc>",
+        "O<esc>",
+        "ccnew<esc>",
+        "cwnew<esc>",
+        "Anew<esc>",
+        ">>",
+        "Vd",
+        "vlc!<esc>",
+    ] {
         let (mut c, mut v) = paras(&["|one two", "three", "four"]);
         keys(&mut c, &mut v, "yl");
         let before = c.doc.clone();
@@ -717,7 +864,11 @@ fn one_change_is_one_undo_step() {
         let steps = undo_steps(&c);
         assert!(steps <= 1, "{k}: {steps} undo steps");
         keys(&mut c, &mut v, "u");
-        assert_eq!(texts(&Core::new(before.clone())), texts(&c), "{k}: u takes it back whole");
+        assert_eq!(
+            texts(&Core::new(before.clone())),
+            texts(&c),
+            "{k}: u takes it back whole"
+        );
         if steps == 1 {
             keys(&mut c, &mut v, "<C-r>");
             assert_ne!(c.doc, before, "{k}: ⌃R does it again");
@@ -759,7 +910,14 @@ fn dot_repeats_the_last_change() {
     // What the editor makes of what was typed comes again too (`- ` a list item).
     let (c, _) = run(&["|a", "b"], "I- <esc>j.");
     assert_eq!(texts(&c), ["a", "b"]);
-    assert!(c.doc.blocks.iter().all(|b| matches!(b.kind, BlockKind::Bullet)), "{:?}", c.doc.blocks);
+    assert!(
+        c.doc
+            .blocks
+            .iter()
+            .all(|b| matches!(b.kind, BlockKind::Bullet)),
+        "{:?}",
+        c.doc.blocks
+    );
     // Visual: the same amount of text again.
     assert_eq!(texts(&run(&["|abcdef"], "vld.").0), ["ef"]);
     assert_eq!(texts(&run(&["|a", "b", "c", "d", "e"], "Vjd.").0), ["e"]);
@@ -772,7 +930,10 @@ fn dot_repeats_the_last_change() {
     assert_eq!(texts(&run(&["|abc"], "xu.").0), ["bc"]);
     // `.` leaves nothing pending behind it.
     let (_, v) = run(&["|abcdef"], "vld.");
-    assert_eq!((v.pending_op, v.count, v.pending_prefix), (None, None, None));
+    assert_eq!(
+        (v.pending_op, v.count, v.pending_prefix),
+        (None, None, None)
+    );
 }
 
 #[test]
@@ -834,12 +995,18 @@ fn title_lines() {
     let (mut c, mut v) = paras(&["one"]);
     c.sel = Selection::caret(Pos::new(TITLE, 0));
     keys(&mut c, &mut v, "dd");
-    assert_eq!(c.doc.title.text, "", "dd in the title empties it, the title stays");
+    assert_eq!(
+        c.doc.title.text, "",
+        "dd in the title empties it, the title stays"
+    );
     keys(&mut c, &mut v, "u");
     assert_eq!(c.doc.title.text, "标题");
     c.sel = Selection::caret(Pos::new(TITLE, 0));
     keys(&mut c, &mut v, "J");
-    assert_eq!(c.doc.title.text, "标题", "the body is not joined into the title");
+    assert_eq!(
+        c.doc.title.text, "标题",
+        "the body is not joined into the title"
+    );
     keys(&mut c, &mut v, "x");
     assert_eq!(c.doc.title.text, "题");
     let (mut c, mut v) = paras(&["one"]);
@@ -852,11 +1019,20 @@ fn title_lines() {
 fn quotes_callouts_and_columns_keep_their_shape() {
     let (mut c, mut v) = doc("<blockquote><p>a</p><p>|b</p></blockquote><p>z</p>");
     keys(&mut c, &mut v, "dd");
-    assert!(matches!(c.doc.blocks[0].kind, BlockKind::Quote) || c.doc.blocks[0].children.iter().any(|b| b.text.text == "a"));
+    assert!(
+        matches!(c.doc.blocks[0].kind, BlockKind::Quote)
+            || c.doc.blocks[0].children.iter().any(|b| b.text.text == "a")
+    );
     assert_eq!(texts(&c), ["a", "z"]);
-    let (mut c, mut v) = doc("<grid><column width-ratio=\"0.5\"><p>|l</p></column><column width-ratio=\"0.5\"><p>r</p></column></grid>");
+    let (mut c, mut v) = doc(
+        "<grid><column width-ratio=\"0.5\"><p>|l</p></column><column width-ratio=\"0.5\"><p>r</p></column></grid>",
+    );
     keys(&mut c, &mut v, "dd");
-    assert!(super::super::fuzz_tests::check(&c).is_ok(), "{:?}", super::super::fuzz_tests::check(&c));
+    assert!(
+        super::super::fuzz_tests::check(&c).is_ok(),
+        "{:?}",
+        super::super::fuzz_tests::check(&c)
+    );
     keys(&mut c, &mut v, "u");
     assert_eq!(texts(&c), ["l", "r"]);
     let (mut c, mut v) = doc("<callout emoji=\"💡\"><p>|tip</p></callout><p>z</p>");
@@ -867,11 +1043,24 @@ fn quotes_callouts_and_columns_keep_their_shape() {
 #[test]
 fn table_cells() {
     let body = "<table><tbody><tr><td><p>|a1</p></td><td><p>b</p></td></tr><tr><td><p>c</p></td><td><p>d</p></td></tr></tbody></table><p>after</p>";
-    for k in ["dd", "x", "yyp", "J", "o<esc>", "O<esc>", "dG", "dgg", "d}", "D", "ccz<esc>", "3x", "VGd", "vGd", ">>", "<<", "Vjd", "dj"] {
+    for k in [
+        "dd", "x", "yyp", "J", "o<esc>", "O<esc>", "dG", "dgg", "d}", "D", "ccz<esc>", "3x", "VGd",
+        "vGd", ">>", "<<", "Vjd", "dj",
+    ] {
         let (mut c, mut v) = doc(body);
         keys(&mut c, &mut v, k);
-        assert!(super::super::fuzz_tests::check(&c).is_ok(), "{k}: {:?}", super::super::fuzz_tests::check(&c));
-        assert!(c.doc.blocks.iter().any(|b| matches!(b.kind, BlockKind::Table(_))), "{k}: the table is still there");
+        assert!(
+            super::super::fuzz_tests::check(&c).is_ok(),
+            "{k}: {:?}",
+            super::super::fuzz_tests::check(&c)
+        );
+        assert!(
+            c.doc
+                .blocks
+                .iter()
+                .any(|b| matches!(b.kind, BlockKind::Table(_))),
+            "{k}: the table is still there"
+        );
         while c.undo() {}
         assert_eq!(texts(&c), ["a1", "b", "c", "d", "after"], "{k}");
     }
@@ -891,7 +1080,11 @@ fn atomic_blocks() {
     keys(&mut c, &mut v, "u");
     c.sel = Selection::caret(Pos::new(hr, 0));
     keys(&mut c, &mut v, "ddp");
-    assert!(matches!(c.doc.blocks[2].kind, BlockKind::Divider), "{:?}", c.doc.blocks);
+    assert!(
+        matches!(c.doc.blocks[2].kind, BlockKind::Divider),
+        "{:?}",
+        c.doc.blocks
+    );
     c.sel = Selection::caret(Pos::new(c.doc.blocks[2].id, 0));
     for k in ["w", "b", "e", "$", "0", "~", "r", "J", "iw", "A", "D"] {
         let mut v2 = v.clone();
@@ -912,25 +1105,40 @@ fn w_skips_lines_of_blanks_and_motions_stay_on_characters() {
 #[test]
 fn cw_on_a_words_last_character_changes_only_it() {
     assert_eq!(texts(&run(&["on|e two"], "cwX<esc>").0), ["onX two"]);
-    assert_eq!(texts(&run(&["on|e two three"], "c2wX<esc>").0), ["onX three"]);
+    assert_eq!(
+        texts(&run(&["on|e two three"], "c2wX<esc>").0),
+        ["onX three"]
+    );
     assert_eq!(texts(&run(&["|a.b"], "cWX<esc>").0), ["X"]);
 }
 
 #[test]
 fn exclusive_motions_ending_at_a_line_start() {
     // `d}` from a line's start: those lines, the blank line stays.
-    assert_eq!(texts(&run(&["|one", "two", "", "three"], "d}").0), ["", "three"]);
+    assert_eq!(
+        texts(&run(&["|one", "two", "", "three"], "d}").0),
+        ["", "three"]
+    );
     // From inside a line: up to the end of the line before the blank one.
-    assert_eq!(texts(&run(&["o|ne", "two", "", "three"], "d}").0), ["o", "", "three"]);
+    assert_eq!(
+        texts(&run(&["o|ne", "two", "", "three"], "d}").0),
+        ["o", "", "three"]
+    );
     // `dw` on an empty line takes the line (the heading below keeps its kind).
     let (mut c, mut v) = doc("<p>|</p><h1>Head</h1>");
     keys(&mut c, &mut v, "dw");
     assert_eq!(texts(&c), ["Head"]);
     assert!(matches!(c.doc.blocks[0].kind, BlockKind::Heading { .. }));
     // `d{` from a line's start: the blank line and the lines between.
-    assert_eq!(texts(&run(&["one", "", "two", "|three"], "d{").0), ["one", "three"]);
+    assert_eq!(
+        texts(&run(&["one", "", "two", "|three"], "d{").0),
+        ["one", "three"]
+    );
     // `db` at a line's start: the word above up to its line's end, the line break kept (as Vim).
-    assert_eq!(texts(&run(&["one two", "|three"], "db").0), ["one ", "three"]);
+    assert_eq!(
+        texts(&run(&["one two", "|three"], "db").0),
+        ["one ", "three"]
+    );
 }
 
 #[test]
@@ -952,7 +1160,11 @@ fn visual_and_operators_stay_inside_a_table() {
     let (mut c, mut v) = doc(body);
     keys(&mut c, &mut v, "vG");
     assert!(super::super::fuzz_tests::check(&c).is_ok());
-    assert_eq!(c.sel.head.block, c.units()[2].id, "the selection stops at its cell's edge, as a mouse selection does");
+    assert_eq!(
+        c.sel.head.block,
+        c.units()[2].id,
+        "the selection stops at its cell's edge, as a mouse selection does"
+    );
     keys(&mut c, &mut v, "<esc>vgg");
     assert!(super::super::fuzz_tests::check(&c).is_ok());
     assert_eq!(c.sel.head.block, c.units()[2].id);
@@ -961,9 +1173,13 @@ fn visual_and_operators_stay_inside_a_table() {
     let after = c.units()[4].id;
     c.sel.head = Pos::new(after, 0);
     v.post_vertical_move(&mut c);
-    assert!(super::super::fuzz_tests::check(&c).is_ok(), "j out of the table keeps the selection in it");
+    assert!(
+        super::super::fuzz_tests::check(&c).is_ok(),
+        "j out of the table keeps the selection in it"
+    );
     // From outside, a selection never ends in a table's cell.
-    let (mut c, mut v) = doc("<p>|before</p><table><tbody><tr><td><p>a</p></td></tr></tbody></table><p>after</p>");
+    let (mut c, mut v) =
+        doc("<p>|before</p><table><tbody><tr><td><p>a</p></td></tr></tbody></table><p>after</p>");
     keys(&mut c, &mut v, "vj");
     assert!(super::super::fuzz_tests::check(&c).is_ok());
     keys(&mut c, &mut v, "d");
@@ -978,7 +1194,10 @@ fn ddp_swaps_lines_and_yy_in_code_pastes_into_text() {
 y = 2</code></pre><p>p</p>"#);
     keys(&mut c, &mut v, "yyGp");
     assert_eq!(texts(&c), ["x = 1\ny = 2", "p", "x = 1"]);
-    assert!(matches!(c.block(c.units()[3].id).unwrap().kind, BlockKind::Text));
+    assert!(matches!(
+        c.block(c.units()[3].id).unwrap().kind,
+        BlockKind::Text
+    ));
 }
 
 #[test]

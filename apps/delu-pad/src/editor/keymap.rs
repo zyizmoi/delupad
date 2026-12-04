@@ -208,5 +208,9 @@ pub fn bind_keys(cx: &mut App) {
     ]);
     // PC clipboard keys (Ctrl+Insert after `shortcuts::pc_binding`).
     #[cfg(not(target_os = "macos"))]
-    cx.bind_keys([KeyBinding::new("shift-delete", Cut, c), KeyBinding::new("cmd-insert", Copy, c), KeyBinding::new("shift-insert", Paste, c)]);
+    cx.bind_keys([
+        KeyBinding::new("shift-delete", Cut, c),
+        KeyBinding::new("cmd-insert", Copy, c),
+        KeyBinding::new("shift-insert", Paste, c),
+    ]);
 }

@@ -5,7 +5,10 @@
 use std::rc::Rc;
 
 use delu_annot::Kind;
-use gpui::{AnyElement, App, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px};
+use gpui::{
+    AnyElement, App, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
+    Styled, Window, div, px,
+};
 
 use crate::delu_reader::kinds;
 use crate::delu_theme::{self as delu, Token};
@@ -68,25 +71,47 @@ fn tile(item: &GutterItem) -> AnyElement {
         // design: `.dev .kg.k-you { background: var(--hl-mark) }`
         GlyphKind::Own => (delu::color(Token::HlMark), delu::color(Token::HlInk), None),
     };
-    let mut d = div().size(px(TILE)).rounded(px(6.)).bg(bg).flex().items_center().justify_center();
+    let mut d = div()
+        .size(px(TILE))
+        .rounded(px(6.))
+        .bg(bg)
+        .flex()
+        .items_center()
+        .justify_center();
     if item.selected {
         d = d.border_2().border_color(line);
     }
     match glyph {
-        Some(g) => d.child(crate::design::icon(g, 16., line)).into_any_element(),
+        Some(g) => d
+            .child(crate::design::icon(g, 16., line))
+            .into_any_element(),
         None => d.into_any_element(),
     }
 }
 
 /// The gutter: a column `width` wide whose glyphs sit at their blocks' tops. `on_pick` gets the id of the tapped one.
-pub(crate) fn glyph_gutter(items: &[GutterItem], width: f32, on_pick: Rc<dyn Fn(&str, &mut Window, &mut App)>) -> impl IntoElement {
+pub(crate) fn glyph_gutter(
+    items: &[GutterItem],
+    width: f32,
+    on_pick: Rc<dyn Fn(&str, &mut Window, &mut App)>,
+) -> impl IntoElement {
     let ys = stack(&items.iter().map(|i| i.y).collect::<Vec<_>>());
     let mut col = div().relative().flex_none().w(px(width)).h_full();
     for (n, (item, y)) in items.iter().zip(ys).enumerate() {
         let (id, p) = (item.id.clone(), on_pick.clone());
         // the 48 px hit area is centred on the 26 px tile and may stick out of the gutter
         col = col.child(
-            div().id(("glyph", n)).absolute().top(px(y - (HIT - TILE) / 2.)).left(px((width - HIT) / 2.)).w(px(HIT)).h(px(HIT)).flex().items_center().justify_center().cursor_pointer()
+            div()
+                .id(("glyph", n))
+                .absolute()
+                .top(px(y - (HIT - TILE) / 2.))
+                .left(px((width - HIT) / 2.))
+                .w(px(HIT))
+                .h(px(HIT))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
                 .on_click(move |_, window, cx| p(&id, window, cx))
                 .child(tile(item)),
         );

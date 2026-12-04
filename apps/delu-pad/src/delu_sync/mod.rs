@@ -19,12 +19,12 @@ mod engine;
 mod native;
 #[cfg(not(target_family = "wasm"))]
 mod scan;
+#[cfg(target_family = "wasm")]
+mod stub;
 #[cfg(not(target_family = "wasm"))]
 mod ui;
 #[cfg(not(target_family = "wasm"))]
 mod watch;
-#[cfg(target_family = "wasm")]
-mod stub;
 
 use model::{Item, Status};
 

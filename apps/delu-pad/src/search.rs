@@ -4,9 +4,9 @@
 //! times. The design's `Dialog` shell, calm row fills, monochrome page glyphs.
 
 use crate::app::Workspace;
+use crate::design::{Button, ButtonSize};
 use crate::settings::display_title;
 use crate::store::Entry;
-use crate::design::{Button, ButtonSize};
 use crate::theme::{self, Theme};
 use crate::ui::{ROW_RADIUS, TipExt, TipSide, format_visit, icon, ui_runs, ui_text};
 use gpui::{prelude::FluentBuilder, *};
@@ -40,7 +40,8 @@ pub(crate) fn find_ci(hay: &str, needle_lower: &str) -> Option<Range<usize>> {
 fn find_folded(hay: &str, lower: &str, needle_lower: &str) -> Option<Range<usize>> {
     if lower.len() == hay.len() {
         let i = lower.find(needle_lower)?;
-        (hay.is_char_boundary(i) && hay.is_char_boundary(i + needle_lower.len())).then(|| i..i + needle_lower.len())
+        (hay.is_char_boundary(i) && hay.is_char_boundary(i + needle_lower.len()))
+            .then(|| i..i + needle_lower.len())
     } else {
         let i = hay.find(needle_lower)?;
         Some(i..i + needle_lower.len())
@@ -61,20 +62,30 @@ pub(crate) struct SearchOptions {
 /// A letter, digit or `_` that 全词匹配 won't cut through. CJK ideographs,
 /// kana and Hangul are written without spaces, so each stands alone.
 fn wordy(c: char) -> bool {
-    (c.is_alphanumeric() || c == '_') && !matches!(c as u32, 0x3040..=0x30ff | 0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xac00..=0xd7a3 | 0xf900..=0xfaff | 0x20000..=0x2fa1f)
+    (c.is_alphanumeric() || c == '_')
+        && !matches!(c as u32, 0x3040..=0x30ff | 0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xac00..=0xd7a3 | 0xf900..=0xfaff | 0x20000..=0x2fa1f)
 }
 
 /// `m` (a match of `q`) is a whole word of `hay`: a word character at
 /// either end of `q` doesn't continue into one outside.
 fn whole(hay: &str, m: &Range<usize>, q: &str) -> bool {
-    let joins = |inner: Option<char>, outer: Option<char>| inner.is_some_and(wordy) && outer.is_some_and(wordy);
-    !joins(q.chars().next(), hay[..m.start].chars().next_back()) && !joins(q.chars().next_back(), hay[m.end..].chars().next())
+    let joins = |inner: Option<char>, outer: Option<char>| {
+        inner.is_some_and(wordy) && outer.is_some_and(wordy)
+    };
+    !joins(q.chars().next(), hay[..m.start].chars().next_back())
+        && !joins(q.chars().next_back(), hay[m.end..].chars().next())
 }
 
 /// The first match of `q` in `hay` at or after `from`, under `o`, in `hay`'s
 /// byte offsets. `lower` is `hay.to_lowercase()` (unused with `o.case`); `q`
 /// is lowercase unless `o.case`.
-fn find_opt(hay: &str, lower: &str, q: &str, o: SearchOptions, mut from: usize) -> Option<Range<usize>> {
+fn find_opt(
+    hay: &str,
+    lower: &str,
+    q: &str,
+    o: SearchOptions,
+    mut from: usize,
+) -> Option<Range<usize>> {
     if q.is_empty() {
         return None;
     }
@@ -96,7 +107,11 @@ fn find_opt(hay: &str, lower: &str, q: &str, o: SearchOptions, mut from: usize) 
 
 /// Every match of `q` in `hay`.
 fn find_all(hay: &str, q: &str, o: SearchOptions) -> Vec<Range<usize>> {
-    let lower = if o.case { String::new() } else { hay.to_lowercase() };
+    let lower = if o.case {
+        String::new()
+    } else {
+        hay.to_lowercase()
+    };
     let mut out = vec![];
     let mut at = 0;
     while let Some(m) = find_opt(hay, &lower, q, o, at) {
@@ -108,15 +123,33 @@ fn find_all(hay: &str, q: &str, o: SearchOptions) -> Vec<Range<usize>> {
 
 /// Body text from the block holding the first match, with about 16
 /// characters of context before it and the following blocks after it.
-pub(crate) fn snippet(body: &str, q: &str, o: SearchOptions) -> Option<(String, Vec<Range<usize>>)> {
+pub(crate) fn snippet(
+    body: &str,
+    q: &str,
+    o: SearchOptions,
+) -> Option<(String, Vec<Range<usize>>)> {
     if q.is_empty() || o.title_only {
         return None;
     }
-    snippet_folded(body, &if o.case { String::new() } else { body.to_lowercase() }, q, o)
+    snippet_folded(
+        body,
+        &if o.case {
+            String::new()
+        } else {
+            body.to_lowercase()
+        },
+        q,
+        o,
+    )
 }
 
 /// [`snippet`] with `body.to_lowercase()` already at hand.
-fn snippet_folded(body: &str, lower: &str, q: &str, o: SearchOptions) -> Option<(String, Vec<Range<usize>>)> {
+fn snippet_folded(
+    body: &str,
+    lower: &str,
+    q: &str,
+    o: SearchOptions,
+) -> Option<(String, Vec<Range<usize>>)> {
     let text = snippet_text(body, lower, q, o)?;
     let hits = find_all(&text, q, o);
     Some((text, hits))
@@ -130,10 +163,18 @@ fn snippet_text(body: &str, lower: &str, q: &str, o: SearchOptions) -> Option<St
     let m = find_opt(body, lower, q, o, 0)?;
     let line_start = body[..m.start].rfind('\n').map(|i| i + 1).unwrap_or(0);
     let before: Vec<(usize, char)> = body[line_start..m.start].char_indices().collect();
-    let cut = if before.len() > 16 { line_start + before[before.len() - 16].0 } else { line_start };
+    let cut = if before.len() > 16 {
+        line_start + before[before.len() - 16].0
+    } else {
+        line_start
+    };
     let mut text = String::from(if cut > line_start { "…" } else { "" });
     let mut chars = 0;
-    for line in body[cut..].lines().map(str::trim_end).filter(|l| !l.trim().is_empty()) {
+    for line in body[cut..]
+        .lines()
+        .map(str::trim_end)
+        .filter(|l| !l.trim().is_empty())
+    {
         if !text.is_empty() && text != "…" {
             text.push_str(SUMMARY_SEP);
         }
@@ -154,7 +195,12 @@ fn snippet_text(body: &str, lower: &str, q: &str, o: SearchOptions) -> Option<St
 /// The summary as two lines at most, ending in "…" when cut. GPUI's own
 /// `line_clamp` truncates at twice the width, ignoring wrap leftovers.
 #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-pub(crate) fn summary_text(text: String, mut hits: Vec<Range<usize>>, width: f32, window: &Window) -> StyledText {
+pub(crate) fn summary_text(
+    text: String,
+    mut hits: Vec<Range<usize>>,
+    width: f32,
+    window: &Window,
+) -> StyledText {
     let style = summary_style(window);
     let lines = |s: &str| summary_lines(s, &style, &[], width, window);
     let text = if lines(&text) <= 2 {
@@ -164,7 +210,11 @@ pub(crate) fn summary_text(text: String, mut hits: Vec<Range<usize>>, width: f32
         let (mut lo, mut hi) = (0, ends.len());
         while lo + 1 < hi {
             let mid = (lo + hi) / 2;
-            if lines(&format!("{}…", &text[..ends[mid]])) <= 2 { lo = mid } else { hi = mid }
+            if lines(&format!("{}…", &text[..ends[mid]])) <= 2 {
+                lo = mid
+            } else {
+                hi = mid
+            }
         }
         let cut = ends[lo];
         hits.retain(|r| r.end <= cut);
@@ -185,11 +235,27 @@ fn summary_style(window: &Window) -> TextStyle {
 
 /// How many lines `s`, with `hits` in the link colour, wraps to in a summary `width` wide.
 #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-fn summary_lines(s: &str, style: &TextStyle, hits: &[Range<usize>], width: f32, window: &Window) -> usize {
+fn summary_lines(
+    s: &str,
+    style: &TextStyle,
+    hits: &[Range<usize>],
+    width: f32,
+    window: &Window,
+) -> usize {
     window
         .text_system()
-        .shape_text(s.to_string().into(), px(12.), &ui_runs(s, style, hits, crate::design::color::foreground()), Some(px(width)), None)
-        .map(|ls| ls.iter().map(|l| l.wrap_boundaries().len() + 1).sum::<usize>())
+        .shape_text(
+            s.to_string().into(),
+            px(12.),
+            &ui_runs(s, style, hits, crate::design::color::foreground()),
+            Some(px(width)),
+            None,
+        )
+        .map(|ls| {
+            ls.iter()
+                .map(|l| l.wrap_boundaries().len() + 1)
+                .sum::<usize>()
+        })
         .unwrap_or(1)
 }
 
@@ -216,11 +282,17 @@ impl Folded {
             body_l: (*body_l != *e.body).then(|| body_l.into()),
         }
     }
-    fn title_l(&self) -> &str { self.title_l.as_deref().unwrap_or(&self.title) }
-    fn body_l(&self) -> &str { self.body_l.as_deref().unwrap_or(&self.body) }
+    fn title_l(&self) -> &str {
+        self.title_l.as_deref().unwrap_or(&self.title)
+    }
+    fn body_l(&self) -> &str {
+        self.body_l.as_deref().unwrap_or(&self.body)
+    }
     /// Still describes `e`'s text.
     fn holds(&self, e: &Entry) -> bool {
-        self.id == e.id && self.title == e.title && (Arc::ptr_eq(&self.body, &e.body) || self.body == e.body)
+        self.id == e.id
+            && self.title == e.title
+            && (Arc::ptr_eq(&self.body, &e.body) || self.body == e.body)
     }
 }
 
@@ -236,7 +308,8 @@ pub(crate) struct SearchCache {
     /// The toggles in effect.
     pub(crate) options: SearchOptions,
     /// Advances of printable ASCII in the summary font (界面字体), for [`min_width`].
-    #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
+    #[allow(dead_code)]
+    // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
     ascii: Option<(&'static str, [f32; 128])>,
 }
 
@@ -249,22 +322,33 @@ struct Hits {
     /// The entries left out as twins of others (`SharedStore::twins`).
     twins: Vec<bool>,
     /// Each row's height in the 界面字体 it was measured in on first render.
-    #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
+    #[allow(dead_code)]
+    // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
     heights: Option<(&'static str, Vec<f32>)>,
 }
 
 impl SearchCache {
     fn sync(&mut self, entries: &[Entry]) {
-        if self.docs.len() == entries.len() && self.docs.iter().zip(entries).all(|(d, e)| d.holds(e)) {
+        if self.docs.len() == entries.len()
+            && self.docs.iter().zip(entries).all(|(d, e)| d.holds(e))
+        {
             // Same text in a new allocation: keep the new one so the next check is a pointer compare.
-            for (d, e) in self.docs.iter_mut().zip(entries) { d.body = e.body.clone(); }
+            for (d, e) in self.docs.iter_mut().zip(entries) {
+                d.body = e.body.clone();
+            }
             return;
         }
-        let mut old: HashMap<String, Folded> = std::mem::take(&mut self.docs).into_iter().map(|d| (d.id.clone(), d)).collect();
+        let mut old: HashMap<String, Folded> = std::mem::take(&mut self.docs)
+            .into_iter()
+            .map(|d| (d.id.clone(), d))
+            .collect();
         self.docs = entries
             .iter()
             .map(|e| match old.remove(&e.id) {
-                Some(d) if d.holds(e) => Folded { body: e.body.clone(), ..d },
+                Some(d) if d.holds(e) => Folded {
+                    body: e.body.clone(),
+                    ..d
+                },
                 _ => Folded::new(e),
             })
             .collect();
@@ -275,14 +359,23 @@ impl SearchCache {
     fn rows(&mut self, entries: &[Entry], q: &str, twins: Vec<bool>) -> &mut Hits {
         self.sync(entries);
         let o = self.options;
-        if !matches!(&self.hits, Some(h) if h.generation == self.generation && h.q == q && h.options == o && h.twins == twins) {
+        if !matches!(&self.hits, Some(h) if h.generation == self.generation && h.q == q && h.options == o && h.twins == twins)
+        {
             // No toggle on: a plain `contains` on the lowercased text.
             let plain = o == SearchOptions::default();
-            let hit = |text: &str, lower: &str| if plain { lower.contains(q) } else { find_opt(text, lower, q, o, 0).is_some() };
+            let hit = |text: &str, lower: &str| {
+                if plain {
+                    lower.contains(q)
+                } else {
+                    find_opt(text, lower, q, o, 0).is_some()
+                }
+            };
             let (mut rows, mut body) = (vec![], vec![]);
             for (i, d) in self.docs.iter().enumerate() {
                 // A folder with a 正文 is found as that document (#357), not twice.
-                if entries[i].note.is_some() || twins[i] { continue; }
+                if entries[i].note.is_some() || twins[i] {
+                    continue;
+                }
                 if hit(&d.title, d.title_l()) {
                     rows.push(i)
                 } else if !o.title_only && hit(&d.body, d.body_l()) {
@@ -290,7 +383,14 @@ impl SearchCache {
                 }
             }
             rows.extend(body);
-            self.hits = Some(Hits { generation: self.generation, q: q.into(), options: o, rows, twins, heights: None });
+            self.hits = Some(Hits {
+                generation: self.generation,
+                q: q.into(),
+                options: o,
+                rows,
+                twins,
+                heights: None,
+            });
         }
         self.hits.as_mut().unwrap()
     }
@@ -300,15 +400,26 @@ impl SearchCache {
 /// (cached in `ascii`), CJK ideographs, kana and Hangul at 80% of the em,
 /// the rest 0.
 #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-fn min_width(ascii: &mut Option<(&'static str, [f32; 128])>, s: &str, style: &TextStyle, window: &Window) -> f32 {
+fn min_width(
+    ascii: &mut Option<(&'static str, [f32; 128])>,
+    s: &str,
+    style: &TextStyle,
+    window: &Window,
+) -> f32 {
     let family = theme::ui_family();
     if ascii.as_ref().is_none_or(|(f, _)| *f != family) {
         let ts = window.text_system();
         let font = ts.resolve_font(&style.font());
-        *ascii = Some((family, std::array::from_fn(|c| match c as u8 {
-            b' '..=b'~' => ts.advance(font, px(12.), c as u8 as char).map(|s| f32::from(s.width)).unwrap_or(0.),
-            _ => 0.,
-        })));
+        *ascii = Some((
+            family,
+            std::array::from_fn(|c| match c as u8 {
+                b' '..=b'~' => ts
+                    .advance(font, px(12.), c as u8 as char)
+                    .map(|s| f32::from(s.width))
+                    .unwrap_or(0.),
+                _ => 0.,
+            }),
+        ));
     }
     let adv = &ascii.as_ref().unwrap().1;
     s.chars()
@@ -322,7 +433,20 @@ fn min_width(ascii: &mut Option<(&'static str, [f32; 128])>, s: &str, style: &Te
 
 /// `e` is a result for `q` through its body, not its title (see `SearchCache::rows`).
 fn body_hit(e: &Entry, q: &str, o: SearchOptions) -> bool {
-    !q.is_empty() && !o.title_only && find_opt(&e.title, &if o.case { String::new() } else { e.title.to_lowercase() }, q, o, 0).is_none()
+    !q.is_empty()
+        && !o.title_only
+        && find_opt(
+            &e.title,
+            &if o.case {
+                String::new()
+            } else {
+                e.title.to_lowercase()
+            },
+            q,
+            o,
+            0,
+        )
+        .is_none()
 }
 
 /// The glyph of a file titled by its name: Markdown, a 画板; else a page.
@@ -340,14 +464,24 @@ pub(crate) fn file_glyph(m: &crate::store::Meta) -> &'static str {
 pub(crate) fn entry_icon(e: &Entry) -> Div {
     match &e.icon {
         _ if e.meta.named_by_file() => doc_icon_named(file_glyph(&e.meta)),
-        Some(em) => div().flex_none().size(px(24.)).mr(px(10.)).flex().items_center().justify_center().text_size(px(20.)).child(em.clone()),
+        Some(em) => div()
+            .flex_none()
+            .size(px(24.))
+            .mr(px(10.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(20.))
+            .child(em.clone()),
         None => doc_icon(),
     }
 }
 
 /// A page without an emoji: the monochrome page glyph (the sidebar's), in
 /// a 24 slot.
-pub(crate) fn doc_icon() -> Div { doc_icon_named("doc") }
+pub(crate) fn doc_icon() -> Div {
+    doc_icon_named("doc")
+}
 
 /// A page glyph by name (`doc`, `doc-md` for a Markdown file), in a 24 slot.
 pub(crate) fn doc_icon_named(name: &str) -> Div {
@@ -364,9 +498,21 @@ pub(crate) fn doc_icon_named(name: &str) -> Div {
 /// A text-glyph toggle of the input row, as 文档内查找's `.*`: a small ghost
 /// button, selected while on.
 #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-fn option_toggle(id: &'static str, glyph: &'static str, underline: bool, on: bool, tip: &'static str) -> Button {
-    Button::ghost(id).sized(ButtonSize::Xs).selected(on).w(px(24.)).font_weight(FontWeight::SEMIBOLD)
-        .when(underline, |d| d.underline()).label(glyph).tip_label(tip.into(), TipSide::Below)
+fn option_toggle(
+    id: &'static str,
+    glyph: &'static str,
+    underline: bool,
+    on: bool,
+    tip: &'static str,
+) -> Button {
+    Button::ghost(id)
+        .sized(ButtonSize::Xs)
+        .selected(on)
+        .w(px(24.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .when(underline, |d| d.underline())
+        .label(glyph)
+        .tip_label(tip.into(), TipSide::Below)
 }
 
 /// One `·`-separated part of a row's extra line.
@@ -383,18 +529,37 @@ fn extra_segment(glyph: Option<&'static str>, text: String) -> Div {
 /// A result's extra line: 所有者 and the opened / modified times.
 #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
 pub(crate) fn extra_line(e: &Entry) -> Div {
-    let mut extra = vec![extra_segment(None, crate::settings::tr("所有者：我", "Owner: me").into())];
+    let mut extra = vec![extra_segment(
+        None,
+        crate::settings::tr("所有者：我", "Owner: me").into(),
+    )];
     if e.meta.opened > 0 {
-        extra.push(extra_segment(Some("eye"), crate::localized_format!("你在 {}打开过", "Opened {}", format_visit(e.meta.opened))));
+        extra.push(extra_segment(
+            Some("eye"),
+            crate::localized_format!("你在 {}打开过", "Opened {}", format_visit(e.meta.opened)),
+        ));
     }
     // a row with no modified time (a folder never written) says nothing rather than 1970
     if e.meta.modified > 0 {
-        extra.push(extra_segment(Some("pen-line"), crate::localized_format!("我在 {}修改过", "Modified {}", format_visit(e.meta.modified))));
+        extra.push(extra_segment(
+            Some("pen-line"),
+            crate::localized_format!(
+                "我在 {}修改过",
+                "Modified {}",
+                format_visit(e.meta.modified)
+            ),
+        ));
     }
     let last = extra.len() - 1;
     let extra = extra.into_iter().enumerate().flat_map(|(i, seg)| {
-        let seg = if i == last { seg.flex_shrink_1().min_w_0().overflow_hidden() } else { seg };
-        [(i > 0).then(|| div().flex_none().child(" · ")), Some(seg)].into_iter().flatten()
+        let seg = if i == last {
+            seg.flex_shrink_1().min_w_0().overflow_hidden()
+        } else {
+            seg
+        };
+        [(i > 0).then(|| div().flex_none().child(" · ")), Some(seg)]
+            .into_iter()
+            .flatten()
     });
     div()
         .mt(px(2.))
@@ -412,9 +577,26 @@ pub(crate) fn extra_line(e: &Entry) -> Div {
 
 /// A result's title (13pt semibold, hits in the link colour), summary and extra line.
 #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-pub(crate) fn result_info(e: &Entry, q: &str, o: SearchOptions, summary: Option<(String, Vec<Range<usize>>)>, width: f32, window: &Window) -> Div {
+pub(crate) fn result_info(
+    e: &Entry,
+    q: &str,
+    o: SearchOptions,
+    summary: Option<(String, Vec<Range<usize>>)>,
+    width: f32,
+    window: &Window,
+) -> Div {
     let title = display_title(&e.title);
-    let title_hit = find_opt(&title, &if o.case { String::new() } else { title.to_lowercase() }, q, o, 0);
+    let title_hit = find_opt(
+        &title,
+        &if o.case {
+            String::new()
+        } else {
+            title.to_lowercase()
+        },
+        q,
+        o,
+        0,
+    );
     div()
         .flex_1()
         .min_w_0()
@@ -432,13 +614,20 @@ pub(crate) fn result_info(e: &Entry, q: &str, o: SearchOptions, summary: Option<
                 .text_ellipsis()
                 .child(ui_text(title).hit(title_hit, crate::design::color::foreground())),
         )
-        .children(summary.map(|(text, hits)| div().text_size(px(12.)).line_height(px(20.)).child(summary_text(text, hits, width, window))))
+        .children(summary.map(|(text, hits)| {
+            div()
+                .text_size(px(12.))
+                .line_height(px(20.))
+                .child(summary_text(text, hits, width, window))
+        }))
         .child(extra_line(e))
 }
 
 impl Workspace {
     pub(crate) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.still_loading(cx) { return }
+        if self.still_loading(cx) {
+            return;
+        }
         self.search_open = true;
         self.search_sel = Some(0);
         self.row_menu = None;
@@ -462,7 +651,10 @@ impl Workspace {
         }
         self.search_open = false;
         if let Some(ed) = &self.editor {
-            { let f = ed.read(cx).focus.clone(); window.focus(&f, cx); }
+            {
+                let f = ed.read(cx).focus.clone();
+                window.focus(&f, cx);
+            }
         }
         cx.notify();
     }
@@ -476,9 +668,20 @@ impl Workspace {
         self.run_palette_row(row, window, cx)
     }
 
-    pub(crate) fn open_found_note(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_found_note(
+        &mut self,
+        i: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (q, o) = (self.search_query(cx), self.search_options());
-        let Some((id, body_hit)) = self.entries.get(i).map(|e| (e.id.clone(), body_hit(e, &q, o))) else { return };
+        let Some((id, body_hit)) = self
+            .entries
+            .get(i)
+            .map(|e| (e.id.clone(), body_hit(e, &q, o)))
+        else {
+            return;
+        };
         // The editor finds its first hit without regard to case.
         let q = q.to_lowercase();
         self.close_search(window, cx);
@@ -489,32 +692,49 @@ impl Workspace {
             if body_hit && self.current.as_deref() == Some(id.as_str()) {
                 ed.update(cx, |e, cx| e.reveal_body_hit(&q, window, cx));
             }
-            { let f = ed.read(cx).focus.clone(); window.focus(&f, cx); }
+            {
+                let f = ed.read(cx).focus.clone();
+                window.focus(&f, cx);
+            }
         }
     }
 
     pub(crate) fn move_search_sel(&mut self, delta: isize, cx: &mut Context<Self>) {
         let n = self.palette_rows(cx).len();
-        if n == 0 { self.search_sel = None; return; }
+        if n == 0 {
+            self.search_sel = None;
+            return;
+        }
         let next = match self.search_sel {
             Some(i) => (i as isize + delta).rem_euclid(n as isize) as usize,
             None if delta > 0 => 0,
             None => n - 1,
         };
         self.search_sel = Some(next);
-        self.search_scroll.scroll_to_item(crate::delu_palette::child_index(&self.palette_rows(cx), next));
+        self.search_scroll
+            .scroll_to_item(crate::delu_palette::child_index(
+                &self.palette_rows(cx),
+                next,
+            ));
         cx.notify();
     }
 
     /// Title hits first, then body hits; with no query, 最近浏览.
     #[cfg(not(target_family = "wasm"))] // only the native self-test reads it
     pub fn search_results(&self, cx: &App) -> Vec<&Entry> {
-        self.search_rows(&self.search_query(cx)).into_iter().map(|i| &self.entries[i]).collect()
+        self.search_rows(&self.search_query(cx))
+            .into_iter()
+            .map(|i| &self.entries[i])
+            .collect()
     }
 
     /// The query: trimmed, and lowercased unless 区分大小写.
     fn search_query(&self, cx: &App) -> String {
-        if self.search_cache.borrow().options.case { self.search.read(cx).text.trim().to_string() } else { self.query(cx) }
+        if self.search_cache.borrow().options.case {
+            self.search.read(cx).text.trim().to_string()
+        } else {
+            self.query(cx)
+        }
     }
 
     fn search_options(&self) -> SearchOptions {
@@ -523,7 +743,12 @@ impl Workspace {
 
     /// Flip one toggle; the list starts over at its first hit.
     #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-    fn toggle_search_option(&mut self, flip: fn(&mut SearchOptions), window: &mut Window, cx: &mut Context<Self>) {
+    fn toggle_search_option(
+        &mut self,
+        flip: fn(&mut SearchOptions),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         flip(&mut self.search_cache.borrow_mut().options);
         self.search_sel = self.default_search_sel(cx);
         self.search_scroll.set_offset(point(px(0.), px(0.)));
@@ -534,28 +759,57 @@ impl Workspace {
     /// [`Self::search_results`] as indices into `entries`.
     pub(crate) fn search_rows(&self, q: &str) -> Vec<usize> {
         // A file in two nested top-level folders is one row: the active one's (workspaces.md 2.6).
-        let twins = self.store.twins(&self.entries, &self.store.active_top().unwrap_or_default());
+        let twins = self
+            .store
+            .twins(&self.entries, &self.store.active_top().unwrap_or_default());
         if q.is_empty() {
             // An attachment opened in its own window belongs to its page, not to 最近浏览.
-            let mut recent: Vec<usize> = (0..self.entries.len()).filter(|&i| self.entries[i].note.is_none() && !self.entries[i].meta.attachment() && !twins[i]).collect();
-            recent.sort_by_key(|&i| std::cmp::Reverse(self.entries[i].meta.opened.max(self.entries[i].meta.modified)));
+            let mut recent: Vec<usize> = (0..self.entries.len())
+                .filter(|&i| {
+                    self.entries[i].note.is_none()
+                        && !self.entries[i].meta.attachment()
+                        && !twins[i]
+                })
+                .collect();
+            recent.sort_by_key(|&i| {
+                std::cmp::Reverse(
+                    self.entries[i]
+                        .meta
+                        .opened
+                        .max(self.entries[i].meta.modified),
+                )
+            });
             recent.truncate(RECENT);
             return recent;
         }
-        self.search_cache.borrow_mut().rows(&self.entries, q, twins).rows.clone()
+        self.search_cache
+            .borrow_mut()
+            .rows(&self.entries, q, twins)
+            .rows
+            .clone()
     }
 
     /// Each hit row's height for `q` (not empty): the summary's line count
     /// decides it, so only rows near the view need building.
     #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
     fn search_heights(&self, q: &str, window: &Window) -> Vec<f32> {
-        let twins = self.store.twins(&self.entries, &self.store.active_top().unwrap_or_default());
+        let twins = self
+            .store
+            .twins(&self.entries, &self.store.active_top().unwrap_or_default());
         let mut cache = self.search_cache.borrow_mut();
         let cache = &mut *cache;
-        if let Some((font, h)) = &cache.rows(&self.entries, q, twins).heights && *font == theme::ui_family() {
+        if let Some((font, h)) = &cache.rows(&self.entries, q, twins).heights
+            && *font == theme::ui_family()
+        {
             return h.clone();
         }
-        let SearchCache { docs, hits, ascii, options, .. } = cache;
+        let SearchCache {
+            docs,
+            hits,
+            ascii,
+            options,
+            ..
+        } = cache;
         let o = *options;
         let hits = hits.as_mut().unwrap();
         let style = summary_style(window);
@@ -580,7 +834,14 @@ impl Workspace {
 
     /// Result `ix`, the entry at `i`.
     #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-    fn search_row(&self, i: usize, ix: usize, q: &str, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn search_row(
+        &self,
+        i: usize,
+        ix: usize,
+        q: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let e = &self.entries[i];
         let o = self.search_options();
         let summary = match self.search_cache.borrow().docs.get(i) {
@@ -612,7 +873,11 @@ impl Workspace {
             .child(result_info(e, q, o, summary, INFO_W, window))
     }
 
-    pub(crate) fn render_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_search(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         self.render_palette(window, cx)
     }
 }
@@ -623,7 +888,17 @@ mod tests {
     use crate::store::Entry;
 
     fn entry(id: &str, title: &str, body: &str) -> Entry {
-        Entry { id: id.into(), meta: Default::default(), title: title.into(), icon: None, body: body.into(), reminders: vec![], links: vec![], note: None, top: String::new() }
+        Entry {
+            id: id.into(),
+            meta: Default::default(),
+            title: title.into(),
+            icon: None,
+            body: body.into(),
+            reminders: vec![],
+            links: vec![],
+            note: None,
+            top: String::new(),
+        }
     }
 
     /// The pre-#332 ranking: lowercase each title, then each body.
@@ -632,7 +907,13 @@ mod tests {
             .iter()
             .enumerate()
             .filter_map(|(i, e)| {
-                if e.title.to_lowercase().contains(q) { Some((0, i)) } else if e.body.to_lowercase().contains(q) { Some((1, i)) } else { None }
+                if e.title.to_lowercase().contains(q) {
+                    Some((0, i))
+                } else if e.body.to_lowercase().contains(q) {
+                    Some((1, i))
+                } else {
+                    None
+                }
             })
             .collect();
         hits.sort_by_key(|(rank, _)| *rank);
@@ -651,55 +932,136 @@ mod tests {
         ];
         let mut cache = SearchCache::default();
         for q in ["apple", "äp", "ä", "苹果", "e", "zzz"] {
-            assert_eq!(cache.rows(&entries, q, vec![false; entries.len()]).rows, reference(&entries, q), "{q}");
+            assert_eq!(
+                cache.rows(&entries, q, vec![false; entries.len()]).rows,
+                reference(&entries, q),
+                "{q}"
+            );
         }
-        assert_eq!(cache.rows(&entries, "apple", vec![false; entries.len()]).rows, [1, 4, 0, 2, 5]);
+        assert_eq!(
+            cache
+                .rows(&entries, "apple", vec![false; entries.len()])
+                .rows,
+            [1, 4, 0, 2, 5]
+        );
         // A twin through a nested top-level folder is left out, and found again once it is not one.
         let twins = vec![false, false, false, false, true, false];
         assert_eq!(cache.rows(&entries, "apple", twins).rows, [1, 0, 2, 5]);
-        assert_eq!(cache.rows(&entries, "apple", vec![false; entries.len()]).rows, [1, 4, 0, 2, 5]);
+        assert_eq!(
+            cache
+                .rows(&entries, "apple", vec![false; entries.len()])
+                .rows,
+            [1, 4, 0, 2, 5]
+        );
     }
 
     #[test]
     fn hits_follow_library_changes() {
         let mut entries = vec![entry("a", "One", "alpha"), entry("b", "Two", "beta")];
         let mut cache = SearchCache::default();
-        assert_eq!(cache.rows(&entries, "beta", vec![false; entries.len()]).rows, [1]);
-        cache.rows(&entries, "beta", vec![false; entries.len()]).heights = Some(("", vec![58.]));
+        assert_eq!(
+            cache
+                .rows(&entries, "beta", vec![false; entries.len()])
+                .rows,
+            [1]
+        );
+        cache
+            .rows(&entries, "beta", vec![false; entries.len()])
+            .heights = Some(("", vec![58.]));
         let generation = cache.generation;
         // The same text in new allocations (a fresh `Store::list`) keeps the hits.
-        let fresh: Vec<Entry> = entries.iter().map(|e| entry(&e.id, &e.title, e.body.as_ref())).collect();
-        assert!(cache.rows(&fresh, "beta", vec![false; fresh.len()]).heights.is_some());
+        let fresh: Vec<Entry> = entries
+            .iter()
+            .map(|e| entry(&e.id, &e.title, e.body.as_ref()))
+            .collect();
+        assert!(
+            cache
+                .rows(&fresh, "beta", vec![false; fresh.len()])
+                .heights
+                .is_some()
+        );
         assert_eq!(cache.generation, generation);
         // An edited body, a renamed title, an added and a removed document each drop them.
         entries[0].body = "alpha beta".into();
-        assert_eq!(cache.rows(&entries, "beta", vec![false; entries.len()]).rows, [0, 1]);
-        assert!(cache.rows(&entries, "beta", vec![false; entries.len()]).heights.is_none());
+        assert_eq!(
+            cache
+                .rows(&entries, "beta", vec![false; entries.len()])
+                .rows,
+            [0, 1]
+        );
+        assert!(
+            cache
+                .rows(&entries, "beta", vec![false; entries.len()])
+                .heights
+                .is_none()
+        );
         entries[1].title = "Beta".into();
-        assert_eq!(cache.rows(&entries, "beta", vec![false; entries.len()]).rows, [1, 0]);
+        assert_eq!(
+            cache
+                .rows(&entries, "beta", vec![false; entries.len()])
+                .rows,
+            [1, 0]
+        );
         entries.insert(0, entry("c", "Gamma", "BETA"));
-        assert_eq!(cache.rows(&entries, "beta", vec![false; entries.len()]).rows, [2, 0, 1]);
+        assert_eq!(
+            cache
+                .rows(&entries, "beta", vec![false; entries.len()])
+                .rows,
+            [2, 0, 1]
+        );
         entries.remove(2);
-        assert_eq!(cache.rows(&entries, "beta", vec![false; entries.len()]).rows, [0, 1]);
-        assert_eq!(cache.rows(&entries, "gamma", vec![false; entries.len()]).rows, [0]);
+        assert_eq!(
+            cache
+                .rows(&entries, "beta", vec![false; entries.len()])
+                .rows,
+            [0, 1]
+        );
+        assert_eq!(
+            cache
+                .rows(&entries, "gamma", vec![false; entries.len()])
+                .rows,
+            [0]
+        );
         // Reordered (sorted by modification) entries map to their new places.
         entries.reverse();
-        assert_eq!(cache.rows(&entries, "gamma", vec![false; entries.len()]).rows, [1]);
+        assert_eq!(
+            cache
+                .rows(&entries, "gamma", vec![false; entries.len()])
+                .rows,
+            [1]
+        );
         assert_eq!(cache.rows(&[], "gamma", vec![]).rows, Vec::<usize>::new());
     }
 
     #[test]
     fn body_hits_open_at_the_hit() {
         // `rows` puts a document whose title holds the query with the title hits.
-        assert!(!body_hit(&entry("a", "APPLE harvest", "apple"), "apple", SearchOptions::default()));
-        assert!(body_hit(&entry("b", "Notes", "the Apple pie"), "apple", SearchOptions::default()));
-        assert!(!body_hit(&entry("c", "Notes", "x"), "", SearchOptions::default()));
+        assert!(!body_hit(
+            &entry("a", "APPLE harvest", "apple"),
+            "apple",
+            SearchOptions::default()
+        ));
+        assert!(body_hit(
+            &entry("b", "Notes", "the Apple pie"),
+            "apple",
+            SearchOptions::default()
+        ));
+        assert!(!body_hit(
+            &entry("c", "Notes", "x"),
+            "",
+            SearchOptions::default()
+        ));
     }
 
     #[test]
     fn snippet_context() {
         let d = SearchOptions::default();
-        let (s, r) = snippet("first line\nsome long prefix text before the Needle here\nnext", "needle", d).unwrap();
+        let (s, r) = snippet(
+            "first line\nsome long prefix text before the Needle here\nnext",
+            "needle",
+            d,
+        )
+        .unwrap();
         assert_eq!(&s[r[0].clone()], "Needle");
         assert!(s.starts_with('…'));
         assert!(s.ends_with("\u{a0}\u{a0}\u{a0}next"));
@@ -709,18 +1071,49 @@ mod tests {
         assert!(snippet("abc", "x", d).is_none());
     }
 
-    const CASE: SearchOptions = SearchOptions { case: true, word: false, title_only: false };
-    const WORD: SearchOptions = SearchOptions { case: false, word: true, title_only: false };
-    const TITLE: SearchOptions = SearchOptions { case: false, word: false, title_only: true };
+    const CASE: SearchOptions = SearchOptions {
+        case: true,
+        word: false,
+        title_only: false,
+    };
+    const WORD: SearchOptions = SearchOptions {
+        case: false,
+        word: true,
+        title_only: false,
+    };
+    const TITLE: SearchOptions = SearchOptions {
+        case: false,
+        word: false,
+        title_only: true,
+    };
 
     #[test]
     fn match_case_and_whole_word() {
-        let all = |hay: &str, q: &str, o| find_all(hay, q, o).into_iter().map(|r| hay[r].to_string()).collect::<Vec<_>>();
-        assert_eq!(all("Apple apple APPLE", "apple", SearchOptions::default()), ["Apple", "apple", "APPLE"]);
+        let all = |hay: &str, q: &str, o| {
+            find_all(hay, q, o)
+                .into_iter()
+                .map(|r| hay[r].to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            all("Apple apple APPLE", "apple", SearchOptions::default()),
+            ["Apple", "apple", "APPLE"]
+        );
         assert_eq!(all("Apple apple APPLE", "Apple", CASE), ["Apple"]);
         // Whole words: not inside pineapple / apples / apple_pie; punctuation and CJK end a word.
-        assert_eq!(all("pineapple apples apple_pie (apple) 吃apple了 Apple.", "apple", WORD), ["apple", "apple", "Apple"]);
-        let both = SearchOptions { case: true, word: true, title_only: false };
+        assert_eq!(
+            all(
+                "pineapple apples apple_pie (apple) 吃apple了 Apple.",
+                "apple",
+                WORD
+            ),
+            ["apple", "apple", "Apple"]
+        );
+        let both = SearchOptions {
+            case: true,
+            word: true,
+            title_only: false,
+        };
         assert_eq!(all("Apple apple Apples", "Apple", both), ["Apple"]);
         // A query ending in punctuation only needs the word side bounded.
         assert_eq!(all("a.b a.bc xa.b", "a.b", WORD), ["a.b"]);
@@ -739,19 +1132,58 @@ mod tests {
             entry("d", "Other", "Rust"),
         ];
         let mut cache = SearchCache::default();
-        assert_eq!(cache.rows(&entries, "rust", vec![false; entries.len()]).rows, [0, 2, 1, 3]);
+        assert_eq!(
+            cache
+                .rows(&entries, "rust", vec![false; entries.len()])
+                .rows,
+            [0, 2, 1, 3]
+        );
         cache.options = WORD;
-        assert_eq!(cache.rows(&entries, "rust", vec![false; entries.len()]).rows, [0, 1, 2, 3]);
+        assert_eq!(
+            cache
+                .rows(&entries, "rust", vec![false; entries.len()])
+                .rows,
+            [0, 1, 2, 3]
+        );
         cache.options = CASE;
-        assert_eq!(cache.rows(&entries, "Rust", vec![false; entries.len()]).rows, [0, 3]);
-        assert_eq!(cache.rows(&entries, "rust", vec![false; entries.len()]).rows, [2, 0, 1]);
+        assert_eq!(
+            cache
+                .rows(&entries, "Rust", vec![false; entries.len()])
+                .rows,
+            [0, 3]
+        );
+        assert_eq!(
+            cache
+                .rows(&entries, "rust", vec![false; entries.len()])
+                .rows,
+            [2, 0, 1]
+        );
         cache.options = TITLE;
-        assert_eq!(cache.rows(&entries, "rust", vec![false; entries.len()]).rows, [0, 2]);
+        assert_eq!(
+            cache
+                .rows(&entries, "rust", vec![false; entries.len()])
+                .rows,
+            [0, 2]
+        );
         assert!(snippet("learn rust", "rust", TITLE).is_none());
-        cache.options = SearchOptions { case: true, word: true, title_only: true };
-        assert_eq!(cache.rows(&entries, "Rust", vec![false; entries.len()]).rows, [0]);
+        cache.options = SearchOptions {
+            case: true,
+            word: true,
+            title_only: true,
+        };
+        assert_eq!(
+            cache
+                .rows(&entries, "Rust", vec![false; entries.len()])
+                .rows,
+            [0]
+        );
         // Switching back gives the plain hits again, not a stale cache.
         cache.options = SearchOptions::default();
-        assert_eq!(cache.rows(&entries, "rust", vec![false; entries.len()]).rows, [0, 2, 1, 3]);
+        assert_eq!(
+            cache
+                .rows(&entries, "rust", vec![false; entries.len()])
+                .rows,
+            [0, 2, 1, 3]
+        );
     }
 }

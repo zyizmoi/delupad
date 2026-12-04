@@ -36,11 +36,21 @@ struct Cluster {
 
 /// The clusters drawn in `span` (one wrapped row), left to right.
 fn clusters(layout: &LineLayout, text: &str, span: &Range<Pixels>) -> Vec<Cluster> {
-    let glyphs: Vec<(usize, Pixels)> = layout.runs.iter().flat_map(|r| r.glyphs.iter()).map(|g| (g.index, g.position.x)).collect();
+    let glyphs: Vec<(usize, Pixels)> = layout
+        .runs
+        .iter()
+        .flat_map(|r| r.glyphs.iter())
+        .map(|g| (g.index, g.position.x))
+        .collect();
     let mut starts: Vec<usize> = glyphs.iter().map(|g| g.0).collect();
     starts.sort_unstable();
     starts.dedup();
-    let end_of = |ix: usize| starts.get(starts.partition_point(|&s| s <= ix)).copied().unwrap_or(text.len());
+    let end_of = |ix: usize| {
+        starts
+            .get(starts.partition_point(|&s| s <= ix))
+            .copied()
+            .unwrap_or(text.len())
+    };
     let mut out: Vec<Cluster> = vec![];
     for (i, &(ix, x)) in glyphs.iter().enumerate() {
         let next = glyphs.get(i + 1).map_or(layout.width, |g| g.1);
@@ -51,7 +61,13 @@ fn clusters(layout: &LineLayout, text: &str, span: &Range<Pixels>) -> Vec<Cluste
             last.x1 = last.x1.max(x1);
             continue;
         }
-        out.push(Cluster { ix, end: end_of(ix), x0, x1, rtl: false });
+        out.push(Cluster {
+            ix,
+            end: end_of(ix),
+            x0,
+            x1,
+            rtl: false,
+        });
     }
     out.retain(|c| c.x0 >= span.start && c.x0 < span.end);
     // A cluster reads right to left when the next character in the text sits
@@ -61,7 +77,10 @@ fn clusters(layout: &LineLayout, text: &str, span: &Range<Pixels>) -> Vec<Cluste
     let ending: HashMap<usize, usize> = out.iter().enumerate().map(|(k, c)| (c.end, k)).collect();
     let line_rtl = rtl_line(text);
     for k in 0..out.len() {
-        let (next, prev) = (at.get(&out[k].end).copied(), ending.get(&out[k].ix).copied());
+        let (next, prev) = (
+            at.get(&out[k].end).copied(),
+            ending.get(&out[k].ix).copied(),
+        );
         out[k].rtl = if next == Some(k + 1) || prev.is_some_and(|p| p + 1 == k) {
             false
         } else if next.is_some_and(|n| n + 1 == k) || prev == Some(k + 1) {
@@ -80,7 +99,12 @@ fn clusters(layout: &LineLayout, text: &str, span: &Range<Pixels>) -> Vec<Cluste
 /// x of the caret before byte `index`, among the clusters in `span`: the
 /// leading edge of the cluster that starts there (its right edge when it
 /// reads right to left), or the trailing edge of the last one at the end.
-pub fn x_for_index(layout: &LineLayout, text: &str, span: Range<Pixels>, index: usize) -> Option<Pixels> {
+pub fn x_for_index(
+    layout: &LineLayout,
+    text: &str,
+    span: Range<Pixels>,
+    index: usize,
+) -> Option<Pixels> {
     let cs = clusters(layout, text, &span);
     if let Some(c) = cs.iter().find(|c| c.ix <= index && index < c.end) {
         // Inside a ligature (لا): share its width out.
@@ -91,21 +115,45 @@ pub fn x_for_index(layout: &LineLayout, text: &str, span: Range<Pixels>, index: 
     if let Some(c) = cs.iter().filter(|c| c.ix > index).min_by_key(|c| c.ix) {
         return Some(if c.rtl { c.x1 } else { c.x0 });
     }
-    cs.iter().max_by_key(|c| c.end).map(|c| if c.rtl { c.x0 } else { c.x1 })
+    cs.iter()
+        .max_by_key(|c| c.end)
+        .map(|c| if c.rtl { c.x0 } else { c.x1 })
 }
 
 /// Byte offset of the caret stop nearest to `x` in `span`.
-pub fn index_for_x(layout: &LineLayout, text: &str, span: Range<Pixels>, x: Pixels) -> Option<usize> {
+pub fn index_for_x(
+    layout: &LineLayout,
+    text: &str,
+    span: Range<Pixels>,
+    x: Pixels,
+) -> Option<usize> {
     let cs = clusters(layout, text, &span);
-    let dist = |c: &Cluster| if x < c.x0 { c.x0 - x } else if x >= c.x1 { x - c.x1 } else { Pixels::ZERO };
-    let c = cs.iter().min_by(|a, b| dist(a).partial_cmp(&dist(b)).unwrap_or(std::cmp::Ordering::Equal))?;
+    let dist = |c: &Cluster| {
+        if x < c.x0 {
+            c.x0 - x
+        } else if x >= c.x1 {
+            x - c.x1
+        } else {
+            Pixels::ZERO
+        }
+    };
+    let c = cs.iter().min_by(|a, b| {
+        dist(a)
+            .partial_cmp(&dist(b))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    })?;
     let left_half = x < c.x0 + (c.x1 - c.x0) / 2.;
     Some(if left_half != c.rtl { c.ix } else { c.end })
 }
 
 /// Horizontal extents of `range` in `span`: a selection that crosses a change
 /// of direction covers separate pieces of the row.
-pub fn ranges_for(layout: &LineLayout, text: &str, span: Range<Pixels>, range: Range<usize>) -> Vec<(Pixels, Pixels)> {
+pub fn ranges_for(
+    layout: &LineLayout,
+    text: &str,
+    span: Range<Pixels>,
+    range: Range<usize>,
+) -> Vec<(Pixels, Pixels)> {
     let mut out: Vec<(Pixels, Pixels)> = vec![];
     let mut joined = false;
     for c in clusters(layout, text, &span) {
@@ -129,8 +177,26 @@ mod tests {
 
     /// A layout with one 10pt glyph per (byte index, x), in the given order.
     fn layout(glyphs: &[(usize, f32)], width: f32, len: usize) -> LineLayout {
-        let glyphs = glyphs.iter().map(|&(index, x)| ShapedGlyph { id: GlyphId(0), position: point(px(x), px(0.)), index, is_emoji: false }).collect();
-        LineLayout { font_size: px(16.), width: px(width), ascent: px(12.), descent: px(4.), runs: vec![ShapedRun { font_id: FontId(0), glyphs }], len }
+        let glyphs = glyphs
+            .iter()
+            .map(|&(index, x)| ShapedGlyph {
+                id: GlyphId(0),
+                position: point(px(x), px(0.)),
+                index,
+                is_emoji: false,
+            })
+            .collect();
+        LineLayout {
+            font_size: px(16.),
+            width: px(width),
+            ascent: px(12.),
+            descent: px(4.),
+            runs: vec![ShapedRun {
+                font_id: FontId(0),
+                glyphs,
+            }],
+            len,
+        }
     }
 
     #[test]
@@ -139,7 +205,10 @@ mod tests {
         let text = "ابت";
         let l = layout(&[(4, 0.), (2, 10.), (0, 20.)], 30., text.len());
         let all = px(0.)..px(30.);
-        let xs: Vec<f32> = (0..=6).step_by(2).map(|i| f32::from(x_for_index(&l, text, all.clone(), i).unwrap())).collect();
+        let xs: Vec<f32> = (0..=6)
+            .step_by(2)
+            .map(|i| f32::from(x_for_index(&l, text, all.clone(), i).unwrap()))
+            .collect();
         assert_eq!(xs, [30., 20., 10., 0.]);
         assert_eq!(index_for_x(&l, text, all.clone(), px(28.)), Some(0));
         assert_eq!(index_for_x(&l, text, all.clone(), px(22.)), Some(2));
@@ -151,7 +220,11 @@ mod tests {
     fn latin_inside_arabic() {
         // "اب ab": the Latin word sits at the left end of a right-to-left line.
         let text = "اب ab";
-        let l = layout(&[(5, 0.), (6, 10.), (4, 20.), (2, 30.), (0, 40.)], 50., text.len());
+        let l = layout(
+            &[(5, 0.), (6, 10.), (4, 20.), (2, 30.), (0, 40.)],
+            50.,
+            text.len(),
+        );
         let all = px(0.)..px(50.);
         assert!(rtl_line(text));
         assert_eq!(x_for_index(&l, text, all.clone(), 0), Some(px(50.)));
@@ -160,7 +233,10 @@ mod tests {
         // The end of the line is after "b", at its right edge.
         assert_eq!(x_for_index(&l, text, all.clone(), 7), Some(px(20.)));
         // Selecting "ب a" covers two pieces of the row.
-        assert_eq!(ranges_for(&l, text, all, 2..6), [(px(0.), px(10.)), (px(20.), px(40.))]);
+        assert_eq!(
+            ranges_for(&l, text, all, 2..6),
+            [(px(0.), px(10.)), (px(20.), px(40.))]
+        );
     }
 
     #[test]

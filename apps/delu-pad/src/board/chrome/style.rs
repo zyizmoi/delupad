@@ -6,9 +6,21 @@
 
 use gpui::{Hsla, Rgba};
 
-fn dark() -> bool { crate::theme::dark() }
-pub fn hex(c: u32) -> Hsla { Rgba { r: (c >> 16 & 0xff) as f32 / 255., g: (c >> 8 & 0xff) as f32 / 255., b: (c & 0xff) as f32 / 255., a: 1. }.into() }
-fn pick(light: u32, dark_: u32) -> Hsla { hex(if dark() { dark_ } else { light }) }
+fn dark() -> bool {
+    crate::theme::dark()
+}
+pub fn hex(c: u32) -> Hsla {
+    Rgba {
+        r: (c >> 16 & 0xff) as f32 / 255.,
+        g: (c >> 8 & 0xff) as f32 / 255.,
+        b: (c & 0xff) as f32 / 255.,
+        a: 1.,
+    }
+    .into()
+}
+fn pick(light: u32, dark_: u32) -> Hsla {
+    hex(if dark() { dark_ } else { light })
+}
 
 /// `--ui-font` (agent B registers the bundled Assistant under this name; GPUI
 /// falls back to the system face until then): a frame's name on the canvas.
@@ -23,6 +35,10 @@ pub const PADDING: f32 = crate::app::HEADER_INSET_L;
 pub const TOP_PADDING: f32 = 0.;
 
 /// `--color-primary`.
-pub fn primary() -> Hsla { pick(0x6965db, 0xa8a5ff) }
+pub fn primary() -> Hsla {
+    pick(0x6965db, 0xa8a5ff)
+}
 /// `--color-selection`: the interactive canvas's selection color.
-pub fn selection() -> Hsla { pick(0x6965db, 0xb4b0ff) }
+pub fn selection() -> Hsla {
+    pick(0x6965db, 0xb4b0ff)
+}

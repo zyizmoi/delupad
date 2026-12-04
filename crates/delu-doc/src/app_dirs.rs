@@ -9,7 +9,9 @@ use std::path::PathBuf;
 pub const DIR_NAME: &str = "delu-pad";
 
 /// The folder the platform keeps per-user application data in.
-fn base() -> PathBuf { dirs::data_local_dir().unwrap_or_else(vfs::temp_dir) }
+fn base() -> PathBuf {
+    dirs::data_local_dir().unwrap_or_else(vfs::temp_dir)
+}
 
 /// The application data folder. Cached: the path is worked out once per run.
 pub fn data_dir() -> PathBuf {

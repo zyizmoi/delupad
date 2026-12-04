@@ -10,7 +10,11 @@ use std::ops::Range;
 pub(crate) type Located = (usize, Range<usize>);
 
 fn common_suffix(a: &str, b: &str) -> usize {
-    a.chars().rev().zip(b.chars().rev()).take_while(|(x, y)| x == y).count()
+    a.chars()
+        .rev()
+        .zip(b.chars().rev())
+        .take_while(|(x, y)| x == y)
+        .count()
 }
 
 fn common_prefix(a: &str, b: &str) -> usize {
@@ -19,7 +23,12 @@ fn common_prefix(a: &str, b: &str) -> usize {
 
 /// The best place for `exact` among `blocks`, scored by how much of `prefix` and `suffix`
 /// surrounds it. The first match wins a tie. `None` when the quote is empty or absent.
-pub(crate) fn locate<S: AsRef<str>>(blocks: &[S], exact: &str, prefix: &str, suffix: &str) -> Option<Located> {
+pub(crate) fn locate<S: AsRef<str>>(
+    blocks: &[S],
+    exact: &str,
+    prefix: &str,
+    suffix: &str,
+) -> Option<Located> {
     if exact.is_empty() {
         return None;
     }
@@ -46,7 +55,10 @@ mod tests {
     #[test]
     fn finds_a_quote_in_its_block() {
         let blocks = ["Nothing here.", "Everyone hates traffic. Really."];
-        assert_eq!(locate(&blocks, "Everyone hates traffic.", "", ""), Some((1, 0..23)));
+        assert_eq!(
+            locate(&blocks, "Everyone hates traffic.", "", ""),
+            Some((1, 0..23))
+        );
     }
 
     #[test]

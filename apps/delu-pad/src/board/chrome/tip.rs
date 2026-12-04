@@ -7,11 +7,20 @@ use crate::ui::{TipExt, TipSide};
 
 pub trait ExTip: TipExt {
     /// The tooltip `label`, with ` — keys` when there's a shortcut, below.
-    fn ex_tip(self, label: &str, keys: Option<&str>) -> Self { self.tip_label(text(label, keys), TipSide::Below) }
+    fn ex_tip(self, label: &str, keys: Option<&str>) -> Self {
+        self.tip_label(text(label, keys), TipSide::Below)
+    }
     /// The same, above (the footer's buttons).
-    fn ex_tip_up(self, label: &str, keys: Option<&str>) -> Self { self.tip_label(text(label, keys), TipSide::Above) }
+    fn ex_tip_up(self, label: &str, keys: Option<&str>) -> Self {
+        self.tip_label(text(label, keys), TipSide::Above)
+    }
 }
 
 impl<T: TipExt> ExTip for T {}
 
-fn text(label: &str, keys: Option<&str>) -> String { match keys { Some(k) => format!("{label} — {k}"), None => label.to_string() } }
+fn text(label: &str, keys: Option<&str>) -> String {
+    match keys {
+        Some(k) => format!("{label} — {k}"),
+        None => label.to_string(),
+    }
+}

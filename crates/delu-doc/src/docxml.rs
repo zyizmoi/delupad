@@ -23,26 +23,45 @@ struct Element {
 
 impl Element {
     fn attr(&self, k: &str) -> Option<&str> {
-        self.attrs.iter().find(|(a, _)| a == k).map(|(_, v)| v.as_str())
+        self.attrs
+            .iter()
+            .find(|(a, _)| a == k)
+            .map(|(_, v)| v.as_str())
     }
 }
 
 fn parse_dom(xml: &str) -> Result<Vec<Node>> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(false);
-    let mut stack: Vec<Element> = vec![Element { name: "#root".into(), attrs: vec![], children: vec![] }];
+    let mut stack: Vec<Element> = vec![Element {
+        name: "#root".into(),
+        attrs: vec![],
+        children: vec![],
+    }];
     loop {
         match reader.read_event()? {
             Event::Start(e) => {
-                stack.push(Element { name: name_of(e.name().as_ref()), attrs: attrs_of(&e)?, children: vec![] });
+                stack.push(Element {
+                    name: name_of(e.name().as_ref()),
+                    attrs: attrs_of(&e)?,
+                    children: vec![],
+                });
             }
             Event::Empty(e) => {
-                let el = Element { name: name_of(e.name().as_ref()), attrs: attrs_of(&e)?, children: vec![] };
+                let el = Element {
+                    name: name_of(e.name().as_ref()),
+                    attrs: attrs_of(&e)?,
+                    children: vec![],
+                };
                 stack.last_mut().unwrap().children.push(Node::El(el));
             }
             Event::End(_) => {
                 let el = stack.pop().ok_or_else(|| anyhow!("unbalanced xml"))?;
-                stack.last_mut().ok_or_else(|| anyhow!("unbalanced xml"))?.children.push(Node::El(el));
+                stack
+                    .last_mut()
+                    .ok_or_else(|| anyhow!("unbalanced xml"))?
+                    .children
+                    .push(Node::El(el));
             }
             Event::Text(t) => {
                 let s = t.unescape()?.into_owned();
@@ -79,13 +98,23 @@ fn attrs_of(e: &quick_xml::events::BytesStart) -> Result<Vec<(String, String)>> 
 
 pub fn parse(xml: &str) -> Result<Document> {
     let nodes = parse_dom(xml)?;
-    let mut doc = Document { blocks: vec![], ..Default::default() };
+    let mut doc = Document {
+        blocks: vec![],
+        ..Default::default()
+    };
     let mut top = nodes;
     // Only known document wrappers may be unwrapped; unknown blocks keep their attributes.
     loop {
-        let els: Vec<&Element> = top.iter().filter_map(|n| if let Node::El(e) = n { Some(e) } else { None }).collect();
-        if els.len() == 1 && matches!(els[0].name.as_str(), "document" | "doc" | "fragment")
-            && top.iter().all(|n| !matches!(n, Node::Text(t) if !t.trim().is_empty())) {
+        let els: Vec<&Element> = top
+            .iter()
+            .filter_map(|n| if let Node::El(e) = n { Some(e) } else { None })
+            .collect();
+        if els.len() == 1
+            && matches!(els[0].name.as_str(), "document" | "doc" | "fragment")
+            && top
+                .iter()
+                .all(|n| !matches!(n, Node::Text(t) if !t.trim().is_empty()))
+        {
             top = els[0].children.clone();
         } else {
             break;
@@ -115,10 +144,39 @@ pub fn parse(xml: &str) -> Result<Document> {
 pub(crate) fn is_block_tag(name: &str) -> bool {
     matches!(
         name,
-        "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "h7" | "h8" | "h9" | "ul" | "ol" | "li"
-            | "checkbox" | "blockquote" | "hr" | "pre" | "img" | "table" | "grid" | "column"
-            | "callout" | "whiteboard" | "source" | "figure" | "sheet" | "task" | "chat_card"
-            | "bookmark" | "html5-block" | "okr" | "sub-page-list" | "countdown" | "datatable"
+        "p" | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "h7"
+            | "h8"
+            | "h9"
+            | "ul"
+            | "ol"
+            | "li"
+            | "checkbox"
+            | "blockquote"
+            | "hr"
+            | "pre"
+            | "img"
+            | "table"
+            | "grid"
+            | "column"
+            | "callout"
+            | "whiteboard"
+            | "source"
+            | "figure"
+            | "sheet"
+            | "task"
+            | "chat_card"
+            | "bookmark"
+            | "html5-block"
+            | "okr"
+            | "sub-page-list"
+            | "countdown"
+            | "datatable"
     )
 }
 
@@ -181,19 +239,54 @@ fn parse_block(e: &Element, out: &mut Vec<Block>) {
     // Ours: an Excalidraw scene. Other boards (飞书's `type="blank"`, cloud
     // ones), or a scene that doesn't read, stay as they came.
     if name == "whiteboard" && e.attr("type") == Some("excalidraw") {
-        let json: String = e.children.iter().filter_map(|n| if let Node::Text(t) = n { Some(t.as_str()) } else { None }).collect();
-        let height = e.attr("height").and_then(|v| v.parse::<f32>().ok()).filter(|h| h.is_finite() && *h > 0.).unwrap_or(crate::whiteboard::DEFAULT_HEIGHT);
+        let json: String = e
+            .children
+            .iter()
+            .filter_map(|n| {
+                if let Node::Text(t) = n {
+                    Some(t.as_str())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let height = e
+            .attr("height")
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|h| h.is_finite() && *h > 0.)
+            .unwrap_or(crate::whiteboard::DEFAULT_HEIGHT);
         if let Some(bd) = crate::whiteboard::Board::from_scene(&json, height) {
-            out.push(Block::new(BlockKind::Board(std::sync::Arc::new(bd)), RichText::default()));
+            out.push(Block::new(
+                BlockKind::Board(std::sync::Arc::new(bd)),
+                RichText::default(),
+            ));
             return;
         }
     }
     // Ours: a 数据表, by the file it shows. Without one it stays as it came.
-    if name == "datatable" && let Some(src) = e.attr("src").filter(|s| !s.is_empty()) {
-        let height = e.attr("height").and_then(|v| v.parse::<f32>().ok()).filter(|h| h.is_finite() && *h > 0.).unwrap_or(crate::table::DEFAULT_HEIGHT);
+    if name == "datatable"
+        && let Some(src) = e.attr("src").filter(|s| !s.is_empty())
+    {
+        let height = e
+            .attr("height")
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|h| h.is_finite() && *h > 0.)
+            .unwrap_or(crate::table::DEFAULT_HEIGHT);
         let named = |k: &str| e.attr(k).filter(|v| !v.is_empty()).map(str::to_string);
-        let width = e.attr("width").and_then(|v| v.parse::<f32>().ok()).filter(|w| w.is_finite() && *w > 0.);
-        out.push(Block::new(BlockKind::DataTable(crate::table::TableRef { src: src.to_string(), table: named("table"), view: named("view"), height, width }), RichText::default()));
+        let width = e
+            .attr("width")
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|w| w.is_finite() && *w > 0.);
+        out.push(Block::new(
+            BlockKind::DataTable(crate::table::TableRef {
+                src: src.to_string(),
+                table: named("table"),
+                view: named("view"),
+                height,
+                width,
+            }),
+            RichText::default(),
+        ));
         return;
     }
     let mut block = match name {
@@ -205,8 +298,14 @@ fn parse_block(e: &Element, out: &mut Vec<Block>) {
         "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "h7" | "h8" | "h9" => {
             let level = name[1..].parse().unwrap_or(1);
             let (inline, nested) = split_inline_and_blocks(&e.children);
-            Block::new(BlockKind::Heading { level, seq_auto: e.attr("seq") == Some("auto") }, inline_text(&inline))
-                .with_children(nested)
+            Block::new(
+                BlockKind::Heading {
+                    level,
+                    seq_auto: e.attr("seq") == Some("auto"),
+                },
+                inline_text(&inline),
+            )
+            .with_children(nested)
         }
         "ul" | "ol" => {
             for c in &e.children {
@@ -226,20 +325,36 @@ fn parse_block(e: &Element, out: &mut Vec<Block>) {
         }
         "checkbox" => {
             let (inline, nested) = split_inline_and_blocks(&e.children);
-            Block::new(BlockKind::Todo { done: e.attr("done") == Some("true") }, inline_text(&inline))
-                .with_children(nested)
+            Block::new(
+                BlockKind::Todo {
+                    done: e.attr("done") == Some("true"),
+                },
+                inline_text(&inline),
+            )
+            .with_children(nested)
         }
-        "blockquote" => Block::new(BlockKind::Quote, RichText::default()).with_children(non_empty(parse_blocks(&e.children))),
+        "blockquote" => Block::new(BlockKind::Quote, RichText::default())
+            .with_children(non_empty(parse_blocks(&e.children))),
         "hr" => Block::new(BlockKind::Divider, RichText::default()),
         "sub-page-list" => Block::new(BlockKind::SubPageList, RichText::default()),
         "countdown" => {
             let d = Countdown::default();
             let num = |k: &str| e.attr(k).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
             let cd = Countdown {
-                duration: e.attr("duration").and_then(|v| v.parse().ok()).unwrap_or(0.),
-                start: e.attr("start-time").and_then(|v| v.parse().ok()).unwrap_or(0),
+                duration: e
+                    .attr("duration")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0.),
+                start: e
+                    .attr("start-time")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0),
                 notify: e.attr("notify") != Some("false"),
-                color: e.attr("color").filter(|c| COUNTDOWN_COLORS.iter().any(|k| k.eq_ignore_ascii_case(c))).map(|c| c.to_ascii_uppercase()).unwrap_or(d.color),
+                color: e
+                    .attr("color")
+                    .filter(|c| COUNTDOWN_COLORS.iter().any(|k| k.eq_ignore_ascii_case(c)))
+                    .map(|c| c.to_ascii_uppercase())
+                    .unwrap_or(d.color),
                 by_date: e.attr("timing") == Some("date"),
                 dhms: [num("days"), num("hours"), num("minutes"), num("seconds")],
                 date: e.attr("date").unwrap_or_default().to_string(),
@@ -277,7 +392,10 @@ fn parse_block(e: &Element, out: &mut Vec<Block>) {
                     src,
                     width: e.attr("width").and_then(|v| v.parse().ok()),
                     height: e.attr("height").and_then(|v| v.parse().ok()),
-                    caption: e.attr("caption").filter(|c| !c.is_empty()).map(str::to_string),
+                    caption: e
+                        .attr("caption")
+                        .filter(|c| !c.is_empty())
+                        .map(str::to_string),
                     crop: e.attr("crop").and_then(parse_crop),
                 },
                 RichText::default(),
@@ -289,7 +407,10 @@ fn parse_block(e: &Element, out: &mut Vec<Block>) {
                 bg: e.attr("background-color").map(|s| ColorName(s.into())),
                 border: e.attr("border-color").map(|s| ColorName(s.into())),
                 text_color: e.attr("text-color").map(|s| ColorName(s.into())),
-                md: e.attr("md-type").filter(|t| !t.is_empty()).map(str::to_string),
+                md: e
+                    .attr("md-type")
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_string),
             },
             RichText::default(),
         )
@@ -303,7 +424,10 @@ fn parse_block(e: &Element, out: &mut Vec<Block>) {
                     _ => None,
                 })
                 .map(|c| {
-                    let ratio = c.attr("width-ratio").and_then(|v| v.parse().ok()).unwrap_or(0.5);
+                    let ratio = c
+                        .attr("width-ratio")
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(0.5);
                     Block::new(BlockKind::Column { ratio }, RichText::default())
                         .with_children(non_empty(parse_blocks(&c.children)))
                 })
@@ -311,13 +435,35 @@ fn parse_block(e: &Element, out: &mut Vec<Block>) {
             Block::new(BlockKind::Grid, RichText::default()).with_children(cols)
         }
         "table" => Block::new(BlockKind::Table(parse_table(e)), RichText::default()),
-        "source" => Block::new(BlockKind::File(file_of(e, FileView::Card)), RichText::default()),
+        "source" => Block::new(
+            BlockKind::File(file_of(e, FileView::Card)),
+            RichText::default(),
+        ),
         "figure" if figure_source(e).is_some() => {
-            let view = if e.attr("view-type").is_some_and(|v| v.eq_ignore_ascii_case("preview")) { FileView::Preview } else { FileView::Card };
-            Block::new(BlockKind::File(file_of(figure_source(e).unwrap_or(e), view)), RichText::default())
+            let view = if e
+                .attr("view-type")
+                .is_some_and(|v| v.eq_ignore_ascii_case("preview"))
+            {
+                FileView::Preview
+            } else {
+                FileView::Card
+            };
+            Block::new(
+                BlockKind::File(file_of(figure_source(e).unwrap_or(e), view)),
+                RichText::default(),
+            )
         }
-        _ if is_inline_object(name) => Block::new(BlockKind::Text, inline_text(std::slice::from_ref(&Node::El(e.clone())))),
-        _ => Block::new(BlockKind::Raw { tag: e.name.clone(), xml: serialize_el(e) }, RichText::default()),
+        _ if is_inline_object(name) => Block::new(
+            BlockKind::Text,
+            inline_text(std::slice::from_ref(&Node::El(e.clone()))),
+        ),
+        _ => Block::new(
+            BlockKind::Raw {
+                tag: e.name.clone(),
+                xml: serialize_el(e),
+            },
+            RichText::default(),
+        ),
     };
     block.align = parse_align(e);
     // Images are centred by default.
@@ -362,7 +508,9 @@ fn parse_li(li: &Element, ordered: bool) -> Block {
 
 /// A block background; a callout's own `background-color` is its fill.
 fn parse_bg(e: &Element, kind: &BlockKind) -> Option<ColorName> {
-    e.attr("background-color").filter(|_| kind.takes_bg()).map(|s| ColorName(s.into()))
+    e.attr("background-color")
+        .filter(|_| kind.takes_bg())
+        .map(|s| ColorName(s.into()))
 }
 
 fn bg_attr(b: &Block) -> String {
@@ -414,7 +562,10 @@ fn parse_table(e: &Element) -> Table {
         {
             for col in &c.children {
                 if let Node::El(col) = col {
-                    let w = col.attr("width").and_then(|v| v.trim_end_matches("px").parse().ok()).unwrap_or(100.0);
+                    let w = col
+                        .attr("width")
+                        .and_then(|v| v.trim_end_matches("px").parse().ok())
+                        .unwrap_or(100.0);
                     let span: usize = col.attr("span").and_then(|v| v.parse().ok()).unwrap_or(1);
                     for _ in 0..span.max(1) {
                         col_widths.push(w);
@@ -439,7 +590,11 @@ fn parse_table(e: &Element) -> Table {
         // A row whose first slot a cell above covers says nothing of its own (the cell is
         // checked through the row that holds it).
         let (mut all_th, mut any, mut cells) = (true, false, 0);
-        let mut first_th = if taken[r].first().copied().unwrap_or(false) { None } else { Some(false) };
+        let mut first_th = if taken[r].first().copied().unwrap_or(false) {
+            None
+        } else {
+            Some(false)
+        };
         let mut first_col = false;
         let mut c = 0;
         for n in &tr.children {
@@ -456,8 +611,16 @@ fn parse_table(e: &Element) -> Table {
                 all_th &= td.name == "th";
                 any = true;
                 cells += 1;
-                let colspan: usize = td.attr("colspan").and_then(|v| v.parse().ok()).unwrap_or(1).max(1);
-                let rowspan: usize = td.attr("rowspan").and_then(|v| v.parse().ok()).unwrap_or(1).clamp(1, trs.len() - r);
+                let colspan: usize = td
+                    .attr("colspan")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(1)
+                    .max(1);
+                let rowspan: usize = td
+                    .attr("rowspan")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(1)
+                    .clamp(1, trs.len() - r);
                 for rr in r..r + rowspan {
                     if rows.len() <= rr {
                         taken.resize_with(rr + 1, Vec::new);
@@ -476,7 +639,10 @@ fn parse_table(e: &Element) -> Table {
                 rows[r][c] = TableCell {
                     blocks: non_empty(parse_blocks(&td.children)),
                     bg: td.attr("background-color").map(|s| ColorName(s.into())),
-                    valign: td.attr("vertical-align").filter(|v| matches!(*v, "top" | "center" | "middle" | "bottom")).map(str::to_string),
+                    valign: td
+                        .attr("vertical-align")
+                        .filter(|v| matches!(*v, "top" | "center" | "middle" | "bottom"))
+                        .map(str::to_string),
                     colspan: colspan as u32,
                     rowspan: rowspan as u32,
                 };
@@ -489,12 +655,17 @@ fn parse_table(e: &Element) -> Table {
     // A first row all <th> without <thead> is a header row, as other apps write one; but one
     // cell in the first column, with every row starting with <th>, is the 标题列 alone (a header
     // row is written in <thead>).
-    if header_rows == 0 && kinds.first().is_some_and(|k| k.1 && !(k.3 && kinds.iter().all(|k| k.2 != Some(false)))) {
+    if header_rows == 0
+        && kinds
+            .first()
+            .is_some_and(|k| k.1 && !(k.3 && kinds.iter().all(|k| k.2 != Some(false))))
+    {
         header_rows = 1;
     }
     let body = &kinds[header_rows.min(kinds.len())..];
     // (a header row's cell merged down into the body tells nothing of a 标题列)
-    let header_col = body.iter().any(|k| k.2 == Some(true)) && body.iter().all(|k| k.2 != Some(false));
+    let header_col =
+        body.iter().any(|k| k.2 == Some(true)) && body.iter().all(|k| k.2 != Some(false));
     let ncols = rows.iter().map(|r| r.len()).max().unwrap_or(0);
     while col_widths.len() < ncols {
         col_widths.push(Table::DEFAULT_WIDTH);
@@ -507,7 +678,16 @@ fn parse_table(e: &Element) -> Table {
             }
         }
     }
-    let mut t = Table { col_widths, header_rows, header_col, caption: e.attr("caption").filter(|c| !c.is_empty()).map(str::to_string), rows };
+    let mut t = Table {
+        col_widths,
+        header_rows,
+        header_col,
+        caption: e
+            .attr("caption")
+            .filter(|c| !c.is_empty())
+            .map(str::to_string),
+        rows,
+    };
     t.repair();
     t
 }
@@ -527,14 +707,31 @@ fn file_of(e: &Element, view: FileView) -> FileBlock {
         .unwrap_or(("path".into(), String::new()));
     let name = e.attr("name").map(str::to_string).unwrap_or_else(|| {
         // A local path names itself.
-        if src_kind == "path" { src.rsplit('/').next().unwrap_or_default().to_string() } else { String::new() }
+        if src_kind == "path" {
+            src.rsplit('/').next().unwrap_or_default().to_string()
+        } else {
+            String::new()
+        }
     });
-    FileBlock { src_kind, src, name, view }
+    FileBlock {
+        src_kind,
+        src,
+        name,
+        view,
+    }
 }
 
 fn source_xml(f: &FileBlock) -> String {
-    let kind = if f.src_kind == "token" { "token" } else { "path" };
-    format!("<source {kind}=\"{}\" name=\"{}\"/>", esc_attr(&f.src), esc_attr(&f.name))
+    let kind = if f.src_kind == "token" {
+        "token"
+    } else {
+        "path"
+    };
+    format!(
+        "<source {kind}=\"{}\" name=\"{}\"/>",
+        esc_attr(&f.src),
+        esc_attr(&f.name)
+    )
 }
 
 /// An inline object of `kind`, with its canonical element.
@@ -554,14 +751,21 @@ pub fn to_inline(kind: InlineKind) -> Inline {
             xml
         }
         InlineKind::Reminder(r) => {
-            let mut xml = format!("<time expire-time=\"{}\" notify-time=\"{}\" should-notify=\"{}\"", r.expire, r.notify, r.should_notify);
+            let mut xml = format!(
+                "<time expire-time=\"{}\" notify-time=\"{}\" should-notify=\"{}\"",
+                r.expire, r.notify, r.should_notify
+            );
             if r.whole_day {
                 xml.push_str(" is-whole-day=\"true\"");
             }
             xml.push_str(&format!(">{}</time>", esc(&r.label(" "))));
             xml
         }
-        InlineKind::DocLink(l) => format!("<cite type=\"doc\" doc-id=\"{}\" file-type=\"docx\">{}</cite>", esc_attr(&l.id), esc(&l.title)),
+        InlineKind::DocLink(l) => format!(
+            "<cite type=\"doc\" doc-id=\"{}\" file-type=\"docx\">{}</cite>",
+            esc_attr(&l.id),
+            esc(&l.title)
+        ),
         InlineKind::Footnote(id) => format!("<footnote-ref id=\"{}\"/>", esc_attr(id)),
         InlineKind::Other { tag } => format!("<{tag}/>"),
     };
@@ -574,13 +778,19 @@ pub fn to_inline(kind: InlineKind) -> Inline {
 
 /// `<cite type="doc" href>`: a mention written as a path relative to the file.
 pub fn doc_link_href_xml(href: &str, title: &str) -> String {
-    format!("<cite type=\"doc\" href=\"{}\" file-type=\"docx\">{}</cite>", esc_attr(href), esc(title))
+    format!(
+        "<cite type=\"doc\" href=\"{}\" file-type=\"docx\">{}</cite>",
+        esc_attr(href),
+        esc(title)
+    )
 }
 
 /// The `href` of a mention as written in the file (`None`: an id, or not a mention).
 pub fn doc_link_href(xml: &str) -> Option<String> {
     match parse_dom(xml).ok()?.into_iter().next()? {
-        Node::El(e) if e.name == "cite" && e.attr("doc-id").is_none() => e.attr("href").map(str::to_string),
+        Node::El(e) if e.name == "cite" && e.attr("doc-id").is_none() => {
+            e.attr("href").map(str::to_string)
+        }
         _ => None,
     }
 }
@@ -601,24 +811,43 @@ fn inline_of(e: &Element) -> Inline {
                 text: inline_text(&e.children).plain_text(),
                 action,
                 src: e.attr("src").unwrap_or_default().to_string(),
-                color: e.attr("background-color").unwrap_or(BUTTON_DEFAULT_COLOR).to_string(),
+                color: e
+                    .attr("background-color")
+                    .unwrap_or(BUTTON_DEFAULT_COLOR)
+                    .to_string(),
             }))
         }
         "time" => reminder_of(e).map(InlineKind::Reminder),
         // FORMAT 4 writes the target as a path relative to the file (`href`);
         // the store turns it into the document's id while it is open.
         "cite" if e.attr("type") == Some("doc") => {
-            e.attr("doc-id").or_else(|| e.attr("href")).map(|id| InlineKind::DocLink(InlineDocLink { id: id.to_string(), title: code_text(&e.children) }))
+            e.attr("doc-id").or_else(|| e.attr("href")).map(|id| {
+                InlineKind::DocLink(InlineDocLink {
+                    id: id.to_string(),
+                    title: code_text(&e.children),
+                })
+            })
         }
-        "footnote-ref" => e.attr("id").filter(|id| !id.is_empty()).map(|id| InlineKind::Footnote(id.to_string())),
+        "footnote-ref" => e
+            .attr("id")
+            .filter(|id| !id.is_empty())
+            .map(|id| InlineKind::Footnote(id.to_string())),
         _ => None,
     };
-    Inline { kind: kind.unwrap_or_else(|| InlineKind::Other { tag: e.name.clone() }), xml: serialize_el(e) }
+    Inline {
+        kind: kind.unwrap_or_else(|| InlineKind::Other {
+            tag: e.name.clone(),
+        }),
+        xml: serialize_el(e),
+    }
 }
 
 fn reminder_of(e: &Element) -> Option<InlineReminder> {
     let expire: i64 = e.attr("expire-time")?.trim().parse().ok()?;
-    let notify = e.attr("notify-time").and_then(|v| v.trim().parse().ok()).unwrap_or(expire);
+    let notify = e
+        .attr("notify-time")
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(expire);
     let whole_day = match e.attr("is-whole-day") {
         Some(v) => v == "true",
         None => {
@@ -626,15 +855,25 @@ fn reminder_of(e: &Element) -> Option<InlineReminder> {
             (h, mi) == (23, 59)
         }
     };
-    Some(InlineReminder { expire, notify, should_notify: e.attr("should-notify") != Some("false"), whole_day })
+    Some(InlineReminder {
+        expire,
+        notify,
+        should_notify: e.attr("should-notify") != Some("false"),
+        whole_day,
+    })
 }
 
 /// What an export can show for an element we keep verbatim: its text
 /// content, and the first link-like attribute (`href`, `url`, `src`, ...).
 pub fn raw_summary(xml: &str) -> (String, Option<String>) {
-    let Ok(nodes) = parse_dom(xml) else { return (String::new(), None) };
+    let Ok(nodes) = parse_dom(xml) else {
+        return (String::new(), None);
+    };
     let link = nodes.iter().find_map(|n| match n {
-        Node::El(e) => ["href", "url", "src", "link"].iter().find_map(|k| e.attr(k)).map(str::to_string),
+        Node::El(e) => ["href", "url", "src", "link"]
+            .iter()
+            .find_map(|k| e.attr(k))
+            .map(str::to_string),
         Node::Text(_) => None,
     });
     (code_text(&nodes).trim().to_string(), link)
@@ -670,7 +909,8 @@ fn walk_inline(nodes: &[Node], marks: &Marks, out: &mut RichText) {
                 let t = &t[..t[body_end..].find('\n').map_or(t.len(), |k| body_end + k)];
                 // Leading: up to the last newline before the text.
                 let body_start = t.len() - t.trim_start_matches(ws).len();
-                let t = t[t[..body_start].rfind('\n').map_or(0, |k| k + 1)..].replace(['\n', '\r'], "");
+                let t =
+                    t[t[..body_start].rfind('\n').map_or(0, |k| k + 1)..].replace(['\n', '\r'], "");
                 out.push(&t, marks.clone());
             }
             Node::El(e) => {
@@ -796,18 +1036,32 @@ fn write_blocks(blocks: &[Block], s: &mut String, depth: usize) {
                 let tag = if ordered { "ol" } else { "ul" };
                 indent(s, depth);
                 s.push_str(&format!("<{tag}>\n"));
-                while i < blocks.len() && matches!(blocks[i].kind, BlockKind::Ordered { .. }) == ordered && blocks[i].kind.is_list() && !matches!(blocks[i].kind, BlockKind::Todo { .. }) {
+                while i < blocks.len()
+                    && matches!(blocks[i].kind, BlockKind::Ordered { .. }) == ordered
+                    && blocks[i].kind.is_list()
+                    && !matches!(blocks[i].kind, BlockKind::Todo { .. })
+                {
                     let li = &blocks[i];
                     indent(s, depth + 1);
                     let seq = match li.kind {
                         BlockKind::Ordered { seq: Some(n) } => format!(" seq=\"{n}\""),
                         _ => String::new(),
                     };
-                    s.push_str(&format!("<li{seq}{}{}{}>", align_attr(li.align), bg_attr(li), folded_attr(li.folded)));
+                    s.push_str(&format!(
+                        "<li{seq}{}{}{}>",
+                        align_attr(li.align),
+                        bg_attr(li),
+                        folded_attr(li.folded)
+                    ));
                     write_inline(&li.text, s);
                     // An empty item's first child paragraph would be read
                     // back as the item's own text (parse_li); spell it out.
-                    if li.text.is_empty() && li.children.first().is_some_and(|c| matches!(c.kind, BlockKind::Text)) {
+                    if li.text.is_empty()
+                        && li
+                            .children
+                            .first()
+                            .is_some_and(|c| matches!(c.kind, BlockKind::Text))
+                    {
                         s.push_str("<p></p>");
                     }
                     if !li.children.is_empty() {
@@ -870,8 +1124,16 @@ fn write_block(b: &Block, s: &mut String, depth: usize) {
             s.push_str("</checkbox>\n");
         }
         BlockKind::Bullet | BlockKind::Ordered { .. } => unreachable!("handled by write_blocks"),
-        BlockKind::Code { lang, caption, wrap, show_code } => {
-            s.push_str(&format!("<pre lang=\"{}\"", esc_attr(&crate::lang::to_token(lang))));
+        BlockKind::Code {
+            lang,
+            caption,
+            wrap,
+            show_code,
+        } => {
+            s.push_str(&format!(
+                "<pre lang=\"{}\"",
+                esc_attr(&crate::lang::to_token(lang))
+            ));
             if let Some(c) = caption {
                 s.push_str(&format!(" caption=\"{}\"", esc_attr(c)));
             }
@@ -892,7 +1154,13 @@ fn write_block(b: &Block, s: &mut String, depth: usize) {
             indent(s, depth);
             s.push_str("</blockquote>\n");
         }
-        BlockKind::Callout { emoji, bg, border, text_color, md } => {
+        BlockKind::Callout {
+            emoji,
+            bg,
+            border,
+            text_color,
+            md,
+        } => {
             s.push_str(&format!("<callout emoji=\"{}\"", esc_attr(emoji)));
             if let Some(c) = bg {
                 s.push_str(&format!(" background-color=\"{}\"", esc_attr(&c.0)));
@@ -924,18 +1192,38 @@ fn write_block(b: &Block, s: &mut String, depth: usize) {
             ));
             if c.dhms != [0; 4] {
                 let [d, h, m, sec] = c.dhms;
-                s.push_str(&format!(" days=\"{d}\" hours=\"{h}\" minutes=\"{m}\" seconds=\"{sec}\""));
+                s.push_str(&format!(
+                    " days=\"{d}\" hours=\"{h}\" minutes=\"{m}\" seconds=\"{sec}\""
+                ));
             }
             if !c.date.is_empty() {
-                s.push_str(&format!(" date=\"{}\" time=\"{}\"", esc_attr(&c.date), esc_attr(&c.time)));
+                s.push_str(&format!(
+                    " date=\"{}\" time=\"{}\"",
+                    esc_attr(&c.date),
+                    esc_attr(&c.time)
+                ));
             }
             s.push_str("/>\n");
         }
         BlockKind::File(f) => {
-            let view = if f.view == FileView::Preview { "Preview" } else { "Card" };
-            s.push_str(&format!("<figure view-type=\"{view}\"{al}>{}</figure>\n", source_xml(f)));
+            let view = if f.view == FileView::Preview {
+                "Preview"
+            } else {
+                "Card"
+            };
+            s.push_str(&format!(
+                "<figure view-type=\"{view}\"{al}>{}</figure>\n",
+                source_xml(f)
+            ));
         }
-        BlockKind::Image { src_kind, src, width, height, caption, crop } => {
+        BlockKind::Image {
+            src_kind,
+            src,
+            width,
+            height,
+            caption,
+            crop,
+        } => {
             s.push_str(&format!("<img {}=\"{}\"", src_kind, esc_attr(src)));
             if let Some(w) = width {
                 s.push_str(&format!(" width=\"{}\"", fmt_num(*w)));
@@ -947,7 +1235,10 @@ fn write_block(b: &Block, s: &mut String, depth: usize) {
                 s.push_str(&format!(" caption=\"{}\"", esc_attr(c)));
             }
             if let Some(c) = crop {
-                let v: Vec<String> = c.iter().map(|x| format!("{}", (x * 10000.).round() / 10000.)).collect();
+                let v: Vec<String> = c
+                    .iter()
+                    .map(|x| format!("{}", (x * 10000.).round() / 10000.))
+                    .collect();
                 s.push_str(&format!(" crop=\"{}\"", v.join(",")));
             }
             // Written even when left: a missing align reads as centred.
@@ -962,7 +1253,11 @@ fn write_block(b: &Block, s: &mut String, depth: usize) {
         BlockKind::Grid => {
             s.push_str("<grid>\n");
             for col in &b.children {
-                let ratio = if let BlockKind::Column { ratio } = col.kind { ratio } else { 0.5 };
+                let ratio = if let BlockKind::Column { ratio } = col.kind {
+                    ratio
+                } else {
+                    0.5
+                };
                 indent(s, depth + 1);
                 s.push_str(&format!("<column width-ratio=\"{}\">\n", fmt_num(ratio)));
                 write_blocks(&col.children, s, depth + 2);
@@ -979,16 +1274,25 @@ fn write_block(b: &Block, s: &mut String, depth: usize) {
             s.push_str("</column>\n");
         }
         BlockKind::Board(bd) => {
-            s.push_str(&format!("<whiteboard type=\"excalidraw\" height=\"{}\">", fmt_num(bd.height)));
+            s.push_str(&format!(
+                "<whiteboard type=\"excalidraw\" height=\"{}\">",
+                fmt_num(bd.height)
+            ));
             s.push_str(&esc(&bd.scene_json()));
             s.push_str("</whiteboard>\n");
         }
         BlockKind::DataTable(t) => {
             s.push_str(&format!("<datatable src=\"{}\"", esc_attr(&t.src)));
-            if let Some(n) = &t.table { s.push_str(&format!(" table=\"{}\"", esc_attr(n))); }
-            if let Some(n) = &t.view { s.push_str(&format!(" view=\"{}\"", esc_attr(n))); }
+            if let Some(n) = &t.table {
+                s.push_str(&format!(" table=\"{}\"", esc_attr(n)));
+            }
+            if let Some(n) = &t.view {
+                s.push_str(&format!(" view=\"{}\"", esc_attr(n)));
+            }
             s.push_str(&format!(" height=\"{}\"", fmt_num(t.height)));
-            if let Some(w) = t.width { s.push_str(&format!(" width=\"{}\"", fmt_num(w))); }
+            if let Some(w) = t.width {
+                s.push_str(&format!(" width=\"{}\"", fmt_num(w)));
+            }
             s.push_str("/>\n");
         }
         BlockKind::Raw { xml, .. } => {
@@ -1011,7 +1315,11 @@ fn parse_crop(v: &str) -> Option<[f32; 4]> {
 }
 
 fn fmt_num(v: f32) -> String {
-    if v.fract() == 0.0 { format!("{}", v as i64) } else { format!("{}", (v * 1000.0).round() / 1000.0) }
+    if v.fract() == 0.0 {
+        format!("{}", v as i64)
+    } else {
+        format!("{}", (v * 1000.0).round() / 1000.0)
+    }
 }
 
 fn write_table(t: &Table, s: &mut String, depth: usize) {
@@ -1034,7 +1342,11 @@ fn write_table(t: &Table, s: &mut String, depth: usize) {
                 if cell.is_covered() {
                     continue;
                 }
-                let tag = if head || (c == 0 && t.header_col) { "th" } else { "td" };
+                let tag = if head || (c == 0 && t.header_col) {
+                    "th"
+                } else {
+                    "td"
+                };
                 s.push_str(&format!("<{tag}"));
                 if let Some(c) = &cell.bg {
                     s.push_str(&format!(" background-color=\"{}\"", esc_attr(&c.0)));
@@ -1191,25 +1503,43 @@ mod tests {
 
     #[test]
     fn icon_and_cover_round_trip() {
-        let x = "<title icon=\"🐱\" cover=\"/a/b &amp; c.jpg\" cover-y=\"0.125\">T</title>\n<p>x</p>\n";
+        let x =
+            "<title icon=\"🐱\" cover=\"/a/b &amp; c.jpg\" cover-y=\"0.125\">T</title>\n<p>x</p>\n";
         let doc = parse(x).unwrap();
         assert_eq!(doc.icon.as_deref(), Some("🐱"));
-        assert_eq!(doc.cover, Some(Cover { src: "/a/b & c.jpg".into(), x: 0., y: 0.125 }));
+        assert_eq!(
+            doc.cover,
+            Some(Cover {
+                src: "/a/b & c.jpg".into(),
+                x: 0.,
+                y: 0.125
+            })
+        );
         assert_eq!(serialize(&doc), x);
-        assert_eq!(serialize(&parse("<title>T</title>").unwrap()), "<title>T</title>\n<p></p>\n");
+        assert_eq!(
+            serialize(&parse("<title>T</title>").unwrap()),
+            "<title>T</title>\n<p></p>\n"
+        );
     }
 
     #[test]
     fn parse_sample() {
         let doc = parse(SAMPLE).unwrap();
         assert_eq!(doc.title.text, "示例 文档");
-        let kinds: Vec<String> = doc.blocks.iter().map(|b| format!("{:?}", std::mem::discriminant(&b.kind))).collect();
+        let kinds: Vec<String> = doc
+            .blocks
+            .iter()
+            .map(|b| format!("{:?}", std::mem::discriminant(&b.kind)))
+            .collect();
         assert_eq!(doc.blocks.len(), 16, "{kinds:?}");
         let p = &doc.blocks[1];
         assert_eq!(p.text.text, "普通 加粗 斜体 彩色 链接 code\n第二行");
         assert!(matches!(doc.blocks[2].kind, BlockKind::Bullet));
         assert_eq!(doc.blocks[2].children.len(), 1);
-        assert!(matches!(doc.blocks[4].kind, BlockKind::Ordered { seq: Some(3) }));
+        assert!(matches!(
+            doc.blocks[4].kind,
+            BlockKind::Ordered { seq: Some(3) }
+        ));
         assert!(matches!(doc.blocks[6].kind, BlockKind::Todo { done: true }));
         if let BlockKind::Code { lang, .. } = &doc.blocks[8].kind {
             assert_eq!(lang, "Rust");
@@ -1229,9 +1559,16 @@ mod tests {
         let doc = parse(src).unwrap();
         assert_eq!(doc.blocks.len(), 4);
         assert!(doc.blocks.iter().all(|b| !b.children.is_empty()));
-        assert_eq!(doc.blocks.iter().map(|b| b.folded).collect::<Vec<_>>(), vec![true, false, true, true]);
+        assert_eq!(
+            doc.blocks.iter().map(|b| b.folded).collect::<Vec<_>>(),
+            vec![true, false, true, true]
+        );
         let xml = serialize(&doc);
-        assert!(xml.contains("<p folded=\"true\">p\n  <p>child</p>\n</p>") || xml.contains("<p folded=\"true\">p<p>child</p></p>"), "{xml}");
+        assert!(
+            xml.contains("<p folded=\"true\">p\n  <p>child</p>\n</p>")
+                || xml.contains("<p folded=\"true\">p<p>child</p></p>"),
+            "{xml}"
+        );
         assert_eq!(serialize(&parse(&xml).unwrap()), xml);
     }
 
@@ -1239,11 +1576,29 @@ mod tests {
     fn block_background_round_trips() {
         let src = "<title>T</title><p background-color=\"light-blue\">p</p><ul><li background-color=\"light-red\">a</li></ul><blockquote background-color=\"light-gray\"><p>q</p></blockquote><hr background-color=\"light-red\"/>";
         let doc = parse(src).unwrap();
-        let bgs: Vec<_> = doc.blocks.iter().map(|b| b.bg.as_ref().map(|c| c.0.clone())).collect();
-        assert_eq!(bgs, vec![Some("light-blue".into()), Some("light-red".into()), Some("light-gray".into()), None]);
+        let bgs: Vec<_> = doc
+            .blocks
+            .iter()
+            .map(|b| b.bg.as_ref().map(|c| c.0.clone()))
+            .collect();
+        assert_eq!(
+            bgs,
+            vec![
+                Some("light-blue".into()),
+                Some("light-red".into()),
+                Some("light-gray".into()),
+                None
+            ]
+        );
         let xml = serialize(&doc);
-        assert!(xml.contains("<p background-color=\"light-blue\">p</p>"), "{xml}");
-        assert!(xml.contains("<blockquote background-color=\"light-gray\">"), "{xml}");
+        assert!(
+            xml.contains("<p background-color=\"light-blue\">p</p>"),
+            "{xml}"
+        );
+        assert!(
+            xml.contains("<blockquote background-color=\"light-gray\">"),
+            "{xml}"
+        );
         assert_eq!(serialize(&parse(&xml).unwrap()), xml);
     }
 
@@ -1262,7 +1617,10 @@ mod tests {
         let t = web_time::Instant::now();
         let copy = doc.clone();
         let cloned = t.elapsed();
-        eprintln!("{} bytes: parse {parsed:?}, serialize {serialized:?}, clone {cloned:?}", out.len());
+        eprintln!(
+            "{} bytes: parse {parsed:?}, serialize {serialized:?}, clone {cloned:?}",
+            out.len()
+        );
         drop(copy);
     }
 
@@ -1272,11 +1630,16 @@ mod tests {
         let doc = parse(src).unwrap();
         let xml = serialize(&doc);
         let doc2 = parse(&xml).unwrap();
-        let BlockKind::Table(t) = &doc2.blocks[0].kind else { panic!("{xml}") };
+        let BlockKind::Table(t) = &doc2.blocks[0].kind else {
+            panic!("{xml}")
+        };
         let cell = &t.rows[0][0].blocks;
         assert_eq!(cell[0].text.text, "fn a() {\n    1\n}", "{xml}");
         assert_eq!(cell[1].text.text, "x\ny", "{xml}");
-        assert!(matches!(&cell[2].kind, BlockKind::Raw { xml, .. } if xml.contains("a\nb")), "{xml}");
+        assert!(
+            matches!(&cell[2].kind, BlockKind::Raw { xml, .. } if xml.contains("a\nb")),
+            "{xml}"
+        );
         // Outside tables code keeps literal newlines.
         assert!(xml.contains("<code>top\nlevel</code>"), "{xml}");
         assert_eq!(serialize(&doc2), xml);
@@ -1293,24 +1656,35 @@ mod tests {
         assert!(xml.contains("<latex>E=mc^2</latex>"));
         assert!(xml.contains("<cite type=\"user\" user-id=\"ou_1\"/>"));
         assert!(xml.contains("<whiteboard type=\"blank\"/>"));
-        assert!(xml.contains("<span text-color=\"red\" background-color=\"light-yellow\">彩色</span>"));
+        assert!(
+            xml.contains("<span text-color=\"red\" background-color=\"light-yellow\">彩色</span>")
+        );
     }
 
     /// The object `o` written out and read back.
     fn reread(o: &Inline) -> InlineKind {
         let doc = parse(&format!("<title>T</title><p>{}</p>", o.xml)).unwrap();
-        doc.blocks[0].text.runs[0].marks.inline.clone().unwrap().kind
+        doc.blocks[0].text.runs[0]
+            .marks
+            .inline
+            .clone()
+            .unwrap()
+            .kind
     }
 
     #[test]
     fn equations_are_single_objects() {
-        let doc = parse("<title>T</title><p>a<latex>x&lt;1</latex><latex>x&lt;1</latex>b</p>").unwrap();
+        let doc =
+            parse("<title>T</title><p>a<latex>x&lt;1</latex><latex>x&lt;1</latex>b</p>").unwrap();
         let t = &doc.blocks[0].text;
         assert_eq!(t.text, "a\u{fffc}\u{fffc}b");
         let (_, m) = t.spans().nth(1).unwrap();
         assert_eq!(m.inline.as_ref().unwrap().equation(), Some("x<1"));
         assert!(serialize(&doc).contains("a<latex>x&lt;1</latex><latex>x&lt;1</latex>b"));
-        assert_eq!(reread(&to_inline(InlineKind::Equation("a&b<c>".into()))), InlineKind::Equation("a&b<c>".into()));
+        assert_eq!(
+            reread(&to_inline(InlineKind::Equation("a&b<c>".into()))),
+            InlineKind::Equation("a&b<c>".into())
+        );
         assert_eq!(doc.plain_text(), "ax<1x<1b");
     }
 
@@ -1322,10 +1696,24 @@ mod tests {
         assert_eq!(t.text, "a\u{fffc}b");
         let (_, m) = t.spans().nth(1).unwrap();
         let b = m.inline.as_ref().unwrap().button().unwrap().clone();
-        assert_eq!((b.text.as_str(), b.action, b.src.as_str(), b.color.as_str()), ("去 <看>", ButtonAction::OpenLink, "https://x.cn/?a=1&b", "deep-red"));
-        assert_eq!(reread(&to_inline(InlineKind::Button(b.clone()))), InlineKind::Button(b));
+        assert_eq!(
+            (b.text.as_str(), b.action, b.src.as_str(), b.color.as_str()),
+            (
+                "去 <看>",
+                ButtonAction::OpenLink,
+                "https://x.cn/?a=1&b",
+                "deep-red"
+            )
+        );
+        assert_eq!(
+            reread(&to_inline(InlineKind::Button(b.clone()))),
+            InlineKind::Button(b)
+        );
         let (_, m) = doc.blocks[1].text.spans().next().unwrap();
-        assert_eq!(m.inline.as_ref().unwrap().button().unwrap().action, ButtonAction::DuplicatePage);
+        assert_eq!(
+            m.inline.as_ref().unwrap().button().unwrap().action,
+            ButtonAction::DuplicatePage
+        );
         let xml = serialize(&doc);
         assert_eq!(serialize(&parse(&xml).unwrap()), xml);
     }
@@ -1333,16 +1721,45 @@ mod tests {
     #[test]
     fn doc_links_round_trip() {
         let doc = parse("<title>T</title><p>见 <cite type=\"doc\" doc-id=\"abc\" file-type=\"docx\">A &amp; B</cite></p>").unwrap();
-        let (_, m) = doc.blocks[0].text.spans().find(|(_, m)| m.inline.is_some()).unwrap();
+        let (_, m) = doc.blocks[0]
+            .text
+            .spans()
+            .find(|(_, m)| m.inline.is_some())
+            .unwrap();
         let l = m.inline.as_ref().unwrap().doc_link().unwrap().clone();
-        assert_eq!(l, InlineDocLink { id: "abc".into(), title: "A & B".into() });
-        assert_eq!(reread(&to_inline(InlineKind::DocLink(l.clone()))), InlineKind::DocLink(l));
-        assert!(serialize(&doc).contains("<cite type=\"doc\" doc-id=\"abc\" file-type=\"docx\">A &amp; B</cite>"));
-        let x = format!("<title>T</title>\n<p>见 {}</p>\n", doc_link_href_xml("../工作/周 报.xml", "A & B"));
+        assert_eq!(
+            l,
+            InlineDocLink {
+                id: "abc".into(),
+                title: "A & B".into()
+            }
+        );
+        assert_eq!(
+            reread(&to_inline(InlineKind::DocLink(l.clone()))),
+            InlineKind::DocLink(l)
+        );
+        assert!(
+            serialize(&doc)
+                .contains("<cite type=\"doc\" doc-id=\"abc\" file-type=\"docx\">A &amp; B</cite>")
+        );
+        let x = format!(
+            "<title>T</title>\n<p>见 {}</p>\n",
+            doc_link_href_xml("../工作/周 报.xml", "A & B")
+        );
         let doc = parse(&x).unwrap();
-        let (_, m) = doc.blocks[0].text.spans().find(|(_, m)| m.inline.is_some()).unwrap();
-        assert_eq!(m.inline.as_ref().unwrap().doc_link().unwrap().id, "../工作/周 报.xml");
-        assert_eq!(doc_link_href(&m.inline.as_ref().unwrap().xml).as_deref(), Some("../工作/周 报.xml"));
+        let (_, m) = doc.blocks[0]
+            .text
+            .spans()
+            .find(|(_, m)| m.inline.is_some())
+            .unwrap();
+        assert_eq!(
+            m.inline.as_ref().unwrap().doc_link().unwrap().id,
+            "../工作/周 报.xml"
+        );
+        assert_eq!(
+            doc_link_href(&m.inline.as_ref().unwrap().xml).as_deref(),
+            Some("../工作/周 报.xml")
+        );
         assert_eq!(serialize(&doc), x);
     }
 
@@ -1353,18 +1770,35 @@ mod tests {
         let doc = parse(x).unwrap();
         let link = doc.blocks[1].text.spans().find_map(|(_, m)| m.link.clone());
         assert_eq!(link.as_deref(), Some("#第-3-节"));
-        assert_eq!(crate::markdown::find_heading(&doc, "#第-3-节"), Some(doc.blocks[0].id));
+        assert_eq!(
+            crate::markdown::find_heading(&doc, "#第-3-节"),
+            Some(doc.blocks[0].id)
+        );
         assert_eq!(serialize(&doc), x);
     }
 
     #[test]
     fn reminders_round_trip() {
         let doc = parse("<title>T</title><p>交付 <time expire-time=\"1761200000000\" notify-time=\"1761199700000\" should-notify=\"false\">x</time> 前</p>").unwrap();
-        let (_, m) = doc.blocks[0].text.spans().find(|(_, m)| m.inline.is_some()).unwrap();
+        let (_, m) = doc.blocks[0]
+            .text
+            .spans()
+            .find(|(_, m)| m.inline.is_some())
+            .unwrap();
         let r = *m.inline.as_ref().unwrap().reminder().unwrap();
-        assert_eq!((r.expire, r.notify, r.should_notify), (1761200000000, 1761199700000, false));
-        assert_eq!(reread(&to_inline(InlineKind::Reminder(r))), InlineKind::Reminder(r));
-        let w = to_inline(InlineKind::Reminder(InlineReminder { whole_day: true, should_notify: true, ..r }));
+        assert_eq!(
+            (r.expire, r.notify, r.should_notify),
+            (1761200000000, 1761199700000, false)
+        );
+        assert_eq!(
+            reread(&to_inline(InlineKind::Reminder(r))),
+            InlineKind::Reminder(r)
+        );
+        let w = to_inline(InlineKind::Reminder(InlineReminder {
+            whole_day: true,
+            should_notify: true,
+            ..r
+        }));
         assert!(w.xml.contains("is-whole-day=\"true\""));
         assert_eq!(reread(&w), w.kind);
         let xml = serialize(&doc);
@@ -1382,15 +1816,27 @@ mod tests {
     fn table_spans_and_header_column() {
         let x = "<title>T</title>\n<table>\n  <colgroup><col width=\"120\"/><col width=\"100\"/><col width=\"100\"/></colgroup>\n  <thead>\n    <tr><th colspan=\"2\"><p>a</p></th><th><p>c</p></th></tr>\n  </thead>\n  <tbody>\n    <tr><th rowspan=\"2\"><p>d</p></th><td><p>e</p></td><td><p>f</p></td></tr>\n    <tr><td><p>h</p></td><td><p>i</p></td></tr>\n  </tbody>\n</table>\n";
         let doc = parse(x).unwrap();
-        let BlockKind::Table(t) = &doc.blocks[0].kind else { panic!() };
+        let BlockKind::Table(t) = &doc.blocks[0].kind else {
+            panic!()
+        };
         assert_eq!((t.header_rows, t.header_col, t.ncols()), (1, true, 3));
         assert!(t.rows[0][1].is_covered() && t.rows[2][0].is_covered());
         assert_eq!(t.rows[2][1].blocks[0].text.text, "h");
         let out = serialize(&doc);
-        assert!(out.contains("<tr><th rowspan=\"2\"><p>d</p></th><td><p>e</p></td><td><p>f</p></td></tr>"), "{out}");
-        assert!(out.contains("<tr><th colspan=\"2\"><p>a</p></th><th><p>c</p></th></tr>"), "{out}");
+        assert!(
+            out.contains(
+                "<tr><th rowspan=\"2\"><p>d</p></th><td><p>e</p></td><td><p>f</p></td></tr>"
+            ),
+            "{out}"
+        );
+        assert!(
+            out.contains("<tr><th colspan=\"2\"><p>a</p></th><th><p>c</p></th></tr>"),
+            "{out}"
+        );
         let again = parse(&out).unwrap();
-        let BlockKind::Table(t2) = &again.blocks[0].kind else { panic!() };
+        let BlockKind::Table(t2) = &again.blocks[0].kind else {
+            panic!()
+        };
         assert_eq!((t2.header_rows, t2.header_col, t2.rows.len()), (1, true, 3));
     }
 
@@ -1403,14 +1849,26 @@ mod tests {
             "<title>T</title>\n<table>\n  <colgroup><col width=\"100\"/><col width=\"100\"/></colgroup>\n  <tbody>\n    <tr><th colspan=\"2\"><p>a</p></th></tr>\n    <tr><th><p>b</p></th><td><p>c</p></td></tr>\n  </tbody>\n</table>\n",
         ] {
             let doc = parse(x).unwrap();
-            let BlockKind::Table(t) = &doc.blocks[0].kind else { panic!() };
+            let BlockKind::Table(t) = &doc.blocks[0].kind else {
+                panic!()
+            };
             assert_eq!((t.header_rows, t.header_col), (0, true), "{x}");
             assert_eq!(serialize(&doc), x);
         }
         // Without <thead>, a first row of <th> is still a header row (other apps write it so).
-        for (x, want) in [("<title>T</title><table><tr><th><p>h</p></th></tr><tr><td><p>b</p></td></tr></table>", (1, false)),
-            ("<title>T</title><table><tr><th><p>h</p></th><th><p>i</p></th></tr><tr><th><p>b</p></th><td><p>c</p></td></tr></table>", (1, true))] {
-            let BlockKind::Table(t) = &parse(x).unwrap().blocks[0].kind else { panic!() };
+        for (x, want) in [
+            (
+                "<title>T</title><table><tr><th><p>h</p></th></tr><tr><td><p>b</p></td></tr></table>",
+                (1, false),
+            ),
+            (
+                "<title>T</title><table><tr><th><p>h</p></th><th><p>i</p></th></tr><tr><th><p>b</p></th><td><p>c</p></td></tr></table>",
+                (1, true),
+            ),
+        ] {
+            let BlockKind::Table(t) = &parse(x).unwrap().blocks[0].kind else {
+                panic!()
+            };
             assert_eq!((t.header_rows, t.header_col), want, "{x}");
         }
     }
@@ -1419,19 +1877,33 @@ mod tests {
     fn table_caption_round_trips() {
         let x = "<title>T</title>\n<table caption=\"轴承材料 &amp; 性能\">\n  <colgroup><col width=\"120\"/></colgroup>\n  <tbody>\n    <tr><td><p>a</p></td></tr>\n  </tbody>\n</table>\n";
         let doc = parse(x).unwrap();
-        let BlockKind::Table(t) = &doc.blocks[0].kind else { panic!() };
+        let BlockKind::Table(t) = &doc.blocks[0].kind else {
+            panic!()
+        };
         assert_eq!(t.caption.as_deref(), Some("轴承材料 & 性能"));
         let out = serialize(&doc);
-        assert!(out.contains("<table caption=\"轴承材料 &amp; 性能\">"), "{out}");
+        assert!(
+            out.contains("<table caption=\"轴承材料 &amp; 性能\">"),
+            "{out}"
+        );
         let again = parse(&out).unwrap();
-        let BlockKind::Table(t2) = &again.blocks[0].kind else { panic!() };
+        let BlockKind::Table(t2) = &again.blocks[0].kind else {
+            panic!()
+        };
         assert_eq!(t2.caption.as_deref(), Some("轴承材料 & 性能"));
         // 没有表注的表格不写这个属性，旧文件行为不变。
-        let plain = parse("<title>T</title><table><tbody><tr><td><p>a</p></td></tr></tbody></table>").unwrap();
+        let plain =
+            parse("<title>T</title><table><tbody><tr><td><p>a</p></td></tr></tbody></table>")
+                .unwrap();
         assert!(!serialize(&plain).contains("caption="));
         // 空字符串与缺失同义：不写属性，读回是 None。
-        let blank = parse("<title>T</title><table caption=\"\"><tbody><tr><td><p>a</p></td></tr></tbody></table>").unwrap();
-        let BlockKind::Table(t3) = &blank.blocks[0].kind else { panic!() };
+        let blank = parse(
+            "<title>T</title><table caption=\"\"><tbody><tr><td><p>a</p></td></tr></tbody></table>",
+        )
+        .unwrap();
+        let BlockKind::Table(t3) = &blank.blocks[0].kind else {
+            panic!()
+        };
         assert_eq!(t3.caption, None);
         assert!(!serialize(&blank).contains("caption="));
     }
@@ -1440,17 +1912,30 @@ mod tests {
     fn files_round_trip() {
         let x = "<title>T</title>\n<figure view-type=\"Preview\" align=\"center\"><source path=\"/a/报告 &amp; 1.docx\" name=\"报告 &amp; 1.docx\"/></figure>\n<figure view-type=\"Card\"><source token=\"boxcnX\" name=\"b.zip\"/></figure>\n<p>见 <source path=\"/a/c.pdf\" name=\"c.pdf\"/> 附件</p>\n";
         let doc = parse(x).unwrap();
-        let BlockKind::File(f) = &doc.blocks[0].kind else { panic!("file expected") };
-        assert_eq!((f.src.as_str(), f.name.as_str(), f.view), ("/a/报告 & 1.docx", "报告 & 1.docx", FileView::Preview));
+        let BlockKind::File(f) = &doc.blocks[0].kind else {
+            panic!("file expected")
+        };
+        assert_eq!(
+            (f.src.as_str(), f.name.as_str(), f.view),
+            ("/a/报告 & 1.docx", "报告 & 1.docx", FileView::Preview)
+        );
         assert_eq!(doc.blocks[0].align, Align::Center);
-        let BlockKind::File(f) = &doc.blocks[1].kind else { panic!("file expected") };
+        let BlockKind::File(f) = &doc.blocks[1].kind else {
+            panic!("file expected")
+        };
         assert_eq!((f.src_kind.as_str(), f.view), ("token", FileView::Card));
-        let (_, m) = doc.blocks[2].text.spans().find(|(_, m)| m.inline.is_some()).unwrap();
+        let (_, m) = doc.blocks[2]
+            .text
+            .spans()
+            .find(|(_, m)| m.inline.is_some())
+            .unwrap();
         assert_eq!(m.inline.as_ref().unwrap().file().unwrap().name, "c.pdf");
         assert_eq!(serialize(&doc), x);
         // A bare `<source>` block is a card named after its path.
         let doc = parse("<title>T</title><source path=\"/x/y.mp4\"/>").unwrap();
-        let BlockKind::File(f) = &doc.blocks[0].kind else { panic!("file expected") };
+        let BlockKind::File(f) = &doc.blocks[0].kind else {
+            panic!("file expected")
+        };
         assert_eq!((f.name.as_str(), f.view), ("y.mp4", FileView::Card));
     }
 
@@ -1460,9 +1945,34 @@ mod tests {
     fn marks_on_an_inline_object_are_written() {
         let x = "<title></title>\n<p><b>a<latex>x^2</latex></b><a href=\"https://a.com\"><span text-color=\"red\"><footnote-ref id=\"1\"/></span></a></p>\n";
         let doc = parse(x).unwrap();
-        let ms: Vec<_> = doc.blocks[0].text.runs.iter().map(|r| (r.marks.bold, r.marks.link.is_some(), r.marks.inline.is_some())).collect();
-        assert_eq!(ms, [(true, false, false), (true, false, true), (false, true, true)]);
-        assert_eq!(serialize(&doc), x.replace("<a href=\"https://a.com\"><span text-color=\"red\">", "<span text-color=\"red\"><a href=\"https://a.com\">").replace("</span></a>", "</a></span>"));
+        let ms: Vec<_> = doc.blocks[0]
+            .text
+            .runs
+            .iter()
+            .map(|r| {
+                (
+                    r.marks.bold,
+                    r.marks.link.is_some(),
+                    r.marks.inline.is_some(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            ms,
+            [
+                (true, false, false),
+                (true, false, true),
+                (false, true, true)
+            ]
+        );
+        assert_eq!(
+            serialize(&doc),
+            x.replace(
+                "<a href=\"https://a.com\"><span text-color=\"red\">",
+                "<span text-color=\"red\"><a href=\"https://a.com\">"
+            )
+            .replace("</span></a>", "</a></span>")
+        );
     }
 
     /// Found by the format fuzzer: a header row's cell merged down over the first column of the
@@ -1470,10 +1980,16 @@ mod tests {
     #[test]
     fn a_header_cell_merged_into_the_body_is_not_a_header_column() {
         let x = "<title></title><table><thead><tr><th rowspan=\"2\"><p>a</p></th><th><p>b</p></th></tr></thead><tbody><tr><td><p>c</p></td></tr><tr><td><p>d</p></td><td><p>e</p></td></tr></tbody></table>";
-        let BlockKind::Table(t) = &parse(x).unwrap().blocks[0].kind else { panic!() };
+        let BlockKind::Table(t) = &parse(x).unwrap().blocks[0].kind else {
+            panic!()
+        };
         assert_eq!((t.header_rows, t.header_col), (1, false));
-        let with_col = x.replace("<td><p>d", "<th><p>d").replace("d</p></td>", "d</p></th>");
-        let BlockKind::Table(t) = &parse(&with_col).unwrap().blocks[0].kind else { panic!() };
+        let with_col = x
+            .replace("<td><p>d", "<th><p>d")
+            .replace("d</p></td>", "d</p></th>");
+        let BlockKind::Table(t) = &parse(&with_col).unwrap().blocks[0].kind else {
+            panic!()
+        };
         assert_eq!((t.header_rows, t.header_col), (1, true));
     }
 
@@ -1482,11 +1998,22 @@ mod tests {
     fn unknown_vertical_align_is_not_read() {
         let cell = |v: &str| {
             let doc = parse(&format!("<title>T</title><table><tbody><tr><td vertical-align=\"{v}\"><p>x</p></td></tr></tbody></table>")).unwrap();
-            let BlockKind::Table(t) = &doc.blocks[0].kind else { panic!("table expected") };
+            let BlockKind::Table(t) = &doc.blocks[0].kind else {
+                panic!("table expected")
+            };
             t.rows[0][0].valign.clone()
         };
-        for v in ["top", "center", "middle", "bottom"] { assert_eq!(cell(v).as_deref(), Some(v)); }
-        for v in ["x;background:url(//e.x)", "middle&quot; onclick=&quot;x", "Middle", ""] { assert_eq!(cell(v), None, "{v}"); }
+        for v in ["top", "center", "middle", "bottom"] {
+            assert_eq!(cell(v).as_deref(), Some(v));
+        }
+        for v in [
+            "x;background:url(//e.x)",
+            "middle&quot; onclick=&quot;x",
+            "Middle",
+            "",
+        ] {
+            assert_eq!(cell(v), None, "{v}");
+        }
     }
 
     /// Every block kind, in the canonical saved form: loading and saving it changes nothing.
@@ -1496,13 +2023,53 @@ mod tests {
         let doc = parse(x).unwrap();
         assert_eq!(serialize(&doc), x);
         assert!(doc.blocks.iter().any(|b| matches!(&b.kind, BlockKind::Board(bd) if bd.elements.len() == 3 && bd.height == 360.)));
-        assert!(doc.blocks.iter().any(|b| matches!(&b.kind, BlockKind::Raw { tag, .. } if tag == "whiteboard")), "a 飞书 board stays as it came");
-        assert!(doc.blocks.iter().any(|b| matches!(&b.kind, BlockKind::Code { .. }) && b.folded && b.text.text == "被折叠的代码"));
-        let mermaid: Vec<bool> = doc.blocks.iter().filter_map(|b| match &b.kind { BlockKind::Code { lang, show_code, .. } if lang == "Mermaid" => Some(*show_code), _ => None }).collect();
-        assert_eq!(mermaid, [false, true], "Mermaid blocks: the diagram by default, `view=\"code\"` for the source");
-        assert!(doc.blocks.iter().any(|b| b.text.spans().any(|(_, m)| m.inline.as_ref().and_then(|i| i.footnote()) == Some("1"))), "a footnote reference");
+        assert!(
+            doc.blocks
+                .iter()
+                .any(|b| matches!(&b.kind, BlockKind::Raw { tag, .. } if tag == "whiteboard")),
+            "a 飞书 board stays as it came"
+        );
+        assert!(
+            doc.blocks
+                .iter()
+                .any(|b| matches!(&b.kind, BlockKind::Code { .. })
+                    && b.folded
+                    && b.text.text == "被折叠的代码")
+        );
+        let mermaid: Vec<bool> = doc
+            .blocks
+            .iter()
+            .filter_map(|b| match &b.kind {
+                BlockKind::Code {
+                    lang, show_code, ..
+                } if lang == "Mermaid" => Some(*show_code),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            mermaid,
+            [false, true],
+            "Mermaid blocks: the diagram by default, `view=\"code\"` for the source"
+        );
+        assert!(
+            doc.blocks.iter().any(|b| b.text.spans().any(|(_, m)| m
+                .inline
+                .as_ref()
+                .and_then(|i| i.footnote())
+                == Some("1"))),
+            "a footnote reference"
+        );
         let text = doc.plain_text();
-        for s in ["被折叠的段落", "尾随空格 \n", "\n \n", "fn main() {\n    println!(\"<hi> & 'q'\");\n\n}", "a = 1\nb = 2", "\\frac{1}{2}", "空项下的段落", "画板 <&>"] {
+        for s in [
+            "被折叠的段落",
+            "尾随空格 \n",
+            "\n \n",
+            "fn main() {\n    println!(\"<hi> & 'q'\");\n\n}",
+            "a = 1\nb = 2",
+            "\\frac{1}{2}",
+            "空项下的段落",
+            "画板 <&>",
+        ] {
             assert!(text.contains(s), "{s:?} missing from {text:?}");
         }
     }
@@ -1512,7 +2079,10 @@ mod tests {
     fn indented_cells_from_older_versions() {
         let doc = parse("<table><tbody><tr><td><ul>  <li>a    <p>b</p>  </li></ul><p>c  <p>d</p></p></td></tr></tbody></table>").unwrap();
         let x = serialize(&doc);
-        assert!(x.contains("<td><ul><li>a<p>b</p></li></ul><p>c<p>d</p></p></td>"), "{x}");
+        assert!(
+            x.contains("<td><ul><li>a<p>b</p></li></ul><p>c<p>d</p></p></td>"),
+            "{x}"
+        );
     }
 
     /// Round-trips every document of a real library (its folders too): FDL_ROUNDTRIP_DIR=<library> cargo test -- --ignored
@@ -1522,8 +2092,17 @@ mod tests {
         fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
             for e in crate::vfs::read_dir(dir).unwrap() {
                 let path = e.unwrap().path();
-                if path.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')) { continue; }
-                if path.is_dir() { walk(&path, out); } else if path.extension().is_some_and(|x| x == "xml") { out.push(path); }
+                if path
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+                {
+                    continue;
+                }
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|x| x == "xml") {
+                    out.push(path);
+                }
             }
         }
         let dir = std::env::var("FDL_ROUNDTRIP_DIR").expect("FDL_ROUNDTRIP_DIR");
@@ -1536,7 +2115,12 @@ mod tests {
             let x = serialize(&doc);
             let again = parse(&x).unwrap();
             assert_eq!(serialize(&again), x, "{} is not stable", path.display());
-            assert_eq!(again.plain_text(), doc.plain_text(), "{} lost text", path.display());
+            assert_eq!(
+                again.plain_text(),
+                doc.plain_text(),
+                "{} lost text",
+                path.display()
+            );
         }
     }
 }

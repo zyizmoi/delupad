@@ -475,7 +475,12 @@ the guide's language (default: Delu Pad's, Chinese for 简体中文, else Englis
 ];
 
 pub fn of(cmd: Option<&str>) -> R<String> {
-    let Some(c) = cmd else { return Ok(format!("{HELP}\n")) };
-    COMMANDS.iter().find(|(names, _)| names.contains(&c)).map(|(_, t)| format!("{t}\n"))
+    let Some(c) = cmd else {
+        return Ok(format!("{HELP}\n"));
+    };
+    COMMANDS
+        .iter()
+        .find(|(names, _)| names.contains(&c))
+        .map(|(_, t)| format!("{t}\n"))
         .ok_or_else(|| fail("usage", format!("no command {c:?}")).hint("`delu help` lists them"))
 }

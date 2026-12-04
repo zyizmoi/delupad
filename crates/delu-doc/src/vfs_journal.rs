@@ -88,7 +88,10 @@ mod tests {
         let mut j = Journal::default();
         assert!(!j.mark(Path::new("/tmp/x")));
         assert!(!j.mark(Path::new("/tmp")));
-        assert!(j.mark(Path::new("/tmpfoo")), "only the folder /tmp, not names that start with it");
+        assert!(
+            j.mark(Path::new("/tmpfoo")),
+            "only the folder /tmp, not names that start with it"
+        );
         assert_eq!(j.generation(), 1);
     }
 

@@ -1,5 +1,8 @@
 //! The system pasteboard beyond what GPUI reads.
-#![allow(unsafe_code, reason = "the macOS pasteboard through Objective-C messages")]
+#![allow(
+    unsafe_code,
+    reason = "the macOS pasteboard through Objective-C messages"
+)]
 
 /// Devtools stand-in for the pasteboard: scripted tests
 /// must not touch the shared system clipboard.
@@ -60,12 +63,25 @@ pub fn copied(text: String, xml: String, blocks: &[delu_doc::model::Block]) -> g
     let dir = crate::store::Store::active_dir();
     let s = gpui::ClipboardString::new(text).with_json_metadata(xml);
     if let Some((bytes, mime)) = delu_doc::clip_html::picture_only(blocks, &dir) {
-        let format = match mime { "image/png" => gpui::ImageFormat::Png, "image/jpeg" => gpui::ImageFormat::Jpeg, "image/gif" => gpui::ImageFormat::Gif, "image/webp" => gpui::ImageFormat::Webp, _ => gpui::ImageFormat::Bmp };
-        let entries = vec![gpui::ClipboardEntry::String(s), gpui::ClipboardEntry::Image(gpui::Image::from_bytes(format, bytes))];
+        let format = match mime {
+            "image/png" => gpui::ImageFormat::Png,
+            "image/jpeg" => gpui::ImageFormat::Jpeg,
+            "image/gif" => gpui::ImageFormat::Gif,
+            "image/webp" => gpui::ImageFormat::Webp,
+            _ => gpui::ImageFormat::Bmp,
+        };
+        let entries = vec![
+            gpui::ClipboardEntry::String(s),
+            gpui::ClipboardEntry::Image(gpui::Image::from_bytes(format, bytes)),
+        ];
         return gpui::ClipboardItem { entries };
     }
     let html = blocks_to_html(blocks, &dir);
-    let html = if cfg!(target_os = "windows") { cf_html(&html) } else { html_page(&html) };
+    let html = if cfg!(target_os = "windows") {
+        cf_html(&html)
+    } else {
+        html_page(&html)
+    };
     let entries = vec![gpui::ClipboardEntry::String(s.with_html(html))];
     gpui::ClipboardItem { entries }
 }

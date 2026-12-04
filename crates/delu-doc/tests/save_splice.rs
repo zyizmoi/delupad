@@ -16,7 +16,12 @@ fn fixtures() -> Vec<(String, Vec<u8>)> {
         .expect("fixtures dir")
         .flatten()
         .filter(|e| e.path().extension().is_some_and(|x| x == "md"))
-        .map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read(e.path()).expect("read fixture")))
+        .map(|e| {
+            (
+                e.file_name().to_string_lossy().into_owned(),
+                std::fs::read(e.path()).expect("read fixture"),
+            )
+        })
         .collect();
     out.sort();
     out
@@ -32,7 +37,10 @@ fn open(tag: &str, name: &str, bytes: &[u8]) -> (Store, String, PathBuf, PathBuf
     let id = s
         .list()
         .into_iter()
-        .find(|e| s.file_path(&e.id).is_some_and(|p| p.file_name().is_some_and(|n| n == name)))
+        .find(|e| {
+            s.file_path(&e.id)
+                .is_some_and(|p| p.file_name().is_some_and(|n| n == name))
+        })
         .unwrap_or_else(|| panic!("{name} is not listed"))
         .id;
     let file = s.file_path(&id).expect("file path");
@@ -42,34 +50,62 @@ fn open(tag: &str, name: &str, bytes: &[u8]) -> (Store, String, PathBuf, PathBuf
 /// The first top-level plain paragraph that has text and nothing inline but plain runs.
 fn paragraph_of(doc: &Document, last: bool) -> Option<usize> {
     let plain = |b: &delu_doc::model::Block| {
-        matches!(b.kind, BlockKind::Text) && b.children.is_empty() && !b.text.is_empty() && b.text.runs.iter().all(|r| r.marks.inline.is_none() && r.marks.link.is_none() && !r.marks.code)
+        matches!(b.kind, BlockKind::Text)
+            && b.children.is_empty()
+            && !b.text.is_empty()
+            && b.text
+                .runs
+                .iter()
+                .all(|r| r.marks.inline.is_none() && r.marks.link.is_none() && !r.marks.code)
     };
-    if last { doc.blocks.iter().rposition(plain) } else { doc.blocks.iter().position(plain) }
+    if last {
+        doc.blocks.iter().rposition(plain)
+    } else {
+        doc.blocks.iter().position(plain)
+    }
 }
 
 /// Where `before` and `after` differ: (common prefix, common suffix), the suffix not overlapping the prefix.
 fn diff_span(before: &[u8], after: &[u8]) -> (usize, usize) {
     let p = before.iter().zip(after).take_while(|(a, b)| a == b).count();
-    let s = before.iter().rev().zip(after.iter().rev()).take(before.len().min(after.len()) - p).take_while(|(a, b)| a == b).count();
+    let s = before
+        .iter()
+        .rev()
+        .zip(after.iter().rev())
+        .take(before.len().min(after.len()) - p)
+        .take_while(|(a, b)| a == b)
+        .count();
     (p, s)
 }
 
 fn no_edit_save(name: &str, bytes: &[u8]) -> Result<(), String> {
     let (mut s, id, file, dir) = open("noedit", name, bytes);
-    let doc = s.load_for_edit(&id, false).map_err(|e| format!("load: {e}"))?;
+    let doc = s
+        .load_for_edit(&id, false)
+        .map_err(|e| format!("load: {e}"))?;
     s.save(&id, &doc).map_err(|e| format!("save: {e}"))?;
     let after = std::fs::read(&file).map_err(|e| e.to_string())?;
     drop(s);
     let _ = std::fs::remove_dir_all(&dir);
-    if after == bytes { return Ok(()) }
+    if after == bytes {
+        return Ok(());
+    }
     let (p, sfx) = diff_span(bytes, &after);
-    Err(format!("{name}: changed at byte {p} (suffix {sfx} equal); was {:?}, now {:?}", String::from_utf8_lossy(&bytes[p..bytes.len() - sfx]), String::from_utf8_lossy(&after[p..after.len() - sfx])))
+    Err(format!(
+        "{name}: changed at byte {p} (suffix {sfx} equal); was {:?}, now {:?}",
+        String::from_utf8_lossy(&bytes[p..bytes.len() - sfx]),
+        String::from_utf8_lossy(&after[p..after.len() - sfx])
+    ))
 }
 
 fn one_edit(name: &str, bytes: &[u8], last: bool) -> Result<bool, String> {
     let (mut s, id, file, dir) = open("edit", name, bytes);
-    let doc = s.load_for_edit(&id, false).map_err(|e| format!("load: {e}"))?;
-    let Some(at) = paragraph_of(&doc, last) else { return Ok(false) };
+    let doc = s
+        .load_for_edit(&id, false)
+        .map_err(|e| format!("load: {e}"))?;
+    let Some(at) = paragraph_of(&doc, last) else {
+        return Ok(false);
+    };
     let (block, end) = (doc.blocks[at].id, doc.blocks[at].text.len());
     let mut core = Core::new(doc);
     core.sel = Selection::caret(Pos::new(block, end));
@@ -82,19 +118,36 @@ fn one_edit(name: &str, bytes: &[u8], last: bool) -> Result<bool, String> {
     let (p, sfx) = diff_span(bytes, &after);
     let changed = &bytes[p..bytes.len() - sfx];
     let written = &after[p..after.len() - sfx];
-    if !String::from_utf8_lossy(&after).contains(TYPED) { return Err(format!("{name}: the typed text is not in the file")) }
+    if !String::from_utf8_lossy(&after).contains(TYPED) {
+        return Err(format!("{name}: the typed text is not in the file"));
+    }
     // The change must sit inside one block of the original: every other byte, gaps included, is as it was.
     let md = delu_md::parse(&text);
-    let inside = md.blocks().iter().any(|b| b.range.start <= p && p + changed.len() <= b.range.end);
+    let inside = md
+        .blocks()
+        .iter()
+        .any(|b| b.range.start <= p && p + changed.len() <= b.range.end);
     if !inside || written.len() > changed.len() + TYPED.len() + 8 {
-        return Err(format!("{name}: edit spread: {:?} became {:?}", String::from_utf8_lossy(changed), String::from_utf8_lossy(written)));
+        return Err(format!(
+            "{name}: edit spread: {:?} became {:?}",
+            String::from_utf8_lossy(changed),
+            String::from_utf8_lossy(written)
+        ));
     }
     Ok(true)
 }
 
 fn run(f: fn(&str, &[u8]) -> Result<(), String>) {
-    let fails: Vec<String> = fixtures().iter().filter_map(|(n, b)| f(n, b).err()).collect();
-    assert!(fails.is_empty(), "{} failures:\n{}", fails.len(), fails.join("\n"));
+    let fails: Vec<String> = fixtures()
+        .iter()
+        .filter_map(|(n, b)| f(n, b).err())
+        .collect();
+    assert!(
+        fails.is_empty(),
+        "{} failures:\n{}",
+        fails.len(),
+        fails.join("\n")
+    );
 }
 
 #[test]
@@ -104,14 +157,33 @@ fn there_are_21_fixtures() {
 }
 
 #[test]
-fn a_save_with_no_edit_is_byte_identical() { run(no_edit_save) }
+fn a_save_with_no_edit_is_byte_identical() {
+    run(no_edit_save)
+}
 
 #[test]
 fn an_edit_to_one_paragraph_leaves_the_rest_byte_identical() {
     let mut edited = 0;
     for last in [false, true] {
-    let fails: Vec<String> = fixtures().iter().filter_map(|(n, b)| match one_edit(n, b, last) { Ok(e) => { edited += usize::from(e); None } Err(e) => Some(e) }).collect();
-    assert!(fails.is_empty(), "{} failures:\n{}", fails.len(), fails.join("\n"));
+        let fails: Vec<String> = fixtures()
+            .iter()
+            .filter_map(|(n, b)| match one_edit(n, b, last) {
+                Ok(e) => {
+                    edited += usize::from(e);
+                    None
+                }
+                Err(e) => Some(e),
+            })
+            .collect();
+        assert!(
+            fails.is_empty(),
+            "{} failures:\n{}",
+            fails.len(),
+            fails.join("\n")
+        );
     }
-    assert!(edited >= 24, "only {edited} fixtures had a paragraph to edit");
+    assert!(
+        edited >= 24,
+        "only {edited} fixtures had a paragraph to edit"
+    );
 }
