@@ -1523,6 +1523,27 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// Settings on the Delu page; with `key`, the chosen provider's key field is open and has the caret
+    /// (Check me without a key asks for it here).
+    pub(crate) fn open_reader_settings(
+        &mut self,
+        key: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings(crate::settings::Page::Reader, cx);
+        if key {
+            ensure_ui(cx);
+            let field = {
+                let ui = cx.global_mut::<ReaderUi>();
+                ui.editing = true;
+                ui.field.clone()
+            };
+            window.focus(&field.focus_handle(cx), cx);
+        }
+        cx.notify();
+    }
+
     /// The "Delu" page body.
     pub(crate) fn reader_page(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         ensure_ui(cx);

@@ -667,6 +667,19 @@ fn the_sidebar_builds_the_rows_in_view_and_rebuilds_on_change(cx: &mut TestAppCo
         }))
         .collect();
     let (ws, cx) = open_files(cx, &files);
+    // `open_files` opens the entry with the smallest id, and ids hash the (random) library path, so
+    // which note that is changes per run: open one in "Area" from a clean tree instead
+    ws.update_in(cx, |w, window, cx| {
+        w.expanded.clear();
+        let id = w
+            .entries
+            .iter()
+            .find(|e| e.title == "Note 000")
+            .map(|e| e.id.clone())
+            .expect("an Area note");
+        w.open(&id, window, cx);
+    });
+    cx.run_until_parked();
     // the saved preference may have the sidebar closed
     ws.update(cx, |w, _| w.sidebar_open = true);
     draw(cx, &ws, (1360., 900.));
@@ -716,6 +729,158 @@ fn the_sidebar_builds_the_rows_in_view_and_rebuilds_on_change(cx: &mut TestAppCo
         built2 > 0 && built2 <= 900 / 29 + 2,
         "{built2} rows built of {rows2}"
     );
+}
+
+/// The Delu sidebar's Rename opens an inline field in the row: typing and Enter rename the note,
+/// Esc leaves the name as it was (QA 25, 29: the row menu's Rename did nothing).
+#[gpui::test]
+fn the_sidebar_rename_edits_the_row_in_place(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_two_notes(cx);
+    ws.update(cx, |w, _| w.sidebar_open = true);
+    draw(cx, &ws, (1360., 900.));
+    let id = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Newsletter")
+            .map(|e| e.id.clone())
+            .expect("the note")
+    });
+    let title = |ws: &Entity<Workspace>, cx: &mut VisualTestContext, id: &str| {
+        ws.read_with(cx, |w, _| {
+            w.entries
+                .iter()
+                .find(|e| e.id == id)
+                .map(|e| e.title.clone())
+        })
+    };
+    // Esc: the field closes and the name stays
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.start_rename(&id, window, cx)));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.rename.is_some()),
+        "the field opens"
+    );
+    cx.simulate_input("Scratch");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(ws.read_with(cx, |w, _| w.rename.is_none()), "Esc closes it");
+    assert_eq!(title(&ws, cx, &id).as_deref(), Some("Newsletter"));
+    // Enter: the note takes the new name
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.start_rename(&id, window, cx)));
+    draw(cx, &ws, (1360., 900.));
+    cx.simulate_input("Gamma");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.rename.is_none()),
+        "Enter closes it"
+    );
+    assert_eq!(title(&ws, cx, &id).as_deref(), Some("Gamma"));
+}
+
+/// The ⋯ menu's Properties shows the note's front matter, read-only, and Esc closes it (QA 29).
+#[gpui::test]
+fn the_properties_sheet_lists_the_front_matter(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "---\ntitle: Parking\nstatus: draft\ntags: [cities]\n---\n\n# Parking\n\nBody.\n",
+    );
+    draw(cx, &ws, (1360., 900.));
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open_doc_props(window, cx)));
+    draw(cx, &ws, (1360., 900.));
+    let rows = ws
+        .read_with(cx, |w, _| w.doc_props.clone())
+        .expect("the sheet is open");
+    assert!(
+        rows.contains(&("status".to_owned(), "draft".to_owned())),
+        "{rows:?}"
+    );
+    assert!(
+        rows.contains(&("tags".to_owned(), "cities".to_owned())),
+        "{rows:?}"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(
+        ws.read_with(cx, |w, _| w.doc_props.is_none()),
+        "Esc closes it"
+    );
+}
+
+/// "#" in the palette lists the library's tags with counts, not one note (QA 29).
+#[gpui::test]
+fn a_hash_in_the_palette_lists_the_tags(cx: &mut TestAppContext) {
+    use crate::delu_palette::Row;
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            (
+                "One".to_owned(),
+                "---\ntags: [cities, housing]\n---\n# One\n\nx\n".to_owned(),
+            ),
+            (
+                "Two".to_owned(),
+                "# Two\n\nAbout #cities and more.\n".to_owned(),
+            ),
+            ("Three".to_owned(), "# Three\n\nNo tags.\n".to_owned()),
+        ],
+    );
+    let (tags, rows) = cx.update(|_, cx| {
+        ws.update(cx, |w, cx| {
+            w.search.update(cx, |f, cx| f.set_text("#", cx));
+            (w.palette_tags(), w.palette_rows(cx))
+        })
+    });
+    assert_eq!(
+        tags.counts,
+        [("cities".to_owned(), 2), ("housing".to_owned(), 1)]
+    );
+    assert!(
+        rows.iter().all(|r| matches!(r, Row::Tag(_))),
+        "{} rows",
+        rows.len()
+    );
+    assert_eq!(rows.len(), 2);
+    // "#hou" narrows the tags and lists the notes under them
+    let rows = cx.update(|_, cx| {
+        ws.update(cx, |w, cx| {
+            w.search.update(cx, |f, cx| f.set_text("#hou", cx));
+            w.palette_rows(cx)
+        })
+    });
+    assert!(matches!(rows[0], Row::Tag(1)));
+    assert!(rows.iter().skip(1).all(|r| matches!(r, Row::Note(_))) && rows.len() == 2);
+}
+
+/// The note's ⋯ menu, opened with the caret in the note, takes the keys: ↑ ↓ move its highlight, as
+/// the sidebar's right-click menu does (QA 29).
+#[gpui::test]
+fn the_doc_menu_takes_the_arrow_keys_from_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.doc_menu = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1360., 900.));
+    cx.run_until_parked();
+    assert!(
+        cx.update(|window, _| crate::design::menu_has_focus(window)),
+        "the menu has the focus"
+    );
+}
+
+/// Check me with a provider that has no key opens Settings at the key field (QA 29).
+#[gpui::test]
+fn the_key_prompt_opens_settings_on_the_delu_page(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open_reader_settings(true, window, cx)));
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Settings);
+        assert_eq!(w.settings_page, Page::Reader);
+    });
 }
 
 /// The harness's `row`, `hoverrow` and `clickrow` find the Delu sidebar's rows by their title.
@@ -1516,4 +1681,95 @@ fn the_graph_fits_a_phone_and_a_tap_picks_a_note(cx: &mut TestAppContext) {
         assert!(w.gx.selected.is_some(), "the tap picked a note");
         assert!(w.gx.picked, "and its sheet is up");
     });
+}
+
+/// A Hugo-style note: the author's `title: My Post` is theirs. Joining a long first paragraph
+/// into the title keeps every character through a reload (in Delu's own `delu-title:` key, as the
+/// file name is cut), leaves `title: My Post` and `date:` as they were, and Undo restores the
+/// file's exact bytes.
+#[gpui::test]
+fn a_long_title_beside_an_authors_title_key_keeps_every_character_and_undoes_exactly(
+    cx: &mut TestAppContext,
+) {
+    use delu_doc::editor::core::{Pos, Selection};
+    let para = "Almost every new building in an American city arrives with a legal quota of parking spaces attached, and the numbers look like engineering, though they are closer to folklore. "
+        .repeat(2);
+    let para = para.trim();
+    let text = format!("---\ntitle: My Post\ndate: 2024-01-01\n---\n\n{para}\n\nSecond block.\n");
+    let (ws, cx) = open_with_text(cx, &text);
+    let mut prefs = crate::settings::prefs();
+    prefs.backspace_to_title = true;
+    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    crate::settings::set_prefs_for_test(prefs);
+    draw(cx, &ws, (1360., 900.));
+    let path_now = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| {
+            let id = w.current.clone().expect("open");
+            w.store.file_path(&id).expect("a file")
+        })
+    };
+    let settle = |cx: &mut VisualTestContext| {
+        for _ in 0..8 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(2));
+            cx.run_until_parked();
+        }
+    };
+    assert_eq!(
+        std::fs::read_to_string(path_now(&ws, cx)).expect("read"),
+        text,
+        "the file as the author wrote it"
+    );
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, _| {
+            let mut first = None;
+            e.core.doc.for_each_block(|b| {
+                first = first.or(Some(b.id));
+            });
+            e.core.sel = Selection::caret(Pos::new(first.expect("a paragraph"), 0));
+        });
+    });
+    cx.update(|window, cx| {
+        let f = ws
+            .read(cx)
+            .editor
+            .as_ref()
+            .expect("editor")
+            .read(cx)
+            .focus
+            .clone();
+        window.focus(&f, cx);
+    });
+    cx.dispatch_action(crate::editor::keymap::Backspace);
+    cx.run_until_parked();
+    settle(cx);
+    ws.update(cx, |w, cx| w.flush(cx));
+    cx.run_until_parked();
+    let want = format!("Parking{para}");
+    let path = path_now(&ws, cx);
+    let dir = path.parent().expect("a folder").to_path_buf();
+    let on_disk = std::fs::read_to_string(&path).expect("read");
+    assert!(
+        on_disk.contains("\ntitle: My Post\n"),
+        "the author's key: {on_disk}"
+    );
+    assert!(on_disk.contains("\ndate: 2024-01-01\n"), "{on_disk}");
+    let mut store = delu_doc::store::Store::open_at(dir).expect("reopened");
+    let all = store.list();
+    assert_eq!(all.len(), 1, "one note");
+    let doc = store.load(&all[0].id).expect("loaded");
+    assert_eq!(doc.title.text, want, "every character, after a reload");
+    drop(store);
+
+    // Undo: the title and the file are as they were, byte for byte
+    cx.dispatch_action(crate::editor::keymap::Undo);
+    settle(cx);
+    ws.update(cx, |w, cx| w.flush(cx));
+    cx.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(path_now(&ws, cx)).expect("read"),
+        text,
+        "Undo restores the exact bytes"
+    );
 }
