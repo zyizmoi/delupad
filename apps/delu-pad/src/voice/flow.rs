@@ -626,9 +626,7 @@ impl Workspace {
         if delu_doc::vfs::write(&path, filed.text.as_bytes()).is_err() {
             return self.voice_fail("Couldn't write to the note.", cx);
         }
-        if self.current.as_deref() == Some(id.as_str()) {
-            self.refresh_external(None, cx);
-        }
+        self.voice_reload_open(&id, 0, cx);
         let title = crate::settings::display_title(
             &self
                 .entries
@@ -654,7 +652,10 @@ impl Workspace {
                 },
             );
         }
-        self.voice.undo = Some(Undo { id: id.clone() });
+        self.voice.undo = Some(Undo {
+            id: id.clone(),
+            filed: filed.clone(),
+        });
         let _ = window;
         self.voice_filed_toast(&format!("Added to {title}"), cx);
         self.voice_end(cx);
@@ -750,11 +751,12 @@ impl Workspace {
         if delu_doc::vfs::write(&path, filed.text.as_bytes()).is_err() {
             return self.voice_fail("Couldn't write to Inbox.", cx);
         }
-        if self.current.as_deref() == Some(id.as_str()) {
-            self.refresh_external(None, cx);
-        }
+        self.voice_reload_open(&id, 0, cx);
         self.log_filed(rel, Some(Spot::EndOfNote), &filed);
-        self.voice.undo = Some(Undo { id: id.clone() });
+        self.voice.undo = Some(Undo {
+            id: id.clone(),
+            filed: filed.clone(),
+        });
         self.voice_filed_toast("Put in Inbox", cx);
         self.voice_end(cx);
         self.voice_read_filed(&id, &filed, cx);
@@ -889,21 +891,43 @@ impl Workspace {
             return;
         };
         let Some(path) = self.store.file_path(&undo.id) else {
-            return;
+            return self.show_toast_kind(
+                crate::ui::ToastKind::Error,
+                "That note is no longer there, so I left it.",
+                cx,
+            );
         };
-        if self.current.as_deref() == Some(undo.id.as_str()) {
-            self.flush(cx);
+        // The file is what the filing changed, so the file decides. A pending editor save is
+        // written first only when the editor really has unsaved text; otherwise the open buffer
+        // must not be written back over the restored file.
+        if self.current.as_deref() == Some(undo.id.as_str()) && !self.flush(cx) {
+            return self.show_toast_kind(
+                crate::ui::ToastKind::Error,
+                "Couldn't save the note first, so I left it.",
+                cx,
+            );
         }
         let Ok(current) = delu_doc::vfs::read_to_string(&path) else {
-            return;
+            return self.show_toast_kind(
+                crate::ui::ToastKind::Error,
+                "That note could not be read, so I left it.",
+                cx,
+            );
         };
-        match self.voice.session.undo(&current) {
+        match delu_voice::take_back(&current, &undo.filed) {
             Ok(text) => {
-                if delu_doc::vfs::write(&path, text.as_bytes()).is_ok()
-                    && self.current.as_deref() == Some(undo.id.as_str())
-                {
-                    self.refresh_external(None, cx);
+                if delu_doc::vfs::write(&path, text.as_bytes()).is_err() {
+                    return self.show_toast_kind(
+                        crate::ui::ToastKind::Error,
+                        "Couldn't write to the note, so I left it.",
+                        cx,
+                    );
                 }
+                // the card state only follows when the session still holds this filing
+                if self.voice.session.filed() == Some(&undo.filed) {
+                    let _ = self.voice.session.undo(&current);
+                }
+                self.voice_reload_open(&undo.id, 0, cx);
                 if let (Some(root), Some(v)) = (self.voice_root(), self.voice.record.clone()) {
                     store::append(
                         &root,
@@ -925,6 +949,22 @@ impl Workspace {
             ),
         }
         cx.notify();
+    }
+
+    /// The open editor takes the file's new bytes after a filing or an undo. A reload that has to
+    /// wait (a save, a move or a file task in flight) is tried again a few times, so the editor
+    /// never keeps showing, or saving back, the text the file no longer has.
+    fn voice_reload_open(&mut self, id: &str, tries: u8, cx: &mut Context<Self>) {
+        if self.current.as_deref() != Some(id) || self.refresh_external(None, cx) || tries >= 20 {
+            return;
+        }
+        let id = id.to_owned();
+        self.voice.tasks.push(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(150))
+                .await;
+            let _ = this.update(cx, |w, cx| w.voice_reload_open(&id, tries + 1, cx));
+        }));
     }
 
     /// Re-reads how many voice notes are unfiled (the sidebar row).
