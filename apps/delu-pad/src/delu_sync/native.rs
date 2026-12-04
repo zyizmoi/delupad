@@ -70,9 +70,28 @@ impl Secrets {
         };
     }
 
-    /// What the remote may be offered: the SSH agent, and the token if one is saved.
+    /// Whether an SSH key the user chose is saved for the remote's host.
+    pub(crate) fn has_ssh_key(&self, remote: &str) -> bool {
+        drive(self.store.get(&delu_git::ssh_key_secret_key(remote)))
+            .is_some_and(|r| matches!(r, Ok(Some(_))))
+    }
+
+    /// Keeps the key text the user chose (checked by `delu_git::check_ssh_key`) in the keychain.
+    pub(crate) fn set_ssh_key(&self, remote: &str, pem: &str) {
+        let _ = drive(
+            self.store
+                .set(&delu_git::ssh_key_secret_key(remote), SecretValue::new(pem)),
+        );
+    }
+
+    /// What the remote may be offered: the SSH agent, the key the user chose, and the token if
+    /// one is saved. The sandbox hides `~/.ssh` and the agent socket, so the chosen key is the
+    /// way for ssh remotes (docs/architecture/SANDBOX.md).
     pub(crate) fn credentials(&self, remote: &str, user: &str) -> Credentials {
-        let c = Credentials::agent();
+        let mut c = Credentials::agent();
+        if let Some(Ok(Some(key))) = drive(self.store.get(&delu_git::ssh_key_secret_key(remote))) {
+            c = c.with_private_key(key);
+        }
         match self.token(remote) {
             Some(t) => c.with_token(user, SecretValue::new(t)),
             None => c,

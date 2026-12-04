@@ -59,6 +59,59 @@ pub fn ssh_key_secret_key(remote_url: &str) -> String {
     format!("git-ssh-key:{}", host_of(remote_url))
 }
 
+/// Why a file cannot be used as an SSH key (`check_ssh_key`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum SshKeyProblem {
+    /// A public key (`.pub`) or some other file.
+    #[error("that is not a private key file: choose the one without .pub")]
+    NotPrivate,
+    /// The key is locked with a passphrase, which Delu Pad has no way to ask for.
+    #[error(
+        "that key has a passphrase, which Delu Pad cannot ask for: use a key without one, or an https remote with a token"
+    )]
+    Passphrase,
+}
+
+/// What the first base64 characters of an unencrypted OpenSSH key are: the magic `openssh-key-v1`,
+/// then the cipher name `none` (a locked key names a real cipher there).
+const OPENSSH_UNENCRYPTED: &str = "b3BlbnNzaC1rZXktdjEAAAAABG5vbmU";
+
+/// Checks that `text` is an SSH private key libgit2 can use without a passphrase: PEM or OpenSSH
+/// format, not encrypted. It reads the text only, and never repeats it in an error.
+///
+/// # Errors
+/// [`SshKeyProblem`] says what is wrong with it.
+///
+/// ```
+/// use delu_git::{SshKeyProblem, check_ssh_key};
+/// assert_eq!(check_ssh_key("ssh-ed25519 AAAA me@host"), Err(SshKeyProblem::NotPrivate));
+/// ```
+pub fn check_ssh_key(text: &str) -> Result<(), SshKeyProblem> {
+    let text = text.trim();
+    let first = text.lines().next().unwrap_or_default();
+    if !(first.starts_with("-----BEGIN ") && first.contains("PRIVATE KEY-----")) {
+        return Err(SshKeyProblem::NotPrivate);
+    }
+    // PKCS#8 names it in the header, old PEM in a header line of the body.
+    if first.contains("ENCRYPTED") || text.contains("Proc-Type: 4,ENCRYPTED") {
+        return Err(SshKeyProblem::Passphrase);
+    }
+    if first.contains("OPENSSH") {
+        let body: String = text
+            .lines()
+            .skip(1)
+            .take_while(|l| !l.starts_with("-----"))
+            .flat_map(|l| l.trim().chars())
+            .take(OPENSSH_UNENCRYPTED.len())
+            .collect();
+        if body != OPENSSH_UNENCRYPTED {
+            return Err(SshKeyProblem::Passphrase);
+        }
+    }
+    Ok(())
+}
+
 /// The host of a remote address: `https://host/path`, `ssh://user@host:port/path` or
 /// `user@host:path`. Empty if there is none (a local path).
 pub(crate) fn host_of(url: &str) -> String {
@@ -264,6 +317,46 @@ mod tests {
         assert!(plan.next(Some("git"), CredentialType::SSH_KEY).is_err());
         // The user name request is always answered.
         assert!(plan.next(None, CredentialType::USERNAME).is_ok());
+    }
+
+    /// A key file made up for the test: `kind` is "RSA ", "OPENSSH ", "ENCRYPTED " or "".
+    fn pem(kind: &str, body: &str) -> String {
+        format!("-----BEGIN {kind}PRIVATE KEY-----\n{body}\n-----END {kind}PRIVATE KEY-----\n")
+    }
+
+    #[test]
+    fn only_unlocked_private_keys_pass() {
+        let open = pem(
+            "OPENSSH ",
+            "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAA\nMwAAAAtzc2g",
+        );
+        let locked = open.replace("ABG5vbmUAAAAEbm9uZQ", "ACmFlczI1Ni1jdHIAAAAGYmNyeXB0");
+        assert_eq!(check_ssh_key(&open), Ok(()));
+        assert_eq!(check_ssh_key(&locked), Err(SshKeyProblem::Passphrase));
+        let old_locked = pem(
+            "RSA ",
+            "Proc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,AB\n\nfake-example",
+        );
+        assert_eq!(check_ssh_key(&old_locked), Err(SshKeyProblem::Passphrase));
+        assert_eq!(
+            check_ssh_key(&pem("ENCRYPTED ", "fake-example")),
+            Err(SshKeyProblem::Passphrase)
+        );
+        assert_eq!(check_ssh_key(&pem("RSA ", "MIIE-fake-example")), Ok(()));
+        for other in [
+            "",
+            "ssh-rsa AAAAB3 me",
+            "-----BEGIN PUBLIC KEY-----\nx",
+            "hello",
+        ] {
+            assert_eq!(
+                check_ssh_key(other),
+                Err(SshKeyProblem::NotPrivate),
+                "{other:?}"
+            );
+        }
+        let why = check_ssh_key(&locked).unwrap_err().to_string();
+        assert!(!why.contains("b3Blbn"), "an error never repeats the key");
     }
 
     #[test]
