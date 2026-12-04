@@ -110,6 +110,11 @@ impl Workspace {
         }
     }
 
+    /// A rename or a move of notes landed: the graph checks which notes there are.
+    pub(crate) fn graph_paths_changed(&mut self, cx: &mut Context<Self>) {
+        self.graph.update(cx, |g, cx| g.paths_changed(cx));
+    }
+
     /// The watcher saw these notes change (paths relative to the library).
     pub(crate) fn graph_changed(
         &mut self,

@@ -11,10 +11,10 @@ use std::sync::Arc;
 use delu_annot::Annotation;
 use delu_embed::Embedder;
 use delu_graph::{
-    AreaView, CACHE_FORMAT, ConfirmRequest, EdgeId, EdgeType, EmbeddedNote, GraphCache,
+    AreaView, CACHE_FORMAT, ConfirmRequest, Decisions, EdgeId, EdgeType, EmbeddedNote, GraphCache,
     GraphEngine, GraphError, GraphStore, Hop, Manifest, NeighbourQuery, NoteKey, Path as GraphPath,
-    PathQuery, PetGraphEngine, Point, RelationEvent, Status, StemResolver, Tension, TensionQuery,
-    confirm_relation, content_hash, link_text, take_back_relation,
+    PathQuery, PetGraphEngine, Places, Point, RelationEvent, Status, StemResolver, Tension,
+    TensionQuery, confirm_relation, content_hash, link_text, take_back_relation,
 };
 use delu_md::FrontmatterEdit;
 use delu_ports::IdGen;
@@ -142,6 +142,8 @@ pub(crate) struct GraphCore {
     undo: Option<Undo>,
     /// Edge changes since the areas were found (an update finds them again past a threshold).
     churn: usize,
+    /// Where notes the decisions are about have moved (`.delu/graph/places.json`), read once.
+    places: Option<Places>,
 }
 
 impl GraphCore {
@@ -166,7 +168,28 @@ impl GraphCore {
             cache_dirty: false,
             undo: None,
             churn: 0,
+            places: None,
         }
+    }
+
+    /// Where notes have moved, read from the library on first use.
+    fn places(&mut self) -> Places {
+        if self.places.is_none() {
+            let p = drive(self.store().places())
+                .and_then(Result::ok)
+                .unwrap_or_default();
+            self.places = Some(p);
+        }
+        self.places.clone().unwrap_or_default()
+    }
+
+    /// The decision log, folded, with the notes that moved named where they are now.
+    fn followed_decisions(&mut self) -> Decisions {
+        let places = self.places();
+        drive(self.store().decisions())
+            .and_then(Result::ok)
+            .unwrap_or_default()
+            .follow(&places)
     }
 
     /// The library folder.
@@ -307,9 +330,8 @@ impl GraphCore {
         {
             self.embedded = self.cached_vectors(id);
         }
-        let decisions = drive(self.store().decisions())
-            .and_then(Result::ok)
-            .unwrap_or_default();
+        let decisions = self.followed_decisions();
+        let places = self.places();
         BuildSpec {
             root: self.root.clone(),
             paths: list_notes(&self.root),
@@ -318,6 +340,7 @@ impl GraphCore {
             same_question: prefs.same_question,
             embedder: embedder.map(|(e, _)| e),
             decisions,
+            places,
             annotations: annotations.0,
             annotation_keys: annotations.1,
             previous: std::mem::take(&mut self.embedded),
@@ -337,6 +360,13 @@ impl GraphCore {
         self.cache_dirty |= built.vectors_changed;
         self.engine = Some(built.engine);
         self.churn = 0;
+        // Notes that moved are remembered, so the next load of the log follows them.
+        if self.places.as_ref() != Some(&built.places) {
+            if built.places != Places::default() || self.places.is_some() {
+                let _ = drive(self.store().save_places(&built.places));
+            }
+            self.places = Some(built.places);
+        }
     }
 
     /// Notes in the installed graph.
@@ -357,9 +387,7 @@ impl GraphCore {
         now: i64,
     ) -> Option<UpdateJob> {
         self.engine.as_ref()?;
-        let decisions = drive(self.store().decisions())
-            .and_then(Result::ok)
-            .unwrap_or_default();
+        let decisions = self.followed_decisions();
         let spec = UpdateSpec {
             root: self.root.clone(),
             paths,
@@ -436,6 +464,15 @@ impl GraphCore {
             }
         }
         false
+    }
+
+    /// True if the notes in the library are not the notes the graph was built from: a note renamed, moved,
+    /// added or removed where nothing told the graph (a sidebar rename or move, a title edit's rename).
+    pub(crate) fn paths_differ(&self) -> bool {
+        let now = list_notes(&self.root);
+        let mut had: Vec<&str> = self.keys.iter().map(NoteKey::as_str).collect();
+        had.sort_unstable();
+        now.len() != had.len() || now.iter().zip(&had).any(|(a, b)| a != b)
     }
 
     // ---- questions the UI asks
@@ -1193,6 +1230,50 @@ pub(crate) mod tests {
         assert!(core.needs_update(&["New.md".into()], &[]));
         assert!(core.needs_update(&[], &["N1.md".into()]));
         assert!(!core.needs_update(&[], &["never-existed.md".into()]));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// QA 31: a sidebar rename tells nobody; the graph kept the old name and showed "0 connections" for the note
+    /// at its new name, and again after it was renamed back.
+    #[test]
+    fn delu_a_rename_nobody_announced_is_seen_by_the_paths_and_the_graph_follows() {
+        let dir = temp("corerename");
+        std::fs::write(dir.join("A.md"), "# A\n\nSee [[B]].\n").unwrap();
+        std::fs::write(dir.join("B.md"), "# B\n\nText.\n").unwrap();
+        let mut core = GraphCore::new(dir.clone(), dir.join(".cache"), "lib", Seq::boxed());
+        let spec = core.spec(
+            &GraphPrefs::default(),
+            None,
+            (Vec::new(), HashMap::new()),
+            1,
+        );
+        core.install(BuildJob::new(spec).run());
+        assert!(!core.paths_differ());
+        assert!(!core.connections("A.md").is_empty());
+        std::fs::rename(dir.join("A.md"), dir.join("A, renamed.md")).unwrap();
+        assert!(core.paths_differ(), "the graph is out of date");
+        assert!(
+            core.connections("A, renamed.md").is_empty(),
+            "until it is built again"
+        );
+        let spec = core.spec(
+            &GraphPrefs::default(),
+            None,
+            (Vec::new(), HashMap::new()),
+            2,
+        );
+        core.install(BuildJob::new(spec).run());
+        assert!(!core.paths_differ());
+        assert!(!core.connections("A, renamed.md").is_empty());
+        std::fs::rename(dir.join("A, renamed.md"), dir.join("A.md")).unwrap();
+        let spec = core.spec(
+            &GraphPrefs::default(),
+            None,
+            (Vec::new(), HashMap::new()),
+            3,
+        );
+        core.install(BuildJob::new(spec).run());
+        assert!(!core.connections("A.md").is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -142,6 +142,9 @@ pub(crate) struct GraphModel {
     /// Something a patch cannot follow changed (settings, the embedder, a removal, a rescan): the next
     /// build is a full one.
     full_next: bool,
+    /// A rename, move or removal landed where nothing said which notes: the next build looks at the notes on
+    /// disk first and is a full one when they are not the notes the graph has.
+    check_paths: bool,
     /// Dev builds: the demo proposals were made.
     #[cfg(feature = "dev-seed")]
     seeded: bool,
@@ -235,6 +238,7 @@ impl GraphModel {
             rebuild_again: false,
             pending: HashSet::new(),
             full_next: false,
+            check_paths: false,
             #[cfg(feature = "dev-seed")]
             seeded: false,
             links_only_engine: false,
@@ -457,6 +461,17 @@ impl GraphModel {
         self.arm(DEBOUNCE, false, cx);
     }
 
+    /// A rename or a move of notes landed (the sidebar, a title edit): which notes there are may have changed. The
+    /// graph looks once, after the debounce, and builds in full only if they differ, so renaming a note and renaming
+    /// it back leave its connections as they were.
+    pub(crate) fn paths_changed(&mut self, cx: &mut Context<Self>) {
+        if self.core.is_none() {
+            return;
+        }
+        self.check_paths = true;
+        self.arm(DEBOUNCE, false, cx);
+    }
+
     /// The editor saved `path`.
     pub(crate) fn note_saved(&mut self, path: String, cx: &mut Context<Self>) {
         self.notes_changed(vec![path], Vec::new(), false, cx);
@@ -505,6 +520,9 @@ impl GraphModel {
         let Some(core) = self.core.as_mut() else {
             return;
         };
+        if std::mem::take(&mut self.check_paths) && core.ready() && core.paths_differ() {
+            self.full_next = true;
+        }
         if self.building {
             self.rebuild_again = true;
             self.force_next |= force;

@@ -56,6 +56,7 @@ mod layout;
 mod leiden;
 mod model;
 mod petgraph_engine;
+mod places;
 mod question;
 #[cfg(feature = "relate")]
 mod relate_engine;
@@ -96,6 +97,7 @@ pub use model::{
     SourceKind, SourceRef, Status,
 };
 pub use petgraph_engine::{EngineParts, PetGraphEngine};
+pub use places::{PLACES_PATH, PlaceNote, Places};
 pub use question::{QuestionConfig, add_same_question_edges, question_pair};
 #[cfg(feature = "relate")]
 pub use relate_engine::{MAX_CYPHER_HOPS, RelateEngine, check_hops};
