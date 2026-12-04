@@ -878,9 +878,17 @@ impl Workspace {
         }
     }
 
+    /// The voice surface says what went wrong, with Delu worried beside it (the entry is stamped,
+    /// so its mouth turns once).
     fn voice_fail(&mut self, why: &str, cx: &mut Context<Self>) {
-        self.voice.surface = Surface::Failed(why.to_owned());
-        cx.notify();
+        self.voice_surface(Surface::Failed(why.to_owned()), cx);
+    }
+
+    /// A toast in Delu's voice for something it could not do: its worried face in place of the
+    /// error mark (design/motion.md section 5, "Worried").
+    fn voice_trouble_toast(&mut self, said: &str, cx: &mut Context<Self>) {
+        let t = crate::design::Toast::new(crate::ui::ToastKind::Error, said.to_owned()).worried();
+        self.show_toast_with(t, cx);
     }
 
     fn voice_filed_toast(&mut self, said: &str, cx: &mut Context<Self>) {
@@ -903,37 +911,22 @@ impl Workspace {
             return;
         };
         let Some(path) = self.store.file_path(&undo.id) else {
-            return self.show_toast_kind(
-                crate::ui::ToastKind::Error,
-                "That note is no longer there, so I left it.",
-                cx,
-            );
+            return self.voice_trouble_toast("That note is no longer there, so I left it.", cx);
         };
         // The file is what the filing changed, so the file decides. A pending editor save is
         // written first only when the editor really has unsaved text; otherwise the open buffer
         // must not be written back over the restored file.
         if self.current.as_deref() == Some(undo.id.as_str()) && !self.flush(cx) {
-            return self.show_toast_kind(
-                crate::ui::ToastKind::Error,
-                "Couldn't save the note first, so I left it.",
-                cx,
-            );
+            return self.voice_trouble_toast("Couldn't save the note first, so I left it.", cx);
         }
         let Ok(current) = delu_doc::vfs::read_to_string(&path) else {
-            return self.show_toast_kind(
-                crate::ui::ToastKind::Error,
-                "That note could not be read, so I left it.",
-                cx,
-            );
+            return self.voice_trouble_toast("That note could not be read, so I left it.", cx);
         };
         match delu_voice::take_back(&current, &undo.filed) {
             Ok(text) => {
                 if delu_doc::vfs::write(&path, text.as_bytes()).is_err() {
-                    return self.show_toast_kind(
-                        crate::ui::ToastKind::Error,
-                        "Couldn't write to the note, so I left it.",
-                        cx,
-                    );
+                    return self
+                        .voice_trouble_toast("Couldn't write to the note, so I left it.", cx);
                 }
                 // the card state only follows when the session still holds this filing
                 if self.voice.session.filed() == Some(&undo.filed) {
@@ -954,11 +947,7 @@ impl Workspace {
                 self.voice_count_unfiled();
                 self.show_toast("Taken back. It's in Unfiled.", cx);
             }
-            Err(_) => self.show_toast_kind(
-                crate::ui::ToastKind::Error,
-                "You edited that paragraph, so I left it.",
-                cx,
-            ),
+            Err(_) => self.voice_trouble_toast("You edited that paragraph, so I left it.", cx),
         }
         cx.notify();
     }

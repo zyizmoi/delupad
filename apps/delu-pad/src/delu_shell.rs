@@ -116,10 +116,11 @@ pub(crate) fn bar_plan(room: f32, folder: f32, words_extra: f32, chip: f32) -> B
         }
         ok
     };
-    // each needs the ones before it: the chip leaves first, then the folder, the words last
+    // the folder leaves first, then the status words (they fold to the counter); the chip stays
+    // longest: a note's connections and tensions do not vanish while other parts have room
+    let chip = chip > 0. && take(chip);
     let words = take(words_extra);
     let folder = words && take(folder);
-    let chip = folder && chip > 0. && take(chip);
     BarPlan {
         folder,
         chip,
@@ -131,7 +132,7 @@ pub(crate) fn bar_plan(room: f32, folder: f32, words_extra: f32, chip: f32) -> B
 const UI: f32 = 13.;
 
 /// Whether a line of `.delu/folder-order` names `e`: by path (with or without `.md`) or by title.
-fn name_is(name: &str, e: &Entry) -> bool {
+pub(crate) fn name_is(name: &str, e: &Entry) -> bool {
     name.eq_ignore_ascii_case(&e.meta.rel)
         || name.eq_ignore_ascii_case(e.meta.rel.trim_end_matches(".md"))
         || name.eq_ignore_ascii_case(&e.title)
@@ -203,7 +204,7 @@ fn glyph(name: &'static str, color: Hsla) -> Svg {
 
 impl Workspace {
     /// Notes edited today (local day), newest first; the "Today" list.
-    fn shell_today(&self) -> Vec<&Entry> {
+    pub(crate) fn shell_today(&self) -> Vec<&Entry> {
         let now = delu_doc::time::now();
         let day = |s: u64| {
             let (y, m, d, ..) = delu_doc::time::civil(s);
@@ -228,18 +229,6 @@ impl Workspace {
         e.meta.folder.is_none()
             && !e.meta.local()
             && crate::shared_store::top_of_row(&e.id).is_none()
-    }
-
-    /// The notes under Today (0), Inbox (1) or Pinned (2): id and title.
-    pub(crate) fn shell_quick_items(&self, i: usize) -> Vec<(String, String)> {
-        let list = match i {
-            0 => self.shell_today(),
-            1 => self.shell_inbox(),
-            _ => self.shell_pinned(),
-        };
-        list.iter()
-            .map(|e| (e.id.clone(), crate::settings::display_title(&e.title)))
-            .collect()
     }
 
     /// Inbox: notes in a folder called Inbox, or in no folder at all.
@@ -358,7 +347,7 @@ impl Workspace {
         &self,
         key: &str,
         id: &str,
-        label: String,
+        label: SharedString,
         pad: f32,
         lead: Option<AnyElement>,
         count: Option<usize>,
@@ -369,7 +358,9 @@ impl Workspace {
         let (open_id, menu_id) = (id.to_string(), id.to_string());
         // Today / Inbox / Pinned and Graph are not notes: their own handler (below) answers the click
         let special = matches!(key, "quick" | "graph" | "voice");
+        let probe = crate::devtools::row_probe(label.clone());
         div()
+            .relative()
             .id(SharedString::from(format!("dl-{key}-{id}")))
             .h(px(28.))
             .w_full()
@@ -395,6 +386,7 @@ impl Workspace {
             .when(!active, |d| {
                 d.hover(|s| s.bg(c(Token::Paper3).opacity(0.6)))
             })
+            .children(probe)
             .children(lead)
             .child(
                 div()
@@ -483,7 +475,7 @@ impl Workspace {
     pub(crate) fn sync_sidebar_state(&mut self, cx: &mut Context<Self>) {
         let _ = &cx;
         self.tree_lit = None;
-        self.more_bounds.borrow_mut().clear();
+        // `more_bounds` is not cleared here: a cached region does not paint again, so it would lose its anchors.
         // open the folders above the note that was just opened
         if self.shell.revealed != self.current {
             if let Some(id) = self.current.clone() {
@@ -566,12 +558,8 @@ impl Workspace {
             .map(|t| (t.1.clone(), t.2.clone()))
             .unwrap_or_default();
         let single = tops.len() <= 1;
-        let counts = self.shell_counts();
-        let files = self
-            .entries
-            .iter()
-            .filter(|e| self.shell_is_note(e))
-            .count();
+        self.sync_sidebar_model(single);
+        let files = self.sidebar_model.files;
         let ink3 = c(Token::Ink3);
         let header = self.shell_sidebar_head(cx);
 
@@ -672,42 +660,27 @@ impl Workspace {
                 window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
             }));
 
-        // Today, Inbox, Pinned
-        let quick: [(&str, &'static str, Vec<(String, String)>); 3] = [
-            (
-                "Today",
-                "today",
-                self.shell_today()
-                    .iter()
-                    .map(|e| (e.id.clone(), crate::settings::display_title(&e.title)))
-                    .collect(),
-            ),
-            (
-                "Inbox",
-                "inbox",
-                self.shell_inbox()
-                    .iter()
-                    .map(|e| (e.id.clone(), crate::settings::display_title(&e.title)))
-                    .collect(),
-            ),
-            (
-                "Pinned",
-                "pin-tack",
-                self.shell_pinned()
-                    .iter()
-                    .map(|e| (e.id.clone(), crate::settings::display_title(&e.title)))
-                    .collect(),
-            ),
-        ];
+        // Today, Inbox, Pinned: from the model, built when the library changes (not per frame). A
+        // section the sidebar has no room to show is never scrolled to (this part does not scroll), so
+        // at most QUICK_SHOWN rows of each are built.
+        const QUICK_SHOWN: usize = 40;
         let mut quick_rows = div().flex_none().flex().flex_col().gap(px(1.)).px(px(8.));
-        for (i, (name, ic, items)) in quick.into_iter().enumerate() {
+        for (i, (name, ic)) in [
+            ("Today", "today"),
+            ("Inbox", "inbox"),
+            ("Pinned", "pin-tack"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let items = &self.sidebar_model.quick[i];
             let open = self.shell.quick[i];
             let count = (i == 1 && !items.is_empty()).then_some(items.len());
             quick_rows = quick_rows.child(
                 self.shell_row(
                     "quick",
                     name,
-                    name.to_string(),
+                    name.into(),
                     8.,
                     Some(glyph(ic, ink3).into_any_element()),
                     count,
@@ -731,11 +704,19 @@ impl Workspace {
                             .child("Nothing here yet"),
                     );
                 }
-                for (id, title) in items {
+                for (id, title) in items.iter().take(QUICK_SHOWN) {
                     let active = current.as_deref() == Some(id.as_str());
-                    quick_rows = quick_rows.child(
-                        self.shell_row(name, &id, title, 32., None, None, active, false, cx),
-                    );
+                    quick_rows = quick_rows.child(self.shell_row(
+                        name,
+                        id,
+                        title.clone().into(),
+                        32.,
+                        None,
+                        None,
+                        active,
+                        false,
+                        cx,
+                    ));
                 }
             }
         }
@@ -746,7 +727,7 @@ impl Workspace {
                 self.shell_row(
                     "voice",
                     "unfiled",
-                    "Unfiled".to_string(),
+                    "Unfiled".into(),
                     8.,
                     Some(glyph("dl-mic", ink3).into_any_element()),
                     Some(self.voice.unfiled_count),
@@ -762,7 +743,7 @@ impl Workspace {
             .shell_row(
                 "graph",
                 "graph",
-                "Graph".to_string(),
+                "Graph".into(),
                 8.,
                 Some(glyph("dl-graph", ink3).into_any_element()),
                 None,
@@ -783,97 +764,131 @@ impl Workspace {
             }));
         quick_rows = quick_rows.child(graph_row);
 
-        // Notes
-        let tree_entries: Vec<(&Entry, usize)> = crate::tree::Tree::new(&self.entries)
-            .rows(|id| crate::shared_store::top_of_row(id).is_some() || self.expanded.contains(id))
-            .into_iter()
-            .filter(|(e, d)| {
-                !(single
-                    && (crate::shared_store::top_of_row(&e.id).is_some()
-                        || (*d == 1 && self.shell_is_note(e))))
-            })
-            .map(|(e, d)| (e, if single { d.saturating_sub(1) } else { d }))
-            .collect();
-        let tree_entries = match self.shell.order.as_deref() {
-            Some(order) if !order.is_empty() => reorder(tree_entries, order, self.shell.listed()),
-            _ => tree_entries,
-        };
-        let mut notes = div().flex_none().flex().flex_col().gap(px(1.)).px(px(8.));
-        for (e, depth) in tree_entries {
-            let folder = e.meta.folder.is_some() && e.note.is_none();
-            let open =
-                self.expanded.contains(&e.id) || crate::shared_store::top_of_row(&e.id).is_some();
-            let title = crate::settings::display_title(&e.title);
-            if folder {
-                let lead =
-                    glyph(if open { "dl-chev-d" } else { "dl-chev-r" }, ink3).into_any_element();
-                notes = notes.child(self.shell_row(
-                    "doc",
-                    &e.id,
-                    title,
-                    8. + 14. * depth as f32,
-                    Some(lead),
-                    counts.get(&e.id).copied(),
-                    false,
-                    true,
-                    cx,
-                ));
-            } else {
-                let active = current.as_deref() == Some(e.id.as_str());
-                notes = notes.child(self.shell_row(
-                    "doc",
-                    &e.id,
-                    title,
-                    30. + 14. * depth.saturating_sub(1) as f32,
-                    None,
-                    None,
-                    active,
-                    false,
-                    cx,
-                ));
-            }
-        }
-
-        // Linked here
-        let linked: Vec<(String, String)> = if current.is_some() {
-            self.shell.linked.clone()
-        } else {
-            vec![]
-        };
-        let mut linked_rows = div().flex_none().flex().flex_col().gap(px(1.)).px(px(8.));
-        for (id, title) in &linked {
-            linked_rows = linked_rows.child(self.shell_row(
-                "link",
-                id,
-                title.clone(),
-                8.,
-                Some(glyph("link-chain", ink3).into_any_element()),
-                None,
-                false,
-                false,
-                cx,
-            ));
-        }
-        // "Show all connections n" at the foot of Linked here (spec 5)
-        if current.is_some()
+        // Notes and Linked here: one virtual list. The tree's rows are flattened in the model
+        // (`sidebar_model.rs`), so a frame builds the rows in view and no more, whatever the library's size.
+        let show_all = if current.is_some()
             && let Some((n, _, p)) = self.gx_chip(cx)
             && n + p > 0
         {
-            linked_rows = linked_rows.child(
-                self.shell_row(
-                    "graph",
-                    "all-connections",
-                    "Show all connections".to_string(),
-                    8.,
-                    Some(glyph("dl-graph", ink3).into_any_element()),
-                    Some(n),
-                    self.gx.panel,
-                    false,
-                    cx,
-                )
-                .on_click(cx.listener(|w, _: &ClickEvent, _, cx| w.gx_show_connections(cx))),
-            );
-        }
+            Some(n)
+        } else {
+            None
+        };
+        let tree = self.sidebar_model.rows.clone();
+        let linked_n = if current.is_some() {
+            self.shell.linked.len()
+        } else {
+            0
+        };
+        let layout = crate::sidebar_model::Layout::new(tree.len(), linked_n, show_all.is_some());
+        let scroll = self.sidebar_model.scroll.clone();
+        let list = uniform_list(
+            "dl-tree",
+            layout.len(),
+            cx.processor(move |w, range: std::ops::Range<usize>, _, cx| {
+                w.sidebar_model.built.set(range.len());
+                let ink3 = c(Token::Ink3);
+                let current = if w.view == View::Doc {
+                    w.current.clone()
+                } else {
+                    None
+                };
+                range
+                    .map(|i| {
+                        use crate::sidebar_model::Item;
+                        let row = match layout.at(i) {
+                            Item::Tree(k) => {
+                                let r = &tree[k];
+                                if r.folder {
+                                    let lead =
+                                        glyph(if r.open { "dl-chev-d" } else { "dl-chev-r" }, ink3)
+                                            .into_any_element();
+                                    w.shell_row(
+                                        "doc",
+                                        &r.id,
+                                        r.title.clone(),
+                                        8. + 14. * r.depth as f32,
+                                        Some(lead),
+                                        r.count,
+                                        false,
+                                        true,
+                                        cx,
+                                    )
+                                } else {
+                                    let active = current.as_deref() == Some(r.id.as_str());
+                                    w.shell_row(
+                                        "doc",
+                                        &r.id,
+                                        r.title.clone(),
+                                        30. + 14. * r.depth.saturating_sub(1) as f32,
+                                        None,
+                                        None,
+                                        active,
+                                        false,
+                                        cx,
+                                    )
+                                }
+                            }
+                            Item::Label => {
+                                return div()
+                                    .w_full()
+                                    .h(px(crate::sidebar_model::ROW_H))
+                                    .px(px(16.))
+                                    .pb(px(4.))
+                                    .flex()
+                                    .items_end()
+                                    .text_size(px(12.))
+                                    .line_height(px(16.))
+                                    .font_weight(FontWeight(600.))
+                                    .text_color(ink3)
+                                    .child("Linked here")
+                                    .into_any_element();
+                            }
+                            Item::Linked(k) => {
+                                let Some((id, title)) = w.shell.linked.get(k) else {
+                                    return div().into_any_element();
+                                };
+                                w.shell_row(
+                                    "link",
+                                    id,
+                                    title.clone().into(),
+                                    8.,
+                                    Some(glyph("link-chain", ink3).into_any_element()),
+                                    None,
+                                    false,
+                                    false,
+                                    cx,
+                                )
+                            }
+                            Item::ShowAll => w
+                                .shell_row(
+                                    "graph",
+                                    "all-connections",
+                                    "Show all connections".into(),
+                                    8.,
+                                    Some(glyph("dl-graph", ink3).into_any_element()),
+                                    show_all,
+                                    w.gx.panel,
+                                    false,
+                                    cx,
+                                )
+                                .on_click(cx.listener(|w, _: &ClickEvent, _, cx| {
+                                    w.gx_show_connections(cx)
+                                })),
+                        };
+                        div()
+                            .w_full()
+                            .h(px(crate::sidebar_model::ROW_H))
+                            .px(px(8.))
+                            .pb(px(1.))
+                            .child(row)
+                            .into_any_element()
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&scroll)
+        .size_full();
 
         // the browser has no folder to show: the library's name stands in for the path
         #[cfg(target_family = "wasm")]
@@ -933,22 +948,9 @@ impl Workspace {
             .child(search)
             .child(quick_rows)
             .child(Self::shell_label("Notes"))
-            .child(
-                div()
-                    .id("dl-list")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.list_scroll)
-                    .child(notes)
-                    .children((!linked.is_empty()).then(|| Self::shell_label("Linked here")))
-                    .child(linked_rows)
-                    .child(crate::design::scroll::bar(
-                        "doc-list",
-                        &self.list_scroll,
-                        0.,
-                    )),
-            )
+            .child(div().relative().flex_1().min_h_0().child(list).child(
+                crate::design::scroll::bar("doc-list", &scroll.0.borrow().base_handle, 0.),
+            ))
             .child(footer)
             .into_any_element()
     }
@@ -1108,6 +1110,8 @@ impl Workspace {
         let long_status = !touch || (!medium && !self.sidebar_open);
         let reading = self.reader.status == crate::delu_reader::state::Status::Reading;
         let status = self.reader.status_text();
+        // the worried mark while the status says that something Delu tried went wrong
+        let delu_mark = crate::delu_face::mark(self.reader.troubled());
         let status = if touch && !long_status {
             status
                 .split_once(" \u{b7} ")
@@ -1171,39 +1175,43 @@ impl Workspace {
             }
             s
         });
-        // the mic drops its word when the title would get less than its minimum (Speak: about 60 px)
-        let mic_label = touch
-            || pane_w
-                - left
-                - (14. + 28.)
-                - 112.
-                - 171.
-                - 88.
-                - COUNTER_W
-                - 40.
-                - BAR_GAP
-                - TITLE_MIN
-                >= 0.;
-        let right_never = if touch { 10. + 44. } else { 14. + 28. }
+        // What the right side keeps in any case, and what goes as the room shortens, in the
+        // design's order (design/navigation/desktop-medium.png): the mic's word, then the cadence
+        // list, then the folder and the status words; the title keeps its minimum. Phones keep all.
+        let compact = env.layout == crate::delu_mobile::Layout::Compact;
+        let gap = if touch { 6. } else { 10. };
+        let check_w = if touch && env.layout != crate::delu_mobile::Layout::Expanded {
+            99.
+        } else {
+            112.
+        };
+        let cadence_w = (if touch { 203. } else { 171. }) + gap;
+        let mic_full = if touch { 98. } else { 88. };
+        let mic_icon = if compact {
+            mic_full
+        } else if touch {
+            44.
+        } else {
+            28.
+        };
+        let right_base = if touch { 10. + 44. } else { 14. + 28. }
             + if reader {
-                // Check me (key cap on the desktop), the cadence, the mic, the counter, their gaps
-                (if touch { 99. } else { 112. })
-                    + (if touch { 203. } else { 171. })
-                    // the mic with its label ("Speak": 10 + 16 + 6 + 40 + 10 + borders)
-                    + (if touch {
-                        98.
-                    } else if mic_label {
-                        88.
-                    } else {
-                        28.
-                    })
-                    + COUNTER_W
-                    + 4. * if touch { 6. } else { 10. }
+                // Check me, the mic, the counter, and the gaps between them and the cadence's
+                check_w + mic_icon + COUNTER_W + 3. * gap
             } else {
                 0.
             };
+        let room0 = pane_w - left - right_base - BAR_GAP - TITLE_MIN;
+        let show_cadence = compact || room0 >= cadence_w;
+        let room1 = room0 - if show_cadence { cadence_w } else { 0. };
+        let mic_label = compact || room1 >= mic_full - mic_icon;
+        let room2 = if compact {
+            room1
+        } else {
+            room1 - if mic_label { mic_full - mic_icon } else { 0. }
+        };
         let plan = bar_plan(
-            pane_w - left - right_never - BAR_GAP - TITLE_MIN,
+            room2,
             folder_w(&folder),
             if reader {
                 (words_w(
@@ -1348,6 +1356,7 @@ impl Workspace {
                             .text_ellipsis()
                             .font_weight(FontWeight(600.))
                             .text_color(ink)
+                            .debug_selector(|| "top-bar-title".into())
                             .child(title),
                     ),
             )
@@ -1364,7 +1373,7 @@ impl Workspace {
                         .text_size(px(if touch { 13.5 } else { 12.5 }))
                         .text_color(ink3)
                         .whitespace_nowrap()
-                        .child(glyph("delu-mark", ink2))
+                        .child(glyph(delu_mark, ink2))
                         .children(counter.map(|n| {
                             div()
                                 .font_weight(FontWeight(600.))
@@ -1396,7 +1405,7 @@ impl Workspace {
                 )
                 // the design's order: status, connections, cadence, Check me, more
                 .children(chip_el)
-                .child(
+                .children(show_cadence.then(|| {
                     ghost("reader-mode")
                         .no_drag()
                         .relative()
@@ -1410,8 +1419,8 @@ impl Workspace {
                         .on_click(cx.listener(move |w, _, _, cx| {
                             w.shell.cadence_open = !cadence_was_open;
                             cx.notify();
-                        })),
-                )
+                        }))
+                }))
                 .child(self.voice_mic_button_in(touch, mic_label, cx))
                 .child(
                     div()
@@ -1685,6 +1694,56 @@ impl crate::editor::view::Editor {
 mod tests {
     use super::chips;
 
+    /// QA 21: a note renamed by its title is still listed in the sidebar after a reload, where the
+    /// `Essays/*` line of `.delu/folder-order` shows only the children it names.
+    #[test]
+    fn a_renamed_note_stays_in_the_sidebar_after_a_reload() {
+        use delu_doc::store::Store;
+        let dir = std::env::temp_dir().join(format!("delu-shell-order-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (rel, text) in [
+            ("Essays/Alpha.md", "alpha\n"),
+            ("Essays/Beta.md", "beta\n"),
+            (
+                ".delu/folder-order",
+                "Essays/*\nEssays/Alpha\nEssays/Beta\n",
+            ),
+        ] {
+            let p = dir.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        let id = {
+            let mut s = Store::open_at(dir.clone()).unwrap();
+            let id = s
+                .list()
+                .iter()
+                .find(|e| e.meta.rel == "Essays/Beta.md")
+                .map(|e| e.id.clone())
+                .unwrap();
+            s.rename(&id, "Gamma").unwrap();
+            id
+        };
+        // the reload: a new store, the order read again, nothing remembered by id
+        let mut s = Store::open_at(dir.clone()).unwrap();
+        let entries = s.list();
+        let order: Vec<String> = std::fs::read_to_string(dir.join(".delu/folder-order"))
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        let rows: Vec<_> = entries
+            .iter()
+            .filter(|e| e.meta.folder.is_none())
+            .map(|e| (e, 1))
+            .collect();
+        let shown = super::reorder(rows, &order, &Default::default());
+        let names: Vec<&str> = shown.iter().map(|r| r.0.meta.rel.as_str()).collect();
+        assert!(shown.iter().any(|r| r.0.id == id), "{names:?}");
+        assert_eq!(names, ["Essays/Alpha.md", "Essays/Gamma.md"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn front_matter_gives_status_and_tags() {
         assert_eq!(
@@ -1736,7 +1795,8 @@ mod tests {
                 words: true
             }
         );
-        // the folder leaves first, then the chip; the words last
+        // the folder leaves first, then the words fold to the counter; the chip stays longest
+        // (QA 22: a note's tensions do not vanish beside a long status)
         let p = bar_plan(
             room(910., 86., desk_right),
             folder_w("Reading notes"),
@@ -1747,10 +1807,21 @@ mod tests {
             p,
             BarPlan {
                 folder: false,
-                chip: false,
-                words: true
+                chip: true,
+                words: false
             }
         );
+        // a long status ("Delu · read to ¶10 · 5 notes · 1 open point") and the longest chip
+        let long = words_w(
+            "Delu · read to ¶10 · 5 notes · 1 open point"
+                .chars()
+                .count(),
+            false,
+        ) - COUNTER_W;
+        let chip = chip_w("24 connections · 1 tension · 1 proposed".len());
+        assert!(bar_plan(long + chip + 1., 0., long, chip).chip);
+        assert!(bar_plan(chip + 1., 0., long, chip).chip);
+        assert!(bar_plan(long + chip + 1., 0., long, chip).words);
         let p = bar_plan(
             room(780., 86., desk_right),
             folder_w("Essays"),

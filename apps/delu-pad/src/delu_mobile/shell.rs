@@ -130,7 +130,9 @@ impl Workspace {
         let key = key.to_string();
         let _ = menu_id;
         let two = sub.is_some();
+        let probe = crate::devtools::row_probe(label.clone());
         div()
+            .relative()
             .id(gpui::SharedString::from(format!("tr-{key}-{id}")))
             .w_full()
             .flex_none()
@@ -153,6 +155,7 @@ impl Workspace {
             .when(active, |d| {
                 d.bg(c(Token::Paper3)).font_weight(FontWeight(650.))
             })
+            .children(probe)
             .children(lead)
             .child(
                 div()
@@ -223,7 +226,8 @@ impl Workspace {
             None
         };
         let ic = |name: &'static str| icon(name, 18., ink3).into_any_element();
-        let inbox = self.shell_inbox().len();
+        self.sync_sidebar_stats();
+        let inbox = self.sidebar_model.quick[1].len();
         let quick: [(&str, &'static str, Option<usize>); 3] = [
             ("Today", "today", None),
             ("Inbox", "inbox", (inbox > 0).then_some(inbox)),
@@ -248,7 +252,7 @@ impl Workspace {
                 .into_any_element(),
             );
             if self.shell.quick[i] {
-                let items = self.shell_quick_items(i);
+                let items = self.sidebar_model.quick[i].clone();
                 if items.is_empty() {
                     q = q.child(
                         div()
@@ -283,7 +287,7 @@ impl Workspace {
             m,
             cx,
         ));
-        let counts = self.shell_counts();
+        let counts = self.sidebar_model.counts.clone();
         let mut notes = div().flex_none().flex().flex_col().px(px(8.));
         let now_notes = self.reader.live().count();
         for (e, depth) in self.touch_tree() {
@@ -352,11 +356,8 @@ impl Workspace {
             .map(|t| t.1.clone())
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| "Delu Notes".into());
-        let files = self
-            .entries
-            .iter()
-            .filter(|e| self.shell_is_note(e))
-            .count();
+        self.sync_sidebar_stats();
+        let files = self.sidebar_model.files;
         let safe = super::env(cx).safe;
         self.sync_sidebar_state(cx);
         let (quick, notes) = self.touch_list(PHONE, true, cx);
@@ -522,11 +523,8 @@ impl Workspace {
             .map(|t| t.1.clone())
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| "Delu Notes".into());
-        let files = self
-            .entries
-            .iter()
-            .filter(|e| self.shell_is_note(e))
-            .count();
+        self.sync_sidebar_stats();
+        let files = self.sidebar_model.files;
         let env = super::env(cx);
         let (quick, notes) = self.touch_list(TABLET, false, cx);
         let linked: Vec<(String, String)> = if self.view == View::Doc {
@@ -887,7 +885,11 @@ impl Workspace {
                                 .text_size(px(14.))
                                 .text_color(ink)
                                 .cursor_pointer()
-                                .child(icon("delu-mark", 18., ink))
+                                .child(icon(
+                                    crate::delu_face::mark(self.reader.troubled()),
+                                    18.,
+                                    ink,
+                                ))
                                 .child(count.to_string())
                                 .on_click(cx.listener(|w, _, _, cx| w.reader_toggle_margin(cx)))
                         }),
@@ -955,6 +957,7 @@ impl Workspace {
                 let _ = w5.update(cx, |w, cx| w.voice_mic_release(window, cx));
             }),
             listening: self.voice.listening(),
+            troubled: self.reader.troubled(),
         };
         phone_bottom_bar(
             count,

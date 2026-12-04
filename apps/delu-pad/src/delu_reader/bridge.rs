@@ -64,6 +64,18 @@ impl fmt::Display for BridgeError {
 
 impl BridgeError {
     /// What the status line may say: plain words and a next step, never an internal name.
+    /// Not a failure, only "not now": Delu is already reading, there is nothing to read yet, or a
+    /// gate said to wait. The status line says so and Delu does not look worried.
+    pub(crate) fn is_not_now(&self) -> bool {
+        use delu_ai::EngineError as E;
+        matches!(
+            self,
+            Self::Reader(ReaderError::Engine(
+                E::Busy | E::NothingToReview | E::NotNow(_)
+            ))
+        )
+    }
+
     pub(crate) fn friendly(&self) -> String {
         match self {
             Self::Reader(e) => e.friendly(),
@@ -578,12 +590,23 @@ impl Bridge {
     /// The title of a note and its date ("14 Mar", from the frontmatter `created`), from its id.
     pub(crate) fn note_title(&self, id: &delu_annot::NoteId) -> Option<(String, Option<String>)> {
         let n = self.ws.note_by_id(id)?;
-        let date = self
-            .ws
-            .text(&n.path)
+        Some((n.title.clone(), self.created_short(n.path.as_str())))
+    }
+
+    /// The text of a note by its library path (the mirror's copy).
+    pub(crate) fn note_text(&self, path: &str) -> Option<String> {
+        let vp = Self::path(path).ok()?;
+        self.ws.text(&vp).map(str::to_owned)
+    }
+
+    /// A note's date ("14 Mar", from the frontmatter `created`), from its library path. The one source of a
+    /// note's date: the margin cards and the Tensions and Proposed wells all ask here.
+    pub(crate) fn created_short(&self, path: &str) -> Option<String> {
+        let vp = Self::path(path).ok()?;
+        self.ws
+            .text(&vp)
             .and_then(|t| delu_md::frontmatter_get(t, "created"))
-            .and_then(|d| super::state::short_date(&d));
-        Some((n.title.clone(), date))
+            .and_then(|d| super::state::short_date(&d))
     }
 
     /// The mirror path of the note with this id (an earlier note a contradiction quotes).
@@ -1412,5 +1435,17 @@ mod tests {
     fn action_names() {
         assert_eq!(Action::parse("fair_point"), Some(Action::Accept));
         assert_eq!(Action::parse("nope"), None);
+    }
+
+    #[test]
+    fn not_now_is_not_a_failure() {
+        use delu_ai::EngineError as E;
+        // busy, nothing to read yet: said plainly, and Delu does not look worried
+        assert!(BridgeError::Reader(ReaderError::Engine(E::Busy)).is_not_now());
+        assert!(BridgeError::Reader(ReaderError::Engine(E::NothingToReview)).is_not_now());
+        // a model that could not be signed in to or reached, a note that could not be used: failures
+        assert!(!BridgeError::Reader(ReaderError::Llm(LlmError::Auth)).is_not_now());
+        assert!(!BridgeError::NotReady.is_not_now());
+        assert!(!BridgeError::Path("x".into()).is_not_now());
     }
 }

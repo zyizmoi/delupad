@@ -659,7 +659,14 @@ impl Workspace {
             View::Graph if self.nav.here() == Some(&Place::Graph) => {
                 self.nav.set_pos(Some(Pos::Graph {
                     focus: self.gx.selected.clone(),
-                    cam: self.gx.cam.get().map(|c| c.to_rel(self.gx_bounds())),
+                    // not `gx.cam` alone: a layout change that lands before the capture clears an
+                    // unmoved (fitted) camera, and Back would refit at another size (QA 21)
+                    cam: self
+                        .gx
+                        .cam
+                        .get()
+                        .map(|c| c.to_rel(self.gx_bounds()))
+                        .or(self.gx.shown.get()),
                     mode: self.gx.mode.code(),
                     mask: self.gx.mask,
                 }));
