@@ -315,3 +315,27 @@ Still true: no loops, no idle animation, no blur or gradients, no layout animati
 - Static frames: `scripts/design-diff.py` at 1438×1098 compares settled frames, so motion must end on the designed frame exactly.
 - Reduced: set the OS setting, or Motion to "Gentle", and walk the surfaces. Nothing may translate.
 - Unit tests in `design::motion`: curves start at 0 and end at 1, overshoot is bounded, every token is finite, the rate limiter drops what it should.
+
+## 8. What is built in the app
+
+The tokens and the two levels live in `app/src/design/motion.rs`; Delu's face and moments in `app/src/delu_face.rs`.
+
+| Surface | State |
+| --- | --- |
+| Tokens, curves, springs, Full and Reduced levels, OS reduce-motion (web, macOS) | Built |
+| Delu's ten moments with the rate limiter; live face in the sidebar, touch sidebar and phone library | Built |
+| Check me press hop | Built on the desktop top bar; the phone dock button does not hop yet |
+| Theme blink (veil and Delu's blink) | Built |
+| Menus, submenus, dropdowns, dialogs | Built |
+| Palette and its scrim | Built |
+| Toast arrival | Built (the exit is the fade that was there) |
+| Phone bottom sheet rise, tablet drawer slide and scrim | Arrival built; the exit is still instant, and release-after-drag does not spring yet |
+| Underline draw-in, highlight sweep | Built |
+| Margin note arrival and card opening | Built; dismiss and pin have Delu's reaction but no card exit |
+| Switch thumb pop | Built |
+| Note open fade, settings page arrival | Built |
+| Graph empty state | Built |
+| Graph nodes settling, hover, path reveal | Not animated by this work: the layout runs off the main thread and lands settled on native, and steps in slices on the web. Confirm has Delu's wiggle |
+| Desktop sidebar collapse, focus mode cross-fade, slash menu rows stagger, drag lift, onboarding | Not built |
+
+Exits are the main gap: GPUI drops an element the frame its state says it is gone, so an exit needs the owner to keep it alive for `--dur-exit`. That is a per-surface change and has not been made.
