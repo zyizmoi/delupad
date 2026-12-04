@@ -25,7 +25,7 @@ dev *args:
 mac *args:
     env "$@" scripts/mac-dev.sh
 
-# Release build bundled as app/target/delu-mac/Delu Pad.app, then opened (scripts/mac-app.sh; OPEN=0 to skip).
+# Release build bundled as target/delu-mac/Delu Pad.app, then opened (scripts/mac-app.sh; OPEN=0 to skip).
 app *args:
     env OPEN=1 "$@" scripts/mac-app.sh
 
@@ -33,7 +33,7 @@ app *args:
 web *args:
     env WATCH=1 "$@" scripts/web-dev.sh
 
-# Release web build into app/target/web-release (scripts/web-build.sh).
+# Release web build into target/web-release (scripts/web-build.sh).
 web-release:
     scripts/web-build.sh
 
@@ -41,7 +41,7 @@ web-release:
 android *args:
     env "$@" scripts/android-dev.sh
 
-# Debug APK only, into app/target/android (scripts/android-build.sh).
+# Debug APK only, into target/android (scripts/android-build.sh).
 apk *args:
     env "$@" scripts/android-build.sh
 
@@ -65,17 +65,33 @@ ci:
 ci-ui:
     DAGU_HOME="{{justfile_directory()}}/cicd/.dagu" dagu server --host 127.0.0.1 --port 8099 --dags cicd
 
-# Root workspace tests (cargo test --workspace).
+# Tests of the default members: the libraries, the CLI and xtask, no GPUI. The app: 'just test -p delu-pad'.
 test *args:
-    cargo test --workspace "$@"
+    cargo test "$@"
 
-# Clippy as CI runs it: all targets, warnings are errors, pedantic lints on.
+# Clippy as CI runs it: every crate but the app, all targets, warnings are errors. The app: 'just clippy-app'.
 clippy:
-    cargo clippy --workspace --all-targets -- -D warnings -W clippy::pedantic
+    cargo clippy --workspace --exclude delu-pad --all-targets -- -D warnings
+
+# The app's clippy as CI runs it (compiles GPUI).
+clippy-app:
+    cargo clippy -p delu-pad --all-targets -- -D warnings
 
 # Format the workspace. 'just fmt --check' only reports.
 fmt *args:
     cargo fmt --all "$@"
+
+# A repo guard: brand, network, no-dev-keys [--web], no-hotpatch, version, size ('just guard brand').
+guard *args:
+    cargo xtask guard "$@"
+
+# Vendored GPUI: 'just vendor check', 'just vendor save <slug>' (vendor/PATCHES.md).
+vendor *args:
+    cargo xtask vendor "$@"
+
+# The core crates for wasm32 ('just core-wasm build' or 'clippy').
+core-wasm *args:
+    cargo xtask core-wasm "$@"
 
 # Delu evals against the mock baseline, as the CI's evals step runs them (evals/README.md).
 evals *args:
@@ -89,4 +105,4 @@ hot:
 
 # Fail if the hotpatch feature can reach a release or CI build.
 check-no-hotpatch:
-    scripts/check-no-hotpatch.sh
+    cargo xtask guard no-hotpatch

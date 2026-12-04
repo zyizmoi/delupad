@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+publish.workspace = true
 
 [[bin]]
 name = "delu-evals"
@@ -12,8 +13,9 @@ path = "src/main.rs"
 
 [features]
 # Live providers for `--client live` (delu-llm; the key comes from the dev keychain, debug builds
-# only). Without it the binary has mock and cassette replay of mock runs only.
-default = ["live"]
+# only). Off by default, so the CI evals gate links no provider code: the binary has mock and
+# cassette replay of mock runs only. `cargo run -p delu-evals --features live` turns it on.
+default = []
 live = ["dep:delu-llm", "dep:delu-native", "dep:delu-ports"]
 
 [dependencies]

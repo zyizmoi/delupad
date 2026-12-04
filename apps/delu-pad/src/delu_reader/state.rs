@@ -1,0 +1,495 @@
+//! The reader's state in a window: the bridge, the margin cards and what is selected.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use web_time::Instant;
+
+use delu_annot::{Annotation, Author, Kind, State};
+use gpui::{AppContext, Context, Entity, FocusHandle, Pixels, Point, Subscription, Task};
+
+use super::bridge::Bridge;
+use super::kinds;
+use crate::app::Workspace;
+use crate::delu_mobile::{Layout, SizeClass};
+use crate::input::TextField;
+
+/// Width of the card column, px (design/mockup.html: 340 less what the open card overhangs).
+pub(crate) const MARGIN_W: f32 = 340.;
+/// Space between the text column and the card column, px (mockup: 52 plus the leader's room).
+pub(crate) const COLUMN_GAP: f32 = 52.;
+/// What the margin takes beside the text column when shown: the gap and the cards.
+pub(crate) const RESERVE: f32 = COLUMN_GAP + MARGIN_W;
+/// Focus mode: the glyph gutter's gap beside the text column (design: 28 px; the gutter itself is 40 px wide).
+pub(crate) const DELU_GAP: f32 = 28.;
+/// How long a dismissed note stays as an undo strip.
+pub(crate) const UNDO_SECS: u64 = 8;
+
+/// Where the margin is for a pane of width `w`: beside the text, or (narrow) a panel the toggle
+/// opens, or hidden behind the toggle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MarginMode {
+    /// Beside the text column.
+    Beside,
+    /// A panel over the right edge.
+    Panel,
+    /// Not shown.
+    Hidden,
+}
+
+/// The margin's mode for a window in `layout` (`delu_mobile::Layout`, the one size-class source; design-notes
+/// 11.1), whether the library is pinned, and the toggle state. Wide has room for library, text and margin;
+/// Expanded has it only while the library is closed.
+pub(crate) fn margin_mode(layout: Layout, sidebar_open: bool, open: bool) -> MarginMode {
+    let beside =
+        layout.three_pane() || (layout.size_class() == SizeClass::Expanded && !sidebar_open);
+    if beside {
+        MarginMode::Beside
+    } else if open {
+        MarginMode::Panel
+    } else {
+        MarginMode::Hidden
+    }
+}
+
+/// What the reader is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Status {
+    /// Waiting.
+    Idle,
+    /// A run is out.
+    Reading,
+}
+
+/// One reply in a note's thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Line {
+    /// True for the author (drawn in the prose face), false for the reader (sans).
+    pub(crate) mine: bool,
+    pub(crate) body: String,
+}
+
+/// A margin note, ready to draw.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Card {
+    pub(crate) id: String,
+    pub(crate) kind: Kind,
+    pub(crate) label: &'static str,
+    /// Named fallacy, humanised.
+    pub(crate) fallacy: Option<String>,
+    pub(crate) title: String,
+    pub(crate) body: String,
+    pub(crate) question: Option<String>,
+    /// Earlier notes quoted by a contradiction.
+    pub(crate) sources: Vec<Source>,
+    pub(crate) state: State,
+    pub(crate) thread: Vec<Line>,
+    pub(crate) quote: String,
+    /// Editor block holding the quote, if it was found.
+    pub(crate) block: Option<u64>,
+    pub(crate) model: String,
+    /// When the note was made, ms since the epoch.
+    pub(crate) at: i64,
+}
+
+/// A highlight to draw: the annotation and the text it must still hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Hl {
+    pub(crate) id: String,
+    pub(crate) quote: String,
+}
+
+/// An annotation whose text could not be found again: listed in the margin, never dropped.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Detached {
+    pub(crate) id: String,
+    pub(crate) kind: Kind,
+    pub(crate) label: &'static str,
+    pub(crate) quote: String,
+    pub(crate) body: String,
+}
+
+impl Detached {
+    pub(crate) fn from_annotation(a: &Annotation) -> Self {
+        let label = match a.kind {
+            Kind::Highlight => "Highlight",
+            Kind::Comment => "Your note",
+            k => kinds::style(k).label,
+        };
+        Self {
+            id: a.id.to_string(),
+            kind: a.kind,
+            label,
+            quote: a.anchor.exact.clone(),
+            body: if a.body.is_empty() {
+                a.question_for_author.clone().unwrap_or_default()
+            } else {
+                a.body.clone()
+            },
+        }
+    }
+}
+
+/// An earlier note's claim, quoted on a contradiction card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Source {
+    /// The earlier note's id.
+    pub(crate) note_id: String,
+    /// Its title (the id when the note is gone).
+    pub(crate) title: String,
+    /// The earlier claim, verbatim.
+    pub(crate) quote: String,
+    /// When the earlier note was written ("14 Mar"), from its frontmatter `created`.
+    pub(crate) date: Option<String>,
+}
+
+/// "2026-03-14" as "14 Mar" (the date of an earlier note on a contradiction card).
+pub(crate) fn short_date(iso: &str) -> Option<String> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let mut p = iso.trim().get(..10)?.split('-');
+    let (_year, month, day) = (
+        p.next()?,
+        p.next()?.parse::<usize>().ok()?,
+        p.next()?.parse::<u32>().ok()?,
+    );
+    Some(format!("{day} {}", MONTHS.get(month.checked_sub(1)?)?))
+}
+
+/// "just now", "2 min ago", "3 h ago", "5 d ago".
+pub(crate) fn ago(now_ms: i64, at_ms: i64) -> String {
+    let s = (now_ms - at_ms).max(0) / 1000;
+    match s {
+        0..=44 => "just now".into(),
+        45..=3599 => format!("{} min ago", (s / 60).max(1)),
+        3600..=86_399 => format!("{} h ago", s / 3600),
+        _ => format!("{} d ago", s / 86_400),
+    }
+}
+
+impl Card {
+    /// A note the author wrote (drawn in the author's serif, with Edit and Delete), not the reader's.
+    pub(crate) fn is_own(&self) -> bool {
+        self.kind.is_user()
+    }
+
+    /// Builds a card from a stored annotation. `title_of` resolves a source note id.
+    pub(crate) fn from_annotation(
+        a: &Annotation,
+        title_of: &dyn Fn(&delu_annot::NoteId) -> Option<(String, Option<String>)>,
+    ) -> Self {
+        let model = match &a.author {
+            Author::Ai { model } => model.clone(),
+            _ => String::new(),
+        };
+        Self {
+            id: a.id.to_string(),
+            kind: a.kind,
+            label: kinds::style(a.kind).label,
+            fallacy: a.fallacy_name.as_deref().map(kinds::humanise),
+            title: a.title.clone(),
+            body: a.body.clone(),
+            question: a
+                .question_for_author
+                .clone()
+                .filter(|q| !q.trim().is_empty()),
+            sources: a
+                .sources
+                .iter()
+                .map(|s| {
+                    let (title, date) =
+                        title_of(&s.note_id).unwrap_or_else(|| (s.note_id.to_string(), None));
+                    Source {
+                        note_id: s.note_id.to_string(),
+                        title,
+                        quote: s.quote.clone(),
+                        date,
+                    }
+                })
+                .collect(),
+            state: a.state,
+            thread: a
+                .replies
+                .iter()
+                .map(|r| Line {
+                    mine: matches!(r.author, Author::User),
+                    body: r.body.clone(),
+                })
+                .collect(),
+            quote: a.anchor.exact.clone(),
+            block: None,
+            model,
+            at: a.created_at,
+        }
+    }
+}
+
+/// Everything Delu keeps for one window.
+pub(crate) struct DeluReader {
+    pub(crate) bridge: Option<Bridge>,
+    /// Top-level library folder the bridge was built for.
+    pub(crate) top: Option<String>,
+    /// The open note's path in the mirror.
+    pub(crate) path: Option<String>,
+    pub(crate) cards: Vec<Card>,
+    /// The author's highlights in the open note.
+    pub(crate) highlights: Vec<Hl>,
+    /// Annotations that lost their text.
+    pub(crate) detached: Vec<Detached>,
+    pub(crate) detached_open: bool,
+    /// The author's own note being written or rewritten.
+    pub(crate) editing: Option<String>,
+    /// A note just made and still empty: removed again if left empty.
+    pub(crate) fresh: bool,
+    pub(crate) note_field: Entity<TextField>,
+    pub(crate) status: Status,
+    pub(crate) selected: Option<String>,
+    pub(crate) hover: Option<String>,
+    /// The note whose reply field is open.
+    pub(crate) replying: Option<String>,
+    pub(crate) reply_field: Entity<TextField>,
+    /// Dismissed notes still shown as an undo strip, with their deadline.
+    pub(crate) undo: Vec<(String, Instant)>,
+    /// A kind dismissed twice: "fewer like this?" is on offer.
+    pub(crate) fewer: Option<Kind>,
+    /// Focus mode: only pinned notes are kept (BRIEF 5.4).
+    pub(crate) calm: bool,
+    /// After the next note opens, scroll to the block that holds this quote (a clicked source).
+    pub(crate) jump_to: Option<String>,
+    /// The margin shown although the window is narrow.
+    pub(crate) margin_open: bool,
+    /// Width the margin takes beside the text this frame (0 when hidden); shared with the editor.
+    pub(crate) reserve: Rc<Cell<f32>>,
+    /// The margin is drawn beside the text this frame (also true in focus mode, which reserves nothing:
+    /// the text stays centred and the glyph gutter hangs into the free space, as in the mockup).
+    pub(crate) beside: Cell<bool>,
+    /// The number of the last paragraph that has a note ("read to ¶N").
+    pub(crate) read_to: Option<usize>,
+    /// Keys A / D / P / R go here.
+    pub(crate) focus: FocusHandle,
+    pub(crate) margin: Option<Entity<super::margin::MarginView>>,
+    /// The text of the block the caret was last in (to notice it leaving).
+    pub(crate) caret_text: Option<String>,
+    /// The block the caret is in (to notice it moving to another).
+    pub(crate) caret_block: Option<u64>,
+    pub(crate) caret_sub: Option<Subscription>,
+    pub(crate) window_sub: Option<Subscription>,
+    pub(crate) error: Option<String>,
+    /// A newer Delu Pad changed this vault's data format: the reader reads, and writes nothing.
+    pub(crate) read_only: bool,
+    /// Measured card heights, by id.
+    pub(crate) heights: Rc<RefCell<HashMap<String, f32>>>,
+    /// Margin column origin last frame.
+    pub(crate) origin: Rc<Cell<Point<Pixels>>>,
+    /// The one scheduled wake-up (dropped and replaced each time the engine is looked at).
+    pub(crate) wake: Option<Task<()>>,
+    /// What the reader has spent today (the daily dollar cap).
+    pub(crate) spend: super::runtime::SharedSpend,
+    /// The provider and model the session runs on now (rebuilt when the settings change).
+    pub(crate) choice: Option<super::provider::Choice>,
+    /// Why the chosen provider cannot run (no key, ...), shown by Check me.
+    pub(crate) refusal: Option<String>,
+    /// The decision gate's host (Jev), when the provider has one.
+    pub(crate) decider: Option<super::decide::Decider>,
+    /// True while the mock model is in use.
+    pub(crate) mock: bool,
+    /// Why automatic runs are held right now ("" when none).
+    pub(crate) held: &'static str,
+    /// The window is in front (GPUI activation), tracked from its events.
+    pub(crate) window_active: bool,
+    pub(crate) subs: Vec<Subscription>,
+}
+
+impl DeluReader {
+    pub(crate) fn new(cx: &mut Context<Workspace>) -> Self {
+        #[cfg(target_family = "wasm")]
+        super::debug::register(cx.entity().downgrade(), cx.to_async());
+        Self {
+            bridge: None,
+            top: None,
+            path: None,
+            cards: Vec::new(),
+            highlights: Vec::new(),
+            detached: Vec::new(),
+            detached_open: true,
+            editing: None,
+            fresh: false,
+            note_field: cx.new(|cx| {
+                let mut f = TextField::new("Your note", cx);
+                f.wrap = true;
+                f.font = Some(crate::theme::PROSE_FONT);
+                f.size = 15.;
+                f.line_height = 21.;
+                f
+            }),
+            status: Status::Idle,
+            selected: None,
+            hover: None,
+            replying: None,
+            reply_field: cx.new(|cx| TextField::new("Argue back", cx)),
+            undo: Vec::new(),
+            fewer: None,
+            calm: false,
+            jump_to: None,
+            margin_open: false,
+            reserve: Rc::default(),
+            beside: Cell::new(false),
+            read_to: None,
+            focus: cx.focus_handle(),
+            margin: None,
+            caret_text: None,
+            caret_block: None,
+            caret_sub: None,
+            window_sub: None,
+            error: None,
+            read_only: false,
+            heights: Rc::default(),
+            origin: Rc::default(),
+            wake: None,
+            spend: {
+                let p = crate::settings::prefs().reader;
+                let mut s =
+                    super::runtime::Spend::new(p.daily_cap_cents, super::env::tz_offset_ms());
+                s.restore(p.spent_day, p.spent_micro);
+                std::rc::Rc::new(std::cell::RefCell::new(s))
+            },
+            choice: None,
+            refusal: None,
+            decider: None,
+            mock: true,
+            held: "",
+            window_active: true,
+            subs: Vec::new(),
+        }
+    }
+
+    /// Notes that count in the status: open, accepted or pinned (not dismissed).
+    pub(crate) fn live(&self) -> impl Iterator<Item = &Card> {
+        self.cards
+            .iter()
+            .filter(|c| c.state != State::Dismissed && !c.is_own())
+    }
+
+    /// Pinned notes: the "open points" (what the writer keeps coming back to).
+    pub(crate) fn open_points(&self) -> usize {
+        self.cards
+            .iter()
+            .filter(|c| c.state == State::Pinned && !c.is_own())
+            .count()
+    }
+
+    /// The status line after "Delu": "read to ¶5 · 4 notes · 1 open point".
+    pub(crate) fn status_text(&self) -> String {
+        if self.read_only {
+            return delu_annot::UPDATE_NOTICE.into();
+        }
+        if self.status == Status::Reading {
+            return "reading\u{2026}".into();
+        }
+        if let Some(e) = &self.error {
+            return e.clone();
+        }
+        let n = self.live().count();
+        let pts = self.open_points();
+        let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
+        if n == 0 {
+            return "idle".into();
+        }
+        let mut parts = Vec::new();
+        if let Some(p) = self.read_to {
+            parts.push(format!("read to \u{b6}{p}"));
+        }
+        parts.push(plural(n, "note"));
+        if pts > 0 {
+            parts.push(plural(pts, "open point"));
+        }
+        parts.join(" \u{b7} ")
+    }
+
+    /// The annotation highlighted in the text: the selected note, else the hovered one.
+    pub(crate) fn active(&self) -> Option<String> {
+        self.selected.clone().or_else(|| self.hover.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use delu_annot::{Anchor, Annotation};
+
+    #[test]
+    fn card_humanises_the_fallacy_and_resolves_sources() {
+        let mut a = Annotation::new(
+            "a1",
+            "n1",
+            Kind::Fallacy,
+            Author::Ai {
+                model: "mock".into(),
+            },
+            Anchor::from_range("Everyone hates it.", 0, 8),
+            0,
+        );
+        a.fallacy_name = Some("hasty_generalisation".into());
+        a.sources.push(delu_annot::SourceQuote {
+            note_id: "n9".into(),
+            block_id: "b".into(),
+            quote: "q".into(),
+        });
+        let c = Card::from_annotation(&a, &|id| {
+            (id.as_str() == "n9").then(|| ("Flat hunt".to_owned(), Some("14 Mar".to_owned())))
+        });
+        assert_eq!(c.fallacy.as_deref(), Some("Hasty generalisation"));
+        assert_eq!(
+            c.sources,
+            vec![Source {
+                note_id: "n9".into(),
+                title: "Flat hunt".into(),
+                quote: "q".into(),
+                date: Some("14 Mar".into())
+            }]
+        );
+        assert_eq!(c.quote, "Everyone");
+        assert_eq!(c.label, "Fallacy");
+    }
+
+    #[test]
+    fn dates_read_as_day_and_month() {
+        assert_eq!(short_date("2026-03-14").as_deref(), Some("14 Mar"));
+        assert_eq!(short_date("2026-12-05T10:00:00Z").as_deref(), Some("5 Dec"));
+        assert_eq!(short_date("2026-13-01"), None);
+        assert_eq!(short_date("soon"), None);
+    }
+
+    #[test]
+    fn the_margin_follows_the_layout() {
+        // Wide: beside the text, library pinned or not
+        assert_eq!(margin_mode(Layout::Wide, true, false), MarginMode::Beside);
+        assert_eq!(margin_mode(Layout::Wide, false, true), MarginMode::Beside);
+        // Expanded: beside only while the library is closed
+        assert_eq!(
+            margin_mode(Layout::Expanded, false, false),
+            MarginMode::Beside
+        );
+        assert_eq!(
+            margin_mode(Layout::Expanded, true, false),
+            MarginMode::Hidden
+        );
+        assert_eq!(margin_mode(Layout::Expanded, true, true), MarginMode::Panel);
+        // Medium and Compact: behind the toggle
+        assert_eq!(
+            margin_mode(Layout::Medium, false, false),
+            MarginMode::Hidden
+        );
+        assert_eq!(margin_mode(Layout::Compact, false, true), MarginMode::Panel);
+    }
+
+    #[test]
+    fn times_read_as_the_mockup_has_them() {
+        assert_eq!(ago(10_000, 9_000), "just now");
+        assert_eq!(ago(130_000, 10_000), "2 min ago");
+        assert_eq!(ago(3 * 3_600_000, 0), "3 h ago");
+        assert_eq!(ago(5 * 86_400_000, 0), "5 d ago");
+        assert_eq!(ago(0, 5_000), "just now");
+    }
+}
