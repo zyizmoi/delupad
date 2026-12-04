@@ -28,4 +28,4 @@ pub use frontmatter::{
     frontmatter_set, remove_relation,
 };
 pub use links::{LinkKind, Tag, WikiLink, links, tags};
-pub use text::{title, word_count};
+pub use text::{escape_line_start, title, word_count};
