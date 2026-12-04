@@ -1,7 +1,7 @@
 # Release notes
 
 One file per release, `X.Y.Z.md`, written for the people who use Delu Pad: plain English, past tense, no crate names.
-It is the GitHub release body and, from then on, the text of the app's "What's new" card. It is never published by a
+It is the body of the GitHub release when the owner makes one by hand (docs/VERSIONING.md, section 9.2) and, from then on, the text of the app's "What's new" card. It is never published by a
 machine without a person reading it. `TEMPLATE.md` is the shape; `scripts/draft-release-notes.sh X.Y.Z` fills it in.
 The proposal behind all this is [docs/VERSIONING.md](../VERSIONING.md).
 
