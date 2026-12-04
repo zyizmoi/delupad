@@ -239,7 +239,7 @@ impl Card {
         self.kind.is_user()
     }
 
-    /// The kind row's quiet second label: the fallacy's name, or "not a verdict" on a steelman
+    /// The kind row's calm second label: the fallacy's name, or "not a verdict" on a steelman
     /// (BRIEF: the strongest opposing view is never a ruling).
     pub(crate) fn sub_label(&self) -> Option<String> {
         match (&self.fallacy, self.kind) {
@@ -405,7 +405,7 @@ pub(crate) struct DeluReader {
 
 impl DeluReader {
     pub(crate) fn new(cx: &mut Context<Workspace>) -> Self {
-        #[cfg(target_family = "wasm")]
+        #[cfg(all(target_family = "wasm", feature = "debug-api"))]
         super::debug::register(cx.entity().downgrade(), cx.to_async());
         Self {
             bridge: None,

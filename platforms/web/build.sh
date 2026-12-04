@@ -18,7 +18,8 @@ cd "$repo"
 # FAST=1: the everyday release profile and no wasm-opt, for quick rebuilds.
 profile=${FAST:+release}; profile=${profile:-web}
 # FAST builds also get the "via dev proxy" providers (feature dev-proxy); the release build never does.
-features=(); if [ -n "$FAST" ]; then features=(--features dev-proxy,dev-seed); fi
+features=(); # window.__delu (src/delu_reader/debug.rs, feature debug-api) is dev only too: it reads note text for any script on the page.
+if [ -n "$FAST" ]; then features=(--features dev-proxy,dev-seed,debug-api); fi
 cargo build --profile $profile --target wasm32-unknown-unknown -p delu-pad --bin delu-pad "${features[@]}"
 "$wb" --target web --no-typescript --out-name delu_pad --out-dir "$out" "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/$profile/delu-pad.wasm"
 if [ -z "$FAST" ] && command -v wasm-opt > /dev/null; then
@@ -42,6 +43,20 @@ cp "$here"/icons/* "$out/icons/"
 cp "$here/index.html" "$here/manifest.webmanifest" "$out/"
 sed "s|name=\"delu-version\" content=\"[^\"]*\"|name=\"delu-version\" content=\"$ver+$commit\"|" "$out/index.html" > "$out/index.html.tmp" && mv "$out/index.html.tmp" "$out/index.html"
 cp "$here/icons/favicon.ico" "$out/favicon.ico"
+# CSP: hash every inline script of the page (they change with the file, so the hashes are computed here), and
+# let quick builds, never the release, reach the dev proxy. The release page names no localhost.
+dev_connect=""; if [ -n "$FAST" ]; then dev_connect="http://127.0.0.1:8830 http://localhost:8830"; else cp "$here/_headers" "$out/_headers"; fi
+python3 - "$out/index.html" "$dev_connect" <<'PY'
+import base64, hashlib, re, sys
+path, dev = sys.argv[1], sys.argv[2]
+html = open(path, encoding="utf-8").read()
+hashes = [
+    "'sha256-" + base64.b64encode(hashlib.sha256(m.group(1).encode("utf-8")).digest()).decode() + "'"
+    for m in re.finditer(r"<script(?![^>]*\ssrc=)[^>]*>(.*?)</script>", html, re.S)
+]
+html = html.replace("__SCRIPT_HASHES__", " ".join(hashes)).replace(" __DEV_CONNECT__", (" " + dev) if dev else "")
+open(path, "w", encoding="utf-8").write(html)
+PY
 # the demo library plus filler notes (counts as in design/mockup.html), staged outside the repo
 stage=$(mktemp -d); cp -R "$here/delu-library/." "$stage"; python3 "$here/demo_filler.py" "$stage"
 python3 "$here/bundle.py" "$stage" "$out/libraries/delu.qmdb"
