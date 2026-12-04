@@ -74,7 +74,7 @@ fn cohesion(e: &crate::Edge) -> f64 {
         return 0.0;
     }
     match e.ty {
-        EdgeType::LinksTo | EdgeType::Embeds | EdgeType::RelatesTo | EdgeType::Supports | EdgeType::Elaborates => 1.0,
+        EdgeType::LinksTo | EdgeType::Embeds | EdgeType::RelatesTo | EdgeType::Supports | EdgeType::ExpandsOn => 1.0,
         EdgeType::SimilarTo => f64::from(e.similarity.map_or(e.weight.get(), |s| s.csls)).clamp(0.05, 1.0),
         EdgeType::SameQuestion | EdgeType::Cites => 0.5,
         _ => {

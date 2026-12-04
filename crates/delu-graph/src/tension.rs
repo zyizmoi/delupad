@@ -14,7 +14,7 @@ use delu_md::Document;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
-/// Adds a [`EdgeType::Contradicts`] edge for every contradiction annotation whose two quotes
+/// Adds a [`EdgeType::PullsAgainst`] edge for every contradiction annotation whose two quotes
 /// are found. `key_of` maps an annotation's note id to the note. Returns how many edges exist
 /// afterwards for the annotations given.
 ///
@@ -86,7 +86,7 @@ pub fn add_tensions(
                 let _ = write!(s, "{b:02x}");
                 s
             });
-        let id = EdgeId::derive(EdgeType::Contradicts, ka.as_str(), kb.as_str(), &key);
+        let id = EdgeId::derive(EdgeType::PullsAgainst, ka.as_str(), kb.as_str(), &key);
         let status = match ann.state {
             State::Dismissed => Status::Dismissed,
             State::Accepted => Status::Confirmed,
@@ -99,7 +99,7 @@ pub fn add_tensions(
             }
             continue;
         }
-        let mut e = Edge::new(EdgeType::Contradicts, na, nb, Origin::Reader, id);
+        let mut e = Edge::new(EdgeType::PullsAgainst, na, nb, Origin::Reader, id);
         e.status = status;
         e.weight = Weight::new(match ann.confidence {
             Some(Confidence::High) => 1.0,

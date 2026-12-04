@@ -201,7 +201,7 @@ impl fmt::Display for Weight {
 pub struct Reason(String);
 
 /// Longest reason line, in characters.
-pub const MAX_REASON_CHARS: usize = 200;
+pub const MAX_REASON_CHARS: usize = 140;
 
 impl Reason {
     /// Validates a one-line reason of at most [`MAX_REASON_CHARS`] characters.

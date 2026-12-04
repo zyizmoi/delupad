@@ -25,11 +25,11 @@ pub enum EdgeType {
     /// Two notes ask the same question.
     SameQuestion,
     /// Two passages cannot both be true ("pulls against").
-    Contradicts,
+    PullsAgainst,
     /// One note backs up another.
     Supports,
     /// One note expands on another.
-    Elaborates,
+    ExpandsOn,
 }
 
 impl EdgeType {
@@ -42,9 +42,9 @@ impl EdgeType {
         Self::RelatesTo,
         Self::SimilarTo,
         Self::SameQuestion,
-        Self::Contradicts,
+        Self::PullsAgainst,
         Self::Supports,
-        Self::Elaborates,
+        Self::ExpandsOn,
     ];
 
     /// The snake_case name used in logs and tool calls.
@@ -58,9 +58,9 @@ impl EdgeType {
             Self::RelatesTo => "relates_to",
             Self::SimilarTo => "similar_to",
             Self::SameQuestion => "same_question",
-            Self::Contradicts => "contradicts",
+            Self::PullsAgainst => "pulls_against",
             Self::Supports => "supports",
-            Self::Elaborates => "elaborates",
+            Self::ExpandsOn => "expands_on",
         }
     }
 
@@ -81,9 +81,9 @@ impl EdgeType {
             Self::RelatesTo => "related",
             Self::SimilarTo => "similar",
             Self::SameQuestion => "asks the same question",
-            Self::Contradicts => "pulls against",
+            Self::PullsAgainst => "pulls against",
             Self::Supports => "backs up",
-            Self::Elaborates => "expands on",
+            Self::ExpandsOn => "expands on",
         }
     }
 
@@ -92,7 +92,7 @@ impl EdgeType {
     pub fn is_directed(self) -> bool {
         !matches!(
             self,
-            Self::SimilarTo | Self::SameQuestion | Self::Contradicts
+            Self::SimilarTo | Self::SameQuestion | Self::PullsAgainst
         )
     }
 
@@ -101,28 +101,27 @@ impl EdgeType {
     pub fn is_confirmable(self) -> bool {
         matches!(
             self,
-            Self::RelatesTo
-                | Self::SimilarTo
-                | Self::SameQuestion
-                | Self::Contradicts
-                | Self::Supports
-                | Self::Elaborates
+            Self::SameQuestion | Self::PullsAgainst | Self::Supports | Self::ExpandsOn
         )
     }
 
     /// The frontmatter key a confirmed relation of this type is written under: the relation
-    /// type in snake_case (`supports`, `expands_on`, `pulls_against`, `same_question`…).
+    /// type in snake_case: only `supports`, `expands_on`, `pulls_against` and `same_question`.
+    /// Legacy keys (`contradicts`, `elaborates`, `related`, `up`) are read, never written.
     /// `None` for types derived from the text and never written.
     #[must_use]
     pub fn frontmatter_key(self) -> Option<&'static str> {
         match self {
             Self::Supports => Some("supports"),
-            Self::Elaborates => Some("expands_on"),
-            Self::Contradicts => Some("pulls_against"),
+            Self::ExpandsOn => Some("expands_on"),
+            Self::PullsAgainst => Some("pulls_against"),
             Self::SameQuestion => Some("same_question"),
-            Self::RelatesTo => Some("relates_to"),
-            Self::SimilarTo => Some("similar_to"),
-            Self::LinksTo | Self::Embeds | Self::Tagged | Self::Cites => None,
+            Self::RelatesTo
+            | Self::SimilarTo
+            | Self::LinksTo
+            | Self::Embeds
+            | Self::Tagged
+            | Self::Cites => None,
         }
     }
 
@@ -130,8 +129,8 @@ impl EdgeType {
     #[must_use]
     pub fn compass(self) -> Compass {
         match self {
-            Self::Supports | Self::Elaborates => Compass::West,
-            Self::Contradicts => Compass::East,
+            Self::Supports | Self::ExpandsOn => Compass::West,
+            Self::PullsAgainst => Compass::East,
             Self::SameQuestion => Compass::North,
             _ => Compass::South,
         }
@@ -389,7 +388,7 @@ impl Node {
 /// use delu_graph::{EdgeType, RelationKeys};
 /// let keys = RelationKeys::default();
 /// assert_eq!(keys.type_of("up"), Some(EdgeType::RelatesTo));
-/// assert_eq!(keys.type_of("pulls_against"), Some(EdgeType::Contradicts));
+/// assert_eq!(keys.type_of("pulls_against"), Some(EdgeType::PullsAgainst));
 /// assert_eq!(keys.type_of("title"), None);
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -401,15 +400,13 @@ impl Default for RelationKeys {
     fn default() -> Self {
         let pairs = [
             ("supports", EdgeType::Supports),
-            ("expands_on", EdgeType::Elaborates),
-            ("elaborates", EdgeType::Elaborates),
-            ("pulls_against", EdgeType::Contradicts),
-            ("contradicts", EdgeType::Contradicts),
+            ("expands_on", EdgeType::ExpandsOn),
+            ("elaborates", EdgeType::ExpandsOn),
+            ("pulls_against", EdgeType::PullsAgainst),
+            ("contradicts", EdgeType::PullsAgainst),
             ("same_question", EdgeType::SameQuestion),
-            ("relates_to", EdgeType::RelatesTo),
             ("related", EdgeType::RelatesTo),
             ("up", EdgeType::RelatesTo),
-            ("similar_to", EdgeType::SimilarTo),
         ];
         Self {
             map: pairs.iter().map(|(k, t)| ((*k).to_owned(), *t)).collect(),

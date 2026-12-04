@@ -463,7 +463,7 @@ impl GraphEngine for PetGraphEngine {
             .data
             .edges()
             .iter()
-            .filter(|e| e.ty == EdgeType::Contradicts)
+            .filter(|e| e.ty == EdgeType::PullsAgainst)
             .filter(|e| self.passes(e, None, q.include_dismissed))
             .filter(|e| only.is_none_or(|n| e.from == n || e.to == n))
             .collect();

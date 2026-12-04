@@ -36,6 +36,11 @@ pub struct FrontmatterEdit {
 }
 
 impl FrontmatterEdit {
+    fn shifted(mut self, by: usize) -> Self {
+        self.range = self.range.start + by..self.range.end + by;
+        self
+    }
+
     fn insertion(at: usize, text: String) -> Self {
         Self {
             range: at..at,
@@ -94,6 +99,14 @@ impl FrontmatterEdit {
             .apply(after),
             _ => Err(MdError::EditMismatch),
         }
+    }
+}
+
+/// Splits a leading byte-order mark off: its length in bytes, and the rest.
+fn strip_bom(src: &str) -> (usize, &str) {
+    match src.strip_prefix('\u{feff}') {
+        Some(rest) => (3, rest),
+        None => (0, src),
     }
 }
 
@@ -183,6 +196,7 @@ fn key_text<'a>(src: &'a str, k: &KeyLine) -> &'a str {
 /// ```
 #[must_use]
 pub fn frontmatter_links(src: &str, key: &str) -> Vec<String> {
+    let src = strip_bom(src).1;
     let mut out = Vec::new();
     if let Some(layout) = locate(src)
         && let Some(k) = find_key(src, &layout, key)
@@ -261,6 +275,11 @@ pub fn frontmatter_link_add(
     key: &str,
     target: &str,
 ) -> Result<Option<FrontmatterEdit>, MdError> {
+    let (bom, rest) = strip_bom(src);
+    add_inner(rest, key, target).map(|e| e.map(|e| e.shifted(bom)))
+}
+
+fn add_inner(src: &str, key: &str, target: &str) -> Result<Option<FrontmatterEdit>, MdError> {
     check_key(key)?;
     check_target(target)?;
     let item = format!("\"[[{target}]]\"");
@@ -405,6 +424,11 @@ pub fn frontmatter_link_remove(
     key: &str,
     target: &str,
 ) -> Result<Option<FrontmatterEdit>, MdError> {
+    let (bom, rest) = strip_bom(src);
+    remove_inner(rest, key, target).map(|e| e.map(|e| e.shifted(bom)))
+}
+
+fn remove_inner(src: &str, key: &str, target: &str) -> Result<Option<FrontmatterEdit>, MdError> {
     check_key(key)?;
     check_target(target)?;
     let Some(layout) = locate(src) else {
@@ -527,6 +551,77 @@ fn flow_remove(
     })
 }
 
+/// A relation type that Confirm can write into a note's frontmatter. The key is the type in
+/// snake_case. These four are the only keys Delu ever writes.
+///
+/// ```
+/// use delu_md::RelationKey;
+/// assert_eq!(RelationKey::ExpandsOn.as_key(), "expands_on");
+/// assert_eq!(RelationKey::parse("pulls_against"), Some(RelationKey::PullsAgainst));
+/// assert_eq!(RelationKey::parse("contradicts"), None, "legacy keys are read, never written");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum RelationKey {
+    /// `supports`
+    Supports,
+    /// `expands_on`
+    ExpandsOn,
+    /// `pulls_against`
+    PullsAgainst,
+    /// `same_question`
+    SameQuestion,
+}
+
+impl RelationKey {
+    /// All four, in display order.
+    pub const ALL: [RelationKey; 4] = [
+        Self::Supports,
+        Self::ExpandsOn,
+        Self::PullsAgainst,
+        Self::SameQuestion,
+    ];
+
+    /// The frontmatter key: the type in snake_case.
+    #[must_use]
+    pub fn as_key(self) -> &'static str {
+        match self {
+            Self::Supports => "supports",
+            Self::ExpandsOn => "expands_on",
+            Self::PullsAgainst => "pulls_against",
+            Self::SameQuestion => "same_question",
+        }
+    }
+
+    /// Parses one of the four written keys.
+    #[must_use]
+    pub fn parse(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.as_key() == key)
+    }
+}
+
+/// A splice of a note's text; see [`FrontmatterEdit`].
+pub type Splice = FrontmatterEdit;
+
+/// Adds `target` (a note name, as written inside `[[…]]`) under the relation's key. Pure: no I/O.
+/// `Ok(None)` means it is already listed. See [`frontmatter_link_add`] for the cases.
+///
+/// # Errors
+/// As [`frontmatter_link_add`].
+pub fn add_relation(src: &str, key: RelationKey, target: &str) -> Result<Option<Splice>, MdError> {
+    frontmatter_link_add(src, key.as_key(), target)
+}
+
+/// Removes `target` from the relation's key. The inverse of [`add_relation`] when the text
+/// has changed elsewhere since.
+///
+/// # Errors
+/// As [`frontmatter_link_remove`].
+pub fn remove_relation(src: &str, key: RelationKey, target: &str) -> Result<Option<Splice>, MdError> {
+    frontmatter_link_remove(src, key.as_key(), target)
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -589,6 +684,16 @@ mod tests {
             frontmatter_get_list(&after, "up"),
             Some(vec!["[[A]]".to_owned(), "[[B]]".to_owned()])
         );
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_kept_and_the_frontmatter_is_found_after_it() {
+        let src = "\u{feff}---\ntitle: T\n---\nBody\n";
+        let edit = frontmatter_link_add(src, "supports", "A").unwrap().unwrap();
+        let after = edit.apply(src).unwrap();
+        assert_eq!(after, "\u{feff}---\ntitle: T\nsupports:\n  - \"[[A]]\"\n---\nBody\n");
+        assert_eq!(edit.undo(&after).unwrap(), src);
+        assert_eq!(frontmatter_links(&after, "supports"), ["A"]);
     }
 
     #[test]
@@ -729,8 +834,9 @@ mod tests {
             let at = rng.below(units.len() + 1);
             units.insert(at, rng.pick(&RELATION));
         }
+        let bom = if rng.below(6) == 0 { "\u{feff}" } else { "" };
         let body = rng.pick(&["", "\n# Title\n\nText [[X]] #tag\n", "text without newline"]);
-        let mut out = String::new();
+        let mut out = String::from(bom);
         if rng.below(8) != 0 {
             let _ = write!(out, "---{eol}");
             for u in units {
@@ -776,22 +882,20 @@ mod tests {
                 .apply(&src)
                 .unwrap_or_else(|e| panic!("{round}: {e}: {src:?}"));
             // 1. Only the relation key changed.
-            let (a, b) = if src.starts_with("---") {
-                (without_key(&src), without_key(&after))
-            } else {
-                (
-                    without_key(&src),
-                    without_key(&after.replacen("---", "", 0)),
-                )
-            };
-            if src.starts_with("---") {
+            let (src_nb, after_nb) = (
+                src.trim_start_matches('\u{feff}').to_owned(),
+                after.trim_start_matches('\u{feff}').to_owned(),
+            );
+            assert_eq!(src.len() - src_nb.len(), after.len() - after_nb.len(), "BOM kept");
+            let (a, b) = (without_key(&src_nb), without_key(&after_nb));
+            if src_nb.starts_with("---") {
                 assert_eq!(
                     a, b,
                     "round {round}: other bytes changed\n{src:?}\n{after:?}"
                 );
             } else {
                 assert!(
-                    after.ends_with(&src),
+                    after_nb.ends_with(&src_nb),
                     "round {round}: body changed {after:?}"
                 );
             }
