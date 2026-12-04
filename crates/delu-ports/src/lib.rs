@@ -22,10 +22,13 @@ mod credential;
 mod error;
 mod future;
 mod http;
+mod oauth;
 mod path;
 mod secret;
 mod vault;
 
+#[cfg(any(test, feature = "testing"))]
+mod http_testing;
 #[cfg(any(test, feature = "testing"))]
 mod testing;
 
@@ -35,8 +38,11 @@ pub use credential::{Credential, CredentialError, OAuthTokens, ProviderCredentia
 pub use error::PortError;
 pub use future::PortFuture;
 pub use http::{HttpClient, HttpMethod, HttpRequest, HttpResponse};
+#[cfg(any(test, feature = "testing"))]
+pub use http_testing::{Recorded, RecordingHttp, ReplayHttp, RequestHash};
+pub use oauth::{CallbackParams, OAuthRedirect};
 pub use path::{PathError, VaultPath};
 pub use secret::{MemorySecretStore, SecretStore, SecretValue};
 #[cfg(any(test, feature = "testing"))]
-pub use testing::{FixedClock, MemorySecretStore, MemoryVault, SeqIdGen};
+pub use testing::{FixedClock, MemoryVault, SeqIdGen};
 pub use vault::{Meta, Vault};

@@ -44,13 +44,17 @@ fn input_for(case: &Case, config: &RunConfig) -> PromptInput {
         max_per_block: config.max_per_block,
         max_per_run: config.max_per_run,
         max_tokens: config.max_tokens,
-        context: vec![],
+        note: vec![BlockText::new(p.id.as_str(), p.text.as_str())],
         earlier: p
             .earlier
             .iter()
             .map(|e| EarlierBlock::new(e.note_id.as_str(), e.block_id.as_str(), e.text.as_str()))
             .collect(),
         review: vec![BlockText::new(p.id.as_str(), p.text.as_str())],
+        previous: vec![],
+        cache_ttl: delu_ai::CacheTtl::default(),
+        session_key: None,
+        thinking: delu_ai::Thinking::default(),
     }
 }
 
@@ -152,7 +156,7 @@ mod tests {
             req.system,
             req.messages
                 .iter()
-                .map(|m| m.content.as_str())
+                .map(delu_ai::Message::joined_text)
                 .collect::<String>()
         );
         assert!(all.contains("We ship in May.") && all.contains("We ship in June."));

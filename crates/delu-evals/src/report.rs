@@ -49,7 +49,7 @@ impl UsageTotals {
     pub(crate) fn add(&mut self, u: Usage) {
         self.input += u64::from(u.input);
         self.output += u64::from(u.output);
-        self.cached_input += u64::from(u.cached_input);
+        self.cached_input += u64::from(u.cache_read);
     }
 }
 
