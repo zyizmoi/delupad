@@ -179,7 +179,7 @@ impl Card {
     }
 }
 
-/// Everything the second reader keeps for one window.
+/// Everything Delu keeps for one window.
 pub(crate) struct DeluReader {
     pub(crate) bridge: Option<Bridge>,
     /// Top-level library folder the bridge was built for.
@@ -327,7 +327,7 @@ impl DeluReader {
         self.cards.iter().filter(|c| c.state == State::Pinned && !c.is_own()).count()
     }
 
-    /// The status line after "Second reader": "read to ¶5 · 4 notes · 1 open point".
+    /// The status line after "Delu": "read to ¶5 · 4 notes · 1 open point".
     pub(crate) fn status_text(&self) -> String {
         if self.read_only { return delu_annot::UPDATE_NOTICE.into() }
         if self.status == Status::Reading {

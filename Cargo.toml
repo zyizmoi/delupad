@@ -5,6 +5,7 @@ exclude = ["app", "spikes/graph"]
 
 [workspace.package]
 version = "0.1.0"
+description = "A writing app with an AI that questions your drafts but never writes a word."
 edition = "2024"
 license = "MIT"
 rust-version = "1.100"

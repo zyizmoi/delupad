@@ -190,7 +190,7 @@ impl Workspace {
         let dots = web_dots();
         div().h(px(crate::app::HEADER_H)).flex_none().flex().items_center().pr(px(6.)).title_bar()
             .when(cfg!(target_family = "wasm"), |d| d.pl(px(16.)).child(dots))
-            .when(!cfg!(target_family = "wasm"), |d| d.pl(px(crate::theme::TRAFFIC_LIGHTS_W)))
+            .when(!cfg!(target_family = "wasm"), |d| d.pl(px(crate::theme::lights_w())))
             .child(div().flex_1()).child(toggle)
     }
 
@@ -402,7 +402,7 @@ impl Workspace {
         let kbd = |color: Hsla| div().px(px(5.)).py(px(3.)).rounded(px(4.)).border_1().border_color(color).font_family(crate::theme::MONO_FONT).font_weight(FontWeight::MEDIUM).text_size(px(10.5)).line_height(px(10.5)).text_color(color);
         let toggle_touch = touch && (medium || !self.sidebar_open);
         div().id("top-bar").h(px(if touch { 56. } else { crate::app::HEADER_H })).flex_none().flex().items_center().gap(px(if touch { 6. } else { 10. })).pr(px(if touch { 10. } else { 14. })).border_b_1().border_color(c(Token::Rule))
-            .pl(if touch { px(if toggle_touch { 4. } else { 20. }) } else if self.sidebar_open { px(20.) } else { px(crate::theme::TRAFFIC_LIGHTS_W) })
+            .pl(if touch { px(if toggle_touch { 4. } else { 20. }) } else if self.sidebar_open { px(20.) } else { px(crate::theme::lights_w()) })
             .title_bar()
             .when(toggle_touch, |d| d.child(div().id("tb-sidebar").size(px(48.)).flex_none().flex().items_center().justify_center().rounded(px(10.)).cursor_pointer().child(glyph("sidebar", ink2).size(px(20.)))
                 .on_click(cx.listener(move |w, _, _, cx| { if medium { w.mobile.drawer = !w.mobile.drawer; cx.notify() } else { w.set_sidebar(true, cx) } }))))
@@ -416,7 +416,7 @@ impl Workspace {
                 .child(div().id("reader-status").flex().items_center().gap(px(8.)).text_size(px(if touch { 13.5 } else { 12.5 })).text_color(ink3).whitespace_nowrap()
                     .child(glyph("glasses", ink2))
                     .child(div().flex().gap(px(4.))
-                        .children(long_status.then(|| div().font_weight(FontWeight(600.)).text_color(ink2).child("Second reader")))
+                        .children(long_status.then(|| div().font_weight(FontWeight(600.)).text_color(ink2).child("Delu")))
                         .child(div().child(if long_status { format!("\u{b7} {status}") } else { status.clone() })))
                     .when(!wide, |d| d.cursor_pointer().on_click(cx.listener(|w, _, _, cx| w.reader_toggle_margin(cx)))))
                 .child(ghost("reader-mode").no_drag().relative().child(mode).child(glyph("dl-chev-d", ink3))
@@ -462,11 +462,11 @@ impl Workspace {
         };
         let reader = self.reader.path.is_some() && self.reader.bridge.is_some();
         let when = match self.reader.bridge.as_ref().map(|b| b.mode()) {
-            Some(delu_ai::Mode::Manual) => "reads when you ask",
-            Some(delu_ai::Mode::Every5Min) => "reads again every 5 minutes",
-            _ => "reads again when you finish a paragraph",
+            Some(delu_ai::Mode::Manual) => "Delu reads when you ask",
+            Some(delu_ai::Mode::Every5Min) => "Delu reads again every 5 minutes",
+            _ => "Delu reads again when you finish a paragraph",
         };
-        let state = if self.reader.status == crate::delu_reader::state::Status::Reading { "reader reading".to_string() } else { format!("reader idle \u{b7} {when}") };
+        let state = if self.reader.status == crate::delu_reader::state::Status::Reading { "Delu is reading\u{2026}".to_string() } else { when.to_string() };
         div().h(px(28. + safe_bottom)).pb(px(safe_bottom)).flex_none().flex().items_center().gap(px(16.)).pl(px(20.)).pr(px(14.)).border_t_1().border_color(c(Token::Rule))
             .font_family(crate::theme::MONO_FONT).text_size(px(if safe_bottom > 0. { 11.5 } else { 11. })).text_color(ink3).whitespace_nowrap().overflow_hidden()
             .child(div().min_w_0().overflow_hidden().text_ellipsis().child(path))

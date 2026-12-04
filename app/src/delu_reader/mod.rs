@@ -1,4 +1,4 @@
-//! The second reader in the app: margin notes drawn beside the editor.
+//! Delu in the app: margin notes drawn beside the editor.
 //!
 //! GPUI-free parts (`bridge`, `vault`, `clock`, `anchor`, `layout`) are unit-tested on their own.
 
@@ -14,7 +14,7 @@ pub(crate) mod state;
 pub(crate) use state::DeluReader;
 
 gpui::actions!(delu, [
-    /// ⌘↵ / Ctrl+Enter: the second reader reads the note now.
+    /// ⌘↵ / Ctrl+Enter: Delu reads the note now.
     CheckMe,
     /// Cmd/Ctrl+Shift+Y: highlight the selection in pear yellow, or take the highlight off.
     Highlight,

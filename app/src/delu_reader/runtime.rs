@@ -94,7 +94,7 @@ impl Spend {
     }
 
     /// Starts one relation check if both its caps allow it: its own hourly cap, and this ledger's daily
-    /// dollar cap, the one the second reader spends from too.
+    /// dollar cap, the one Delu spends from too.
     pub(crate) fn start_relation_check(&self, gate: &mut delu_graph::RelationGate, now_ms: u64) -> Result<(), delu_graph::Denied> {
         let day = self.day(now_ms);
         let estimate = self.dearest_today(day).max(MicroUsd(RELATION_ESTIMATE));

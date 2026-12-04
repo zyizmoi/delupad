@@ -601,6 +601,11 @@ pub const SIDEBAR_MIN_CONTENT: f32 = 540.0;
 pub const TRAFFIC_LIGHTS: bool = cfg!(any(target_os = "macos", target_family = "wasm"));
 pub const TRAFFIC_LIGHTS_W: f32 = if TRAFFIC_LIGHTS { 92.0 } else { 12.0 };
 
+/// The room header content leaves at the left for the window controls, now: full screen has no
+/// traffic lights (macOS shows them only over its own sliding title bar), so the web build's
+/// drawn dots aside, the room is just the page margin.
+pub fn lights_w() -> f32 { if cfg!(target_os = "macos") && fullscreen() { 12.0 } else { TRAFFIC_LIGHTS_W } }
+
 /// (font size, line height, margin top, margin bottom) per block.
 pub struct BlockMetrics {
     pub size: f32,

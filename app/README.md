@@ -1,6 +1,8 @@
 # Delu Pad (app)
 
-Delu Pad is a notes app for your own computer. Notes are plain Markdown files in folders you choose, and a second reader can comment in the margin. This directory holds the desktop and web app, written in Rust on [GPUI](https://www.gpui.rs/). It is a fork of [Quiet.md](https://github.com/s1dashu/quiet-md); see [Credits and licence](#credits-and-licence).
+Delu Pad is a writing app for people who think by writing. As you draft, an AI reads along like a sharp friend and leaves notes in the margin: a counterpoint, an assumption you didn't state, a line that contradicts something you wrote last month. It helps you find the gaps and the links between your ideas, but it never writes a word for you. Your notes stay plain Markdown files in a folder you own.
+
+This directory holds the desktop and web app, written in Rust on [GPUI](https://www.gpui.rs/). It is a fork of [Quiet.md](https://github.com/s1dashu/quiet-md); see [Credits and licence](#credits-and-licence).
 
 Early development. Feature status on each platform is in [docs/parity.md](../docs/parity.md), and the product spec is [docs/BRIEF.md](../docs/BRIEF.md).
 
@@ -8,7 +10,7 @@ Early development. Feature status on each platform is in [docs/parity.md](../doc
 
 - Markdown notes in real folders. Each note is a `.md` file, and Markdown shortcuts format as you type.
 - Markdown only. New databases, boards and `.xml` documents are switched off (`DATABASES`, `BOARDS` and `XML_DOCS` in `src/delu.rs`). Existing files of those kinds still open.
-- A second reader. Press ⌘↩ (Ctrl+Enter on Windows and Linux) or click **Check me**. It underlines phrases and writes notes in a margin beside the text. Notes are sidecar files under `.delu/annotations/`. The reader is a mock for now, and it never writes into your note.
+- Delu, who reads along. Press ⌘↩ (Ctrl+Enter on Windows and Linux) or click **Check me**. It underlines phrases and writes notes in a margin beside the text. Notes are sidecar files under `.delu/annotations/`. Delu is a mock for now, and never writes into your note.
 - No account. Telemetry is removed, and update checks are off (`NETWORK_ENABLED = false`).
 - The web build runs the same code in a browser. Its notes are kept in the browser's storage (OPFS), and it opens a sample library from `web/delu-library/`.
 
@@ -60,7 +62,7 @@ scripts/check-native.sh    # cargo build in app/, then the root workspace tests
 
 | Path | Contents |
 |---|---|
-| `src/` | The app (crate `delu-pad`): windows, editor, sidebar, settings, the second reader (`src/delu_reader/`) and the web entry point (`src/web/`) |
+| `src/` | The app (crate `delu-pad`): windows, editor, sidebar, settings, Delu (`src/delu_reader/`) and the web entry point (`src/web/`) |
 | `crates/core` | `fdl_core`, the document engine. It does not depend on GPUI and must build for wasm32 |
 | `crates/cli` | `delu_cli`, the `delu` command line for scripts and agents |
 | `web/` | Web build script, index page, fonts and the sample library |

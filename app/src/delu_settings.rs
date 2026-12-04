@@ -1,4 +1,4 @@
-//! Settings > Second reader (design/mockup.html, "Bring your own key"): provider list, key field,
+//! Settings > Delu (design/mockup.html, "Bring your own key"): provider list, key field,
 //! model, when it reads, caps and what it looks for. Also the settings window's own chrome: the
 //! 216 px section list and the 44 px bar with the "Settings > page" crumb.
 //!
@@ -332,7 +332,7 @@ impl Provider {
     }
 }
 
-/// When the second reader looks up.
+/// When Delu looks up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Cadence {
@@ -372,7 +372,7 @@ pub const KINDS: [(Kind, &str); 5] = [
 /// Most notes one read may leave.
 pub const MAX_NOTES: u8 = 6;
 
-/// The second reader's settings that are not secret. Saved with the other preferences.
+/// Delu's settings that are not secret. Saved with the other preferences.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReaderPrefs {
@@ -1154,7 +1154,7 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The "Second reader" page body.
+    /// The "Delu" page body.
     pub(crate) fn reader_page(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         ensure_ui(cx);
         let prefs = crate::settings::prefs().reader;
@@ -1177,13 +1177,13 @@ impl Workspace {
         let (compact, medium) = (layout == Layout::Compact, layout == Layout::Medium);
         let heading = div()
             .mb(px(if compact { 2. } else { 22. }))
-            .child(div().font_weight(FontWeight(750.)).text_size(px(if compact { 26. } else { 28. })).line_height(px(if compact { 28.6 } else { 30.8 })).text_color(ink(Token::Ink)).child("Second reader"))
+            .child(div().font_weight(FontWeight(750.)).text_size(px(if compact { 26. } else { 28. })).line_height(px(if compact { 28.6 } else { 30.8 })).text_color(ink(Token::Ink)).child("Delu"))
             .child(
                 div().mt(px(6.)).max_w(px(if compact { 420. } else { 760. })).text_size(px(14.5)).line_height(px(20.3)).text_color(ink(Token::Ink2)).child(
                     if compact {
-                        "A model you choose reads your draft and writes in the margin. It never writes in your text."
+                        "Delu reads your draft with a model you choose and writes only in the margin. Delu never writes in your text."
                     } else {
-                        "A model you choose reads your draft and writes in the margin. It never writes in your text. Bring your own key; switch provider whenever you like."
+                        "Delu reads your draft with a model you choose and writes only in the margin. Delu never writes in your text. Bring your own key; switch provider whenever you like."
                     },
                 ),
             );
@@ -1552,7 +1552,7 @@ impl Workspace {
         }
         if caps.auth == Auth::None {
             let note = if p == Provider::Mock {
-                "The mock reads with canned rules and makes no network call. Pick a provider and add its key to use a real model."
+                "Delu uses canned rules and makes no network call. Pick a provider and add its key to use a real model."
             } else if p.is_dev_proxy() {
                 proxy_note()
             } else {
@@ -1838,7 +1838,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(label("When it reads"))
+            .child(label("When Delu reads"))
             .child(seg)
             .child(
                 opt(true).child("Never while I am mid-sentence").child(
@@ -1854,7 +1854,7 @@ impl Workspace {
                 ),
             )
             .child(
-                opt(false).child("On battery, read only when I ask").child(
+                opt(false).child("On battery, Delu reads only when I ask").child(
                     switch("reader-battery", prefs.battery_on_ask)
                         .ml_auto()
                         .on_click(cx.listener(|w, _, _, cx| {

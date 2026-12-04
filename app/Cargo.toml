@@ -2,11 +2,11 @@
 name = "delu-pad"
 version = "0.1.0"
 edition = "2024"
-description = "Delu Pad: a fast, local-first Markdown notes app drawn with GPUI"
+description = "A writing app with an AI that questions your drafts but never writes a word."
 license = "MIT"
 readme = "README.md"
 authors = ["s1dashu"]
-keywords = ["notes", "markdown", "editor", "gpui", "local-first"]
+keywords = ["writing", "markdown", "editor", "gpui", "local-first"]
 categories = ["text-editors"]
 
 # `devtools`: the FDL_SCRIPT driver for tools/harness (`cargo build --release
@@ -34,7 +34,7 @@ dev-keys = ["delu-native/dev-keys"]
 # (scripts/web-build.sh, cicd/release-web.yaml) has none of its code or text.
 dev-proxy = []
 # The quick web builds only (FAST=1): the idea graph demo library `?lib=delu-graph` (web/graph_variant.py) gets a
-# hashing embedder and the second reader's proposals from the mockup, so Similar, Same question and Proposed
+# hashing embedder and Delu's proposals from the mockup, so Similar, Same question and Proposed
 # have something to show. The release web build has none of it.
 dev-seed = []
 devtools = ["embed-xiaolai"]
@@ -94,7 +94,7 @@ vello_cpu = { version = "=0.3.0", default-features = false, features = ["std", "
 # the 13 diagram types Delu Pad drew before 0.2.0, each a feature of its own.
 pele-rs = { path = "vendor/pele-rs", default-features = false, features = ["flowchart", "sequence", "class", "state", "er", "gantt", "pie", "mindmap", "journey", "timeline", "git", "quadrantchart", "xychart"] }
 
-# The second reader: UI-free crates of the root workspace (see src/delu_reader/).
+# Delu: UI-free crates of the root workspace (see src/delu_reader/).
 delu-reader = { path = "../crates/delu-reader" }
 delu-ai = { path = "../crates/delu-ai" }
 # The provider layer (rig-core) on every platform; over the browser's fetch on wasm32.
@@ -117,7 +117,7 @@ subsecond = { version = "=0.7.10", optional = true }
 # The web build (wasm32, a live demo for the site) runs single-threaded on stable.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 gpui_platform = { path = "vendor/zed/crates/gpui_platform", features = ["font-kit", "wayland", "x11"] }
-# The second reader's providers on desktop: the OS keychain for keys, rig (delu-llm) for the
+# Delu's providers on desktop: the OS keychain for keys, rig (delu-llm) for the
 # providers, and the battery state for the "not on battery" gate. Also built-in git sync, the
 # folder watcher and the local embedding model.
 delu-git = { path = "../crates/delu-git" }

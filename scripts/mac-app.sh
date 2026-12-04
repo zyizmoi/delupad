@@ -6,6 +6,7 @@
 # notarization and the DMG. OPEN quits only this bundle's executable; other copies of Delu Pad stay up.
 set -e
 root=${0:A:h:h}
+. "$root/scripts/cargo-cache.sh"
 export PATH="$HOME/.cargo/bin:$PATH"
 app=$root/app
 out=$app/target/delu-mac

@@ -1,7 +1,7 @@
 {
   "name": "Delu Pad",
   "short_name": "Delu Pad",
-  "description": "A paper pad with one highlighter, and a second reader who writes only in the margin.",
+  "description": "A writing app with an AI that questions your drafts but never writes a word.",
   "start_url": "./",
   "scope": "./",
   "id": "./",
