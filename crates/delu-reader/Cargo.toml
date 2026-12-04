@@ -10,6 +10,7 @@ rust-version.workspace = true
 delu-ai = { path = "../delu-ai" }
 delu-annot = { path = "../delu-annot" }
 delu-core = { path = "../delu-core" }
+delu-embed = { path = "../delu-embed" }
 delu-md = { path = "../delu-md" }
 delu-ports = { path = "../delu-ports" }
 serde_json.workspace = true

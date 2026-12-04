@@ -9,7 +9,11 @@ rust-version.workspace = true
 # Everything is native only: on wasm32 this crate compiles to an empty library.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 delu-ports = { path = "../delu-ports" }
+delu-core = { path = "../delu-core" }
+delu-embed = { path = "../delu-embed" }
 getrandom.workspace = true
+notify = { version = "9", default-features = false, features = ["macos_fsevent"] }
+notify-debouncer-mini = { version = "0.8", default-features = false }
 thiserror.workspace = true
 secrecy.workspace = true
 zeroize.workspace = true
@@ -19,6 +23,9 @@ keyring-core.workspace = true
 # Encrypted-file fallback for machines with no OS keychain (headless Linux).
 argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+sha2.workspace = true
+base64.workspace = true
+futures.workspace = true
 
 # One keychain store per platform (keyring-core 1.x ecosystem). Nothing here is built for web.
 [target.'cfg(target_os = "macos")'.dependencies]

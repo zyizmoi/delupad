@@ -507,6 +507,7 @@ impl Workspace {
     }
 
     /// Title hits first, then body hits; with no query, 最近浏览.
+    #[cfg(not(target_family = "wasm"))] // only the native self-test reads it
     pub fn search_results(&self, cx: &App) -> Vec<&Entry> {
         self.search_rows(&self.search_query(cx)).into_iter().map(|i| &self.entries[i]).collect()
     }

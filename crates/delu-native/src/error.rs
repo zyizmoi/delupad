@@ -32,6 +32,9 @@ pub enum Error {
     /// The encrypted secrets file is unusable: wrong passphrase, damaged or from a newer version.
     #[error("encrypted secrets file: {0}")]
     SecretsFile(String),
+    /// The operating system could not watch the vault folder.
+    #[error("cannot watch the vault folder: {0}")]
+    Watch(#[source] notify::Error),
     /// The operating system could not supply random bytes.
     #[error("cannot read random bytes from the operating system: {0}")]
     Entropy(getrandom::Error),

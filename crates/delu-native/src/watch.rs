@@ -1,0 +1,301 @@
+//! Watching the vault folder for edits made by other programs (Obsidian, a sync tool).
+//!
+//! [`VaultWatcher`] reports debounced [`Change`]s as vault paths. [`apply`] feeds a batch to a
+//! [`Workspace`], which re-indexes the notes and re-anchors their annotations from the old text
+//! to the new text. Nothing is written to a note.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::time::Duration;
+
+use delu_core::{Clock, Error as CoreError, IdGen, Vault, VaultPath, Workspace};
+use notify::{RecommendedWatcher, RecursiveMode};
+use notify_debouncer_mini::{DebouncedEventBatch, Debouncer, new_debouncer};
+
+use crate::atomic::TEMP_PREFIX;
+use crate::error::Error;
+
+/// What happened to a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ChangeKind {
+    /// The file was created or its content changed.
+    Changed,
+    /// The file is gone.
+    Removed,
+}
+
+/// A file in the vault that changed on disk.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Change {
+    /// Where the file is, relative to the vault.
+    pub path: VaultPath,
+    /// What happened to it.
+    pub kind: ChangeKind,
+}
+
+/// A batch from the watcher.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WatchBatch {
+    /// Files that changed, each once, sorted by path.
+    Changes(Vec<Change>),
+    /// The operating system dropped events (or too many arrived). Treat every file as possibly
+    /// changed: [`apply`] re-reads the whole vault.
+    Rescan,
+}
+
+/// Watches a vault folder and queues debounced batches of changes.
+///
+/// Edits that arrive within the debounce window are reported once. Files under `.git` and
+/// temporary files from [`FsVault`](crate::FsVault) writes are never reported. Dropping the
+/// watcher stops it.
+///
+/// ```
+/// use std::time::Duration;
+/// use delu_native::VaultWatcher;
+///
+/// let dir = tempfile::tempdir()?;
+/// let watcher = VaultWatcher::start(dir.path(), Duration::from_millis(50))?;
+/// assert!(watcher.try_next().is_none()); // nothing has changed yet
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub struct VaultWatcher {
+    // Held so the watcher thread lives as long as this value.
+    _debouncer: Debouncer<RecommendedWatcher>,
+    events: Receiver<Result<WatchBatch, notify::Error>>,
+}
+
+impl std::fmt::Debug for VaultWatcher {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VaultWatcher").finish_non_exhaustive()
+    }
+}
+
+/// Maps an absolute path under `root` to the change it stands for, or `None` if it is not a
+/// vault file we report.
+fn to_change(root: &Path, path: &Path) -> Option<Change> {
+    let rel = path.strip_prefix(root).ok()?;
+    let mut parts = Vec::new();
+    for c in rel.components() {
+        let name = c.as_os_str().to_str()?;
+        if name == ".git" || name.starts_with(TEMP_PREFIX) {
+            return None;
+        }
+        parts.push(name);
+    }
+    let path_in_vault = VaultPath::new(parts.join("/")).ok()?;
+    match fs::metadata(path) {
+        Ok(m) if m.is_dir() => None,
+        Ok(_) => Some(Change {
+            path: path_in_vault,
+            kind: ChangeKind::Changed,
+        }),
+        Err(_) => Some(Change {
+            path: path_in_vault,
+            kind: ChangeKind::Removed,
+        }),
+    }
+}
+
+impl VaultWatcher {
+    /// Starts watching `root` and everything below it.
+    ///
+    /// `debounce` is how long a file must be quiet before it is reported (a second or so suits
+    /// editors that save in several steps).
+    ///
+    /// # Errors
+    /// [`Error::Open`] if the folder cannot be read, or [`Error::Watch`] if the operating
+    /// system cannot watch it.
+    pub fn start(root: impl AsRef<Path>, debounce: Duration) -> Result<Self, Error> {
+        let given = root.as_ref();
+        let root: PathBuf = fs::canonicalize(given).map_err(|source| Error::Open {
+            path: given.to_path_buf(),
+            source,
+        })?;
+        let (tx, events) = mpsc::channel();
+        let base = root.clone();
+        let mut debouncer = new_debouncer(
+            debounce,
+            move |res: Result<DebouncedEventBatch, notify::Error>| {
+                let batch = res.map(|batch| match batch {
+                    DebouncedEventBatch::Events(events) => {
+                        let mut changes: Vec<Change> = events
+                            .iter()
+                            .filter_map(|e| to_change(&base, &e.path))
+                            .collect();
+                        changes.sort_by(|a, b| a.path.cmp(&b.path));
+                        changes.dedup();
+                        WatchBatch::Changes(changes)
+                    }
+                    _ => WatchBatch::Rescan,
+                });
+                // The receiver is gone when the watcher is being dropped.
+                let _ = tx.send(batch);
+            },
+        )
+        .map_err(Error::Watch)?;
+        debouncer
+            .watcher()
+            .watch(&root, RecursiveMode::Recursive)
+            .map_err(Error::Watch)?;
+        Ok(Self {
+            _debouncer: debouncer,
+            events,
+        })
+    }
+
+    fn unwrap_batch(
+        got: Result<Result<WatchBatch, notify::Error>, impl Sized>,
+    ) -> Option<WatchBatch> {
+        match got {
+            Ok(Ok(WatchBatch::Changes(c))) if c.is_empty() => None,
+            Ok(Ok(batch)) => Some(batch),
+            // A backend error means events may have been lost.
+            Ok(Err(_)) => Some(WatchBatch::Rescan),
+            Err(_) => None,
+        }
+    }
+
+    /// The next batch if one is ready, without waiting.
+    #[must_use]
+    pub fn try_next(&self) -> Option<WatchBatch> {
+        loop {
+            match self.events.try_recv() {
+                Ok(Ok(WatchBatch::Changes(c))) if c.is_empty() => {}
+                other => return Self::unwrap_batch(other),
+            }
+        }
+    }
+
+    /// The next batch, waiting up to `timeout` for it. `None` if nothing changed in that time.
+    #[must_use]
+    pub fn next_timeout(&self, timeout: Duration) -> Option<WatchBatch> {
+        match self.events.recv_timeout(timeout) {
+            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => None,
+            other => Self::unwrap_batch(other),
+        }
+    }
+}
+
+/// Tells the workspace about files other programs changed, so its index and its annotations'
+/// anchors follow the new text.
+///
+/// * A changed note is re-read and re-indexed, and its annotations are re-anchored from the old
+///   text to the new (see [`Workspace::external_change`]). Files that are not notes are ignored.
+/// * A removed note leaves the index; its annotation log stays in the vault.
+/// * [`WatchBatch::Rescan`] re-reads every note and drops the ones that are gone.
+///
+/// Returns how many notes were updated. Writes made by Delu itself come back as changes too and
+/// cost nothing: a note whose text did not change is left alone.
+///
+/// # Errors
+/// The first failure from the vault or the workspace (a file that is not UTF-8, say). Files
+/// after it are not applied; call again with the batch to retry.
+pub async fn apply<V: Vault, C: Clock, I: IdGen>(
+    ws: &mut Workspace<V, C, I>,
+    batch: &WatchBatch,
+) -> Result<usize, CoreError> {
+    let mut updated = 0;
+    match batch {
+        WatchBatch::Changes(changes) => {
+            for c in changes {
+                updated += usize::from(apply_one(ws, c).await?);
+            }
+        }
+        WatchBatch::Rescan => {
+            let listed = ws.vault().list("").await.map_err(CoreError::from)?;
+            let gone: Vec<VaultPath> = ws
+                .notes()
+                .map(|n| n.path.clone())
+                .filter(|p| !listed.contains(p))
+                .collect();
+            for p in &gone {
+                ws.external_remove(p);
+                updated += 1;
+            }
+            for path in listed {
+                let c = Change {
+                    path,
+                    kind: ChangeKind::Changed,
+                };
+                updated += usize::from(apply_one(ws, &c).await?);
+            }
+        }
+    }
+    Ok(updated)
+}
+
+/// Applies one change; true if a note's index entry was touched.
+async fn apply_one<V: Vault, C: Clock, I: IdGen>(
+    ws: &mut Workspace<V, C, I>,
+    change: &Change,
+) -> Result<bool, CoreError> {
+    let known = ws.note(&change.path).is_some();
+    match change.kind {
+        ChangeKind::Removed => {
+            ws.external_remove(&change.path);
+            Ok(known)
+        }
+        ChangeKind::Changed => {
+            let bytes = match ws.vault().read(&change.path).await {
+                Ok(b) => b,
+                // Gone again before we got to it.
+                Err(delu_ports::PortError::NotFound(_)) => {
+                    ws.external_remove(&change.path);
+                    return Ok(known);
+                }
+                Err(e) => return Err(e.into()),
+            };
+            let before = ws.text(&change.path).map(str::to_owned);
+            ws.external_change(&change.path, &bytes).await?;
+            Ok(ws.text(&change.path).map(str::to_owned) != before)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn root() -> tempfile::TempDir {
+        tempfile::tempdir().unwrap()
+    }
+
+    #[test]
+    fn files_map_to_vault_paths() {
+        let dir = root();
+        fs::create_dir(dir.path().join("Essays")).unwrap();
+        fs::write(dir.path().join("Essays/a.md"), "x").unwrap();
+        let c = to_change(dir.path(), &dir.path().join("Essays/a.md")).unwrap();
+        assert_eq!(c.path.as_str(), "Essays/a.md");
+        assert_eq!(c.kind, ChangeKind::Changed);
+        let gone = to_change(dir.path(), &dir.path().join("Essays/b.md")).unwrap();
+        assert_eq!(gone.kind, ChangeKind::Removed);
+    }
+
+    #[test]
+    fn folders_git_temp_files_and_outsiders_are_skipped() {
+        let dir = root();
+        fs::create_dir_all(dir.path().join(".git")).unwrap();
+        fs::create_dir(dir.path().join("Essays")).unwrap();
+        fs::write(dir.path().join(".git/HEAD"), "x").unwrap();
+        fs::write(dir.path().join(format!("{TEMP_PREFIX}123")), "x").unwrap();
+        assert_eq!(to_change(dir.path(), &dir.path().join("Essays")), None);
+        assert_eq!(to_change(dir.path(), &dir.path().join(".git/HEAD")), None);
+        assert_eq!(to_change(dir.path(), &dir.path().join(".git")), None);
+        assert_eq!(
+            to_change(dir.path(), &dir.path().join(format!("{TEMP_PREFIX}123"))),
+            None
+        );
+        assert_eq!(to_change(dir.path(), Path::new("/somewhere/else.md")), None);
+        assert_eq!(to_change(dir.path(), dir.path()), None);
+    }
+
+    #[test]
+    fn a_missing_folder_is_an_error() {
+        let err = VaultWatcher::start("/no/such/vault", Duration::from_millis(10)).unwrap_err();
+        assert!(matches!(err, Error::Open { .. }), "{err}");
+    }
+}
