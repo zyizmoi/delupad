@@ -755,10 +755,10 @@ pub const ASSETS: &str = ".assets";
 mod across;
 #[path = "folders.rs"]
 mod folders;
-#[path = "guide_import.rs"]
-mod guide_import;
 #[path = "subdocs.rs"]
 mod subdocs;
+#[path = "welcome_import.rs"]
+mod welcome_import;
 pub use across::Place;
 
 #[derive(Serialize, Deserialize)]

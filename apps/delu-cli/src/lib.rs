@@ -371,8 +371,8 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
             a.nth(0, "a title or id from `delu trash`")?;
             return Ok((a.pos.iter().map(|n| ("untrash".to_string(), json!({ "name": n }))).collect(), true));
         }
-        // Import the latest guide, as Settings › About does in the app.
-        "guide" => { put(&mut v, "folder", a.get("in")); put(&mut v, "lang", a.get("lang")); "guide_import" }
+        // Import the welcome notes, as Settings › About does in the app.
+        "guide" => { put(&mut v, "folder", a.get("in")); "guide_import" }
         "import" => {
             if a.pos.is_empty() { return Err(fail("usage", "import needs files")); }
             let calls = a.pos.iter().map(|p| { let mut v = json!({ "path": p }); put(&mut v, "folder", a.get("in")); ("import".to_string(), v) }).collect();

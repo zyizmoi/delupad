@@ -1546,32 +1546,30 @@ fn pins_and_duplicates() {
     assert!(entry(&lib, "Copy 2").is_object());
 }
 
-/// `delu guide import` (设置 › 关于 › 导入最新的开始指南): a dry run writes nothing; then the
-/// guide in each language as a folder of its own, beside what is there, numbered the second
-/// time; its links all reach a page inside (`delu check`); `delu guide` still prints the guide.
+/// `delu guide import` (设置 › 关于 › 导入欢迎笔记): a dry run writes nothing; then the
+/// welcome notes as a folder of their own, beside what is there, numbered the second
+/// time; its links all reach a note inside (`delu check`); `delu guide` still prints the guide.
 #[test]
 fn guide_import_makes_a_folder_of_its_own() {
     let lib = library(&[("Plan", PLAN)]);
-    let dry = json(&lib, &["guide", "import", "--lang", "en", "--dry-run"]);
+    let dry = json(&lib, &["guide", "import", "--dry-run"]);
     assert_eq!(dry["committed"], false);
-    assert!(!lib.join("Delu Guide").exists());
-    for (lang, name) in [("en", "Delu Guide"), ("en", "Delu Guide (2)")] {
-        let v = json(&lib, &["guide", "import", "--lang", lang]);
+    assert!(!lib.join("Delu Pad Welcome").exists());
+    for name in ["Delu Pad Welcome", "Delu Pad Welcome (2)"] {
+        let v = json(&lib, &["guide", "import"]);
         assert_eq!(v["changes"][0]["path"], name, "{v}");
         assert!(lib.join(name).is_dir());
     }
     let ls = ok(&lib, &["ls"]);
-    assert!(ls.contains("Plan") && ls.contains("Delu Guide/"), "{ls}");
-    assert!(ok(&lib, &["ls", "Delu Guide (2)"]).contains("Welcome to Delu Pad"));
+    assert!(
+        ls.contains("Plan") && ls.contains("Delu Pad Welcome/"),
+        "{ls}"
+    );
+    assert!(ok(&lib, &["ls", "Delu Pad Welcome (2)"]).contains("Welcome to Delu Pad"));
     let check = json(&lib, &["check"]);
     assert_eq!(check["issues"].as_array().map_or(0, Vec::len), 0, "{check}");
     assert!(
-        !delu(&lib, &["guide", "import", "--lang", "fr"])
-            .status
-            .success()
-    );
-    assert!(
-        !delu(&lib, &["guide", "import", "--in", "Delu Guide"])
+        !delu(&lib, &["guide", "import", "--in", "Delu Pad Welcome"])
             .status
             .success()
     );

@@ -1662,19 +1662,19 @@ impl Workspace {
         .detach();
     }
 
-    /// 设置 › 关于 › 导入最新的开始指南: this build's guides as a new folder at the top of the
+    /// 设置 › 关于 › 导入最新的开始指南: this build's welcome notes as a new folder at the top of the
     /// default top-level folder (the one the first launch put them in, `default_folder`), named
     /// for the interface language and numbered when taken; written off the window's thread
     /// on its own store as `import_folder_then` does, then shown in the sidebar with its first page
     /// open. One step of the folders' history: 撤销 takes the whole folder back.
-    pub(crate) fn import_guides(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn import_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.store.file_task_busy() || self.file_history.busy {
             return;
         }
-        if self.after_tree_writes(move |w, window, cx| w.import_guides(window, cx)) {
+        if self.after_tree_writes(move |w, window, cx| w.import_welcome(window, cx)) {
             return;
         }
-        if !self.save_before(cx, move |w, window, cx| w.import_guides(window, cx)) {
+        if !self.save_before(cx, move |w, window, cx| w.import_welcome(window, cx)) {
             return;
         }
         let row = self.default_folder();
@@ -1689,11 +1689,10 @@ impl Workspace {
         let Some(task_guard) = self.store.begin_file_task() else {
             return;
         };
-        let files = crate::guides::import_files(false);
-        let name = crate::settings::tr("Delu Pad 指南", "Delu Pad Guide");
+        let name = delu_doc::welcome::FOLDER;
         let task = cx.background_executor().spawn(async move {
             let journal = writer.track_file_changes();
-            let done = writer.import_guides(&files, name);
+            let done = writer.import_welcome(delu_doc::welcome::FILES, name);
             let changes = journal.take();
             (done, changes, Listed::of(key, writer))
         });
@@ -1711,7 +1710,7 @@ impl Workspace {
                     Ok(folder) => {
                         w.remember_file_changes(
                             changes,
-                            crate::settings::tr("导入开始指南", "Import the guide"),
+                            crate::settings::tr("导入开始指南", "Import the welcome notes"),
                         );
                         // 欢迎使用 Delu Pad: the folder's first page, as a first launch opens it.
                         let first = w
@@ -1742,7 +1741,7 @@ impl Workspace {
                             )
                             .description(crate::settings::tr(
                                 "已有的指南和文档保持原样",
-                                "Your existing guides and documents stay as they were",
+                                "Your existing notes stay as they were",
                             )),
                             cx,
                         );
@@ -1750,7 +1749,10 @@ impl Workspace {
                     Err(e) => w.show_toast_with(
                         crate::design::Toast::new(
                             ToastKind::Error,
-                            crate::settings::tr("未能导入开始指南", "Couldn’t import the guide"),
+                            crate::settings::tr(
+                                "未能导入开始指南",
+                                "Couldn’t import the welcome notes",
+                            ),
                         )
                         .description(crate::settings::diagnostic(&e.to_string())),
                         cx,

@@ -20,7 +20,7 @@ The repository is a Cargo workspace: `crates/delu-doc` is the document engine (`
 
 ```sh
 cargo test --workspace                                  # what must pass before committing
-scripts/check.sh                                        # the owner's full pass: tests, bundled guides and clippy
+cargo clippy --workspace --all-targets -- -D warnings  # lints; the full pass is cicd/ (scripts/ci-local.sh)
 cargo test --release -p delu-doc                        # the document engine only, without building GPUI
 FDL_FUZZ_SEEDS=2000 cargo test --release random_edits   # more random edits, for the editing core
 ```
@@ -136,7 +136,7 @@ When you add a user-facing feature, update [docs/spec/parity.md](docs/spec/parit
 
 ## Building release packages
 
-Before a release, `scripts/check.sh` must pass and `scripts/ci-local.sh` must be green on that commit. After packaging, verify the signatures, notarization (macOS) and the SHA-256 of the downloads. A Windows build does not replace installing, uninstalling and editing on a real machine.
+Before a release, `scripts/ci-local.sh` must be green on that commit. After packaging, verify the signatures, notarization (macOS) and the SHA-256 of the downloads. A Windows build does not replace installing, uninstalling and editing on a real machine.
 
 Packaging scripts build with `cargo build --profile dist` (Cargo.toml: fat LTO, no symbol table) into `target/dist`, about a third smaller than `--release`, which stays the quick everyday build. A full `dist` build takes about four minutes, and so does relinking after a change. Line tables go to a separate file that is kept but never published: `release.sh` writes `dSYM-delu-pad-<version>-macos-<arch>.zip`, `package-windows.ps1` writes `delu-pad-<version>-windows-x64.pdb`. A panic in the log carries `base … frames: …`; on macOS, resolve them with `atos -o <unzipped dSYM> -arch <arch> -l <base> <frames>`.
 

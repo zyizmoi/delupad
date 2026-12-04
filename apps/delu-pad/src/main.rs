@@ -27,9 +27,9 @@ mod changelog;
 mod clipboard;
 #[cfg(feature = "devtools")]
 mod devtools;
-mod guides;
 mod quick_note;
 mod shared_store;
+mod welcome;
 /// Without the `devtools` feature (release builds) nothing reads FDL_SCRIPT;
 /// only the built-in release self-test (`selftest.rs`) runs unattended.
 #[cfg(not(feature = "devtools"))]
@@ -381,7 +381,7 @@ fn main() {
     let scripted = devtools::scripted();
     // No single-instance guard: copies may share a library (builds tested
     // side by side). `Store` rereads an index another copy rewrote before
-    // writing its own, and `guides` seeds a new library only once.
+    // writing its own, and `welcome` seeds a new library only once.
     // The store asks the system whether a library is in iCloud through this.
     #[cfg(target_os = "macos")]
     store::set_ubiquity_probe(import_sources::ubiquitous);
@@ -395,17 +395,17 @@ fn main() {
         && delu_doc::vfs::PathExt::fs_exists(
             delu_doc::top_folders::TopFolders::list_file().as_path(),
         ))
-        || guides::seeded(&root).unwrap_or(false);
+        || welcome::seeded(&root).unwrap_or(false);
     // A first launch goes straight in: the default library (an old `Delu Pad`
-    // is kept, `Store::default_in`) gets the guides and becomes a top-level
+    // is kept, `Store::default_in`) gets the welcome notes and becomes a top-level
     // folder; the window opens on its first guide (`open_start`). That and
-    // opening the top-level folders (the guides come in the current format,
+    // opening the top-level folders (the seeded library is in the current format,
     // so a new library has nothing to upgrade) run beside GPUI's own
     // start-up, which takes longer; `start` waits for them.
     let seed = (fixed || !existed) && (!scripted || selftest::active());
     let first = !existed && !scripted && !fixed;
     let opening = std::thread::spawn(move || {
-        if seed && let Err(err) = guides::initialize(&root, false) {
+        if seed && let Err(err) = welcome::initialize(&root) {
             logging::fatal(
                 &format!(
                     "无法初始化文档库 / Could not set up the library at {}",

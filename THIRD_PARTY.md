@@ -807,4 +807,4 @@ The design system in `src/design/` takes its colour, radius and spacing values f
 
 ## Bundled documents
 
-The project wrote the Getting Started sample documents in `shared-mock/library/` and distributes them under MIT.
+The project wrote the welcome notes in `apps/delu-pad/welcome/` and distributes them under MIT.

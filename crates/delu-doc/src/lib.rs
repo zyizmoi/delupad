@@ -22,7 +22,6 @@ pub mod find;
 #[cfg(test)]
 mod format_fuzz_tests;
 pub mod fractional_index;
-pub mod guides;
 pub mod lang;
 pub mod markdown;
 pub mod merge;
@@ -43,3 +42,4 @@ pub mod top_folders;
 pub mod versions;
 pub mod vfs;
 pub mod vfs_journal;
+pub mod welcome;

@@ -50,7 +50,7 @@ pub const HELP: &str = "delu — A writing app with an AI that questions your dr
   delu batch [JSON|-]                   several operations as one commit
   delu mcp                              serve these as MCP tools on stdio
   delu guide                            the full guide for agents (script API included)
-  delu guide import [--in FOLDER] [--lang zh|en]   the Getting started guide as a new folder
+  delu guide import [--in FOLDER]       the welcome notes as a new folder
   delu help COMMAND                     one command in detail
 
 Writes take --dry-run (show the diff, write nothing) and --expect-rev REV.
@@ -348,20 +348,18 @@ list (`ls --json` says `pinned`). The file itself is not touched.
 
   delu pin Work/Weekly"),
     (&["guide", "skill"], "delu guide
-delu guide import [--in FOLDER] [--lang zh|en]
+delu guide import [--in FOLDER]
 
 The full guide for agents: addressing, every command, the script API,
 examples. It matches this delu; the agent skill (app/skills/delu-pad) carries the same guide as its reference.
 
-`guide import` is Settings › About › Import the latest guide: the Getting started guide that comes with this
-version, as a new folder at the top of a top-level folder: \"Delu Guide\",
-(a Chinese name with --lang zh), numbered when the name is taken. Nothing there
-is overwritten; pictures the library already has under another file of the
-same name go to .assets/guides-2/ (and so on). --in picks the top-level folder
-(default: the one Delu Pad first put the guide in, else the first); --lang
-the guide's language (default: Delu Pad's, Chinese for Simplified Chinese, else English).
+`guide import` is Settings › About › Import the welcome notes: the short Markdown welcome
+notes that come with this version, as a new folder at the top of a top-level folder:
+\"Delu Pad Welcome\", numbered when the name is taken. Nothing there is overwritten.
+--in picks the top-level folder (default: the one Delu Pad first put the notes in,
+else the first).
 
-  delu guide import --in \"Delu Notes\" --lang en"),
+  delu guide import --in \"Delu Notes\""),
 ];
 
 pub fn of(cmd: Option<&str>) -> R<String> {

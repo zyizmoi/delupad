@@ -46,7 +46,7 @@ def fixture(work, scene):
         'seen_version': '0.2.0', 'start_folder': False, 'auto_update': False,
     }))
     if scene == 'photo':
-        shutil.copy(REPO / 'apps/delu-pad/shared-mock/guides/assets/sample-photo.jpg', library / 'photo.jpg')
+        shutil.copy(REPO / 'tools/perf/sample-photo.jpg', library / 'photo.jpg')
         (library / 'A.md').write_text('![Photo](photo.jpg)\n')
     else:
         (library / 'A.md').write_text(PARAGRAPH * (3000 if scene == 'long' else 1))

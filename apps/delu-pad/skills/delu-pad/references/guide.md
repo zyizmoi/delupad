@@ -95,7 +95,7 @@ delu import PATH… [--in FOLDER]   .md/.txt, .xml; a folder of notes
                              (Obsidian, Typora…) with its folders
 delu settings [--trash-days N] [--history-limit N]   days the trash keeps things, versions kept
 delu assets | delu assets clean [NAME…]   pictures and files no document uses
-delu guide import [--in FOLDER] [--lang zh|en]   Delu Pad's Getting started guide as a new folder
+delu guide import [--in FOLDER]   Delu Pad's welcome notes as a new folder
 
 delu run [FILE|-] [-e CODE] [--timeout SECS]
 delu call OP [JSON]         any operation by name, as run's lib calls it

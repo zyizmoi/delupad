@@ -160,7 +160,7 @@ cargo build --release --features devtools  # Build the reference binary separate
 FDL_BIN=target/release/delu-pad FDL_REF_BIN=<old-binary> python3 tools/harness/gpui_patches.py
 for f in table_paste table_resize clipboard_images checkbox_toggle scroll_intent pointer_properties; do
   FDL_BIN=target/release/delu-pad python3 tools/harness/$f.py; done
-scripts/check.sh
+cargo test --workspace
 ```
 
 - `gpui_patches.py` runs scenarios for patch behavior on each binary. Each document text row's four edges must match within three device pixels and ink coverage (sum of darkness) within 4%. These tolerances allow subpixel changes while detecting wrapping, alignment, line-height and scroll changes. Absolute checks include slanted italics, 85/300/150 column widths, a draggable scrollbar, visible images, working custom shortcuts, saving text typed before ⌘Q and a deferred popup opened inside another (the board's canvas background picker in its main menu, #327: GPUI 0.2 aborted on nested deferred draws). RSS is sampled every 0.1 s.
@@ -177,7 +177,7 @@ Of 40 checks, 28 passed on macOS (including the macOS portion of 0028), two were
 |---|---|---|---|
 | 0001 glyph-bounds-at-size | Clipped left edge on large headings | title with overhanging Wj, fjord in title/H1/H2 at widths 1280/1000/760 | Passed at all three widths |
 | 0002 katex-fonts | Incorrect fallback for script, blackboard bold and large brackets | katex with mathcal, mathscr, mathbb, mathfrak, left/right brackets and Bigg braces at three widths | Passed |
-| 0003 fallback-font-identity | Wrong Chinese glyphs | cjk at three widths and editor::text::tests::cjk_fallback_glyphs in check.sh | Passed |
+| 0003 fallback-font-identity | Wrong Chinese glyphs | cjk at three widths and editor::text::tests::cjk_fallback_glyphs in cargo test | Passed |
 | 0004 synthetic-italic | Upright Chinese italics | italic compares upper ink shifted right against upright text at three widths | Both slanted and matched layout |
 | 0005 grid-col-widths | Saved widths ignored | table measures rules at 85/300/150 and three widths | Within ±2 pt and matched reference |
 | 0006 paint-rows | Inline math overlaps other lines | rows with fractions and radicals in a long paragraph at three widths | Passed |

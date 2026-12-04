@@ -40,7 +40,6 @@ The original Home measurement reproduced the reported 400 MB. After the changes,
 [mem_probe.py](../../tools/perf/mem_probe.py) replays a harness script in a temporary library and measures the macOS process with `footprint` at each `shot`.
 
 - **Photos.** [gen_photo_library.py](../../tools/perf/gen_photo_library.py) creates eight documents each containing one phone-sized 4032×3024 photo, plus a text-only Notes document. [photos.txt](../../tools/perf/mem/photos.txt) goes from startup to Home (eight cards), opens Photo 1, opens Notes and waits 35 seconds for cache expiry.
-- **Guides.** Build the bundled guides with `shared-mock/guides/build.py`. [guides.txt](../../tools/perf/mem/guides.txt) goes from startup to Home, opens the welcome page and five Writing and Formatting guides, opens a text-only guide and waits 35 seconds.
 
 Columns in MB:
 

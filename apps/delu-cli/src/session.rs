@@ -108,10 +108,9 @@ pub(crate) enum Pending {
         path: PathBuf,
         folder: Option<String>,
     },
-    /// Import the latest guide: this build's guides as a new folder at `top`'s top.
-    ImportGuides {
+    /// Import the welcome notes: this build's notes as a new folder at `top`'s top.
+    ImportWelcome {
         top: String,
-        chinese: bool,
     },
     /// Delete forever from the trash of `top`.
     Purge {
@@ -2192,17 +2191,13 @@ impl Session {
                     }
                     report.push(r);
                 }
-                Pending::ImportGuides { top, chinese } => {
-                    let files: Vec<_> = delu_doc::guides::files(chinese)
-                        .into_iter()
-                        .map(|(n, b)| (n, std::borrow::Cow::Borrowed(b)))
-                        .collect();
+                Pending::ImportWelcome { top } => {
                     let id = self
                         .lib(&top)?
-                        .import_guides(&files, delu_doc::guides::folder_name(chinese))
+                        .import_welcome(delu_doc::welcome::FILES, delu_doc::welcome::FOLDER)
                         .map_err(|e| fail("io", format!("{e:#}")))?;
                     self.refresh();
-                    report.push(json!({ "path": self.entry_by_id(&id).map(|e| self.label(e)).unwrap_or_default(), "action": "imported the guide" }));
+                    report.push(json!({ "path": self.entry_by_id(&id).map(|e| self.label(e)).unwrap_or_default(), "action": "imported the welcome notes" }));
                 }
                 Pending::Purge { top, id, title } => {
                     self.lib(&top)?
@@ -2396,8 +2391,8 @@ impl Session {
             Pending::Import { top, path, folder } => {
                 json!({ "path": path.display().to_string(), "action": "would import", "to": self.full_path(top, folder.as_deref().unwrap_or("")) })
             }
-            Pending::ImportGuides { top, chinese } => {
-                json!({ "path": self.full_path(top, delu_doc::guides::folder_name(*chinese)), "action": "would import the guide" })
+            Pending::ImportWelcome { top } => {
+                json!({ "path": self.full_path(top, delu_doc::welcome::FOLDER), "action": "would import the welcome notes" })
             }
             Pending::Purge { top, title, .. } => {
                 json!({ "path": self.full_path(top, title), "action": "would delete for good" })
