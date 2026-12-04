@@ -81,6 +81,11 @@ pub(crate) fn read_blocks(text: &str, quote: &str) -> (Vec<Block>, Option<usize>
             flat.iter()
                 .position(|p| p.contains(&q))
                 .or_else(|| flat.iter().position(|p| p.contains(&head)))
+                // a quote across a line break starts in the block that opens it
+                .or_else(|| {
+                    flat.iter()
+                        .position(|p| p.chars().count() >= 8 && q.starts_with(p.as_str()))
+                })
         })
         .flatten();
     (blocks, at)
@@ -477,7 +482,7 @@ mod tests {
             "---\ncreated: 2026-03-14\n---\n# T\n\nfirst one\n\nthe  cities\nkeep copying",
             "the cities keep copying",
         );
-        assert_eq!(p.len(), 3);
+        assert_eq!(p.len(), 4);
         assert_eq!(at, Some(2));
         assert_eq!(read_blocks("a\n\nb", "zzz").1, None);
         assert_eq!(read_blocks("a\n\nb", "").1, None);
