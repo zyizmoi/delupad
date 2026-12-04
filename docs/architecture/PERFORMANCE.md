@@ -651,3 +651,17 @@ Measured (release, devtools, noisy shared machine; before = base binary, after =
 | note scroll frame p95 | 3.7 to 7.5 ms | not improved, not claimed |
 
 Not done: glyph-atlas warm-up and a laid-out-height cache (no paint-time hook was tried), so the scroll p95 target of 6 ms release is unproven. Timings vary run to run on a loaded machine; read them as ranges.
+
+### Autosave with two windows, and what the job is handed (review of batch 6)
+
+- One save queue per file (`crates/delu-doc/src/save_order.rs`, used by `Store::save_editor`): every save takes a ticket when its text is taken (a background job in `save_writer`, a window's own save at its call), and a file's writes go one at a time. A save whose ticket is below the last one written has been overtaken by another window's newer save: it writes nothing (`Superseded`), and the window saves again what it holds (a no-op when equal). `Store::adopt_saved` takes a job's baseline (`loaded`, `written`, the `title:` Delu wrote, modified time) only when that job is the newest write, so a late-landing job never restores an older baseline, and the 2 s check never reads the app's own save as an outside edit. A window whose own save is on its way is not made clean by a sibling's, and the 2 s check skips a note while a save of it is on its way.
+- `save_writer` hands the job only what saving one page reads: that page's index entry, parsed entry, inode record and baseline text. A save re-reads the library's index under its lock, so the rest was never used. Layouts older than FORMAT 6 keep the whole copy.
+- Measured on generated vaults (`tools/perf/gen_library.py --vault N`, `crates/delu-doc/tests/save_writer_cost.rs`, a dev build that is optimised): the window thread's cost of `save_writer`, and the extra memory held while the job runs.
+
+| notes | before: main thread / extra memory | after: main thread / extra memory | job (off thread), before / after |
+| --- | --- | --- | --- |
+| 1,174 | 1.0 ms / 3.0 MB | under 0.01 ms / about 30 KB | 23 / 17 ms |
+| 15,174 | 24 ms / 39 MB | under 0.01 ms / about 16 KB | 147 / 104 ms |
+| 50,174 | 91 ms / 150 MB | under 0.02 ms / about 32 KB | 746 / 389 ms |
+
+Landing a job (`adopt_saved`) costs the window's thread 0.04 to 0.05 ms at every size.
