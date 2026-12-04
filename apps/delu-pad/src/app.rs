@@ -1498,6 +1498,11 @@ impl Workspace {
             self.open_start(window, cx);
         }
         self.show_warnings(cx);
+        // the Graph was open before the index was: it gets the library now
+        if self.view == View::Graph && self.graph.read(cx).library().is_none() {
+            self.graph_open(cx);
+            self.graph.update(cx, |g, cx| g.request_layout(false, cx));
+        }
         cx.notify();
     }
 
