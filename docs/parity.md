@@ -22,7 +22,7 @@ Web download of the release build: 28.5 MB for the whole folder (9.3 MB brotli),
 | Backlinks | 1 | built | inherited | inherited | built | planned |
 | Search | 1 | built | inherited | inherited | built | planned |
 | Command palette (⌘K) | 1 | built | built | built | built | planned |
-| Themes (paper and ink, dark) | 1 | built | inherited | inherited | verified | planned |
+| Themes (paper and ink, dark) | 1 | built | inherited | inherited | partly matched (see docs/design-parity.md) | planned |
 | Byte-identical saves | 1 | verified (tests) | verified (core tests) | verified (core tests) | built | planned |
 | Highlights | 2 | built | inherited | inherited | verified | planned |
 | Size classes and input mode (touch vs pointer, hardware-key switch) | 7 | built (tests) | built (tests) | built (tests) | verified | planned |

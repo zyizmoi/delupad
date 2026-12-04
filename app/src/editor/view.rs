@@ -364,6 +364,8 @@ pub struct Editor {
     pub diff_marks: Option<std::collections::HashMap<BlockId, fdl_core::changes::Change>>,
     /// The 文档信息 row under the title.
     pub info: crate::store::InfoRow,
+    /// Chips and edit time under the title (`delu_shell`).
+    pub delu_props: crate::delu_shell::Props,
     /// 阅读位置: where to put the page once this document's rows are laid out
     /// (item index, offset in item). Applied by the next render, then dropped.
     pub restore_top: Option<(usize, f32)>,
@@ -590,6 +592,7 @@ impl Editor {
             history_drawer: false,
             diff_marks: None,
             info: Default::default(),
+            delu_props: Default::default(),
             restore_top: None,
             cd,
             boards: Default::default(),

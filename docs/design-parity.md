@@ -1,4 +1,51 @@
-# Design parity: remaining differences
+# Design parity: web build vs design/mockup.html
+
+Checked in the Orca browser at 1438x1098 (the mockup frame), scale 1, same content (demo library in `app/web/delu-library/`).
+Pairs (mockup left, web right): `docs/screenshots/web-match-desktop-main.png`, `web-match-dark.png`. Before: `web-parity-note-before.png`; after: `web-parity-note-after.png`.
+
+## Table
+
+Pairs (mockup left, web right): `web-match-desktop-main.png`, `web-match-dark.png`, `web-match-settings-sidebar.png`. `web-match-desktop-main-real-diff.png` marks in red what is left of the light screen after the antialiasing filter below.
+
+How the diff is made (same viewport, mockup.html rendered in the same Orca browser): both images are blurred (Gaussian 2.2 px) and a pixel only counts when no shift of the other image by up to 2 px makes it match, so antialiasing and 1-2 px glyph offsets drop out. Raw pixels over threshold are about 11% (mostly text edges); after the filter:
+
+| Screen | Raw diff px >24 | Real diff (filtered) |
+|---|---|---|
+| Light, desktop main (1438 x 1098) | 179,588 (11.4%) | 5,648 (0.36%) |
+| Dark (design/dark.png state) | 167,682 (10.6%) | 5,345 (0.34%) |
+| Settings, Second reader (1180 x 820) | 96,898 | 44,856 (4.6%), all in the page body owned by the settings screen (extra providers, key state), not the sidebar |
+
+What the 0.38% is (light): the status bar path text and the sidebar footer (web-only, below), the "Check me" key cap glyphs, a few word-spacing shifts in the paragraph text (Newsreader hinting) and the last lines of the contradiction card (its text wraps one word earlier).
+
+| Screen | Element | Status |
+|---|---|---|
+| Writing | Sidebar structure, order, counts (Essays 7, Reading notes 38, Life admin 12, Journal 214, Inbox 3), Linked here | fixed (`src/delu_shell.rs`, `.delu/folder-order`) |
+| Writing | Top bar, cadence dropdown, note header, status bar rows | fixed |
+| Writing | Body, headings (gaps 30/17), callout, to-dos, title letter-spacing | fixed |
+| Writing | Block hover + and grip, Alt+Up / Alt+Down | fixed |
+| Writing | Margin cards: selected card, "2 of 4", "You" note, contradiction quote with "Flat hunt — shortlist · 14 Mar" | fixed |
+| Dark | Colours, cards, chips | fixed (0.34% real) |
+| Settings | Sidebar: dots, "Settings" label, 28 px rows, active row, glasses icon | fixed |
+| Settings | Page body (providers, key row) | owned by the settings screen, see its section below |
+
+## Remaining differences and reasons
+
+- Footer: the mockup says `~/Notes · 412 files`. The browser has no folder path, so the web build shows the library's name (`Field Notes · 412 files`). This is the one intended web-only difference of the shell. The same goes for the status bar path (`/Field Notes/Essays/...`, and the file name as stored: `Stop making cities build parking.md` against the mockup's slug).
+- Window dots show only on web, since native has real traffic lights. The settings frame has no rounded window border for the same reason.
+- Check me key cap: the glyphs inside the key cap differ slightly from the mockup's.
+
+## Choices
+- Folder order and default expansion: `.delu/folder-order` in the library (a " +" suffix opens a folder by default; `Folder/*` shows only the children listed by name; `- Name` hides a folder from the tree, its notes still count).
+- Demo data: `web/demo_filler.py` adds sample notes on a staged copy at build time (never in the repo): Essays 7, Reading notes 38, Life admin 12, Journal 214, Inbox 3 (the notes outside any folder), plus 138 in an `Archive` folder the tree hides, so the footer reads 412 files. The mockup's own folder counts add to 274, so the other 138 have to live somewhere. Bundle size 2.8 KB to 7.1 KB packed; first load measured 3 runs each with and without the filler (median 2.8 s both, runs vary 2.3-6.3 s), no measurable cost.
+- The contradiction card sits 9 px higher than its paragraph, as in the mockup (`--y:-6px`).
+- Today = notes modified today. Pinned = frontmatter `pinned: true`. Inbox = notes in a folder named Inbox or with no folder.
+- "N open points" counts Pinned AI notes; "2 of 4" ignores your own notes.
+- Linked here scans note text for `[[title]]`.
+- Home opens the latest note; the demo library names it in `.web/home`.
+
+---
+
+# Focus mode and contradiction card (reader agent)
 
 Pairs in docs/screenshots: `web-match-focus.png` (web build, 1120 x 700, dark) beside `web-match-focus-mockup.png` (design/focus.png). No ImageMagick on the machine, so no diff image was made; the comparison is by eye.
 

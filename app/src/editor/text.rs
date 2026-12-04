@@ -744,7 +744,18 @@ fn bold_weight() -> FontWeight {
     FontWeight(theme::style().num("strong.weight"))
 }
 
+/// A wiki chip's inline padding (mockup `.wl{padding:1px 5px}`).
+const WIKI_PAD: f32 = 5.;
+
+/// A `[[wiki]]` link: drawn as a chip in the ink colour (design/mockup.html `.wl`), not as a link.
+fn is_wiki(m: &Marks) -> bool {
+    m.link.as_deref().is_some_and(|l| l.starts_with("quiet-wiki:"))
+}
+
 fn span_color(spec: &TextSpec, m: &Marks) -> Hsla {
+    if is_wiki(m) {
+        return spec.color;
+    }
     if m.link.is_some() {
         return Theme::link();
     }
@@ -883,10 +894,10 @@ pub fn build_runs(
             let in_marked = marked.is_some_and(|mr| mr.start <= a && b <= mr.end && mr.start < mr.end);
             // `a { text-decoration: underline }`: links stay underlined, not
             // only while being edited.
-            let link_line = m.link.is_some() && !m.underline && !in_marked && theme::style().flag("a.underline");
+            let link_line = m.link.is_some() && !is_wiki(m) && !m.underline && !in_marked && theme::style().flag("a.underline");
             let underline = if link_line {
                 Some(UnderlineStyle { thickness: px(1.), color: Some(theme::style().color("a.underline-color").unwrap_or(color)), wavy: false })
-            } else if in_marked || m.underline || (spec.link_underline && m.link.is_some()) {
+            } else if in_marked || m.underline || (spec.link_underline && m.link.is_some() && !is_wiki(m)) {
                 Some(UnderlineStyle { thickness: px(1.), color: Some(color), wavy: false })
             } else {
                 None
@@ -967,6 +978,8 @@ impl Element for RichTextElement {
             // Font metrics' descent is signed (below the baseline); shaped line layouts' is a distance.
             (ts.ascent(id, font_size), px(f32::from(ts.descent(id, font_size)).abs()))
         });
+        // `[[wiki]]` chips carry the mockup's 5 px inline padding: the text after one moves over by it
+        let wiki: Vec<Range<usize>> = if self.spec.mono { vec![] } else { self.text.spans().filter(|(_, m)| is_wiki(m)).map(|(r, _)| r).collect() };
         let mut eq_src: Vec<(usize, ObjSrc)> = vec![];
         let (text, runs) = if self.text.is_empty() {
             match &self.placeholder {
@@ -1058,7 +1071,7 @@ impl Element for RichTextElement {
             {
                 return size(known.width.unwrap_or(if fit { p.width } else { px(0.) }), p.height);
             }
-            let custom = spacing != px(0.) || !eq_src.is_empty() || breaks.is_some();
+            let custom = spacing != px(0.) || !eq_src.is_empty() || breaks.is_some() || !wiki.is_empty();
             let mut lines = window
                 .text_system()
                 .shape_text(text.clone(), font_size, &runs, if custom { None } else { wrap_width }, None)
@@ -1092,7 +1105,8 @@ impl Element for RichTextElement {
                     let rows = b(&l.text);
                     break_line(&mut l, &rows);
                 } else if custom {
-                    adjust_line(&mut l, spacing, &line_eqs, start, wrap_width);
+                    let pads: Vec<Range<usize>> = wiki.iter().filter(|r| r.start >= start && r.end <= start + len).map(|r| r.start - start..r.end - start).collect();
+                    adjust_line(&mut l, spacing, &line_eqs, &pads, start, wrap_width);
                 }
                 let (ascent, descent) = metrics;
                 // A line in the text's font alone keeps its own (the same, to rounding).
@@ -1241,6 +1255,19 @@ impl Element for RichTextElement {
             Align::Center => TextAlign::Center,
             Align::Right => TextAlign::Right,
         };
+        // `[[wiki]]` chips: the paper-3 fill, radius 4, 5 px beyond the glyphs (mockup `.wl`).
+        if !self.text.is_empty() && !self.spec.mono {
+            for (range, m) in self.text.spans() {
+                if !is_wiki(m) {
+                    continue;
+                }
+                for r in layout.rects_for(range) {
+                    let inset = ((r.size.height - px(self.spec.size * 1.25)) / 2.).max(px(0.));
+                    let r = Bounds::from_corners(point(r.left() - px(WIKI_PAD), r.top() + inset), point(r.right() + px(WIKI_PAD), r.bottom() - inset));
+                    window.paint_quad(fill(r, crate::delu_theme::color(crate::delu_theme::Token::Paper3)).corner_radii(px(4.)));
+                }
+            }
+        }
         // Inline code chips behind the text: a grey chip with a 1pt rim,
         // radius 3, 4.5pt beyond the glyphs.
         if !self.text.is_empty() && !self.spec.mono {
@@ -1596,7 +1623,7 @@ impl RichTextElement {
 /// CSS does (the spacing goes after every character), widen each equation's
 /// stand-in glyph to the equation's advance, and redo the wrapping on the
 /// adjusted positions.
-fn adjust_line(line: &mut WrappedLine, ls: Pixels, eqs: &[&EqGeom], start: usize, wrap_width: Option<Pixels>) {
+fn adjust_line(line: &mut WrappedLine, ls: Pixels, eqs: &[&EqGeom], pads: &[Range<usize>], start: usize, wrap_width: Option<Pixels>) {
     let text = line.text.clone();
     let src = line.unwrapped_layout.clone();
     let x_at = |ix: usize| {
@@ -1607,9 +1634,12 @@ fn adjust_line(line: &mut WrappedLine, ls: Pixels, eqs: &[&EqGeom], start: usize
     let mut n = 0;
     let mut acc = px(0.);
     for (i, ch) in text.char_indices() {
+        // inline padding of a chip: 5 px before its first character and after its last
+        if pads.iter().any(|r| r.start == i) { acc += px(WIKI_PAD); }
         shift[i] = acc;
         n += 1;
         acc += ls;
+        if pads.iter().any(|r| r.end == i + ch.len_utf8()) { acc += px(WIKI_PAD); }
         if let Some(e) = eqs.iter().find(|e| e.ix - start == i) {
             acc += px(e.adv) - (x_at(i + ch.len_utf8()) - x_at(i));
         }
