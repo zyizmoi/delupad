@@ -453,7 +453,26 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
     Ok((vec![(op.to_string(), v)], WRITES.contains(&op)))
 }
 
+/// On macOS the app runs in the App Sandbox, so its folder list and settings live in its container,
+/// not in `~/Library/Application Support`. This tool runs unsandboxed from Terminal and reads them
+/// there when the container has a list (docs/architecture/SANDBOX.md). `DELU_HOME` runs and a
+/// Mac the app has never run on are left as they were.
+fn use_sandboxed_app_data() {
+    if cfg!(target_os = "macos")
+        && std::env::var_os("DELU_HOME").is_none()
+        && let Some(dir) =
+            dirs_home().and_then(|h| delu_doc::app_dirs::macos_container_data_dir(&h))
+    {
+        delu_doc::app_dirs::use_data_dir(dir);
+    }
+}
+
+fn dirs_home() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME").map(std::path::PathBuf::from)
+}
+
 pub fn run() {
+    use_sandboxed_app_data();
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let json_out = wants_json(&raw);
     if raw.first().map(String::as_str) == Some("mcp") {

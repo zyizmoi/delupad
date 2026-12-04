@@ -32,4 +32,6 @@ bench 1 dragto 460 370
 bench 1 dragto 446 365
 bench 1 dragto 432 360
 up 600 420
-wait 500
+wait 2000
+# settled: must log draws 0
+idle 5000

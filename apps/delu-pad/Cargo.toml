@@ -45,7 +45,9 @@ dev-seed = []
 # annotations for any script on the page, so only the quick web builds (FAST=1, QA and agents) turn it
 # on. The release web build has none of its code or text (cargo xtask guard no-dev-keys --debug-api).
 debug-api = []
-devtools = []
+# Scripted UI driver and perf harness probes (src/devtools.rs). `gpui/render-counts` adds the per-view
+# render and cache-reuse counters that `bench` and `idle` report (vendor patch 0099).
+devtools = ["gpui/render-counts"]
 # `hotpatch`: Rust hot-patching with Dioxus's subsecond, driven by `dx serve --hotpatch`
 # (just hot, scripts/mac-hot.sh, docs/research/research-hot-reload.md). GPUI's own
 # `hot-reload` feature wraps every view render in subsecond and joins the dx dev server.
