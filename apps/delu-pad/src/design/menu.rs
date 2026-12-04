@@ -165,6 +165,20 @@ pub struct Popover {
 }
 element!(Popover, parent);
 
+thread_local! {
+    /// While a closed menu is drawn for its exit, how far along it is; every [`Popover`] built then leaves.
+    static EXITING: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+}
+
+/// Runs `build` with every [`Popover`] it makes drawn on its way out, `progress` of the way (0 to 1),
+/// so a menu that closed can be built once more from the state it had and fade (`motion::presence`).
+pub fn while_leaving<R>(progress: Option<f32>, build: impl FnOnce() -> R) -> R {
+    let before = EXITING.replace(progress);
+    let out = build();
+    EXITING.set(before);
+    out
+}
+
 impl Popover {
     pub fn new(id: impl Into<ElementId>) -> Self {
         let id = id.into();
@@ -178,7 +192,7 @@ impl Popover {
             inset: None,
             sub: false,
             keys: None,
-            leaving: None,
+            leaving: EXITING.get(),
         }
     }
     /// The caller's state says closed but it draws the menu for its exit (`motion::presence`): it fades

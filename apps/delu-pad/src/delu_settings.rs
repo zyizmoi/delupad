@@ -507,6 +507,27 @@ pub fn dev_options(prefs: &ReaderPrefs) -> bool {
     }
 }
 
+/// Development only, web build with the `dev-proxy` feature: `?debug&ai=proxy` in the page address
+/// picks "OpenCode Go via dev proxy" at start-up (`just web-ai`), so a fresh tab needs no clicks in
+/// Settings. Other pages and release builds never see it.
+#[cfg(all(target_family = "wasm", feature = "dev-proxy"))]
+pub(crate) fn preselect_dev_proxy(reader: &mut ReaderPrefs) {
+    let wanted = web_sys::window()
+        .and_then(|w| w.location().search().ok())
+        .is_some_and(|q| {
+            let mut debug = false;
+            let mut proxy = false;
+            for kv in q.trim_start_matches('?').split('&') {
+                debug |= kv == "debug" || (kv.starts_with("debug=") && kv != "debug=0");
+                proxy |= kv == "ai=proxy";
+            }
+            debug && proxy
+        });
+    if wanted {
+        reader.pick_provider(Provider::ProxyOpenCodeGo);
+    }
+}
+
 /// Where the keys live: the OS keychain on desktop, memory for the session on the web (or on a
 /// desktop whose keychain cannot be opened; the settings page says which).
 #[derive(Clone)]

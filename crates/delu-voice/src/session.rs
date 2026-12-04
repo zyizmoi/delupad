@@ -1,0 +1,311 @@
+//! The capture session: the state the recording popover, the card and the undo toast show.
+//!
+//! It is a plain state machine over a [`SpeechEngine`]: the host calls [`Session::pump`] when the
+//! engine's wake-up fires (there is no polling), draws [`Session::phase`], and calls
+//! [`Session::finish`] once the engine has ended. The words only ever come from the engine
+//! (`EngineOutput`), so this layer cannot write the user's text.
+
+use delu_embed::Embedder;
+use delu_ports::{EndReason, SpeechEngine, SpeechError, SpeechEvent, SpeechOptions, SpeechSegment};
+
+use crate::error::VoiceError;
+use crate::file::{Filed, file_voice_note, take_back};
+use crate::meaning::NoteText;
+use crate::place::Spot;
+use crate::route::{RouteContext, Suggestion, suggest};
+use crate::transcript::{EngineOutput, Transcript};
+
+/// Where a capture is.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum Phase {
+    /// Nothing is happening.
+    Idle,
+    /// The microphone is open.
+    Listening,
+    /// The engine is finishing its last stretch.
+    Transcribing,
+    /// The words are in and the routing card is up.
+    Card,
+    /// The note was filed; undo is available.
+    Filed,
+    /// Nothing was heard, or the engine failed; the text says why.
+    Failed(String),
+}
+
+/// One capture, from the mic tap to the filed note.
+#[derive(Debug)]
+pub struct Session {
+    phase: Phase,
+    partial: String,
+    level: f32,
+    segments: Vec<SpeechSegment>,
+    ended: Option<EndReason>,
+    transcript: Option<Transcript>,
+    suggestion: Option<Suggestion>,
+    filed: Option<Filed>,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Session {
+    /// An idle session.
+    ///
+    /// ```
+    /// use delu_voice::{Phase, Session};
+    /// assert_eq!(*Session::new().phase(), Phase::Idle);
+    /// ```
+    pub fn new() -> Self {
+        Self {
+            phase: Phase::Idle,
+            partial: String::new(),
+            level: 0.0,
+            segments: Vec::new(),
+            ended: None,
+            transcript: None,
+            suggestion: None,
+            filed: None,
+        }
+    }
+
+    /// Where the capture is.
+    pub fn phase(&self) -> &Phase {
+        &self.phase
+    }
+
+    /// The words heard so far in the current stretch (unsettled), for the live line.
+    pub fn partial(&self) -> &str {
+        &self.partial
+    }
+
+    /// The input level, 0 to 1.
+    pub fn level(&self) -> f32 {
+        self.level
+    }
+
+    /// The settled words so far, joined (what the popover shows above the partial).
+    pub fn settled_text(&self) -> String {
+        self.segments
+            .iter()
+            .map(|s| s.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// The transcript, once the words are in.
+    pub fn transcript(&self) -> Option<&Transcript> {
+        self.transcript.as_ref()
+    }
+
+    /// The card's options, once routed.
+    pub fn suggestion(&self) -> Option<&Suggestion> {
+        self.suggestion.as_ref()
+    }
+
+    /// What filing changed, while undo is available.
+    pub fn filed(&self) -> Option<&Filed> {
+        self.filed.as_ref()
+    }
+
+    /// Opens the microphone.
+    ///
+    /// # Errors
+    /// The engine's refusal; the phase becomes [`Phase::Failed`] too.
+    pub fn begin(
+        &mut self,
+        engine: &mut dyn SpeechEngine,
+        options: &SpeechOptions,
+    ) -> Result<(), SpeechError> {
+        *self = Self::new();
+        match engine.start(options) {
+            Ok(()) => {
+                self.phase = Phase::Listening;
+                Ok(())
+            }
+            Err(e) => {
+                self.phase = Phase::Failed(e.to_string());
+                Err(e)
+            }
+        }
+    }
+
+    /// Asks the engine to finish; the phase becomes [`Phase::Transcribing`] until it ends.
+    pub fn stop(&mut self, engine: &mut dyn SpeechEngine) {
+        if self.phase == Phase::Listening {
+            engine.stop();
+            self.phase = Phase::Transcribing;
+        }
+    }
+
+    /// Throws the capture away: nothing is kept.
+    pub fn cancel(&mut self, engine: &mut dyn SpeechEngine) {
+        engine.cancel();
+        *self = Self::new();
+    }
+
+    /// Takes the engine's queued events. Returns true when something on screen changed.
+    pub fn pump(&mut self, engine: &mut dyn SpeechEngine) -> bool {
+        let events = engine.drain();
+        let changed = !events.is_empty();
+        for ev in events {
+            match ev {
+                SpeechEvent::Partial(p) => self.partial = p,
+                SpeechEvent::Segment(s) => {
+                    self.partial.clear();
+                    self.segments.push(s);
+                }
+                SpeechEvent::Level(l) => self.level = l.clamp(0.0, 1.0),
+                SpeechEvent::Ended(r) => {
+                    self.ended = Some(r);
+                    self.level = 0.0;
+                    if self.phase == Phase::Listening {
+                        self.phase = Phase::Transcribing;
+                    }
+                }
+                SpeechEvent::Failed(e) => self.phase = Phase::Failed(e.to_string()),
+                // Started changes nothing on screen; later event kinds are ignored until used.
+                _ => {}
+            }
+        }
+        changed
+    }
+
+    /// True once the engine has delivered every segment.
+    pub fn has_ended(&self) -> bool {
+        self.ended.is_some()
+    }
+
+    /// Builds the transcript from what the engine returned and routes it on the library.
+    ///
+    /// # Errors
+    /// [`VoiceError::NoSpeech`] when no words came back; the phase becomes [`Phase::Failed`].
+    pub fn finish(
+        &mut self,
+        engine: &dyn SpeechEngine,
+        language: &str,
+        notes: &[NoteText],
+        ctx: &RouteContext,
+        embedder: Option<&dyn Embedder>,
+    ) -> Result<(), VoiceError> {
+        let out = EngineOutput::new(engine.kind(), language, std::mem::take(&mut self.segments));
+        match Transcript::from_engine(out) {
+            Ok(t) => {
+                self.suggestion = Some(suggest(&t, notes, ctx, embedder));
+                self.transcript = Some(t);
+                self.phase = Phase::Card;
+                Ok(())
+            }
+            Err(e) => {
+                self.phase = Phase::Failed(e.to_string());
+                Err(e)
+            }
+        }
+    }
+
+    /// Files the transcript into `src` at `spot`; the new text is in [`Session::filed`].
+    ///
+    /// # Errors
+    /// Anything [`file_voice_note`] refuses.
+    pub fn file(&mut self, src: &str, spot: Spot) -> Result<&Filed, VoiceError> {
+        let t = self.transcript.as_ref().ok_or(VoiceError::NoSpeech)?;
+        let filed = file_voice_note(src, t, spot)?;
+        self.phase = Phase::Filed;
+        Ok(self.filed.insert(filed))
+    }
+
+    /// Takes the filed words back out of `current`; the card comes back.
+    ///
+    /// # Errors
+    /// [`VoiceError::ChangedSince`] when the inserted words were edited.
+    pub fn undo(&mut self, current: &str) -> Result<String, VoiceError> {
+        let filed = self.filed.as_ref().ok_or(VoiceError::StaleSpot)?;
+        let text = take_back(current, filed)?;
+        self.filed = None;
+        self.phase = Phase::Card;
+        Ok(text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::meaning::NoteKey;
+    use delu_ports::MockSpeechEngine;
+
+    fn note() -> NoteText {
+        NoteText {
+            key: NoteKey::new("Housing/Rent control.md"),
+            title: "Rent control".into(),
+            aliases: Vec::new(),
+            tags: Vec::new(),
+            folder: "Housing".into(),
+            modified_ms: 0,
+            is_journal: false,
+            body: "# Rent control\n\nRent caps cut the supply of new housing.\n".into(),
+        }
+    }
+
+    fn run(engine: &mut MockSpeechEngine, s: &mut Session) {
+        s.begin(engine, &SpeechOptions::default()).expect("starts");
+        engine.advance(60_000);
+        s.pump(engine);
+        s.stop(engine);
+        engine.advance(1);
+        s.pump(engine);
+    }
+
+    #[test]
+    fn a_capture_goes_from_listening_to_card_to_filed_and_back() {
+        let mut engine =
+            MockSpeechEngine::speaking("rent caps also cut the supply of new homes", 3);
+        let mut s = Session::new();
+        run(&mut engine, &mut s);
+        assert!(s.has_ended());
+        let notes = [note()];
+        s.finish(&engine, "en", &notes, &RouteContext::default(), None)
+            .expect("words");
+        assert_eq!(*s.phase(), Phase::Card);
+        let said = s.transcript().expect("t").text().to_owned();
+        assert!(said.contains("rent caps"));
+        let src = notes[0].body.clone();
+        let spot =
+            crate::place::choose_spots(&src, &crate::place::KeywordRelevance::new(&said), false)
+                .into_iter()
+                .next()
+                .expect("a spot")
+                .spot;
+        let filed = s.file(&src, spot).expect("filed").clone();
+        assert!(filed.text.contains(&said));
+        assert_eq!(*s.phase(), Phase::Filed);
+        assert_eq!(s.undo(&filed.text).expect("undone"), src);
+        assert_eq!(*s.phase(), Phase::Card);
+    }
+
+    #[test]
+    fn silence_fails_with_a_reason_and_files_nothing() {
+        let mut engine = MockSpeechEngine::scripted(Vec::new());
+        let mut s = Session::new();
+        run(&mut engine, &mut s);
+        let r = s.finish(&engine, "en", &[], &RouteContext::default(), None);
+        assert_eq!(r, Err(VoiceError::NoSpeech));
+        assert!(matches!(s.phase(), Phase::Failed(_)));
+        assert!(s.file("x\n", Spot::EndOfNote).is_err());
+    }
+
+    #[test]
+    fn cancel_keeps_nothing() {
+        let mut engine = MockSpeechEngine::speaking("hello there", 2);
+        let mut s = Session::new();
+        s.begin(&mut engine, &SpeechOptions::default())
+            .expect("starts");
+        engine.advance(2_000);
+        s.pump(&mut engine);
+        s.cancel(&mut engine);
+        assert_eq!(*s.phase(), Phase::Idle);
+        assert!(s.transcript().is_none() && s.settled_text().is_empty());
+    }
+}

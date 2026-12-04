@@ -433,35 +433,60 @@ impl Editor {
             }
             return out;
         }
-        let menu_el = match self.menu.clone() {
-            Some(Menu::Ctx { pos, kind, sub }) => self.ctx_menu(pos, kind, sub, cx),
-            Some(Menu::OrderedNumber {
-                block,
-                pos,
-                edit,
-                depth,
-            }) => self.ordered_number_menu(block, pos, edit, depth, cx),
-            Some(Menu::Block { block, sub }) => self.block_menu(block, sub, cx),
-            Some(Menu::Link {
-                block,
-                range,
-                only_link,
-            }) => self.link_panel(block, range, only_link, window, cx),
-            Some(Menu::Equation { block, offset }) => {
-                self.equation_editor(block, offset, window, cx)
+        // a menu that just closed is built once more from what it was and fades out over `--dur-exit`
+        // (design/motion.md, "Slash menu and menus"); it takes no input on the way
+        let leaving =
+            crate::design::motion::presence("ed-menu", 0, self.menu.is_some(), window).leaving();
+        if self.menu.is_some() {
+            if self.menu_last != self.menu {
+                self.menu_last = self.menu.clone();
             }
-            Some(Menu::Lang { block, selected }) => self.lang_menu(block, selected, window, cx),
-            Some(Menu::Emoji { target, selected }) => {
-                self.emoji_picker(target, selected, window, cx)
-            }
-            Some(Menu::CoverEdit) => self.cover_menu(cx),
-            Some(Menu::CoverPick { upload }) => self.cover_panel(upload, window, cx),
-            Some(Menu::Button { block, offset }) => self.button_panel(block, offset, window, cx),
-            Some(Menu::Reminder { block, offset }) => {
-                self.reminder_popover(block, offset, window, cx)
-            }
-            _ => None,
+        } else if leaving.is_none() {
+            self.menu_last = None;
+        }
+        let ghost = leaving.and_then(|p| self.menu_last.clone().map(|m| (m, p)));
+        let shown = match &ghost {
+            Some((m, _)) => Some(m.clone()),
+            None => self.menu.clone(),
         };
+        if ghost.is_some() {
+            self.menu = shown.clone();
+        }
+        let menu_el =
+            crate::design::menu::while_leaving(ghost.as_ref().map(|g| g.1), || match shown {
+                Some(Menu::Ctx { pos, kind, sub }) => self.ctx_menu(pos, kind, sub, cx),
+                Some(Menu::OrderedNumber {
+                    block,
+                    pos,
+                    edit,
+                    depth,
+                }) => self.ordered_number_menu(block, pos, edit, depth, cx),
+                Some(Menu::Block { block, sub }) => self.block_menu(block, sub, cx),
+                Some(Menu::Link {
+                    block,
+                    range,
+                    only_link,
+                }) => self.link_panel(block, range, only_link, window, cx),
+                Some(Menu::Equation { block, offset }) => {
+                    self.equation_editor(block, offset, window, cx)
+                }
+                Some(Menu::Lang { block, selected }) => self.lang_menu(block, selected, window, cx),
+                Some(Menu::Emoji { target, selected }) => {
+                    self.emoji_picker(target, selected, window, cx)
+                }
+                Some(Menu::CoverEdit) => self.cover_menu(cx),
+                Some(Menu::CoverPick { upload }) => self.cover_panel(upload, window, cx),
+                Some(Menu::Button { block, offset }) => {
+                    self.button_panel(block, offset, window, cx)
+                }
+                Some(Menu::Reminder { block, offset }) => {
+                    self.reminder_popover(block, offset, window, cx)
+                }
+                _ => None,
+            });
+        if ghost.is_some() {
+            self.menu = None;
+        }
         out.extend(menu_el);
         // After the handle menu: 在下方添加's panel sits on top of it.
         out.extend(self.slash_menu(window, cx));

@@ -45,7 +45,8 @@ impl Shell {
         let Some(at) = self.check_at.get() else {
             return 0.;
         };
-        let t = at.elapsed().as_secs_f32() / crate::design::motion::BEAT.as_secs_f32();
+        let t = crate::design::motion::since(at).as_secs_f32()
+            / crate::design::motion::BEAT.as_secs_f32();
         if t >= 1. || !crate::design::motion::full() {
             self.check_at.set(None);
             return 0.;

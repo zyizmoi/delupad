@@ -308,6 +308,8 @@ pub fn load() {
         p.doc_family = look.doc_family.unwrap_or(d.doc_family);
         p.doc_size = look.doc_size.unwrap_or(d.doc_size);
     }
+    #[cfg(all(target_family = "wasm", feature = "dev-proxy"))]
+    crate::delu_settings::preselect_dev_proxy(&mut p.reader);
     apply(p);
 }
 
