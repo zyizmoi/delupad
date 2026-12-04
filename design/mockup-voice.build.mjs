@@ -521,7 +521,7 @@ const micTop = (s = 'rest', t = '0:42') => ({
   na: `<button class="btn vn-mic is-na" aria-label="No microphone" disabled>${ic('i-mic')} Speak</button>`,
 }[s]);
 const topbar = (o = {}) => `<header class="tb"><div class="crumb">${o.crumb || `Essays ${ic('i-chev-r')} <b>${NOTE}</b>`}</div>
-  <div class="tb-right">${o.reader === false ? '' : `<span class="reader-state">${ic('i-glasses')}<span>${o.reader || '<b>Delu</b> · read to ¶5 · 4 notes · 1 open point'}</span></span>
+  <div class="tb-right">${o.reader === false ? '' : `<span class="reader-state">${ic('i-delu')}<span>${o.reader || '<b>Delu</b> · read to ¶5 · 4 notes · 1 open point'}</span></span>
     <button class="btn btn--ghost">After each paragraph ${ic('i-chev-d')}</button>`}
     ${micTop(o.mic || 'rest', o.t)}${o.reader === false ? '' : `<button class="btn btn--hl">Check me ${kbd('⌘↵')}</button>`}
     <button class="btn btn--ghost btn--icon" aria-label="More">${ic('i-more')}</button></div></header>`;
@@ -575,7 +575,7 @@ const win = (id, theme, o = {}) => `<div class="win" id="${id}" data-theme="${th
 const SBAR = '<div class="sbar"><span>9:41</span><svg aria-hidden="true" class="i" viewBox="0 0 24 16"><use href="#i-battery"/></svg></div>';
 const dev = (id, kind, theme, app, cls = '') => `<div class="dev dev--${kind} ${cls}" id="${id}" data-theme="${theme}">${SBAR}<div class="app">${app}</div><span class="home"></span></div>`;
 const mbar = (title, end = '', back = true) => `<header class="mbar">${back ? `<span class="ib">${ic('i-chev-l')}</span>` : ''}<span class="ttl">${title}</span><span class="end">${end}</span></header>`;
-const noteBar = (n = 4) => mbar('Essays', `<span class="cnt">${ic('i-glasses')}${n}</span><span class="ib">${ic('i-more')}</span>`);
+const noteBar = (n = 4) => mbar('Essays', `<span class="cnt">${ic('i-delu')}${n}</span><span class="ib">${ic('i-more')}</span>`);
 const micDock = (s = 'rest') => ({
   rest: `<span class="round vn-mic" role="button" aria-label="Speak a note" data-go="listening">${ic('i-mic')}</span>`,
   press: `<span class="round vn-mic is-press" role="button">${ic('i-mic')}</span>`,
@@ -585,7 +585,7 @@ const micDock = (s = 'rest') => ({
   blocked: `<span class="round vn-mic is-blocked" role="button" aria-label="The microphone is blocked">${ic('i-mic-off')}</span>`,
   na: `<span class="round vn-mic is-na" role="button" aria-label="No microphone">${ic('i-mic')}</span>`,
 }[s]);
-const dock = (mic = 'rest', n = '4 notes') => `<div class="dock"><span class="round">${ic('i-search')}</span><span class="peek is-tight">${ic('i-glasses')}${n}<span class="kgs">${kg('assume')}${kg('contra')}</span></span>${micDock(mic)}<button class="btn btn--hl">Check me</button></div>`;
+const dock = (mic = 'rest', n = '4 notes') => `<div class="dock"><span class="round">${ic('i-search')}</span><span class="peek is-tight">${ic('i-delu')}${n}<span class="kgs">${kg('assume')}${kg('contra')}</span></span>${micDock(mic)}<button class="btn btn--hl">Check me</button></div>`;
 const prow = (cls, ct, gl = '') => `<div class="row ${cls}"><div class="hd"></div><div class="ct">${ct}</div><div class="mc">${gl ? `<div class="gl">${gl}</div>` : ''}</div></div>`;
 const P2S = 'Scrap the mandates and <span class="an k-assume">developers will build exactly as much parking as their tenants are willing to pay for.</span> They know their buildings better than a zoning table does, and they are the ones who lose money when they guess wrong.';
 // the note on a phone or tablet. o.voice as in essay(); o.from: 'top' (title first) or 'mid' (starts at the section the voice note lands in)
@@ -615,7 +615,7 @@ const micTab = (s = 'rest', t = '0:42') => ({
   blocked: `<button class="btn btn--icon vn-mic is-blocked">${ic('i-mic-off')}</button>`,
 }[s]);
 const tabTop = (o = {}) => `<header class="tb"><span class="ib">${ic('i-sidebar')}</span><div class="crumb"><b>${o.title || NOTE}</b></div>
-  <div class="tb-right">${o.reader === false ? '' : `<span class="reader-state">${ic('i-glasses')}<span>${o.reader || '4 notes · 1 open point'}</span></span><button class="btn btn--ghost">After each paragraph ${ic('i-chev-d')}</button>`}${micTab(o.mic || 'rest', o.t)}${o.reader === false ? '' : '<button class="btn btn--hl">Check me</button>'}<span class="ib">${ic('i-more')}</span></div></header>`;
+  <div class="tb-right">${o.reader === false ? '' : `<span class="reader-state">${ic('i-delu')}<span>${o.reader || '4 notes · 1 open point'}</span></span><button class="btn btn--ghost">After each paragraph ${ic('i-chev-d')}</button>`}${micTab(o.mic || 'rest', o.t)}${o.reader === false ? '' : '<button class="btn btn--hl">Check me</button>'}<span class="ib">${ic('i-more')}</span></div></header>`;
 const tabSt = (o = {}) => `<footer class="st"><span class="path">${o.path || 'Essays/stop-making-cities-build-parking.md'}</span><span class="saved">saved</span><span class="end"><span><span class="dot"></span>${o.reader || 'Delu reads when you finish a paragraph'}</span><span>${o.words || '266 words'}</span></span></footer>`;
 const tablet = (id, theme, o = {}) => dev(id, 'tp', theme, tabTop(o.top) + `<div class="vn-stage">${o.body ?? tdoc({ tp: true, ...(o.doc || {}) })}${o.over || ''}</div>` + tabSt(o.st), o.cls);
 
@@ -674,7 +674,7 @@ const acts = (primary, o = {}) => o.touch
 const titleBlock = (st = 'shown', o = {}) => { const taken = st === 'taken';
   const row = { none: '',
     wait: `<div class="vn-sugg is-wait"><span>thinking of a title</span></div>`,
-    shown: `<div class="vn-sugg" data-sugg>${ic('i-glasses')}<span><small>Delu suggests</small><span class="t">${SUGG}</span></span><button class="btn" data-act="use">Use it${o.touch ? '' : ' ' + kbd('A')}</button></div>`,
+    shown: `<div class="vn-sugg" data-sugg>${ic('i-delu')}<span><small>Delu suggests</small><span class="t">${SUGG}</span></span><button class="btn" data-act="use">Use it${o.touch ? '' : ' ' + kbd('A')}</button></div>`,
     taken: `<div class="vn-sugg is-taken"><span>Delu’s suggestion, taken by you · <u data-act="unuse">Undo</u></span></div>` }[st];
   return `<div class="vn-lbl">Title<span class="src">${taken ? '' : 'your first words'}</span></div><div class="vn-field" data-field><span>${taken ? SUGG : FIRST}</span></div>${row}
     <div class="vn-in"><span>in</span><button class="btn">Essays/ ${ic('i-chev-d')}</button></div>`; };
@@ -814,7 +814,7 @@ const setKeep = () => `<div class="grp"><div class="sec-label">Recordings and hi
   ${opt('Keep recordings', 'Recordings are saved in your notes folder, next to your notes. They sync like any file.', sw(false))}
   ${opt('Keep filed voice notes for', 'So you can see what you said or take one back out. With git sync, deleted files stay in your history.', seg(['1 day', '30 days', 'Forever'], 1))}</div>`;
 const setHead = '<div class="set-h"><h3>Voice</h3><p>Speak a note from anywhere. What you said goes in as you said it; Delu only suggests where.</p></div>';
-const setNav = (act = 'Voice') => `<nav class="sb" aria-label="Settings"><div class="sb-top"><span class="wc"><i></i><i></i><i></i></span>${ic('i-sidebar')}</div><div class="vault">${ic('i-chev-l')}<span style="margin-left:-2px">Settings</span></div><ul class="sb-list set-nav" style="padding:0 8px">${[['i-gear', 'General'], ['i-compose', 'Editor'], ['i-glasses', 'Delu'], ['i-mic', 'Voice'], ['i-graph', 'Connections'], ['i-folder', 'Library and sync'], ['i-kbd', 'Shortcuts']].map(([i, t]) => `<li class="sb-item${t === act ? ' is-active' : ''}">${ic(i)}<span class="t">${t}</span></li>`).join('')}</ul><div class="sb-foot"><span>delu pad 0.1.0</span></div></nav>`;
+const setNav = (act = 'Voice') => `<nav class="sb" aria-label="Settings"><div class="sb-top"><span class="wc"><i></i><i></i><i></i></span>${ic('i-sidebar')}</div><div class="vault">${ic('i-chev-l')}<span style="margin-left:-2px">Settings</span></div><ul class="sb-list set-nav" style="padding:0 8px">${[['i-gear', 'General'], ['i-compose', 'Editor'], ['i-delu', 'Delu'], ['i-mic', 'Voice'], ['i-graph', 'Connections'], ['i-folder', 'Library and sync'], ['i-kbd', 'Shortcuts']].map(([i, t]) => `<li class="sb-item${t === act ? ' is-active' : ''}">${ic(i)}<span class="t">${t}</span></li>`).join('')}</ul><div class="sb-foot"><span>delu pad 0.1.0</span></div></nav>`;
 
 // ---------- the block menu on a spoken paragraph ----------
 const provMenu = (style = '', o = {}) => `<div class="vn-menu" style="width:264px;${style}" role="menu"><div class="mh">Spoken 4 Dec 14.32 · ${o.where || 'on this Mac'}</div>
@@ -957,7 +957,7 @@ fig('card-unsure', 'Unsure: Delu does not guess', 'Nothing is selected and Put i
   D('desktop-card-unsure', 'light', { over: cardPop('unsure') }),
   Ph('phone-card-unsure', 'light', { doc: { from: 'mid' }, over: cardSheet('unsure') }),
 ]);
-fig('card-new', 'New topic, and the title Delu suggests', 'The title field starts with your first words and is what Create note writes if you do nothing. Under it Delu may suggest a title: sans, dashed outline, spectacles, exactly the mark of a proposed relation. Use it moves the suggestion into the field, where it becomes yours and can be edited; the row then says so and offers Undo. The body of the note is what you said, word for word.', [
+fig('card-new', 'New topic, and the title Delu suggests', 'The title field starts with your first words and is what Create note writes if you do nothing. Under it Delu may suggest a title: sans, dashed outline, Delu mark, exactly the mark of a proposed relation. Use it moves the suggestion into the field, where it becomes yours and can be edited; the row then says so and offers Undo. The body of the note is what you said, word for word.', [
   D('desktop-card-new', 'light', { over: cardPop('new') }),
   D('desktop-card-new-taken', 'light', { over: cardPop('new', { title: 'taken' }) }),
   Ph('phone-card-new', 'light', { doc: { from: 'mid' }, over: cardSheet('new') }),
@@ -974,7 +974,7 @@ fig('card-states', 'The card, other states', 'Words the speech engine was unsure
     ['unsure words · tap one to fix it', cardPop('sure', { text: lowText, extra: noteBox('i-mic', 'The dotted words are the speech engine’s guesses. Tap one to fix it.') })],
     ['edited by you · show what I said', cardPop('sure', { text: T.aShort.replace('So the real question is', 'The real question is'), edit: true, extra: `<div class="vn-said">edited · <u>Show what I said</u></div>` })],
     ['suggested on this device · AI off or offline', cardPop('sure', { text: T.aShort, local: true })],
-    ['another language', cardPop('unsure', { meta: '0:09 · on this mac' }).replace(T.c, 'Also die eigentliche Frage ist, wer zahlt, wenn die Stadt keine Parkplätze mehr verlangt.').replace('<div class="vn-acts">', noteBox('i-glasses', 'This sounded like another language. It’s saved as heard; Delu reads English only, so it won’t read this one.') + '<div class="vn-acts">')],
+    ['another language', cardPop('unsure', { meta: '0:09 · on this mac' }).replace(T.c, 'Also die eigentliche Frage ist, wer zahlt, wenn die Stadt keine Parkplätze mehr verlangt.').replace('<div class="vn-acts">', noteBox('i-delu', 'This sounded like another language. It’s saved as heard; Delu reads English only, so it won’t read this one.') + '<div class="vn-acts">')],
     ['the note changed while the card was open', cardPop('sure', { text: T.aShort, off: true, extra: noteBox('i-next', 'This note changed. Pick the spot again.', 'Pick the spot') })],
     ['web · the tab was hidden', cardPop('sure', { text: T.s1, meta: '0:19 · in this browser', extra: noteBox('i-pause', 'Stopped when the tab was hidden. What was heard is here.') })],
   ]),
