@@ -656,7 +656,14 @@ impl MarginView {
                     } else {
                         Anchor::BottomLeft
                     })
-                    .child(div().id("touch-sheet").occlude().child(inner)),
+                    // the sheet rises from the bottom edge by its own height, once per opening (design/motion.md, "Phone bottom sheet")
+                    .child(
+                        crate::design::motion::arrive(
+                            "touch-sheet-arrive",
+                            div().id("touch-sheet").occlude().child(inner),
+                        )
+                        .travel(crate::design::motion::Travel::OwnHeight),
+                    ),
             )
             .with_priority(5)
             .into_any_element();

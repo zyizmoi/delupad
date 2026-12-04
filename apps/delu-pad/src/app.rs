@@ -857,6 +857,7 @@ impl Workspace {
             // The system switched between light and dark (or the app's own look changed).
             cx.observe_window_appearance(window, |this, _, cx| {
                 if crate::settings::sync_dark(cx) {
+                    crate::delu_face::play(crate::delu_face::Moment::Blink, cx);
                     crate::settings::refresh_all(this, cx);
                 }
             }),
@@ -3824,15 +3825,7 @@ impl Workspace {
                     self.phone_top_bar(cx).into_any_element()
                 } else {
                     crate::regions::part(div().flex_none(), &self.parts.header, &self.focus)
-                        .child(self.delu_top_bar(
-                            f32::from(window.viewport_size().width)
-                                - if self.sidebar_open {
-                                    self.sidebar_w(window)
-                                } else {
-                                    0.
-                                },
-                            cx,
-                        ))
+                        .child(self.delu_top_bar(self.shell.check_hop(window), cx))
                         .into_any_element()
                 })
                 .children(self.render_history_banner(cx))
@@ -3848,7 +3841,12 @@ impl Workspace {
                                 .flex_1()
                                 .min_w_0()
                                 .h_full()
-                                .children(self.editor.clone())
+                                // a note that was just opened fades up from a third seen over 160 ms; it takes keys at once
+                                .children(self.editor.clone().map(|e| {
+                                    crate::design::motion::arrive(("note-arrive", e.entity_id()), e)
+                                        .over(crate::design::motion::SHORT)
+                                        .seen(0.35)
+                                }))
                                 .children(
                                     self.editor
                                         .is_none()
@@ -3878,7 +3876,12 @@ impl Workspace {
             View::Default => self.render_empty(cx),
             View::Folder => self.render_folder(window, cx),
             View::Trash => self.render_trash(cx),
-            View::Settings => self.render_settings(window, cx),
+            // the settings page fades in 16 px up (design/motion.md, "Settings")
+            View::Settings => {
+                crate::design::motion::arrive("settings-arrive", self.render_settings(window, cx))
+                    .from(0., crate::design::motion::SHIFT_L)
+                    .into_any_element()
+            }
             View::Graph => self.gx_view(window, cx),
         };
         let move_dlg = self.render_move_dialog(cx);
@@ -4371,6 +4374,8 @@ impl Workspace {
             .children(crumb_menu)
             .children(mobile_layer)
             .children(toast)
+            // the theme blink (design/motion.md): a flat veil for 240 ms after a theme change, then nothing
+            .children(crate::design::motion::veil(window))
             .children(crate::devtools::frame_probe())
     }
 }

@@ -98,10 +98,13 @@ impl Workspace {
     ) {
         let from = me.filter(|m| card.left.as_str() == *m || card.right.as_str() == *m);
         let toast = match self.graph_confirm(&card.edge, from, window, cx) {
-            Ok(done) => UndoToast {
-                text: done.toast(),
-                edge: Some(done.edge.clone()),
-            },
+            Ok(done) => {
+                crate::delu_face::play(crate::delu_face::Moment::Wiggle, cx);
+                UndoToast {
+                    text: done.toast(),
+                    edge: Some(done.edge.clone()),
+                }
+            }
             Err(e) => UndoToast {
                 text: e.to_string(),
                 edge: None,

@@ -31,6 +31,10 @@ const OVER_R: f32 = 28.;
 const NOTE_LH: f32 = 19.17;
 /// Height of the kind row; its middle sits on the middle of the underlined line.
 const HEAD: f32 = 20.;
+/// A note this young (ms) is arriving: it gets its entrance. Older notes, such as every note of a
+/// file that was just opened, are simply there.
+const FRESH_MS: i64 = 2_000;
+
 /// What the open card adds above its first row: border 1 and padding 12.
 const LIFT: f32 = 11.5;
 /// Left of the card column when the margin is a panel over a narrow window.
@@ -275,6 +279,22 @@ impl Render for MarginView {
                         cx,
                     )
                     .into_any_element()
+                };
+                // design/motion.md, "Margin cards": an opening card rises 4 px into place (its words were on
+                // screen, so they start half seen); a note that just arrived comes 4 px out of the margin's
+                // edge, a beat after its underline starts. Neighbours never animate.
+                let body = if open && !dismissed && !c.is_own() {
+                    crate::design::motion::arrive(format!("mn-open-{}", c.id), body)
+                        .from(0., crate::design::motion::SHIFT_S)
+                        .seen(0.5)
+                        .into_any_element()
+                } else if !c.is_own() && !dismissed && (0..FRESH_MS).contains(&(now - c.at)) {
+                    crate::design::motion::arrive(format!("mn-new-{}", c.id), body)
+                        .from(crate::design::motion::SHIFT_S, 0.)
+                        .after(std::time::Duration::from_millis(80))
+                        .into_any_element()
+                } else {
+                    body
                 };
                 div()
                     .absolute()

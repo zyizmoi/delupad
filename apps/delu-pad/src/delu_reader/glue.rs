@@ -221,7 +221,22 @@ impl Workspace {
             return;
         }
         self.reader.calm = on;
+        self.reader_rest_delu(cx);
         self.reader_refresh(cx);
+    }
+
+    /// Delu naps while the writer focuses or a gate holds the reader, and wakes after (design/motion.md
+    /// section 5). A window that lost focus changes nothing: nobody is looking.
+    fn reader_rest_delu(&self, cx: &mut Context<Self>) {
+        if self.reader.held == "window not focused" {
+            return;
+        }
+        let nap = self.reader.calm
+            || matches!(
+                self.reader.held,
+                "low-power mode" | "on battery" | "daily limit reached"
+            );
+        crate::delu_face::rest_state(nap, cx);
     }
 
     /// Alt+] / Alt+[: selects the next or previous AI note in reading order and scrolls it into view.
@@ -673,6 +688,7 @@ impl Workspace {
         };
         if self.reader.held != held {
             self.reader.held = held;
+            self.reader_rest_delu(cx);
             cx.notify();
         }
         let mut ticked = false;
@@ -838,6 +854,9 @@ impl Workspace {
         let Some(path) = self.reader.path.clone() else {
             return;
         };
+        // the press is answered on this frame: the pear button and Delu hop (design/motion.md, "Check me")
+        self.shell.check_at.set(Some(web_time::Instant::now()));
+        crate::delu_face::play(crate::delu_face::Moment::Hop, cx);
         // A vault a newer Delu Pad changed: read it, write nothing; the status line says why.
         if self.reader.read_only {
             cx.notify();
@@ -920,6 +939,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.reader.status = Status::Idle;
+        let notes_before = self.reader.cards.len();
         self.reader_log_call(task, model, ms, &result);
         // Whatever the run cost counts toward today's cap, even when its notes are discarded.
         let spent = match (&result, self.reader.mock) {
@@ -947,6 +967,10 @@ impl Workspace {
             );
         }
         self.reader_refresh(cx);
+        // a read that landed a note: Delu peeks at the margin, once
+        if self.reader.cards.len() > notes_before {
+            crate::delu_face::play(crate::delu_face::Moment::Peek, cx);
+        }
         self.reader_evaluate(cx);
     }
 
@@ -966,6 +990,14 @@ impl Workspace {
             self.reader.error = Some(e.to_string());
             return;
         }
+        crate::delu_face::play(
+            match action {
+                Action::Accept => crate::delu_face::Moment::Nod,
+                Action::Dismiss => crate::delu_face::Moment::Sheepish,
+                Action::Pin => crate::delu_face::Moment::Flick,
+            },
+            cx,
+        );
         if action == Action::Dismiss {
             self.reader.undo.push((
                 id.to_owned(),
@@ -1018,6 +1050,7 @@ impl Workspace {
     ) {
         self.reader.selected = Some(id.to_owned());
         self.reader.replying = Some(id.to_owned());
+        crate::delu_face::play(crate::delu_face::Moment::Perk, cx);
         self.reader
             .reply_field
             .update(cx, |f, cx| f.set_text("", cx));
@@ -1344,6 +1377,7 @@ impl Workspace {
             .map(|a| Hl {
                 id: a.id.to_string(),
                 quote: a.anchor.exact.clone(),
+                at: a.created_at,
             })
             .collect();
         let shown = |a: &delu_annot::Annotation| {
@@ -1492,7 +1526,7 @@ impl Workspace {
                 range: r.clone(),
                 kind: Kind::Highlight,
                 quote: h.quote.clone(),
-                at: 0,
+                at: h.at,
             });
         }
         let selected = self.reader.selected.clone();

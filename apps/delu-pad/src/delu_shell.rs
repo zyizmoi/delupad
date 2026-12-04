@@ -24,6 +24,8 @@ pub(crate) struct Shell {
     /// The cadence dropdown is open, and where its button is.
     cadence_open: bool,
     cadence_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    /// When "Check me" was last pressed: the pear button hops from then (design/motion.md).
+    pub(crate) check_at: std::cell::Cell<Option<web_time::Instant>>,
 }
 
 impl Shell {
@@ -35,6 +37,22 @@ impl Shell {
     /// Notes that link to the open one: (id, title).
     pub(crate) fn linked_notes(&self) -> &[(String, String)] {
         &self.linked
+    }
+
+    /// How far down the pear button sits right now, px: it goes down 1, hops and lands after a
+    /// press, and is 0 at rest. Asks for frames only while it moves.
+    pub(crate) fn check_hop(&self, window: &mut Window) -> f32 {
+        let Some(at) = self.check_at.get() else {
+            return 0.;
+        };
+        let t = at.elapsed().as_secs_f32() / crate::design::motion::BEAT.as_secs_f32();
+        if t >= 1. || !crate::design::motion::full() {
+            self.check_at.set(None);
+            return 0.;
+        }
+        window.request_animation_frame();
+        // a third of Delu's hop: the button answers, it does not jump about
+        crate::delu_face::pose(crate::delu_face::Moment::Hop, t, false).dy / 3.
     }
 }
 
@@ -484,11 +502,7 @@ impl Workspace {
             .rounded(px(6.))
             .cursor_default()
             .hover(|s| s.bg(c(Token::Paper3).opacity(0.6)))
-            .child(
-                img("branding/delu-pad-symbol-small.svg")
-                    .size(px(22.))
-                    .flex_none(),
-            )
+            .child(crate::delu_face::face(22., window))
             .child(
                 div()
                     .flex_1()
@@ -879,7 +893,8 @@ impl Workspace {
     }
 
     /// The top bar of the mockup: crumb on the left; the reader's state, cadence, Check me and "more" on the right.
-    pub(crate) fn delu_top_bar(&self, _pane_w: f32, cx: &mut Context<Self>) -> impl IntoElement {
+    /// `check_dy`: how far down the pear button sits on this frame (`Shell::check_hop`; 0 at rest).
+    pub(crate) fn delu_top_bar(&self, check_dy: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let title = self
             .editor
             .as_ref()
@@ -1092,6 +1107,8 @@ impl Workspace {
                     div()
                         .id("reader-check")
                         .no_drag()
+                        .relative()
+                        .top(px(check_dy))
                         .h(px(bh))
                         .px(px(if touch { 14. } else { 10. }))
                         .flex()
