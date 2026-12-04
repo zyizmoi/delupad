@@ -10,12 +10,20 @@
 //! 4. With `--web`: the app's wasm built as the release web build is (web profile, no dev-proxy
 //!    feature) contains none of them, and the same wasm built with dev-proxy (the FAST build)
 //!    contains them. Slow: two wasm builds of the app.
+//! 5. `--no-build` skips steps 1 and 2 and only scans the files given (the release DAGs run it on the
+//!    packaged artifacts: dist/delu-web, the APK, the .app binary). `--debug-api` also fails on the web
+//!    page's `window.__delu` debug API (audit F3: it is still in the web build, so no DAG passes this yet).
 
 use crate::util::{self, Report, cargo};
 use anyhow::{Context, Result};
 use std::path::Path;
 
 const NEEDLES: &[&str] = &["delu-pad-dev", "find-generic-password"];
+/// The Linux reader's tool name. It is compiled in on Linux only, so a macOS debug build cannot prove it
+/// is there; it must still be absent from every release artifact and from the release delu-native rlib.
+const LINUX_NEEDLES: &[&str] = &["secret-tool"];
+/// The web page's debug API (apps/delu-pad/src/delu_reader/debug.rs). Checked only with `--debug-api`.
+const DEBUG_API_NEEDLES: &[&str] = &["__delu"];
 /// The web build's "via dev proxy" providers: their label and the proxy's address.
 const PROXY_NEEDLES: &[&str] = &["dev proxy", "127.0.0.1:8830", "scripts/dev-proxy"];
 
@@ -27,6 +35,8 @@ fn has(file: &Path, needle: &str) -> Result<bool> {
 /// Entry point.
 pub fn run(args: &[String]) -> Result<()> {
     let web = args.iter().any(|a| a == "--web");
+    let no_build = args.iter().any(|a| a == "--no-build");
+    let debug_api = args.iter().any(|a| a == "--debug-api");
     let mut report = Report::new("guard no-dev-keys");
     let meta = util::output(cargo().args(["metadata", "--format-version", "1", "--no-deps"]))?;
     let meta: serde_json::Value = serde_json::from_str(&meta)?;
@@ -36,35 +46,43 @@ pub fn run(args: &[String]) -> Result<()> {
             .context("no target_directory")?,
     );
 
-    println!("== debug build with dev-keys (the reader must be there)");
-    util::run(cargo().args(["build", "-q", "-p", "delu-native", "--features", "dev-keys"]))?;
-    let dbg = target.join("debug/libdelu_native.rlib");
-    for n in NEEDLES {
-        if !has(&dbg, n)? {
-            report.bad(format!(
-                "the debug build does not contain '{n}', so this check proves nothing"
-            ));
+    if !no_build {
+        println!("== debug build with dev-keys (the reader must be there)");
+        util::run(cargo().args(["build", "-q", "-p", "delu-native", "--features", "dev-keys"]))?;
+        let dbg = target.join("debug/libdelu_native.rlib");
+        for n in NEEDLES {
+            if !has(&dbg, n)? {
+                report.bad(format!(
+                    "the debug build does not contain '{n}', so this check proves nothing"
+                ));
+            }
         }
-    }
-    println!("== release build with dev-keys (the reader must be gone)");
-    util::run(cargo().args([
-        "build",
-        "-q",
-        "-p",
-        "delu-native",
-        "--features",
-        "dev-keys",
-        "--release",
-    ]))?;
-    let rel = target.join("release/libdelu_native.rlib");
-    for n in NEEDLES {
-        if has(&rel, n)? {
-            report.bad(format!("the release build contains '{n}'"));
+        println!("== release build with dev-keys (the reader must be gone)");
+        util::run(cargo().args([
+            "build",
+            "-q",
+            "-p",
+            "delu-native",
+            "--features",
+            "dev-keys",
+            "--release",
+        ]))?;
+        let rel = target.join("release/libdelu_native.rlib");
+        for n in NEEDLES.iter().chain(LINUX_NEEDLES) {
+            if has(&rel, n)? {
+                report.bad(format!("the release build contains '{n}'"));
+            }
         }
     }
     for bin in args.iter().filter(|a| !a.starts_with("--")) {
         println!("== {bin}");
-        for n in NEEDLES.iter().chain(PROXY_NEEDLES) {
+        let api = if debug_api { DEBUG_API_NEEDLES } else { &[] };
+        for n in NEEDLES
+            .iter()
+            .chain(LINUX_NEEDLES)
+            .chain(PROXY_NEEDLES)
+            .chain(api)
+        {
             if has(Path::new(bin), n)? {
                 report.bad(format!("{bin} contains '{n}'"));
             }
@@ -112,7 +130,7 @@ pub fn run(args: &[String]) -> Result<()> {
             "delu-pad",
         ]))?;
         let rel_wasm = target.join("wasm32-unknown-unknown/web/delu-pad.wasm");
-        for n in NEEDLES.iter().chain(PROXY_NEEDLES) {
+        for n in NEEDLES.iter().chain(LINUX_NEEDLES).chain(PROXY_NEEDLES) {
             if has(&rel_wasm, n)? {
                 report.bad(format!("the release web wasm contains '{n}'"));
             }

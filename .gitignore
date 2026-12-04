@@ -8,6 +8,19 @@ target/
 .wrangler/
 /archive/
 
+# Secrets: keys belong in the OS keychain, never in the tree (cargo xtask guard secrets)
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+*.key
+*.keystore
+*.jks
+*.p8
+*.mobileprovision
+
 # Editors, OS, tools
 .DS_Store
 *.swp
