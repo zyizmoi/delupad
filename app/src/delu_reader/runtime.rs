@@ -94,7 +94,11 @@ impl Spend {
     }
 
     fn dearest_today(&self, day: u64) -> MicroUsd {
-        if self.run_day == day { self.dearest } else { MicroUsd(0) }
+        if self.run_day == day {
+            self.dearest
+        } else {
+            MicroUsd(0)
+        }
     }
 
     /// Spent today.
@@ -115,17 +119,31 @@ impl Spend {
 
     /// Runs and token totals today (zero when nothing ran today).
     pub(crate) fn today(&self, now_ms: u64) -> (u32, Usage) {
-        if self.run_day == self.day(now_ms) { (self.runs, self.usage) } else { (0, Usage::default()) }
+        if self.run_day == self.day(now_ms) {
+            (self.runs, self.usage)
+        } else {
+            (0, Usage::default())
+        }
     }
 
     /// "4 runs today \u{b7} $0.0021 of $1.00 \u{b7} cache hit 82%".
     pub(crate) fn summary(&self, now_ms: u64) -> String {
         let (runs, usage) = self.today(now_ms);
         let cap = self.cap();
-        let capped = format!("{:.2}", f64::from(u32::try_from(cap.0 / 10_000).unwrap_or(u32::MAX)) / 100.0);
-        let mut s = format!("{runs} run{} today \u{b7} {} of ${capped}", if runs == 1 { "" } else { "s" }, self.spent(now_ms));
+        let capped = format!(
+            "{:.2}",
+            f64::from(u32::try_from(cap.0 / 10_000).unwrap_or(u32::MAX)) / 100.0
+        );
+        let mut s = format!(
+            "{runs} run{} today \u{b7} {} of ${capped}",
+            if runs == 1 { "" } else { "s" },
+            self.spent(now_ms)
+        );
         if usage.cache_read + usage.cache_write + usage.input > 0 && usage.cache_read > 0 {
-            s.push_str(&format!(" \u{b7} cache hit {:.0}%", usage.hit_rate() * 100.0));
+            s.push_str(&format!(
+                " \u{b7} cache hit {:.0}%",
+                usage.hit_rate() * 100.0
+            ));
         }
         s
     }
@@ -149,7 +167,11 @@ pub(crate) struct Sensed {
 impl Sensed {
     /// The engine's view. Unknown power state counts as allowed (plugged in, not low power).
     pub(crate) fn env_state(self) -> EnvState {
-        EnvState { focused: self.focused, on_battery: self.on_battery.unwrap_or(false), low_power: self.low_power.unwrap_or(false) }
+        EnvState {
+            focused: self.focused,
+            on_battery: self.on_battery.unwrap_or(false),
+            low_power: self.low_power.unwrap_or(false),
+        }
     }
 
     /// True when the power gates (battery, low power) are what is holding automatic runs back.
@@ -165,7 +187,11 @@ mod tests {
     const T0: u64 = 1_800_000_000_000;
 
     fn run(input: u32, output: u32) -> Usage {
-        Usage { input, output, ..Usage::default() }
+        Usage {
+            input,
+            output,
+            ..Usage::default()
+        }
     }
 
     #[test]
@@ -180,7 +206,10 @@ mod tests {
     fn cost_comes_from_the_price_table() {
         let mut s = Spend::new(100, 0);
         // 1 000 000 input tokens of Haiku 5.5 is $0.10
-        assert_eq!(s.record(T0, "claude-haiku-5-5", &run(1_000_000, 0)), MicroUsd(100_000));
+        assert_eq!(
+            s.record(T0, "claude-haiku-5-5", &run(1_000_000, 0)),
+            MicroUsd(100_000)
+        );
         assert_eq!(s.spent(T0), MicroUsd(100_000));
         assert!(s.allows_auto(T0));
     }
@@ -195,7 +224,11 @@ mod tests {
     #[test]
     fn a_reported_cost_wins() {
         let mut s = Spend::new(100, 0);
-        let u = Usage { input: 1_000_000, reported_cost: Some(MicroUsd(5)), ..Usage::default() };
+        let u = Usage {
+            input: 1_000_000,
+            reported_cost: Some(MicroUsd(5)),
+            ..Usage::default()
+        };
         assert_eq!(s.record(T0, "claude-haiku-5-5", &u), MicroUsd(5));
     }
 
@@ -205,7 +238,10 @@ mod tests {
         let mut s = Spend::new(20, 0);
         let u = run(1_000_000, 0);
         s.record(T0, "claude-haiku-5-5", &u);
-        assert!(s.allows_auto(T0), "10 of 20 cents spent and the next run is expected to cost 10");
+        assert!(
+            s.allows_auto(T0),
+            "10 of 20 cents spent and the next run is expected to cost 10"
+        );
         s.record(T0 + 1, "claude-haiku-5-5", &u);
         assert!(!s.allows_auto(T0 + 2), "the cap is reached");
         assert!(s.allows_auto(T0 + DAY_MS), "tomorrow starts empty");
@@ -240,7 +276,16 @@ mod tests {
     #[test]
     fn the_summary_names_runs_cost_cap_and_cache() {
         let mut s = Spend::new(100, 0);
-        s.record(T0, "claude-haiku-5-5", &Usage { input: 200, cache_read: 800, output: 100, ..Usage::default() });
+        s.record(
+            T0,
+            "claude-haiku-5-5",
+            &Usage {
+                input: 200,
+                cache_read: 800,
+                output: 100,
+                ..Usage::default()
+            },
+        );
         let t = s.summary(T0);
         assert!(t.starts_with("1 run today"), "{t}");
         assert!(t.contains("of $1.00") && t.contains("cache hit 80%"), "{t}");
@@ -248,12 +293,33 @@ mod tests {
 
     #[test]
     fn unknown_power_state_counts_as_allowed() {
-        let s = Sensed { focused: true, on_battery: None, low_power: None };
-        assert_eq!(s.env_state(), EnvState { focused: true, on_battery: false, low_power: false });
+        let s = Sensed {
+            focused: true,
+            on_battery: None,
+            low_power: None,
+        };
+        assert_eq!(
+            s.env_state(),
+            EnvState {
+                focused: true,
+                on_battery: false,
+                low_power: false
+            }
+        );
         assert!(!s.power_blocked(true));
-        let b = Sensed { focused: true, on_battery: Some(true), low_power: Some(false) };
+        let b = Sensed {
+            focused: true,
+            on_battery: Some(true),
+            low_power: Some(false),
+        };
         assert!(b.power_blocked(true) && !b.power_blocked(false));
         assert!(b.env_state().on_battery);
-        assert!(Sensed { low_power: Some(true), ..b }.power_blocked(false));
+        assert!(
+            Sensed {
+                low_power: Some(true),
+                ..b
+            }
+            .power_blocked(false)
+        );
     }
 }

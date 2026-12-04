@@ -90,6 +90,8 @@ delu-git = { path = "../crates/delu-git" }
 delu-native = { path = "../crates/delu-native" }
 delu-js-host = { path = "../crates/delu-js-host" }
 starship-battery = { version = "0.12", default-features = false }
+# Runs the ChatGPT sign-in's token request (reqwest needs a tokio runtime).
+tokio = { version = "1", default-features = false, features = ["rt"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 gpui_platform = { path = "vendor/zed/crates/gpui_platform", default-features = false }
