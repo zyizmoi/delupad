@@ -7,6 +7,6 @@ When the proofing basket changes, the hydration level hides the dough temperatur
 
 Notice how the hydration level raises even a small crumb structure. The rye flour is only as good as the dough temperature behind it.
 
-Why does the hydration level keep shaping the steam tray at all?
+How would a sceptic explain levain without ever mentioning bulk fermentation?
 
 See [[Sourdough starter and rye flour]].

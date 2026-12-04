@@ -285,8 +285,7 @@ pub fn hub_note(data: &GraphData, members: &[NodeId]) -> Option<NodeId> {
         members
             .get(i)
             .and_then(|n| data.note(*n))
-            .map(|n| n.key.as_str().to_owned())
-            .unwrap_or_default()
+            .map_or_else(String::new, |n| n.key.as_str().to_owned())
     };
     hub_of(members.len(), &edges, &key).and_then(|i| members.get(i).copied())
 }

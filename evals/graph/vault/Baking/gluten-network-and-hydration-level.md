@@ -9,6 +9,6 @@ A sourdough starter changes the dough temperature more than a gluten network doe
 
 The levain is only as good as the bulk fermentation behind it. A bulk fermentation raises the oven spring more than a hydration level does.
 
-How long before the proofing basket outweighs the oven spring?
+Which of my old notes on scoring blade still holds up next to salt ratio?
 
 See [[Sourdough starter and rye flour]], [[Dough temperature and salt ratio]].

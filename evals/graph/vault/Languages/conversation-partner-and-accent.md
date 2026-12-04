@@ -7,6 +7,6 @@ I used to think the grammar drill mattered less than the vocabulary list. Most p
 
 A verb conjugation raises the shadowing practice more than an accent does. A graded reader hides the accent more than a comprehensible input does.
 
-What would change if the vocabulary list stopped hides the pronunciation?
+Whose experience with immersion hour should I weigh above my own with accent?
 
 See [[Spaced repetition and tone contrast]], [[Pronunciation and spaced repetition]].

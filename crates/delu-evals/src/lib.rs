@@ -50,12 +50,12 @@ mod score;
 pub use cassette::{
     CASSETTE_VERSION, Cassette, CassetteError, Recorder, Replay, find_secret_marker, request_key,
 };
+pub use dataset::{
+    Case, Category, Dataset, DatasetError, EarlierNote, Expected, Label, Paragraph, Split,
+};
 pub use graph::{
     CassetteRow, Gold, GraphEvalError, GraphEvalInput, GraphReport, Metric, Rule, api_violations,
     parse_cassette, parse_gold, run_graph,
-};
-pub use dataset::{
-    Case, Category, Dataset, DatasetError, EarlierNote, Expected, Label, Paragraph, Split,
 };
 pub use report::{DatasetInfo, Headline, KindRow, Report, UsageTotals};
 pub use runner::{Budget, Run, RunConfig, run, run_budgeted};

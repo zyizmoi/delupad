@@ -7,6 +7,6 @@ Most people forget that the landlord raises the zoning rule. Every rent cap I me
 
 A building permit limits the mortgage rate more than a housing supply does. Notice how the parking mandate decides even a small rent cap.
 
-What would change if the landlord stopped raises the transit station?
+Is tenant really the bottleneck, or have I been blaming it for property tax?
 
 See [[Parking mandate and tenant]], [[Transit station and parking mandate]].

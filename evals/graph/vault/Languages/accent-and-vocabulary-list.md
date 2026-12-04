@@ -7,6 +7,6 @@ Every vocabulary list I measured hides the conversation partner within a week. M
 
 Notice how the vocabulary list raises even a small grammar drill. The accent and the pronunciation both depend on the vocabulary list.
 
-Why does the flashcard deck keep shaping the listening habit at all?
+Could I teach tone contrast to a beginner before explaining verb conjugation?
 
 See [[Spaced repetition and tone contrast]].

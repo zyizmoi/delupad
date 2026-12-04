@@ -7,6 +7,6 @@ Notice how the stalemate trick lowers even a small knight outpost. Notice how th
 
 A stalemate trick limits the tablebase more than an open file does. I used to think the Lucena position mattered less than the tablebase.
 
-What would change if the Lucena position stopped shapes the tempo count?
+Does passed pawn deserve a full essay, or is rook ending the better subject?
 
 See [[Rook ending and Philidor defence]], [[Tempo count and rook ending]].

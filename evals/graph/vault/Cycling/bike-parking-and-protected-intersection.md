@@ -9,6 +9,6 @@ The shared path is only as good as the e-bike battery behind it. A drivetrain lo
 
 Most people forget that the traffic signal hides the shared path. A speed limit decides the e-bike battery more than a bike parking does.
 
-How long before the door zone outweighs the cargo bike?
+Is the usual advice on speed limit really about shared path in disguise?
 
 See [[Bike lane and traffic signal]], [[Chain lubricant and drivetrain]].

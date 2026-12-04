@@ -582,12 +582,11 @@ impl SimilarityIndex {
     pub fn neighbours(&self, node: NodeId) -> Vec<(NodeId, f32)> {
         self.row(node)
             .and_then(|i| self.knn.get(i))
-            .map(|l| {
+            .map_or_else(Vec::new, |l| {
                 l.iter()
                     .filter_map(|(j, c)| Some((*self.nodes.get(*j as usize)?, *c)))
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     /// The best matching blocks of two notes: the "why" behind a similar edge.

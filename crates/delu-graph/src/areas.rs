@@ -215,8 +215,7 @@ pub fn detect_areas(data: &GraphData, texts: &dyn NoteTexts, cfg: &AreaConfig) -
         notes
             .get(i)
             .and_then(|n| data.note(*n))
-            .map(|n| n.key.as_str().to_owned())
-            .unwrap_or_default()
+            .map_or_else(String::new, |n| n.key.as_str().to_owned())
     };
     let mut classes = Vec::with_capacity(kept.len());
     let mut hubs = Vec::with_capacity(kept.len());

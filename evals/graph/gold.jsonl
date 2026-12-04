@@ -24,22 +24,16 @@
 {"kind":"same_question","a":"Languages/comprehensible-input-and-immersion-hour.md","b":"Languages/tone-contrast-and-verb-conjugation.md"}
 {"kind":"tension","a":"Housing/eviction-notice-and-lot-size.md","b":"Housing/rent-cap-and-apartment-block.md","quote_a":"The parking mandate clearly raises the lot size.","quote_b":"The parking mandate does not raise the lot size at all."}
 {"kind":"relation","type":"pulls_against","a":"Housing/eviction-notice-and-lot-size.md","b":"Housing/rent-cap-and-apartment-block.md"}
-{"kind":"relation","type":"same_question","a":"Housing/zoning-rule-and-building-permit.md","b":"Housing/tenant-and-property-tax.md"}
 {"kind":"tension","a":"Baking/steam-tray-and-oven-spring.md","b":"Baking/hydration-level-and-proofing-basket.md","quote_a":"The sourdough starter clearly raises the oven spring.","quote_b":"The sourdough starter does not raise the oven spring at all."}
 {"kind":"relation","type":"pulls_against","a":"Baking/steam-tray-and-oven-spring.md","b":"Baking/hydration-level-and-proofing-basket.md"}
-{"kind":"relation","type":"same_question","a":"Baking/bulk-fermentation-and-scoring-blade.md","b":"Baking/rye-flour-and-gluten-network.md"}
 {"kind":"tension","a":"Chess/stalemate-trick-and-passed-pawn.md","b":"Chess/king-opposition-and-zugzwang.md","quote_a":"The rook ending clearly raises the passed pawn.","quote_b":"The rook ending does not raise the passed pawn at all."}
 {"kind":"relation","type":"pulls_against","a":"Chess/stalemate-trick-and-passed-pawn.md","b":"Chess/king-opposition-and-zugzwang.md"}
-{"kind":"relation","type":"same_question","a":"Chess/pawn-majority-and-bishop-pair.md","b":"Chess/philidor-defence-and-fortress-draw.md"}
 {"kind":"tension","a":"Sleep/adenosine-and-rem-cycle.md","b":"Sleep/melatonin-and-blue-light.md","quote_a":"The circadian rhythm clearly raises the REM cycle.","quote_b":"The circadian rhythm does not raise the REM cycle at all."}
 {"kind":"relation","type":"pulls_against","a":"Sleep/adenosine-and-rem-cycle.md","b":"Sleep/melatonin-and-blue-light.md"}
-{"kind":"relation","type":"same_question","a":"Sleep/sleep-debt-and-bedroom-temperature.md","b":"Sleep/caffeine-half-life-and-wake-time.md"}
 {"kind":"tension","a":"Cycling/shared-path-and-cargo-bike.md","b":"Cycling/protected-intersection-and-door-zone.md","quote_a":"The bike lane clearly raises the cargo bike.","quote_b":"The bike lane does not raise the cargo bike at all."}
 {"kind":"relation","type":"pulls_against","a":"Cycling/shared-path-and-cargo-bike.md","b":"Cycling/protected-intersection-and-door-zone.md"}
-{"kind":"relation","type":"same_question","a":"Cycling/helmet-law-and-e-bike-battery.md","b":"Cycling/traffic-signal-and-bike-parking.md"}
 {"kind":"tension","a":"Languages/listening-habit-and-grammar-drill.md","b":"Languages/flashcard-deck-and-shadowing-practice.md","quote_a":"The spaced repetition clearly raises the grammar drill.","quote_b":"The spaced repetition does not raise the grammar drill at all."}
 {"kind":"relation","type":"pulls_against","a":"Languages/listening-habit-and-grammar-drill.md","b":"Languages/flashcard-deck-and-shadowing-practice.md"}
-{"kind":"relation","type":"same_question","a":"Languages/comprehensible-input-and-immersion-hour.md","b":"Languages/tone-contrast-and-verb-conjugation.md"}
 {"kind":"relation","type":"supports","a":"Housing/lot-size-and-density-bonus.md","b":"Housing/apartment-block-and-housing-supply.md"}
 {"kind":"relation","type":"supports","a":"Housing/rent-cap-and-apartment-block.md","b":"Housing/eviction-notice-and-lot-size.md"}
 {"kind":"relation","type":"supports","a":"Housing/building-permit-and-eviction-notice.md","b":"Housing/property-tax-and-rent-cap.md"}

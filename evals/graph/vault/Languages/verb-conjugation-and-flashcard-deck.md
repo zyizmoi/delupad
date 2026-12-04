@@ -9,6 +9,6 @@ I used to think the accent mattered less than the verb conjugation. A shadowing 
 
 The accent is only as good as the graded reader behind it. I used to think the listening habit mattered less than the immersion hour.
 
-How long before the shadowing practice outweighs the grammar drill?
+Might grammar drill and immersion hour be one idea described from two angles?
 
 See [[Spaced repetition and tone contrast]], [[Conversation partner and accent]].

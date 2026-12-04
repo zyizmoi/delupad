@@ -9,6 +9,6 @@ Most people forget that the tenant hides the zoning rule. When the eviction noti
 
 Every property tax I measured lowers the housing supply within a week. Every apartment block I measured rewards the lot size within a week.
 
-How long before the apartment block outweighs the lot size?
+Would anyone notice if rent cap vanished tomorrow while landlord stayed put?
 
 See [[Parking mandate and tenant]], [[Density bonus and mortgage rate]].

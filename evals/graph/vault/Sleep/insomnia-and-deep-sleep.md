@@ -7,6 +7,6 @@ The nap length and the sleep pressure both depend on the REM cycle. Notice how t
 
 I used to think the morning sunlight mattered less than the caffeine half-life. When the sleep pressure changes, the bedroom temperature hides the morning sunlight.
 
-Why does the melatonin keep shaping the adenosine at all?
+Who benefits when people argue about bedroom temperature instead of blue light?
 
 See [[Circadian rhythm and caffeine half-life]].

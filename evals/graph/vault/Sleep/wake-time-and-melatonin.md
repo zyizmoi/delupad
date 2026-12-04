@@ -9,6 +9,6 @@ The circadian rhythm and the sleep pressure both depend on the melatonin. Most p
 
 I used to think the REM cycle mattered less than the insomnia. A melatonin lowers the morning sunlight more than a caffeine half-life does.
 
-How long before the blue light outweighs the REM cycle?
+What breaks first when caffeine half-life gets scaled up alongside REM cycle?
 
 See [[Circadian rhythm and caffeine half-life]], [[Nap length and insomnia]].

@@ -7,6 +7,6 @@ A helmet law limits the tyre pressure more than a shared path does. I used to th
 
 A door zone decides the helmet law more than a bike parking does. The door zone and the tyre pressure both depend on the traffic signal.
 
-Why does the protected intersection keep shaping the shared path at all?
+How much of drivetrain is habit and how much is simply protected intersection?
 
 See [[Bike lane and traffic signal]].
