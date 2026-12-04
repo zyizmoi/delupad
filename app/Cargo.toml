@@ -25,6 +25,10 @@ doctest = false
 # own store has none. On by default; compiled out of every release build (it needs debug_assertions).
 default = ["dev-keys"]
 dev-keys = ["delu-native/dev-keys"]
+# The web build's "<Provider> via dev proxy" entries (scripts/dev-proxy). Only the quick web builds
+# (FAST=1: scripts/web-dev.sh and CI's check build) turn it on; the release web build
+# (scripts/web-build.sh, cicd/release-web.yaml) has none of its code or text.
+dev-proxy = []
 devtools = ["embed-xiaolai"]
 # `embed-xiaolai`: the board's CJK font (14 MB) compiled in instead of fetched
 # when first needed (src/font_downloads.rs). On with `devtools`, so harness

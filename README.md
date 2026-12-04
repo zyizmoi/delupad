@@ -59,7 +59,7 @@ scripts/dev-proxy                  # web build: http://127.0.0.1:8830, adds the 
 ```
 
 - **Native debug app:** when Settings has no key of its own for a provider, the key comes from the dev keychain. The key row reads "From dev keychain" and cannot be revealed. A pasted key takes precedence.
-- **Web debug build:** a browser cannot read the Keychain, and the key must not reach the page. Start `scripts/dev-proxy`, open the web build with `?debug` and pick "<Provider> via dev proxy". The proxy listens on 127.0.0.1 only, accepts pages on localhost only, drops the page's own credentials, and logs a method, a path and a status (never headers or bodies).
+- **Web debug build:** a browser cannot read the Keychain, and the key must not reach the page. Start `scripts/dev-proxy`, open a quick web build (`scripts/web-dev.sh`, which builds with the `dev-proxy` cargo feature) with `?debug` and pick "<Provider> via dev proxy". The release web build (`scripts/web-build.sh`) is built without that feature and has none of this code or text. The proxy listens on 127.0.0.1 only, accepts pages on localhost only, drops the page's own credentials, and logs a method, a path and a status (never headers or bodies).
 - **Release builds** never read dev keys: the reader is compiled in only with the `dev-keys` feature and `debug_assertions`. `scripts/check-no-dev-keys.sh` proves a release build carries no trace.
 - Cassettes hold replies and token counts only, never keys or headers; a test scans them.
 - Check the setup without real keys: `scripts/test-dev-keys.sh` (throwaway keychain service and the fake LLM server).

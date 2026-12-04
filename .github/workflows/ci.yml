@@ -208,6 +208,15 @@ jobs:
           "$WASM_BINDGEN" --version
           wasm-opt --version
           zsh web/build.sh "${{ runner.temp }}/delu-web"
+      # The release web build must carry no "via dev proxy" providers (cargo feature dev-proxy is
+      # only for FAST builds; scripts/check-no-dev-keys.sh --web has the full check with a control).
+      - name: No dev proxy in the release web build
+        run: |
+          for n in "dev proxy" "127.0.0.1:8830" "scripts/dev-proxy" "delu-pad-dev"; do
+            if grep -aq -- "$n" "${{ runner.temp }}/delu-web/quiet_md_bg.wasm"; then
+              echo "the release web wasm contains '$n'" >&2; exit 1
+            fi
+          done
       - name: Upload the web build
         uses: actions/upload-artifact@v7
         with:
