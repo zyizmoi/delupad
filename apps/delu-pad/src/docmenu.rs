@@ -507,10 +507,12 @@ impl Workspace {
 
     pub(crate) fn render_doc_menu(
         &self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        if !self.doc_menu {
+        // it stays drawn for its exit (design/motion.md, "Slash menu and menus")
+        let pres = crate::design::motion::presence("doc-menu", 0, self.doc_menu, window);
+        if !pres.shown() {
             return vec![];
         }
         let Some(id) = self.current.clone() else {
@@ -564,6 +566,7 @@ impl Workspace {
             })
         };
         let mut menu = Popover::new("doc-menu")
+            .leaving(pres.leaving())
             .menu()
             .keyboard(on_ws(cx, |w, cx| w.close_doc_menu(cx)))
             .w(px(MENU_W))
