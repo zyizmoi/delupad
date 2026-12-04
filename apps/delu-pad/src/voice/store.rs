@@ -9,11 +9,12 @@ use delu_voice::{LOG_PATH, LogState, VoiceEvent, VoiceNoteId, VoiceRecord};
 fn put(root: &Path, rel: &str, text: &str) -> bool {
     let p = root.join(rel);
     if let Some(dir) = p.parent()
-        && delu_doc::vfs::create_dir_all(dir).is_err()
+        && delu_doc::vfs::create_private_dir_all(dir).is_err()
     {
         return false;
     }
-    delu_doc::vfs::write(&p, text.as_bytes()).is_ok()
+    // Transcripts are the user's spoken words: owner-only, unlike the notes they become.
+    delu_doc::vfs::write_private(&p, text.as_bytes()).is_ok()
 }
 
 /// Saves a voice note's record.
