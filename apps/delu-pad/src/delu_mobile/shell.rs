@@ -744,26 +744,52 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// Once a frame, whatever the layout: notes the drawer opening or closing. Opening keeps the
+    /// editor's caret and focus and unfolds the current note's folders; closing, by any path, puts
+    /// the caret and focus back exactly (a drawer is an overlay: the note under it is untouched).
+    pub(crate) fn sync_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.mobile.drawer;
+        let was = std::mem::replace(&mut self.mobile.drawer_shown, open);
+        self.mobile.opening = open && !was;
+        if self.mobile.opening {
+            if self.view == View::Doc
+                && let Some(id) = self.current.clone()
+            {
+                let up: Vec<String> = self
+                    .ancestors(&id)
+                    .into_iter()
+                    .map(|e| e.id.clone())
+                    .collect();
+                self.expanded.extend(up);
+            }
+            self.mobile.kept = self.editor.as_ref().map(|ed| {
+                let e = ed.read(cx);
+                (ed.entity_id(), e.core.sel, e.focus.is_focused(window))
+            });
+        } else if was
+            && !open
+            && let Some((id, sel, focused)) = self.mobile.kept.take()
+            && let Some(ed) = self.editor.clone()
+            && ed.entity_id() == id
+        {
+            ed.update(cx, |e, cx| {
+                e.core.sel = sel;
+                if focused {
+                    window.focus(&e.focus, cx);
+                }
+                cx.notify();
+            });
+        }
+    }
+
     /// The Medium layout's drawer over the page, with its flat scrim (design-notes 11.3).
     pub(crate) fn mobile_drawer(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        // opening: the current note's folders unfold and its row comes into view, once
-        let opening = self.mobile.drawer && !self.mobile.drawer_shown;
-        self.mobile.drawer_shown = self.mobile.drawer;
-        if opening
-            && self.view == View::Doc
-            && let Some(id) = self.current.clone()
-        {
-            let up: Vec<String> = self
-                .ancestors(&id)
-                .into_iter()
-                .map(|e| e.id.clone())
-                .collect();
-            self.expanded.extend(up);
-        }
+        // (`sync_drawer` ran this frame: `opening` is true for the first frame of an opening)
+        let opening = self.mobile.opening;
         // the drawer stays alive for its exit: it slides back out and the scrim fades (design/motion.md, "Shell")
         let pres = crate::design::motion::presence("drawer", 0, self.mobile.drawer, window);
         if !pres.shown() {
@@ -792,6 +818,8 @@ impl Workspace {
                             .id("drawer-scrim")
                             .absolute()
                             .inset_0()
+                            // a press on it is the scrim's alone: it never reaches the note beneath
+                            .occlude()
                             .bg(c(Token::Ink).opacity(0.28))
                             .on_click(cx.listener(|w, _, _, cx| {
                                 w.mobile.drawer = false;
