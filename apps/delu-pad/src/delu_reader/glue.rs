@@ -36,7 +36,7 @@ const DECISION_LIMIT: Duration = Duration::from_millis(4_000);
 
 impl Workspace {
     /// The open note as the mirror knows it: its path and Markdown.
-    fn reader_note(&self, cx: &gpui::App) -> Option<(String, String)> {
+    pub(crate) fn reader_note(&self, cx: &gpui::App) -> Option<(String, String)> {
         let (id, ed) = (self.current.as_ref()?, self.editor.as_ref()?);
         let e = self.entries.iter().find(|e| &e.id == id)?;
         if !e.meta.markdown || e.meta.local() || !e.meta.kind.is_doc() {
@@ -588,6 +588,7 @@ impl Workspace {
         self.reader.caret_text = None;
         self.reader.caret_block = None;
         self.reader.window_active = window.is_window_active();
+        self.voice_count_unfiled();
         self.reader_attach(window, cx);
         self.reader_sync_client(cx);
         self.reader_refresh(cx);
@@ -612,7 +613,7 @@ impl Workspace {
     }
 
     /// Makes the session run on the provider and model the settings name now. Cheap when nothing changed.
-    fn reader_sync_client(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn reader_sync_client(&mut self, cx: &mut Context<Self>) {
         let choice = crate::delu_settings::reader_choice(cx);
         if self.reader.choice.as_ref() == Some(&choice) {
             return;
@@ -899,7 +900,7 @@ impl Workspace {
 
     /// Sends a run to the model without holding the bridge, then applies the reply. On desktop the
     /// call waits on a background thread (the first real call also starts the JS engine).
-    fn reader_start(&mut self, run: delu_reader::PendingRun, cx: &mut Context<Self>) {
+    pub(crate) fn reader_start(&mut self, run: delu_reader::PendingRun, cx: &mut Context<Self>) {
         if run.plan().manual {
             self.reader_start_streaming(run, cx);
             return;
