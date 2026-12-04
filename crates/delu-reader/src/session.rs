@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use delu_ai::{
-    BlockText, CompletionResponse, EnvState, Feedback, FeedbackAction, Kind, LlmClient, LlmError,
-    ModelRef, NoteId, PromptInput, ReaderEngine, ReaderSettings, build_prompt,
-    try_process_response,
+    AiTask, BlockText, CompletionResponse, EnvState, Feedback, FeedbackAction, Kind, LlmClient,
+    LlmError, ModelRef, NoteId, PromptInput, ReaderEngine, ReaderSettings, Thinking, Tier,
+    TierSettings, build_prompt, try_process_response,
 };
 use delu_annot::{Annotation, AnnotationId, ReplyId};
 use delu_core::{Author, State, Workspace};
@@ -65,6 +65,8 @@ pub struct ReplyOutcome {
     pub ai_reply: Option<ReplyId>,
     /// Why there is no answer, if the model call failed. The author's reply is kept anyway.
     pub ai_error: Option<LlmError>,
+    /// The model that answered (or was asked) and what the call used, for the spend ledger.
+    pub call: Option<(String, delu_ai::Usage)>,
 }
 
 /// The second reader for a vault: one engine per open note, one feedback ledger, one model.
@@ -108,6 +110,10 @@ pub struct ReplyOutcome {
 pub struct ReaderSession<L> {
     llm: SharedLlm<L>,
     model: ModelRef,
+    /// Which tier each task runs on (only providers with a tier map use it).
+    tiers: TierSettings,
+    /// The gate every note's engine uses (`None`: the heuristics).
+    gate: Option<Arc<dyn delu_ai::Gate>>,
     settings: ReaderSettings,
     feedback: Feedback,
     notes: BTreeMap<VaultPath, NoteState>,
@@ -133,6 +139,8 @@ impl<L: LlmClient> ReaderSession<L> {
         Self {
             llm,
             model,
+            tiers: TierSettings::default(),
+            gate: None,
             settings,
             feedback: Feedback::default(),
             notes: BTreeMap::new(),
@@ -198,6 +206,63 @@ impl<L: LlmClient> ReaderSession<L> {
         &self.model
     }
 
+    /// Uses `gate` in front of every note's runs from now on (a decision model's gate, see
+    /// `delu_ai::JevGate`). Notes already open switch at once; skips remembered so far are forgotten.
+    pub fn set_gate(&mut self, gate: Option<Arc<dyn delu_ai::Gate>>) {
+        for st in self.notes.values_mut() {
+            st.engine.set_gate(
+                gate.clone()
+                    .unwrap_or_else(|| Arc::new(delu_ai::HeuristicGate)),
+            );
+        }
+        self.gate = gate;
+    }
+
+    /// Settled blocks of `path` that the decision model has not been asked about yet.
+    pub fn blocks_for_remote(&self, path: &VaultPath, now: u64) -> Vec<BlockText> {
+        self.notes
+            .get(path)
+            .map_or_else(Vec::new, |st| st.engine.blocks_for_remote(now))
+    }
+
+    /// Records the decision model's answer for a block (ignored if the block's text changed).
+    pub fn record_remote(
+        &mut self,
+        path: &VaultPath,
+        block: &delu_ai::BlockId,
+        content_hash: u64,
+        signals: delu_ai::RemoteSignals,
+    ) {
+        if let Some(st) = self.notes.get_mut(path) {
+            st.engine.record_remote(block, content_hash, signals);
+        }
+    }
+
+    /// Sets which tier each task runs on. Providers without a tier map ignore it.
+    pub fn set_tiers(&mut self, tiers: TierSettings) {
+        self.tiers = tiers;
+    }
+
+    /// The model and effort for `task`: the tier's model where the provider has a tier map,
+    /// else the one chosen model with thinking off. A chat task set to the decision tier (which
+    /// writes no text) runs on the light tier.
+    pub fn model_for(&self, task: AiTask) -> (ModelRef, Thinking) {
+        let mut tier = self.tiers.tier(task);
+        if tier == delu_ai::ModelTier::Decision {
+            tier = delu_ai::ModelTier::Light;
+        }
+        match self.model.provider.tier_model(tier) {
+            Some(m) => (
+                ModelRef {
+                    provider: self.model.provider.clone(),
+                    model: m.model.to_owned(),
+                },
+                m.thinking,
+            ),
+            None => (self.model.clone(), Thinking::Off),
+        }
+    }
+
     /// The current reader settings.
     pub fn settings(&self) -> &ReaderSettings {
         &self.settings
@@ -255,11 +320,15 @@ impl<L: LlmClient> ReaderSession<L> {
         let mut tracker = BlockTracker::default();
         tracker.sync(delu_md::parse(text).blocks(), None);
         let key = note_key(ws, path);
+        let mut engine = ReaderEngine::new(key.clone(), self.settings.clone());
+        if let Some(g) = &self.gate {
+            engine.set_gate(Arc::clone(g));
+        }
         self.notes.insert(
             path.clone(),
             NoteState {
-                engine: ReaderEngine::new(key.clone(), self.settings.clone()),
                 key,
+                engine,
                 tracker,
             },
         );
@@ -495,24 +564,33 @@ impl<L: LlmClient> ReaderSession<L> {
             }
         }
         let earlier = self.related(ws, path, &plan.blocks);
+        let task = if plan.manual {
+            AiTask::CheckMe
+        } else if plan.tier == Tier::Strong {
+            AiTask::CritiqueDeep
+        } else {
+            AiTask::Critique
+        };
+        let (model, thinking) = self.model_for(task);
         let request = build_prompt(&PromptInput {
-            model: self.model.clone(),
+            model,
             enabled_kinds: plan.kinds.clone(),
             language: None,
             max_per_block: plan.max_per_block,
             max_per_run: plan.max_per_run,
-            max_tokens: MAX_TOKENS,
+            max_tokens: MAX_TOKENS + delu_ai::thinking_headroom(thinking),
             note: snapshot.clone(),
             earlier: earlier.iter().map(|e| e.block.clone()).collect(),
             review: plan.blocks.clone(),
             previous: Vec::new(),
+            // A different model per tier has its own cache prefix, so the TTL follows the provider.
             cache_ttl: if self.model.provider.capabilities().one_hour_cache {
                 delu_ai::CacheTtl::OneHour
             } else {
                 delu_ai::CacheTtl::FiveMinutes
             },
             session_key: Some(delu_ai::SessionKey::derive(&[plan.note_id.as_str()])),
-            thinking: delu_ai::Thinking::Off,
+            thinking,
         });
         PendingRun {
             path: path.clone(),
@@ -629,7 +707,7 @@ impl<L: LlmClient> ReaderSession<L> {
             if meanings.as_mut().is_some_and(|m| m.is_repeat(&va.quote)) {
                 continue;
             }
-            let new = to_new_annotation(va, &self.model, range);
+            let new = to_new_annotation(va, &run.request.model, range);
             let id = ws.add_annotation(&path, new).await?;
             self.meta.insert(
                 id.clone(),
@@ -773,31 +851,107 @@ impl<L: LlmClient> ReaderSession<L> {
         body: &str,
         now: u64,
     ) -> Result<ReplyOutcome, ReaderError> {
+        let pending = self.start_reply(ws, path, id, body, now).await?;
+        let result = pending.call(&*self.client()).await;
+        Self::finish_reply(ws, pending, result).await
+    }
+
+    /// The first half of [`ReaderSession::reply`]: stores the author's reply, records it, and
+    /// builds the request. A real model answers over the network, so the host sends the request
+    /// itself ([`PendingReply::call`], off the UI thread) and then calls
+    /// [`ReaderSession::finish_reply`].
+    ///
+    /// # Errors
+    /// As [`ReaderSession::reply`].
+    pub async fn start_reply<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        id: &AnnotationId,
+        body: &str,
+        now: u64,
+    ) -> Result<PendingReply, ReaderError> {
         let (found, kind, fp, key) = self.find_ai(ws, path, id).await?;
         let user_reply = ws.reply(path, id, Author::User, body).await?;
         self.feedback
             .record(&key, kind, &fp, FeedbackAction::Reply, now);
-        let request =
-            build_reply_request(&self.model, kind.as_str(), &found.title, &found.body, body);
-        let client = self.client();
-        match client.complete(request).await {
+        let (model, thinking) = self.model_for(AiTask::ArgueBack);
+        let mut request =
+            build_reply_request(&model, kind.as_str(), &found.title, &found.body, body);
+        request.thinking = thinking;
+        request.max_output_tokens = request
+            .max_output_tokens
+            .map(|n| n + delu_ai::thinking_headroom(thinking));
+        // Providers that route by session (OpenCode Go) refuse a request without a key.
+        request.session_key = Some(delu_ai::SessionKey::derive(&[path.as_str(), "reply"]));
+        Ok(PendingReply {
+            path: path.clone(),
+            id: id.clone(),
+            user_reply,
+            request,
+        })
+    }
+
+    /// The second half of [`ReaderSession::reply`]: stores the model's answer (or reports the
+    /// failure; the author's reply stays either way).
+    ///
+    /// # Errors
+    /// A workspace error while storing the answer.
+    pub async fn finish_reply<V: Vault, C: Clock, I: IdGen>(
+        ws: &Workspace<V, C, I>,
+        pending: PendingReply,
+        result: Result<CompletionResponse, LlmError>,
+    ) -> Result<ReplyOutcome, ReaderError> {
+        let PendingReply {
+            path,
+            id,
+            user_reply,
+            request,
+        } = pending;
+        match result {
             Ok(r) => {
                 let text = accept_reply(&r.text);
                 let author = Author::Ai {
-                    model: self.model.to_string(),
+                    model: request.model.to_string(),
                 };
-                let ai_reply = ws.reply(path, id, author, &text).await?;
+                let ai_reply = ws.reply(&path, &id, author, &text).await?;
                 Ok(ReplyOutcome {
                     user_reply,
                     ai_reply: Some(ai_reply),
                     ai_error: None,
+                    call: Some((request.model.model.clone(), r.usage)),
                 })
             }
             Err(e) => Ok(ReplyOutcome {
                 user_reply,
                 ai_reply: None,
                 ai_error: Some(e),
+                call: None,
             }),
         }
+    }
+}
+
+/// An "Argue back" whose author's reply is stored and whose model call is still to be made.
+#[derive(Debug, Clone)]
+pub struct PendingReply {
+    path: VaultPath,
+    id: AnnotationId,
+    user_reply: ReplyId,
+    request: delu_ai::CompletionRequest,
+}
+
+impl PendingReply {
+    /// The request, ready to send.
+    pub fn request(&self) -> &delu_ai::CompletionRequest {
+        &self.request
+    }
+
+    /// Sends the request to `llm`.
+    pub fn call<'a, L: LlmClient + ?Sized>(
+        &self,
+        llm: &'a L,
+    ) -> delu_ai::LlmFuture<'a, Result<CompletionResponse, LlmError>> {
+        llm.complete(self.request.clone())
     }
 }

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "9310d98cacb00b3457eee579d744ffc097a84ca599179b5410db3bd5b3944a80",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\n  \"annotations\": [\n    {\n      \"block_id\": \"fal-32\",\n      \"body\": \"Premises -> conclusion: true fans stay to the whistle; they left early -> they were never real fans. Gap: this redefines 'real fan' to fit the evidence.\",\n      \"confidence\": \"high\",\n      \"fallacy_name\": \"no_true_scotsman\",\n      \"kind\": \"fallacy\",\n      \"question_for_author\": \"\",\n      \"quote\": \"No true fan would leave before the final whistle. Those who left early were simply never real fans of the club.\",\n      \"severity\": \"major\",\n      \"sources\": [],\n      \"title\": \"No true fan fallacy\"\n    }\n  ],\n  \"nothing_to_flag\": false\n}",
+  "usage": {
+    "input": 1041,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 2367,
+    "reasoning": 2197,
+    "reported_cost": null
+  }
+}

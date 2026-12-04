@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "343a42bcf445a1c13e43fc069736b48c914751bbd50538977fff7ba0711b2478",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"con-06\",\"body\":\"What changed between the earlier Berlin/March plan with the booked flight and this Lisbon/June plan with no bookings?\",\"confidence\":\"low\",\"fallacy_name\":\"\",\"kind\":\"question\",\"question_for_author\": \"\", \"quote\":\"The conference takes place in Lisbon in June, which is why I have not booked anything.\",\"severity\": \"minor\",\"sources\":[{\"block_id\":\"e1\",\"note_id\":\"earlier-con-06\",\"quote\":\"The conference is in Berlin in March, and I booked the flight.\"}],\"title\":\"Changed arrangements\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1072,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 2995,
+    "reasoning": 2856,
+    "reported_cost": null
+  }
+}

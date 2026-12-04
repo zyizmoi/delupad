@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "7e4f43f8e495fb8bcc9fcd9dcecdba40a2a08987fa1fe95692027568c74ea277",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"sub-08\",\"body\":\"Unclear whether the supervision requirement covers dogs as well as children.\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"ambiguity\",\"question_for_author\":\"\",\"quote\":\"Visitors can bring their dogs and children who are under supervision.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Supervision scope\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1031,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1373,
+    "reasoning": 1282,
+    "reported_cost": null
+  }
+}
