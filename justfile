@@ -4,6 +4,9 @@
 
 set positional-arguments
 
+# Every recipe runs niced and with the shared compile cache (scripts/just-shell.sh sources scripts/cargo-cache.sh).
+set shell := ["scripts/just-shell.sh", "-cu"]
+
 # Shared compile cache for every recipe (scripts/cargo-cache.sh): sccache when installed, plain cargo otherwise.
 export RUSTC_WRAPPER := env("RUSTC_WRAPPER", `command -v sccache || true`)
 export SCCACHE_CACHE_SIZE := env("SCCACHE_CACHE_SIZE", "30G")
