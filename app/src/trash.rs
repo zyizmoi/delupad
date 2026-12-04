@@ -59,7 +59,7 @@ pub(crate) fn page_header_with(ws: &Workspace, title: impl IntoElement, left: f3
         .flex()
         .items_center()
         // Clear of the traffic lights, like the document header.
-        .pl(if ws.sidebar_open { px(left) } else { px(theme::TRAFFIC_LIGHTS_W) })
+        .pl(if crate::delu_mobile::sidebar_at_left(ws.sidebar_open) { px(left) } else { px(theme::TRAFFIC_LIGHTS_W) })
         .pr(px(crate::ui::header_right_inset()))
         .title_bar()
         // 回收站 (设置's sidebar): 展开侧栏, as 设置's own header; a folder's page: the toggle. Either

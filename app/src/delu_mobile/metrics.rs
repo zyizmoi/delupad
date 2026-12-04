@@ -245,6 +245,17 @@ pub(crate) fn inflow_after(id: u64) -> f32 {
 }
 
 static LAYOUT: AtomicU8 = AtomicU8::new(3);
+static BESIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Records whether a sidebar sits at the window's left edge this frame.
+pub(crate) fn set_beside(on: bool) {
+    BESIDE.store(on, Ordering::Relaxed);
+}
+
+/// A sidebar at the window's left edge this frame.
+pub(crate) fn beside() -> bool {
+    BESIDE.load(Ordering::Relaxed)
+}
 static SHAPE: AtomicU8 = AtomicU8::new(0);
 
 /// Records the margin shape the workspace chose for this frame (the editor lays its columns out
