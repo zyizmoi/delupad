@@ -37,7 +37,7 @@ Delu builds a **typed graph of your ideas on your device**: every note is a node
 
 1. **It never writes your text.** No API returns text for a note. Every label is your words: a note title, a quoted passage, or keywords taken from your notes. Delu's words (a question on a tension, the one-line reason on a proposed relation) are shown in the app in sans and stored in `.delu/`, like a margin note; nothing can insert them into a note. **Confirming a relation is the user's action, and it always writes to the note**: one frontmatter key, made of the relation type and a wikilink to a note title (§8.4). Neither part is text the AI wrote. Only that key is touched, and the write can be undone.
 2. **It earns its pixels.** A view ships only if it answers a job in §1. Lists come first; the picture comes second. The global graph opens on your current note, not on a hairball. Position always means something, or the view says that it doesn't.
-3. **Calm.** Nothing pulses, nothing loops, and nothing appears unasked. The layout settles once and stays put. The graph uses no CPU when you aren't touching it. New relations arrive silently, as a count, like margin notes.
+3. **Still at rest.** Nothing pulses, nothing loops, and nothing appears unasked. The layout settles once and stays put. The graph uses no CPU when you aren't touching it. New relations arrive silently, as a count, like margin notes.
 4. **Typed and honest.** Every edge says what kind it is, where it came from (you, Delu, or the reader) and how sure it is. What you wrote and what was computed never look the same.
 5. **Local first, AI by opt-in.** Links, similar notes, same questions, areas, layout and paths run fully on the device, with no network and no language model. Relation checks by your model are a separate opt-in (§11). They are built in the same delivery as the rest (§12) and run on `MockLlm` until live AI ships.
 6. **Same app everywhere.** Desktop, web, tablet and phone get every view. Phones get a list-first layout, not a cut-down feature.
@@ -316,7 +316,7 @@ After a pass over the library there can be many proposals, so they have a view o
 - Actions on the focused card: Confirm (A), Not related (D), Open both side by side (Enter), and in mono what Confirm will do: "adds `supports:` to the left note's frontmatter".
 - Status strip: "3 proposed", "relation checks: 2 of 6 this hour", "$0.03 of $1.00 today, shared with Delu", and the keys at the right.
 - Empty: "Nothing proposed. Relation checks run while you write." If the opt-in is off: "Turn on Find relations with your model in Settings."
-- Calm: proposals arrive silently, as a count in the chip and on "Proposed". No toast, no badge animation.
+- Unobtrusive: proposals arrive silently, as a count in the chip and on "Proposed". No toast, no badge animation.
 
 ### 6.20 The proposal card, Confirm and undo
 

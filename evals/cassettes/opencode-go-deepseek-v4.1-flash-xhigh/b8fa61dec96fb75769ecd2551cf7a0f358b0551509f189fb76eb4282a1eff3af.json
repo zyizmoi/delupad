@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "b8fa61dec96fb75769ecd2551cf7a0f358b0551509f189fb76eb4282a1eff3af",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\n  \"annotations\": [\n    {\n      \"block_id\": \"sub-07\",\n      \"body\": \"\",\n      \"confidence\": \"high\",\n      \"fallacy_name\": \"\",\n      \"kind\": \"ambiguity\",\n      \"question_for_author\": \"\",\n      \"quote\": \"The committee agreed to table the proposal on Friday.\",\n      \"severity\": \"minor\",\n      \"sources\": [],\n      \"title\": \"'Table' means opposite things across Englishes\"\n    }\n  ],\n  \"nothing_to_flag\": false\n}",
+  "usage": {
+    "input": 1046,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 556,
+    "reasoning": 441,
+    "reported_cost": null
+  }
+}

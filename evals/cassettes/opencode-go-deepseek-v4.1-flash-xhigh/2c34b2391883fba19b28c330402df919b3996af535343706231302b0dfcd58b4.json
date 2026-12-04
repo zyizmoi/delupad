@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "2c34b2391883fba19b28c330402df919b3996af535343706231302b0dfcd58b4",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"sub-01\",\"body\":\"The inference treats rent as the cost that gates headcount, but compensation usually dominates an office budget, so cheaper rent frees only the rent differential, not enough to double staff. What share of a second office's total cost is rent versus salaries, and does that saving alone fund twice the people?\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"assumption\",\"question_for_author\":\"\",\"quote\":\"Cheaper rent means we can hire twice as many people for the same money.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Rent savings can't double headcount\"},{\"block_id\":\"sub-01\",\"body\":\"Strongest opposing case (not a verdict): a second office's real costs are coordination overhead, duplicated management, legal and HR complexity, and talent-market risk, none of which cheaper rent offsets; space savings are small against those. Your claim is most exposed on the premise that rent is a decisive share of total cost. What proportion of your current office budget goes to rent, and what proportion to people?\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"steelman\",\"question_for_author\":\"\",\"quote\":\"We should open a second office in Lisbon because rent is cheaper there.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Strongest opposing case on second office\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1066,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 787,
+    "reasoning": 487,
+    "reported_cost": null
+  }
+}

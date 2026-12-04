@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "3486f30d59ad110096b6f67e247a81c844299aeebd291857826458ed152efca4",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-27\",\"body\":\"The bold claim is asserted, then swapped for an undisputed modest one when it is pressed. Defending \\\"vegetables are good for you\\\" does nothing to establish that the plan reverses aging or cures disease. Which of the two claims is the plan actually committed to?\",\"confidence\":\"high\",\"fallacy_name\":\"motte_and_bailey\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Our diet plan will reverse aging and cure chronic disease. Of course, all we really mean is that eating vegetables is good for you, which nobody disputes.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Bold claim swapped for modest one\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1067,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 727,
+    "reasoning": 563,
+    "reported_cost": null
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "a182f6893b2434befebb42e8775747a94841e0e1f17e5c4d28cab1429b213a33",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-16\",\"body\":\"Premises: most city startups use microservices; conclusion: they're right for our small team. The gap is that prevalence doesn't establish fit; this is appeal_to_popularity.\",\"confidence\":\"high\",\"fallacy_name\":\"appeal_to_popularity\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Nine out of ten startups in our city use microservices. It follows that microservices are the right architecture for our small team.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Popularity isn't fit\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1043,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 2306,
+    "reasoning": 2172,
+    "reported_cost": null
+  }
+}

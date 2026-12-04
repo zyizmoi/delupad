@@ -102,7 +102,8 @@ impl ProviderKind {
             Self::OpenCodeGo => Capabilities {
                 web: WebSupport::No,
                 requires_session_key: true,
-                explicit_cache_breakpoints: true,
+                // Automatic prefix caching, routed by the session header; no breakpoints are sent.
+                explicit_cache_breakpoints: false,
                 warning: Some(GO_WARNING),
                 ..base
             },

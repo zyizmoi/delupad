@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "629f80ef4068433942517f8102b62d7603f1b30928f5ff60e0b56a888d96d7e6",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\n  \"annotations\": [\n    {\n      \"block_id\": \"hard-03\",\n      \"body\": \"\",\n      \"confidence\": \"medium\",\n      \"fallacy_name\": \"\",\n      \"kind\": \"ambiguity\",\n      \"question_for_author\": \"\",\n      \"quote\": \"he is paid by the defendant\",\n      \"severity\": \"major\",\n      \"sources\": [],\n      \"title\": \"Payment arrangement undefined — expert fee or something else?\"\n    }\n  ],\n  \"nothing_to_flag\": false\n}",
+  "usage": {
+    "input": 1075,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 688,
+    "reasoning": 571,
+    "reported_cost": null
+  }
+}

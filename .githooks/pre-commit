@@ -1,0 +1,37 @@
+#!/bin/sh
+# Blocks a commit whose staged Rust files are not rustfmt-clean (CI's first step is cargo fmt --check).
+# Enabled by scripts/install-hooks.sh (git config core.hooksPath .githooks). Bypass: git commit --no-verify.
+# Checks only staged .rs files, skips vendored code (any vendor/ directory) and merge commits.
+# Paths are matched by glob, so it works for app/ and apps/<name>/ layouts and inside git worktrees.
+
+git rev-parse -q --verify MERGE_HEAD > /dev/null 2>&1 && exit 0
+
+cd "$(git rev-parse --show-toplevel)" || exit 0
+PATH="$HOME/.cargo/bin:$PATH"
+command -v rustfmt > /dev/null 2>&1 || { echo "pre-commit: rustfmt not found, skipping the format check" >&2; exit 0; }
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR | grep '\.rs$' | grep -v '\(^\|/\)vendor/')
+[ -z "$staged" ] && exit 0
+
+# rustfmt also walks the files a staged file declares with mod; only the staged ones are reported.
+report=$(printf '%s\n' "$staged" | tr '\n' '\0' | xargs -0 rustfmt --check --edition 2024 2>&1 \
+  | sed -n 's/^Diff in \(.*\):[0-9][0-9]*:*$/\1/p' | sed "s|^$PWD/||; s|^\./||" | sort -u)
+
+bad=
+for f in $staged; do
+  case "
+$report
+" in *"
+$f
+"*) bad="$bad  $f
+" ;; esac
+done
+[ -z "$bad" ] && exit 0
+
+{
+  echo "pre-commit: these staged Rust files are not formatted:"
+  printf '%s' "$bad"
+  echo "Run 'cargo fmt --all' (app/ code: 'cargo fmt' in its directory), re-stage, and commit again."
+  echo "(git commit --no-verify skips this check.)"
+} >&2
+exit 1

@@ -56,9 +56,11 @@ pub fn default_routes() -> Vec<Route> {
         r("anthropic", "https://api.anthropic.com", AuthStyle::XApiKey),
         r("openai", "https://api.openai.com", AuthStyle::Bearer),
         r("openrouter", "https://openrouter.ai/api", AuthStyle::Bearer),
+        // The account root: the chat models are at `/openai/v1`, the decision models (Jev) at
+        // `/systemone/v1/systemone`, the model list at `/v1/models`.
         r(
             "opencode-go",
-            "https://opencode.ai/inference/go/openai",
+            "https://opencode.ai/inference/go",
             AuthStyle::Bearer,
         ),
         r(

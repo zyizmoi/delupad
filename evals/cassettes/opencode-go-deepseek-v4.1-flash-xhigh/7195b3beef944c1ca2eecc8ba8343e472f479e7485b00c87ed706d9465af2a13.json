@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "7195b3beef944c1ca2eecc8ba8343e472f479e7485b00c87ed706d9465af2a13",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"sub-04\",\"body\":\"\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"assumption\",\"question_for_author\":\"\",\"quote\":\"Our newsletter is the main reason people trust the brand.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Assumes trust flows from newsletter not into it\"},{\"block_id\":\"sub-04\",\"body\":\"Does 'open every issue' mean every subscriber, every issue, or an average open rate? Self-reported or platform-measured?\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"evidence_gap\",\"question_for_author\":\"\",\"quote\":\"Subscribers are loyal and they open every issue.\",\"severity\":\"major\",\"sources\":[],\"title\":\"How do you know subscribers open every issue?\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 161,
+    "cache_read": 896,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 536,
+    "reasoning": 357,
+    "reported_cost": null
+  }
+}

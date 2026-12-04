@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "42cb29576d40bfb2c4c69b40c3b51211f1a498900cc239f1554f38f764da0f3d",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"sub-09\",\"body\":\"Which gates are required before shipping? It is unclear whether pilot success substitutes for the legal review/docs requirement or adds another path.\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"ambiguity\",\"question_for_author\":\"\",\"quote\":\"We will not ship the feature until the legal review is done and the docs are written, or the pilot succeeds.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Shipping gate ambiguity\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1041,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1938,
+    "reasoning": 1823,
+    "reported_cost": null
+  }
+}

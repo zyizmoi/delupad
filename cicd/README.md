@@ -107,6 +107,10 @@ cargo xtask guard no-dev-keys     # proves a release build carries no dev-key re
 
 Live tests (`cargo test -p delu-llm --features live`) and live evals (`--client live --max-usd 0.50`) stay out of the DAG. See the README section "API keys for development".
 
+## Pre-commit hook
+
+`.githooks/pre-commit` runs `rustfmt --check --edition 2024` on the staged `.rs` files (vendored `vendor/` trees and merge commits are skipped) and blocks the commit with the list of unformatted files, because `cargo fmt --check` is the first CI step. `scripts/install-hooks.sh` sets `core.hooksPath` to `.githooks` when it is unset; `just setup`, `just dev`, `scripts/ci-local.sh` and every script that sources `scripts/cargo-cache.sh` call it, and the setting is shared by all worktrees. Fix with `cargo fmt --all`; `git commit --no-verify` bypasses it.
+
 ## Logs and history
 
 - `dagu status <dag>` prints each step with its state and log path. The web UI shows the same runs.
