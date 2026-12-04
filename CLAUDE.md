@@ -11,6 +11,7 @@ Read `docs/BRIEF.md` first. It is the spec. `design/design-notes.md` holds the v
 - AI is mocked by default (`delu-ai` `MockLlm`). Live calls go only through the dev keychain (`scripts/keys.sh`), with spend caps, and only when the owner runs them or asks. There are still no env variables and no key files.
 - The AI never writes the user's text. No API may return replacement text for a note.
 - Write tests next to the code (`#[cfg(test)]`) and in `tests/`. `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings` must pass before committing.
+- A pre-commit hook runs cargo fmt --check on staged Rust; run cargo fmt --all before committing.
 - Commit often with Conventional Commits (`feat(delu-md): …`, `fix: …`, `test: …`, `docs: …`, `chore: …`).
 - Visual checks: only the web build, viewed through the Orca CLI built-in browser. On macOS, only check that the native build compiles. The native app may be launched only by the perf probes (`cicd/perf.yaml`, `app/tools/perf/idle_probe.py`), against a temporary `DELU_HOME`, killing only their own pid.
 - CI is local only: cicd/*.yaml on Dagu (scripts/ci-local.sh). Do not add GitHub Actions workflows.

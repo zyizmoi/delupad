@@ -6,3 +6,6 @@ if [ -z "${RUSTC_WRAPPER+x}" ] && command -v sccache > /dev/null 2>&1; then
   export RUSTC_WRAPPER=sccache
   export SCCACHE_CACHE_SIZE=${SCCACHE_CACHE_SIZE:-30G}
 fi
+# Every script that sources this also makes sure the repo's git hooks are enabled (no-op once set).
+[ -n "${root:-}" ] && [ -x "$root/scripts/install-hooks.sh" ] && "$root/scripts/install-hooks.sh"
+true
