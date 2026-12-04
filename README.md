@@ -20,7 +20,7 @@ iOS is not planned. Feature status on each platform is in [docs/spec/parity.md](
 
 | Path | Contents |
 |---|---|
-| `apps/delu-pad/` | The GPUI app (desktop, web, Android): windows, editor, sidebar, settings, Delu's margin. Began as a fork of Quiet.md, see [docs/architecture/DELU.md](docs/architecture/DELU.md) |
+| `apps/delu-pad/` | The GPUI app (desktop, web, Android): windows, editor, sidebar, settings, Delu's margin. Began as a fork of Quiet.md, see [docs/architecture/APP.md](docs/architecture/APP.md) |
 | `apps/delu-cli/` | The `delu` command line for scripts and agents |
 | `crates/` | Core crates with no UI: `delu-md`, `delu-doc`, `delu-core`, `delu-annot`, `delu-ai`, `delu-llm`, `delu-embed`, `delu-graph`, `delu-sync` and more. Each builds for wasm32 too |
 | `platforms/` | Per-OS packaging and the web build (`android`, `linux`, `macos`, `web`, `windows`) |

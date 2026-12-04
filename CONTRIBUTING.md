@@ -33,6 +33,58 @@ The pre-commit hook (`.githooks/`, enabled by `scripts/install-hooks.sh`) checks
 
 CI runs locally: `scripts/ci-local.sh` (`cicd/ci.yaml` on Dagu) runs the checks on the owner's Mac. Packages and self-tests are not in CI; run them by hand (tools/harness/README.md).
 
+## Platform builds
+
+### Native build (macOS)
+
+Needs Xcode's Metal toolchain once: `xcodebuild -downloadComponent MetalToolchain`. The pinned Rust toolchain (rust-toolchain.toml, 1.100.1) installs itself.
+
+```sh
+cargo build -p delu-pad
+```
+
+A debug build takes about 30 s warm on an M-series Mac. Do not run the app from agents; only check that it compiles. The one exception is the perf probes (`cicd/perf.yaml`, `tools/perf/idle_probe.py`), which launch it against a temporary `DELU_HOME` and stop only their own pid.
+
+### Web build
+
+One-time tools: `rustup target add wasm32-unknown-unknown`, `cargo install wasm-bindgen-cli --version 0.2.129 --locked --root ~/.local/wasm-bindgen-0.2.129` (must match Cargo.lock), `cargo install wasm-opt --locked`.
+
+```sh
+platforms/web/build.sh target/web-out        # web profile + wasm-opt -Oz
+```
+
+`cargo check -p delu-pad --target wasm32-unknown-unknown` and the matching `cargo clippy` pass with zero warnings. `delu_cli` compiles to an empty binary there (its body is in `apps/delu-cli/src/lib.rs` behind `cfg(not(target_family = "wasm"))`).
+
+Time: about 4 m 30 s when the web profile changes; wasm size is tracked in [APP.md](docs/architecture/APP.md#download-size-web-release) and CONSTITUTION Article 1. The page loads `libraries/<name>.qmdb`; Delu Pad bundles `platforms/web/delu-library/` (plain Markdown) as `libraries/delu.qmdb` and opens it by default. Serve the folder with any static server, for example `python3 -m http.server 8791 --bind 127.0.0.1` (port 8787 may be taken by wrangler on a dev machine).
+
+### Android build
+
+A native Android app: the same GPUI program (`apps/delu-pad/src/main.rs`, built as the `delu_pad` cdylib from `src/android_lib.rs`) on the `gpui_android` backend (vendor patch 0061), loaded by a GameActivity host (platforms/android/, package `app.delu.pad`). The library is app-private storage, seeded on first launch from the demo bundle (`assets/delu.qmdb`, the same `platforms/web/delu-library` as the web build; src/bundle.rs, src/android.rs).
+
+One-time tools: `cargo install cargo-ndk`, `rustup target add aarch64-linux-android`, the Android SDK with an NDK (tested with 30.0.16248370), platform 36 and build-tools, a JDK 17+ (`JAVA_HOME`), and network access for Gradle's first run.
+
+```sh
+scripts/android-build.sh                      # -> target/android/delu-pad-debug.apk (arm64-v8a)
+adb install -r target/android/delu-pad-debug.apk
+adb shell am start -n app.delu.pad/.MainActivity
+```
+
+The Rust side builds with `--profile android` (opt-level 2, no LTO, about a minute) and Gradle only packages it. Logs: `adb logcat -s delu:V RustStdoutStderr:V AndroidRuntime:E`. The debug APK is 74.9 MB (the stored `libdelu_pad.so` is 71.2 MB). `VARIANT=release scripts/android-build.sh` builds the size variant (profile `android-release`: opt-level s, fat LTO, one codegen unit, symbols stripped, panic=abort; the library deflated in the APK): 23.5 MB (`.so` 45.7 MB), measured 4 Dec 2026. It takes about 20 minutes with the machine free and is signed with the debug key. `scripts/size-gate.py apk` checks it against the 60 MB budget.
+
+Choices: targetSdk 34 and `WindowCompat.setDecorFitsSystemWindows(true)` keep the surface inside the system bars, because the app has no inset handling yet; `adjustResize` shrinks the surface when the keyboard opens; the activity handles configuration changes itself, so rotation resizes the window without recreating it.
+
+Folders, git, power: "Open folder…" opens the Storage Access Framework tree picker (`MainActivity.java`, `Saf.java`, `src/android/saf.rs`). A picked folder is mirrored into `files/shared/<name>` and rescanned when the app opens, returns to the foreground and leaves it (a SAF tree cannot be watched); the three-way plan (shared folder, mirror, last-sync manifest; a conflict keeps both files) is `delu_sync::shared`. Git sync is the same `delu-git` over libgit2 with OpenSSL built for the NDK; its CA certificates are loaded from the system store from memory (that OpenSSL has no file I/O), and the token is kept by the Keystore secret store. Battery and Battery Saver feed the reader's power gates over JNI (`src/android/power.rs`). A developer can check git on a device by creating `files/probe-git` (first line may be an https URL to clone); the result is logged.
+
+Gaps: the phone layout is not responsive here; the phone layout is the desktop layout at 393 dp (the responsive layout of `src/delu_mobile/` is another branch); a very short `adb input tap` does not click buttons (a 120 ms press does; real fingers not tested); no `x86_64` or `armv7` build was tried; no release signing. More in docs/research/research-android-port.md.
+
+### Scripts (repo root)
+
+| Script | What it does | Time (M-series Mac) |
+|---|---|---|
+| `scripts/web-dev.sh` | `FAST=1` web build (release profile, no wasm-opt, ~48 MB wasm) into `target/web-dev`, then serves it on `127.0.0.1:${PORT:-8791}`. `SKIP_BUILD=1` only serves. | about 1 min incremental |
+| `scripts/web-build.sh [out]` | Release web build (web profile + wasm-opt -Oz) into `target/web-release`. | about 4 m 30 s after a profile change; sizes in CONSTITUTION Article 1 |
+| `scripts/check-native.sh` | `cargo build` of the app (debug), then `cargo test --workspace`. | about 30 s warm for the app, more cold |
+
 ## Commits
 
 Use [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): summary`.
