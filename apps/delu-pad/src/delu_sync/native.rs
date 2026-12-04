@@ -375,7 +375,14 @@ impl Workspace {
         {
             self.sync_rescan(cx);
         }
-        cx.notify();
+        // Nothing on screen follows a batch that touched no note (the app's own metadata files).
+        if digest.rescan
+            || digest.conflict_copy
+            || !digest.notes.is_empty()
+            || !digest.removed.is_empty()
+        {
+            cx.notify();
+        }
     }
 
     fn sync_refresh_open(&mut self, cx: &mut Context<Self>) {

@@ -206,6 +206,9 @@ def metrics(idle_j, bench_j):
         idles = [r for r in (bench_j or {}).get(scene, []) if r.get("idle_ms") == 5000]
         if idles:
             m[tag + ".idle_draws"] = idles[-1]["draws"]
+    after = [r for r in (bench_j or {}).get("shell", []) if r.get("idle_ms") == 6000]
+    if after:
+        m["shell.idle_after_typing_draws"] = after[-1]["draws"]
     pan = [r["fp50"] for r in (bench_j or {}).get("graph_canvas", []) if r["label"].startswith("dragto")]
     hover = [r["fp50"] for r in (bench_j or {}).get("shell", []) if r["label"].startswith("move")]
     if pan:
