@@ -51,6 +51,19 @@ steps:
     timeout_sec: 5400
     run: 'PATH=$HOME/.cargo/bin:$PATH cargo build --locked'
 
+  # The app's clippy gates: the native lint over every app target, and the wasm32 build of quiet_md (web).
+  - name: app-clippy
+    description: app native clippy over the workspace, all targets, -D warnings (not in ci.yml yet)
+    depends: app-build
+    working_dir: app
+    run: 'PATH=$HOME/.cargo/bin:$PATH cargo clippy --locked --workspace --all-targets -- -D warnings'
+
+  - name: app-clippy-wasm
+    description: app wasm32 clippy of quiet_md, -D warnings (not in ci.yml yet)
+    depends: clippy
+    working_dir: app
+    run: 'PATH=$HOME/.cargo/bin:$PATH cargo clippy --locked --target wasm32-unknown-unknown --bin quiet_md -- -D warnings'
+
   - name: app-test-fdl
     description: fdl_core tests in app/ (ci.yml app-linux job)
     depends: app-build
