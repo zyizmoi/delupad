@@ -224,7 +224,13 @@ impl MarginView {
         // the sheet's tabs and "n of m" count the reader's notes; your own highlights have no tab (unless one is open)
         let live: Vec<&Card> = cards.iter().filter(|c| c.state != State::Dismissed && (!c.is_own() || Some(c.id.as_str()) == selected)).collect();
         let layer = open.filter(|_| !quiet).map(|c| self.touch_open(c, &live, bounds, oy, (ml, content, width + gap), replying, field, heights, now, window, cx));
-        crate::delu_mobile::metrics::set_inflow(layer.as_ref().and_then(|l| l.inflow));
+        let inflow = layer.as_ref().and_then(|l| l.inflow);
+        if crate::delu_mobile::metrics::inflow() != inflow {
+            // the editor leaves the card its room on its next layout
+            crate::delu_mobile::metrics::set_inflow(inflow);
+            let editor = self.editor.clone();
+            window.on_next_frame(move |_, cx| editor.update(cx, |e, cx| e.relayout(cx)));
+        }
         div().id("reader-margin").absolute().inset_0().overflow_hidden().child(
             div().absolute().top_0().left(px(text_right + gap)).h_full().child(glyph_gutter(&items, width, pick))
         ).children(layer.map(|l| l.el)).into_any_element()

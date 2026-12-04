@@ -427,7 +427,7 @@ impl Workspace {
                     .on_click(cx.listener(|w, _, _, cx| w.reader_check_me(cx)))
                     .child("Check me")
                     .children((!touch || env.layout == crate::delu_mobile::Layout::Expanded || env.input.hardware_keyboard()).then(|| kbd(c(Token::HlInk)).child(crate::shortcuts::keys("\u{2318}\u{21b5}").to_string())))))
-            .children(self.gx_chip(cx).filter(|c| c.0 + c.2 > 0).map(|(n, t, p)| {
+            .children(self.gx_chip(cx).filter(|c| c.0 + c.2 > 0 && !touch).map(|(n, t, p)| {
                 let on = self.gx.panel;
                 let mut parts = vec![format!("{n} connections")];
                 if t > 0 { parts.push(format!("{t} tension")); }

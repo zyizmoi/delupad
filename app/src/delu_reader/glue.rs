@@ -80,6 +80,7 @@ impl Workspace {
         // phones, tablets: the glyph gutter or the column (design-notes 11.4); the editor lays out for it
         let shape = crate::delu_mobile::metrics::margin_shape(layout, self.sidebar_open);
         crate::delu_mobile::metrics::set_shape(shape);
+        if shape != crate::delu_mobile::metrics::MarginShape::Gutter { crate::delu_mobile::metrics::set_inflow(None); }
         let m = self.reader.margin.clone()?;
         self.reader.path.as_ref()?;
         // focus mode with nothing pinned: no margin at all
