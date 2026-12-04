@@ -396,7 +396,7 @@ impl Workspace {
             .title_bar()
             .when(cfg!(target_family = "wasm"), |d| d.pl(px(16.)).child(dots))
             .when(!cfg!(target_family = "wasm"), |d| {
-                d.pl(px(crate::theme::lights_w()))
+                d.pl(px(crate::design::chrome::leading_inset()))
             })
             .child(div().flex_1())
             .child(toggle)
@@ -995,11 +995,13 @@ impl Workspace {
             .border_b_1()
             .border_color(c(Token::Rule))
             .pl(if touch {
-                px(if toggle_touch { 4. } else { 20. } + crate::delu_mobile::bar_left())
-            } else if crate::delu_mobile::sidebar_at_left(self.sidebar_open) {
-                px(20.)
+                px(if toggle_touch { 4. } else { 20. }
+                    + crate::design::chrome::bar_clear(crate::delu_mobile::metrics::beside()))
             } else {
-                px(crate::theme::lights_w())
+                crate::design::chrome::bar_lead(
+                    crate::delu_mobile::sidebar_at_left(self.sidebar_open),
+                    20.,
+                )
             })
             .title_bar()
             .when(toggle_touch, |d| {
