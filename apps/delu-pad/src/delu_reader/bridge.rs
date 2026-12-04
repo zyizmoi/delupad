@@ -5,7 +5,7 @@
 //! the reader never writes into the real note. Everything the mirror's vault does completes
 //! at once, so the async workspace calls are driven with [`drive`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::future::Future;
 use std::pin::pin;
@@ -120,6 +120,9 @@ pub(crate) struct Bridge {
     /// Where each note's annotations sat at each recent text of the note, so that an undo or redo
     /// that brings an earlier text back brings the anchors back with it.
     history: HashMap<String, Vec<Seen>>,
+    /// The notes whose stored quotes were checked for front matter this session (see
+    /// `repair_front_quotes`).
+    repaired: HashSet<String>,
 }
 
 /// How many earlier texts of a note keep their anchors (a few hundred small records, no text).
@@ -153,6 +156,47 @@ fn on_quote(text: &str, a: &Annotation) -> Option<(usize, usize)> {
         .map(|(byte, _)| text[..byte].chars().count())
         .min_by_key(|at| at.abs_diff(s))
         .map(|at| (at, at + len))
+}
+
+/// Collapses runs of white space to one space.
+fn flat(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// When the quote `exact` reaches into the front matter of `text` (it holds a line of it, such
+/// as `id: …` or `tags: …`) and is not words of the body: the part of the quote that lies after
+/// the front matter (empty when none does). A quote like this was stored when a selection was
+/// mapped onto the mirror with the wrong start, before the front matter was counted; it names
+/// metadata the reader never shows, so it cannot stay where it is.
+fn past_front<'a>(text: &str, exact: &'a str) -> Option<&'a str> {
+    let (front, body) = delu_doc::markdown::front_matter(text);
+    let is_fence = |l: &str| matches!(l.trim(), "---" | "...");
+    if front.is_empty() || exact.is_empty() || body.contains(exact) {
+        return None;
+    }
+    let wide = flat(exact);
+    let in_front = front
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !is_fence(l))
+        .any(|l| wide.contains(&flat(l)));
+    let opens = exact.starts_with("---")
+        && wide
+            .split(' ')
+            .nth(1)
+            .is_some_and(|k| k.ends_with(':') && k.len() > 1);
+    if !in_front && !opens {
+        return None;
+    }
+    // what follows the last fence line, when a key line comes before it
+    let mut after = None;
+    let mut at = 0;
+    for line in exact.split_inclusive('\n') {
+        at += line.len();
+        if is_fence(line) && at > line.len() {
+            after = exact.get(at..);
+        }
+    }
+    Some(after.map_or("", str::trim))
 }
 
 /// A hash of a text (FNV-1a), the key of [`Seen`].
@@ -201,6 +245,7 @@ impl Bridge {
             vault,
             embedder_set: false,
             history: HashMap::new(),
+            repaired: HashSet::new(),
         })
     }
 
@@ -224,6 +269,9 @@ impl Bridge {
         };
         if self.ws.text(&vp) == Some(wanted.as_str()) {
             self.session.open_note(&self.ws, &vp)?;
+            if self.repaired.insert(path.to_owned()) {
+                self.repair_front_quotes(path, &vp);
+            }
             return Ok(false);
         }
         let known = self.ws.text(&vp).is_some();
@@ -249,7 +297,57 @@ impl Bridge {
         } else {
             self.session.open_note(&self.ws, &vp)?;
         }
+        if self.repaired.insert(path.to_owned()) {
+            self.repair_front_quotes(path, &vp);
+        }
         Ok(true)
+    }
+
+    /// One-time repair of quotes stored with the front matter in them (see `past_front`): the
+    /// part of the quote that lies in the body is anchored again there; one that has none left
+    /// is deleted when it is a highlight or the reader's own note, and put in the detached list
+    /// when it carries words of the author's (a margin note), which are never dropped. Checked once
+    /// per note and session; a note without such a quote costs one look at its annotations.
+    fn repair_front_quotes(&self, path: &str, vp: &VaultPath) {
+        let Some(text) = self.ws.text(vp) else {
+            return;
+        };
+        let (front, body) = delu_doc::markdown::front_matter(text);
+        if front.is_empty() {
+            return;
+        }
+        let body_at = text.chars().count() - body.chars().count();
+        for a in self.annotations(path) {
+            let Some(rest) = past_front(text, &a.anchor.exact) else {
+                continue;
+            };
+            let mut found = body.match_indices(rest);
+            let kept = match (found.next(), found.next()) {
+                // the words after the front matter, once in the body: the quote is those
+                (Some((byte, _)), None) if rest.chars().count() >= 8 => {
+                    let start = body_at + body[..byte].chars().count();
+                    Some((start, start + rest.chars().count()))
+                }
+                // or twice: the first, which is where a quote that began at the top ends up
+                (Some((byte, _)), Some(_))
+                    if rest.chars().count() >= 8 && body.trim_start().starts_with(rest) =>
+                {
+                    let start = body_at + body[..byte].chars().count();
+                    Some((start, start + rest.chars().count()))
+                }
+                _ => None,
+            };
+            let _ = match kept {
+                Some((s, e)) => drive(self.ws.reattach_annotation(vp, &a.id, s, e)),
+                None if a.kind == Kind::Comment => {
+                    if a.state == State::Detached {
+                        continue;
+                    }
+                    drive(self.ws.set_state(vp, &a.id, State::Detached))
+                }
+                None => drive(self.ws.delete_annotation(vp, &a.id)),
+            };
+        }
     }
 
     /// The note `from` is now at `to` (its title changed, and the file is named after the title).
@@ -302,6 +400,8 @@ impl Bridge {
             .annotations(path)
             .into_iter()
             .filter(|a| a.state == State::Detached && !a.anchor.exact.is_empty())
+            // a quote that is front matter is never put back onto it
+            .filter(|a| past_front(text, &a.anchor.exact).is_none())
             .collect();
         for a in lost {
             let mut at = text.match_indices(a.anchor.exact.as_str());
@@ -1015,6 +1115,98 @@ mod tests {
         let now = b.annotations("Cars.md");
         assert_eq!(now[0].anchor.exact, quote);
         assert_eq!(now[0].state, State::Open);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// QA log entry 21: "Detached (2)" whose quotes are the front matter (a selection mapped
+    /// before it was counted). They are dropped or anchored again on the words after it, once;
+    /// an author's own margin note is never deleted; a quote of the body is left alone.
+    #[test]
+    fn quotes_that_hold_the_front_matter_are_repaired_once() {
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let note = "---\nid: 01JET5W3CQ8M2K4N6P7R9S0TVX\nstatus: draft\ntags: [cities, housing]\n---\n\nAlmost every new building arrives with a legal quota of parking spaces attached.\n\nSecond paragraph, which is fine.\n";
+        let id = "01JET5W3CQ8M2K4N6P7R9S0TVX";
+        let ev = |n: u32, kind: &str, by: &str, exact: &str, state: &str, body: &str| {
+            let exact = exact.replace('\n', "\\n");
+            format!(
+                r#"{{"type":"created","event_id":"e{n}","at":{n},"annotation":{{"id":"01JET5W3CQ8M2K4N6P7R9S0TZ{n}","note_id":"{id}","kind":"{kind}","by":"{by}","anchor":{{"exact":"{exact}","prefix":"","suffix":"","start":3,"end":9}},"title":"t","body":"{body}","severity":"medium","state":"{state}","replies":[],"at":{n},"updated_at":{n},"model":"m","sources":[]}}}}"#
+            )
+        };
+        let lines = [
+            // the two of the QA run: the end of the front matter into the body, and the start of it
+            ev(
+                1,
+                "counterpoint",
+                "ai",
+                "N6P7R9S0TVX\nstatus: draft\ntags: [cities, housing]\n---\n\nAlmost every new building arrives with a legal quota",
+                "detached",
+                "b",
+            ),
+            ev(
+                2,
+                "highlight",
+                "user",
+                "---\nid: 01JET5W3CQ8M2K4N6P7R9S0TVX\nstatus:",
+                "detached",
+                "",
+            ),
+            // an author's margin note on the front matter: kept, in the detached list
+            ev(
+                3,
+                "comment",
+                "user",
+                "tags: [cities, housing]",
+                "open",
+                "mine",
+            ),
+            // a quote of the body
+            ev(4, "highlight", "user", "Second paragraph", "open", ""),
+        ];
+        let sidecar = dir.join(".delu/annotations");
+        std::fs::create_dir_all(&sidecar).unwrap();
+        std::fs::write(sidecar.join(format!("{id}.jsonl")), lines.join("\n") + "\n").unwrap();
+        let mut b = Bridge::open(
+            &[("Cars.md".into(), note.into())],
+            Some(dir.clone()),
+            ReaderSettings::default(),
+        )
+        .unwrap();
+        assert_eq!(b.annotations("Cars.md").len(), 4);
+        b.sync_note("Cars.md", note).unwrap();
+        let now = b.annotations("Cars.md");
+        let by = |n: u32| {
+            now.iter()
+                .find(|a| a.id.as_str().ends_with(&format!("Z{n}")))
+                .cloned()
+        };
+        let a = by(1).expect("the one that reached into the body is kept");
+        assert_eq!(
+            a.anchor.exact,
+            "Almost every new building arrives with a legal quota"
+        );
+        assert_eq!(a.state, State::Open);
+        assert!(
+            by(2).is_none(),
+            "a highlight of the front matter alone goes"
+        );
+        let c = by(3).expect("an author's note is never deleted");
+        assert_eq!(c.body, "mine");
+        assert_eq!(c.state, State::Detached);
+        assert_eq!(by(4).unwrap().anchor.exact, "Second paragraph");
+        // again, and in a new session: nothing more to repair
+        b.sync_note("Cars.md", note).unwrap();
+        drop(b);
+        let mut b = Bridge::open(
+            &[("Cars.md".into(), note.into())],
+            Some(dir.clone()),
+            ReaderSettings::default(),
+        )
+        .unwrap();
+        let before = b.annotations("Cars.md");
+        b.sync_note("Cars.md", note).unwrap();
+        assert_eq!(b.annotations("Cars.md"), before);
+        assert!(past_front(note, "Second paragraph").is_none());
+        assert!(past_front(note, "tags: [cities, housing]").is_some());
         let _ = std::fs::remove_dir_all(dir);
     }
 
