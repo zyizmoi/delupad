@@ -1,9 +1,13 @@
-// Builds design/mockup-ideas.html. The maps are computed (seeded, so every run gives the same picture),
+// Builds design/mockup-ideas.html. The graphs are computed (seeded, so every run gives the same picture),
 // which is why this mockup has a generator and the other two do not. Run: node design/mockup-ideas.build.mjs
+// Add --shots to also render every frame to design/ideas/<frame id>.png (needs chrome-headless-shell; set
+// CHROME_HEADLESS_SHELL to its path if it is not on PATH), or --shots=id,id for some of them.
 // It copies the <style> and icon <defs> of mockup-mobile.html, so the tokens cannot drift. Rules: design-notes.md §12.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import os from 'node:os';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const G = {};
 G.baseCss = (() => { const m = fs.readFileSync(REPO + '/design/mockup-mobile.html', 'utf8'); return m.slice(m.indexOf('<style>') + 7, m.indexOf('</style>')); })();
@@ -26,7 +30,7 @@ G.baseSymbols = (() => { const m = fs.readFileSync(REPO + '/design/mockup-mobile
   };
   // ---------- icons added for the ideas frames ----------
   G.icons = `
-<symbol id="i-map" viewBox="0 0 16 16"><circle cx="4" cy="4.5" r="1.75"/><circle cx="12" cy="6" r="1.75"/><circle cx="6.5" cy="12" r="1.75"/><path d="M5.7 4.9 10.3 5.7M4.6 6.2l1.3 4.1M10.8 7.3 7.7 10.8"/></symbol>
+<symbol id="i-graph" viewBox="0 0 16 16"><circle cx="4" cy="4.5" r="1.75"/><circle cx="12" cy="6" r="1.75"/><circle cx="6.5" cy="12" r="1.75"/><path d="M5.7 4.9 10.3 5.7M4.6 6.2l1.3 4.1M10.8 7.3 7.7 10.8"/></symbol>
 <symbol id="i-minus" viewBox="0 0 16 16"><path d="M3.5 8h9"/></symbol>
 <symbol id="i-fit" viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></symbol>
 <symbol id="i-filter" viewBox="0 0 16 16"><path d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3"/></symbol>
@@ -91,6 +95,7 @@ svg.g text{font-family:var(--font-ui);font-size:12px;font-weight:500;fill:var(--
 .g .tile{fill:var(--g-bg);stroke:var(--rule-2);stroke-width:1}
 .g .tile-contra{fill:var(--g-tension-tint);stroke:none}
 .g .tile-prop{fill:var(--g-bg);stroke:var(--ink-4);stroke-dasharray:2 2}
+.g .ah-prop{fill:var(--ink-4)}
 .g .tg{fill:none;stroke:var(--g-tension-ink);stroke-width:1.5;stroke-linecap:round}
 .g text.tt{font-size:11px;font-weight:700;fill:var(--ink-2);text-anchor:middle}
 .g text.tn{font:500 10.5px var(--font-mono);fill:var(--g-tension-ink);text-anchor:middle}
@@ -133,10 +138,10 @@ svg.g text{font-family:var(--font-ui);font-size:12px;font-weight:500;fill:var(--
 .cchip .kg svg{width:12px;height:12px}
 .cchip svg.i{color:var(--ink-3)}
 
-/* --- map view --- */
-.mapmain{display:grid;grid-template-rows:44px 36px minmax(0,1fr) 28px;min-width:0;min-height:0}
-.mapbody{display:grid;grid-template-columns:minmax(0,1fr);min-height:0;position:relative}
-.mapbody.has-sp{grid-template-columns:minmax(0,1fr) 340px}
+/* --- graph view --- */
+.graphmain{display:grid;grid-template-rows:44px 36px minmax(0,1fr) 28px;min-width:0;min-height:0}
+.graphbody{display:grid;grid-template-columns:minmax(0,1fr);min-height:0;position:relative}
+.graphbody.has-sp{grid-template-columns:minmax(0,1fr) 340px}
 .canvas{position:relative;background:var(--g-canvas);overflow:hidden;min-height:0}
 .canvas>svg.g{position:absolute;left:0;top:0}
 .zoom{position:absolute;right:16px;bottom:16px;display:grid;border:1px solid var(--rule-2);border-radius:var(--r-sm);background:var(--raised);overflow:hidden}
@@ -164,7 +169,7 @@ svg.g text{font-family:var(--font-ui);font-size:12px;font-weight:500;fill:var(--
 .empty h5{margin:0 0 6px;font-size:19px;font-weight:700;letter-spacing:-0.02em;color:var(--ink)}
 .empty .btn{margin-top:14px}
 
-/* --- connections list (panel, map side panel, sheets) --- */
+/* --- connections list (panel, graph side panel, sheets) --- */
 .cxp{position:absolute;right:0;top:0;bottom:0;width:340px;background:var(--paper);border-left:1px solid var(--rule);display:flex;flex-direction:column;min-height:0}
 .sp{background:var(--paper);border-left:1px solid var(--rule);display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden}
 .cx-h{height:44px;flex:none;display:flex;align-items:center;gap:8px;padding:0 8px 0 16px;border-bottom:1px solid var(--rule)}
@@ -235,6 +240,49 @@ svg.g text{font-family:var(--font-ui);font-size:12px;font-weight:500;fill:var(--
 .pctl .lbl{font-size:12px;font-weight:600;color:var(--ink-3);margin:12px 0 6px}
 .pctl .chips{display:flex;flex-wrap:wrap;gap:6px}
 
+/* --- relations the second reader proposes: dashed outline until you confirm --- */
+.pcard{background:var(--raised);border:1px dashed var(--ink-4);border-radius:var(--r-md);padding:10px 12px 11px;margin:0 -4px 4px}
+.pcard.is-kf{outline:2px solid var(--focus);outline-offset:2px}
+.ph{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:650;color:var(--ink-2)}
+.ph .o{margin-left:auto;font:400 11px var(--font-mono);color:var(--ink-3)}
+.pcard .pt{font-size:13.5px;font-weight:650;margin:5px 0 8px}
+.pcard .q{-webkit-line-clamp:3}
+.pcard svg.g,.toast svg.g{--g-bg:var(--raised)}
+.chk{display:flex;align-items:center;gap:6px;font:400 11px var(--font-mono);color:var(--ink-3);margin-top:8px}
+.chk svg.i{width:12px;height:12px;flex:none}
+.why{display:flex;gap:8px;align-items:flex-start;margin-top:9px;padding-top:9px;border-top:1px solid var(--rule);font-size:13px;line-height:1.42;color:var(--ink-2)}
+.why svg.i{flex:none;margin-top:2px;color:var(--ink-3)}
+.why small{display:block;font:400 11px var(--font-mono);color:var(--ink-3);margin-top:3px}
+.pcard .acts{display:flex;gap:6px;margin-top:10px}
+.pcard .acts .btn{height:26px;padding:0 8px;font-size:12px}
+.pcard .acts .kbd{padding:2px 4px}
+.wr{margin-top:9px;font:400 11px var(--font-mono);color:var(--ink-3)}
+.wr code,.toast code,.tg-on code{font:500 11.5px var(--font-mono);color:var(--ink-2)}
+.card.pk{width:340px}
+.card.pk .ph{margin-bottom:8px;font-size:14px;font-weight:700;color:var(--ink)}
+.card.pk .q{-webkit-line-clamp:3}
+.card.pk .chk{margin-top:8px}
+.ten .chk{margin-top:10px}
+.ten .rq small{display:inline}
+.vs .ne.pr{color:var(--ink-3)}
+/* the result of Confirm: the note's own frontmatter, and one toast with Undo */
+.fm{font:400 12.5px/1.65 var(--font-mono);color:var(--ink-2);background:var(--paper-2);border:1px solid var(--rule);border-radius:var(--r-sm);padding:8px 0;white-space:pre}
+.fm div{padding:0 12px}
+.fm .add{background:var(--paper-3);box-shadow:inset 2px 0 0 var(--ink-3);color:var(--ink)}
+.fm-cap{margin-top:6px;font:400 11px var(--font-mono);color:var(--ink-3)}
+.toast{position:absolute;bottom:20px;z-index:var(--z-pop);display:flex;align-items:center;gap:10px;min-width:356px;height:44px;padding:0 8px 0 14px;background:var(--raised);border:1px solid var(--rule-2);border-radius:var(--r-md);box-shadow:var(--shadow-pop);font-size:13px;color:var(--ink);white-space:nowrap}
+.toast svg.i{color:var(--ink-3);flex:none}
+.toast .btn{margin-left:auto;height:28px}
+.dev .toast{left:16px;right:16px;min-width:0;height:52px;font-size:14.5px}
+.dev .toast .btn{height:40px}
+.dev .pwell{background:var(--well);border-radius:var(--r-sm);padding:9px 11px;margin-top:8px}
+.dev .pwell .q{-webkit-line-clamp:3}
+.dev .ph{font-size:14px}
+.dev .ph .o,.dev .chk{font-size:11.5px}
+.dev .why{font-size:14.5px}
+.keys2{display:flex;gap:44px;align-items:flex-start}
+.keys2 .kl{font:400 11px var(--font-mono);color:var(--ink-3);margin-bottom:6px}
+
 /* --- tensions --- */
 .tens{padding:26px 40px 0;overflow:hidden;min-height:0}
 .tens-h{display:flex;align-items:flex-end;gap:16px;margin-bottom:8px}
@@ -275,9 +323,9 @@ svg.g text{font-family:var(--font-ui);font-size:12px;font-weight:500;fill:var(--
 .tbl tr.is-kf td:first-child{box-shadow:inset 2px 0 0 var(--focus)}
 .tbl td:first-child,.tbl th:first-child{padding-left:20px}
 
-/* --- settings: connections and map --- */
+/* --- settings: connections and graph --- */
 .win--set2{grid-template-columns:216px minmax(0,1fr)}
-.set-body2{padding:26px 40px 0;display:grid;grid-template-columns:minmax(0,640px) 300px;gap:0 56px;align-content:start}
+.set-body2{padding:26px 40px 0;display:grid;grid-template-columns:minmax(0,560px) minmax(0,470px);gap:0 56px;align-content:start}
 .srow{display:flex;align-items:center;gap:12px;min-height:44px;padding:8px 0;border-top:1px solid var(--rule)}
 .srow:first-of-type{border-top:0}
 .srow .l{min-width:0}
@@ -317,8 +365,8 @@ svg.g text{font-family:var(--font-ui);font-size:12px;font-weight:500;fill:var(--
 .dev .zoom span{width:48px;height:48px}
 .dev .zoom svg.i{width:20px;height:20px}
 .dev .loosepill{height:40px;font-size:14px;left:14px;bottom:14px;border-radius:var(--r-md)}
-.dev .mapmain{flex:1;min-height:0;display:flex;flex-direction:column}
-.dev .mapbody{flex:1}
+.dev .graphmain{flex:1;min-height:0;display:flex;flex-direction:column}
+.dev .graphbody{flex:1}
 .dev .sp-h{padding:16px 18px 14px}
 .dev .sp-h h5{font-size:18px}
 .dev .sp-h .pth{font-size:11.5px}
@@ -406,7 +454,7 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
       case 'sim': out = line('e-sim'); break;
       case 'q': out = line('e-q') + (tiles ? G.tile(mx, my, 'q') : ''); break;
       case 'cite': out = line('e-cite') + (tiles ? G.tile(bx - ux * 14, by - uy * 14, 'cite') : ''); break;
-      case 'sup': out = line('e-sup' + (o.prop ? ' e-prop' : ''), 0, 5) + head('ah-sup'); break;
+      case 'sup': out = line('e-sup' + (o.prop ? ' e-prop' : ''), 0, 5) + head('ah-sup' + (o.prop ? ' ah-prop' : '')) + (o.prop && tiles ? G.tile(mx, my, '+', { prop: true }) : ''); break;
       case 'elab': out = line('e-elab', 0, 5) + head('ah-elab'); break;
       case 'tag': out = line('e-tag') + (tiles ? G.tile(mx, my, 'tag') : ''); break;
       case 'contra': out = line('e-contra', 1.75) + line('e-contra', -1.75) + (tiles ? G.tile(mx, my, 'contra', { count: o.count }) : ''); break;
@@ -429,15 +477,17 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
   G.svg = (w, h, body, extra = '') => `<svg class="g" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" ${extra}>${body}</svg>`;
   // line sample for chips and table cells
   G.smp = type => {
-    const w = (type === 'q' || type === 'cite' || type === 'tag' || type === 'contra') ? 30 : 20; let b = '';
+    const w = (type === 'q' || type === 'cite' || type === 'tag' || type === 'contra' || type === 'prop') ? 30 : 20; let b = '';
     if (type === 'q' || type === 'tag') b = G.edge(type, 0, 7, 30, 7).replace(/translate\(([\d.]+) ([\d.]+)\)/, 'translate(15 7) scale(.82)');
     else if (type === 'cite') b = G.edge('cite', 0, 7, 30, 7).replace(/translate\(([\d.]+) ([\d.]+)\)/, 'translate(21 7) scale(.82)');
     else if (type === 'contra') b = G.edge('contra', 0, 7, 30, 7).replace(/translate\(([\d.]+) ([\d.]+)\)/, 'translate(15 7) scale(.66)');
+    else if (type === 'prop') b = G.edge('sup', 0, 7, 30, 7, { prop: true }).replace(/translate\(([\d.]+) ([\d.]+)\)/, 'translate(13 7) scale(.8)');
     else b = G.edge(type, 1, 7, 19, 7, { foc: type === 'link' });
     return `<svg class="g" width="${w}" height="14" viewBox="0 0 ${w} 14" aria-hidden="true">${b}</svg>`;
   };
+  G.pg = () => `<svg class="g" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="1.5" y="1.5" width="15" height="15" rx="5" class="tile tile-prop"/><text class="tt" x="9" y="13">+</text></svg>`;
   G.REL = [['link', 'Links'], ['sim', 'Similar'], ['q', 'Same question'], ['cite', 'Cites'], ['tag', 'Tags'], ['sup', 'Backs up'], ['elab', 'Expands on'], ['contra', 'Pulls against']];
-  G.relName = { link: 'links to', linkin: 'linked from', sim: 'similar', q: 'asks the same question', cite: 'cites', bothcite: 'both cite', tag: 'shares tag', sup: 'backs up', elab: 'expands on', contra: 'pulls against' };
+  G.relName = { prop: 'backs up · proposed', link: 'links to', linkin: 'linked from', sim: 'similar', q: 'asks the same question', cite: 'cites', bothcite: 'both cite', tag: 'shares tag', sup: 'backs up', elab: 'expands on', contra: 'pulls against' };
 
   // ---------- the compass (local graph): deterministic, no physics ----------
   // items in angle order per sector; {sec:'W'|'E'|'N'|'S', label, type, into?:bool, fold?:n, sel?:bool, r?}
@@ -452,7 +502,7 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
         const r = it.fold ? 10 : (it.r ?? 6);
         if (it.fold) { edges += G.edge('link', cx, cy, x, y, { r1: 12, r2: r }); nodes += G.node(x, y, r, 'fold') + `<text class="cn" x="${f1(x)}" y="${f1(y + 3.8)}" style="font-size:10px">+${it.fold}</text>`; return; }
         const into = it.into; // arrow points at the centre
-        edges += into ? G.edge(it.type, x, y, cx, cy, { r1: r, r2: 12, foc: true }) : G.edge(it.type, cx, cy, x, y, { r1: 12, r2: r, foc: true });
+        edges += into ? G.edge(it.type, x, y, cx, cy, { r1: r, r2: 12, foc: true, prop: it.prop }) : G.edge(it.type, cx, cy, x, y, { r1: 12, r2: r, foc: true, prop: it.prop });
         nodes += G.node(x, y, r) + (it.sel ? `<circle class="kf" cx="${f1(x)}" cy="${f1(y)}" r="${r + 4}"/>` : '');
         const deg = ((a * 180 / Math.PI) % 360 + 360) % 360; let lx, ly, an, avail, lines = 1;
         if (o.weBelow && (sec === 'W' || sec === 'E')) { lines = 2; avail = 108; an = sec === 'W' ? 'start' : 'end'; lx = sec === 'W' ? Math.max(18, x - 44) : Math.min(w - 18, x + 44); ly = i === 0 ? y + r + 19 : y - r - 17; }
@@ -474,9 +524,10 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
     const centre = G.node(cx, cy, 12, 'cur') + (o.centreLabel ? `<text class="lb sm b" x="${f1(cx)}" y="${f1(cy - 19)}" text-anchor="middle">${esc(o.centreLabel)}</text>` : '');
     return G.svg(w, h, axis + edges + nodes + centre + labels, 'role="img" aria-label="Local graph: agreement west, tension east, same question north, context south"');
   };
-  G.essayItems = (sel) => [
+  G.essayItems = (sel, o = {}) => [
     { sec: 'W', label: 'Shoup — The High Cost of Free Parking', type: 'sup', into: true, r: 7 },
     { sec: 'W', label: 'Kerb pricing, a sketch', type: 'elab', into: true },
+    ...(o.prop ? [{ sec: 'W', label: 'Minimum lot sizes are the same trick', type: 'sup', prop: true, r: 5 }] : []),
     { sec: 'E', label: 'Flat hunt — shortlist', type: 'contra', r: 7, sel: sel === 'FH' },
     { sec: 'N', label: 'Newsletter ideas, winter', type: 'q', r: 7 },
     { sec: 'S', fold: 3 },
@@ -484,7 +535,7 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
     { sec: 'S', label: 'Buffalo after the minimums', type: 'link' },
     { sec: 'S', label: 'Jacobs — Death and Life of Great American Cities', type: 'sim', r: 7 },
     { sec: 'S', label: 'Checklist before publishing', type: 'link', into: true, r: 5 },
-    { sec: 'S', label: 'Minimum lot sizes are the same trick', type: 'sim', r: 5 },
+    ...(o.prop ? [] : [{ sec: 'S', label: 'Minimum lot sizes are the same trick', type: 'sim', r: 5 }]),
   ];
 })(G);
 
@@ -557,7 +608,7 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
   };
   G.stats412 = () => { const w = G.world412(); const c = {}; w.edges.forEach(e => c[e.type] = (c[e.type] || 0) + (e.multi || 1)); return { edges: w.edges.reduce((s, e) => s + (e.multi || 1), 0), by: c, nodes: w.nodes.length }; };
   // camera: {s, cx, cy}; mode: fit | focus | tension | path | index
-  G.map412 = (o) => {
+  G.graph412 = (o) => {
     const W = G.world412(), { w, h, s, cx, cy, mode } = o, X = x => (x - cx) * s + w / 2, Y = y => (y - cy) * s + h / 2;
     const E = W.idx.E, nb = new Set([E]); W.edges.forEach(e => { if (e.type === 'sim' && !(e.a === E || e.b === E)) return; if (e.a === E) nb.add(e.b); if (e.b === E) nb.add(e.a); });
     const ten = new Set(); W.edges.forEach(e => { if (e.type === 'contra') { ten.add(e.a); ten.add(e.b); } });
@@ -591,7 +642,7 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
       if (mode === 'tension') { if (e.type === 'contra') eHi += G.edge('contra', x1, y1, x2, y2, base); continue; }
       if (mode === 'path') { eLo += G.edge(e.type, x1, y1, x2, y2, { ...base, dim: true }); continue; }
       if (mode === 'focus') {
-        if (e.a === E || e.b === E) { const rev = e.b === E; const other = W.nodes[rev ? e.a : e.b].id; eHi += G.edge(e.type, x1, y1, x2, y2, { ...base, foc: true, multi: e.multi, hot: o.hot && o.hot === other }); }
+        if (e.a === E || e.b === E) { const rev = e.b === E; const other = W.nodes[rev ? e.a : e.b].id; const pr = !!o.prop && o.prop === other; eHi += G.edge(pr ? 'sup' : e.type, x1, y1, x2, y2, { ...base, foc: true, multi: e.multi, prop: pr, hot: o.hot && o.hot === other }); }
         else eLo += G.edge(e.type, x1, y1, x2, y2, { ...base, dim: true });
         continue;
       }
@@ -618,7 +669,7 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
       const nm = o.amax ? G.trunc(A.name, o.amax) : A.name; const half = nm.length * 3.7 + 8; x = Math.max(half, Math.min(w - half, x));
       lab += `<text class="la${strong ? '' : ' dim'}" x="${f1(x)}" y="${f1(y)}">${esc(nm)}</text>` + ((o.kw ?? (mode === 'fit')) || (o.kwFor || '').includes(A.id) ? `<text class="kw" x="${f1(x)}" y="${f1(y + 15)}">${esc(A.kw)}</text>` : '');
     }
-    return G.svg(w, h, areas + eLo + nLo + eHi + nHi + lab + (o.over || ''), 'role="img" aria-label="Map of notes"');
+    return G.svg(w, h, areas + eLo + nLo + eHi + nHi + lab + (o.over || ''), 'role="img" aria-label="Graph of notes"');
   };
 
   // ---------- 2,000 notes at fit zoom: areas only (the hairball guard) ----------
@@ -630,7 +681,7 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
     ['Sleep, what actually worked', 'sleep · caffeine · light', 31], ['Weekly review', 'week · review · next', 212], ['Reading list, 2026', 'read · book · notes', 52], ['Books, history', 'empire · trade · war', 49], ['Books, fiction', 'novel · ending · voice', 68], ['Japan trip', 'train · Kyoto · ryokan', 57], ['Languages: Japanese', 'kanji · grammar · anki', 64], ['Parenting notes', 'bedtime · school · screen', 59],
     null, null, ['Garden plan', 'beds · tomatoes · frost', 42], ['Sourdough log', 'starter · hydration · crumb', 61], ['Recipes that work', 'roast · sauce · weeknight', 83], ['Photography, film', 'film · exposure · scans', 36], null, null,
   ];
-  G.map2000 = ({ w, h }) => {
+  G.graph2000 = ({ w, h }) => {
     const rnd = G.rng(2014), cols = 8, rows = 6, cw = (w - 40) / cols, ch = (h - 60) / rows, cells = [];
     G.A2K.forEach((a, i) => { if (!a) return; const c = i % cols, r = (i / cols) | 0; cells.push({ name: a[0], kw: a[1], n: a[2], c, r, x: 20 + cw * (c + 0.5) + (rnd() - 0.5) * 22, y: 26 + ch * (r + 0.42) + (rnd() - 0.5) * 30, rad: 3.3 * Math.sqrt(a[2]) }); });
     const P = { name: 'Parking reform', kw: 'parking · kerb · mandates', n: 58, x: 20 + cw * 4, y: 26 + ch * 3 - 6, rad: 118, open: true, c: 3.5, r: 2.5 };
@@ -663,11 +714,11 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
     inner += pts.map(p => G.node(p.x, p.y, p.r)).join('') + G.node(hub.x, hub.y, hub.r);
     lab += `<text class="la" x="${f1(hub.x)}" y="${f1(hub.y + 25)}">Parking reform</text><text class="kw" x="${f1(hub.x)}" y="${f1(hub.y + 39)}">${P.kw}</text><text class="cn" x="${f1(P.x)}" y="${f1(P.y + P.rad + 20)}" style="stroke:var(--g-bg)">58 notes</text>`;
     const cur = G.node(E.x, E.y, 12, 'cur') + G.lab(E.x, E.y, 12, 'Stop making cities build parking', 'b', 'b', 40);
-    return G.svg(w, h, e + d + inner + hi + cur + lab, 'role="img" aria-label="Map of 2,014 notes in 41 areas"');
+    return G.svg(w, h, e + d + inner + hi + cur + lab, 'role="img" aria-label="Graph of 2,014 notes in 41 areas"');
   };
 
   // ---------- 10 notes: everything fits, every edge style appears ----------
-  G.map10 = ({ w, h }) => {
+  G.graph10 = ({ w, h }) => {
     const cx = w / 2 - 10, cy = h / 2 - 70;
     const N = { E: [0, 0, 12, 'Stop making cities build parking', 'ra'], NL: [20, -270, 7, 'Newsletter ideas, winter', 'r'], FH: [330, 40, 7, 'Flat hunt — shortlist', 'r'], PL: [40, 290, 6, 'Permit lottery, how it works', 'b'], J: [380, 230, 5, 'Jacobs — Death and Life of Great American Cities', 'r'], S: [-310, -110, 8, 'Shoup — The High Cost of Free Parking', 'l'], K: [-190, 130, 6, 'Kerb pricing, a sketch', 'l'] };
     const P = k => [cx + N[k][0], cy + N[k][1], N[k][2]];
@@ -680,7 +731,7 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
     const ly = h - 96, loose = ['Meyer St viewing, questions', 'Books to reread', 'Untitled, 3 Dec'];
     let lo = `<text class="kw" x="72" y="${ly - 26}" style="text-anchor:start">Loose notes</text><path class="e e-dim" d="M72 ${ly - 16}H${w - 72}"/>`;
     loose.forEach((t, i) => { const x = 80 + i * 250; lo += G.node(x, ly + 8, 5, 'loose') + G.lab(x, ly + 8, 5, t, 'r'); });
-    return G.svg(w, h, e + n + l + lo, 'role="img" aria-label="Map of 10 notes"');
+    return G.svg(w, h, e + n + l + lo, 'role="img" aria-label="Graph of 10 notes"');
   };
 })(G);
 
@@ -703,29 +754,31 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
   <div class="sb-top"><span class="wc"><i></i><i></i><i></i></span>${ic('i-sidebar')}</div>
   <div class="vault"><span class="logo">d</span>Field Notes${ic('i-chev-d')}</div>
   <div class="sb-search">${ic('i-search')}<span>Search or jump to…</span>${kbd('⌘K')}</div>
-  <ul class="sb-list"><li class="sb-item">${ic('i-today')}<span class="t">Today</span></li><li class="sb-item">${ic('i-inbox')}<span class="t">Inbox</span>${V.inbox ? `<span class="n">${V.inbox}</span>` : ''}</li><li class="sb-item">${ic('i-pin')}<span class="t">Pinned</span></li><li class="sb-item${o.map ? ' is-active' : ''}">${ic('i-map')}<span class="t">Map</span><span class="n" style="font-size:10px">⇧⌘G</span></li></ul>
+  <ul class="sb-list"><li class="sb-item">${ic('i-today')}<span class="t">Today</span></li><li class="sb-item">${ic('i-inbox')}<span class="t">Inbox</span>${V.inbox ? `<span class="n">${V.inbox}</span>` : ''}</li><li class="sb-item">${ic('i-pin')}<span class="t">Pinned</span></li><li class="sb-item${o.graph ? ' is-active' : ''}">${ic('i-graph')}<span class="t">Graph</span><span class="n" style="font-size:10px">⇧⌘G</span></li></ul>
   <div class="sb-label">Notes</div>
-  <ul class="sb-list">${V.tree.map(([k, t, n]) => k[0] === '2' ? `<li class="sb-item lv2${k === '2a' && !o.map ? ' is-active' : ''}"${k === '2a' && o.map ? ' style="color:var(--ink);font-weight:650"' : ''}><span class="t">${t}</span></li>` : `<li class="sb-item">${ic(k === 'd' ? 'i-chev-d' : 'i-chev-r')}<span class="t">${t}</span><span class="n">${n}</span></li>`).join('')}</ul>
+  <ul class="sb-list">${V.tree.map(([k, t, n]) => k[0] === '2' ? `<li class="sb-item lv2${k === '2a' && !o.graph ? ' is-active' : ''}"${k === '2a' && o.graph ? ' style="color:var(--ink);font-weight:650"' : ''}><span class="t">${t}</span></li>` : `<li class="sb-item">${ic(k === 'd' ? 'i-chev-d' : 'i-chev-r')}<span class="t">${t}</span><span class="n">${n}</span></li>`).join('')}</ul>
   ${V.bare ? '' : `<div class="sb-label">Linked here</div>
-  <ul class="sb-list">${(V.linked || ['Newsletter ideas, winter', 'Checklist before publishing']).map(t => `<li class="sb-item">${ic('i-link')}<span class="t">${t}</span></li>`).join('')}<li class="sb-item"${o.cx ? ' style="background:var(--paper-3);color:var(--ink)"' : ''}>${ic('i-map')}<span class="t">Show all connections</span><span class="n">${V.cxn || 12}</span></li></ul>`}
+  <ul class="sb-list">${(V.linked || ['Newsletter ideas, winter', 'Checklist before publishing']).map(t => `<li class="sb-item">${ic('i-link')}<span class="t">${t}</span></li>`).join('')}<li class="sb-item"${o.cx ? ' style="background:var(--paper-3);color:var(--ink)"' : ''}>${ic('i-graph')}<span class="t">Show all connections</span><span class="n">${o.cxn || V.cxn || 12}</span></li></ul>`}
   <div class="sb-foot"><span>~/Notes · ${V.files}</span><button class="btn btn--ghost btn--icon" aria-label="Settings">${ic('i-gear')}</button></div>
 </nav>`; };
   G.chips = (o = {}) => { const off = o.off || [], na = o.na || [];
     return `<div class="fl" role="toolbar" aria-label="Relation types">${G.REL.map(([t, l], i) => `<span class="fchip${off.includes(t) ? ' is-off' : ''}${na.includes(t) ? ' is-na' : ''}">${G.smp(t)}${l}${o.keys === false ? '' : `<span class="kbd kh2">${i + 1}</span>`}</span>`).join('')}<span class="sp"></span>${o.right ?? `<span class="fchip${o.preset ? '' : ' is-off'}">${kg()}Only tensions${o.keys === false ? '' : kbd('T')}</span>`}</div>`; };
-  G.mapTop = (o = {}) => `<header class="tb"><div class="crumb"><b>Map</b></div>
+  G.graphTop = (o = {}) => `<header class="tb"><div class="crumb"><b>Graph</b></div>
       <button class="btn" style="margin-left:6px">${o.scope || 'All notes'} ${ic('i-chev-d')}</button>
       <div class="find">${ic('i-search')}<span>${o.find || 'Find a note'}</span>${kbd('/')}</div>
-      <span class="mseg" role="tablist" aria-label="Layout"><span class="${o.layout === 'Table' || o.tens ? '' : 'is-on'}">Links</span><span class="is-na">Meaning</span><span class="${o.layout === 'Table' ? 'is-on' : ''}">${ic('i-table')}Table</span></span>
-      <div class="tb-right"><span class="tchip${o.tens ? ' is-on' : ''}">${kg()}Tensions <span class="num">${o.n ?? 3}</span></span><button class="btn btn--ghost btn--icon" aria-label="More">${ic('i-more')}</button></div></header>`;
+      <span class="mseg" role="tablist" aria-label="Layout"><span class="${o.layout === 'Table' || o.tens || o.prop ? '' : 'is-on'}">Links</span><span class="is-na">Meaning</span><span class="${o.layout === 'Table' ? 'is-on' : ''}">${ic('i-table')}Table</span></span>
+      <div class="tb-right">${(o.p ?? 3) ? `<span class="tchip${o.prop ? ' is-on' : ''}">${G.pg()}Proposed <span class="num">${o.p ?? 3}</span></span>` : ''}<span class="tchip${o.tens ? ' is-on' : ''}">${kg()}Tensions <span class="num">${o.n ?? 3}</span></span><button class="btn btn--ghost btn--icon" aria-label="More">${ic('i-more')}</button></div></header>`;
   G.zoom = (lvl) => `${lvl ? `<span class="zlevel">${lvl}</span>` : ''}<div class="zoom" role="group" aria-label="Zoom"><span>${ic('i-plus')}</span><span>${ic('i-minus')}</span><span>${ic('i-fit')}</span></div>`;
   G.loose = n => `<span class="loosepill"><i></i>Loose notes <span class="num">${n}</span></span>`;
   G.st = (left, right = 'on this device') => `<footer class="st">${left.map(s => `<span>${s}</span>`).join('')}<span class="end"><span>${right}</span></span></footer>`;
   G.win = (id, theme, sb, main, o = {}) => `<div class="win ${o.cls || ''}" id="${id}" data-theme="${theme}">${sb}${main}</div>`;
-  const mapMain = (top, chips, body, st, sp) => `<div class="main mapmain">${top}${chips}<div class="mapbody${sp ? ' has-sp' : ''}">${body}${sp || ''}</div>${st}</div>`;
+  const graphMain = (top, chips, body, st, sp) => `<div class="main graphmain">${top}${chips}<div class="graphbody${sp ? ' has-sp' : ''}">${body}${sp || ''}</div>${st}</div>`;
   const CW = 1190, CH = 990, CWS = 850;
 
   // ---------- the connections list ----------
   // d: 'desk' | 'touch'; parts chosen by opts
+  // the one proposal every frame tells: a relation the second reader proposes, with two passages checked word for word and one line on why
+  G.PROP = { other: 'Minimum lot sizes are the same trick', qa: 'A parking mandate is a tax nobody voted for, paid mostly by people who never use what it buys.', qb: 'A minimum lot size does to houses what a parking minimum does to cafés.', why: 'Both call a rule a hidden tax. Is this essay the evidence that note leans on?' };
   G.cxGroups = (o = {}) => { const t = o.touch, acts = o.acts !== false && !t;
     const g = (glyph, label, n, body, extra = '') => `<section><div class="cg-h">${glyph}<span>${label}</span><span class="num">${extra}${n}</span></div>${body}</section>`;
     const tension = `<div class="tcard${o.kf ? ' is-kf' : ''}"><div class="th"><span>Flat hunt — shortlist</span><span class="d">14 Mar</span></div>
@@ -734,7 +787,17 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
       ${acts && o.kf ? `<div class="acts"><button class="btn">Open ${kbd('↵')}</button><button class="btn">Open beside ${kbd('⌘↵')}</button><button class="btn">Dismiss ${kbd('D')}</button></div>` : ''}${t && o.tacts ? `<div class="acts" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:12px"><button class="btn" style="justify-content:center">Open</button><button class="btn" style="justify-content:center">See both</button><button class="btn" style="justify-content:center">Dismiss</button></div>` : ''}</div>`;
     const sameq = `<div class="qrow"><div class="cr"><span class="t">Newsletter ideas, winter</span><span class="m">Inbox</span></div>
       <div class="q2"><p class="q">Who pays for the kerb?</p><span class="who">this note</span></div><div class="q2"><p class="q">Who actually pays for street parking?</p><span class="who">theirs</span></div></div>`;
-    const agree = `<div class="cr"><span class="t">Shoup — The High Cost of Free Parking</span><span class="m">backs up</span></div><div class="cr"><span class="t">Kerb pricing, a sketch</span><span class="m">expands on</span></div>`;
+    const agree = `<div class="cr"><span class="dir">←</span><span class="t">Shoup — The High Cost of Free Parking</span><span class="m">backs up</span></div><div class="cr"><span class="dir">←</span><span class="t">Kerb pricing, a sketch</span><span class="m">expands on</span></div>${o.confirmed ? `<div class="cr is-sel"><span class="dir">→</span><span class="t">Minimum lot sizes are the same trick</span><span class="m">backs up</span></div>` : ''}`;
+    const P = G.PROP;
+    const pcard = `<div class="pcard is-kf"><div class="ph">${G.smp('prop')}<span>This note backs up</span><span class="o">proposed · 2 min ago</span></div>
+      <div class="pt">${P.other}</div>
+      <div class="who">This note</div><p class="q">${P.qa}</p>
+      <div class="who">Theirs</div><p class="q">${P.qb}</p>
+      <div class="chk">${ic('i-check')}both passages found word for word</div>
+      <p class="why">${ic('i-glasses')}<span>${P.why}<small>second reader · shown here only</small></span></p>
+      <div class="acts"><button class="btn btn--primary">Confirm ${kbd('A')}</button><button class="btn">Not related ${kbd('D')}</button><button class="btn">Open ${kbd('↵')}</button></div>
+      <div class="wr">Confirm adds <code>supports:</code> to this note’s frontmatter</div></div>`;
+    const prow = `<div class="cr"><span class="dir">←</span><span class="t">Buffalo after the minimums</span><span class="m">expands on · proposed</span></div>`;
     const links = [['→', 'Shoup — The High Cost of Free Parking', 'Reading notes'], ['→', 'Buffalo after the minimums', 'Reading notes'], ['←', 'Newsletter ideas, winter', 'Inbox'], ['←', 'Checklist before publishing', 'Essays']].map(([d, a, f]) => `<div class="cr"><span class="dir">${d}</span><span class="t">${a}</span><span class="m">${f}</span></div>`).join('');
     const bar = s => `<span class="bar"><i style="width:${Math.round(s * 100)}%"></i></span>${s.toFixed(2)}`;
     const sim = `<div class="cr is-sel"><span class="t">Jacobs — Death and Life of Great American Cities</span><span class="m">${bar(0.71)}</span></div>
@@ -742,17 +805,18 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
       <div class="cr"><span class="t">Minimum lot sizes are the same trick</span><span class="m">${bar(0.62)}</span></div><div class="cr"><span class="t">Permit lottery, how it works</span><span class="m">${bar(0.55)}</span></div>`;
     const cites = `<div class="cr"><span class="t">Both cite Shoup — The High Cost of Free Parking</span></div><div class="who" style="margin:-6px 0 8px">with Kerb pricing, a sketch</div>`;
     const tags = `<div class="tags"><span class="chip">#cities<b>14</b></span><span class="chip">#housing<b>9</b></span></div>`;
-    const all = { tension: g(kg(), 'Pulls against', 1, tension), sameq: g(G.smp('q'), 'Same question', 1, sameq), agree: g(G.smp('sup'), 'Backs up · Expands on', 2, agree, 'from your keys · '), links: g(G.smp('link'), 'Links', 4, links), sim: g(G.smp('sim'), 'Similar', 3, sim, 'by meaning · '), cites: g(G.smp('cite'), 'Cites', 1, cites), tags: g(G.smp('tag'), 'Shares tags', 2, tags) };
-    return (o.only || Object.keys(all)).map(k => all[k]).join('');
+    const all = { proposed: g(G.smp('prop'), 'Proposed', o.confirmed ? 1 : 2, (o.confirmed ? '' : pcard) + prow, 'by the second reader · '), tension: g(kg(), 'Pulls against', 1, tension), sameq: g(G.smp('q'), 'Same question', 1, sameq), agree: g(G.smp('sup'), 'Backs up · Expands on', o.confirmed ? 3 : 2, agree, 'from your keys · '), links: g(G.smp('link'), 'Links', 4, links), sim: g(G.smp('sim'), 'Similar', 3, sim, 'by meaning · '), cites: g(G.smp('cite'), 'Cites', 1, cites), tags: g(G.smp('tag'), 'Shares tags', 2, tags) };
+    return (o.only || Object.keys(all).filter(k => k !== 'proposed')).map(k => all[k]).join('');
   };
-  G.cxHead = (mode = 'List', o = {}) => `<div class="cx-h"><b>Connections</b><span class="num">12</span><span class="mseg" style="margin-left:10px" role="tablist"><span class="${mode === 'List' ? 'is-on' : ''}">List</span><span class="${mode === 'Graph' ? 'is-on' : ''}">Graph</span></span><span class="end">${o.noMap ? '' : `<button class="btn btn--ghost btn--icon" aria-label="Open in map">${ic('i-map')}</button>`}<button class="btn btn--ghost btn--icon" aria-label="Close">${ic('i-x')}</button></span></div>`;
+  G.toast = (style = '', short = false) => `<div class="toast" role="status" style="${style}">${ic('i-check')}<span>Added <code>supports</code> to ${short ? 'the' : 'this note’s'} frontmatter</span><button class="btn">Undo ${kbd('⌘Z')}</button></div>`;
+  G.cxHead = (mode = 'List', o = {}) => `<div class="cx-h"><b>Connections</b><span class="num">${o.n || 12}</span><span class="mseg" style="margin-left:10px" role="tablist"><span class="${mode === 'List' ? 'is-on' : ''}">List</span><span class="${mode === 'Graph' ? 'is-on' : ''}">Graph</span></span><span class="end">${o.noMap ? '' : `<button class="btn btn--ghost btn--icon" aria-label="Open in the Graph">${ic('i-graph')}</button>`}<button class="btn btn--ghost btn--icon" aria-label="Close">${ic('i-x')}</button></span></div>`;
 
   // ---------- the essay, with the margin folded to a glyph gutter ----------
   const row = (cls, ct, gl = '') => `<div class="row ${cls}"><div class="ct">${ct}</div><div class="mc">${gl ? `<div class="gl">${gl}</div>` : ''}</div></div>`;
-  G.essayDoc = () => `<div class="doc" style="--c-gap:20px;--c-margin:40px">
+  G.essayDoc = (o = {}) => `<div class="doc" style="--c-gap:20px;--c-margin:40px">
   ${row('row--title', '<h3 class="title">Stop making cities build parking</h3>')}
-  ${row('row--props', '<div class="props"><span class="chip">draft</span><span class="chip">#cities</span><span class="chip">#housing</span><span>edited 2 min ago</span></div>')}
-  ${row('row--p" style="margin-top:0', '<p class="prose">Almost every new building in an American city arrives with a legal quota of parking spaces attached. A café owes so many per hundred square metres, an apartment so many per bedroom, a bowling alley so many per lane. The numbers look like engineering. <span class="an k-counter">They are closer to folklore, copied from one city’s code into the next for seventy years.</span> And the bill is real even though nobody is handed it: the cost of each space is folded into rents and menu prices, so <mark class="hl">everyone pays for parking whether or not they drive</mark>.</p>', kg('counter') + '<span class="kg k-you"></span>')}
+  ${o.fm ? row('row--props', '<div class="fm" aria-label="Frontmatter, as saved"><div>---</div><div>status: draft</div><div>tags: [cities, housing]</div><div class="add">supports:</div><div class="add">  - "[[Minimum lot sizes are the same trick]]"</div><div>---</div></div><div class="fm-cap">frontmatter, as saved · Confirm added the two marked lines · every other byte is as it was</div>') : row('row--props', '<div class="props"><span class="chip">draft</span><span class="chip">#cities</span><span class="chip">#housing</span><span>edited 2 min ago</span></div>')}
+  ${row('row--p" style="margin-top:' + (o.fm ? 18 : 0) + 'px', '<p class="prose">Almost every new building in an American city arrives with a legal quota of parking spaces attached. A café owes so many per hundred square metres, an apartment so many per bedroom, a bowling alley so many per lane. The numbers look like engineering. <span class="an k-counter">They are closer to folklore, copied from one city’s code into the next for seventy years.</span> And the bill is real even though nobody is handed it: the cost of each space is folded into rents and menu prices, so <mark class="hl">everyone pays for parking whether or not they drive</mark>.</p>', kg('counter') + '<span class="kg k-you"></span>')}
   ${row('row--h2', '<h4 class="h2" style="margin:0">Let the market count the spaces</h4>')}
   ${row('row--p', '<p class="prose">Scrap the mandates and <span class="an k-assume">developers will build exactly as much parking as their tenants are willing to pay for.</span> They know their buildings better than a zoning table does, and they are the ones who lose money when they guess wrong. The long version is in <a class="wl" href="#">Shoup — The High Cost of Free Parking</a>.</p>', kg('assume'))}
   ${row('row--box', '<div class="callout"><span class="glyph">!</span><p class="prose"><b>Thesis, one line.</b> A parking mandate is a tax nobody voted for, paid mostly by people who never use what it buys.</p></div>')}
@@ -761,31 +825,39 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
   ${row('row--p', '<p class="prose">Nobody should be forced to pay for a space they don’t use. <span class="an k-contra">I would happily rent a flat without one.</span></p>', kg('contra'))}
   ${row('row--todo', '<ul class="todo"><li class="is-done"><span class="box">' + ic('i-check') + '</span><span class="prose">Find a source for the cost of a structured space</span></li><li><span class="box"></span><span class="prose">Deal with the spillover objection properly</span></li><li><span class="box"></span><span class="prose">Reread chapter one of <a class="wl" href="#">Shoup — The High Cost of Free Parking</a><span class="caret"></span></span></li></ul>')}
   </div>`;
-  const writeTop = () => `<header class="tb"><div class="crumb">Essays ${ic('i-chev-r')} <b>Stop making cities build parking</b></div>
+  const writeTop = (chip = `12 connections · ${kg()}1 tension`) => `<header class="tb"><div class="crumb">Essays ${ic('i-chev-r')} <b>Stop making cities build parking</b></div>
         <div class="tb-right"><span class="reader-state">${ic('i-glasses')}<span>read to ¶5 · 4 notes · 1 open point</span></span>
-          <span class="cchip is-open">${ic('i-map')}12 connections · ${kg()}1 tension</span>
+          <span class="cchip is-open">${ic('i-graph')}${chip}</span>
           <button class="btn btn--ghost">After each paragraph ${ic('i-chev-d')}</button><button class="btn btn--hl">Check me ${kbd('⌘↵')}</button><button class="btn btn--ghost btn--icon" aria-label="More">${ic('i-more')}</button></div></header>`;
   const writeSt = `<footer class="st"><span class="path">~/Notes/Essays/stop-making-cities-build-parking.md</span><span class="saved">saved</span><span class="end"><span><span class="dot"></span>reader idle · reads again when you finish a paragraph</span><span>270 words</span><span class="saved">Markdown</span></span></footer>`;
   const cxFoot = `<div class="cx-f">found on this device · updated 2 min ago</div>`;
-  const writing = (id, theme, panel) => G.win(id, theme, G.sidebar('field', { cx: true }), `<div class="main">${writeTop()}<div style="position:relative;min-height:0;overflow:hidden">${G.essayDoc()}<aside class="cxp" aria-label="Connections">${panel}</aside></div>${writeSt}</div>`);
+  const writing = (id, theme, panel, o = {}) => G.win(id, theme, G.sidebar('field', { cx: true, cxn: o.cxn }), `<div class="main">${writeTop(o.chip)}<div style="position:relative;min-height:0;overflow:hidden">${G.essayDoc(o)}${o.toast ? G.toast('left:calc((100% - 340px) / 2);transform:translateX(-50%)') : ''}<aside class="cxp" aria-label="Connections">${panel}</aside></div>${writeSt}</div>`);
 
   frame('desktop-connections', 'Connections, beside the note', 'The list comes first. Every row is a note title or a passage you wrote; the app only supplies the group names. The margin folds to its glyph gutter while the panel is open, and the underlines stay in the text.',
     writing('desktop-connections', 'light', G.cxHead('List') + `<div class="cx-b">${G.cxGroups({})}</div>` + cxFoot),
-    '<b>Labels:</b> drawn with Connections, Pulls against, Backs up, Expands on. The alternative is Graph and Contradicts for people arriving from Obsidian.');
+    '<b>Names, settled:</b> the list is Connections and the whole-library view is the Graph. Area, Tensions, Pulls against, Backs up and Expands on stay. <b>Direction:</b> Backs up and Expands on rows carry the same arrow as Links, so the list says which note backs up which.');
   frame('desktop-connections-graph', 'Connections, as a compass', 'Graph mode puts the local graph on top of the same list. It is placed, not simulated: agreement west, tension east, the shared question north, context south. It never moves on its own. First-time state, so the four axis words still show.',
     writing('desktop-connections-graph', 'light', G.cxHead('Graph') + `<div class="compass">${G.compass({ w: 339, h: 260, cy: 122, items: G.essayItems() })}</div><div class="cx-b">${G.cxGroups({ acts: false })}</div>` + cxFoot),
-    '<b>Compass:</b> drawn with tension to the east. The alternative puts tension north so it leads, and moves the shared question east.');
+    '<b>Compass, settled:</b> tension sits east, so for and against face each other across the note. South folds into a “+n” disc after five notes; the other sectors hold up to seven.');
 
-  // ---------- map frames ----------
-  frame('desktop-map-10', 'Map, 10 notes', 'A small library needs no areas. Every note is labelled, every relation type appears once, and the chips above are the legend. The three notes with no connection read as a list along the bottom.',
-    G.win('desktop-map-10', 'light', G.sidebar('small', { map: true }), mapMain(G.mapTop({ n: 1 }), G.chips(), `<div class="canvas">${G.map10({ w: CW, h: CH })}${G.zoom()}</div>`, G.st(['10 notes', '14 connections', '12 lines drawn: a pair with several relations shares one line and a count'])), { cls: '' }),
-    '<b>One line per pair:</b> the essay links to, cites and is backed up by the Shoup note. The spec does not say how parallel relations draw; this shows the strongest one with a count.');
+  // ---------- relations the second reader proposes ----------
+  frame('desktop-connections-proposed', 'A proposed relation', 'When relation checks are on, the second reader may propose a typed relation between two notes. It arrives silently, as a count in the chip, and waits in a dashed card: the relation, two passages of yours that were each found word for word, and one line on why in the reader’s margin voice. The line is a question or an observation. It is shown here and nowhere else.',
+    writing('desktop-connections-proposed', 'light', G.cxHead('List') + `<div class="cx-b">${G.cxGroups({ acts: false, only: ['proposed', 'tension', 'sameq', 'agree'] })}</div>` + cxFoot, { chip: `12 connections · ${kg()}1 tension · 2 proposed` }),
+    '<b>Confirm:</b> the only action here that changes a file, and it is yours. It adds one key to this note’s frontmatter. Not related (D) writes nothing to the note and the pair is not proposed again unless one of the passages changes.');
+  frame('desktop-connections-confirmed', 'Confirmed: the relation is in the frontmatter', 'Confirm writes the relation into the note the way you would by hand: the key is the relation type, the value a list of wikilinks, which is the shape Obsidian shows as a linked property. Only that key is touched. A toast offers Undo for 8 seconds and the edit is one step in the note’s own undo history. The row moves to Backs up; the reader’s line stays in the app.',
+    writing('desktop-connections-confirmed', 'light', G.cxHead('List', { n: 13 }) + `<div class="cx-b">${G.cxGroups({ acts: false, confirmed: true, only: ['proposed', 'tension', 'sameq', 'agree', 'links', 'sim'] })}</div>` + cxFoot, { chip: `13 connections · ${kg()}1 tension · 1 proposed`, cxn: 13, fm: true, toast: true }),
+    '<b>Shown as source:</b> the frontmatter is drawn as saved so the two added lines can be seen. In the app the same key also appears as a chip in the properties row.');
+
+  // ---------- graph frames ----------
+  frame('desktop-graph-10', 'Graph, 10 notes', 'A small library needs no areas. Every note is labelled, every relation type appears once, and the chips above are the legend. The three notes with no connection read as a list along the bottom.',
+    G.win('desktop-graph-10', 'light', G.sidebar('small', { graph: true }), graphMain(G.graphTop({ n: 1, p: 0 }), G.chips(), `<div class="canvas">${G.graph10({ w: CW, h: CH })}${G.zoom()}</div>`, G.st(['10 notes', '14 connections', '12 lines drawn: a pair with several relations shares one line and a count'])), { cls: '' }),
+    '<b>One line per pair:</b> the essay links to, cites and is backed up by the Shoup note. One line is drawn in the strongest style, tension first, with a count. <b>Loose notes:</b> a row along the bottom at this size, a “Loose notes n” pill in larger libraries.');
   const st2k = ['2,014 notes · 41 areas', '6,880 connections shown of 19,210', 'Showing area links only · <span class="tbtn">Show all</span>'];
-  const big = (id, theme) => G.win(id, theme, G.sidebar('big', { map: true }), mapMain(G.mapTop({ n: 5 }), G.chips(), `<div class="canvas">${G.map2000({ w: CW, h: CH })}${G.loose(112)}${G.zoom()}</div>`, G.st(st2k)));
-  frame('desktop-map-2000', 'Map, 2,014 notes', 'At fit zoom a big library draws areas, not notes: one disc per area, named after its most connected note, with one line per pair of areas. The area that holds the note you are writing is opened in place. Two plum lines carry the tensions between areas. This is the designed state for a large library, and the strip says so.',
-    big('desktop-map-2000', 'light'), '<b>Area counts:</b> the count sits inside the disc and the name under it, so they never collide. The spec puts both at the centre.');
-  frame('desktop-map-2000-dark', 'Map, 2,014 notes, dark', 'The same tokens in their dark values. Area discs lift one step from the paper; lines stay hairline; plum and pear keep their meaning.', big('desktop-map-2000-dark', 'dark'));
-  const world = (mode, w, o = {}) => G.map412({ w, h: o.h || CH, s: o.s ?? 1, cx: o.cx ?? 215, cy: o.cy ?? -60, mode, ...o });
+  const big = (id, theme) => G.win(id, theme, G.sidebar('big', { graph: true }), graphMain(G.graphTop({ n: 5 }), G.chips(), `<div class="canvas">${G.graph2000({ w: CW, h: CH })}${G.loose(112)}${G.zoom()}</div>`, G.st(st2k)));
+  frame('desktop-graph-2000', 'Graph, 2,014 notes', 'At fit zoom a big library draws areas, not notes: one disc per area, named after its most connected note, with one line per pair of areas. The area that holds the note you are writing is opened in place. Two plum lines carry the tensions between areas. This is the designed state for a large library, and the strip says so.',
+    big('desktop-graph-2000', 'light'), '<b>Area counts:</b> the count sits inside the disc and the name under it, so they never collide.');
+  frame('desktop-graph-2000-dark', 'Graph, 2,014 notes, dark', 'The same tokens in their dark values. Area discs lift one step from the paper; lines stay hairline; plum and pear keep their meaning.', big('desktop-graph-2000-dark', 'dark'));
+  const world = (mode, w, o = {}) => G.graph412({ w, h: o.h || CH, s: o.s ?? 1, cx: o.cx ?? 215, cy: o.cy ?? -60, mode, ...o });
   const spHead = `<div class="sp-h"><h5>Stop making cities build parking</h5><div class="pth">Essays/stop-making-cities-build-parking.md</div><div class="pth">270 words · created 28 Nov · edited 2 min ago</div>
     <div class="acts"><button class="btn btn--primary">Open note ${kbd('↵')}</button><button class="btn">Focus ${kbd('␣')}</button><button class="btn">Path from here ${kbd('P')}</button></div>
     <div class="acts" style="margin-top:8px"><span style="font-size:12px;color:var(--ink-3)">Depth</span><span class="mseg"><span class="is-on">1</span><span>2</span><span>3</span></span>${kbd('[')}${kbd(']')}</div></div>`;
@@ -794,12 +866,23 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
     <div class="who">Stop making cities build parking</div><p class="q" style="color:var(--ink)">the cost of each space is folded into rents and menu prices</p>
     <div class="who" style="margin-top:8px">Minimum lot sizes are the same trick</div><p class="q" style="color:var(--ink)">A minimum lot size does to houses what a parking minimum does to cafés.</p>
     <div class="src">found by meaning · 0.62</div><div class="acts"><button class="btn">Not related ${kbd('D')}</button><button class="btn">Open note ${kbd('↵')}</button></div></div>`;
-  frame('desktop-map-focus', 'Map, one note in focus', 'Selecting a note keeps its neighbours in full ink and dims the rest in place, so the surroundings still orient you. Similar lines appear only now, around the focused note. Pointing at a line asks it why: two passages of yours, where the link came from, and a way to say it is wrong.',
-    G.win('desktop-map-focus', 'light', G.sidebar('field', { map: true }), mapMain(G.mapTop(), G.chips(), `<div class="canvas">${world('focus', CWS, { hot: 'M', lp: { FH: 't' } })}${peek}${G.zoom('100%')}</div>`, G.st(['412 notes · 9 areas', 'focus: Stop making cities build parking · depth 1', '12 connections · 9 notes']),
+  frame('desktop-graph-focus', 'Graph, one note in focus', 'Selecting a note keeps its neighbours in full ink and dims the rest in place, so the surroundings still orient you. Similar lines appear only now, around the focused note. Pointing at a line asks it why: two passages of yours, where the link came from, and a way to say it is wrong.',
+    G.win('desktop-graph-focus', 'light', G.sidebar('field', { graph: true }), graphMain(G.graphTop(), G.chips(), `<div class="canvas">${world('focus', CWS, { hot: 'M', lp: { FH: 't' } })}${peek}${G.zoom('100%')}</div>`, G.st(['412 notes · 9 areas', 'focus: Stop making cities build parking · depth 1', '12 connections · 9 notes']),
       `<aside class="sp" aria-label="Selected note">${spHead}<div class="compass">${G.compass({ w: 339, h: 248, cy: 108, items: G.essayItems(), axis: false })}</div><div class="cx-b">${G.cxGroups({ acts: false, only: ['tension', 'sameq', 'agree', 'links'] })}</div></aside>`)),
-    '<b>Side panel graph:</b> 340 × 260, as §6.4 says. §6.3 also asks for 480 × 480 in this panel, which is wider than the panel.');
-  frame('desktop-map-filter', 'Map, only tensions', 'One key turns every relation off except Pulls against. Notes with no tension stay where they are, dimmed. The strip always says what a filter hides.',
-    G.win('desktop-map-filter', 'light', G.sidebar('field', { map: true }), mapMain(G.mapTop(), G.chips({ off: ['link', 'sim', 'q', 'cite', 'tag', 'sup', 'elab'], preset: true }), `<div class="canvas">${world('tension', CW, { cx: 330 })}${G.loose(63)}${G.zoom('100%')}</div>`, G.st(['412 notes · 9 areas', '3 tensions between 6 notes', '<span class="hid">7 types hidden</span> · <span class="tbtn">Show all types</span>']))));
+    '<b>Side panel graph:</b> the panel is 340 wide, so its compass is 340 × 250. The four axis words show only in the docked Connections panel and on the phone.');
+  const peekProp = `<div class="card pk" style="left:440px;top:606px" role="dialog" aria-label="Proposed relation"><div class="ph">${G.smp('prop')}<span>Backs up</span><span class="o">proposed · 2 min ago</span></div>
+    <div class="who">Stop making cities build parking</div><p class="q" style="color:var(--ink)">${G.PROP.qa}</p>
+    <div class="who" style="margin-top:8px">${G.PROP.other}</div><p class="q" style="color:var(--ink)">${G.PROP.qb}</p>
+    <div class="chk">${ic('i-check')}both passages found word for word</div>
+    <p class="why">${ic('i-glasses')}<span>${G.PROP.why}<small>second reader · shown here only</small></span></p>
+    <div class="acts"><button class="btn btn--primary">Confirm ${kbd('A')}</button><button class="btn">Not related ${kbd('D')}</button><button class="btn">Open note ${kbd('↵')}</button></div>
+    <div class="wr">Confirm adds <code>supports:</code> to the essay’s frontmatter</div></div>`;
+  frame('desktop-graph-proposal', 'Graph, a proposed relation', 'A proposed relation draws as its own line in the lightest ink with a dashed tile, so it never passes for one you made. Pointing at it opens the same card as in the list: the relation, two passages, the reader’s one line, and Confirm.',
+    G.win('desktop-graph-proposal', 'light', G.sidebar('field', { graph: true }), graphMain(G.graphTop(), G.chips(), `<div class="canvas">${world('focus', CWS, { hot: 'M', prop: 'M', lp: { FH: 't' } })}${peekProp}${G.zoom('100%')}</div>`, G.st(['412 notes · 9 areas', 'focus: Stop making cities build parking · depth 1', '12 connections · 2 proposed']),
+      `<aside class="sp" aria-label="Selected note">${spHead}<div class="compass">${G.compass({ w: 339, h: 248, cy: 108, items: G.essayItems(null, { prop: true }), axis: false })}</div><div class="cx-b">${G.cxGroups({ acts: false, only: ['tension', 'sameq', 'agree', 'links'] })}</div></aside>`)),
+    '<b>Proposed line:</b> relations that have no tile of their own (Backs up, Expands on) get a dashed “+” tile while proposed, so the state never rests on colour alone.');
+  frame('desktop-graph-filter', 'Graph, only tensions', 'One key turns every relation off except Pulls against. Notes with no tension stay where they are, dimmed. The strip always says what a filter hides.',
+    G.win('desktop-graph-filter', 'light', G.sidebar('field', { graph: true }), graphMain(G.graphTop(), G.chips({ off: ['link', 'sim', 'q', 'cite', 'tag', 'sup', 'elab'], preset: true }), `<div class="canvas">${world('tension', CW, { cx: 330 })}${G.loose(63)}${G.zoom('100%')}</div>`, G.st(['412 notes · 9 areas', '3 tensions between 6 notes', '<span class="hid">7 types hidden</span> · <span class="tbtn">Show all types</span>']))));
   const chain = `<div class="cx-h"><b>Path</b><span class="num">2 steps</span><span class="end"><button class="btn btn--ghost btn--icon" aria-label="Close">${ic('i-x')}</button></span></div>
     <div class="chain">
       <div class="step"><span class="dot cur"></span><span><b>Stop making cities build parking</b><small>Essays · this note</small></span></div>
@@ -812,16 +895,16 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
       <div class="lbl">Only use…</div><div class="chips">${G.REL.map(([t, l]) => `<span class="fchip${t === 'tag' || t === 'contra' ? ' is-off' : ''}">${G.smp(t)}${l}</span>`).join('')}</div>
       <p style="font-size:12px;color:var(--ink-3);margin-top:10px;line-height:1.45">These two also pull against each other directly. That line is left out here, so the path shows what else joins them.</p></div>`;
   G.chain = chain;
-  frame('desktop-map-path', 'Path between two notes', 'Pick two notes and the map draws the chain between them in ink. The panel reads it top to bottom: a title, the relation, and the passage that carries it. Nothing is proposed when no path exists.',
-    G.win('desktop-map-path', 'light', G.sidebar('field', { map: true }), mapMain(G.mapTop({ find: 'Flat hunt — shortlist' }), G.chips(), `<div class="canvas">${world('path', CWS)}${G.zoom('100%')}</div>`, G.st(['412 notes · 9 areas', 'path: 2 steps · Stop making cities build parking to Flat hunt — shortlist', '<span class="hid">Tags and Pulls against not used</span>']),
+  frame('desktop-graph-path', 'Path between two notes', 'Pick two notes and the graph draws the chain between them in ink. The panel reads it top to bottom: a title, the relation, and the passage that carries it. Nothing is proposed when no path exists.',
+    G.win('desktop-graph-path', 'light', G.sidebar('field', { graph: true }), graphMain(G.graphTop({ find: 'Flat hunt — shortlist' }), G.chips(), `<div class="canvas">${world('path', CWS)}${G.zoom('100%')}</div>`, G.st(['412 notes · 9 areas', 'path: 2 steps · Stop making cities build parking to Flat hunt — shortlist', '<span class="hid">Tags and Pulls against not used</span>']),
       `<aside class="sp" aria-label="Path">${chain}</aside>`)),
-    '<b>Spec gap:</b> the shortest path between these two notes is the tension itself. The spec’s example goes through Shoup, so “Only use…” is drawn with Pulls against off.');
+    '<b>Direct lines:</b> the shortest path between these two notes is the tension itself. A path leaves out any line that joins the two notes directly and says so, because the question is what else connects them.');
 
   // ---------- tensions ----------
   const well = (q, who, when) => `<div><p class="q">${q}</p><div class="who"><span>${who} · ${when}</span><a>open</a></div></div>`;
   const ten = (a, b, rq, o = {}) => `<article class="ten${o.kf ? ' is-kf' : ''}"><div class="vs">${well(...a)}<div class="ne">${ic('k-contra')}</div>${well(...b)}</div>
       ${rq ? `<p class="rq">${ic('i-glasses')}<span>${rq[0]}<small>${rq[1]}</small></span></p>` : ''}
-      ${o.kf ? `<div class="acts"><button class="btn btn--primary">Open both side by side ${kbd('↵')}</button><button class="btn">Dismiss tension ${kbd('D')}</button><button class="btn">${ic('i-pin')}Pin ${kbd('P')}</button></div>` : ''}</article>`;
+      ${o.kf ? `<div class="acts"><button class="btn btn--primary">Open both side by side ${kbd('↵')}</button><button class="btn">Confirm ${kbd('A')}</button><button class="btn">Dismiss tension ${kbd('D')}</button><button class="btn">${ic('i-pin')}Pin ${kbd('P')}</button></div>` : ''}</article>`;
   const TEN = [
     [['I would happily rent a flat without one.', 'Stop making cities build parking', 'today'], ['No off-street parking is a dealbreaker. Not doing the permit lottery again.', 'Flat hunt — shortlist', '14 Mar'], ['Both can be true if your point is choice. Which do you mean?', 'second reader · 2 min ago']],
     [['Price the kerb properly and the permit schemes can go.', 'Kerb pricing, a sketch', '2 Nov'], ['The permit is the only thing keeping our street usable for residents.', 'Permit lottery, how it works', '20 Mar'], null],
@@ -834,23 +917,42 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
     <div class="tg-h">${kg()}<span>In defence of boring software <span class="ne">≠</span> Why I quit tracking habits</span></div><div class="tg-on">on: tool · keep</div>
     ${ten(TEN[2][0], TEN[2][1], TEN[2][2])}</div>`;
   const tensRow = `<div class="fl"><span class="lbl">Show</span><span class="mseg"><span class="is-on">All notes</span><span>Only this note</span></span><span class="lbl" style="margin-left:14px">Sorted</span><span class="fchip is-off">Most recent first ${ic('i-chev-d')}</span><span class="sp"></span><span class="lbl">${kbd('↑')} ${kbd('↓')} move</span></div>`;
-  const tens = (id, theme) => G.win(id, theme, G.sidebar('field', { map: true }), `<div class="main mapmain">${G.mapTop({ tens: true })}${tensRow}${tensView}${G.st(['3 tensions in 2 pairs of areas', 'from the second reader’s contradiction notes', 'area names and “on:” words are taken from your notes'])}</div>`);
+  const tens = (id, theme) => G.win(id, theme, G.sidebar('field', { graph: true }), `<div class="main graphmain">${G.graphTop({ tens: true })}${tensRow}${tensView}${G.st(['3 tensions in 2 pairs of areas', 'from the second reader’s contradiction notes', 'area names and “on:” words are taken from your notes'])}</div>`);
   frame('desktop-tensions', 'Tensions', 'The view that matters most. Two passages of yours, side by side, grouped by the areas they come from. Under a pair, the question the second reader asked when it found it, in sans as in the margin. The list never invents a tension and never offers a resolution.',
-    tens('desktop-tensions', 'light'), '<b>Label:</b> “Pulls against” on edges and chips, “Tensions” for the view. The alternative is “Contradicts” and “Contradictions”, matching the margin note’s wording.');
+    tens('desktop-tensions', 'light'), '<b>Names, settled:</b> “Pulls against” on lines and chips, “Tensions” for the view. Confirm (A) keeps a tension as a relation and writes <code>pulls_against:</code> to the first note’s frontmatter.');
+  // proposals queue
+  const PQ = [
+    { rel: 'backs up', key: 'supports', a: ['A parking mandate is a tax nobody voted for, paid mostly by people who never use what it buys.', 'Stop making cities build parking', 'today'], b: ['A minimum lot size does to houses what a parking minimum does to cafés.', 'Minimum lot sizes are the same trick', '9 Oct'], why: G.PROP.why, icon: 'i-arrow-r' },
+    { rel: 'expands on', key: 'expands_on', a: ['Two years on, new blocks near the tram were built with half the parking the old code asked for.', 'Buffalo after the minimums', '2 Nov'], b: ['Buffalo dropped its minimums in 2017 and the sky stayed where it was', 'Stop making cities build parking', 'today'], why: 'This reads like the detail behind your one Buffalo sentence.', icon: 'i-arrow-r' },
+    { rel: 'pulls against', key: 'pulls_against', a: ['Paint is cheaper than pricing, and nobody has to pay to park.', 'Bus lanes, the cheap fix', '18 Sep'], b: ['Price the kerb properly and the permit schemes can go.', 'Kerb pricing, a sketch', '2 Nov'], why: 'One note keeps the kerb free, the other prices it. Do both hold on the same street?', icon: 'k-contra' },
+  ];
+  const pten = (p, o = {}) => `<article class="ten${o.kf ? ' is-kf' : ''}"><div class="vs">${well(...p.a)}<div class="ne pr">${ic(p.icon)}</div>${well(...p.b)}</div>
+      <div class="chk">${ic('i-check')}both passages found word for word · left ${p.rel} right</div>
+      <p class="rq">${ic('i-glasses')}<span>${p.why}<small>second reader · shown here only</small></span></p>
+      ${o.kf ? `<div class="acts"><button class="btn btn--primary">Confirm ${kbd('A')}</button><button class="btn">Not related ${kbd('D')}</button><button class="btn">Open both side by side ${kbd('↵')}</button><span class="wr" style="margin:0 0 0 8px;align-self:center">adds <code>${p.key}:</code> to the left note’s frontmatter</span></div>` : ''}</article>`;
+  const propView = `<div class="tens"><div class="tens-h"><div><h3>Proposed</h3><p>Relations the second reader thinks it sees between two of your notes. Each shows two passages of yours, found word for word, and one line on why. Nothing counts until you confirm it.</p></div></div>
+    <div class="tg-h">${G.smp('prop')}<span>Backs up · Expands on</span></div><div class="tg-on">2 proposed</div>
+    ${pten(PQ[0], { kf: true })}${pten(PQ[1])}
+    <div class="tg-h">${G.pg()}<span>Pulls against</span></div><div class="tg-on">1 proposed · on: kerb · park</div>
+    ${pten(PQ[2])}</div>`;
+  const propRow = `<div class="fl"><span class="lbl">Show</span><span class="mseg"><span class="is-on">All notes</span><span>Only this note</span></span><span class="lbl" style="margin-left:14px">Relation</span><span class="fchip is-off">All ${ic('i-chev-d')}</span><span class="sp"></span><span class="lbl">${kbd('↑')} ${kbd('↓')} move</span></div>`;
+  frame('desktop-proposals', 'Proposed relations, as a queue', 'After a pass over the library there can be many proposals, so they also have a view of their own beside Tensions. It reads like Tensions: two passages side by side, the relation between them, the reader’s line beneath. A confirms and writes the key to the left note; D says not related. The strip shows the relation checks’ own hourly cap and the daily cap they share with the reader.',
+    G.win('desktop-proposals', 'light', G.sidebar('field', { graph: true }), `<div class="main graphmain">${G.graphTop({ prop: true })}${propRow}${propView}${G.st(['3 proposed', 'relation checks: 2 of 6 this hour', '$0.03 of $1.00 today, shared with the second reader'], 'A confirm · D not related · ↵ open both')}</div>`),
+    '<b>Left and right:</b> for Backs up and Expands on the left note is the one that backs up or expands on the right, and the left note gets the key. Pulls against has no direction; the more recently edited note sits left.');
   frame('desktop-tensions-dark', 'Tensions, dark', 'Wells lift one step; the plum glyph and the serif quotes carry the page.', tens('desktop-tensions-dark', 'dark'));
 
   // ---------- states ----------
-  frame('desktop-map-empty', 'Map, nothing to map yet', 'With one note there is no picture to draw, so the map says so and stops. No sample text, because none of it would be yours.',
-    G.win('desktop-map-empty', 'light', G.sidebar('one', { map: true }), mapMain(G.mapTop({ n: 0 }), G.chips({ na: G.REL.map(r => r[0]), keys: false, right: '' }), `<div class="canvas"><div class="empty"><div class="em-ic">${ic('i-glasses')}</div><h5>Nothing to map yet</h5><p>Write a few notes and link them with <span class="kbd" style="font-size:12px">[[</span>. The map fills in as you go.</p></div></div>`, G.st(['1 note', '0 connections']))));
+  frame('desktop-graph-empty', 'Graph, nothing to draw yet', 'With one note there is no picture to draw, so the graph says so and stops. No sample text, because none of it would be yours.',
+    G.win('desktop-graph-empty', 'light', G.sidebar('one', { graph: true }), graphMain(G.graphTop({ n: 0, p: 0 }), G.chips({ na: G.REL.map(r => r[0]), keys: false, right: '' }), `<div class="canvas"><div class="empty"><div class="em-ic">${ic('i-glasses')}</div><h5>Nothing to draw yet</h5><p>Write a few notes and link them with <span class="kbd" style="font-size:12px">[[</span>. The graph fills in as you go.</p></div></div>`, G.st(['1 note', '0 connections']))));
   const fitO = { s: 0.6, cx: 145, cy: -37 };
   const idxSt = G.st(['412 notes', '398 links · 3 tensions', 'Reading notes for meaning · 140 of 412']);
-  frame('desktop-map-indexing', 'Map, still reading', 'Links are instant, so the map draws them at once. Areas and similar notes wait for the meaning pass; the only sign of work is a number in the strip that changes at most once a second. No spinner, no progress bar.',
-    G.win('desktop-map-indexing', 'light', G.sidebar('field', { map: true }), mapMain(G.mapTop(), G.chips({ na: ['sim', 'q'] }), `<div class="canvas">${world('index', CW, { ...fitO, areasOn: false })}${G.loose(63)}${G.zoom()}</div>`, idxSt)));
-  frame('desktop-map-indexing-notice', 'Map, earlier-note search is off', 'Second crop of the same state. When earlier-note search is off the map still works from links, tags and sources, and one strip above the canvas says what is missing. This is the only prompt.',
-    `<div class="crop" id="desktop-map-indexing-notice" data-theme="light" style="height:330px">${G.mapTop()}${G.chips({ na: ['sim', 'q'] })}<div class="canvas" style="flex:1"><div class="notice">${ic('i-glasses')}<span>Similar notes and same questions need earlier-note search (30 MB, on this device).</span><button class="btn">Turn on</button><span class="x">${ic('i-x')}</span></div>${world('index', CW, { ...fitO, areasOn: false, h: 990, cy: 250 })}</div>${G.st(['412 notes', '398 links · 3 tensions', '<span class="hid">Similar and Same question unavailable</span>: earlier-note search is off'])}</div>`);
-  const onb = `<div class="card" style="left:20px;top:20px" role="dialog" aria-label="About the map"><h5>${ic('i-map')}Your notes, grouped by how they connect</h5><p>Areas are named after their most connected note. Nothing here is written by AI.</p><div class="acts"><button class="btn">${kg()}Show tensions</button><button class="btn btn--primary">Got it</button></div></div>`;
-  frame('desktop-map-onboarding', 'Map, first open', 'No tour. The first time the map opens on a library of twelve notes or more, one small card explains the two things that are not obvious, then goes away for good.',
-    G.win('desktop-map-onboarding', 'light', G.sidebar('field', { map: true }), mapMain(G.mapTop(), G.chips(), `<div class="canvas">${world('fit', CW, fitO)}${onb}${G.loose(63)}${G.zoom()}</div>`, G.st(['412 notes · 9 areas', '414 connections shown of 1,236', 'similar lines show around a focused note']))));
+  frame('desktop-graph-indexing', 'Graph, still reading', 'Links are instant, so the graph draws them at once. Areas and similar notes wait for the meaning pass; the only sign of work is a number in the strip that changes at most once a second. No spinner, no progress bar.',
+    G.win('desktop-graph-indexing', 'light', G.sidebar('field', { graph: true }), graphMain(G.graphTop(), G.chips({ na: ['sim', 'q'] }), `<div class="canvas">${world('index', CW, { ...fitO, areasOn: false })}${G.loose(63)}${G.zoom()}</div>`, idxSt)));
+  frame('desktop-graph-indexing-notice', 'Graph, earlier-note search is off', 'Second crop of the same state. When earlier-note search is off the graph still works from links, tags and sources, and one strip above the canvas says what is missing. This is the only prompt.',
+    `<div class="crop" id="desktop-graph-indexing-notice" data-theme="light" style="height:330px">${G.graphTop()}${G.chips({ na: ['sim', 'q'] })}<div class="canvas" style="flex:1"><div class="notice">${ic('i-glasses')}<span>Similar notes and same questions need earlier-note search (30 MB, on this device).</span><button class="btn">Turn on</button><span class="x">${ic('i-x')}</span></div>${world('index', CW, { ...fitO, areasOn: false, h: 990, cy: 250 })}</div>${G.st(['412 notes', '398 links · 3 tensions', '<span class="hid">Similar and Same question unavailable</span>: earlier-note search is off'])}</div>`);
+  const onb = `<div class="card" style="left:20px;top:20px" role="dialog" aria-label="About the graph"><h5>${ic('i-graph')}Your notes, grouped by how they connect</h5><p>Areas are named after their most connected note, in your words. A dashed line is a relation the second reader proposes; it counts only if you confirm it.</p><div class="acts"><button class="btn">${kg()}Show tensions</button><button class="btn btn--primary">Got it</button></div></div>`;
+  frame('desktop-graph-onboarding', 'Graph, first open', 'No tour. The first time the graph opens on a library of twelve notes or more, one small card explains the two things that are not obvious (how areas get their names, and what a dashed line is), then goes away for good.',
+    G.win('desktop-graph-onboarding', 'light', G.sidebar('field', { graph: true }), graphMain(G.graphTop(), G.chips(), `<div class="canvas">${world('fit', CW, fitO)}${onb}${G.loose(63)}${G.zoom()}</div>`, G.st(['412 notes · 9 areas', '414 connections shown of 1,236', 'similar lines show around a focused note']))));
 
   // ---------- table ----------
   const T = 'Stop making cities build parking', SH = 'Shoup — The High Cost of Free Parking';
@@ -865,7 +967,6 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
     [T, 'sim', 'Minimum lot sizes are the same trick', 'Delu', 0.62, 'the cost of each space is folded into rents and menu prices'],
     [SH, 'sim', 'Flat hunt — shortlist', 'Delu', 0.58, 'Free parking is a subsidy paid by everyone'],
     [T, 'sim', 'Permit lottery, how it works', 'Delu', 0.55, 'everyone pays for parking whether or not they drive'],
-    ['In defence of boring software', 'sim', 'Text editors I gave up on', 'Delu', 0.52, 'Pick the dull tool and keep it for ten years.'],
     [T, 'q', 'Newsletter ideas, winter', 'Delu', 0.81, 'Who pays for the kerb?'],
     ['Why I quit tracking habits', 'q', 'Weekly review, 2 Nov', 'Delu', 0.77, 'What was the streak actually for?'],
     ['Buffalo after the minimums', 'cite', SH, 'you', null, 'Shoup predicted exactly this.'],
@@ -875,6 +976,7 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
     ['Jacobs — Death and Life of Great American Cities', 'tag', T, 'you', null, null, '#cities'],
     [SH, 'sup', T, 'your key', null, 'Free parking is a subsidy paid by everyone'],
     ['Kerb pricing, a sketch', 'elab', T, 'your key', null, 'Price the kerb properly and the permit schemes can go.'],
+    [T, 'prop', 'Minimum lot sizes are the same trick', 'reader', null, 'A parking mandate is a tax nobody voted for, paid mostly by people who never use what it buys.'],
     [T, 'contra', 'Flat hunt — shortlist', 'reader', null, 'I would happily rent a flat without one.'],
     ['Kerb pricing, a sketch', 'contra', 'Permit lottery, how it works', 'reader', null, 'Price the kerb properly and the permit schemes can go.'],
     ['In defence of boring software', 'contra', 'Why I quit tracking habits', 'reader', null, 'Pick the dull tool and keep it for ten years.'],
@@ -883,16 +985,16 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
     <thead><tr><th>From</th><th class="is-sort">Relation ${ic('i-sort')}</th><th>To</th><th>Source</th><th>Strength</th><th>Evidence</th></tr></thead><tbody>
     ${rowsT.map((r, i) => `<tr${i === 6 ? ' class="is-kf"' : ''}><td class="t">${r[0]}</td><td class="rel">${G.smp(r[1])}${r[1] === 'tag' ? 'shares tag' : G.relName[r[1]]}</td><td class="t">${r[2]}</td><td class="src">${r[3]}</td><td class="str">${r[4] ? `<span class="bar"><i style="width:${Math.round(r[4] * 100)}%"></i></span>${r[4].toFixed(2)}` : '—'}</td>${r[5] ? `<td class="ev">${r[5]}</td>` : `<td class="src">${r[6]}</td>`}</tr>`).join('')}
     </tbody></table></div>`;
-  frame('desktop-map-table', 'Table, the same graph as rows', 'The third layout. One row per relation, sortable by any column, filtered by the same chips. It is the screen-reader and keyboard path, and the best view for tidying. Evidence is the first passage, in serif because it is yours.',
-    G.win('desktop-map-table', 'light', G.sidebar('field', { map: true }), `<div class="main mapmain">${G.mapTop({ layout: 'Table' })}${G.chips()}${tbl}${G.st(['1,236 connections', 'sorted by Relation', '23 of 1,236 in view'], '↑ ↓ move · ↵ open · ⌘↵ open beside')}</div>`));
+  frame('desktop-graph-table', 'Table, the same graph as rows', 'The third layout. One row per relation, sortable by any column, filtered by the same chips. It is the screen-reader and keyboard path, and the best view for tidying. Source says who made the relation: you, your key, Delu, or the reader. Authored relations have no strength, so the cell is a dash; a tag row shows the tag where the passage would be. Evidence is the first passage, in serif because it is yours.',
+    G.win('desktop-graph-table', 'light', G.sidebar('field', { graph: true }), `<div class="main graphmain">${G.graphTop({ layout: 'Table' })}${G.chips()}${tbl}${G.st(['1,236 connections', 'sorted by Relation', '23 of 1,236 in view'], '↑ ↓ move · ↵ open · ⌘↵ open beside')}</div>`));
 
   // ---------- settings ----------
   const srow = (b, small, r) => `<div class="srow"><div class="l"><b>${b}</b>${small ? `<small>${small}</small>` : ''}</div><div class="r">${r}</div></div>`;
   const sw = on => `<span class="sw${on ? ' is-on' : ''}"></span>`;
   const setNav = `<nav class="sb set-nav" aria-label="Settings sections"><div class="sb-top" style="padding-left:8px"><span class="wc"><i></i><i></i><i></i></span></div><div class="sb-label" style="padding-left:8px;padding-top:8px">Settings</div>
-    <ul class="sb-list" style="padding:0">${['General', 'Editor', 'Appearance'].map(t => `<li class="sb-item"><span class="t">${t}</span></li>`).join('')}<li class="sb-item">${ic('i-glasses')}<span class="t">Second reader</span></li><li class="sb-item is-active">${ic('i-map')}<span class="t">Connections and map</span></li>${['Vault and files', 'Shortcuts', 'About'].map(t => `<li class="sb-item"><span class="t">${t}</span></li>`).join('')}</ul></nav>`;
-  const legend = [['link', 'links to', 'your [[links]]'], ['sim', 'similar', 'by meaning'], ['q', 'asks the same question', 'by meaning'], ['cite', 'cites', 'your sources'], ['tag', 'shares a tag', 'your tags'], ['sup', 'backs up', 'your key'], ['elab', 'expands on', 'your key'], ['contra', 'pulls against', 'second reader']];
-  const setBody = `<div class="set-body2"><div class="set-h"><h3>Connections and map</h3><p>Delu connects your notes by what you wrote: links, tags, sources and meaning. It runs on this device and never writes in your notes.</p></div>
+    <ul class="sb-list" style="padding:0">${['General', 'Editor', 'Appearance'].map(t => `<li class="sb-item"><span class="t">${t}</span></li>`).join('')}<li class="sb-item">${ic('i-glasses')}<span class="t">Second reader</span></li><li class="sb-item is-active">${ic('i-graph')}<span class="t">Connections and graph</span></li>${['Vault and files', 'Shortcuts', 'About'].map(t => `<li class="sb-item"><span class="t">${t}</span></li>`).join('')}</ul></nav>`;
+  const legend = [['link', 'links to', 'your [[links]]'], ['sim', 'similar', 'by meaning'], ['q', 'asks the same question', 'by meaning'], ['cite', 'cites', 'your sources'], ['tag', 'shares a tag', 'your tags'], ['sup', 'backs up', 'your key'], ['elab', 'expands on', 'your key'], ['contra', 'pulls against', 'second reader'], ['prop', 'proposed, not yet confirmed', 'your model']];
+  const setBody = `<div class="set-body2"><div class="set-h"><h3>Connections and graph</h3><p>Delu connects your notes by what you wrote: links, tags, sources and meaning. It runs on this device. The only thing it adds to a note is a relation you confirm, as a key in the frontmatter.</p></div>
     <div>
       <div class="sec-label">In the editor</div>
       ${srow('Show connections count in the top bar', '“12 connections · 1 tension”, after the reader status', sw(true))}
@@ -900,26 +1002,30 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
       ${srow('Find similar notes', 'Uses the earlier-note search model. On when earlier-note search is on', sw(true))}
       ${srow('Same-question detection', 'Sentences ending in a question mark, compared by meaning', sw(true))}
       ${srow('How many similar notes per note', '3 to 10', '<span class="stepper"><span>−</span><b>5</b><span>+</span></span>')}
-      ${srow('Ignore these folders for similar and same question', 'Notes stay on the map, with links only', `<span class="fchipx">Journal/ ${ic('i-x')}</span><button class="btn" style="height:24px;font-size:12px">${ic('i-plus')}Folder</button>`)}
+      ${srow('Ignore these folders for similar and same question', 'Notes stay on the graph, with links only', `<span class="fchipx">Journal/ ${ic('i-x')}</span><button class="btn" style="height:24px;font-size:12px">${ic('i-plus')}Folder</button>`)}
       ${srow('Source notes', 'Drives Cites', '<span class="fchipx">type: source</span><span class="fchipx">Reading notes/</span>')}
-      <div class="sec-label" style="margin-top:22px">Your relation keys <span style="font-weight:500">· frontmatter keys Delu reads and never writes</span></div>
-      <div class="keys">${[['related', null, 'related'], ['supports', 'sup', 'backs up'], ['contradicts', 'contra', 'pulls against'], ['elaborates', 'elab', 'expands on'], ['up', null, 'related']].map(([k, t, l]) => `<code>${k}:</code><span class="ar">→</span><span class="to">${t ? G.smp(t) : G.smp('link')}${l}</span>`).join('')}</div>
+      <div class="sec-label" style="margin-top:22px">Your relation keys <span style="font-weight:500">· frontmatter keys, each a list of [[wikilinks]]</span></div>
+      <div class="keys2">${[['Written when you confirm, and read', [['supports', 'sup', 'backs up'], ['expands_on', 'elab', 'expands on'], ['pulls_against', 'contra', 'pulls against'], ['same_question', 'q', 'same question']]], ['Also read, never written', [['related', null, 'related'], ['up', null, 'related'], ['contradicts', 'contra', 'pulls against'], ['elaborates', 'elab', 'expands on']]]].map(([h, ks]) => `<div><div class="kl">${h}</div><div class="keys">${ks.map(([k, t, l]) => `<code>${k}:</code><span class="ar">→</span><span class="to">${t ? G.smp(t) : G.smp('link')}${l}</span>`).join('')}</div></div>`).join('')}</div>
       <button class="btn" style="height:26px;font-size:12px;margin-bottom:6px">${ic('i-plus')}Add a key</button>
-      <div class="sec-label" style="margin-top:22px">The map</div>
-      ${srow('Lay out the map on battery', 'Off: new notes appear beside their neighbours until you press Tidy', sw(false))}
-      ${srow('Reduce motion', 'The map appears settled, with no movement', `<span class="input" style="flex:none;width:200px;height:28px;white-space:nowrap"><span>Follows the system</span><span class="end">${ic('i-chev-d')}</span></span>`)}
-      ${srow(`Find relations with your model<span class="v2">later</span>`, 'A separate opt-in from the second reader. Shows a cost estimate and its share of your budget first', sw(false))}
-      ${srow('Rebuild the graph', 'Deletes the cache and rebuilds it. Your decisions in .delu/ are kept', `<button class="btn">${ic('i-refresh')}Rebuild</button>`)}
+      <div class="sec-label" style="margin-top:22px">How relations are drawn</div>
+      <div style="display:grid;max-width:380px;grid-template-columns:34px minmax(0,1fr) auto;gap:9px 10px;align-items:center;font-size:13px">${legend.map(([t, l, s]) => `<span>${G.smp(t)}</span><span>${l}</span><span style="font:400 11px var(--font-mono);color:var(--ink-3)">${s}</span>`).join('')}
+</div>
     </div>
     <div>
-      <div class="sec-label">How relations are drawn</div>
-      <div style="display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:9px 10px;align-items:center;font-size:13px">${legend.map(([t, l, s]) => `<span>${G.smp(t)}</span><span>${l}</span><span style="font:400 11px var(--font-mono);color:var(--ink-3)">${s}</span>`).join('')}
-        <span>${G.svg(30, 14, G.edge('sup', 0, 7, 30, 7, { prop: true }))}</span><span style="color:var(--ink-3)">proposed, not yet confirmed</span><span style="font:400 11px var(--font-mono);color:var(--ink-3)">later</span></div>
-      <div class="privacy">${ic('i-lock')}<span>Links, tags, sources, areas, layout and paths are worked out on this device with no network. Similar notes use the 30 MB model you already downloaded. Tensions come from the second reader’s contradiction notes. Dismissals live in <span style="font-family:var(--font-mono);font-size:11.5px">.delu/graph/</span>; nothing is added to a <span style="font-family:var(--font-mono);font-size:11.5px">.md</span> file.</span></div>
+      <div class="sec-label">Relations from your model</div>
+      ${srow('Find relations with your model', 'A separate opt-in from the second reader. Sends two short passages per pair, never the library', sw(true))}
+      ${srow('Relation checks per hour', 'Their own cap. The cost counts toward the one daily cap you set for the second reader', '<span class="stepper"><span>−</span><b>6</b><span>+</span></span>')}
+      ${srow('Check the whole library once', 'About 250 checks for 412 notes. You see an estimate before anything is sent', '<button class="btn">Show estimate</button>')}
+      ${srow('Confirming writes the relation to the note', 'One key in the frontmatter, as your own edit, with undo. Obsidian shows it as a linked property', '<span style="font-size:12px;color:var(--ink-3)">always on</span><span class="sw is-on is-locked"></span>')}
+      <div class="sec-label" style="margin-top:22px">The graph</div>
+      ${srow('Lay out the graph on battery', 'Off: new notes appear beside their neighbours until you press Tidy', sw(false))}
+      ${srow('Reduce motion', 'The graph appears settled, with no movement', `<span class="input" style="flex:none;width:200px;height:28px;white-space:nowrap"><span>Follows the system</span><span class="end">${ic('i-chev-d')}</span></span>`)}
+      ${srow('Rebuild the graph', 'Deletes the cache and rebuilds it. Your decisions in .delu/ are kept', `<button class="btn">${ic('i-refresh')}Rebuild</button>`)}
+      <div class="privacy">${ic('i-lock')}<span>Links, tags, sources, areas, layout and paths are worked out on this device with no network. Similar notes use the 30 MB model you already downloaded. Tensions and proposed relations come from the second reader, with your model. Its one-line reasons and your decisions live in <span style="font-family:var(--font-mono);font-size:11.5px">.delu/graph/</span>. A relation you confirm is the only thing added to a <span style="font-family:var(--font-mono);font-size:11.5px">.md</span> file: one frontmatter key, never the reader’s words.</span></div>
     </div></div>`;
-  frame('settings-connections', 'Settings: connections and map', 'One section, every row from the spec. The right column doubles as the full legend, including the outlined style reserved for relations a model proposes later.',
-    `<div class="win win--set2" id="settings-connections" data-theme="light">${setNav}<div class="set-main"><header class="tb"><div class="crumb">Settings ${ic('i-chev-r')} <b>Connections and map</b></div><div class="tb-right"><span class="reader-state">${kbd('esc')} back to writing</span></div></header>${setBody}</div></div>`,
-    '<b>Size:</b> drawn at 1440 × 1100 as the brief’s table asks. The existing settings.png is 1180 × 820.');
+  frame('settings-connections', 'Settings: connections and graph', 'One section, every row from the spec. Relation checks have their own switch and hourly cap, and share the daily cap with the second reader. The keys Confirm writes are listed apart from the ones Delu only reads. The legend under the keys shows every line style, including the dashed one of a proposed relation.',
+    `<div class="win win--set2" id="settings-connections" data-theme="light">${setNav}<div class="set-main"><header class="tb"><div class="crumb">Settings ${ic('i-chev-r')} <b>Connections and graph</b></div><div class="tb-right"><span class="reader-state">${kbd('esc')} back to writing</span></div></header>${setBody}</div></div>`,
+    '<b>Size:</b> drawn at 1440 × 1100 like the other desktop frames. The settings window itself keeps the 1180 × 820 layout of settings.png; there this section is one scrolling column.');
 })(G);
 
 // ---------- part e ----------
@@ -935,15 +1041,28 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
     ${row('row--p', '<p class="prose">Nobody should be forced to pay for a space they don’t use. <span class="an k-contra">I would happily rent a flat without one.</span></p>', kg('contra'))}
     ${row('row--todo', '<ul class="todo"><li class="is-done"><span class="box">' + ic('i-check') + '</span><span class="prose">Find a source for the cost of a structured space</span></li><li><span class="box"></span><span class="prose">Deal with the spillover objection properly</span></li></ul>')}
   </div>`;
-  const flat = [['q', 'Newsletter ideas, winter', 'same question'], ['sup', 'Shoup — The High Cost of Free Parking', 'backs up'], ['elab', 'Kerb pricing, a sketch', 'expands on'], ['link', 'Buffalo after the minimums', 'links to'], ['link', 'Checklist before publishing', 'linked from'], ['sim', 'Jacobs — Death and Life of Great American Cities', 'similar']];
+  const flat = [['prop', 'Minimum lot sizes are the same trick', 'proposed'], ['q', 'Newsletter ideas, winter', 'same question'], ['sup', 'Shoup — The High Cost of Free Parking', 'backs up'], ['elab', 'Kerb pricing, a sketch', 'expands on'], ['link', 'Buffalo after the minimums', 'links to'], ['link', 'Checklist before publishing', 'linked from'], ['sim', 'Jacobs — Death and Life of Great American Cities', 'similar']];
   const flatRows = (n = 6) => flat.slice(0, n).map(([t, a, m]) => `<div class="cr"><span style="width:30px;flex:none;display:grid;place-items:center">${G.smp(t)}</span><span class="t">${a}</span><span class="m">${m}</span></div>`).join('');
   const cxSheet = `<div class="sheet is-safe" role="dialog" aria-label="Connections" style="height:506px;overflow:hidden"><div class="grab"></div>
     <div class="cx-h"><b>Connections</b><span class="num">12</span><span class="end"><span class="mseg"><span class="is-on">List</span><span>Graph</span></span></span></div>
     <div class="cx-b">${G.cxGroups({ touch: true, only: ['tension'] })}${flatRows(4)}</div></div>`;
-  const noteBar = mbar('Essays', `<span class="cnt" style="margin-right:6px">${ic('i-map')}12${kg()}</span><span class="cnt">${ic('i-glasses')}4</span><span class="ib">${ic('i-more')}</span>`);
+  const noteBar = mbar('Essays', `<span class="cnt" style="margin-right:6px">${ic('i-graph')}12${kg()}</span><span class="cnt">${ic('i-glasses')}4</span><span class="ib">${ic('i-more')}</span>`);
   const pcx = (id, theme) => dev(id, 'phone', theme, noteBar + noteTail + cxSheet);
-  frame('phone-connections', 'Phone: connections sheet', 'Opened from the chip in the note’s top bar. The sheet rises to content height, at most 60 % of the screen, so the sentence that causes the tension stays in view above it. The tension is a card with the two passages stacked; everything else is one 48 px row per connection.',
-    pcx('phone-connections', 'light'), '<b>Spec gap:</b> the seven groups of §6.2 do not fit a 60 % sheet. At content height the groups flatten to rows that carry their relation name; dragging to full height brings back group headers and quotes.');
+  frame('phone-connections', 'Phone: connections sheet', 'Opened from the chip in the note’s top bar. The sheet rises to content height, at most 60 % of the screen, so the sentence that causes the tension stays in view above it. The tension is a card with the two passages stacked; everything else is one 48 px row per connection, a proposed relation first.',
+    pcx('phone-connections', 'light'), '<b>Sheet heights:</b> at content height the groups flatten to rows that carry their relation name, and only a tension keeps its card. Dragging to full height brings back the group headers and quotes.');
+  const propSheet = `<div class="sheet is-safe" role="dialog" aria-label="Proposed relation"><div class="grab"></div>
+    <div class="ph" style="height:36px">${G.smp('prop')}<span>This note backs up</span><span class="o">proposed · 1 of 2</span></div>
+    <div style="font-weight:700;font-size:17px;letter-spacing:-0.015em">${G.PROP.other}</div>
+    <div class="pwell"><div class="who">This note</div><p class="q">${G.PROP.qa}</p></div>
+    <div class="pwell"><div class="who">Theirs</div><p class="q">${G.PROP.qb}</p></div>
+    <div class="chk">${ic('i-check')}both passages found word for word</div>
+    <p class="why">${ic('i-glasses')}<span>${G.PROP.why}</span></p>
+    <div class="pk-acts" style="grid-template-columns:1.1fr 1.2fr .8fr"><button class="btn btn--primary">Confirm</button><button class="btn">Not related</button><button class="btn">Open</button></div>
+    <div class="sheet-hint">Confirm adds supports: to this note’s frontmatter. Undo for 8 seconds.</div></div>`;
+  frame('phone-proposal', 'Phone: a proposed relation', 'The same card as a sheet, opened from the Proposed row of the Connections sheet. The two passages stack in wells, the reader’s line sits under them in sans, and Confirm is the primary action. After Confirm the sheet closes and a toast offers Undo.',
+    dev('phone-proposal', 'phone', 'light', noteBar + noteTail + propSheet));
+  frame('phone-proposal-confirmed', 'Phone: confirmed, with undo', 'The toast sits above the dock for 8 seconds. The note’s frontmatter now holds the key; nothing else in the file moved.',
+    dev('phone-proposal-confirmed', 'phone', 'light', noteBar + noteTail + G.toast('bottom:calc(var(--safe-b) + 14px)', true)));
   frame('phone-connections-dark', 'Phone: connections sheet, dark', 'Same sheet, dark tokens. The sheet is a lighter surface, not a glow.', pcx('phone-connections-dark', 'dark'));
 
   // local graph, full screen
@@ -953,19 +1072,19 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
     <div style="display:grid;grid-template-columns:1fr 1.3fr 1fr;gap:8px;margin-top:12px"><button class="btn btn--primary" style="justify-content:center">Open</button><button class="btn" style="justify-content:center">Make centre</button><button class="btn" style="justify-content:center">Dismiss</button></div></div>`;
   frame('phone-local-graph', 'Phone: the compass, full screen', 'A pushed screen. The ring grows so the fingers have room, and the two side sectors label under their notes. Tap selects a neighbour and shows its passages in a row you can swipe; double-tap makes it the centre.',
     dev('phone-local-graph', 'phone', 'light', mbar('Connections', `<span class="mseg" style="margin-right:8px"><span>List</span><span class="is-on">Graph</span></span>`) + `<div class="mscreen"><div style="flex:1;display:grid;place-items:center;min-height:0"><div>${G.compass({ w: 358, h: 372, ring: 108, cy: 178, items: G.essayItems('FH'), step: { S: 25, W: 30, E: 30 }, weBelow: true, centreLabel: 'Stop making cities build parking' })}</div></div>${selcard}</div>`),
-    '<b>Ring size:</b> the spec fixes ring 1 at 72 px. On a 358 px compass that puts the south notes 23 px apart, under the 48 px touch target, so the phone ring is 108 px.');
+    '<b>Ring size:</b> 108 px on the phone, against 72 px elsewhere, so the south notes clear the 48 px touch target. <b>Buttons for gestures:</b> “Make centre” does what a double tap does. Pinch zooms this compass, and the Graph, and nothing else.');
 
-  // map
-  const pmap = G.map412({ w: 390, h: 698, s: 0.3, cx: 250, cy: 330, mode: 'fit', discs: true, open: ['P'], elabel: false, kw: false, kwFor: 'P', er: 10, amax: 24, alp: { B: [-10, -74], H: [200, 0], C: [-100, 0], P: [0, 58], T: [200, 0] } });
-  const mapBar = (f = false) => mbar('Map', `<span class="ib">${ic('i-search')}</span><span class="ib"${f ? ' style="background:var(--paper-3)"' : ''}>${ic('i-filter')}</span>`);
+  // graph
+  const pgraph = G.graph412({ w: 390, h: 698, s: 0.3, cx: 250, cy: 330, mode: 'fit', discs: true, open: ['P'], elabel: false, kw: false, kwFor: 'P', er: 10, amax: 24, alp: { B: [-10, -74], H: [200, 0], C: [-100, 0], P: [0, 58], T: [200, 0] } });
+  const graphBar = (f = false) => mbar('Graph', `<span class="ib">${ic('i-search')}</span><span class="ib"${f ? ' style="background:var(--paper-3)"' : ''}>${ic('i-filter')}</span>`);
   const top3 = [['contra', 'Flat hunt — shortlist', 'pulls against'], ['q', 'Newsletter ideas, winter', 'same question'], ['sup', 'Shoup — The High Cost of Free Parking', 'backs up']].map(([t, a, m]) => `<div class="cr"><span style="width:30px;flex:none;display:grid;place-items:center">${t === 'contra' ? kg() : G.smp(t)}</span><span class="t">${a}</span><span class="m">${m}</span></div>`).join('');
   const peekSheet = `<div class="sheet is-safe" role="dialog" aria-label="Selected note"><div class="grab"></div>
     <div class="pk-h"><span style="width:20px;height:20px;border-radius:50%;background:var(--hl);outline:1.5px solid var(--hl-edge);flex:none;margin-top:1px"></span><div><h5>Stop making cities build parking</h5><small>Essays · 12 connections · 1 tension</small></div></div>
     <div class="pk-acts"><button class="btn btn--primary">Open</button><button class="btn">Focus</button><button class="btn">Path</button></div>${top3}</div>`;
   const zoomP = (b) => `<div class="zoom" style="bottom:${b}px" role="group" aria-label="Zoom"><span>${ic('i-plus')}</span><span>${ic('i-minus')}</span><span>${ic('i-fit')}</span></div>`;
-  frame('phone-map', 'Phone: map', 'Pushed from the library header. Areas stay as discs until you zoom into one; the area that holds your note opens. Tapping a note raises a peek sheet with its three strongest connections. One finger pans, the buttons zoom.',
-    dev('phone-map', 'phone', 'light', mapBar() + `<div class="mscreen"><div class="canvas" style="flex:1">${pmap}${zoomP(322)}</div>${peekSheet}</div>`),
-    '<b>Pinch:</b> drawn with pinch-to-zoom allowed on the map canvas only, and the zoom buttons always visible. The alternative keeps the ban from design-notes §11.6 and zooms with the buttons alone. <b>Spec gap:</b> a 220 px peek sheet cannot hold a title, three 44 px actions and three 48 px rows; this one is 308 px.');
+  frame('phone-graph', 'Phone: graph', 'Pushed from the library header. Areas stay as discs until you zoom into one; the area that holds your note opens. Tapping a note raises a peek sheet with its three strongest connections. One finger pans, the buttons zoom.',
+    dev('phone-graph', 'phone', 'light', graphBar() + `<div class="mscreen"><div class="canvas" style="flex:1">${pgraph}${zoomP(322)}</div>${peekSheet}</div>`),
+    '<b>Pinch, settled:</b> pinch-to-zoom is allowed on the Graph and the local graph only. The zoom buttons stay visible, so nothing depends on it. <b>Peek sheet:</b> 308 px, which is what a title, three 44 px actions and three 48 px rows need.');
   const chipsT = (off = []) => G.REL.map(([t, l]) => `<span class="fchip${off.includes(t) ? ' is-off' : ''}">${G.smp(t)}${l}</span>`).join('');
   const frow = (on, l, r) => `<div class="frow"><span class="radio${on ? ' is-on' : ''}"></span><span>${l}</span><span class="r">${r}</span></div>`;
   const filterSheet = `<div class="sheet is-safe" role="dialog" aria-label="Filters"><div class="grab"></div>
@@ -975,8 +1094,8 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
     <div class="fsec">Scope</div>
     ${frow(true, 'All notes', '412')}${frow(false, 'A folder', `Essays ${ic('i-chev-r')}`)}${frow(false, 'A tag', `#cities ${ic('i-chev-r')}`)}${frow(false, 'Edited in the last 30 days', '58')}
     <div style="display:flex;align-items:center;gap:12px;margin-top:12px"><span style="font:400 11.5px var(--font-mono);color:var(--ink-2)">Tags hidden · 1 type hidden</span><button class="btn btn--primary" style="margin-left:auto;padding:0 22px">Done</button></div></div>`;
-  frame('phone-map-filters', 'Phone: map filters', 'The chip row moves into a sheet. Each chip still carries its line, so the sheet is also the legend. Scope sits under it: everything, one folder, one tag, or the last 30 days. The sheet says what is hidden before you close it.',
-    dev('phone-map-filters', 'phone', 'light', mapBar(true) + `<div class="mscreen"><div class="canvas" style="flex:1">${pmap}</div>${filterSheet}</div>`));
+  frame('phone-graph-filters', 'Phone: graph filters', 'The chip row moves into a sheet. Each chip still carries its line, so the sheet is also the legend. Scope sits under it: everything, one folder, one tag, or the last 30 days. The sheet says what is hidden before you close it.',
+    dev('phone-graph-filters', 'phone', 'light', graphBar(true) + `<div class="mscreen"><div class="canvas" style="flex:1">${pgraph}</div>${filterSheet}</div>`));
 
   // tensions
   const T = G.TEN;
@@ -1001,23 +1120,23 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
       <div class="frow" style="margin-top:22px"><span>Only use…</span><span class="r">6 of 8 types ${ic('i-chev-r')}</span></div>
       <p style="font-size:13.5px;color:var(--ink-3);line-height:1.45;margin-top:10px">These two also pull against each other directly. That line is left out here, so the path shows what else joins them.</p>
     </div>`;
-  frame('phone-path', 'Phone: path', 'The chain alone, top to bottom: a title, the relation, the passage that carries it. The map is one tap away for anyone who wants to see where the path runs.',
-    dev('phone-path', 'phone', 'light', mbar('Path', `<span style="font:400 12px var(--font-mono);color:var(--ink-3);margin-right:14px">2 steps</span>`) + `<div class="mscreen">${pchain}<div class="dock"><button class="btn" style="flex:1;justify-content:center">${ic('i-route')}Another route</button><button class="btn btn--primary" style="flex:1;justify-content:center">${ic('i-map')}See on map</button></div></div>`));
+  frame('phone-path', 'Phone: path', 'The chain alone, top to bottom: a title, the relation, the passage that carries it. The graph is one tap away for anyone who wants to see where the path runs.',
+    dev('phone-path', 'phone', 'light', mbar('Path', `<span style="font:400 12px var(--font-mono);color:var(--ink-3);margin-right:14px">2 steps</span>`) + `<div class="mscreen">${pchain}<div class="dock"><button class="btn" style="flex:1;justify-content:center">${ic('i-route')}Another route</button><button class="btn btn--primary" style="flex:1;justify-content:center">${ic('i-graph')}See on graph</button></div></div>`));
 
   // tablets
   const spHeadT = (path = 'Path') => `<div class="sp-h"><h5>Stop making cities build parking</h5><div class="pth">Essays/stop-making-cities-build-parking.md</div><div class="pth">270 words · created 28 Nov · edited 2 min ago</div>
     <div class="acts" style="display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:8px"><button class="btn btn--primary" style="justify-content:center">Open note ${kbd('↵')}</button><button class="btn" style="justify-content:center">Focus ${kbd('␣')}</button><button class="btn" style="justify-content:center">${path} ${kbd('P')}</button></div>
     <div class="acts"><span style="font-size:13.5px;color:var(--ink-3)">Depth</span><span class="mseg"><span class="is-on">1</span><span>2</span><span>3</span></span>${kbd('[')}${kbd(']')}</div></div>`;
-  const tbT = (o = {}) => `<header class="tb"><span class="ib">${ic('i-sidebar')}</span><div class="crumb"><b>Map</b></div><button class="btn" style="margin-left:4px">All notes ${ic('i-chev-d')}</button><div class="find">${ic('i-search')}<span>Find a note</span>${kbd('/')}</div>${o.seg ? `<span class="mseg"><span class="is-on">Links</span><span class="is-na">Meaning</span><span>${ic('i-table')}Table</span></span>` : ''}
-    <div class="tb-right"><span class="tchip">${kg()}Tensions <span class="num">3</span></span><span class="ib">${ic('i-more')}</span></div></header>`;
+  const tbT = (o = {}) => `<header class="tb"><span class="ib">${ic('i-sidebar')}</span><div class="crumb"><b>Graph</b></div><button class="btn" style="margin-left:4px">All notes ${ic('i-chev-d')}</button><div class="find">${ic('i-search')}<span>Find a note</span>${kbd('/')}</div>${o.seg ? `<span class="mseg"><span class="is-on">Links</span><span class="is-na">Meaning</span><span>${ic('i-table')}Table</span></span>` : ''}
+    <div class="tb-right">${o.seg ? `<span class="tchip">${G.pg()}Proposed <span class="num">3</span></span>` : ''}<span class="tchip">${kg()}Tensions <span class="num">3</span></span><span class="ib">${ic('i-more')}</span></div></header>`;
   const stT = (l) => `<footer class="st">${l.map(s => `<span>${s}</span>`).join('')}<span class="end"><span>on this device</span></span></footer>`;
   const panelT = (ch) => `${spHeadT()}<div class="compass">${G.compass({ w: 339, h: ch, cy: ch / 2 - 14, items: G.essayItems(), axis: false })}</div><div class="cx-b">${G.cxGroups({ touch: true, only: ['tension', 'sameq', 'agree', 'links'] })}</div>`;
-  frame('tablet-portrait-map', 'Tablet portrait: map with the panel as a drawer', 'Medium width has one pane, so the map takes all of it and the selected note’s panel slides over from the right as a 340 px drawer on the flat scrim. The chip row scrolls sideways.',
-    dev('tablet-portrait-map', 'tp', 'light', `<div class="mapmain">${tbT()}${G.chips({ keys: false })}<div class="mapbody"><div class="canvas">${G.map412({ w: 820, h: 1000, s: 0.86, cx: 300, cy: 90, mode: 'focus', lp: { FH: 't' } })}</div></div>${stT(['412 notes · 9 areas', 'focus: Stop making cities build parking · depth 1'])}</div><div class="scrim"></div><aside class="sp mdrawer" aria-label="Selected note">${panelT(206)}</aside>`));
-  const tl = (id, theme) => dev(id, 'tl', theme, `<div class="mapmain">${tbT({ seg: true })}${G.chips()}<div class="mapbody has-sp"><div class="canvas">${G.map412({ w: 840, h: 640, s: 0.74, cx: 235, cy: -75, mode: 'focus', lp: { FH: 't' } })}${G.zoom()}</div><aside class="sp" aria-label="Selected note">${panelT(230)}</aside></div>${stT(['412 notes · 9 areas', 'focus: Stop making cities build parking · depth 1', '12 connections · 9 notes'])}</div>`, 'has-hw');
-  frame('tablet-landscape-map', 'Tablet landscape: map and panel', 'Expanded width, library closed: the map and the 340 px panel side by side, as on desktop but at touch size. A hardware keyboard is attached, so key caps show on the chips and the panel’s actions.',
-    tl('tablet-landscape-map', 'light'), '<b>Compass:</b> tension east, as on every frame. With tension north the plum note would sit at the top of this panel.');
-  frame('tablet-landscape-map-dark', 'Tablet landscape: map and panel, dark', 'Dimmed notes sit just above the paper; the focused neighbourhood and its labels carry the contrast.', tl('tablet-landscape-map-dark', 'dark'));
+  frame('tablet-portrait-graph', 'Tablet portrait: graph with the panel as a drawer', 'Medium width has one pane, so the graph takes all of it and the selected note’s panel slides over from the right as a 340 px drawer on the flat scrim. The chip row scrolls sideways.',
+    dev('tablet-portrait-graph', 'tp', 'light', `<div class="graphmain">${tbT()}${G.chips({ keys: false })}<div class="graphbody"><div class="canvas">${G.graph412({ w: 820, h: 1000, s: 0.86, cx: 300, cy: 90, mode: 'focus', lp: { FH: 't' } })}</div></div>${stT(['412 notes · 9 areas', 'focus: Stop making cities build parking · depth 1'])}</div><div class="scrim"></div><aside class="sp mdrawer" aria-label="Selected note">${panelT(206)}</aside>`));
+  const tl = (id, theme) => dev(id, 'tl', theme, `<div class="graphmain">${tbT({ seg: true })}${G.chips()}<div class="graphbody has-sp"><div class="canvas">${G.graph412({ w: 840, h: 640, s: 0.74, cx: 235, cy: -75, mode: 'focus', lp: { FH: 't' } })}${G.zoom()}</div><aside class="sp" aria-label="Selected note">${panelT(230)}</aside></div>${stT(['412 notes · 9 areas', 'focus: Stop making cities build parking · depth 1', '12 connections · 9 notes'])}</div>`, 'has-hw');
+  frame('tablet-landscape-graph', 'Tablet landscape: graph and panel', 'Expanded width, library closed: the graph and the 340 px panel side by side, as on desktop but at touch size. A hardware keyboard is attached, so key caps show on the chips and the panel’s actions.',
+    tl('tablet-landscape-graph', 'light'), '<b>Key hints:</b> key caps show only while a hardware keyboard is attached.');
+  frame('tablet-landscape-graph-dark', 'Tablet landscape: graph and panel, dark', 'Dimmed notes sit just above the paper; the focused neighbourhood and its labels carry the contrast.', tl('tablet-landscape-graph-dark', 'dark'));
 })(G);
 
 // ---------- part z ----------
@@ -1037,9 +1156,9 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
-/* Companion to mockup.html and mockup-mobile.html: the idea visualisation feature (docs/specs/idea-visualisation.md §15).
+/* Companion to mockup.html and mockup-mobile.html: the idea visualisation feature (docs/specs/idea-visualisation.md §16).
  * Tokens, atoms, desktop and device classes are copied from mockup-mobile.html unchanged; everything after "idea visualisation" is new.
- * Rules: design-notes.md §12. Generated by design/mockup-ideas.build.mjs, because the maps are computed. */
+ * Rules: design-notes.md §12. Generated by design/mockup-ideas.build.mjs, because the graphs are computed. */
 ${G.baseCss.replace(/^\s*\/\* Companion to mockup\.html[\s\S]*?\*\/\s*/, '')}
 ${G.css}
 </style>
@@ -1051,12 +1170,12 @@ ${G.css}
   <header class="board-head">
     <div>
       <h1 class="wordmark"><mark>delu</mark> pad</h1>
-      <p class="lede">Idea visualisation. A list of what this note touches, a small compass around it, a map of the whole library, and the pairs of your own passages that can’t both be true.</p>
-      <div class="board-tools"><button class="btn" id="flip">Flip every frame to dark</button><span style="color:var(--ink-3);font-size:13px">Design mockup, December 2026. ${G.frames.length} frames, spec §15.</span></div>
+      <p class="lede">Idea visualisation. A list of what this note touches, a small compass around it, a graph of the whole library, the pairs of your own passages that can’t both be true, and the relations the second reader proposes for you to confirm.</p>
+      <div class="board-tools"><button class="btn" id="flip">Flip every frame to dark</button><span style="color:var(--ink-3);font-size:13px">Design mockup, December 2026. ${G.frames.length} frames, spec §16.</span></div>
     </div>
     <ul class="voices" aria-label="Who is speaking">
       <li><span class="v-serif">Serif is you.</span><span>Every quoted passage on these frames is the writer’s own sentence, word for word.</span></li>
-      <li><span class="v-sans">Sans is the app.</span><span>Chrome, relation names, your note titles, and the second reader’s question.</span></li>
+      <li><span class="v-sans">Sans is the app.</span><span>Chrome, relation names, your note titles, and the second reader’s question or one-line reason. The reader’s words never enter a note.</span></li>
       <li><span class="v-mono">Mono is the file.</span><span>Paths, keywords lifted from your notes, counts and scores.</span></li>
     </ul>
   </header>
@@ -1065,10 +1184,10 @@ ${G.css}
     <span style="display:inline-flex;gap:8px;align-items:center">${G.svg(22, 22, G.node(11, 11, 9, 'cur'))}<span>The note you are in<small style="display:inline;margin-left:6px">pear means yours, here</small></span></span>
   </div>
   <div class="sizes">
-    <div><b>Desktop</b><code>1440 × 1100, wide class</code><br>Sidebar, map or editor, 340 panel.</div>
+    <div><b>Desktop</b><code>1440 × 1100, wide class</code><br>Sidebar, graph or editor, 340 panel.</div>
     <div><b>Phone</b><code>390 × 844, compact</code><br>List first. Sheets and pushed screens.</div>
-    <div><b>Tablet portrait</b><code>820 × 1180, medium</code><br>Map full width, panel as a drawer.</div>
-    <div><b>Tablet landscape</b><code>1180 × 820, expanded</code><br>Map plus the 340 panel, library closed.</div>
+    <div><b>Tablet portrait</b><code>820 × 1180, medium</code><br>Graph full width, panel as a drawer.</div>
+    <div><b>Tablet landscape</b><code>1180 × 820, expanded</code><br>Graph plus the 340 panel, library closed.</div>
   </div>
 ${G.frames.map(fig).join('\n')}
 </main>
@@ -1088,4 +1207,30 @@ ${G.frames.map(fig).join('\n')}
 `;
   fs.writeFileSync(REPO + '/design/mockup-ideas.html', G.page());
   console.log('frames: ' + G.frames.map(f => f.id).join(' '));
+})(G);
+
+// ---------- part s: render the frames to PNG (design-notes.md §12.7) ----------
+(function(G){
+  const arg = process.argv.find(a => a === '--shots' || a.startsWith('--shots='));
+  if (!arg) return;
+  const only = arg.includes('=') ? arg.split('=')[1].split(',') : null;
+  const findChrome = () => {
+    if (process.env.CHROME_HEADLESS_SHELL) return process.env.CHROME_HEADLESS_SHELL;
+    const base = path.join(os.homedir(), '.cache/puppeteer/chrome-headless-shell');
+    if (fs.existsSync(base)) for (const v of fs.readdirSync(base).sort().reverse()) for (const d of fs.readdirSync(path.join(base, v))) { const p = path.join(base, v, d, 'chrome-headless-shell'); if (fs.existsSync(p)) return p; }
+    return 'chrome-headless-shell';
+  };
+  // window = frame + bezel + 48; desktop and phone at 2x, tablets at 1.5x
+  const size = id => id === 'desktop-graph-indexing-notice' ? [1240, 378, 2] : id.startsWith('phone-') ? [458, 912, 2] : id.startsWith('tablet-portrait-') ? [896, 1256, 1.5] : id.startsWith('tablet-landscape-') ? [1256, 896, 1.5] : [1488, 1148, 2];
+  const chrome = findChrome(), out = REPO + '/design/ideas';
+  fs.mkdirSync(out, { recursive: true });
+  let magick = true;
+  for (const f of G.frames) {
+    if (only && !only.includes(f.id)) continue;
+    const [w, h, k] = size(f.id), png = `${out}/${f.id}.png`;
+    execFileSync(chrome, ['--headless', '--hide-scrollbars', `--force-device-scale-factor=${k}`, `--window-size=${w},${h}`, '--virtual-time-budget=6000', `--screenshot=${png}`, `file://${REPO}/design/mockup-ideas.html?shot=${f.id}`], { stdio: 'ignore' });
+    // 256-colour palette, to keep the folder small
+    if (magick) try { execFileSync('magick', [png, '+dither', '-colors', '256', '-define', 'png:compression-level=9', 'PNG8:' + png], { stdio: 'ignore' }); } catch { magick = false; console.warn('magick not found: PNGs left as full colour'); }
+    console.log('shot: ' + f.id);
+  }
 })(G);
