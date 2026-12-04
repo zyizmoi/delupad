@@ -848,10 +848,14 @@ impl Workspace {
     /// The overlays on the canvas: zoom buttons, the loose notes pill.
     fn gx_overlays(
         &self,
-        loose: usize,
+        scene: &super::scene::Scene,
         cam: Option<Camera>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        // a library with no areas keeps its loose notes in a row along the bottom (expanded and wide windows);
+        // otherwise they wait in the pill
+        let loose = scene.loose.len();
+        let as_row = scene.areas.is_empty() && !self.gx_touch() && scene.connected() > 0;
         let zb = |id: &'static str, name: &'static str, f: Option<f32>, cx: &mut Context<Self>| {
             div()
                 .id(id)
@@ -903,9 +907,12 @@ impl Workspace {
                 .child(zb("z-fit", "dl-fit", None, cx))
                 .into_any_element(),
         ];
-        if loose > 0 {
+        if as_row && loose > 0 {
+            v.push(self.gx_loose_row(scene, cx));
+        } else if loose > 0 {
             v.push(
                 div()
+                    .id("gx-loose-pill")
                     .absolute()
                     .left(px(20.))
                     .bottom(px(16.))
@@ -921,13 +928,10 @@ impl Workspace {
                     .text_size(px(12.5))
                     .font_weight(FontWeight(600.))
                     .text_color(c(Token::Ink2))
-                    .child(
-                        div()
-                            .size(px(9.))
-                            .rounded_full()
-                            .border_1()
-                            .border_color(c(Token::Rule3)),
-                    )
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c(Token::Paper3)))
+                    .on_click(cx.listener(|w, _, _, cx| w.gx_open_loose(cx)))
+                    .child(super::loose::ring(9.))
                     .child("Loose notes")
                     .child(num(loose.to_string()))
                     .into_any_element(),
@@ -1474,6 +1478,7 @@ impl Workspace {
             .filter(|f| self.gx.mask & f.bit() == 0)
             .count();
         let (conn, lines) = scene.map_or((0, 0), |s| (s.connections, s.edges.len()));
+        let (connected, loose) = scene.map_or((0, 0), |s| (s.connected(), s.loose.len()));
         let building = match st.phase {
             crate::delu_graph::model::Phase::Building { done, total } => Some((done, total)),
             _ => None,
@@ -1483,6 +1488,14 @@ impl Workspace {
             crate::delu_graph::ui::fmt_n(st.notes),
             if st.notes == 1 { "" } else { "s" }
         ));
+        // when loose notes outnumber the connected ones the strip counts both sides
+        if loose > connected && connected > 0 {
+            left.push(format!(
+                "{} connected \u{b7} {} loose",
+                crate::delu_graph::ui::fmt_n(connected),
+                crate::delu_graph::ui::fmt_n(loose)
+            ));
+        }
         if let Some((d, t)) = building {
             left.push(format!("Reading notes for meaning \u{b7} {d} of {t}"));
         } else {
@@ -1605,15 +1618,13 @@ impl Workspace {
             (Mode::Proposed, _) => self.gx_proposed(cx),
             (Mode::Table, Some(s)) => self.gx_table(&s, cx),
             (_, _) if !ready => self.gx_empty(notes, cx),
+            // nothing connects: only the empty state, the notes are not drawn as dots
+            (_, Some(s)) if s.connected() == 0 => self.gx_empty(notes, cx),
             (_, Some(s)) => {
                 let canvas = self.gx_canvas(s.clone(), window, cx);
                 let cam = self.gx.cam.get();
                 let mut host = canvas
-                    .children(self.gx_overlays(
-                        if s.areas.is_empty() { 0 } else { s.loose.len() },
-                        cam,
-                        cx,
-                    ))
+                    .children(self.gx_overlays(&s, cam, cx))
                     .children(self.gx_peek(&s, cx));
                 if let Some(n) = self.gx_notice(cx) {
                     host = host.child(n);
@@ -1629,6 +1640,12 @@ impl Workspace {
                     // a phone (sheet) and a portrait tablet (drawer) show it only after a pick
                     .filter(|_| !(self.gx_touch_phone() || self.gx_drawer()) || self.gx.picked)
                     .map(|p| self.gx_side(&p, window, cx));
+                // the list of loose notes takes the side panel's place
+                let side = if self.gx.loose_open {
+                    Some(self.gx_loose_panel(&s, cx))
+                } else {
+                    side
+                };
                 // the drawer's flat scrim (design/ideas/tablet-portrait-graph.png): one tap closes it
                 let scrim = (side.is_some() && self.gx_drawer()).then(|| {
                     div()
@@ -1639,6 +1656,7 @@ impl Workspace {
                         .occlude()
                         .on_click(cx.listener(|w, _, _, cx| {
                             w.gx.picked = false;
+                            w.gx.loose_open = false;
                             cx.notify();
                         }))
                 });
@@ -1698,15 +1716,99 @@ impl Workspace {
         } else {
             52.
         };
-        Some(div().absolute().left(px(20.)).top(px(top)).w(px(320.)).p(px(16.)).rounded(px(10.)).border_1().border_color(c(Token::Rule2)).bg(c(Token::Raised)).shadow(crate::design::shadow::popover()).flex().flex_col().gap(px(12.))
-            .child(div().flex().items_start().gap(px(10.))
-                .child(div().mt(px(2.)).flex_none().child(icon("dl-graph", 18., c(Token::Ink))))
-                .child(div().text_size(px(14.5)).line_height(px(20.)).font_weight(FontWeight(650.)).text_color(c(Token::Ink)).child("Your notes, grouped by how they connect")))
-            .child(div().text_size(px(13.)).line_height(px(19.)).text_color(c(Token::Ink2)).child("Areas are named after their most connected note, in your words. A dashed line is a relation Delu proposes; it counts only if you confirm it."))
-            .child(div().flex().gap(px(6.))
-                .child(btn("ob-tens", "Show tensions").h(px(26.)).flex_row_reverse().child(kg_plum(20.)).on_click(cx.listener(|w, _, _, cx| { w.gx_dismiss_onboarding(cx); w.gx.mode = Mode::Tensions; cx.notify(); })))
-                .child(btn_primary("ob-ok", "Got it").h(px(26.)).on_click(cx.listener(|w, _, _, cx| { w.gx_dismiss_onboarding(cx); cx.notify(); }))))
-            .into_any_element())
+        // a library with no areas gets the wording about loose notes; one with areas, the one about areas (never both)
+        let loose = self
+            .gx
+            .scene
+            .as_ref()
+            .filter(|s| s.areas.is_empty() && !s.loose.is_empty() && s.connected() > 0)
+            .map(|s| (s.connected(), s.loose.len()));
+        let (heading, body, second) = match loose {
+            Some((n, rest)) => (
+                format!("{} notes connect so far", fmt_n(n)),
+                format!("The graph draws the notes that connect. The other {} are loose. They wait in a row at the bottom instead of floating about, and each one joins in the moment you link it with [[.", fmt_n(rest)),
+                "Show loose notes",
+            ),
+            None => (
+                "Your notes, grouped by how they connect".to_owned(),
+                "Areas are named after their most connected note, in your words. A dashed line is a relation Delu proposes; it counts only if you confirm it.".to_owned(),
+                "Show tensions",
+            ),
+        };
+        let to_loose = loose.is_some();
+        Some(
+            div()
+                .absolute()
+                .left(px(20.))
+                .top(px(top))
+                .w(px(320.))
+                .p(px(16.))
+                .rounded(px(10.))
+                .border_1()
+                .border_color(c(Token::Rule2))
+                .bg(c(Token::Raised))
+                .shadow(crate::design::shadow::popover())
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(10.))
+                        .child(div().mt(px(2.)).flex_none().child(icon(
+                            "dl-graph",
+                            18.,
+                            c(Token::Ink),
+                        )))
+                        .child(
+                            div()
+                                .text_size(px(14.5))
+                                .line_height(px(20.))
+                                .font_weight(FontWeight(650.))
+                                .text_color(c(Token::Ink))
+                                .child(heading),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .line_height(px(19.))
+                        .text_color(c(Token::Ink2))
+                        .child(body),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(6.))
+                        .child({
+                            let b = btn("ob-tens", second).h(px(26.));
+                            let b = if to_loose {
+                                b
+                            } else {
+                                b.flex_row_reverse().child(kg_plum(20.))
+                            };
+                            b.on_click(cx.listener(move |w, _, _, cx| {
+                                w.gx_dismiss_onboarding(cx);
+                                if to_loose {
+                                    w.gx_open_loose(cx);
+                                } else {
+                                    w.gx.mode = Mode::Tensions;
+                                }
+                                cx.notify();
+                            }))
+                        })
+                        .child(
+                            btn_primary("ob-ok", "Got it")
+                                .h(px(26.))
+                                .on_click(cx.listener(|w, _, _, cx| {
+                                    w.gx_dismiss_onboarding(cx);
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .into_any_element(),
+        )
     }
 
     /// The first-open card is a one-time coach mark: it stays dismissed across launches.
@@ -1725,6 +1827,14 @@ impl Workspace {
             (
                 "Reading your notes",
                 "The graph appears as soon as the first pass ends.".to_string(),
+            )
+        } else if notes >= 2 {
+            (
+                "Nothing to draw yet",
+                format!(
+                    "None of your {} notes connect yet. Link two with [[ and the graph starts there.",
+                    fmt_n(notes)
+                ),
             )
         } else if notes == 1 {
             (

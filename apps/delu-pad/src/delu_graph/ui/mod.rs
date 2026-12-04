@@ -7,6 +7,7 @@ pub(crate) mod atoms;
 pub(crate) mod compass;
 pub(crate) mod graph_view;
 pub(crate) mod lists;
+pub(crate) mod loose;
 pub(crate) mod paint;
 pub(crate) mod panel;
 pub(crate) mod scene;
@@ -130,6 +131,8 @@ pub(crate) struct Memo {
     neighbours: Option<(String, Rc<Vec<delu_graph::Hop>>)>,
     /// A note's proposals.
     proposals: Option<(String, Rc<Vec<super::core::ProposalCard>>)>,
+    /// The loose notes, newest first, for the scene (by address) and the library listing (by length).
+    pub(crate) loose: Option<((usize, usize), Rc<Vec<loose::LooseRow>>)>,
 }
 
 /// The Graph's view state, one per window.
@@ -149,6 +152,10 @@ pub(crate) struct GraphUi {
     pub(crate) show_all: bool,
     pub(crate) notice_dismissed: bool,
     pub(crate) onboarding_dismissed: bool,
+    /// The list of loose notes is open in the side panel, the row that has the keyboard, and its scroll.
+    pub(crate) loose_open: bool,
+    pub(crate) loose_sel: usize,
+    pub(crate) loose_scroll: gpui::UniformListScrollHandle,
     /// Which card of Tensions or Proposed has the keyboard.
     pub(crate) card: usize,
     /// The scope of Tensions and Proposed: only the open note.
@@ -199,6 +206,9 @@ impl Default for GraphUi {
             show_all: false,
             notice_dismissed: false,
             onboarding_dismissed: false,
+            loose_open: false,
+            loose_sel: 0,
+            loose_scroll: gpui::UniformListScrollHandle::new(),
             card: 0,
             only_this: false,
             sort: (1, false),
@@ -279,6 +289,11 @@ impl Workspace {
 
     /// Esc: clear the path, then the focus, then leave the Graph.
     pub(crate) fn gx_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.gx.loose_open {
+            self.gx.loose_open = false;
+            cx.notify();
+            return;
+        }
         let mut cleared = self.gx.peek.take().is_some() || self.gx.path.take().is_some();
         if !cleared && self.gx.mode != Mode::Graph {
             self.gx.mode = Mode::Graph;
@@ -474,6 +489,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.gx.loose_open
+            && matches!(self.gx.mode, Mode::Graph | Mode::Table)
+            && self.gx_loose_key(key, window, cx)
+        {
+            return true;
+        }
         let n = if self.gx.mode == Mode::Tensions {
             self.graph.read(cx).tensions(None).len()
         } else {
