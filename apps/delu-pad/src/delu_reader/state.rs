@@ -404,6 +404,9 @@ pub(crate) struct DeluReader {
     pub(crate) origin: Rc<Cell<Point<Pixels>>>,
     /// The one scheduled wake-up (dropped and replaced each time the engine is looked at).
     pub(crate) wake: Option<Task<()>>,
+    /// Set while the mirror is behind the editor: the edit's sync waits for a pause in typing
+    /// (`SYNC_PAUSE`) so a keystroke does no work proportional to the whole note.
+    pub(crate) sync_due: Option<Task<()>>,
     /// What the reader has spent today (the daily dollar cap).
     pub(crate) spend: super::runtime::SharedSpend,
     /// The provider and model the session runs on now (rebuilt when the settings change).
@@ -472,6 +475,7 @@ impl DeluReader {
             heights: Rc::default(),
             origin: Rc::default(),
             wake: None,
+            sync_due: None,
             spend: {
                 let p = crate::settings::prefs().reader;
                 let mut s =

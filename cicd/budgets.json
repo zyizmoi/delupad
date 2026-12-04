@@ -78,6 +78,12 @@
     "source": "BRIEF §7 typing < 8 ms per frame",
     "measured": 5.78
   },
+  "latency.typing_step_p95_ms": {
+    "max": 8,
+    "status": "stated",
+    "source": "BRIEF §7 typing < 8 ms, on the key event itself: the P95 of the type step in readme-performance.txt on the 1,000,000-character note (release build). 4 Dec 2026: it was 261 ms (P50) because every edit wrote the whole note out for the reader's mirror; the sync now waits for a pause in typing",
+    "measured": null
+  },
   "latency.note_scroll_p95_ms": {
     "max": 8,
     "status": "proposed",
