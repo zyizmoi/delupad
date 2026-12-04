@@ -478,6 +478,63 @@ mod tests {
         assert_eq!(b.note_path(&src.note_id).as_deref(), Some("Parking, March notes.md"));
     }
 
+    const PARA: &str = "Everyone hates parking and nobody has ever shown otherwise in any town, so the matter is settled for good and the argument is over now.";
+
+    fn env(focused: bool, on_battery: bool, low_power: bool) -> EnvState {
+        EnvState { focused, on_battery, low_power }
+    }
+
+    const MORE: &str = "Meanwhile the evidence keeps piling up against that view. ";
+
+    /// The paragraph with `n` more sentences, as written into the note, and its text.
+    fn written(b: &mut Bridge, n: usize) {
+        b.sync_note("Cars.md", ESSAY).ok(); // opens the note as it was, so what follows counts as an edit
+        let text = format!("{PARA} {}", MORE.repeat(n));
+        b.sync_note("Cars.md", &ESSAY.replace(PARA, text.trim())).unwrap();
+        b.cursor_left("Cars.md", text.trim()).unwrap();
+    }
+
+    #[test]
+    fn automatic_runs_wait_for_focus_and_power_and_check_me_does_not() {
+        let mut b = bridge();
+        let now = now_ms();
+        written(&mut b, 1);
+        assert!(b.tick_at(now, env(false, false, false)).is_empty(), "window not focused");
+        assert!(b.tick_at(now, env(true, true, false)).is_empty(), "on battery (the default)");
+        assert!(b.tick_at(now, env(true, false, true)).is_empty(), "low-power mode");
+        assert!(b.check_me("Cars.md").is_ok(), "Check me ignores every gate");
+        assert!(matches!(b.check_me("Cars.md"), Err(BridgeError::Reader(_))), "one run at a time");
+    }
+
+    #[test]
+    fn the_ninety_second_gap_holds_automatic_runs() {
+        let mut b = bridge();
+        let now = now_ms();
+        written(&mut b, 1);
+        let run = b.tick_at(now, env(true, false, false)).into_iter().next().expect("every gate is open");
+        let result = drive(run.call(&*b.client())).unwrap();
+        b.finish(run, result).unwrap();
+        written(&mut b, 4);
+        assert!(b.tick_at(now + 89_000, env(true, false, false)).is_empty(), "under 90 s since the last run");
+        assert_eq!(b.next_wake(now + 89_000), Some(now + 90_000), "the wake-up is when the gap ends");
+        assert_eq!(b.tick_at(now + 90_000, env(true, false, false)).len(), 1);
+    }
+
+    #[test]
+    fn the_hourly_cap_blocks_until_an_hour_has_passed() {
+        let mut b = bridge();
+        b.apply_settings(ReaderSettings { hourly_cap: 1, cooldown_ms: 0, ..ReaderSettings::default() });
+        let now = now_ms();
+        written(&mut b, 1);
+        let run = b.tick_at(now, env(true, false, false)).into_iter().next().expect("the first run");
+        let result = drive(run.call(&*b.client())).unwrap();
+        b.finish(run, result).unwrap();
+        written(&mut b, 4);
+        assert!(b.tick_at(now + 1_000, env(true, false, false)).is_empty(), "one run an hour");
+        assert_eq!(b.next_wake(now + 1_000), Some(now + 3_600_000));
+        assert_eq!(b.tick_at(now + 3_600_000, env(true, false, false)).len(), 1);
+    }
+
     #[test]
     fn bad_path_is_an_error() {
         assert!(matches!(bridge().check_me("../x.md"), Err(BridgeError::Path(_))));
