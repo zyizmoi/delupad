@@ -108,8 +108,33 @@ Code asks `motion::level()` and never reads the setting itself.
 |---|---|---|---|
 | Open a note | The new note is drawn at once and typable. Its title, chips and body fade from 0 over the first frames; no slide | `--dur-short`, `--ease-out` | Instant |
 | Switch from the sidebar | Selected row fill moves at once; the page fades as above | | Instant |
-| Back and forward | Same fade. No sideways slide: notes are not pages in a stack on desktop | | Instant |
+| Back and forward | Same fade. No sideways slide: notes are not pages in a stack on desktop. The rest is under Navigation, below | | Instant |
 | Phone: library to note | The note screen rises 16 px and fades in; back reverses it | `--dur-medium`, `--shift-l` | Fade |
+
+### Navigation
+
+Back and Forward, the history list and the exits of Settings, the Graph and Trash ([navigation.md](../docs/spec/specs/navigation.md) §11.2, [DESIGN.md](../DESIGN.md) §10b). The "Try it" window in [mockup-navigation.html](mockup-navigation.html) plays these, with a Reduced switch. Going back is the quietest thing the app does: you already know the place, so nothing travels and nothing is announced.
+
+| Moment | What moves | Tokens | Reduced |
+|---|---|---|---|
+| Back or Forward to a note | The same as "Open a note": drawn at once at the restored place, typable on that frame; title and body fade from 0. No slide and no direction cue: pages never travel (§3 rule 5) | `--dur-short`, `--ease-out` | Instant |
+| The restored scroll and caret | Applied on the first frame. Never an animated scroll, and no flash on the caret's line | | Same |
+| Landing on a block from a link, search or a backlink | The block landing that move already has. Back does not replay it: you are returning, not arriving | | |
+| Arrow press | 1 px down. The step itself happens on release | `--dur-micro`, `--nudge` | Colour only |
+| An arrow becomes enabled or disabled | Its ink blends between `--ink-2` and `--ink-4`. Nothing else in the bar moves, because both arrows are always there | `--dur-micro` | Same |
+| Arrow hover | Fill fades in. The tooltip appears after 500 ms with no travel, and is gone at once on a press | `--dur-micro` | Same |
+| History list opens | Menu motion: from its arrow, 4 px down, the nearest row already selected. Rows do not stagger | `--dur-short`, `--shift-s` | Fade |
+| History list closes, or a row is chosen | Fades out; the place is drawn at once underneath | `--dur-exit`, `--ease-in` | Instant |
+| Open Settings | Unchanged: the page fades in 16 px up. The settings column, with its exit row, replaces the library on the same frame | `--dur-medium`, `--shift-l` | Fade |
+| Leave Settings (the exit row, Esc, ⌘W, Back) | Settings fades out with no travel; the place you came from is drawn at once underneath, at its scroll | `--dur-exit`, `--ease-in` | Instant |
+| Exit row hover and press | Fill fades in; 1 px down on press | `--dur-micro`, `--nudge` | Colour only |
+| The name on the exit row or the phone chevron changes | Swaps at once. A label is never cross-faded or slid | | Same |
+| Tablet: the settings section drawer | The drawer motion of the Shell table | `--dur-medium` | Fade |
+| Phone back | The same as Back to a note. The screen does not slide away, and the chevron's label swaps at once | `--dur-short` | Instant |
+| Leave the Graph or Trash | The view fades out; no camera move in the Graph | `--dur-exit` | Instant |
+| "That note isn't in this library." | The toast motion of the Toasts table, once | | Fade |
+
+No Delu moment for navigation: it answers nothing the writer did to Delu.
 
 ### Typing and the caret
 
@@ -390,6 +415,7 @@ The tokens and the two levels live in `apps/delu-pad/src/design/motion.rs`; Delu
 | Graph empty state | Built |
 | Graph nodes settling, hover, path reveal | Not animated by this work: the layout runs off the main thread and lands settled on native, and steps in slices on the web. Confirm has Delu's wiggle |
 | Desktop sidebar collapse, focus mode cross-fade, slash menu rows stagger, drag lift, onboarding | Not built |
+| Navigation (§4): arrows, the history list, leaving Settings, the Graph and Trash | Not built. Designed in [mockup-navigation.html](mockup-navigation.html). Back and Forward already use the note open fade |
 | Voice capture (§4) and Delu while you speak (§5) | Not built. Designed in [mockup-voice.html](mockup-voice.html); the glad eyes and the held poses are not in `delu_face.rs` yet |
 
 Exits are the main gap: GPUI drops an element the frame its state says it is gone, so an exit needs the owner to keep it alive for `--dur-exit`. That is a per-surface change and has not been made.
