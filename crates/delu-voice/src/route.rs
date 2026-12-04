@@ -11,7 +11,7 @@ use delu_embed::Embedder;
 use delu_md::{links, tags as md_tags};
 use serde::{Deserialize, Serialize};
 
-use crate::meaning::{self, NoteKey, NoteText, Passage, title_mention};
+use crate::meaning::{self, NoteKey, NoteText, Passage};
 use crate::transcript::Transcript;
 use crate::words::{flat, words};
 
@@ -24,7 +24,7 @@ pub const TEMPERATURE: f32 = 0.1;
 /// The constant score of the Inbox option.
 pub const INBOX_SCORE: f32 = 0.35;
 /// Below this meaning, no note counts as a candidate ("no candidate scored above the floor").
-pub const MEANING_FLOOR: f32 = 0.08;
+pub const MEANING_FLOOR: f32 = 0.25;
 
 /// What a voice note is filed as.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -185,10 +185,9 @@ pub fn suggest_weighted(
     weights: &Signals,
 ) -> Suggestion {
     let excluded: HashSet<&NoteKey> = ctx.never.iter().chain(ctx.inbox.iter()).collect();
-    let eligible: Vec<NoteText> = notes
+    let eligible: Vec<&NoteText> = notes
         .iter()
         .filter(|n| !excluded.contains(&n.key))
-        .cloned()
         .collect();
     let hits = meaning::rank(t.text(), &eligible, embedder, MAX_OPTIONS * 3);
     let said: HashSet<String> = words(t.text()).into_iter().collect();
@@ -198,7 +197,7 @@ pub fn suggest_weighted(
     let top3: Vec<(&NoteText, f32)> = hits
         .iter()
         .take(3)
-        .map(|h| (&eligible[h.note], h.meaning))
+        .map(|h| (eligible[h.note], h.meaning))
         .collect();
     let linked = |n: &NoteText| -> f32 {
         let mine = flat(&n.title);
@@ -223,9 +222,10 @@ pub fn suggest_weighted(
 
     // Every note with any signal is a candidate; meaning hits come first.
     let mut cands: Vec<ScoredOption> = Vec::new();
-    for (i, n) in eligible.iter().enumerate() {
+    let spoken = meaning::Spoken::new(t.text());
+    for (i, n) in eligible.iter().copied().enumerate() {
         let hit = hits.iter().find(|h| h.note == i);
-        let title = title_mention(t.text(), n);
+        let title = spoken.mentions(n);
         let open = f32::from(ctx.open_note.as_ref() == Some(&n.key));
         let continuing = f32::from(ctx.continuing.contains(&n.key));
         let tag = n
@@ -289,7 +289,7 @@ pub fn suggest_weighted(
         }
         options.sort_by(|a, b| b.p.total_cmp(&a.p));
     }
-    let band = band_of(&options, best_meaning, no_notes);
+    let band = band_of(&options, no_notes);
     Suggestion {
         options,
         band,
@@ -337,18 +337,19 @@ fn softmax(options: &mut [ScoredOption]) {
     }
 }
 
-fn band_of(options: &[ScoredOption], best_meaning: f32, no_notes: bool) -> Band {
+fn band_of(options: &[ScoredOption], no_notes: bool) -> Band {
     let Some(top) = options.first() else {
         return Band::Unsure;
     };
     let p1 = top.p;
     let margin = p1 - options.get(1).map_or(0.0, |o| o.p);
+    // A note is only a real candidate when the voice note sounds like it or names it.
+    let grounded = top.signals.meaning >= MEANING_FLOOR || top.signals.title >= 0.8;
     match top.target {
         Target::NewNote if p1 >= 0.5 => Band::NewTopic,
-        Target::Note(_) if p1 >= 0.70 && margin >= 0.25 && best_meaning >= MEANING_FLOOR => {
-            Band::Sure
-        }
-        Target::Note(_) | Target::NewNote if p1 >= 0.40 && !no_notes => Band::Likely,
+        Target::Note(_) if p1 >= 0.70 && margin >= 0.25 && grounded => Band::Sure,
+        Target::Note(_) if p1 >= 0.40 && grounded => Band::Likely,
+        Target::NewNote if p1 >= 0.40 && !no_notes => Band::Likely,
         _ => Band::Unsure,
     }
 }
@@ -392,12 +393,8 @@ pub fn with_model(local: &Suggestion, answer: &ChoiceAnswer) -> Suggestion {
         b.p.total_cmp(&a.p)
             .then_with(|| rank_tie(a).cmp(&rank_tie(b)))
     });
-    let best_meaning = options
-        .iter()
-        .map(|o| o.signals.meaning)
-        .fold(0.0, f32::max);
     let no_notes = !options.iter().any(|o| matches!(o.target, Target::Note(_)));
-    let band = band_of(&options, best_meaning, no_notes);
+    let band = band_of(&options, no_notes);
     Suggestion {
         options,
         band,

@@ -11,7 +11,7 @@ use delu_embed::{Embedder, cosine};
 use delu_md::{BlockKind, parse};
 use serde::{Deserialize, Serialize};
 
-use crate::words::{content_stems, cut_at_word, flat, words};
+use crate::words::{content_stems, cut_at_word, flat, stem, words};
 
 /// How many notes get a block-level look.
 pub const DEEP_NOTES: usize = 24;
@@ -81,6 +81,41 @@ struct Query {
     stems: Vec<String>,
 }
 
+/// The query's stems, for scanning text without building a set per note.
+struct QueryIndex<'a> {
+    stems: &'a [String],
+    first_chars: Vec<char>,
+}
+
+impl<'a> QueryIndex<'a> {
+    fn new(stems: &'a [String]) -> Self {
+        let mut first_chars: Vec<char> = stems.iter().filter_map(|s| s.chars().next()).collect();
+        first_chars.sort_unstable();
+        first_chars.dedup();
+        Self { stems, first_chars }
+    }
+
+    /// A bitmask of the query stems that `text` holds.
+    fn scan(&self, text: &str) -> u64 {
+        let mut mask = 0;
+        for word in text.split(|c: char| !(c.is_alphanumeric() || c == '\'')) {
+            let Some(c) = word.chars().next() else {
+                continue;
+            };
+            // A word that starts with none of the query's letters cannot match: skip the stem.
+            if !c.to_lowercase().any(|l| self.first_chars.contains(&l)) {
+                continue;
+            }
+            let lower = word.to_lowercase();
+            let s = stem(lower.trim_matches('\''));
+            if let Some(bit) = self.stems.iter().position(|q| *q == s) {
+                mask |= 1 << bit;
+            }
+        }
+        mask
+    }
+}
+
 fn doc_stems(text: &str) -> std::collections::HashSet<String> {
     content_stems(text).into_iter().collect()
 }
@@ -88,7 +123,7 @@ fn doc_stems(text: &str) -> std::collections::HashSet<String> {
 /// Ranks `notes` by how close they are to `transcript`, best first, at most `limit`.
 pub fn rank(
     transcript: &str,
-    notes: &[NoteText],
+    notes: &[&NoteText],
     embedder: Option<&dyn Embedder>,
     limit: usize,
 ) -> Vec<Hit> {
@@ -103,45 +138,49 @@ pub fn rank(
     if q.stems.is_empty() || notes.is_empty() {
         return Vec::new();
     }
-    // Pass 1: note-level overlap, weighted by how rare each word is across the library.
-    let sets: Vec<std::collections::HashSet<String>> = notes
+    // Pass 1: note-level overlap, weighted by how rare each word is across the library. Each
+    // note is scanned once into a bitmask of the query words it holds: no per-note sets.
+    let mut stems = q.stems.clone();
+    stems.truncate(64);
+    let index = QueryIndex::new(&stems);
+    let masks: Vec<u64> = notes
         .iter()
         .map(|n| {
-            doc_stems(&format!(
-                "{} {} {} {}",
-                n.title,
-                n.title,
-                n.aliases.join(" "),
-                n.body
-            ))
+            index.scan(&n.title)
+                | index.scan(&n.body)
+                | n.aliases.iter().fold(0, |m, a| m | index.scan(a))
         })
         .collect();
-    let mut df: HashMap<&str, usize> = HashMap::new();
-    for s in &sets {
-        for w in &q.stems {
-            if s.contains(w) {
-                *df.entry(w.as_str()).or_default() += 1;
-            }
+    let mut df = vec![0usize; stems.len()];
+    for m in &masks {
+        for (bit, d) in df.iter_mut().enumerate() {
+            *d += usize::from(m >> bit & 1 == 1);
         }
     }
-    let idf = |w: &str| -> f32 {
-        let d = df.get(w).copied().unwrap_or(0) as f32;
-        (1.0 + (notes.len() as f32 + 1.0) / (d + 1.0)).ln()
-    };
-    let total: f32 = q.stems.iter().map(|w| idf(w)).sum();
+    let idfs: Vec<f32> = df
+        .iter()
+        .map(|d| (1.0 + (notes.len() as f32 + 1.0) / (*d as f32 + 1.0)).ln())
+        .collect();
+    let total: f32 = idfs.iter().sum();
     if total <= 0.0 {
         return Vec::new();
     }
-    let mut first: Vec<(usize, f32)> = sets
+    let idf_of: HashMap<&str, f32> = stems
+        .iter()
+        .map(String::as_str)
+        .zip(idfs.iter().copied())
+        .collect();
+    let idf = |w: &str| -> f32 { idf_of.get(w).copied().unwrap_or(0.0) };
+    let mut first: Vec<(usize, f32)> = masks
         .iter()
         .enumerate()
-        .map(|(i, s)| {
+        .map(|(i, m)| {
             (
                 i,
-                q.stems
-                    .iter()
-                    .filter(|w| s.contains(*w))
-                    .map(|w| idf(w))
+                idfs.iter()
+                    .enumerate()
+                    .filter(|(b, _)| m >> b & 1 == 1)
+                    .map(|(_, v)| v)
                     .sum::<f32>()
                     / total,
             )
@@ -155,17 +194,7 @@ pub fn rank(
     let mut hits: Vec<Hit> = first
         .into_iter()
         .filter(|(_, s)| *s > 0.0 || embedder.is_some())
-        .map(|(i, _)| {
-            deep(
-                i,
-                &notes[i],
-                &q,
-                &idf,
-                total,
-                embedder,
-                query_vec.as_deref(),
-            )
-        })
+        .map(|(i, _)| deep(i, notes[i], &q, &idf, total, embedder, query_vec.as_deref()))
         .collect();
     hits.sort_by(|a, b| b.meaning.total_cmp(&a.meaning).then(a.note.cmp(&b.note)));
     hits.truncate(limit);
@@ -193,13 +222,13 @@ fn deep(
             continue;
         }
         let set = doc_stems(&b.text);
-        let kw = q
-            .stems
-            .iter()
-            .filter(|w| set.contains(*w))
-            .map(|w| idf(w))
-            .sum::<f32>()
-            / total;
+        let matched: Vec<&String> = q.stems.iter().filter(|w| set.contains(*w)).collect();
+        // One shared word is a coincidence, not meaning (unless that is all that was said).
+        let kw = if matched.len() < q.stems.len().min(2) {
+            0.0
+        } else {
+            matched.iter().map(|w| idf(w)).sum::<f32>() / total
+        };
         let kw = (kw * 1.6).min(1.0);
         let score = match (embedder, qv) {
             (Some(e), Some(qv)) => {
@@ -233,29 +262,48 @@ fn deep(
     }
 }
 
-/// 1 when the transcript says the note's title or an alias as a phrase (at least two words or
-/// six letters), 0.8 when it says at least 80 % of a title's content words, else 0.
-pub fn title_mention(transcript: &str, n: &NoteText) -> f32 {
-    let said = format!(" {} ", words(transcript).join(" "));
-    let mut best = 0.0f32;
-    for name in std::iter::once(&n.title).chain(&n.aliases) {
-        let ws = words(name);
-        if ws.is_empty() || (ws.len() < 2 && flat(name).chars().count() < 6) {
-            continue;
-        }
-        if said.contains(&format!(" {} ", ws.join(" "))) {
-            return 1.0;
-        }
-        let stems = content_stems(name);
-        if stems.len() >= 2 {
-            let said_stems = doc_stems(transcript);
-            let have = stems.iter().filter(|s| said_stems.contains(*s)).count();
-            if have as f32 / stems.len() as f32 >= 0.8 {
-                best = best.max(0.8);
-            }
+/// What was said, prepared once so each note's title check is cheap.
+pub struct Spoken {
+    padded: String,
+    stems: std::collections::HashSet<String>,
+}
+
+impl Spoken {
+    /// Prepares `transcript` for [`Spoken::mentions`].
+    pub fn new(transcript: &str) -> Self {
+        Self {
+            padded: format!(" {} ", words(transcript).join(" ")),
+            stems: doc_stems(transcript),
         }
     }
-    best
+
+    /// 1 when the transcript says the note's title or an alias as a phrase (at least two words or
+    /// six letters), 0.8 when it says at least 80 % of a title's content words, else 0.
+    pub fn mentions(&self, n: &NoteText) -> f32 {
+        let mut best = 0.0f32;
+        for name in std::iter::once(&n.title).chain(&n.aliases) {
+            let ws = words(name);
+            if ws.is_empty() || (ws.len() < 2 && flat(name).chars().count() < 6) {
+                continue;
+            }
+            if self.padded.contains(&format!(" {} ", ws.join(" "))) {
+                return 1.0;
+            }
+            let stems = content_stems(name);
+            if stems.len() >= 2 {
+                let have = stems.iter().filter(|s| self.stems.contains(*s)).count();
+                if have as f32 / stems.len() as f32 >= 0.8 {
+                    best = best.max(0.8);
+                }
+            }
+        }
+        best
+    }
+}
+
+/// [`Spoken::mentions`] for one note.
+pub fn title_mention(transcript: &str, n: &NoteText) -> f32 {
+    Spoken::new(transcript).mentions(n)
 }
 
 #[cfg(test)]
@@ -299,9 +347,11 @@ mod tests {
 
     #[test]
     fn keywords_find_the_right_note_and_its_passage() {
+        let lib = library();
+        let refs: Vec<&NoteText> = lib.iter().collect();
         let hits = rank(
             "um I was thinking rent caps cut the supply of new housing",
-            &library(),
+            &refs,
             None,
             3,
         );
@@ -320,13 +370,17 @@ mod tests {
     #[test]
     fn an_embedder_can_join_in() {
         let e = HashingEmbedder::new(128);
-        let hits = rank("compost and soil water", &library(), Some(&e), 3);
+        let lib = library();
+        let refs: Vec<&NoteText> = lib.iter().collect();
+        let hits = rank("compost and soil water", &refs, Some(&e), 3);
         assert_eq!(hits[0].note, 1);
     }
 
     #[test]
     fn nothing_matching_gives_nothing() {
-        assert!(rank("xylophone zebra", &library(), None, 3).is_empty());
+        let lib = library();
+        let refs: Vec<&NoteText> = lib.iter().collect();
+        assert!(rank("xylophone zebra", &refs, None, 3).is_empty());
         assert!(rank("anything", &[], None, 3).is_empty());
     }
 
