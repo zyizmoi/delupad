@@ -15253,3 +15253,62 @@ mod tests {
         assert!(!s.abs("乙/甲").fs_exists());
     }
 }
+
+/// The saved copy of a library keeps its folder name in every path ("Field Notes/a.md"). When the folder's name
+/// has changed since (an app update renamed the library), the one saved top-level folder is the library: its name is
+/// the old one and `root_name` the new. `None` when the names already agree, or the saved copy is not a single
+/// library folder.
+pub fn renamed_top<'a>(tops: impl IntoIterator<Item = &'a str>, root_name: &str) -> Option<String> {
+    let mut found: Vec<&str> = Vec::new();
+    for t in tops {
+        if t == root_name {
+            return None;
+        }
+        if !t.starts_with('.') && !found.contains(&t) {
+            found.push(t);
+        }
+    }
+    match found.as_slice() {
+        [one] => Some((*one).to_owned()),
+        _ => None,
+    }
+}
+
+/// The path with its first folder renamed from `old` to `new`.
+pub fn rename_top(path: &str, old: &str, new: &str) -> String {
+    match path.split_once('/') {
+        Some((first, rest)) if first == old => format!("{new}/{rest}"),
+        None if path == old => new.to_owned(),
+        _ => path.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod web_rename_tests {
+    use super::{rename_top, renamed_top};
+
+    #[test]
+    fn a_library_saved_under_its_old_folder_name_still_opens() {
+        // saved as "Field Notes", the library is now called "Umbrella Notes": the one folder is the library
+        let tops = ["Field Notes", "Field Notes", ".delu"];
+        assert_eq!(
+            renamed_top(tops, "Umbrella Notes").as_deref(),
+            Some("Field Notes")
+        );
+        // names agree: nothing to do
+        assert_eq!(
+            renamed_top(["Umbrella Notes", ".delu"], "Umbrella Notes"),
+            None
+        );
+        // two folders and neither is the library: no guess
+        assert_eq!(renamed_top(["A", "B"], "Umbrella Notes"), None);
+        assert_eq!(renamed_top([], "Umbrella Notes"), None);
+    }
+
+    #[test]
+    fn the_first_folder_is_renamed_and_only_it() {
+        assert_eq!(rename_top("Old/a/b.md", "Old", "New"), "New/a/b.md");
+        assert_eq!(rename_top("Old", "Old", "New"), "New");
+        assert_eq!(rename_top("Oldish/x", "Old", "New"), "Oldish/x");
+    }
+}
