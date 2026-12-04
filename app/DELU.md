@@ -4,7 +4,7 @@ Forked from https://github.com/s1dashu/quiet-md (MIT) at upstream commit 3b1f4a3
 
 ## Native build (macOS)
 
-Needs Xcode's Metal toolchain once: `xcodebuild -downloadComponent MetalToolchain`. The pinned Rust toolchain (rust-toolchain.toml, 1.99.1) installs itself.
+Needs Xcode's Metal toolchain once: `xcodebuild -downloadComponent MetalToolchain`. The pinned Rust toolchain (rust-toolchain.toml, 1.100.1) installs itself.
 
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"; cd app && cargo build
