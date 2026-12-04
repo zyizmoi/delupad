@@ -21,6 +21,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -94,7 +95,17 @@ def run_script(binary, script, lib, work):
     env = dict(os.environ, FDL_BIN=os.path.abspath(binary))
     cmd = [sys.executable, os.path.join(ROOT, "tools", "harness", "run.py"), script, lib, work]
     print("+", " ".join(cmd), flush=True)
-    r = subprocess.run(cmd, env=env)   # its output goes to the step log, not into a pipe
+    # run.py owns the app's pid and stops it on SIGTERM; a signal to this script reaches it in the finally below.
+    child = subprocess.Popen(cmd, env=env)   # its output goes to the step log, not into a pipe
+    try:
+        child.wait()
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            try: child.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                child.kill(); child.wait()
+    r = child
     log = os.path.join(work, "log")
     text = open(log, errors="replace").read() if os.path.exists(log) else ""
     print(f"--- {os.path.basename(script)}: harness log ({len(text)} chars), tail ---\n{text[-1500:]}", flush=True)
@@ -116,6 +127,16 @@ def run_script(binary, script, lib, work):
             out.append({"label": "idle %sms" % i["ms"], "idle_ms": int(i["ms"]), "draws": int(i["draws"]),
                         "renders": counts(i["renders"]), "reused": counts(i["reused"])})
     return out
+
+
+def need_canvas(rows):
+    """The graph scene is only a measure if it reached the Graph page: GraphCanvas must render in its drag steps.
+    A devtools build prints the counts; a build without them has nothing to check."""
+    counted = [r for r in rows if "renders" in r and r["label"].startswith(("dragto", "wheel", "pinch"))]
+    if counted and not any("GraphCanvas" in r["renders"] for r in counted):
+        sys.exit("the graph scene never reached the Graph page: GraphCanvas is not in any step's render counts "
+                 "(did the palette's Enter open something else, or does the vault have no connected notes?)")
+    return rows
 
 
 def graph_vault(tmp, gen):
@@ -148,7 +169,7 @@ def bench(a):
             "open": run_script(a.binary, os.path.join(ex, "perf-open.txt"), vault, os.path.join(tmp, "w2")),
             "search": run_script(a.binary, os.path.join(ex, "perf-search.txt"), vault, os.path.join(tmp, "w3")),
             # the Graph canvas on a 500-note vault: wheel and pinch zoom, drag pan (the canvas is its own view)
-            "graph_canvas": run_script(a.binary, os.path.join(ex, "perf-graph.txt"), graph_vault(tmp, gen), os.path.join(tmp, "w4")),
+            "graph_canvas": need_canvas(run_script(a.binary, os.path.join(ex, "perf-graph.txt"), graph_vault(tmp, gen), os.path.join(tmp, "w4"))),
             # the app shell: hover, sidebar scroll and toggle, folder toggle, palette, blink window, settled window
             "shell": run_script(a.binary, os.path.join(ex, "perf-shell.txt"), vault, os.path.join(tmp, "w5")),
             "notes": a.notes,
@@ -284,7 +305,13 @@ def counts_table(_a):
                     r["label"][:28], r["fp50"], r["fp95"], r.get("rp95", "-"), r.get("renders", "-"), r.get("reused", "-")))
 
 
+def _on_signal(signum, _frame):
+    sys.exit(128 + signum)   # unwinds through the finally blocks that stop the app
+
+
 def main():
+    for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(s, _on_signal)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("idle")

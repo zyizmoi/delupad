@@ -168,6 +168,7 @@ fn rig(cx: &mut TestAppContext, notes: usize) -> (Rig, &mut gpui::VisualTestCont
             touch: false,
             path: None,
             draw: None,
+            animate: false,
         });
     });
     let host = canvas.clone();
@@ -340,4 +341,105 @@ fn two_fingers_spreading_zoom_the_canvas(cx: &mut TestAppContext) {
     vcx.simulate_event(touch(1, TouchPhase::Ended, 500.));
     vcx.simulate_event(touch(2, TouchPhase::Ended, 700.));
     assert!(rig.seen.borrow().is_empty(), "a pinch is not a click");
+}
+
+thread_local! {
+    static SIDE: Cell<u32> = const { Cell::new(0) };
+}
+
+/// A cached sibling of the canvas, as the page's top bar, side panel and strip are.
+struct Side;
+impl Render for Side {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        SIDE.with(|s| s.set(s.get() + 1));
+        div().size_full()
+    }
+}
+
+/// The Workspace stand-in with the page's shape: the canvas and a sibling, both embedded cached.
+struct Page(Entity<GraphCanvas>, Entity<Side>);
+impl Render for Page {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        use gpui::{AnyView, StyleRefinement};
+        div()
+            .relative()
+            .w(px(1200.))
+            .h(px(800.))
+            .child(
+                AnyView::from(self.0.clone())
+                    .cached(StyleRefinement::default().absolute().inset_0()),
+            )
+            .child(
+                AnyView::from(self.1.clone())
+                    .cached(StyleRefinement::default().w(px(100.)).h(px(100.))),
+            )
+    }
+}
+
+/// A drag renders the canvas on every step and a cached sibling not at all (perf-shell-plan.md, batch 4).
+#[gpui::test]
+fn a_pan_renders_no_cached_sibling(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
+        let _ = cx;
+    });
+    let cells = Cells::default();
+    let sink: Sink = Rc::new(|_, _| {});
+    let canvas = cx.new(|_| GraphCanvas::new(sink, cells));
+    canvas.update(cx, |c, _| {
+        c.input = Some(Input {
+            scene: Rc::new(grid_scene(500)),
+            selected: None,
+            depth: 1,
+            mask: ALL_ON,
+            show_all: false,
+            touch: false,
+            path: None,
+            draw: None,
+            animate: false,
+        });
+    });
+    let side = cx.new(|_| Side);
+    let (c2, s2) = (canvas.clone(), side.clone());
+    let (_, vcx) = cx.add_window_view(move |_, _| Page(c2, s2));
+    vcx.run_until_parked();
+    // the first frames settle (the canvas's layout fit, the sibling's first cache key)
+    for _ in 0..3 {
+        canvas.update(vcx, |_, cx| cx.notify());
+        vcx.run_until_parked();
+    }
+    COUNTS.with(|k| k.set((0, 0, 0)));
+    SIDE.with(|s| s.set(0));
+    vcx.simulate_mouse_down(
+        point(px(600.), px(400.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    for i in 1..=20 {
+        vcx.simulate_mouse_move(
+            point(px(600. + i as f32 * 3.), px(400.)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        vcx.run_until_parked();
+        if i == 5 {
+            // the first step of a drag settles the sibling's cache key once; after that it is replayed
+            SIDE.with(|s| s.set(0));
+        }
+    }
+    vcx.simulate_mouse_up(
+        point(px(660.), px(400.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    let (renders, _, _) = COUNTS.with(Cell::get);
+    assert!(
+        renders >= 20,
+        "the canvas renders once per drag step: {renders}"
+    );
+    assert!(
+        SIDE.with(Cell::get) <= 1,
+        "a cached sibling renders during a pan: {}",
+        SIDE.with(Cell::get)
+    );
 }

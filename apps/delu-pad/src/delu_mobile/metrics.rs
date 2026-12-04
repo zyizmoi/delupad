@@ -244,6 +244,21 @@ pub(crate) fn inflow_after(id: u64) -> f32 {
         .map_or(0., |(_, h)| h)
 }
 
+thread_local! {
+    static TAIL_ROOM: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
+}
+
+/// The room an overlay (the "Linked here" strip) needs under the last block, 0 when there is none. The editor
+/// leaves at least this much below its last block, so the strip can be scrolled fully clear of the status bar.
+pub(crate) fn set_tail_room(h: f32) {
+    TAIL_ROOM.with(|c| c.set(h));
+}
+
+/// The room the overlay under the last block needs now.
+pub(crate) fn tail_room() -> f32 {
+    TAIL_ROOM.with(std::cell::Cell::get)
+}
+
 static LAYOUT: AtomicU8 = AtomicU8::new(3);
 static MARGIN_W_BITS: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(340f32.to_bits());

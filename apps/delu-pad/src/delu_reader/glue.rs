@@ -61,9 +61,12 @@ impl Workspace {
     /// over the right edge.
     /// The "Linked here" strip under the last block on tablets (mockup `.backl`): a hairline, the heading with
     /// the count, and one 44 px row per note that links here, with the folder it sits in at the right.
-    fn linked_strip(&self, cx: &gpui::App) -> Option<gpui::AnyElement> {
+    fn linked_strip(&self, cx: &mut gpui::Context<Self>) -> Option<gpui::AnyElement> {
         use crate::delu_theme::{self as delu, Token};
-        use gpui::{FontWeight, IntoElement, ParentElement, Styled, div, px};
+        use gpui::{
+            FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
+            StatefulInteractiveElement, Styled, div, px,
+        };
         if !matches!(
             crate::delu_mobile::metrics::current(),
             crate::delu_mobile::Layout::Medium | crate::delu_mobile::Layout::Expanded
@@ -72,6 +75,9 @@ impl Workspace {
         {
             return None;
         }
+        // Room under the last block so the whole strip scrolls clear of the status bar: its 30 px offset, the
+        // heading and hairline (about 40), one 44 px row each, and the status bar's height again as air.
+        crate::delu_mobile::metrics::set_tail_room(110. + 44. * self.shell.linked.len() as f32);
         let ed = self.editor.as_ref()?.read(cx);
         let (ml, content) = ed.margin.column.get();
         let oy = f32::from(ed.content_origin.get().y);
@@ -97,9 +103,18 @@ impl Workspace {
                 .unwrap_or_else(|| "Inbox".into())
         };
         let mut rows = div().flex().flex_col();
-        for (id, title) in &self.shell.linked {
+        for (i, (id, title)) in self.shell.linked.iter().enumerate() {
+            let open_id = id.clone();
             rows = rows.child(
                 div()
+                    .id(gpui::SharedString::from(format!("linked-here-{i}")))
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(c(Token::Ink)))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |w, _, window, cx| {
+                        cx.stop_propagation();
+                        w.open(&open_id, window, cx);
+                    }))
                     .flex()
                     .items_center()
                     .gap(px(10.))
@@ -128,6 +143,8 @@ impl Workspace {
         }
         Some(
             div()
+                .id("linked-here")
+                .occlude()
                 .absolute()
                 .left(px(ml))
                 .top(px(bottom - oy + 30.))
@@ -152,10 +169,11 @@ impl Workspace {
         &self,
         _window: &Window,
         layout: crate::delu_mobile::Layout,
-        cx: &gpui::App,
+        cx: &mut gpui::Context<Self>,
     ) -> Option<gpui::AnyElement> {
         use crate::delu_theme::{self as delu, Token};
         use gpui::{IntoElement, ParentElement, Styled, div, px};
+        crate::delu_mobile::metrics::set_tail_room(0.);
         self.reader.reserve.set(0.);
         self.reader.beside.set(false);
         // phones, tablets: the glyph gutter or the column (design-notes 11.4); the editor lays out for it

@@ -24,7 +24,7 @@ pub fn run(args: &[String]) -> Result<()> {
         Some("size") => size::run(),
         Some("screenshots") => screenshots::run(),
         _ => bail!(
-            "usage: cargo xtask guard <brand|network|no-dev-keys [--web] [--no-build] [--debug-api] [files]|no-hotpatch|secrets [--staged] [files]|version|size|screenshots>"
+            "usage: cargo xtask guard <brand|network|no-dev-keys [--web] [--web-built] [--no-build] [--debug-api] [files]|no-hotpatch|secrets [--staged] [files]|version|size|screenshots>"
         ),
     }
 }

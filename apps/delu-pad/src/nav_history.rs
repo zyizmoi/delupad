@@ -618,9 +618,9 @@ impl Workspace {
                 .any(|e| e.meta.folder.is_none() && e.meta.rel.eq_ignore_ascii_case(rel))
         });
         self.gx.focus_auto = self.gx.selected.is_some() && self.gx.selected == self.reader.path;
-        self.gx
-            .cam
-            .set(cam.map(|[x, y, zoom]| Camera { x, y, zoom }));
+        let cam = cam.map(|rel| (rel, Camera::from_rel(rel, self.gx_bounds())));
+        self.gx.cam.set(cam.map(|(_, c)| c));
+        self.gx.restored = cam;
         self.gx.touched.set(cam.is_some());
         // The canvas entity owns the pan state and the drawn frame: drop a drag begun before the restore
         // and redraw it with the restored camera, not only the Workspace.
@@ -659,7 +659,7 @@ impl Workspace {
             View::Graph if self.nav.here() == Some(&Place::Graph) => {
                 self.nav.set_pos(Some(Pos::Graph {
                     focus: self.gx.selected.clone(),
-                    cam: self.gx.cam.get().map(|c| [c.x, c.y, c.zoom]),
+                    cam: self.gx.cam.get().map(|c| c.to_rel(self.gx_bounds())),
                     mode: self.gx.mode.code(),
                     mask: self.gx.mask,
                 }));
@@ -853,14 +853,26 @@ impl Workspace {
     }
 
     /// The address names a place the library does not have: the default page and one toast.
-    fn web_missing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn web_missing(&mut self, boot: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.web_replace = true;
         self.open_place(Place::Default, window, cx);
-        self.show_toast_kind(
-            crate::ui::ToastKind::Info,
-            "That note isn't in this library.",
-            cx,
-        );
+        const SAY: &str = "That note isn't in this library.";
+        if !boot {
+            self.show_toast_kind(crate::ui::ToastKind::Info, SAY, cx);
+            return;
+        }
+        // A full load: the page is still starting (the library, fonts and the note open in long
+        // frames), which would use up the toast's life unseen. It comes once the first frames are
+        // done, over the note that opened.
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(900))
+                .await;
+            let _ = this.update(cx, |w, cx| {
+                w.show_toast_kind(crate::ui::ToastKind::Info, SAY, cx)
+            });
+        })
+        .detach();
     }
 
     /// `popstate`: the browser stepped. Our entries carry a sequence number; one older than the
@@ -896,7 +908,7 @@ impl Workspace {
                 self.web_replace = true;
                 self.open_place(p, window, cx);
             }
-            Route::Missing => self.web_missing(window, cx),
+            Route::Missing => self.web_missing(false, window, cx),
             Route::None => {}
         }
     }
@@ -953,7 +965,12 @@ impl Workspace {
         if hash.is_empty() {
             self.nav_here(cx);
         } else {
-            self.web_popstate(None, false, &hash, window, cx);
+            let entries = &self.entries;
+            if route_from_hash(&hash, |id| entries.iter().any(|e| e.id == id)) == Route::Missing {
+                self.web_missing(true, window, cx);
+            } else {
+                self.web_popstate(None, false, &hash, window, cx);
+            }
         }
     }
 }

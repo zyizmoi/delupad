@@ -424,6 +424,64 @@ Findings, for the batches to act on:
 
 Reproduce: `python3 tools/perf/perf_run.py bench --binary target/release/delu-pad`, then `perf_run.py counts` prints this table's rows for every step. The shell scene is [perf-shell.txt](../../tools/harness/examples/perf-shell.txt).
 
+
+## Profile comparison and unobtrusive probe windows (4 Dec 2026)
+
+Machine: the owner's, in use. Other agents were building during these runs (load average 100 to 150 on a shared multi-core Mac), so every P95 here is inflated by contention and a single outlier can move it; P50 is the figure to trust. Window 1280 × 800 pt, Craft theme, `tools/perf/gen_library.py --md` library, frames timed by `bench` (synchronous `window.draw` after each step). Builds: (a) `cargo build -p delu-pad --features dev-keys,devtools` (new dev profile, deps at opt 3, app crate opt 0), (b) `cargo build -p delu-pad --release --features devtools`, (c) the old dev profile binary (all opt 0).
+
+### Note scrolling (`perf-note-scroll.txt`, frame ms, P50 / P95)
+
+| Step | (a) new dev | (b) release, lowest of 5 runs | (b) release, median of 5 runs | (c) old dev |
+|---|---:|---:|---:|---:|
+| wheel notch (60) | 4.23 / 6.43 | 2.61 / 4.78 | 2.95 / 6.25 | 36.64 / 112.15 |
+| fast flick (300) | 6.59 / 10.43 | 3.23 / 5.07 | 3.59 / 11.28 | 50.98 / 125.95 |
+| trackpad swipe (14, 2) | 3.95 / 4.97 | 1.87 / 2.74 | 1.91 / 3.62 | 55.74 / 132.32 |
+| fast back up (-400) | 3.59 / 4.66 | 2.24 / 3.01 | 2.43 / 4.81 | 64.69 / 196.79 |
+| back up (-120) | 2.57 / 3.20 | 1.26 / 1.60 | 1.30 / 2.24 | 34.21 / 95.13 |
+| worst row P95 (the budget metric) | 10.43 | 5.07 | 12.58 | 196.79 |
+
+The new dev profile is 6 to 15 times faster than the old one at scrolling and within about 1.7 times of release at P50. Release P95 for the worst row ranged from 5.07 ms (the lowest of the runs; each column takes its lowest value per cell) to 29.31 ms across five runs; it was over the 8 ms budget in four of five, all while the machine was saturated. A clean run on an idle machine is still needed before judging the budget (the owner's CI run on main).
+
+### Typing in the 1,000,000-character note (`readme-performance.txt`, one run each)
+
+| Step | (a) new dev: frame P50 / P95 | (b) release: frame P50 / P95 | (c) old dev |
+|---|---:|---:|---|
+| type x (100) | 61.48 / 89.33 | 34.36 / 87.96 | no result (see below) |
+| key backspace (100) | 24.58 / 30.46 | 2.47 / 4.02 | no result |
+| wheel 40 (100) | 28.42 / 34.74 | 4.56 / 6.58 | no result |
+
+The old binary printed no bench line: it never got past opening the library in 240 s (the run was stopped by `FDL_TIMEOUT`).
+
+The typing click (`click 700 248`) lands in a paragraph: the screenshot `typed` shows the caret in the first chapter's paragraph and the typed `x` run inside it.
+
+**Typing regression, not caused by the window change.** The `step` time of `type x` is 261 ms P50 in release (284 ms in dev) and `key backspace` 130 ms, against 0.03 and 0.02 ms in the table above (3 Nov). Each keystroke does work proportional to the whole note before the frame is drawn. Running with the app as a regular (not accessory) app gave the same step time, so it is not the probe window. It needs its own investigation (the step is the key event handling: suspect something per edit on the whole document, such as a save, word count or index update).
+
+### Release note scrolling profile (Instruments Time Profiler, `xctrace`, headless, release build)
+
+About 2,100 main-thread samples across startup and the scene; 1,150 are inside the scripted steps and 1,494 inside `Window::draw`. Shares of the draw time:
+
+| Where | Share of draw | What |
+|---|---:|---|
+| Layout (`TaffyLayoutEngine::compute_layout`, `request_layout`) | about 28 % (425 samples) | Taffy block and flexbox layout of every visible list item on each frame, including `ListState::layout_items` (444 incl.) |
+| Glyph rasterisation on atlas misses (`paint_glyph` 292, `MetalAtlas::get_or_insert_with` 217: CoreGraphics `cache_render` 204, `raster_bounds` 78, Clipper2 64) | about 20 % | New Chinese glyphs scrolling into view are rasterised on the main thread mid-frame |
+| Allocation (`_xzm_free_main`, `malloc`, `memmove`) | about 9 % self | Per-frame element and style allocation |
+| Text shaping (`shape_text`) | about 13 % (195) | Shaping of paragraphs entering the window |
+
+The `thumbnail` and Markdown parse samples belong to background work at start and are not in the frame.
+
+Proposed fix (for the owner of `app.rs` and the editor list, not done here): (1) warm the glyph atlas for the next screens ahead of the scroll on an idle tick (bounded to one screen of unseen glyphs), which removes the 20 % rasterisation spike that makes P95 worse than P50; (2) cache the laid-out height of unchanged list items and skip `request_layout` for items whose content and width did not change, so a scroll only lays out items entering the window; (3) reuse shaped lines across frames for paragraphs already shaped (the shaping cache is per frame for the `RichTextElement`).
+
+### Probe windows (what changed)
+
+The perf bench and probes used to park a floating window on every Space (`canJoinAllSpaces | stationary | ignoresCycle | fullScreenAuxiliary`, level 3) with a 24 pt sliver on screen, which showed over the owner's work on every desktop. Now, for scripted runs only (`apps/delu-pad/src/devtools.rs`):
+
+- The window opens and stays wholly past the edge of a display that has no neighbour (no sliver), at the normal window level, on its own Space only (`NSWindowCollectionBehaviorDefault | IgnoresCycle`), ordered to the back, never made key.
+- The app runs as an accessory app (`NSApplicationActivationPolicyAccessory`): no Dock icon, no menu bar, and nothing a script does activates it. The `activate` step (IME checks only) switches back to regular first.
+- Zed's pattern: `vendor/zed/crates/gpui_macos/src/window.rs` opens a window with `orderFront` and no `makeKeyAndOrderFront` when `focus` is false, and keeps the normal level for ordinary windows; only popups and panels get another level or all-Spaces behaviour. Apple: [NSWindow.CollectionBehavior](https://developer.apple.com/documentation/appkit/nswindow/collectionbehavior), [NSApplication.ActivationPolicy.accessory](https://developer.apple.com/documentation/appkit/nsapplication/activationpolicy/accessory), [NSWindow.OcclusionState](https://developer.apple.com/documentation/appkit/nswindow/occlusionstate).
+- Why measurements stay valid: a wholly off-screen window is reported occluded and loses its display-link callbacks, but `bench` does not use them: it calls `window.draw` synchronously after each step, so frame times are the same work. Checked: the scenes ran to the end, produced all bench lines and screenshots with real content, and the typing scene's frame times in this table come from such a window. While the scenes ran, a probe of the process's on-screen windows (CGWindowList through `tools/perf/idle_window.m`) counted 0 windows eight times in a row, and the app was never active.
+- `tools/harness/run.py` now owns the app's pid: it is stopped on normal exit, on timeout (`FDL_TIMEOUT`, default 600 s), on Ctrl-C and on SIGTERM or SIGHUP; `perf_run.py` stops its `run.py` child the same way and `idle_probe.py` stops its app on SIGTERM or SIGHUP. The scene scripts end with `quit`, which closes the window.
+- `idle_probe.py` is the exception that cannot be hidden: it measures an on-screen window's idle CPU and footprint, so its window is shown by design (about 90 s per scene). Run it only when the owner is away.
+
 ## Shell frame (batch 2 of perf-shell-plan.md, 4 Dec 2026)
 
 Same machine and builds as above (release, `--features devtools`), but a 200-note and a 5,000-note vault with the owner using the machine, so times are noisy; counts are exact.
@@ -446,3 +504,28 @@ Typing re-renders TopBar and StatusBar once per key because `schedule_save` noti
 - Unit test `app::render_tests::region_counts` (needs `--features devtools`): a blink renders the Editor and none of Sidebar, TopBar, StatusBar; a Workspace notify renders each of those once and the Editor 0 times.
 
 Other changes: status bar word count memoised by (note, entries generation); the 15 s reminders loop is one timer at the next due time (re-planned on an entries change and on window activation, because a timer does not count sleep); the editor's 30 s reminder tick redraws only with its panel open; `shell/modal_layer.rs` (Zed's ModalLayer) exists for batch 5.
+
+## Graph page (batch 4 of perf-shell-plan.md, 4 Dec 2026)
+
+**The scene was measuring the empty page.** The graph is built when a note is opened (`graph_open`); `perf-graph.txt` went straight to the palette's "Open graph", so the page said "Nothing to draw yet" and the canvas never existed (the 0.78 ms and "Workspace 1" rows above and in batch 2 are that page). The script now opens a note first, and `perf_run.py bench` exits with an error when no `GraphCanvas` is in the drag, wheel and pinch counts of a devtools build.
+
+**What moved.** `gx_view` is now a thin composer. The top bar, chips row, overlays (zoom buttons, loose pill, peek card, notice, first-open card), side panel (wide layouts) and status strip are cached views (`delu_graph/ui/page.rs`: GxTop, GxChips, GxOverlay, GxSide, GxStrip, which observe the Workspace like the shell regions). The canvas is cached too and pulls its input from the Workspace when it renders (`gx_input`), instead of being handed it on every draw; it observes the Workspace, so a filter, a pick, a zoom button or a Back restore still reach it. The edge peek notifies the overlay only; a flip of the hairball guard (the strip's "Showing area links only") notifies the strip only (`Out::Guard`). Phone sheets and tablet drawers stay inline.
+
+Release, 1280 x 800, 500-note graph, mocked AI, release with `--features devtools`, loaded desktop (times noisy; counts exact). Frame = synchronous `window.draw`.
+
+| Step | Before: frame p50 / p95, root p95 | After: frame p50 / p95, root p95 | Renders per step, after |
+|---|---|---|---|
+| wheel zoom (60) | 9.71 / 11.49 ms, 0.91 ms | 9.24 / 11.05 ms, 0.69 ms | GraphCanvas 1, Workspace 1; the five Gx views reused |
+| pinch zoom (40) | 8.47 / 9.73 ms, 0.90 ms | 9.65 / 10.53 ms, 0.68 ms | same, GxStrip 0.05 (the guard flips) |
+| drag pan (11 settled steps) | 10.05 / 11.62 ms, 0.89 ms | 8.79 / 9.61 ms, 0.52 ms | same |
+| idle 5000 after the drag | 0 draws | 0 draws | none |
+
+Before, each step rendered GraphCanvas 1 and Workspace 1 and built the whole page inline. The first drag step after a click renders every Gx view once (18.5 ms; a Workspace notify at the press, not a pan).
+
+New dev profile (deps at opt 3, `cargo build --features devtools`), same scene: wheel 15.5 / 21.9 ms, pinch 13.6 / 19.1 ms, drag 13.0 / 15.6 ms (root p95 1.8 to 4.2 ms).
+
+**Not met: the 8.3 ms drag line.** The Workspace now costs 0.5 ms of a 9 ms frame, so the rest is the canvas's paint and the synchronous draw. In the dev profile the canvas paint is 3.2 ms for 500 nodes, 1,100 lines and 80 labels (lines 0.6, notes 1.0, labels 1.2 ms), and the real window adds the scene's encoding. Gathering the lines' arrowheads into one cached path (tried) made no measurable difference. Next candidates: skip dashed and tile styles while a pan is in flight, draw notes as one instanced batch, fewer labels while moving. `graph.pan_frame_p95_ms` is guarded at 12 ms until then.
+
+Tests: `delu_graph::ui::perf_tests::a_pan_renders_no_cached_sibling` (a cached sibling renders 0 times over a pan), `an_idle_canvas_draws_no_frames` still passes.
+
+Reproduce: `python3 tools/perf/perf_run.py bench`, then `perf_run.py counts`.
