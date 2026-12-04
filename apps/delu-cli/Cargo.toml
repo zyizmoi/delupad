@@ -1,0 +1,50 @@
+# `delu`: the library from the command line, for people and agents. Every
+# command is one operation of `Session`; `delu run` exposes the same
+# operations to a sandboxed JavaScript script (QuickJS: no network, no files
+# but the library through the API), committed as one transaction.
+[package]
+name = "delu-cli"
+description = "The Delu Pad library from the command line: read, search, edit and script it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+readme = "../../README.md"
+
+[[bin]]
+name = "delu"
+path = "src/main.rs"
+
+[dependencies]
+delu-doc.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha1_smol.workspace = true
+
+# rquickjs (QuickJS, a C library) is native only; the wasm32 build has no CLI.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+rquickjs = "0.14"
+
+# The document engine: no unsafe at all. Style lints are relaxed as in the app tier (see the
+# workspace lint note in the root Cargo.toml).
+[lints.rust]
+unsafe_code = "forbid"
+# `objc`'s msg_send! checks `feature = "cargo-clippy"`, which rustc no longer knows about.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cargo-clippy"))'] }
+
+[lints.clippy]
+# Style lints that fight the code's deliberate shape (GPUI closures with long types, pixel tables
+# indexed by column, enums of laid-out lines).
+type_complexity = "allow"
+too_many_arguments = "allow"
+needless_range_loop = "allow"
+large_enum_variant = "allow"
+field_reassign_with_default = "allow"
+wrong_self_convention = "allow"
+unusual_byte_groupings = "allow"
+# clippy.toml lists std calls that panic in a browser; only the wasm32 build denies them
+# (lib.rs and main.rs), since natively web_time is std.
+disallowed_methods = "allow"

@@ -1,0 +1,119 @@
+//! What the sync section of Settings saves: its own file (`delu-sync.json`) in the settings
+//! folder, apart from the main preferences. The access token is not here: it lives in the
+//! system keychain (see `secrets.rs`).
+
+use std::sync::RwLock;
+
+use serde::{Deserialize, Serialize};
+
+static PREFS: RwLock<Option<SyncPrefs>> = RwLock::new(None);
+
+/// The sync and earlier-note-search settings. Both are off until the person turns them on.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct SyncPrefs {
+    /// Built-in git sync of one library folder.
+    pub(crate) enabled: bool,
+    /// The library folder that is synced (absolute path), set when the switch is turned on.
+    pub(crate) root: String,
+    /// The remote address (an HTTPS or SSH address).
+    pub(crate) remote: String,
+    /// The user name sent with the access token; empty means `git`.
+    pub(crate) user: String,
+    /// This device's name, for conflict copies; empty means a default from the system.
+    pub(crate) device: String,
+    /// When the last sync worked, Unix seconds (0: never).
+    pub(crate) last_sync_secs: u64,
+    /// Earlier-note search by meaning (a local embedding model, downloaded on first use).
+    pub(crate) meaning_search: bool,
+}
+
+impl SyncPrefs {
+    /// The device name conflict copies carry.
+    pub(crate) fn device_name(&self) -> String {
+        let d = self.device.trim();
+        if d.is_empty() {
+            default_device()
+        } else {
+            d.to_owned()
+        }
+    }
+
+    /// The user name sent with the token.
+    pub(crate) fn user_name(&self) -> &str {
+        let u = self.user.trim();
+        if u.is_empty() { "git" } else { u }
+    }
+}
+
+/// A device name when the person has not given one: the system, as a word.
+pub(crate) fn default_device() -> String {
+    std::env::consts::OS.to_owned()
+}
+
+fn path() -> std::path::PathBuf {
+    crate::store::Store::settings_dir().join("delu-sync.json")
+}
+
+/// The saved settings (read from disk the first time).
+pub(crate) fn get() -> SyncPrefs {
+    if let Ok(p) = PREFS.read()
+        && let Some(p) = p.as_ref()
+    {
+        return p.clone();
+    }
+    let loaded = delu_doc::vfs::read(path())
+        .ok()
+        .and_then(|b| serde_json::from_slice::<SyncPrefs>(&b).ok())
+        .unwrap_or_default();
+    if let Ok(mut p) = PREFS.write() {
+        *p = Some(loaded.clone());
+    }
+    loaded
+}
+
+/// Saves `next`.
+pub(crate) fn put(next: &SyncPrefs) -> std::io::Result<()> {
+    if let Ok(mut p) = PREFS.write() {
+        *p = Some(next.clone());
+    }
+    let bytes = serde_json::to_vec_pretty(next).map_err(std::io::Error::other)?;
+    let path = path();
+    if let Some(dir) = path.parent() {
+        delu_doc::vfs::create_dir_all(dir)?;
+    }
+    delu_doc::vfs::write(&path, bytes)
+}
+
+/// Changes the settings with `f` and saves them.
+pub(crate) fn update(f: impl FnOnce(&mut SyncPrefs)) -> std::io::Result<SyncPrefs> {
+    let mut p = get();
+    f(&mut p);
+    put(&p)?;
+    Ok(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn off_by_default_and_old_files_still_load() {
+        let d = SyncPrefs::default();
+        assert!(!d.enabled && !d.meaning_search);
+        let p: SyncPrefs =
+            serde_json::from_str(r#"{"enabled":true,"remote":"https://h/x.git","future":1}"#)
+                .unwrap();
+        assert!(p.enabled && p.root.is_empty());
+        assert_eq!(p.user_name(), "git");
+    }
+
+    #[test]
+    fn names_fall_back() {
+        let mut p = SyncPrefs::default();
+        assert_eq!(p.device_name(), std::env::consts::OS);
+        p.device = "  laptop ".into();
+        p.user = "me".into();
+        assert_eq!((p.device_name().as_str(), p.user_name()), ("laptop", "me"));
+    }
+}

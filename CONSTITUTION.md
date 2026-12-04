@@ -15,7 +15,7 @@ Useful, fun features come first: they outweigh small costs in battery life and m
 
 A change that trips a budget or guardrail needs a short written note in its commit or PR: what it buys, what it costs, and what was tried instead. A large regression needs the owner's sign-off as well. That means a budget blown by a wide margin, idle CPU above zero, or memory that grows without bound. "We will fix it later" is not a justification.
 
-This document sits above CLAUDE.md, AGENTS.md and the other docs on these four topics. [docs/BRIEF.md](docs/BRIEF.md) §7 holds the product budget table. Where the two differ, the stricter number applies until the owner resolves it.
+This document sits above CLAUDE.md, AGENTS.md and the other docs on these four topics. [docs/spec/BRIEF.md](docs/spec/BRIEF.md) §7 holds the product budget table. Where the two differ, the stricter number applies until the owner resolves it.
 
 ## How to read the budgets
 
@@ -39,23 +39,23 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 
 | Metric | Budget | Status | Source or baseline |
 |---|---|---|---|
-| Idle memory, 5k notes, one window | < 150 MB | stated | BRIEF §3.1 and §7. The fork measured 148.9 MB with 2,001 notes (physical footprint, `app/docs/performance/idle-497.md`): at the limit, no headroom |
+| Idle memory, 5k notes, one window | < 150 MB | stated | BRIEF §3.1 and §7. The fork measured 148.9 MB with 2,001 notes (physical footprint, `docs/performance/idle-497.md`): at the limit, no headroom |
 | Memory, 50k notes | < 300 MB | stated | BRIEF §7. Graph at 20k notes: petgraph +32 MB native, +22.6 MB wasm; relate +440 MB, rejected for this reason |
 | Vector table, 50k chunks | about 13 MB | stated | BRIEF §3 stack table, flat int8 table |
 | Web download (folder and first load) | <= 35 MB (guardrail) | measured | BRIEF §7 said under 30 MB; the owner relaxed it on 4 Dec 2026 to a guardrail against dramatic growth. Measured 4 Dec 2026: 30.7 MB folder, 28.3 MB first load. Gate: `size-gate-web` in `cicd/ci.yaml` and `size-gate` in `cicd/release-web.yaml` (`scripts/size-gate.py web`) fail the build over the budget |
-| Web wasm | <= 30 MB (guardrail; 26.2 MB measured) | measured | 26,177,032 bytes after `wasm-opt -Oz` on 4 Dec 2026 (was 24.1 MB in `app/DELU.md`; the graph runtime, phone shell, versioning and logo added about 2 MB, with no single accidental cause). Same gate |
+| Web wasm | <= 30 MB (guardrail; 26.2 MB measured) | measured | 26,177,032 bytes after `wasm-opt -Oz` on 4 Dec 2026 (was 24.1 MB in `docs/architecture/DELU.md`; the graph runtime, phone shell, versioning and logo added about 2 MB, with no single accidental cause). Same gate |
 | Compressed web download | 9 to 16 MB | stated | BRIEF §3.3. Measured 9.3 MB brotli for the folder. Same gate checks the 16 MB ceiling |
 | Desktop installer (.dmg) | < 30 MB | proposed | Same ceiling as web; Quiet ships 18 MB. Not measured on this tree yet (needs the dist build). Gate: `size-gate-macos` in `cicd/release-native.yaml` (`scripts/size-gate.py macos`), on the .dmg |
 | macOS .app folder | no number yet | proposed | The same gate prints it. Set a budget in `cicd/budgets.json` (`macos.app`) from the first measurement; it holds the `quiet` command line tool too |
 | Android APK | < 60 MB | measured | 4 Dec 2026, arm64-v8a: debug variant 74.9 MB (`libdelu_pad.so` 71.2 MB stored); release variant 23.5 MB (`VARIANT=release scripts/android-build.sh`: opt-level s, fat LTO, symbols stripped, library deflated; the .so is 45.7 MB, so about 52 MB if stored, still under). The 110 MB in older notes predates this tree. Gate: `size-gate-apk` in `cicd/release-native.yaml` |
 | Idle memory on Android, one note open | < 200 MB | proposed | Not measured yet |
-| Memory growth, open and close a note with images, three cycles | within +10 % of the first cycle | proposed | The `app/docs/MEMORY.md` experiments took Home from 1,160 MB to 207 MB; keep it there. Manual: `app/tools/perf/mem_probe.py`; not in the perf DAG |
+| Memory growth, open and close a note with images, three cycles | within +10 % of the first cycle | proposed | The `docs/architecture/MEMORY.md` experiments took Home from 1,160 MB to 207 MB; keep it there. Manual: `tools/perf/mem_probe.py`; not in the perf DAG |
 | Embedding model in memory | 0 MB unless "Search by meaning" is on | stated | BRIEF §7; `LazyEmbedder` drops on switch-off. The model file is about 30 MB and is downloaded once, never bundled |
-| AI client footprint | no JS engine in the app process; the rig-core client adds at most about 11 MB peak RSS at first AI use | measured | `delu-llm` runs on rig-core (pinned) and replaced the QuickJS path. The harness spike measured QuickJS at +29.5 MB peak RSS and a 56 ms start, rig at +10.8 MB (`docs/research/research-harness-spike.md`). QuickJS now lives only in the `quiet` command line tool (`app/crates/cli`, native), a separate process. Build the client on first AI use |
+| AI client footprint | no JS engine in the app process; the rig-core client adds at most about 11 MB peak RSS at first AI use | measured | `delu-llm` runs on rig-core (pinned) and replaced the QuickJS path. The harness spike measured QuickJS at +29.5 MB peak RSS and a 56 ms start, rig at +10.8 MB (`docs/research/research-harness-spike.md`). QuickJS now lives only in the `quiet` command line tool (`apps/delu-cli`, native), a separate process. Build the client on first AI use |
 
 **How to measure.**
 
-- Desktop idle footprint: `cicd/perf.yaml` (`idle` step: `app/tools/perf/idle_probe.py` on scratch libraries of 2,000 and 15,000 notes, macOS physical footprint) judged against `cicd/budgets.json`. Run on demand and nightly by Dagu's schedule; not in the default CI. Growth over cycles: `app/tools/perf/mem_probe.py`, manual.
+- Desktop idle footprint: `cicd/perf.yaml` (`idle` step: `tools/perf/idle_probe.py` on scratch libraries of 2,000 and 15,000 notes, macOS physical footprint) judged against `cicd/budgets.json`. Run on demand and nightly by Dagu's schedule; not in the default CI. Growth over cycles: `tools/perf/mem_probe.py`, manual.
 - Sizes: `scripts/size-gate.py` fails the build over a size budget. Web: `size-gate-web` in `cicd/ci.yaml` and `size-gate` in `cicd/release-web.yaml` (after the `size-report` table). Android and macOS: `size-gate-apk` and `size-gate-macos` in `cicd/release-native.yaml`, on demand.
 - Binary and RSS cost of a dependency: build it in a probe and compare, as the harness spike (`docs/research/research-harness-spike.md`) and the graph spike (`docs/research/research-graph-engine-spike.md`) did. Manual.
 - Graph memory: `spikes/graph` bench; the perf DAG runs `cargo bench -p delu-graph` once that crate exists and records "skipped" until then.
@@ -86,7 +86,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 | Idle CPU after 30 s, note open | 0 % (no redraw loop); the gate allows 0.3 % at 2,000 notes | stated, measured | BRIEF §3.1 and §7. The fork measured 0.1 to 0.3 % on short and 2,001-note libraries (`idle-497.md`): close, not zero. Gate: `idle` and `report` steps of `cicd/perf.yaml` (`idle.cpu_pct.2k`) |
 | Idle CPU, 15k-note library, one window | < 0.5 % over 60 s | proposed | Fork measured elevated multi-window CPU (up to 20 % in some runs, unexplained): investigate before shipping. Gate: `cicd/perf.yaml` (`idle.cpu_pct.15k`) |
 | Idle CPU, window hidden or minimised | < 0.1 % | proposed | Fork measured 0.1 to 0.2 % (0.20 % on 2,001 notes hidden, so this is over today). Gate: `cicd/perf.yaml` (`idle.cpu_pct.hidden`) |
-| Timers and wake-ups while idle | 0 recurring | proposed | The reader no longer polls: one wake-up is scheduled at `ReaderSession::next_wake` (`delu_reader/glue.rs`). Still recurring today, from the code: the library watcher timer, 500 ms (`delu_sync/native.rs` `TICK`; the sync agent is moving it to file events, see `app/DELU.md` "Watcher"); the app loop in `app.rs`, every 2 s (top-folder check, open-file stat, folder shape poll); the reader's 60 s recheck while a gate holds it (`HELD_RECHECK`); the caret blink, 500 ms, only while the editor is focused. Upstream 2 s timers remain in `table/mod.rs`, `local_folders.rs` and `editor/image.rs`. Target: the OS file-event watcher (`delu-native` `VaultWatcher`, debounced) and no loop |
+| Timers and wake-ups while idle | 0 recurring | proposed | The reader no longer polls: one wake-up is scheduled at `ReaderSession::next_wake` (`delu_reader/glue.rs`). Still recurring today, from the code: the library watcher timer, 500 ms (`delu_sync/native.rs` `TICK`; the sync agent is moving it to file events, see `docs/architecture/DELU.md` "Watcher"); the app loop in `app.rs`, every 2 s (top-folder check, open-file stat, folder shape poll); the reader's 60 s recheck while a gate holds it (`HELD_RECHECK`); the caret blink, 500 ms, only while the editor is focused. Upstream 2 s timers remain in `table/mod.rs`, `local_folders.rs` and `editor/image.rs`. Target: the OS file-event watcher (`delu-native` `VaultWatcher`, debounced) and no loop |
 | Battery drain, 30 min idle with a note open | recorded, then proposed: no worse than a minimised GPUI window plus 1 % | stated / proposed | BRIEF §3.1 marks it "Recorded". No number exists |
 | AI calls while idle | 0 | stated | BRIEF §7 |
 | Automatic AI runs on battery or in low-power mode | off by default | stated | BRIEF §5.2 gates |
@@ -96,7 +96,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 
 **How to measure.**
 
-- Idle CPU and hidden-window CPU: `cicd/perf.yaml`, which runs `app/tools/perf/idle_probe.py` (macOS only) and writes `perf-results/<run>/report.json` plus a diff against the last run. There is no hosted Mac runner; the gate is the local DAG.
+- Idle CPU and hidden-window CPU: `cicd/perf.yaml`, which runs `tools/perf/idle_probe.py` (macOS only) and writes `perf-results/<run>/report.json` plus a diff against the last run. There is no hosted Mac runner; the gate is the local DAG.
 - Wake-ups: macOS `sample` or Instruments (Energy Log, Timer Profiler) for 60 s at idle. Manual. Proposed: a scripted check that counts wake-ups per second.
 - Polling cost: the `add_folder_bench` example, as in `idle-497.md`. Manual.
 - Battery drain: 30 min idle with a note open, reading the system's battery or `pmset` data. Not yet recorded. Web and Android: not yet measured.
@@ -177,7 +177,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 | Metric | Budget | Status | Source or baseline |
 |---|---|---|---|
 | Cold start to typing, 5k notes | < 400 ms on an M-series Mac | stated | BRIEF §3.1 and §7. The fork measured a first visible window in 0.43 to 0.59 s on a 15k-note library: over, needs work. Startup cost is not yet measured to the typing point |
-| Typing latency, 10k-word note | < 8 ms per frame | stated, measured | BRIEF §7. Measured on 1M characters: P50 5.06 ms, P95 5.78 ms, max 6.94 ms (`app/docs/PERFORMANCE.md`). Gate: `bench` step of `cicd/perf.yaml` (`latency.typing_p95_ms`) |
+| Typing latency, 10k-word note | < 8 ms per frame | stated, measured | BRIEF §7. Measured on 1M characters: P50 5.06 ms, P95 5.78 ms, max 6.94 ms (`docs/architecture/PERFORMANCE.md`). Gate: `bench` step of `cicd/perf.yaml` (`latency.typing_p95_ms`) |
 | Scrolling | no frame over 16 ms at P95 | proposed | Measured P50 2.08 ms, P95 4.14 ms, max 9.23 ms. Gate: `bench` step of `cicd/perf.yaml` (`latency.scroll_p95_ms`) |
 | Scrollbar drag, million-character note | no dropped frames at 60 Hz | proposed | The `scrollbar-drag` script records drops per quarter of the drag |
 | Typing on the web build | < 16 ms per frame | proposed | Not measured. `opt-level = "z"` favours size over speed and typing was not timed. Manual only: the Orca browser gives no frame times without `orca eval`, so the perf DAG records "manual" (`web-typing` step) |
@@ -191,8 +191,8 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 
 **How to measure.**
 
-- Frame times: the `devtools` build and the harness in `app/tools/harness`, replaying `readme-performance.txt`, `perf-open.txt` and `perf-search.txt`. It calls `window.draw` after each step and prints P50, P95 and max. Documented in `app/docs/PERFORMANCE.md`. Run by `cicd/perf.yaml` (`bench` step), not in the default CI.
-- Launch and open: `app/tools/perf/launch` (`run.py`, `summarize.py`). Manual.
+- Frame times: the `devtools` build and the harness in `tools/harness`, replaying `readme-performance.txt`, `perf-open.txt` and `perf-search.txt`. It calls `window.draw` after each step and prints P50, P95 and max. Documented in `docs/architecture/PERFORMANCE.md`. Run by `cicd/perf.yaml` (`bench` step), not in the default CI.
+- Launch and open: `tools/perf/launch` (`run.py`, `summarize.py`). Manual.
 - Graph timings: `spikes/graph` and the budget table in the graph spec.
 - Web frame timing: Chrome DevTools Performance panel in the Orca browser, on the web build. Not scriptable without `orca eval`; manual, and the perf DAG records it as manual.
 - Android: emulator and a real mid-range phone, with `adb shell dumpsys gfxinfo`. Not yet measured.
