@@ -1,0 +1,272 @@
+//! The touch shell around the editor (design-notes 11.3): the phone library screen, the sidebar
+//! as a drawer (Medium) or pinned (Expanded) at touch density, the phone top bar and dock.
+//! Shared by the web build and Android: it reads only [`Env`] (layout, safe insets, input).
+
+use std::rc::Rc;
+
+use gpui::{AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px};
+
+use super::bottom_bar::{BottomBarActions, phone_bottom_bar};
+use crate::app::{View, Workspace};
+use crate::delu_theme::{self as delu, Token};
+use crate::store::Entry;
+use crate::ui::icon;
+
+fn c(t: Token) -> gpui::Hsla {
+    delu::color(t)
+}
+
+/// Where the phone is: the library screen or a note.
+pub(crate) fn on_library(view: View) -> bool {
+    !matches!(view, View::Doc | View::Settings | View::Trash)
+}
+
+/// "2 min ago", "yesterday" or "28 Nov" for a library row.
+fn when(entry: &Entry) -> String {
+    let now = fdl_core::time::now();
+    let m = entry.meta.modified;
+    if m == 0 {
+        return String::new();
+    }
+    let day = |s: u64| {
+        let (y, mo, d, ..) = fdl_core::time::civil(s);
+        (y, mo, d)
+    };
+    let age = now.saturating_sub(m);
+    if age < 3600 * 24 && day(m) == day(now) {
+        return crate::delu_reader::state::ago((now * 1000) as i64, (m * 1000) as i64);
+    }
+    if age < 3600 * 48 && now.saturating_sub(86_400) / 86_400 == m / 86_400 {
+        return "yesterday".into();
+    }
+    let (_, mo, d, ..) = fdl_core::time::civil(m);
+    const MON: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    format!("{d} {}", MON[(mo.clamp(1, 12) - 1) as usize])
+}
+
+/// Row metrics: the phone's library rows and the tablet sidebar's, both at touch density.
+#[derive(Clone, Copy)]
+struct Rows {
+    height: f32,
+    font: f32,
+    gap: f32,
+    count: f32,
+    pad: f32,
+    lv2: f32,
+    label: f32,
+    radius: f32,
+}
+
+const PHONE: Rows = Rows { height: 48., font: 15.5, gap: 12., count: 12., pad: 10., lv2: 40., label: 12.5, radius: 10. };
+const TABLET: Rows = Rows { height: 44., font: 14.5, gap: 10., count: 12., pad: 10., lv2: 36., label: 12.5, radius: 6. };
+
+impl Workspace {
+    /// The note rows of the tree, in the library's folder order: what both the phone screen and
+    /// the tablet sidebar list under "Notes".
+    fn touch_tree(&self) -> Vec<(&Entry, usize)> {
+        let tops = self.store.shown_tops();
+        let single = tops.len() <= 1;
+        let rows: Vec<(&Entry, usize)> = crate::tree::Tree::new(&self.entries)
+            .rows(|id| crate::shared_store::top_of_row(id).is_some() || self.expanded.contains(id))
+            .into_iter()
+            .filter(|(e, d)| !(single && (crate::shared_store::top_of_row(&e.id).is_some() || (*d == 1 && self.shell_is_note(e)))))
+            .map(|(e, d)| (e, if single { d.saturating_sub(1) } else { d }))
+            .collect();
+        match self.shell.order() {
+            Some(order) if !order.is_empty() => crate::delu_shell::reorder(rows, order),
+            _ => rows,
+        }
+    }
+
+    /// One touch row. `two` adds the mono line under the title (the phone's note rows).
+    #[allow(clippy::too_many_arguments)]
+    fn touch_row(&self, key: &str, id: &str, label: String, sub: Option<String>, lead: Option<AnyElement>, count: Option<usize>, level2: bool, active: bool, folder: bool, m: Rows, cx: &mut Context<Self>) -> AnyElement {
+        let (open_id, menu_id) = (id.to_string(), id.to_string());
+        let key = key.to_string();
+        let _ = menu_id;
+        let two = sub.is_some();
+        div()
+            .id(gpui::SharedString::from(format!("tr-{key}-{id}")))
+            .w_full().flex_none().min_h(px(if two { 60. } else { m.height })).flex().items_center().gap(px(m.gap)).pl(px(if level2 { m.lv2 } else { m.pad })).pr(px(m.pad)).rounded(px(m.radius))
+            .cursor_pointer().overflow_hidden().text_size(px(m.font)).line_height(px(m.font * 1.4))
+            .text_color(if active { c(Token::Ink) } else { c(Token::Ink2) })
+            .when(active, |d| d.bg(c(Token::Paper3)).font_weight(FontWeight(650.)))
+            .children(lead)
+            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().flex().flex_col()
+                .child(div().overflow_hidden().text_ellipsis().child(label))
+                .children(sub.map(|s| div().font_family(crate::theme::MONO_FONT).text_size(px(11.5)).font_weight(FontWeight::NORMAL).text_color(c(Token::Ink3)).mt(px(1.)).child(s))))
+            .children(count.map(|n| div().flex_none().font_family(crate::theme::MONO_FONT).text_size(px(m.count)).font_weight(FontWeight::MEDIUM).text_color(c(Token::Ink3)).child(n.to_string())))
+            .on_click(cx.listener(move |w, _: &gpui::ClickEvent, window, cx| {
+                if folder {
+                    if !w.expanded.remove(&open_id) {
+                        w.expanded.insert(open_id.clone());
+                    }
+                    cx.notify();
+                } else {
+                    w.mobile.drawer = false;
+                    w.open(&open_id, window, cx);
+                }
+            }))
+            .into_any_element()
+    }
+
+    /// The rows shared by the library screen and the sidebar: Today, Inbox, Pinned, then the notes.
+    fn touch_list(&mut self, m: Rows, phone: bool, cx: &mut Context<Self>) -> (AnyElement, AnyElement) {
+        let ink3 = c(Token::Ink3);
+        let current = if self.view == View::Doc { self.current.clone() } else { None };
+        let ic = |name: &'static str| icon(name, 18., ink3).into_any_element();
+        let inbox = self.shell_inbox().len();
+        let quick: [(&str, &'static str, Option<usize>); 3] = [("Today", "today", None), ("Inbox", "inbox", (inbox > 0).then_some(inbox)), ("Pinned", "pin-tack", None)];
+        let mut q = div().flex_none().flex().flex_col().px(px(8.));
+        for (i, (name, ico, n)) in quick.into_iter().enumerate() {
+            q = q.child(self.touch_row("quick", name, name.to_string(), None, Some(ic(ico)), n, false, false, false, m, cx).into_any_element());
+            let _ = i;
+        }
+        let counts = self.shell_counts();
+        let mut notes = div().flex_none().flex().flex_col().px(px(8.));
+        let now_notes = self.reader.live().count();
+        for (e, depth) in self.touch_tree() {
+            let folder = e.meta.folder.is_some() && e.note.is_none();
+            let open = self.expanded.contains(&e.id) || crate::shared_store::top_of_row(&e.id).is_some();
+            let title = crate::settings::display_title(&e.title);
+            if folder {
+                let lead = ic(if open { "dl-chev-d" } else { "dl-chev-r" });
+                notes = notes.child(self.touch_row("doc", &e.id, title, None, Some(lead), counts.get(&e.id).copied(), depth > 0 && false, false, true, m, cx));
+            } else {
+                let active = current.as_deref() == Some(e.id.as_str());
+                let sub = phone.then(|| {
+                    let w = when(e);
+                    if active && now_notes > 0 { format!("{w} \u{b7} {now_notes} margin notes") } else { w }
+                });
+                notes = notes.child(self.touch_row("doc", &e.id, title, sub, None, None, true, active, false, m, cx));
+            }
+        }
+        (q.into_any_element(), notes.into_any_element())
+    }
+
+    fn touch_label(text: &str, m: Rows) -> AnyElement {
+        div().flex_none().pt(px(16.)).pb(px(6.)).px(px(18.)).text_size(px(m.label)).line_height(px(16.)).font_weight(FontWeight(650.)).text_color(c(Token::Ink3)).child(text.to_string()).into_any_element()
+    }
+
+    /// The phone's library screen (design/mobile/phone-library.png): the home screen of the app.
+    pub(crate) fn mobile_library(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let ink3 = c(Token::Ink3);
+        let tops = self.store.shown_tops();
+        let lib_name = tops.first().map(|t| t.1.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Delu Notes".into());
+        let files = self.entries.iter().filter(|e| self.shell_is_note(e)).count();
+        let safe = super::env(cx).safe;
+        let (quick, notes) = self.touch_list(PHONE, true, cx);
+        let head = div().h(px(56.)).flex_none().flex().items_center().gap(px(10.)).pl(px(18.)).pr(px(4.)).font_weight(FontWeight(750.)).text_size(px(21.)).text_color(c(Token::Ink))
+            .child(div().size(px(28.)).flex_none().rounded(px(8.)).bg(c(Token::Hl)).text_color(c(Token::HlInk)).flex().items_center().justify_center().font_weight(FontWeight(800.)).text_size(px(18.)).line_height(px(18.)).child("d"))
+            .child(lib_name.clone())
+            .child(icon("dl-chev-d", 18., ink3))
+            .child(div().ml_auto().id("lib-settings").size(px(48.)).flex().items_center().justify_center().rounded(px(10.)).cursor_pointer().child(icon("sliders", 20., c(Token::Ink2)))
+                .on_click(cx.listener(|w, _, _, cx| w.show_view(View::Settings, cx))));
+        let search = div().id("lib-search").flex_none().mx(px(14.)).mt(px(2.)).mb(px(10.)).h(px(48.)).px(px(14.)).flex().items_center().gap(px(10.)).rounded(px(10.)).border_1().border_color(c(Token::Rule3)).bg(c(Token::Paper))
+            .text_size(px(15.5)).text_color(ink3).cursor_text().child(icon("dl-search", 18., ink3)).child("Search or jump to\u{2026}")
+            .on_click(cx.listener(|_, _, window, cx| window.dispatch_action(Box::new(crate::app::FocusSearch), cx)));
+        let footer = div().flex_none().flex().items_center().gap(px(8.)).px(px(14.)).pt(px(8.)).pb(px((safe.bottom - 2.).max(8.))).bg(c(Token::Paper2)).border_t_1().border_color(c(Token::Rule))
+            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().font_family(crate::theme::MONO_FONT).text_size(px(11.5)).text_color(ink3).child(format!("{} \u{b7} {files} files", if lib_name.is_empty() { "Delu Notes".into() } else { lib_name })))
+            .child(div().id("lib-folder").size(px(48.)).flex_none().rounded_full().border_1().border_color(c(Token::Rule2)).bg(c(Token::Raised)).flex().items_center().justify_center().cursor_pointer().child(icon("folder-plus", 20., c(Token::Ink)))
+                .on_click(cx.listener(|w, _, window, cx| w.set_create_menu(Some((None, gpui::point(px(0.), px(0.)), "dl-vault".into())), window, cx))))
+            .child(div().id("lib-new").h(px(48.)).flex_none().px(px(18.)).rounded_full().bg(c(Token::Ink)).text_color(c(Token::Paper)).flex().items_center().gap(px(8.)).text_size(px(15.)).font_weight(FontWeight(600.)).cursor_pointer()
+                .child(icon("pen-line", 18., c(Token::Paper))).child("New note").on_click(cx.listener(|w, _, window, cx| w.new_doc(window, cx))));
+        let _ = window;
+        div().size_full().flex().flex_col().bg(c(Token::Paper2))
+            .child(head).child(search)
+            .child(div().id("lib-scroll").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.list_scroll).child(quick).child(Self::touch_label("Notes", PHONE)).child(notes))
+            .child(footer).into_any_element()
+    }
+
+    /// The sidebar at touch density, pinned (Expanded) or as the drawer (Medium).
+    pub(crate) fn render_touch_sidebar(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.sync_sidebar_state(cx);
+        let ink3 = c(Token::Ink3);
+        let tops = self.store.shown_tops();
+        let lib_name = tops.first().map(|t| t.1.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Delu Notes".into());
+        let files = self.entries.iter().filter(|e| self.shell_is_note(e)).count();
+        let env = super::env(cx);
+        let (quick, notes) = self.touch_list(TABLET, false, cx);
+        let linked: Vec<(String, String)> = if self.view == View::Doc { self.shell.linked_notes().to_vec() } else { vec![] };
+        let mut linked_rows = div().flex_none().flex().flex_col().px(px(8.));
+        for (id, title) in &linked {
+            linked_rows = linked_rows.child(self.touch_row("link", id, title.clone(), None, Some(icon("link-chain", 18., ink3).into_any_element()), None, false, false, false, TABLET, cx));
+        }
+        let pinned = env.size_class() == super::SizeClass::Expanded;
+        let vault = div().flex_none().mx(px(8.)).mt(px(6.)).mb(px(4.)).h(px(44.)).pl(px(10.)).flex().items_center().gap(px(8.)).font_weight(FontWeight(700.)).text_size(px(16.)).text_color(c(Token::Ink))
+            .child(div().size(px(26.)).flex_none().rounded(px(6.)).bg(c(Token::Hl)).text_color(c(Token::HlInk)).flex().items_center().justify_center().font_weight(FontWeight(800.)).text_size(px(17.)).line_height(px(17.)).child("d"))
+            .child(lib_name.clone()).child(icon("dl-chev-d", 16., ink3))
+            .child(div().ml_auto().id("sb-toggle").size(px(48.)).flex().items_center().justify_center().rounded(px(10.)).cursor_pointer().child(icon("sidebar", 20., c(Token::Ink2)))
+                .on_click(cx.listener(move |w, _, _, cx| { if pinned { w.set_sidebar(false, cx) } else { w.mobile.drawer = false; cx.notify() } })));
+        let search = div().id("sb-search").flex_none().mx(px(12.)).mt(px(4.)).mb(px(8.)).h(px(44.)).pl(px(12.)).pr(px(10.)).flex().items_center().gap(px(8.)).rounded(px(10.)).border_1().border_color(c(Token::Rule3)).bg(c(Token::Paper))
+            .text_size(px(14.5)).text_color(ink3).cursor_text().child(icon("dl-search", 16., ink3)).child("Search or jump to\u{2026}")
+            .children(env.input.hardware_keyboard().then(|| div().ml_auto().px(px(5.)).py(px(3.)).rounded(px(4.)).border_1().border_color(c(Token::Rule2)).font_family(crate::theme::MONO_FONT).text_size(px(10.5)).line_height(px(10.5)).child("\u{2318}K")))
+            .on_click(cx.listener(|w, _, window, cx| { w.mobile.drawer = false; window.dispatch_action(Box::new(crate::app::FocusSearch), cx) }));
+        let foot = div().flex_none().flex().items_center().gap(px(2.)).pl(px(18.)).pr(px(4.)).pt(px(4.)).pb(px((env.safe.bottom - 6.).max(4.))).border_t_1().border_color(c(Token::Rule))
+            .font_family(crate::theme::MONO_FONT).text_size(px(11.5)).text_color(ink3)
+            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(format!("{lib_name} \u{b7} {files} files")))
+            .child(div().id("sb-new").size(px(48.)).flex().items_center().justify_center().cursor_pointer().child(icon("pen-line", 20., c(Token::Ink2))).on_click(cx.listener(|w, _, window, cx| { w.mobile.drawer = false; w.new_doc(window, cx) })))
+            .child(div().id("sb-settings").size(px(48.)).flex().items_center().justify_center().cursor_pointer().child(icon("sliders", 20., c(Token::Ink2))).on_click(cx.listener(|w, _, _, cx| { w.mobile.drawer = false; w.show_view(View::Settings, cx) })));
+        let _ = window;
+        div().w(px(width)).flex_none().h_full().flex().flex_col().bg(c(Token::Paper2)).pt(px(env.safe.top)).border_r_1().border_color(c(Token::Rule))
+            .child(vault).child(search).child(quick).child(Self::touch_label("Notes", TABLET))
+            .child(div().id("sb-scroll").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.list_scroll).child(notes)
+                .children((!linked.is_empty()).then(|| Self::touch_label("Linked here", TABLET))).child(linked_rows))
+            .child(foot).into_any_element()
+    }
+
+    /// The Medium layout's drawer over the page, with its flat scrim (design-notes 11.3).
+    pub(crate) fn mobile_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.mobile.drawer {
+            return None;
+        }
+        let side = self.render_touch_sidebar(320., window, cx);
+        Some(div().absolute().inset_0()
+            .child(div().id("drawer-scrim").absolute().inset_0().bg(c(Token::Ink).opacity(0.28)).on_click(cx.listener(|w, _, _, cx| { w.mobile.drawer = false; cx.notify() })))
+            .child(div().absolute().left_0().top_0().bottom_0().occlude().shadow(crate::design::shadow::popover()).child(side))
+            .into_any_element())
+    }
+
+    /// The phone's top bar (design/mobile/phone-writing.png): back, folder, reader count, more.
+    pub(crate) fn phone_top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let folder = self.current.as_deref().and_then(|id| self.ancestors(id).into_iter().find(|e| crate::shared_store::top_of_row(&e.id).is_none()).map(|e| crate::settings::display_title(&e.title)))
+            .or_else(|| self.store.shown_tops().first().map(|t| t.1.clone())).unwrap_or_default();
+        let count = self.reader.live().count();
+        let (ink, ink2) = (c(Token::Ink), c(Token::Ink2));
+        let doc_open = self.doc_menu;
+        let record_more = self.more_btn_bounds.clone();
+        div().id("top-bar").h(px(48.)).flex_none().flex().items_center().px(px(4.)).text_size(px(15.5)).text_color(ink2)
+            .child(div().id("phone-back").size(px(48.)).flex_none().flex().items_center().justify_center().rounded(px(10.)).cursor_pointer().child(icon("chevron-left", 20., ink2))
+                .on_click(cx.listener(|w, _, _, cx| { w.show_view(View::Default, cx) })))
+            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().font_weight(FontWeight(600.)).text_color(ink).child(folder))
+            .child(div().ml_auto().flex().items_center().flex_none()
+                .children((self.reader.path.is_some() && self.reader.bridge.is_some()).then(|| div().id("phone-count").h(px(36.)).px(px(12.)).flex().items_center().gap(px(6.)).rounded_full().bg(c(Token::Paper3)).font_weight(FontWeight(650.)).text_size(px(14.)).text_color(ink)
+                    .cursor_pointer().child(icon("glasses", 18., ink)).child(count.to_string()).on_click(cx.listener(|w, _, _, cx| w.reader_toggle_margin(cx)))))
+                .child(crate::ui::header_icon("doc-more", "dots").size(px(48.)).relative().has_popup().selected(self.doc_menu)
+                    .child(gpui::canvas(move |b, _, _| record_more.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
+                    .on_click(cx.listener(move |w, _, _, cx| { w.doc_menu = !doc_open; w.doc_sub = None; cx.notify(); }))))
+    }
+
+    /// The phone's dock: search, the notes pill, Check me.
+    pub(crate) fn phone_dock(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let safe = super::env(cx).safe.bottom;
+        let ws = cx.entity().downgrade();
+        let kinds: Vec<delu_annot::Kind> = {
+            // one glyph per kind, in the order the notes come (the mockup's pill)
+            let mut k: Vec<delu_annot::Kind> = vec![];
+            for c in self.reader.live() {
+                if !k.contains(&c.kind) { k.push(c.kind); }
+            }
+            k
+        };
+        let count = self.reader.live().count();
+        let reading = (self.reader.status == crate::delu_reader::state::Status::Reading).then_some(self.reader.read_to.unwrap_or(1));
+        let (w1, w2, w3) = (ws.clone(), ws.clone(), ws);
+        let actions = BottomBarActions {
+            search: Rc::new(move |window: &mut Window, cx: &mut App| { let _ = &w1; window.dispatch_action(Box::new(crate::app::FocusSearch), cx) }),
+            notes: Rc::new(move |_: &mut Window, cx: &mut App| { let _ = w2.update(cx, |w, cx| w.reader_toggle_margin(cx)); }),
+            check: Rc::new(move |_: &mut Window, cx: &mut App| { let _ = w3.update(cx, |w, cx| w.reader_check_me(cx)); }),
+        };
+        phone_bottom_bar(count, &kinds, reading, safe, actions)
+    }
+}
