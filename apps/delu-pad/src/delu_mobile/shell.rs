@@ -995,7 +995,10 @@ impl Workspace {
                             .on_click(cx.listener(|w, _, _, cx| w.gx_toggle_panel(cx)))
                     }))
                     .children(
-                        (self.reader.path.is_some() && self.reader.bridge.is_some()).then(|| {
+                        (self.current.is_some()
+                            && self.reader.path.is_some()
+                            && self.reader.bridge.is_some())
+                        .then(|| {
                             div()
                                 .id("phone-count")
                                 .no_drag()

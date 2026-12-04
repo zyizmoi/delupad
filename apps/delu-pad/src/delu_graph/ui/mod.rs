@@ -638,6 +638,8 @@ impl Workspace {
 
     /// Counts for the top bar's chip: connections, tensions, proposals of the open note.
     pub(crate) fn gx_chip(&self, cx: &gpui::App) -> Option<(usize, usize, usize)> {
+        // the reader keeps the last note's path when the open note is deleted; the chip is the open note's
+        self.current.as_ref()?;
         let path = self.reader.path.as_deref()?;
         let g = self.graph.read(cx);
         let groups = self.gx_connections(path, cx);
