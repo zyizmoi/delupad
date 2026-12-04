@@ -21,6 +21,14 @@ jobs:
           components: rustfmt
       - run: cargo fmt --all -- --check
 
+  dev-feature-guard:
+    name: dev-only hot patching stays out
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - run: scripts/check-no-hotpatch.sh
+
   clippy:
     name: clippy (native)
     runs-on: ubuntu-latest
@@ -61,6 +69,22 @@ jobs:
         with:
           name: evals-report
           path: evals-report.json
+
+  # Relation-quality evals for the idea graph: must-hold metrics (evidence and labels grounded,
+  # bad model replies dropped, no write path) and no regression against the committed baseline.
+  evals-graph:
+    name: evals (graph)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo run -p delu-evals -- graph --out evals-graph-report.json --compare evals/results/baseline-graph.json --tolerance 0.02
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evals-graph-report
+          path: evals-graph-report.json
 
   # A release build must carry no dev-key reader (scripts/check-no-dev-keys.sh).
   no-dev-keys:
