@@ -45,6 +45,7 @@ impl Workspace {
             g.set_spend(spend, cx);
             g.open_library(root, cx);
         });
+        self.reader_open_library(cx);
     }
 
     fn graph_event(&mut self, ev: &GraphEvent, cx: &mut Context<Self>) {

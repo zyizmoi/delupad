@@ -549,6 +549,11 @@ impl Workspace {
         else {
             return vec![];
         };
+        self.reader_siblings_in(&top, skip)
+    }
+
+    /// The notes of the library folder `top` other than `skip`, for the mirror.
+    fn reader_siblings_in(&self, top: &str, skip: &str) -> Vec<(String, String)> {
         let wanted: Vec<_> = self
             .entries
             .iter()
@@ -574,6 +579,34 @@ impl Workspace {
                 Some((e.meta.rel.clone(), delu_doc::vfs::read_to_string(&p).ok()?))
             })
             .collect()
+    }
+
+    /// The Graph was opened with no note: the reader's contradictions are what its tensions are made of, and they
+    /// come from the bridge, which a note's opening makes. Without one, a window that landed on the Graph (a
+    /// reload) had no tensions and fewer connections than the same library opened through a note (QA 31). The
+    /// bridge covers the library the window works in; the first note opened after it finds it made.
+    pub(crate) fn reader_open_library(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.reader.bridge.is_some() {
+            return;
+        }
+        let Some(top) = self.reader.top.clone().or_else(|| self.store.active_top()) else {
+            return;
+        };
+        let Some(root) = self.store.top_path(&top) else {
+            return;
+        };
+        let notes = self.reader_siblings_in(&top, "");
+        let settings = crate::settings::prefs().reader.to_settings();
+        match Bridge::open(&notes, Some(root), settings) {
+            Ok(b) => {
+                self.reader.read_only = b.access().is_read_only();
+                self.reader.bridge = Some(b);
+                self.reader.top = Some(top);
+                self.sync_embed_attach();
+                self.graph_push_annotations(cx);
+            }
+            Err(e) => self.reader_trouble(e.friendly(), cx),
+        }
     }
 
     /// A document was opened: make sure the bridge covers its library folder, mirror the note,

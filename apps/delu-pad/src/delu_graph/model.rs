@@ -767,6 +767,8 @@ impl GraphModel {
         let mut layout = Layout::start(&input, cfg);
         let cap = match plan {
             LayoutPlan::Keep => {
+                // Saved places from before areas were packed apart: moved apart now, the same every load.
+                layout.pack();
                 self.positions = Self::collect(&notes, layout.positions());
                 cx.emit(GraphEvent::Changed);
                 cx.notify();
