@@ -57,7 +57,6 @@
     return s;
   })();
 </script>
-<script src="./ai-harness.js" onerror="console.warn('ai-harness.js missing: AI stays mocked')"></script>
 <script type="module">
   import init from "./quiet_md.js";
   init().catch(e => { document.getElementById("status").textContent = "This browser could not start the demo (" + e + ")."; console.error(e); });

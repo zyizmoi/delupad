@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>delu-llm scenarios in the browser</title>
+<pre id="out">running...</pre>
+<script type="module">
+  import init, { run_all } from "./delu_llm_web_test.js";
+  const base = new URL(location.href).searchParams.get("mock") || "http://127.0.0.1:8826";
+  try {
+    await init();
+    const r = JSON.parse(await run_all(base));
+    const ok = r.failed.length === 0 && r.scenarios === 32;
+    document.getElementById("out").textContent =
+      (ok ? "PASS" : "FAIL") + ": " + r.scenarios + " scenarios, " + r.checks + " checks, " + r.failed.length + " failed\n" + r.failed.join("\n");
+    console.log("RESULT " + JSON.stringify(r));
+  } catch (e) {
+    document.getElementById("out").textContent = "ERROR " + e;
+    console.error(e);
+  }
+</script>

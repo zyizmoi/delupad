@@ -222,12 +222,29 @@ pub(crate) struct DeluReader {
     pub(crate) margin: Option<Entity<super::margin::MarginView>>,
     /// The text of the block the caret was last in (to notice it leaving).
     pub(crate) caret_text: Option<String>,
+    /// The block the caret is in (to notice it moving to another).
+    pub(crate) caret_block: Option<u64>,
+    pub(crate) caret_sub: Option<Subscription>,
+    pub(crate) window_sub: Option<Subscription>,
     pub(crate) error: Option<String>,
     /// Measured card heights, by id.
     pub(crate) heights: Rc<RefCell<HashMap<String, f32>>>,
     /// Margin column origin last frame.
     pub(crate) origin: Rc<Cell<Point<Pixels>>>,
-    pub(crate) tick: Option<Task<()>>,
+    /// The one scheduled wake-up (dropped and replaced each time the engine is looked at).
+    pub(crate) wake: Option<Task<()>>,
+    /// What the reader has spent today (the daily dollar cap).
+    pub(crate) spend: super::runtime::Spend,
+    /// The provider and model the session runs on now (rebuilt when the settings change).
+    pub(crate) choice: Option<super::provider::Choice>,
+    /// Why the chosen provider cannot run (no key, ...), shown by Check me.
+    pub(crate) refusal: Option<String>,
+    /// True while the mock model is in use.
+    pub(crate) mock: bool,
+    /// Why automatic runs are held right now ("" when none).
+    pub(crate) held: &'static str,
+    /// The window is in front (GPUI activation), tracked from its events.
+    pub(crate) window_active: bool,
     pub(crate) subs: Vec<Subscription>,
 }
 
@@ -268,10 +285,24 @@ impl DeluReader {
             focus: cx.focus_handle(),
             margin: None,
             caret_text: None,
+            caret_block: None,
+            caret_sub: None,
+            window_sub: None,
             error: None,
             heights: Rc::default(),
             origin: Rc::default(),
-            tick: None,
+            wake: None,
+            spend: {
+                let p = crate::settings::prefs().reader;
+                let mut s = super::runtime::Spend::new(p.daily_cap_cents, super::env::tz_offset_ms());
+                s.restore(p.spent_day, p.spent_micro);
+                s
+            },
+            choice: None,
+            refusal: None,
+            mock: true,
+            held: "",
+            window_active: true,
             subs: Vec::new(),
         }
     }

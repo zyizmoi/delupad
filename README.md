@@ -23,7 +23,7 @@ iOS is not planned. Feature status on each platform is in [docs/parity.md](docs/
 
 ## Build and test
 
-You need Rust 1.91 or newer (see `rust-version` in `Cargo.toml`).
+You need Rust 1.97.1 or newer (see `rust-version` in `Cargo.toml`).
 
 ```sh
 cargo test --workspace
