@@ -900,6 +900,9 @@ struct Location {
 /// The library this run uses once first launch has picked it.
 static ROOT: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
 
+/// The web build's library folder name, when it is not the default (a demo library names itself): see `set_web_title`.
+static WEB_TITLE: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
 /// Rename `tmp` over `path`. On Windows a file another program has just
 /// opened (the virus scanner or the search indexer looking at what was
 /// written a moment ago) refuses to be replaced for a few milliseconds:
@@ -1389,6 +1392,14 @@ impl Store {
         Self::legacy_dir()
     }
 
+    /// The web build's library takes this name in the sidebar (its folder's own name) instead of "Field Notes".
+    /// Set once, before the first `active_dir`.
+    pub fn set_web_title(title: &str) {
+        if let Ok(mut t) = WEB_TITLE.write() {
+            *t = Some(file_name_for(title.trim()));
+        }
+    }
+
     /// Make `root` the one `active_dir` names: the top-level folder of the document in front.
     pub fn set_active_dir(root: &Path) {
         let mut r = ROOT.write().unwrap();
@@ -1430,7 +1441,8 @@ impl Store {
     pub fn default_dir() -> PathBuf {
         // The web build's library lives in memory (vfs).
         if cfg!(target_family = "wasm") {
-            return PathBuf::from("/").join("Field Notes");
+            let title = WEB_TITLE.read().ok().and_then(|t| t.clone());
+            return PathBuf::from("/").join(title.as_deref().unwrap_or("Field Notes"));
         }
         Self::default_in(&Self::documents())
     }
@@ -4044,6 +4056,8 @@ impl Store {
             })
         };
         let target_of = |raw: &str| -> String {
+            // (an embed read as a link, `delu-wiki:!x`, names its page as `x`)
+            let raw = raw.strip_prefix('!').unwrap_or(raw);
             raw[..raw.find(['#', '|']).unwrap_or(raw.len())]
                 .trim()
                 .to_string()
@@ -7848,8 +7862,13 @@ mod tests {
                     (blue, None)
                 ]
             );
-            // `![[Other]]` embeds a note, not a picture: it stays text.
-            assert!(doc.blocks.iter().any(|b| b.text.text == "![[Other]]"));
+            // `![[Other]]` embeds a note, not a picture: it reads as a link to the note, written back as it was.
+            assert!(doc.blocks.iter().any(|b| {
+                b.text.text == "Other"
+                    && b.text
+                        .spans()
+                        .any(|(_, m)| m.link.as_deref() == Some("delu-wiki:!Other"))
+            }));
             let file = v.join("notes/Embeds.md");
             s.save(&id, &doc).unwrap();
             assert_eq!(crate::vfs::read_to_string(&file).unwrap(), md);
