@@ -968,6 +968,37 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A hand-edited note: CRLF line ends, a YAML comment, other keys around the new one, no final
+    /// newline. Confirm must change only the key it adds; undo must give the same bytes back.
+    #[test]
+    fn delu_confirm_keeps_crlf_comments_and_every_other_byte_of_a_hand_edited_note() {
+        let dir = temp("core-crlf");
+        let essay = "---\r\n# my own comment\r\ntags: [a, b]\r\nstatus: draft\r\n---\r\n# Essay\r\n\r\nParking mandates are a hidden tax on every renter in the city.";
+        std::fs::write(dir.join("Essay.md"), essay).unwrap();
+        std::fs::write(dir.join("Lots.md"), LOTS).unwrap();
+        let mut core = GraphCore::new(dir.clone(), dir.join(".cache"), "lib", Seq::boxed());
+        build(&mut core, None);
+        let edge = propose(&mut core, EdgeType::Supports);
+        core.confirm(&edge, None, 30).unwrap();
+        let after = std::fs::read_to_string(dir.join("Essay.md")).unwrap();
+        // everything of the original is still there, in order, with only the new lines added
+        let kept: String = after
+            .lines()
+            .filter(|l| !l.contains("supports") && !l.contains("[[Lots]]"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let orig: String = essay.lines().collect::<Vec<_>>().join("\n");
+        assert_eq!(kept, orig, "only the key's lines were added: {after:?}");
+        assert!(after.contains("# my own comment") && after.contains("tags: [a, b]"));
+        assert!(after.ends_with("in the city."), "no newline was invented");
+        core.take_back(&edge, true, 40).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("Essay.md")).unwrap(),
+            essay
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn delu_remove_relation_later_removes_it_for_good() {
         let (dir, mut core) = library();

@@ -229,6 +229,7 @@ This is the rule of BRIEF §1, §2 rule 3 and Promise 3. It is stated here so it
 2. No API, struct, schema or function returns replacement or inserted text for a note. Output formats have no field for it.
 3. The AI's own words (a margin note, a question, the one-line reason on a proposed relation) are shown in the app and kept in `.delu/`. Nothing inserts them into a note.
 4. The one write that follows an AI prompt is a user action: confirming a relation writes a frontmatter key made of the relation type and a wikilink (BRIEF §4.5). The writing function takes no string from the model, and the user can undo it.
+   A second such write: taking a title that Delu proposed for a new note made from a voice note (voice-capture §7.5). The title is checked to be made of the user's own words, becomes only the new file's name, is written only by the user's tap, and can be undone. No model string reaches the text of any note.
 5. Providers are bring-your-own-key. No Delu account is needed for any feature. Keys live in the OS keychain, never in files or environment variables in this repo. Until live AI ships, replies come from `MockLlm`.
 6. This article is not on the efficiency trade-off table. Saving tokens or latency never justifies a path from model output to note text.
 

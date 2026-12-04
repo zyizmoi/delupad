@@ -45,6 +45,14 @@ android *args:
 apk *args:
     env "$@" scripts/android-build.sh
 
+# Dev proxy for live AI in the web build, on 127.0.0.1:8830 (scripts/dev-proxy; reads the delu-pad-dev keychain key). Flags pass through: 'just proxy --allow-port 8791'.
+proxy *args:
+    env "$@" scripts/dev-proxy
+
+# Dev proxy plus the quick web build together, page URL printed with ?debug&ai=proxy (scripts/web-ai.sh; PORT, PROXY_PORT). Stops the proxy on exit.
+web-ai *args:
+    env "$@" scripts/web-ai.sh
+
 # Fake LLM server on 127.0.0.1:8819. Arguments go to the script: 'just fake-llm --port 8820'.
 fake-llm *args:
     python3 scripts/fake-llm-server.py "$@"
@@ -63,7 +71,7 @@ ci:
 
 # Dagu's web UI for the cicd DAGs on http://127.0.0.1:8099 (cicd/README.md).
 ci-ui:
-    scripts/dagu.sh server --host 127.0.0.1 --port 8099 --dags cicd
+    scripts/dagu.sh server --host 127.0.0.1 --port "$(scripts/port-check.sh 8099 dagu)" --dags cicd
 
 # Tests of the default members: the libraries, the CLI and xtask, no GPUI. The app: 'just test -p delu-pad'.
 test *args:

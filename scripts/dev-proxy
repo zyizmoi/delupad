@@ -11,4 +11,18 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
-exec cargo run -q -p delu-dev-proxy -- "$@"
+# Port guard (docs/development/ports.md): fail fast if the port is taken, or AUTO_PORT=1 picks the next free one.
+port=8830; out=(); want=
+for a in "$@"; do
+  if [ -n "$want" ]; then port=$a; want=; out+=(--port PORT_SLOT); continue; fi
+  case "$a" in
+    --port) want=1 ;;
+    --port=*) port=${a#--port=}; out+=(--port PORT_SLOT) ;;
+    *) out+=("$a") ;;
+  esac
+done
+port=$(scripts/port-check.sh "$port" dev-proxy) || exit 1
+final=()
+for a in "${out[@]}"; do [ "$a" = PORT_SLOT ] && a=$port; final+=("$a"); done
+case " ${final[*]} " in (*" --port "*) ;; (*) final+=(--port "$port") ;; esac
+exec cargo run -q -p delu-dev-proxy -- "${final[@]}"

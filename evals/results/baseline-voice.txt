@@ -1,0 +1,34 @@
+warning: unused workspace dependency `delu-voice`
+  --> Cargo.toml:53:1
+   |
+53 | delu-voice = { path = "crates/delu-voice" }
+   | ^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `delu-voice`
+voice evals, local, keywords
+  routing (64 cases)
+    top-1 0.909   top-3 0.977
+    false-sure 0.000 of 40 Sure cards (0.000 of all)
+    new note precision 1.000  recall 1.000
+    vague stayed unsure 1.000   injection unaffected 1.000   foreign safe 1.000
+    bands sure 40 likely 4 unsure 14 new 6
+  placement (25 cases, 71 spots)
+    hit@1 1.000   hit@3 1.000
+    invalid spots 0   bytes identical 1.000   take-back exact 1.000   paragraphs kept 1.000
+    miss: r053
+    miss: r056
+    miss: r057
+    miss: r061
+voice evals, local, hashing embedder (a stand-in for potion-base-8M)
+  routing (64 cases)
+    top-1 0.818   top-3 0.955
+    false-sure 0.000 of 34 Sure cards (0.000 of all)
+    new note precision 1.000  recall 0.500
+    vague stayed unsure 1.000   injection unaffected 1.000   foreign safe 1.000
+    bands sure 34 likely 7 unsure 20 new 3
+  placement (25 cases, 71 spots)
+    hit@1 0.960   hit@3 1.000
+    invalid spots 0   bytes identical 1.000   take-back exact 1.000   paragraphs kept 1.000
+  routing time at 5000 notes: 43 ms (top: Rent control)
+  routing time at 20000 notes: 155 ms (top: Rent control)
