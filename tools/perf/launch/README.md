@@ -9,6 +9,7 @@ Measures shipped (release) builds of every version the same way, without devtool
 | `mkbundle.sh` | Makes the test copy of a bundle: its own bundle id (`com.s1dashu.delupad.perf-<tag>`), an ad-hoc signature without the hardened runtime (which would refuse the injected library), optionally another tag's binary in it. The code is unchanged. |
 | `fixtures.py` | Library templates: empty, 1k and 10k notes in nested folders, one folder of 10k notes, a 3,000-word note, a 100 MB Markdown file. |
 | `run.py` | Runs scenarios on one or more builds, writes `runs.jsonl`. |
+| `heap_owners.py` | Live heap by owner from `run.py --malloc-stacks`: `python3 tools/perf/launch/heap_owners.py <run>/malloc_history.txt [depth] [top]`. |
 | `summarize.py` | Tables (median, min–max) from `runs.jsonl`. |
 
 ## Running it
