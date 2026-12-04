@@ -39,12 +39,12 @@ pub enum ButtonSize {
     Tool,
     /// h-6 (`xs` / `icon-xs`): the small ✕ and arrows inside a field or a bar; text-xs, 12pt glyphs.
     Xs,
-    /// h-10 (`lg` / `icon-lg`).
+    /// 34: the height of an input, for a button beside one.
     Lg,
 }
 
 impl ButtonSize {
-    fn h(self) -> f32 { let g = geo(); match self { ButtonSize::Default => g.button_h, ButtonSize::Sm => g.button_sm_h, ButtonSize::Tool => g.tool_h, ButtonSize::Xs => 24., ButtonSize::Lg => 40. } }
+    fn h(self) -> f32 { let g = geo(); match self { ButtonSize::Default => g.button_h, ButtonSize::Sm => g.button_sm_h, ButtonSize::Tool => g.tool_h, ButtonSize::Xs => 24., ButtonSize::Lg => 34. } }
     /// `[&_svg]:size-4`, `size-3` at xs beside a label. An icon-only xs button keeps the 16pt glyph
     /// (maintainer 2026-11-24: shadcn's 12 read thin and small where the app had 15–16).
     fn icon(self, square: bool) -> f32 { match self { ButtonSize::Xs if !square => 12., _ => 16. } }

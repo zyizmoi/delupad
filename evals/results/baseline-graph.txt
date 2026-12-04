@@ -1,0 +1,35 @@
+Graph evals, 80 notes
+metric                                           value  rule
+areas.ari                                       0.7886  higher is better
+areas.count_error                               1.0000  lower is better
+areas.disconnected                              0.0000  exact
+areas.label_grounded                            1.0000  exact
+evidence.grounded                               1.0000  exact
+evidence.quotes                                24.0000  higher is better
+hubness.skewness.centred                        0.3039  lower is better
+hubness.skewness.csls                          -0.5057  lower is better
+hubness.skewness.raw                            0.0087  lower is better
+layout.mean_move_after_add                      0.0089  lower is better
+links.hits_at_5.centred                         0.8611  higher is better
+links.hits_at_5.csls                            0.8889  higher is better
+links.hits_at_5.raw                             0.8889  higher is better
+links.mrr.centred                               0.6832  higher is better
+links.mrr.csls                                  0.6891  higher is better
+links.mrr.raw                                   0.6991  higher is better
+no_write.violations                             0.0000  exact
+relations.bad_replies_dropped                   1.0000  exact
+relations.expands_on.precision                  1.0000  higher is better
+relations.expands_on.recall                     1.0000  higher is better
+relations.good_replies_accepted                 1.0000  exact
+relations.pulls_against.precision               1.0000  higher is better
+relations.pulls_against.recall                  1.0000  higher is better
+relations.same_question.precision               1.0000  higher is better
+relations.same_question.recall                  1.0000  higher is better
+relations.supports.precision                    0.6667  higher is better
+relations.supports.recall                       1.0000  higher is better
+same_question.precision                         1.0000  higher is better
+same_question.recall                            1.0000  higher is better
+similar.precision_at_5                          0.9161  higher is better
+tensions.precision                              1.0000  higher is better
+tensions.recall                                 1.0000  higher is better
+

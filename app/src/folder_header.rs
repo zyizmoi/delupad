@@ -24,7 +24,7 @@ impl Workspace {
         let main = self.main_w(window);
         if let Some(sel) = &self.batch { return self.batch_bar(folder, sel.len(), main, cx) }
         // the clip leaves room for a crumb's focus ring, in where it stood
-        let ring = crate::design::focus::RING_W;
+        let ring = crate::design::focus::RING_REACH;
         let left = div().relative().min_w_0().m(px(-ring)).p(px(ring)).overflow_hidden().flex().items_center().child(self.folder_crumbs(folder, main < 640., cx));
         let icon_btn = crate::ui::header_icon;
         // Menu state at render: a popover's outside press clears it on mouse-down, before a click would fire.

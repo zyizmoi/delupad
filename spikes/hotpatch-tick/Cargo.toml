@@ -1,0 +1,22 @@
+[package]
+name = "hotpatch-tick"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Not part of the root workspace: a tiny binary that shows dx + subsecond patching on this Mac (native,
+# non-GUI) and in the browser (wasm32), using the same transport code as app/src/hot.rs.
+[workspace]
+
+[dependencies]
+subsecond = "=0.7.10"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+dioxus-devtools = { version = "=0.7.10", default-features = false }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+dioxus-devtools-types = "=0.7.10"
+dioxus-cli-config = "=0.7.10"
+serde_json = "1"
+wasm-bindgen = "=0.2.108"
+web-sys = { version = "=0.3.85", features = ["Window", "Document", "Element", "HtmlElement", "Location", "WebSocket", "MessageEvent"] }

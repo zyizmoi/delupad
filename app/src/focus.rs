@@ -32,7 +32,7 @@ const LINGER: Duration = Duration::from_millis(400);
 const FADE_IN: f32 = 0.15;
 const FADE_OUT: f32 = 0.15;
 /// The 「…」 menu's switch slides on (`design::Switch`, 150ms) before the window empties.
-const SLIDE: Duration = Duration::from_millis(150);
+const SLIDE: Duration = crate::design::motion::SHORT;
 
 /// What the window showed before, to put back on leaving.
 struct Saved { sidebar_open: bool, sidebar_auto_hidden: bool }

@@ -45,16 +45,20 @@ fn set_visible(on: bool, window: &mut Window) {
     if VISIBLE.with(|v| v.replace(on)) != on { window.refresh(); }
 }
 
-/// The focus ring (shadcn's `focus-visible:ring-[3px] focus-visible:ring-ring/50`): a 3pt `ring/50`
-/// band just outside a box with corners `r`, drawn as a hollow overlay so a control without a fill
-/// (ghost, link) shows a ring, not a blot (a spread shadow under a clear box fills it). Its parent
-/// must be positioned (`relative` or `absolute`).
+/// The focus ring (the mockups' `:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }`): a
+/// 2 px solid `--focus` band 2 px outside a box with corners `r`, drawn as a hollow overlay so a control without
+/// a fill (ghost, link) shows a ring, not a blot (a spread shadow under a clear box fills it). Its parent must
+/// be positioned (`relative` or `absolute`).
 pub fn ring(r: f32) -> Div {
-    let w = RING_W;
-    div().absolute().top(px(-w)).left(px(-w)).right(px(-w)).bottom(px(-w)).rounded(px(r + w)).border(px(w)).border_color(super::color::focus_ring())
+    let o = RING_W + RING_OFFSET;
+    div().absolute().top(px(-o)).left(px(-o)).right(px(-o)).bottom(px(-o)).rounded(px(r + o)).border(px(RING_W)).border_color(super::color::focus_ring())
 }
-/// The ring's width (`ring-[3px]`).
-pub const RING_W: f32 = 3.;
+/// The ring's width (`outline: 2px`).
+pub const RING_W: f32 = 2.;
+/// The gap between the box and the ring (`outline-offset: 2px`).
+pub const RING_OFFSET: f32 = 2.;
+/// How far the ring reaches past the box: room to leave where a clip would cut it.
+pub const RING_REACH: f32 = RING_W + RING_OFFSET;
 
 /// The focus handle of the control `id` (a tab stop), kept while it is drawn.
 pub fn handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {

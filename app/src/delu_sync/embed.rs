@@ -49,21 +49,31 @@ pub(crate) trait Fetch {
     fn get(&self, url: &str, max_bytes: u64) -> Result<Vec<u8>, String>;
 }
 
-/// The real network: `curl` as every download in the app runs it (HTTPS only).
-pub(crate) struct CurlFetch;
+/// The real network: the reqwest client of `delu-llm` (rustls), on a short-lived runtime of its
+/// own, run from a background thread. Redirects are followed over HTTPS only (the model host
+/// redirects to its CDN). No subprocess.
+pub(crate) struct HttpFetch;
 
-impl Fetch for CurlFetch {
+impl Fetch for HttpFetch {
     fn get(&self, url: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
-        let limit = max_bytes.to_string();
-        let out = crate::update::curl_command(false)
-            .args(["--max-time", "900", "--max-filesize", &limit, url])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .output()
-            .map_err(|e| format!("curl: {e}"))?;
-        if out.status.success() { Ok(out.stdout) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_owned()) }
+        use delu_ports::{HttpClient as _, HttpMethod, HttpRequest};
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+        let req = HttpRequest::new(HttpMethod::Get, url).timeout_ms(900_000);
+        let res = rt.block_on(delu_llm::NativeHttp::following_https_redirects().send(req)).map_err(|e| e.to_string())?;
+        check_response(res.status, res.body.len() as u64, max_bytes)?;
+        Ok(res.body)
     }
+}
+
+/// A download is kept only if the server said yes and it is no bigger than the pinned size.
+fn check_response(status: u16, len: u64, max_bytes: u64) -> Result<(), String> {
+    if !(200..300).contains(&status) {
+        return Err(format!("the server answered {status}"));
+    }
+    if len > max_bytes {
+        return Err(format!("the file is larger than expected ({len} bytes)"));
+    }
+    Ok(())
 }
 
 /// Lower-case hex SHA-256.
@@ -193,6 +203,13 @@ mod tests {
         let e = ensure(&dir, &[file_for(b"x")], &Down).unwrap_err();
         assert!(e.contains("offline"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_failed_or_oversized_response_is_refused() {
+        assert!(check_response(200, 10, 10).is_ok());
+        assert!(check_response(404, 0, 10).unwrap_err().contains("404"));
+        assert!(check_response(200, 11, 10).unwrap_err().contains("larger"));
     }
 
     #[test]
