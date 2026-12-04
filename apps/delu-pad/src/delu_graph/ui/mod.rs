@@ -149,6 +149,9 @@ pub(crate) struct UndoToast {
 pub(crate) struct Memo {
     /// Proposals and tensions in the library, for the top bar.
     counts: Option<(usize, usize)>,
+    /// The tensions of the library (`None`) or of one note: the one list the chip, the page, its strip and
+    /// the move keys all read.
+    tensions: Option<(Option<String>, Rc<Vec<delu_graph::Tension>>)>,
     /// Connections of a note, by relation.
     connections: Option<(
         String,
@@ -555,10 +558,30 @@ impl Workspace {
         if let Some(c) = self.gx.memo.borrow().counts {
             return c;
         }
-        let g = self.graph.read(cx);
-        let c = (g.proposals(None).len(), g.tensions(None).len());
+        let c = (
+            self.graph.read(cx).proposals(None).len(),
+            self.gx_tensions_of(None, cx).len(),
+        );
         self.gx.memo.borrow_mut().counts = Some(c);
         c
+    }
+
+    /// The tensions of the library (`None`) or of the note at `scope`, asked once per model change. The chip in
+    /// the top bar, the Tensions page, its strip and the arrow keys all read this one list, so they cannot
+    /// disagree about how many there are.
+    pub(crate) fn gx_tensions_of(
+        &self,
+        scope: Option<&str>,
+        cx: &gpui::App,
+    ) -> Rc<Vec<delu_graph::Tension>> {
+        if let Some((k, v)) = &self.gx.memo.borrow().tensions
+            && k.as_deref() == scope
+        {
+            return v.clone();
+        }
+        let v = Rc::new(self.graph.read(cx).tensions(scope));
+        self.gx.memo.borrow_mut().tensions = Some((scope.map(str::to_owned), v.clone()));
+        v
     }
 
     /// A note's connections by relation, asked once per model change.
@@ -639,7 +662,7 @@ impl Workspace {
             return true;
         }
         let n = if self.gx.mode == Mode::Tensions {
-            self.graph.read(cx).tensions(None).len()
+            self.gx_tensions_of(None, cx).len()
         } else {
             self.graph.read(cx).proposals(None).len()
         };

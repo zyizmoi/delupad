@@ -16,7 +16,7 @@ use delu_annot::{Annotation, NoteId};
 use delu_embed::Embedder;
 use delu_graph::{
     AreaConfig, BuildConfig, Decisions, Edge, EdgeId, EdgeType, EmbeddedNote, GraphData, NodeId,
-    NoteKey, NoteSource, NoteTexts, Origin, ParsedNote, PetGraphEngine,
+    NoteKey, NoteSource, NoteTexts, Origin, ParsedNote, PetGraphEngine, PlaceNote, Places,
     Progress as SimilarProgress, RelationEvent, SimilarityBuilder, Status, StemResolver, TextIndex,
     add_same_question_edges, add_tensions, content_hash, detect_areas, embed_notes, ingest,
 };
@@ -42,6 +42,8 @@ pub(crate) struct BuildSpec {
     pub(crate) embedder: Option<Arc<dyn Embedder>>,
     /// The decision log, folded.
     pub(crate) decisions: Decisions,
+    /// Where notes the decisions are about have been (so a rename or a move carries them).
+    pub(crate) places: Places,
     /// The reader's contradiction annotations, for tensions.
     pub(crate) annotations: Vec<Annotation>,
     /// Which note an annotation's note id is.
@@ -64,6 +66,8 @@ pub(crate) struct Built {
     pub(crate) embedded_fresh: usize,
     /// True if the vectors differ from `previous` and the cache is due a write.
     pub(crate) vectors_changed: bool,
+    /// Where the notes are now; the caller saves it when it differs from what it had.
+    pub(crate) places: Places,
 }
 
 /// What a step did.
@@ -104,6 +108,9 @@ pub(crate) struct BuildJob {
     index: Option<delu_graph::SimilarityIndex>,
     decisions: Decisions,
     areas: Option<delu_graph::Areas>,
+    /// Each note's path, `id` and text hash, to find the notes that moved.
+    seen: Vec<(String, Option<String>, u64)>,
+    places: Places,
 }
 
 /// The basis a proposal or dismissal was made from, for two content hashes, in either order.
@@ -225,6 +232,8 @@ impl BuildJob {
             index: None,
             decisions,
             areas: None,
+            seen: Vec::new(),
+            places: Places::default(),
         }
     }
 
@@ -262,11 +271,17 @@ impl BuildJob {
                             .source_folders
                             .iter()
                             .any(|f| key.path().is_within(f));
+                    let hash = content_hash(&text);
+                    self.seen.push((
+                        key.as_str().to_owned(),
+                        delu_md::frontmatter_get(&text, "id").filter(|i| !i.is_empty()),
+                        hash,
+                    ));
                     self.data.add_note(
                         key.clone(),
                         delu_md::title(&text, key.title_hint()),
                         delu_md::word_count(&text),
-                        content_hash(&text),
+                        hash,
                         is_source,
                     );
                 }
@@ -401,6 +416,33 @@ impl BuildJob {
                 now,
             );
         }
+        // Notes renamed or moved since the decisions were made are followed (by id, else by text), so a
+        // rename keeps every relation, confirmed, dismissed or proposed, and the reader's tensions.
+        let places = {
+            let notes: Vec<PlaceNote<'_>> = self
+                .seen
+                .iter()
+                .map(|(path, id, hash)| PlaceNote {
+                    path,
+                    id: id.as_deref(),
+                    hash: *hash,
+                })
+                .collect();
+            let mut involved: Vec<&str> = Vec::new();
+            for d in self.spec.decisions.iter() {
+                involved.extend([d.a.as_str(), d.b.as_str()]);
+                involved.extend(d.written.iter().map(|w| w.note.as_str()));
+            }
+            involved.extend(self.spec.annotation_keys.values().map(NoteKey::as_str));
+            self.spec.places.reconcile(&notes, involved)
+        };
+        self.spec.decisions = std::mem::take(&mut self.spec.decisions).follow(&places);
+        for k in self.spec.annotation_keys.values_mut() {
+            if let Ok(now) = NoteKey::new(places.resolve(k.as_str())) {
+                *k = now;
+            }
+        }
+        self.places = places;
         // Tensions come from the reader's contradiction annotations; only those notes' text is read.
         if !self.spec.annotations.is_empty() {
             let wanted: HashSet<&NoteKey> = self.spec.annotation_keys.values().collect();
@@ -478,6 +520,7 @@ impl BuildJob {
             embedded,
             embedded_fresh: self.fresh,
             vectors_changed,
+            places: std::mem::take(&mut self.places),
         }
     }
 }
@@ -839,6 +882,7 @@ pub(crate) mod tests {
             same_question: true,
             embedder,
             decisions: Decisions::default(),
+            places: Places::default(),
             annotations: Vec::new(),
             annotation_keys: HashMap::new(),
             previous: HashMap::new(),
@@ -1136,6 +1180,188 @@ pub(crate) mod tests {
                 .unwrap_or(0)
                 >= 1
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// QA 31: a note renamed (or moved) and renamed back kept its text, but its confirmed and dismissed
+    /// relations were keyed by the old path and were lost.
+    #[test]
+    fn delu_a_rename_and_a_move_carry_confirmed_and_dismissed_relations() {
+        use delu_graph::{Actor, RelationEvent, Wrote};
+        let dir = temp("rename");
+        std::fs::create_dir_all(dir.join("Essays")).unwrap();
+        let write = |p: &str, t: &str| std::fs::write(dir.join(p), t).unwrap();
+        write(
+            "Essays/Talent.md",
+            "---\nid: t1\n---\n# Talent\n\nTalent is a rumour. See [[Edwards]].\n",
+        );
+        write(
+            "Edwards.md",
+            "---\nid: e1\n---\n# Edwards\n\nDrawing can be learned.\n",
+        );
+        write(
+            "Other.md",
+            "# Other\n\nSomething else entirely about boats.\n",
+        );
+        let k = |p: &str| NoteKey::new(p).unwrap();
+        let sim = EdgeId::derive(EdgeType::SimilarTo, "Essays/Talent.md", "Other.md", "");
+        let sup = EdgeId::derive(EdgeType::Supports, "Essays/Talent.md", "Edwards.md", "");
+        let log = vec![
+            RelationEvent::Dismissed {
+                eid: "e1".into(),
+                edge: sim,
+                ty: EdgeType::SimilarTo,
+                a: k("Essays/Talent.md"),
+                b: k("Other.md"),
+                basis: String::new(),
+                by: Actor::User,
+                at: 1,
+            },
+            RelationEvent::Confirmed {
+                eid: "e2".into(),
+                edge: sup,
+                ty: EdgeType::Supports,
+                a: k("Essays/Talent.md"),
+                b: k("Edwards.md"),
+                wrote: Wrote {
+                    note: k("Essays/Talent.md"),
+                    key: "supports".into(),
+                    target: "Edwards".into(),
+                },
+                by: Actor::User,
+                at: 2,
+            },
+        ];
+        let build = |places: Places| {
+            let mut spec = spec_for(&dir, None);
+            spec.decisions = Decisions::fold(&log).follow(&places);
+            spec.places = places;
+            BuildJob::new(spec).run()
+        };
+        let statuses = |b: &Built, a: &str, c: &str| -> Vec<(EdgeType, Status)> {
+            let d = b.engine.data();
+            let (Some(x), Some(y)) = (d.note_id(&k(a)), d.note_id(&k(c))) else {
+                return vec![];
+            };
+            d.edges()
+                .iter()
+                .filter(|e| (e.from == x && e.to == y) || (e.from == y && e.to == x))
+                .map(|e| (e.ty, e.status))
+                .collect()
+        };
+        let first = build(Places::default());
+        assert!(
+            statuses(&first, "Essays/Talent.md", "Edwards.md")
+                .contains(&(EdgeType::Supports, Status::Confirmed))
+        );
+        // Renamed in the sidebar, and moved to another folder.
+        std::fs::rename(
+            dir.join("Essays/Talent.md"),
+            dir.join("Talent, a rumour.md"),
+        )
+        .unwrap();
+        let second = build(first.places.clone());
+        assert!(
+            statuses(&second, "Talent, a rumour.md", "Edwards.md")
+                .contains(&(EdgeType::Supports, Status::Confirmed)),
+            "the confirmed relation follows the note: {:?}",
+            statuses(&second, "Talent, a rumour.md", "Edwards.md")
+        );
+        // The links in the note's own text still count.
+        assert!(
+            statuses(&second, "Talent, a rumour.md", "Edwards.md")
+                .iter()
+                .any(|(t, _)| *t == EdgeType::LinksTo)
+        );
+        // Back again: every relation is where it was, and the decisions on disk were never rewritten.
+        std::fs::rename(
+            dir.join("Talent, a rumour.md"),
+            dir.join("Essays/Talent.md"),
+        )
+        .unwrap();
+        let third = build(second.places.clone());
+        assert_eq!(
+            statuses(&third, "Essays/Talent.md", "Edwards.md"),
+            statuses(&first, "Essays/Talent.md", "Edwards.md")
+        );
+        assert_eq!(third.engine.decisions().iter().count(), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// QA 31: the demo's areas laid out and packed: no two circles round an area's notes touch, so every ring can be
+    /// seen apart at fit. Skipped where there is no python3 to stage the demo library.
+    #[test]
+    fn delu_the_demo_areas_are_apart_after_layout() {
+        use delu_graph::{GraphEngine, Layout, LayoutConfig, LayoutInput};
+        let dir = temp("demo");
+        let py = std::process::Command::new("python3")
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../platforms/web/demo_library.py"
+            ))
+            .arg(&dir)
+            .arg("--native")
+            .output();
+        if !py.is_ok_and(|o| o.status.success()) {
+            return;
+        }
+        let b = BuildJob::new(spec_for(&dir, None)).run();
+        let d = b.engine.data();
+        let n = d.node_count();
+        let mut area_of: Vec<Option<u32>> = vec![None; n];
+        for (id, note) in d.note_nodes() {
+            area_of[id.index()] = b.engine.area_of(&note.key).map(|a| a.0);
+        }
+        let edges: Vec<(u32, u32, f32)> = d
+            .edges()
+            .iter()
+            .filter(|e| e.status.is_visible())
+            .map(|e| (e.from.index() as u32, e.to.index() as u32, e.weight.get()))
+            .collect();
+        let mut l = Layout::start(
+            &LayoutInput {
+                n,
+                edges: &edges,
+                area_of: &area_of,
+                saved: &[],
+                seed: 1,
+            },
+            LayoutConfig::default(),
+        );
+        l.run(3000);
+        l.pack();
+        let k = area_of
+            .iter()
+            .flatten()
+            .max()
+            .map_or(0, |m| *m as usize + 1);
+        assert!(k >= 4, "the demo has areas: {k}");
+        let circles: Vec<([f32; 2], f32)> = (0..k as u32)
+            .map(|a| {
+                let m: Vec<[f32; 2]> = (0..n)
+                    .filter(|i| area_of[*i] == Some(a))
+                    .map(|i| l.positions()[i])
+                    .collect();
+                let c = [
+                    m.iter().map(|p| p[0]).sum::<f32>() / m.len() as f32,
+                    m.iter().map(|p| p[1]).sum::<f32>() / m.len() as f32,
+                ];
+                let r = m
+                    .iter()
+                    .map(|p| (p[0] - c[0]).hypot(p[1] - c[1]))
+                    .fold(0., f32::max);
+                (c, r)
+            })
+            .collect();
+        for a in 0..k {
+            for c in a + 1..k {
+                let gap = (circles[a].0[0] - circles[c].0[0])
+                    .hypot(circles[a].0[1] - circles[c].0[1])
+                    - circles[a].1
+                    - circles[c].1;
+                assert!(gap > 0., "areas {a} and {c} touch (gap {gap})");
+            }
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 }
