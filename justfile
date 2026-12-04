@@ -47,7 +47,7 @@ apk *args:
 
 # Dev proxy for live AI in the web build, on 127.0.0.1:8830 (scripts/dev-proxy; reads the delu-pad-dev keychain key). Flags pass through: 'just proxy --allow-port 8791'.
 proxy *args:
-    env "$@" scripts/dev-proxy
+    scripts/dev-proxy "$@"
 
 # Dev proxy plus the quick web build together, page URL printed with ?debug&ai=proxy (scripts/web-ai.sh; PORT, PROXY_PORT). Stops the proxy on exit.
 web-ai *args:
