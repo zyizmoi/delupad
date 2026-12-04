@@ -670,7 +670,10 @@ impl Workspace {
             div()
                 .absolute()
                 .inset_0()
-                .child(
+                // the scrim fades in while the drawer slides in from the left edge by its own width
+                // (design/motion.md, "Shell")
+                .child(crate::design::motion::arrive(
+                    "drawer-scrim-arrive",
                     div()
                         .id("drawer-scrim")
                         .absolute()
@@ -680,8 +683,9 @@ impl Workspace {
                             w.mobile.drawer = false;
                             cx.notify()
                         })),
-                )
-                .child(
+                ).over(crate::design::motion::SHORT))
+                .child(crate::design::motion::arrive(
+                    "drawer-arrive",
                     div()
                         .absolute()
                         .left_0()
@@ -690,7 +694,7 @@ impl Workspace {
                         .occlude()
                         .shadow(crate::design::shadow::popover())
                         .child(side),
-                )
+                ).travel(crate::design::motion::Travel::OwnWidthLeft))
                 .into_any_element(),
         )
     }
