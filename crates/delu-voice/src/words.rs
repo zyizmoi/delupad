@@ -12,7 +12,11 @@ const STOP: &[&str] = &[
     "a", "an", "the", "and", "or", "of", "as", "is", "are", "was", "were", "be", "in", "on", "for",
     "to", "with", "not", "it", "its", "this", "that", "i", "we", "you", "so", "but", "if", "then",
     "just", "like", "really", "think", "about", "at", "by", "from", "have", "has", "had", "do",
-    "my", "me", "um", "uh", "yeah", "also", "very",
+    "my", "me", "um", "uh", "yeah", "also", "very", "more", "need", "needs", "want", "thing",
+    "things", "remember", "look", "some", "can", "will", "would", "should", "could", "what",
+    "when", "where", "who", "how", "why", "there", "they", "them", "than", "other", "into", "out",
+    "up", "all", "any", "much", "many", "been", "get", "got", "going", "know", "let", "maybe",
+    "only", "over", "same", "way", "well", "one", "now",
 ];
 
 /// Lower-case words of `text`: letters, digits and inner apostrophes.
