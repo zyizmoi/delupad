@@ -21,12 +21,13 @@ use gpui::{
 };
 
 use crate::app::Workspace;
-pub(crate) use region::{Sidebar, StatusBar, TopBar};
+pub(crate) use region::{Sidebar, StatusBar, TopBar, TouchSidebar};
 
 /// The region views of a window, made when first drawn.
 #[derive(Default)]
 pub(crate) struct Views {
     sidebar: Option<Entity<Sidebar>>,
+    touch_sidebar: Option<Entity<TouchSidebar>>,
     top_bar: Option<Entity<TopBar>>,
     status_bar: Option<Entity<StatusBar>>,
 }
@@ -39,6 +40,20 @@ impl Workspace {
             .shell_views
             .sidebar
             .get_or_insert_with(|| cx.new(|cx| Sidebar::new(&ws, sidebar_build, cx)))
+            .clone();
+        AnyView::from(v)
+            .cached(StyleRefinement::default().w(px(width)).h_full().flex_none())
+            .into_any_element()
+    }
+
+    /// The touch-density sidebar (Expanded layout) as a cached view: its rows were built and measured on every
+    /// draw, 0.4 ms of a Graph pan step.
+    pub(crate) fn cached_touch_sidebar(&mut self, width: f32, cx: &mut Context<Self>) -> AnyElement {
+        let ws = cx.entity();
+        let v = self
+            .shell_views
+            .touch_sidebar
+            .get_or_insert_with(|| cx.new(|cx| TouchSidebar::new(&ws, touch_sidebar_build, cx)))
             .clone();
         AnyView::from(v)
             .cached(StyleRefinement::default().w(px(width)).h_full().flex_none())
@@ -88,6 +103,17 @@ impl Workspace {
             )
             .into_any_element()
     }
+}
+
+/// The width the Expanded layout pins the touch sidebar at.
+pub(crate) const TOUCH_SIDEBAR_W: f32 = 280.;
+
+fn touch_sidebar_build(
+    w: &mut Workspace,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) -> AnyElement {
+    w.render_touch_sidebar(TOUCH_SIDEBAR_W, window, cx)
 }
 
 fn sidebar_build(

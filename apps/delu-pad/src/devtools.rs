@@ -55,6 +55,13 @@ fn fps() -> f64 {
         .unwrap_or(30.)
 }
 
+/// `FDL_BASELINE`: the perf work of batch 5 (the cached touch sidebar, the lighter frames while the Graph moves) is
+/// switched off, to measure the same build against what it replaced.
+pub fn baseline() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("FDL_BASELINE").is_some())
+}
+
 /// A script drives this run: other apps, dialogs and the updater stay out of it.
 pub fn scripted() -> bool {
     std::env::var_os("FDL_SCRIPT").is_some() || crate::selftest::active()
@@ -544,6 +551,11 @@ pub fn start(window: &mut Window, cx: &mut App) {
                 let (n, step) = rest.trim().split_once(' ').unwrap_or((rest.trim(), "noop"));
                 let (scmd, srest) = step.split_once(' ').unwrap_or((step, ""));
                 let mut samples = vec![];
+                // `FDL_SUBMIT`: also encode the drawn scene for Metal and run it on the GPU (`render_to_image`, which waits
+                // for the pixels and reads them back, so a floor of a few ms is the readback): same build, same scene,
+                // compare runs.
+                let submit_on = std::env::var_os("FDL_SUBMIT").is_some();
+                let mut submits: Vec<f64> = vec![];
                 // Renders and reuses over every step and frame of this bench (render_counts.rs).
                 let counts0 = gpui::render_counts::snapshot();
                 for _ in 0..n.parse().unwrap_or(20) {
@@ -562,7 +574,13 @@ pub fn start(window: &mut Window, cx: &mut App) {
                         window.draw(cx).clear(cx);
                         let render = RENDER_NS.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6;
                         let root = ROOT_NS.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6;
-                        samples.push(((t1 - t0).as_secs_f64() * 1e3, t1.elapsed().as_secs_f64() * 1e3, render, root));
+                        let frame_ms = t1.elapsed().as_secs_f64() * 1e3;
+                        if submit_on {
+                            let t2 = Instant::now();
+                            let _ = window.render_to_image();
+                            submits.push(t2.elapsed().as_secs_f64() * 1e3);
+                        }
+                        samples.push(((t1 - t0).as_secs_f64() * 1e3, frame_ms, render, root));
                     });
                     cx.background_executor().timer(Duration::from_millis(10)).await;
                 }
@@ -573,11 +591,18 @@ pub fn start(window: &mut Window, cx: &mut App) {
                     let at = |q: f64| v.get(((v.len() as f64 - 1.) * q).round() as usize).copied().unwrap_or(0.);
                     format!("p50 {:.2} p95 {:.2} max {:.2}", at(0.5), at(0.95), at(1.))
                 };
+                let submit_text = if submits.is_empty() {
+                    String::new()
+                } else {
+                    submits.sort_by(f64::total_cmp);
+                    let at = |q: f64| submits[((submits.len() as f64 - 1.) * q).round() as usize];
+                    format!(" submit [p50 {:.2} p95 {:.2} max {:.2}]", at(0.5), at(0.95), at(1.))
+                };
                 let mean = samples.iter().map(|s| s.1).sum::<f64>() / samples.len().max(1) as f64;
                 let drops = samples.iter().filter(|s| s.1 > 1000. / 60.).count();
                 let drops120 = samples.iter().filter(|s| s.1 > 1000. / 120.).count();
                 eprintln!(
-                    "bench {step:?} x{}: frame mean {mean:.2} drops {drops} over 8.3 {drops120}: step [{}] frame [{}] editor render [{}] root render [{}] ms renders {} reused {} draws {}",
+                    "bench {step:?} x{}: frame mean {mean:.2} drops {drops} over 8.3 {drops120}: step [{}] frame [{}] editor render [{}] root render [{}] ms renders {} reused {} draws {}{submit_text}",
                     samples.len(),
                     stat(|s| s.0),
                     stat(|s| s.1),

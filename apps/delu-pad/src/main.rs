@@ -58,6 +58,9 @@ mod devtools {
         None
     }
     pub fn frame_begin() {}
+    pub fn baseline() -> bool {
+        false
+    }
     pub fn root_timer() -> Option<()> {
         None
     }
