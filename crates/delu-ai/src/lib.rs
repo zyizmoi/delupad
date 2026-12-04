@@ -59,7 +59,7 @@ pub use engine::{EngineError, EnvState, Mode, ReaderEngine, ReaderSettings, RunP
 pub use feedback::{Feedback, FeedbackAction, KindCounts, MUTE_DURATION_MS};
 pub use gate::{
     Gate, GateDecision, GateInput, GateReason, HeuristicGate, RemoteSignals, allowed_kinds,
-    automatic_kinds, content_hash,
+    automatic_kinds, content_hash, with_related_contradiction,
 };
 pub use ids::{BlockId, ByteRange, NoteId};
 pub use jev::{DecisionUsage, JevGate, RemoteOutcome};

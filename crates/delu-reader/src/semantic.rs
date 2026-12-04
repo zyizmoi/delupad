@@ -117,6 +117,21 @@ impl SemanticIndex {
         }
     }
 
+    /// The cosine similarity of the closest block of another note to `text`; 0 when there is none.
+    pub(crate) fn strongest<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        own: &VaultPath,
+        text: &str,
+    ) -> f32 {
+        self.sync(ws);
+        let q = self.embedder.embed(text);
+        self.index
+            .search_by(&q, 1, |e| &e.path != own)
+            .first()
+            .map_or(0.0, |h| h.score)
+    }
+
     /// The best `limit` blocks of other notes closest in meaning to any block of `review`.
     ///
     /// Best score first; ties break by note id then block id, so the result is deterministic.

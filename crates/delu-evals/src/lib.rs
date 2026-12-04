@@ -66,5 +66,5 @@ pub use report::{
     AppSection, CallStats, DatasetInfo, GatePass, GateStats, Headline, KindRow, Report, Spread,
     UsageTotals, VerdictRow,
 };
-pub use runner::{Budget, Run, RunConfig, run, run_budgeted, run_with};
+pub use runner::{Budget, Run, RunConfig, run, run_budgeted, run_with, run_with_related};
 pub use score::{AnnotationVerdict, CaseScore, KindCounts, Outcome, score_case};
