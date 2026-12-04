@@ -1,14 +1,20 @@
 # The CI, run with Dagu (see cicd/README.md).
-#   export DAGU_HOME="$PWD/cicd/.dagu"; dagu start cicd/ci.yaml
+#   scripts/ci-local.sh   (or scripts/dagu.sh start cicd/ci.yaml)
 # Steps run in the repository root (working_dir below) unless a step sets its own.
 # Each step runs under bash -eo pipefail.
 # The gates are `cargo xtask <command>` (xtask/), not shell scripts; xtask itself is built by the first step that calls it.
 description: The CI. The gates (fmt, clippy) run first, so the slow builds start only after they pass.
+# Logs (cicd/README.md, "Logs"): stdout and stderr of each step in one interleaved log, kept 14 days.
+log_output: merged
+hist_retention_days: 14
 working_dir: ..
 shell: /bin/bash -eo pipefail
-# Plain text keeps the step logs free of colour codes.
+# Plain text, no cargo progress bar and no buffered Python: the step logs stream live and read well in the web viewer.
 env:
   - CARGO_TERM_COLOR=never
+  - CARGO_TERM_PROGRESS_WHEN=never
+  - NO_COLOR=1
+  - PYTHONUNBUFFERED=1
   - PATH=${HOME}/.cargo/bin:${PATH}
 
 # A step starts once every step in its depends has succeeded; steps without a
@@ -84,7 +90,7 @@ steps:
     description: tokens, cache hit rate and cost per run against evals/results/token-baseline.json (scripts/token-report.py)
     depends: evals
     run: |
-      cargo run -q -p delu-evals -- --usage-out evals-token-runs.jsonl --price-as claude-haiku-5-5 --out evals-report.json > /dev/null
+      cargo run -q -p delu-evals -- --usage-out evals-token-runs.jsonl --price-as claude-haiku-5-5 --out evals-report.json
       python3 scripts/token-report.py evals-token-runs.jsonl --baseline evals/results/token-baseline.json --out evals-token-report.json
 
   # The release web build (web profile, wasm-opt -Oz) checked against the download budgets. Slow: it is the
@@ -145,4 +151,4 @@ steps:
 
 handler_on:
   failure:
-    run: 'echo "ci: a step failed. Run: dagu status ci   (it prints each failing step and its log path)"'
+    run: 'echo "ci: a step failed. Run: scripts/dagu.sh status ci   (it prints each failing step and its log path)"'

@@ -1,17 +1,23 @@
 # Prepare a release: compute the version, run every gate, collect the budgets, draft the notes, and make the
 # release commit. Publishes nothing: no tag, no push, no upload. docs/spec/VERSIONING.md, section 9.1.
-#   export DAGU_HOME="$PWD/cicd/.dagu"
-#   dagu start cicd/release-prepare.yaml                        # VERSION from git-cliff's bumped version
-#   dagu start cicd/release-prepare.yaml -- VERSION=0.1.0       # or name it
-#   dagu start cicd/release-prepare.yaml -- VERSION=0.1.0 "BUDGET_ARGS=--apk target/android/delu-pad-debug.apk --set idle_mem_mb=148.9"
+#   scripts/dagu.sh start cicd/release-prepare.yaml                        # VERSION from git-cliff's bumped version
+#   scripts/dagu.sh start cicd/release-prepare.yaml -- VERSION=0.1.0       # or name it
+#   scripts/dagu.sh start cicd/release-prepare.yaml -- VERSION=0.1.0 "BUDGET_ARGS=--apk target/android/delu-pad-debug.apk --set idle_mem_mb=148.9"
 # It stops at review-gate until a person has edited docs/releases/<version>.md and removed its DRAFT line.
 # Edit the file, then run it again: edits under docs/releases/ are allowed, and an existing notes file is kept.
 # Then run cicd/release-publish.yaml. Not run yet with Dagu: the params and output keys follow Dagu's docs,
 # so validate them on first use.
 description: Compute the version, run every gate, collect budgets, draft notes, make the release commit. Publishes nothing.
+# Logs (cicd/README.md, "Logs"): stdout and stderr of each step in one interleaved log, kept 14 days.
+log_output: merged
+hist_retention_days: 14
 working_dir: ..
 shell: /bin/bash -eo pipefail
 env:
+  - CARGO_TERM_COLOR=never
+  - CARGO_TERM_PROGRESS_WHEN=never
+  - NO_COLOR=1
+  - PYTHONUNBUFFERED=1
   - PATH=${HOME}/.cargo/bin:${PATH}
 params:
   - VERSION=                # X.Y.Z or X.Y.Z-beta.N; empty: the version git-cliff computes from the commits
@@ -31,25 +37,27 @@ steps:
     output: NEXT
     run: |
       v="${VERSION:-$(git-cliff --bumped-version | sed 's/^v//')}"
-      scripts/version.sh android-code "$v" > /dev/null   # refuses a version a release cannot take
+      scripts/version.sh android-code "$v" >&2   # refuses a version a release cannot take; to the log, not into NEXT
       echo "$v"
 
+  # Sub-DAGs, not scripts: each shows as a child run in the dashboard (scripts/dagu.sh sets DAGU_DAGS_DIR so "ci"
+  # and "release-web" are this checkout's cicd/*.yaml).
   - name: gates
-    description: fmt, clippy, tests, wasm32, evals and the app gates (scripts/ci-local.sh)
+    description: fmt, clippy, tests, wasm32, evals and the app gates (cicd/ci.yaml as a child run)
     depends: version
     timeout_sec: 7200
-    run: 'scripts/ci-local.sh'
+    call: ci
 
   - name: web
     description: release web build and its size report (cicd/release-web.yaml)
     depends: gates
     timeout_sec: 5400
-    run: 'DAGU_HOME="$PWD/cicd/.dagu" dagu start cicd/release-web.yaml'
+    call: release-web
 
   - name: budgets
     description: docs/releases/budgets/<version>.json; what a script can measure, plus what a person recorded
     depends: web
-    run: 'scripts/release-budgets.sh "${NEXT}" ${BUDGET_ARGS} > /dev/null'
+    run: 'scripts/release-budgets.sh "${NEXT}" ${BUDGET_ARGS}'
 
   - name: notes
     description: CHANGELOG.md and a draft of docs/releases/<version>.md (kept if it exists)
@@ -71,8 +79,8 @@ steps:
       git add -u
       git add docs/releases CHANGELOG.md
       git commit -m "chore(release): v${NEXT}"
-      echo "release commit made. Read it, then: dagu start cicd/release-publish.yaml -- VERSION=${NEXT}"
+      echo "release commit made. Read it, then: scripts/dagu.sh start cicd/release-publish.yaml -- VERSION=${NEXT}"
 
 handler_on:
   failure:
-    run: 'echo "release-prepare: a step failed. Run: dagu status release-prepare   (it prints each failing step and its log path)"'
+    run: 'echo "release-prepare: a step failed. Run: scripts/dagu.sh status release-prepare   (it prints each failing step and its log path)"'

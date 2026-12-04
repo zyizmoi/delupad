@@ -143,6 +143,10 @@ def run(args, scene, work, helper, usage):
             if p.poll() is None:
                 p.terminate()
                 p.wait(timeout=10)
+            # The app's own output went to a temp file; put it in the step log (stderr) so nothing hides there.
+            log.flush()
+            tail = (work / 'app.log').read_text(errors='replace')[-2000:]
+            print(f'--- app log, {scene}, tail ---\n{tail}', file=sys.stderr, flush=True)
 
 
 def main():
