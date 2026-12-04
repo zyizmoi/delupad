@@ -96,7 +96,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 
 **How to measure.**
 
-- Idle CPU and hidden-window CPU: `cicd/perf.yaml`, which runs `app/tools/perf/idle_probe.py` (macOS only) and writes `perf-results/<run>/report.json` plus a diff against the last run. A GitHub Actions job on a Mac runner is not set up; the gate is the local DAG.
+- Idle CPU and hidden-window CPU: `cicd/perf.yaml`, which runs `app/tools/perf/idle_probe.py` (macOS only) and writes `perf-results/<run>/report.json` plus a diff against the last run. There is no hosted Mac runner; the gate is the local DAG.
 - Wake-ups: macOS `sample` or Instruments (Energy Log, Timer Profiler) for 60 s at idle. Manual. Proposed: a scripted check that counts wake-ups per second.
 - Polling cost: the `add_folder_bench` example, as in `idle-497.md`. Manual.
 - Battery drain: 30 min idle with a note open, reading the system's battery or `pmset` data. Not yet recorded. Web and Android: not yet measured.

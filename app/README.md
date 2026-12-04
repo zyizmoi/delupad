@@ -20,7 +20,7 @@ You need the Rust toolchain. `rust-toolchain.toml` pins 1.100.1, and rustup inst
 
 - macOS: the Xcode Command Line Tools, and the Metal toolchain once: `xcodebuild -downloadComponent MetalToolchain`.
 - Windows: Visual Studio 2022 C++ Build Tools and the Windows SDK.
-- Linux: the packages CI installs: `libxkbcommon-dev libxkbcommon-x11-dev libfontconfig1-dev libfreetype6-dev libwayland-dev libx11-xcb-dev libvulkan-dev libssl-dev`.
+- Linux: the Debian or Ubuntu packages the build needs (`scripts/linux-deps.sh` installs them, and more): `libxkbcommon-dev libxkbcommon-x11-dev libfontconfig1-dev libfreetype6-dev libwayland-dev libx11-xcb-dev libvulkan-dev libssl-dev`.
 
 ```sh
 cd app
