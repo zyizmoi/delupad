@@ -1,7 +1,6 @@
 # Launch, open and input timing (any build)
 
-Measures shipped (release) builds of every version the same way, without devtools: a small library, `qperf.dylib`, is injected into the app with `DYLD_INSERT_LIBRARIES` and timestamps what the app does from inside. Results and the method behind the numbers: [docs/performance/baseline-0.1.14-0.2.1.md](../../../docs/performance/baseline-0.1.14-0.2.1.md).
-
+Measures shipped (release) builds of every version the same way, without devtools: a small library, `qperf.dylib`, is injected into the app with `DYLD_INSERT_LIBRARIES` and timestamps what the app does from inside.
 | File | What it does |
 |---|---|
 | `qperf.m` | The injected library. Logs, in ms since the process's exec (the kernel's start time): the first window ordered in, every frame handed to the GPU, when the GPU finished it, the display link's target time for it and Metal's `presentedTime` when it gives one. Optionally reads each frame back (downscaled 4×) and sends scroll or key events to the window at set times. |
