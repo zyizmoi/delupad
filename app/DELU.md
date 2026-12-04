@@ -109,6 +109,14 @@ Platform pieces, not the responsive shell (phase two). `Env` (global, refreshed 
 
 `window.__delu`: `state()` (JSON: note, status, notes with id/kind/state/quote/thread/rect, undo, fewer), `checkMe()`, `open(title)`, `act(id, action, body?)` with action one of `accept`, `dismiss`, `pin`, `undo`, `select`, `reply` (body is the reply), `fewer`, `keep`, `focus` (body `on` or `off`).
 
+### Provider, gates and wake-up
+
+- `delu_reader/provider.rs` builds the `LlmClient` from settings; `new_client` is the one place that picks the real implementation. Mock is the default.
+- `?debug` in the web URL (or `reader.dev` in the desktop settings file) shows a "Local fake server (dev)" provider. Run `scripts/fake-llm-server.py` (port 8819); it answers Anthropic and OpenAI-compatible requests with canned notes and usage.
+- Automatic runs are gated in `reader_evaluate` (focus, power, daily cap, 90 s gap, 12 per hour). There is no poll: the glue schedules one wake-up from `ReaderSession::next_wake`. Check me bypasses the gates.
+- ChatGPT sign-in (desktop): Settings > Second reader > ChatGPT runs `delu_reader/chatgpt.rs` (PKCE over `LoopbackRedirect`, system browser, tokens in the secret store under `chatgpt/tokens`, account shown from the token's email claim, Sign out deletes them). Tests use a fake authorize/token server; a real sign-in is never run. Running the reader on the plan is not wired yet (the provider is refused as "not built yet").
+- `__delu.state()` also returns `held`, `spend`, `provider`, `mock` and `refusal`.
+
 ## Sync, watcher and earlier-note search (native)
 
 `src/delu_sync/` (see docs/sync-protocol.md, docs/embeddings.md). Pure parts (`model`, `prefs`) build for the web; `engine`, `scan`, `watch`, `embed`, `native`, `ui` are native only, and `stub` gives the web its entry points (Settings shows "Not available in the browser").

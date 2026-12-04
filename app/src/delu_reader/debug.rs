@@ -91,4 +91,6 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
     set("own", own.as_ref().clone());
     own.forget();
     let _ = js_sys::Reflect::set(&win, &"__delu".into(), &obj);
+    // Focus, blur, visibility and charging events feed the reader's gates.
+    super::env::install_web(|| { with_ws(|w, cx| w.reader_env_changed(cx)); });
 }
