@@ -183,7 +183,7 @@ On open, the graph is at "fit": the whole library in view with 72 px margins, th
 | State | What shows |
 |---|---|
 | **Earlier-note search off** | The graph works from links, tags and citations only. A one-line notice above the canvas, `--paper-2` strip: "Similar notes and same questions need earlier-note search (30 MB, on this device)." Button "Turn on". Dismiss stores the choice |
-| **Empty** (0 or 1 note) | Centred, max 360 wide: the spectacles icon, "Nothing to draw yet", no sample text (none of it would be the user's), sans line "Write a few notes and link them with [[. The graph fills in as you go." The relation chips show as unavailable and carry no key hints |
+| **Empty** (0 or 1 note) | Centred, max 360 wide: the Delu mark icon, "Nothing to draw yet", no sample text (none of it would be the user's), sans line "Write a few notes and link them with [[. The graph fills in as you go." The relation chips show as unavailable and carry no key hints |
 | **Indexing** | The graph draws what it has (links are instant). The status strip reads "Reading notes for meaning · 640 of 2,014" in mono. No spinner, no progress animation; the number changes at most once a second. The Similar and Same question chips show as unavailable (outlined, faded) until the pass ends. Nodes whose meaning isn't known yet have no similar edges. Area labels appear when clustering finishes, all at once, with the 160 ms fade from design-notes §6 |
 | **Layout settling** | Only on the first open after a large change. Nodes move for at most 1.5 s, then stop. Reduced motion: no movement; the final layout appears at once |
 | **On battery** | No re-layout. New notes appear at the centre of their neighbours. Status strip adds "layout paused on battery · Tidy" (Tidy runs it once) |
@@ -311,7 +311,7 @@ After a pass over the library there can be many proposals, so they have a view o
 
 - A view row replaces the chip row: "Show: All notes · Only this note", "Relation: All ▾", and the move keys.
 - Grouped by relation: "Backs up · Expands on", "Pulls against", "Same question". Under a Pulls against group, the mono "on:" keywords as in §6.12.
-- One card per proposal: two wells side by side (stacked on the phone) with the serif quotes, the note titles and dates in mono and "open" links; between them an arrow for a directed relation or the not-equal glyph in `--ink-3` for Pulls against. Below: the check line "both passages found word for word · left backs up right" (mono, check icon), then the reader's one-line reason in sans with the spectacles icon and "Delu · shown here only" in mono.
+- One card per proposal: two wells side by side (stacked on the phone) with the serif quotes, the note titles and dates in mono and "open" links; between them an arrow for a directed relation or the not-equal glyph in `--ink-3` for Pulls against. Below: the check line "both passages found word for word · left backs up right" (mono, check icon), then the reader's one-line reason in sans with the Delu mark icon and "Delu · shown here only" in mono.
 - **Left and right.** For Backs up and Expands on the left note is the one that backs up or expands on the right one, and the left note gets the key. Pulls against and Same question have no direction; the more recently edited note sits left and gets the key.
 - Actions on the focused card: Confirm (A), Not related (D), Open both side by side (Enter), and in mono what Confirm will do: "adds `supports:` to the left note's frontmatter".
 - Status strip: "3 proposed", "relation checks: 2 of 6 this hour", "$0.03 of $1.00 today, shared with Delu", and the keys at the right.
@@ -326,7 +326,7 @@ After a pass over the library there can be many proposals, so they have a view o
 2. **The other note's title** (Bricolage 650, 13.5).
 3. **Two quotes** in serif, "This note" and "Theirs" in mono above them, up to 3 lines each.
 4. **Check line**, mono 11 with a check icon: "both passages found word for word". It is always there, because a proposal whose quotes are not found is dropped before it is shown (§11.2).
-5. **The reader's reason**, one line in sans 13 `--ink-2` with the spectacles icon, above a hairline: a question or an observation in Delu's margin voice ("Both call a rule a hidden tax. Is this essay the evidence that note leans on?"). Under it, mono: "Delu · shown here only". It has no copy-to-note or insert action.
+5. **The reader's reason**, one line in sans 13 `--ink-2` with the Delu mark icon, above a hairline: a question or an observation in Delu's margin voice ("Both call a rule a hidden tax. Is this essay the evidence that note leans on?"). Under it, mono: "Delu · shown here only". It has no copy-to-note or insert action.
 6. **Actions**: Confirm (primary, A), Not related (D), Open (Enter).
 7. **What Confirm will do**, mono 11: "Confirm adds `supports:` to this note's frontmatter" (or names the other note when that is where the key goes).
 

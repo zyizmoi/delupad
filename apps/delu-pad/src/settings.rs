@@ -702,7 +702,7 @@ impl Page {
         match self {
             Page::General => "view-settings",
             Page::Editor => "pen-line",
-            Page::Reader => "glasses",
+            Page::Reader => "delu-mark",
             Page::Graph => "graph",
             Page::Voice => "dl-mic",
             Page::Appearance => "palette",
