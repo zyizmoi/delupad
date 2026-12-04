@@ -4,6 +4,9 @@
 package app.delu.pad;
 
 import android.content.Intent;
+import android.os.Bundle;
+
+import androidx.core.view.WindowCompat;
 
 import com.google.androidgamesdk.GameActivity;
 
@@ -12,6 +15,14 @@ import dev.zed.gpui.NativeBridge;
 public class MainActivity extends GameActivity {
     static {
         System.loadLibrary("delu_pad");
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        // GameActivity draws edge to edge; this build has no inset handling yet, so keep the
+        // surface inside the system bars (status bar on top, gesture bar below).
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), true);
     }
 
     @Override
