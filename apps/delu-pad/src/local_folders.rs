@@ -467,10 +467,13 @@ impl Workspace {
         let mut menu = crate::design::Popover::new("top-row-menu")
             .menu()
             .w(px(crate::design::menu_w::SM))
-            .on_mouse_down_out(cx.listener(|w, _, _, cx| {
-                w.row_menu = None;
-                cx.notify();
-            }))
+            .dismiss(
+                &[m.from.as_deref().and_then(|k| self.trigger_bounds(k))],
+                crate::docmenu::on_ws(cx, |w, cx| {
+                    w.row_menu = None;
+                    cx.notify();
+                }),
+            )
             .keyboard(crate::docmenu::on_ws(cx, |w, cx| {
                 w.row_menu = None;
                 cx.notify();

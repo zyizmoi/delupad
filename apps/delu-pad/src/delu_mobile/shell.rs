@@ -13,6 +13,7 @@ use super::bottom_bar::{BottomBarActions, phone_bottom_bar};
 use crate::app::{View, Workspace};
 use crate::delu_theme::{self as delu, Token};
 use crate::store::Entry;
+use crate::theme::Theme;
 use crate::ui::{TitleBarExt as _, icon};
 
 fn c(t: Token) -> gpui::Hsla {
@@ -131,6 +132,8 @@ impl Workspace {
         let _ = menu_id;
         let two = sub.is_some();
         let probe = crate::devtools::row_probe(label.clone());
+        // a mouse or trackpad still lights the row under it (the touch layout is the width's, not the pointer's)
+        let hover = super::env(cx).input.hover();
         div()
             .relative()
             .id(gpui::SharedString::from(format!("tr-{key}-{id}")))
@@ -154,6 +157,9 @@ impl Workspace {
             })
             .when(active, |d| {
                 d.bg(c(Token::Paper3)).font_weight(FontWeight(650.))
+            })
+            .when(hover && !active, |d| {
+                d.hover(|s| s.bg(Theme::sidebar_hover()))
             })
             .children(probe)
             .children(lead)
@@ -918,11 +924,24 @@ impl Workspace {
                                 .absolute()
                                 .inset_0(),
                             )
-                            .on_click(cx.listener(move |w, _, _, cx| {
-                                w.doc_menu = !doc_open;
-                                w.doc_sub = None;
-                                cx.notify();
-                            })),
+                            // opens on the press, as the desktop's does; the menu's outside-press
+                            // dismissal leaves a press on this button to it (`Popover::dismiss`)
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |w, _, _, cx| {
+                                    cx.stop_propagation();
+                                    w.doc_menu = !doc_open;
+                                    w.doc_sub = None;
+                                    cx.notify();
+                                }),
+                            )
+                            .on_click(crate::design::focus::keyboard_click(cx.listener(
+                                move |w, _, _, cx| {
+                                    w.doc_menu = !doc_open;
+                                    w.doc_sub = None;
+                                    cx.notify();
+                                },
+                            ))),
                     ),
             )
     }

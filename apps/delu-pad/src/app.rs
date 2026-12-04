@@ -694,6 +694,8 @@ pub struct Workspace {
     pub more_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     /// Header "…" menu and its open submenu.
     pub doc_menu: bool,
+    /// The "…" menu was just shut: when the focus falls off, the caret goes back to the note.
+    pub(crate) doc_menu_refocus: bool,
     pub doc_sub: Option<DocSub>,
     /// 窗口保持在最前 (the "…" menu): this window floats above other apps'; not remembered.
     pub on_top: bool,
@@ -997,7 +999,12 @@ impl Workspace {
             // What had the keys is gone (a menu closed under them): back to whoever had them before it,
             // else the nearest thing around it, else the window's own keys (`sidebar_keys`).
             cx.on_focus_lost(window, |this, window, cx| {
-                if !crate::design::focus::restore(window, cx) {
+                // the "…" menu shut (Esc, a click outside, an item run): the caret is the note's again
+                let to_note = std::mem::take(&mut this.doc_menu_refocus) && this.view == View::Doc;
+                if to_note && let Some(e) = &this.editor {
+                    let h = e.read(cx).focus.clone();
+                    window.focus(&h, cx);
+                } else if !crate::design::focus::restore(window, cx) {
                     let f = window
                         .focus_lost_restore_target(cx)
                         .unwrap_or_else(|| this.focus.clone());
@@ -1316,6 +1323,7 @@ impl Workspace {
             nav_bounds: Default::default(),
             more_bounds: Default::default(),
             doc_menu: false,
+            doc_menu_refocus: false,
             on_top: false,
             focus_mode: Default::default(),
             doc_sub: None,
@@ -4507,6 +4515,7 @@ impl Workspace {
                         w.close_history(cx);
                     }
                     w.mode_menu = false;
+                    w.doc_menu_refocus |= w.doc_menu;
                     w.doc_menu = false;
                     w.doc_sub = None;
                     cx.stop_propagation();
@@ -4554,6 +4563,7 @@ impl Workspace {
                     }
                     if w.doc_menu || w.mode_menu {
                         w.mode_menu = false;
+                        w.doc_menu_refocus |= w.doc_menu;
                         w.doc_menu = false;
                         w.doc_sub = None;
                         cx.stop_propagation();

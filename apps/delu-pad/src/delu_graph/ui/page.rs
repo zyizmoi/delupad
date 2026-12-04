@@ -113,9 +113,11 @@ impl Workspace {
                 cx.new(|cx| {
                     GxTop::new(
                         &ws,
-                        |w, _, cx| {
+                        |w, window, cx| {
                             let (props, tens) = w.gx_counts(cx);
-                            w.gx_top_bar(props, tens, cx).into_any_element()
+                            let f = w.gx_find_ensure(window, cx);
+                            let on = f.read(cx).is_focused(window);
+                            w.gx_top_bar(props, tens, on, cx).into_any_element()
                         },
                         cx,
                     )
