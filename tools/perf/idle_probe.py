@@ -18,7 +18,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
-SCENES = ['short', 'large', 'long', 'board', 'table', 'photo', 'stress', 'multi', 'burst']
+SCENES = ['short', 'large', 'long', 'photo', 'stress', 'multi', 'burst']
 PARAGRAPH = 'A plain paragraph with some text.\n\n'
 
 
@@ -45,11 +45,7 @@ def fixture(work, scene):
     (library / '.delu/library/preferences.json').write_text(json.dumps({
         'seen_version': '0.2.0', 'start_folder': False, 'auto_update': False,
     }))
-    if scene == 'board':
-        shutil.copy(REPO / 'apps/delu-pad/shared-mock/library/Boards/Plan a trip.excalidraw', library / 'board.excalidraw')
-    elif scene == 'table':
-        shutil.copy(REPO / 'apps/delu-pad/shared-mock/library/Databases/Reading list.sqlite', library / 'table.sqlite')
-    elif scene == 'photo':
+    if scene == 'photo':
         shutil.copy(REPO / 'apps/delu-pad/shared-mock/guides/assets/sample-photo.jpg', library / 'photo.jpg')
         (library / 'A.md').write_text('![Photo](photo.jpg)\n')
     else:
