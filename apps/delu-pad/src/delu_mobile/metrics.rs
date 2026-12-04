@@ -3,8 +3,6 @@
 //! native Android lay the page out the same way. [`Layout::Wide`] has none: the desktop
 //! anatomy of section 4 stays as it is.
 
-use std::sync::atomic::{AtomicU8, Ordering};
-
 use super::Layout;
 
 /// Type sizes and line heights (logical px) for one layout.
@@ -212,12 +210,16 @@ pub(crate) fn scroll_done(key: &str) {
     SCROLLED.with(|s| *s.borrow_mut() = Some(key.to_owned()));
 }
 
-static TOUCH_INIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// The frame state below is per thread: the UI thread is the only one that draws, and render tests
+// (one window per test thread) then cannot see each other's layout.
+thread_local! {
+    static TOUCH_INIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 /// True once, on the first frame of a touch layout: the library starts closed there (the design's
 /// writing frames have it away; the top bar toggle opens it).
 pub(crate) fn first_touch_frame() -> bool {
-    !TOUCH_INIT.swap(true, std::sync::atomic::Ordering::Relaxed)
+    !TOUCH_INIT.with(|c| c.replace(true))
 }
 
 thread_local! {
@@ -259,43 +261,43 @@ pub(crate) fn tail_room() -> f32 {
     TAIL_ROOM.with(std::cell::Cell::get)
 }
 
-static LAYOUT: AtomicU8 = AtomicU8::new(3);
-static MARGIN_W_BITS: std::sync::atomic::AtomicU32 =
-    std::sync::atomic::AtomicU32::new(340f32.to_bits());
+thread_local! {
+    static LAYOUT: std::cell::Cell<u8> = const { std::cell::Cell::new(3) };
+    static MARGIN_W: std::cell::Cell<f32> = const { std::cell::Cell::new(340.) };
+    static BESIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SHAPE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
 
 /// Records the width of the margin column the editor laid out this frame (340 when the desktop
 /// anatomy applies, 280 to 340 on Expanded).
 pub(crate) fn set_margin_w(w: f32) {
-    MARGIN_W_BITS.store(w.to_bits(), Ordering::Relaxed);
+    MARGIN_W.with(|c| c.set(w));
 }
 
 /// The margin column's width this frame: the margin cards fill exactly this, never more.
 pub(crate) fn margin_w() -> f32 {
-    f32::from_bits(MARGIN_W_BITS.load(Ordering::Relaxed))
+    MARGIN_W.with(std::cell::Cell::get)
 }
-
-static BESIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Records whether a sidebar sits at the window's left edge this frame.
 pub(crate) fn set_beside(on: bool) {
-    BESIDE.store(on, Ordering::Relaxed);
+    BESIDE.with(|c| c.set(on));
 }
 
 /// A sidebar at the window's left edge this frame.
 pub(crate) fn beside() -> bool {
-    BESIDE.load(Ordering::Relaxed)
+    BESIDE.with(std::cell::Cell::get)
 }
-static SHAPE: AtomicU8 = AtomicU8::new(0);
 
 /// Records the margin shape the workspace chose for this frame (the editor lays its columns out
 /// for it).
 pub(crate) fn set_shape(shape: MarginShape) {
-    SHAPE.store(shape as u8, Ordering::Relaxed);
+    SHAPE.with(|c| c.set(shape as u8));
 }
 
 /// The margin shape of the current frame.
 pub(crate) fn current_shape() -> MarginShape {
-    if SHAPE.load(Ordering::Relaxed) == 0 {
+    if SHAPE.with(std::cell::Cell::get) == 0 {
         MarginShape::Column
     } else {
         MarginShape::Gutter
@@ -305,12 +307,12 @@ pub(crate) fn current_shape() -> MarginShape {
 /// Records the layout the frame is drawn in, for code that has no `Env` at hand (the theme's
 /// type metrics). Called by [`super::sync`].
 pub(crate) fn set_current(layout: Layout) {
-    LAYOUT.store(layout as u8, Ordering::Relaxed);
+    LAYOUT.with(|c| c.set(layout as u8));
 }
 
 /// The layout of the current frame ([`Layout::Wide`] before the first frame).
 pub(crate) fn current() -> Layout {
-    match LAYOUT.load(Ordering::Relaxed) {
+    match LAYOUT.with(std::cell::Cell::get) {
         0 => Layout::Compact,
         1 => Layout::Medium,
         2 => Layout::Expanded,
