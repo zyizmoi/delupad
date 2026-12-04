@@ -132,7 +132,7 @@ pub(crate) fn bar_plan(room: f32, folder: f32, words_extra: f32, chip: f32) -> B
 const UI: f32 = 13.;
 
 /// Whether a line of `.delu/folder-order` names `e`: by path (with or without `.md`) or by title.
-fn name_is(name: &str, e: &Entry) -> bool {
+pub(crate) fn name_is(name: &str, e: &Entry) -> bool {
     name.eq_ignore_ascii_case(&e.meta.rel)
         || name.eq_ignore_ascii_case(e.meta.rel.trim_end_matches(".md"))
         || name.eq_ignore_ascii_case(&e.title)
@@ -204,7 +204,7 @@ fn glyph(name: &'static str, color: Hsla) -> Svg {
 
 impl Workspace {
     /// Notes edited today (local day), newest first; the "Today" list.
-    fn shell_today(&self) -> Vec<&Entry> {
+    pub(crate) fn shell_today(&self) -> Vec<&Entry> {
         let now = delu_doc::time::now();
         let day = |s: u64| {
             let (y, m, d, ..) = delu_doc::time::civil(s);
@@ -229,18 +229,6 @@ impl Workspace {
         e.meta.folder.is_none()
             && !e.meta.local()
             && crate::shared_store::top_of_row(&e.id).is_none()
-    }
-
-    /// The notes under Today (0), Inbox (1) or Pinned (2): id and title.
-    pub(crate) fn shell_quick_items(&self, i: usize) -> Vec<(String, String)> {
-        let list = match i {
-            0 => self.shell_today(),
-            1 => self.shell_inbox(),
-            _ => self.shell_pinned(),
-        };
-        list.iter()
-            .map(|e| (e.id.clone(), crate::settings::display_title(&e.title)))
-            .collect()
     }
 
     /// Inbox: notes in a folder called Inbox, or in no folder at all.
@@ -359,7 +347,7 @@ impl Workspace {
         &self,
         key: &str,
         id: &str,
-        label: String,
+        label: SharedString,
         pad: f32,
         lead: Option<AnyElement>,
         count: Option<usize>,
@@ -370,7 +358,9 @@ impl Workspace {
         let (open_id, menu_id) = (id.to_string(), id.to_string());
         // Today / Inbox / Pinned and Graph are not notes: their own handler (below) answers the click
         let special = matches!(key, "quick" | "graph" | "voice");
+        let probe = crate::devtools::row_probe(label.clone());
         div()
+            .relative()
             .id(SharedString::from(format!("dl-{key}-{id}")))
             .h(px(28.))
             .w_full()
@@ -396,6 +386,7 @@ impl Workspace {
             .when(!active, |d| {
                 d.hover(|s| s.bg(c(Token::Paper3).opacity(0.6)))
             })
+            .children(probe)
             .children(lead)
             .child(
                 div()
@@ -484,7 +475,7 @@ impl Workspace {
     pub(crate) fn sync_sidebar_state(&mut self, cx: &mut Context<Self>) {
         let _ = &cx;
         self.tree_lit = None;
-        self.more_bounds.borrow_mut().clear();
+        // `more_bounds` is not cleared here: a cached region does not paint again, so it would lose its anchors.
         // open the folders above the note that was just opened
         if self.shell.revealed != self.current {
             if let Some(id) = self.current.clone() {
@@ -567,12 +558,8 @@ impl Workspace {
             .map(|t| (t.1.clone(), t.2.clone()))
             .unwrap_or_default();
         let single = tops.len() <= 1;
-        let counts = self.shell_counts();
-        let files = self
-            .entries
-            .iter()
-            .filter(|e| self.shell_is_note(e))
-            .count();
+        self.sync_sidebar_model(single);
+        let files = self.sidebar_model.files;
         let ink3 = c(Token::Ink3);
         let header = self.shell_sidebar_head(cx);
 
@@ -673,42 +660,27 @@ impl Workspace {
                 window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
             }));
 
-        // Today, Inbox, Pinned
-        let quick: [(&str, &'static str, Vec<(String, String)>); 3] = [
-            (
-                "Today",
-                "today",
-                self.shell_today()
-                    .iter()
-                    .map(|e| (e.id.clone(), crate::settings::display_title(&e.title)))
-                    .collect(),
-            ),
-            (
-                "Inbox",
-                "inbox",
-                self.shell_inbox()
-                    .iter()
-                    .map(|e| (e.id.clone(), crate::settings::display_title(&e.title)))
-                    .collect(),
-            ),
-            (
-                "Pinned",
-                "pin-tack",
-                self.shell_pinned()
-                    .iter()
-                    .map(|e| (e.id.clone(), crate::settings::display_title(&e.title)))
-                    .collect(),
-            ),
-        ];
+        // Today, Inbox, Pinned: from the model, built when the library changes (not per frame). A
+        // section the sidebar has no room to show is never scrolled to (this part does not scroll), so
+        // at most QUICK_SHOWN rows of each are built.
+        const QUICK_SHOWN: usize = 40;
         let mut quick_rows = div().flex_none().flex().flex_col().gap(px(1.)).px(px(8.));
-        for (i, (name, ic, items)) in quick.into_iter().enumerate() {
+        for (i, (name, ic)) in [
+            ("Today", "today"),
+            ("Inbox", "inbox"),
+            ("Pinned", "pin-tack"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let items = &self.sidebar_model.quick[i];
             let open = self.shell.quick[i];
             let count = (i == 1 && !items.is_empty()).then_some(items.len());
             quick_rows = quick_rows.child(
                 self.shell_row(
                     "quick",
                     name,
-                    name.to_string(),
+                    name.into(),
                     8.,
                     Some(glyph(ic, ink3).into_any_element()),
                     count,
@@ -732,11 +704,19 @@ impl Workspace {
                             .child("Nothing here yet"),
                     );
                 }
-                for (id, title) in items {
+                for (id, title) in items.iter().take(QUICK_SHOWN) {
                     let active = current.as_deref() == Some(id.as_str());
-                    quick_rows = quick_rows.child(
-                        self.shell_row(name, &id, title, 32., None, None, active, false, cx),
-                    );
+                    quick_rows = quick_rows.child(self.shell_row(
+                        name,
+                        id,
+                        title.clone().into(),
+                        32.,
+                        None,
+                        None,
+                        active,
+                        false,
+                        cx,
+                    ));
                 }
             }
         }
@@ -747,7 +727,7 @@ impl Workspace {
                 self.shell_row(
                     "voice",
                     "unfiled",
-                    "Unfiled".to_string(),
+                    "Unfiled".into(),
                     8.,
                     Some(glyph("dl-mic", ink3).into_any_element()),
                     Some(self.voice.unfiled_count),
@@ -763,7 +743,7 @@ impl Workspace {
             .shell_row(
                 "graph",
                 "graph",
-                "Graph".to_string(),
+                "Graph".into(),
                 8.,
                 Some(glyph("dl-graph", ink3).into_any_element()),
                 None,
@@ -784,97 +764,131 @@ impl Workspace {
             }));
         quick_rows = quick_rows.child(graph_row);
 
-        // Notes
-        let tree_entries: Vec<(&Entry, usize)> = crate::tree::Tree::new(&self.entries)
-            .rows(|id| crate::shared_store::top_of_row(id).is_some() || self.expanded.contains(id))
-            .into_iter()
-            .filter(|(e, d)| {
-                !(single
-                    && (crate::shared_store::top_of_row(&e.id).is_some()
-                        || (*d == 1 && self.shell_is_note(e))))
-            })
-            .map(|(e, d)| (e, if single { d.saturating_sub(1) } else { d }))
-            .collect();
-        let tree_entries = match self.shell.order.as_deref() {
-            Some(order) if !order.is_empty() => reorder(tree_entries, order, self.shell.listed()),
-            _ => tree_entries,
-        };
-        let mut notes = div().flex_none().flex().flex_col().gap(px(1.)).px(px(8.));
-        for (e, depth) in tree_entries {
-            let folder = e.meta.folder.is_some() && e.note.is_none();
-            let open =
-                self.expanded.contains(&e.id) || crate::shared_store::top_of_row(&e.id).is_some();
-            let title = crate::settings::display_title(&e.title);
-            if folder {
-                let lead =
-                    glyph(if open { "dl-chev-d" } else { "dl-chev-r" }, ink3).into_any_element();
-                notes = notes.child(self.shell_row(
-                    "doc",
-                    &e.id,
-                    title,
-                    8. + 14. * depth as f32,
-                    Some(lead),
-                    counts.get(&e.id).copied(),
-                    false,
-                    true,
-                    cx,
-                ));
-            } else {
-                let active = current.as_deref() == Some(e.id.as_str());
-                notes = notes.child(self.shell_row(
-                    "doc",
-                    &e.id,
-                    title,
-                    30. + 14. * depth.saturating_sub(1) as f32,
-                    None,
-                    None,
-                    active,
-                    false,
-                    cx,
-                ));
-            }
-        }
-
-        // Linked here
-        let linked: Vec<(String, String)> = if current.is_some() {
-            self.shell.linked.clone()
-        } else {
-            vec![]
-        };
-        let mut linked_rows = div().flex_none().flex().flex_col().gap(px(1.)).px(px(8.));
-        for (id, title) in &linked {
-            linked_rows = linked_rows.child(self.shell_row(
-                "link",
-                id,
-                title.clone(),
-                8.,
-                Some(glyph("link-chain", ink3).into_any_element()),
-                None,
-                false,
-                false,
-                cx,
-            ));
-        }
-        // "Show all connections n" at the foot of Linked here (spec 5)
-        if current.is_some()
+        // Notes and Linked here: one virtual list. The tree's rows are flattened in the model
+        // (`sidebar_model.rs`), so a frame builds the rows in view and no more, whatever the library's size.
+        let show_all = if current.is_some()
             && let Some((n, _, p)) = self.gx_chip(cx)
             && n + p > 0
         {
-            linked_rows = linked_rows.child(
-                self.shell_row(
-                    "graph",
-                    "all-connections",
-                    "Show all connections".to_string(),
-                    8.,
-                    Some(glyph("dl-graph", ink3).into_any_element()),
-                    Some(n),
-                    self.gx.panel,
-                    false,
-                    cx,
-                )
-                .on_click(cx.listener(|w, _: &ClickEvent, _, cx| w.gx_show_connections(cx))),
-            );
-        }
+            Some(n)
+        } else {
+            None
+        };
+        let tree = self.sidebar_model.rows.clone();
+        let linked_n = if current.is_some() {
+            self.shell.linked.len()
+        } else {
+            0
+        };
+        let layout = crate::sidebar_model::Layout::new(tree.len(), linked_n, show_all.is_some());
+        let scroll = self.sidebar_model.scroll.clone();
+        let list = uniform_list(
+            "dl-tree",
+            layout.len(),
+            cx.processor(move |w, range: std::ops::Range<usize>, _, cx| {
+                w.sidebar_model.built.set(range.len());
+                let ink3 = c(Token::Ink3);
+                let current = if w.view == View::Doc {
+                    w.current.clone()
+                } else {
+                    None
+                };
+                range
+                    .map(|i| {
+                        use crate::sidebar_model::Item;
+                        let row = match layout.at(i) {
+                            Item::Tree(k) => {
+                                let r = &tree[k];
+                                if r.folder {
+                                    let lead =
+                                        glyph(if r.open { "dl-chev-d" } else { "dl-chev-r" }, ink3)
+                                            .into_any_element();
+                                    w.shell_row(
+                                        "doc",
+                                        &r.id,
+                                        r.title.clone(),
+                                        8. + 14. * r.depth as f32,
+                                        Some(lead),
+                                        r.count,
+                                        false,
+                                        true,
+                                        cx,
+                                    )
+                                } else {
+                                    let active = current.as_deref() == Some(r.id.as_str());
+                                    w.shell_row(
+                                        "doc",
+                                        &r.id,
+                                        r.title.clone(),
+                                        30. + 14. * r.depth.saturating_sub(1) as f32,
+                                        None,
+                                        None,
+                                        active,
+                                        false,
+                                        cx,
+                                    )
+                                }
+                            }
+                            Item::Label => {
+                                return div()
+                                    .w_full()
+                                    .h(px(crate::sidebar_model::ROW_H))
+                                    .px(px(16.))
+                                    .pb(px(4.))
+                                    .flex()
+                                    .items_end()
+                                    .text_size(px(12.))
+                                    .line_height(px(16.))
+                                    .font_weight(FontWeight(600.))
+                                    .text_color(ink3)
+                                    .child("Linked here")
+                                    .into_any_element();
+                            }
+                            Item::Linked(k) => {
+                                let Some((id, title)) = w.shell.linked.get(k) else {
+                                    return div().into_any_element();
+                                };
+                                w.shell_row(
+                                    "link",
+                                    id,
+                                    title.clone().into(),
+                                    8.,
+                                    Some(glyph("link-chain", ink3).into_any_element()),
+                                    None,
+                                    false,
+                                    false,
+                                    cx,
+                                )
+                            }
+                            Item::ShowAll => w
+                                .shell_row(
+                                    "graph",
+                                    "all-connections",
+                                    "Show all connections".into(),
+                                    8.,
+                                    Some(glyph("dl-graph", ink3).into_any_element()),
+                                    show_all,
+                                    w.gx.panel,
+                                    false,
+                                    cx,
+                                )
+                                .on_click(cx.listener(|w, _: &ClickEvent, _, cx| {
+                                    w.gx_show_connections(cx)
+                                })),
+                        };
+                        div()
+                            .w_full()
+                            .h(px(crate::sidebar_model::ROW_H))
+                            .px(px(8.))
+                            .pb(px(1.))
+                            .child(row)
+                            .into_any_element()
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&scroll)
+        .size_full();
 
         // the browser has no folder to show: the library's name stands in for the path
         #[cfg(target_family = "wasm")]
@@ -934,22 +948,9 @@ impl Workspace {
             .child(search)
             .child(quick_rows)
             .child(Self::shell_label("Notes"))
-            .child(
-                div()
-                    .id("dl-list")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.list_scroll)
-                    .child(notes)
-                    .children((!linked.is_empty()).then(|| Self::shell_label("Linked here")))
-                    .child(linked_rows)
-                    .child(crate::design::scroll::bar(
-                        "doc-list",
-                        &self.list_scroll,
-                        0.,
-                    )),
-            )
+            .child(div().relative().flex_1().min_h_0().child(list).child(
+                crate::design::scroll::bar("doc-list", &scroll.0.borrow().base_handle, 0.),
+            ))
             .child(footer)
             .into_any_element()
     }
