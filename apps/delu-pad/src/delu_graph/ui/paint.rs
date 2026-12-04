@@ -457,7 +457,9 @@ pub(crate) fn paint_frame_cached(
         // the margin has its head already, for when a pan brings it in)
         if es.iter().any(|e| e.arrow) {
             let heads = cache.get(akey, view, visible_only, || {
-                arrows_path(&shown_of(es, visible_only), o).into_iter().collect()
+                arrows_path(&shown_of(es, visible_only), o)
+                    .into_iter()
+                    .collect()
             });
             for p in heads {
                 window.paint_path(p, st.color);

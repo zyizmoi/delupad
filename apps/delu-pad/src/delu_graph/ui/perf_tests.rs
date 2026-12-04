@@ -262,15 +262,26 @@ fn the_rest_picture_returns_when_a_move_settles(cx: &mut TestAppContext) {
     let rest = rig.canvas.read_with(vcx, |c, _| c.stats);
     let frame0 = rig.cells.frame.borrow().clone().unwrap();
     assert!(rest.paths > 0 && rest.quads > 0);
-    vcx.simulate_mouse_down(point(px(600.), px(400.)), MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_down(
+        point(px(600.), px(400.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
     for x in [620., 640., 600.] {
         vcx.simulate_mouse_move(point(px(x), px(400.)), MouseButton::Left, Modifiers::none());
         vcx.run_until_parked();
     }
-    vcx.simulate_mouse_up(point(px(600.), px(400.)), MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_up(
+        point(px(600.), px(400.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
     assert!(rig.canvas.read_with(vcx, |c, _| c.is_moving()));
     let moving = rig.canvas.read_with(vcx, |c, _| c.stats);
-    assert!(moving.labels <= rest.labels && moving.tiles == 0, "{moving:?} {rest:?}");
+    assert!(
+        moving.labels <= rest.labels && moving.tiles == 0,
+        "{moving:?} {rest:?}"
+    );
     vcx.executor()
         .advance_clock(super::canvas::SETTLE + std::time::Duration::from_millis(50));
     vcx.run_until_parked();
