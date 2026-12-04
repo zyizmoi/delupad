@@ -6,10 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use futures::future::ready;
 
-use crate::{
-    Clock, IdGen, Meta, PathError, PortError, PortFuture, SecretStore, SecretValue, Vault,
-    VaultPath,
-};
+use crate::{Clock, IdGen, Meta, PathError, PortError, PortFuture, Vault, VaultPath};
 
 #[derive(Debug)]
 struct File {
@@ -270,59 +267,6 @@ impl IdGen for SeqIdGen {
     fn new_id(&self) -> String {
         let n = self.next.fetch_add(1, Ordering::SeqCst);
         format!("{}{n:04}", self.prefix)
-    }
-}
-
-/// A [`SecretStore`] held in memory. Nothing is written anywhere; clones share the same secrets.
-///
-/// ```
-/// use delu_ports::{MemorySecretStore, SecretStore, SecretValue};
-/// let store = MemorySecretStore::new();
-/// futures::executor::block_on(store.set("anthropic", SecretValue::new("sk-1")))?;
-/// let got = futures::executor::block_on(store.get("anthropic"))?;
-/// assert_eq!(got.as_ref().map(SecretValue::expose), Some("sk-1"));
-/// futures::executor::block_on(store.delete("anthropic"))?;
-/// assert!(futures::executor::block_on(store.get("anthropic"))?.is_none());
-/// # Ok::<(), delu_ports::PortError>(())
-/// ```
-#[derive(Debug, Clone, Default)]
-pub struct MemorySecretStore {
-    secrets: Arc<Mutex<BTreeMap<String, SecretValue>>>,
-}
-
-impl MemorySecretStore {
-    /// An empty store.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    fn lock(&self) -> Result<MutexGuard<'_, BTreeMap<String, SecretValue>>, PortError> {
-        self.secrets
-            .lock()
-            .map_err(|_| PortError::Io("memory secret store lock poisoned".into()))
-    }
-}
-
-impl SecretStore for MemorySecretStore {
-    fn get<'a>(&'a self, key: &'a str) -> PortFuture<'a, Result<Option<SecretValue>, PortError>> {
-        Box::pin(ready(self.lock().map(|m| m.get(key).cloned())))
-    }
-
-    fn set<'a>(
-        &'a self,
-        key: &'a str,
-        value: SecretValue,
-    ) -> PortFuture<'a, Result<(), PortError>> {
-        Box::pin(ready(self.lock().map(|mut m| {
-            m.insert(key.to_owned(), value);
-        })))
-    }
-
-    fn delete<'a>(&'a self, key: &'a str) -> PortFuture<'a, Result<(), PortError>> {
-        Box::pin(ready(self.lock().map(|mut m| {
-            m.remove(key);
-        })))
     }
 }
 
