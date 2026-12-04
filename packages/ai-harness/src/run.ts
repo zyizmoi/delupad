@@ -8,23 +8,11 @@ import type { LanguageModel } from "ai";
 import { fail, mapThrown } from "./errors";
 import { makePlan, PlanError, type Plan } from "./plan";
 import type { Envelope, HarnessHost, Response } from "./types";
-import { cacheWriteExtractor } from "./compat-meta";
 import { mapUsage } from "./usage";
-
-/** A fetch that forces our `User-Agent`: the SDK appends its own to whatever the provider is given. */
-function withUserAgent(f: typeof fetch, ua: string | undefined): typeof fetch {
-  if (!ua) return f;
-  return ((input: RequestInfo | URL, init?: RequestInit) => {
-    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
-    headers.set("user-agent", ua);
-    return f(input, { ...init, headers });
-  }) as typeof fetch;
-}
 
 /** Builds the AI SDK model for a plan. The host's fetch is the only network path. */
 export function createModel(plan: Plan, host: HarnessHost): LanguageModel {
-  const ua = Object.entries(plan.headers).find(([k]) => k.toLowerCase() === "user-agent")?.[1];
-  const common = { fetch: withUserAgent(host.fetch, ua), headers: plan.headers };
+  const common = { fetch: host.fetch, headers: plan.headers };
   switch (plan.provider) {
     case "anthropic":
       return createAnthropic({ ...common, apiKey: plan.apiKey, ...(plan.baseURL ? { baseURL: plan.baseURL } : {}) })(plan.modelId);
@@ -41,7 +29,6 @@ export function createModel(plan: Plan, host: HarnessHost): LanguageModel {
         baseURL: plan.baseURL ?? "",
         ...(plan.apiKey ? { apiKey: plan.apiKey } : {}),
         // Ask for a schema-constrained reply when the endpoint can take one.
-        metadataExtractor: cacheWriteExtractor,
         supportsStructuredOutputs: plan.provider !== "ollama" && plan.provider !== "lm_studio",
       })(plan.modelId);
   }

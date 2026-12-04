@@ -191,20 +191,6 @@ describe("openai-compatible endpoints", () => {
     expect(web.ok === false && web.error.kind).toBe("unsupported");
   });
 
-  test("opencode go keeps our own user agent on the wire", async () => {
-    const { fetch, seen } = fakeFetch(json(chatReply()));
-    await call(env(request("open_code_go", "kimi-k3")), fetch);
-    expect(seen[0]!.headers["user-agent"]).toBe("delu-pad");
-  });
-
-  test("cache writes through generic chat endpoints are not counted as fresh input", async () => {
-    for (const [p, model] of [["vercel_ai_gateway", "anthropic/claude-haiku-5.5"], ["open_code_go", "kimi-k3"]] as const) {
-      const reply = chatReply(REPLY, { prompt_tokens_details: { cached_tokens: 5000, cache_write_tokens: 300 } });
-      const out = await call(env(request(p, model)), fakeFetch(json(reply)).fetch);
-      expect(out.ok && [out.usage.input, out.usage.cache_read, out.usage.cache_write]).toEqual([120, 5000, 300]);
-    }
-  });
-
   test("opencode go without a session key is refused", async () => {
     const out = await call(env(request("open_code_go", "kimi-k3", { session_key: null })), fakeFetch(json(chatReply())).fetch);
     expect(out.ok === false && out.error.kind).toBe("unsupported");
