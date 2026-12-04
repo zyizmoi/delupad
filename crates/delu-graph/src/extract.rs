@@ -1,11 +1,11 @@
 //! Relations you wrote, read from the notes: links, embeds, tags, citations and frontmatter keys.
 
 use crate::{
-    Edge, EdgeId, EdgeType, Evidence, GraphData, NodeId, NoteKey, Origin, RelationKeys,
-    SourceKind, SourceRef,
+    Edge, EdgeId, EdgeType, Evidence, GraphData, NodeId, NoteKey, Origin, RelationKeys, SourceKind,
+    SourceRef,
 };
 use delu_annot::{Anchor, quote_in_text};
-use delu_core::{Workspace, WikiLink};
+use delu_core::{WikiLink, Workspace};
 use delu_md::{BlockKind, Document, LinkKind};
 use delu_ports::{Clock, IdGen, Vault};
 use std::collections::{BTreeSet, HashMap};
@@ -226,7 +226,10 @@ pub(crate) fn ground(text: &str, doc: &Document, quote: &str) -> Option<(u32, An
 fn is_prose(kind: &BlockKind) -> bool {
     matches!(
         kind,
-        BlockKind::Paragraph | BlockKind::List { .. } | BlockKind::Quote | BlockKind::Callout { .. }
+        BlockKind::Paragraph
+            | BlockKind::List { .. }
+            | BlockKind::Quote
+            | BlockKind::Callout { .. }
     )
 }
 
@@ -257,7 +260,9 @@ fn urls_and_dois(text: &str) -> (BTreeSet<String>, BTreeSet<String>) {
             let start = from + off;
             let rest = text.get(start..).unwrap_or("");
             let end = rest
-                .find(|c: char| c.is_whitespace() || matches!(c, ')' | '>' | ']' | '"' | '\'' | '<'))
+                .find(|c: char| {
+                    c.is_whitespace() || matches!(c, ')' | '>' | ']' | '"' | '\'' | '<')
+                })
                 .unwrap_or(rest.len());
             let raw = rest
                 .get(..end)
@@ -292,8 +297,16 @@ fn urls_and_dois(text: &str) -> (BTreeSet<String>, BTreeSet<String>) {
                 .get(start - 1)
                 .is_some_and(|b| !b.is_ascii_alphanumeric());
         let rest = text.get(start..).unwrap_or("");
-        let digits = rest.get(3..).unwrap_or("").bytes().take_while(u8::is_ascii_digit).count();
-        if !before_ok || !(4..=9).contains(&digits) || rest.as_bytes().get(3 + digits) != Some(&b'/') {
+        let digits = rest
+            .get(3..)
+            .unwrap_or("")
+            .bytes()
+            .take_while(u8::is_ascii_digit)
+            .count();
+        if !before_ok
+            || !(4..=9).contains(&digits)
+            || rest.as_bytes().get(3 + digits) != Some(&b'/')
+        {
             continue;
         }
         let end = rest
@@ -338,10 +351,7 @@ pub fn ingest(
     for n in notes {
         let title = delu_md::title(&n.text, n.key.title_hint());
         let is_source = delu_md::frontmatter_get(&n.text, "type").is_some_and(|t| t == "source")
-            || cfg
-                .source_folders
-                .iter()
-                .any(|f| n.key.path().is_within(f));
+            || cfg.source_folders.iter().any(|f| n.key.path().is_within(f));
         let id = data.add_note(
             n.key.clone(),
             title,
@@ -366,7 +376,13 @@ fn edge(
     now: i64,
     evidence: Option<Evidence>,
 ) -> Edge {
-    let mut e = Edge::new(ty, from, to, Origin::Authored, EdgeId::derive(ty, ids.0, ids.1, ""));
+    let mut e = Edge::new(
+        ty,
+        from,
+        to,
+        Origin::Authored,
+        EdgeId::derive(ty, ids.0, ids.1, ""),
+    );
     e.at = now;
     e.evidence.extend(evidence);
     e
@@ -396,8 +412,14 @@ fn read_note(
         if target == n.key || !seen_links.insert((link.embed, target.clone())) {
             continue;
         }
-        let Some(to) = data.note_id(&target) else { continue };
-        let ty = if link.embed { EdgeType::Embeds } else { EdgeType::LinksTo };
+        let Some(to) = data.note_id(&target) else {
+            continue;
+        };
+        let ty = if link.embed {
+            EdgeType::Embeds
+        } else {
+            EdgeType::LinksTo
+        };
         let (cs, ce) = char_range(text, &link.range);
         let block = doc
             .block_at(link.range.start)
@@ -415,13 +437,27 @@ fn read_note(
                 block,
                 anchor: Anchor::from_range(text, cs, ce),
             };
-            data.add_edge(edge(EdgeType::Cites, node, to, (from, target.as_str()), now, Some(ev)));
+            data.add_edge(edge(
+                EdgeType::Cites,
+                node,
+                to,
+                (from, target.as_str()),
+                now,
+                Some(ev),
+            ));
         }
     }
     let tags: BTreeSet<String> = delu_md::tags(text).into_iter().map(|t| t.name).collect();
     for t in &tags {
         let to = data.tag_node(t);
-        data.add_edge(edge(EdgeType::Tagged, node, to, (from, &format!("#{t}")), now, None));
+        data.add_edge(edge(
+            EdgeType::Tagged,
+            node,
+            to,
+            (from, &format!("#{t}")),
+            now,
+            None,
+        ));
     }
     let (urls, dois) = urls_and_dois(text);
     for (kind, set) in [(SourceKind::Url, urls), (SourceKind::Doi, dois)] {
@@ -439,7 +475,9 @@ fn read_note(
             if target == n.key {
                 continue;
             }
-            let Some(to) = data.note_id(&target) else { continue };
+            let Some(to) = data.note_id(&target) else {
+                continue;
+            };
             let mut e = edge(ty, node, to, (from, target.as_str()), now, None);
             e.key = Some(key.to_owned());
             data.add_edge(e);
@@ -477,7 +515,6 @@ fn read_note(
         questions,
     }
 }
-
 
 /// Char range of `quote` in `text` (exact or loosely matched), for building anchors.
 pub(crate) fn extract_find(text: &str, quote: &str) -> Option<(usize, usize)> {

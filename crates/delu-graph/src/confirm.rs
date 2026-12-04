@@ -192,7 +192,15 @@ pub async fn take_back_relation<V: Vault>(
     eid: &str,
     now: i64,
 ) -> Result<RelationEvent, GraphError> {
-    let RelationEvent::Confirmed { edge, ty, a, b, wrote, .. } = confirmed else {
+    let RelationEvent::Confirmed {
+        edge,
+        ty,
+        a,
+        b,
+        wrote,
+        ..
+    } = confirmed
+    else {
         return Err(GraphError::Invalid {
             what: "event",
             why: "only a confirmation can be taken back".to_owned(),

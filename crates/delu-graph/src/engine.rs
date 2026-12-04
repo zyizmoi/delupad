@@ -431,7 +431,11 @@ pub trait GraphEngine {
     ///
     /// # Errors
     /// [`GraphError::UnknownNote`] if the note is not in the graph.
-    fn shared(&self, key: &NoteKey, ty: EdgeType) -> Result<Vec<(NoteKey, Vec<Endpoint>)>, GraphError>;
+    fn shared(
+        &self,
+        key: &NoteKey,
+        ty: EdgeType,
+    ) -> Result<Vec<(NoteKey, Vec<Endpoint>)>, GraphError>;
 
     /// The cheapest chain of connections between two notes, if there is one.
     ///

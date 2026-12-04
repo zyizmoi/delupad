@@ -100,7 +100,8 @@ impl WeightedGraph {
     }
 
     fn neighbours(&self, v: usize) -> impl Iterator<Item = (usize, f64)> + '_ {
-        let range = self.offsets.get(v).copied().unwrap_or(0)..self.offsets.get(v + 1).copied().unwrap_or(0);
+        let range = self.offsets.get(v).copied().unwrap_or(0)
+            ..self.offsets.get(v + 1).copied().unwrap_or(0);
         range.filter_map(move |i| Some((*self.targets.get(i)? as usize, *self.weights.get(i)?)))
     }
 
@@ -128,7 +129,9 @@ impl WeightedGraph {
         let mut internal = vec![0.0; k];
         let mut strength = vec![0.0; k];
         for v in 0..self.len() {
-            let Some(&cv) = community.get(v) else { continue };
+            let Some(&cv) = community.get(v) else {
+                continue;
+            };
             if let Some(s) = strength.get_mut(cv as usize) {
                 *s += self.strength(v);
             }
@@ -241,7 +244,9 @@ struct Level {
 pub fn leiden(graph: &WeightedGraph, cfg: &LeidenConfig) -> Partition {
     let n = graph.len();
     let mut rng = Rng::new(cfg.seed);
-    let mut community: Vec<u32> = (0..n).map(|i| u32::try_from(i).unwrap_or(u32::MAX)).collect();
+    let mut community: Vec<u32> = (0..n)
+        .map(|i| u32::try_from(i).unwrap_or(u32::MAX))
+        .collect();
     for _ in 0..cfg.iterations.max(1) {
         let before = community.clone();
         community = one_pass(graph, &community, cfg, &mut rng);
@@ -266,7 +271,9 @@ fn finish(graph: &WeightedGraph, community: &[u32], gamma: f64) -> Partition {
             *f = (*f).min(v);
         }
     }
-    let mut order: Vec<usize> = (0..k).filter(|c| size.get(*c).copied().unwrap_or(0) > 0).collect();
+    let mut order: Vec<usize> = (0..k)
+        .filter(|c| size.get(*c).copied().unwrap_or(0) > 0)
+        .collect();
     order.sort_by(|a, b| size[*b].cmp(&size[*a]).then(first[*a].cmp(&first[*b])));
     let mut rank = vec![0_u32; k];
     for (r, c) in order.iter().enumerate() {
@@ -350,7 +357,12 @@ fn move_nodes(g: &WeightedGraph, part: &mut [u32], gamma: f64, rng: &mut Rng) {
     if total <= 0.0 {
         return;
     }
-    let k = part.iter().map(|c| *c as usize + 1).max().unwrap_or(0).max(n);
+    let k = part
+        .iter()
+        .map(|c| *c as usize + 1)
+        .max()
+        .unwrap_or(0)
+        .max(n);
     let mut comm_strength = vec![0.0_f64; k];
     for v in 0..n {
         if let (Some(c), s) = (part.get(v), g.strength(v))
@@ -383,9 +395,15 @@ fn move_nodes(g: &WeightedGraph, part: &mut [u32], gamma: f64, rng: &mut Rng) {
         if let Some(s) = comm_strength.get_mut(own) {
             *s -= kv;
         }
-        let gain = |c: usize, w: f64, cs: &[f64]| w - gamma * cs.get(c).copied().unwrap_or(0.0) * kv / total;
+        let gain = |c: usize, w: f64, cs: &[f64]| {
+            w - gamma * cs.get(c).copied().unwrap_or(0.0) * kv / total
+        };
         let mut best = own;
-        let mut best_gain = gain(own, weight_to.get(own).copied().unwrap_or(0.0), &comm_strength);
+        let mut best_gain = gain(
+            own,
+            weight_to.get(own).copied().unwrap_or(0.0),
+            &comm_strength,
+        );
         touched.sort_unstable();
         for &c in &touched {
             let gc = gain(c, weight_to.get(c).copied().unwrap_or(0.0), &comm_strength);
@@ -426,7 +444,9 @@ fn refine(g: &WeightedGraph, part: &[u32], cfg: &LeidenConfig, rng: &mut Rng) ->
     let total = g.total_weight();
     let gamma = cfg.resolution;
     let m = total / 2.0;
-    let mut refined: Vec<u32> = (0..n).map(|i| u32::try_from(i).unwrap_or(u32::MAX)).collect();
+    let mut refined: Vec<u32> = (0..n)
+        .map(|i| u32::try_from(i).unwrap_or(u32::MAX))
+        .collect();
     let k = part.iter().map(|c| *c as usize + 1).max().unwrap_or(0);
     let mut comm_strength = vec![0.0_f64; k];
     for v in 0..n {
@@ -439,7 +459,10 @@ fn refine(g: &WeightedGraph, part: &[u32], cfg: &LeidenConfig, rng: &mut Rng) ->
     let mut r_ext: Vec<f64> = (0..n)
         .map(|v| {
             let c = part.get(v).copied();
-            g.neighbours(v).filter(|(u, _)| part.get(*u).copied() == c).map(|(_, w)| w).sum()
+            g.neighbours(v)
+                .filter(|(u, _)| part.get(*u).copied() == c)
+                .map(|(_, w)| w)
+                .sum()
         })
         .collect();
     let mut r_size = vec![1_usize; n];
@@ -511,7 +534,10 @@ fn refine(g: &WeightedGraph, part: &[u32], cfg: &LeidenConfig, rng: &mut Rng) ->
 }
 
 fn pick(candidates: &[(usize, f64)], theta: f64, rng: &mut Rng) -> Option<usize> {
-    let best = candidates.iter().map(|(_, q)| *q).fold(f64::NEG_INFINITY, f64::max);
+    let best = candidates
+        .iter()
+        .map(|(_, q)| *q)
+        .fold(f64::NEG_INFINITY, f64::max);
     let weights: Vec<f64> = candidates
         .iter()
         .map(|(_, q)| ((q - best) / theta.max(1e-9)).exp())
@@ -562,12 +588,18 @@ fn aggregate(
     }
     let mut edges: Vec<(u32, u32, f64)> = Vec::new();
     for v in 0..n {
-        let a = id.get(refined.get(v).copied().unwrap_or(0) as usize).copied().unwrap_or(0);
+        let a = id
+            .get(refined.get(v).copied().unwrap_or(0) as usize)
+            .copied()
+            .unwrap_or(0);
         for (u, w) in g.neighbours(v) {
             if u <= v {
                 continue;
             }
-            let b = id.get(refined.get(u).copied().unwrap_or(0) as usize).copied().unwrap_or(0);
+            let b = id
+                .get(refined.get(u).copied().unwrap_or(0) as usize)
+                .copied()
+                .unwrap_or(0);
             if a != b {
                 edges.push((a, b, w));
             }

@@ -353,7 +353,9 @@ impl Decisions {
     pub fn apply(&self, data: &mut GraphData) {
         for d in self.by_edge.values() {
             if let Some(e) = data.edge_mut(&d.edge) {
-                if d.status != Status::Live || matches!(e.status, Status::Dismissed | Status::Confirmed) {
+                if d.status != Status::Live
+                    || matches!(e.status, Status::Dismissed | Status::Confirmed)
+                {
                     e.status = d.status;
                 }
                 if let Some(p) = &d.proposal
@@ -371,7 +373,11 @@ impl Decisions {
                 d.ty,
                 from,
                 to,
-                if from_reader { Origin::Reader } else { Origin::Authored },
+                if from_reader {
+                    Origin::Reader
+                } else {
+                    Origin::Authored
+                },
                 d.edge.clone(),
             );
             e.status = d.status;
@@ -457,8 +463,10 @@ pub fn merge_logs(a: &str, b: &str) -> Result<String, GraphError> {
             })
             .or_insert(cand);
     }
-    let mut ordered: Vec<(i64, &String, &String)> =
-        rows.iter().map(|(id, (at, line))| (*at, id, line)).collect();
+    let mut ordered: Vec<(i64, &String, &String)> = rows
+        .iter()
+        .map(|(id, (at, line))| (*at, id, line))
+        .collect();
     ordered.sort();
     let mut out = String::new();
     for (_, _, line) in ordered {
@@ -539,7 +547,10 @@ impl<'v, V: Vault> GraphStore<'v, V> {
     pub async fn merge_remote(&self, remote: &str) -> Result<usize, GraphError> {
         let local = self.load().await?;
         let merged = merge_logs(&to_log(&local.events)?, remote)?;
-        let gained = parse_log(&merged).events.len().saturating_sub(local.events.len());
+        let gained = parse_log(&merged)
+            .events
+            .len()
+            .saturating_sub(local.events.len());
         self.vault.write(&Self::path()?, merged.as_bytes()).await?;
         Ok(gained)
     }
@@ -578,7 +589,11 @@ mod tests {
                 ty,
                 a: a.clone(),
                 b,
-                wrote: Wrote { note: a, key: "supports".into(), target: "B".into() },
+                wrote: Wrote {
+                    note: a,
+                    key: "supports".into(),
+                    target: "B".into(),
+                },
                 by: Actor::User,
                 at,
             },
@@ -607,7 +622,12 @@ mod tests {
 
     #[test]
     fn fold_follows_the_events_whatever_order_they_arrive_in() {
-        let events = [ev("p", "e1", 10), ev("c", "e2", 20), ev("r", "e3", 30), ev("d", "e4", 40)];
+        let events = [
+            ev("p", "e1", 10),
+            ev("c", "e2", 20),
+            ev("r", "e3", 30),
+            ev("d", "e4", 40),
+        ];
         let mut shuffled = events.clone();
         shuffled.reverse();
         let (a, b) = (Decisions::fold(&events), Decisions::fold(&shuffled));
@@ -617,7 +637,11 @@ mod tests {
         assert_eq!(d.status, Status::Dismissed);
         assert_eq!(d.status_as_of(15), Some(Status::Proposed));
         assert_eq!(d.status_as_of(25), Some(Status::Confirmed));
-        assert_eq!(d.status_as_of(35), Some(Status::Proposed), "restored goes back to proposed");
+        assert_eq!(
+            d.status_as_of(35),
+            Some(Status::Proposed),
+            "restored goes back to proposed"
+        );
         assert_eq!(d.status_as_of(5), None);
         assert_eq!(a.history(edge, Some(25)).count(), 2);
         assert_eq!(a.history(edge, None).count(), 4);
@@ -642,7 +666,11 @@ mod tests {
         let ab = merge_logs(&a, &b).unwrap();
         assert_eq!(ab, merge_logs(&b, &a).unwrap());
         assert_eq!(merge_logs(&ab, &ab).unwrap(), ab);
-        let ids: Vec<_> = parse_log(&ab).events.iter().map(|e| e.eid().to_owned()).collect();
+        let ids: Vec<_> = parse_log(&ab)
+            .events
+            .iter()
+            .map(|e| e.eid().to_owned())
+            .collect();
         assert_eq!(ids, ["e3", "e1", "e2"]);
         assert_eq!(parse_log(&a).skipped, vec![3]);
     }
@@ -662,7 +690,10 @@ mod tests {
         Decisions::fold(&[ev("p", "e1", 1)]).apply(&mut g);
         let id = EdgeId::derive(EdgeType::Supports, "a.md", "b.md", "");
         let e = g.edge(&id).unwrap();
-        assert_eq!((e.origin, e.status, e.from, e.to), (Origin::Reader, Status::Proposed, a, b));
+        assert_eq!(
+            (e.origin, e.status, e.from, e.to),
+            (Origin::Reader, Status::Proposed, a, b)
+        );
         assert!(e.reason.is_some());
         Decisions::fold(&[ev("p", "e1", 1), ev("d", "e2", 2)]).apply(&mut g);
         assert_eq!(g.edge(&id).unwrap().status, Status::Dismissed);

@@ -86,7 +86,13 @@ pub fn build_graph_reusing(
     previous: Option<&HashMap<NoteKey, EmbeddedNote>>,
 ) -> Built {
     let mut data = GraphData::default();
-    let parsed = ingest(input.notes, input.resolver, &cfg.extract, input.now, &mut data);
+    let parsed = ingest(
+        input.notes,
+        input.resolver,
+        &cfg.extract,
+        input.now,
+        &mut data,
+    );
     let texts = TextIndex::new(input.notes);
     add_tensions(&mut data, input.annotations, input.key_of, &texts);
     let mut embedded = Vec::new();
@@ -114,7 +120,10 @@ pub fn build_graph_reusing(
         };
         let index = SimilarityBuilder::new(notes, embedder.dim(), cfg.similar.clone())
             .run_skipping(&dismissed);
-        let hashes: HashMap<NodeId, u64> = data.note_nodes().map(|(id, n)| (id, n.content_hash)).collect();
+        let hashes: HashMap<NodeId, u64> = data
+            .note_nodes()
+            .map(|(id, n)| (id, n.content_hash))
+            .collect();
         index.add_edges(&mut data, input.now, &|a, b| {
             format!(
                 "{:016x}{:016x}",

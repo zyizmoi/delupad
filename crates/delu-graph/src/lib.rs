@@ -35,16 +35,15 @@ mod tools;
 mod vectors;
 
 pub use areas::{Area, AreaConfig, Areas, detect_areas};
-pub use confirm::{ConfirmRequest, Confirmed, confirm_relation, link_text, take_back_relation};
-pub use cache::{CACHE_FORMAT, GraphCache, Manifest};
 pub use build::{BuildConfig, BuildInput, Built, build_graph, build_graph_reusing};
+pub use cache::{CACHE_FORMAT, GraphCache, Manifest};
+pub use confirm::{ConfirmRequest, Confirmed, confirm_relation, link_text, take_back_relation};
 pub use engine::{
     AreaView, Capabilities, CypherResult, CypherValue, Direction, EdgeView, Endpoint, GraphEngine,
     GraphStats, HistoryEntry, HistoryQuery, Hop, NeighbourQuery, NoteView, Path, PathQuery,
     PathStep, QuoteView, SimilarHit, Tension, TensionQuery,
 };
 pub use error::GraphError;
-pub use petgraph_engine::PetGraphEngine;
 pub(crate) use extract::extract_find;
 pub use extract::{
     ExtractConfig, LinkResolver, NoteSource, ParsedNote, Passage, Question, StemResolver,
@@ -62,20 +61,23 @@ pub use model::{
     Compass, Edge, EdgeType, Evidence, Node, NodeData, NoteNode, Origin, RelationKeys, Similarity,
     SourceKind, SourceRef, Status,
 };
+pub use petgraph_engine::PetGraphEngine;
+pub use question::{QuestionConfig, add_same_question_edges, question_pair};
+pub use similar::{
+    Centring, EmbeddedBlock, EmbeddedNote, HubStats, PassagePair, Progress, RankMode,
+    SimilarConfig, SimilarPair, SimilarityBuilder, SimilarityIndex, embed_notes, passage_evidence,
+};
+pub use store::{
+    Actor, Decision, Decisions, GraphStore, ParsedLog, Proposal, RELATIONS_PATH, RelationEvent,
+    Wrote, merge_logs, parse_log, to_log,
+};
+pub use synthetic::{
+    SyntheticVault, synthetic_key, synthetic_key_of, synthetic_note_id, synthetic_vault,
+};
 pub use tension::add_tensions;
-pub use synthetic::{SyntheticVault, synthetic_key, synthetic_key_of, synthetic_note_id, synthetic_vault};
+pub use texts::{NoteTexts, TextIndex};
 pub use tools::{
     CheckOutcome, DEFAULT_HOURLY_CAP, Denied, Dropped, MAX_CYPHER_ROWS, MAX_QUOTE_CHARS,
     MAX_TOOL_CALLS_PER_CHECK, MockRelationChecker, RawRelation, RelationGate, ToolBox, ToolRequest,
     ToolResponse, check_read_only, check_relation,
-};
-pub use texts::{NoteTexts, TextIndex};
-pub use similar::{
-    Centring, EmbeddedBlock, EmbeddedNote, HubStats, PassagePair, Progress, RankMode, SimilarConfig,
-    SimilarPair, SimilarityBuilder, SimilarityIndex, embed_notes, passage_evidence,
-};
-pub use question::{QuestionConfig, add_same_question_edges, question_pair};
-pub use store::{
-    Actor, Wrote, Decision, Decisions, GraphStore, ParsedLog, Proposal, RELATIONS_PATH, RelationEvent,
-    merge_logs, parse_log, to_log,
 };

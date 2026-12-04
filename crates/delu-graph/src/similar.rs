@@ -426,8 +426,12 @@ impl SimilarityBuilder {
                 if j <= i {
                     continue;
                 }
-                let mutual = self.knn.get(j).is_some_and(|l| l.iter().any(|(x, _)| *x as usize == i));
-                let csls = 2.0 * c - r.get(i).copied().unwrap_or(0.0) - r.get(j).copied().unwrap_or(0.0);
+                let mutual = self
+                    .knn
+                    .get(j)
+                    .is_some_and(|l| l.iter().any(|(x, _)| *x as usize == i));
+                let csls =
+                    2.0 * c - r.get(i).copied().unwrap_or(0.0) - r.get(j).copied().unwrap_or(0.0);
                 let cosine = self.raw.cos(i, j);
                 let hidden = match (self.nodes.get(i), self.nodes.get(j)) {
                     (Some(a), Some(b)) => skip(*a, *b),
@@ -442,7 +446,10 @@ impl SimilarityBuilder {
         let mut used = vec![0_usize; n];
         let mut edges = Vec::new();
         for (i, j, cosine, csls) in candidates {
-            let (ui, uj) = (used.get(i).copied().unwrap_or(0), used.get(j).copied().unwrap_or(0));
+            let (ui, uj) = (
+                used.get(i).copied().unwrap_or(0),
+                used.get(j).copied().unwrap_or(0),
+            );
             if ui >= self.cfg.per_note_cap || uj >= self.cfg.per_note_cap {
                 continue;
             }
@@ -461,7 +468,12 @@ impl SimilarityBuilder {
                 });
             }
         }
-        let node_row = self.nodes.iter().enumerate().map(|(i, n)| (*n, i)).collect();
+        let node_row = self
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (*n, i))
+            .collect();
         SimilarityIndex {
             cfg: self.cfg,
             nodes: self.nodes,
@@ -521,7 +533,9 @@ impl SimilarityIndex {
     /// Notes that took part (had a vector and were not in an ignored folder).
     #[must_use]
     pub fn indexed_notes(&self) -> usize {
-        (0..self.nodes.len()).filter(|i| self.centred.has(*i)).count()
+        (0..self.nodes.len())
+            .filter(|i| self.centred.has(*i))
+            .count()
     }
 
     fn row(&self, n: NodeId) -> Option<usize> {
@@ -638,13 +652,22 @@ impl SimilarityIndex {
         let top_sum: usize = sorted.iter().take(top).sum();
         HubStats {
             skewness,
-            top_percent_edge_share: if total == 0 { 0.0 } else { top_sum as f64 / total as f64 },
+            top_percent_edge_share: if total == 0 {
+                0.0
+            } else {
+                top_sum as f64 / total as f64
+            },
             max_degree: sorted.first().copied().unwrap_or(0),
         }
     }
 
     /// Writes the similar edges into the graph, without evidence (it is found on demand).
-    pub fn add_edges(&self, data: &mut GraphData, now: i64, basis_of: &dyn Fn(NodeId, NodeId) -> String) {
+    pub fn add_edges(
+        &self,
+        data: &mut GraphData,
+        now: i64,
+        basis_of: &dyn Fn(NodeId, NodeId) -> String,
+    ) {
         for p in &self.edges {
             let (Some(ka), Some(kb)) = (
                 data.node(p.a).and_then(|n| n.note()).map(|n| n.key.clone()),
@@ -687,7 +710,11 @@ fn skewness(xs: &[f64]) -> f64 {
     let mean = xs.iter().sum::<f64>() / n;
     let m2 = xs.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / n;
     let m3 = xs.iter().map(|x| (x - mean).powi(3)).sum::<f64>() / n;
-    if m2 <= f64::EPSILON { 0.0 } else { m3 / m2.powf(1.5) }
+    if m2 <= f64::EPSILON {
+        0.0
+    } else {
+        m3 / m2.powf(1.5)
+    }
 }
 
 /// The quote for a passage: the start of the block, at most `max_chars` characters, cut at a
@@ -706,7 +733,10 @@ pub fn passage_evidence(
     if len > max_chars {
         let cut: String = block_text.chars().take(max_chars).collect();
         let at = cut.rfind(char::is_whitespace).unwrap_or(cut.len());
-        len = cut.get(..at).map_or(max_chars, |s| s.chars().count()).max(1);
+        len = cut
+            .get(..at)
+            .map_or(max_chars, |s| s.chars().count())
+            .max(1);
     }
     let anchor = Anchor::from_range(text, start_char, start_char + len);
     (!anchor.exact.trim().is_empty()).then(|| Evidence {
@@ -715,4 +745,3 @@ pub fn passage_evidence(
         anchor,
     })
 }
-

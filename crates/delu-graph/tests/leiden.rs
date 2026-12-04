@@ -52,14 +52,27 @@ fn karate_club_reaches_the_known_modularity() {
     // The best modularity known for this graph is 0.4198 (four communities).
     let mut best = 0.0_f64;
     for seed in 1..=20 {
-        let p = leiden(&g, &LeidenConfig { seed, ..LeidenConfig::default() });
-        assert!((2..=5).contains(&p.count), "seed {seed}: {} communities", p.count);
+        let p = leiden(
+            &g,
+            &LeidenConfig {
+                seed,
+                ..LeidenConfig::default()
+            },
+        );
+        assert!(
+            (2..=5).contains(&p.count),
+            "seed {seed}: {} communities",
+            p.count
+        );
         assert!(p.modularity > 0.39, "seed {seed}: Q = {}", p.modularity);
         best = best.max(p.modularity);
         let (_, split) = g.split_disconnected(&p.community);
         assert_eq!(split, 0, "seed {seed}: every community is connected");
     }
-    assert!((best - 0.4198).abs() < 0.002, "best Q over 20 seeds = {best}");
+    assert!(
+        (best - 0.4198).abs() < 0.002,
+        "best Q over 20 seeds = {best}"
+    );
 }
 
 #[test]
@@ -69,16 +82,25 @@ fn karate_club_communities_follow_the_real_split() {
     let mut agree = 0;
     for c in 0..u32::try_from(p.count).unwrap_or(0) {
         let members: Vec<u32> = (0..34).filter(|v| p.community[*v as usize] == c).collect();
-        let hi = members.iter().filter(|v| MR_HI.contains(&(**v + 1))).count();
+        let hi = members
+            .iter()
+            .filter(|v| MR_HI.contains(&(**v + 1)))
+            .count();
         agree += hi.max(members.len() - hi);
     }
-    assert!(agree >= 30, "{agree} of 34 members sit in a community that sides with their faction");
+    assert!(
+        agree >= 30,
+        "{agree} of 34 members sit in a community that sides with their faction"
+    );
 }
 
 #[test]
 fn it_is_deterministic_for_a_seed_and_the_seed_matters_only_a_little() {
     let g = karate();
-    let cfg = LeidenConfig { seed: 7, ..LeidenConfig::default() };
+    let cfg = LeidenConfig {
+        seed: 7,
+        ..LeidenConfig::default()
+    };
     assert_eq!(leiden(&g, &cfg), leiden(&g, &cfg));
 }
 
@@ -154,15 +176,36 @@ fn adjusted_rand(a: &[u32], b: &[u32]) -> f64 {
     let sb: f64 = rb.values().map(|v| c2(*v)).sum();
     let expected = sa * sb / c2(n);
     let max = (sa + sb) / 2.0;
-    if (max - expected).abs() < f64::EPSILON { 1.0 } else { (index - expected) / (max - expected) }
+    if (max - expected).abs() < f64::EPSILON {
+        1.0
+    } else {
+        (index - expected) / (max - expected)
+    }
 }
 
 #[test]
 fn resolution_trades_community_size() {
     let (g, _) = ring_of_cliques(12, 5);
-    let coarse = leiden(&g, &LeidenConfig { resolution: 0.3, ..LeidenConfig::default() });
-    let fine = leiden(&g, &LeidenConfig { resolution: 2.0, ..LeidenConfig::default() });
-    assert!(coarse.count < fine.count, "{} vs {}", coarse.count, fine.count);
+    let coarse = leiden(
+        &g,
+        &LeidenConfig {
+            resolution: 0.3,
+            ..LeidenConfig::default()
+        },
+    );
+    let fine = leiden(
+        &g,
+        &LeidenConfig {
+            resolution: 2.0,
+            ..LeidenConfig::default()
+        },
+    );
+    assert!(
+        coarse.count < fine.count,
+        "{} vs {}",
+        coarse.count,
+        fine.count
+    );
     assert_eq!(fine.count, 12);
 }
 
@@ -177,10 +220,17 @@ fn communities_are_always_connected_on_random_graphs() {
     };
     for trial in 0..20 {
         let n = 200;
-        let edges: Vec<(u32, u32, f64)> =
-            (0..400).map(|_| (roll(n), roll(n), 1.0 + f64::from(roll(3)))).collect();
+        let edges: Vec<(u32, u32, f64)> = (0..400)
+            .map(|_| (roll(n), roll(n), 1.0 + f64::from(roll(3))))
+            .collect();
         let g = WeightedGraph::from_edges(n as usize, &edges);
-        let p = leiden(&g, &LeidenConfig { seed: trial, ..LeidenConfig::default() });
+        let p = leiden(
+            &g,
+            &LeidenConfig {
+                seed: trial,
+                ..LeidenConfig::default()
+            },
+        );
         assert_eq!(g.split_disconnected(&p.community).1, 0, "trial {trial}");
         assert!(p.modularity > 0.0);
     }
@@ -193,6 +243,9 @@ fn degenerate_graphs_do_not_panic() {
     let lone = WeightedGraph::from_edges(5, &[]);
     let p = leiden(&lone, &LeidenConfig::default());
     assert_eq!(p.count, 5, "nodes with no edges stay alone");
-    let bad = WeightedGraph::from_edges(3, &[(0, 1, f64::NAN), (0, 9, 1.0), (1, 1, 1.0), (1, 2, -1.0)]);
+    let bad = WeightedGraph::from_edges(
+        3,
+        &[(0, 1, f64::NAN), (0, 9, 1.0), (1, 1, 1.0), (1, 2, -1.0)],
+    );
     assert_eq!(leiden(&bad, &LeidenConfig::default()).count, 3);
 }

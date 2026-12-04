@@ -158,7 +158,9 @@ impl PetGraphEngine {
                 key: s.key.clone(),
                 source_kind: s.kind,
             },
-            _ => Endpoint::Tag { name: String::new() },
+            _ => Endpoint::Tag {
+                name: String::new(),
+            },
         }
     }
 
@@ -190,7 +192,9 @@ impl PetGraphEngine {
 
     /// The status of an edge at a past time, `None` if it did not exist yet.
     fn status_at(&self, e: &Edge, as_of: Option<i64>) -> Option<Status> {
-        let Some(t) = as_of else { return Some(e.status) };
+        let Some(t) = as_of else {
+            return Some(e.status);
+        };
         match self.decisions.get(&e.id) {
             Some(d) => d
                 .status_as_of(t)
@@ -201,7 +205,10 @@ impl PetGraphEngine {
 
     fn passes(&self, e: &Edge, as_of: Option<i64>, include_dismissed: bool) -> bool {
         match self.status_at(e, as_of) {
-            Some(s) => s.is_visible() || (include_dismissed && matches!(s, Status::Dismissed | Status::Stale)),
+            Some(s) => {
+                s.is_visible()
+                    || (include_dismissed && matches!(s, Status::Dismissed | Status::Stale))
+            }
             None => false,
         }
     }
@@ -211,7 +218,10 @@ impl PetGraphEngine {
     }
 
     fn type_order(ty: EdgeType) -> usize {
-        EdgeType::ALL.iter().position(|t| *t == ty).unwrap_or(usize::MAX)
+        EdgeType::ALL
+            .iter()
+            .position(|t| *t == ty)
+            .unwrap_or(usize::MAX)
     }
 }
 
@@ -285,7 +295,9 @@ impl GraphEngine for PetGraphEngine {
             let mut next = Vec::new();
             for &n in &frontier {
                 for er in self.graph.edges(NodeIndex::new(n.index())) {
-                    let Some(e) = self.edge_at(*er.weight()) else { continue };
+                    let Some(e) = self.edge_at(*er.weight()) else {
+                        continue;
+                    };
                     if (!q.types.is_empty() && !q.types.contains(&e.ty))
                         || !self.passes(e, q.as_of, q.include_dismissed)
                     {
@@ -297,7 +309,9 @@ impl GraphEngine for PetGraphEngine {
                         Direction::Out => !directed || e.from == n,
                         Direction::In => !directed || e.to == n,
                     };
-                    let Some(other) = e.other(n).filter(|_| ok) else { continue };
+                    let Some(other) = e.other(n).filter(|_| ok) else {
+                        continue;
+                    };
                     let first = visited.insert(other);
                     if d == 1 || first {
                         hops.push(Hop {
@@ -324,7 +338,11 @@ impl GraphEngine for PetGraphEngine {
         Ok(hops)
     }
 
-    fn shared(&self, key: &NoteKey, ty: EdgeType) -> Result<Vec<(NoteKey, Vec<Endpoint>)>, GraphError> {
+    fn shared(
+        &self,
+        key: &NoteKey,
+        ty: EdgeType,
+    ) -> Result<Vec<(NoteKey, Vec<Endpoint>)>, GraphError> {
         let start = self.note_node(key)?;
         let mut mine: Vec<NodeId> = Vec::new();
         for er in self.graph.edges(NodeIndex::new(start.index())) {
@@ -339,12 +357,17 @@ impl GraphEngine for PetGraphEngine {
         let mut found: BTreeMap<NoteKey, Vec<Endpoint>> = BTreeMap::new();
         for hub in mine {
             for er in self.graph.edges(NodeIndex::new(hub.index())) {
-                let Some(e) = self.edge_at(*er.weight()) else { continue };
+                let Some(e) = self.edge_at(*er.weight()) else {
+                    continue;
+                };
                 if e.ty != ty || !e.status.is_visible() || e.to != hub || e.from == start {
                     continue;
                 }
                 if let Some(n) = self.data.note(e.from) {
-                    found.entry(n.key.clone()).or_default().push(self.endpoint(hub));
+                    found
+                        .entry(n.key.clone())
+                        .or_default()
+                        .push(self.endpoint(hub));
                 }
             }
         }
@@ -396,7 +419,9 @@ impl GraphEngine for PetGraphEngine {
         }
         let mut steps = Vec::with_capacity(nodes.len().saturating_sub(1));
         for pair in nodes.windows(2) {
-            let (Some(&a), Some(&b)) = (pair.first(), pair.get(1)) else { continue };
+            let (Some(&a), Some(&b)) = (pair.first(), pair.get(1)) else {
+                continue;
+            };
             let best = self
                 .graph
                 .edges_connecting(a, b)
@@ -422,18 +447,36 @@ impl GraphEngine for PetGraphEngine {
         let start = self.note_node(key)?;
         let mut hits: Vec<(f32, SimilarHit)> = Vec::new();
         for er in self.graph.edges(NodeIndex::new(start.index())) {
-            let Some(e) = self.edge_at(*er.weight()) else { continue };
+            let Some(e) = self.edge_at(*er.weight()) else {
+                continue;
+            };
             if e.ty != EdgeType::SimilarTo || !e.status.is_visible() {
                 continue;
             }
-            let Some(other) = e.other(start) else { continue };
-            let Some(n) = self.data.note(other) else { continue };
+            let Some(other) = e.other(start) else {
+                continue;
+            };
+            let Some(n) = self.data.note(other) else {
+                continue;
+            };
             let mut quotes: Vec<QuoteView> = e.evidence.iter().map(Self::quote).collect();
             if let (Some(sim), Some(texts)) = (&self.similarity, texts)
                 && let Some(pp) = sim.passage_pair(start, other)
             {
-                let mine = passage_evidence(key, texts.text(key).unwrap_or(""), &pp.a_bytes, pp.a_block, PASSAGE_CHARS);
-                let theirs = passage_evidence(&n.key, texts.text(&n.key).unwrap_or(""), &pp.b_bytes, pp.b_block, PASSAGE_CHARS);
+                let mine = passage_evidence(
+                    key,
+                    texts.text(key).unwrap_or(""),
+                    &pp.a_bytes,
+                    pp.a_block,
+                    PASSAGE_CHARS,
+                );
+                let theirs = passage_evidence(
+                    &n.key,
+                    texts.text(&n.key).unwrap_or(""),
+                    &pp.b_bytes,
+                    pp.b_block,
+                    PASSAGE_CHARS,
+                );
                 if let (Some(a), Some(b)) = (mine, theirs) {
                     quotes = vec![Self::quote(&a), Self::quote(&b)];
                 }

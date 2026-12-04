@@ -24,6 +24,10 @@ pub struct AreaConfig {
     pub max_tag_share: f64,
     /// Keywords kept per area.
     pub keywords: usize,
+    /// Notes sampled per area to name it (the best connected ones).
+    pub label_notes: usize,
+    /// Characters taken from the start of each sampled note.
+    pub label_chars: usize,
 }
 
 impl Default for AreaConfig {
@@ -36,6 +40,8 @@ impl Default for AreaConfig {
             tag_weight: 0.3,
             max_tag_share: 0.05,
             keywords: 3,
+            label_notes: 20,
+            label_chars: 1_000,
         }
     }
 }
@@ -74,8 +80,14 @@ fn cohesion(e: &crate::Edge) -> f64 {
         return 0.0;
     }
     match e.ty {
-        EdgeType::LinksTo | EdgeType::Embeds | EdgeType::RelatesTo | EdgeType::Supports | EdgeType::ExpandsOn => 1.0,
-        EdgeType::SimilarTo => f64::from(e.similarity.map_or(e.weight.get(), |s| s.csls)).clamp(0.05, 1.0),
+        EdgeType::LinksTo
+        | EdgeType::Embeds
+        | EdgeType::RelatesTo
+        | EdgeType::Supports
+        | EdgeType::ExpandsOn => 1.0,
+        EdgeType::SimilarTo => {
+            f64::from(e.similarity.map_or(e.weight.get(), |s| s.csls)).clamp(0.05, 1.0)
+        }
         EdgeType::SameQuestion | EdgeType::Cites => 0.5,
         _ => {
             if e.status == Status::Confirmed {
@@ -123,14 +135,24 @@ pub fn detect_areas(data: &GraphData, texts: &dyn NoteTexts, cfg: &AreaConfig) -
                     weighted.push((*a, *b, w));
                 }
             }
-            (Some(a), None) | (None, Some(a)) if e.ty == EdgeType::Tagged && e.status.is_visible() => {
-                let tag = if dense.contains_key(&e.from) { e.to } else { e.from };
+            (Some(a), None) | (None, Some(a))
+                if e.ty == EdgeType::Tagged && e.status.is_visible() =>
+            {
+                let tag = if dense.contains_key(&e.from) {
+                    e.to
+                } else {
+                    e.from
+                };
                 by_tag.entry(tag).or_default().push(*a);
             }
             _ => {}
         }
     }
-    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )]
     // Reason: note counts are far below 2^52, and the product is a small limit.
     let max_members = ((notes.len() as f64 * cfg.max_tag_share) as usize).max(2);
     for members in by_tag.values_mut() {
@@ -139,7 +161,11 @@ pub fn detect_areas(data: &GraphData, texts: &dyn NoteTexts, cfg: &AreaConfig) -
         if members.len() < 2 || members.len() > max_members {
             continue;
         }
-        let reach = if members.len() <= 30 { members.len() } else { 4 };
+        let reach = if members.len() <= 30 {
+            members.len()
+        } else {
+            4
+        };
         for (i, a) in members.iter().enumerate() {
             for b in members.iter().skip(i + 1).take(reach) {
                 weighted.push((*a, *b, cfg.tag_weight));
@@ -161,7 +187,9 @@ pub fn detect_areas(data: &GraphData, texts: &dyn NoteTexts, cfg: &AreaConfig) -
             g.push(i);
         }
     }
-    let (kept, small): (Vec<_>, Vec<_>) = groups.into_iter().partition(|g| g.len() >= cfg.min_area_size);
+    let (kept, small): (Vec<_>, Vec<_>) = groups
+        .into_iter()
+        .partition(|g| g.len() >= cfg.min_area_size);
     if kept.len() < 2 {
         return Areas {
             unassigned: notes,
@@ -175,7 +203,8 @@ pub fn detect_areas(data: &GraphData, texts: &dyn NoteTexts, cfg: &AreaConfig) -
         .flat_map(|(g, members)| members.iter().enumerate().map(move |(p, m)| (*m, (g, p))))
         .collect();
     for (a, b, w) in &weighted {
-        if let (Some((ga, pa)), Some((gb, pb))) = (slot.get(&(*a as usize)), slot.get(&(*b as usize)))
+        if let (Some((ga, pa)), Some((gb, pb))) =
+            (slot.get(&(*a as usize)), slot.get(&(*b as usize)))
             && ga == gb
             && let Some(list) = internal.get_mut(*ga)
         {
@@ -193,18 +222,42 @@ pub fn detect_areas(data: &GraphData, texts: &dyn NoteTexts, cfg: &AreaConfig) -
     let mut hubs = Vec::with_capacity(kept.len());
     for (g, members) in kept.iter().enumerate() {
         let local_key = |p: usize| members.get(p).map_or_else(String::new, |m| key_of(*m));
-        let hub = hub_of(members.len(), internal.get(g).map_or(&[][..], Vec::as_slice), &local_key)
-            .and_then(|p| members.get(p).copied())
-            .or_else(|| members.first().copied())
-            .unwrap_or(0);
+        let hub = hub_of(
+            members.len(),
+            internal.get(g).map_or(&[][..], Vec::as_slice),
+            &local_key,
+        )
+        .and_then(|p| members.get(p).copied())
+        .or_else(|| members.first().copied())
+        .unwrap_or(0);
         hubs.push(hub);
+        // Name the area from a sample: the best-connected notes, the start of each. Counting
+        // every word of every note would cost seconds at 20,000 notes and add nothing.
+        let mut degree = vec![0_u32; members.len()];
+        for (a, b, _) in internal.get(g).map_or(&[][..], Vec::as_slice) {
+            for p in [*a, *b] {
+                if let Some(d) = degree.get_mut(p) {
+                    *d += 1;
+                }
+            }
+        }
+        let mut order: Vec<usize> = (0..members.len()).collect();
+        order.sort_by(|x, y| degree.get(*y).cmp(&degree.get(*x)).then(x.cmp(y)));
         let mut text = String::new();
-        for m in members {
-            if let Some(n) = notes.get(*m).and_then(|n| data.note(*n)) {
+        for p in order.into_iter().take(cfg.label_notes) {
+            if let Some(n) = members
+                .get(p)
+                .and_then(|m| notes.get(*m))
+                .and_then(|n| data.note(*n))
+            {
                 text.push_str(&n.title);
                 text.push('\n');
                 if let Some(body) = texts.text(&n.key) {
-                    text.push_str(body);
+                    let cut = body
+                        .char_indices()
+                        .nth(cfg.label_chars)
+                        .map_or(body.len(), |(i, _)| i);
+                    text.push_str(body.get(..cut).unwrap_or(body));
                     text.push('\n');
                 }
             }
@@ -224,7 +277,10 @@ pub fn detect_areas(data: &GraphData, texts: &dyn NoteTexts, cfg: &AreaConfig) -
                 .filter(|k| !k.split(' ').all(|w| lower.contains(w)))
                 .take(cfg.keywords)
                 .collect();
-            let mut ids: Vec<NodeId> = members.iter().filter_map(|m| notes.get(*m).copied()).collect();
+            let mut ids: Vec<NodeId> = members
+                .iter()
+                .filter_map(|m| notes.get(*m).copied())
+                .collect();
             ids.sort();
             Some(Area {
                 id: AreaId(0),
@@ -236,13 +292,10 @@ pub fn detect_areas(data: &GraphData, texts: &dyn NoteTexts, cfg: &AreaConfig) -
         })
         .collect();
     areas.sort_by(|a, b| {
-        b.members
-            .len()
-            .cmp(&a.members.len())
-            .then_with(|| {
-                let k = |n: NodeId| data.note(n).map(|x| x.key.as_str());
-                k(a.hub).cmp(&k(b.hub))
-            })
+        b.members.len().cmp(&a.members.len()).then_with(|| {
+            let k = |n: NodeId| data.note(n).map(|x| x.key.as_str());
+            k(a.hub).cmp(&k(b.hub))
+        })
     });
     let mut of_note = HashMap::new();
     for (i, a) in areas.iter_mut().enumerate() {
