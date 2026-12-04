@@ -3,11 +3,21 @@
 # updater's package, latest/update-*.json); never launches the app.
 # MACOS_TARGET=x86_64-apple-darwin cross-compiles Intel on Apple Silicon.
 # SIGNING_IDENTITY=- creates an ad-hoc signed, unnotarized CI package only.
+# WITH_ANDROID=1 also builds the signed Android release APK and AAB (scripts/android-build.sh). They are
+# signed with the release key from the macOS keychain (scripts/android-keystore.sh setup), the same
+# pattern as scripts/keys.sh, never a file or an environment variable. The script stops before the long
+# build when the key is missing, and never signs a release with the debug key (privacy audit F10).
+# Not allowed with SIGNING_IDENTITY=-, which is the unpublished CI package.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${SIGNING_IDENTITY:?Set SIGNING_IDENTITY to your Developer ID Application identity}"
 if [ "$SIGNING_IDENTITY" != - ]; then
   : "${NOTARY_PROFILE:?Set NOTARY_PROFILE to a notarytool keychain profile}"
+fi
+with_android=${WITH_ANDROID:-0}
+if [ "$with_android" = 1 ]; then
+  [ "$SIGNING_IDENTITY" != - ] || { echo "WITH_ANDROID=1 needs a real SIGNING_IDENTITY: the ad-hoc CI package is never published" >&2; exit 1; }
+  scripts/android-keystore.sh check
 fi
 export MACOSX_DEPLOYMENT_TARGET=13.0
 target=${MACOS_TARGET:-$(rustc -vV | sed -n 's/^host: //p')}
@@ -58,6 +68,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>CFBundleVersion</key><string>$version</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>NSMicrophoneUsageDescription</key><string>Delu Pad records a voice note when you press the microphone button.</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSDocumentsFolderUsageDescription</key><string>Delu Pad keeps your notes in the Delu Notes folder in Documents.</string>
   <key>CFBundleDocumentTypes</key><array><dict>
@@ -80,13 +91,17 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 plutil -lint "$app/Contents/Info.plist"
 # The nested tool first: notarization wants every executable signed.
+# The App Sandbox entitlements go on both (platforms/macos/*.entitlements, docs/architecture/SANDBOX.md).
 if [ "$SIGNING_IDENTITY" = - ]; then
-  codesign --force --sign - "$app/Contents/MacOS/delu"
-  codesign --force --sign - "$app"
+  codesign --force --sign - --entitlements platforms/macos/delu-cli.entitlements "$app/Contents/MacOS/delu"
+  codesign --force --sign - --entitlements platforms/macos/delu-pad.entitlements "$app"
 else
-  codesign --force --options runtime --timestamp --sign "$SIGNING_IDENTITY" "$app/Contents/MacOS/delu"
-  codesign --force --options runtime --timestamp --sign "$SIGNING_IDENTITY" "$app"
+  codesign --force --options runtime --timestamp --entitlements platforms/macos/delu-cli.entitlements --sign "$SIGNING_IDENTITY" "$app/Contents/MacOS/delu"
+  codesign --force --options runtime --timestamp --entitlements platforms/macos/delu-pad.entitlements --sign "$SIGNING_IDENTITY" "$app"
 fi
+# The seal must carry the sandbox: a package without it would pass every other check.
+codesign -d --entitlements - "$app" 2>/dev/null | grep -q 'com.apple.security.app-sandbox' \
+  || { echo "Delu Pad.app is not signed with the App Sandbox entitlement" >&2; exit 1; }
 codesign --verify --deep --strict --verbose=2 "$app"
 suffix=
 if [ "$SIGNING_IDENTITY" = - ]; then
@@ -148,4 +163,12 @@ codesign --verify --deep --strict "$mount/Delu Pad.app" && [ -L "$mount/Applicat
 hdiutil detach "$mount"; rmdir "$mount"
 [ $check = 0 ] || { echo "$dmg: the app inside does not verify" >&2; exit 1; }
 (cd "$out" && shasum -a 256 "$(basename "$dmg")" > "$(basename "$dmg").sha256")
+if [ "$with_android" = 1 ]; then
+  # android-build.sh reads the key from the keychain, builds, and verifies the signature of what it wrote.
+  VARIANT=release zsh scripts/android-build.sh
+  VARIANT=release FORMAT=aab zsh scripts/android-build.sh
+  cp target/android/delu-pad-release.apk "$out/delu-pad-$version-android.apk"
+  cp target/android/delu-pad-release.aab "$out/delu-pad-$version-android.aab"
+  (cd "$out" && shasum -a 256 "delu-pad-$version-android.apk" "delu-pad-$version-android.aab" > "delu-pad-$version-android.sha256")
+fi
 printf 'Release artifacts: %s (download), %s (in-app update)\nDebug symbols (keep, do not publish): %s\n' "$dmg" "$archive" "$out/dSYM-delu-pad-$version-macos-$arch.zip"

@@ -20,6 +20,19 @@ The check `cargo xtask guard network` (step `check-network` in `cicd/ci.yaml`) f
 
 Opening a link or a file with the system (`cx.open_url`, `open`, `xdg-open`, `qlmanage`) hands the address to another program. The app sends nothing itself.
 
+## Web hosting
+
+Owner decision, 4 Dec 2026 (audit F5, D8): the web release is hosted on **Cloudflare Pages**, on a dedicated origin (OPFS and IndexedDB are kept per origin, so no other site shares it).
+
+- `platforms/web/_headers` is **authoritative**. Pages applies it to every response: `frame-ancestors 'none'`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff` and the `Permissions-Policy`. A meta tag cannot carry `frame-ancestors` or any of the others. The release build copies the file into `dist/delu-web` (`platforms/web/build.sh`).
+- The `Content-Security-Policy` meta tag in `platforms/web/index.html` stays as a **fallback**: it covers a host that ignores `_headers`, and a page opened from disk. It lists the same hosts as `cicd/network-allowlist.txt`. When a host is added, both the allowlist and the meta tag change together (and a row goes in the table above, with the owner's sign-off).
+- `cicd/release-web.yaml` builds the files; the owner publishes them to Pages by hand from `dist/delu-web`. No account token is stored in the repo or in CI.
+
+## Platform hardening
+
+- **macOS (F31, D7).** App Sandbox on, from 0.x (owner decision, 4 Dec 2026). `scripts/release.sh` signs the app with the hardened runtime and the entitlements in `platforms/macos/delu-pad.entitlements` (`app-sandbox`, `files.user-selected.read-write`, `files.bookmarks.app-scope`, `network.client`, `network.server` for the 127.0.0.1 sign-in callback, `device.audio-input`), then notarises. Every library folder the user picks keeps a security-scoped bookmark in `folders.json` (`crates/delu-doc/src/folder_access.rs`). Details, limits and owner verification steps: [SANDBOX.md](SANDBOX.md). The Article 6 sandbox gate is met once the owner has checked a signed build.
+- **Android (F10, F32, F33).** The manifest sets `usesCleartextTraffic="false"`, `allowBackup="false"`, `fullBackupContent="false"` and `dataExtractionRules` that exclude every domain from cloud backup and device transfer; the only exported component is the launcher activity. The Gradle wrapper is pinned by `distributionSha256Sum`. Release builds are signed with a key kept in the macOS keychain (service `delu-pad-android-release`, set up once with `scripts/android-keystore.sh setup`, never a repo file or an environment variable); `scripts/android-build.sh` and `scripts/release.sh` (`WITH_ANDROID=1`) sign from it and refuse a release APK or AAB signed with the debug key. CI builds the release APK unsigned (`ALLOW_UNSIGNED=1`) for the size gate only.
+
 ## Removed in this change (they all went to the fork's host, quiet.md)
 
 | Was | Host | What it sent | Now |

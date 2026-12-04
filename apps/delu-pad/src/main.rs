@@ -84,6 +84,8 @@ mod html;
 mod import_sources;
 mod input;
 mod logging;
+#[cfg(target_os = "macos")]
+mod macos_access;
 mod mermaid;
 mod modes;
 #[cfg(target_os = "macos")]
@@ -387,6 +389,10 @@ fn main() {
     // The store asks the system whether a library is in iCloud through this.
     #[cfg(target_os = "macos")]
     store::set_ubiquity_probe(import_sources::ubiquitous);
+    // Top-level folders keep an app-scoped bookmark: what the App Sandbox needs to read a
+    // folder the user picked again at the next launch (docs/architecture/SANDBOX.md).
+    #[cfg(target_os = "macos")]
+    delu_doc::folder_access::install(Box::new(macos_access::Bookmarks));
     let root = store::Store::legacy_dir();
     let fixed = std::env::var_os("DELU_HOME").is_some();
     logging::write(&format!("library {}", root.display()));

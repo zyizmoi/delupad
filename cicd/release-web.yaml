@@ -1,5 +1,10 @@
 # Release web build of the app (web profile, wasm-opt -Oz) into dist/delu-web, with a size report.
 # Run: scripts/dagu.sh start cicd/release-web.yaml (also called by release-prepare.yaml as a sub-DAG).
+# Hosting (owner decision 4 Dec 2026): the web release is served by Cloudflare Pages. dist/delu-web/_headers
+# (copied from platforms/web/_headers by web-build.sh) is authoritative for response headers: frame-ancestors,
+# Referrer-Policy, Permissions-Policy and the rest. The Content-Security-Policy meta tag in index.html stays
+# as a fallback for any other static host and for a page opened from a file. Keep the two in step
+# (docs/architecture/network.md, "Web hosting"). The release is a dedicated origin: OPFS and IndexedDB are per origin.
 description: Release web build via scripts/web-build.sh into dist/delu-web, then a raw and gzip size report.
 # Logs (cicd/README.md, "Logs"): stdout and stderr of each step in one interleaved log, kept 14 days.
 log_output: merged

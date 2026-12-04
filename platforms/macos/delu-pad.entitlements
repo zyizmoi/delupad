@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The App Sandbox for Delu Pad.app (docs/architecture/SANDBOX.md). Each key is there for one feature. -->
+<plist version="1.0"><dict>
+  <key>com.apple.security.app-sandbox</key><true/>
+  <!-- Open and Add Folder panels, drag and drop, Finder's Open With -->
+  <key>com.apple.security.files.user-selected.read-write</key><true/>
+  <!-- the library folders' security-scoped bookmarks (folder_access) -->
+  <key>com.apple.security.files.bookmarks.app-scope</key><true/>
+  <!-- AI providers, git sync, the embedding download, web images -->
+  <key>com.apple.security.network.client</key><true/>
+  <!-- the ChatGPT sign-in's callback listens on 127.0.0.1 only (crates/delu-native/src/loopback.rs) -->
+  <key>com.apple.security.network.server</key><true/>
+  <!-- voice notes -->
+  <key>com.apple.security.device.audio-input</key><true/>
+</dict></plist>
