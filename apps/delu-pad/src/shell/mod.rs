@@ -50,7 +50,11 @@ impl Workspace {
 
     /// The touch-density sidebar (Expanded layout) as a cached view: its rows were built and measured on every
     /// draw, 0.4 ms of a Graph pan step.
-    pub(crate) fn cached_touch_sidebar(&mut self, width: f32, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn cached_touch_sidebar(
+        &mut self,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let ws = cx.entity();
         let v = self
             .shell_views
