@@ -14,12 +14,9 @@ pub(crate) const EMBED_ID: &str = "static-model-v1";
 impl Workspace {
     /// A document was opened: make sure the graph is built for its library. Cheap when it is.
     pub(crate) fn graph_open(&mut self, cx: &mut Context<Self>) {
-        let Some(root) = self
-            .reader
-            .top
-            .as_deref()
-            .and_then(|t| self.store.top_path(t))
-        else {
+        // No note open yet (a reload that landed on the Graph): the library the window works in
+        let top = self.reader.top.clone().or_else(|| self.store.active_top());
+        let Some(root) = top.as_deref().and_then(|t| self.store.top_path(t)) else {
             return;
         };
         // Peer windows on one library share one model: the graph is built and held once.
