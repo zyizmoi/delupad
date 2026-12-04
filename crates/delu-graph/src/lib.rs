@@ -21,7 +21,26 @@
 //! into a note.
 //!
 //! No threads, clock, files or randomness: time, ids and seeds are inputs, and all storage goes
-//! through the [`delu_ports`] traits. It builds for `wasm32-unknown-unknown`.
+//! through the [`delu_ports`] traits. It builds for `wasm32-unknown-unknown` and
+//! `aarch64-linux-android`.
+//!
+//! # What is chosen, and why
+//!
+//! - **petgraph** (0.8, `stable_graph` only) holds the graph and answers paths; the trait
+//!   [`GraphEngine`] sits above it. The optional `relate` feature adds a Cypher adapter on the same
+//!   trait.
+//! - **Leiden** is our own (`leiden`): the one crate found (`leiden-rs`) needs `getrandom`, which
+//!   does not build for the web. It is tested on Zachary's karate club and planted partitions.
+//! - **Layout** is our own (`layout`): the layout crates found take no saved positions, cannot be
+//!   stepped a few ticks per frame, have no two-level mode, and pull in `rand` or `rayon`.
+//! - **`PageRank`** for an area's hub note is a small power iteration over arrays: petgraph's was ten
+//!   times slower on the same sum.
+//! - **sha2** gives edge ids; `serde` and `serde_json` the log and the tool data.
+//!
+//! # The three layers of data
+//!
+//! The notes are the truth. `.delu/graph/relations.jsonl` ([`GraphStore`]) is an append-only log of
+//! decisions. The cache ([`GraphCache`]) holds vectors and positions and can be deleted at any time.
 
 mod areas;
 mod build;
@@ -38,6 +57,8 @@ mod leiden;
 mod model;
 mod petgraph_engine;
 mod question;
+#[cfg(feature = "relate")]
+mod relate_engine;
 mod rng;
 mod similar;
 mod store;
@@ -76,6 +97,8 @@ pub use model::{
 };
 pub use petgraph_engine::PetGraphEngine;
 pub use question::{QuestionConfig, add_same_question_edges, question_pair};
+#[cfg(feature = "relate")]
+pub use relate_engine::{MAX_CYPHER_HOPS, RelateEngine, check_hops};
 pub use similar::{
     Centring, EmbeddedBlock, EmbeddedNote, HubStats, PassagePair, Progress, RankMode,
     SimilarConfig, SimilarPair, SimilarityBuilder, SimilarityIndex, embed_notes, passage_evidence,
