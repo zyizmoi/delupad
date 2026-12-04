@@ -26,7 +26,7 @@ pub struct GraphPrefs {
     pub per_note: u8,
     /// Lay the graph out on battery (off: only when the person presses Tidy, capped at 3 s).
     pub layout_on_battery: bool,
-    /// "Find relations with your model": the second reader proposes relations between notes. Off until opted in.
+    /// "Find relations with your model": Delu proposes relations between notes. Off until opted in.
     pub ai_relations: bool,
     /// Relation checks per hour, 1 to 12. Their own cap; the dollars count toward the one daily cap.
     pub checks_per_hour: u8,

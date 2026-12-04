@@ -268,7 +268,7 @@ impl Workspace {
         vec![crate::settings::group("group-sync", Some("Sync"), rows).into_any_element()]
     }
 
-    /// The "Earlier-note search" row of Settings > Second reader: the switch, and the model's state.
+    /// The "Earlier-note search" row of Settings > Delu: the switch, and the model's state.
     pub(crate) fn sync_search_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = prefs::get().meaning_search;
         let ink3 = delu::color(Token::Ink3);

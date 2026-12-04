@@ -13,7 +13,7 @@ How the diff is made (same viewport, mockup.html rendered in the same Orca brows
 |---|---|---|
 | Light, desktop main (1438 x 1098) | 179,588 (11.4%) | 5,648 (0.36%) |
 | Dark (design/dark.png state) | 167,682 (10.6%) | 5,345 (0.34%) |
-| Settings, Second reader (1180 x 820) | 96,898 | 44,856 (4.6%), all in the page body owned by the settings screen (extra providers, key state), not the sidebar |
+| Settings, Delu (1180 x 820) | 96,898 | 44,856 (4.6%), all in the page body owned by the settings screen (extra providers, key state), not the sidebar |
 
 What the 0.38% is (light): the status bar path text and the sidebar footer (web-only, below), the "Check me" key cap glyphs, a few word-spacing shifts in the paragraph text (Newsreader hinting) and the last lines of the contradiction card (its text wraps one word earlier).
 
@@ -66,7 +66,7 @@ Remaining differences:
 
 Matched: kind row (plum tile, "Contradicts an earlier note", pin at the right), the earlier claim in a tinted block (well colour, prose 15.5), title and date in mono 11 px under it, then the question in the card's text colour. Differences: the quoted text and note title are the seed's ("Parking, March notes", 14 Mar), and the body is the mock reader's generic question.
 
-## Command palette (design/desktop-palette.png), Slash menu and block drag (design/desktop-blocks.png), Second reader settings (design/settings.png)
+## Command palette (design/desktop-palette.png), Slash menu and block drag (design/desktop-blocks.png), Delu settings (design/settings.png)
 
 Pairs: `web-match-palette.png`, `web-match-blocks.png`, `web-match-settings.png` (mockup left, web build right; the web build is 1440 x 1100 for the palette and 1180 x 820 for settings; mockup pixels were scaled down to match).
 
@@ -83,7 +83,7 @@ Pairs: `web-match-palette.png`, `web-match-blocks.png`, `web-match-settings.png`
 | Palette folder sub-label, row text weight and fonts (Bricolage 400/500/550/600/650/700/750/800, Newsreader 370/400/600, Geist Mono 400/500) now match; remaining diffs are antialiasing and the demo notes ordering ("min ago" times vs "3 days ago"). | Demo library timestamps are load-time. |
 | Settings: window chrome (traffic lights, rounded frame) is absent. | The browser has no window controls. |
 
-Not wired: the saved Second reader choices (provider, model, cadence, kinds) are stored in preferences but do not yet drive the reader session.
+Not wired: the saved Delu choices (provider, model, cadence, kinds) are stored in preferences but do not yet drive the reader session.
 
 ## Design discrepancy pass (DESIGN.md section 14)
 

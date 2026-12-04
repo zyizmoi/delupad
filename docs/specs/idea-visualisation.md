@@ -29,13 +29,13 @@ Obsidian answers this with a graph view. Users report the same pattern for five 
 
 ## 2. The concept in one paragraph
 
-Delu builds a **typed graph of your ideas on your device**: every note is a node, and every relationship has a type, a direction, a source and evidence. Some relationships you wrote (links, tags, citations, frontmatter keys). Some Delu computes (similar meaning, the same question asked twice). Some the second reader finds with your model: contradictions, and **proposed** relations (backs up, expands on, pulls against, same question) that count only when you confirm them. Every edge can answer "why?" with **verbatim quotes from your own notes**. A proposed relation also carries one line from the second reader, in its margin voice, and that line never enters a note. Confirming a relation is your own edit: it writes one key to the note's frontmatter, so Obsidian and other tools see it. You see the graph first as a **Connections list** beside the note you're writing, then as a small **local graph** whose layout means something (agreement to the west, tension to the east), and only when you ask, as a **Graph** of the whole library, grouped into areas named with your own note titles. The view that matters most is **Tensions**: pairs of your own passages that can't both be true, side by side.
+Delu builds a **typed graph of your ideas on your device**: every note is a node, and every relationship has a type, a direction, a source and evidence. Some relationships you wrote (links, tags, citations, frontmatter keys). Some Delu computes (similar meaning, the same question asked twice). Some Delu finds with your model: contradictions, and **proposed** relations (backs up, expands on, pulls against, same question) that count only when you confirm them. Every edge can answer "why?" with **verbatim quotes from your own notes**. A proposed relation also carries one line from Delu, in its margin voice, and that line never enters a note. Confirming a relation is your own edit: it writes one key to the note's frontmatter, so Obsidian and other tools see it. You see the graph first as a **Connections list** beside the note you're writing, then as a small **local graph** whose layout means something (agreement to the west, tension to the east), and only when you ask, as a **Graph** of the whole library, grouped into areas named with your own note titles. The view that matters most is **Tensions**: pairs of your own passages that can't both be true, side by side.
 
 ---
 
 ## 3. Principles
 
-1. **It never writes your text.** No API returns text for a note. Every label is your words: a note title, a quoted passage, or keywords taken from your notes. The second reader's words (a question on a tension, the one-line reason on a proposed relation) are shown in the app in sans and stored in `.delu/`, like a margin note; nothing can insert them into a note. **Confirming a relation is the user's action, and it always writes to the note**: one frontmatter key, made of the relation type and a wikilink to a note title (§8.4). Neither part is text the AI wrote. Only that key is touched, and the write can be undone.
+1. **It never writes your text.** No API returns text for a note. Every label is your words: a note title, a quoted passage, or keywords taken from your notes. Delu's words (a question on a tension, the one-line reason on a proposed relation) are shown in the app in sans and stored in `.delu/`, like a margin note; nothing can insert them into a note. **Confirming a relation is the user's action, and it always writes to the note**: one frontmatter key, made of the relation type and a wikilink to a note title (§8.4). Neither part is text the AI wrote. Only that key is touched, and the write can be undone.
 2. **It earns its pixels.** A view ships only if it answers a job in §1. Lists come first; the picture comes second. The global graph opens on your current note, not on a hairball. Position always means something, or the view says that it doesn't.
 3. **Calm.** Nothing pulses, nothing loops, and nothing appears unasked. The layout settles once and stays put. The graph uses no CPU when you aren't touching it. New relations arrive silently, as a count, like margin notes.
 4. **Typed and honest.** Every edge says what kind it is, where it came from (you, Delu, or the reader) and how sure it is. What you wrote and what was computed never look the same.
@@ -55,7 +55,7 @@ Delu builds a **typed graph of your ideas on your device**: every note is a node
 | **Tension** | A pair of passages from your notes that contradict each other |
 | **Path** | The shortest chain of connections between two notes |
 | **Loose notes** | Notes with no connection at all |
-| **Proposed** | A relation the second reader suggests between two notes. Dashed until you confirm it |
+| **Proposed** | A relation Delu suggests between two notes. Dashed until you confirm it |
 | **Confirm** | Your decision to keep a proposed relation. It writes the relation to the note's frontmatter |
 
 Relation names, as the user reads them:
@@ -69,7 +69,7 @@ Relation names, as the user reads them:
 | `RELATES_TO` | related (your key) | frontmatter keys you map, e.g. `related:`, `up:` | read only |
 | `SIMILAR_TO` | similar | local embeddings | |
 | `SAME_QUESTION` | asks the same question | question sentences, local embeddings; relation checks; your key | `same_question` |
-| `PULLS_AGAINST` | pulls against | the second reader's contradiction notes; relation checks; your key | `pulls_against` |
+| `PULLS_AGAINST` | pulls against | Delu's contradiction notes; relation checks; your key | `pulls_against` |
 | `SUPPORTS` | backs up | your key; relation checks | `supports` |
 | `EXPANDS_ON` | expands on | your key; relation checks | `expands_on` |
 
@@ -91,7 +91,7 @@ The frontmatter key is the type in snake_case. The four keys in the last column 
 | **Graph** as a full view (replaces the editor pane; the sidebar stays) | Graph, centred on the current note | Cmd+Shift+G |
 | **Library header** (phone) | A "Graph" button beside search | |
 
-The second reader does **not** get a new margin-note kind for connections. Margin notes are for objections. Connections are facts about the library, and proposed relations are questions about it, so both live in the panel and show as a count. This keeps the reader's "one note per paragraph" budget intact.
+Delu does **not** get a new margin-note kind for connections. Margin notes are for objections. Connections are facts about the library, and proposed relations are questions about it, so both live in the panel and show as a count. This keeps the reader's "one note per paragraph" budget intact.
 
 ---
 
@@ -137,7 +137,7 @@ Right column, 340 wide, replacing the margin notes while open (the margin's unde
 1. **Header**, 44 high: "Connections" (Bricolage 650, 14), count in mono ("12"; proposals are not counted until confirmed), a segmented control "List · Graph" (List is default; Graph here is the local graph), an "Open in the Graph" icon button (Cmd+Shift+G), close (Esc).
 2. **Local graph**, 340 × 260, only in Graph mode (§6.3).
 3. **Groups**, each a 32 px group header (Bricolage 600, 12, `--ink-3`, upper-case not used) and rows:
-   - **Proposed** (dashed sample, "by the second reader · 2"), first, only when relation checks are on and something waits. The focused proposal is a **proposal card** (§6.20); the others are 36 px rows: arrow, title, "expands on · proposed".
+   - **Proposed** (dashed sample, "by Delu · 2"), first, only when relation checks are on and something waits. The focused proposal is a **proposal card** (§6.20); the others are 36 px rows: arrow, title, "expands on · proposed".
    - **Pulls against** (plum not-equal glyph). Each row is a card on `--well`: the other note's title (Bricolage 600, 13), date in mono, then two serif quotes, "This note:" and "Theirs:", each 2 lines max, 15 px Newsreader. Actions on hover or focus: Open (Enter), Open beside (Cmd+Enter), Confirm (A, writes `pulls_against`), Dismiss (D).
    - **Same question**: title, then the two questions in serif.
    - **Backs up · Expands on** ("from your keys · 2"): 36 px rows with the same mono arrow as Links, so the row says which note backs up which: ← "Shoup — The High Cost of Free Parking" backs up (this note); → means this note backs up or expands on the other. A confirmed proposal lands here.
@@ -218,7 +218,7 @@ Selecting a note (click, Enter, or tap) focuses it:
 - The note gets the pear fill. Its depth-1 neighbours keep full colour and labels. Everything else dims to `--rule-2` (it stays in place, for context).
 - Depth control in the side panel: "1 · 2 · 3" (keys [ and ] step it).
 - Space re-centres the camera on the focused note in 160 ms (instant with reduced motion).
-- Hovering or keyboard-focusing an edge shows a peek card (popover, 320 wide, one shadow): the relation label in sans, the two quotes in serif with their note titles in mono, the source ("from your link", "found by meaning · 0.62", "from the second reader, 14 Mar"), and for derived edges "Not related" (D). On a proposed edge the card is the proposal card (§6.20, 340 wide) with "Confirm" (A).
+- Hovering or keyboard-focusing an edge shows a peek card (popover, 320 wide, one shadow): the relation label in sans, the two quotes in serif with their note titles in mono, the source ("from your link", "found by meaning · 0.62", "from Delu, 14 Mar"), and for derived edges "Not related" (D). On a proposed edge the card is the proposal card (§6.20, 340 wide) with "Confirm" (A).
 
 ### 6.10 Level of detail
 
@@ -245,10 +245,10 @@ From the side panel's "Path from here" (P), then pick a second note by clicking 
 A full view inside the Graph ("Tensions 3" in the top bar), also reachable from the palette. It lists tensions, never invents them. In this view the chip row is replaced by a view row: "Show: All notes · Only this note", "Sorted: Most recent first", and the move keys.
 
 - **Grouped by pairs of areas**: a header row per pair, "Parking reform ≠ Flat hunt", in Bricolage 650 15 with the plum glyph, and in mono below it what they disagree "on": the 2 to 4 keywords both quotes share (e.g. "on: parking · flat · street"). These keywords are taken from the two passages, never generated.
-- Under it, one card per tension: two wells side by side on desktop (stacked on phone), each with the serif quote, the note title and date in mono, and "open" links. Between them the not-equal glyph. Below, if the second reader wrote a question for the author when it found the contradiction, that question is shown in sans, exactly as in the margin note. Actions: Open both side by side (Enter), Confirm (A: keeps the tension as a relation and writes `pulls_against` to the first note, §8.4), Dismiss tension (D: marks the edge dismissed; the margin note follows the existing dismiss rules), Pin (P).
+- Under it, one card per tension: two wells side by side on desktop (stacked on phone), each with the serif quote, the note title and date in mono, and "open" links. Between them the not-equal glyph. Below, if Delu wrote a question for the author when it found the contradiction, that question is shown in sans, exactly as in the margin note. Actions: Open both side by side (Enter), Confirm (A: keeps the tension as a relation and writes `pulls_against` to the first note, §8.4), Dismiss tension (D: marks the edge dismissed; the margin note follows the existing dismiss rules), Pin (P).
 - Sorted by most recent first, with a filter "only this note" when opened from a note.
-- Empty: "No tensions found. The second reader looks for them while you write." If the reader is off: "Turn on the second reader to look for tensions."
-- Tensions come from two places: the second reader's contradiction margin notes (drawn in full plum as soon as the note exists, because the user has already been shown it in the margin), and relation checks (§11), which arrive as Proposed and turn plum when confirmed.
+- Empty: "No tensions found. Delu looks for them while you write." If the reader is off: "Turn on Delu to look for tensions."
+- Tensions come from two places: Delu's contradiction margin notes (drawn in full plum as soon as the note exists, because the user has already been shown it in the margin), and relation checks (§11), which arrive as Proposed and turn plum when confirmed.
 
 ### 6.13 Phone (compact, 390 × 844)
 
@@ -274,7 +274,7 @@ Same tokens in their dark values. Pear focus fill becomes `#e2df50` with `--hl-i
 
 No tour. Three moments:
 
-1. **First open of the Graph** with at least 12 notes: a small card, top left of the canvas, 320 wide, dismissible: "Your notes, grouped by how they connect. Areas are named after their most connected note, in your words. A dashed line is a relation the second reader proposes; it counts only if you confirm it." Buttons: "Show tensions", "Got it".
+1. **First open of the Graph** with at least 12 notes: a small card, top left of the canvas, 320 wide, dismissible: "Your notes, grouped by how they connect. Areas are named after their most connected note, in your words. A dashed line is a relation Delu proposes; it counts only if you confirm it." Buttons: "Show tensions", "Got it".
 2. **First time the status chip shows a tension**: nothing extra. The plum glyph and the count are the signal.
 3. **Earlier-note search off**: the notice in §6.5 is the only prompt.
 
@@ -293,8 +293,8 @@ A new section "Connections and graph" in Settings (desktop section list; phone p
 | How many similar notes per note | 5 (3 to 10) | |
 | Lay out the graph on battery | Off | |
 | Reduce motion | follows the OS | |
-| Find relations with your model | Off | Separate opt-in from the second reader. Sends two short passages per pair, never the library (§11) |
-| Relation checks per hour | 6 (1 to 12) | Their own cap. The cost counts toward the one daily dollar cap set for the second reader |
+| Find relations with your model | Off | Separate opt-in from Delu. Sends two short passages per pair, never the library (§11) |
+| Relation checks per hour | 6 (1 to 12) | Their own cap. The cost counts toward the one daily dollar cap set for Delu |
 | Check the whole library once | button "Show estimate" | Shows the number of checks and a cost estimate before anything is sent (§11.3) |
 | Confirming writes the relation to the note | Always on (locked switch) | One frontmatter key, as your own edit, with undo (§8.4). Not optional: it is what makes the relation visible to Obsidian and other tools |
 | Rebuild the graph | button | Deletes the cache and rebuilds; user relations in `.delu/` are kept |
@@ -311,10 +311,10 @@ After a pass over the library there can be many proposals, so they have a view o
 
 - A view row replaces the chip row: "Show: All notes · Only this note", "Relation: All ▾", and the move keys.
 - Grouped by relation: "Backs up · Expands on", "Pulls against", "Same question". Under a Pulls against group, the mono "on:" keywords as in §6.12.
-- One card per proposal: two wells side by side (stacked on the phone) with the serif quotes, the note titles and dates in mono and "open" links; between them an arrow for a directed relation or the not-equal glyph in `--ink-3` for Pulls against. Below: the check line "both passages found word for word · left backs up right" (mono, check icon), then the reader's one-line reason in sans with the spectacles icon and "second reader · shown here only" in mono.
+- One card per proposal: two wells side by side (stacked on the phone) with the serif quotes, the note titles and dates in mono and "open" links; between them an arrow for a directed relation or the not-equal glyph in `--ink-3` for Pulls against. Below: the check line "both passages found word for word · left backs up right" (mono, check icon), then the reader's one-line reason in sans with the spectacles icon and "Delu · shown here only" in mono.
 - **Left and right.** For Backs up and Expands on the left note is the one that backs up or expands on the right one, and the left note gets the key. Pulls against and Same question have no direction; the more recently edited note sits left and gets the key.
 - Actions on the focused card: Confirm (A), Not related (D), Open both side by side (Enter), and in mono what Confirm will do: "adds `supports:` to the left note's frontmatter".
-- Status strip: "3 proposed", "relation checks: 2 of 6 this hour", "$0.03 of $1.00 today, shared with the second reader", and the keys at the right.
+- Status strip: "3 proposed", "relation checks: 2 of 6 this hour", "$0.03 of $1.00 today, shared with Delu", and the keys at the right.
 - Empty: "Nothing proposed. Relation checks run while you write." If the opt-in is off: "Turn on Find relations with your model in Settings."
 - Calm: proposals arrive silently, as a count in the chip and on "Proposed". No toast, no badge animation.
 
@@ -326,7 +326,7 @@ After a pass over the library there can be many proposals, so they have a view o
 2. **The other note's title** (Bricolage 650, 13.5).
 3. **Two quotes** in serif, "This note" and "Theirs" in mono above them, up to 3 lines each.
 4. **Check line**, mono 11 with a check icon: "both passages found word for word". It is always there, because a proposal whose quotes are not found is dropped before it is shown (§11.2).
-5. **The reader's reason**, one line in sans 13 `--ink-2` with the spectacles icon, above a hairline: a question or an observation in the second reader's margin voice ("Both call a rule a hidden tax. Is this essay the evidence that note leans on?"). Under it, mono: "second reader · shown here only". It has no copy-to-note or insert action.
+5. **The reader's reason**, one line in sans 13 `--ink-2` with the spectacles icon, above a hairline: a question or an observation in Delu's margin voice ("Both call a rule a hidden tax. Is this essay the evidence that note leans on?"). Under it, mono: "Delu · shown here only". It has no copy-to-note or insert action.
 6. **Actions**: Confirm (primary, A), Not related (D), Open (Enter).
 7. **What Confirm will do**, mono 11: "Confirm adds `supports:` to this note's frontmatter" (or names the other note when that is where the key goes).
 
@@ -445,14 +445,14 @@ GPUI's web build exposes one canvas (BRIEF §3.3), so the graph itself cannot be
 |---|---|---|
 | `id` | ULID | Stable across rebuilds when the evidence is the same (derived from type + endpoints + evidence hash) |
 | `type` | enum, `#[non_exhaustive]` | As above |
-| `origin` | `Authored` / `Computed` / `Reader` | You wrote it, Delu computed it, or the second reader found it |
+| `origin` | `Authored` / `Computed` / `Reader` | You wrote it, Delu computed it, or Delu found it |
 | `status` | `Live` / `Proposed` / `Confirmed` / `Dismissed` / `Stale` / `Removed` | Authored and computed edges are Live, and so are tensions that come from a contradiction margin note. Relation-check edges are Proposed until you confirm. Removed is a confirmed relation the user took back |
 | `weight` | f32 in 0..=1 | Strength, for layout, ranking and paths |
 | `evidence` | list of `{note, block, anchor}` | Verbatim quotes, as W3C text-quote anchors (delu-annot `Anchor`) |
 | `basis` | blake3 of both endpoints' relevant blocks | When it changes, the edge becomes Stale and is re-derived lazily |
 | `at` | Unix ms, injected clock | When it was derived or decided |
 | `model` | string, optional | For reader edges |
-| `reason` | one line, at most 140 characters, optional | The second reader's question or observation on a proposed edge (§11.2). Display only |
+| `reason` | one line, at most 140 characters, optional | Delu's question or observation on a proposed edge (§11.2). Display only |
 
 Two properties hold words the reader wrote: `reason` on a proposed edge and, for contradictions, the reader's existing `question_for_author`, which is already shown in the margin today. Both are display only. Neither has a path into a note (§8.2, §8.4). Everything else in the graph is the user's own text (quotes, titles) or a number.
 
@@ -600,7 +600,7 @@ pub trait GraphEngine {
 
 All core code lives in a new crate `delu-graph` (wasm-clean: no threads, no clock, no randomness, no I/O), behind the `GraphEngine` trait (§8.5). Work is sliced: the app calls `step(budget)` from idle frames and gets back "more to do" or "done", so nothing blocks the UI on the single-threaded web build.
 
-**When it runs.** Never on a timer. The graph updates when (a) a note is saved and the Connections panel or Graph is open, (b) the second reader runs (it already re-embeds changed notes), (c) the user opens the Graph, or (d) a relation is confirmed, dismissed or removed. On battery, only (c), (d) and "Tidy". This follows BRIEF rule 4. Relation checks by the model have their own gates (§11.3).
+**When it runs.** Never on a timer. The graph updates when (a) a note is saved and the Connections panel or Graph is open, (b) Delu runs (it already re-embeds changed notes), (c) the user opens the Graph, or (d) a relation is confirmed, dismissed or removed. On battery, only (c), (d) and "Tidy". This follows BRIEF rule 4. Relation checks by the model have their own gates (§11.3).
 
 | Step | Method | Budget (native, M-series) | Budget (web wasm) | Notes |
 |---|---|---|---|---|
@@ -644,9 +644,9 @@ All core code lives in a new crate `delu-graph` (wasm-clean: no threads, no cloc
 
 ---
 
-## 11. Relations the second reader proposes
+## 11. Relations Delu proposes
 
-Opt-in ("Find relations with your model", §6.17), separate from the second reader's margin notes, and built in the same delivery as everything above (§12). Until live AI ships it runs on `MockLlm`, like the reader.
+Opt-in ("Find relations with your model", §6.17), separate from Delu's margin notes, and built in the same delivery as everything above (§12). Until live AI ships it runs on `MockLlm`, like the reader.
 
 ### 11.1 Candidates
 
@@ -661,7 +661,7 @@ One call checks up to 5 pairs. Each pair sends the two best-matching blocks (not
 | `relation` | `supports`, `expands_on`, `pulls_against`, `same_question` or `none` |
 | `from` | `a` or `b`, for the two directed relations |
 | `quote_a`, `quote_b` | Verbatim, at most 200 characters each |
-| `reason` | **One line, at most 140 characters, in the second reader's margin voice: a question or an observation about how the two passages relate.** Never advice on wording, never a sentence the writer could paste, no Markdown, no wikilinks |
+| `reason` | **One line, at most 140 characters, in Delu's margin voice: a question or an observation about how the two passages relate.** Never advice on wording, never a sentence the writer could paste, no Markdown, no wikilinks |
 | `confidence` | low, medium, high. Low is dropped on automatic runs |
 
 Checked on the device before anything is shown:
@@ -677,7 +677,7 @@ What survives is appended as a `proposed` event with its evidence and reason (§
 
 - **Gates**: the same as the reader's automatic runs (window focused, not on battery, not in low-power mode).
 - **Hourly cap of their own**: 6 relation checks an hour by default (setting, 1 to 12). One check is one call, with its tool calls. This cap is separate from the reader's 12 runs an hour, so relation checks never use up the margin notes' budget.
-- **One daily dollar cap, shared**: relation checks and the second reader spend from the same daily cap, on one meter. When it is reached, both stop until tomorrow. The queue's status strip shows both numbers ("relation checks: 2 of 6 this hour", "$0.03 of $1.00 today, shared with the second reader").
+- **One daily dollar cap, shared**: relation checks and Delu spend from the same daily cap, on one meter. When it is reached, both stop until tomorrow. The queue's status strip shows both numbers ("relation checks: 2 of 6 this hour", "$0.03 of $1.00 today, shared with Delu").
 - **First pass over a library** is a manual action that shows an estimate first: about 1 check per 5 candidate pairs; for 2,000 notes about 1,200 checks, roughly $0.50 on Haiku 5.5 at BRIEF §5.6 prices (estimate). It runs inside the same two caps, so a large library takes days unless the user raises them.
 - **Incremental**: when a block settles, only that note's candidates are rechecked; results are cached by `(basis_a, basis_b, model, prompt version)`.
 
@@ -781,7 +781,7 @@ The report adds a "graph" table to `delu-evals`' output and JSON, and `--compare
 |---|---|---|
 | Links, tags, sources, frontmatter keys, areas, labels, layout, paths, table | Device | None |
 | Similar and same question | Device (potion-base-8M, already downloaded once with consent) | None after the model download |
-| Tensions from margin notes | The second reader's existing contradiction notes | Only what the reader already sent |
+| Tensions from margin notes | Delu's existing contradiction notes | Only what the reader already sent |
 | Relation checks | Your chosen model (BYOK), opt-in separately | Two short blocks per pair, plus what the read-only tools return for that pair. Never the whole vault |
 | Confirm | Device | None. It edits one file of yours |
 
@@ -867,7 +867,7 @@ Smaller things drawn and adopted without a number: the phone status chip (icon, 
 
 ## 16. Mockup frames
 
-Drawn in the existing language by `design/mockup-ideas.build.mjs`, which writes `design/mockup-ideas.html` and, with `--shots`, renders every frame to `design/ideas/<frame id>.png`. Desktop frames are 1440 × 1100 (render window plus 48), phone 390 × 844, tablets 820 × 1180 and 1180 × 820. Sample content is the "Field Notes" vault and the parking essay, so the frames tell one story. The essay "Stop making cities build parking" pulls against "Flat hunt — shortlist" (14 Mar: "I would happily rent a flat without one" against "No off-street parking is a dealbreaker"). It is backed up by "Shoup — The High Cost of Free Parking", which it also cites. It asks the same question as "Newsletter ideas, winter": "Who pays for the kerb?" against "Who actually pays for street parking?". The second reader proposes that it backs up "Minimum lot sizes are the same trick" ("A parking mandate is a tax nobody voted for…" against "A minimum lot size does to houses what a parking minimum does to cafés."), with the line "Both call a rule a hidden tax. Is this essay the evidence that note leans on?". Library sizes: 412 files for most frames; separate frames for 10 and 2,014.
+Drawn in the existing language by `design/mockup-ideas.build.mjs`, which writes `design/mockup-ideas.html` and, with `--shots`, renders every frame to `design/ideas/<frame id>.png`. Desktop frames are 1440 × 1100 (render window plus 48), phone 390 × 844, tablets 820 × 1180 and 1180 × 820. Sample content is the "Field Notes" vault and the parking essay, so the frames tell one story. The essay "Stop making cities build parking" pulls against "Flat hunt — shortlist" (14 Mar: "I would happily rent a flat without one" against "No off-street parking is a dealbreaker"). It is backed up by "Shoup — The High Cost of Free Parking", which it also cites. It asks the same question as "Newsletter ideas, winter": "Who pays for the kerb?" against "Who actually pays for street parking?". Delu proposes that it backs up "Minimum lot sizes are the same trick" ("A parking mandate is a tax nobody voted for…" against "A minimum lot size does to houses what a parking minimum does to cafés."), with the line "Both call a rule a hidden tax. Is this essay the evidence that note leans on?". Library sizes: 412 files for most frames; separate frames for 10 and 2,014.
 
 Rules kept: opaque surfaces, one shadow (popovers, sheets and the toast), no gradients, no glow, no blur, nothing animated at rest. Serif only for the user's words (quotes). Plum only for tensions. Pear only for the current note. A dashed outline only for "proposed". Every edge style from §6.1 appears in the legend chips.
 

@@ -33,7 +33,7 @@ Web download of the release build: 28.5 MB for the whole folder (9.3 MB brotli),
 | Margin notes | 2 | built | inherited | inherited | verified | verified (emulator, tablet) |
 | Sidecar files (`.delu/`) | 2 | built | inherited | inherited | verified (persist in OPFS) | built |
 | Re-anchoring | 2 | verified (core tests) | verified (core tests) | verified (core tests) | verified (core tests) | verified (core tests) |
-| Second reader triggers (real focus, battery and low-power gates, 90 s gap, hourly and daily-dollar caps, one scheduled wake-up instead of a poll) | 3 | built | inherited | inherited | verified (Check me, fake server) | verified (emulator: Check me) |
+| Delu triggers (real focus, battery and low-power gates, 90 s gap, hourly and daily-dollar caps, one scheduled wake-up instead of a poll) | 3 | built | inherited | inherited | verified (Check me, fake server) | verified (emulator: Check me) |
 | BYOK keys (provider and key from the store, Mock default, dev-only fake server) | 3 | built (keychain; compile-checked only) | in progress (store compiles) | in progress (Secret Service + encrypted file) | in progress (session-only store; encrypted store stubbed) | built (Keystore round trip verified in the emulator; no settings UI yet) |
 | Eval harness and dataset (`delu-evals`, mock baseline) | 3 | built | built | built | built | planned |
 | Mock AI (`MockLlm`) | 3 | built | built | built | verified | verified (emulator, tablet: one margin note) |

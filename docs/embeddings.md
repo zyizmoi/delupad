@@ -1,6 +1,6 @@
 # Local embeddings: decision record
 
-Used for two things in the second reader (BRIEF §5.4, §5.6, phase 4): finding earlier notes that mean something close to the paragraph being read (for contradictions), and dropping a new margin note that says the same as one already there (similarity above 0.9). Both run on the device with no network, and both are off unless the person turns contradiction search on.
+Used for two things in Delu (BRIEF §5.4, §5.6, phase 4): finding earlier notes that mean something close to the paragraph being read (for contradictions), and dropping a new margin note that says the same as one already there (similarity above 0.9). Both run on the device with no network, and both are off unless the person turns contradiction search on.
 
 ## Choice: a static model, our own small loader
 

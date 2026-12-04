@@ -20,7 +20,7 @@ iOS is not planned. Feature status on each platform is in [docs/parity.md](docs/
 
 | Path | Contents |
 |---|---|
-| `crates/` | Rust core crates: `delu-md` (Markdown blocks), `delu-annot` (annotations), `delu-ai` (second reader). More are planned, see [docs/BRIEF.md](docs/BRIEF.md) §3.3 |
+| `crates/` | Rust core crates: `delu-md` (Markdown blocks), `delu-annot` (annotations), `delu-ai` (Delu). More are planned, see [docs/BRIEF.md](docs/BRIEF.md) §3.3 |
 | `app/` | Desktop app, a fork of Quiet.md. Not added yet. It builds separately, and its steps will be in `app/DELU.md` |
 | `design/` | Mockups and design notes |
 | `docs/` | Product brief, research and feature parity table |

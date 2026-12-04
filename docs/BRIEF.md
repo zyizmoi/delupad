@@ -61,7 +61,7 @@ flowchart TB
     V["Vault: read and write .md"]
     IX["Index: links, tags, search"]
     AN["Annotations: store and re-anchor"]
-    RD["Second reader: critique engine"]
+    RD["Delu: critique engine"]
     EM["Local embeddings"]
     SY["Sync: built-in git"]
   end
@@ -140,7 +140,7 @@ Versions as of Dec 2026. Pin exact versions (`=x.y.z`) on everything before 1.0.
 | Text buffer | `ropey` 1.6.1 (MIT) | Per-block text, if the editor needs it | 2.0 is still beta |
 | File watching | `notify` 9.0.0 + `notify-debouncer-full` 0.8.0 | See edits made in other apps | Two weeks old, needs Rust 1.91. Rescan on startup anyway |
 | Cache, search | `rusqlite` 0.43.0, bundled SQLite with FTS5 (full-text search) | File index, links, backlinks, tags, full-text search, vectors | Keep it in the app-data folder, never in the synced folder. Not used for the idea graph (next row) |
-| Idea graph | `petgraph` 0.8 (MIT/Apache-2.0) behind our own `GraphEngine` trait, in the new `delu-graph` crate. Optional: `relate` 1.5 (Neo4j's embedded graph database, Apache-2.0) as a Cypher adapter on the same trait, in `delu-graph-relate`, off by default | Typed relations between notes, neighbourhoods, paths, tensions, decision history; typed read-only graph tools for the second reader, plus Cypher where relate is present | **This replaces the SQLite plan for the idea store** (owner decision, 4 Dec 2026). The graph is held in memory and rebuilt from the notes and `.delu/graph/` files (§4.5). petgraph is the default core on every platform; relate stays optional and native-only for now (it needs Rust 1.99, adds 2.9 MB gzip of wasm and a thread). See [research-graph-engine-spike.md](research/research-graph-engine-spike.md) and [specs/idea-visualisation.md](specs/idea-visualisation.md) §8.5 |
+| Idea graph | `petgraph` 0.8 (MIT/Apache-2.0) behind our own `GraphEngine` trait, in the new `delu-graph` crate. Optional: `relate` 1.5 (Neo4j's embedded graph database, Apache-2.0) as a Cypher adapter on the same trait, in `delu-graph-relate`, off by default | Typed relations between notes, neighbourhoods, paths, tensions, decision history; typed read-only graph tools for Delu, plus Cypher where relate is present | **This replaces the SQLite plan for the idea store** (owner decision, 4 Dec 2026). The graph is held in memory and rebuilt from the notes and `.delu/graph/` files (§4.5). petgraph is the default core on every platform; relate stays optional and native-only for now (it needs Rust 1.99, adds 2.9 MB gzip of wasm and a thread). See [research-graph-engine-spike.md](research/research-graph-engine-spike.md) and [specs/idea-visualisation.md](specs/idea-visualisation.md) §8.5 |
 | Quick switcher | `nucleo` 0.5.0 (MPL-2.0) | Fuzzy match on titles | |
 | Anchoring | `similar` 3.2.1, `diff-match-patch-rs` 0.5.1, `strsim` 0.11.1 | Re-find annotated text after edits | `diff-match-patch-rs` fuzzy-match API unverified; a hand-written one is about 80 lines |
 | Hashing | `blake3` 1.8.9 | Detect which blocks changed | |
@@ -343,7 +343,7 @@ The idea graph (typed relations between notes: links, similar, same question, ba
 | Proposals and your decisions | `.delu/graph/relations.jsonl`: **append-only** JSONL, one event per line (proposed, confirmed, dismissed, removed), merged by union like annotations | ✓ |
 | Derived data (vectors, neighbour lists, areas, layout) | A cache in the app-data folder (OPFS on the web). It can be deleted at any time | ✗ |
 
-**Confirming a relation writes to the note, as your action.** When the second reader proposes a relation and you confirm it, Delu always writes it into that note's frontmatter, so Obsidian and every other tool see it:
+**Confirming a relation writes to the note, as your action.** When Delu proposes a relation and you confirm it, Delu always writes it into that note's frontmatter, so Obsidian and every other tool see it:
 
 ```yaml
 ---
@@ -364,7 +364,7 @@ Delu also reads these keys back (and the aliases `related`, `up`, `contradicts`,
 
 ---
 
-## 5. The second reader (AI)
+## 5. Delu, Delu (AI)
 
 ![Settings screen: bring your own key](../design/settings.png)
 
@@ -378,7 +378,7 @@ Delu also reads these keys back (and the aliases `related`, `up`, `contradicts`,
 sequenceDiagram
   actor You
   participant Ed as Editor
-  participant R as Second reader
+  participant R as Delu
   participant LLM as Your model
   You->>Ed: finish a paragraph, move on
   Ed->>R: block settled (≥25 words, hash changed)
@@ -483,7 +483,7 @@ Opt-in, separate from the margin notes ("Find relations with your model"). The r
 |---|---|
 | The relation label | One of the four, from a fixed list |
 | Two quotes | One from each note, **checked word for word** on the device. If either is not found, the proposal is dropped |
-| A reason | **One line the AI writes, at most 140 characters, in the second reader's margin voice: a question or an observation.** Shown in sans under the quotes. It is never inserted into a note and has no copy-to-note action |
+| A reason | **One line the AI writes, at most 140 characters, in Delu's margin voice: a question or an observation.** Shown in sans under the quotes. It is never inserted into a note and has no copy-to-note action |
 | Actions | Confirm (A), Not related (D), Open |
 
 **Confirm is the user's action.** It writes the relation to the note's frontmatter (§4.5) and nothing else: the key and the wikilink, never the reason. "Not related" writes nothing, and the pair is not proposed again unless a passage changes.
@@ -561,7 +561,7 @@ gantt
   1 · Writing app (fork, cut, vault)    :p1, after p0, 6w
   section Thinking layer
   2 · Your own highlights & margin notes :p2, after p1, 3w
-  3 · Second reader v1 (BYOK)            :p3, after p2, 6w
+  3 · Delu v1 (BYOK)            :p3, after p2, 6w
   4 · Earlier-note contradictions        :p4, after p3, 4w
   section Reach
   5 · Built-in git sync + Android         :p5, after p4, 8w
@@ -573,7 +573,7 @@ gantt
 | **0. Spike** | Quiet fork run through the §3.1 tests, plus one block type built on option B | Fork confirmed or B chosen, with numbers |
 | **1. Writing app** | Desktop and web builds from the same code. Open folder, block editor, wikilinks (`[[note]]` links), backlinks, search, ⌘K palette, themes from the design tokens, byte-identical saves | You write in it daily for a week |
 | **2. Your annotations** | Highlights, margin notes, sidecar files, re-anchoring, detached list | Annotations stay attached after edits made in Obsidian |
-| **3. Second reader** | Keys in the OS keychain, provider picker, triggers, gates, budget, the five non-contradiction kinds from §5.3, Fair point / Dismiss / Argue back / Pin, eval set | Eval precision ≥ 70 %, dismissal rate < 50 % in your own use |
+| **3. Delu** | Keys in the OS keychain, provider picker, triggers, gates, budget, the five non-contradiction kinds from §5.3, Fair point / Dismiss / Argue back / Pin, eval set | Eval precision ≥ 70 %, dismissal rate < 50 % in your own use |
 | **4. Contradictions** | Local embeddings, "contradicts your note from 14 March", meaning-based dedupe, weekly "what changed in my thinking" view | Finds planted contradictions in the eval set |
 | **5. Git sync + Android** | Built-in git sync on desktop and Android. The full app on phones and tablets: responsive layouts and touch first in the web build, then the same GPUI app natively on Android, keys in Android Keystore | Your real vault syncs between your desktop and your Android phone |
 | **6. Idea graph and AI relations** | Near-term, and built as one delivery: Connections, the Graph, Tensions, the reader's relation proposals with Confirm writing to frontmatter, the `GraphEngine` trait with petgraph as the core and relate as an optional Cypher adapter, typed graph tools for the AI. Plan: [specs/idea-visualisation.md](specs/idea-visualisation.md) §12 | A proposal can be confirmed, seen in Obsidian as a linked property, and undone to the original bytes; the Graph of 2,000 notes opens in under 1 s |
@@ -625,7 +625,7 @@ gantt
 | Idea graph timing | The AI relations (v2) are near-term: v1 and v2 of the idea graph are planned and built together |
 | Graph engine | Maximum function without lock-in: a `GraphEngine` trait in front of everything, petgraph as the default core, relate as an optional Cypher adapter on the same trait. The AI gets typed graph tools (neighbours, path, similar, tensions, history, and Cypher where relate is present) |
 | Graph storage | In memory plus `.delu/graph` files, with an append-only `relations.jsonl`. This replaces the SQLite plan |
-| AI relation proposals | Show the relation label, two quotes checked word for word, and a one-line AI-written reason in the second reader's margin voice. The reason is never inserted into a note |
+| AI relation proposals | Show the relation label, two quotes checked word for word, and a one-line AI-written reason in Delu's margin voice. The reason is never inserted into a note |
 | Confirming a relation | Always writes it to the note's frontmatter, as the user's own action: key = relation type in snake_case, value = a YAML list of `"[[Note]]"` wikilinks. Only that key is touched, byte for byte, and it can be undone |
 | Naming | "Map" is "Graph" everywhere (view, sidebar row "Graph ⇧⌘G", shortcuts, copy). Connections, Area, Tensions and "Pulls against" stay |
 | Pinch-to-zoom | Allowed on the Graph and the local graph only |
