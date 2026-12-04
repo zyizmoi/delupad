@@ -18,6 +18,14 @@ use std::time::Duration;
 const HOLD: Duration = Duration::from_millis(500);
 const MENU_W: f32 = 320.;
 
+/// Whether a press that was seen after `elapsed` is a hold: on time, not late by a stalled frame.
+pub(crate) fn held_for(elapsed: Duration) -> bool {
+    elapsed >= HOLD && elapsed < HOLD + LATE
+}
+
+/// How late the timer may run and still count as the hold it was asked to time.
+const LATE: Duration = Duration::from_millis(150);
+
 fn c(t: Token) -> Hsla {
     delu::color(t)
 }
@@ -177,10 +185,16 @@ impl Workspace {
                     if !enabled {
                         return;
                     }
+                    let down = web_time::Instant::now();
                     w.nav_press = Some(cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(HOLD).await;
                         let _ = this.update(cx, |w, cx| {
                             w.nav_press = None;
+                            // The app was busy (a paint, a layout) and this ran late: the button's release
+                            // may be queued behind it, so a press this slow to be seen is a click, not a hold.
+                            if !held_for(down.elapsed()) {
+                                return;
+                            }
                             w.nav_swallow = true;
                             w.nav_menu = Some(dir);
                             cx.notify();
@@ -189,6 +203,11 @@ impl Workspace {
                 }),
             )
             .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|w, _, _, _| w.nav_press = None),
+            )
+            // released off the arrow: no hold either
+            .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|w, _, _, _| w.nav_press = None),
             )

@@ -566,9 +566,8 @@ fn menu_key(
             close(window, cx);
         }
         "escape" => {
-            if sub {
-                back(window, cx);
-            }
+            // the focus goes back to where the menu took it from (the note's caret), at once
+            back(window, cx);
             close(window, cx);
         }
         // a row focused clicks on the key's release (GPUI); the key goes no further

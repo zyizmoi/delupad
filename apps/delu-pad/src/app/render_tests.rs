@@ -871,6 +871,113 @@ fn the_doc_menu_takes_the_arrow_keys_from_the_note(cx: &mut TestAppContext) {
     );
 }
 
+/// Esc on the ⋯ menu gives the caret back to the note: a typed key inserts (QA 32).
+#[gpui::test]
+fn escape_on_the_doc_menu_returns_the_caret_to_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.doc_menu = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1360., 900.));
+    cx.run_until_parked();
+    assert!(cx.update(|window, _| crate::design::menu_has_focus(window)));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    cx.run_until_parked();
+    assert!(!ws.read_with(cx, |w, _| w.doc_menu), "Esc shuts the menu");
+    let in_note = cx.update(|window, cx| {
+        ws.read(cx)
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.read(cx).focus.is_focused(window))
+    });
+    assert!(in_note, "the caret is back in the note");
+}
+
+/// With the Graph open, a key typed into the sidebar's rename field is the field's, not a Graph
+/// shortcut (T, P, A, D, 1 to 8): "Talent" stays "Talent" (QA 32).
+#[gpui::test]
+fn the_graph_shortcuts_leave_a_rename_field_alone(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_two_notes(cx);
+    ws.update(cx, |w, _| w.sidebar_open = true);
+    draw(cx, &ws, (1360., 900.));
+    let id = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Newsletter")
+            .map(|e| e.id.clone())
+            .expect("the note")
+    });
+    ws.update(cx, |w, cx| {
+        w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)
+    });
+    draw(cx, &ws, (1360., 900.));
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.start_rename(&id, window, cx)));
+    draw(cx, &ws, (1360., 900.));
+    let mask = ws.read_with(cx, |w, _| w.gx.mask);
+    cx.simulate_keystrokes("t a l e n t 1");
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.gx.mask, mask, "T and 1 did not toggle the Graph's chips");
+    });
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let t = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| e.title.clone())
+    });
+    assert_eq!(t.as_deref(), Some("talent1"));
+}
+
+/// "/" in the Graph puts the caret in "Find a note", and its keys are its own; Esc empties it and
+/// gives the keys back (QA 31).
+#[gpui::test]
+fn the_graph_find_field_takes_the_caret_and_its_keys(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_two_notes(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)
+    });
+    draw(cx, &ws, (1360., 900.));
+    let mask = ws.read_with(cx, |w, _| w.gx.mask);
+    cx.simulate_keystrokes("/");
+    draw(cx, &ws, (1360., 900.));
+    let on = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            ws.read(cx)
+                .gx
+                .find_field
+                .as_ref()
+                .is_some_and(|f| f.read(cx).is_focused(window))
+        })
+    };
+    assert!(on(&ws, cx), "/ puts the caret in the field");
+    cx.simulate_keystrokes("t");
+    let text = ws.read_with(cx, |w, cx| {
+        w.gx.find_field.as_ref().map(|f| f.read(cx).text.clone())
+    });
+    assert_eq!(text.as_deref(), Some("t"));
+    assert_eq!(ws.read_with(cx, |w, _| w.gx.mask), mask, "T is text here");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    let text = ws.read_with(cx, |w, cx| {
+        w.gx.find_field.as_ref().map(|f| f.read(cx).text.clone())
+    });
+    assert_eq!(text.as_deref(), Some(""), "Esc empties it");
+    assert!(!on(&ws, cx), "Esc gives the keys back");
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.view),
+        View::Graph,
+        "and stays on the Graph"
+    );
+}
+
 /// Check me with a provider that has no key opens Settings at the key field (QA 29).
 #[gpui::test]
 fn the_key_prompt_opens_settings_on_the_delu_page(cx: &mut TestAppContext) {

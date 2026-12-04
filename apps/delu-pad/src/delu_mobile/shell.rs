@@ -13,6 +13,7 @@ use super::bottom_bar::{BottomBarActions, phone_bottom_bar};
 use crate::app::{View, Workspace};
 use crate::delu_theme::{self as delu, Token};
 use crate::store::Entry;
+use crate::theme::Theme;
 use crate::ui::icon;
 
 fn c(t: Token) -> gpui::Hsla {
@@ -131,6 +132,8 @@ impl Workspace {
         let _ = menu_id;
         let two = sub.is_some();
         let probe = crate::devtools::row_probe(label.clone());
+        // a mouse or trackpad still lights the row under it (the touch layout is the width's, not the pointer's)
+        let hover = super::env(cx).input.hover();
         div()
             .relative()
             .id(gpui::SharedString::from(format!("tr-{key}-{id}")))
@@ -155,6 +158,7 @@ impl Workspace {
             .when(active, |d| {
                 d.bg(c(Token::Paper3)).font_weight(FontWeight(650.))
             })
+            .when(hover && !active, |d| d.hover(|s| s.bg(Theme::sidebar_hover())))
             .children(probe)
             .children(lead)
             .child(

@@ -84,6 +84,7 @@ impl Workspace {
         &self,
         props: usize,
         tens: usize,
+        find_on: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let mode = self.gx.mode;
@@ -297,6 +298,7 @@ impl Workspace {
                     .child("Table")
                     .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Table, cx))),
             );
+        let find_field = self.gx.find_field.clone();
         let find = div()
             .id("gx-find")
             .w(px(220.))
@@ -309,13 +311,22 @@ impl Workspace {
             .gap(px(8.))
             .rounded(px(6.))
             .border_1()
-            .border_color(c(Token::Rule3))
+            .border_color(c(if find_on { Token::Focus } else { Token::Rule3 }))
             .bg(c(Token::Paper))
             .text_size(px(12.5))
             .text_color(c(Token::Ink3))
-            .child(icon("dl-search", 16., c(Token::Ink3)))
-            .child("Find a note")
-            .child(div().ml_auto().child(kbd("/")));
+            .child(icon("dl-search", 16., c(Token::Ink3)));
+        let find = match find_field {
+            Some(f) => {
+                // a press anywhere on the pill puts the caret in the field
+                let h = gpui::Focusable::focus_handle(f.read(cx), cx);
+                find.cursor_text()
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&h, cx))
+                    .child(div().flex_1().min_w_0().overflow_hidden().child(f))
+            }
+            None => find.child("Find a note"),
+        }
+        .when(!find_on, |d| d.child(div().ml_auto().child(kbd("/"))));
         let scope = div()
             .id("gx-scope")
             .h(px(28.))
