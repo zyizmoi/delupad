@@ -71,6 +71,8 @@ pub(crate) struct Input {
     pub(crate) path: Option<PathMark>,
     /// A relation being drawn in: its id and how far along (0 to 1).
     pub(crate) draw: Option<(EdgeId, f32)>,
+    /// The notes the scope button keeps in full ink (its number changes with the set), if it narrows them.
+    pub(crate) scope: Option<(u64, Rc<HashSet<u32>>)>,
     /// Something moves (a path being drawn, a line drawing in): the canvas asks for frames until it is whole.
     pub(crate) animate: bool,
     /// An overlay (the phone's library drawer) is open: the canvas keeps its camera, whatever its size does.
@@ -88,6 +90,7 @@ struct Key {
     touch: bool,
     path: Option<PathMark>,
     draw: Option<(EdgeId, u32)>,
+    scope: u64,
     cam: [u32; 3],
     size: [u32; 2],
     hover: (Option<u32>, u32),
@@ -352,6 +355,7 @@ impl GraphCanvas {
             touch: inp.touch,
             path: inp.path.clone().filter(|m| !m.nodes.is_empty()),
             draw: inp.draw.as_ref().map(|(id, t)| (id.clone(), t.to_bits())),
+            scope: inp.scope.as_ref().map_or(0, |s| s.0),
             cam: [cam.x.to_bits(), cam.y.to_bits(), cam.zoom.to_bits()],
             size: [size[0].to_bits(), size[1].to_bits()],
             hover: (hover_node, level.to_bits()),
@@ -371,6 +375,8 @@ impl GraphCanvas {
                         }
                     }
                 });
+                // a scope dims the rest as a selected note does, and takes the place of that note's neighbourhood
+                let focus = inp.scope.as_ref().map(|s| s.1.clone()).or(focus);
                 let near = hover_node.map(|h| {
                     let nk = (sid, h, inp.mask);
                     match &self.near {
