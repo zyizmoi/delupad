@@ -288,16 +288,47 @@ fn context_of(quote: &str) -> String {
             .to_lowercase();
         TRIGGERS.contains(&w.as_str())
     });
-    let (from, to) = match hit {
-        Some(i) => (i.saturating_sub(2), (i + 3).min(words.len())),
-        None => (0, words.len().min(6)),
-    };
-    words
+    // a short sentence is quoted whole; a long one around the trigger word, ending where a clause
+    // ends (a comma) or on a word that can end a phrase, and the cut marked with an ellipsis
+    if words.len() <= 12 {
+        return words
+            .join(" ")
+            .trim_matches(|c: char| !c.is_alphanumeric() && c != '"')
+            .to_owned();
+    }
+    let from = hit.map_or(0, |i| i.saturating_sub(2));
+    let mut to = (hit.map_or(0, |i| i + 1) + 6).clamp(from + 6, words.len());
+    if let Some(k) = words
+        .get(from + 3..to)
+        .and_then(|w| w.iter().position(|w| w.ends_with([',', ';', ':'])))
+    {
+        to = from + 3 + k + 1;
+    }
+    const OPEN: [&str; 14] = [
+        "a", "an", "the", "of", "in", "on", "to", "and", "or", "but", "for", "with", "that", "is",
+    ];
+    while to > from + 3
+        && words.get(to - 1).is_some_and(|w| {
+            OPEN.contains(
+                &w.trim_matches(|c: char| !c.is_alphanumeric())
+                    .to_lowercase()
+                    .as_str(),
+            )
+        })
+    {
+        to -= 1;
+    }
+    let text = words
         .get(from..to)
         .unwrap_or_default()
         .join(" ")
         .trim_matches(|c: char| !c.is_alphanumeric() && c != '"')
-        .to_owned()
+        .to_owned();
+    format!(
+        "{}{text}{}",
+        if from > 0 { "\u{2026}" } else { "" },
+        if to < words.len() { "\u{2026}" } else { "" }
+    )
 }
 
 /// The first eight words of a quote, for a note that names two passages.
@@ -722,6 +753,21 @@ mod tests {
             let q = &r.annotations[0].quote;
             assert!(q.chars().count() <= 200);
             assert!(text.contains(q.as_str()), "{q}");
+        }
+    }
+
+    #[test]
+    fn the_phrase_in_a_note_ends_on_a_clause_not_a_stub() {
+        let q = "Everyone in a city is tired, and nobody designs for it.";
+        assert_eq!(
+            context_of(q),
+            "Everyone in a city is tired, and nobody designs for it"
+        );
+        let long = "Everyone in a city is tired, and nobody designs for it. We build for the commuter at full speed and the shopper at full wallet";
+        assert_eq!(context_of(long), "Everyone in a city is tired\u{2026}");
+        for q in [q, long] {
+            let c = context_of(q);
+            assert!(!c.trim_end_matches('\u{2026}').ends_with(" a"), "{c}");
         }
     }
 
