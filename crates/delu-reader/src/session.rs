@@ -450,6 +450,15 @@ impl<L: LlmClient> ReaderSession<L> {
             .collect()
     }
 
+    /// The earliest time (ms) any open note could start an automatic run, or `None`. See
+    /// [`delu_ai::ReaderEngine::next_wake`]: the host sleeps until then instead of polling.
+    pub fn next_wake(&self, now: u64) -> Option<u64> {
+        self.notes
+            .values()
+            .filter_map(|st| st.engine.next_wake(now))
+            .min()
+    }
+
     /// Builds the prompt for a plan: reviewed blocks, the rest of the note as context, and
     /// the best related blocks from other notes.
     fn prepare<V: Vault, C: Clock, I: IdGen>(

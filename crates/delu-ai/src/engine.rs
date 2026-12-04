@@ -452,6 +452,68 @@ impl ReaderEngine {
         Some(self.start(&ids, now_ms, false, kinds, Tier::max(tier, Tier::Cheap)))
     }
 
+    /// The earliest time (ms) at which [`ReaderEngine::tick`] could start an automatic run if
+    /// nothing else changed, or `None` when no run is pending (manual mode, nothing dirty, or a
+    /// run in flight). It looks at the paragraph settling, the sweep timer, the 90 s cooldown and
+    /// the hourly cap, never at the environment: focus, power and the daily dollar cap are
+    /// events the host reacts to by ticking again. The host sleeps until this time, then ticks;
+    /// that replaces a fixed poll.
+    ///
+    /// ```
+    /// use delu_ai::{BlockId, NoteId, ReaderEngine, ReaderSettings};
+    /// let mut e = ReaderEngine::new(NoteId::new("n"), ReaderSettings::default());
+    /// let b = BlockId::new("b");
+    /// assert_eq!(e.next_wake(0), None, "nothing to read yet");
+    /// e.on_block_edited(&b, &"word ".repeat(30), 1_000);
+    /// assert_eq!(e.next_wake(1_000), Some(21_000), "settles after 20 s of quiet");
+    /// e.on_cursor_left_block(&b, 2_000);
+    /// assert_eq!(e.next_wake(2_000), Some(2_000), "the caret left: due now");
+    /// ```
+    pub fn next_wake(&self, now_ms: u64) -> Option<u64> {
+        if self.in_flight.is_some() {
+            return None;
+        }
+        let due = match self.settings.mode {
+            Mode::Manual => return None,
+            Mode::AfterParagraph => self
+                .blocks
+                .iter()
+                .filter(|(id, st)| self.is_dirty(id, st))
+                .map(|(_, st)| {
+                    if st.cursor_left {
+                        0
+                    } else {
+                        st.last_edit_ms.saturating_add(SETTLE_MS)
+                    }
+                })
+                .min()?,
+            Mode::Every5Min => {
+                if !self.blocks.iter().any(|(id, st)| self.is_dirty(id, st)) {
+                    return None;
+                }
+                self.sweep_anchor.map_or(0, |a| a.saturating_add(SWEEP_MS))
+            }
+        };
+        let mut at = due.max(now_ms);
+        if let Some(&last) = self.run_starts.last() {
+            at = at.max(last.saturating_add(self.settings.cooldown_ms));
+        }
+        let mut recent: Vec<u64> = self
+            .run_starts
+            .iter()
+            .copied()
+            .filter(|&t| now_ms.saturating_sub(t) < HOUR_MS)
+            .collect();
+        recent.sort_unstable();
+        let cap = self.settings.hourly_cap as usize;
+        if recent.len() >= cap {
+            // The cap reopens when enough old runs have aged out of the hour.
+            let idx = recent.len() - cap;
+            at = at.max(recent.get(idx).map_or(0, |t| t.saturating_add(HOUR_MS)));
+        }
+        Some(at)
+    }
+
     /// The author asked ("Check me" or a selection). Bypasses every gate except
     /// the single in-flight run, and does not count against the hourly cap.
     ///
@@ -542,6 +604,68 @@ mod tests {
 
     fn b(s: &str) -> BlockId {
         BlockId::new(s)
+    }
+
+    #[test]
+    fn next_wake_follows_settling_cooldown_and_hourly_cap() {
+        let mut e = engine();
+        assert_eq!(e.next_wake(0), None);
+        e.on_block_edited(&b("a"), &words(30, "w"), 1_000);
+        assert_eq!(e.next_wake(5_000), Some(21_000));
+        e.on_cursor_left_block(&b("a"), 5_000);
+        assert_eq!(e.next_wake(5_000), Some(5_000));
+        let p = e.tick(5_000, ENV).unwrap();
+        assert_eq!(e.next_wake(6_000), None, "a run is in flight");
+        e.run_completed(p.run_id);
+        // a second block settles at once, but the 90 s gap holds it back
+        e.on_block_edited(&b("b"), &words(30, "v"), 10_000);
+        e.on_cursor_left_block(&b("b"), 10_000);
+        assert_eq!(e.next_wake(10_000), Some(95_000));
+        assert!(e.tick(94_999, ENV).is_none());
+        assert!(e.tick(95_000, ENV).is_some());
+    }
+
+    #[test]
+    fn next_wake_waits_for_the_hourly_cap_to_reopen() {
+        let mut e = ReaderEngine::new(
+            NoteId::new("n"),
+            ReaderSettings {
+                hourly_cap: 2,
+                cooldown_ms: 0,
+                ..ReaderSettings::default()
+            },
+        );
+        for (i, t) in [0u64, 1_000].into_iter().enumerate() {
+            let id = b(&format!("x{i}"));
+            e.on_block_edited(&id, &words(30, "w"), t);
+            e.on_cursor_left_block(&id, t);
+            let p = e.tick(t, ENV).unwrap();
+            e.run_completed(p.run_id);
+        }
+        e.on_block_edited(&b("y"), &words(30, "z"), 2_000);
+        e.on_cursor_left_block(&b("y"), 2_000);
+        assert!(e.tick(2_000, ENV).is_none(), "two runs this hour");
+        // the oldest run ages out at 3 600 000 ms
+        assert_eq!(e.next_wake(2_000), Some(HOUR_MS));
+        assert!(e.tick(HOUR_MS, ENV).is_some());
+    }
+
+    #[test]
+    fn manual_mode_and_sweep_wake_times() {
+        let mut m = ReaderEngine::new(
+            NoteId::new("n"),
+            ReaderSettings { mode: Mode::Manual, ..ReaderSettings::default() },
+        );
+        m.on_block_edited(&b("a"), &words(30, "w"), 0);
+        assert_eq!(m.next_wake(0), None);
+        let mut s = ReaderEngine::new(
+            NoteId::new("n"),
+            ReaderSettings { mode: Mode::Every5Min, ..ReaderSettings::default() },
+        );
+        s.on_block_edited(&b("a"), &words(30, "w"), 0);
+        assert_eq!(s.next_wake(10), Some(10), "the first tick starts the sweep timer");
+        assert!(s.tick(10, ENV).is_none());
+        assert_eq!(s.next_wake(10), Some(10 + SWEEP_MS));
     }
 
     #[test]
