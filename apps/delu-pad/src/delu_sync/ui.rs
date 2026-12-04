@@ -135,6 +135,63 @@ fn field(id: &'static str, f: &Entity<TextField>, w: f32) -> impl IntoElement {
 }
 
 impl Workspace {
+    /// "Choose your SSH key": the system's open panel hands the app that one file (the sandbox
+    /// allows nothing more); its text is checked and kept in the keychain for this remote's host.
+    /// The text is never logged or shown, and the file is read once, at most 64 KiB of it.
+    pub(crate) fn sync_choose_ssh_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let remote = prefs::get().remote;
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Use This Key".into()),
+            extensions: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(path) = picked
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .flatten()
+                .and_then(|v| v.into_iter().next())
+            else {
+                return;
+            };
+            let read = cx
+                .background_executor()
+                .spawn(async move {
+                    use std::io::Read as _;
+                    let mut text = String::new();
+                    std::fs::File::open(path)
+                        .and_then(|f| f.take(64 * 1024).read_to_string(&mut text))
+                        .map(|_| text)
+                })
+                .await;
+            let _ = this.update(cx, |w, cx| {
+                let result = match read {
+                    Ok(text) => delu_git::check_ssh_key(&text)
+                        .map(|()| text)
+                        .map_err(|e| e.to_string()),
+                    Err(_) => Err("that file could not be read".to_owned()),
+                };
+                match result {
+                    Ok(text) => {
+                        w.sync
+                            .native
+                            .secrets
+                            .get_or_insert_with(Secrets::open)
+                            .set_ssh_key(&remote, &text);
+                        w.sync.status = Status::Off;
+                        w.show_toast("SSH key saved", cx);
+                    }
+                    Err(why) => w.show_toast_kind(crate::ui::ToastKind::Error, &why, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// The top bar's "Sync · synced 3 min ago", when sync is on.
     pub(crate) fn sync_top_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = prefs::get();
@@ -409,6 +466,20 @@ impl Workspace {
                 format!("For HTTPS remotes. Press Enter to save it.{keychain_note}"),
                 token_control,
             ));
+            // ssh remotes: the sandbox hides ~/.ssh, so the user hands over the key file once.
+            if !p.remote.trim().is_empty() && !p.remote.trim_start().starts_with("http") {
+                let key_saved = secrets.is_some_and(|s| s.has_ssh_key(&p.remote));
+                rows.push(row(
+                    "SSH key",
+                    format!(
+                        "For ssh remotes. Choose your private key file (press \u{2318}\u{21e7}. in the panel to see the hidden .ssh folder). A copy is kept in your system keychain; the file is not read again. Keys with a passphrase are not supported: use an https address and a token instead.{keychain_note}"
+                    ),
+                    div().flex().items_center().gap(px(8.))
+                        .child(div().text_size(px(12.5)).text_color(delu::color(Token::Ink3)).child(if key_saved { "saved" } else { "none yet" }))
+                        .child(crate::settings::button("sync-ssh-key", if key_saved { "Replace" } else { "Choose\u{2026}" })
+                            .on_click(cx.listener(|w, _, window, cx| w.sync_choose_ssh_key(window, cx)))),
+                ));
+            }
             rows.push(row(
                 "This device's name",
                 "Names the copy kept when two devices change the same words.",

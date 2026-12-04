@@ -144,15 +144,14 @@ impl SharedStore {
         key
     }
     /// The names of the folders whose permission is gone (`TopFolder::needs_access`).
-    pub fn folders_needing_access(&self) -> Vec<String> {
-        self.0
-            .borrow()
-            .tops
-            .folders
-            .iter()
-            .filter(|r| r.needs_access)
-            .map(|r| r.name())
-            .collect()
+    /// With whether any of them is a first grant (the list came across from before the sandbox).
+    pub fn folders_needing_access(&self) -> (Vec<String>, bool) {
+        let sh = self.0.borrow();
+        let lost = sh.tops.folders.iter().filter(|r| r.needs_access);
+        (
+            lost.clone().map(|r| r.name()).collect(),
+            lost.clone().any(|r| r.first_grant),
+        )
     }
     pub fn remove_folder(&self, key: &str) -> Result<()> {
         let mut sh = self.0.borrow_mut();
