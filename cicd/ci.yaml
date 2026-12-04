@@ -46,6 +46,10 @@ steps:
     description: no new tracked file over 1 MB unless cicd/budgets.json lists it (cargo xtask guard size)
     run: 'cargo xtask guard size'
 
+  - name: check-screenshots
+    description: every file in docs/screenshots is named by a tracked doc (cargo xtask guard screenshots)
+    run: 'cargo xtask guard screenshots'
+
   - name: deny
     description: licences, bans and sources of every dependency (cargo deny check bans licenses sources; deny.toml)
     run: 'cargo deny check bans licenses sources'
