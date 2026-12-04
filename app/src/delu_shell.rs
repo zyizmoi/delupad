@@ -416,7 +416,7 @@ impl Workspace {
                 .child(div().id("reader-status").flex().items_center().gap(px(8.)).text_size(px(if touch { 13.5 } else { 12.5 })).text_color(ink3).whitespace_nowrap()
                     .child(glyph("glasses", ink2))
                     .child(div().flex().gap(px(4.))
-                        .children(long_status.then(|| div().font_weight(FontWeight(600.)).text_color(ink2).child("Second reader")))
+                        .children(long_status.then(|| div().font_weight(FontWeight(600.)).text_color(ink2).child("Delu")))
                         .child(div().child(if long_status { format!("\u{b7} {status}") } else { status.clone() })))
                     .when(!wide, |d| d.cursor_pointer().on_click(cx.listener(|w, _, _, cx| w.reader_toggle_margin(cx)))))
                 .child(ghost("reader-mode").no_drag().relative().child(mode).child(glyph("dl-chev-d", ink3))
@@ -462,11 +462,11 @@ impl Workspace {
         };
         let reader = self.reader.path.is_some() && self.reader.bridge.is_some();
         let when = match self.reader.bridge.as_ref().map(|b| b.mode()) {
-            Some(delu_ai::Mode::Manual) => "reads when you ask",
-            Some(delu_ai::Mode::Every5Min) => "reads again every 5 minutes",
-            _ => "reads again when you finish a paragraph",
+            Some(delu_ai::Mode::Manual) => "Delu reads when you ask",
+            Some(delu_ai::Mode::Every5Min) => "Delu reads again every 5 minutes",
+            _ => "Delu reads again when you finish a paragraph",
         };
-        let state = if self.reader.status == crate::delu_reader::state::Status::Reading { "reader reading".to_string() } else { format!("reader idle \u{b7} {when}") };
+        let state = if self.reader.status == crate::delu_reader::state::Status::Reading { "Delu is reading\u{2026}".to_string() } else { when.to_string() };
         div().h(px(28. + safe_bottom)).pb(px(safe_bottom)).flex_none().flex().items_center().gap(px(16.)).pl(px(20.)).pr(px(14.)).border_t_1().border_color(c(Token::Rule))
             .font_family(crate::theme::MONO_FONT).text_size(px(if safe_bottom > 0. { 11.5 } else { 11. })).text_color(ink3).whitespace_nowrap().overflow_hidden()
             .child(div().min_w_0().overflow_hidden().text_ellipsis().child(path))

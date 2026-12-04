@@ -373,7 +373,7 @@ pub struct RichTextElement {
     pub highlight: Option<Box<dyn Fn(&str) -> Vec<crate::highlight::Span>>>,
     /// 查找和替换 hits as (range, is_current), tinted over the glyphs.
     pub found: Vec<(Range<usize>, bool)>,
-    /// The second reader's underlines in this block, the highlighted note, and where the
+    /// Delu's underlines in this block, the highlighted note, and where the
     /// underlines are recorded when painted.
     pub marks: Vec<crate::delu_reader::marks::Mark>,
     pub mark_active: Option<String>,
@@ -1406,7 +1406,7 @@ impl Element for RichTextElement {
                 window.paint_quad(fill(Bounds::new(point(r.left(), top), size(r.size.width, box_h)), color));
             }
         }
-        // The second reader's underlines, only where the quote still sits in the text.
+        // Delu's underlines, only where the quote still sits in the text.
         for m in &self.marks {
             if self.text.text.get(m.range.clone()) != Some(m.quote.as_str()) { continue }
             let rects = layout.rects_for(m.range.clone());

@@ -23,7 +23,7 @@ Sources, in the order to trust them for detail:
 
 **The page is the user's.** The text column is the product. The measure (620 px) never shrinks to make room for chrome. Notes are plain `.md` files in a folder the user owns. Annotations live in sidecar files and never touch the Markdown. Serif belongs to the writer and to nothing else.
 
-**The AI is a reader in the margin, never an author.** The second reader underlines, asks and objects. It has no write path: the annotation schema has no field for replacement text ([BRIEF §2, §5](docs/BRIEF.md)). Accepting a note inserts nothing. One action does edit a note on the reader's prompting, and it is the writer's: confirming a proposed relation writes a frontmatter key (the relation type and a wikilink), never a word the reader wrote (§11). There is no chat panel, because a chat panel invites the AI to write. Every AI word is set in the sans face so it cannot be mistaken for prose, even in a screenshot.
+**The AI is a reader in the margin, never an author.** Delu, Delu, underlines, asks and objects. It has no write path: the annotation schema has no field for replacement text ([BRIEF §2, §5](docs/BRIEF.md)). Accepting a note inserts nothing. One action does edit a note on the reader's prompting, and it is the writer's: confirming a proposed relation writes a frontmatter key (the relation type and a wikilink), never a word the reader wrote (§11). There is no chat panel, because a chat panel invites the AI to write. Every AI word is set in the sans face so it cannot be mistaken for prose, even in a screenshot.
 
 **Earns its pixels.** Every element must be cheap to draw and worth its space. Surfaces are opaque. No blur, translucency, gradients or glows. Shadows only on transient layers. Idle frames are flat quads and text, and idle CPU is 0 %. If a mark does not carry meaning, remove it.
 
@@ -53,7 +53,7 @@ Three rules carry the visual system ([design-notes §1](design/design-notes.md))
 - Dates are short: "2 min ago", "yesterday", "3 days ago", "14 Mar", "Dec 2026".
 - Keys use symbols on macOS (⌘K, ⌘↵, ⌥↑) and the platform's own names elsewhere.
 
-**How the second reader phrases things**
+**How Delu phrases things**
 
 - It quotes the writer's words exactly, and it quotes earlier notes with title and date: *"No off-street parking is a dealbreaker. Not doing the permit lottery again." Flat hunt — shortlist · 14 Mar*.
 - It asks questions and raises objections. It never proposes wording. A title is at most 8 words and a body at most 60 ([BRIEF §5.3](docs/BRIEF.md)).
@@ -75,7 +75,7 @@ Real examples from the mockups:
 
 | Thing | Word |
 |---|---|
-| The AI | Second reader (lower-case "reader" in status text) |
+| The AI | Delu ("Delu · read to ¶5" in status text) |
 | Ask for a read now | Check me |
 | Accept, dismiss, reply, pin | Fair point, Dismiss, Argue back, pin icon |
 | Cadence options | After each paragraph, Every 5 minutes, Only when I ask |
@@ -89,7 +89,7 @@ Real examples from the mockups:
 
 Other copy to reuse as a pattern: "Search or jump to…", "Nothing here yet", "Nothing matches. Try fewer letters.", "Nothing to draw yet", "Added `supports` to this note's frontmatter · Undo", "The grey text is what lands in the file. Type it instead and skip the menu.", "Swipe right for fair point, left to dismiss. Undo for 8 seconds.", "You dismissed two fallacy notes. Fewer like this?"
 
-Don't: say "AI" where "second reader" fits, write "Oops" or "Great job", use "issues" or "errors" for reader notes, or let the reader produce a sentence the writer could paste.
+Don't: say "AI" where "Delu" fits, write "Oops" or "Great job", use "issues" or "errors" for reader notes, or let the reader produce a sentence the writer could paste.
 
 ---
 
@@ -276,7 +276,7 @@ Only transient layers cast the pop shadow. The scrim is a flat tint. The inherit
 - **Sizes.** 16 in chrome and menus. 14 inside a 20 px glyph tile. 18 for the block handle and palette search. 12 in the smallest tiles. On touch: 18 to 20, and 16 inside a 26 px tile.
 - **Project-drawn icons** (in `app/assets/icons/`):
   - Kind glyphs: `kind-counterpoint` (opposing arrows), `diamond` (steelman), `kind-fallacy` (wave), `kind-assumption` (dashed circle), `kind-contradiction` (not-equal). `circle-question` serves questions, evidence gaps and ambiguity.
-  - Shell: `glasses` (the second reader), `pin-tack`, `today`, `inbox`, `dl-search`, `dl-chev-d`, `dl-chev-r`, `dl-plus`, `dl-check`, `dl-reply`, `delu-grip`, `delu-key`, `marker`, `note-bubble`, `link-chain`, `sliders`, `panel-left`, `dots`.
+  - Shell: `glasses` (Delu), `pin-tack`, `today`, `inbox`, `dl-search`, `dl-chev-d`, `dl-chev-r`, `dl-plus`, `dl-check`, `dl-reply`, `delu-grip`, `delu-key`, `marker`, `note-bubble`, `link-chain`, `sliders`, `panel-left`, `dots`.
 - The spectacles are the reader's only mark. Do not use sparkles, wands, robots or chat bubbles for the AI.
 - Slash-menu tiles show letters and symbols ("T", "H1", "•", "!", "{ }") in sans 11/700 inside a 24 × 22 bordered tile, not icons.
 - An icon never stands alone as the only way to reach an action. Give it a tooltip with its shortcut, and a palette entry.
@@ -413,7 +413,7 @@ Anatomy: 312 wide, `--raised`, 1 px `--rule-2`, radius 10, pop shadow, padding 6
 - A privacy line with a lock icon sits under the provider list and names where the key lives.
 - Do: put cost-related settings beside the key. Don't: hide a setting behind "Advanced".
 
-<a href="design/settings.png"><img src="design/settings.png" width="420" alt="Second reader settings"></a>
+<a href="design/settings.png"><img src="design/settings.png" width="420" alt="Delu settings"></a>
 
 ### Switches
 
@@ -647,7 +647,7 @@ Ring 1 is 72 px from the centre (108 on the phone). South folds into a "+n" disc
 
 **Areas.** Notes are grouped into areas. A collapsed area is a `--paper-3` disc with a `--rule-2` ring, radius 3.3 × √notes (minimum 15), with the count inside in mono 11. An opened area is a 1 px `--rule` circle around its notes. An area is named after its most connected note (sans 13/650) with up to three keywords from its notes (mono 11). Neither is generated text.
 
-**Tension marks.** Always the double plum line with the "≠" tile (20 high, radius 6, plum tint). Between areas the double line stays and gains a count. Tension cards reuse the margin card's wells: two passages in serif, the plum "≠" between them, the second reader's question in sans beneath. "Only tensions" dims everything else in place and the strip says what is hidden ("7 types hidden · Show all types").
+**Tension marks.** Always the double plum line with the "≠" tile (20 high, radius 6, plum tint). Between areas the double line stays and gains a count. Tension cards reuse the margin card's wells: two passages in serif, the plum "≠" between them, Delu's question in sans beneath. "Only tensions" dims everything else in place and the strip says what is hidden ("7 types hidden · Show all types").
 
 <a href="design/ideas/desktop-tensions.png"><img src="design/ideas/desktop-tensions.png" width="420" alt="Tensions view"></a>
 
@@ -663,7 +663,7 @@ At most 80 labels a frame. If drawn edges would exceed 4 × the drawn notes, or 
 
 **Chrome.** Top bar 44 (scope, find, the layout switch "Links · Meaning · Table", then "Proposed n" and "Tensions n") plus a 36 px chip row. Side panel 340. Zoom control: three stacked 32 px buttons (48 on touch). The Table layout shows the same graph as rows; it is the keyboard and screen-reader path. Pinch zooms the Graph and the local graph, and nothing else in the app.
 
-**Proposed relations.** With relation checks on, the second reader may propose a relation. Everything proposed wears one mark, a dashed `--ink-4` outline: the line's tile, the card, the chip glyph. The **proposal card** reads top to bottom: the relation label ("This note backs up"), the other note's title, two quotes in serif, a mono check line ("both passages found word for word"), then one line from the reader in sans with the spectacles icon (a question or an observation, at most 140 characters, "second reader · shown here only"), then Confirm (A), Not related (D), Open, and in mono what Confirm will write.
+**Proposed relations.** With relation checks on, Delu may propose a relation. Everything proposed wears one mark, a dashed `--ink-4` outline: the line's tile, the card, the chip glyph. The **proposal card** reads top to bottom: the relation label ("This note backs up"), the other note's title, two quotes in serif, a mono check line ("both passages found word for word"), then one line from the reader in sans with the spectacles icon (a question or an observation, at most 140 characters, "Delu · shown here only"), then Confirm (A), Not related (D), Open, and in mono what Confirm will write.
 
 - Do: keep the reader's line in sans and in the app. It has no insert or copy-to-note action.
 - Do: say what Confirm will do before it does it ("Confirm adds `supports:` to this note's frontmatter").

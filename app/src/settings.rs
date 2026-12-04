@@ -166,7 +166,7 @@ pub struct Preferences {
     /// Vim 编辑模式 › 自动切换输入法: outside Insert the system input method steps aside
     /// (macOS, Windows). On by default (the struct's `serde(default)`).
     pub vim_ime: bool,
-    /// Second reader settings that are not secret (delu_settings.rs).
+    /// Delu settings that are not secret (delu_settings.rs).
     #[serde(default)]
     pub reader: crate::delu_settings::ReaderPrefs,
     /// Connections and graph settings (delu_graph/prefs.rs).
@@ -455,7 +455,7 @@ impl Page {
             Page::General => "General",
             Page::Editor => "Editor",
             Page::Appearance => "Appearance",
-            Page::Reader => "Second reader",
+            Page::Reader => "Delu",
             Page::Graph => "Connections and graph",
             Page::Library => "Vault and files",
             Page::Shortcuts => "Shortcuts",
@@ -467,7 +467,7 @@ impl Page {
         match self {
             Page::General => tr("通用", "General"),
             Page::Editor => tr("编辑", "Editor"),
-            Page::Reader => "Second reader",
+            Page::Reader => "Delu",
             Page::Graph => "Connections and graph",
             Page::Appearance => tr("外观", "Appearance"),
             Page::Shortcuts => tr("快捷键", "Shortcuts"),

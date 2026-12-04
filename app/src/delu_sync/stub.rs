@@ -40,7 +40,7 @@ impl Workspace {
         ]
     }
 
-    /// The "Earlier-note search" row of Settings > Second reader, in its web state.
+    /// The "Earlier-note search" row of Settings > Delu, in its web state.
     pub(crate) fn sync_search_row(&self, _cx: &mut Context<Self>) -> AnyElement {
         let t = crate::delu_mobile::metrics::current() != crate::delu_mobile::Layout::Wide;
         div().flex().items_center().gap(px(10.)).min_h(px(if t { 48. } else { 30. })).text_size(px(if t { 15. } else { 13. }))
