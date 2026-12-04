@@ -58,5 +58,32 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
     let open = Closure::<dyn Fn(JsValue) -> bool>::new(|title: JsValue| with_ws(|w, cx| w.reader_debug_open(&title.as_string().unwrap_or_default(), cx)).unwrap_or(false));
     set("open", open.as_ref().clone());
     open.forget();
+    // delu_mobile: `mobile()` JSON, `longPress(x, y)`, `highlight(note)`
+    let mobile = Closure::<dyn Fn() -> String>::new(|| {
+        let env = HANDLE.with(|h| h.borrow().clone()).map(|(_, mut cx)| cx.update(|a| crate::delu_mobile::env(a)));
+        let notes = with_ws(|w, _| w.reader_user_notes().into_iter().map(|(k, q, b)| serde_json::json!({"kind": format!("{k:?}"), "quote": q, "body": b})).collect::<Vec<_>>()).unwrap_or_default();
+        let e = env.map(|e| serde_json::json!({"layout": format!("{:?}", e.layout), "class": format!("{:?}", e.size_class()), "input": format!("{:?}", e.input.mode()), "hardwareKeyboard": e.input.hardware_keyboard(), "hints": e.input.shortcut_hints(), "size": [e.size.0, e.size.1], "safe": [e.safe.top, e.safe.right, e.safe.bottom, e.safe.left], "keyboard": e.keyboard}));
+        serde_json::json!({"env": e, "userNotes": notes}).to_string()
+    });
+    set("mobile", mobile.as_ref().clone());
+    mobile.forget();
+    let lp = Closure::<dyn Fn(f64, f64) -> bool>::new(|x: f64, y: f64| {
+        let Some((_, mut cx)) = HANDLE.with(|h| h.borrow().clone()) else { return false };
+        cx.update(|a| {
+            let Some(h) = a.windows().into_iter().find_map(|w| w.downcast::<Workspace>()) else { return false };
+            h.update(a, |w, window, cx| w.mobile_long_press(gpui::point(gpui::px(x as f32), gpui::px(y as f32)), window, cx)).unwrap_or(false)
+        })
+    });
+    set("longPress", lp.as_ref().clone());
+    lp.forget();
+    let hl = Closure::<dyn Fn(bool) -> bool>::new(|note: bool| {
+        let Some((_, mut cx)) = HANDLE.with(|h| h.borrow().clone()) else { return false };
+        cx.update(|a| {
+            let Some(h) = a.windows().into_iter().find_map(|w| w.downcast::<Workspace>()) else { return false };
+            h.update(a, |w, window, cx| w.mobile_highlight(note, window, cx)).is_ok()
+        })
+    });
+    set("highlight", hl.as_ref().clone());
+    hl.forget();
     let _ = js_sys::Reflect::set(&win, &"__delu".into(), &obj);
 }

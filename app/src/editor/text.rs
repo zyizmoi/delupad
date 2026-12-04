@@ -1266,6 +1266,12 @@ impl Element for RichTextElement {
             let tops: Vec<Pixels> = layout.rows.iter().filter(|r| r.hard == hi).map(|r| r.y + r.base_dy).collect();
             let _ = line.paint_background_rows(o, lh, &tops, gpui_align(line), Some(bounds), window, cx);
         }
+        // delu_mobile hook: the writer's own highlights are a pear fill under the glyphs and under the selection
+        for m in self.marks.iter().filter(|m| m.kind.is_user() && self.text.text.get(m.range.clone()) == Some(m.quote.as_str())) {
+            let fade = crate::delu_reader::marks::fade(crate::delu_reader::clock::now_ms() as i64, m.at);
+            if fade < 1. { window.request_animation_frame(); }
+            crate::delu_reader::marks::paint_user_fill(&layout.rects_for(m.range.clone()), fade, lh, self.spec.size, window);
+        }
         if let Some(sel) = &self.selection {
             let rects = if self.line_select {
                 if self.text.is_empty() { vec![Bounds::new(bounds.origin, size(bounds.size.width, lh))] }
