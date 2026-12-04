@@ -4,7 +4,7 @@
 #   WATCH=1 scripts/mac-dev.sh           rebuild and relaunch on changes (needs watchexec)
 #   LIB=~/somewhere scripts/mac-dev.sh   another scratch library (default target/dev-library)
 # A missing or empty library is seeded from platforms/web/delu-library, the demo with the filler counts
-# (platforms/web/demo_filler.py). A library that already has files is never changed by seeding.
+# (platforms/web/demo_filler.py --native, which writes real times into the sidecars). A library that already has files is never changed by seeding.
 # A watched run sends its app's output to target/mac-dev.log. RUN_NAME=<name> gives a run its own pid file and log
 # (target/<name>.pid, target/<name>.log), so two watched runs on two libraries do not stop each other (scripts/mac-demo.sh).
 set -e
@@ -33,7 +33,7 @@ seed() {
   echo "seeding $lib from platforms/web/delu-library"
   mkdir -p "$lib"
   cp -R "$root/platforms/web/delu-library/." "$lib"
-  python3 "$root/platforms/web/demo_filler.py" "$lib"
+  python3 "$root/platforms/web/demo_filler.py" "$lib" --native
 }
 
 build() {
