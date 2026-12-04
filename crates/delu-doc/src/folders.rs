@@ -96,6 +96,8 @@ impl Store {
             v4_stars: self.v4_stars.clone(),
             gates: self.gates.clone(),
             save_job: None,
+            ledger: self.ledger.clone(),
+            relinked: Default::default(),
             slim: only.is_some(),
         }
     }
@@ -140,6 +142,10 @@ impl Store {
         let written = writer.written.get_mut().remove(id);
         let copied = writer.copied.get_mut().remove(id);
         let titled = writer.titled.get_mut().remove(id);
+        // Links the writer's save followed for an editor that has yet to (`save_editor`).
+        if let Some(r) = writer.relinked.get_mut().remove(id) {
+            self.keep_relinks(id, r);
+        }
         let meta = writer.index.get(id).cloned();
         let seen = writer.inodes.get(id).cloned();
         self.warnings.append(&mut writer.warnings);

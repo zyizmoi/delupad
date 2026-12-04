@@ -318,3 +318,68 @@ fn an_undo_leaves_a_note_edited_since_alone_beyond_its_links() {
         "the link did not come back: {text}"
     );
 }
+
+/// The editor that missed the rewrite is told what to follow, once, whether the file was rewritten
+/// under it or a save of its own wrote the new links for it; what it typed stays.
+#[test]
+fn an_editor_that_missed_the_rewrite_follows_it_once() {
+    let mut lib = Lib::new(
+        "follow",
+        &[
+            ("Essays/Note.md", NOTE),
+            (
+                "Journal/Today.md",
+                "# Today\n\nsee [[Note#Goals|goals]] and [[Note]] and ![[Note]]\n",
+            ),
+        ],
+    );
+    let (today, doc) = open_in_a_window(&mut lib, "Journal/Today.md");
+    let note = lib.id("Essays/Note.md");
+    lib.s.rename(&note, "Renamed").expect("rename");
+    let relinks = lib
+        .s
+        .follow_relinks(&today)
+        .expect("the rewrite is followed");
+    assert_eq!(
+        relinks.wikis.get("Note").map(String::as_str),
+        Some("Renamed")
+    );
+    assert_eq!(
+        relinks.url("delu-wiki:Note#Goals|goals").as_deref(),
+        Some("delu-wiki:Renamed#Goals|goals")
+    );
+    assert!(lib.s.follow_relinks(&today).is_none(), "told once");
+    let mut core = Core::new(typed(&doc, " more"));
+    assert!(core.relink(&relinks));
+    lib.s.save_editor(&today, &core.doc).expect("save");
+    assert_eq!(
+        lib.text("Journal/Today.md"),
+        "# Today\n\nsee [[Renamed#Goals|goals]] and [[Renamed]] and ![[Renamed]] more\n"
+    );
+}
+
+#[test]
+fn a_save_that_wrote_the_new_links_still_tells_the_editor() {
+    let mut lib = Lib::new(
+        "follow-save",
+        &[
+            ("Essays/Note.md", NOTE),
+            ("Journal/Today.md", "# Today\n\nsee [[Note]]\n"),
+        ],
+    );
+    let (today, doc) = open_in_a_window(&mut lib, "Journal/Today.md");
+    let note = lib.id("Essays/Note.md");
+    lib.s.rename(&note, "Renamed").expect("rename");
+    lib.s
+        .save_editor(&today, &typed(&doc, " more"))
+        .expect("save");
+    let relinks = lib
+        .s
+        .follow_relinks(&today)
+        .expect("the editor is still to follow");
+    assert_eq!(
+        relinks.wikis.get("Note").map(String::as_str),
+        Some("Renamed")
+    );
+    assert!(lib.s.follow_relinks(&today).is_none());
+}
