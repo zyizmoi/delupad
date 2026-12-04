@@ -9,6 +9,7 @@
 //!
 //! * [`merge_markdown`]: block-aware three-way merge of a note.
 //! * [`merge_annotation_logs`]: union of two annotation event logs.
+//! * [`detect_conflict_copy`] recognises copies made by Syncthing, Dropbox or Delu itself.
 //! * [`classify`] picks the [`MergeStrategy`] for a path; [`conflict_copy_name`] names the
 //!   file kept beside the original; [`gitattributes`] is the text the app writes for git.
 //!
@@ -41,12 +42,14 @@
 //! assert!(out.conflicts.is_empty());
 //! ```
 
+mod detect;
 mod diff3;
 mod error;
 mod frontmatter;
 mod markdown;
 mod strategy;
 
+pub use detect::{ConflictCopy, ConflictSource, detect_conflict_copy};
 pub use error::Error;
 pub use markdown::{ConflictLocation, ConflictRegion, MergeOutcome, merge_markdown};
 pub use strategy::{MergeStrategy, classify, conflict_copy_name, gitattributes};
