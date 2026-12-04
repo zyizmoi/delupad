@@ -3683,6 +3683,8 @@ impl Workspace {
                 (part, None)
             }
         };
+        // a menu over the drawer is modal (`Popover::dismiss`)
+        crate::design::set_modal(self.mobile.drawer);
         let row_menu = self.render_row_menu(window, cx);
         let resize = (self.sidebar_open && !touch && self.view != View::Settings)
             .then(|| self.render_resize_handle(window, cx));
@@ -4125,6 +4127,10 @@ impl Workspace {
             .on_key_down(cx.listener(|w, ev: &KeyDownEvent, window, cx| {
                 // Esc shuts the tablet's drawer and the phone's note sheet, the top layers there
                 if ev.keystroke.key == "escape" {
+                    if w.close_shell_menus(cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
                     if w.mobile.drawer {
                         w.mobile.drawer = false;
                         cx.notify();
@@ -4246,7 +4252,11 @@ impl Workspace {
             .capture_action(
                 cx.listener(|w, _: &crate::editor::keymap::Escape, window, cx| {
                     // the tablet's drawer and the phone's sheet are the top layers: Esc shuts them
-                    // before the editor can spend it selecting the paragraph behind
+                    // before the editor can spend it selecting the paragraph behind; a menu over them goes first
+                    if w.close_shell_menus(cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
                     if w.mobile.drawer {
                         w.mobile.drawer = false;
                         cx.stop_propagation();
