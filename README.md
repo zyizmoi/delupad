@@ -1,5 +1,7 @@
 # Delu Pad
 
+Read [CONSTITUTION.md](CONSTITUTION.md) first: memory footprint, power consumption, token efficiency and latency are core values, and every change must respect them.
+
 Delu Pad is a fast native app for notes and long-form writing. It has Notion-style blocks and stores everything as plain Markdown files, as Obsidian does. It adds a second reader: an AI that comments in the margin on counterpoints, fallacies, hidden assumptions and contradictions with your earlier notes, and never writes your text.
 
 **Status: pre-alpha.** The repo holds the product brief, the design and the first Rust crates, which are still stubs. There is no app to run yet.

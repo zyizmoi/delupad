@@ -1,5 +1,7 @@
 # Delu Pad design language
 
+Read [CONSTITUTION.md](CONSTITUTION.md) first: memory footprint, power consumption, token efficiency and latency are core values, and every change must respect them.
+
 This is the design language of Delu Pad as designed and built so far. Read it before you draw or code a new screen. It tells you what the rules are and where the exact values live.
 
 Sources, in the order to trust them for detail:
