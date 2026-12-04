@@ -1,0 +1,665 @@
+//! Decisions about relations: an append-only JSONL log, folded into the current state.
+//!
+//! `.delu/graph/relations.jsonl` holds one event per line: the reader proposed a relation,
+//! you confirmed it, dismissed it or took the decision back. The state of an edge is the fold of
+//! its events, so two devices can append independently and [`merge_logs`] unions their lines.
+//! Contradictions are not copied here; they are read from the annotation sidecars.
+
+use crate::{
+    Edge, EdgeId, EdgeType, Evidence, GraphData, GraphError, NoteKey, Origin, Reason, Status,
+    Weight,
+};
+use delu_ports::{PortError, Vault, VaultPath};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Where the decision log lives, relative to the vault.
+pub const RELATIONS_PATH: &str = ".delu/graph/relations.jsonl";
+
+/// Who made a decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Actor {
+    /// You.
+    User,
+    /// The model, through the second reader.
+    Ai,
+}
+
+/// One line of the decision log. Every event has a unique `eid` (to merge logs) and a time.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "ev", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum RelationEvent {
+    /// The reader proposed a relation, with the quotes that show it.
+    Proposed {
+        /// Unique event id.
+        eid: String,
+        /// The edge it is about.
+        edge: EdgeId,
+        /// The relation.
+        #[serde(rename = "type")]
+        ty: EdgeType,
+        /// First note (the source, for directed relations).
+        a: NoteKey,
+        /// Second note.
+        b: NoteKey,
+        /// Two verbatim quotes, one from each note.
+        evidence: Vec<Evidence>,
+        /// Who proposed it.
+        by: Actor,
+        /// The model.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        /// The one-line reason shown beside it. Never written into a note.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<Reason>,
+        /// How sure the model was.
+        confidence: Weight,
+        /// Hash of the text the proposal was made from.
+        basis: String,
+        /// Unix ms.
+        at: i64,
+    },
+    /// You confirmed a relation; it was written to a note's frontmatter under `key`.
+    Confirmed {
+        /// Unique event id.
+        eid: String,
+        /// The edge.
+        edge: EdgeId,
+        /// The relation.
+        #[serde(rename = "type")]
+        ty: EdgeType,
+        /// First note.
+        a: NoteKey,
+        /// Second note.
+        b: NoteKey,
+        /// The frontmatter key written.
+        key: String,
+        /// The note whose frontmatter was edited.
+        wrote_to: NoteKey,
+        /// Who decided.
+        by: Actor,
+        /// Unix ms.
+        at: i64,
+    },
+    /// You said the two notes are not related. It stays dismissed until you take it back.
+    Dismissed {
+        /// Unique event id.
+        eid: String,
+        /// The edge.
+        edge: EdgeId,
+        /// The relation.
+        #[serde(rename = "type")]
+        ty: EdgeType,
+        /// First note.
+        a: NoteKey,
+        /// Second note.
+        b: NoteKey,
+        /// Hash of the text the edge was derived from.
+        basis: String,
+        /// Who decided.
+        by: Actor,
+        /// Unix ms.
+        at: i64,
+    },
+    /// A decision was taken back (undo of a confirm or a dismissal).
+    Restored {
+        /// Unique event id.
+        eid: String,
+        /// The edge.
+        edge: EdgeId,
+        /// The relation.
+        #[serde(rename = "type")]
+        ty: EdgeType,
+        /// First note.
+        a: NoteKey,
+        /// Second note.
+        b: NoteKey,
+        /// Unix ms.
+        at: i64,
+    },
+}
+
+impl RelationEvent {
+    /// The unique event id.
+    #[must_use]
+    pub fn eid(&self) -> &str {
+        match self {
+            Self::Proposed { eid, .. }
+            | Self::Confirmed { eid, .. }
+            | Self::Dismissed { eid, .. }
+            | Self::Restored { eid, .. } => eid,
+        }
+    }
+
+    /// When it happened, Unix ms.
+    #[must_use]
+    pub fn at(&self) -> i64 {
+        match self {
+            Self::Proposed { at, .. }
+            | Self::Confirmed { at, .. }
+            | Self::Dismissed { at, .. }
+            | Self::Restored { at, .. } => *at,
+        }
+    }
+
+    /// The edge it is about.
+    #[must_use]
+    pub fn edge(&self) -> &EdgeId {
+        match self {
+            Self::Proposed { edge, .. }
+            | Self::Confirmed { edge, .. }
+            | Self::Dismissed { edge, .. }
+            | Self::Restored { edge, .. } => edge,
+        }
+    }
+
+    /// The status this event leaves the edge in, given whether it has a proposal.
+    fn status(&self, has_proposal: bool) -> Status {
+        match self {
+            Self::Proposed { .. } => Status::Proposed,
+            Self::Confirmed { .. } => Status::Confirmed,
+            Self::Dismissed { .. } => Status::Dismissed,
+            Self::Restored { .. } if has_proposal => Status::Proposed,
+            Self::Restored { .. } => Status::Live,
+        }
+    }
+
+    fn ends(&self) -> (&EdgeType, &NoteKey, &NoteKey) {
+        match self {
+            Self::Proposed { ty, a, b, .. }
+            | Self::Confirmed { ty, a, b, .. }
+            | Self::Dismissed { ty, a, b, .. }
+            | Self::Restored { ty, a, b, .. } => (ty, a, b),
+        }
+    }
+}
+
+/// What the reader proposed, kept for display.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Proposal {
+    /// The quotes.
+    pub evidence: Vec<Evidence>,
+    /// The model.
+    pub model: Option<String>,
+    /// The one-line reason.
+    pub reason: Option<Reason>,
+    /// How sure the model was.
+    pub confidence: Weight,
+    /// Hash of what it was made from.
+    pub basis: String,
+    /// When.
+    pub at: i64,
+}
+
+/// The folded state of one edge.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Decision {
+    /// The edge.
+    pub edge: EdgeId,
+    /// The relation.
+    pub ty: EdgeType,
+    /// First note.
+    pub a: NoteKey,
+    /// Second note.
+    pub b: NoteKey,
+    /// The status now.
+    pub status: Status,
+    /// The reader's proposal, if there was one.
+    pub proposal: Option<Proposal>,
+    /// The frontmatter key written when you confirmed, if you did.
+    pub written_key: Option<String>,
+    /// The status after each event, oldest first: (time, status).
+    pub timeline: Vec<(i64, Status)>,
+}
+
+impl Decision {
+    /// The status as of Unix ms `t` (`None` before the first event).
+    #[must_use]
+    pub fn status_as_of(&self, t: i64) -> Option<Status> {
+        self.timeline
+            .iter()
+            .take_while(|(at, _)| *at <= t)
+            .last()
+            .map(|(_, s)| *s)
+    }
+}
+
+/// Every decision, folded from the log.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Decisions {
+    by_edge: BTreeMap<EdgeId, Decision>,
+    events: Vec<RelationEvent>,
+}
+
+impl Decisions {
+    /// Folds events into decisions. Events are de-duplicated by `eid` and applied in
+    /// (time, `eid`) order, so the result does not depend on the input order.
+    ///
+    /// ```
+    /// use delu_graph::{Actor, Decisions, EdgeId, EdgeType, NoteKey, RelationEvent, Status};
+    /// let (a, b) = (NoteKey::new("a.md")?, NoteKey::new("b.md")?);
+    /// let edge = EdgeId::derive(EdgeType::SimilarTo, "a.md", "b.md", "");
+    /// let ev = RelationEvent::Dismissed { eid: "e1".into(), edge: edge.clone(), ty: EdgeType::SimilarTo,
+    ///     a, b, basis: String::new(), by: Actor::User, at: 5 };
+    /// let d = Decisions::fold(&[ev]);
+    /// assert_eq!(d.get(&edge).map(|d| d.status), Some(Status::Dismissed));
+    /// # Ok::<(), delu_graph::GraphError>(())
+    /// ```
+    #[must_use]
+    pub fn fold(events: &[RelationEvent]) -> Self {
+        let mut ordered: Vec<&RelationEvent> = events.iter().collect();
+        ordered.sort_by(|x, y| (x.at(), x.eid()).cmp(&(y.at(), y.eid())));
+        let mut seen = BTreeSet::new();
+        ordered.retain(|e| seen.insert(e.eid().to_owned()));
+        let mut by_edge: BTreeMap<EdgeId, Decision> = BTreeMap::new();
+        for e in &ordered {
+            let (ty, a, b) = e.ends();
+            let d = by_edge.entry(e.edge().clone()).or_insert_with(|| Decision {
+                edge: e.edge().clone(),
+                ty: *ty,
+                a: a.clone(),
+                b: b.clone(),
+                status: Status::Live,
+                proposal: None,
+                written_key: None,
+                timeline: Vec::new(),
+            });
+            match e {
+                RelationEvent::Proposed {
+                    evidence,
+                    model,
+                    reason,
+                    confidence,
+                    basis,
+                    at,
+                    ..
+                } => {
+                    d.proposal = Some(Proposal {
+                        evidence: evidence.clone(),
+                        model: model.clone(),
+                        reason: reason.clone(),
+                        confidence: *confidence,
+                        basis: basis.clone(),
+                        at: *at,
+                    });
+                }
+                RelationEvent::Confirmed { key, .. } => d.written_key = Some(key.clone()),
+                RelationEvent::Restored { .. } => d.written_key = None,
+                RelationEvent::Dismissed { .. } => {}
+            }
+            d.status = e.status(d.proposal.is_some());
+            d.timeline.push((e.at(), d.status));
+        }
+        Self {
+            by_edge,
+            events: ordered.into_iter().cloned().collect(),
+        }
+    }
+
+    /// The decision about an edge.
+    #[must_use]
+    pub fn get(&self, edge: &EdgeId) -> Option<&Decision> {
+        self.by_edge.get(edge)
+    }
+
+    /// Every decision, by edge id.
+    pub fn iter(&self) -> impl Iterator<Item = &Decision> {
+        self.by_edge.values()
+    }
+
+    /// The events about an edge, oldest first, up to and including Unix ms `as_of` (or all).
+    pub fn history<'a>(
+        &'a self,
+        edge: &'a EdgeId,
+        as_of: Option<i64>,
+    ) -> impl Iterator<Item = &'a RelationEvent> {
+        self.events
+            .iter()
+            .filter(move |e| e.edge() == edge && as_of.is_none_or(|t| e.at() <= t))
+    }
+
+    /// Every event, oldest first.
+    #[must_use]
+    pub fn events(&self) -> &[RelationEvent] {
+        &self.events
+    }
+
+    /// Writes the decisions into the graph: sets the status of known edges and adds the edges the
+    /// log knows about that the notes do not show (a reader proposal, a confirmation whose
+    /// frontmatter key was removed by hand). Edges whose notes are gone are skipped.
+    pub fn apply(&self, data: &mut GraphData) {
+        for d in self.by_edge.values() {
+            if let Some(e) = data.edge_mut(&d.edge) {
+                if d.status != Status::Live || matches!(e.status, Status::Dismissed | Status::Confirmed) {
+                    e.status = d.status;
+                }
+                if let Some(p) = &d.proposal
+                    && e.reason.is_none()
+                {
+                    e.reason.clone_from(&p.reason);
+                }
+                continue;
+            }
+            let (Some(from), Some(to)) = (data.note_id(&d.a), data.note_id(&d.b)) else {
+                continue;
+            };
+            let from_reader = d.proposal.is_some();
+            let mut e = Edge::new(
+                d.ty,
+                from,
+                to,
+                if from_reader { Origin::Reader } else { Origin::Authored },
+                d.edge.clone(),
+            );
+            e.status = d.status;
+            if let Some(p) = &d.proposal {
+                e.evidence.clone_from(&p.evidence);
+                e.model.clone_from(&p.model);
+                e.reason.clone_from(&p.reason);
+                e.weight = p.confidence;
+                e.basis.clone_from(&p.basis);
+                e.at = p.at;
+            }
+            e.key.clone_from(&d.written_key);
+            data.add_edge(e);
+        }
+    }
+}
+
+/// The result of reading a log: the events, and the lines that were skipped.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ParsedLog {
+    /// Events that parsed.
+    pub events: Vec<RelationEvent>,
+    /// 1-based numbers of lines that did not parse (blank lines are not counted).
+    pub skipped: Vec<usize>,
+}
+
+/// Parses JSONL, skipping blank and malformed lines.
+#[must_use]
+pub fn parse_log(text: &str) -> ParsedLog {
+    let mut out = ParsedLog::default();
+    for (i, line) in text.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<RelationEvent>(line) {
+            Ok(e) => out.events.push(e),
+            Err(_) => out.skipped.push(i + 1),
+        }
+    }
+    out
+}
+
+/// Writes events as JSONL, one per line.
+///
+/// # Errors
+/// [`GraphError::Serialize`] if an event cannot be encoded.
+pub fn to_log(events: &[RelationEvent]) -> Result<String, GraphError> {
+    let mut out = String::new();
+    for e in events {
+        out.push_str(&serde_json::to_string(e)?);
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+/// Merges two logs for a sync conflict: the union of their events by `eid`, ordered by
+/// (time, `eid`), malformed lines dropped. It is commutative and idempotent. If two lines share
+/// an `eid` but differ, the smaller line wins, the same on every device.
+///
+/// ```
+/// use delu_graph::merge_logs;
+/// let a = r#"{"ev":"restored","eid":"e2","edge":"x","type":"similar_to","a":"a.md","b":"b.md","at":2}"#;
+/// let b = r#"{"ev":"restored","eid":"e1","edge":"x","type":"similar_to","a":"a.md","b":"b.md","at":1}"#;
+/// let merged = merge_logs(a, b)?;
+/// assert_eq!(merged, merge_logs(b, a)?);
+/// assert_eq!(merged.lines().count(), 2);
+/// assert_eq!(merge_logs(&merged, &merged)?, merged);
+/// # Ok::<(), delu_graph::GraphError>(())
+/// ```
+///
+/// # Errors
+/// [`GraphError::Serialize`] if an event cannot be re-encoded.
+pub fn merge_logs(a: &str, b: &str) -> Result<String, GraphError> {
+    let mut rows: BTreeMap<String, (i64, String)> = BTreeMap::new();
+    for e in parse_log(a).events.into_iter().chain(parse_log(b).events) {
+        let line = serde_json::to_string(&e)?;
+        let cand = (e.at(), line);
+        rows.entry(e.eid().to_owned())
+            .and_modify(|cur| {
+                if cand < *cur {
+                    cur.clone_from(&cand);
+                }
+            })
+            .or_insert(cand);
+    }
+    let mut ordered: Vec<(i64, &String, &String)> =
+        rows.iter().map(|(id, (at, line))| (*at, id, line)).collect();
+    ordered.sort();
+    let mut out = String::new();
+    for (_, _, line) in ordered {
+        out.push_str(line);
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+/// Reads and appends the decision log through the vault port.
+///
+/// ```
+/// use delu_graph::{Actor, EdgeId, EdgeType, GraphStore, NoteKey, RelationEvent};
+/// use delu_ports::MemoryVault;
+/// use futures::executor::block_on;
+///
+/// let vault = MemoryVault::new();
+/// let store = GraphStore::new(&vault);
+/// let ev = RelationEvent::Restored { eid: "e1".into(),
+///     edge: EdgeId::derive(EdgeType::SimilarTo, "a.md", "b.md", ""), ty: EdgeType::SimilarTo,
+///     a: NoteKey::new("a.md")?, b: NoteKey::new("b.md")?, at: 1 };
+/// block_on(store.append(&ev))?;
+/// assert_eq!(block_on(store.load())?.events, vec![ev]);
+/// # Ok::<(), delu_graph::GraphError>(())
+/// ```
+#[derive(Debug)]
+pub struct GraphStore<'v, V: Vault> {
+    vault: &'v V,
+}
+
+impl<'v, V: Vault> GraphStore<'v, V> {
+    /// A store over `vault`.
+    #[must_use]
+    pub fn new(vault: &'v V) -> Self {
+        Self { vault }
+    }
+
+    fn path() -> Result<VaultPath, GraphError> {
+        Ok(VaultPath::new(RELATIONS_PATH)?)
+    }
+
+    /// Reads the log. A missing file is an empty log.
+    ///
+    /// # Errors
+    /// [`GraphError::Port`] if the vault fails.
+    pub async fn load(&self) -> Result<ParsedLog, GraphError> {
+        match self.vault.read(&Self::path()?).await {
+            Ok(bytes) => Ok(parse_log(&String::from_utf8_lossy(&bytes))),
+            Err(PortError::NotFound(_)) => Ok(ParsedLog::default()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Appends one event.
+    ///
+    /// # Errors
+    /// [`GraphError::Serialize`] or [`GraphError::Port`].
+    pub async fn append(&self, event: &RelationEvent) -> Result<(), GraphError> {
+        let mut line = serde_json::to_string(event)?;
+        line.push('\n');
+        self.vault.append(&Self::path()?, line.as_bytes()).await?;
+        Ok(())
+    }
+
+    /// Loads and folds the log.
+    ///
+    /// # Errors
+    /// [`GraphError::Port`] if the vault fails.
+    pub async fn decisions(&self) -> Result<Decisions, GraphError> {
+        Ok(Decisions::fold(&self.load().await?.events))
+    }
+
+    /// Merges a log that arrived from another device into the local one and writes the result.
+    /// Returns how many events the local log gained.
+    ///
+    /// # Errors
+    /// [`GraphError::Port`] or [`GraphError::Serialize`].
+    pub async fn merge_remote(&self, remote: &str) -> Result<usize, GraphError> {
+        let local = self.load().await?;
+        let merged = merge_logs(&to_log(&local.events)?, remote)?;
+        let gained = parse_log(&merged).events.len().saturating_sub(local.events.len());
+        self.vault.write(&Self::path()?, merged.as_bytes()).await?;
+        Ok(gained)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    fn ev(kind: &str, eid: &str, at: i64) -> RelationEvent {
+        let edge = EdgeId::derive(EdgeType::Supports, "a.md", "b.md", "");
+        let (ty, a, b) = (
+            EdgeType::Supports,
+            NoteKey::new("a.md").unwrap(),
+            NoteKey::new("b.md").unwrap(),
+        );
+        match kind {
+            "p" => RelationEvent::Proposed {
+                eid: eid.into(),
+                edge,
+                ty,
+                a,
+                b,
+                evidence: vec![],
+                by: Actor::Ai,
+                model: Some("mock".into()),
+                reason: Reason::new("Does the second note rest on the first?").ok(),
+                confidence: Weight::new(0.8),
+                basis: "s:1".into(),
+                at,
+            },
+            "c" => RelationEvent::Confirmed {
+                eid: eid.into(),
+                edge,
+                ty,
+                a: a.clone(),
+                b,
+                key: "supports".into(),
+                wrote_to: a,
+                by: Actor::User,
+                at,
+            },
+            "d" => RelationEvent::Dismissed {
+                eid: eid.into(),
+                edge,
+                ty,
+                a,
+                b,
+                basis: String::new(),
+                by: Actor::User,
+                at,
+            },
+            _ => RelationEvent::Restored {
+                eid: eid.into(),
+                edge,
+                ty,
+                a,
+                b,
+                at,
+            },
+        }
+    }
+
+    #[test]
+    fn fold_follows_the_events_whatever_order_they_arrive_in() {
+        let events = [ev("p", "e1", 10), ev("c", "e2", 20), ev("r", "e3", 30), ev("d", "e4", 40)];
+        let mut shuffled = events.clone();
+        shuffled.reverse();
+        let (a, b) = (Decisions::fold(&events), Decisions::fold(&shuffled));
+        assert_eq!(a, b);
+        let edge = events[0].edge();
+        let d = a.get(edge).unwrap();
+        assert_eq!(d.status, Status::Dismissed);
+        assert_eq!(d.status_as_of(15), Some(Status::Proposed));
+        assert_eq!(d.status_as_of(25), Some(Status::Confirmed));
+        assert_eq!(d.status_as_of(35), Some(Status::Proposed), "restored goes back to proposed");
+        assert_eq!(d.status_as_of(5), None);
+        assert_eq!(a.history(edge, Some(25)).count(), 2);
+        assert_eq!(a.history(edge, None).count(), 4);
+    }
+
+    #[test]
+    fn restore_without_a_proposal_goes_back_to_live() {
+        let d = Decisions::fold(&[ev("d", "e1", 1), ev("r", "e2", 2)]);
+        assert_eq!(d.iter().next().unwrap().status, Status::Live);
+    }
+
+    #[test]
+    fn duplicate_event_ids_count_once() {
+        let d = Decisions::fold(&[ev("d", "e1", 1), ev("d", "e1", 1)]);
+        assert_eq!(d.events().len(), 1);
+    }
+
+    #[test]
+    fn merge_is_commutative_idempotent_and_drops_garbage() {
+        let a = to_log(&[ev("p", "e1", 10), ev("c", "e2", 20)]).unwrap() + "not json\n";
+        let b = to_log(&[ev("c", "e2", 20), ev("d", "e3", 5)]).unwrap();
+        let ab = merge_logs(&a, &b).unwrap();
+        assert_eq!(ab, merge_logs(&b, &a).unwrap());
+        assert_eq!(merge_logs(&ab, &ab).unwrap(), ab);
+        let ids: Vec<_> = parse_log(&ab).events.iter().map(|e| e.eid().to_owned()).collect();
+        assert_eq!(ids, ["e3", "e1", "e2"]);
+        assert_eq!(parse_log(&a).skipped, vec![3]);
+    }
+
+    #[test]
+    fn same_eid_with_different_content_picks_one_line_everywhere() {
+        let a = to_log(&[ev("d", "e1", 7)]).unwrap();
+        let b = to_log(&[ev("c", "e1", 7)]).unwrap();
+        assert_eq!(merge_logs(&a, &b).unwrap(), merge_logs(&b, &a).unwrap());
+    }
+
+    #[test]
+    fn apply_adds_a_proposal_as_a_reader_edge_and_sets_status_on_known_edges() {
+        let mut g = GraphData::default();
+        let a = g.add_note(NoteKey::new("a.md").unwrap(), "A", 1, 1, false);
+        let b = g.add_note(NoteKey::new("b.md").unwrap(), "B", 1, 1, false);
+        Decisions::fold(&[ev("p", "e1", 1)]).apply(&mut g);
+        let id = EdgeId::derive(EdgeType::Supports, "a.md", "b.md", "");
+        let e = g.edge(&id).unwrap();
+        assert_eq!((e.origin, e.status, e.from, e.to), (Origin::Reader, Status::Proposed, a, b));
+        assert!(e.reason.is_some());
+        Decisions::fold(&[ev("p", "e1", 1), ev("d", "e2", 2)]).apply(&mut g);
+        assert_eq!(g.edge(&id).unwrap().status, Status::Dismissed);
+    }
+
+    #[test]
+    fn a_log_round_trips_through_the_vault() {
+        use delu_ports::MemoryVault;
+        use futures::executor::block_on;
+        let vault = MemoryVault::new();
+        let store = GraphStore::new(&vault);
+        assert!(block_on(store.load()).unwrap().events.is_empty());
+        block_on(store.append(&ev("p", "e1", 1))).unwrap();
+        block_on(store.append(&ev("c", "e2", 2))).unwrap();
+        let remote = to_log(&[ev("d", "e3", 3), ev("c", "e2", 2)]).unwrap();
+        assert_eq!(block_on(store.merge_remote(&remote)).unwrap(), 1);
+        let d = block_on(store.decisions()).unwrap();
+        assert_eq!(d.events().len(), 3);
+        assert_eq!(d.iter().next().unwrap().status, Status::Dismissed);
+    }
+}
