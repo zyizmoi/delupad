@@ -22,15 +22,15 @@ steps:
     run: 'cargo deny check advisories'
 
   - name: android-release
-    description: stripped, fat-LTO, opt-level s release APK (VARIANT=release scripts/android-build.sh)
+    description: stripped, fat-LTO, opt-level s release APK, unsigned (ALLOW_UNSIGNED=1, size checks only: the release key stays in the owner's keychain and a release is never debug-signed)
     depends: advisories
     timeout_sec: 5400
-    run: 'VARIANT=release zsh scripts/android-build.sh'
+    run: 'VARIANT=release ALLOW_UNSIGNED=1 zsh scripts/android-build.sh'
 
   - name: size-gate-apk
     description: the APK against the Android budget
     depends: android-release
-    run: 'python3 scripts/size-gate.py apk target/android/delu-pad-release.apk --json dist/size-apk.json'
+    run: 'python3 scripts/size-gate.py apk target/android/delu-pad-release-unsigned.apk --json dist/size-apk.json'
 
   # The built artifacts, not the build tree: no dev-key reader and no dev-proxy entry in what ships.
   - name: dev-keys-scan-apk
@@ -39,7 +39,7 @@ steps:
     run: |
       cargo build -p xtask --locked
       tmp=$(mktemp -d)
-      unzip -q -o target/android/delu-pad-release.apk 'lib/*' -d "$tmp"
+      unzip -q -o target/android/delu-pad-release-unsigned.apk 'lib/*' -d "$tmp"
       scripts/xtask.sh guard no-dev-keys --no-build "$tmp"/lib/*/*.so
       rm -rf "$tmp"
 
