@@ -405,12 +405,8 @@ mod cli {
 
         let mut config = RunConfig::new(model);
         config.thinking = a.thinking.unwrap_or_default();
-        let run = futures::executor::block_on(run_budgeted(
-            client,
-            &data,
-            &config,
-            budget.as_ref(),
-        ));
+        let run =
+            futures::executor::block_on(run_budgeted(client, &data, &config, budget.as_ref()));
         if let Some(b) = &budget {
             notes.push(format!("spent about {} of the {} cap", run.spent, b.cap()));
             if run.skipped > 0 {
