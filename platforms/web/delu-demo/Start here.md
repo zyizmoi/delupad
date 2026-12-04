@@ -8,7 +8,7 @@ A sample library for looking around Delu Pad. Somebody is thinking, over one aut
 - **A note that many others link to:** [[Ines]], or [[Snailbox, the idea]]. See "Linked here" in the sidebar.
 - **The same idea twice, in different words:** [[Slowness is a feature]] and [[Delay as a design material]].
 - **A dated series:** the Journal folder, from [[2026-09-14]] to [[2026-12-03]].
-- **Things said out loud:** [[Inbox]].
+- **Things said out loud:** [[Jotted on the walk]].
 
 > [!NOTE]
 > Everything here is plain Markdown. Edit anything: this is a copy, and the original comes back when the demo is reset.
