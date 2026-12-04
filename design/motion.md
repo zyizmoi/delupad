@@ -378,21 +378,33 @@ The tokens and the two levels live in `apps/delu-pad/src/design/motion.rs`; Delu
 
 | Surface | State |
 | --- | --- |
-| Tokens, curves, springs, Full and Reduced levels, OS reduce-motion (web, macOS) | Built |
+| Tokens, curves, springs, Full and Reduced levels, OS reduce-motion (web, macOS) | Built. The curves are tested against the mockup's own formulas at five points |
 | Delu's ten moments with the rate limiter; live face in the sidebar, touch sidebar and phone library | Built |
+| First-run hello (wiggle, then a peek) | Built: plays once on the first-run page, which now shows Delu's tile instead of the illustration |
 | Check me press hop | Built on the desktop top bar; the phone dock button does not hop yet |
 | Theme blink (veil and Delu's blink) | Built |
-| Menus, submenus, dropdowns, dialogs | Built |
-| Palette and its scrim | Built |
+| Menus, submenus, dropdowns, dialogs | Built, with exits. The editor's menus (block, right-click, link, emoji, cover, button, reminder and the rest of `Menu`) fade out over `--dur-exit` from the state they had (`render_overlays`). A menu that closes because an item was chosen also fades (the menu does not know why it closed); the block still changes on the same frame |
+| Palette and its scrim | Built, with the exit and the staggered first results (once per opening) |
 | Toast arrival | Built (the exit is the fade that was there) |
-| Phone bottom sheet rise, tablet drawer slide and scrim | Arrival built; the exit is still instant, and release-after-drag does not spring yet |
+| Phone bottom sheet rise, tablet drawer slide and scrim | Arrival and exit built; release-after-drag does not spring yet |
 | Underline draw-in, highlight sweep | Built |
-| Margin note arrival and card opening | Built; dismiss and pin have Delu's reaction but no card exit |
+| Margin note arrival and card opening | Built. Dismiss fades the card out over the strip, and the strip fades out over its last `--dur-exit` before the 8 s undo window ends (one extra callback). Closing an open card fades its surface out. Pin has Delu's reaction but no card exit |
 | Switch thumb pop | Built |
 | Note open fade, settings page arrival | Built |
-| Graph empty state | Built |
-| Graph nodes settling, hover, path reveal | Not animated by this work: the layout runs off the main thread and lands settled on native, and steps in slices on the web. Confirm has Delu's wiggle |
-| Desktop sidebar collapse, focus mode cross-fade, slash menu rows stagger, drag lift, onboarding | Not built |
+| Desktop sidebar collapse | Built (ghost drawn beside the page) |
+| Focus mode | The desktop top bar fades out as the focus strip fades in; the margin notes fade back on leaving. Not built: the margin notes fading out on entering |
+| Graph empty state, node settle, hover | Built. Hovering a note also fades the lines of notes that are not its neighbours with the labels (`--dur-micro`) |
+| Graph confirm | Built: the line is dashed first and drawn solid along its length over `--dur-medium`. Undo is instant, as designed |
+| Slash menu rows stagger | Built |
+| Drag lift | Not built |
 | Voice capture (§4) and Delu while you speak (§5) | Not built. Designed in [mockup-voice.html](mockup-voice.html); the glad eyes and the held poses are not in `delu_face.rs` yet |
 
-Exits are the main gap: GPUI drops an element the frame its state says it is gone, so an exit needs the owner to keep it alive for `--dur-exit`. That is a per-surface change and has not been made.
+Exits: GPUI drops an element the frame its state says it is gone, so an exit needs the owner to keep it alive for `--dur-exit`. `motion::presence` does that; each surface asks it every frame and draws the exit it gets.
+
+### The caret
+
+The caret blinks for 10 blinks (10 s) after a key, a click or focus, then stays on. It stops at once when the editor loses focus, and focus restarts it (the same shape as Zed's `BlinkManager`). A settled editor, an unfocused one and a page with no caret ask for no frames. Measured on the web build, idle animation frames per second: 1.4 before, 0.00 after the blink ends (8.7 s sample, rAF counter).
+
+### Checking motion deterministically (dev builds)
+
+`motion::freeze` pins the age of every animation that begins after it, so a screenshot lands on an exact frame; whatever was already on screen keeps its real age and stays settled. It exists only in tests and in the quick web builds (`dev-seed`, `devtools`); release builds read `start.elapsed()`. Zed's pattern is a test clock that only the test advances (`vendor/zed/crates/scheduler/src/clock.rs`, `advance_clock` in `vendor/zed/crates/gpui/src/executor.rs`); the app reads `web_time::Instant` directly, so the switch sits behind `motion::since`. In the page: `?motion_t=<ms>`, `?motion=gentle|reduced`, and `window.deluMotion.freeze(ms)` (negative thaws), `.play(name)` (any moment, past the limiter), `.level("full"|"gentle"|"reduced")`. To capture a strip: `freeze(0)`, trigger the surface, then `freeze(t)` and screenshot for each `t`. Strips are in `docs/screenshots/motion/`.
