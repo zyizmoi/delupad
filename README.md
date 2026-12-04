@@ -23,7 +23,7 @@ iOS is not planned. Feature status on each platform is in [docs/parity.md](docs/
 
 ## Build and test
 
-You need Rust 1.97.1 or newer (see `rust-version` in `Cargo.toml`).
+You need Rust 1.99.1. `rust-toolchain.toml` pins it, and rustup installs it on first use, with clippy, rustfmt and the wasm32 and Android targets. `rust-version` in `Cargo.toml` (1.99) is the minimum the crates declare.
 
 ```sh
 cargo test --workspace
@@ -34,7 +34,6 @@ cargo clippy --workspace --all-targets -- -D warnings -W clippy::pedantic
 The core crates must also build for the web:
 
 ```sh
-rustup target add wasm32-unknown-unknown
 cargo build --workspace --target wasm32-unknown-unknown
 ```
 

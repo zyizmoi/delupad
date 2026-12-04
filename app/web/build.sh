@@ -3,7 +3,7 @@
 # wasm, fonts/ and index.html. Libraries go into <out>/libraries/ separately
 # (web/bundle.py).
 # usage: [FAST=1] web/build.sh <out dir>
-# Needs: rustup target wasm32-unknown-unknown, wasm-bindgen-cli matching
+# Needs: the wasm32 target (app/rust-toolchain.toml installs it), wasm-bindgen-cli matching
 # Cargo.lock's wasm-bindgen (WASM_BINDGEN=<path> to override), wasm-opt (binaryen).
 set -e
 here=${0:A:h}; repo=${here:h}
