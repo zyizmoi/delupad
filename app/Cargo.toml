@@ -92,6 +92,8 @@ delu-ai = { path = "../crates/delu-ai" }
 # The provider layer (rig-core) on every platform; over the browser's fetch on wasm32.
 delu-llm = { path = "../crates/delu-llm" }
 delu-annot = { path = "../crates/delu-annot" }
+# The idea graph (src/delu_graph/): typed relations between notes, areas, layout, no UI.
+delu-graph = { path = "../crates/delu-graph" }
 delu-core = { path = "../crates/delu-core" }
 delu-md = { path = "../crates/delu-md" }
 # `testing` brings MemoryVault, the in-memory mirror of the library's Markdown.

@@ -239,7 +239,7 @@ pub(crate) struct DeluReader {
     /// The one scheduled wake-up (dropped and replaced each time the engine is looked at).
     pub(crate) wake: Option<Task<()>>,
     /// What the reader has spent today (the daily dollar cap).
-    pub(crate) spend: super::runtime::Spend,
+    pub(crate) spend: super::runtime::SharedSpend,
     /// The provider and model the session runs on now (rebuilt when the settings change).
     pub(crate) choice: Option<super::provider::Choice>,
     /// Why the chosen provider cannot run (no key, ...), shown by Check me.
@@ -303,7 +303,7 @@ impl DeluReader {
                 let p = crate::settings::prefs().reader;
                 let mut s = super::runtime::Spend::new(p.daily_cap_cents, super::env::tz_offset_ms());
                 s.restore(p.spent_day, p.spent_micro);
-                s
+                std::rc::Rc::new(std::cell::RefCell::new(s))
             },
             choice: None,
             refusal: None,

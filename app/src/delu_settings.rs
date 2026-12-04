@@ -1678,7 +1678,7 @@ impl Workspace {
                     .child("+")
                     .on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.reader.step_max(1), cx))),
             );
-        let usage = self.reader.spend.summary(crate::delu_reader::clock::now_ms());
+        let usage = self.reader.spend.borrow().summary(crate::delu_reader::clock::now_ms());
         let note = (!crate::delu_reader::env::battery_known()).then_some("Battery status is not available here, so it counts as plugged in.");
         div()
             .flex()

@@ -42,7 +42,7 @@ pub fn classify(path: &str) -> MergeStrategy {
         .and_then(|e| e.to_str());
     match ext {
         Some("md") if !name.starts_with('.') => MergeStrategy::Markdown3Way,
-        Some("jsonl") if lower.contains(".delu/annotations/") => MergeStrategy::JsonlUnion,
+        Some("jsonl") if lower.contains(".delu/annotations/") || lower.contains(".delu/graph/") => MergeStrategy::JsonlUnion,
         _ => MergeStrategy::ConflictCopy,
     }
 }
@@ -107,8 +107,9 @@ pub fn conflict_copy_name(path: &str, device: &str, date: &str) -> String {
 /// assert!(delu_sync::gitattributes().contains(".delu/annotations/*.jsonl merge=union"));
 /// ```
 pub fn gitattributes() -> &'static str {
-    "# Written by Delu Pad. Annotation logs are append-only: keep every line from both sides.\n\
-     .delu/annotations/*.jsonl merge=union\n"
+    "# Written by Delu Pad. Annotation and relation logs are append-only: keep every line from both sides.\n\
+     .delu/annotations/*.jsonl merge=union\n\
+     .delu/graph/*.jsonl merge=union\n"
 }
 
 #[cfg(test)]
@@ -124,6 +125,7 @@ mod tests {
             classify(".delu\\annotations\\x.jsonl"),
             MergeStrategy::JsonlUnion
         );
+        assert_eq!(classify(".delu/graph/relations.jsonl"), MergeStrategy::JsonlUnion);
         assert_eq!(classify("other/x.jsonl"), MergeStrategy::ConflictCopy);
         assert_eq!(classify("a.markdown"), MergeStrategy::ConflictCopy);
         assert_eq!(classify(""), MergeStrategy::ConflictCopy);

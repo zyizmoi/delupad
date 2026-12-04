@@ -169,6 +169,9 @@ pub struct Preferences {
     /// Second reader settings that are not secret (delu_settings.rs).
     #[serde(default)]
     pub reader: crate::delu_settings::ReaderPrefs,
+    /// Connections and graph settings (delu_graph/prefs.rs).
+    #[serde(default)]
+    pub graph: crate::delu_graph::prefs::GraphPrefs,
 }
 
 /// A week between asks to move the library to real folders.
@@ -187,7 +190,7 @@ pub fn migrate_ask_due() -> bool { unix_now().saturating_sub(prefs().migrate_lat
 
 impl Default for Preferences {
     fn default() -> Self {
-        Preferences { theme: String::new(), feishu: true, remote_images: false, quick_hotkey: true, appearance: String::new(), seen_version: String::new(), motion: String::new(), new_default: String::new(), last_new: String::new(), search_engine: String::new(), start_folder: false, browser: String::new(), hide_outline: true, sidebar_closed: false, ui_font: String::new(), ui_family: String::new(), doc_family: String::new(), doc_size: String::new(), migrate_later: 0, find_regex: false, backspace_to_title: true, cjk_spacing: false, font_favorites: vec![], recent_doc_fonts: vec![], recent_ui_fonts: vec![], quick_note_folder: String::new(), quick_note_path: String::new(), quick_note_name: String::new(), quick_note_drop_empty: false, typewriter: false, paragraph_focus: false, vim: false, vim_ime: true, reader: Default::default() }
+        Preferences { theme: String::new(), feishu: true, remote_images: false, quick_hotkey: true, appearance: String::new(), seen_version: String::new(), motion: String::new(), new_default: String::new(), last_new: String::new(), search_engine: String::new(), start_folder: false, browser: String::new(), hide_outline: true, sidebar_closed: false, ui_font: String::new(), ui_family: String::new(), doc_family: String::new(), doc_size: String::new(), migrate_later: 0, find_regex: false, backspace_to_title: true, cjk_spacing: false, font_favorites: vec![], recent_doc_fonts: vec![], recent_ui_fonts: vec![], quick_note_folder: String::new(), quick_note_path: String::new(), quick_note_name: String::new(), quick_note_drop_empty: false, typewriter: false, paragraph_focus: false, vim: false, vim_ime: true, reader: Default::default(), graph: Default::default() }
     }
 }
 
@@ -443,7 +446,7 @@ pub(crate) fn watch_themes(cx: &mut Context<Workspace>) {
 // ---- the view
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Page { #[default] General, Editor, Appearance, Reader, Shortcuts, Library, About }
+pub enum Page { #[default] General, Editor, Appearance, Reader, Graph, Shortcuts, Library, About }
 
 impl Page {
     /// The name in the settings list and the bar's crumb (Delu Pad's settings are English-only).
@@ -453,6 +456,7 @@ impl Page {
             Page::Editor => "Editor",
             Page::Appearance => "Appearance",
             Page::Reader => "Second reader",
+            Page::Graph => "Connections and graph",
             Page::Library => "Vault and files",
             Page::Shortcuts => "Shortcuts",
             Page::About => "About",
@@ -464,6 +468,7 @@ impl Page {
             Page::General => tr("通用", "General"),
             Page::Editor => tr("编辑", "Editor"),
             Page::Reader => "Second reader",
+            Page::Graph => "Connections and graph",
             Page::Appearance => tr("外观", "Appearance"),
             Page::Shortcuts => tr("快捷键", "Shortcuts"),
             Page::Library => tr("文档库", "Documents"),
@@ -476,6 +481,7 @@ impl Page {
             Page::General => "view-settings",
             Page::Editor => "pen-line",
             Page::Reader => "glasses",
+            Page::Graph => "graph",
             Page::Appearance => "palette",
             Page::Shortcuts => "keyboard",
             Page::Library => "folder",
@@ -486,7 +492,7 @@ impl Page {
 
 /// The sidebar list, one evenly spaced run (seven rows need no unlabelled
 /// groups); `None` is 回收站 (its own view, shown with this sidebar).
-pub(crate) const NAV: [Option<Page>; 7] = [Some(Page::General), Some(Page::Editor), Some(Page::Appearance), Some(Page::Reader), Some(Page::Library), Some(Page::Shortcuts), Some(Page::About)];
+pub(crate) const NAV: [Option<Page>; 8] = [Some(Page::General), Some(Page::Editor), Some(Page::Appearance), Some(Page::Reader), Some(Page::Graph), Some(Page::Library), Some(Page::Shortcuts), Some(Page::About)];
 
 // ---- controls (switch on the accent, 30pt buttons, grouped rows)
 
@@ -510,11 +516,11 @@ pub(crate) fn caption(t: &'static str) -> Div {
 }
 
 /// One setting: `design::Item`, its control on the right.
-fn row(title: impl Into<SharedString>, desc: Option<SharedString>, control: impl IntoElement) -> Div {
+pub(crate) fn row(title: impl Into<SharedString>, desc: Option<SharedString>, control: impl IntoElement) -> Div {
     div().w_full().child(crate::design::Item::new(title).description(desc).child(control))
 }
 
-fn desc(s: &'static str) -> Option<SharedString> { Some(s.into()) }
+pub(crate) fn desc(s: &'static str) -> Option<SharedString> { Some(s.into()) }
 
 /// A `Switch` that takes the click (the switch itself only draws).
 pub(crate) fn switch(id: impl Into<ElementId>, on: bool) -> crate::design::focus::Focusable {
@@ -1298,6 +1304,7 @@ impl Workspace {
             return;
         }
         if p.reader != old.reader { self.reader_apply_prefs(cx); }
+        if p.graph != old.graph { let g = p.graph.clone(); self.graph.update(cx, |m, cx| m.set_prefs(g, cx)); }
         if p.appearance != old.appearance { apply_appearance(&p.appearance); }
         if p.doc_family != old.doc_family { crate::fonts::probe(&p.doc_family, cx); }
         if p.ui_family != old.ui_family { crate::fonts::probe(&p.ui_family, cx); }
@@ -1394,6 +1401,7 @@ impl Workspace {
                 Page::Shortcuts => self.shortcut_settings(cx),
                 Page::Library => self.library_page(cx),
                 Page::About => self.about_page(cx),
+                Page::Graph => self.graph_page(cx),
                 Page::Reader => div().into_any_element(),
             };
             div().id("settings-content").size_full().overflow_y_scroll().track_scroll(&self.settings_scroll).child(crate::design::scroll::bar_corners("settings-content", &self.settings_scroll, 0., crate::design::scroll::WINDOW_R))
