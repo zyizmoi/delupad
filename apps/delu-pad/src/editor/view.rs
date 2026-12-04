@@ -345,6 +345,13 @@ pub struct Editor {
     pub(super) cat_entries: Rc<Vec<super::catalogue::CatEntry>>,
     /// The `core.generation` `cat_entries` was built from.
     pub(super) cat_generation: Option<u64>,
+    /// `catalogue::structure_key` of the document `cat_entries` was built from, and how many times it moved.
+    pub(super) struct_key: Option<u64>,
+    pub(super) struct_gen: u64,
+    /// The `struct_gen` `heading_orders` was built at.
+    pub(super) orders_gen: Option<u64>,
+    /// What `items` (not their keys) was built from: `struct_gen`, the layout seed, the in-flow note.
+    pub(super) items_shape: Option<(u64, u64, u64)>,
     /// The outline's measured width, and the generation and UI font it was measured for.
     pub(super) cat_width: (Option<(u64, &'static str)>, f32),
     /// Headings folded in the catalogue only.
@@ -436,6 +443,12 @@ fn looks_like_url(q: &str) -> bool {
 }
 
 impl Editor {
+    /// How many times the document's structure moved (tests).
+    #[cfg(test)]
+    pub fn struct_gen(&self) -> u64 {
+        self.struct_gen
+    }
+
     pub fn new(
         doc: Document,
         modified: u64,
@@ -670,6 +683,10 @@ impl Editor {
             sub_pages: vec![],
             cat_entries: Rc::default(),
             cat_generation: None,
+            struct_key: None,
+            struct_gen: 0,
+            orders_gen: None,
+            items_shape: None,
             cat_width: (None, 0.),
             cat_collapsed: Default::default(),
             cat_active: None,
@@ -863,6 +880,7 @@ impl Editor {
         self.menu = None;
         self.slash = None;
         self.cat_generation = None;
+        self.struct_key = None;
         self.cat_width.0 = None;
         self.ro_doc = self.read_only.then(|| self.core.doc.clone());
         self.vim.reset_for_document();
@@ -927,6 +945,7 @@ impl Editor {
     pub fn typewriter_changed(&mut self, cx: &mut Context<Self>) {
         self.glide = None;
         self.items_key = None;
+        self.items_shape = None;
         if crate::settings::typewriter() && self.reveal.is_none() {
             self.autoscroll = true;
         }
@@ -4271,6 +4290,7 @@ fn guard<A: Action, F: Fn(&mut Editor, &A, &mut Window, &mut Context<Editor>) + 
 impl Editor {
     pub(crate) fn refresh_theme(&mut self) {
         self.items_key = None;
+        self.items_shape = None;
         self.menu = None;
     }
 }
