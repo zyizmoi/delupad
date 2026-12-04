@@ -37,6 +37,8 @@ pub(crate) enum Act {
     Connections,
     /// The Graph's Tensions view.
     Tensions,
+    /// The list of loose notes in the Graph's side panel.
+    Loose,
     /// The Graph's Proposed relations view.
     Proposed,
     /// Start a voice note.
@@ -55,7 +57,7 @@ pub(crate) struct Cmd {
 }
 
 /// The commands, in the order of the palette.
-pub(crate) const COMMANDS: [Cmd; 13] = [
+pub(crate) const COMMANDS: [Cmd; 14] = [
     Cmd {
         title: "Check me",
         sub: Some("Ask Delu to read now"),
@@ -111,6 +113,13 @@ pub(crate) const COMMANDS: [Cmd; 13] = [
         icon: "dl-graph",
         keys: &["\u{2318}", "\u{21e7}", "C"],
         act: Act::Connections,
+    },
+    Cmd {
+        title: "Loose notes",
+        sub: Some("not tied to anything yet"),
+        icon: "dl-graph",
+        keys: &[],
+        act: Act::Loose,
     },
     Cmd {
         title: "Tensions",
@@ -473,6 +482,10 @@ impl Workspace {
                     Act::Link => window.dispatch_action(Box::new(crate::editor::keymap::Link), cx),
                     Act::Graph => self.gx_open(crate::delu_graph::ui::Mode::Graph, cx),
                     Act::Tensions => self.gx_open(crate::delu_graph::ui::Mode::Tensions, cx),
+                    Act::Loose => {
+                        self.gx_open(crate::delu_graph::ui::Mode::Graph, cx);
+                        self.gx_open_loose(cx);
+                    }
                     Act::Proposed => self.gx_open(crate::delu_graph::ui::Mode::Proposed, cx),
                     Act::Connections => self.gx_show_connections(cx),
                     Act::Speak => window.dispatch_action(Box::new(crate::voice::Speak), cx),

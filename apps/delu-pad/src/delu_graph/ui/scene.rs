@@ -341,30 +341,37 @@ impl Scene {
                 });
             }
         }
-        s.bounds = s
-            .nodes
-            .iter()
-            .fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, n| {
+        // loose notes are listed, never drawn (DESIGN.md "Loose notes"): fit frames the connected ones
+        s.bounds = s.nodes.iter().filter(|n| !n.loose).fold(
+            [f32::MAX, f32::MAX, f32::MIN, f32::MIN],
+            |b, n| {
                 [
                     b[0].min(n.p[0]),
                     b[1].min(n.p[1]),
                     b[2].max(n.p[0]),
                     b[3].max(n.p[1]),
                 ]
-            });
-        if s.nodes.is_empty() {
+            },
+        );
+        if s.nodes.len() == s.loose.len() {
             s.bounds = [0.; 4];
         }
         s
     }
 
-    /// The camera that shows every note with a margin.
+    /// Notes that connect to something: the ones the canvas draws.
+    pub(crate) fn connected(&self) -> usize {
+        self.nodes.len() - self.loose.len()
+    }
+
+    /// The camera that shows every connected note with a margin.
     pub(crate) fn fit(&self, size: [f32; 2], margin: f32) -> Camera {
         let w = (self.bounds[2] - self.bounds[0]).max(1.);
         let h = (self.bounds[3] - self.bounds[1]).max(1.);
         let z = ((size[0] - 2. * margin).max(10.) / w)
             .min((size[1] - 2. * margin).max(10.) / h)
-            .clamp(Camera::MIN, 6.);
+            // never past 100 %: a handful of notes is not blown up to fill the pane
+            .clamp(Camera::MIN, 1.);
         Camera {
             x: (self.bounds[0] + self.bounds[2]) / 2.,
             y: (self.bounds[1] + self.bounds[3]) / 2.,
@@ -413,7 +420,6 @@ pub(crate) enum NodeStyle {
     Dim,
     Current,
     OnPath,
-    Loose,
     /// An area's disc.
     Fold,
 }
@@ -618,7 +624,7 @@ impl Scene {
         let mut shown: Vec<u32> = Vec::new();
         for (i, n) in self.nodes.iter().enumerate() {
             let i = i as u32;
-            if area_of(n).is_some() {
+            if n.loose || area_of(n).is_some() {
                 continue;
             }
             let s = sc(self.pos(i as usize));
@@ -631,8 +637,6 @@ impl Scene {
                 NodeStyle::OnPath
             } else if (focused || p.path.is_some()) && !in_focus(i) {
                 NodeStyle::Dim
-            } else if n.loose {
-                NodeStyle::Loose
             } else {
                 NodeStyle::Normal
             };
@@ -830,11 +834,8 @@ impl Scene {
                     3
                 };
                 let big = radius(n.deg) >= 6. || n.deg >= 5;
-                (tier < 3 || big || p.cam.zoom > 1.6 || self.nodes.len() <= 24).then_some((
-                    tier,
-                    u16::MAX - n.deg,
-                    i,
-                ))
+                (tier < 3 || big || p.cam.zoom > 1.6 || self.nodes.len() - self.loose.len() <= 24)
+                    .then_some((tier, u16::MAX - n.deg, i))
             })
             .collect();
         ranked.sort_unstable();
@@ -1182,6 +1183,59 @@ mod tests {
         assert!((before[0] - after[0]).abs() < 1e-3 && (before[1] - after[1]).abs() < 1e-3);
         assert_eq!(cam.zoom_at(1e6, at, size).zoom, Camera::MAX);
         assert_eq!(cam.zoom_at(1e-6, at, size).zoom, Camera::MIN);
+    }
+
+    /// 3 notes in a chain and 5 with no connection at all.
+    fn with_loose() -> Scene {
+        let mut g = GraphData::default();
+        let mut pos = Vec::new();
+        let ids: Vec<_> = (0..8)
+            .map(|i| {
+                let k = NoteKey::new(format!("n{i}.md")).unwrap();
+                pos.push((k.clone(), [i as f32 * 10., 0.]));
+                g.add_note(k, format!("Note {i}"), 10, i as u64, false)
+            })
+            .collect();
+        for i in 0..2 {
+            let id = EdgeId::derive(
+                EdgeType::LinksTo,
+                &format!("n{i}"),
+                &format!("n{}", i + 1),
+                "",
+            );
+            g.add_edge(Edge::new(
+                EdgeType::LinksTo,
+                ids[i],
+                ids[i + 1],
+                Origin::Authored,
+                id,
+            ));
+        }
+        Scene::build(&g, &pos, &[], |_| None)
+    }
+
+    #[test]
+    fn loose_notes_are_never_drawn_and_never_fitted() {
+        let s = with_loose();
+        assert_eq!((s.connected(), s.loose.len()), (3, 5));
+        // fit frames the three connected notes (x 0 to 20), not the loose ones far to the right
+        assert_eq!(s.bounds, [0., 0., 20., 0.]);
+        let mut p = params(1.);
+        p.cam = s.fit([1000., 700.], 72.);
+        assert!(p.cam.zoom <= 1., "fit never passes 100 %");
+        let f = s.frame(&p);
+        assert_eq!(f.nodes.len(), 3);
+        assert!(f.nodes.iter().all(|n| !s.nodes[n.ix as usize].loose));
+    }
+
+    #[test]
+    fn a_library_with_no_connection_has_nothing_to_fit() {
+        let mut g = GraphData::default();
+        for i in 0..3 {
+            g.add_note(NoteKey::new(format!("n{i}.md")).unwrap(), "x", 1, i, false);
+        }
+        let s = Scene::build(&g, &[], &[], |_| None);
+        assert_eq!((s.connected(), s.bounds), (0, [0.; 4]));
     }
 
     #[test]
