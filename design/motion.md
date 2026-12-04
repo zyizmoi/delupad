@@ -12,7 +12,7 @@ This file is the motion system: principles, tokens, what each surface does, and 
 
 **Dreamy, with a little bounce.** Delu Pad is "delulu": soft, a little in its own head, pleased with itself. Big surfaces move like paper settling: quick to start, slow to land. Small things have bounce: a pin drops and wobbles, a tick pops, a switch thumb overshoots a hair, the pear button springs back. The words you write never bounce.
 
-**Delu is the character.** The pad with the eyes reacts to what you do: it peeks at a new note, hops when you ask it to read, nods at "Fair point", looks sheepish when you dismiss it, perks up when you argue back, and naps while you focus. Its moments are short and rate-limited so they stay a delight and never become noise (§5).
+**Delu is the character.** The pad with the eyes and the small round mouth reacts to what you do: it peeks at a new note, hops when you ask it to read, nods at "Fair point", looks sheepish when you dismiss it, perks up when you argue back, and naps while you focus. Its moments are short and rate-limited so they stay a delight and never become noise (§5).
 
 **Nothing moves at rest.** There is no loop, pulse, shimmer or spinner. Every animation has an end time known when it starts. When the last one ends the app requests no frames, and idle CPU is 0 %.
 
@@ -325,22 +325,23 @@ Spec: [voice-capture.md §16.2](../docs/spec/specs/voice-capture.md), moments M1
 
 ## 5. Delu
 
-Delu is the pad in the sidebar's library row (and in the phone's library header). It is a little delulu: happily off in its own head until something you do gets its attention. At rest it is the logo exactly: eyes shut, corner turned down, perfectly still. Each moment below is one finite animation that ends back at rest.
+Delu is the pad in the sidebar's library row (and in the phone's library header). It is a little delulu: happily off in its own head until something you do gets its attention. At rest it is the logo exactly: eyes shut over a small round mouth, corner turned down, perfectly still. Each moment below is one finite animation that ends back at rest.
 
 | Moment | Trigger | What Delu does | Length | At most once in |
 |---|---|---|---|---|
-| **Peek** | A read lands at least one note | The eyes open, glance right towards the margin, and close | `--dur-peek` | 20 s |
-| **Hop** | "Check me" (button, ⌘↵, palette, dock) | The pad drops 1 px, hops 3 px and lands with a bounce. Eyes stay shut | `--dur-beat`, `--spring-hop` | 1 s |
+| **Peek** | A read lands at least one note | The eyes open, glance right towards the margin, and close. The mouth closes up small while they are open: it holds its breath | `--dur-peek` | 20 s |
+| **Hop** | "Check me" (button, ⌘↵, palette, dock) | The pad drops 1 px, hops 3 px and lands with a bounce. Eyes stay shut and the mouth rides along | `--dur-beat`, `--spring-hop` | 1 s |
 | **Nod** | Fair point | Two small dips, the second smaller: "mm, yes" | `--dur-beat` | 4 s |
-| **Sheepish** | Dismiss | The eyes open, look down and away, the turned corner droops, then it shuts its eyes again | 880 ms | 4 s |
-| **Perk up** | Argue back | The eyes open wide and the corner stands up, then both settle | 880 ms, `--spring-hop` on the eyes | 4 s |
+| **Sheepish** | Dismiss | The eyes open, look down and away, the turned corner droops and the mouth purses small, to the side it is not looking; then it shuts its eyes again | 880 ms | 4 s |
+| **Perk up** | Argue back | The eyes open wide, the mouth opens to an "oh!" and the corner stands up, then all three settle | 880 ms, `--spring-hop` on the eyes and the mouth | 4 s |
 | **Ear flick** | Pin | The turned corner flips up and falls back | `--dur-beat`, `--spring-hop` | 4 s |
 | **Wiggle** | Confirm a relation; hello on first run | The pad rocks left, right, left and stops | `--dur-beat` | 4 s |
-| **Nap** | Focus mode on; the reader held by a gate (on battery, low power, a cap) | The eyes sink and flatten, and one small "z" drifts up and fades. Delu then stays asleep, still, for as long as the state lasts | `--dur-long`, the z `--dur-peek` | every change of state |
-| **Wake** | Focus mode off; the gate lifts | The eyes come back up and the pad gives one small hop | `--dur-beat` | every change of state |
-| **Blink** | Theme switch | Eyes open and shut once, with the veil | 320 ms | 4 s |
-| **Ponder** | Check me is out and the model has started to think | The eyes open and slide up and to the left, then Delu stays that way, still, until the answer is in (a held pose like the nap, no loop) | `--dur-short` | every change of state |
-| **Settle** | The read is done or stopped | The eyes close again | `--dur-short` | every change of state |
+| **Nap** | Focus mode on; the reader held by a gate (on battery, low power, a cap) | The eyes sink and flatten, the mouth lets out one long breath (it swells once) and one small "z" drifts up and fades. Delu then stays asleep, still, the mouth sunk with the eyes and a little smaller, for as long as the state lasts | `--dur-long`, the z `--dur-peek` | every change of state |
+| **Wake** | Focus mode off; the gate lifts | The eyes come back up, the mouth stretches into one yawn and the pad gives one small hop | `--dur-beat` | every change of state |
+| **Blink** | Theme switch | Eyes open and shut once, with the veil. The mouth does not move | 320 ms | 4 s |
+| **Ponder** | Check me is out and the model has started to think | The eyes open and slide up and to the left and the mouth purses small to the right ("hmm"), then Delu stays that way, still, until the answer is in (a held pose like the nap, no loop) | `--dur-short` | every change of state |
+| **Settle** | The read is done or stopped | The eyes close again and the mouth is round again | `--dur-short` | every change of state |
+| **Worry** | Something Delu tried went wrong: a read that failed, a model it could not reach or sign in to, a note it could not use | The round mouth flattens to a line and turns into a soft wave, and the corner droops a little; it holds, then both come back. If Delu was thinking, its eyes close as the mouth turns (this takes the place of Settle) | `--dur-peek` | 4 s |
 
 Rules for every moment:
 
@@ -349,32 +350,86 @@ Rules for every moment:
 - **Rate-limited.** The per-moment gaps above, plus two global rules: a moment is dropped if another one started less than 0.6 s ago, and no more than 20 play in any 5 minutes. A dropped moment is gone; nothing is stored up. The limiter keeps at most 20 timestamps.
 - **Silent.** No sound, no badge, no text beyond the status line the app already shows.
 - **Not shown** when the sidebar is hidden, at the Reduced level, or when the window is inactive. Nap at the Reduced level is the still drawing only.
-- **The logo keeps its rules.** The mark in files, icons and marketing never opens its eyes ([logo README §6](logo/README.md)). Only the live pad in the app does, and it always ends shut (or asleep).
+- **The logo keeps its rules.** The mark in files, icons and marketing never opens its eyes or changes its mouth ([logo README §6](logo/README.md)). Only the live pad in the app does, and it always ends shut (or asleep), with the logo's mouth. The worried face ("Worried", below) is a second drawing in the kit, for Delu as a character in the app only; it is never the logo.
 
-Cost: the pad is three small vector layers (pad, corner, eyes). A moment repaints the sidebar's library row for its length and then stops. Nothing is allocated per frame.
+### The mouth
+
+The logo's mouth is the small round "o" of someone fast asleep. On the live pad it has one rule: **it closes up when Delu attends to something, and opens when Delu is moved.** It is always the same round drawing, scaled about its own middle. It never smiles, frowns or talks. The one other mouth Delu has is the worried wave, for when something went wrong ("Worried", below).
+
+| Delu is | The mouth | Where |
+|---|---|---|
+| At rest | The logo's "o", as drawn, still | Everywhere |
+| Looking at something | Closes to about two thirds: it holds its breath | Peek; Finishing and the card in a voice surface (reading your words) |
+| Listening | Shut smallest (0.6), and still for as long as you talk | Listening in a voice surface |
+| Nothing to hear | Lets the breath go: back to the logo's size | Listening, nothing to hear |
+| Thinking | Small (0.65) and pursed to the right, away from where the eyes look: "hmm" | Ponder, held |
+| Sheepish, unsure | Small (0.6) and pursed to the side it is not looking | Sheepish; the Unsure card |
+| Surprised | Opens to "oh!" (1.3), on the hop spring with the eyes | Perk up |
+| Glad | An open "o" (1.2) under the glad eyes | The filed toast |
+| Falling asleep | One long breath out: it swells once (1.25) while the "z" leaves | Nap |
+| Asleep | Sunk with the eyes and a little smaller (0.8), still | Nap, held |
+| Waking | One yawn: it stretches tall (1.5 high, 1.15 wide), then is round again | Wake |
+| Worried | The "o" turns into the kit's soft wave, and back when the trouble is over | Worry; the status mark, the voice surface and the toast while they say something went wrong |
+| Moving as a whole | Nothing: it rides along | Hop, Nod, Ear flick, Wiggle, Blink |
+| Speaking | Never. Delu's words are text. The mouth does not mime speech, follow loudness or move while a reply streams: that would be a loop | |
+
+- **Small.** The mouth stays between 0.55 and 1.55 of its drawn size, so it never vanishes and never gapes. At 22 px it is a dot of 1.5 to 3.5 px.
+- **Same clock.** The mouth has no moment of its own. It moves only inside a moment or a pose change that already plays, for the same length, and ends as the logo's mouth (or asleep).
+- **Reduced:** the held sizes swap with their pose and nothing moves.
+- **No new drawing.** One circle from the kit, scaled; the worried wave is the kit's too. The don'ts of the logo ([logo README §6](logo/README.md)) hold for every file; only the live pad poses it.
+
+### Worried
+
+When something Delu tried goes wrong, Delu looks worried: the logo's shut eyes over **one soft wave** in place of the "o". It is face E ("Wave") of the round-4 study, kept in the kit as the worried symbol ([logo README §7](logo/README.md)). Nothing else on the face changes, so it reads as the same Delu, a little troubled, and never as an alarm: no red, no shake, no exclamation mark.
+
+| Where | What shows | How it changes |
+|---|---|---|
+| The still mark beside a status line (the reader status in the top bar, the note count and the dock pill on the phone) | `delu-mark-error` in place of `delu-mark`, for as long as the line says what went wrong | A swap on the frame the line changes, like the text. No animation |
+| The pad in the sidebar (the colour logo) | The **Worry** moment, once | The "o" flattens to a line and the wave grows out of it (the first 165 ms), holds, and turns back (the last 220 ms). The corner droops to 0.85 with it. It ends as the logo |
+| A voice surface that could not listen or could not file | The worried face, held, 28 px, one colour | The mouth turns once on entering (`--dur-medium`, `--ease-out`), then stays |
+| A toast in Delu's voice for something it could not do ("… so I left it.") | The worried face, 22 px, in place of the error mark | The mouth turns once, 120 ms after the toast starts (`--dur-medium`) |
+
+- **Only for a failure.** A read that failed or stopped with an error, "Delu couldn't sign in to the model", a network or provider error, a note Delu could not use, a voice note it could not hear or file. Not for "not now" (already reading, nothing to read yet, a gate), not for a hint ("Select the words…"), not when the writer pressed Stop, and not for errors that are not Delu's (a file that would not save, an import): those keep their plain mark.
+- **The turn.** One morph, both ways: the "o" widens and flattens to a short dash (to 2 wide, 0.3 high), and the wave starts as the same dash (0.7 wide, 0.2 high) and grows to its drawing. The two swap where they look alike, so there is no cross-fade and no second sprite on screen.
+- **It ends.** The moment ends on the "o". A held face leaves with its surface. The still mark goes back to `delu-mark` when the line beside it says something else: the next read, a note opened, a hint.
+- **Same limiter.** Worry is an ordinary moment: 4 s between two, dropped while the writer types and inside the 0.6 s gap. A dropped worry still ends the thinking pose (as Settle would), and the still mark still changes, so the failure is never hidden; only the animation is skipped.
+- **Reduced:** the still mark and the held faces swap; nothing moves.
+
+### One colour where Delu is a character
+
+The colour logo is the app's identity: the app icon, the About box, the README and the library tile in the sidebar (and the phone's library header), where the live pad plays its moments. Everywhere else Delu appears as an agent or a character it is **one colour**, the ink of the text beside it, with the eyes and the mouth showing the surface through, as in the kit's one-colour symbol:
+
+- the still mark (`delu-mark`, 14 to 20 px): the reader status in the top bar, "Check me" in the palette and the phone toolbars, the Delu page in settings, the reason lines of the graph panels, the note count on the phone. Beside a status line that says something went wrong it is `delu-mark-error`, the worried one;
+- the live face in a voice surface and in the filed toast (below), and Delu's hello on the first-run page.
+
+It poses and moves exactly as the colour pad does. A pear pad next to body text reads as a highlight; one colour reads as someone speaking in the margin.
+
+Cost: the pad is four small vector layers (pad, corner, eyes, mouth), each one flat colour, cut from the kit by `scripts/brand-assets.sh`. A moment repaints the sidebar's library row for its length and then stops. Nothing is allocated per frame. The mouth added one layer: one more cached sprite per size the pad is drawn at (44 px square at 2x for the 22 px tile, about 2 KB) and 0.3 KB of SVG in the bundle; no timer, no frame request and no state of its own. The one-colour face uses the same layers with a second pad layer (0.3 KB) and paints the eyes and the mouth in the surface's colour. The worried mouth is a fifth layer that replaces the round one while it shows (never both): 1 KB of SVG, one more cached sprite at the sizes a worried face is drawn (22 and 28 px), and one more 16 px icon (`delu-mark-error.svg`, 1.5 KB). The still mark's swap costs nothing per frame; the Worry moment asks for frames for `--dur-peek` and stops.
 
 ### Delu while you speak
 
-A voice surface (the listening popover or sheet, the routing card, the filed toast) carries Delu's face in its header: 28 px, 22 px in the toast. It is the same three layers as the pad in the sidebar, and every pose is one from the table above, held for as long as the state lasts, the way Nap is held. Spec: [voice-capture.md §16.2](../docs/spec/specs/voice-capture.md). Drawn in [mockup-voice.html](mockup-voice.html) and [voice/](voice/).
+A voice surface (the listening popover or sheet, the routing card, the filed toast) carries Delu's face in its header: 28 px, 22 px in the toast. It is the same four layers as the pad in the sidebar, in one colour (the ink of the title beside it; see "One colour where Delu is a character"), and every pose is one from the table above, held for as long as the state lasts, the way Nap is held. Spec: [voice-capture.md §16.2](../docs/spec/specs/voice-capture.md). Drawn in [mockup-voice.html](mockup-voice.html) and [voice/](voice/).
 
 | State | Pose | Moment on entering |
 |---|---|---|
-| Listening | Perk up, held: eyes open wide, the corner standing | **Listen.** The eyes open (`--dur-short`) and the corner stands up (`--dur-beat`, `--spring-hop`), then both stay. Once per voice note |
-| Listening, nothing to hear | Corner still up, eyes at their plain size | None |
-| Paused | At rest: eyes shut, corner down | None |
-| Finishing, and the card | Eyes open and down, on your words. Corner down | None |
-| The card, Unsure | Sheepish, held: eyes down and away, corner drooped | None |
-| Filed (the toast) | Glad: the shut eyes turned the other way up | **Got it.** The Hop, once (`--dur-beat`, `--spring-hop`, `--hop`), 120 ms after the toast starts |
+| Listening | Perk up, held: eyes open wide, the corner standing, the mouth shut small (all ears) | **Listen.** The eyes open (`--dur-short`), the mouth closes up and the corner stands up (`--dur-beat`, `--spring-hop` on the corner), then all stay. Once per voice note |
+| Listening, nothing to hear | Corner still up, eyes at their plain size, the mouth back to the logo's size | None |
+| Paused | At rest: eyes shut, corner down, the logo's mouth | None |
+| Finishing, and the card | Eyes open and down, on your words, lips together. Corner down | None |
+| The card, Unsure | Sheepish, held: eyes down and away, corner drooped, the mouth pursed to the other side | None |
+| Filed (the toast) | Glad: the shut eyes turned the other way up over an open "o" | **Got it.** The Hop, once (`--dur-beat`, `--spring-hop`, `--hop`), 120 ms after the toast starts |
+| It could not listen, or could not file ("Didn't hear anything.", "Couldn't write to the note.") | Worried: the logo's shut eyes over the wave, corner as drawn | **Worried.** The mouth turns once (`--dur-medium`); see "Worried" |
 
 Rules, on top of the ones above:
 
-- **Two moments a voice note, at most:** Listen and Got it. Every other change is a pose that swaps on the frame the state changes, like the status text. Delu never moves while you talk: not to loudness, not to words, not to silence.
+- **Two moments a voice note, at most:** Listen and Got it (and the worried mouth turning, if it fails). Every other change is a pose that swaps on the frame the state changes, like the status text. Delu never moves while you talk: not to loudness, not to words, not to silence.
 - **One live face.** While a voice surface is open, the pad in the sidebar stays at rest and plays no moment (rule 8).
 - **Same limiter.** Listen counts as Perk up (4 s) and Got it as Hop (1 s). The typing rule does not hold them back: Speak and Put it here are the writer's own key or tap, like ⌘↵. "Later" and "Delete" get no Delu and no hop; "Inbox" is a filing and gets both.
 - **It goes with its surface.** The face shows wherever the voice surface does, phone included, and leaves with it. The toast is on screen for 8 s at most. Nothing of it stays behind, so Delu still ends shut.
-- **Reduced:** the poses swap and nothing moves. No Listen, no Got it.
-- **Not on a decision.** The consent and error sheets have no face. The two exceptions are the first-time microphone sheet and "Didn't hear anything."
-- **No new drawing.** Glad eyes are the shut-eyes path mirrored about the eye line. Wide eyes and the standing corner are the scales Perk up already uses (1.18 and 1.25); sheepish is its shift and droop.
+- **Reduced:** the poses swap and nothing moves. No Listen, no Got it, no turning mouth.
+- **Not on a decision.** The consent sheets have no face, and neither do the errors that are the system's to fix (no microphone, permission denied, the device full): they show the thing to fix. The exceptions are the first-time microphone sheet and the failures Delu owns ("Didn't hear anything.", a voice note it could not file), which show Delu worried.
+- **No new drawing.** Glad eyes are the shut-eyes path mirrored about the eye line. Wide eyes and the standing corner are the scales Perk up already uses (1.18 and 1.25); sheepish is its shift and droop. The mouth's sizes are the ones in "The mouth". The looks down (Finishing, Unsure) stop short of the mouth, which sits under the eyes.
+- **Never while you talk.** The mouth is shut for as long as Listening lasts. Delu has no speaking pose anywhere: its answers are text.
 
 ## 6. What changed from the old motion rules
 
@@ -404,7 +459,9 @@ The tokens and the two levels live in `apps/delu-pad/src/design/motion.rs`; Delu
 | Surface | State |
 | --- | --- |
 | Tokens, curves, springs, Full and Reduced levels, OS reduce-motion (web, macOS) | Built. The curves are tested against the mockup's own formulas at five points |
-| Delu's ten moments with the rate limiter; live face in the sidebar, touch sidebar and phone library | Built |
+| Delu's moments with the rate limiter; live face in the sidebar, touch sidebar and phone library | Built, with the mouth (§5, "The mouth"): `Pose::mouth` and `mouth_dx` in `delu_face.rs` |
+| The one-colour face (§5, "One colour where Delu is a character") | Built: `Coat::Mono` in `delu_face.rs`, used by the voice header, the filed toast and the first-run hello. The still mark is `assets/icons/delu-mark.svg` |
+| Worried (§5, "Worried") | Built: `Moment::Worry`, `Held::Worried`, `worried_at` and `mark` in `delu_face.rs`. The reader status (top bar, phone count, phone dock pill) swaps to `delu-mark-error` while `State::troubled`; a failed read plays Worry on the sidebar pad; the failed voice surface and the "so I left it" toasts carry the worried face. Not built: errors of the graph panels and of sync carry no Delu mark, so they have no worried face |
 | First-run hello (wiggle, then a peek) | Built: plays once on the first-run page, which now shows Delu's tile instead of the illustration |
 | Check me press hop | Built on the desktop top bar; the phone dock button does not hop yet |
 | Theme blink (veil and Delu's blink) | Built |
@@ -423,7 +480,7 @@ The tokens and the two levels live in `apps/delu-pad/src/design/motion.rs`; Delu
 | Slash menu rows stagger | Built |
 | Drag lift | Not built |
 | Navigation (§4): arrows, the history list, leaving Settings, the Graph and Trash | Not built. Designed in [mockup-navigation.html](mockup-navigation.html). Back and Forward already use the note open fade |
-| Voice capture (§4) and Delu while you speak (§5) | Not built. Designed in [mockup-voice.html](mockup-voice.html); the glad eyes and the held poses are not in `delu_face.rs` yet |
+| Voice capture (§4) and Delu while you speak (§5) | The surface moves of §4 are not built. Delu's held poses and the glad hop are (`Held` and `glad_hop` in `delu_face.rs`, in the voice header and the filed toast), with their mouths. Designed in [mockup-voice.html](mockup-voice.html) |
 
 Exits: GPUI drops an element the frame its state says it is gone, so an exit needs the owner to keep it alive for `--dur-exit`. `motion::presence` does that; each surface asks it every frame and draws the exit it gets.
 
