@@ -1,0 +1,343 @@
+//! Frame-cost measurements for the Graph canvas (500 notes, 1000 lines). They print what they time (run with
+//! `--nocapture`) and assert only generous bounds, so a slow machine does not fail them. Numbers from the dev
+//! profile are for before/after comparison, not absolute budgets.
+
+use std::time::Instant;
+
+use delu_graph::{Edge, EdgeId, EdgeType, GraphData, NoteKey, Origin};
+
+use super::paint::{line_path, stroke_of};
+use super::scene::{ALL_ON, Camera, EdgeStyle, Frame, Params, Scene, hit_edge, hit_node};
+
+/// A scene of `n` notes laid on a jittered grid with `2n` lines between near neighbours.
+pub(super) fn grid_scene(n: usize) -> Scene {
+    let mut g = GraphData::default();
+    let mut pos = Vec::new();
+    let side = (n as f32).sqrt().ceil() as usize;
+    let ids: Vec<_> = (0..n)
+        .map(|i| {
+            let k = NoteKey::new(format!("n{i}.md")).unwrap();
+            let (x, y) = ((i % side) as f32, (i / side) as f32);
+            pos.push((
+                k.clone(),
+                [
+                    x * 60. + (i * 7 % 13) as f32,
+                    y * 60. + (i * 11 % 17) as f32,
+                ],
+            ));
+            g.add_note(k, format!("Note {i}"), 10, i as u64, false)
+        })
+        .collect();
+    for i in 0..n {
+        for j in [1, side, side + 1] {
+            if i % side == side - 1 && j != side {
+                continue;
+            }
+            let t = i + j;
+            if t >= n || (j == side + 1 && i % 3 != 0) {
+                continue;
+            }
+            let id = EdgeId::derive(EdgeType::LinksTo, &format!("n{i}"), &format!("n{t}"), "");
+            g.add_edge(Edge::new(
+                EdgeType::LinksTo,
+                ids[i],
+                ids[t],
+                Origin::Authored,
+                id,
+            ));
+        }
+    }
+    Scene::build(&g, &pos, &[], |_| None)
+}
+
+pub(super) fn params(cam: Camera) -> Params<'static> {
+    Params {
+        line_margin: 0.,
+        cam,
+        size: [1200., 800.],
+        mask: ALL_ON,
+        selected: None,
+        focus: None,
+        path: None,
+        show_all: false,
+        touch: false,
+        hover: None,
+        draw: None,
+    }
+}
+
+fn avg_us(n: u32, mut f: impl FnMut()) -> f64 {
+    f();
+    let t = Instant::now();
+    for _ in 0..n {
+        f();
+    }
+    t.elapsed().as_secs_f64() * 1e6 / f64::from(n)
+}
+
+fn link_edges(f: &Frame) -> Vec<&super::scene::DrawEdge> {
+    f.edges
+        .iter()
+        .filter(|e| e.style == EdgeStyle::Link)
+        .collect()
+}
+
+#[test]
+fn frame_cost_for_500_notes_and_1000_lines() {
+    let s = grid_scene(500);
+    assert!(s.edges.len() >= 900, "{} lines", s.edges.len());
+    let cam = s.fit([1200., 800.], 72.);
+    let p = params(cam);
+    let frame_us = avg_us(50, || {
+        std::hint::black_box(s.frame(&p));
+    });
+    let f = s.frame(&p);
+    let links = link_edges(&f);
+    let o = gpui::point(gpui::px(0.), gpui::px(0.));
+    let st = stroke_of(EdgeStyle::Link, false, 1);
+    let tess_us = avg_us(50, || {
+        std::hint::black_box(line_path(&links, o, &st, 0.));
+    });
+    // a moving pointer: one hit test of each kind on this frame
+    let hit_us = avg_us(2000, || {
+        std::hint::black_box((
+            hit_node(&f, [600., 400.], 8.),
+            hit_edge(&f, [601., 399.], 5.),
+        ));
+    });
+    println!(
+        "graph perf [{} notes, {} lines drawn]: scene.frame {frame_us:.0} us, tessellate one group of {} lines {tess_us:.0} us, hit test (node + line) {hit_us:.1} us",
+        f.nodes.len(),
+        f.edges.len(),
+        links.len(),
+    );
+    assert!(frame_us < 200_000. && tess_us < 400_000.);
+}
+
+use super::canvas::{COUNTS, Cells, GraphCanvas, Input, Out, PAINT_NS, Sink};
+use gpui::{
+    AppContext as _, Context, Entity, IntoElement, Modifiers, MouseButton, ParentElement, Render,
+    Styled, TestAppContext, Window, div, point, px,
+};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+thread_local! {
+    static HOST: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Stands for the Workspace: the canvas's parent, which renders on every draw (an uncached root view does).
+struct Host(Entity<GraphCanvas>);
+impl Render for Host {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        HOST.with(|h| h.set(h.get() + 1));
+        div()
+            .relative()
+            .w(px(1200.))
+            .h(px(800.))
+            .child(self.0.clone())
+    }
+}
+
+struct Rig {
+    canvas: Entity<GraphCanvas>,
+    cells: Cells,
+    seen: Rc<RefCell<Vec<Out>>>,
+}
+
+fn rig(cx: &mut TestAppContext, notes: usize) -> (Rig, &mut gpui::VisualTestContext) {
+    cx.update(|cx| {
+        crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
+        let _ = cx;
+    });
+    let scene = Rc::new(grid_scene(notes));
+    let cells = Cells::default();
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let sink: Sink = {
+        let seen = seen.clone();
+        Rc::new(move |o, _| seen.borrow_mut().push(o))
+    };
+    let canvas = cx.new(|_| GraphCanvas::new(sink, cells.clone()));
+    canvas.update(cx, |c, _| {
+        c.input = Some(Input {
+            scene,
+            selected: None,
+            depth: 1,
+            mask: ALL_ON,
+            show_all: false,
+            touch: false,
+            path: None,
+            draw: None,
+        });
+    });
+    let host = canvas.clone();
+    let (_, vcx) = cx.add_window_view(move |_, _| Host(host));
+    vcx.run_until_parked();
+    (
+        Rig {
+            canvas,
+            cells,
+            seen,
+        },
+        vcx,
+    )
+}
+
+/// A pan of a few dozen pointer moves renders the canvas once per move and never rebuilds the Workspace's own
+/// state; the lines are stroked once and then moved. (The host, like the Workspace, renders on every draw: GPUI
+/// re-renders every uncached ancestor of a notified view.)
+#[gpui::test]
+fn a_pan_draws_the_canvas_and_moves_the_cached_lines(cx: &mut TestAppContext) {
+    let (rig, vcx) = rig(cx, 500);
+    COUNTS.with(|k| k.set((0, 0, 0)));
+    HOST.with(|h| h.set(0));
+    let built0 = rig.canvas.read_with(vcx, |c, _| c.path_cache().built);
+    vcx.simulate_mouse_down(
+        point(px(600.), px(400.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    let moves = 40;
+    for i in 1..=moves {
+        vcx.simulate_mouse_move(
+            point(px(600. + i as f32 * 3.), px(400.)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        vcx.run_until_parked();
+    }
+    vcx.simulate_mouse_up(
+        point(px(720.), px(400.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    let (renders, paints, _) = COUNTS.with(Cell::get);
+    let host = HOST.with(Cell::get);
+    let (built, reused) = rig.canvas.read_with(vcx, |c, _| {
+        (c.path_cache().built - built0, c.path_cache().reused)
+    });
+    println!(
+        "graph pan x{moves}: canvas renders {renders}, canvas paints {paints}, host (Workspace stand-in) renders {host}, line groups stroked {built}, moved {reused}"
+    );
+    assert!(rig.seen.borrow().is_empty(), "a pan is not a click");
+    assert!(rig.cells.touched.get());
+    // one canvas render and paint per move, and the 120 px pan stays inside the margin: nothing was stroked again
+    assert!(
+        renders <= moves + 2 && paints <= moves + 2,
+        "{renders} {paints}"
+    );
+    assert_eq!(built, 0);
+    assert!(reused > 0);
+    // the same pan with the lines stroked on every paint (what a frame cost before the cache)
+    let timed = |vcx: &mut gpui::VisualTestContext, y: f32| {
+        PAINT_NS.with(|n| n.set(0));
+        let t = Instant::now();
+        vcx.simulate_mouse_down(point(px(600.), px(y)), MouseButton::Left, Modifiers::none());
+        for i in 1..=moves {
+            vcx.simulate_mouse_move(
+                point(px(600. - i as f32 * 3.), px(y)),
+                MouseButton::Left,
+                Modifiers::none(),
+            );
+            vcx.run_until_parked();
+        }
+        vcx.simulate_mouse_up(point(px(480.), px(y)), MouseButton::Left, Modifiers::none());
+        let paint_ms = PAINT_NS.with(Cell::get) as f64 / 1e6 / f64::from(moves);
+        (t.elapsed().as_secs_f64() * 1e3 / f64::from(moves), paint_ms)
+    };
+    let (cached_ms, cached_paint) = timed(vcx, 400.);
+    rig.canvas.update(vcx, |c, _| c.uncached = true);
+    let (stroked_ms, stroked_paint) = timed(vcx, 400.);
+    println!(
+        "graph pan frame (dev profile): cached lines: draw {cached_ms:.2} ms, canvas paint {cached_paint:.2} ms; lines stroked every frame: draw {stroked_ms:.2} ms, canvas paint {stroked_paint:.2} ms"
+    );
+}
+
+/// Idle: a settled canvas asks for no frames. Nothing draws after the first paint.
+#[gpui::test]
+fn an_idle_canvas_draws_no_frames(cx: &mut TestAppContext) {
+    let (_rig, vcx) = rig(cx, 500);
+    COUNTS.with(|k| k.set((0, 0, 0)));
+    vcx.run_until_parked();
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    vcx.run_until_parked();
+    assert_eq!(COUNTS.with(Cell::get), (0, 0, 0));
+}
+
+/// A click on a note reports it; a click on nothing reports nothing under the pointer.
+#[gpui::test]
+fn a_click_reports_what_is_under_it(cx: &mut TestAppContext) {
+    let (rig, vcx) = rig(cx, 100);
+    let f = rig
+        .cells
+        .frame
+        .borrow()
+        .clone()
+        .expect("a frame was painted");
+    let n = f
+        .nodes
+        .iter()
+        .find(|n| n.style != super::scene::NodeStyle::Fold)
+        .unwrap();
+    let at = point(px(n.p[0]), px(n.p[1]));
+    vcx.simulate_click(at, Modifiers::none());
+    assert!(
+        matches!(
+            rig.seen.borrow().last(),
+            Some(Out::Click { node: Some(_), .. })
+        ),
+        "{:?}",
+        rig.seen.borrow()
+    );
+}
+
+#[test]
+fn cached_lines_move_faster_than_they_are_stroked() {
+    let s = grid_scene(500);
+    let cam = s.fit([1200., 800.], 72.);
+    let f = s.frame(&params(cam));
+    let links = link_edges(&f);
+    let o = gpui::point(gpui::px(0.), gpui::px(0.));
+    let st = stroke_of(EdgeStyle::Link, false, 1);
+    let path = line_path(&links, o, &st, 0.).unwrap();
+    let stroke_us = avg_us(50, || {
+        std::hint::black_box(line_path(&links, o, &st, 0.));
+    });
+    let move_us = avg_us(50, || {
+        std::hint::black_box(path.transformed(1., gpui::point(gpui::px(5.), gpui::px(2.))));
+    });
+    println!(
+        "graph perf: stroke {} lines {stroke_us:.0} us, move the built path {move_us:.0} us",
+        links.len()
+    );
+    assert!(move_us < stroke_us);
+}
+
+/// Two touches spread apart zoom the canvas by the pinch: the recognizer in GPUI (the Android route, where fingers
+/// arrive as raw touches) hands the canvas the same `PinchEvent` a Mac trackpad does.
+#[gpui::test]
+fn two_fingers_spreading_zoom_the_canvas(cx: &mut TestAppContext) {
+    use gpui::{TouchEvent, TouchId, TouchPhase};
+    let (rig, vcx) = rig(cx, 100);
+    let before = rig.cells.cam.get().expect("fitted").zoom;
+    let touch = |id: u64, phase, x: f32| TouchEvent {
+        id: TouchId(id),
+        phase,
+        position: point(px(x), px(400.)),
+        predicted_position: None,
+        force: None,
+    };
+    vcx.simulate_event(touch(1, TouchPhase::Started, 500.));
+    vcx.simulate_event(touch(2, TouchPhase::Started, 600.));
+    vcx.simulate_event(touch(2, TouchPhase::Moved, 700.));
+    vcx.run_until_parked();
+    let after = rig.cells.cam.get().unwrap().zoom;
+    assert!(
+        (after / before - 2.).abs() < 0.01,
+        "zoom {before} -> {after}"
+    );
+    vcx.simulate_event(touch(1, TouchPhase::Ended, 500.));
+    vcx.simulate_event(touch(2, TouchPhase::Ended, 700.));
+    assert!(rig.seen.borrow().is_empty(), "a pinch is not a click");
+}

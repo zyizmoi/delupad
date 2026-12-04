@@ -92,6 +92,13 @@ def run_script(binary, script, lib, work):
     return [{k: (v if k == "label" else float(v)) for k, v in m.groupdict().items()} for m in BENCH.finditer(text)]
 
 
+def graph_vault(tmp, gen):
+    """A 500-note vault, linked, for the Graph canvas bench."""
+    vault = os.path.join(tmp, "graph-vault")
+    subprocess.run([sys.executable, gen, "--vault", "500", vault], check=True)
+    return vault
+
+
 def bench(a):
     tmp = tempfile.mkdtemp(prefix="delu-perf-")
     try:
@@ -112,6 +119,8 @@ def bench(a):
             "typing_scroll": run_script(a.binary, os.path.join(ex, "readme-performance.txt"), lib, os.path.join(tmp, "w1")),
             "open": run_script(a.binary, os.path.join(ex, "perf-open.txt"), vault, os.path.join(tmp, "w2")),
             "search": run_script(a.binary, os.path.join(ex, "perf-search.txt"), vault, os.path.join(tmp, "w3")),
+            # the Graph canvas on a 500-note vault: wheel and pinch zoom, drag pan (the canvas is its own view)
+            "graph_canvas": run_script(a.binary, os.path.join(ex, "perf-graph.txt"), graph_vault(tmp, gen), os.path.join(tmp, "w4")),
             "notes": a.notes,
             "note": "frame = synchronous window.draw after the step; open and search are the first frame after Enter or a keystroke, not the time until background work finishes",
         }
