@@ -999,7 +999,7 @@ fn local_base(root: &Path) -> PathBuf {
     let tmp = crate::vfs::temp_dir();
     let scripted = root.as_os_str().is_empty() && std::env::var_os("QUIET_MD_HOME").is_some();
     if cfg!(test) || scripted || (!root.as_os_str().is_empty() && (root.starts_with(&tmp) || tmp.fs_canonicalize().is_ok_and(|t| root.starts_with(t)))) { tmp.join("quiet-md-local") }
-    else { dirs::data_local_dir().unwrap_or_else(crate::vfs::temp_dir).join("quiet-md") }
+    else { crate::app_dirs::data_dir() }
 }
 
 const BAD_ID: &str = "无效的文档编号";
@@ -1032,7 +1032,7 @@ fn listed(key: &str) -> bool {
 fn unlisted_part(p: &str) -> bool { p.is_empty() || p.starts_with('.') || (cfg!(windows) && p.contains(['\\', ':'])) }
 
 /// The recovery copies (`Store::recover_later`) of library `key`.
-fn recovery_dir_for(key: &str) -> PathBuf { dirs::data_local_dir().unwrap_or_else(crate::vfs::temp_dir).join("quiet-md/recovery").join(key) }
+fn recovery_dir_for(key: &str) -> PathBuf { crate::app_dirs::data_dir().join("recovery").join(key) }
 
 /// The id, name and parent of every library entry, from where it is.
 fn derive_tree(index: &mut HashMap<String, Meta>) {
@@ -1119,7 +1119,7 @@ impl Store {
             let _ = crate::vfs::create_dir_all(&d);
             return d;
         }
-        let d = dirs::data_local_dir().unwrap_or_else(crate::vfs::temp_dir).join("quiet-md").join("settings");
+        let d = crate::app_dirs::data_dir().join("settings");
         if !d.fs_is_dir() {
             let from = legacy();
             let _ = crate::vfs::create_dir_all(&d);
@@ -1385,7 +1385,7 @@ impl Store {
 
     /// The pointer to a library outside Documents; per user, never synced.
     pub fn location_file() -> PathBuf {
-        dirs::data_local_dir().unwrap_or_else(crate::vfs::temp_dir).join("quiet-md").join("library.json")
+        crate::app_dirs::data_dir().join("library.json")
     }
 
     /// Use `root` for the rest of this run, and from now on unless

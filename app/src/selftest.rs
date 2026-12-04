@@ -135,7 +135,7 @@ fn drive(dir: &Path, report: &Path) -> anyhow::Result<bool> {
 
 /// The end of the app's log (a panic's message and place are written there).
 fn log_tail(logs: &Path) -> String {
-    let text = std::fs::read_to_string(logs.join("quiet-md.log")).unwrap_or_default();
+    let text = std::fs::read_to_string(logs.join("delu-pad.log")).unwrap_or_default();
     let lines: Vec<&str> = text.lines().collect();
     // From the last panic's message, else the last lines.
     let from = lines.iter().rposition(|l| l.contains("PANIC ")).unwrap_or(lines.len().saturating_sub(20));
