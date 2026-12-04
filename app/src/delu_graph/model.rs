@@ -337,12 +337,16 @@ impl GraphModel {
     }
 
     /// The reader's contradiction annotations, for tensions (applied at the next build).
-    pub(crate) fn set_annotations(&mut self, annotations: Vec<Annotation>, keys: HashMap<String, NoteKey>) {
-        if self.annotations.0 != annotations {
-            // A new or changed contradiction is a tension edge a patch does not make.
-            self.full_next = true;
-        }
+    pub(crate) fn set_annotations(&mut self, annotations: Vec<Annotation>, keys: HashMap<String, NoteKey>, cx: &mut Context<Self>) {
+        let changed = self.annotations.0 != annotations;
         self.annotations = (annotations, keys);
+        if changed {
+            // A new or changed contradiction is a tension edge a patch does not make: build again once.
+            self.full_next = true;
+            if self.core.as_ref().is_some_and(GraphCore::ready) {
+                self.schedule_build(false, cx);
+            }
+        }
     }
 
     /// Focus, battery or low-power changed. Plugging in runs the updates that were waiting.

@@ -219,6 +219,7 @@ impl Workspace {
                 Err(e) => { self.reader.bridge = None; self.reader.read_only = false; self.reader.error = Some(e.to_string()); }
             }
             self.reader.top = top;
+            self.graph_push_annotations(cx);
         }
         if let Some(b) = &mut self.reader.bridge
             && let Err(e) = b.sync_note(&path, &md) { self.reader.error = Some(e.to_string()); }
@@ -444,6 +445,7 @@ impl Workspace {
                 Err(e) => self.reader.error = Some(e.to_string()),
             }
         }
+        self.graph_push_annotations(cx);
         if let Some((day, micro)) = spent { self.set_pref(|p| { p.reader.spent_day = day; p.reader.spent_micro = micro; }, cx); }
         self.reader_refresh(cx);
         self.reader_evaluate(cx);
