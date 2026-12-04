@@ -1,0 +1,61 @@
+#!/bin/sh
+# Blocks a push whose commits leave Rust files not rustfmt-clean (CI's first step is cargo xtask fmt --check).
+# Covers merge commits, which pre-commit skips. Enabled with the other hooks by scripts/install-hooks.sh.
+# Bypass: git push --no-verify.
+# Range: the refs git sends on stdin (remote_sha..local_sha; a new branch is checked against every remote ref);
+# with no refs, @{u}..HEAD; with no upstream, every tracked file. Skips vendored code (any vendor/ directory).
+# Same rustfmt invocation as xtask/src/fmt.rs; the files are read from the working tree.
+
+cd "$(git rev-parse --show-toplevel)" || exit 0
+PATH="$HOME/.cargo/bin:$PATH"
+command -v rustfmt > /dev/null 2>&1 || { echo "pre-push: rustfmt not found, skipping the format check" >&2; exit 0; }
+
+zero=0000000000000000000000000000000000000000
+changed() { git log -m --first-parent --name-only --format= --diff-filter=ACMR "$@" 2>/dev/null; }
+
+files=
+seen_ref=
+while read -r _lref lsha _rref rsha; do
+  seen_ref=1
+  [ "$lsha" = "$zero" ] && continue
+  if [ "$rsha" = "$zero" ]; then
+    files="$files
+$(changed "$lsha" --not --remotes)"
+  else
+    files="$files
+$(changed "$rsha..$lsha")"
+  fi
+done
+
+if [ -z "$seen_ref" ]; then
+  if git rev-parse -q --verify '@{u}' > /dev/null 2>&1; then
+    files=$(changed '@{u}..HEAD')
+  else
+    files=$(git ls-files '*.rs')
+  fi
+fi
+
+files=$(printf '%s\n' "$files" | grep '\.rs$' | grep -v '\(^\|/\)vendor/' | sort -u | while read -r f; do [ -f "$f" ] && echo "$f"; done)
+[ -z "$files" ] && exit 0
+
+report=$(printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 rustfmt --check --config-path "$PWD/rustfmt.toml" --edition 2024 2>&1 \
+  | sed -n 's/^Diff in \(.*\):[0-9][0-9]*:*$/\1/p' | sed "s|^$PWD/||; s|^\./||" | sort -u)
+
+bad=
+for f in $files; do
+  case "
+$report
+" in *"
+$f
+"*) bad="$bad  $f
+" ;; esac
+done
+[ -z "$bad" ] && exit 0
+
+{
+  echo "pre-push: these Rust files in the pushed commits are not formatted:"
+  printf '%s' "$bad"
+  echo "run scripts/xtask.sh fmt, commit the result, and push again."
+  echo "(git push --no-verify skips this check.)"
+} >&2
+exit 1
