@@ -4,7 +4,7 @@
 use std::time::Duration;
 use web_time::Instant;
 
-use delu_ai::{EnvState, ReaderSettings};
+use delu_ai::EnvState;
 use delu_annot::{AnnotationId, Kind, State};
 use std::ops::Range;
 use gpui::{AppContext, Context, Focusable, Window};
@@ -209,8 +209,8 @@ impl Workspace {
             notes.push((path.clone(), md.clone()));
             // On the web this is the in-memory library, whose changes the web storage layer saves (web/storage.rs).
             let root = top.as_deref().and_then(|t| self.store.top_path(t));
-            // The mock has a lot to say about an essay: a few more notes per run than the default.
-            let settings = ReaderSettings { max_per_run: 6, ..ReaderSettings::default() };
+            // What the Second reader page saved: when it reads, notes per read, kinds, battery.
+            let settings = crate::settings::prefs().reader.to_settings();
             match Bridge::open(&notes, root, settings) {
                 Ok(b) => { self.reader.bridge = Some(b); self.reader.error = None; }
                 Err(e) => { self.reader.bridge = None; self.reader.error = Some(e.to_string()); }
@@ -228,6 +228,12 @@ impl Workspace {
         self.reader_attach(window, cx);
         self.reader_refresh(cx);
         self.reader_jump(cx);
+    }
+
+    /// The Second reader page changed: the running session follows it.
+    pub(crate) fn reader_apply_prefs(&mut self) {
+        let settings = crate::settings::prefs().reader.to_settings();
+        if let Some(b) = &mut self.reader.bridge { b.apply_settings(settings); }
     }
 
     /// The margin view for the open editor, the reply field's events and the timer (once).
