@@ -4,12 +4,17 @@
 //! cargo run -p delu-evals -- [--client mock|live] [--split all|dev|held_out] [--data DIR]
 //!     [--out report.json] [--compare baseline.json] [--tolerance 0.02]
 //!     [--provider ID --model NAME] [--max-usd 0.50] [--record DIR | --replay DIR]
+//!     [--usage-out runs.jsonl] [--price-as MODEL]
 //! ```
 //!
 //! `--client live` calls a real provider with the key from the dev keychain (`scripts/keys.sh set
 //! <provider>`; debug builds only) and stops when `--max-usd` is reached. `--record DIR` saves each
 //! reply as a cassette; `--replay DIR` answers from those cassettes with no network and no key, which is
 //! how CI and reruns stay free. Cassettes hold replies only, never keys or headers.
+//!
+//! `--usage-out FILE` writes one JSON line per model call (tokens, cache reads and writes, priced
+//! cost) for `scripts/token-report.py`. The mock has no price, so `--price-as claude-haiku-5-5` prices
+//! its calls as that model; the line says so in `priced_as`.
 //!
 //! Exit status: 0 on success, 1 when `--compare` finds a regression, 2 on a usage or file error.
 //! The report has no timestamps, so a run against the mock is the same every time.
@@ -37,8 +42,12 @@ mod cli {
     use std::path::{Path, PathBuf};
     use std::process::ExitCode;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Mutex, PoisonError};
 
-    use delu_ai::{LlmClient, MicroUsd, MockLlm, ModelRef, PriceTable, ProviderKind};
+    use delu_ai::{
+        CompletionRequest, CompletionResponse, LlmClient, LlmError, LlmFuture, MicroUsd, MockLlm,
+        ModelRef, PriceTable, ProviderKind,
+    };
     use delu_evals::{
         Budget, Cassette, Dataset, Recorder, Replay, Report, RunConfig, Split, run_budgeted,
     };
@@ -49,7 +58,7 @@ mod cli {
         "usage: delu-evals [--client mock|live] [--split all|dev|held_out] [--data DIR]
                   [--out report.json] [--compare baseline.json] [--tolerance 0.02]
                   [--provider ID --model NAME] [--max-usd 0.50]
-                  [--record DIR | --replay DIR]
+                  [--record DIR | --replay DIR] [--usage-out runs.jsonl] [--price-as MODEL]
   live needs --provider (anthropic, openai, openrouter, opencode-go, vercel-ai-gateway, google,
   deepseek) and --model; its key comes from scripts/keys.sh (debug builds only).";
 
@@ -90,6 +99,8 @@ mod cli {
         max_usd: f64,
         record: Option<PathBuf>,
         replay: Option<PathBuf>,
+        usage_out: Option<PathBuf>,
+        price_as: Option<String>,
     }
 
     impl Default for Args {
@@ -106,6 +117,8 @@ mod cli {
                 max_usd: DEFAULT_MAX_USD,
                 record: None,
                 replay: None,
+                usage_out: None,
+                price_as: None,
             }
         }
     }
@@ -130,6 +143,8 @@ mod cli {
                 "--model" => a.model = Some(value()?),
                 "--record" => a.record = Some(value()?.into()),
                 "--replay" => a.replay = Some(value()?.into()),
+                "--usage-out" => a.usage_out = Some(value()?.into()),
+                "--price-as" => a.price_as = Some(value()?),
                 "--split" => {
                     a.split = match value()?.as_str() {
                         "all" => None,
@@ -221,6 +236,69 @@ mod cli {
         Ok(replay)
     }
 
+    /// A client that passes every call through and keeps its usage, for `--usage-out`.
+    struct UsageTap<'a> {
+        inner: &'a (dyn LlmClient + Sync),
+        calls: Mutex<Vec<delu_ai::Usage>>,
+    }
+
+    impl<'a> UsageTap<'a> {
+        fn new(inner: &'a (dyn LlmClient + Sync)) -> Self {
+            Self {
+                inner,
+                calls: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn calls(&self) -> Vec<delu_ai::Usage> {
+            self.calls
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        }
+    }
+
+    impl LlmClient for UsageTap<'_> {
+        fn complete(
+            &self,
+            req: CompletionRequest,
+        ) -> LlmFuture<'_, Result<CompletionResponse, LlmError>> {
+            Box::pin(async move {
+                let reply = self.inner.complete(req).await?;
+                self.calls
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(reply.usage);
+                Ok(reply)
+            })
+        }
+    }
+
+    /// One JSON line per call: the tokens as the client reported them and the priced cost.
+    fn usage_lines(model: &str, price_as: Option<&str>, calls: &[delu_ai::Usage]) -> String {
+        let used = price_as.unwrap_or(model);
+        let table = PriceTable::bundled();
+        let mut out = String::new();
+        for u in calls {
+            let cost = table.cost(used, u).map(|c| c.0);
+            let line = serde_json::json!({
+                "model": model,
+                "priced_as": used,
+                "input": u.input,
+                "cache_read": u.cache_read,
+                "cache_write": u.cache_write,
+                "cache_write_1h": u.cache_write_1h,
+                "output": u.output,
+                "reasoning": u.reasoning,
+                "total_input": u.total_input(),
+                "cost_micro_usd": cost,
+            });
+            out.push_str(&line.to_string());
+            out.push('\n');
+        }
+        out
+    }
+
     /// What a run produced, and what to tell the user about it.
     struct Outcome {
         report: Report,
@@ -265,6 +343,7 @@ mod cli {
         )?;
         let data = a.split.map_or(data.clone(), |s| data.only(s));
         let (model, base) = source(a)?;
+        let model_name = model.to_string();
         let mut notes = Vec::new();
 
         // Only a call that costs money is capped.
@@ -288,7 +367,7 @@ mod cli {
 
         let saved = AtomicUsize::new(0);
         let recorder;
-        let client: &dyn LlmClient = match &a.record {
+        let inner: &(dyn LlmClient + Sync) = match &a.record {
             Some(dir) => {
                 std::fs::create_dir_all(dir).map_err(io(dir))?;
                 let (dir, saved) = (dir.clone(), &saved);
@@ -303,6 +382,8 @@ mod cli {
             }
             None => &*base,
         };
+        let tap = UsageTap::new(inner);
+        let client: &dyn LlmClient = &tap;
 
         let run = futures::executor::block_on(run_budgeted(
             client,
@@ -326,6 +407,17 @@ mod cli {
                 "recorded {} cassettes to {}",
                 saved.load(Ordering::Relaxed),
                 dir.display()
+            ));
+        }
+        if let Some(path) = &a.usage_out {
+            let text = usage_lines(&model_name, a.price_as.as_deref(), &tap.calls());
+            if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+                std::fs::create_dir_all(dir).map_err(io(dir))?;
+            }
+            std::fs::write(path, text).map_err(io(path))?;
+            notes.push(format!(
+                "wrote one usage line per call to {}",
+                path.display()
             ));
         }
         let report = run.report;
@@ -442,6 +534,38 @@ mod cli {
             assert_eq!(a.provider.as_deref(), Some("anthropic"));
             assert_eq!(a.max_usd, 0.05);
             assert_eq!(a.record, Some(PathBuf::from("c")));
+        }
+
+        #[test]
+        fn usage_lines_price_the_calls() {
+            let u = delu_ai::Usage {
+                input: 1_000_000,
+                cache_read: 1_000_000,
+                output: 1_000_000,
+                ..delu_ai::Usage::default()
+            };
+            let text = usage_lines("ollama/mock", Some("claude-haiku-5-5"), &[u]);
+            let v: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
+            assert_eq!(v["priced_as"], "claude-haiku-5-5");
+            assert_eq!(v["total_input"], 2_000_000);
+            // $0.10 input + $0.50 output + $0.01 cache read.
+            assert_eq!(v["cost_micro_usd"], 610_000);
+            let unpriced = usage_lines("ollama/mock", None, &[u]);
+            let v: serde_json::Value = serde_json::from_str(unpriced.trim()).unwrap();
+            assert!(v["cost_micro_usd"].is_null(), "no price, no cost");
+        }
+
+        #[test]
+        fn the_tap_keeps_one_usage_per_call() {
+            let mock = MockLlm::new();
+            let tap = UsageTap::new(&mock);
+            let model = ModelRef {
+                provider: ProviderKind::Ollama,
+                model: "mock".into(),
+            };
+            let req = CompletionRequest::new(model, "rules", vec![]);
+            let _ = futures::executor::block_on(tap.complete(req));
+            assert!(tap.calls().len() <= 1);
         }
 
         #[test]
