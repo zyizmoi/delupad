@@ -522,10 +522,7 @@ mod tests {
     /// Known faces from the repository land where they belong.
     #[test]
     fn faces_are_classified_from_their_files() {
-        let cascadia = of(
-            "assets/fonts/excalidraw/CascadiaCode-Regular.ttf",
-            "Cascadia Code",
-        );
+        let cascadia = of("assets/fonts/delu/GeistMono-Regular.ttf", "Geist Mono");
         assert_eq!(
             (cascadia.class, cascadia.latin, cascadia.simplified()),
             (Class::Mono, true, false)
@@ -540,23 +537,21 @@ mod tests {
             Class::Mono
         );
         assert_eq!(
-            of("assets/fonts/excalidraw/Nunito-Medium.ttf", "Nunito").class,
+            of(
+                "assets/fonts/delu/BricolageGrotesque-Regular.ttf",
+                "Bricolage Grotesque"
+            )
+            .class,
             Class::LatinSans
         );
         assert_eq!(
             of("assets/fonts/katex/KaTeX_Main-Regular.ttf", "KaTeX_Main").class,
             Class::LatinSans
         );
-        let x = of(
-            "assets/fonts/excalidraw/Xiaolai-Regular.ttf.zlib",
-            "Xiaolai",
-        );
-        assert!(x.simplified() && x.trad && x.hangul && !x.symbol, "{x:?}");
-        assert_eq!(x.class, Class::Kai);
         // the name table wins over what the file says
         assert_eq!(
             analyze(
-                &read("assets/fonts/excalidraw/Nunito-Medium.ttf"),
+                &read("assets/fonts/delu/BricolageGrotesque-Regular.ttf"),
                 0,
                 &["Georgia".into()]
             )

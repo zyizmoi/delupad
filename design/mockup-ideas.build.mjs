@@ -151,6 +151,14 @@ svg.g text{font-family:var(--font-ui);font-size:12px;font-weight:500;fill:var(--
 .loosepill{position:absolute;left:20px;bottom:16px;display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 10px;border:1px solid var(--rule-2);border-radius:var(--r-sm);background:var(--raised);font-size:12.5px;font-weight:600;color:var(--ink-2)}
 .loosepill i{width:9px;height:9px;border-radius:50%;border:1px solid var(--rule-3);display:inline-block}
 .loosepill .num{font:400 11px var(--font-mono);color:var(--ink-3)}
+/* a library with no areas keeps its loose notes in the bottom row; what does not fit folds into "+n more", which opens the list */
+.loosemore{position:absolute;bottom:76px;display:inline-flex;align-items:center;height:24px;padding:0 8px;border:1px solid var(--rule-2);border-radius:var(--r-sm);background:var(--raised);font:600 12px var(--font-ui);color:var(--ink-2);white-space:nowrap}
+.loosemore.is-on{background:var(--paper-3);border-color:var(--rule-3);color:var(--ink)}
+.lring{width:9px;height:9px;border-radius:50%;border:1px solid var(--rule-3);flex:none;display:inline-block}
+.cr .lring{margin:0 3px 0 2px}
+.cr.is-loose .t{font-weight:500}
+.ln-i{flex:none;padding:10px 16px 11px;border-bottom:1px solid var(--rule);font-size:12.5px;line-height:1.45;color:var(--ink-2)}
+.ln-i .kbd{font-size:10.5px}
 .notice{position:absolute;left:0;right:0;top:0;height:36px;display:flex;align-items:center;gap:12px;padding:0 10px 0 20px;background:var(--paper-2);border-bottom:1px solid var(--rule);font-size:12.5px;color:var(--ink-2);z-index:5}
 .notice .btn{height:24px;font-size:12px}
 .notice .x{margin-left:auto;color:var(--ink-3);display:grid;place-items:center;width:24px;height:24px}
@@ -718,20 +726,21 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
   };
 
   // ---------- 10 notes: everything fits, every edge style appears ----------
-  G.graph10 = ({ w, h }) => {
-    const cx = w / 2 - 10, cy = h / 2 - 70;
+  // s, dx and lp refit it to a narrower pane; loose, looseTitle and aria let the sparse-library frames reuse it
+  G.graph10 = ({ w, h, s = 1, dx = -10, lp = {}, loose = ['Meyer St viewing, questions', 'Books to reread', 'Untitled, 3 Dec'], looseTitle = 'Loose notes', aria = 'Graph of 10 notes', lmax = 28 }) => {
+    const cx = w / 2 + dx, cy = h / 2 - 70;
     const N = { E: [0, 0, 12, 'Stop making cities build parking', 'ra'], NL: [20, -270, 7, 'Newsletter ideas, winter', 'r'], FH: [330, 40, 7, 'Flat hunt — shortlist', 'r'], PL: [40, 290, 6, 'Permit lottery, how it works', 'b'], J: [380, 230, 5, 'Jacobs — Death and Life of Great American Cities', 'r'], S: [-310, -110, 8, 'Shoup — The High Cost of Free Parking', 'l'], K: [-190, 130, 6, 'Kerb pricing, a sketch', 'l'] };
-    const P = k => [cx + N[k][0], cy + N[k][1], N[k][2]];
+    const P = k => [cx + N[k][0] * s, cy + N[k][1] * s, N[k][2]];
     const ed = (t, a, b, o = {}) => { const [x1, y1, r1] = P(a), [x2, y2, r2] = P(b); return G.edge(t, x1, y1, x2, y2, { r1, r2, foc: true, ...o }); };
     let e = ed('sup', 'S', 'E', { multi: 3 }) + ed('elab', 'K', 'E') + ed('contra', 'E', 'FH') + ed('q', 'E', 'NL') + ed('sim', 'E', 'PL') + ed('link', 'PL', 'J')
       + ed('link', 'NL', 'FH') + ed('tag', 'FH', 'J') + ed('link', 'FH', 'PL') + ed('link', 'NL', 'S') + ed('cite', 'K', 'S') + ed('sim', 'K', 'PL');
     let n = '', l = '';
-    for (const k of Object.keys(N)) { const [x, y, r] = P(k); n += G.node(x, y, r, k === 'E' ? 'cur' : ''); l += G.lab(x, y, r, N[k][3], N[k][4], k === 'E' ? 'b' : ''); }
+    for (const k of Object.keys(N)) { const [x, y, r] = P(k); n += G.node(x, y, r, k === 'E' ? 'cur' : ''); l += G.lab(x, y, r, N[k][3], lp[k] || N[k][4], k === 'E' ? 'b' : '', lmax); }
     // loose notes read as a list along the bottom edge
-    const ly = h - 96, loose = ['Meyer St viewing, questions', 'Books to reread', 'Untitled, 3 Dec'];
-    let lo = `<text class="kw" x="72" y="${ly - 26}" style="text-anchor:start">Loose notes</text><path class="e e-dim" d="M72 ${ly - 16}H${w - 72}"/>`;
+    const ly = h - 96;
+    let lo = `<text class="kw" x="72" y="${ly - 26}" style="text-anchor:start">${looseTitle}</text><path class="e e-dim" d="M72 ${ly - 16}H${w - 72}"/>`;
     loose.forEach((t, i) => { const x = 80 + i * 250; lo += G.node(x, ly + 8, 5, 'loose') + G.lab(x, ly + 8, 5, t, 'r'); });
-    return G.svg(w, h, e + n + l + lo, 'role="img" aria-label="Graph of 10 notes"');
+    return G.svg(w, h, e + n + l + lo, `role="img" aria-label="${aria}"`);
   };
 })(G);
 
@@ -758,7 +767,7 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
   <div class="sb-label">Notes</div>
   <ul class="sb-list">${V.tree.map(([k, t, n]) => k[0] === '2' ? `<li class="sb-item lv2${k === '2a' && !o.graph ? ' is-active' : ''}"${k === '2a' && o.graph ? ' style="color:var(--ink);font-weight:650"' : ''}><span class="t">${t}</span></li>` : `<li class="sb-item">${ic(k === 'd' ? 'i-chev-d' : 'i-chev-r')}<span class="t">${t}</span><span class="n">${n}</span></li>`).join('')}</ul>
   ${V.bare ? '' : `<div class="sb-label">Linked here</div>
-  <ul class="sb-list">${(V.linked || ['Newsletter ideas, winter', 'Checklist before publishing']).map(t => `<li class="sb-item">${ic('i-link')}<span class="t">${t}</span></li>`).join('')}<li class="sb-item"${o.cx ? ' style="background:var(--paper-3);color:var(--ink)"' : ''}>${ic('i-graph')}<span class="t">Show all connections</span><span class="n">${o.cxn || V.cxn || 12}</span></li></ul>`}
+  <ul class="sb-list">${(o.linked || V.linked || ['Newsletter ideas, winter', 'Checklist before publishing']).map(t => `<li class="sb-item">${ic('i-link')}<span class="t">${t}</span></li>`).join('')}<li class="sb-item"${o.cx ? ' style="background:var(--paper-3);color:var(--ink)"' : ''}>${ic('i-graph')}<span class="t">Show all connections</span><span class="n">${o.cxn || V.cxn || 12}</span></li></ul>`}
   <div class="sb-foot"><span>~/Notes · ${V.files}</span><button class="btn btn--ghost btn--icon" aria-label="Settings">${ic('i-gear')}</button></div>
 </nav>`; };
   G.chips = (o = {}) => { const off = o.off || [], na = o.na || [];
@@ -851,7 +860,7 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
   // ---------- graph frames ----------
   frame('desktop-graph-10', 'Graph, 10 notes', 'A small library needs no areas. Every note is labelled, every relation type appears once, and the chips above are the legend. The three notes with no connection read as a list along the bottom.',
     G.win('desktop-graph-10', 'light', G.sidebar('small', { graph: true }), graphMain(G.graphTop({ n: 1, p: 0 }), G.chips(), `<div class="canvas">${G.graph10({ w: CW, h: CH })}${G.zoom()}</div>`, G.st(['10 notes', '14 connections', '12 lines drawn: a pair with several relations shares one line and a count'])), { cls: '' }),
-    '<b>One line per pair:</b> the essay links to, cites and is backed up by the Shoup note. One line is drawn in the strongest style, tension first, with a count. <b>Loose notes:</b> a row along the bottom at this size, a “Loose notes n” pill in larger libraries.');
+    '<b>One line per pair:</b> the essay links to, cites and is backed up by the Shoup note. One line is drawn in the strongest style, tension first, with a count. <b>Loose notes:</b> a row along the bottom while the library has no areas, a “Loose notes n” pill once it has them. When they do not fit one line the row ends in “+n more” (desktop-graph-loose).');
   const st2k = ['2,014 notes · 41 areas', '6,880 connections shown of 19,210', 'Showing area links only · <span class="tbtn">Show all</span>'];
   const big = (id, theme) => G.win(id, theme, G.sidebar('big', { graph: true }), graphMain(G.graphTop({ n: 5 }), G.chips(), `<div class="canvas">${G.graph2000({ w: CW, h: CH })}${G.loose(112)}${G.zoom()}</div>`, G.st(st2k)));
   frame('desktop-graph-2000', 'Graph, 2,014 notes', 'At fit zoom a big library draws areas, not notes: one disc per area, named after its most connected note, with one line per pair of areas. The area that holds the note you are writing is opened in place. Two plum lines carry the tensions between areas. This is the designed state for a large library, and the strip says so.',
@@ -944,6 +953,37 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
   // ---------- states ----------
   frame('desktop-graph-empty', 'Graph, nothing to draw yet', 'With one note there is no picture to draw, so the graph says so and stops. No sample text, because none of it would be yours.',
     G.win('desktop-graph-empty', 'light', G.sidebar('one', { graph: true }), graphMain(G.graphTop({ n: 0, p: 0 }), G.chips({ na: G.REL.map(r => r[0]), keys: false, right: '' }), `<div class="canvas"><div class="empty"><div class="em-ic">${ic('i-delu')}</div><h5>Nothing to draw yet</h5><p>Write a few notes and link them with <span class="kbd" style="font-size:12px">[[</span>. The graph fills in as you go.</p></div></div>`, G.st(['1 note', '0 connections']))));
+
+  // ---------- a library where most notes are loose (audit 14, 4 Dec 2026) ----------
+  // 412 notes, 7 of them connected. The canvas draws the 7 and fits to them; the other 405 never become dots.
+  const LOOSE = { n: 405, row: ['Journal — 3 Dec', 'Meyer St viewing, questions', 'Books to reread'] };
+  const looseMore = (n, left, on) => `<button class="loosemore${on ? ' is-on' : ''}" style="left:${left}px" aria-label="Show all ${LOOSE.n} loose notes"${on ? ' aria-expanded="true"' : ''}>+${n} more</button>`;
+  const sparseSb = G.sidebar('field', { graph: true, cxn: 7, linked: ['Newsletter ideas, winter'] });
+  const sparseSt = G.st(['412 notes · 7 connected · 405 loose', '14 connections · 12 lines drawn']);
+  const sparseAria = 'Graph of the 7 connected notes; 405 loose notes are listed, not drawn';
+  const sparseWide = `${G.graph10({ w: CW, h: CH, loose: LOOSE.row, looseTitle: 'Loose notes · 405', aria: sparseAria })}${looseMore(402, 822)}`;
+  const sparseNarrow = `${G.graph10({ w: CWS, h: CH, s: 0.66, dx: -22, lmax: 22, loose: LOOSE.row.slice(0, 2), looseTitle: 'Loose notes · 405', aria: sparseAria })}${looseMore(403, 572, true)}`;
+  const sparse = (id, theme, extra = '') => G.win(id, theme, sparseSb, graphMain(G.graphTop({ n: 1, p: 0 }), G.chips(), `<div class="canvas">${sparseWide}${extra}${G.zoom()}</div>`, sparseSt));
+  frame('desktop-graph-loose', 'Graph, most notes loose', 'A library of 412 notes where only seven connect. The graph draws the seven, fitted to the pane and all labelled, as it would for a ten-note library. The other 405 are never dots: the newest wait in one row along the bottom, and the rest fold into “+402 more”. The strip counts both.',
+    sparse('desktop-graph-loose', 'light'),
+    '<b>The rule:</b> a note with no connection is never drawn on the canvas, at any library size. <b>Fit</b> means fit the connected notes, with 72 px margins and never past 100 %. <b>The row</b> is one line: as many of the most recently edited loose notes as fit, then the count of the rest.');
+  frame('desktop-graph-loose-dark', 'Graph, most notes loose, dark', 'The same state in the dark tokens. Rings stay one step above the paper; nothing glows.', sparse('desktop-graph-loose-dark', 'dark'));
+  const onbSparse = `<div class="card" style="left:20px;top:20px" role="dialog" aria-label="About the graph"><h5>${ic('i-graph')}7 notes connect so far</h5><p>The graph draws the notes that connect. The other 405 are loose. They wait in a row at the bottom instead of floating about, and each one joins in the moment you link it with <span class="kbd" style="font-size:10.5px">[[</span>.</p><div class="acts"><button class="btn">Show loose notes</button><button class="btn btn--primary">Got it</button></div></div>`;
+  frame('desktop-graph-loose-first', 'Graph, first open, most notes loose', 'The first-open card has a second wording for a library with no areas yet. It says how many notes connect, where the rest went, and the one thing that brings a note in. It asks for nothing, and it goes away for good.',
+    sparse('desktop-graph-loose-first', 'light', onbSparse),
+    '<b>Which card:</b> a library with areas gets the card about areas and dashed lines (desktop-graph-onboarding). A library of twelve notes or more with no areas gets this one. Never both.');
+  const lrow = ([t, f], i) => `<div class="cr is-loose${i === 0 ? ' is-sel' : ''}"><span class="lring"></span><span class="t">${t}</span><span class="m">${f}</span></div>`;
+  const lgrp = (label, n, rows, first) => `<section><div class="cg-h"><span>${label}</span><span class="num">${n}</span></div>${rows.map((r, i) => lrow(r, first ? i : 1)).join('')}</section>`;
+  const J = 'Journal', LA = 'Life admin', RN = 'Reading notes', ES = 'Essays', IN = 'Inbox';
+  const looseList = `<aside class="sp" aria-label="Loose notes"><div class="cx-h"><span class="lring"></span><b>Loose notes</b><span class="num">405</span><span class="end"><button class="btn btn--ghost btn--icon" aria-label="Close">${ic('i-x')}</button></span></div>
+    <p class="ln-i">Not tied to anything yet. Link one with <span class="kbd">[[</span> and it joins the graph.</p>
+    <div class="cx-b">${lgrp('This week', 4, [['Journal — 3 Dec', J], ['Meyer St viewing, questions', LA], ['Books to reread', RN], ['Journal — 1 Dec', J]], true)}
+    ${lgrp('November', 19, [['Journal — 30 Nov', J], ['Gift ideas', IN], ['Journal — 28 Nov', J], ['Boiler service, quotes', LA], ['Talk outline: boring software', ES], ['Journal — 26 Nov', J], ['Sourdough log', IN], ['Journal — 24 Nov', J], ['Lease renewal, dates', LA], ['Podcast notes: zoning', RN], ['Journal — 21 Nov', J], ['Words I keep misusing', ES], ['Journal — 19 Nov', J], ['Bike repair, parts list', LA], ['Journal — 17 Nov', J], ['Half an idea about queues', IN], ['Journal — 14 Nov', J], ['Dentist, follow-up', LA], ['Journal — 12 Nov', J]])}
+    ${lgrp('Earlier in 2026', 208, [['Journal — 31 Oct', J], ['Journal — 29 Oct', J]])}</div>
+    <div class="cx-f">405 loose · newest first</div></aside>`;
+  frame('desktop-graph-loose-list', 'Loose notes, as a list', '“+402 more”, the row’s title, the pill in a library with areas and the palette command “Loose notes” all open the same list, in the side panel. Newest first, grouped by when you last edited them, with the folder at the right. A row opens its note. The list has one line of help and no other request.',
+    G.win('desktop-graph-loose-list', 'light', sparseSb, graphMain(G.graphTop({ n: 1, p: 0 }), G.chips(), `<div class="canvas">${sparseNarrow}${G.zoom()}</div>`, sparseSt, looseList)),
+    '<b>Rows:</b> the ring a loose note wears everywhere, the title in sans, the folder in mono. 36 px high (48 on touch). <b>Keys:</b> the first row is selected when the list opens; ↑ and ↓ move, ↵ opens the note, Esc closes the list. <b>Other sizes:</b> a drawer on a portrait tablet and a sheet on a phone, where the row gives way to the pill.');
   const fitO = { s: 0.6, cx: 145, cy: -37 };
   const idxSt = G.st(['412 notes', '398 links · 3 tensions', 'Reading notes for meaning · 140 of 412']);
   frame('desktop-graph-indexing', 'Graph, still reading', 'Links are instant, so the graph draws them at once. Areas and similar notes wait for the meaning pass; the only sign of work is a number in the strip that changes at most once a second. No spinner, no progress bar.',
@@ -991,7 +1031,7 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
   // ---------- settings ----------
   const srow = (b, small, r) => `<div class="srow"><div class="l"><b>${b}</b>${small ? `<small>${small}</small>` : ''}</div><div class="r">${r}</div></div>`;
   const sw = on => `<span class="sw${on ? ' is-on' : ''}"></span>`;
-  const setNav = `<nav class="sb set-nav" aria-label="Settings sections"><div class="sb-top" style="padding-left:8px"><span class="wc"><i></i><i></i><i></i></span></div><div class="sb-label" style="padding-left:8px;padding-top:8px">Settings</div>
+  const setNav = `<nav class="sb set-nav" aria-label="Settings sections"><div class="sb-top" style="padding-left:8px"><span class="wc"><i></i><i></i><i></i></span></div><div class="nv-exit" role="button" tabindex="0" aria-label="Back to Graph">${ic('i-chev-l')}<span class="t">Graph</span>${kbd('esc')}</div><div class="sb-label nv-lab">Settings</div>
     <ul class="sb-list" style="padding:0">${['General', 'Editor', 'Appearance'].map(t => `<li class="sb-item"><span class="t">${t}</span></li>`).join('')}<li class="sb-item">${ic('i-delu')}<span class="t">Delu</span></li><li class="sb-item is-active">${ic('i-graph')}<span class="t">Connections and graph</span></li>${['Vault and files', 'Shortcuts', 'About'].map(t => `<li class="sb-item"><span class="t">${t}</span></li>`).join('')}</ul></nav>`;
   const legend = [['link', 'links to', 'your [[links]]'], ['sim', 'similar', 'by meaning'], ['q', 'asks the same question', 'by meaning'], ['cite', 'cites', 'your sources'], ['tag', 'shares a tag', 'your tags'], ['sup', 'backs up', 'your key'], ['elab', 'expands on', 'your key'], ['contra', 'pulls against', 'Delu'], ['prop', 'proposed, not yet confirmed', 'your model']];
   const setBody = `<div class="set-body2"><div class="set-h"><h3>Connections and graph</h3><p>Delu connects your notes by what you wrote: links, tags, sources and meaning. It runs on this device. The only thing it adds to a note is a relation you confirm, as a key in the frontmatter.</p></div>
@@ -1024,7 +1064,7 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
       <div class="privacy">${ic('i-lock')}<span>Links, tags, sources, areas, layout and paths are worked out on this device with no network. Similar notes use the 30 MB model you already downloaded. Tensions and proposed relations come from Delu, with your model. Its one-line reasons and your decisions live in <span style="font-family:var(--font-mono);font-size:11.5px">.delu/graph/</span>. A relation you confirm is the only thing added to a <span style="font-family:var(--font-mono);font-size:11.5px">.md</span> file: one frontmatter key, never Delu’s words.</span></div>
     </div></div>`;
   frame('settings-connections', 'Settings: connections and graph', 'One section, every row from the spec. Relation checks have their own switch and hourly cap, and share the daily cap with Delu. The keys Confirm writes are listed apart from the ones Delu only reads. The legend under the keys shows every line style, including the dashed one of a proposed relation.',
-    `<div class="win win--set2" id="settings-connections" data-theme="light">${setNav}<div class="set-main"><header class="tb"><div class="crumb">Settings ${ic('i-chev-r')} <b>Connections and graph</b></div><div class="tb-right"><span class="reader-state">${kbd('esc')} back to writing</span></div></header>${setBody}</div></div>`,
+    `<div class="win win--set2" id="settings-connections" data-theme="light">${setNav}<div class="set-main"><header class="tb nv-tb"><span class="nv" role="group" aria-label="History"><button class="nv-b" aria-label="Back">${ic('n-back')}</button><button class="nv-b" aria-label="Forward" disabled>${ic('n-fwd')}</button></span><div class="crumb">Settings ${ic('i-chev-r')} <b>Connections and graph</b></div></header>${setBody}</div></div>`,
     '<b>Size:</b> drawn at 1440 × 1100 like the other desktop frames. The settings window itself keeps the 1180 × 820 layout of settings.png; there this section is one scrolling column.');
 })(G);
 

@@ -8,7 +8,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/*", "xtask", "vendor/xim-ctext"]
-exclude = ["vendor/zed", "vendor/pele-rs", "spikes"]
+exclude = ["vendor/zed", "vendor/pele-rs"]
 # GPUI is not built by a bare cargo build, test or clippy. CI and the owner name the app with -p delu-pad.
 default-members = ["crates/*", "apps/delu-cli", "xtask"]
 
@@ -62,7 +62,7 @@ keyring-core = "1"
 markup5ever_rcdom = "0.3"
 miniz_oxide = "0.9"
 pulldown-cmark = { version = "0.13", default-features = false }
-quick-xml = "0.37"
+quick-xml = "0.42"
 regex = "1.13"
 rustc-hash = "2.1"
 secrecy = { version = "0.10", default-features = false }
@@ -128,7 +128,7 @@ debug = false
 panic = "abort"
 
 # The web demo (platforms/web/build.sh): smallest code (opt-level z: 11% smaller wasm than s, see
-# docs/architecture/DELU.md), then wasm-opt -Oz.
+# docs/architecture/APP.md), then wasm-opt -Oz.
 [profile.web]
 inherits = "release"
 opt-level = "z"

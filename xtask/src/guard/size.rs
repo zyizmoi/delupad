@@ -3,7 +3,7 @@
 //! No Git LFS (CONSTITUTION: local-first, no server; a clone without git-lfs would embed pointer
 //! text in `include_bytes!` fonts). Big files are reviewed by name instead: add the path to
 //! `large_files.allow` in cicd/budgets.json together with the reason in your commit. Convert new
-//! screenshots to WebP, and keep evidence screenshots out of git.
+//! screenshots to WebP, and keep evidence screenshots out of git (`guard screenshots` checks that docs name each one).
 
 use crate::util::{self, Report};
 use anyhow::{Context, Result};

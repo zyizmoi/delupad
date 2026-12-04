@@ -11,15 +11,21 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use delu_ports::{Availability, SpeechEngine, SpeechOptions, Unavailable};
-use delu_voice::{NoteText, Phase, Session, SpotChoice, VoiceNoteId};
-use gpui::{Bounds, Pixels, Task};
+use delu_voice::{
+    NoteText, Phase, Session, SpotChoice, TitleProposal, TitleSource, VoiceNoteId, VoiceRecord,
+};
+use gpui::{Bounds, Entity, Pixels, Point, Subscription, Task};
+
+use crate::input::TextField;
 use web_time::Instant;
 
+mod assist;
 mod fixture;
 mod flow;
 mod page;
 pub(crate) mod prefs;
 mod store;
+mod touch;
 mod ui;
 #[cfg(target_family = "wasm")]
 mod web_engine;
@@ -58,9 +64,36 @@ pub(crate) enum Surface {
     Unfiled,
 }
 
+/// Where the title proposal stands (spec §7.5).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum TitleState {
+    /// Nothing asked, or nothing to show: the first words stand.
+    #[default]
+    Idle,
+    /// The call is out: the row is reserved and reads "thinking of a title".
+    Thinking,
+    /// A checked proposal is shown with "Use it".
+    Proposed,
+    /// The person took it: "Delu's suggestion, taken by you · Undo".
+    Taken,
+}
+
 /// The routing card's own state: what the person has picked so far.
 #[derive(Default)]
 pub(crate) struct Card {
+    /// The person touched the card (picked, typed, opened the picker): a late model answer is
+    /// ignored from then on (spec §7.3, "nothing moves under a finger").
+    pub(crate) touched: bool,
+    /// A title was asked for (or came from the record): one call per voice note.
+    pub(crate) asked: bool,
+    /// The title as the person last left it, for the log's source.
+    pub(crate) title_source: Option<TitleSource>,
+    /// The title the field started with, restored by Undo.
+    pub(crate) first_words: String,
+    /// The checked proposal, if there is one.
+    pub(crate) proposal: Option<TitleProposal>,
+    /// Where the proposal stands.
+    pub(crate) title_state: TitleState,
     /// The option taken, an index into the suggestion's options. `None` in the Unsure band until
     /// the person picks (spec §7.4: nothing is preselected).
     pub(crate) selected: Option<usize>,
@@ -115,6 +148,29 @@ pub(crate) struct Voice {
     pub(crate) undo: Option<Undo>,
     /// The engine is the scripted fixture: the clock ticks fast.
     pub(crate) fixture: bool,
+    /// The saved record of the voice note on screen, kept so a proposal is asked for once.
+    pub(crate) rec: Option<VoiceRecord>,
+    /// The new note's title field and the picker's search field; made with the card, dropped with it.
+    pub(crate) title_field: Option<Entity<TextField>>,
+    pub(crate) search_field: Option<Entity<TextField>>,
+    pub(crate) title_sub: Option<Subscription>,
+    pub(crate) search_sub: Option<Subscription>,
+    /// The mic button is down (so a release counts once, whichever listener sees it first).
+    pub(crate) pressed: bool,
+    /// Pause: time already spent paused, and when the current pause began.
+    pub(crate) paused_total: std::time::Duration,
+    pub(crate) paused_at: Option<Instant>,
+    /// Hold to talk: where the press began, how far the thumb has slid (right, down), and whether a
+    /// slide up locked listening on. A lock swallows the release that follows it.
+    pub(crate) hold_from: Option<Point<Pixels>>,
+    pub(crate) slide: (f32, f32),
+    pub(crate) lock_release: bool,
+    pub(crate) locked: bool,
+    /// The last redraw for the level alone (at most 12 a second, spec motion M2).
+    pub(crate) level_drawn: Option<Instant>,
+    pub(crate) words_seen: u32,
+    /// The glad face's hop plays once, when the toast starts.
+    pub(crate) hop_at: Option<Instant>,
     /// When the engine last reported words or sound: the level strokes and the face's eyes follow it.
     pub(crate) last_heard: Option<Instant>,
 }
@@ -140,6 +196,21 @@ impl Default for Voice {
             unfiled_count: 0,
             undo: None,
             fixture: false,
+            rec: None,
+            title_field: None,
+            search_field: None,
+            title_sub: None,
+            search_sub: None,
+            pressed: false,
+            paused_total: std::time::Duration::ZERO,
+            paused_at: None,
+            hold_from: None,
+            slide: (0., 0.),
+            lock_release: false,
+            locked: false,
+            level_drawn: None,
+            words_seen: 0,
+            hop_at: None,
             last_heard: None,
         }
     }
@@ -156,10 +227,27 @@ impl Voice {
         self.surface != Surface::Closed
     }
 
+    /// Time spent listening, without the pauses.
+    pub(crate) fn elapsed(&self) -> std::time::Duration {
+        let Some(t) = self.since else {
+            return std::time::Duration::ZERO;
+        };
+        let paused = self.paused_total
+            + self
+                .paused_at
+                .map_or(std::time::Duration::ZERO, |p| p.elapsed());
+        t.elapsed().saturating_sub(paused)
+    }
+
     /// "0:42".
     pub(crate) fn clock(&self) -> String {
-        let s = self.since.map_or(0, |t| t.elapsed().as_secs());
+        let s = self.elapsed().as_secs();
         format!("{}:{:02}", s / 60, s % 60)
+    }
+
+    /// True while paused (the mic is closed, the words are kept).
+    pub(crate) fn paused(&self) -> bool {
+        *self.session.phase() == Phase::Paused
     }
 
     /// The voice was heard in the last moment.

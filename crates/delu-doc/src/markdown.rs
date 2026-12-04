@@ -161,9 +161,6 @@ pub struct Export {
     pub text: String,
     /// Local image files to copy: (source, path relative to the .md file).
     pub files: Vec<(PathBuf, String)>,
-    /// Files made for the export (a 画板's SVG and `.excalidraw`): (path
-    /// relative to the .md file, contents).
-    pub generated: Vec<(String, String)>,
 }
 
 #[cfg(test)]
@@ -182,7 +179,6 @@ pub fn export(doc: &Document, opts: &Options) -> Export {
     let mut w = Writer {
         opts,
         files: vec![],
-        generated: vec![],
         missing: 0,
     };
     let mut out = String::new();
@@ -197,7 +193,6 @@ pub fn export(doc: &Document, opts: &Options) -> Export {
     Export {
         text: not_front_matter(out),
         files: w.files,
-        generated: w.generated,
         missing: w.missing,
     }
 }
@@ -214,8 +209,8 @@ fn not_front_matter(text: String) -> String {
     }
 }
 
-/// 下载为 → Markdown, written out: the text to `path`; with `all` (所有内容) a 画板's SVG and
-/// `.excalidraw` and the pictures and files of `library` it uses go into `<name>.assets/`
+/// 下载为 → Markdown, written out: the text to `path`; with `all` (所有内容) the pictures and
+/// files of `library` it uses go into `<name>.assets/`
 /// beside it. How many of those could not be copied (each loses only itself).
 pub fn export_to(
     doc: &Document,
@@ -242,13 +237,6 @@ pub fn export_to(
     let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
     let mut missing = out.missing;
     crate::vfs::write(path, &out.text)?;
-    for (rel, text) in &out.generated {
-        let to = dir.join(rel);
-        if let Some(p) = to.parent() {
-            crate::vfs::create_dir_all(p)?;
-        }
-        crate::vfs::write(&to, text)?;
-    }
     for (src, rel) in &out.files {
         let to = dir.join(rel);
         if let Some(p) = to.parent() {
@@ -266,7 +254,7 @@ pub fn export_to(
 }
 
 /// What of `blocks` a Markdown file can keep, for pasting into one: 高亮块
-/// and 分栏 give way to what they hold; attachments, 画板, 数据表, 倒计时,
+/// and 分栏 give way to what they hold; attachments, 倒计时,
 /// 子页面列表 and unknown blocks are left out, and so are inline 提醒,
 /// buttons and file cards.
 pub fn keepable(blocks: Vec<Block>) -> Vec<Block> {
@@ -285,8 +273,6 @@ pub fn keepable(blocks: Vec<Block>) -> Vec<Block> {
                 continue;
             }
             BlockKind::File(_)
-            | BlockKind::Board(_)
-            | BlockKind::DataTable(_)
             | BlockKind::Countdown(_)
             | BlockKind::SubPageList
             | BlockKind::Raw { .. } => continue,
@@ -332,7 +318,6 @@ pub fn clipboard(title: Option<&str>, blocks: &[Block], library_dir: &Path) -> S
     let mut w = Writer {
         opts: &opts,
         files: vec![],
-        generated: vec![],
         missing: 0,
     };
     let mut out = title
@@ -361,7 +346,6 @@ struct Writer<'a> {
     missing: usize,
     opts: &'a Options<'a>,
     files: Vec<(PathBuf, String)>,
-    generated: Vec<(String, String)>,
 }
 
 impl Writer<'_> {
@@ -732,40 +716,6 @@ impl Writer<'_> {
             BlockKind::Grid | BlockKind::Column { .. } => self.blocks(&b.children),
             // An add-on block: Markdown has nothing for it.
             BlockKind::Countdown(_) => String::new(),
-            // A 画板 with 所有内容: its SVG, linking to its `.excalidraw`;
-            // otherwise its words.
-            BlockKind::Board(bd) => match self.opts.assets.filter(|_| !self.opts.in_place) {
-                Some(dir) => {
-                    let n = self.generated.len() / 2 + 1;
-                    let (svg, file) = (
-                        format!("{dir}/board-{n}.svg"),
-                        format!("{dir}/board-{n}.excalidraw"),
-                    );
-                    let root = self
-                        .opts
-                        .library_dir
-                        .map(Path::to_path_buf)
-                        .unwrap_or_else(crate::store::Store::active_dir);
-                    self.generated.push((svg.clone(), bd.svg_in(&root)));
-                    self.generated.push((file.clone(), bd.file_json()));
-                    format!("[![]({})]({})", link_target(&svg), link_target(&file))
-                }
-                None => bd
-                    .plain_text()
-                    .lines()
-                    .map(escape)
-                    .collect::<Vec<_>>()
-                    .join("<br>"),
-            },
-            // A 数据表: the shown view as a Markdown table.
-            BlockKind::DataTable(t) => crate::table::block_markdown(
-                &self
-                    .opts
-                    .library_dir
-                    .map(Path::to_path_buf)
-                    .unwrap_or_else(crate::store::Store::active_dir),
-                t,
-            ),
             BlockKind::File(f) => self
                 .file_link(f)
                 .map(|url| format!("[{}]({url})", escape(&f.name)))
@@ -1921,7 +1871,6 @@ pub fn write_file_with(doc: &Document, front: &str, opts: &Options) -> Export {
     let mut w = Writer {
         opts: &opts,
         files: vec![],
-        generated: vec![],
         missing: 0,
     };
     let mut pieces = w.pieces(&doc.blocks);
@@ -1981,7 +1930,6 @@ pub fn write_file_with(doc: &Document, front: &str, opts: &Options) -> Export {
     Export {
         text,
         files: w.files,
-        generated: vec![],
         missing: 0,
     }
 }
@@ -2026,7 +1974,6 @@ fn preserve(original: &str, pieces: &[Piece], opts: &Options, strict: bool, leas
         let mut w = Writer {
             opts,
             files: vec![],
-            generated: vec![],
             missing: 0,
         };
         let mut prev_list = false;
@@ -2421,7 +2368,6 @@ fn reads_as(body: &str, canonical: &str, opts: &Options) -> bool {
     let mut w = Writer {
         opts,
         files: vec![],
-        generated: vec![],
         missing: 0,
     };
     joined(&w.pieces(&blocks)) == canonical
@@ -3041,8 +2987,6 @@ pub enum Loss {
     ImageSize,
     Files,
     Objects,
-    Board,
-    DataTable,
     Countdown,
     SubPages,
     Unknown,
@@ -3145,8 +3089,6 @@ fn lost_in(bs: &[Block], cell: bool, out: &mut std::collections::BTreeSet<Loss>)
                 ..
             } if width.is_some() || height.is_some() || crop.is_some() => add(Loss::ImageSize),
             BlockKind::File(_) => add(Loss::Files),
-            BlockKind::Board(_) => add(Loss::Board),
-            BlockKind::DataTable(_) => add(Loss::DataTable),
             BlockKind::Countdown(_) => add(Loss::Countdown),
             BlockKind::SubPageList => add(Loss::SubPages),
             BlockKind::Raw { .. } => add(Loss::Unknown),

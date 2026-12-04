@@ -1,4 +1,4 @@
-# The one Rust toolchain for the repo: every crate, xtask, spikes/ and crates/delu-llm/web-test
+# The one Rust toolchain for the repo: every crate, xtask and crates/delu-llm/web-test
 # pick it up from here.
 [toolchain]
 channel = "1.100.1"
