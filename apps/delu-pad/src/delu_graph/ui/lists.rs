@@ -6,6 +6,7 @@ use gpui::*;
 
 use super::Mode;
 use super::atoms::{btn, btn_primary, c, kbd_s, mono, sample};
+use super::compare::Side;
 use super::graph_view::fmt_n;
 use super::paint::plum;
 use super::panel::ago;
@@ -86,7 +87,7 @@ fn well_quote(
 
 impl Workspace {
     /// A note's date for a well: the same `created` the margin cards show (empty when the note has none).
-    fn note_date(&self, rel: &str) -> String {
+    pub(super) fn note_date(&self, rel: &str) -> String {
         self.reader
             .bridge
             .as_ref()
@@ -205,6 +206,10 @@ impl Workspace {
 
     /// Tensions: pairs of areas, one card per tension (spec 6.12).
     pub(crate) fn gx_tensions(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(cmp) = self.gx.compare.clone() {
+            return self.gx_compare_view(cmp, cx);
+        }
+        self.gx.pairs.clear();
         let scope = self.gx_scope();
         let (list, areas) = {
             let g = self.graph.read(cx);
@@ -325,7 +330,19 @@ impl Workspace {
                 };
                 let reason = e.reason.clone();
                 let id2 = e.id.clone();
-                let a2 = fa.clone();
+                let (side_a, side_b) = (
+                    Side {
+                        rel: fa.clone(),
+                        title: title(&e.from),
+                        quote: q(&fa),
+                    },
+                    Side {
+                        rel: fb.clone(),
+                        title: title(&e.to),
+                        quote: q(&fb),
+                    },
+                );
+                self.gx.pairs.push((side_a.clone(), side_b.clone()));
                 col = col.child(
                     div()
                         .id(SharedString::from(format!("tn-{idx}")))
@@ -402,7 +419,9 @@ impl Workspace {
                                     )
                                     .child(kbd_s("\u{21b5}", c(Token::Paper3)))
                                     .on_click(cx.listener(
-                                        move |w, _, window, cx| w.gx_open_note(&a2, window, cx),
+                                        move |w, _, _, cx| {
+                                            w.gx_compare(side_a.clone(), side_b.clone(), cx)
+                                        },
                                     )),
                                 )
                                 .child(
@@ -440,6 +459,10 @@ impl Workspace {
 
     /// The Proposed queue (spec 6.19).
     pub(crate) fn gx_proposed(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(cmp) = self.gx.compare.clone() {
+            return self.gx_compare_view(cmp, cx);
+        }
+        self.gx.pairs.clear();
         let scope = self.gx_scope();
         let list = self.graph.read(cx).proposals(scope.as_deref());
         let mut col = div()
@@ -507,6 +530,19 @@ impl Workspace {
                 let focus = idx == self.gx.card;
                 let (e1, e2) = (p.clone(), p.edge.clone());
                 let (l, r) = (p.left.as_str().to_owned(), p.right.as_str().to_owned());
+                let (side_l, side_r) = (
+                    Side {
+                        rel: l.clone(),
+                        title: p.left_title.clone(),
+                        quote: p.left_quote.clone(),
+                    },
+                    Side {
+                        rel: r.clone(),
+                        title: p.right_title.clone(),
+                        quote: p.right_quote.clone(),
+                    },
+                );
+                self.gx.pairs.push((side_l.clone(), side_r.clone()));
                 let key = p.will_write.1;
                 let whose = if p.will_write.0 == p.left {
                     "the left note's"
@@ -628,7 +664,12 @@ impl Workspace {
                                         SharedString::from(format!("pq-open-{idx}")),
                                         "Open both side by side",
                                     )
-                                    .child(kbd_s("\u{21b5}", c(Token::Ink3))),
+                                    .child(kbd_s("\u{21b5}", c(Token::Ink3)))
+                                    .on_click(cx.listener(
+                                        move |w, _, _, cx| {
+                                            w.gx_compare(side_l.clone(), side_r.clone(), cx)
+                                        },
+                                    )),
                                 )
                                 .child(
                                     div()
