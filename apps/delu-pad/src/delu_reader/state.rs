@@ -396,6 +396,9 @@ pub(crate) struct DeluReader {
     pub(crate) caret_sub: Option<Subscription>,
     pub(crate) window_sub: Option<Subscription>,
     pub(crate) error: Option<String>,
+    /// The last thing that went wrong, as the status line said it. While `error` is still this,
+    /// Delu's mark is the worried one ([`State::troubled`]); a hint or "stopped" is not a failure.
+    pub(crate) failure: Option<String>,
     /// A newer Delu Pad changed this vault's data format: the reader reads, and writes nothing.
     pub(crate) read_only: bool,
     /// Measured card heights, by id.
@@ -404,6 +407,9 @@ pub(crate) struct DeluReader {
     pub(crate) origin: Rc<Cell<Point<Pixels>>>,
     /// The one scheduled wake-up (dropped and replaced each time the engine is looked at).
     pub(crate) wake: Option<Task<()>>,
+    /// Set while the mirror is behind the editor: the edit's sync waits for a pause in typing
+    /// (`SYNC_PAUSE`) so a keystroke does no work proportional to the whole note.
+    pub(crate) sync_due: Option<Task<()>>,
     /// What the reader has spent today (the daily dollar cap).
     pub(crate) spend: super::runtime::SharedSpend,
     /// The provider and model the session runs on now (rebuilt when the settings change).
@@ -468,10 +474,12 @@ impl DeluReader {
             caret_sub: None,
             window_sub: None,
             error: None,
+            failure: None,
             read_only: false,
             heights: Rc::default(),
             origin: Rc::default(),
             wake: None,
+            sync_due: None,
             spend: {
                 let p = crate::settings::prefs().reader;
                 let mut s =
@@ -533,16 +541,47 @@ impl DeluReader {
         parts.join(" \u{b7} ")
     }
 
+    /// The status line is saying that something Delu tried went wrong (a failed read, a model that
+    /// could not be reached, a note it could not use): the mark beside it is the worried one.
+    pub(crate) fn troubled(&self) -> bool {
+        is_troubled(
+            self.read_only,
+            self.status == Status::Reading,
+            self.error.as_deref(),
+            self.failure.as_deref(),
+        )
+    }
+
     /// The annotation highlighted in the text: the selected note, else the hovered one.
     pub(crate) fn active(&self) -> Option<String> {
         self.selected.clone().or_else(|| self.hover.clone())
     }
 }
 
+/// [`State::troubled`] over plain values: the line shows `error`, and it is the failure, and
+/// nothing else has the line (a read under way, a read-only vault's notice).
+fn is_troubled(read_only: bool, reading: bool, error: Option<&str>, failure: Option<&str>) -> bool {
+    !read_only && !reading && error.is_some() && error == failure
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use delu_annot::{Anchor, Annotation};
+
+    #[test]
+    fn the_mark_is_worried_only_while_the_status_says_the_failure() {
+        let f = Some("Delu couldn't reach the model. Check your connection and try again.");
+        assert!(is_troubled(false, false, f, f));
+        // a hint or "stopped" took the line: not a failure
+        assert!(!is_troubled(false, false, Some("stopped"), f));
+        // nothing wrong (before any failure, and after one was cleared)
+        assert!(!is_troubled(false, false, None, None));
+        assert!(!is_troubled(false, false, None, f));
+        // reading again, and a read-only vault's notice, have the line
+        assert!(!is_troubled(false, true, f, f));
+        assert!(!is_troubled(true, false, f, f));
+    }
 
     #[test]
     fn card_humanises_the_fallacy_and_resolves_sources() {

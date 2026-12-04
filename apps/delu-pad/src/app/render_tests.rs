@@ -153,7 +153,11 @@ fn open_files<'a>(
         std::env::temp_dir().join(format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&dir).expect("temp library");
     for (name, text) in files {
-        std::fs::write(dir.join(format!("{name}.md")), text).expect("note");
+        let path = dir.join(format!("{name}.md"));
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("folder");
+        }
+        std::fs::write(path, text).expect("note");
     }
     cx.update(|cx| {
         crate::input::bind_keys(cx);
@@ -633,6 +637,195 @@ fn back_is_never_greyed_on_a_full_page(cx: &mut TestAppContext) {
     });
 }
 
+/// The sidebar builds the rows in view, whatever the library's size, and its model is rebuilt
+/// when the library or the unfolded folders change, not by a frame (perf-shell-plan.md, batch 3).
+#[gpui::test]
+fn the_sidebar_builds_the_rows_in_view_and_rebuilds_on_change(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..400)
+        .map(|i| {
+            (
+                format!("Area/Note {i:03}"),
+                format!("# Note {i:03}\n\nA note.\n"),
+            )
+        })
+        .chain((0..60).map(|i| {
+            (
+                format!("Folder {i:02}/Inside"),
+                "# Inside\n\nx\n".to_owned(),
+            )
+        }))
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    // the saved preference may have the sidebar closed
+    ws.update(cx, |w, _| w.sidebar_open = true);
+    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 900.));
+    let (rows, built, rebuilds) = ws.read_with(cx, |w, _| {
+        (
+            w.sidebar_model.rows.len(),
+            w.sidebar_model.built.get(),
+            w.sidebar_model.rebuilds,
+        )
+    });
+    // the open note unfolds its folder: 60 folders, "Area" and its 400 notes
+    assert_eq!(rows, 461, "tree rows");
+    // a 900 px window shows at most 900 / 29 rows; the list builds those and a couple more
+    assert!(
+        built > 0 && built <= 900 / 29 + 2,
+        "{built} rows built of {rows}"
+    );
+    // frames at rest and a Workspace notify rebuild nothing
+    for _ in 0..3 {
+        draw(cx, &ws, (1360., 900.));
+    }
+    assert_eq!(ws.read_with(cx, |w, _| w.sidebar_model.rebuilds), rebuilds);
+    // folding "Area" rebuilds the rows once
+    ws.update(cx, |w, cx| {
+        let id = w
+            .entries
+            .iter()
+            .find(|e| e.title == "Area" && e.meta.folder.is_some())
+            .map(|e| e.id.clone())
+            .expect("the Area folder");
+        w.expanded.remove(&id);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    let (rows2, built2, rebuilds2) = ws.read_with(cx, |w, _| {
+        (
+            w.sidebar_model.rows.len(),
+            w.sidebar_model.built.get(),
+            w.sidebar_model.rebuilds,
+        )
+    });
+    assert_eq!(rows2, rows - 400);
+    assert_eq!(rebuilds2, rebuilds + 1);
+    assert!(
+        built2 > 0 && built2 <= 900 / 29 + 2,
+        "{built2} rows built of {rows2}"
+    );
+}
+
+/// The harness's `row`, `hoverrow` and `clickrow` find the Delu sidebar's rows by their title.
+#[cfg(feature = "devtools")]
+#[gpui::test]
+fn the_sidebar_rows_carry_row_probes(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Project/Alpha".to_owned(), "# Alpha\n\nx\n".to_owned()),
+            ("Project/Beta".to_owned(), "# Beta\n\nx\n".to_owned()),
+        ],
+    );
+    ws.update(cx, |w, _| w.sidebar_open = true);
+    draw(cx, &ws, (1360., 900.));
+    // what `row` does: forget the rows, draw one refreshed frame, look
+    let shown = cx.update(|window, cx| {
+        crate::devtools::rows_begin(window);
+        window.refresh();
+        window.draw(cx).clear(cx);
+        crate::devtools::shown_rows(window)
+    });
+    for title in [
+        "Today", "Inbox", "Pinned", "Graph", "Project", "Alpha", "Beta",
+    ] {
+        assert!(shown.iter().any(|t| t == title), "{title}: {shown:?}");
+    }
+}
+
+/// The cached regions fill their slots: the status bar and the top bar span the content (to the
+/// window's right edge, from the sidebar's), at every window size, with the sidebar shown or
+/// hidden; focus mode shows neither (QA entry 20, items 1 to 3).
+#[gpui::test]
+fn regions_fill_their_slots(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for (w, h) in [(1440., 900.), (1000., 800.), (768., 1000.), (1152., 800.)] {
+        for sidebar in [true, false] {
+            ws.update(cx, |v, cx| {
+                v.sidebar_open = sidebar;
+                v.sidebar_auto_hidden = false;
+                cx.notify();
+            });
+            for _ in 0..3 {
+                draw(cx, &ws, (w, h));
+            }
+            let top = cx.debug_bounds("region-top-bar").expect("top bar drawn");
+            let status = cx
+                .debug_bounds("region-status-bar")
+                .expect("status bar drawn");
+            let at = format!("{w}x{h}, sidebar {sidebar}");
+            for (name, b) in [("top bar", top), ("status bar", status)] {
+                assert_eq!(f32::from(b.right()), w, "{name} right edge, {at}");
+                assert!(
+                    f32::from(b.left()) >= 0. && f32::from(b.size.width) > 0.,
+                    "{name}, {at}"
+                );
+            }
+            let title = cx.debug_bounds("top-bar-title").expect("title drawn");
+            assert!(
+                f32::from(title.size.width) >= 50.,
+                "the title is not cut, {at}: {title:?}"
+            );
+            assert_eq!(top.left(), status.left(), "same left edge, {at}");
+            let wide = ws.read_with(cx, |v, _| v.layout_seen) == crate::delu_mobile::Layout::Wide;
+            let bar_h = if wide { super::HEADER_H } else { 56. };
+            assert_eq!(f32::from(top.size.height), bar_h, "top bar height, {at}");
+            assert_eq!(
+                f32::from(status.bottom()),
+                h,
+                "status bar at the bottom, {at}"
+            );
+            let beside = ws.read_with(cx, |v, _| v.sidebar_open);
+            if beside && w >= 1000. {
+                assert!(
+                    f32::from(top.left()) > 0.,
+                    "the bars start after the sidebar, {at}"
+                );
+            }
+        }
+    }
+    // focus mode hides the status bar (the focus strip replaces the top bar)
+    ws.update(cx, |v, cx| v.enter_focus(cx));
+    for _ in 0..3 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    assert!(
+        ws.read_with(cx, |v, _| v.focus_mode.on()),
+        "focus mode is on"
+    );
+    assert!(
+        cx.debug_bounds("region-status-bar").is_none(),
+        "no status bar in focus mode"
+    );
+    assert!(
+        cx.debug_bounds("region-top-bar").is_none(),
+        "no top bar in focus mode"
+    );
+}
+
+/// A drawer opened on a tablet closes on Esc and on a change of layout.
+#[gpui::test]
+fn drawer_and_sheet_close(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (768., 1000.));
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the key opens the drawer at 768"
+    );
+    draw(cx, &ws, (768., 1000.));
+    ws.update_in(cx, |w, window, cx| window.focus(&w.focus, cx));
+    cx.simulate_keystrokes("escape");
+    assert!(!ws.read_with(cx, |w, _| w.mobile.drawer), "Esc closes it");
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "a layout change closes it"
+    );
+}
+
 /// What the regions render on a caret blink and on a Workspace notify (perf-shell-plan.md, batch 2).
 /// The counters exist in builds with the `devtools` feature only: `cargo test -p delu-pad --bin
 /// delu-pad --features devtools regions_follow`.
@@ -650,6 +843,8 @@ mod region_counts {
     #[gpui::test]
     fn regions_follow_the_workspace_and_not_the_editor(cx: &mut TestAppContext) {
         let (ws, cx) = open_with_note(cx);
+        // the sidebar is shown whatever the machine's saved preference says
+        ws.update(cx, |w, _| w.sidebar_open = true);
         draw(cx, &ws, (1360., 900.));
         // the note's arrival fade is over, and so is the first-draw settling
         // (it runs on the real clock: `motion::since`)
@@ -868,4 +1063,110 @@ fn shape_of(w: &Workspace) -> (usize, usize, usize) {
         w.reader.cards.len(),
         w.reader.detached.len(),
     )
+}
+
+/// P0 (web QA log, entry 21): with 退格键回到标题 on, Backspace at the start of a long first
+/// paragraph joined it into the title, and the file name (120 bytes at most) took the title's
+/// place on a reload: the rest of the paragraph was in neither the title nor the body. The title
+/// keeps every character, saved and loaded back from the disk; only the file name is shortened.
+#[gpui::test]
+fn backspace_joining_a_long_paragraph_into_the_title_loses_no_text(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    let text = include_str!(
+        "../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
+    );
+    let (_, body) = delu_doc::markdown::front_matter(text);
+    let first = body.split("\n\n").next().expect("a first paragraph").trim();
+    let rest = body
+        .split("\n\n")
+        .nth(1)
+        .expect("a second block")
+        .trim_start_matches('#')
+        .trim();
+    assert!(first.chars().count() > 300, "a long first paragraph");
+    let (ws, cx) = open_with_text(cx, text);
+    let mut prefs = crate::settings::prefs();
+    prefs.backspace_to_title = true;
+    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    crate::settings::set_prefs_for_test(prefs);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, _| {
+            let mut first = None;
+            e.core.doc.for_each_block(|b| {
+                first = first.or(Some(b.id));
+            });
+            e.core.sel = Selection::caret(Pos::new(first.expect("a paragraph"), 0));
+        });
+    });
+    cx.update(|window, cx| {
+        let f = ws
+            .read(cx)
+            .editor
+            .as_ref()
+            .expect("editor")
+            .read(cx)
+            .focus
+            .clone();
+        window.focus(&f, cx);
+    });
+    cx.dispatch_action(crate::editor::keymap::Backspace);
+    cx.run_until_parked();
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    ws.update(cx, |w, cx| w.flush(cx));
+    cx.run_until_parked();
+    // what the editor holds, and what a fresh library read of the folder holds
+    let (shown, dir) = ws.read_with(cx, |w, cx| {
+        let id = w.current.clone().expect("open");
+        let dir = w
+            .store
+            .file_path(&id)
+            .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+            .expect("a folder");
+        let title = w
+            .editor
+            .as_ref()
+            .expect("editor")
+            .read(cx)
+            .core
+            .doc
+            .title
+            .text
+            .clone();
+        (title, dir)
+    });
+    let want = format!("Parking{first}");
+    assert_eq!(shown, want, "the editor's title holds the whole paragraph");
+    let mut store = delu_doc::store::Store::open_at(dir).expect("reopened");
+    let all = store.list();
+    assert_eq!(all.len(), 1, "one note");
+    let doc = store.load(&all[0].id).expect("loaded");
+    assert_eq!(
+        doc.title.text, want,
+        "after a reload the title still holds every character"
+    );
+    assert!(
+        doc.plain_text().contains(rest),
+        "and the body is the rest: {:?}",
+        doc.plain_text()
+    );
+    // the file name is the shortened slug; the whole title is in the file
+    let path = store.file_path(&all[0].id).expect("a file");
+    let stem = path
+        .file_stem()
+        .expect("a name")
+        .to_string_lossy()
+        .into_owned();
+    assert!(stem.len() <= 120, "a shortened file name: {stem}");
+    let on_disk = std::fs::read_to_string(&path).expect("read");
+    assert!(on_disk.contains(&want), "the title is in the file");
+    assert!(
+        on_disk.contains("tags: [cities, housing]"),
+        "the properties stay"
+    );
 }

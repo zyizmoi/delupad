@@ -960,6 +960,16 @@ fn probed_anchor(window: &Window, name: &str) -> Option<Bounds<Pixels>> {
     })
 }
 
+/// The titles of the rows drawn in the window's last frame, for tests.
+#[cfg(test)]
+pub fn shown_rows(window: &Window) -> Vec<String> {
+    ROWS.with(|r| {
+        r.borrow()
+            .get(&window.window_handle().window_id())
+            .map_or_else(Vec::new, |v| v.iter().map(|(t, _)| t.clone()).collect())
+    })
+}
+
 /// The middle of the topmost sidebar row titled `title` in the window's last frame.
 fn row_center(window: &Window, title: &str) -> Result<(f32, f32), String> {
     row_bounds(window, title).map(|b| {

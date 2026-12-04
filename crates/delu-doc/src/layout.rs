@@ -61,6 +61,51 @@ pub fn file_name_for(title: &str) -> String {
     s
 }
 
+/// The name (no extension) a 本机文件 takes from a title: `/`, `\` and `:` become `_`, control
+/// characters spaces, no leading dot, and at most 120 bytes like a library file's. Empty when
+/// nothing is left. Only the name is shortened: the full title is kept in the file (see
+/// `name_holds`).
+pub fn local_name_for(title: &str) -> String {
+    let s: String = title
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' => '_',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect();
+    let mut s = s.trim().trim_start_matches('.').to_string();
+    if s.len() > NAME_BYTES {
+        let mut end = NAME_BYTES;
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        s.truncate(end);
+        s = s.trim_end().to_string();
+    }
+    s
+}
+
+/// Whether `stem` is a file name `title` could have been given (`file_name_for`, numbered or
+/// not, or `local_name_for`). A name is a lossy, shortened form of a title (illegal characters
+/// swapped, spaces folded, 120 bytes at most): the file keeps the whole title in its
+/// front matter, and this says whether that title still belongs to the name it sits under, or
+/// the file was renamed since.
+pub fn name_holds(stem: &str, title: &str) -> bool {
+    let title = title.trim();
+    !title.is_empty() && (name_fits(stem, &file_name_for(title)) || stem == local_name_for(title))
+}
+
+/// Whether the name a title is given says all of it: no character swapped, folded or cut.
+pub(crate) fn name_is_title(title: &str, local: bool) -> bool {
+    let title = title.trim();
+    if local {
+        local_name_for(title) == title
+    } else {
+        file_name_for(title) == title
+    }
+}
+
 /// Whether `stem` is `base`, or `base` numbered because the name was taken:
 /// `base (2)`, `base (3)` … as made now, or `base 2` as older versions did.
 pub(super) fn name_fits(stem: &str, base: &str) -> bool {
