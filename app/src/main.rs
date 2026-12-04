@@ -131,7 +131,6 @@ mod delu_mobile;
 mod delu_settings;
 mod delu_sync;
 mod update;
-mod usage;
 #[cfg(target_family = "wasm")]
 mod web;
 mod bundle;
@@ -240,8 +239,6 @@ fn start(existed: bool, scripted: bool, opening: impl FnOnce() -> fdl_core::top_
     // The web build has no global shortcut to register; a scripted run takes ⌘⇧N but registers none.
     if !cfg!(target_family = "wasm") { quick_note::install(cx, !scripted); }
     app::set_menus(cx);
-    update::init(cx);
-    usage::init(cx);
     devtools::before_windows();
     // Started to open Markdown files: they may all be outside the library, each in a window of its own (#523).
     if incoming.only_markdown() { open_main_window_for_files(scripted, cx) } else { open_main_window(scripted, None, cx) }

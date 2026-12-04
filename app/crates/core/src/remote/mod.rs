@@ -1,25 +1,20 @@
 //! Git sync without git (docs/design/sync.md §2.1, way a): the library folder
-//! is not a work tree; a GitHub repository is the remote, reached through its
-//! REST API, and every sync is pull → merge here → push one commit whose
-//! parent is the remote's head. History stays linear and nothing is rewritten.
+//! is not a work tree; a remote repository is read and moved forward one commit at a
+//! time: pull → merge here → push one commit whose parent is the remote's head. History
+//! stays linear and nothing is rewritten.
 //!
-//! - [`Http`]: one request, one response. [`CurlHttp`] runs the system curl
-//!   on desktop; iOS will bring its own (NSURLSession).
-//! - [`SyncRemote`]: what sync needs of a remote. [`GitHub`] is the real one,
-//!   [`FakeRemote`] an in-memory one for tests and UI work.
+//! Delu Pad: the GitHub REST client and the curl transport of the fork were removed (the
+//! app makes no call of its own to GitHub; git sync goes through `delu-git`). What is left
+//! is the engine and its in-memory remote.
+//!
+//! - [`SyncRemote`]: what sync needs of a remote. [`FakeRemote`] is an in-memory one for
+//!   tests.
 //! - [`engine`]: one [`sync`](engine::sync) of a folder against a remote.
 
-#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
-mod curl;
 pub mod engine;
 mod fake;
-mod github;
-mod tar;
 
-#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
-pub use curl::CurlHttp;
 pub use fake::FakeRemote;
-pub use github::GitHub;
 
 /// A commit's or blob's id: 40 hex digits.
 pub type Sha = String;
@@ -61,34 +56,6 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 
 pub type Result<T> = std::result::Result<T, Error>;
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Request {
-    pub method: String,
-    pub url: String,
-    pub headers: Vec<(String, String)>,
-    pub body: Option<Vec<u8>>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Response {
-    pub status: u16,
-    pub headers: Vec<(String, String)>,
-    pub body: Vec<u8>,
-}
-
-impl Response {
-    /// A header's value, by its name in any case.
-    pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
-    }
-}
-
-/// HTTP for the remote. `send` fails only when no response came
-/// ([`Error::Offline`] / [`Error::Other`]); any status is a response.
-pub trait Http {
-    fn send(&self, req: Request) -> Result<Response>;
-}
 
 /// A file a commit changed (compare `from...to`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -145,5 +112,3 @@ pub fn safe_path(path: &str) -> bool {
         })
 }
 
-#[cfg(test)]
-mod tests;
