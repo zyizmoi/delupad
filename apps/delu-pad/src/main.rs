@@ -147,7 +147,6 @@ mod local_folders;
 mod pin_drag;
 mod settings;
 mod shortcuts;
-mod voice;
 mod sidebar;
 mod sidebar_drag;
 mod sidebar_drop;
@@ -160,6 +159,7 @@ mod tree;
 mod tree_writes;
 mod ui;
 mod update;
+mod voice;
 #[cfg(target_family = "wasm")]
 mod web;
 

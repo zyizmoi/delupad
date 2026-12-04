@@ -4108,9 +4108,9 @@ impl Workspace {
             .on_action(
                 cx.listener(|w, _: &crate::delu_reader::CheckMe, _, cx| w.reader_check_me(cx)),
             )
-            .on_action(cx.listener(|w, _: &crate::voice::Speak, window, cx| {
-                w.voice_toggle(window, cx)
-            }))
+            .on_action(
+                cx.listener(|w, _: &crate::voice::Speak, window, cx| w.voice_toggle(window, cx)),
+            )
             .on_action(
                 cx.listener(|w, _: &crate::delu_reader::Highlight, window, cx| {
                     w.reader_highlight(window, cx)
