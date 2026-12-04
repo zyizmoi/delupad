@@ -19,6 +19,7 @@ pub mod editor;
 pub mod emoji;
 pub mod file_ids;
 pub mod find;
+pub mod folder_access;
 #[cfg(test)]
 mod format_fuzz_tests;
 pub mod fractional_index;

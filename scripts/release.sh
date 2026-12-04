@@ -68,6 +68,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>CFBundleVersion</key><string>$version</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>NSMicrophoneUsageDescription</key><string>Delu Pad records a voice note when you press the microphone button.</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSDocumentsFolderUsageDescription</key><string>Delu Pad keeps your notes in the Delu Notes folder in Documents.</string>
   <key>CFBundleDocumentTypes</key><array><dict>
@@ -90,13 +91,17 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 plutil -lint "$app/Contents/Info.plist"
 # The nested tool first: notarization wants every executable signed.
+# The App Sandbox entitlements go on both (platforms/macos/*.entitlements, docs/architecture/SANDBOX.md).
 if [ "$SIGNING_IDENTITY" = - ]; then
-  codesign --force --sign - "$app/Contents/MacOS/delu"
-  codesign --force --sign - "$app"
+  codesign --force --sign - --entitlements platforms/macos/delu-cli.entitlements "$app/Contents/MacOS/delu"
+  codesign --force --sign - --entitlements platforms/macos/delu-pad.entitlements "$app"
 else
-  codesign --force --options runtime --timestamp --sign "$SIGNING_IDENTITY" "$app/Contents/MacOS/delu"
-  codesign --force --options runtime --timestamp --sign "$SIGNING_IDENTITY" "$app"
+  codesign --force --options runtime --timestamp --entitlements platforms/macos/delu-cli.entitlements --sign "$SIGNING_IDENTITY" "$app/Contents/MacOS/delu"
+  codesign --force --options runtime --timestamp --entitlements platforms/macos/delu-pad.entitlements --sign "$SIGNING_IDENTITY" "$app"
 fi
+# The seal must carry the sandbox: a package without it would pass every other check.
+codesign -d --entitlements - "$app" 2>/dev/null | grep -q 'com.apple.security.app-sandbox' \
+  || { echo "Delu Pad.app is not signed with the App Sandbox entitlement" >&2; exit 1; }
 codesign --verify --deep --strict --verbose=2 "$app"
 suffix=
 if [ "$SIGNING_IDENTITY" = - ]; then

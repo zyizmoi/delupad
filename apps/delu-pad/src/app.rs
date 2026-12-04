@@ -1392,6 +1392,16 @@ impl Workspace {
 
     /// Problems opening the libraries: kept in the top bar (not just a toast), the user should notice.
     fn show_warnings(&mut self, cx: &mut Context<Self>) {
+        // App Sandbox: a folder whose bookmark no longer works is asked for again (Add Folder, same folder).
+        let lost = self.store.folders_needing_access();
+        if !lost.is_empty() {
+            let msg = crate::localized_format!(
+                "需要重新授权「{}」：请用「添加文件夹…」再选一次",
+                "Delu Pad needs permission again for “{}”: choose it again with Add Folder…",
+                lost.join("”, “")
+            );
+            self.show_toast_kind(ToastKind::Error, &msg, cx);
+        }
         let warnings = self.store.take_warnings();
         if !warnings.is_empty() {
             let msg = warnings

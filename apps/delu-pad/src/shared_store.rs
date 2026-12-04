@@ -135,6 +135,25 @@ impl SharedStore {
         self.folders_changed();
         r
     }
+    /// The user chose `dir` again, a folder that needs permission (`TopFolders::regrant`): its key when it opened.
+    pub fn regrant_folder(&self, dir: &Path) -> Option<String> {
+        let key = self.0.borrow_mut().tops.regrant(dir);
+        if key.is_some() {
+            self.folders_changed();
+        }
+        key
+    }
+    /// The names of the folders whose permission is gone (`TopFolder::needs_access`).
+    pub fn folders_needing_access(&self) -> Vec<String> {
+        self.0
+            .borrow()
+            .tops
+            .folders
+            .iter()
+            .filter(|r| r.needs_access)
+            .map(|r| r.name())
+            .collect()
+    }
     pub fn remove_folder(&self, key: &str) -> Result<()> {
         let mut sh = self.0.borrow_mut();
         if let Some(s) = sh.tops.store(key) {
