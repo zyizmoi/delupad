@@ -136,6 +136,9 @@ const GUTTER_PHONE: f32 = 32.;
 const GUTTER_TABLET: f32 = 44.;
 const HANDLE_PHONE: f32 = 32.;
 const HANDLE_TABLET: f32 = 48.;
+/// Extra measure for the tablet text column: the mockup's 620 px fits "numbers" on the line the browser
+/// breaks after it; our glyph advances differ by a fraction of a pixel, so give the line a little room (8 px in landscape, 4 px in the portrait gutter composition).
+const WRAP_SLACK: f32 = 8.;
 
 /// The columns for `layout` in a pane `pane_w` wide (design-notes 11.2). `None` for Wide, which
 /// the editor lays out itself.
@@ -165,7 +168,7 @@ pub(crate) fn columns(layout: Layout, pane_w: f32, shape: MarginShape) -> Option
             let left = ((pane_w - whole) / 2.).max(0.);
             Some(Columns {
                 text_x: left + HANDLE_TABLET,
-                text_w,
+                text_w: text_w + WRAP_SLACK / 2.,
                 margin_x: left + HANDLE_TABLET + text_w + 8.,
                 margin_w: GUTTER_TABLET,
             })
@@ -185,12 +188,20 @@ pub(crate) fn columns(layout: Layout, pane_w: f32, shape: MarginShape) -> Option
             let text_x = 56. + HANDLE_TABLET;
             Some(Columns {
                 text_x,
-                text_w,
+                text_w: text_w + WRAP_SLACK,
                 margin_x: text_x + text_w + gap,
                 margin_w,
             })
         }
     }
+}
+
+static TOUCH_INIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// True once, on the first frame of a touch layout: the library starts closed there (the design's
+/// writing frames have it away; the top bar toggle opens it).
+pub(crate) fn first_touch_frame() -> bool {
+    !TOUCH_INIT.swap(true, std::sync::atomic::Ordering::Relaxed)
 }
 
 thread_local! {
@@ -273,7 +284,7 @@ mod tests {
         let c = columns(Layout::Medium, 820., MarginShape::Gutter).unwrap();
         assert_eq!(
             (c.text_x, c.text_w, c.margin_x, c.margin_w),
-            (98., 620., 726., 44.)
+            (98., 624., 726., 44.)
         );
         assert_eq!(sum(c, 48.), 720.);
     }
@@ -284,13 +295,13 @@ mod tests {
             columns(Layout::Medium, 600., MarginShape::Gutter)
                 .unwrap()
                 .text_w,
-            468.
+            472.
         );
         assert_eq!(
             columns(Layout::Medium, 999., MarginShape::Gutter)
                 .unwrap()
                 .text_w,
-            620.
+            624.
         );
         assert!(
             columns(Layout::Medium, 500., MarginShape::Gutter)
@@ -305,14 +316,14 @@ mod tests {
         let c = columns(Layout::Expanded, 1180., MarginShape::Column).unwrap();
         assert_eq!(
             (c.text_x, c.text_w, c.margin_x, c.margin_w),
-            (104., 620., 768., 340.)
+            (104., 628., 768., 340.)
         );
     }
 
     #[test]
     fn landscape_with_the_library_pinned_centres_the_gutter() {
         let c = columns(Layout::Expanded, 900., MarginShape::Gutter).unwrap();
-        assert_eq!((c.text_x, c.text_w, c.margin_w), (138., 620., 44.));
+        assert_eq!((c.text_x, c.text_w, c.margin_w), (138., 624., 44.));
     }
 
     #[test]
