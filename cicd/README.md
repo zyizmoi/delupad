@@ -83,7 +83,7 @@ Not mirrored: the Linux and Windows jobs and the macOS and Windows test matrix (
 1. `wasm-opt-check` fails unless `wasm-opt` (binaryen) is on PATH. The release build runs `wasm-opt -Oz`, and `app/web/build.sh` skips that step silently when the tool is missing, so the check fails here instead. app/DELU.md describes the tools.
 2. `build` runs `scripts/web-build.sh "$PWD/dist/delu-web"` (the web profile, not FAST).
 3. `size-report` prints the raw and `gzip -9` size of every file in `dist/delu-web`, with totals. `dist/` is gitignored.
-4. `size-gate` runs `scripts/size-gate.py web dist/delu-web` and fails the run when the folder or the first load is over 30 MB, the wasm is over its measured size plus 3 %, or the compressed folder is over 16 MB.
+4. `size-gate` runs `scripts/size-gate.py web dist/delu-web` and fails the run when the folder or the first load is over 35 MB, the wasm is over 30 MB (guardrails, about 15 % over the measured size), or the compressed folder is over 16 MB.
 
 ## What perf.yaml runs
 
