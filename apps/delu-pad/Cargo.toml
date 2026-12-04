@@ -39,7 +39,8 @@ dev-keys = ["delu-native/dev-keys"]
 dev-proxy = []
 # The quick web builds only (FAST=1): the idea graph demo library `?lib=delu-graph` (platforms/web/graph_variant.py) gets a
 # hashing embedder and Delu's proposals from the mockup, so Similar, Same question and Proposed
-# have something to show. The release web build has none of it.
+# have something to show. The show-off library `?lib=delu-demo` (platforms/web/demo_library.py) gets the
+# same embedder; its proposals come from its own `.delu/graph/relations.jsonl`. The release web build has none of it.
 dev-seed = []
 # The web page's `window.__delu` debug API (src/delu_reader/debug.rs): it reads note text and edits
 # annotations for any script on the page, so only the quick web builds (FAST=1, QA and agents) turn it

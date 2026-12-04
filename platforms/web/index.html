@@ -38,7 +38,9 @@
 <link rel="preload" as="fetch" crossorigin href="./delu_pad_bg.wasm" type="application/wasm">
 <script>
   // What src/web.rs fetches before the first frame, started now, alongside the wasm.
-  { const lib = new URLSearchParams(location.search).get("lib"); preload(`libraries/${/^[\w-]+$/.test(lib || "") ? lib : "delu"}.qmdb`); }
+  // The library is ?lib=<name>, else window.DELU_LIBRARY when the page sets one (scripts/web-demo.sh), else "delu".
+  { const ok = n => typeof n === "string" && /^[\w-]+$/.test(n); const lib = new URLSearchParams(location.search).get("lib");
+    preload(`libraries/${ok(lib) ? lib : ok(window.DELU_LIBRARY) ? window.DELU_LIBRARY : "delu"}.qmdb`); }
   function preload(href) { const l = document.createElement("link"); l.rel = "preload"; l.as = "fetch"; l.crossOrigin = "anonymous"; l.href = href; document.head.append(l); }
 </script>
 <style>
