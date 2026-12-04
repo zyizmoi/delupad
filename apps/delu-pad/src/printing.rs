@@ -410,6 +410,79 @@ pub(crate) mod webview2 {
         url
     }
 
+    /// The page handed to WebView2, in the user's own app folder (not the shared temp
+    /// directory) under a name no other process can guess or pre-create. It is made with
+    /// `create_new`, which refuses an existing file or link, and removed when dropped.
+    struct PrintPage(PathBuf);
+
+    impl PrintPage {
+        const PREFIX: &'static str = "delu-pad-print-";
+
+        fn folder() -> PathBuf {
+            dirs::data_local_dir()
+                .map(|d| d.join("delu-pad").join("print"))
+                .unwrap_or_else(|| delu_doc::vfs::temp_dir().join("delu-pad-print"))
+        }
+
+        fn create(html: &str) -> std::io::Result<Self> {
+            use std::io::Write;
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static N: AtomicU64 = AtomicU64::new(0);
+            let dir = Self::folder();
+            std::fs::create_dir_all(&dir)?;
+            Self::sweep(&dir);
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos());
+            for _ in 0..100 {
+                let n = N.fetch_add(1, Ordering::Relaxed);
+                let path = dir.join(format!(
+                    "{}{}-{nanos:x}-{n}.html",
+                    Self::PREFIX,
+                    delu_doc::vfs::process_id()
+                ));
+                match std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&path)
+                {
+                    Ok(mut f) => {
+                        let guard = Self(path);
+                        f.write_all(html.as_bytes())?;
+                        return Ok(guard);
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            Err(std::io::ErrorKind::AlreadyExists.into())
+        }
+
+        /// Removes pages a crashed run left behind (older than an hour).
+        fn sweep(dir: &std::path::Path) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for e in entries.flatten() {
+                let stale = e.file_name().to_string_lossy().starts_with(Self::PREFIX)
+                    && e.metadata()
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|t| t.elapsed().ok())
+                        .is_some_and(|age| age > Duration::from_secs(3600));
+                if stale {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
+    }
+
+    impl Drop for PrintPage {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
     pub async fn run(
         html: String,
         title: String,
@@ -436,11 +509,8 @@ pub(crate) mod webview2 {
             },
             Job::Pdf(_) => None,
         };
-        let page = delu_doc::vfs::temp_dir().join(format!(
-            "delu-pad-print-{}.html",
-            delu_doc::vfs::process_id()
-        ));
-        std::fs::write(&page, html).map_err(|_| fail())?;
+        let guard = PrintPage::create(&html).map_err(|_| fail())?;
+        let page = guard.0.clone();
         let host = unsafe {
             CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -458,14 +528,13 @@ pub(crate) mod webview2 {
             )
         };
         let Ok(host) = host else {
-            let _ = std::fs::remove_file(&page);
             return Err(fail());
         };
         let res = print_in(host, &page, job, choice, cx).await;
         unsafe {
             let _ = DestroyWindow(host);
         }
-        let _ = std::fs::remove_file(&page);
+        drop(guard);
         res.map_err(|e| e.unwrap_or_else(fail))
     }
 
