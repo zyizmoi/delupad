@@ -122,6 +122,8 @@ pub(crate) struct Line {
     pub(crate) body: String,
     /// When it was sent, ms since the epoch.
     pub(crate) at: i64,
+    /// The model that wrote it (empty for the author's own words).
+    pub(crate) model: String,
 }
 
 /// A margin note, ready to draw.
@@ -263,7 +265,18 @@ impl Card {
     /// provider prefix is left off ("mock" for the offline model).
     pub(crate) fn meta(&self, now: i64) -> String {
         let when = ago(now, self.read_at());
-        match self.model.rsplit('/').next().filter(|m| !m.is_empty()) {
+        // The model that spoke last: an Argue back answer may come from another model than the note did.
+        // (the author's own notes name no model at all)
+        let spoke = self
+            .thread
+            .iter()
+            .rev()
+            .find(|l| !l.mine && !l.model.is_empty());
+        let model = match spoke {
+            Some(l) if !self.model.is_empty() => l.model.as_str(),
+            _ => self.model.as_str(),
+        };
+        match model.rsplit('/').next().filter(|m| !m.is_empty()) {
             Some(m) => format!("read {when} \u{b7} {m}"),
             None => format!("read {when}"),
         }
@@ -311,6 +324,10 @@ impl Card {
                     mine: matches!(r.author, Author::User),
                     body: r.body.clone(),
                     at: r.at,
+                    model: match &r.author {
+                        Author::Ai { model } => model.clone(),
+                        _ => String::new(),
+                    },
                 })
                 .collect(),
             quote: a.anchor.exact.clone(),
@@ -612,6 +629,36 @@ mod tests {
             Card::from_annotation(&a, &|_| None).meta(0),
             "read just now"
         );
+    }
+
+    #[test]
+    fn the_meta_line_names_the_model_that_answered_last() {
+        let mut a = Annotation::new(
+            "a",
+            "n",
+            Kind::Counterpoint,
+            Author::Ai {
+                model: "claude-sonnet-4-5".into(),
+            },
+            Anchor::from_range("Some words here.", 0, 4),
+            0,
+        );
+        a.replies.push(delu_annot::Reply {
+            id: delu_annot::ReplyId::new("r1"),
+            author: Author::Ai {
+                model: "opencode-go/deepseek-v4.1-flash".into(),
+            },
+            body: "ok".into(),
+            at: 1_000,
+        });
+        a.replies.push(delu_annot::Reply {
+            id: delu_annot::ReplyId::new("r2"),
+            author: Author::User,
+            body: "no".into(),
+            at: 2_000,
+        });
+        let c = Card::from_annotation(&a, &|_| None);
+        assert_eq!(c.meta(2_000), "read just now \u{b7} deepseek-v4.1-flash");
     }
 
     #[test]
