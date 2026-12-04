@@ -113,8 +113,8 @@ pub(crate) fn build(c: &Choice) -> Built {
         Ok(None) => mock(None),
         Err(e) => mock(Some(e)),
         Ok(Some(t)) => {
-            let model = ModelRef { provider: t.kind, model: if c.provider == Provider::LocalFake { "claude-haiku-5-5".into() } else { c.model.clone() } };
-            match harness_client(t.auth) {
+            let model = ModelRef { provider: t.kind.clone(), model: if c.provider == Provider::LocalFake { "claude-haiku-5-5".into() } else { c.model.clone() } };
+            match new_client(&t) {
                 Ok(client) => Built { client: Arc::new(Llm(client)), model, mock: false, refusal: None },
                 Err(e) => Built { refusal: Some(e), ..mock(None) },
             }
@@ -122,17 +122,22 @@ pub(crate) fn build(c: &Choice) -> Built {
     }
 }
 
+/// THE constructor of a real provider client: the one place that knows what runs behind
+/// `delu_ai::LlmClient`. Today that is the AI SDK harness (web: the page's bundle; desktop:
+/// QuickJS). The planned `delu-llm` (rig) constructor replaces the two bodies below with a single
+/// call, `delu_llm::client(&t.kind, &t.auth)`; nothing else in the app changes.
 #[cfg(target_family = "wasm")]
-fn harness_client(auth: HarnessAuth) -> Result<Shared, String> {
-    Ok(Arc::new(delu_ai::HarnessClient::new(super::web_harness::WebHarness, auth)))
+fn new_client(t: &Target) -> Result<Shared, String> {
+    Ok(Arc::new(delu_ai::HarnessClient::new(super::web_harness::WebHarness, t.auth.clone())))
 }
 
+/// See the web version.
 #[cfg(not(target_family = "wasm"))]
-fn harness_client(auth: HarnessAuth) -> Result<Shared, String> {
+fn new_client(t: &Target) -> Result<Shared, String> {
     if HARNESS_JS.is_empty() {
         return Err("This build has no AI harness (packages/ai-harness was not built; install bun and rebuild)".to_owned());
     }
-    Ok(Arc::new(native::LazyJs::new(auth)))
+    Ok(Arc::new(native::LazyJs::new(t.auth.clone())))
 }
 
 /// The bundle that `build.rs` wrote: empty when it could not be built.
