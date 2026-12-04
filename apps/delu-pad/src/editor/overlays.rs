@@ -809,41 +809,40 @@ impl Editor {
                 }
                 _ => tile.child(row.tile),
             };
-            let row_el = 
-                div()
-                    .id(("slash", n))
-                    .flex_none()
-                    .h(px(row_h))
-                    .px(px(if touch { 10. } else { 8. }))
-                    .gap(px(if touch { 11. } else { 10. }))
-                    .flex()
-                    .items_center()
-                    .rounded(px(if touch { 8. } else { 6. }))
-                    .when(n == selected, |d| d.bg(ink(Token::Paper3)))
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(if touch { tile_w } else { 26. }))
-                            .child(tile),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(label_px))
-                            .font_weight(FontWeight(400.))
-                            .text_color(ink(Token::Ink))
-                            .child(row.label),
-                    )
-                    .child(
-                        div()
-                            .font_family(crate::theme::MONO_FONT)
-                            .font_weight(FontWeight(400.))
-                            .text_size(px(md_px))
-                            .text_color(ink(Token::Ink3))
-                            .child(row.md),
-                    )
-                    .on_mouse_move(hover_sel(n))
-                    .on_mouse_down(MouseButton::Left, run(kind));
+            let row_el = div()
+                .id(("slash", n))
+                .flex_none()
+                .h(px(row_h))
+                .px(px(if touch { 10. } else { 8. }))
+                .gap(px(if touch { 11. } else { 10. }))
+                .flex()
+                .items_center()
+                .rounded(px(if touch { 8. } else { 6. }))
+                .when(n == selected, |d| d.bg(ink(Token::Paper3)))
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(if touch { tile_w } else { 26. }))
+                        .child(tile),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(label_px))
+                        .font_weight(FontWeight(400.))
+                        .text_color(ink(Token::Ink))
+                        .child(row.label),
+                )
+                .child(
+                    div()
+                        .font_family(crate::theme::MONO_FONT)
+                        .font_weight(FontWeight(400.))
+                        .text_size(px(md_px))
+                        .text_color(ink(Token::Ink3))
+                        .child(row.md),
+                )
+                .on_mouse_move(hover_sel(n))
+                .on_mouse_down(MouseButton::Left, run(kind));
             // the rows fade in 4 px down, 30 ms apart, once per opening; typing only replaces them
             // (design/motion.md, "Palette and search", "Slash menu and menus")
             let arriving = crate::design::motion::arrive(("slash-row-arrive", n), row_el)
@@ -853,7 +852,11 @@ impl Editor {
                 } else {
                     std::time::Duration::ZERO
                 });
-            list = list.child(if fresh { arriving.staggered(n) } else { arriving });
+            list = list.child(if fresh {
+                arriving.staggered(n)
+            } else {
+                arriving
+            });
         }
         if results.is_empty() {
             list = list.child(
@@ -907,7 +910,14 @@ impl Editor {
         // it drops 4 px away from its anchor as it fades in, once per opening
         let above = !phone && beside.is_none() && vh - f32::from(anchor_bottom.y) < 240.;
         let menu = crate::design::motion::arrive("slash-menu-arrive", menu)
-            .from(0., if above { crate::design::motion::SHIFT_S } else { -crate::design::motion::SHIFT_S })
+            .from(
+                0.,
+                if above {
+                    crate::design::motion::SHIFT_S
+                } else {
+                    -crate::design::motion::SHIFT_S
+                },
+            )
             .over(crate::design::motion::SHORT);
         let el = div().relative().child(menu);
         out.push(if phone {
