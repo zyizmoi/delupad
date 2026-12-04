@@ -50,7 +50,7 @@ Open http://127.0.0.1:8099. Dagu warns that no `auth.mode` is set and falls back
 
 ## What ci.yaml runs
 
-`depends` sets the order. Steps with no dependency between them run in parallel.
+`depends` sets the order. Steps with no dependency between them run in parallel, at most `max_active_steps` (3) at once, each cargo with `CARGO_BUILD_JOBS=3`: see [the build budget](../docs/development/build-budget.md).
 
 | Step | Runs |
 | --- | --- |

@@ -12,6 +12,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
+# shellcheck source=cargo-cache.sh
+. "$(dirname "$0")/cargo-cache.sh"
 
 [ "$(uname -s)" = "Darwin" ] || { echo "test-dev-keys.sh: macOS only (it uses the login keychain); skipped"; exit 0; }
 

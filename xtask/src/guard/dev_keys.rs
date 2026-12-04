@@ -9,7 +9,9 @@
 //!    dev-key strings and none of the dev-proxy strings.
 //! 4. With `--web`: the app's wasm built as the release web build is (web profile, no dev-proxy
 //!    feature) contains none of them, and the same wasm built with dev-proxy (the FAST build)
-//!    contains them. Slow: two wasm builds of the app.
+//!    contains them. Slow: two wasm builds of the app, unless `--web-built` says they exist already (the CI
+//!    builds them in app-web and web-release: target/wasm32-unknown-unknown/{release,web}/delu-pad.wasm) and
+//!    only the scan runs.
 //! 5. `--no-build` skips steps 1 and 2 and only scans the files given (the release DAGs run it on the
 //!    packaged artifacts: dist/delu-web, the APK, the .app binary). `--debug-api` also fails on the web
 //!    page's `window.__delu` debug API (audit F3: it is still in the web build, so no DAG passes this yet).
@@ -37,6 +39,8 @@ pub fn run(args: &[String]) -> Result<()> {
     let web = args.iter().any(|a| a == "--web");
     let no_build = args.iter().any(|a| a == "--no-build");
     let debug_api = args.iter().any(|a| a == "--debug-api");
+    // The CI already built both wasm files (app-web: release profile with dev-proxy; web-release: the web profile).
+    let web_built = args.iter().any(|a| a == "--web-built");
     let mut report = Report::new("guard no-dev-keys");
     let meta = util::output(cargo().args(["metadata", "--format-version", "1", "--no-deps"]))?;
     let meta: serde_json::Value = serde_json::from_str(&meta)?;
@@ -90,21 +94,23 @@ pub fn run(args: &[String]) -> Result<()> {
     }
     if web {
         println!("== web: release profile with dev-proxy (the entries must be there)");
-        util::run(cargo().args([
-            "build",
-            "-q",
-            "--locked",
-            "--profile",
-            "release",
-            "--target",
-            "wasm32-unknown-unknown",
-            "-p",
-            "delu-pad",
-            "--bin",
-            "delu-pad",
-            "--features",
-            "dev-proxy",
-        ]))?;
+        if !web_built {
+            util::run(cargo().args([
+                "build",
+                "-q",
+                "--locked",
+                "--profile",
+                "release",
+                "--target",
+                "wasm32-unknown-unknown",
+                "-p",
+                "delu-pad",
+                "--bin",
+                "delu-pad",
+                "--features",
+                "dev-proxy",
+            ]))?;
+        }
         let fast = target.join("wasm32-unknown-unknown/release/delu-pad.wasm");
         for n in PROXY_NEEDLES {
             if !has(&fast, n)? {
@@ -116,19 +122,21 @@ pub fn run(args: &[String]) -> Result<()> {
         println!(
             "== web: the release web profile, as scripts/web-build.sh builds it (the entries must be gone)"
         );
-        util::run(cargo().args([
-            "build",
-            "-q",
-            "--locked",
-            "--profile",
-            "web",
-            "--target",
-            "wasm32-unknown-unknown",
-            "-p",
-            "delu-pad",
-            "--bin",
-            "delu-pad",
-        ]))?;
+        if !web_built {
+            util::run(cargo().args([
+                "build",
+                "-q",
+                "--locked",
+                "--profile",
+                "web",
+                "--target",
+                "wasm32-unknown-unknown",
+                "-p",
+                "delu-pad",
+                "--bin",
+                "delu-pad",
+            ]))?;
+        }
         let rel_wasm = target.join("wasm32-unknown-unknown/web/delu-pad.wasm");
         for n in NEEDLES.iter().chain(LINUX_NEEDLES).chain(PROXY_NEEDLES) {
             if has(&rel_wasm, n)? {

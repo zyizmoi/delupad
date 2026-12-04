@@ -633,6 +633,62 @@ fn back_is_never_greyed_on_a_full_page(cx: &mut TestAppContext) {
     });
 }
 
+/// What the regions render on a caret blink and on a Workspace notify (perf-shell-plan.md, batch 2).
+/// The counters exist in builds with the `devtools` feature only: `cargo test -p delu-pad --bin
+/// delu-pad --features devtools regions_follow`.
+#[cfg(feature = "devtools")]
+mod region_counts {
+    use super::*;
+
+    fn count(map: &std::collections::BTreeMap<&'static str, u64>, name: &str) -> u64 {
+        map.iter()
+            .filter(|(k, _)| k.rsplit("::").next() == Some(name))
+            .map(|(_, v)| *v)
+            .sum()
+    }
+
+    #[gpui::test]
+    fn regions_follow_the_workspace_and_not_the_editor(cx: &mut TestAppContext) {
+        let (ws, cx) = open_with_note(cx);
+        draw(cx, &ws, (1360., 900.));
+        // the note's arrival fade is over, and so is the first-draw settling
+        // (it runs on the real clock: `motion::since`)
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        draw(cx, &ws, (1360., 900.));
+        draw(cx, &ws, (1360., 900.));
+        let ed = ws
+            .read_with(cx, |w, _| w.editor.clone())
+            .expect("a note is open");
+
+        // a caret blink notifies the editor: it renders, the regions replay
+        let before = gpui::render_counts::snapshot();
+        ed.update(cx, |e, cx| {
+            e.caret_visible = !e.caret_visible;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let d = gpui::render_counts::snapshot().since(&before);
+        assert!(count(&d.renders, "Editor") >= 1, "{d:?}");
+        for region in ["Sidebar", "TopBar", "StatusBar"] {
+            assert_eq!(count(&d.renders, region), 0, "{region} on a blink: {d:?}");
+        }
+
+        // the Workspace's own notify (a hover, a click) renders them again
+        let before = gpui::render_counts::snapshot();
+        ws.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let d = gpui::render_counts::snapshot().since(&before);
+        for region in ["Sidebar", "TopBar", "StatusBar"] {
+            assert_eq!(
+                count(&d.renders, region),
+                1,
+                "{region} on a Workspace notify: {d:?}"
+            );
+        }
+        assert_eq!(count(&d.renders, "Editor"), 0, "{d:?}");
+    }
+}
+
 /// The editor's text as Markdown, as the reader's mirror gets it.
 fn note_markdown(w: &Workspace, cx: &gpui::App) -> String {
     w.reader_note(cx).expect("a note is open").1
