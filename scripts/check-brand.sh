@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Fails when an old brand asset or the old "d" tile comes back (CI step "brand"; see design/logo/INVENTORY.md).
+#  1. No tracked file under the asset folders has the hash of a retired icon: the Quiet and placeholder
+#     icons, the Quiet hamster installer image, and the pre-dog-ear Delu icons.
+#  2. The retired brand art paths do not exist.
+#  3. The "d" letter tile is not drawn in the app shell, the mockups or docs/brief.html.
+#  4. The files every platform needs are present.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+fail=0
+bad() { echo "brand check: $*" >&2; fail=1; }
+
+# sha256  path-it-had (retired assets)
+denied="$(cat <<'HASHES'
+3f32dbe31f9763727cbc38d47f54be6fd270d31214427872aa554e4baf83554e  app/assets/branding/app-icon.png
+7e36a518289912ae6ff81ff80d0071961e246b6be882b48f2b3734bfe63ed24d  app/assets/branding/app-icon.ico
+be8954b92a2a2af00f7cbc90e8136c4b4a3ed9b050c3d91cbe441c97433c3138  app/web/icons/icon-512.png
+7e2f665c11cbb33ba8389847d6ba4d7340ccc45268a812fdb72071bf4f002229  app/web/icons/icon-192.png
+d9dc59309ba704c5195885b73967582f1fa6f486ddbb14e37321381679eabe31  app/web/icons/apple-touch-icon.png
+452880d3f92a13e6fde73f344efc40024d6310a5ec4e3899bf4ce89c415e78ae  app/web/icons/icon-maskable-512.png
+7e2f665c11cbb33ba8389847d6ba4d7340ccc45268a812fdb72071bf4f002229  app/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+64dd67d9f4b92f8e7fffa22316fea51013a338c262466cbb5c26bf57c09d9eee  app/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png
+6e630173ec84f1a6a5a15a110a554cbc0c85db1e2bfcaca5a44005240c5bc359  app/packaging/windows/wizard-logo.bmp
+HASHES
+)"
+files=$(git ls-files --cached --others --exclude-standard app/assets app/web app/android/app/src/main/res app/packaging design/*.png design/mobile design/ideas | grep -E '\.(png|ico|bmp|icns|tiff|webp)$' || true)
+if [ -n "$files" ]; then
+  sums=$(printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 shasum -a 256)
+  while read -r sum name; do
+    [ -n "$sum" ] || continue
+    if grep -q "^$sum  " <<<"$sums"; then
+      bad "a retired brand asset is back: $(grep "^$sum  " <<<"$sums" | cut -d' ' -f3-) (was $name)"
+    fi
+  done <<<"$denied"
+fi
+
+for p in app/assets/branding/hamster-source.png app/assets/branding/quiet-q app/web/icon.png; do
+  [ ! -e "$p" ] || bad "retired brand art exists: $p"
+done
+
+if grep -nF '.child("d")' app/src/delu_shell.rs > /dev/null; then bad 'app/src/delu_shell.rs draws the "d" tile again'; fi
+if grep -nE '<span class="logo">d</span>' design/mockup.html design/mockup-mobile.html design/mockup-ideas.build.mjs design/mockup-ideas.html docs/brief.html > /dev/null; then
+  bad 'a mockup draws the "d" tile again'
+fi
+if ! grep -q 'delu-pad-symbol-small.svg' app/src/delu_shell.rs; then bad "the sidebar tile no longer uses the logo symbol"; fi
+
+for f in app/assets/branding/app-icon.png app/assets/branding/app-icon.ico app/assets/branding/app-icon-dev.png \
+  app/assets/branding/delu-pad-symbol-small.svg app/packaging/windows/wizard-logo.bmp \
+  app/web/icons/favicon.svg app/web/icons/favicon.ico app/web/icons/favicon-16.png app/web/icons/favicon-32.png \
+  app/web/icons/apple-touch-icon.png app/web/icons/icon-192.png app/web/icons/icon-512.png app/web/icons/icon-maskable-512.png \
+  app/web/icons/mask-icon.svg app/web/icons/og-image.png app/android/app/src/main/res/drawable/ic_launcher_monochrome.xml \
+  app/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png; do
+  [ -f "$f" ] || bad "missing $f (run scripts/brand-assets.sh)"
+done
+grep -q 'favicon.svg' app/web/index.html || bad "app/web/index.html does not link the SVG favicon"
+grep -q 'monochrome' app/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml || bad "the Android adaptive icon has no monochrome layer"
+
+[ $fail = 0 ] && echo "brand check passed"
+exit $fail
