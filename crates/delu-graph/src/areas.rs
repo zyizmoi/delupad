@@ -30,6 +30,8 @@ pub struct AreaConfig {
     pub label_chars: usize,
     /// When at least this share of an area's notes sit in one folder, the folder's name is the area's name.
     pub folder_share: f32,
+    /// Weight of two notes sharing a folder: a library that keeps its notes in folders gets areas that follow them.
+    pub folder_weight: f64,
 }
 
 impl Default for AreaConfig {
@@ -44,7 +46,8 @@ impl Default for AreaConfig {
             keywords: 3,
             label_notes: 20,
             label_chars: 1_000,
-            folder_share: 0.6,
+            folder_share: 0.4,
+            folder_weight: 0.3,
         }
     }
 }
@@ -102,10 +105,10 @@ fn cohesion(e: &crate::Edge) -> f64 {
     }
 }
 
-/// The folder most of an area's notes sit in (the last part of their directory), when at least `share` of them
-/// agree on one. A note at the top of the library has no folder. Such a name is the author's own word for the
-/// area, so it beats the title of the most central note.
-fn folder_name(keys: impl Iterator<Item = String>, share: f32) -> Option<String> {
+/// The folders an area's notes sit in (the last part of their directory), most notes first, ties by name: only
+/// those holding at least `share` of the notes. A note at the top of the library has no folder. Such a name is the
+/// author's own word for the area, so it beats the title of the most central note.
+fn folder_candidates(keys: impl Iterator<Item = String>, share: f32) -> Vec<String> {
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut total = 0_usize;
     for k in keys {
@@ -119,12 +122,16 @@ fn folder_name(keys: impl Iterator<Item = String>, share: f32) -> Option<String>
             *counts.entry(last.to_owned()).or_insert(0) += 1;
         }
     }
-    let (name, n) = counts
-        .into_iter()
-        .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))?;
+    let mut ranked: Vec<(String, usize)> = counts.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     #[allow(clippy::cast_precision_loss)]
     // Reason: counts of notes are far below 2^23.
-    (n as f32 >= share * total as f32).then_some(name)
+    let floor = share * total as f32;
+    ranked
+        .into_iter()
+        .filter(|(_, n)| *n as f32 >= floor)
+        .map(|(name, _)| name)
+        .collect()
 }
 
 /// Groups the notes of `data` into areas with Leiden.
@@ -197,6 +204,33 @@ pub fn detect_areas(data: &GraphData, texts: &dyn NoteTexts, cfg: &AreaConfig) -
         for (i, a) in members.iter().enumerate() {
             for b in members.iter().skip(i + 1).take(reach) {
                 weighted.push((*a, *b, cfg.tag_weight));
+            }
+        }
+    }
+    // notes kept in one folder lean together, as tagged notes do
+    let mut by_folder: BTreeMap<&str, Vec<u32>> = BTreeMap::new();
+    for (i, n) in notes.iter().enumerate() {
+        if let Some(note) = data.note(*n)
+            && let Some((dir, _)) = note.key.as_str().rsplit_once('/')
+            && !dir.split('/').any(|d| d.starts_with('.'))
+        {
+            by_folder
+                .entry(dir)
+                .or_default()
+                .push(u32::try_from(i).unwrap_or(u32::MAX));
+        }
+    }
+    if cfg.folder_weight > 0.0 {
+        for members in by_folder.values().filter(|m| m.len() >= 2) {
+            let reach = if members.len() <= 30 {
+                members.len()
+            } else {
+                4
+            };
+            for (i, a) in members.iter().enumerate() {
+                for b in members.iter().skip(i + 1).take(reach) {
+                    weighted.push((*a, *b, cfg.folder_weight));
+                }
             }
         }
     }
@@ -332,8 +366,10 @@ pub fn detect_areas(data: &GraphData, texts: &dyn NoteTexts, cfg: &AreaConfig) -
             .iter()
             .filter_map(|m| data.note(*m))
             .map(|n| n.key.as_str().to_owned());
-        if let Some(f) = folder_name(keys, cfg.folder_share)
-            && taken.insert(f.to_lowercase())
+        // the best folder not yet given to a bigger area
+        if let Some(f) = folder_candidates(keys, cfg.folder_share)
+            .into_iter()
+            .find(|f| taken.insert(f.to_lowercase()))
         {
             let lower = f.to_lowercase();
             a.keywords
@@ -363,7 +399,7 @@ pub fn detect_areas(data: &GraphData, texts: &dyn NoteTexts, cfg: &AreaConfig) -
 
 #[cfg(test)]
 mod folder_tests {
-    use super::folder_name;
+    use super::folder_candidates;
 
     #[test]
     fn the_shared_folder_names_an_area() {
@@ -374,10 +410,21 @@ mod folder_tests {
                 .into_iter()
         };
         assert_eq!(
-            folder_name(k(&["Essays/a.md", "Essays/b.md", "x.md"]), 0.6).as_deref(),
-            Some("Essays")
+            folder_candidates(k(&["Essays/a.md", "Essays/b.md", "x.md"]), 0.6),
+            ["Essays"]
         );
-        assert_eq!(folder_name(k(&["A/a.md", "B/b.md", "C/c.md"]), 0.6), None);
-        assert_eq!(folder_name(k(&["a.md", "b.md"]), 0.6), None);
+        // the plurality names it when most notes sit elsewhere, the runner-up when the first is taken
+        assert_eq!(
+            folder_candidates(k(&["A/a.md", "A/b.md", "B/c.md", "B/d.md", "C/e.md"]), 0.4),
+            ["A", "B"]
+        );
+        assert_eq!(
+            folder_candidates(k(&["A/a.md", "B/b.md", "C/c.md"]), 0.6),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            folder_candidates(k(&["a.md", "b.md"]), 0.6),
+            Vec::<String>::new()
+        );
     }
 }
