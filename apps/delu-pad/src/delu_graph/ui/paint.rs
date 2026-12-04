@@ -168,6 +168,35 @@ pub(crate) fn line_path(
     b.build().ok()
 }
 
+/// The arrowheads of `edges` as one fill path (one tessellation and one paint call, not one per line).
+fn arrows_path(edges: &[&DrawEdge], o: Point<Pixels>) -> Option<Path> {
+    let mut b = PathBuilder::fill();
+    let mut any = false;
+    for e in edges.iter().filter(|e| e.arrow) {
+        any |= add_arrow(&mut b, o, e);
+    }
+    if any { b.build().ok() } else { None }
+}
+
+/// Adds one arrowhead to `b`; false when the line is too short for one.
+fn add_arrow(b: &mut PathBuilder, o: Point<Pixels>, e: &DrawEdge) -> bool {
+    let (dx, dy) = (e.b[0] - e.a[0], e.b[1] - e.a[1]);
+    let l = (dx * dx + dy * dy).sqrt();
+    if l < 14. {
+        return false;
+    }
+    let (ux, uy) = (dx / l, dy / l);
+    // Stop at the note's edge, not its centre.
+    let tip = [e.b[0] - ux * 7., e.b[1] - uy * 7.];
+    let base = [tip[0] - ux * 5., tip[1] - uy * 5.];
+    let (px_, py_) = (-uy * 2.6, ux * 2.6);
+    b.move_to(pt(tip, o));
+    b.line_to(pt([base[0] + px_, base[1] + py_], o));
+    b.line_to(pt([base[0] - px_, base[1] - py_], o));
+    b.close();
+    true
+}
+
 fn arrow(window: &mut Window, o: Point<Pixels>, e: &DrawEdge, color: Hsla) {
     let (dx, dy) = (e.b[0] - e.a[0], e.b[1] - e.a[1]);
     let l = (dx * dx + dy * dy).sqrt();
@@ -349,8 +378,14 @@ pub(crate) fn paint_frame_cached(
         for p in paths {
             window.paint_path(p, st.color);
         }
-        for e in es.iter().filter(|e| e.arrow && e.vis) {
-            arrow(window, o, e, st.color);
+        // the arrowheads of the group are one path too, kept and moved like the lines (an edge past the canvas but inside
+        // the margin has its head already, for when a pan brings it in)
+        if es.iter().any(|e| e.arrow) {
+            let akey = (k.0, k.1, k.2, k.3, u32::MAX);
+            let heads = cache.get(akey, view, || arrows_path(es, o).into_iter().collect());
+            for p in heads {
+                window.paint_path(p, st.color);
+            }
         }
     }
     cache.sweep();
