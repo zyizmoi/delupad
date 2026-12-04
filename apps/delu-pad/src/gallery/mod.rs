@@ -9,6 +9,8 @@
 //! never opens, reads or sets up a library.
 
 mod pages;
+#[cfg(test)]
+mod render_tests;
 
 use crate::design::{Button, ButtonSize, Segment, Segmented, Toast, ToastTone, color, icon};
 use crate::input::{TextField, TextFieldEvent};

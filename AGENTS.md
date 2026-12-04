@@ -2,7 +2,7 @@
 
 Read [CONSTITUTION.md](CONSTITUTION.md) first: memory footprint, power consumption, token efficiency and latency are core values, and every change must respect them.
 
-Read `docs/spec/BRIEF.md` first. It is the spec. `design/design-notes.md` holds the visual tokens. On visual details the design wins over the code: `design/mockup*.html`, `design/design-notes.md` and `DESIGN.md` are the reference, and a mismatch in the code is a bug in the code. Rules for the GPUI app are in `apps/delu-pad/AGENTS.md`.
+Read `docs/spec/BRIEF.md` first. It is the spec. `design/design-notes.md` holds the visual tokens. On visual details the design wins over the code: `design/mockup*.html`, `design/design-notes.md` and `DESIGN.md` are the reference, and a mismatch in the code is a bug in the code. Rules for the GPUI app are in `apps/delu-pad/AGENTS.md`. Dev-server ports (reserved and agent ranges, clash handling): `docs/development/ports.md`.
 
 ## Layout
 One Cargo workspace, one `Cargo.lock`, one `rust-toolchain.toml` (1.100.1).

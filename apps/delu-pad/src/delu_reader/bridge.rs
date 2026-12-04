@@ -262,6 +262,19 @@ impl Bridge {
             .ok_or(BridgeError::NotReady)??)
     }
 
+    /// Shows one card of a reply that is still arriving. Returns how many notes it made (0 when
+    /// the card did not pass the checks: it is dropped without a word).
+    pub(crate) fn finish_card(
+        &mut self,
+        run: &PendingRun,
+        card: &str,
+    ) -> Result<usize, BridgeError> {
+        let now = now_ms();
+        let made = drive(self.session.finish_card(&mut self.ws, run, card, now))
+            .ok_or(BridgeError::NotReady)??;
+        Ok(made.len())
+    }
+
     /// The note's current annotations.
     pub(crate) fn annotations(&self, path: &str) -> Vec<Annotation> {
         Self::path(path)

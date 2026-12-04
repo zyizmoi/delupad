@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "655e66dd0d7892e2977c45b51b42c0f46e9c7f9b6db64791341c1815b6dcbf8d",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"hard-pair-1\",\"body\":\"One note has you booking the flight to Berlin for the March conference; this one has you booking the train. Which is the actual plan, and is the other booking a leftover?\",\"confidence\":\"low\",\"fallacy_name\":\"\",\"kind\":\"contradiction\",\"question_for_author\":\"\",\"quote\":\"I booked the train to Berlin for the March conference.\",\"severity\":\"moderate\",\"sources\":[{\"block_id\":\"e1\",\"note_id\":\"earlier-hard-pair-1\",\"quote\":\"The conference is in Berlin in March, and I booked the flight.\"}],\"title\":\"Train here, flight in other note\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1184,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 532,
+    "reasoning": 377,
+    "reported_cost": null
+  }
+}
