@@ -7,6 +7,9 @@
 //! - [`KeyringSecretStore`]: a [`SecretStore`](delu_ports::SecretStore) over the OS keychain.
 //!   [`EncryptedFileStore`] is the passphrase-encrypted fallback for machines with no keychain, and
 //!   [`NativeSecretStore`] picks between them.
+//! - [`VaultWatcher`] and [`apply`]: watch the folder (`notify`, debounced) and feed edits made
+//!   by other programs to a `delu_core::Workspace`, which re-anchors annotations.
+//! - [`lazy_static_model`]: loads the local embedding model from a folder on first use.
 //!
 //! The crate is native only. On `wasm32` it compiles to an empty library, so the workspace
 //! still builds for the web.
@@ -37,6 +40,7 @@
 mod atomic;
 pub mod chatgpt_auth;
 mod clock;
+mod embed;
 mod error;
 mod file_secrets;
 mod fs_vault;
@@ -46,8 +50,10 @@ mod loopback;
 mod resolve;
 mod secrets;
 mod walk;
+mod watch;
 
 pub use clock::SystemClock;
+pub use embed::{VOCAB_FILE, WEIGHTS_FILE, lazy_static_model, load_static_model};
 pub use error::Error;
 pub use file_secrets::{EncryptedFileStore, KdfParams};
 pub use fs_vault::FsVault;
@@ -55,3 +61,4 @@ pub use ids::UlidGen;
 pub use keychain::KeyringSecretStore;
 pub use loopback::{LoopbackRedirect, parse_redirect_request};
 pub use secrets::{FileFallback, NativeSecretStore, SecretBackend};
+pub use watch::{Change, ChangeKind, VaultWatcher, WatchBatch, apply};

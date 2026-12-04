@@ -1,0 +1,24 @@
+[package]
+name = "delu-git"
+description = "Built-in git sync for Delu Pad: commit on idle, pull with Delu's merge rules, push (native only)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+# Build OpenSSL from source (Linux and Windows CI images without the OpenSSL headers).
+vendored-openssl = ["git2/vendored-openssl"]
+
+# Native only: on wasm32 this crate compiles to an empty library (browsers cannot reach git hosts).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+delu-ports = { path = "../delu-ports" }
+delu-sync = { path = "../delu-sync" }
+git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2", "https", "ssh"] }
+thiserror.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+delu-annot = { path = "../delu-annot" }
+delu-ports = { path = "../delu-ports", features = ["testing"] }
+futures = { workspace = true, features = ["executor"] }
+tempfile.workspace = true
