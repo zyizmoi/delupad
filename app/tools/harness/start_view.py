@@ -14,7 +14,7 @@ import sys
 import tempfile
 
 here = Path(__file__).resolve().parent
-work = Path(tempfile.mkdtemp(prefix="quiet-start-view-"))
+work = Path(tempfile.mkdtemp(prefix="delu-start-view-"))
 source = work / "source"
 (source / "docs").mkdir(parents=True)
 

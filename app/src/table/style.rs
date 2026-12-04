@@ -1,7 +1,7 @@
 //! 数据库's look: the table-only parts of the design system (grid sizes, option colours, the
 //! selection's marks) and short forwards to its components (`crate::design`), under the names the
 //! table's code uses. Grid sizes the design system has no counterpart for (toolbar, record panel) stay
-//! 飞书 多维表格's (docs/design/feishu-research/REPORT.md).
+//! 飞书 多维表格's (the retired design notes).
 
 pub use crate::design::icon;
 use crate::design::{Button, ButtonSize, Checkbox, Field, FieldSize, Label, MenuItem, MenuLabel, MenuSeparator, Segment, Segmented, Switch, Badge, chip, color, geo, shadow};
@@ -28,7 +28,7 @@ impl Theme {
     /// The ground the table is drawn on: the note's page. Menus and popups are `popover`.
     pub fn bg_body() -> Hsla { crate::theme::Theme::bg_body() }
     pub fn primary() -> Hsla { color::primary() }
-    /// A quiet fill for a picked or grouped thing (`muted`).
+    /// A calm fill for a picked or grouped thing (`muted`).
     pub fn primary_fill_1() -> Hsla { color::muted() }
     /// Links stay the app's blue: a URL in a cell reads as a link.
     pub fn link() -> Hsla { crate::theme::Theme::link() }
@@ -188,7 +188,7 @@ pub fn menu_item(id: impl Into<ElementId>, glyph: &str, label: impl Into<SharedS
 
 pub fn primary_btn(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button { Button::primary(id).label(label) }
 pub fn plain_btn(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button { Button::outline(id).label(label) }
-/// A quiet button: glyph and text, toolbar height.
+/// A calm button: glyph and text, toolbar height.
 pub fn ghost_btn(id: impl Into<ElementId>, glyph: &str, label: impl Into<SharedString>) -> Button { Button::ghost(id).icon(glyph.to_string()).label(label) }
 
 /// A toolbar tool (字段配置, 筛选…): its glyph; in use, its count beside it on `muted`.

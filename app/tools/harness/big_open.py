@@ -23,7 +23,7 @@ import time
 
 here = Path(__file__).resolve().parent
 cases = (os.environ.get("BIG_OPEN_CASES") or "type,switch,window,external,quit").split(",")
-root = Path(tempfile.mkdtemp(prefix="quiet-big-open-"))
+root = Path(tempfile.mkdtemp(prefix="delu-big-open-"))
 
 R = random.Random(40)
 WORDS = "alpha beta gamma delta river garden window paper table answer light water morning evening".split()
@@ -35,8 +35,8 @@ SMALL = "# Small\n\nThe small page.\n"
 def library():
     lib = root / "source"
     if not lib.exists():
-        (lib / ".quiet").mkdir(parents=True)
-        (lib / ".quiet" / "preferences.json").write_text('{"english": true, "auto_update": false, "quick_hotkey": false}')
+        (lib / ".delu/library").mkdir(parents=True)
+        (lib / ".delu/library" / "preferences.json").write_text('{"english": true, "auto_update": false, "quick_hotkey": false}')
         (lib / "Big.md").write_text(BIG)
         (lib / "Small.md").write_text(SMALL)
     return lib

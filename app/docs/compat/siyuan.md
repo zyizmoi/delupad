@@ -1,6 +1,6 @@
 # 思源笔记
 
-> 初稿（2026-12-02）。导入是单向的：读思源数据，写成 Quiet 的 DocxXML 文档，不写回 `.sy`。原数据不动。
+> 初稿（2026-12-02）。导入是单向的：读思源数据，写成 Delu Pad 的 DocxXML 文档，不写回 `.sy`。原数据不动。
 
 ## 输入
 
@@ -28,12 +28,12 @@
 | 音视频、附件 | 导入转换 | 附件卡片，文件复制到 `.assets/files/` | `:791` | `images_and_attachments_are_copied` |
 | 图片（宽度、对齐、标题） | 导入转换（无损） | 复制到 `.assets` | `:872` | 同上 |
 | 块引用 `((id))` → 文档 / 标题 | 导入转换 | 文档提及 / `doc#标题` 链接 | `:920`、`:985` | `references_to_documents_headings_and_blocks` |
-| 块引用 → 普通块 | 降级 | 链到所在文档（Quiet 暂无块级链接），记入报告 | 同上 | 同上 |
+| 块引用 → 普通块 | 降级 | 链到所在文档（Delu Pad 暂无块级链接），记入报告 | 同上 | 同上 |
 | 嵌入块 `{{…}}` 按 ID | 降级 | 静态复制（最多 3 层） | `:808` | `embeds_copy_their_blocks_or_keep_their_query` |
 | 嵌入块按 SQL 查询 | 降级 | 说明行 + SQL 代码块 | `:808` | 同上 |
 | 标签 `#x#` | 降级 | 文字 `#x`（与 Obsidian 一样无标签功能） | `:914` | `inline_marks` |
 | 行内标记：粗斜下划删、代码、行内公式 | 导入转换（无损） | — | `:895-925` | `inline_marks` |
-| 高亮 `mark`、文字/背景颜色、块颜色 | 导入转换 | 映射到 Quiet 调色板 | `:350`、`:599`、`:906` | `colors_map_to_the_palette` |
+| 高亮 `mark`、文字/背景颜色、块颜色 | 导入转换 | 映射到 Delu Pad 调色板 | `:350`、`:599`、`:906` | `colors_map_to_the_palette` |
 | kbd、上下标、其他行内 HTML、自定义表情、PDF 标注引用 | 降级 | 行内代码或文字 | `:895-925` | `inline_marks` |
 | 行内备注 memo | 降级 | 文字后加灰色「（备注）」 | — | `inline_marks` |
 | 属性视图数据库（`storage/av/*.json`） | 降级 | **静态表格**（当前视图的可见列和行序，单元格转文字），不是数据表 | `av.rs:49`、`:89`；`mod.rs:840` | `databases_become_static_tables`、`av::tests::a_database_reads_as_its_view_shows_it` |
@@ -50,9 +50,9 @@
 ## 主要缺口
 
 1. 数据库导成静态表 → 应导成数据表（`Databases` trait 已留好替换口，`av.rs:23`），等数据表格式定稿。
-2. 块引用到普通块只能链到文档 → 需要 Quiet 的块级链接（`block_ref.rs` 现状待核）。
+2. 块引用到普通块只能链到文档 → 需要 Delu Pad 的块级链接（`block_ref.rs` 现状待核）。
 3. 嵌入块是静态复制 → 有块级嵌入后改为活引用。
-4. 标签 → 等 Quiet 有标签。
+4. 标签 → 等 Delu Pad 有标签。
 5. 闪卡、模板不导入（产品上是否需要待定）。
 
 ## 反馈

@@ -1,5 +1,5 @@
 //! 文档信息's counts (文档统计): 字数 and 字符数 as Feishu counts them, over a
-//! document's title and text. The app's dialog and `quiet info` both count here.
+//! document's title and text. The app's dialog and `delu info` both count here.
 
 use crate::model::Document;
 

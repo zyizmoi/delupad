@@ -1,7 +1,7 @@
 //! On-disk library (FORMAT 5): the folders on disk are the library's folders
 //! and each document is a file named after its title (`工作/周报.xml`,
 //! `随手记.md`). What the files cannot say (pinned, order …) is kept per
-//! device in `.quiet/meta/` (`meta.rs`; `.quiet/index.json` in FORMAT 4), a
+//! device in `.delu/library/meta/` (`meta.rs`; `.delu/library/index.json` in FORMAT 4), a
 //! cache that can be lost; state that
 //! belongs to this computer only (recently opened, window sizes, 本机文件)
 //! is kept outside the library.
@@ -77,7 +77,7 @@ pub struct Meta {
     /// 隐藏引用列表 (the "…" menu's 显示引用列表 switch off).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub refs_hidden: bool,
-    /// A folder emptied here (what was in it moved or deleted in Quiet): shown
+    /// A folder emptied here (what was in it moved or deleted in Delu Pad): shown
     /// while empty, as one made here is, and as the Finder shows it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub kept: bool,
@@ -249,7 +249,7 @@ pub struct FolderLook {
     pub doc_size: Option<String>,
 }
 
-/// Window-level UI state: `.quiet/settings.json`, except the window sizes,
+/// Window-level UI state: `.delu/library/settings.json`, except the window sizes,
 /// which belong to this computer.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Settings {
@@ -308,7 +308,7 @@ impl Settings {
     pub fn set_trash_days(&mut self, n: u64) { self.trash_days = (n.clamp(1, TRASH_DAYS) != TRASH_DAYS).then_some(n.clamp(1, TRASH_DAYS) as u32); }
 }
 
-/// A document in the 回收站, as kept in `.quiet/trash/index.json`.
+/// A document in the 回收站, as kept in `.delu/library/trash/index.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Trashed {
     pub meta: Meta,
@@ -376,7 +376,7 @@ pub struct Store {
     /// Each listed page's and folder's file as `list` last found it or this library last wrote
     /// it, by id (`file_ids`): a file renamed or moved outside this library (in the Finder, or
     /// through a top-level folder nested in or holding this one) is known by it where it turns
-    /// up, and keeps its id. Kept in `.quiet/local/<device>/files.json`, so also after a restart.
+    /// up, and keeps its id. Kept in `.delu/library/local/<device>/files.json`, so also after a restart.
     inodes: BTreeMap<String, crate::file_ids::Seen>,
     /// `inodes` changed since it was written.
     inodes_due: std::cell::Cell<bool>,
@@ -384,7 +384,7 @@ pub struct Store {
     writes: std::cell::Cell<u64>,
     top_dir: PathBuf,
     /// Every document and folder by its id. Ids are handed out per library
-    /// and remembered in `.quiet/index.json`, but nothing in a file refers
+    /// and remembered in `.delu/library/index.json`, but nothing in a file refers
     /// to them: links are relative paths.
     index: HashMap<String, Meta>,
     /// Index entries for files this build does not know (a newer build's
@@ -517,12 +517,12 @@ struct CachedDoc {
     files: Vec<String>,
 }
 
-/// A document's plain links to files, and its `[[…]]` links (`quiet-wiki:`, which a move may
+/// A document's plain links to files, and its `[[…]]` links (`delu-wiki:`, which a move may
 /// have to rewrite too, #522), each once.
 fn file_links(doc: &Document) -> Vec<String> {
-    let mut out: Vec<String> = doc.links().into_iter().filter(|l| layout::file_link(l) || l.starts_with("quiet-wiki:")).collect();
+    let mut out: Vec<String> = doc.links().into_iter().filter(|l| layout::file_link(l) || l.starts_with("delu-wiki:")).collect();
     // `![[…]]` embeds name a page or file as `[[…]]` does: listed the same way.
-    out.extend(crate::markdown::wiki_embeds(&doc.blocks).into_iter().map(|raw| format!("quiet-wiki:{raw}")));
+    out.extend(crate::markdown::wiki_embeds(&doc.blocks).into_iter().map(|raw| format!("delu-wiki:{raw}")));
     out.sort();
     out.dedup();
     out
@@ -536,7 +536,7 @@ fn parsed_cache_version() -> String { format!("{}-{PARSED_CACHE}", env!("CARGO_P
 /// Beside the other things this computer keeps about `root` (named by `key`), in the cache folder.
 fn parsed_cache_path(root: &Path, key: &str) -> PathBuf {
     let tmp = crate::vfs::temp_dir();
-    let base = if cfg!(test) || root.starts_with(&tmp) { tmp.join("quiet-md-local") } else { dirs::cache_dir().unwrap_or(tmp).join("quiet-md") };
+    let base = if cfg!(test) || root.starts_with(&tmp) { tmp.join("delu-pad-local") } else { dirs::cache_dir().unwrap_or(tmp).join("delu-pad") };
     base.join("list").join(format!("{key}.json"))
 }
 
@@ -564,7 +564,7 @@ fn lock_file(path: &Path) -> Result<crate::vfs::File> {
 /// with the folder: the app (by folder key), the CLI and a lone
 /// `open_at` (by `library_key`) all take the same one. Without an id yet
 /// (before one is added, the old layout) it is `library_key`, and those
-/// formats take `.quiet/.lock` as well.
+/// formats take `.delu/library/.lock` as well.
 fn lock_path_at(root: &Path) -> PathBuf {
     let id = reread::<FormatMarker>(&root.join(INTERNAL).join("format.json")).map(|m| m.id).unwrap_or_default();
     let name = if !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') { id } else { library_key(root) };
@@ -576,10 +576,10 @@ fn lock_path_at(root: &Path) -> PathBuf {
 #[derive(Default)]
 struct Batch { lock: Option<WriteLock>, depth: u32, index: std::cell::Cell<bool>, dirs: std::cell::RefCell<Vec<PathBuf>> }
 
-/// Version of the on-disk layout, kept in `.quiet/format.json`. Bump it when
+/// Version of the on-disk layout, kept in `.delu/library/format.json`. Bump it when
 /// a change would make older builds misread the library. 4: real folders,
-/// files named by title, internal data in `.quiet/`. 5: what the files
-/// cannot say split by device, `.quiet/meta/<device id>.json` (`meta.rs`).
+/// files named by title, internal data in `.delu/library/`. 5: what the files
+/// cannot say split by device, `.delu/library/meta/<device id>.json` (`meta.rs`).
 pub const FORMAT: u32 = 6;
 
 /// Markdown pages this big are read and parsed off the main thread when opened (`Store::markdown_load`):
@@ -602,8 +602,22 @@ impl MarkdownLoad {
 
 /// `load` of a document still in iCloud.
 pub const NOT_DOWNLOADED: &str = "这篇文档还在从 iCloud 下载，请稍后再打开";
-/// The hidden folder holding the library's own data.
-pub const INTERNAL: &str = ".quiet";
+/// The hidden folder holding the library's own data. It sits inside `.delu/`, beside the
+/// vault sidecar (`.delu/format.json`, `.delu/graph`), and not in a folder of its own.
+pub const INTERNAL: &str = ".delu/library";
+/// The folder libraries made before the store moved into `.delu/` keep their data in. Read once,
+/// to move it to [`INTERNAL`] (`adopt_legacy_store_dir`); nothing else names it.
+const LEGACY_STORE_DIR: &str = ".quiet";
+
+/// Moves a library's old store folder to [`INTERNAL`] when the library has the old one and not the
+/// new one. A rename: the same files, the same `format.json`, nothing copied. Returns whether it moved.
+fn adopt_legacy_store_dir(root: &Path) -> bool {
+    let old = root.join(LEGACY_STORE_DIR);
+    let new = root.join(INTERNAL);
+    if !old.join("format.json").fs_is_file() || new.fs_exists() { return false }
+    let Some(parent) = new.parent() else { return false };
+    crate::vfs::create_dir_all(parent).is_ok() && crate::vfs::rename(&old, &new).is_ok()
+}
 /// The hidden folder holding pasted and inserted images and attachments.
 pub const ASSETS: &str = ".assets";
 
@@ -620,14 +634,14 @@ pub use across::Place;
 #[derive(Serialize, Deserialize)]
 struct FormatMarker {
     format: u32,
-    /// The library's own id, made with its `.quiet/` and synced with it: what
+    /// The library's own id, made with its `.delu/library/` and synced with it: what
     /// tells two top-level folders apart on every device (sync.md 3.6). Older builds
     /// ignore it; one written without it gets one on opening.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     id: String,
 }
 
-/// An entry of `.quiet/index.json`, keyed by the path relative to the
+/// An entry of `.delu/library/index.json`, keyed by the path relative to the
 /// library (folders end in `/`): what the files cannot say.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Attached {
@@ -704,7 +718,7 @@ struct Local {
 /// The default library's folder, in the user's Documents (`Store::default_in`).
 pub const DEFAULT_NAME: &str = "Delu Notes";
 /// What builds before 2026-11-26 named it; a library by that name stays the default.
-pub const OLD_DEFAULT_NAME: &str = "Quiet.md";
+pub const OLD_DEFAULT_NAME: &str = "Delu Pad";
 
 /// `library.json`: where the library is when it isn't the default.
 #[derive(Serialize, Deserialize)]
@@ -889,7 +903,7 @@ fn load_json<T: serde::de::DeserializeOwned + Default>(path: &std::path::Path, w
 }
 
 /// A JSON file as another copy of the app left it, if it can be read right now.
-/// The entries of `.quiet/index.json` for files of kinds this build does not know.
+/// The entries of `.delu/library/index.json` for files of kinds this build does not know.
 fn foreign_of(disk: &DiskIndex) -> DiskIndex {
     disk.iter().filter(|(k, _)| !k.ends_with('/') && !k.split('/').any(unlisted_part) && DocKind::of_name(k).is_none())
         .map(|(k, a)| (k.clone(), a.clone())).collect()
@@ -979,7 +993,7 @@ pub fn read_bounded(path: &std::path::Path, limit: u64) -> Result<Vec<u8>> {
 }
 
 /// A short stable name for a library folder, for data kept about it elsewhere:
-/// a lone `Store`'s (tests, `QUIET_MD_HOME`). A top-level folder's is its key in
+/// a lone `Store`'s (tests, `DELU_HOME`). A top-level folder's is its key in
 /// `folders.json` instead, which a rename leaves alone (`Store::open_at_as`).
 pub fn library_key(root: &Path) -> String {
     use std::hash::{Hash, Hasher};
@@ -994,11 +1008,11 @@ pub fn library_key(root: &Path) -> String {
 fn local_file_for(root: &Path, key: &str) -> PathBuf { local_base(root).join("libraries").join(format!("{key}.json")) }
 
 /// The application data folder `local_file_for` uses; `root` empty: this
-/// computer's (a scripted run with `QUIET_MD_HOME` gets a temporary one).
+/// computer's (a scripted run with `DELU_HOME` gets a temporary one).
 fn local_base(root: &Path) -> PathBuf {
     let tmp = crate::vfs::temp_dir();
-    let scripted = root.as_os_str().is_empty() && std::env::var_os("QUIET_MD_HOME").is_some();
-    if cfg!(test) || scripted || (!root.as_os_str().is_empty() && (root.starts_with(&tmp) || tmp.fs_canonicalize().is_ok_and(|t| root.starts_with(t)))) { tmp.join("quiet-md-local") }
+    let scripted = root.as_os_str().is_empty() && std::env::var_os("DELU_HOME").is_some();
+    if cfg!(test) || scripted || (!root.as_os_str().is_empty() && (root.starts_with(&tmp) || tmp.fs_canonicalize().is_ok_and(|t| root.starts_with(t)))) { tmp.join("delu-pad-local") }
     else { crate::app_dirs::data_dir() }
 }
 
@@ -1072,16 +1086,16 @@ impl Store {
         if r.as_deref() != Some(root) { *r = Some(root.to_path_buf()); }
     }
 
-    /// The one library of builds before top-level folders: `QUIET_MD_HOME`, else the
+    /// The one library of builds before top-level folders: `DELU_HOME`, else the
     /// folder picked at first launch (`library.json`), else a folder of its
     /// own in the user's Documents, where they can see and back it up.
     pub fn legacy_dir() -> PathBuf {
-        std::env::var_os("QUIET_MD_HOME").map(PathBuf::from)
+        std::env::var_os("DELU_HOME").map(PathBuf::from)
             .unwrap_or_else(|| Self::chosen(crate::vfs::read(Self::location_file()).ok().and_then(|b| serde_json::from_slice::<Location>(&b).ok()).map(|l| l.path), Self::default_dir))
     }
 
     /// Whether `root` is where every build, earlier ones too, finds the library without
-    /// `library.json`: `Quiet.md` in `docs`.
+    /// `library.json`: `Delu Pad` in `docs`.
     fn needs_no_pointer(root: &Path, docs: &Path) -> bool { root == docs.join(OLD_DEFAULT_NAME) }
 
     /// The library `library.json` names (`remembered`) when it names one, else the default.
@@ -1099,7 +1113,7 @@ impl Store {
     fn documents() -> PathBuf { dirs::document_dir().or_else(|| dirs::home_dir().map(|h| h.join("Documents"))).unwrap_or_else(|| PathBuf::from(".")) }
 
     /// The default library in `docs` (the user's Documents): `Delu Notes` for someone new
-    /// ("Quiet.md" read like a Markdown file in Finder, 2026-11-26), the `Quiet.md` builds
+    /// ("Delu Pad" read like a Markdown file in Finder, 2026-11-26), the `Delu Pad` builds
     /// before that made wherever it is there, even beside a `Delu Notes`: nobody's library
     /// is renamed, moved or doubled.
     pub fn default_in(docs: &Path) -> PathBuf {
@@ -1109,12 +1123,12 @@ impl Store {
 
     /// 应用级设置: preferences, shortcuts, themes, emoji and the window's
     /// state, this computer's and apart from every top-level folder (each top-level folder keeps its
-    /// own in its `.quiet/`). Test runs (`QUIET_MD_HOME`) and the web build keep
+    /// own in its `.delu/library/`). Test runs (`DELU_HOME`) and the web build keep
     /// them beside their library, as before. The first run after top-level folders copies
     /// them from the library that held them; that copy stays for older builds.
     pub fn settings_dir() -> PathBuf {
         let legacy = || { let root = Self::legacy_dir(); if Self::flat_at(&root) { root } else { root.join(INTERNAL) } };
-        if std::env::var_os("QUIET_MD_HOME").is_some() || cfg!(target_family = "wasm") {
+        if std::env::var_os("DELU_HOME").is_some() || cfg!(target_family = "wasm") {
             let d = legacy();
             let _ = crate::vfs::create_dir_all(&d);
             return d;
@@ -1140,8 +1154,8 @@ impl Store {
         d
     }
 
-    /// Top-level folder `root`'s look: its `look` in `.quiet/settings.json`, else what its
-    /// `.quiet/preferences.json` (where builds before top-level folders kept it) says.
+    /// Top-level folder `root`'s look: its `look` in `.delu/library/settings.json`, else what its
+    /// `.delu/library/preferences.json` (where builds before top-level folders kept it) says.
     /// FORMAT 5: the `look.` fields of `_root` in the devices' files.
     pub fn look_at(root: &Path) -> FolderLook {
         let internal = if Self::flat_at(root) { root.to_path_buf() } else { root.join(INTERNAL) };
@@ -1164,7 +1178,7 @@ impl Store {
             // Each field on its own: a theme picked here and a font picked there both stay.
             // Compared with what the devices' files hold, not with `look_at`'s fallbacks: the
             // first save writes every field. (Against the old preferences.json, which under
-            // QUIET_MD_HOME is the one just saved, a new font looked unchanged and was left
+            // DELU_HOME is the one just saved, a new font looked unchanged and was left
             // out; the look then had fields, so the next launch read only those.)
             let was = meta::load(root, &device().id, &mut vec![]).root_object("look.");
             let now = serde_json::to_value(look)?;
@@ -1336,7 +1350,7 @@ impl Store {
     }
 
     /// Take the sweep's files out of the asset folder into
-    /// `.quiet/removed-assets/<date>/`, where the Finder can reach them:
+    /// `.delu/library/removed-assets/<date>/`, where the Finder can reach them:
     /// nothing is destroyed on the spot, so a picture the sweep got wrong can
     /// be dragged back by hand. A day's folder is cleared once it is older
     /// than the 回收站's own `TRASH_DAYS` — by its name, since a moved file
@@ -1380,7 +1394,7 @@ impl Store {
 
     /// Whether `dir` holds a library, of this layout or an older one.
     pub fn is_library(dir: &Path) -> bool {
-        dir.join(INTERNAL).join("format.json").fs_is_file() || migrate::legacy(dir)
+        dir.join(INTERNAL).join("format.json").fs_is_file() || dir.join(LEGACY_STORE_DIR).join("format.json").fs_is_file() || migrate::legacy(dir)
     }
 
     /// The pointer to a library outside Documents; per user, never synced.
@@ -1389,14 +1403,14 @@ impl Store {
     }
 
     /// Use `root` for the rest of this run, and from now on unless
-    /// `QUIET_MD_HOME` says otherwise. Only `~/Documents/Quiet.md` needs no pointer: every
+    /// `DELU_HOME` says otherwise. Only `~/Documents/Delu Pad` needs no pointer: every
     /// build looks there without one, and every other place is written down, `Delu Notes`
     /// too, so an installed earlier build (which reads only this file) follows a rename
     /// rather than starting an empty library where the old one was.
     pub fn remember_dir(root: PathBuf) -> Result<()> {
         let file = Self::location_file();
-        // Test runs (`QUIET_MD_HOME`, or a list of their own in `QUIET_MD_FOLDERS`) never move the real library.
-        if std::env::var_os("QUIET_MD_HOME").is_some() || std::env::var_os("QUIET_MD_FOLDERS").is_some() {}
+        // Test runs (`DELU_HOME`, or a list of their own in `DELU_FOLDERS`) never move the real library.
+        if std::env::var_os("DELU_HOME").is_some() || std::env::var_os("DELU_FOLDERS").is_some() {}
         else if Self::needs_no_pointer(&root, &Self::documents()) { let _ = crate::vfs::remove_file(&file); }
         else {
             crate::vfs::create_dir_all(file.parent().unwrap())?;
@@ -1442,14 +1456,14 @@ impl Store {
     pub fn migration_state(root: &Path) -> MigrationState { migrate::state(root) }
 
     /// Move the library at `root` to the new layout (FORMAT 4), or leave it
-    /// as it was on failure. The old layout is kept in `.quiet/` as a backup.
+    /// as it was on failure. The old layout is kept in `.delu/library/` as a backup.
     pub fn migrate(root: &Path) -> Result<MigrationReport> {
         let mut warnings = vec![];
         migrate::run(root, &mut warnings)
     }
 
     /// Go back to the layout from before the move: the backup returns, and what
-    /// the new layout holds now is set aside in `.quiet/` (not deleted).
+    /// the new layout holds now is set aside in `.delu/library/` (not deleted).
     pub fn restore_backup(root: &Path) -> Result<RestoreReport> { migrate::restore(root) }
 
     /// Once per launch: count it, and remove a move's backup once it is 30
@@ -1461,7 +1475,7 @@ impl Store {
 
     /// A top-level folder, as it is: one that is not there (an
     /// unplugged disk, renamed in the Finder) is an error, never made anew.
-    /// A plain folder gets its `.quiet/`; an old layout is not moved.
+    /// A plain folder gets its `.delu/library/`; an old layout is not moved.
     pub fn open_top_folder(root: &Path) -> Result<Self> { Self::open_top_folder_as(root, &library_key(root)) }
 
     /// `open_top_folder` for top-level folder `key` (see `open_at_as`).
@@ -1512,7 +1526,7 @@ impl Store {
     pub fn ids(&self) -> impl Iterator<Item = &String> { self.index.keys() }
 
     /// New ids for entries whose ids another top-level folder already uses: a folder
-    /// copied whole, `.quiet/` and all, would otherwise share them. Nothing in
+    /// copied whole, `.delu/library/` and all, would otherwise share them. Nothing in
     /// a file names an id, so only the index changes.
     pub fn rekey(&mut self, taken: &HashSet<String>) -> Result<()> {
         let clash: Vec<String> = self.index.keys().filter(|k| taken.contains(*k)).cloned().collect();
@@ -1538,7 +1552,7 @@ impl Store {
     /// is taken over the first time (`adopt_path_data`).
     pub fn open_at_as(root: PathBuf, key: &str) -> Result<Self> { Self::open_as(root, key, device()) }
 
-    /// `open_at` for tools beside the app (the `quiet` CLI): copies left by
+    /// `open_at` for tools beside the app (the `delu` CLI): copies left by
     /// a crash stay for the app to restore and report.
     pub fn open_for_tools(root: PathBuf) -> Result<Self> { let key = library_key(&root); Self::open_for_tools_as(root, &key) }
 
@@ -1550,6 +1564,7 @@ impl Store {
 
     fn open_with(root: PathBuf, key: &str, me: Device, recover: bool) -> Result<Self> {
         crate::vfs::create_dir_all(&root)?;
+        adopt_legacy_store_dir(&root);
         Self::adopt_path_data(&root, key);
         let mut warnings = vec![];
         let internal = root.join(INTERNAL);
@@ -1557,7 +1572,7 @@ impl Store {
         let flat = Self::flat_at(&root);
         if flat {
             let format = reread::<FormatMarker>(&root.join("format.json")).map_or(0, |m| m.format);
-            anyhow::ensure!(format <= FORMAT, "这个文档库由更新版本的 Quiet 创建，请升级后再打开");
+            anyhow::ensure!(format <= FORMAT, "这个文档库由更新版本的 Delu Pad 创建，请升级后再打开");
             if !root.join("format.json").fs_exists() { write_atomic(&root.join("format.json"), &serde_json::to_vec_pretty(&FormatMarker { format, id: String::new() })?)?; }
         } else if hold_dataless(&marker) {
             // Still only in iCloud: opened as the layout on disk says, and
@@ -1565,7 +1580,7 @@ impl Store {
             warnings.push(not_downloaded("format.json"));
         } else {
             match crate::vfs::read(&marker).ok().and_then(|b| serde_json::from_slice::<FormatMarker>(&b).ok()) {
-                Some(m) if m.format > FORMAT => anyhow::bail!("这个文档库由更新版本的 Quiet 创建，请升级后再打开"),
+                Some(m) if m.format > FORMAT => anyhow::bail!("这个文档库由更新版本的 Delu Pad 创建，请升级后再打开"),
                 // Moved to the new layout; what was left of the old one is set aside.
                 Some(m) => {
                     if migrate::legacy(&root) { migrate::finish(&root, &mut warnings); }
@@ -1576,9 +1591,9 @@ impl Store {
                     crate::vfs::create_dir_all(&internal)?;
                     let format = Self::newest();
                     write_atomic(&marker, &serde_json::to_vec_pretty(&FormatMarker { format, id: uuid::Uuid::new_v4().to_string() })?)?;
-                    // A vault already in git keeps Quiet's local files out of it; once, so the person's edits stay.
+                    // A vault already in git keeps Delu Pad's local files out of it; once, so the person's edits stay.
                     let ignore = internal.join(".gitignore");
-                    if !ignore.fs_exists() { let _ = write_atomic(&ignore, crate::remote::engine::quiet_gitignore().as_bytes()); }
+                    if !ignore.fs_exists() { let _ = write_atomic(&ignore, crate::remote::engine::library_gitignore().as_bytes()); }
                 }
             }
         }
@@ -1670,9 +1685,9 @@ impl Store {
     /// keeps it at an older one (as a synced folder would).
     fn newest() -> u32 { if tests::STAY_4.with(|k| k.get()) { 4 } else if tests::STAY_5.with(|k| k.get()) { 5 } else { FORMAT } }
 
-    /// The format `root`'s `.quiet/format.json` names (0: none).
+    /// The format `root`'s `.delu/library/format.json` names (0: none).
     /// One still only in iCloud: 5 when the per-device index folder is
-    /// there, else 4 (the formats with a `.quiet/`).
+    /// there, else 4 (the formats with a `.delu/library/`).
     fn format_at(root: &Path) -> u32 {
         let marker = root.join(INTERNAL).join("format.json");
         // 5, not 6, when it cannot tell: a write checks the marker again and stops.
@@ -1877,8 +1892,8 @@ impl Store {
         (now, Some(gone), changes)
     }
 
-    /// Where the library keeps its own files: `.quiet/`, the top in the old layout.
-    /// 版本历史 lives in `.quiet/` in either layout, so a library that has
+    /// Where the library keeps its own files: `.delu/library/`, the top in the old layout.
+    /// 版本历史 lives in `.delu/library/` in either layout, so a library that has
     /// not moved to folders yet never grows a visible `history/` folder.
     fn history_base(&self) -> PathBuf { self.top_dir.join(INTERNAL) }
     fn internal(&self) -> PathBuf { if self.flat { self.top_dir.clone() } else { self.top_dir.join(INTERNAL) } }
@@ -1888,7 +1903,7 @@ impl Store {
     fn lock_path(&self) -> PathBuf { lock_path_at(&self.top_dir) }
 
     /// The write locks, this computer's first. Before FORMAT 5 older builds,
-    /// which may have the library open too, lock `.quiet/.lock` (the top's
+    /// which may have the library open too, lock `.delu/library/.lock` (the top's
     /// `.lock` in the old layout), so that one is held as well; FORMAT 5,
     /// which they cannot open, no longer makes it.
     fn lock_files(&self, v5: bool) -> Result<Vec<crate::vfs::File>> {
@@ -1973,7 +1988,7 @@ impl Store {
 
     fn read_local(&self) -> Local { reread(&self.local_file()).unwrap_or_default() }
 
-    /// The in-memory index from `.quiet/index.json` and this computer's state.
+    /// The in-memory index from `.delu/library/index.json` and this computer's state.
     /// Folders without an entry of their own (made in the Finder) get one.
     fn from_disk(&self, disk: &DiskIndex, local: &Local) -> HashMap<String, Meta> {
         let mut index: HashMap<String, Meta> = HashMap::new();
@@ -2013,7 +2028,7 @@ impl Store {
         index
     }
 
-    /// What `.quiet/index.json` holds: this build's entries and the ones it keeps for others.
+    /// What `.delu/library/index.json` holds: this build's entries and the ones it keeps for others.
     fn disk_index(&self) -> DiskIndex {
         let mut disk = self.to_disk();
         for (k, a) in &self.foreign { disk.entry(k.clone()).or_insert_with(|| a.clone()); }
@@ -2200,7 +2215,7 @@ impl Store {
     }
 
     /// The libraries page `id` names its pictures from, innermost first: this one's top and every
-    /// folder above the page holding a library of its own (`.quiet/`). One top-level folder nested
+    /// folder above the page holding a library of its own (`.delu/library/`). One top-level folder nested
     /// in another shares its pages with it; a page there reads and writes `.assets/x.png` the
     /// same way through either (the innermost library that has the file). Just this one's top
     /// when nothing nests.
@@ -2309,10 +2324,10 @@ impl Store {
         crate::vfs::create_dir_all(self.internal())?;
         let lock = WriteLock(self.lock_files(self.v5)?);
         // Another copy moved it to the new layout meanwhile: nothing more is written here.
-        anyhow::ensure!(!self.flat || !self.top_dir.join(INTERNAL).join("format.json").fs_exists(), "文档库已升级到新格式，请重新打开 Quiet");
+        anyhow::ensure!(!self.flat || !self.top_dir.join(INTERNAL).join("format.json").fs_exists(), "文档库已升级到新格式，请重新打开 Delu Pad");
         let marker: FormatMarker = serde_json::from_slice(&crate::vfs::read(self.internal().join("format.json"))?)?;
-        anyhow::ensure!(marker.format <= FORMAT, "这个文档库由更新版本的 Quiet 创建，请升级后再打开");
-        anyhow::ensure!((self.v5 || marker.format < 5) && (self.v6 || marker.format < 6), "文档库已升级到新格式，请重新打开 Quiet");
+        anyhow::ensure!(marker.format <= FORMAT, "这个文档库由更新版本的 Delu Pad 创建，请升级后再打开");
+        anyhow::ensure!((self.v5 || marker.format < 5) && (self.v6 || marker.format < 6), "文档库已升级到新格式，请重新打开 Delu Pad");
         // An unreadable index is not judged here (that is `open`'s job): the
         // version in memory is written back unchanged.
         // Memory as the disk is already (`Synced`): nothing to take in.
@@ -2634,7 +2649,7 @@ impl Store {
             let mentions = !m.markdown && parsed.is_none_or(|p| p.links.iter().any(|l| self.index.get(&l.target).zip(after(&l.target)).is_some_and(|(t, now)| layout::relative(dir, &t.rel) != layout::relative(to, now))));
             // Links to files and the pictures not in `.assets` (`file_refs`), as paths from the file.
             let files = parsed.is_none_or(|p| p.files.iter().any(|h| if here { layout::rebase_link(dir, to, h, &moved).is_some() } else { layout::link_path(dir, h).is_some_and(|t| moved(&t).is_some()) }));
-            let wikis = m.markdown && parsed.is_none_or(|p| p.files.iter().filter_map(|h| h.strip_prefix("quiet-wiki:")).any(|raw| wiki_hit(raw, here))) && updates(k);
+            let wikis = m.markdown && parsed.is_none_or(|p| p.files.iter().filter_map(|h| h.strip_prefix("delu-wiki:")).any(|raw| wiki_hit(raw, here))) && updates(k);
             if !mentions && !files && !wikis { continue; }
             let Ok(text) = crate::vfs::read_to_string(self.path(k)) else { continue };
             if !files && !wikis && !text.contains("type=\"doc\"") { continue; }
@@ -2644,7 +2659,7 @@ impl Store {
             if wikis && let Some((_, vault)) = self.wiki_dirs(k) {
                 let file = self.path(k);
                 let embeds = crate::markdown::wiki_embeds(&doc.blocks);
-                for raw in doc.links().iter().filter_map(|l| l.strip_prefix("quiet-wiki:")).chain(embeds.iter().map(String::as_str)).filter(|raw| wiki_hit(raw, here)) {
+                for raw in doc.links().iter().filter_map(|l| l.strip_prefix("delu-wiki:")).chain(embeds.iter().map(String::as_str)).filter(|raw| wiki_hit(raw, here)) {
                     let t = target_of(raw);
                     if let Some(new) = wiki_to(&file, &vault, to, &t) { wiki.insert(t, new); }
                 }
@@ -2829,7 +2844,7 @@ impl Store {
         }
     }
 
-    /// `inodes` written, when it changed (`.quiet/local/`: this computer's alone, no lock).
+    /// `inodes` written, when it changed (`.delu/library/local/`: this computer's alone, no lock).
     fn save_inodes(&self) {
         // A library whose folder is gone is never made anew by this.
         if self.flat || !self.inodes_due.get() || !self.internal().fs_is_dir() { return }
@@ -3216,7 +3231,7 @@ impl Store {
         Ok(doc)
     }
 
-    /// Accept an external revision (another program, the `quiet` CLI, an
+    /// Accept an external revision (another program, the `delu` CLI, an
     /// agent writing a 画板) only when the caller has a clean editor. Documents
     /// and 画板; a 数据表 follows its file its own way. An error (a file
     /// caught half written, a 画板 emptied before it is written again) keeps
@@ -4291,7 +4306,7 @@ impl Store {
         Ok(meta)
     }
 
-    /// 转换为 Markdown / 转换为 Quiet 文档: the document written in the
+    /// 转换为 Markdown / 转换为 Delu Pad 文档: the document written in the
     /// other format (as a Markdown file saves it, or as DocxXML) to a file of
     /// the same name beside it, numbered when that name is taken. It keeps
     /// its id, so its place, settings and history stay; its text before is
@@ -4403,19 +4418,37 @@ mod tests {
     thread_local!(pub static STAY_5: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
 
     #[test]
-    fn someone_new_gets_quiet_notes_and_an_old_library_stays_the_default() {
+    fn a_library_with_the_old_store_folder_is_moved_into_the_new_one_once() {
+        let lib = Lib::new("legacy-store-dir");
+        let old = lib.0.join(LEGACY_STORE_DIR);
+        crate::vfs::create_dir_all(old.join("meta")).unwrap();
+        crate::vfs::write(old.join("format.json"), format!("{{\"format\": {FORMAT}, \"id\": \"abc\"}}")).unwrap();
+        crate::vfs::write(old.join("meta/device.json"), "{}").unwrap();
+        assert!(Store::is_library(&lib.0), "the old folder still marks a library");
+        assert!(adopt_legacy_store_dir(&lib.0));
+        assert!(!old.fs_exists(), "nothing is left behind");
+        assert!(lib.0.join(INTERNAL).join("format.json").fs_is_file() && lib.0.join(INTERNAL).join("meta/device.json").fs_is_file());
+        assert!(Store::is_library(&lib.0));
+        // Once: with the new folder there, an old one that turns up is left alone.
+        crate::vfs::create_dir_all(&old).unwrap();
+        crate::vfs::write(old.join("format.json"), "{}").unwrap();
+        assert!(!adopt_legacy_store_dir(&lib.0) && old.join("format.json").fs_is_file());
+    }
+
+    #[test]
+    fn someone_new_gets_delu_notes_and_an_old_library_stays_the_default() {
         let docs = crate::vfs::temp_dir().join(format!("fdl-test-docs-{}", uuid::Uuid::new_v4()));
         crate::vfs::create_dir_all(&docs).unwrap();
         assert_eq!(Store::default_in(&docs), docs.join("Delu Notes"), "a new install");
-        crate::vfs::create_dir_all(docs.join("Quiet.md")).unwrap();
-        assert_eq!(Store::default_in(&docs), docs.join("Quiet.md"), "a library builds before made, at the default place");
+        crate::vfs::create_dir_all(docs.join("Delu Pad")).unwrap();
+        assert_eq!(Store::default_in(&docs), docs.join("Delu Pad"), "a library builds before made, at the default place");
         crate::vfs::create_dir_all(docs.join("Delu Notes").join(INTERNAL)).unwrap();
-        assert_eq!(Store::default_in(&docs), docs.join("Quiet.md"), "both there: the old one, nothing doubled");
+        assert_eq!(Store::default_in(&docs), docs.join("Delu Pad"), "both there: the old one, nothing doubled");
         let elsewhere = docs.join("Elsewhere");
         assert_eq!(Store::chosen(Some(elsewhere.clone()), || Store::default_in(&docs)), elsewhere, "library.json's place, whatever is in Documents");
-        assert_eq!(Store::chosen(Some("relative".into()), || Store::default_in(&docs)), docs.join("Quiet.md"), "a pointer that isn't a place: the default");
-        // Earlier builds read only library.json and look in Quiet.md without it: anywhere else is written down.
-        assert!(Store::needs_no_pointer(&docs.join("Quiet.md"), &docs));
+        assert_eq!(Store::chosen(Some("relative".into()), || Store::default_in(&docs)), docs.join("Delu Pad"), "a pointer that isn't a place: the default");
+        // Earlier builds read only library.json and look in Delu Pad without it: anywhere else is written down.
+        assert!(Store::needs_no_pointer(&docs.join("Delu Pad"), &docs));
         assert!(!Store::needs_no_pointer(&docs.join("Delu Notes"), &docs) && !Store::needs_no_pointer(&elsewhere, &docs));
         let _ = crate::vfs::remove_dir_all(&docs);
     }
@@ -4574,9 +4607,9 @@ mod tests {
         s.load_for_edit(&id, false).unwrap();
         s.save(&id, &doc_with("second", "beta")).unwrap();
         assert_eq!(s.versions(&id).len(), 1);
-        // Snapshots stay in `.quiet/`: never a folder in the sidebar or the Finder,
+        // Snapshots stay in `.delu/library/`: never a folder in the sidebar or the Finder,
         // and still found after the retitle renamed the file.
-        assert!(lib.0.join(".quiet").join("history").join(&id).fs_is_dir());
+        assert!(lib.0.join(".delu/library").join("history").join(&id).fs_is_dir());
         assert_eq!(s.list().iter().map(|e| e.id.clone()).collect::<Vec<_>>(), std::slice::from_ref(&id));
         let name = s.versions(&id)[0].name.clone();
         assert_eq!(s.version_text(&id, &name).unwrap(), docxml::serialize(&doc_with("first", "alpha")));
@@ -4608,7 +4641,7 @@ mod tests {
         assert!(s.versions(&id).len() >= 2);
         s.delete(&id, None).unwrap();
         assert!(s.versions(&id).is_empty());
-        assert!(lib.0.join(".quiet").join("history-trash").join(&id).fs_is_dir());
+        assert!(lib.0.join(".delu/library").join("history-trash").join(&id).fs_is_dir());
         s.restore(&id).unwrap();
         assert!(!s.versions(&id).is_empty());
         s.delete(&id, None).unwrap();
@@ -4745,7 +4778,7 @@ mod tests {
         assert_eq!(crate::whiteboard::write_file(&again), crate::vfs::read_to_string(&file).unwrap());
         // Through the 回收站 and back as a 画板.
         s.delete(&id, None).unwrap();
-        assert!(lib.0.join(".quiet/trash").join(format!("{id}.excalidraw")).fs_is_file());
+        assert!(lib.0.join(".delu/library/trash").join(format!("{id}.excalidraw")).fs_is_file());
         assert_eq!(s.list_trash()[0].title, "流程图");
         s.restore(&id).unwrap();
         assert!(file.fs_is_file());
@@ -4782,7 +4815,7 @@ mod tests {
         let b = crate::whiteboard::Board::from_file(include_str!("../tests/fixtures/board/all-elements.excalidraw")).unwrap();
         let id = s.create_board_in("流程", &b, None).unwrap();
         let mut d = s.load_for_edit(&id, false).unwrap();
-        let index = lib.0.join(".quiet/index.json");
+        let index = lib.0.join(".delu/library/index.json");
         let rewrite = |f: &dyn Fn(&mut DiskIndex)| {
             let mut disk: DiskIndex = serde_json::from_slice(&crate::vfs::read(&index).unwrap()).unwrap();
             f(&mut disk);
@@ -4893,7 +4926,7 @@ mod tests {
         assert!(!crate::vfs::read_to_string(&file).unwrap().contains("Renamed"));
         // Through the 回收站 and back as Markdown.
         s.delete(&id, None).unwrap();
-        assert!(lib.0.join(".quiet/trash").join(format!("{id}.md")).fs_is_file());
+        assert!(lib.0.join(".delu/library/trash").join(format!("{id}.md")).fs_is_file());
         assert_eq!(s.list_trash()[0].title, "Renamed");
         s.restore(&id).unwrap();
         assert!(file.fs_is_file());
@@ -4938,7 +4971,7 @@ mod tests {
         assert_eq!(s.list_trash().len(), 2);
         // The old file comes back from the 回收站 as a page of its own (the
         // .md one: both old files are titled 周报).
-        let md = s.list_trash().into_iter().find(|t| lib.0.join(format!(".quiet/trash/{}.md", t.id)).fs_is_file()).map(|t| t.id).unwrap();
+        let md = s.list_trash().into_iter().find(|t| lib.0.join(format!(".delu/library/trash/{}.md", t.id)).fs_is_file()).map(|t| t.id).unwrap();
         s.restore(&md).unwrap();
         assert!(lib.0.join("工作/周报.md").fs_is_file());
         // A folder's 正文 stays DocxXML: as Markdown it would be a page of its own.
@@ -5132,7 +5165,7 @@ mod tests {
         let id = s.create_from(&Document { title: crate::model::RichText::plain("Plan"), blocks: vec![crate::model::Block::text("first")], ..Default::default() }).unwrap();
         s.load_for_edit(&id, false).unwrap();
         assert!(s.refresh_external(&id).unwrap().is_none());
-        // `quiet` (another Store on the same folder) saves the document.
+        // `delu` (another Store on the same folder) saves the document.
         let mut cli = Store::open_for_tools(lib.0.clone()).unwrap();
         cli.list();
         let mut doc = cli.load(&id).unwrap();
@@ -5462,10 +5495,10 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].title, "一");
         assert!(list[0].meta.pinned);
-        assert!(lib.0.join(".quiet/format.json").fs_is_file());
+        assert!(lib.0.join(".delu/library/format.json").fs_is_file());
         // The library holds the note and its own hidden folder, nothing else.
         let names: Vec<String> = crate::vfs::read_dir(&lib.0).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-        assert_eq!({ let mut n = names; n.sort(); n }, [".quiet", "一.xml"]);
+        assert_eq!({ let mut n = names; n.sort(); n }, [".delu", "一.xml"]);
     }
 
     #[test]
@@ -5626,7 +5659,7 @@ mod tests {
         let key = library_key(&lib.0);
         a.create_from(&doc("甲")).unwrap();
         // FORMAT 5 makes no lock in the top-level folder: it would only travel to other devices.
-        assert!(a.lock_path().fs_is_file() && !lib.0.join(".quiet/.lock").fs_exists());
+        assert!(a.lock_path().fs_is_file() && !lib.0.join(".delu/library/.lock").fs_exists());
         // A second copy on this computer (another window, the CLI) waits for the first.
         a.begin_batch().unwrap();
         let wrote = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -6112,7 +6145,7 @@ mod tests {
         let mut s = lib.open();
         // 4 → 5 → 6 in one go.
         assert!(s.v6 && Store::format_at(&lib.0) == 6, "{:?}", s.warnings);
-        assert!(meta::dir(&lib.0).join(device().id).fs_is_dir() && lib.0.join(".quiet/index.json.v4").fs_is_file() && !lib.0.join(".quiet/index.json").fs_exists());
+        assert!(meta::dir(&lib.0).join(device().id).fs_is_dir() && lib.0.join(".delu/library/index.json.v4").fs_is_file() && !lib.0.join(".delu/library/index.json").fs_exists());
         let list = s.list();
         let by = |id: &str| list.iter().find(|e| e.id == id).unwrap().meta.clone();
         assert!(by(&a).pinned && by(&b).width == PageWidth::Wide && by(&b).parent.as_deref() == Some(f.as_str()));
@@ -6161,12 +6194,12 @@ mod tests {
         };
         let first = state(&lib);
         assert_eq!(first, (order.clone(), vec![(gone.clone(), Some(f.clone()))], true));
-        let trash = lib.0.join(".quiet/trash");
+        let trash = lib.0.join(".delu/library/trash");
         assert!(trash.join("index.json.v5").fs_is_file() && !trash.join("index.json").fs_exists());
         let file = lib.meta_text();
         assert!(file.contains("\"trashed\"") && file.contains("\"order\": [\n"), "{file}");
         // A crash after this device's file, before the marker: done again, the same.
-        let marker = lib.0.join(".quiet/format.json");
+        let marker = lib.0.join(".delu/library/format.json");
         let m: FormatMarker = reread(&marker).unwrap();
         write_atomic(&marker, &serde_json::to_vec(&FormatMarker { format: 5, id: m.id }).unwrap()).unwrap();
         crate::vfs::rename(trash.join("index.json.v5"), trash.join("index.json")).unwrap();
@@ -6189,7 +6222,7 @@ mod tests {
         assert!(new.v6 && new.list().iter().any(|e| e.id == x));
         assert!(old.set_pinned(&x, true).unwrap_err().to_string().contains("新格式"));
         // … and one opening it refuses it (`format > FORMAT`, as 5 would see it).
-        let marker = lib5.0.join(".quiet/format.json");
+        let marker = lib5.0.join(".delu/library/format.json");
         let m: FormatMarker = reread(&marker).unwrap();
         write_atomic(&marker, &serde_json::to_vec(&FormatMarker { format: FORMAT + 1, id: m.id }).unwrap()).unwrap();
         assert!(Store::open_as(lib5.0.clone(), &library_key(&lib5.0), device()).is_err());
@@ -6710,7 +6743,7 @@ mod tests {
         let mut s = lib.open();
         let [x, z] = ["甲", "乙"].map(|t| s.create_from(&doc(t)).unwrap());
         drop(s);
-        let file = lib.0.join(".quiet/index.json");
+        let file = lib.0.join(".delu/library/index.json");
         let mut disk: serde_json::Value = reread(&file).unwrap();
         for (_, e) in disk.as_object_mut().unwrap() { if e["id"] == x.as_str() { e["starred"] = 5.into(); } }
         crate::vfs::write(&file, serde_json::to_vec(&disk).unwrap()).unwrap();
@@ -6733,7 +6766,7 @@ mod tests {
         let mut s = lib.open();
         let [p1, p2, st1, st2, both, n] = ["钉一", "钉二", "藏一", "藏二", "都有", "新的"].map(|t| s.create_from(&doc(t)).unwrap());
         drop(s);
-        let file = lib.0.join(".quiet/index.json");
+        let file = lib.0.join(".delu/library/index.json");
         let mut disk: serde_json::Value = reread(&file).unwrap();
         for (_, e) in disk.as_object_mut().unwrap() {
             let id = e["id"].as_str().unwrap().to_string();
@@ -6895,7 +6928,7 @@ mod tests {
     }
 
     /// The first look saved where the old preferences.json already says the same
-    /// (it is the settings file the app just wrote, under QUIET_MD_HOME) keeps
+    /// (it is the settings file the app just wrote, under DELU_HOME) keeps
     /// every field: the next launch reads only the saved look.
     #[test]
     fn first_look_saved_keeps_fields_the_old_preferences_share() {
@@ -6971,7 +7004,7 @@ mod tests {
         // opening it here could misread and then rewrite it, so it is refused.
         let lib = Lib::new("format");
         drop(lib.open());
-        crate::vfs::write(lib.0.join(".quiet/format.json"), format!("{{\"format\": {}}}", FORMAT + 1)).unwrap();
+        crate::vfs::write(lib.0.join(".delu/library/format.json"), format!("{{\"format\": {}}}", FORMAT + 1)).unwrap();
         let err = Store::open_at(lib.0.clone()).err().expect("a newer library must not open");
         assert!(err.to_string().contains("更新版本"));
     }
@@ -7152,7 +7185,7 @@ mod tests {
         let outside = Lib::new("ids-outside");
         crate::vfs::create_dir_all(&outside.0).unwrap();
         crate::vfs::write(outside.0.join("victim.xml"), b"keep").unwrap();
-        // From `.quiet/trash/` up to the temporary folder, then into `outside`.
+        // From `.delu/library/trash/` up to the temporary folder, then into `outside`.
         let evil = format!("../../../{}/victim", outside.0.file_name().unwrap().to_string_lossy());
         let lib = Lib::new("ids");
         let mut a = Store::open_as(lib.0.clone(), &library_key(&lib.0), dev("aaaa")).unwrap();
@@ -7274,7 +7307,7 @@ mod tests {
     }
 
     /// A move's plan that leads anywhere a move never writes (out of the library, through a
-    /// link, the old layout's own files, an unknown entry of `.quiet/`) removes nothing: it
+    /// link, the old layout's own files, an unknown entry of `.delu/library/`) removes nothing: it
     /// is kept aside, a warning says so, and the move goes ahead (#2).
     #[test]
     fn a_plan_that_leads_elsewhere_is_set_aside() {
@@ -7298,25 +7331,25 @@ mod tests {
             let a = old.doc("甲", Meta::default());
             old.write();
             let plan = plans(&a).remove(n);
-            crate::vfs::create_dir_all(lib.0.join(".quiet")).unwrap();
+            crate::vfs::create_dir_all(lib.0.join(".delu/library")).unwrap();
             #[cfg(unix)]
             std::os::unix::fs::symlink(&outside.0, lib.0.join("link")).unwrap();
             if n == 6 {
-                // `.quiet/trash` a link elsewhere: a plan naming it is taken (it is one a move
+                // `.delu/library/trash` a link elsewhere: a plan naming it is taken (it is one a move
                 // writes), and the link goes, not what it leads to.
                 #[cfg(unix)]
-                std::os::unix::fs::symlink(outside.0.join("dir"), lib.0.join(".quiet/trash")).unwrap();
+                std::os::unix::fs::symlink(outside.0.join("dir"), lib.0.join(".delu/library/trash")).unwrap();
                 crate::vfs::write(outside.0.join("dir/inside.xml"), b"keep").unwrap();
             }
-            crate::vfs::write(lib.0.join(".quiet/migration.json"), serde_json::to_vec(&plan).unwrap()).unwrap();
+            crate::vfs::write(lib.0.join(".delu/library/migration.json"), serde_json::to_vec(&plan).unwrap()).unwrap();
             let mut warnings = vec![];
             migrate::run(&lib.0, &mut warnings).unwrap_or_else(|e| panic!("plan {n} locked the library: {e}"));
             assert!(outside.0.join("victim.xml").fs_is_file() && outside.0.join("dir").fs_is_dir(), "plan {n}");
-            let rejected = lib.0.join(".quiet/migration.json.rejected");
+            let rejected = lib.0.join(".delu/library/migration.json.rejected");
             if n == 6 {
                 assert!(outside.0.join("dir/inside.xml").fs_is_file() && !rejected.fs_exists() && warnings.is_empty(), "{warnings:?}");
             } else {
-                assert!(rejected.fs_is_file() && !lib.0.join(".quiet/migration.json").fs_exists(), "plan {n}");
+                assert!(rejected.fs_is_file() && !lib.0.join(".delu/library/migration.json").fs_exists(), "plan {n}");
                 assert!(warnings.iter().any(|w| w.contains("migration.json.rejected")), "plan {n}: {warnings:?}");
             }
             #[cfg(unix)]
@@ -7330,8 +7363,8 @@ mod tests {
         let mut old = Old::new(&lib, 3);
         old.doc("甲", Meta::default());
         old.write();
-        crate::vfs::create_dir_all(lib.0.join(".quiet")).unwrap();
-        crate::vfs::write(lib.0.join(".quiet/migration.json"), serde_json::to_vec(&plans("x").remove(0)).unwrap()).unwrap();
+        crate::vfs::create_dir_all(lib.0.join(".delu/library")).unwrap();
+        crate::vfs::write(lib.0.join(".delu/library/migration.json"), serde_json::to_vec(&plans("x").remove(0)).unwrap()).unwrap();
         let mut s = Store::open_library(lib.0.clone()).unwrap();
         assert!(s.migrated.is_some() && s.take_warnings().iter().any(|w| w.contains("migration.json.rejected")));
         assert!(outside.0.join("victim.xml").fs_is_file());
@@ -7418,9 +7451,9 @@ mod tests {
         let a = s.create_from(&doc("一")).unwrap();
         s.delete(&a, None).unwrap();
         // Swap the folder for a file: read_dir fails.
-        let trash = lib.0.join(".quiet/trash");
+        let trash = lib.0.join(".delu/library/trash");
         let index = crate::vfs::read(trash.join("index.json")).unwrap();
-        crate::vfs::rename(&trash, lib.0.join(".quiet/trash-away")).unwrap();
+        crate::vfs::rename(&trash, lib.0.join(".delu/library/trash-away")).unwrap();
         crate::vfs::write(&trash, b"").unwrap();
         let mut s = Store { file_changes: vec![], top_dir: lib.0.clone(), index: HashMap::new(), foreign: DiskIndex::new(), flat: false, migrated: None, trash: serde_json::from_slice(&index).unwrap(), warnings: vec![], loaded: Default::default(), written: Default::default(), copied: Default::default(), parsed: HashMap::new(), checked: HashMap::new(), inodes: Default::default(), inodes_due: Default::default(), writes: Default::default(), batch: Default::default(), view: Default::default(), v5: false, me: device(), clock: Default::default(), seen: Default::default(), merged: Default::default(), key: library_key(&lib.0), place_by_hand: true, v6: false, seen_trash: Default::default(), purging: Default::default(), synced: Default::default(), #[cfg(not(target_family = "wasm"))] tables_kept: Default::default(), name_later: Default::default() , here: Default::default() , clean_due: None, v4_stars: Default::default() };
         assert_eq!(s.list_trash().len(), 1);
@@ -7545,7 +7578,7 @@ mod tests {
     /// files are named by title (clashes numbered, illegal characters
     /// replaced), links become relative paths, Markdown stays Markdown,
     /// 本机文件 stay where they are, the 回收站 and the app's own files move
-    /// into `.quiet/`, and the old layout is kept whole as a backup.
+    /// into `.delu/library/`, and the old layout is kept whole as a backup.
     #[test]
     fn format_3_moves_to_real_folders() {
         let lib = Lib::new("to-folders");
@@ -7603,7 +7636,7 @@ mod tests {
         assert_eq!(Store::migration_state(&lib.0), MigrationState::Silent);
         let report = Store::migrate(&lib.0).unwrap();
         assert_eq!((report.docs, report.folders), (before.len(), 7));
-        assert_eq!(report.backup, lib.0.join(".quiet").join(migrate::BACKUP));
+        assert_eq!(report.backup, lib.0.join(".delu/library").join(migrate::BACKUP));
         assert_eq!(Store::migration_state(&lib.0), MigrationState::NotNeeded);
         let mut s = lib.open();
         let list = s.list();
@@ -7655,13 +7688,13 @@ mod tests {
         assert!(local_file.fs_is_file());
         assert_eq!(s.settings().window_size, Some([800., 600.]));
         assert_eq!(s.settings().sidebar_width, Some(250.));
-        assert!(lib.0.join(".quiet/preferences.json").fs_is_file() && lib.0.join(".quiet/themes/mine.json").fs_is_file());
+        assert!(lib.0.join(".delu/library/preferences.json").fs_is_file() && lib.0.join(".delu/library/themes/mine.json").fs_is_file());
         // What the user sees: their folders and notes only.
         let mut top_names: Vec<String> = crate::vfs::read_dir(&lib.0).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         top_names.sort();
-        assert_eq!(top_names, [".assets", ".quiet", "CON_.xml", "a／b", "同名", "同名 (2)", "周报.xml", "孤儿", "工作", "索引.xml"]);
+        assert_eq!(top_names, [".assets", ".delu", "CON_.xml", "a／b", "同名", "同名 (2)", "周报.xml", "孤儿", "工作", "索引.xml"]);
         // The old layout, whole, as a backup.
-        let backup = lib.0.join(".quiet").join(migrate::BACKUP);
+        let backup = lib.0.join(".delu/library").join(migrate::BACKUP);
         for id in before.keys() { assert!(backup.join("docs").join(format!("{id}.xml")).fs_is_file() || backup.join("docs").join(format!("{id}.md")).fs_is_file()); }
         assert!(backup.join("index.json").fs_is_file() && backup.join("format.json").fs_is_file() && backup.join("trash/index.json").fs_is_file());
         // The 回收站 came along.
@@ -7701,12 +7734,12 @@ mod tests {
         old.write();
         crate::vfs::create_dir_all(lib.0.join("assets")).unwrap();
         let snapshot = |root: &Path| { let mut v = vec![]; fn walk(d: &Path, v: &mut Vec<(PathBuf, Vec<u8>)>) { for e in crate::vfs::read_dir(d).unwrap().flatten() { let p = e.path(); if p.fs_is_dir() { v.push((p.clone(), vec![])); walk(&p, v); } else { v.push((p.clone(), crate::vfs::read(&p).unwrap())); } } } walk(root, &mut v); v.sort(); v };
-        let before: Vec<_> = snapshot(&lib.0).into_iter().filter(|(p, _)| !p.starts_with(lib.0.join(".quiet")) && !p.ends_with(".lock")).collect();
+        let before: Vec<_> = snapshot(&lib.0).into_iter().filter(|(p, _)| !p.starts_with(lib.0.join(".delu")) && !p.ends_with(".lock")).collect();
         let err = Store::migrate(&lib.0).expect_err("the injected failure");
         assert!(err.to_string().contains("已保持原样"), "{err}");
-        let after: Vec<_> = snapshot(&lib.0).into_iter().filter(|(p, _)| !p.starts_with(lib.0.join(".quiet")) && !p.ends_with(".lock")).collect();
+        let after: Vec<_> = snapshot(&lib.0).into_iter().filter(|(p, _)| !p.starts_with(lib.0.join(".delu")) && !p.ends_with(".lock")).collect();
         assert_eq!(after, before);
-        assert!(!lib.0.join(".quiet/format.json").fs_exists() && !lib.0.join(".quiet/index.json").fs_exists());
+        assert!(!lib.0.join(".delu/library/format.json").fs_exists() && !lib.0.join(".delu/library/index.json").fs_exists());
         // It still opens and works, in the old layout.
         let mut s = lib.open();
         assert_eq!(s.list().len(), 5);
@@ -7718,10 +7751,10 @@ mod tests {
         let mut old = Old::new(&crashed, 3);
         let a = old.doc("甲", Meta::default());
         old.write();
-        crate::vfs::create_dir_all(crashed.0.join(".quiet")).unwrap();
+        crate::vfs::create_dir_all(crashed.0.join(".delu/library")).unwrap();
         crate::vfs::create_dir_all(crashed.0.join("半路")).unwrap();
         crate::vfs::write(crashed.0.join("甲.xml"), b"half").unwrap();
-        crate::vfs::write(crashed.0.join(".quiet/migration.json"), b"{\"files\":[\"\xe7\x94\xb2.xml\"],\"dirs\":[\"\xe5\x8d\x8a\xe8\xb7\xaf\"],\"internal\":[],\"assets\":false}").unwrap();
+        crate::vfs::write(crashed.0.join(".delu/library/migration.json"), b"{\"files\":[\"\xe7\x94\xb2.xml\"],\"dirs\":[\"\xe5\x8d\x8a\xe8\xb7\xaf\"],\"internal\":[],\"assets\":false}").unwrap();
         let mut s = crashed.migrated();
         assert!(!crashed.0.join("半路").fs_exists());
         assert_eq!(s.load(&a).unwrap().title.text, "甲");
@@ -7733,7 +7766,7 @@ mod tests {
         drop(s);
         let mut s = crashed.open();
         assert!(!crashed.0.join("format.json").fs_exists() && !crashed.0.join("docs").fs_exists());
-        assert!(crashed.0.join(".quiet").join(migrate::BACKUP).join("format.json.2").fs_is_file());
+        assert!(crashed.0.join(".delu/library").join(migrate::BACKUP).join("format.json.2").fs_is_file());
         assert_eq!(s.list().len(), 1);
     }
 
@@ -7862,7 +7895,7 @@ mod tests {
         w.list();
         s.adopt(w);
         assert_eq!(s.index[&a].rel, "归档/甲.xml");
-        let d = lib.0.join(".quiet/meta");
+        let d = lib.0.join(".delu/library/meta");
         let me = s.me.id.clone();
         assert!(d.join(&me).fs_is_dir() && !d.join(format!("{me}.json")).fs_exists());
         let mut warnings = vec![];
@@ -8184,7 +8217,7 @@ mod tests {
 
     #[test]
     fn a_new_library_keeps_its_local_files_out_of_git_once() {
-        let lib = Lib::new("quiet-gitignore");
+        let lib = Lib::new("delu-gitignore");
         let ignore = lib.0.join(INTERNAL).join(".gitignore");
         drop(lib.open());
         let g = crate::vfs::read_to_string(&ignore).unwrap();
@@ -8702,7 +8735,7 @@ mod tests {
     }
 
     /// What is done in the Finder shows: new folders and files, removed ones,
-    /// iCloud files not downloaded yet. Deleting `.quiet/` loses only the
+    /// iCloud files not downloaded yet. Deleting `.delu/library/` loses only the
     /// attached information: notes, folders and links are all in the files.
     #[test]
     fn the_disk_is_the_library() {
@@ -8730,7 +8763,7 @@ mod tests {
         crate::vfs::remove_dir_all(lib.0.join("外部")).unwrap();
         assert_eq!(s.list().len(), 3);
         drop(s);
-        crate::vfs::remove_dir_all(lib.0.join(".quiet")).unwrap();
+        crate::vfs::remove_dir_all(lib.0.join(".delu/library")).unwrap();
         let mut s = lib.open();
         let list = s.list();
         assert_eq!(list.len(), 3);
@@ -8828,7 +8861,7 @@ mod tests {
         let list = s.list();
         assert_eq!(list.len(), 5);
         assert_eq!(folders_of(&list, &b), ["改名夹"]);
-        assert!(!lib.0.join(".quiet").fs_exists() && !lib.0.join("改名夹").fs_exists(), "nothing of the new layout yet");
+        assert!(!lib.0.join(".delu/library").fs_exists() && !lib.0.join("改名夹").fs_exists(), "nothing of the new layout yet");
         let index: HashMap<String, Meta> = serde_json::from_slice(&crate::vfs::read(lib.0.join("index.json")).unwrap()).unwrap();
         assert!(index[&a].pinned && index[&a].opened > 0 && index[&md].markdown);
         assert_eq!(serde_json::from_slice::<FormatMarker>(&crate::vfs::read(lib.0.join("format.json")).unwrap()).unwrap().format, 3);
@@ -8856,14 +8889,14 @@ mod tests {
         let mut old = Old::new(&lib, 3);
         let abs = |rel: &str| lib.0.join(rel).to_string_lossy().into_owned();
         let image = |src: String| Block::new(BlockKind::Image { src_kind: "src".into(), src, width: None, height: None, caption: None, crop: None }, RichText::default());
-        let moved = crate::vfs::temp_dir().join("elsewhere/Quiet.md/assets/p.png").to_string_lossy().into_owned();
+        let moved = crate::vfs::temp_dir().join("elsewhere/Delu Pad/assets/p.png").to_string_lossy().into_owned();
         let d = Document { title: RichText::plain("图"), blocks: vec![
             image(abs("assets/p.png")),
             Block::new(BlockKind::File(FileBlock { src_kind: "path".into(), src: abs("assets/files/1234/报告.pdf"), name: "报告.pdf".into(), view: FileView::Card }), RichText::default()),
             image(moved.clone()),
             image(abs("assets/gone.png")),
             // Only through `.assets/x/` once moved: the fallback must not follow it.
-            image(crate::vfs::temp_dir().join("elsewhere/Quiet.md/assets/x/../../secret.png").to_string_lossy().into_owned()),
+            image(crate::vfs::temp_dir().join("elsewhere/Delu Pad/assets/x/../../secret.png").to_string_lossy().into_owned()),
         ], ..Default::default() };
         let id = old.put(&d, Meta::default());
         old.write();
@@ -8904,10 +8937,10 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(50));
         s.save(&a, &doc("甲改")).unwrap();
         s.create_from(&doc("新的")).unwrap();
-        crate::vfs::write(lib.0.join(".quiet/preferences.json"), b"{\"new\":1}").unwrap();
+        crate::vfs::write(lib.0.join(".delu/library/preferences.json"), b"{\"new\":1}").unwrap();
         drop(s);
         // Pruning: not before both 30 days and three launches.
-        let info = lib.0.join(".quiet").join(migrate::BACKUP).with_extension("json");
+        let info = lib.0.join(".delu/library").join(migrate::BACKUP).with_extension("json");
         for _ in 0..5 { Store::prune_backups(&lib.0); }
         assert!(Store::backup_dir(&lib.0).is_some());
         let report = Store::restore_backup(&lib.0).unwrap();
@@ -8916,7 +8949,7 @@ mod tests {
         assert_eq!(crate::vfs::read(lib.0.join("docs").join(format!("{a}.xml"))).unwrap(), original);
         assert!(lib.0.join("assets/p.png").fs_is_file() && !lib.0.join(".assets").fs_exists());
         assert_eq!(crate::vfs::read(lib.0.join("preferences.json")).unwrap(), b"{\"new\":1}");
-        assert!(!lib.0.join("夹").fs_exists() && !lib.0.join(".quiet/format.json").fs_exists());
+        assert!(!lib.0.join("夹").fs_exists() && !lib.0.join(".delu/library/format.json").fs_exists());
         assert_eq!(Store::migration_state(&lib.0), MigrationState::NeedsConsent(ConsentReason::Restored));
         let mut s = lib.open();
         assert!(s.flat);
@@ -8938,8 +8971,8 @@ mod tests {
     #[test]
     fn synced_folders_are_recognised() {
         let home = dirs::home_dir().unwrap();
-        assert_eq!(sync_of(&home.join("Library/Mobile Documents/com~apple~CloudDocs/Quiet.md")), SyncService::ICloud);
-        assert_eq!(sync_of(&home.join("Library/CloudStorage/OneDrive-Personal/Quiet.md")), SyncService::Provider("OneDrive".into()));
+        assert_eq!(sync_of(&home.join("Library/Mobile Documents/com~apple~CloudDocs/Delu Pad")), SyncService::ICloud);
+        assert_eq!(sync_of(&home.join("Library/CloudStorage/OneDrive-Personal/Delu Pad")), SyncService::Provider("OneDrive".into()));
         assert_eq!(sync_of(&crate::vfs::temp_dir().join("x")), SyncService::Local);
         // An old library with a conflict copy left by syncing asks first.
         let lib = Lib::new("conflict");
@@ -9131,7 +9164,7 @@ mod tests {
         asset(&lib, "spare.png");
         // Markdown percent-encodes a space, DocxXML escapes `&`, and a page in
         // a subfolder writes its source relative to itself.
-        page_at(&lib, "note.md", "![](/Users/x/Quiet.md/.assets/1a2b-Screen%20Shot%202026-11-17%20at%2010.00.png)");
+        page_at(&lib, "note.md", "![](/Users/x/Delu Pad/.assets/1a2b-Screen%20Shot%202026-11-17%20at%2010.00.png)");
         page_at(&lib, "sub/deep.md", "![](../.assets/a&amp;b.png)");
         // One link that does not decode to UTF-8 leaves the rest decodable,
         // and Markdown may escape punctuation with a backslash.
@@ -9146,8 +9179,8 @@ mod tests {
         let lib = Lib::new("sweep-keep");
         for name in ["trashed.png", "old.png", "backup.png"] { asset(&lib, name); }
         // Restoring a page, or a version of one, must not bring back a missing picture.
-        page_at(&lib, ".quiet/trash/9f2.xml", "<image src=\"/x/.assets/trashed.png\"/>");
-        page_at(&lib, ".quiet/history/9f2/1.xml", "<image src=\"/x/.assets/old.png\"/>");
+        page_at(&lib, ".delu/library/trash/9f2.xml", "<image src=\"/x/.assets/trashed.png\"/>");
+        page_at(&lib, ".delu/library/history/9f2/1.xml", "<image src=\"/x/.assets/old.png\"/>");
         // The `.bak` of a page that is still there, with the picture its
         // current text no longer has.
         page_at(&lib, "note.md", "no pictures now");
@@ -9161,7 +9194,7 @@ mod tests {
         asset(&lib, "unsaved.png");
         asset(&lib, "undone.png");
         // Text not saved yet, and a snapshot Undo can still bring back.
-        let live = vec![".assets/unsaved.png".to_string(), "/Users/x/Quiet.md/.assets/undone.png".to_string()];
+        let live = vec![".assets/unsaved.png".to_string(), "/Users/x/Delu Pad/.assets/undone.png".to_string()];
         assert!(spare_assets(&lib, live).is_empty());
     }
 
@@ -9174,7 +9207,7 @@ mod tests {
         assert_eq!(Store::remove_unused_assets(&lib.0, &names), 1);
         let from = Store::assets_in(&lib.0);
         assert!(!from.join("spare.png").fs_is_file());
-        let day = removed(&lib.0.join(".quiet").join("removed-assets"));
+        let day = removed(&lib.0.join(".delu/library").join("removed-assets"));
         assert!(day.join("spare.png").fs_is_file());
         // A second sweep of the same name adds a number rather than overwriting.
         asset(&lib, "spare.png");
@@ -9201,8 +9234,8 @@ mod tests {
         crate::table::sqlite::create(&lib.0.join("表.sqlite"), &base("in-file.png")).unwrap();
         crate::table::sqlite::create(&Store::assets_in(&lib.0).join("t.sqlite"), &base("in-embedded.png")).unwrap();
         page_at(&lib, "page.xml", "<title>P</title>\n<table src=\".assets/t.sqlite\"/>");
-        crate::vfs::create_dir_all(lib.0.join(".quiet/history/x")).unwrap();
-        crate::table::sqlite::create(&lib.0.join(".quiet/history/x/1700000000000-0000abcd.sqlite"), &base("in-version.png")).unwrap();
+        crate::vfs::create_dir_all(lib.0.join(".delu/library/history/x")).unwrap();
+        crate::table::sqlite::create(&lib.0.join(".delu/library/history/x/1700000000000-0000abcd.sqlite"), &base("in-version.png")).unwrap();
         assert_eq!(spare_assets(&lib, vec![]), ["spare.png"]);
     }
 
@@ -9213,8 +9246,8 @@ mod tests {
         let lib = Lib::new("sweep-blind");
         asset(&lib, "a.png");
         page_at(&lib, "note.md", "nothing");
-        crate::vfs::create_dir_all(lib.0.join(".quiet/trash")).unwrap();
-        crate::vfs::write(lib.0.join(".quiet/trash/.DS_Store"), [0u8, 159, 146, 150, 0xff]).unwrap();
+        crate::vfs::create_dir_all(lib.0.join(".delu/library/trash")).unwrap();
+        crate::vfs::write(lib.0.join(".delu/library/trash/.DS_Store"), [0u8, 159, 146, 150, 0xff]).unwrap();
         assert_eq!(spare_assets(&lib, vec![]), ["a.png"]);
         page_at(&lib, "sub/.cloud.md.icloud", "bplist00");
         assert!(Store::unused_assets_at(lib.0.clone(), vec![], vec![]).is_err());
@@ -9240,9 +9273,9 @@ mod tests {
     #[test]
     fn removed_assets_are_cleared_by_the_day_they_were_removed() {
         let lib = Lib::new("sweep-days");
-        let gone = lib.0.join(".quiet/removed-assets");
-        page_at(&lib, ".quiet/removed-assets/2001-02-03/old.png", "png");
-        page_at(&lib, ".quiet/removed-assets/notes.txt", "kept");
+        let gone = lib.0.join(".delu/library/removed-assets");
+        page_at(&lib, ".delu/library/removed-assets/2001-02-03/old.png", "png");
+        page_at(&lib, ".delu/library/removed-assets/notes.txt", "kept");
         asset(&lib, "spare.png");
         assert_eq!(Store::remove_unused_assets(&lib.0, &["spare.png".to_string()]), 1);
         assert!(!gone.join("2001-02-03").fs_exists() && gone.join("notes.txt").fs_is_file());
@@ -9408,14 +9441,14 @@ mod tests {
         let moved = crate::vfs::temp_dir().join("qmd-library-was-here").join(".assets").join("files").join("u").join("说明.pdf");
         let page = |c: &str, p: &str, f: &str, gone: &str| format!("<title cover=\"{c}\">页</title>\n<img src=\"{p}\"/>\n<img src=\"{gone}\"/>\n<p>附件：<source path=\"{f}\" name=\"说明.pdf\"/></p>\n");
         let gone = "C:\\Users\\me\\Pictures\\别处.png";
-        let old = page("C:\\Users\\me\\Documents\\Quiet.md\\.assets\\c.png", "/Users/me/Documents/Quiet.md/.assets/p.png", &crate::docxml::esc_attr(&moved.to_string_lossy()), gone);
+        let old = page("C:\\Users\\me\\Documents\\Delu Pad\\.assets\\c.png", "/Users/me/Documents/Delu Pad/.assets/p.png", &crate::docxml::esc_attr(&moved.to_string_lossy()), gone);
         crate::vfs::write(s.path(&id), &old).unwrap();
         let here = s.load_for_edit(&id, false).unwrap();
         let shown: Vec<String> = here.cover.iter().map(|c| c.src.clone()).chain(here.asset_sources()).collect();
         let found = |f: &str| crate::paths::resolve(f, &assets).to_string_lossy().into_owned();
         assert_eq!(shown, [found("c.png"), found("p.png"), gone.to_string(), found("files/u/说明.pdf")]);
         // A board keeps its images' paths as written and reads them here too.
-        for w in ["C:\\Users\\me\\Documents\\Quiet.md\\.assets\\p.png", "/Users/me/Documents/Quiet.md/.assets/p.png", ".assets\\p.png", ".assets/p.png"] {
+        for w in ["C:\\Users\\me\\Documents\\Delu Pad\\.assets\\p.png", "/Users/me/Documents/Delu Pad/.assets/p.png", ".assets\\p.png", ".assets/p.png"] {
             assert_eq!(image_path_in(&lib.0, w), Some(assets.join("p.png")), "{w}");
         }
         // Found nowhere: on Windows it is this system's path, kept for the caller to find missing.
@@ -9507,7 +9540,7 @@ mod tests {
             assert!(!slash && !drive.is_match(&text) && !text.contains(&*lib.0.to_string_lossy()), "{}:\n{text}", p.display());
             // A Markdown file's pictures and files are relative to it, as other editors read them;
             // a version is the text as it was where the page then was.
-            if p.extension().is_some_and(|e| e == "md") && !p.starts_with(lib.0.join(".quiet").join("history")) {
+            if p.extension().is_some_and(|e| e == "md") && !p.starts_with(lib.0.join(".delu/library").join("history")) {
                 for src in source.captures_iter(&text).map(|c| c.get(1).or(c.get(2)).unwrap().as_str()).filter(|s| !s.contains("://")) {
                     assert!(crate::paths::resolve(&crate::markdown::percent_decode(src), p.parent().unwrap()).fs_is_file(), "{src} in {}:\n{text}", p.display());
                     mds += 1;

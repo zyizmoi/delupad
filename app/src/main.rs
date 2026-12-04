@@ -5,7 +5,7 @@
 // The Android build is the cdylib built from this file (build.rs strips these attributes into
 // the lib's copy, src/android_lib.rs): its entry point is `android::android_main`.
 
-// Delu replaced Quiet's sidebar, header and folder page; the old code stays compiled to keep upstream merges small.
+// Delu replaced Delu Pad's sidebar, header and folder page; the old code stays compiled to keep upstream merges small.
 #![allow(dead_code)]
 
 // Hot-patching is a dev-only feature (docs/research/research-hot-reload.md): GPUI compiles
@@ -302,13 +302,13 @@ fn main() {
     #[cfg(target_os = "macos")]
     store::set_ubiquity_probe(import_sources::ubiquitous);
     let root = store::Store::legacy_dir();
-    let fixed = std::env::var_os("QUIET_MD_HOME").is_some();
+    let fixed = std::env::var_os("DELU_HOME").is_some();
     logging::write(&format!("library {}", root.display()));
     // The top-level folders: a folders.json (even an empty one: every folder removed) or the
     // library builds before it used means this computer has been here
     // before, and can show 更新日志.
     let existed = (!fixed && fdl_core::vfs::PathExt::fs_exists(fdl_core::top_folders::TopFolders::list_file().as_path())) || guides::seeded(&root).unwrap_or(false);
-    // A first launch goes straight in: the default library (an old `Quiet.md`
+    // A first launch goes straight in: the default library (an old `Delu Pad`
     // is kept, `Store::default_in`) gets the guides and becomes a top-level
     // folder; the window opens on its first guide (`open_start`). That and
     // opening the top-level folders (the guides come in the current format,

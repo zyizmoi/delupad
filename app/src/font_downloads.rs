@@ -1,12 +1,12 @@
 //! Fonts that are not in the binary (docs/FONTS.md). Delu Pad fetches nothing: the catalog
 //! `packaging/fonts.json` is empty, so no document font is offered for download and no
-//! board font is fetched. The fork's download site (quiet.md) and its curl fetch were removed
+//! board font is fetched. The fork's download site (delu) and its curl fetch were removed
 //! (docs/network.md); the Xiaolai board face is used only when a build embeds it
 //! (`embed-xiaolai`, build.rs), otherwise CJK board text falls back to a system font.
 //!
 //! A font that is in the catalog and already verified in the app's data folder is still
 //! read from there (`obtain`). `Changed` says a font arrived (or failed); `Tick` repaints
-//! progress. `QUIET_MD_FONT_DIR` replaces the cache folder, `QUIET_MD_TRIAL_FONTS=1` lists
+//! progress. `DELU_FONT_DIR` replaces the cache folder, `DELU_TRIAL_FONTS=1` lists
 //! the trial fonts.
 //!
 //! TODO(fonts): to offer fonts again, bundle them with the app (assets/fonts) rather than
@@ -85,12 +85,12 @@ pub fn by_family(family: &str) -> Option<&'static Entry> {
     catalog().iter().find(|e| e.family.eq_ignore_ascii_case(family))
 }
 
-/// Whether the trial fonts are listed: `TRIAL_FONTS`, `QUIET_MD_TRIAL_FONTS=1`,
-/// or a preview build (scripts/preview.sh's `Quiet.md Preview….app`).
+/// Whether the trial fonts are listed: `TRIAL_FONTS`, `DELU_TRIAL_FONTS=1`,
+/// or a preview build (scripts/preview.sh's `Delu Pad Preview….app`).
 pub fn trials_shown() -> bool {
     static T: OnceLock<bool> = OnceLock::new();
-    *T.get_or_init(|| TRIAL_FONTS || std::env::var("QUIET_MD_TRIAL_FONTS").is_ok_and(|v| v == "1")
-        || std::env::current_exe().is_ok_and(|p| p.to_string_lossy().contains("Quiet.md Preview")))
+    *T.get_or_init(|| TRIAL_FONTS || std::env::var("DELU_TRIAL_FONTS").is_ok_and(|v| v == "1")
+        || std::env::current_exe().is_ok_and(|p| p.to_string_lossy().contains("Delu Pad Preview")))
 }
 
 /// The document fonts 设置 offers, in catalog order.
@@ -283,7 +283,7 @@ pub fn delete(id: &str) -> std::io::Result<()> {
 
 /// Where the verified files are kept.
 pub fn cache_dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("QUIET_MD_FONT_DIR") { return PathBuf::from(d); }
+    if let Some(d) = std::env::var_os("DELU_FONT_DIR") { return PathBuf::from(d); }
     static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     DIR.get_or_init(|| fdl_core::app_dirs::data_dir().join("fonts")).clone()
 }

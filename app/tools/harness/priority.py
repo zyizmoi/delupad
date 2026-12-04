@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 here = Path(__file__).resolve().parent
-root = Path(tempfile.mkdtemp(prefix="quiet-priority-"))
+root = Path(tempfile.mkdtemp(prefix="delu-priority-"))
 source = root / "source"
 (source / "docs").mkdir(parents=True)
 uid = "aaaaaaaa-0000-0000-0000-000000000001"

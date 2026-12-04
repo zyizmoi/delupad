@@ -120,7 +120,7 @@ impl Workspace {
         self.copy_docs(&[id.to_string()], true, crate::settings::tr("创建副本", "Duplicate"), window, cx);
     }
 
-    /// 转换为 Markdown / 转换为 Quiet 文档 (#312): asks first, listing it,
+    /// 转换为 Markdown / 转换为 Delu Pad 文档 (#312): asks first, listing it,
     /// when the other format cannot keep something.
     pub fn ask_convert(&mut self, id: &str, markdown: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.close_doc_menu(cx);

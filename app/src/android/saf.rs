@@ -96,7 +96,7 @@ fn scan_local(root: &Path) -> BTreeMap<String, Stamp> {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             // The app's own index and cache, git's data and half-written copies stay out of the shared folder.
-            if matches!(name.as_str(), ".quiet" | ".git") || name.ends_with(".delu-part") { continue }
+            if matches!(name.as_str(), ".delu/library" | ".git") || name.ends_with(".delu-part") { continue }
             let Ok(meta) = e.metadata() else { continue };
             let path = format!("{rel}{name}");
             if meta.is_dir() { walk(&e.path(), &format!("{path}/"), out); }

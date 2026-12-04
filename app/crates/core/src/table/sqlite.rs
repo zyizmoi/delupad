@@ -1,6 +1,6 @@
 //! The 数据表 file: a plain SQLite database in which every table is a SQL
 //! table under its own name, with the columns and the values the app shows,
-//! so `sqlite3` or an agent reads and edits it without knowing Quiet.
+//! so `sqlite3` or an agent reads and edits it without knowing Delu Pad.
 //! What only the app needs (field types, options, views) sits in four `_`
 //! tables beside them. Each call opens the file, works and closes it: no
 //! connection is held, so the file can be renamed or moved in between.
@@ -22,20 +22,20 @@ use std::path::Path;
 pub const FORMAT: u32 = 2;
 
 const README: &str = "\
-Quiet 数据库文件。其中每张表就是一张同名的 SQL 表，列名就是字段名，值就是界面上看到的内容。
-- 每张表开头的七列：`id` 是记录的编号（主键），一个随机整数（小于 2^53）；`_order` 是手动排序的排序键，按字符串比较从小到大就是行的顺序（相同时按 id）；`_created_at`、`_updated_at` 是这条记录的创建、最后修改时间，UTC 的 ISO 8601，如 2027-01-15T00:02:03.123Z（也认 2027-01-15 08:02:03+08:00 这样带时区的写法，不带时区按 UTC）；`_created_by`、`_updated_by` 是谁建的、谁最后改的（`user` 是在 Quiet 里改的，`agent:名字` 是 Agent 写的），空表示不知道；`_auto` 是自动编号。
-- 表、字段、视图、选项的 id 也是随机整数，整个文件里不重复；新加的行不填 id 和 `_order` 也行，Quiet 读到时补上，排在最后；时间不填就按现在算，`_auto` 不填就发新号。
+Delu Pad 数据库文件。其中每张表就是一张同名的 SQL 表，列名就是字段名，值就是界面上看到的内容。
+- 每张表开头的七列：`id` 是记录的编号（主键），一个随机整数（小于 2^53）；`_order` 是手动排序的排序键，按字符串比较从小到大就是行的顺序（相同时按 id）；`_created_at`、`_updated_at` 是这条记录的创建、最后修改时间，UTC 的 ISO 8601，如 2027-01-15T00:02:03.123Z（也认 2027-01-15 08:02:03+08:00 这样带时区的写法，不带时区按 UTC）；`_created_by`、`_updated_by` 是谁建的、谁最后改的（`user` 是在 Delu Pad 里改的，`agent:名字` 是 Agent 写的），空表示不知道；`_auto` 是自动编号。
+- 表、字段、视图、选项的 id 也是随机整数，整个文件里不重复；新加的行不填 id 和 `_order` 也行，Delu Pad 读到时补上，排在最后；时间不填就按现在算，`_auto` 不填就发新号。
 - 单选存选项名；多选、人员存选项名的 JSON 数组；关联存对方表记录 id 的 JSON 数组；附件存 {path, name} 的 JSON 数组；笔记存那篇笔记相对这个文件所在文件夹的路径（如 `三体.xml`、`../别处/笔记.xml`）；日期是 2026-11-17 或 2026-11-17 09:30；复选框是 1 / 0；空格子是 NULL。
 - `_fields` 里 type 为 formula、lookup、auto_number、created_time、modified_time 的列是算出来的，直接改会被覆盖。
-- 别的列可以直接改，也可以加行、删行、加列、加表：Quiet 下次读取时照单全收，没见过的选项名会加进选项。
+- 别的列可以直接改，也可以加行、删行、加列、加表：Delu Pad 下次读取时照单全收，没见过的选项名会加进选项。
 - 选项的颜色、数字和日期的显示格式、公式、是否唯一键（`unique`，只是标记，不阻止重复）在 `_fields.options`；视图（筛选、排序、分组、列宽等）在 `_views.config`；表的顺序在 `_tables`。
 
-A Quiet database file. Each of its tables is a SQL table of the same name; its columns are the fields and its values are what the app shows.
-- Seven leading columns: `id` is the record's id (primary key), a random integer below 2^53; `_order` is its sort key in manual order: the rows sorted by it as strings are in order (equal keys by id); `_created_at` and `_updated_at` are when the record was made and last changed, UTC ISO 8601 such as 2027-01-15T00:02:03.123Z (2027-01-15 08:02:03+08:00, with an offset, reads too; no zone means UTC); `_created_by` and `_updated_by` say who made it and who changed it last (`user`: in Quiet; `agent:<name>`: an agent), empty when not known; `_auto` is its auto number.
-- Table, field, view and option ids are random integers too, each used once in the file. A row added without an id or `_order` is fine: Quiet fills them in when it reads it, and puts the row last; with no times it is taken as made now, with no `_auto` it gets a new number.
+A Delu Pad database file. Each of its tables is a SQL table of the same name; its columns are the fields and its values are what the app shows.
+- Seven leading columns: `id` is the record's id (primary key), a random integer below 2^53; `_order` is its sort key in manual order: the rows sorted by it as strings are in order (equal keys by id); `_created_at` and `_updated_at` are when the record was made and last changed, UTC ISO 8601 such as 2027-01-15T00:02:03.123Z (2027-01-15 08:02:03+08:00, with an offset, reads too; no zone means UTC); `_created_by` and `_updated_by` say who made it and who changed it last (`user`: in Delu Pad; `agent:<name>`: an agent), empty when not known; `_auto` is its auto number.
+- Table, field, view and option ids are random integers too, each used once in the file. A row added without an id or `_order` is fine: Delu Pad fills them in when it reads it, and puts the row last; with no times it is taken as made now, with no `_auto` it gets a new number.
 - A single select holds the option's name; multi selects and people hold a JSON array of names; links hold a JSON array of the other table's record ids; attachments hold a JSON array of {path, name}; a note holds the path of its note relative to the folder this file is in (`三体.xml`, `../elsewhere/note.xml`); dates read 2026-11-17 or 2026-11-17 09:30; checkboxes are 1 / 0; an empty cell is NULL.
 - Columns whose `_fields.type` is formula, lookup, auto_number, created_time or modified_time are computed: edits to them are overwritten.
-- Every other column can be edited directly, and rows, columns and tables added or removed: Quiet takes it all in the next time it reads the file, adding option names it has not seen.
+- Every other column can be edited directly, and rows, columns and tables added or removed: Delu Pad takes it all in the next time it reads the file, adding option names it has not seen.
 - Option colours, number and date formats, formulas and whether a field is a unique key (`unique`: a mark, duplicates are not refused) are in `_fields.options`; views (filter, sort, group, widths…) in `_views.config`; the order of tables in `_tables`.";
 
 /// Make the file (an error if it is there already) and write `base` to it.
@@ -302,7 +302,7 @@ fn write_meta(conn: &Connection, base: &Base, names: &[String]) -> Result<()> {
         }
     }
     let mut meta = conn.prepare("INSERT INTO _meta VALUES (?, ?)")?;
-    for (k, v) in [("format", FORMAT.to_string()), ("app", "Quiet.md".to_string()), ("readme", README.to_string())] { meta.execute(params![k, v])?; }
+    for (k, v) in [("format", FORMAT.to_string()), ("app", "Delu Pad".to_string()), ("readme", README.to_string())] { meta.execute(params![k, v])?; }
     Ok(())
 }
 
@@ -736,7 +736,7 @@ mod tests {
     impl Tmp {
         fn new(tag: &str) -> Tmp {
             static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-            let dir = std::env::temp_dir().join(format!("quiet-md-table-{}-{}-{tag}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+            let dir = std::env::temp_dir().join(format!("delu-pad-table-{}-{}-{tag}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             Tmp(dir)
@@ -938,7 +938,7 @@ mod tests {
         assert_eq!(grid(&conn, "select type, options from _fields where name = '开始'")[0], [t("date"), t(r#"{"date":"cn","time":true}"#)]);
         assert_eq!(grid(&conn, "select table_name, type from _views where name = '看板'")[0], [t("读书清单"), t("kanban")]);
         assert_eq!(grid(&conn, "select * from _tables order by position"), [[Sql::Integer(base_ids[0]), t("读书清单"), Sql::Integer(0), Sql::Integer(30)], [Sql::Integer(base_ids[1]), t("作者"), Sql::Integer(1), Sql::Integer(14)]]);
-        assert_eq!(grid(&conn, "select key, value from _meta where key != 'readme' order by key"), [[t("app"), t("Quiet.md")], [t("format"), t("2")]]);
+        assert_eq!(grid(&conn, "select key, value from _meta where key != 'readme' order by key"), [[t("app"), t("Delu Pad")], [t("format"), t("2")]]);
         assert!(text(&grid(&conn, "select value from _meta where key = 'readme'")[0][0]).contains("_order"));
         let config: serde_json::Value = serde_json::from_str(&text(&grid(&conn, "select config from _views where name = '在读'")[0][0])).unwrap();
         assert_eq!(config["folded"], serde_json::json!(["", "想读\u{1f}x", "读完"]));
@@ -1295,7 +1295,7 @@ mod tests {
         CREATE TABLE _views (id INTEGER PRIMARY KEY, table_id INTEGER, table_name TEXT, name TEXT, position INTEGER, type TEXT, config TEXT);
         INSERT INTO _views VALUES (4, 1, '书', '表格', 0, 'grid', '{"frozen":1}'), (8, 5, '人', '表格', 0, 'grid', '{"frozen":1}');
         CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT);
-        INSERT INTO _meta VALUES ('format', '1'), ('app', 'Quiet.md'), ('next_id', '8');
+        INSERT INTO _meta VALUES ('format', '1'), ('app', 'Delu Pad'), ('next_id', '8');
     "#;
 
     #[test]
@@ -1352,7 +1352,7 @@ mod tests {
         CREATE TABLE _views (id INTEGER PRIMARY KEY, table_id INTEGER, table_name TEXT, name TEXT, position INTEGER, type TEXT, config TEXT);
         INSERT INTO _views VALUES (104, 101, '书', '表格', 0, 'grid', '{"frozen":1}');
         CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT);
-        INSERT INTO _meta VALUES ('format', '2'), ('app', 'Quiet.md');
+        INSERT INTO _meta VALUES ('format', '2'), ('app', 'Delu Pad');
     "#;
 
     #[test]

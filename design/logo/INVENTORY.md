@@ -25,7 +25,7 @@ After a logo change: edit the master SVG, re-export `design/logo/icons/app-icon-
 | Asset | Used by | Source | Regenerate |
 |---|---|---|---|
 | `.icns` (16 to 512 at 1x and 2x) | App bundle, built at release time by `app/scripts/release.sh`; the preview bundle by `preview.sh` (dev icon) | `app-icon.png` | built per release with sips and iconutil |
-| `app/assets/branding/app-icon.ico` (16, 20, 24, 32, 40, 48, 64, 128, 256) | Windows exe resource (`build.rs`), installer icon (`quiet-md.iss`); 40 px and below use the small drawing | `icons/app-icon.svg`, `icons/app-icon-small.svg` | brand-assets.sh |
+| `app/assets/branding/app-icon.ico` (16, 20, 24, 32, 40, 48, 64, 128, 256) | Windows exe resource (`build.rs`), installer icon (`delu-pad.iss`); 40 px and below use the small drawing | `icons/app-icon.svg`, `icons/app-icon-small.svg` | brand-assets.sh |
 | `app/packaging/windows/wizard-logo.bmp` (64 x 64) | Windows installer wizard, small image | `svg/delu-pad-symbol-color.svg` | brand-assets.sh |
 | Linux hicolor PNGs 16 to 512, `.desktop` `Icon=` | `package-linux.sh`, `package-appimage.sh` | `app-icon.png` | built per release |
 | DMG background | No logo on it; the app icon is placed by Finder | | |

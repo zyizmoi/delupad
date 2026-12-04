@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 here = Path(__file__).resolve().parent
-work = Path(tempfile.mkdtemp(prefix="quiet-sidebar-kept-"))
+work = Path(tempfile.mkdtemp(prefix="delu-sidebar-kept-"))
 source = work / "source"
 (source / "Inbox").mkdir(parents=True)
 (source / "Inbox" / "Start.xml").write_text("<title>Start</title>\n<p>x</p>\n")

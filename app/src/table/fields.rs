@@ -439,7 +439,7 @@ fn settings(f: &FieldForm, base: &Base, t: &Table, problem: &Option<String>, cx:
     }
 }
 
-/// A setting that can no longer be changed, as text in a quiet box.
+/// A setting that can no longer be changed, as text in a calm box.
 fn fixed(value: String) -> crate::design::Field {
     field_box(ElementId::Name(value.clone().into())).px(px(10.)).text_color(Theme::text_caption()).overflow_hidden().whitespace_nowrap().text_ellipsis().child(value)
 }

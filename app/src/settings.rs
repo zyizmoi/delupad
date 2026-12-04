@@ -1,4 +1,4 @@
-//! 设置: preferences (`.quiet/preferences.json` in the library) and the
+//! 设置: preferences (`.delu/library/preferences.json` in the library) and the
 //! settings view — a category list in the sidebar, one page per category,
 //! each page a column of grouped rows. Only what a
 //! user really needs to change lives here.
@@ -36,7 +36,7 @@ pub fn typewriter() -> bool { TYPEWRITER.load(Ordering::Relaxed) }
 /// 段落聚焦 is on (typewriter.rs).
 pub fn paragraph_focus() -> bool { PARAGRAPH_FOCUS.load(Ordering::Relaxed) }
 /// A UI string: Delu Pad is English-only, so this is `en`. The first argument is the upstream
-/// (Quiet) Chinese key, kept so call sites stay mergeable.
+/// (Delu Pad) Chinese key, kept so call sites stay mergeable.
 pub fn tr(_zh: &'static str, en: &'static str) -> &'static str { en }
 
 /// Browsers 打开链接 can offer, by the name `open -a` takes. Only the ones
@@ -462,7 +462,7 @@ impl Page {
             Page::About => "About",
         }
     }
-    #[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
+    #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
     fn title(self) -> &'static str {
         match self {
             Page::General => tr("通用", "General"),
@@ -475,7 +475,7 @@ impl Page {
             Page::About => tr("关于", "About"),
         }
     }
-    #[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
+    #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
     fn icon(self) -> &'static str {
         match self {
             Page::General => "view-settings",
@@ -813,7 +813,7 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
         .border_1().border_color(st.color("code.border").unwrap_or_else(|| st.token("code_chip_border"))).font_family(mono.clone()).text_color(st.color("code.color").unwrap_or(text)).child(s);
     let para = p(div().flex().flex_wrap().items_center())
         .child(tr("Delu Pad 是一款", "Delu Pad is a "))
-        .child(div().font_weight(FontWeight(st.num("strong.weight"))).text_color(st.color("strong.color").unwrap_or(text)).child(tr("安静的本地笔记应用", "quiet, local notes app")))
+        .child(div().font_weight(FontWeight(st.num("strong.weight"))).text_color(st.color("strong.color").unwrap_or(text)).child(tr("安静的本地笔记应用", "calm, local notes app")))
         .child(tr("，", ", "))
         .child(tr("文档就是电脑上的文件。", "your notes are files. "))
         .child(tr("输入 ", "Type "))
@@ -833,7 +833,7 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
         p(div()).child(StyledText::new(t).with_highlights(marks))
     };
     let long = prose(tr("好的阅读字体让长文不累眼：字距匀称，标点端正，笔画在小字号下依然清楚。正文用文档字体排版，标题跟着一起变；代码块仍然用主题的等宽字体，不受影响。写得久了你会发现，安静的页面最适合思考，也最适合把一件事慢慢想清楚。",
-        "A good reading face keeps long text easy on the eyes: even spacing, upright punctuation, strokes that stay clear at small sizes. Body text uses the document font and headings follow; code blocks keep the theme's monospace face. Write for a while and you'll find a quiet page is the best place to think a thing through."),
+        "A good reading face keeps long text easy on the eyes: even spacing, upright punctuation, strokes that stay clear at small sizes. Body text uses the document font and headings follow; code blocks keep the theme's monospace face. Write for a while and you'll find a calm page is the best place to think a thing through."),
         tr("文档字体", "document font"), tr("代码块仍然用主题的等宽字体", "code blocks keep the theme's monospace face"));
     let mixed = prose(tr("笔记存成 Markdown（.md）和 DocxXML 文件，同步交给 iCloud、Git 或 Syncthing。中文与 English 混排时，引号写作“这样”，书名写作《瓦尔登湖》（Walden, 1854），数字 0123456789 也排得整齐。",
         "Notes are stored as Markdown (.md) and DocxXML files; syncing is left to iCloud, Git or Syncthing. Mixed text keeps its own punctuation — “quotes”, (parentheses), Walden (1854) — and the figures 0123456789 line up."),
@@ -886,7 +886,7 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
         .border_1().border_color(st.color("pre.border").unwrap_or_else(|| st.token("code_border")))
         .font_family(mono.clone()).text_size(sc(dl(st.num("pre.size")))).line_height(sc(dl(st.num("pre.line")))).text_color(st.color("pre.color").unwrap_or_else(|| st.token("code_text")))
         .child(code_line("1", vec![tok("# ", syn("comment")), tok(tr("备份文档库", "back up your documents"), syn("comment"))]))
-        .child(code_line("2", vec![tok("cd ", syn("function")), tok("~/Documents ", text), tok("&& ", syn("keyword")), tok("tar ", syn("function")), tok("-czf ", syn("attr")), tok("\"Quiet.tar.gz\" ", syn("string")), tok("\"Quiet Notes\"", syn("string"))]))
+        .child(code_line("2", vec![tok("cd ", syn("function")), tok("~/Documents ", text), tok("&& ", syn("keyword")), tok("tar ", syn("function")), tok("-czf ", syn("attr")), tok("\"Delu.tar.gz\" ", syn("string")), tok("\"Delu Notes\"", syn("string"))]))
         .child(code_line("3", vec![tok("echo ", syn("function")), tok("\"done\"", syn("string"))]));
     // One column, like a page: a centred text column (the theme's width, scaled,
     // up to 880 so a wide frame isn't mostly margin) whose bottom fades into
@@ -1540,7 +1540,7 @@ impl Workspace {
                 cx.notify();
             }));
         // One group, top to bottom: the choice, how it looks, its stylesheet.
-        // The preview is a page of the theme on a quiet band, like a sheet on a desk.
+        // The preview is a page of the theme on a calm band, like a sheet on a desk.
         // The page itself, the group's last row: no frame around it.
         let shown = { let list = themes::themes(); list.iter().find(|t| t.id == current).or_else(|| list.first()).map(|t| sample_page(t, PAGE_S)) };
         let sample = div().w_full().h(px(640.)).children(shown);
@@ -1645,8 +1645,8 @@ impl Workspace {
             let sub: SharedString = match error { Some(e) => format!("{} · {}", short(&path), diagnostic(&e)).into(), None => short(&path).into() };
             row(name, Some(sub), div().flex_none().flex().gap(px(8.))
                 .child(button(SharedString::from(format!("reveal-{key}")), reveal).on_click(move |_, _, cx| cx.reveal_path(&p)))
-                // A test run's one top-level folder (`QUIET_MD_HOME`) is fixed.
-                .when(std::env::var_os("QUIET_MD_HOME").is_none() || std::env::var_os("QUIET_MD_FOLDERS").is_some(), |d| d.child(button(SharedString::from(format!("remove-{key}")), tr("移除", "Remove")).on_click(cx.listener(move |w, _, _, cx| { w.confirm = Some(crate::app::Confirm::RemoveFolder(k.clone(), n.clone())); cx.notify(); }))))).into_any_element()
+                // A test run's one top-level folder (`DELU_HOME`) is fixed.
+                .when(std::env::var_os("DELU_HOME").is_none() || std::env::var_os("DELU_FOLDERS").is_some(), |d| d.child(button(SharedString::from(format!("remove-{key}")), tr("移除", "Remove")).on_click(cx.listener(move |w, _, _, cx| { w.confirm = Some(crate::app::Confirm::RemoveFolder(k.clone(), n.clone())); cx.notify(); }))))).into_any_element()
         }).collect();
         // 快速笔记保存到 (2.8): a choice once there is one to make.
         let open: Vec<(String, String)> = self.store.top_folders().into_iter().filter(|r| r.3.is_none()).map(|r| (r.0, r.1)).collect();

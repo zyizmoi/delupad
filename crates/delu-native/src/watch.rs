@@ -102,7 +102,7 @@ fn to_change(root: &Path, path: &Path) -> Option<Change> {
 impl VaultWatcher {
     /// Starts watching `root` and everything below it.
     ///
-    /// `debounce` is how long a file must be quiet before it is reported (a second or so suits
+    /// `debounce` is how long a file must be calm before it is reported (a second or so suits
     /// editors that save in several steps).
     ///
     /// # Errors
@@ -116,7 +116,7 @@ impl VaultWatcher {
     /// (never for a batch that filtered down to nothing). It runs on the watcher's own thread, so
     /// keep it short: send on a channel, wake a task. Between batches nothing runs at all, so a
     /// caller that waits on `wake` instead of polling [`try_next`](Self::try_next) sleeps while the
-    /// folder is quiet.
+    /// folder is calm.
     ///
     /// ```
     /// use std::sync::atomic::{AtomicUsize, Ordering};
@@ -130,7 +130,7 @@ impl VaultWatcher {
     /// let _watcher = VaultWatcher::start_notifying(dir.path(), Duration::from_millis(50), move || {
     ///     w.fetch_add(1, Ordering::SeqCst);
     /// })?;
-    /// assert_eq!(woken.load(Ordering::SeqCst), 0); // quiet folder, no wake-ups
+    /// assert_eq!(woken.load(Ordering::SeqCst), 0); // calm folder, no wake-ups
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     ///

@@ -143,6 +143,11 @@ pub(crate) fn env(cx: &App) -> Env {
 }
 
 /// What the page script tells us (web only; natively these are inert).
+/// The scroll position the page asked for (`?scroll=`), if any.
+pub(crate) fn scroll_override() -> Option<f32> {
+    web::scroll_override()
+}
+
 mod web {
     use super::PointerKind;
     use gpui::App;
@@ -183,6 +188,16 @@ mod web {
         }
         #[cfg(not(target_family = "wasm"))]
         0.
+    }
+
+    /// The scroll position from the page's `?scroll=` parameter, in logical px.
+    pub(super) fn scroll_override() -> Option<f32> {
+        #[cfg(target_family = "wasm")]
+        {
+            state().and_then(|s| js_sys::Reflect::get(&s, &"scroll".into()).ok()).and_then(|v| v.as_f64()).map(|v| v as f32)
+        }
+        #[cfg(not(target_family = "wasm"))]
+        None
     }
 
     /// The test insets from the page's `?safe=` parameter.

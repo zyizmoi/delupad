@@ -1,4 +1,4 @@
-//! Git sync without git (docs/design/sync.md §2.1, way a): the library folder
+//! Git sync without git (the retired design notes §2.1, way a): the library folder
 //! is not a work tree; a remote repository is read and moved forward one commit at a
 //! time: pull → merge here → push one commit whose parent is the remote's head. History
 //! stays linear and nothing is rewritten.

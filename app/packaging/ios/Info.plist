@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleExecutable</key>
-	<string>quiet_md</string>
+	<string>delu-pad</string>
 	<key>CFBundleIdentifier</key>
 	<string>app.delu.pad</string>
 	<key>CFBundleInfoDictionaryVersion</key>

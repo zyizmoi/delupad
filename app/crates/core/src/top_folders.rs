@@ -1,7 +1,7 @@
 //! `TopFolders`: the top-level folders the sidebar lists, all alike. Each is a library
-//! of its own (`Store`, its `.quiet/` holding its index, settings, 回收站 and
+//! of its own (`Store`, its `.delu/library/` holding its index, settings, 回收站 and
 //! history); which folders are open is this computer's, in `folders.json`.
-//! See docs/design/workspaces.md.
+//! See the retired design notes.
 
 use crate::store::{Entry, Store};
 use crate::vfs::PathExt as _;
@@ -49,7 +49,7 @@ impl TopFolder {
 
 /// Why a folder could not be added. A folder inside an open top-level folder, or
 /// holding one, may be: it is a view of its own of the same files (each keeps its
-/// own `.quiet/`, and the outer one never reads the inner one's).
+/// own `.delu/library/`, and the outer one never reads the inner one's).
 #[derive(Debug, PartialEq)]
 pub enum AddError {
     /// Already open as this top-level folder.
@@ -87,7 +87,7 @@ pub struct TopFolders {
     pub folders: Vec<TopFolder>,
     /// Which top-level folder each id is in, as of the last `list`.
     owner: HashMap<String, std::sync::Arc<str>>,
-    /// `QUIET_MD_HOME`: one top-level folder, nothing remembered.
+    /// `DELU_HOME`: one top-level folder, nothing remembered.
     fixed: bool,
     /// Each library's paths by id and its `Store::writes` when last looked at (`follow_moves`).
     seen: HashMap<String, (u64, HashMap<String, String>)>,
@@ -104,10 +104,10 @@ use crate::time::now;
 
 impl TopFolders {
     /// `folders.json`: beside the other things this computer keeps, or where
-    /// `QUIET_MD_FOLDERS` says (test runs with several top-level folders, which must not
+    /// `DELU_FOLDERS` says (test runs with several top-level folders, which must not
     /// touch this computer's list).
     pub fn list_file() -> PathBuf {
-        if let Some(f) = std::env::var_os("QUIET_MD_FOLDERS") { return PathBuf::from(f); }
+        if let Some(f) = std::env::var_os("DELU_FOLDERS") { return PathBuf::from(f); }
         crate::app_dirs::data_dir().join("folders.json")
     }
 
@@ -115,7 +115,7 @@ impl TopFolders {
     /// when `folders.json` is not there yet, and left in place (older builds
     /// read it; it is also the way back). Drop the reading after 0.1.16.
     fn old_list_file() -> Option<PathBuf> {
-        if std::env::var_os("QUIET_MD_FOLDERS").is_some() { return None; }
+        if std::env::var_os("DELU_FOLDERS").is_some() { return None; }
         Some(crate::app_dirs::data_dir().join("roots.json"))
     }
 
@@ -124,15 +124,15 @@ impl TopFolders {
 
     /// The top-level folders as last left; the first run with top-level folders takes the library
     /// builds before it used, and the folders it had opened in place. With
-    /// `QUIET_MD_HOME`, that folder alone (test runs touch nothing else).
+    /// `DELU_HOME`, that folder alone (test runs touch nothing else).
     pub fn entries() -> (Vec<TopFolderEntry>, bool) {
-        // Several top-level folders in a test run: the list in its own file, `QUIET_MD_HOME` first when it is new.
-        if std::env::var_os("QUIET_MD_FOLDERS").is_some() {
+        // Several top-level folders in a test run: the list in its own file, `DELU_HOME` first when it is new.
+        if std::env::var_os("DELU_FOLDERS").is_some() {
             if let Some(v) = Self::read_list(&Self::list_file()) { return (v, false); }
-            let home = std::env::var_os("QUIET_MD_HOME").map(|h| TopFolderEntry { key: new_key(), path: PathBuf::from(h), bookmark: None, added: now() });
+            let home = std::env::var_os("DELU_HOME").map(|h| TopFolderEntry { key: new_key(), path: PathBuf::from(h), bookmark: None, added: now() });
             return (home.into_iter().collect(), false);
         }
-        if let Some(home) = std::env::var_os("QUIET_MD_HOME") {
+        if let Some(home) = std::env::var_os("DELU_HOME") {
             // Named by its path, so two test runs never share what this computer keeps.
             let path = PathBuf::from(home);
             return (vec![TopFolderEntry { key: crate::store::library_key(&path), path, bookmark: None, added: 0 }], true);
@@ -167,7 +167,7 @@ impl TopFolders {
     }
 
     /// `open`, each top-level folder's library opened by `open`: tools beside the app
-    /// (the `quiet` CLI) open them as they are and leave crash copies alone.
+    /// (the `delu` CLI) open them as they are and leave crash copies alone.
     pub fn open_with(entries: Vec<TopFolderEntry>, fixed: bool, mut open: impl FnMut(&TopFolderEntry) -> Result<Store>) -> Self {
         let mut tops = TopFolders { fixed, ..Default::default() };
         for e in entries {
@@ -192,7 +192,7 @@ impl TopFolders {
         let (store, error) = match store {
             Ok(mut s) => {
                 let open: Vec<&Store> = self.folders.iter().filter_map(|r| r.store.as_ref()).collect();
-                // A folder copied whole, `.quiet/` and all: a library of its own from now on.
+                // A folder copied whole, `.delu/library/` and all: a library of its own from now on.
                 let lib = s.library_id();
                 if !lib.is_empty() && open.iter().any(|o| o.library_id() == lib) && let Err(e) = s.renew_library_id() { s.warnings.push(format!("{e}")); }
                 let taken: HashSet<String> = open.iter().flat_map(|s| s.ids().cloned().collect::<Vec<_>>()).collect();
@@ -240,7 +240,7 @@ impl TopFolders {
         self.add(dir)
     }
 
-    /// The list as `folders.json` holds it now (another program, the `quiet` CLI, may have
+    /// The list as `folders.json` holds it now (another program, the `delu` CLI, may have
     /// changed it); None when it is not there or does not read.
     pub fn listed_now() -> Option<Vec<TopFolderEntry>> { Self::read_list(&Self::list_file()) }
 
@@ -274,7 +274,7 @@ impl TopFolders {
 
     /// What a library moved on disk since this was last asked (a rename or move through the
     /// app, or one it found by inode), carried into the top-level folders nested with it
-    /// (workspaces.md 2.6): what they keep about the same files (pins, order …) goes to the new
+    /// (the workspaces design notes 2.6): what they keep about the same files (pins, order …) goes to the new
     /// paths (`Store::follow_paths`), and a top-level folder whose own folder moved (renamed
     /// through the one holding it) follows to its new path. Nothing when none nest. The keys of
     /// the top-level folders that moved.
@@ -330,7 +330,7 @@ impl TopFolders {
         let _ = self.save();
     }
 
-    /// Off the sidebar; the folder and its `.quiet/` stay as they are.
+    /// Off the sidebar; the folder and its `.delu/library/` stay as they are.
     pub fn remove(&mut self, key: &str) -> Result<()> {
         self.folders.retain(|r| r.key != key);
         self.seen.remove(key);
@@ -376,18 +376,18 @@ impl TopFolders {
         // The default folder (the library's location): launches and new libraries follow it.
         let was_default = follows_default(&r.path, &Store::legacy_dir());
         r.path = to.clone();
-        if was_default && std::env::var_os("QUIET_MD_HOME").is_none() { let _ = Store::remember_dir(to.clone()); }
+        if was_default && std::env::var_os("DELU_HOME").is_none() { let _ = Store::remember_dir(to.clone()); }
         let _ = self.save();
         Ok(to)
     }
 
     /// Whether top-level folder `key` may be renamed from the sidebar: open, not the folder a
-    /// test run or preview was started on (`QUIET_MD_HOME`), and not a folder the system names
+    /// test run or preview was started on (`DELU_HOME`), and not a folder the system names
     /// (home, Desktop, Documents, Downloads …). Folders added in such a run rename as usual.
     pub fn can_rename(&self, key: &str) -> bool {
         // A scripted launch's environment: unit tests are not that run, whatever their shell sets.
-        // With `QUIET_MD_FOLDERS` the run keeps its own list, which follows a rename.
-        let started_on = if cfg!(test) || std::env::var_os("QUIET_MD_FOLDERS").is_some() { None } else { std::env::var_os("QUIET_MD_HOME").map(PathBuf::from) };
+        // With `DELU_FOLDERS` the run keeps its own list, which follows a rename.
+        let started_on = if cfg!(test) || std::env::var_os("DELU_FOLDERS").is_some() { None } else { std::env::var_os("DELU_HOME").map(PathBuf::from) };
         self.can_rename_beside(key, started_on.as_deref())
     }
 
@@ -413,7 +413,7 @@ impl TopFolders {
     pub fn folder(&self, key: &str) -> Option<&TopFolder> { self.folders.iter().find(|r| r.key == key) }
 
     /// Why top-level folder `key` keeps its name, for the menu: the folder a test run or preview
-    /// was started on (`QUIET_MD_HOME`), or a folder the system names. None: it may be renamed (or is not open).
+    /// was started on (`DELU_HOME`), or a folder the system names. None: it may be renamed (or is not open).
     pub fn keeps_name(&self, key: &str) -> bool { self.folder(key).is_some_and(|r| r.store.is_some()) && !self.can_rename(key) }
 
     /// The first top-level folder that opened: where things go when nothing says otherwise.
@@ -541,7 +541,7 @@ mod tests {
     use crate::model::{Document, RichText};
 
     fn dir(name: &str) -> PathBuf {
-        let d = crate::vfs::temp_dir().join(format!("quiet-tops-{name}-{}", uuid::Uuid::new_v4()));
+        let d = crate::vfs::temp_dir().join(format!("delu-tops-{name}-{}", uuid::Uuid::new_v4()));
         crate::vfs::create_dir_all(&d).unwrap();
         d
     }
@@ -555,7 +555,7 @@ mod tests {
         let mut tops = TopFolders { fixed: true, ..Default::default() };
         let ka = tops.add(&a).unwrap();
         let kb = tops.add(&b).unwrap();
-        assert!(under(&a, ".quiet/format.json").fs_is_file() && under(&b, ".quiet/format.json").fs_is_file(), "every top-level folder has its .quiet/");
+        assert!(under(&a, ".delu/library/format.json").fs_is_file() && under(&b, ".delu/library/format.json").fs_is_file(), "every top-level folder has its .delu/library/");
         let made = tops.store(&ka).unwrap().create_from(&doc("in a")).unwrap();
         let list = tops.list();
         assert_eq!(list.iter().find(|e| e.id == made).unwrap().top, ka);
@@ -596,7 +596,7 @@ mod tests {
         crate::vfs::rename(&a, &moved).unwrap();
         tops.lose(&ka, "gone".into());
         assert!(tops.store(&ka).is_none(), "no library left to write with");
-        // Whatever the app does meanwhile, nothing appears at the old path, not even an empty .quiet/.
+        // Whatever the app does meanwhile, nothing appears at the old path, not even an empty .delu/library/.
         let _ = tops.list();
         tops.save().unwrap();
         tops.store(&kb).unwrap().create_from(&doc("in b")).unwrap();
@@ -620,9 +620,9 @@ mod tests {
         let b = dir("copy");
         crate::vfs::copy(a.join("one.xml"), b.join("one.xml")).unwrap();
         let own = format!("meta/{}", crate::store::device().id);
-        crate::vfs::create_dir_all(b.join(".quiet").join(&own)).unwrap();
-        crate::vfs::copy(under(&a, ".quiet/format.json"), under(&b, ".quiet/format.json")).unwrap();
-        for e in crate::vfs::read_dir(a.join(".quiet").join(&own)).unwrap().flatten() { crate::vfs::copy(e.path(), b.join(".quiet").join(&own).join(e.file_name())).unwrap(); }
+        crate::vfs::create_dir_all(b.join(".delu/library").join(&own)).unwrap();
+        crate::vfs::copy(under(&a, ".delu/library/format.json"), under(&b, ".delu/library/format.json")).unwrap();
+        for e in crate::vfs::read_dir(a.join(".delu/library").join(&own)).unwrap().flatten() { crate::vfs::copy(e.path(), b.join(".delu/library").join(&own).join(e.file_name())).unwrap(); }
         let mut tops = TopFolders { fixed: true, ..Default::default() };
         tops.add(&a).unwrap();
         tops.add(&b).unwrap();
@@ -658,7 +658,7 @@ mod tests {
     #[test]
     fn renaming_the_default_folder_moves_the_default() {
         let d = dir("follows-default");
-        let lib = d.join("Quiet.md");
+        let lib = d.join("Delu Pad");
         crate::vfs::create_dir_all(&lib).unwrap();
         assert!(follows_default(&lib, &lib) && follows_default(&lib.join("."), &lib), "the same folder, however written");
         assert!(!follows_default(&d.join("Other"), &lib));
@@ -690,7 +690,7 @@ mod tests {
         let to = tops.rename(&ka, " renamed/root ").unwrap();
         assert_eq!(to.file_name().unwrap().to_str(), Some(crate::store::file_name_for("renamed/root").as_str()), "the same name rules as a document's file");
         assert_ne!(to.file_name().unwrap(), "renamed/root");
-        assert!(!a.fs_exists() && under(&to, ".quiet/format.json").fs_is_file(), "the folder itself moved");
+        assert!(!a.fs_exists() && under(&to, ".delu/library/format.json").fs_is_file(), "the folder itself moved");
         assert_eq!(tops.folder(&ka).unwrap().path, to);
         assert_eq!(tops.store(&ka).unwrap().top_dir(), to.as_path());
         let list = tops.list();
@@ -742,7 +742,7 @@ mod tests {
         assert_eq!((v.len(), v[0].key.as_str()), (1, "k1"));
     }
 
-    /// The `quiet` CLI added one top-level folder to `folders.json` and removed another: the app's
+    /// The `delu` CLI added one top-level folder to `folders.json` and removed another: the app's
     /// list sees both, opens the new one under the key written there, and writes nothing.
     #[test]
     fn a_list_changed_elsewhere_is_taken_in() {
@@ -757,7 +757,7 @@ mod tests {
         let (added, removed) = app.changed_elsewhere(&now);
         assert_eq!((added.iter().map(|e| e.key.as_str()).collect::<Vec<_>>(), removed), (vec!["from-cli"], vec![kb.clone()]));
         for e in added { app.adopt(e); }
-        assert!(app.store("from-cli").is_some() && under(&c, ".quiet/format.json").fs_is_file());
+        assert!(app.store("from-cli").is_some() && under(&c, ".delu/library/format.json").fs_is_file());
         app.fixed = true;
         app.remove(&kb).unwrap();
         // A test run's fixed list follows nothing.
@@ -779,7 +779,7 @@ mod tests {
     }
 
     /// A inside B, B inside A: both open, each a library of its own; the outer one
-    /// lists the inner one's pages and never its `.quiet/`, and what each keeps
+    /// lists the inner one's pages and never its `.delu/library/`, and what each keeps
     /// about a page (pins, 最近打开) is its own.
     #[test]
     fn nested_folders_open_side_by_side() {
@@ -799,10 +799,10 @@ mod tests {
         crate::vfs::write(within.join("w.md"), "# w\n").unwrap();
         let kw = tops.add(&within).unwrap();
         let ka = tops.add(&around).unwrap();
-        assert!(under(&inner, ".quiet/format.json").fs_is_file() && under(&outer, ".quiet/format.json").fs_is_file());
+        assert!(under(&inner, ".delu/library/format.json").fs_is_file() && under(&outer, ".delu/library/format.json").fs_is_file());
         let list = tops.list();
         let of = |k: &str| { let mut v: Vec<String> = list.iter().filter(|e| e.top == k).map(|e| e.meta.rel.clone()).collect(); v.sort(); v };
-        assert_eq!(of(&ko), ["inner", "inner/deep", "inner/deep/more.md", "inner/note.md", "top.md"], "the inner .quiet/ is not content");
+        assert_eq!(of(&ko), ["inner", "inner/deep", "inner/deep/more.md", "inner/note.md", "top.md"], "the inner .delu/library/ is not content");
         assert_eq!(of(&ki), ["deep", "deep/more.md", "note.md"]);
         assert_eq!((of(&kw), of(&ka)), (vec!["w.md".to_string()], vec!["within".to_string(), "within/w.md".to_string()]));
         let ids: HashSet<&String> = list.iter().map(|e| &e.id).collect();
@@ -861,7 +861,7 @@ mod tests {
         let folder = id_at(&mut tops, &ko, "inner").unwrap();
         let (a, b) = tops.pair(&ko, &ki).unwrap();
         assert_eq!(a.move_across(b, &folder, None, crate::store::Place::Before(None)).unwrap_err().to_string(), "不能移动到自身或后代文件夹中");
-        assert!(under(&o, "inner/.quiet/format.json").fs_is_file() && !under(&o, "inner/inner").fs_exists());
+        assert!(under(&o, "inner/.delu/library/format.json").fs_is_file() && !under(&o, "inner/inner").fs_exists());
         assert_eq!((rels(&mut tops, &ko), rels(&mut tops, &ki)), (before_o, before_i.clone()), "both as they were");
         // The other way: I's page to its own folder in O's view of it.
         let ni = id_at(&mut tops, &ki, "note.md").unwrap();
@@ -1052,7 +1052,7 @@ mod tests {
     fn at<'a>(list: &'a [Entry], rel: &str) -> &'a Entry { list.iter().find(|e| e.meta.rel == rel).unwrap_or_else(|| panic!("{rel} not listed")) }
     /// This computer's table of the files' numbers, edited as `f` says (standing in for what a test cannot make happen).
     fn edit_table(o: &Path, a: &str, f: impl FnOnce(&mut crate::file_ids::FileId)) {
-        let local = o.join(".quiet").join("local");
+        let local = o.join(".delu/library").join("local");
         let dev = crate::vfs::read_dir(&local).unwrap().flatten().next().unwrap().path();
         let p = dev.join("files.json");
         let mut t: crate::file_ids::Table = serde_json::from_slice(&crate::vfs::read(&p).unwrap()).unwrap();
@@ -1061,7 +1061,7 @@ mod tests {
     }
 
     /// Renamed and moved in the Finder while the app was closed: the next start finds it by
-    /// the table in `.quiet/local/`, the same id and pin.
+    /// the table in `.delu/library/local/`, the same id and pin.
     #[test]
     fn a_rename_while_closed_keeps_what_it_had() {
         if !cfg!(any(unix, windows)) { return; }

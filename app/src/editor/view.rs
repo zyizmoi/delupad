@@ -33,7 +33,7 @@ pub enum EditorEvent {
     /// A 子页面列表 item or an @文档 link was clicked.
     OpenDoc(String),
     OpenRelative(String),
-    /// An attachment Quiet edits itself (`local_files::opens_here`): in a window of its own.
+    /// An attachment Delu Pad edits itself (`local_files::opens_here`): in a window of its own.
     OpenFile(std::path::PathBuf),
     /// A 反向引用 line: that document, scrolled to its nth block.
     OpenDocAt(String, usize),
@@ -243,6 +243,8 @@ pub struct Editor {
     /// I-beam left where the user clicked doesn't sit on top of the new text.
     pub pointer_hidden: bool,
     pub autoscroll: bool,
+    /// The slash menu was open last frame (phone: the page scrolls the caret clear of its dock once).
+    pub(super) slash_seen: bool,
     /// 打字机模式's glide toward the middle (丰富 motion): when the last step
     /// ran, where the page stood before it and for how many frames it hasn't
     /// moved (`apply_reveal`).
@@ -525,6 +527,7 @@ impl Editor {
             focus_mode: false,
             pointer_hidden: false,
             autoscroll: false,
+            slash_seen: false,
             glide: None,
             below_h: 200.,
             zoom_badge: None,
@@ -870,7 +873,7 @@ impl Editor {
 
     /// Whether the grid offers 文本: not on an empty line, where the block
     /// already is one.
-    #[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
+    #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
     pub fn slash_grid_text(&self) -> bool {
         match &self.slash {
             Some(s) => self.core.text_of(s.block).is_some_and(|t| t.text.len() > s.start - s.trigger),
@@ -3093,6 +3096,19 @@ impl Editor {
         }
         window.focus(&self.focus, cx);
         self.changed(window, cx);
+    }
+
+    /// Measures every block again (a note open in the flow changed the room under its block).
+    pub(crate) fn relayout(&mut self, cx: &mut Context<Self>) {
+        self.list.remeasure();
+        cx.notify();
+    }
+
+    /// Scrolls the document to `y` logical px from the top (the page's `?scroll=`); true once it stands there.
+    pub(crate) fn set_scroll_px(&self, y: f32) -> bool {
+        let max = f32::from(self.list.max_offset_for_scrollbar().y);
+        self.list.set_offset_from_scrollbar(point(px(0.), px(-y.min(max))));
+        max + 1. >= y
     }
 
     pub fn scroll_to_block(&mut self, id: BlockId, cx: &mut Context<Self>) {

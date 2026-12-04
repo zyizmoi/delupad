@@ -3,14 +3,14 @@
 perf-results/<stamp> under the repository root); `report` judges them against cicd/budgets.json,
 writes report.json and diff.txt beside them and exits 1 when a budget is over.
 
-  perf_run.py idle  --binary quiet_md              idle CPU and footprint, 2k and 15k notes
-  perf_run.py bench --binary quiet_md-devtools     typing, scroll, open-a-note and search frames
+  perf_run.py idle  --binary delu-pad              idle CPU and footprint, 2k and 15k notes
+  perf_run.py bench --binary delu-pad-devtools     typing, scroll, open-a-note and search frames
   perf_run.py graph                                delu-graph benches when the crate exists
   perf_run.py web                                  records that web typing is a manual check
   perf_run.py report                               budgets, JSON report, diff against the last run
 
 The native app is launched here and only here: by idle_probe.py and the harness run.py, each with
-a temporary QUIET_MD_HOME (a synthetic library), and each stops only the pid it started.
+a temporary DELU_HOME (a synthetic library), and each stops only the pid it started.
 macOS only. See CONSTITUTION.md Articles 2 and 4.
 """
 import argparse
@@ -54,7 +54,7 @@ def save(name, data):
 def idle(a):
     rows = {}
     # large = 2,000 notes, stress = 15,000 (idle_probe.py SCENES). Each gets a fresh synthetic
-    # library in a temp folder; the probe sets QUIET_MD_HOME to it and stops only its own app.
+    # library in a temp folder; the probe sets DELU_HOME to it and stops only its own app.
     plan = [("large", a.warmup, a.seconds), ("stress", a.warmup, max(a.seconds, 60))]
     for scene, warmup, seconds in plan:
         cmd = [sys.executable, os.path.join(HERE, "idle_probe.py"), os.path.abspath(a.binary), scene,

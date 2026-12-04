@@ -84,15 +84,15 @@ impl Render for MarginView {
         let used: Vec<(String, f32)> = placed.iter().map(|(c, ..)| (c.id.clone(), lines.get(&c.id).map_or(0., |l| l.0))).collect();
         // phones and tablets: one glyph per note in the gutter beside the text (design-notes 11.4)
         if crate::delu_mobile::metrics::current_shape() == crate::delu_mobile::metrics::MarginShape::Gutter {
-            let quiet = ws.read(cx).reader.quiet;
-            return self.gutter_view(&cards, selected.as_deref(), &bounds, f32::from(oy), (ml, content), (quiet, replying.is_some()), (field, heights, now), window, cx);
+            let calm = ws.read(cx).reader.calm;
+            return self.gutter_view(&cards, selected.as_deref(), &bounds, f32::from(oy), (ml, content), (calm, replying.is_some()), (field, heights, now), window, cx);
         }
         let wants: Vec<Want> = placed.iter().map(|(c, top, _)| Want { top: *top, height: heights.borrow().get(&c.id).copied().unwrap_or(GUESS) }).collect();
         let tops = stack(&wants, GAP);
         let entity = cx.entity();
         // the card column: just right of the text column, or at the panel's left edge
-        let quiet = ws.read(cx).reader.quiet;
-        let base = if composed { ml + content + if quiet { super::state::QUIET_GAP } else { COLUMN_GAP } } else { PANEL_LEFT };
+        let calm = ws.read(cx).reader.calm;
+        let base = if composed { ml + content + if calm { super::state::DELU_GAP } else { COLUMN_GAP } } else { PANEL_LEFT };
         let live = cards.iter().filter(|c| c.state != State::Dismissed && !c.is_own()).count();
         let col = div()
             .id("reader-margin")
@@ -150,7 +150,7 @@ impl Render for MarginView {
                     }
                 }, |_, _, _, _| {}).absolute().top_0().left_0().size_full()
             };
-            if quiet {
+            if calm {
                 // focus mode: a pinned note keeps only its glyph, level with its line
                 return div().absolute().top(px(top)).left(px(base)).child(glyph(c)).into_any_element();
             }
@@ -199,12 +199,12 @@ impl Render for MarginView {
 impl MarginView {
     /// The glyph gutter: each note's kind tile at the top of its block, a 48 px hit area (design-notes 11.4).
     #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-    fn gutter_view(&self, cards: &[Card], selected: Option<&str>, bounds: &HashMap<BlockId, Bounds<Pixels>>, oy: f32, (ml, content): (f32, f32), (quiet, replying): (bool, bool), (field, heights, now): (Entity<crate::input::TextField>, std::rc::Rc<std::cell::RefCell<HashMap<String, f32>>>, i64), window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn gutter_view(&self, cards: &[Card], selected: Option<&str>, bounds: &HashMap<BlockId, Bounds<Pixels>>, oy: f32, (ml, content): (f32, f32), (calm, replying): (bool, bool), (field, heights, now): (Entity<crate::input::TextField>, std::rc::Rc<std::cell::RefCell<HashMap<String, f32>>>, i64), window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let text_right = ml + content;
         use crate::delu_mobile::gutter::{GlyphKind, GutterItem, glyph_gutter, width_for};
         let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         let (width, gap, nudge) = (width_for(compact), if compact { 0. } else { 8. }, if compact { 1. } else { 2. });
-        let mut items: Vec<(f32, usize, GutterItem)> = cards.iter().enumerate().filter(|(_, c)| c.state != State::Dismissed).filter(|(_, c)| !quiet || c.state == State::Pinned).filter_map(|(n, c)| {
+        let mut items: Vec<(f32, usize, GutterItem)> = cards.iter().enumerate().filter(|(_, c)| c.state != State::Dismissed).filter(|(_, c)| !calm || c.state == State::Pinned).filter_map(|(n, c)| {
             let b = bounds.get(&BlockId(c.block?))?;
             let y = f32::from(b.top()) - oy + nudge;
             let kind = if c.is_own() { GlyphKind::Own } else { GlyphKind::Reader(c.kind) };
@@ -223,8 +223,14 @@ impl MarginView {
         let open = selected.and_then(|id| cards.iter().position(|c| c.id == id)).map(|i| &cards[i]);
         // the sheet's tabs and "n of m" count the reader's notes; your own highlights have no tab (unless one is open)
         let live: Vec<&Card> = cards.iter().filter(|c| c.state != State::Dismissed && (!c.is_own() || Some(c.id.as_str()) == selected)).collect();
-        let layer = open.filter(|_| !quiet).map(|c| self.touch_open(c, &live, bounds, oy, (ml, content, width + gap), replying, field, heights, now, window, cx));
-        crate::delu_mobile::metrics::set_inflow(layer.as_ref().and_then(|l| l.inflow));
+        let layer = open.filter(|_| !calm).map(|c| self.touch_open(c, &live, bounds, oy, (ml, content, width + gap), replying, field, heights, now, window, cx));
+        let inflow = layer.as_ref().and_then(|l| l.inflow);
+        if crate::delu_mobile::metrics::inflow() != inflow {
+            // the editor leaves the card its room on its next layout
+            crate::delu_mobile::metrics::set_inflow(inflow);
+            let editor = self.editor.clone();
+            window.on_next_frame(move |_, cx| editor.update(cx, |e, cx| e.relayout(cx)));
+        }
         div().id("reader-margin").absolute().inset_0().overflow_hidden().child(
             div().absolute().top_0().left(px(text_right + gap)).h_full().child(glyph_gutter(&items, width, pick))
         ).children(layer.map(|l| l.el)).into_any_element()

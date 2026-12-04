@@ -1560,7 +1560,7 @@ pub fn md_inline(s: &str) -> RichText {
             let (target, label) = inside.split_once('|').unwrap_or((inside, inside));
             if !target.trim().is_empty() && !label.is_empty() {
                 flush(&mut plain, &mut out);
-                out.push(label, Marks { link: Some(format!("quiet-wiki:{inside}")), ..Default::default() });
+                out.push(label, Marks { link: Some(format!("delu-wiki:{inside}")), ..Default::default() });
                 i += inside.len() + 4;
                 continue;
             }

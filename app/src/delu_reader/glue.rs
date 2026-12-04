@@ -46,7 +46,35 @@ impl Workspace {
     /// the editor centres the text and the margin as one composition (the margin's width is
     /// reserved in the editor). Narrow window: hidden until the status is clicked, then a panel
     /// over the right edge.
-    pub(crate) fn render_margin(&self, _window: &Window, layout: crate::delu_mobile::Layout) -> Option<gpui::AnyElement> {
+    /// The "Linked here" strip under the last block on tablets (mockup `.backl`): a hairline, the heading with
+    /// the count, and one 44 px row per note that links here, with the folder it sits in at the right.
+    fn linked_strip(&self, cx: &gpui::App) -> Option<gpui::AnyElement> {
+        use gpui::{FontWeight, IntoElement, ParentElement, Styled, div, px};
+        use crate::delu_theme::{self as delu, Token};
+        if !matches!(crate::delu_mobile::metrics::current(), crate::delu_mobile::Layout::Medium | crate::delu_mobile::Layout::Expanded) || self.shell.linked.is_empty() || self.view != crate::app::View::Doc { return None }
+        let ed = self.editor.as_ref()?.read(cx);
+        let (ml, content) = ed.margin.column.get();
+        let oy = f32::from(ed.content_origin.get().y);
+        let bottom = ed.block_bounds.borrow().values().map(|b| f32::from(b.bottom())).fold(f32::MIN, f32::max);
+        if bottom == f32::MIN { return None }
+        let c = delu::color;
+        let folder = |id: &str| {
+            let rel = self.entries.iter().find(|e| e.id == id).map(|e| e.meta.rel.clone()).unwrap_or_default();
+            rel.rsplit_once('/').and_then(|(d, _)| d.rsplit('/').next().map(str::to_owned)).unwrap_or_else(|| "Inbox".into())
+        };
+        let mut rows = div().flex().flex_col();
+        for (id, title) in &self.shell.linked {
+            rows = rows.child(div().flex().items_center().gap(px(10.)).min_h(px(44.)).text_size(px(15.)).text_color(c(Token::Ink2))
+                .child(crate::design::icon("link-chain", 18., c(Token::Ink3)))
+                .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(title.clone()))
+                .child(div().ml_auto().flex_none().font_family(crate::theme::MONO_FONT).text_size(px(11.5)).text_color(c(Token::Ink3)).child(folder(id))));
+        }
+        Some(div().absolute().left(px(ml)).top(px(bottom - oy + 30.)).w(px(content)).pt(px(14.)).border_t_1().border_color(c(Token::Rule))
+            .child(div().mb(px(6.)).text_size(px(13.)).font_weight(FontWeight(650.)).text_color(c(Token::Ink3)).child(format!("Linked here \u{b7} {}", self.shell.linked.len())))
+            .child(rows).into_any_element())
+    }
+
+    pub(crate) fn render_margin(&self, _window: &Window, layout: crate::delu_mobile::Layout, cx: &gpui::App) -> Option<gpui::AnyElement> {
         use gpui::{IntoElement, ParentElement, Styled, div, px};
         use crate::delu_theme::{self as delu, Token};
         self.reader.reserve.set(0.);
@@ -54,22 +82,23 @@ impl Workspace {
         // phones, tablets: the glyph gutter or the column (design-notes 11.4); the editor lays out for it
         let shape = crate::delu_mobile::metrics::margin_shape(layout, self.sidebar_open);
         crate::delu_mobile::metrics::set_shape(shape);
+        if shape != crate::delu_mobile::metrics::MarginShape::Gutter { crate::delu_mobile::metrics::set_inflow(None); }
         let m = self.reader.margin.clone()?;
         self.reader.path.as_ref()?;
         // focus mode with nothing pinned: no margin at all
-        if self.reader.quiet && self.reader.cards.is_empty() { return None }
+        if self.reader.calm && self.reader.cards.is_empty() { return None }
         // the glyph gutter is drawn over the pane; the editor's columns leave it room (metrics::columns)
         if shape == crate::delu_mobile::metrics::MarginShape::Gutter {
-            return Some(div().absolute().inset_0().child(m).into_any_element());
+            return Some(div().absolute().inset_0().child(m).children(self.linked_strip(cx)).into_any_element());
         }
         use super::state::{MarginMode, margin_mode};
         match margin_mode(layout, self.sidebar_open, self.reader.margin_open) {
             MarginMode::Beside => {
                 // focus mode reserves nothing: the text column stays centred (design/mockup.html `.is-focus`) and the
                 // 28 px gap and 40 px glyph gutter hang into the free space beside it
-                self.reader.reserve.set(if self.reader.quiet { 0. } else { super::state::RESERVE });
+                self.reader.reserve.set(if self.reader.calm { 0. } else { super::state::RESERVE });
                 self.reader.beside.set(true);
-                return Some(div().absolute().inset_0().child(m).into_any_element());
+                return Some(div().absolute().inset_0().child(m).children(self.linked_strip(cx)).into_any_element());
             }
             MarginMode::Hidden => return None,
             MarginMode::Panel => {}
@@ -79,9 +108,9 @@ impl Workspace {
     }
 
     /// Focus mode went on or off: only pinned notes stay while it is on.
-    pub(crate) fn reader_set_quiet(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.reader.quiet == on { return }
-        self.reader.quiet = on;
+    pub(crate) fn reader_set_calm(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.reader.calm == on { return }
+        self.reader.calm = on;
         self.reader_refresh(cx);
     }
 
@@ -135,15 +164,15 @@ impl Workspace {
             .child(format!("{} pinned", pinned.len())).into_any_element())
     }
 
-    /// Focus mode's footer: "reader is quiet in focus", and the word count.
+    /// Focus mode's footer: "reader is calm in focus", and the word count.
     pub(crate) fn reader_focus_footer(&self, cx: &gpui::App) -> Option<gpui::AnyElement> {
         use gpui::{IntoElement, ParentElement, Styled, div, px};
         use crate::delu_theme::{self as delu, Token};
-        if !self.reader.quiet || self.reader.path.is_none() { return None }
+        if !self.reader.calm || self.reader.path.is_none() { return None }
         let words: usize = self.reader_block_texts(cx).iter().map(|(_, t)| t.split_whitespace().count()).sum();
         let ink3 = delu::color(Token::Ink3);
         Some(div().absolute().bottom_0().right_0().h(px(28.)).pr(px(14.)).flex().items_center().gap(px(16.)).font_family(crate::theme::MONO_FONT).text_size(px(11.)).text_color(ink3)
-            .child(div().flex().items_center().child(div().size(px(6.)).rounded_full().bg(delu::color(Token::Ink4)).mr(px(6.))).child("reader is quiet in focus"))
+            .child(div().flex().items_center().child(div().size(px(6.)).rounded_full().bg(delu::color(Token::Ink4)).mr(px(6.))).child("reader is calm in focus"))
             .child(format!("{words} words")).into_any_element())
     }
 
@@ -703,7 +732,7 @@ impl Workspace {
             .map(|a| Card::from_annotation(a, &|id| b.note_title(id)))
             .collect();
         // focus mode keeps pinned notes only
-        if self.reader.quiet { cards.retain(|c| c.state == State::Pinned); }
+        if self.reader.calm { cards.retain(|c| c.state == State::Pinned); }
         for c in &mut cards { c.block = anchors.get(&c.id).and_then(|(i, _)| texts.get(*i)).map(|(id, _)| *id); }
         // cards in reading order
         let order = |c: &Card| anchors.get(&c.id).map_or((usize::MAX, 0), |(i, r)| (*i, r.start));

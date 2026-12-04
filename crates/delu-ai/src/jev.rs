@@ -557,11 +557,11 @@ mod tests {
         let d = gate.decide(&input(&n, &b, Some(&s)));
         assert!(d.run);
         assert_eq!(d.kinds, vec![Kind::Fallacy, Kind::Counterpoint]);
-        let quiet = RemoteSignals {
+        let calm = RemoteSignals {
             claim: 0.1,
             ..RemoteSignals::default()
         };
-        let d = gate.decide(&input(&n, &b, Some(&quiet)));
+        let d = gate.decide(&input(&n, &b, Some(&calm)));
         assert_eq!((d.run, d.reason), (false, GateReason::RemoteSkip));
         let faint = RemoteSignals {
             claim: 0.4,

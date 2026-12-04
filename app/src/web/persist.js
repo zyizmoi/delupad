@@ -114,7 +114,7 @@ export async function applyChanges(target, name, changes) {
 }
 
 const SKIP_DIRS = new Set(["node_modules", ".git", ".obsidian", ".trash", ".DS_Store"]);
-const KEEP_DOT = new Set([".delu", ".quiet"]);
+const KEEP_DOT = new Set([".delu", ".delu/library"]);
 const MAX_FILE = 32 * 1024 * 1024;
 // Every folder and file under the target: [{path, dir, bytes?, modified?}]. `skip` is a path
 // (or "") whose subtree is left out; `real` leaves out what is not notes in a user's own folder.
