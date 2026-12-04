@@ -1148,7 +1148,7 @@ impl Editor {
             _ => return None,
         };
         let sel = self.core.sel;
-        if self.core.cell_sel.is_some() || self.toolbar_hidden || matches!(self.menu, Some(Menu::Equation { .. })) || self.dragging || sel.is_collapsed() || self.core.in_block_mode() || self.slash.is_some() {
+        if self.core.cell_sel.is_some() || self.toolbar_hidden || crate::delu_mobile::touch_selection() /* delu_mobile: the app draws its own bar on touch */ || matches!(self.menu, Some(Menu::Equation { .. })) || self.dragging || sel.is_collapsed() || self.core.in_block_mode() || self.slash.is_some() {
             return None;
         }
         if !self.focus.is_focused(window) {
