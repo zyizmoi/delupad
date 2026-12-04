@@ -39,7 +39,10 @@ android {
 
     packaging {
         jniLibs {
-            useLegacyPackaging = false
+            // -PcompressLibs (scripts/android-build.sh: RELEASE=1 or COMPRESS_LIBS=1) stores libdelu_pad.so
+            // deflated in the APK, which is what the download-size budget counts; the system unpacks it at
+            // install. The default keeps it stored and mapped straight from the APK.
+            useLegacyPackaging = project.hasProperty("compressLibs")
         }
     }
 }

@@ -130,6 +130,13 @@ gpui_android = { path = "vendor/zed/crates/gpui_android" }
 # libgit2's TLS: OpenSSL built from source for the NDK (there is no system OpenSSL to link).
 delu-git = { path = "../crates/delu-git", features = ["vendored-openssl"] }
 android_logger = "0.14"
+# The JNI bridges (power state, shared folders); the same version gpui_android builds with.
+jni = "0.22"
+# The on-device git probe (src/android/probe.rs) makes its own bare remote.
+git2 = { version = "0.21", default-features = false }
+# Loading the system's CA certificates into libgit2 from memory (its OpenSSL has no file BIO).
+libgit2-sys = "0.18"
+openssl-sys = "0.9"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics = "0.24"
@@ -188,6 +195,13 @@ lto = "off"
 codegen-units = 16
 strip = "symbols"
 debug = false
+
+# The Android release APK (scripts/android-build.sh with RELEASE=1): whole-program LTO and one codegen
+# unit, symbols stripped. Same opt-level as `android` so scrolling and typing keep their measured speed.
+[profile.android-release]
+inherits = "android"
+lto = "fat"
+codegen-units = 1
 
 # The web demo (web/build.sh): smallest code (opt-level z: 11% smaller wasm than s, see
 # DELU.md), then wasm-opt -Oz.
