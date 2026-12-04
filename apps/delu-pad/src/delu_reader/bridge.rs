@@ -62,6 +62,20 @@ impl fmt::Display for BridgeError {
     }
 }
 
+impl BridgeError {
+    /// What the status line may say: plain words and a next step, never an internal name.
+    pub(crate) fn friendly(&self) -> String {
+        match self {
+            Self::Reader(e) => e.friendly(),
+            Self::Core(_) | Self::NotReady => {
+                "Delu could not use the note. Reopen it and try again.".into()
+            }
+            Self::Path(_) => "This note can't be read by Delu.".into(),
+            Self::NotFound => self.to_string(),
+        }
+    }
+}
+
 impl std::error::Error for BridgeError {}
 
 impl From<ReaderError> for BridgeError {
@@ -323,6 +337,11 @@ impl Bridge {
     pub(crate) fn set_client(&mut self, built: &Built) {
         self.session
             .set_llm(SharedLlm::clone(&built.client), built.model.clone());
+    }
+
+    /// Nothing is read on its own until its text changes (the provider just changed).
+    pub(crate) fn hold_unread(&mut self) {
+        self.session.hold_unread();
     }
 
     /// The model every run asks.
