@@ -1,4 +1,4 @@
-"""手动排序 by dragging: a folder page's grid and list, and the sidebar.
+"""手动排序 by dragging: a folder page's grid and list. The Delu sidebar's tree rows are not draggable, so there is no sidebar case.
 
 Build with --release --features devtools, then run this file. Each case runs in
 a temporary library (Project/{Alpha, Beta, Gamma, Delta, Box/Inner}) under
@@ -10,7 +10,6 @@ a temporary library (Project/{Alpha, Beta, Gamma, Delta, Box/Inner}) under
   grid_into   a document card dropped on a folder card's middle goes inside it
   grid_folder a folder card dropped on the gap before the first card
   list        the list: a row dropped on the upper half of another goes before it
-  sidebar     the sidebar: a row dropped between two others
   top         the top-level folder's own page (Project and Loose there): a card put first
   auto        under 标题 (another sort) a drop beside a card changes nothing; into a folder still works
 
@@ -70,7 +69,8 @@ def order(lib, folder="Project"):
 
 
 # Into Project's page, as a grid or a list.
-OPEN = "row Project\nwait 800\n"
+# The sidebar's folder row only unfolds; the folder's page opens from its card on the library's page.
+OPEN = "anchor card:Project\nwait 800\n"
 LIST = "anchor page-view\nwait 300\nrow List\nwait 500\n"
 TITLE = "anchor page-view\nwait 300\nrow Title\nwait 500\n"
 
@@ -134,19 +134,12 @@ def list_view():
     assert order(lib) == moved(start, last, a), (start, order(lib))
 
 
-def sidebar():
-    start = first("sidebar")
-    a, last = start[1], start[-1]
-    lib, _ = run("sidebar", OPEN + drag(last, a, 0.5, 0.15, "sidebar-gap") + "shot sidebar-after\n")
-    assert order(lib) == moved(start, last, a), (start, order(lib))
-
-
 def top():
-    """The top-level folder's own page: its pages and folders keep their place in `root_order`."""
-    lib, _ = run("top-start", "row lib\nwait 800\n")
+    """The top-level folder's own page (the page the window starts on): its pages and folders keep their place in `root_order`."""
+    lib, _ = run("top-start", "wait 300\n")
     start = order(lib, "")
     a, last = start[0], start[-1]
-    lib, _ = run("top", "row lib\nwait 800\nshot top-before\n" + drag(f"card:{last}", f"card:{a}", 0.15, 0.5, "top-gap") + "shot top-after\n")
+    lib, _ = run("top", "wait 300\nshot top-before\n" + drag(f"card:{last}", f"card:{a}", 0.15, 0.5, "top-gap") + "shot top-after\n")
     assert order(lib, "") == moved(start, last, a), (start, order(lib, ""))
 
 
@@ -160,7 +153,7 @@ def auto():
     assert (lib / "Project" / "Box" / f"{doc}.xml").is_file()
 
 
-CASES = {"grid": grid, "grid_undo": grid_undo, "grid_into": grid_into, "grid_folder": grid_folder, "list": list_view, "sidebar": sidebar, "top": top, "auto": auto}
+CASES = {"grid": grid, "grid_undo": grid_undo, "grid_into": grid_into, "grid_folder": grid_folder, "list": list_view, "top": top, "auto": auto}
 
 if __name__ == "__main__":
     failed = []

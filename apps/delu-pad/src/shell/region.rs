@@ -58,3 +58,14 @@ region_view!(
     /// The status bar: path, saved state, Delu's state, word count.
     StatusBar
 );
+region_view!(
+    /// A folder's page (header, cards or rows): the largest thing behind the sidebar. A sidebar
+    /// hover or a palette key no longer lays it out and paints it again.
+    FolderView
+);
+region_view!(
+    /// The palette (and search): rows come from the Workspace's memo, keyed by query and library
+    /// generation. A key in its field, a hover and a selection step notify this view only
+    /// (`Workspace::notify_palette`), so the sidebar, the editor and the bars stay as drawn.
+    Palette
+);
