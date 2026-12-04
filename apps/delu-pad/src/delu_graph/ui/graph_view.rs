@@ -369,6 +369,7 @@ impl Workspace {
             .border_b_1()
             .border_color(c(Token::Rule))
             .title_bar()
+            .children((!self.gx_touch()).then(|| self.nav_arrows(false, cx)))
             .child(crumb)
             .child(scope)
             .child(find)

@@ -18,7 +18,7 @@ use crate::delu_reader::kinds;
 use crate::delu_theme::{self as delu, Token};
 use crate::input::{TextField, TextFieldEvent};
 use crate::theme;
-use crate::ui::TitleBarExt;
+use crate::ui::{TipExt, TitleBarExt};
 
 /// Where the reader sends drafts (the mockup's list plus the owner's: ChatGPT sign-in, OpenCode Go
 /// and the Vercel AI Gateway).
@@ -1115,6 +1115,7 @@ impl Workspace {
         let current = self.settings_page;
         let t = td();
         let top = delu_mobile::env(cx).safe.top;
+        let exit = Some(self.settings_exit_row(cx));
         let rows = crate::settings::NAV.iter().flatten().map(|&page| {
             let on = page == current;
             let reader = page == crate::settings::Page::Reader;
@@ -1170,9 +1171,10 @@ impl Workspace {
                     .pl(px(8.))
                     .title_bar(),
             )
+            .children(exit)
             .child(
                 div()
-                    .pt(px(8.))
+                    .pt(px(14.))
                     .pb(px(6.))
                     .pl(px(if t { 12. } else { 8. }))
                     .text_size(px(if t { 13. } else { 12. }))
@@ -1185,13 +1187,50 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The 44 px bar over a settings page: the crumb, and the way back.
+    /// The way out of Settings: the first row of the column that replaced the library, named
+    /// after the place Back goes to ("‹ Parking reform", "‹ Notes"), with an esc key cap. Long
+    /// names are cut; the tooltip carries all of it (DESIGN.md 10b).
+    pub(crate) fn settings_exit_row(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let t = td();
+        let name = self.back_name();
+        div()
+            .id("settings-exit")
+            .h(px(if t { 44. } else { 28. }))
+            .flex_none()
+            .px(px(if t { 12. } else { 8. }))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .rounded(px(if t { 10. } else { 6. }))
+            .cursor_pointer()
+            .text_color(ink(Token::Ink))
+            .hover(|s| s.bg(ink(Token::Paper3).opacity(0.6)))
+            .active(|s| s.bg(ink(Token::Paper3)).top(px(1.)))
+            .child(glyph("chevron-left", 16., ink(Token::Ink3)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(px(if t { 15. } else { 13. }))
+                    .font_weight(FontWeight(600.))
+                    .child(name.clone()),
+            )
+            .when(!t, |d| d.child(kbd("esc")))
+            .tip(&format!("Back to {name}"), Some("Esc"))
+            .on_click(cx.listener(|w, _, window, cx| w.close_settings(window, cx)))
+    }
+
+    /// The 44 px bar over a settings page: the crumb and the pair.
     pub(crate) fn settings_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let env = delu_mobile::env(cx);
         if matches!(env.layout, Layout::Compact | Layout::Medium) {
             // phone: "‹ Settings"; tablet portrait: "‹ Settings > page" (design: `.dev .tb`)
             let phone = env.layout == Layout::Compact;
             let open = cx.has_global::<PagesOpen>() && cx.global::<PagesOpen>().0;
+            let exit = (!phone && open).then(|| self.settings_exit_row(cx));
             let pages = open.then(|| {
                 let rows = crate::settings::NAV.iter().flatten().map(|&page| {
                     div()
@@ -1218,7 +1257,7 @@ impl Workspace {
                         .absolute()
                         .top(px(env.safe.top + 48.))
                         .left(px(12.))
-                        .w(px(260.))
+                        .w(px(if phone { 260. } else { 320. }))
                         .p(px(6.))
                         .bg(ink(Token::Raised))
                         .border_1()
@@ -1226,6 +1265,7 @@ impl Workspace {
                         .rounded(px(12.))
                         .shadow(crate::delu_palette::pop_shadow())
                         .occlude()
+                        .children(exit)
                         .children(rows),
                 )
                 .with_priority(2)
@@ -1249,56 +1289,99 @@ impl Workspace {
                         .flex()
                         .items_center()
                         .gap(px(4.))
-                        .child(
-                            div()
-                                .id("settings-back")
-                                .flex_none()
-                                .size(px(48.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .child(glyph("chevron-left", 20., ink(Token::Ink)))
-                                .on_click(cx.listener(|w, _, _, cx| w.close_settings(cx))),
-                        )
-                        .child(if phone {
-                            div()
-                                .id("settings-pages")
-                                .cursor_pointer()
-                                .text_size(px(17.))
-                                .font_weight(FontWeight(600.))
-                                .text_color(ink(Token::Ink))
-                                .child("Settings")
-                                .on_click(cx.listener(move |_, _, _, cx| {
-                                    cx.set_global(PagesOpen(!open));
-                                    cx.notify();
-                                }))
-                                .into_any_element()
-                        } else {
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .text_size(px(16.))
+                        .map(|d| {
+                            if phone {
+                                // "‹ place": the chevron has a name beside it (DESIGN.md 10b)
+                                let name = self.back_name();
+                                d.child(
+                                    div()
+                                        .id("settings-back")
+                                        .h(px(48.))
+                                        .min_w_0()
+                                        .pr(px(12.))
+                                        .flex()
+                                        .items_center()
+                                        .rounded(px(10.))
+                                        .cursor_pointer()
+                                        .child(
+                                            div()
+                                                .size(px(48.))
+                                                .flex_none()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(glyph("chevron-left", 20., ink(Token::Ink))),
+                                        )
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_ellipsis()
+                                                .text_size(px(15.5))
+                                                .font_weight(FontWeight(600.))
+                                                .text_color(ink(Token::Ink))
+                                                .child(name),
+                                        )
+                                        .on_click(cx.listener(|w, _, window, cx| {
+                                            w.close_settings(window, cx)
+                                        })),
+                                )
+                                .child(div().flex_1())
                                 .child(
                                     div()
                                         .id("settings-pages")
                                         .cursor_pointer()
-                                        .text_color(ink(Token::Ink3))
+                                        .flex_none()
+                                        .text_size(px(17.))
+                                        .font_weight(FontWeight(600.))
+                                        .text_color(ink(Token::Ink))
                                         .child("Settings")
                                         .on_click(cx.listener(move |_, _, _, cx| {
                                             cx.set_global(PagesOpen(!open));
                                             cx.notify();
                                         })),
                                 )
-                                .child(glyph("chevron-right", 16., ink(Token::Ink3)))
+                                .into_any_element()
+                            } else {
+                                // tablet portrait: the bar of a note. The sidebar button opens the
+                                // sections drawer (its first row is the named exit), then the pair,
+                                // then the crumb (owner's nod, 4 Dec 2026; navigation spec 11.3, 8)
+                                d.child(
+                                    div()
+                                        .id("tb-sidebar")
+                                        .size(px(48.))
+                                        .flex_none()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(10.))
+                                        .cursor_pointer()
+                                        .child(glyph("sidebar", 20., ink(Token::Ink2)))
+                                        .on_click(cx.listener(move |_, _, _, cx| {
+                                            cx.set_global(PagesOpen(!open));
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(self.nav_arrows(true, cx))
                                 .child(
                                     div()
-                                        .font_weight(FontWeight(650.))
-                                        .text_color(ink(Token::Ink))
-                                        .child(self.settings_page.title_en()),
+                                        .ml(px(8.))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .text_size(px(16.))
+                                        .child(div().text_color(ink(Token::Ink3)).child("Settings"))
+                                        .child(glyph("chevron-right", 16., ink(Token::Ink3)))
+                                        .child(
+                                            div()
+                                                .font_weight(FontWeight(650.))
+                                                .text_color(ink(Token::Ink))
+                                                .child(self.settings_page.title_en()),
+                                        ),
                                 )
                                 .into_any_element()
+                            }
                         }),
                 )
                 .into_any_element();
@@ -1320,6 +1403,7 @@ impl Workspace {
             .text_size(px(13.))
             .text_color(ink(Token::Ink3))
             .title_bar()
+            .child(self.nav_arrows(false, cx))
             .child(
                 div()
                     .flex()
@@ -1333,22 +1417,6 @@ impl Workspace {
                             .text_color(ink(Token::Ink))
                             .child(self.settings_page.title_en()),
                     ),
-            )
-            .child(
-                div()
-                    .id("settings-esc")
-                    .ml_auto()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .text_size(px(12.5))
-                    .cursor_pointer()
-                    .when(!td(), |d| d.child(kbd("esc")))
-                    .child("back to writing")
-                    .when(td(), |d| {
-                        d.child(div().ml(px(8.)).child(glyph("x", 20., ink(Token::Ink))))
-                    })
-                    .on_click(cx.listener(|w, _, _, cx| w.close_settings(cx))),
             )
             .into_any_element()
     }

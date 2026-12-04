@@ -92,3 +92,52 @@ fn palette_draws(cx: &mut TestAppContext) {
         });
     }
 }
+
+/// Back and Forward: the arrows draw at phone, tablet and desktop sizes with and without a
+/// history, the history list draws under each, and a full-page view's Back is never greyed.
+#[gpui::test]
+fn navigation_draws(cx: &mut TestAppContext) {
+    use crate::nav_history::{Dir, Place};
+    let (ws, cx) = open(cx);
+    for s in SIZES {
+        // a fresh window: nowhere to go from the default page
+        ws.update(cx, |w, cx| w.show_view(View::Default, cx));
+        draw(cx, &ws, s);
+        for v in [View::Graph, View::Trash, View::Settings, View::Default] {
+            ws.update(cx, |w, cx| w.show_view(v, cx));
+            draw(cx, &ws, s);
+        }
+        // Default, Graph, Trash, Settings, Default: Back leads to Settings
+        ws.update(cx, |w, cx| {
+            assert_eq!(w.nav_dest(Dir::Back), Some(Place::Settings));
+            assert_eq!(w.back_name(), "Settings");
+            w.nav_menu = Some(Dir::Back);
+            cx.notify();
+        });
+        draw(cx, &ws, s);
+        ws.update(cx, |w, cx| {
+            w.nav_menu = Some(Dir::Forward);
+            cx.notify();
+        });
+        draw(cx, &ws, s);
+        ws.update(cx, |w, cx| {
+            w.nav_menu = None;
+            cx.notify();
+        });
+    }
+}
+
+/// In Settings, the Graph and Trash Back is never greyed: with nothing before it goes to "Notes".
+#[gpui::test]
+fn back_is_never_greyed_on_a_full_page(cx: &mut TestAppContext) {
+    use crate::nav_history::{Dir, Place};
+    let (ws, cx) = open(cx);
+    ws.update(cx, |w, cx| {
+        w.show_view(View::Settings, cx);
+        // Default (first visit) is behind Settings, so drop it: a window that opened on Settings
+        w.nav = Default::default();
+        w.nav_here(cx);
+        assert_eq!(w.nav_dest(Dir::Back), Some(Place::Default));
+        assert_eq!(w.back_name(), "Notes");
+    });
+}
