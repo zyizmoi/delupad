@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Shared macOS, Windows and Linux checks; run inside the platform build environment."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+os.chdir(Path(__file__).resolve().parent.parent)
+# A failing step doesn't stop the rest: every step runs, then the failed ones are listed.
+failed = []
+def cargo(*args, env=None):
+    if subprocess.run(["cargo", *args], env=env).returncode != 0:
+        failed.append(" ".join(["cargo", *args]))
+
+cargo("test", "--release", "--workspace", "--locked", "--no-fail-fast")
+for library in ["apps/delu-pad/shared-mock/library"]:
+    cargo("test", "--release", "--locked", "--no-fail-fast", "-p", "delu-doc", "library_round_trips", "--", "--ignored",
+          env={**os.environ, "FDL_ROUNDTRIP_DIR": str(Path(library).resolve())})
+source = Path("apps/delu-pad/shared-mock/guides/assets")
+bundled = Path("apps/delu-pad/shared-mock/library/.assets/guides")
+for image in source.rglob("*"):
+    if image.is_file():
+        target = bundled / image.relative_to(source)
+        if not target.is_file() or target.read_bytes() != image.read_bytes():
+            failed.append(f"Bundled guide asset is stale: {target}")
+cargo("clippy", "--release", "--workspace", "--locked", "--all-targets", "--", "-D", "warnings")
+# The harness build (script driver compiled in) must stay clean too.
+cargo("clippy", "--release", "--locked", "--all-targets", "-p", "delu-pad", "--features", "devtools", "--", "-D", "warnings")
+# The website's demo builds the app for wasm32 (platforms/web/README.md); clippy.toml's panicking std calls are
+# denied there in source. Native-only code is cfg-gated, so the web build has no warnings either.
+try: targets = subprocess.run(["rustup", "target", "list", "--installed"], capture_output=True, text=True).stdout.split()
+except OSError: targets = []
+if "wasm32-unknown-unknown" in targets:
+    cargo("clippy", "--locked", "--target", "wasm32-unknown-unknown", "--bin", "delu-pad", "--", "-D", "warnings")
+else:
+    print("Skipping the web (wasm32) check: rustup target add wasm32-unknown-unknown", file=sys.stderr)
+
+if failed:
+    print("\nFailed:\n" + "\n".join(f"  {f}" for f in failed), file=sys.stderr)
+    sys.exit(1)
+print("All checks passed")

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "af2eef802be7ef7d6954323e8eeabdb5daeec5e5f860e9ee723d46d96fe0a897",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-22\",\"body\":\"Premises: notice says a parking fine; you felt fine -> conclusion: notice wrong. The gap is equivocation: “fine” means penalty in one premise and OK in the other.\",\"confidence\":\"high\",\"fallacy_name\":\"equivocation\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"The notice said parking here carries a fine. I felt fine afterwards, so the notice was clearly wrong about me.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Equivocation on fine\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1041,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1199,
+    "reasoning": 1071,
+    "reported_cost": null
+  }
+}

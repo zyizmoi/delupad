@@ -1,0 +1,81 @@
+# The document engine: model, DocxXML, the editing core, the library on
+# disk, import and export. No GPUI, so it builds and tests on its own.
+[package]
+name = "delu-doc"
+description = "The document engine behind Delu Pad: model, DocxXML, editing core, library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+readme = "../../README.md"
+
+[dependencies]
+anyhow.workspace = true
+base64 = { workspace = true, features = ["std"] }
+dirs.workspace = true
+quick-xml.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+regex.workspace = true
+unicode-normalization.workspace = true
+unicode-segmentation.workspace = true
+unicode-width.workspace = true
+uuid.workspace = true
+rustc-hash.workspace = true
+web-time.workspace = true
+html5ever.workspace = true
+markup5ever_rcdom.workspace = true
+miniz_oxide.workspace = true
+sha1_smol.workspace = true
+
+# The 数据表 file (`table::sqlite`); bundled, so the three platforms carry the same SQLite.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+rusqlite = { version = "0.43", features = ["bundled"] }
+
+# file_ids: a file's NTFS index (GetFileInformationByHandle), what an inode is elsewhere.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+uuid = { workspace = true, features = ["js"] }
+js-sys = "0.3"
+
+[dev-dependencies]
+delu-md.workspace = true
+
+# The document engine: unsafe is denied; the two platform calls (F_BARRIERFSYNC, the NTFS file index)
+# opt in with a scoped allow. Style lints are relaxed as in the app tier (see the
+# workspace lint note in the root Cargo.toml).
+# The benchmarks take their own arguments: cargo bench -p delu-doc --bench store_bench -- <library> [n]
+[[bench]]
+name = "add_folder_bench"
+harness = false
+
+[[bench]]
+name = "md_parse_bench"
+harness = false
+
+[[bench]]
+name = "store_bench"
+harness = false
+
+[lints.rust]
+unsafe_code = "deny"
+# `objc`'s msg_send! checks `feature = "cargo-clippy"`, which rustc no longer knows about.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cargo-clippy"))'] }
+
+[lints.clippy]
+# Style lints that fight the code's deliberate shape (GPUI closures with long types, pixel tables
+# indexed by column, enums of laid-out lines).
+type_complexity = "allow"
+too_many_arguments = "allow"
+needless_range_loop = "allow"
+large_enum_variant = "allow"
+field_reassign_with_default = "allow"
+wrong_self_convention = "allow"
+unusual_byte_groupings = "allow"
+# clippy.toml lists std calls that panic in a browser; only the wasm32 build denies them
+# (lib.rs and main.rs), since natively web_time is std.
+disallowed_methods = "allow"

@@ -1,0 +1,1362 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delu Pad · product and build brief</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root,[data-theme="light"]{
+  --board:oklch(93.2% 0.012 85);
+  --paper:oklch(97.5% 0.008 85);
+  --paper-2:oklch(95% 0.010 85);
+  --paper-3:oklch(91.6% 0.013 85);
+  --well:oklch(95% 0.010 85);
+  --raised:oklch(99% 0.005 85);
+  --rule:oklch(89% 0.012 85);
+  --rule-2:oklch(80% 0.014 85);
+  --rule-3:oklch(62.5% 0.014 82);
+  --ink:oklch(21% 0.012 70);
+  --ink-2:oklch(37% 0.012 70);
+  --ink-3:oklch(49.5% 0.012 75);
+  --ink-4:oklch(68% 0.012 80);
+  --hl:oklch(91% 0.17 108);
+  --hl-edge:oklch(80% 0.17 108);
+  --hl-mark:oklch(92.5% 0.14 106);
+  --hl-ink:oklch(27% 0.05 108);
+  --caret:oklch(21% 0.012 70);
+  --focus:oklch(21% 0.012 70);
+  --scrim:oklch(21% 0.012 70 / 0.28);
+  --shadow-pop:0 16px 40px -16px oklch(21% 0.02 70 / 0.34);
+  --shadow-note:0 1px 2px oklch(21% 0.02 70 / 0.07);
+  --bezel:oklch(24% 0.012 70);
+  --prose-w:400;
+  --k-counter:oklch(56% 0.14 240);  --k-counter-tint:oklch(94.5% 0.028 240); --k-counter-ink:oklch(38% 0.11 240);
+  --k-steel:oklch(56% 0.13 158);    --k-steel-tint:oklch(94.5% 0.034 158);   --k-steel-ink:oklch(36% 0.09 158);
+  --k-fallacy:oklch(60% 0.19 30);   --k-fallacy-tint:oklch(94.5% 0.028 30);  --k-fallacy-ink:oklch(42% 0.15 30);
+  --k-assume:oklch(66% 0.15 62);    --k-assume-tint:oklch(94.5% 0.04 72);    --k-assume-ink:oklch(41% 0.10 58);
+  --k-contra:oklch(54% 0.18 330);   --k-contra-tint:oklch(94.5% 0.03 330);   --k-contra-ink:oklch(39% 0.14 330);
+}
+[data-theme="dark"]{
+  --board:oklch(12% 0.008 80);
+  --paper:oklch(18.5% 0.008 80);
+  --paper-2:oklch(15.5% 0.008 80);
+  --paper-3:oklch(24% 0.010 80);
+  --well:oklch(22.5% 0.010 80);
+  --raised:oklch(22.5% 0.010 80);
+  --rule:oklch(26.5% 0.010 80);
+  --rule-2:oklch(36% 0.012 80);
+  --rule-3:oklch(52% 0.012 80);
+  --ink:oklch(93% 0.008 85);
+  --ink-2:oklch(80% 0.008 85);
+  --ink-3:oklch(66% 0.010 85);
+  --ink-4:oklch(48% 0.010 85);
+  --hl:oklch(88% 0.16 108);
+  --hl-edge:oklch(88% 0.16 108);
+  --hl-mark:oklch(44% 0.095 108);
+  --hl-ink:oklch(24% 0.05 108);
+  --caret:oklch(88% 0.16 108);
+  --focus:oklch(88% 0.16 108);
+  --scrim:oklch(8% 0.008 80 / 0.5);
+  --shadow-pop:0 16px 40px -16px oklch(5% 0.01 80 / 0.7);
+  --shadow-note:0 1px 2px oklch(5% 0.01 80 / 0.4);
+  --bezel:oklch(30% 0.010 80);
+  --prose-w:370;
+  --k-counter:oklch(74% 0.12 240);  --k-counter-tint:oklch(27% 0.045 240); --k-counter-ink:oklch(85% 0.08 240);
+  --k-steel:oklch(74% 0.12 158);    --k-steel-tint:oklch(27% 0.04 158);    --k-steel-ink:oklch(85% 0.09 158);
+  --k-fallacy:oklch(72% 0.16 30);   --k-fallacy-tint:oklch(27% 0.05 30);   --k-fallacy-ink:oklch(85% 0.08 30);
+  --k-assume:oklch(78% 0.13 68);    --k-assume-tint:oklch(28% 0.045 68);   --k-assume-ink:oklch(87% 0.09 72);
+  --k-contra:oklch(73% 0.15 330);   --k-contra-tint:oklch(27% 0.055 330);  --k-contra-ink:oklch(86% 0.08 330);
+}
+:root{
+  --font-ui:"Bricolage Grotesque","Avenir Next","Segoe UI Variable",ui-sans-serif,sans-serif;
+  --font-prose:"Newsreader","Iowan Old Style","Charter",Georgia,serif;
+  --font-mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  --t-micro:11px; --t-ui:13px; --t-note:13.5px; --t-prose:20px; --t-h2:24px; --t-title:38px;
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px; --s7:48px; --s8:72px;
+  --r-xs:4px; --r-sm:6px; --r-md:10px; --r-lg:14px; --r-pill:999px;
+  --ease-out:cubic-bezier(0.16,1,0.3,1); --ease-in:cubic-bezier(0.7,0,0.84,0);
+  --dur-micro:90ms; --dur-short:160ms;
+  --z-pop:100; --z-modal:400;
+}
+
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:64px}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--font-ui);font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:var(--r-xs)}
+a{color:inherit;text-decoration-color:var(--rule-3);text-underline-offset:3px}
+a:hover{text-decoration-color:var(--ink)}
+/* app chrome */
+.topbar{position:sticky;top:0;z-index:50;height:48px;display:flex;align-items:center;gap:var(--s3);padding:0 var(--s5);background:var(--paper);border-bottom:1px solid var(--rule)}
+.topbar .crumb{font-size:var(--t-ui);color:var(--ink-3)}
+.topbar .crumb b{color:var(--ink);font-weight:600}
+.topbar .sp{flex:1}
+.topbar .fact{font-size:var(--t-ui);color:var(--ink-3)}
+.btn-hl{display:inline-flex;align-items:center;gap:8px;height:30px;padding:0 12px;border-radius:var(--r-sm);border:1px solid var(--hl-edge);background:var(--hl);color:var(--hl-ink);font:600 13px/1 var(--font-ui)}
+.btn-hl:hover{background:var(--hl-edge)}
+kbd{font:500 11px/1 var(--font-mono);padding:3px 5px;border:1px solid currentColor;border-radius:var(--r-xs);opacity:.75}
+.layout{display:grid;grid-template-columns:248px minmax(0,1fr);min-height:calc(100vh - 48px - 28px)}
+.side{position:sticky;top:48px;align-self:start;height:calc(100vh - 48px - 28px);overflow:auto;background:var(--paper-2);border-right:1px solid var(--rule);padding:var(--s5) var(--s3)}
+.side .vault{display:flex;align-items:center;gap:10px;padding:0 var(--s2) var(--s4);font-weight:650;font-size:15px}
+.side .logo{width:26px;height:26px;flex:none;display:block}
+.side h2{font:500 12px/1 var(--font-ui);color:var(--ink-3);margin:var(--s3) var(--s2) var(--s2)}
+.side ol{list-style:none;margin:0;padding:0}
+.side li a{display:flex;gap:10px;align-items:baseline;padding:6px var(--s2);border-radius:var(--r-sm);text-decoration:none;font-size:14px;color:var(--ink-2)}
+.side li a:hover{background:var(--paper-3);color:var(--ink)}
+.side li a.on{background:var(--paper-3);color:var(--ink);font-weight:600}
+.side .n{font:500 11px/1 var(--font-mono);color:var(--ink-3);min-width:16px}
+.side .files{margin-top:var(--s5);padding:var(--s3) var(--s2) 0;border-top:1px solid var(--rule);font-size:13px}
+.side .files a{display:block;padding:4px 0;color:var(--ink-2)}
+.statusbar{position:sticky;bottom:0;z-index:50;height:28px;display:flex;gap:var(--s5);align-items:center;padding:0 var(--s5);background:var(--paper);border-top:1px solid var(--rule);font:400 11.5px/1 var(--font-mono);color:var(--ink-3)}
+.statusbar .sp{flex:1}
+.statusbar .dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ink-4);margin-right:6px;vertical-align:1px}
+/* document */
+.doc{max-width:740px;margin:0 auto;padding:var(--s7) var(--s6) var(--s8);position:relative}
+@media (min-width:1500px){.doc{margin-left:calc((100% - 740px - 360px)/2)}}
+.hero{padding-bottom:var(--s5);margin-bottom:var(--s5)}
+.hero .kicker{font:500 12px/1 var(--font-mono);color:var(--ink-3);letter-spacing:.02em;margin:0 0 var(--s3)}
+.hero h1{font:750 64px/1 var(--font-ui);letter-spacing:-.035em;margin:0}
+.hero h1 .hl{background:linear-gradient(transparent 58%,var(--hl-mark) 58%,var(--hl-mark) 92%,transparent 92%);padding:0 .06em;margin:0 -.06em}
+.hero .meta{margin:var(--s4) 0 0;font:400 12.5px/1.6 var(--font-mono);color:var(--ink-3)}
+.doc>p,.doc li,.doc>blockquote{font-family:var(--font-prose);font-size:19px;line-height:1.6;font-weight:var(--prose-w);font-variant-numeric:oldstyle-nums}
+.doc>p{margin:0 0 var(--s4)}
+.doc strong{font-weight:620}
+.doc ul,.doc ol{margin:0 0 var(--s4);padding-left:1.3em}
+.doc li{margin:0 0 6px}
+.doc li::marker{color:var(--ink-3)}
+.doc h2{font:700 32px/1.15 var(--font-ui);letter-spacing:-.025em;margin:var(--s7) 0 var(--s4)}
+.doc h3{font:650 22px/1.25 var(--font-ui);letter-spacing:-.015em;margin:var(--s6) 0 var(--s3)}
+.doc h4{font:650 17px/1.3 var(--font-ui);margin:var(--s5) 0 var(--s2)}
+.doc hr{border:0;height:0;margin:var(--s7) 0 0}
+.doc code{font:450 .82em/1 var(--font-mono);background:var(--paper-3);border-radius:var(--r-xs);padding:2px 5px}
+.doc pre{background:var(--well);border:1px solid var(--rule);border-radius:var(--r-md);padding:var(--s4);overflow:auto;margin:0 0 var(--s5)}
+.doc pre code{background:none;padding:0;font-size:13px;line-height:1.55;font-variant-numeric:tabular-nums}
+/* tables */
+.table-wrap{overflow-x:auto;margin:0 0 var(--s5);border:1px solid var(--rule);border-radius:var(--r-md);background:var(--raised)}
+table{border-collapse:collapse;width:100%;font:400 14px/1.45 var(--font-ui)}
+th,td{padding:10px 14px;text-align:left;vertical-align:top;border-bottom:1px solid var(--rule)}
+tr:last-child td{border-bottom:0}
+th{font-weight:600;font-size:12.5px;color:var(--ink-3);background:var(--paper-2);white-space:nowrap}
+td strong{font-weight:650}
+td code{font-size:.85em}
+/* figures */
+figure{margin:var(--s5) 0 var(--s6)}
+.shot img{display:block;width:100%;height:auto;border-radius:var(--r-md);border:1px solid var(--rule);box-shadow:var(--shadow-pop)}
+figcaption{margin-top:var(--s2);font:400 12.5px/1.4 var(--font-mono);color:var(--ink-3)}
+.table-wrap td img{width:100%;border-radius:var(--r-sm);border:1px solid var(--rule)}
+.diagram{background:var(--well);border:1px solid var(--rule);border-radius:var(--r-md);padding:var(--s5);overflow-x:auto}
+.diagram svg{display:block;margin:0 auto;max-width:100%;height:auto;font-family:var(--font-ui)!important}
+.diagram svg .node rect,.diagram svg .node polygon,.diagram svg .node circle,.diagram svg .node path,.diagram svg rect.actor,.diagram svg .actor-box{fill:var(--paper-3)!important;stroke:var(--rule-3)!important}
+.diagram svg .cluster rect{fill:var(--paper-2)!important;stroke:var(--rule-2)!important}
+.diagram svg .nodeLabel,.diagram svg .cluster-label,.diagram svg .cluster-label span,.diagram svg .edgeLabel,.diagram svg text.actor,.diagram svg text.actor tspan,.diagram svg .messageText,.diagram svg .sectionTitle,.diagram svg .taskTextOutsideRight,.diagram svg .tick text,.diagram svg .labelText{color:var(--ink)!important;fill:var(--ink)!important}
+.diagram svg .flowchart-link,.diagram svg .messageLine0,.diagram svg .messageLine1,.diagram svg .actor-line,.diagram svg line[class*="actor"]{stroke:var(--ink-3)!important}
+.diagram svg marker path,.diagram svg #arrowhead path,.diagram svg .marker{fill:var(--ink-3)!important;stroke:var(--ink-3)!important}
+.diagram svg .edgeLabel,.diagram svg .edgeLabel rect,.diagram svg .labelBkg{background:var(--well)!important;fill:var(--well)!important}
+.diagram svg .task{fill:var(--hl)!important;stroke:var(--hl-edge)!important}
+.diagram svg .taskText{fill:var(--hl-ink)!important}
+.diagram svg .section0,.diagram svg .section2{fill:var(--paper-2)!important}
+.diagram svg .section1,.diagram svg .section3{fill:var(--paper)!important}
+.diagram svg .grid .tick line{stroke:var(--rule)!important}
+.diagram svg .grid path{stroke:none!important}
+.diagram svg .note{fill:var(--hl-mark)!important;stroke:var(--hl-edge)!important}
+.diagram svg .noteText,.diagram svg .noteText tspan{fill:var(--hl-ink)!important}
+.diagram svg .loopLine{stroke:var(--rule-3)!important}
+/* margin notes, in the product's own annotation style */
+.mnote{font-family:var(--font-ui);font-size:var(--t-note);line-height:1.5;color:var(--ink-2);margin:0 0 var(--s5);padding:var(--s3) var(--s4);border-left:2px solid var(--kc);background:var(--paper-2);border-radius:0 var(--r-sm) var(--r-sm) 0}
+.mnote p{margin:0}
+.mnote-head{display:flex;align-items:center;gap:8px;margin-bottom:6px!important}
+.mnote .glyph{width:20px;height:20px;border-radius:var(--r-sm);display:grid;place-items:center;background:var(--kt);color:var(--kc);font-size:13px;font-weight:700}
+.mnote .label{font-weight:650;color:var(--ki)}
+.k-counter{--kc:var(--k-counter);--kt:var(--k-counter-tint);--ki:var(--k-counter-ink)}
+.k-steel{--kc:var(--k-steel);--kt:var(--k-steel-tint);--ki:var(--k-steel-ink)}
+.k-assume{--kc:var(--k-assume);--kt:var(--k-assume-tint);--ki:var(--k-assume-ink)}
+.k-question{--kc:var(--ink-3);--kt:var(--paper-3);--ki:var(--ink-2)}
+@media (min-width:1500px){
+  .mnote{float:right;clear:right;width:300px;margin:4px -360px var(--s4) 0;background:none;border-left:0;padding:0}
+  .mnote::before{content:"";position:absolute;margin:10px 0 0 -40px;width:28px;height:2px;background:var(--kc);opacity:.7}
+}
+.legend{font:400 13px/1.5 var(--font-ui);color:var(--ink-3);margin:0 0 var(--s6);padding:var(--s3) var(--s4);border:1px dashed var(--rule-2);border-radius:var(--r-md)}
+.legend b{color:var(--ink-2);font-weight:600}
+@media (max-width:960px){.layout{grid-template-columns:1fr}.side{display:none}.doc{padding:var(--s6) var(--s4)}.hero h1{font-size:46px}.topbar .fact{display:none}}
+@media print{.topbar,.statusbar,.side{display:none}.layout{display:block}}
+
+@media (min-width:1500px){.diagram,.arch{margin-right:-300px}}
+.diagram svg{width:100%}
+.arch{display:grid;gap:0;padding:var(--s5);background:var(--well);border:1px solid var(--rule);border-radius:var(--r-md)}
+.arch-row{display:grid;gap:var(--s3)}
+.cols-3{grid-template-columns:repeat(3,1fr)}
+.cols-5{grid-template-columns:repeat(5,1fr)}
+.arch .links{font:400 11px/1 var(--font-mono);color:var(--ink-3);text-align:center;padding:var(--s2) 0}
+.arch .links span::before{content:"↕ ";color:var(--ink-4)}
+.box{border:1px solid var(--rule-2);border-radius:var(--r-sm);background:var(--raised);padding:10px 12px;font:400 13px/1.35 var(--font-ui);color:var(--ink-2)}
+.box b{display:block;color:var(--ink);font-weight:650;font-size:14px}
+.box small{display:block;color:var(--ink-3);font-size:11.5px;margin-top:2px}
+.box code{font-size:.9em}
+.shell{border-top:3px solid var(--ink)}
+.core{background:var(--paper-2);border:1.5px solid var(--rule-3);padding:var(--s4)}
+.core-title{margin:0 0 var(--s3)!important;font:700 15px/1 var(--font-mono);color:var(--ink)}
+.core-title em{font:400 12.5px/1 var(--font-ui);color:var(--ink-3);margin-left:8px}
+.mods{display:grid;grid-template-columns:repeat(6,1fr);gap:var(--s2)}
+.mods span{background:var(--raised);border:1px solid var(--rule-2);border-radius:var(--r-sm);padding:8px 10px;font:600 13px/1.3 var(--font-ui);color:var(--ink)}
+.mods small{display:block;font-weight:400;color:var(--ink-3);font-size:11.5px;margin-top:2px}
+.arch .ai{background:var(--hl-mark);border-color:var(--hl-edge);color:var(--hl-ink)}
+.arch .ai small{color:var(--hl-ink);opacity:.8}
+.store{text-align:center;font-weight:500;color:var(--ink)}
+@media (max-width:1100px){.mods{grid-template-columns:repeat(3,1fr)}.cols-5{grid-template-columns:repeat(3,1fr)}.arch .cols-5.links{display:none}}
+.diagram svg foreignObject{overflow:visible}.diagram svg .nodeLabel,.diagram svg .edgeLabel{white-space:nowrap}</style>
+</head>
+<body>
+<div class="topbar">
+  <span class="crumb">docs &rsaquo; <b>Delu Pad brief</b></span>
+  <span class="sp"></span>
+  <span class="fact">macOS · Windows · Linux · Web · Android</span>
+  <button class="btn-hl" id="theme" type="button" aria-pressed="false">Dark <kbd>D</kbd></button>
+</div>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <div class="vault"><svg class="logo" viewBox="28 28 200 200" aria-hidden="true"><path fill="#ede94e" d="M74 28 H164 L228 92 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z"/><path fill="#c9c510" d="M164 28 L228 92 H182 A18 18 0 0 1 164 74 Z"/><path fill="#292807" d="M63 136 A30 30 0 0 0 123 136 A8 8 0 0 0 107 136 A14 14 0 0 1 79 136 A8 8 0 0 0 63 136 Z M133 136 A30 30 0 0 0 193 136 A8 8 0 0 0 177 136 A14 14 0 0 1 149 136 A8 8 0 0 0 133 136 Z"/></svg>Delu Pad</div>
+    <h2>Brief</h2>
+    <ol><li><a href="#1-the-product-in-one-page"><span class="n">1</span>The product in one page</a></li><li><a href="#2-how-it-fits-together"><span class="n">2</span>How it fits together</a></li><li><a href="#3-the-stack"><span class="n">3</span>The stack</a></li><li><a href="#4-files-and-formats"><span class="n">4</span>Files and formats</a></li><li><a href="#5-the-second-reader-ai"><span class="n">5</span>Delu, Delu (AI)</a></li><li><a href="#6-design"><span class="n">6</span>Design</a></li><li><a href="#7-performance-budget"><span class="n">7</span>Performance budget</a></li><li><a href="#8-roadmap"><span class="n">8</span>Roadmap</a></li><li><a href="#9-risks"><span class="n">9</span>Risks</a></li><li><a href="#10-decisions-and-assumptions"><span class="n">10</span>Decisions and assumptions</a></li></ol>
+    <div class="files">
+      <a href="BRIEF.md">BRIEF.md (source)</a>
+      <a href="../design/mockup.html">Design mockup</a>
+      <a href="../design/design-notes.md">Design notes</a>
+      <a href="research/">Research reports</a>
+    </div>
+  </nav>
+  <main class="doc">
+<header class="hero"><p class="kicker">Product and build brief</p><h1><span class="hl">Delu</span> Pad</h1><p class="meta">Written 4 Dec 2026. Working name. Owner: Claude (planning and spec).</p></header>
+<p class="legend"><b>Margin notes</b> on this page use the product's own annotation style. They point at the plan's weakest spots, the way Delu would.</p>
+
+<p>Delu Pad is a writing app for people who think by writing. As you draft, an AI reads along like a sharp friend and leaves notes in the margin: a counterpoint, an assumption you didn't state, a line that contradicts something you wrote last month. It helps you find the gaps and the links between your ideas, but it never writes a word for you. Your notes stay plain Markdown files in a folder you own.</p>
+<p>It is a fast native app with Notion-style blocks, stores everything as plain Markdown files the way Obsidian does, and adds a <strong>second reader</strong>: an AI that reads your draft and writes in the margin. It points out counterpoints, fallacies, hidden assumptions and contradictions with your earlier notes. It never writes your text.</p>
+<figure class="shot"><img src="../design/desktop-main.png" alt="Desktop writing view with AI margin notes" loading="lazy"><figcaption>Desktop writing view with AI margin notes</figcaption></figure>
+<hr>
+<h2 id="1-the-product-in-one-page">1. The product in one page</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Platforms</strong></td>
+<td>macOS, Windows and Linux desktops, the same app in a web browser, and an Android companion app. iOS is not planned, but nothing in the core rules it out</td>
+</tr>
+<tr>
+<td><strong>Who it&#39;s for</strong></td>
+<td>People who write to think: essayists, researchers, students, engineers with a notes habit</td>
+</tr>
+<tr>
+<td><strong>The job</strong></td>
+<td>Get the words down, then get challenged on them</td>
+</tr>
+<tr>
+<td><strong>Promise 1</strong></td>
+<td>Starts in under 400 ms, stays light on memory, uses no CPU when idle (targets in §7)</td>
+</tr>
+<tr>
+<td><strong>Promise 2</strong></td>
+<td>Your notes are <code>.md</code> files in a folder you own. Quit the app and nothing is lost</td>
+</tr>
+<tr>
+<td><strong>Promise 3</strong></td>
+<td>The AI reads and comments. It has no way to edit your files</td>
+</tr>
+<tr>
+<td><strong>Promise 4</strong></td>
+<td>Bring your own API key (BYOK) for any provider, including a model running on your own machine</td>
+</tr>
+<tr>
+<td><strong>Promise 5</strong></td>
+<td>Works anywhere: plain, documented file formats, any sync tool, and no Delu account needed for any feature</td>
+</tr>
+<tr>
+<td><strong>Not in v1</strong></td>
+<td>Real-time collaboration, databases, whiteboards, plugins, a chat panel</td>
+</tr>
+</tbody></table></div>
+<p><strong>Why now.</strong> Each part exists somewhere, but no one product combines them:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Product</th>
+<th align="center">Native and fast</th>
+<th align="center">Open files</th>
+<th align="center">Blocks</th>
+<th align="center">AI that critiques without writing</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Notion</td>
+<td align="center">✗ Electron</td>
+<td align="center">✗ cloud</td>
+<td align="center">✓</td>
+<td align="center">✗ AI writes for you</td>
+</tr>
+<tr>
+<td>Obsidian</td>
+<td align="center">✗ Electron</td>
+<td align="center">✓</td>
+<td align="center">✗</td>
+<td align="center">✗ plugins only</td>
+</tr>
+<tr>
+<td>Quiet.md (GPUI, Nov 2026, 3.4k★)</td>
+<td align="center">✓</td>
+<td align="center">partly (<code>.md</code>, but rich notes are <code>.xml</code>)</td>
+<td align="center">✓</td>
+<td align="center">✗ AI agents edit notes</td>
+</tr>
+<tr>
+<td>Parallax, Antinomia (Obsidian plugins)</td>
+<td align="center">✗</td>
+<td align="center">✓</td>
+<td align="center">✗</td>
+<td align="center">partly, on request only</td>
+</tr>
+<tr>
+<td><strong>Delu Pad</strong></td>
+<td align="center">✓</td>
+<td align="center">✓</td>
+<td align="center">✓</td>
+<td align="center">✓</td>
+</tr>
+</tbody></table></div>
+<p><em>Electron apps run inside a bundled web browser. GPUI is the native, GPU-drawn UI framework from the Zed code editor.</em></p>
+<p>Quiet is the closest competitor. Because it is MIT-licensed, §3 proposes forking its code as our starting point.</p>
+<hr>
+<h2 id="2-how-it-fits-together">2. How it fits together</h2>
+<p>One Rust core holds all the logic. Each platform gets a thin UI on top.</p>
+<figure class="arch" aria-label="Architecture: three app shells over one Rust core, which reads and writes plain files">
+  <div class="arch-row cols-3">
+    <div class="box shell"><b>Desktop</b><span>GPUI · macOS · Windows · Linux</span></div>
+    <div class="box shell"><b>Web</b><span>the same GPUI app, compiled to WebAssembly</span></div>
+    <div class="box shell"><b>Android companion</b><span>Jetpack Compose</span></div>
+  </div>
+  <div class="arch-row cols-3 links"><span>direct Rust calls</span><span>wasm-bindgen</span><span>UniFFI (Kotlin)</span></div>
+  <div class="box core">
+    <p class="core-title">delu-core <em>Rust, no UI code, one copy for every platform</em></p>
+    <div class="mods">
+      <span>Vault<small>read and write .md</small></span>
+      <span>Index<small>links, tags, search</small></span>
+      <span>Annotations<small>store and re-anchor</small></span>
+      <span class="ai">Delu<small>critique engine · read only</small></span>
+      <span>Embeddings<small>local, on device</small></span>
+      <span>Sync<small>built-in git</small></span>
+    </div>
+  </div>
+  <div class="arch-row cols-5 links"><span>files</span><span>sidecars</span><span>cache</span><span>push / pull</span><span>HTTPS</span></div>
+  <div class="arch-row cols-5">
+    <div class="box store">Your folder of <code>.md</code> files</div>
+    <div class="box store"><code>.delu/</code> sidecar files</div>
+    <div class="box store">Cache DB<small>rebuildable</small></div>
+    <div class="box store">Any git remote<small>or your own sync tool</small></div>
+    <div class="box store ai">Your model<small>Anthropic · OpenAI · Google · OpenRouter · Ollama · LM Studio</small></div>
+  </div>
+</figure>
+<p>Five rules shape the design:</p>
+<ol>
+<li><strong>Files are the truth.</strong> The cache database can be deleted at any time and rebuilt from the folder.</li>
+<li><strong>Annotations live beside the note,</strong> in separate &quot;sidecar&quot; files. The <code>.md</code> file stays clean for Obsidian, git and every other tool.</li>
+<li><strong>The AI has no write path.</strong> The <code>delu-ai</code> crate (Rust package) gets read-only text and returns annotations. Its output format has no field for replacement text.</li>
+<li><strong>Nothing runs when nothing changes.</strong> No timers redraw the screen, no background indexing loops run, and no AI call goes out unless a trigger fires and the budget allows it.</li>
+<li><strong>Platform-agnostic, no account.</strong> Everything the app writes is Markdown or JSONL in a documented layout, so any device, tool or sync method can read it. All logic lives once in <code>delu-core</code>, which also compiles to WebAssembly; each platform only adds UI and storage adapters.</li>
+</ol>
+<hr>
+<h2 id="3-the-stack">3. The stack</h2>
+<h3 id="3-1-desktop-ui-gpui-and-two-ways-to-get-an-editor">3.1 Desktop UI: GPUI, and two ways to get an editor</h3><aside class="mnote k-assume"><p class="mnote-head"><span class="glyph" aria-hidden="true">◌</span><span class="label">Unstated assumption</span></p><p>Pick A holds only if Quiet saves an untouched note byte for byte. The spike's first test checks exactly that, so treat A as provisional until week two.</p></aside>
+<p>Decision (4 Dec 2026): the desktop app uses GPUI, with no web engine. GPUI ships no text field, so the editor decides whether this project succeeds. Someone has to build a block editor with text input, spellcheck, accessibility and IME support (the input method editor, the system tool for typing Chinese, Japanese and Korean, or CJK).</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th></th>
+<th><strong>A. Fork Quiet</strong> (pick)</th>
+<th>B. Own editor on gpui-kit (fallback)</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>What it is</td>
+<td>Fork <code>s1dashu/quiet-md</code>, cut it down to Markdown only, add our crates</td>
+<td><code>gpui-component</code> 0.12 widgets plus a block editor we write, reusing MIT code from <code>quiet-md-editor</code> and <code>zorite-editor</code></td>
+</tr>
+<tr>
+<td>Editor ready?</td>
+<td>Yes: blocks, a <code>/</code> menu, callouts saved as written, wikilinks, backlinks and CJK input. Quiet reports 5 ms typing on a 1M-character note</td>
+<td>No. Our estimate: 6 to 12 engineer-months for three desktop OSes</td>
+</tr>
+<tr>
+<td>Memory</td>
+<td>Low. Quiet reports 330 MB for 15k notes in two windows. Zorite, another GPUI app, reports 86 to 138 MB</td>
+<td>Probably lowest (unmeasured)</td>
+</tr>
+<tr>
+<td>Main risk</td>
+<td>Beta and one month old. It ships every 4 to 5 days, and one author wrote 1,120 commits against 51 from the next four contributors: a fast upstream with one key person</td>
+<td>Time</td>
+</tr>
+<tr>
+<td>License</td>
+<td>MIT (the Quiet name and icon excluded)</td>
+<td>Apache-2.0</td>
+</tr>
+</tbody></table></div>
+<p><em>Ruled out:</em> Tauri 2 with the ProseMirror web editor. The UI researcher favoured it, because the browser engine brings IME, spellcheck, accessibility and a mobile build for free. It puts a web engine in the app, which breaks the decision above. The case for it is in <a href="research/research-ui.md">research-ui.md</a>.</p>
+<p><strong>Pick A, confirmed by a two-week spike</strong> (a throwaway prototype, phase 0). A gives us a GPUI editor good enough for writing on day one. To keep the fork manageable:</p>
+<ul>
+<li>All Delu code lives in separate <code>delu-*</code> crates. The fork only gets thin hooks: an underline style per text range, a margin column, and editor events.</li>
+<li>Turn off what we don&#39;t need: databases, boards, Feishu <code>.xml</code> notes, telemetry. That keeps the binary small and leaves less code to maintain.</li>
+<li>Track upstream as a git remote and merge every two weeks.</li>
+<li>During the spike, also build one block type on B to size the fallback. If the fork can&#39;t keep untouched Markdown byte-identical, or its code is too tangled to cut down, switch to B.</li>
+</ul>
+<p><strong>Spike acceptance tests.</strong> A must pass every test with a pass mark. Tests marked &quot;Recorded&quot; are measured but don&#39;t decide the pick.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Test</th>
+<th>Pass mark</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Open and save an unedited Obsidian note</td>
+<td>Byte-identical file</td>
+</tr>
+<tr>
+<td>Cold start to typing, 5k-note vault (notes folder)</td>
+<td>Under 400 ms on an M-series Mac</td>
+</tr>
+<tr>
+<td>Idle memory, 5k notes, one window</td>
+<td>Under 150 MB</td>
+</tr>
+<tr>
+<td>Typing latency, 10k-word note</td>
+<td>Under 8 ms per frame</td>
+</tr>
+<tr>
+<td>Runs on Linux: Wayland and X11, GNOME and KDE, Mesa drivers</td>
+<td>Works (Quiet calls its Linux build experimental)</td>
+</tr>
+<tr>
+<td>Runs on Windows 10 and 11, including high-DPI scaling</td>
+<td>Works</td>
+</tr>
+<tr>
+<td>CJK input (macOS, Windows, Linux fcitx5 and ibus)</td>
+<td>Recorded (launch is English only)</td>
+</tr>
+<tr>
+<td>Draw a margin note aligned to a text range</td>
+<td>Works, stays aligned on scroll and resize</td>
+</tr>
+<tr>
+<td>Idle CPU after 30 s</td>
+<td>0 % (no redraw loop)</td>
+</tr>
+<tr>
+<td>Screen reader (VoiceOver, NVDA on Windows, Orca on Linux) reads a paragraph</td>
+<td>Recorded</td>
+</tr>
+<tr>
+<td>Spellcheck on macOS, Windows and Linux</td>
+<td>Recorded</td>
+</tr>
+<tr>
+<td>Battery drain, 30 min idle with a note open</td>
+<td>Recorded</td>
+</tr>
+</tbody></table></div>
+<h3 id="3-2-crates-and-libraries">3.2 Crates and libraries</h3>
+<p>Versions as of Dec 2026. Pin exact versions (<code>=x.y.z</code>) on everything before 1.0.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Library</th>
+<th>What it does here</th>
+<th>Watch out for</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>UI framework</td>
+<td>GPUI: Quiet&#39;s patched copy (option A) or <code>gpui-pre</code> 0.3.15 (option B)</td>
+<td>Drawing, layout, input</td>
+<td>The API breaks weekly. Pin exactly</td>
+</tr>
+<tr>
+<td>Widgets</td>
+<td><code>gpui-component</code> 0.12.0 (Apache-2.0)</td>
+<td>Settings, lists, dialogs, palette, where Quiet lacks them</td>
+<td>Must match the GPUI snapshot</td>
+</tr>
+<tr>
+<td>Markdown parsing</td>
+<td><code>pulldown-cmark</code> 0.13.6 (MIT)</td>
+<td>Parse, keeping each block&#39;s byte offsets</td>
+<td>Never rewrite a whole file: replace only the edited block</td>
+</tr>
+<tr>
+<td>Frontmatter (YAML header)</td>
+<td><code>saphyr</code> 0.4.1</td>
+<td>Read YAML</td>
+<td><code>serde_yaml</code> is deprecated. Edit our own key by string splice so user comments survive</td>
+</tr>
+<tr>
+<td>Text buffer</td>
+<td><code>ropey</code> 1.6.1 (MIT)</td>
+<td>Per-block text, if the editor needs it</td>
+<td>2.0 is still beta</td>
+</tr>
+<tr>
+<td>File watching</td>
+<td><code>notify</code> 9.0.0 + <code>notify-debouncer-full</code> 0.8.0</td>
+<td>See edits made in other apps</td>
+<td>Two weeks old, needs Rust 1.91. Rescan on startup anyway</td>
+</tr>
+<tr>
+<td>Cache, search</td>
+<td><code>rusqlite</code> 0.43.0, bundled SQLite with FTS5 (full-text search)</td>
+<td>File index, links, backlinks, tags, full-text search, vectors</td>
+<td>Keep it in the app-data folder, never in the synced folder</td>
+</tr>
+<tr>
+<td>Quick switcher</td>
+<td><code>nucleo</code> 0.5.0 (MPL-2.0)</td>
+<td>Fuzzy match on titles</td>
+<td></td>
+</tr>
+<tr>
+<td>Anchoring</td>
+<td><code>similar</code> 3.2.1, <code>diff-match-patch-rs</code> 0.5.1, <code>strsim</code> 0.11.1</td>
+<td>Re-find annotated text after edits</td>
+<td><code>diff-match-patch-rs</code> fuzzy-match API unverified; a hand-written one is about 80 lines</td>
+</tr>
+<tr>
+<td>Hashing</td>
+<td><code>blake3</code> 1.8.9</td>
+<td>Detect which blocks changed</td>
+<td></td>
+</tr>
+<tr>
+<td>LLM access</td>
+<td><code>genai</code> 0.7.6, behind our own <code>LlmClient</code> trait</td>
+<td>One API for Anthropic, OpenAI, Gemini, OpenRouter, Ollama, LM Studio</td>
+<td>Mostly one author; breaking changes every minor version. Always name the provider explicitly: unknown model names fall back to Ollama</td>
+</tr>
+<tr>
+<td>Ollama</td>
+<td>Thin <code>reqwest</code> 0.13 call to Ollama&#39;s own API</td>
+<td>Set <code>num_ctx</code> (context size) and <code>keep_alive</code></td>
+<td>Ollama&#39;s default 4,096-token context silently cuts long notes</td>
+</tr>
+<tr>
+<td>Structured output</td>
+<td><code>schemars</code> 1.2.3 + <code>jsonschema</code> 0.64.1</td>
+<td>Generate the annotation schema, check every reply</td>
+<td>Many providers silently ignore schema features</td>
+</tr>
+<tr>
+<td>API keys</td>
+<td><code>keyring-core</code> 1.1.0 + per-OS stores (incl. <code>android-native-keyring-store</code> 2.0.0), <code>secrecy</code> 0.10.3</td>
+<td>Keys in macOS Keychain, Windows Credential Manager, Linux Secret Service, Android Keystore</td>
+<td>Linux needs a keyring service running, so plan an encrypted-file fallback</td>
+</tr>
+<tr>
+<td>Model list</td>
+<td>Bundled <code>models.dev</code> snapshot (about 60 KB after trimming) + each provider&#39;s live <code>/models</code></td>
+<td>Model picker, with prices for the budget meter</td>
+<td>Refresh in the background</td>
+</tr>
+<tr>
+<td>Embeddings</td>
+<td><code>model2vec-rs</code> 0.5.1 + <code>potion-base-8M</code> (about 30 MB)</td>
+<td>Turn text into vectors on device, to find earlier notes that might conflict</td>
+<td>Downloaded once, when the user turns it on</td>
+</tr>
+<tr>
+<td>Vector search</td>
+<td>Flat int8 table, brute-force cosine</td>
+<td>50k chunks take about 13 MB, so no index is needed</td>
+<td></td>
+</tr>
+<tr>
+<td>Mobile bridge (phase 5)</td>
+<td><code>uniffi</code> 0.33 (MPL-2.0)</td>
+<td>Generate Kotlin bindings so the Android app calls <code>delu-core</code></td>
+<td>Before 1.0</td>
+</tr>
+<tr>
+<td>Git sync</td>
+<td><code>git2</code> 0.21.0 (MIT/Apache-2.0) with vendored libgit2 and OpenSSL</td>
+<td>Built-in commit, pull and push to any remote, the same code on desktop and Android</td>
+<td>The pure-Rust <code>gix</code> 0.91 still lists push as not done. libgit2 is GPLv2 with a linking exception, which allows use in an MIT app. Use HTTPS with a token in the keychain; skip SSH on mobile at first</td>
+</tr>
+<tr>
+<td>Packaging</td>
+<td><code>cargo-bundle</code> or Quiet&#39;s scripts for a signed, notarised macOS <code>.dmg</code>; a signed MSIX or installer on Windows (winget too); AppImage and Flatpak (Flathub) on Linux; Android APK on F-Droid and Google Play</td>
+<td>Install and update</td>
+<td>Flatpak sandboxing needs portal access to the notes folder</td>
+</tr>
+</tbody></table></div>
+<p><strong>Left out on purpose:</strong></p>
+<ul>
+<li><strong>relate</strong> (Neo4j&#39;s embedded graph database): one month old on GitHub, holds the whole graph in RAM, needs Rust 1.99. SQLite with recursive queries covers v1&#39;s links and claims, behind an <code>IdeaStore</code> trait so we can revisit in phase 6.</li>
+<li><strong>tantivy</strong> (search engine): only if FTS5 proves too slow or can&#39;t split Chinese or Japanese text into words.</li>
+<li><strong>sqlite-vec</strong>: still alpha.</li>
+<li><strong>rig</strong>: an agent framework, larger than we need.</li>
+<li><strong>Zed&#39;s editor crates</strong>: GPL-3.0.</li>
+<li><strong>AppFlowy and Logseq code</strong>: AGPL.</li>
+</ul>
+<h3 id="3-3-web-build-the-same-app-in-a-browser">3.3 Web build: the same app in a browser</h3><aside class="mnote k-counter"><p class="mnote-head"><span class="glyph" aria-hidden="true">⇄</span><span class="label">Counterpoint</span></p><p>A canvas editor in a browser has no screen reader and no spellcheck, which a plain web editor would get for free. Keeping delu-core wasm-clean leaves that route open if the web build ever becomes a main product.</p></aside>
+<p>Zed showed this works. In 2026 it shipped Delta, its app for working with agents, to the web as &quot;the same Rust application, compiled to WebAssembly&quot;, using GPUI&#39;s <code>gpui_web</code> backend (merged Feb 2026). Quiet already builds the same way for its browser demo. We follow that path, so the web app is the desktop app with different storage.</p>
+<p><strong>How it runs</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Part</th>
+<th>Choice</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Rendering</td>
+<td>One <code>&lt;canvas&gt;</code>. <code>wgpu</code> uses WebGPU and falls back to WebGL2. Repaints only when something changes</td>
+</tr>
+<tr>
+<td>Build</td>
+<td>Stable Rust, <code>wasm32-unknown-unknown</code>, single-threaded. <code>cargo build</code> → <code>wasm-bindgen --target web</code> (CLI pinned to the <code>Cargo.lock</code> version) → <code>wasm-opt -Oz</code>. Quiet&#39;s <code>platforms/web/build.sh</code> is the template</td>
+</tr>
+<tr>
+<td>Text input</td>
+<td>GPUI&#39;s hidden <code>&lt;textarea&gt;</code> bridge for typing and IME. Fonts ship with the app</td>
+</tr>
+<tr>
+<td>Notes storage</td>
+<td>An in-memory vault saved behind the scenes to the browser&#39;s private file system (OPFS). On Chromium browsers, &quot;Open folder&quot; (<code>showDirectoryPicker</code>) edits a real folder. Other browsers import and export a zip</td>
+</tr>
+<tr>
+<td>Search index</td>
+<td>Rebuilt in memory on load. No SQLite on the web in v1</td>
+</tr>
+<tr>
+<td>API keys</td>
+<td>Kept for the session only, or encrypted with a passphrase in IndexedDB. The browser has no keychain</td>
+</tr>
+<tr>
+<td>AI calls</td>
+<td>Straight from the browser. Anthropic, OpenAI, OpenRouter and Gemini accept browser requests; Anthropic needs its <code>anthropic-dangerous-direct-browser-access</code> header. Local Ollama works on desktop builds first</td>
+</tr>
+<tr>
+<td>Git sync</td>
+<td>Not in web v1. GitHub and GitLab git endpoints block browser requests (no CORS)</td>
+</tr>
+</tbody></table></div>
+<p><strong>What changes in the core.</strong> Each platform-specific piece sits behind a trait in a <code>delu-ports</code> crate, with native, web and Android adapters:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Native crate</th>
+<th>On the web, use instead</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>std::fs</code> / <code>notify</code></td>
+<td><code>Vault</code> trait: OPFS or File System Access; poll for outside changes</td>
+</tr>
+<tr>
+<td><code>rusqlite</code></td>
+<td>In-memory index (<code>sqlite-wasm-rs</code> later, in a worker, if needed)</td>
+</tr>
+<tr>
+<td><code>keyring-core</code></td>
+<td><code>SecretStore</code> trait: WebCrypto + IndexedDB</td>
+</tr>
+<tr>
+<td><code>git2</code></td>
+<td>Off on the web</td>
+</tr>
+<tr>
+<td><code>reqwest</code></td>
+<td><code>HttpClient</code> trait over the browser&#39;s <code>fetch</code></td>
+</tr>
+<tr>
+<td><code>tokio</code>, <code>Instant::now</code></td>
+<td>Injected <code>Clock</code> and <code>Spawner</code>; <code>web-time</code></td>
+</tr>
+<tr>
+<td><code>model2vec-rs</code></td>
+<td>Same crate with its <code>wasm</code> feature, in a Web Worker</td>
+</tr>
+</tbody></table></div>
+<p><code>clippy.toml</code> bans <code>Instant::now</code>, <code>SystemTime::now</code> and <code>thread::spawn</code>, and CI builds every core crate for <code>wasm32</code> on every push.</p>
+<p><strong>Limits to accept for now:</strong></p>
+<ul>
+<li>Screen readers see one canvas.</li>
+<li>There is no browser spellcheck.</li>
+<li>The download is 9 to 16 MB compressed (Quiet&#39;s demo: 9.2 MB).</li>
+<li>Safari may evict stored data unless the user exports or syncs.</li>
+</ul>
+<p>The web build is the &quot;try it in a browser&quot; version and the development preview. The desktop apps stay the main product.</p>
+<p><strong>Development loop.</strong> <code>scripts/web-dev.sh</code> builds a debug wasm and serves it on <code>127.0.0.1:8787</code>. The page is checked through the Orca CLI&#39;s built-in browser (<code>orca tab create</code>, <code>orca screenshot</code>, <code>orca console</code>). The native macOS build is only compiled, never launched, during development.</p>
+<h3 id="3-4-repo-layout">3.4 Repo layout</h3>
+<pre><code>delu-pad/
+├── app/                 GPUI desktop app (the Quiet fork, cut down)
+├── crates/
+│   ├── delu-core/       vault, Markdown splicing, watcher, SQLite index
+│   ├── delu-annot/      annotation model, sidecar files, re-anchoring
+│   ├── delu-ai/         LlmClient, providers, critique engine, prompts
+│   ├── delu-embed/      model2vec, vector table
+│   ├── delu-sync/       built-in git sync, conflict handling
+│   ├── delu-ports/      traits for vault, secrets, http, clock, spawner
+│   └── delu-ffi/        UniFFI bindings (phase 5)
+├── android/             Jetpack Compose companion (phase 5)
+├── scripts/             web-dev.sh, web-build.sh, check-native.sh
+├── evals/               test set of paragraphs for scoring critiques
+├── design/              mockups and design notes
+└── docs/                this brief, research
+</code></pre>
+<hr>
+<h2 id="4-files-and-formats">4. Files and formats</h2>
+<h3 id="4-1-notes-are-plain-markdown">4.1 Notes are plain Markdown</h3>
+<p>CommonMark/GFM with a YAML frontmatter header, limited to what Obsidian also reads. Notion-style blocks map like this:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Block</th>
+<th>Saved as</th>
+<th align="center">Opens in Obsidian?</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Heading, list, quote, code, table, image</td>
+<td>Standard Markdown</td>
+<td align="center">✓</td>
+</tr>
+<tr>
+<td>To-do</td>
+<td><code>- [ ] task</code></td>
+<td align="center">✓</td>
+</tr>
+<tr>
+<td>Callout</td>
+<td><code>&gt; [!note] Title</code></td>
+<td align="center">✓</td>
+</tr>
+<tr>
+<td>Toggle</td>
+<td><code>&gt; [!note]- Title</code> (folded callout)</td>
+<td align="center">✓ (as a callout)</td>
+</tr>
+<tr>
+<td>Columns</td>
+<td><code>&gt; [!columns]</code> containing <code>&gt; &gt; [!column]</code></td>
+<td align="center">as nested callouts</td>
+</tr>
+<tr>
+<td>Link, embed</td>
+<td><code>[[note#heading|alias]]</code>, <code>![[note#^id]]</code></td>
+<td align="center">✓</td>
+</tr>
+</tbody></table></div>
+<p><strong>Block IDs are added only when needed.</strong> A block gets a <code>^id</code> suffix in the file only when something links to it, as in Obsidian. Other blocks use IDs held in memory, so annotating a note never changes the file.</p>
+<p><strong>Saving is a splice.</strong> The editor keeps each block&#39;s byte range in the file. On save, only the edited block&#39;s bytes are replaced. Untouched blocks stay byte-identical, which keeps git diffs clean.</p>
+<h3 id="4-2-annotations-are-sidecar-files">4.2 Annotations are sidecar files</h3>
+<pre><code>~/Notes/
+├── Essays/stop-making-cities-build-parking.md   ← your text, untouched
+└── .delu/
+    └── annotations/01JF3K….jsonl                ← highlights, margin notes, AI notes, replies
+</code></pre>
+<ul>
+<li><strong>One append-only JSONL file per note</strong> (JSON Lines: one record per line). Each line is one event: created, replied, dismissed, pinned. Because lines are only ever added, copies merge cleanly under git, Syncthing or Dropbox.</li>
+<li><strong>Linking the file to the note.</strong> When a note gets its first annotation, its frontmatter gets an <code>id:</code> (a ULID, a sortable unique ID), so the link survives renames. Notes without annotations are never touched.</li>
+<li><strong>Anchor format:</strong> the W3C Web Annotation quote selector, as used by the Hypothesis annotation tool. It stores the exact quote, 32 characters of context on each side, and a position hint.</li>
+</ul>
+<pre><code class="language-json">{&quot;id&quot;:&quot;01JF…&quot;,&quot;kind&quot;:&quot;assumption&quot;,&quot;by&quot;:&quot;ai&quot;,&quot;model&quot;:&quot;claude-sonnet-5-5&quot;,
+ &quot;anchor&quot;:{&quot;exact&quot;:&quot;developers will build exactly as much parking&quot;,
+           &quot;prefix&quot;:&quot;Scrap the mandates and &quot;,&quot;suffix&quot;:&quot; as their tenants are willing&quot;,
+           &quot;start&quot;:812,&quot;end&quot;:857,&quot;block_hash&quot;:&quot;b3:9f2c…&quot;},
+ &quot;title&quot;:&quot;Who carries the cost?&quot;,&quot;body&quot;:&quot;This holds only if…&quot;,&quot;confidence&quot;:&quot;high&quot;,
+ &quot;sources&quot;:[],&quot;state&quot;:&quot;open&quot;,&quot;at&quot;:1764806400000}
+</code></pre>
+<h3 id="4-3-keeping-annotations-attached-when-text-changes-re-anchoring">4.3 Keeping annotations attached when text changes (re-anchoring)</h3>
+<figure class="diagram"><svg id="dg1" width="100%" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" class="flowchart" style="max-width: 844.391px; background-color: transparent;" viewBox="0 0 844.390625 1073.484375" role="graphics-document document" aria-roledescription="flowchart-v2"><style>#dg1{font-family:"Bricolage Grotesque","Avenir Next",sans-serif;font-size:14px;fill:#1c1712;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#dg1 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#dg1 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#dg1 .error-icon{fill:#f9f6f1;}#dg1 .error-text{fill:#06090e;stroke:#06090e;}#dg1 .edge-thickness-normal{stroke-width:1px;}#dg1 .edge-thickness-thick{stroke-width:3.5px;}#dg1 .edge-pattern-solid{stroke-dasharray:0;}#dg1 .edge-thickness-invisible{stroke-width:0;fill:none;}#dg1 .edge-pattern-dashed{stroke-dasharray:3;}#dg1 .edge-pattern-dotted{stroke-dasharray:2;}#dg1 .marker{fill:#66615a;stroke:#66615a;}#dg1 .marker.cross{stroke:#66615a;}#dg1 svg{font-family:"Bricolage Grotesque","Avenir Next",sans-serif;font-size:14px;}#dg1 p{margin:0;}#dg1 .label{font-family:"Bricolage Grotesque","Avenir Next",sans-serif;color:#1c1712;}#dg1 .cluster-label text{fill:#06090e;}#dg1 .cluster-label span{color:#06090e;}#dg1 .cluster-label span p{background-color:transparent;}#dg1 .label text,#dg1 span{fill:#1c1712;color:#1c1712;}#dg1 .node rect,#dg1 .node circle,#dg1 .node ellipse,#dg1 .node polygon,#dg1 .node path{fill:#e7e3da;stroke:#8c877e;stroke-width:1px;}#dg1 .rough-node .label text,#dg1 .node .label text,#dg1 .image-shape .label,#dg1 .icon-shape .label{text-anchor:middle;}#dg1 .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#dg1 .rough-node .label,#dg1 .node .label,#dg1 .image-shape .label,#dg1 .icon-shape .label{text-align:center;}#dg1 .node.clickable{cursor:pointer;}#dg1 .root .anchor path{fill:#66615a!important;stroke-width:0;stroke:#66615a;}#dg1 .arrowheadPath{fill:#0b0b0b;}#dg1 .edgePaths .path{stroke:#66615a;stroke-width:1px;}#dg1 .flowchart-link{stroke:#66615a;fill:none;}#dg1 .edgeLabel{background-color:#f9f6f1;text-align:center;}#dg1 .edgeLabel p{background-color:#f9f6f1;}#dg1 .edgeLabel rect{opacity:0.5;background-color:#f9f6f1;fill:#f9f6f1;}#dg1 .labelBkg{background-color:rgba(249, 246, 241, 0.5);}#dg1 .cluster rect{fill:#f1eee7;stroke:#c2bdb4;stroke-width:1px;}#dg1 .cluster text{fill:#06090e;}#dg1 .cluster span{color:#06090e;}#dg1 .node .collapsed-indicator{fill:#c2bdb4;stroke:none;opacity:0.6;}#dg1 .node .collapsed-separator{stroke:#c2bdb4;stroke-width:0.75px;}#dg1 div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:"Bricolage Grotesque","Avenir Next",sans-serif;font-size:12px;background:#f9f6f1;border:1px solid hsl(37.5, 0%, 86.0784313725%);border-radius:2px;pointer-events:none;z-index:100;}#dg1 .flowchartTitleText{text-anchor:middle;font-size:18px;fill:#1c1712;}#dg1 rect.text{fill:none;stroke-width:0;}#dg1 .icon-shape,#dg1 .image-shape{background-color:#f9f6f1;text-align:center;}#dg1 .icon-shape p,#dg1 .image-shape p{background-color:#f9f6f1;padding:2px;}#dg1 .icon-shape .label rect,#dg1 .image-shape .label rect{opacity:0.5;background-color:#f9f6f1;fill:#f9f6f1;}#dg1 .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#dg1 .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#dg1 .node .neo-node{stroke:#8c877e;}#dg1 [data-look="neo"].node rect,#dg1 [data-look="neo"].cluster rect,#dg1 [data-look="neo"].node polygon{stroke:url(#dg1-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#dg1 [data-look="neo"].swimlane.cluster rect{filter:none;}#dg1 [data-look="neo"].node path{stroke:url(#dg1-gradient);stroke-width:1px;}#dg1 [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#dg1 [data-look="neo"].node .neo-line path{stroke:#8c877e;filter:none;}#dg1 [data-look="neo"].node circle{stroke:url(#dg1-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#dg1 [data-look="neo"].node circle .state-start{fill:#000000;}#dg1 [data-look="neo"].icon-shape .icon{fill:url(#dg1-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#dg1 [data-look="neo"].icon-shape .icon-neo path{stroke:url(#dg1-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#dg1 :root{--mermaid-font-family:"Bricolage Grotesque","Avenir Next",sans-serif;}</style><g><marker id="dg1_flowchart-v2-pointEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"/></marker><marker id="dg1_flowchart-v2-pointStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="4.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 5 L 10 10 L 10 0 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"/></marker><marker id="dg1_flowchart-v2-pointEnd-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="11.5" refY="7" markerUnits="userSpaceOnUse" markerWidth="10.5" markerHeight="14" orient="auto"><path d="M 0 0 L 11.5 7 L 0 14 z" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"/></marker><marker id="dg1_flowchart-v2-pointStart-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="1" refY="7" markerUnits="userSpaceOnUse" markerWidth="11.5" markerHeight="14" orient="auto"><polygon points="0,7 11.5,14 11.5,0" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"/></marker><marker id="dg1_flowchart-v2-circleEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="11" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"/></marker><marker id="dg1_flowchart-v2-circleStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-1" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"/></marker><marker id="dg1_flowchart-v2-circleEnd-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refY="5" refX="12.25" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"/></marker><marker id="dg1_flowchart-v2-circleStart-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-2" refY="5" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"/></marker><marker id="dg1_flowchart-v2-crossEnd" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="12" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"/></marker><marker id="dg1_flowchart-v2-crossStart" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="-1" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"/></marker><marker id="dg1_flowchart-v2-crossEnd-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="17.7" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5;"/></marker><marker id="dg1_flowchart-v2-crossStart-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="-3.5" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5; stroke-dasharray: 1, 0;"/></marker><g class="root"><g class="clusters"/><g class="edgePaths"><path d="M271.488,81L271.488,84.667C271.488,88.333,271.488,95.667,271.488,102.333C271.488,109,271.488,115,271.488,118L271.488,121" id="dg1-L_A_B_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_A_B_0" data-points="W3sieCI6MjcxLjQ4ODI4MTI1LCJ5Ijo4MX0seyJ4IjoyNzEuNDg4MjgxMjUsInkiOjEwM30seyJ4IjoyNzEuNDg4MjgxMjUsInkiOjEyNX1d" data-look="classic" marker-end="url(#dg1_flowchart-v2-pointEnd)"/><path d="M228.545,255.619L216.227,268.193C203.91,280.767,179.275,305.915,166.958,331.977C154.641,358.039,154.641,385.016,154.641,398.504L154.641,411.992" id="dg1-L_B_OK_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_B_OK_0" data-points="W3sieCI6MjI4LjU0NDg0OTA3OTkwNjIxLCJ5IjoyNTUuNjE5MDY3ODI5OTA2MjF9LHsieCI6MTU0LjY0MDYyNSwieSI6MzMxLjA2MjV9LHsieCI6MTU0LjY0MDYyNSwieSI6NDE1Ljk5MjE4NzV9XQ==" data-look="classic" marker-end="url(#dg1_flowchart-v2-pointEnd)"/><path d="M314.432,255.619L326.749,268.193C339.066,280.767,363.701,305.915,376.019,323.239C388.336,340.563,388.336,350.063,388.336,354.813L388.336,359.563" id="dg1-L_B_C_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_B_C_0" data-points="W3sieCI6MzE0LjQzMTcxMzQyMDA5MzgsInkiOjI1NS42MTkwNjc4Mjk5MDYyMX0seyJ4IjozODguMzM1OTM3NSwieSI6MzMxLjA2MjV9LHsieCI6Mzg4LjMzNTkzNzUsInkiOjM2My41NjI1fV0=" data-look="classic" marker-end="url(#dg1_flowchart-v2-pointEnd)"/><path d="M446.555,483.202L475.219,498.322C503.883,513.442,561.211,543.682,589.875,563.552C618.539,583.422,618.539,592.922,618.539,597.672L618.539,602.422" id="dg1-L_C_M_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_C_M_0" data-points="W3sieCI6NDQ2LjU1NTQ1Mjk3MTkwNTYsInkiOjQ4My4yMDIzNTk1MjgwOTQ0fSx7IngiOjYxOC41MzkwNjI1LCJ5Ijo1NzMuOTIxODc1fSx7IngiOjYxOC41MzkwNjI1LCJ5Ijo2MDYuNDIxODc1fV0=" data-look="classic" marker-end="url(#dg1_flowchart-v2-pointEnd)"/><path d="M372.217,525.303L370.423,533.406C368.629,541.509,365.041,557.715,363.247,570.569C361.453,583.422,361.453,592.922,361.453,597.672L361.453,602.422" id="dg1-L_C_D_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_C_D_0" data-points="W3sieCI6MzcyLjIxNjcyODk3MjQyNDE2LCJ5Ijo1MjUuMzAyNjY2NDcyNDI0MX0seyJ4IjozNjEuNDUzMTI1LCJ5Ijo1NzMuOTIxODc1fSx7IngiOjM2MS40NTMxMjUsInkiOjYwNi40MjE4NzV9XQ==" data-look="classic" marker-end="url(#dg1_flowchart-v2-pointEnd)"/><path d="M361.453,700.422L361.453,704.089C361.453,707.755,361.453,715.089,362.971,724.571C364.488,734.054,367.523,745.687,369.041,751.503L370.558,757.319" id="dg1-L_D_E_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_D_E_0" data-points="W3sieCI6MzYxLjQ1MzEyNSwieSI6NzAwLjQyMTg3NX0seyJ4IjozNjEuNDUzMTI1LCJ5Ijo3MjIuNDIxODc1fSx7IngiOjM3MS41NjgzMzA4MzM5MzQ3LCJ5Ijo3NjEuMTg5NDgxNjY2MDY1M31d" data-look="classic" marker-end="url(#dg1_flowchart-v2-pointEnd)"/><path d="M618.539,700.422L618.539,704.089C618.539,707.755,618.539,715.089,590.11,731.479C561.681,747.87,504.823,773.318,476.394,786.041L447.964,798.765" id="dg1-L_M_E_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_M_E_0" data-points="W3sieCI6NjE4LjUzOTA2MjUsInkiOjcwMC40MjE4NzV9LHsieCI6NjE4LjUzOTA2MjUsInkiOjcyMi40MjE4NzV9LHsieCI6NDQ0LjMxMzQ5Njc1NTg3Mjg1LCJ5Ijo4MDAuMzk5NDM0MjU1ODcyOH1d" data-look="classic" marker-end="url(#dg1_flowchart-v2-pointEnd)"/><path d="M330.247,848.395L292.018,863.493C253.789,878.592,177.332,908.788,139.104,930.386C100.875,951.984,100.875,964.984,100.875,971.484L100.875,977.984" id="dg1-L_E_OK2_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_E_OK2_0" data-points="W3sieCI6MzMwLjI0NjcyODIzODc5MjQ2LCJ5Ijo4NDguMzk1MTY1NzM4NzkyNX0seyJ4IjoxMDAuODc1LCJ5Ijo5MzguOTg0Mzc1fSx7IngiOjEwMC44NzUsInkiOjk4MS45ODQzNzV9XQ==" data-look="classic" marker-end="url(#dg1_flowchart-v2-pointEnd)"/><path d="M388.336,906.484L388.336,911.901C388.336,917.318,388.336,928.151,388.336,938.318C388.336,948.484,388.336,957.984,388.336,962.734L388.336,967.484" id="dg1-L_E_ST_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_E_ST_0" data-points="W3sieCI6Mzg4LjMzNTkzNzUsInkiOjkwNi40ODQzNzV9LHsieCI6Mzg4LjMzNTkzNzUsInkiOjkzOC45ODQzNzV9LHsieCI6Mzg4LjMzNTkzNzUsInkiOjk3MS40ODQzNzV9XQ==" data-look="classic" marker-end="url(#dg1_flowchart-v2-pointEnd)"/><path d="M448.212,846.609L491.786,862.005C535.36,877.401,622.508,908.193,666.082,928.338C709.656,948.484,709.656,957.984,709.656,962.734L709.656,967.484" id="dg1-L_E_DT_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_E_DT_0" data-points="W3sieCI6NDQ4LjIxMTUxMDcyNDUxOTksInkiOjg0Ni42MDg4MDE3NzU0ODAyfSx7IngiOjcwOS42NTYyNSwieSI6OTM4Ljk4NDM3NX0seyJ4Ijo3MDkuNjU2MjUsInkiOjk3MS40ODQzNzV9XQ==" data-look="classic" marker-end="url(#dg1_flowchart-v2-pointEnd)"/></g><g class="edgeLabels"><g class="edgeLabel"><g class="label" data-id="L_A_B_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(154.640625, 331.0625)"><g class="label" data-id="L_B_OK_0" transform="translate(-10.53125, -10.5)"><foreignObject width="21.0625" height="21"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"><p>yes</p></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(388.3359375, 331.0625)"><g class="label" data-id="L_B_C_0" transform="translate(-8.3515625, -10.5)"><foreignObject width="16.703125" height="21"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"><p>no</p></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(618.5390625, 573.921875)"><g class="label" data-id="L_C_M_0" transform="translate(-10.53125, -10.5)"><foreignObject width="21.0625" height="21"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"><p>yes</p></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(361.453125, 573.921875)"><g class="label" data-id="L_C_D_0" transform="translate(-8.3515625, -10.5)"><foreignObject width="16.703125" height="21"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"><p>no</p></span></div></foreignObject></g></g><g class="edgeLabel"><g class="label" data-id="L_D_E_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"></span></div></foreignObject></g></g><g class="edgeLabel"><g class="label" data-id="L_M_E_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(100.875, 938.984375)"><g class="label" data-id="L_E_OK2_0" transform="translate(-41.3984375, -10.5)"><foreignObject width="82.796875" height="21"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"><p>exact or near</p></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(388.3359375, 938.984375)"><g class="label" data-id="L_E_ST_0" transform="translate(-85.8046875, -10.5)"><foreignObject width="171.609375" height="21"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"><p>found, paragraph changed</p></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(709.65625, 938.984375)"><g class="label" data-id="L_E_DT_0" transform="translate(-31.25, -10.5)"><foreignObject width="62.5" height="21"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"><p>not found</p></span></div></foreignObject></g></g></g><g class="nodes"><g class="node default" id="dg1-flowchart-A-0" data-look="classic" transform="translate(271.48828125, 44.5)"><rect class="basic label-container" style="" x="-94.859375" y="-36.5" width="189.71875" height="73"/><g class="label" style="" transform="translate(-42.859375, -10.5)"><rect/><foreignObject width="85.71875" height="21"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 220px; text-align: center;"><span class="nodeLabel"><p>Note opened</p></span></div></foreignObject></g></g><g class="node default" id="dg1-flowchart-B-1" data-look="classic" transform="translate(271.48828125, 211.78125)"><polygon points="86.78125,0 173.5625,-86.78125 86.78125,-173.5625 0,-86.78125" class="label-container" transform="translate(-86.28125, 86.78125)"/><g class="label" style="" transform="translate(-39.78125, -21)"><rect/><foreignObject width="79.5625" height="42"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 220px; text-align: center;"><span class="nodeLabel"><p>File hash<br />unchanged?</p></span></div></foreignObject></g></g><g class="node default" id="dg1-flowchart-OK-3" data-look="classic" transform="translate(154.640625, 452.4921875)"><rect class="basic label-container" style="" x="-108.765625" y="-36.5" width="217.53125" height="73"/><g class="label" style="" transform="translate(-56.765625, -10.5)"><rect/><foreignObject width="113.53125" height="21"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 220px; text-align: center;"><span class="nodeLabel"><p>Use stored offsets</p></span></div></foreignObject></g></g><g class="node default" id="dg1-flowchart-C-5" data-look="classic" transform="translate(388.3359375, 452.4921875)"><polygon points="88.9296875,0 177.859375,-88.9296875 88.9296875,-177.859375 0,-88.9296875" class="label-container" transform="translate(-88.4296875, 88.9296875)"/><g class="label" style="" transform="translate(-41.9296875, -21)"><rect/><foreignObject width="83.859375" height="42"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 220px; text-align: center;"><span class="nodeLabel"><p>Edited inside<br />Delu?</p></span></div></foreignObject></g></g><g class="node default" id="dg1-flowchart-M-7" data-look="classic" transform="translate(618.5390625, 653.421875)"><rect class="basic label-container" style="" x="-108.7578125" y="-47" width="217.515625" height="94"/><g class="label" style="" transform="translate(-56.7578125, -21)"><rect/><foreignObject width="113.515625" height="42"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 220px; text-align: center;"><span class="nodeLabel"><p>Shift offsets<br />through each edit</p></span></div></foreignObject></g></g><g class="node default" id="dg1-flowchart-D-9" data-look="classic" transform="translate(361.453125, 653.421875)"><rect class="basic label-container" style="" x="-112.328125" y="-47" width="224.65625" height="94"/><g class="label" style="" transform="translate(-60.328125, -21)"><rect/><foreignObject width="120.65625" height="42"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 220px; text-align: center;"><span class="nodeLabel"><p>Diff old vs new text<br />(similar)</p></span></div></foreignObject></g></g><g class="node default" id="dg1-flowchart-E-11" data-look="classic" transform="translate(388.3359375, 825.453125)"><polygon points="81.03125,0 162.0625,-81.03125 81.03125,-162.0625 0,-81.03125" class="label-container" transform="translate(-80.53125, 81.03125)"/><g class="label" style="" transform="translate(-44.53125, -10.5)"><rect/><foreignObject width="89.0625" height="21"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 220px; text-align: center;"><span class="nodeLabel"><p>Quote found?</p></span></div></foreignObject></g></g><g class="node default" id="dg1-flowchart-OK2-15" data-look="classic" transform="translate(100.875, 1018.484375)"><rect class="basic label-container" style="" x="-92.875" y="-36.5" width="185.75" height="73"/><g class="label" style="" transform="translate(-40.875, -10.5)"><rect/><foreignObject width="81.75" height="21"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 220px; text-align: center;"><span class="nodeLabel"><p>Re-anchored</p></span></div></foreignObject></g></g><g class="node default" id="dg1-flowchart-ST-17" data-look="classic" transform="translate(388.3359375, 1018.484375)"><rect class="basic label-container" style="" x="-158.5859375" y="-47" width="317.171875" height="94"/><g class="label" style="" transform="translate(-106.5859375, -21)"><rect/><foreignObject width="213.171875" height="42"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 220px; text-align: center;"><span class="nodeLabel"><p>Stale: grey,<br />dropped next read unless pinned</p></span></div></foreignObject></g></g><g class="node default" id="dg1-flowchart-DT-19" data-look="classic" transform="translate(709.65625, 1018.484375)"><rect class="basic label-container" style="" x="-126.734375" y="-47" width="253.46875" height="94"/><g class="label" style="" transform="translate(-74.734375, -21)"><rect/><foreignObject width="149.46875" height="42"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 220px; text-align: center;"><span class="nodeLabel"><p>Detached: kept in a list,<br />never silently deleted</p></span></div></foreignObject></g></g></g></g></g><defs><filter id="dg1-drop-shadow" height="130%" width="130%"><feDropShadow dx="4" dy="4" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"/></filter></defs><defs><filter id="dg1-drop-shadow-small" height="150%" width="150%"><feDropShadow dx="2" dy="2" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"/></filter></defs><linearGradient id="dg1-gradient" gradientUnits="objectBoundingBox" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#8c877e" stop-opacity="1"/><stop offset="100%" stop-color="hsl(42, 0%, 82.5490196078%)" stop-opacity="1"/></linearGradient><style>@import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&amp;display=swap');</style></svg></figure>
+<p>A fuzzy match can land on a similar-looking paragraph (Hypothesis bug #7571). So every match needs a minimum score and a heading hint, and a doubtful match shows as &quot;uncertain&quot; in the margin.</p>
+<h3 id="4-4-sync-no-account-any-tool">4.4 Sync: no account, any tool</h3><aside class="mnote k-counter"><p class="mnote-head"><span class="glyph" aria-hidden="true">⇄</span><span class="label">Counterpoint</span></p><p>Android can't watch shared folders. Syncthing users there get a rescan when the app opens, not live updates. Built-in git is the smoother path on the phone.</p></aside>
+<p>Everything is plain files in a documented layout, so any sync method works and none needs a Delu account.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Stage</th>
+<th>How</th>
+<th>Account needed</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>v1, external</strong></td>
+<td>Any folder sync: Syncthing, iCloud, Dropbox, OneDrive, or git you run yourself. The app watches the folder and handles conflicts</td>
+<td>None</td>
+</tr>
+<tr>
+<td><strong>v1, built-in git</strong> (phase 5)</td>
+<td>An optional switch. The app commits after 2 minutes idle and on quit, then pulls and pushes to any remote you choose (GitHub, Gitea, Forgejo, your own server). Same code on desktop and Android</td>
+<td>Only your git host&#39;s</td>
+</tr>
+<tr>
+<td><strong>Later: Delu Sync</strong></td>
+<td>Optional end-to-end encrypted sync with an open protocol and a self-hostable server (spec below)</td>
+<td>None. Devices pair with each other</td>
+</tr>
+<tr>
+<td><strong>Only if needed</strong></td>
+<td>CRDT (a structure that merges simultaneous edits; <code>loro</code> 1.19, MIT), for live collaboration</td>
+<td>n/a</td>
+</tr>
+</tbody></table></div>
+<p><strong>Conflict rules, the same for every method:</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>File</th>
+<th>Rule</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>.md</code> notes</td>
+<td>Three-way merge with diff-match-patch against the last synced version. If both sides changed the same block, keep both: write <code>note (conflict, device, date).md</code> beside the original and show a banner</td>
+</tr>
+<tr>
+<td><code>.delu/annotations/*.jsonl</code></td>
+<td>Union of lines, deduplicated by event ID. For git, the app writes <code>.gitattributes</code> with <code>merge=union</code></td>
+</tr>
+<tr>
+<td>Conflict copies from other tools</td>
+<td>Detect Syncthing <code>.sync-conflict-</code> and Dropbox &quot;conflicted copy&quot; files, and offer the same merge view</td>
+</tr>
+<tr>
+<td>Other files</td>
+<td>Keep both</td>
+</tr>
+</tbody></table></div>
+<p>Built-in git never shows git terms to the user: no &quot;rebase&quot;, no conflict markers in notes.</p>
+<p><strong>Android files.</strong> Android&#39;s shared-folder access (the Storage Access Framework) doesn&#39;t support file watching. So Android offers two vault modes: app storage synced by built-in git (recommended), or a shared folder for Syncthing users, rescanned whenever the app opens.</p>
+<h4 id="delu-sync-later-optional">Delu Sync (later, optional)</h4>
+<figure class="diagram"><svg id="dg2" width="100%" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" class="flowchart" style="max-width: 888.984px; background-color: transparent;" viewBox="0 0 888.984375 110" role="graphics-document document" aria-roledescription="flowchart-v2"><style>#dg2{font-family:"Bricolage Grotesque","Avenir Next",sans-serif;font-size:14px;fill:#1c1712;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#dg2 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#dg2 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#dg2 .error-icon{fill:#f9f6f1;}#dg2 .error-text{fill:#06090e;stroke:#06090e;}#dg2 .edge-thickness-normal{stroke-width:1px;}#dg2 .edge-thickness-thick{stroke-width:3.5px;}#dg2 .edge-pattern-solid{stroke-dasharray:0;}#dg2 .edge-thickness-invisible{stroke-width:0;fill:none;}#dg2 .edge-pattern-dashed{stroke-dasharray:3;}#dg2 .edge-pattern-dotted{stroke-dasharray:2;}#dg2 .marker{fill:#66615a;stroke:#66615a;}#dg2 .marker.cross{stroke:#66615a;}#dg2 svg{font-family:"Bricolage Grotesque","Avenir Next",sans-serif;font-size:14px;}#dg2 p{margin:0;}#dg2 .label{font-family:"Bricolage Grotesque","Avenir Next",sans-serif;color:#1c1712;}#dg2 .cluster-label text{fill:#06090e;}#dg2 .cluster-label span{color:#06090e;}#dg2 .cluster-label span p{background-color:transparent;}#dg2 .label text,#dg2 span{fill:#1c1712;color:#1c1712;}#dg2 .node rect,#dg2 .node circle,#dg2 .node ellipse,#dg2 .node polygon,#dg2 .node path{fill:#e7e3da;stroke:#8c877e;stroke-width:1px;}#dg2 .rough-node .label text,#dg2 .node .label text,#dg2 .image-shape .label,#dg2 .icon-shape .label{text-anchor:middle;}#dg2 .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#dg2 .rough-node .label,#dg2 .node .label,#dg2 .image-shape .label,#dg2 .icon-shape .label{text-align:center;}#dg2 .node.clickable{cursor:pointer;}#dg2 .root .anchor path{fill:#66615a!important;stroke-width:0;stroke:#66615a;}#dg2 .arrowheadPath{fill:#0b0b0b;}#dg2 .edgePaths .path{stroke:#66615a;stroke-width:1px;}#dg2 .flowchart-link{stroke:#66615a;fill:none;}#dg2 .edgeLabel{background-color:#f9f6f1;text-align:center;}#dg2 .edgeLabel p{background-color:#f9f6f1;}#dg2 .edgeLabel rect{opacity:0.5;background-color:#f9f6f1;fill:#f9f6f1;}#dg2 .labelBkg{background-color:rgba(249, 246, 241, 0.5);}#dg2 .cluster rect{fill:#f1eee7;stroke:#c2bdb4;stroke-width:1px;}#dg2 .cluster text{fill:#06090e;}#dg2 .cluster span{color:#06090e;}#dg2 .node .collapsed-indicator{fill:#c2bdb4;stroke:none;opacity:0.6;}#dg2 .node .collapsed-separator{stroke:#c2bdb4;stroke-width:0.75px;}#dg2 div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:"Bricolage Grotesque","Avenir Next",sans-serif;font-size:12px;background:#f9f6f1;border:1px solid hsl(37.5, 0%, 86.0784313725%);border-radius:2px;pointer-events:none;z-index:100;}#dg2 .flowchartTitleText{text-anchor:middle;font-size:18px;fill:#1c1712;}#dg2 rect.text{fill:none;stroke-width:0;}#dg2 .icon-shape,#dg2 .image-shape{background-color:#f9f6f1;text-align:center;}#dg2 .icon-shape p,#dg2 .image-shape p{background-color:#f9f6f1;padding:2px;}#dg2 .icon-shape .label rect,#dg2 .image-shape .label rect{opacity:0.5;background-color:#f9f6f1;fill:#f9f6f1;}#dg2 .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#dg2 .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#dg2 .node .neo-node{stroke:#8c877e;}#dg2 [data-look="neo"].node rect,#dg2 [data-look="neo"].cluster rect,#dg2 [data-look="neo"].node polygon{stroke:url(#dg2-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#dg2 [data-look="neo"].swimlane.cluster rect{filter:none;}#dg2 [data-look="neo"].node path{stroke:url(#dg2-gradient);stroke-width:1px;}#dg2 [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#dg2 [data-look="neo"].node .neo-line path{stroke:#8c877e;filter:none;}#dg2 [data-look="neo"].node circle{stroke:url(#dg2-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#dg2 [data-look="neo"].node circle .state-start{fill:#000000;}#dg2 [data-look="neo"].icon-shape .icon{fill:url(#dg2-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#dg2 [data-look="neo"].icon-shape .icon-neo path{stroke:url(#dg2-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#dg2 :root{--mermaid-font-family:"Bricolage Grotesque","Avenir Next",sans-serif;}</style><g><marker id="dg2_flowchart-v2-pointEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"/></marker><marker id="dg2_flowchart-v2-pointStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="4.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 5 L 10 10 L 10 0 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"/></marker><marker id="dg2_flowchart-v2-pointEnd-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="11.5" refY="7" markerUnits="userSpaceOnUse" markerWidth="10.5" markerHeight="14" orient="auto"><path d="M 0 0 L 11.5 7 L 0 14 z" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"/></marker><marker id="dg2_flowchart-v2-pointStart-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="1" refY="7" markerUnits="userSpaceOnUse" markerWidth="11.5" markerHeight="14" orient="auto"><polygon points="0,7 11.5,14 11.5,0" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"/></marker><marker id="dg2_flowchart-v2-circleEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="11" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"/></marker><marker id="dg2_flowchart-v2-circleStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-1" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"/></marker><marker id="dg2_flowchart-v2-circleEnd-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refY="5" refX="12.25" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"/></marker><marker id="dg2_flowchart-v2-circleStart-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-2" refY="5" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"/></marker><marker id="dg2_flowchart-v2-crossEnd" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="12" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"/></marker><marker id="dg2_flowchart-v2-crossStart" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="-1" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"/></marker><marker id="dg2_flowchart-v2-crossEnd-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="17.7" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5;"/></marker><marker id="dg2_flowchart-v2-crossStart-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="-3.5" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5; stroke-dasharray: 1, 0;"/></marker><g class="root"><g class="clusters"/><g class="edgePaths"><path d="M165.859,44.451L178.268,42.792C190.677,41.134,215.495,37.817,239.649,37.334C263.804,36.851,287.295,39.203,299.04,40.379L310.786,41.554" id="dg2-L_D1_S_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_D1_S_0" data-points="W3sieCI6MTY1Ljg1OTM3NSwieSI6NDQuNDUwODQ4MDYxOTM2NTN9LHsieCI6MjQwLjMxMjUsInkiOjM0LjV9LHsieCI6MzE0Ljc2NTYyNSwieSI6NDEuOTUyNjk3MDMyMTIwMjR9XQ==" data-look="classic" marker-end="url(#dg2_flowchart-v2-pointEnd)"/><path d="M724.359,65.509L711.951,67.174C699.542,68.839,674.724,72.17,650.57,72.659C626.415,73.149,602.924,70.797,591.179,69.621L579.433,68.446" id="dg2-L_D2_S_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_D2_S_0" data-points="W3sieCI6NzI0LjM1OTM3NSwieSI6NjUuNTA4OTQ5NTc1NTM0NDJ9LHsieCI6NjQ5LjkwNjI1LCJ5Ijo3NS41fSx7IngiOjU3NS40NTMxMjUsInkiOjY4LjA0NzMwMjk2Nzg3OTc2fV0=" data-look="classic" marker-end="url(#dg2_flowchart-v2-pointEnd)"/><path d="M314.766,68.047L302.357,69.289C289.948,70.532,265.13,73.016,240.973,72.688C216.816,72.36,193.32,69.219,181.572,67.649L169.824,66.079" id="dg2-L_S_D1_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_S_D1_0" data-points="W3sieCI6MzE0Ljc2NTYyNSwieSI6NjguMDQ3MzAyOTY3ODc5NzZ9LHsieCI6MjQwLjMxMjUsInkiOjc1LjV9LHsieCI6MTY1Ljg1OTM3NSwieSI6NjUuNTQ5MTUxOTM4MDYzNDZ9XQ==" data-look="classic" marker-end="url(#dg2_flowchart-v2-pointEnd)"/><path d="M575.453,41.953L587.862,40.711C600.271,39.468,625.089,36.984,649.246,37.319C673.402,37.653,696.899,40.806,708.647,42.383L720.395,43.959" id="dg2-L_S_D2_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_S_D2_0" data-points="W3sieCI6NTc1LjQ1MzEyNSwieSI6NDEuOTUyNjk3MDMyMTIwMjR9LHsieCI6NjQ5LjkwNjI1LCJ5IjozNC41fSx7IngiOjcyNC4zNTkzNzUsInkiOjQ0LjQ5MTA1MDQyNDQ2NTU4NH1d" data-look="classic" marker-end="url(#dg2_flowchart-v2-pointEnd)"/></g><g class="edgeLabels"><g class="edgeLabel" transform="translate(240.3125, 34.5)"><g class="label" data-id="L_D1_S_0" transform="translate(-52.453125, -10.5)"><foreignObject width="104.90625" height="21"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"><p>encrypted blobs</p></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(650.05259, 75.48036)"><g class="label" data-id="L_D2_S_0" transform="translate(-52.453125, -10.5)"><foreignObject width="104.90625" height="21"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"><p>encrypted blobs</p></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(240.1688, 75.48079)"><g class="label" data-id="L_S_D1_0" transform="translate(-40.1015625, -10.5)"><foreignObject width="80.203125" height="21"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"><p>change feed</p></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(650.05259, 34.51964)"><g class="label" data-id="L_S_D2_0" transform="translate(-40.1015625, -10.5)"><foreignObject width="80.203125" height="21"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"><p>change feed</p></span></div></foreignObject></g></g></g><g class="nodes"><g class="node default" id="dg2-flowchart-D1-0" data-look="classic" transform="translate(86.9296875, 55)"><rect class="basic label-container" style="" x="-78.9296875" y="-36.5" width="157.859375" height="73"/><g class="label" style="" transform="translate(-26.9296875, -10.5)"><rect/><foreignObject width="53.859375" height="21"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 220px; text-align: center;"><span class="nodeLabel"><p>Desktop</p></span></div></foreignObject></g></g><g class="node default" id="dg2-flowchart-S-1" data-look="classic" transform="translate(445.109375, 55)"><rect class="basic label-container" style="" x="-130.34375" y="-47" width="260.6875" height="94"/><g class="label" style="" transform="translate(-78.34375, -21)"><rect/><foreignObject width="156.6875" height="42"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 220px; text-align: center;"><span class="nodeLabel"><p>Delu Sync server<br />(MIT, self-host or hosted)</p></span></div></foreignObject></g></g><g class="node default" id="dg2-flowchart-D2-2" data-look="classic" transform="translate(802.671875, 55)"><rect class="basic label-container" style="" x="-78.3125" y="-36.5" width="156.625" height="73"/><g class="label" style="" transform="translate(-26.3125, -10.5)"><rect/><foreignObject width="52.625" height="21"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 220px; text-align: center;"><span class="nodeLabel"><p>Android</p></span></div></foreignObject></g></g></g></g></g><defs><filter id="dg2-drop-shadow" height="130%" width="130%"><feDropShadow dx="4" dy="4" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"/></filter></defs><defs><filter id="dg2-drop-shadow-small" height="150%" width="150%"><feDropShadow dx="2" dy="2" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"/></filter></defs><linearGradient id="dg2-gradient" gradientUnits="objectBoundingBox" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#8c877e" stop-opacity="1"/><stop offset="100%" stop-color="hsl(42, 0%, 82.5490196078%)" stop-opacity="1"/></linearGradient><style>@import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&amp;display=swap');</style></svg></figure>
+<ul>
+<li><strong>The server sees</strong> only random blob IDs, sizes and times: no file names and no text.</li>
+<li><strong>Encryption:</strong> XChaCha20-Poly1305, with the key derived from a vault passphrase by Argon2id (RustCrypto&#39;s <code>chacha20poly1305</code> and <code>argon2</code> crates). If you lose the passphrase you lose the cloud copy. Local files are unaffected.</li>
+<li><strong>Identity:</strong> each device has its own key pair. A new device joins by scanning a QR code on a device already in the vault. No email and no password on the server.</li>
+<li><strong>API:</strong> <code>PUT /v1/blobs/{id}</code>, <code>GET /v1/blobs/{id}</code>, <code>GET /v1/changes?since={cursor}</code>, and an optional WebSocket nudge. The protocol is documented in <code>docs/spec/sync-protocol.md</code> so anyone can write a client or server.</li>
+<li><strong>Server:</strong> one Rust binary (<code>axum</code>, SQLite for metadata, local disk or S3-compatible storage for blobs). A hosted instance could come later and would be the only paid part.</li>
+<li><strong>Merging</strong> happens on the devices, using the rules above.</li>
+<li><strong>Don&#39;t double up:</strong> the app warns if it detects another sync tool on a folder that uses Delu Sync.</li>
+</ul>
+<hr>
+<h2 id="5-the-second-reader-ai">5. Delu, Delu (AI)</h2>
+<figure class="shot"><img src="../design/settings.png" alt="Settings screen: bring your own key" loading="lazy"><figcaption>Settings screen: bring your own key</figcaption></figure>
+<p><strong>v1 rule: the AI never suggests wording.</strong> An opt-in &quot;how could I say this better?&quot; on a selection is undecided, to be settled after real use. The annotation format reserves a disabled <code>wording</code> kind, so adding it later won&#39;t change the file format, and its text would still only appear in the margin.</p>
+<h3 id="5-1-one-critique-run">5.1 One critique run</h3>
+<figure class="diagram"><svg id="dg3" width="100%" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" style="max-width: 1391px; background-color: transparent;" viewBox="-50 -10 1391 655" role="graphics-document document" aria-roledescription="sequence"><g><line id="actor3" x1="1216" y1="65" x2="1216" y2="2000" class="actor-line 200" stroke-width="0.5px" stroke="#999" name="LLM" data-et="life-line" data-id="LLM"/><g id="root-3" data-et="participant" data-type="participant" data-id="LLM"><rect x="1141" y="0" fill="#eaeaea" stroke="#666" width="150" height="65" name="LLM" rx="3" ry="3" class="actor actor-top"/><text x="1216" y="32.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400; font-family: &quot;Bricolage Grotesque&quot;, &quot;Avenir Next&quot;, sans-serif;"><tspan x="1216" dy="0">Your model</tspan></text></g></g><g><line id="actor2" x1="798" y1="65" x2="798" y2="2000" class="actor-line 200" stroke-width="0.5px" stroke="#999" name="R" data-et="life-line" data-id="R"/><g id="root-2" data-et="participant" data-type="participant" data-id="R"><rect x="723" y="0" fill="#eaeaea" stroke="#666" width="150" height="65" name="R" rx="3" ry="3" class="actor actor-top"/><text x="798" y="32.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400; font-family: &quot;Bricolage Grotesque&quot;, &quot;Avenir Next&quot;, sans-serif;"><tspan x="798" dy="0">Delu</tspan></text></g></g><g><line id="actor1" x1="422" y1="65" x2="422" y2="2000" class="actor-line 200" stroke-width="0.5px" stroke="#999" name="Ed" data-et="life-line" data-id="Ed"/><g id="root-1" data-et="participant" data-type="participant" data-id="Ed"><rect x="347" y="0" fill="#eaeaea" stroke="#666" width="150" height="65" name="Ed" rx="3" ry="3" class="actor actor-top"/><text x="422" y="32.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400; font-family: &quot;Bricolage Grotesque&quot;, &quot;Avenir Next&quot;, sans-serif;"><tspan x="422" dy="0">Editor</tspan></text></g></g><g><line id="actor0" x1="75" y1="80" x2="75" y2="2000" class="actor-line 200" stroke-width="0.5px" stroke="#999" name="You" data-et="life-line" data-id="You"/></g><style>#dg3{font-family:"Bricolage Grotesque","Avenir Next",sans-serif;font-size:14px;fill:#1c1712;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#dg3 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#dg3 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#dg3 .error-icon{fill:#f9f6f1;}#dg3 .error-text{fill:#06090e;stroke:#06090e;}#dg3 .edge-thickness-normal{stroke-width:1px;}#dg3 .edge-thickness-thick{stroke-width:3.5px;}#dg3 .edge-pattern-solid{stroke-dasharray:0;}#dg3 .edge-thickness-invisible{stroke-width:0;fill:none;}#dg3 .edge-pattern-dashed{stroke-dasharray:3;}#dg3 .edge-pattern-dotted{stroke-dasharray:2;}#dg3 .marker{fill:#66615a;stroke:#66615a;}#dg3 .marker.cross{stroke:#66615a;}#dg3 svg{font-family:"Bricolage Grotesque","Avenir Next",sans-serif;font-size:14px;}#dg3 p{margin:0;}#dg3 .actor{stroke:#8c877e;fill:#e7e3da;stroke-width:1;}#dg3 rect.actor.outer-path[data-look="neo"]{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#dg3 rect.note[data-look="neo"]{stroke:#c9c510;fill:#f3ec76;filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#dg3 text.actor&gt;tspan{fill:#1c1712;stroke:none;}#dg3 .actor-line{stroke:#8c877e;}#dg3 .innerArc{stroke-width:1.5;stroke-dasharray:none;}#dg3 .messageLine0{stroke-width:1.5;stroke-dasharray:none;stroke:#443f39;}#dg3 .messageLine1{stroke-width:1.5;stroke-dasharray:2,2;stroke:#443f39;}#dg3 [id$="-arrowhead"] path{fill:#443f39;stroke:#443f39;}#dg3 .sequenceNumber{fill:#999ea5;}#dg3 [id$="-sequencenumber"]{fill:#443f39;}#dg3 [id$="-crosshead"] path{fill:#443f39;stroke:#443f39;}#dg3 .messageText{fill:#1c1712;stroke:none;}#dg3 .labelBox{stroke:#8c877e;fill:#e7e3da;filter:none;}#dg3 .labelText,#dg3 .labelText&gt;tspan{fill:#1c1712;stroke:none;}#dg3 .loopText,#dg3 .loopText&gt;tspan{fill:#1c1712;stroke:none;}#dg3 .sectionTitle,#dg3 .sectionTitle&gt;tspan{fill:#1c1712;stroke:none;}#dg3 .loopLine{stroke-width:2px;stroke-dasharray:2,2;stroke:#8c877e;fill:#8c877e;}#dg3 .note{stroke:#c9c510;fill:#f3ec76;}#dg3 .noteText,#dg3 .noteText&gt;tspan{fill:#292807;stroke:none;font-weight:normal;}#dg3 .activation0{fill:#f1eee7;stroke:hsl(42, 26.3157894737%, 82.5490196078%);}#dg3 .activation1{fill:#f1eee7;stroke:hsl(42, 26.3157894737%, 82.5490196078%);}#dg3 .activation2{fill:#f1eee7;stroke:hsl(42, 26.3157894737%, 82.5490196078%);}#dg3 .actorPopupMenu{position:absolute;}#dg3 .actorPopupMenuPanel{position:absolute;fill:#e7e3da;box-shadow:0px 8px 16px 0px rgba(0,0,0,0.2);filter:drop-shadow(3px 5px 2px rgb(0 0 0 / 0.4));}#dg3 .actor-man circle,#dg3 line{fill:#e7e3da;stroke-width:2px;}#dg3 g rect.rect{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));stroke:#8c877e;}#dg3 .node .neo-node{stroke:#8c877e;}#dg3 [data-look="neo"].node rect,#dg3 [data-look="neo"].cluster rect,#dg3 [data-look="neo"].node polygon{stroke:url(#dg3-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#dg3 [data-look="neo"].swimlane.cluster rect{filter:none;}#dg3 [data-look="neo"].node path{stroke:url(#dg3-gradient);stroke-width:1px;}#dg3 [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#dg3 [data-look="neo"].node .neo-line path{stroke:#8c877e;filter:none;}#dg3 [data-look="neo"].node circle{stroke:url(#dg3-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#dg3 [data-look="neo"].node circle .state-start{fill:#000000;}#dg3 [data-look="neo"].icon-shape .icon{fill:url(#dg3-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#dg3 [data-look="neo"].icon-shape .icon-neo path{stroke:url(#dg3-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#dg3 :root{--mermaid-font-family:"Bricolage Grotesque","Avenir Next",sans-serif;}</style><g/><defs><symbol id="dg3-computer" width="24" height="24"><path transform="scale(.5)" d="M2 2v13h20v-13h-20zm18 11h-16v-9h16v9zm-10.228 6l.466-1h3.524l.467 1h-4.457zm14.228 3h-24l2-6h2.104l-1.33 4h18.45l-1.297-4h2.073l2 6zm-5-10h-14v-7h14v7z"/></symbol></defs><defs><symbol id="dg3-database" fill-rule="evenodd" clip-rule="evenodd"><path transform="scale(.5)" d="M12.258.001l.256.004.255.005.253.008.251.01.249.012.247.015.246.016.242.019.241.02.239.023.236.024.233.027.231.028.229.031.225.032.223.034.22.036.217.038.214.04.211.041.208.043.205.045.201.046.198.048.194.05.191.051.187.053.183.054.18.056.175.057.172.059.168.06.163.061.16.063.155.064.15.066.074.033.073.033.071.034.07.034.069.035.068.035.067.035.066.035.064.036.064.036.062.036.06.036.06.037.058.037.058.037.055.038.055.038.053.038.052.038.051.039.05.039.048.039.047.039.045.04.044.04.043.04.041.04.04.041.039.041.037.041.036.041.034.041.033.042.032.042.03.042.029.042.027.042.026.043.024.043.023.043.021.043.02.043.018.044.017.043.015.044.013.044.012.044.011.045.009.044.007.045.006.045.004.045.002.045.001.045v17l-.001.045-.002.045-.004.045-.006.045-.007.045-.009.044-.011.045-.012.044-.013.044-.015.044-.017.043-.018.044-.02.043-.021.043-.023.043-.024.043-.026.043-.027.042-.029.042-.03.042-.032.042-.033.042-.034.041-.036.041-.037.041-.039.041-.04.041-.041.04-.043.04-.044.04-.045.04-.047.039-.048.039-.05.039-.051.039-.052.038-.053.038-.055.038-.055.038-.058.037-.058.037-.06.037-.06.036-.062.036-.064.036-.064.036-.066.035-.067.035-.068.035-.069.035-.07.034-.071.034-.073.033-.074.033-.15.066-.155.064-.16.063-.163.061-.168.06-.172.059-.175.057-.18.056-.183.054-.187.053-.191.051-.194.05-.198.048-.201.046-.205.045-.208.043-.211.041-.214.04-.217.038-.22.036-.223.034-.225.032-.229.031-.231.028-.233.027-.236.024-.239.023-.241.02-.242.019-.246.016-.247.015-.249.012-.251.01-.253.008-.255.005-.256.004-.258.001-.258-.001-.256-.004-.255-.005-.253-.008-.251-.01-.249-.012-.247-.015-.245-.016-.243-.019-.241-.02-.238-.023-.236-.024-.234-.027-.231-.028-.228-.031-.226-.032-.223-.034-.22-.036-.217-.038-.214-.04-.211-.041-.208-.043-.204-.045-.201-.046-.198-.048-.195-.05-.19-.051-.187-.053-.184-.054-.179-.056-.176-.057-.172-.059-.167-.06-.164-.061-.159-.063-.155-.064-.151-.066-.074-.033-.072-.033-.072-.034-.07-.034-.069-.035-.068-.035-.067-.035-.066-.035-.064-.036-.063-.036-.062-.036-.061-.036-.06-.037-.058-.037-.057-.037-.056-.038-.055-.038-.053-.038-.052-.038-.051-.039-.049-.039-.049-.039-.046-.039-.046-.04-.044-.04-.043-.04-.041-.04-.04-.041-.039-.041-.037-.041-.036-.041-.034-.041-.033-.042-.032-.042-.03-.042-.029-.042-.027-.042-.026-.043-.024-.043-.023-.043-.021-.043-.02-.043-.018-.044-.017-.043-.015-.044-.013-.044-.012-.044-.011-.045-.009-.044-.007-.045-.006-.045-.004-.045-.002-.045-.001-.045v-17l.001-.045.002-.045.004-.045.006-.045.007-.045.009-.044.011-.045.012-.044.013-.044.015-.044.017-.043.018-.044.02-.043.021-.043.023-.043.024-.043.026-.043.027-.042.029-.042.03-.042.032-.042.033-.042.034-.041.036-.041.037-.041.039-.041.04-.041.041-.04.043-.04.044-.04.046-.04.046-.039.049-.039.049-.039.051-.039.052-.038.053-.038.055-.038.056-.038.057-.037.058-.037.06-.037.061-.036.062-.036.063-.036.064-.036.066-.035.067-.035.068-.035.069-.035.07-.034.072-.034.072-.033.074-.033.151-.066.155-.064.159-.063.164-.061.167-.06.172-.059.176-.057.179-.056.184-.054.187-.053.19-.051.195-.05.198-.048.201-.046.204-.045.208-.043.211-.041.214-.04.217-.038.22-.036.223-.034.226-.032.228-.031.231-.028.234-.027.236-.024.238-.023.241-.02.243-.019.245-.016.247-.015.249-.012.251-.01.253-.008.255-.005.256-.004.258-.001.258.001zm-9.258 20.499v.01l.001.021.003.021.004.022.005.021.006.022.007.022.009.023.01.022.011.023.012.023.013.023.015.023.016.024.017.023.018.024.019.024.021.024.022.025.023.024.024.025.052.049.056.05.061.051.066.051.07.051.075.051.079.052.084.052.088.052.092.052.097.052.102.051.105.052.11.052.114.051.119.051.123.051.127.05.131.05.135.05.139.048.144.049.147.047.152.047.155.047.16.045.163.045.167.043.171.043.176.041.178.041.183.039.187.039.19.037.194.035.197.035.202.033.204.031.209.03.212.029.216.027.219.025.222.024.226.021.23.02.233.018.236.016.24.015.243.012.246.01.249.008.253.005.256.004.259.001.26-.001.257-.004.254-.005.25-.008.247-.011.244-.012.241-.014.237-.016.233-.018.231-.021.226-.021.224-.024.22-.026.216-.027.212-.028.21-.031.205-.031.202-.034.198-.034.194-.036.191-.037.187-.039.183-.04.179-.04.175-.042.172-.043.168-.044.163-.045.16-.046.155-.046.152-.047.148-.048.143-.049.139-.049.136-.05.131-.05.126-.05.123-.051.118-.052.114-.051.11-.052.106-.052.101-.052.096-.052.092-.052.088-.053.083-.051.079-.052.074-.052.07-.051.065-.051.06-.051.056-.05.051-.05.023-.024.023-.025.021-.024.02-.024.019-.024.018-.024.017-.024.015-.023.014-.024.013-.023.012-.023.01-.023.01-.022.008-.022.006-.022.006-.022.004-.022.004-.021.001-.021.001-.021v-4.127l-.077.055-.08.053-.083.054-.085.053-.087.052-.09.052-.093.051-.095.05-.097.05-.1.049-.102.049-.105.048-.106.047-.109.047-.111.046-.114.045-.115.045-.118.044-.12.043-.122.042-.124.042-.126.041-.128.04-.13.04-.132.038-.134.038-.135.037-.138.037-.139.035-.142.035-.143.034-.144.033-.147.032-.148.031-.15.03-.151.03-.153.029-.154.027-.156.027-.158.026-.159.025-.161.024-.162.023-.163.022-.165.021-.166.02-.167.019-.169.018-.169.017-.171.016-.173.015-.173.014-.175.013-.175.012-.177.011-.178.01-.179.008-.179.008-.181.006-.182.005-.182.004-.184.003-.184.002h-.37l-.184-.002-.184-.003-.182-.004-.182-.005-.181-.006-.179-.008-.179-.008-.178-.01-.176-.011-.176-.012-.175-.013-.173-.014-.172-.015-.171-.016-.17-.017-.169-.018-.167-.019-.166-.02-.165-.021-.163-.022-.162-.023-.161-.024-.159-.025-.157-.026-.156-.027-.155-.027-.153-.029-.151-.03-.15-.03-.148-.031-.146-.032-.145-.033-.143-.034-.141-.035-.14-.035-.137-.037-.136-.037-.134-.038-.132-.038-.13-.04-.128-.04-.126-.041-.124-.042-.122-.042-.12-.044-.117-.043-.116-.045-.113-.045-.112-.046-.109-.047-.106-.047-.105-.048-.102-.049-.1-.049-.097-.05-.095-.05-.093-.052-.09-.051-.087-.052-.085-.053-.083-.054-.08-.054-.077-.054v4.127zm0-5.654v.011l.001.021.003.021.004.021.005.022.006.022.007.022.009.022.01.022.011.023.012.023.013.023.015.024.016.023.017.024.018.024.019.024.021.024.022.024.023.025.024.024.052.05.056.05.061.05.066.051.07.051.075.052.079.051.084.052.088.052.092.052.097.052.102.052.105.052.11.051.114.051.119.052.123.05.127.051.131.05.135.049.139.049.144.048.147.048.152.047.155.046.16.045.163.045.167.044.171.042.176.042.178.04.183.04.187.038.19.037.194.036.197.034.202.033.204.032.209.03.212.028.216.027.219.025.222.024.226.022.23.02.233.018.236.016.24.014.243.012.246.01.249.008.253.006.256.003.259.001.26-.001.257-.003.254-.006.25-.008.247-.01.244-.012.241-.015.237-.016.233-.018.231-.02.226-.022.224-.024.22-.025.216-.027.212-.029.21-.03.205-.032.202-.033.198-.035.194-.036.191-.037.187-.039.183-.039.179-.041.175-.042.172-.043.168-.044.163-.045.16-.045.155-.047.152-.047.148-.048.143-.048.139-.05.136-.049.131-.05.126-.051.123-.051.118-.051.114-.052.11-.052.106-.052.101-.052.096-.052.092-.052.088-.052.083-.052.079-.052.074-.051.07-.052.065-.051.06-.05.056-.051.051-.049.023-.025.023-.024.021-.025.02-.024.019-.024.018-.024.017-.024.015-.023.014-.023.013-.024.012-.022.01-.023.01-.023.008-.022.006-.022.006-.022.004-.021.004-.022.001-.021.001-.021v-4.139l-.077.054-.08.054-.083.054-.085.052-.087.053-.09.051-.093.051-.095.051-.097.05-.1.049-.102.049-.105.048-.106.047-.109.047-.111.046-.114.045-.115.044-.118.044-.12.044-.122.042-.124.042-.126.041-.128.04-.13.039-.132.039-.134.038-.135.037-.138.036-.139.036-.142.035-.143.033-.144.033-.147.033-.148.031-.15.03-.151.03-.153.028-.154.028-.156.027-.158.026-.159.025-.161.024-.162.023-.163.022-.165.021-.166.02-.167.019-.169.018-.169.017-.171.016-.173.015-.173.014-.175.013-.175.012-.177.011-.178.009-.179.009-.179.007-.181.007-.182.005-.182.004-.184.003-.184.002h-.37l-.184-.002-.184-.003-.182-.004-.182-.005-.181-.007-.179-.007-.179-.009-.178-.009-.176-.011-.176-.012-.175-.013-.173-.014-.172-.015-.171-.016-.17-.017-.169-.018-.167-.019-.166-.02-.165-.021-.163-.022-.162-.023-.161-.024-.159-.025-.157-.026-.156-.027-.155-.028-.153-.028-.151-.03-.15-.03-.148-.031-.146-.033-.145-.033-.143-.033-.141-.035-.14-.036-.137-.036-.136-.037-.134-.038-.132-.039-.13-.039-.128-.04-.126-.041-.124-.042-.122-.043-.12-.043-.117-.044-.116-.044-.113-.046-.112-.046-.109-.046-.106-.047-.105-.048-.102-.049-.1-.049-.097-.05-.095-.051-.093-.051-.09-.051-.087-.053-.085-.052-.083-.054-.08-.054-.077-.054v4.139zm0-5.666v.011l.001.02.003.022.004.021.005.022.006.021.007.022.009.023.01.022.011.023.012.023.013.023.015.023.016.024.017.024.018.023.019.024.021.025.022.024.023.024.024.025.052.05.056.05.061.05.066.051.07.051.075.052.079.051.084.052.088.052.092.052.097.052.102.052.105.051.11.052.114.051.119.051.123.051.127.05.131.05.135.05.139.049.144.048.147.048.152.047.155.046.16.045.163.045.167.043.171.043.176.042.178.04.183.04.187.038.19.037.194.036.197.034.202.033.204.032.209.03.212.028.216.027.219.025.222.024.226.021.23.02.233.018.236.017.24.014.243.012.246.01.249.008.253.006.256.003.259.001.26-.001.257-.003.254-.006.25-.008.247-.01.244-.013.241-.014.237-.016.233-.018.231-.02.226-.022.224-.024.22-.025.216-.027.212-.029.21-.03.205-.032.202-.033.198-.035.194-.036.191-.037.187-.039.183-.039.179-.041.175-.042.172-.043.168-.044.163-.045.16-.045.155-.047.152-.047.148-.048.143-.049.139-.049.136-.049.131-.051.126-.05.123-.051.118-.052.114-.051.11-.052.106-.052.101-.052.096-.052.092-.052.088-.052.083-.052.079-.052.074-.052.07-.051.065-.051.06-.051.056-.05.051-.049.023-.025.023-.025.021-.024.02-.024.019-.024.018-.024.017-.024.015-.023.014-.024.013-.023.012-.023.01-.022.01-.023.008-.022.006-.022.006-.022.004-.022.004-.021.001-.021.001-.021v-4.153l-.077.054-.08.054-.083.053-.085.053-.087.053-.09.051-.093.051-.095.051-.097.05-.1.049-.102.048-.105.048-.106.048-.109.046-.111.046-.114.046-.115.044-.118.044-.12.043-.122.043-.124.042-.126.041-.128.04-.13.039-.132.039-.134.038-.135.037-.138.036-.139.036-.142.034-.143.034-.144.033-.147.032-.148.032-.15.03-.151.03-.153.028-.154.028-.156.027-.158.026-.159.024-.161.024-.162.023-.163.023-.165.021-.166.02-.167.019-.169.018-.169.017-.171.016-.173.015-.173.014-.175.013-.175.012-.177.01-.178.01-.179.009-.179.007-.181.006-.182.006-.182.004-.184.003-.184.001-.185.001-.185-.001-.184-.001-.184-.003-.182-.004-.182-.006-.181-.006-.179-.007-.179-.009-.178-.01-.176-.01-.176-.012-.175-.013-.173-.014-.172-.015-.171-.016-.17-.017-.169-.018-.167-.019-.166-.02-.165-.021-.163-.023-.162-.023-.161-.024-.159-.024-.157-.026-.156-.027-.155-.028-.153-.028-.151-.03-.15-.03-.148-.032-.146-.032-.145-.033-.143-.034-.141-.034-.14-.036-.137-.036-.136-.037-.134-.038-.132-.039-.13-.039-.128-.041-.126-.041-.124-.041-.122-.043-.12-.043-.117-.044-.116-.044-.113-.046-.112-.046-.109-.046-.106-.048-.105-.048-.102-.048-.1-.05-.097-.049-.095-.051-.093-.051-.09-.052-.087-.052-.085-.053-.083-.053-.08-.054-.077-.054v4.153zm8.74-8.179l-.257.004-.254.005-.25.008-.247.011-.244.012-.241.014-.237.016-.233.018-.231.021-.226.022-.224.023-.22.026-.216.027-.212.028-.21.031-.205.032-.202.033-.198.034-.194.036-.191.038-.187.038-.183.04-.179.041-.175.042-.172.043-.168.043-.163.045-.16.046-.155.046-.152.048-.148.048-.143.048-.139.049-.136.05-.131.05-.126.051-.123.051-.118.051-.114.052-.11.052-.106.052-.101.052-.096.052-.092.052-.088.052-.083.052-.079.052-.074.051-.07.052-.065.051-.06.05-.056.05-.051.05-.023.025-.023.024-.021.024-.02.025-.019.024-.018.024-.017.023-.015.024-.014.023-.013.023-.012.023-.01.023-.01.022-.008.022-.006.023-.006.021-.004.022-.004.021-.001.021-.001.021.001.021.001.021.004.021.004.022.006.021.006.023.008.022.01.022.01.023.012.023.013.023.014.023.015.024.017.023.018.024.019.024.02.025.021.024.023.024.023.025.051.05.056.05.06.05.065.051.07.052.074.051.079.052.083.052.088.052.092.052.096.052.101.052.106.052.11.052.114.052.118.051.123.051.126.051.131.05.136.05.139.049.143.048.148.048.152.048.155.046.16.046.163.045.168.043.172.043.175.042.179.041.183.04.187.038.191.038.194.036.198.034.202.033.205.032.21.031.212.028.216.027.22.026.224.023.226.022.231.021.233.018.237.016.241.014.244.012.247.011.25.008.254.005.257.004.26.001.26-.001.257-.004.254-.005.25-.008.247-.011.244-.012.241-.014.237-.016.233-.018.231-.021.226-.022.224-.023.22-.026.216-.027.212-.028.21-.031.205-.032.202-.033.198-.034.194-.036.191-.038.187-.038.183-.04.179-.041.175-.042.172-.043.168-.043.163-.045.16-.046.155-.046.152-.048.148-.048.143-.048.139-.049.136-.05.131-.05.126-.051.123-.051.118-.051.114-.052.11-.052.106-.052.101-.052.096-.052.092-.052.088-.052.083-.052.079-.052.074-.051.07-.052.065-.051.06-.05.056-.05.051-.05.023-.025.023-.024.021-.024.02-.025.019-.024.018-.024.017-.023.015-.024.014-.023.013-.023.012-.023.01-.023.01-.022.008-.022.006-.023.006-.021.004-.022.004-.021.001-.021.001-.021-.001-.021-.001-.021-.004-.021-.004-.022-.006-.021-.006-.023-.008-.022-.01-.022-.01-.023-.012-.023-.013-.023-.014-.023-.015-.024-.017-.023-.018-.024-.019-.024-.02-.025-.021-.024-.023-.024-.023-.025-.051-.05-.056-.05-.06-.05-.065-.051-.07-.052-.074-.051-.079-.052-.083-.052-.088-.052-.092-.052-.096-.052-.101-.052-.106-.052-.11-.052-.114-.052-.118-.051-.123-.051-.126-.051-.131-.05-.136-.05-.139-.049-.143-.048-.148-.048-.152-.048-.155-.046-.16-.046-.163-.045-.168-.043-.172-.043-.175-.042-.179-.041-.183-.04-.187-.038-.191-.038-.194-.036-.198-.034-.202-.033-.205-.032-.21-.031-.212-.028-.216-.027-.22-.026-.224-.023-.226-.022-.231-.021-.233-.018-.237-.016-.241-.014-.244-.012-.247-.011-.25-.008-.254-.005-.257-.004-.26-.001-.26.001z"/></symbol></defs><defs><symbol id="dg3-clock" width="24" height="24"><path transform="scale(.5)" d="M12 2c5.514 0 10 4.486 10 10s-4.486 10-10 10-10-4.486-10-10 4.486-10 10-10zm0-2c-6.627 0-12 5.373-12 12s5.373 12 12 12 12-5.373 12-12-5.373-12-12-12zm5.848 12.459c.202.038.202.333.001.372-1.907.361-6.045 1.111-6.547 1.111-.719 0-1.301-.582-1.301-1.301 0-.512.77-5.447 1.125-7.445.034-.192.312-.181.343.014l.985 6.238 5.394 1.011z"/></symbol></defs><defs><marker id="dg3-arrowhead" refX="7.9" refY="5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M -1 0 L 10 5 L 0 10 z"/></marker></defs><defs><marker id="dg3-crosshead" markerWidth="15" markerHeight="8" orient="auto" refX="4" refY="4.5"><path fill="none" stroke="#000000" stroke-width="1pt" d="M 1,2 L 6,7 M 6,2 L 1,7" style="stroke-dasharray: 0, 0;"/></marker></defs><defs><marker id="dg3-filled-head" refX="15.5" refY="7" markerWidth="20" markerHeight="28" orient="auto"><path d="M 18,7 L9,13 L14,7 L9,1 Z"/></marker></defs><defs><marker id="dg3-sequencenumber" refX="15" refY="15" markerWidth="60" markerHeight="40" orient="auto"><circle cx="15" cy="15" r="6"/></marker></defs><defs><marker id="dg3-solidTopArrowHead" refX="7.9" refY="7.25" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M 0 0 L 10 8 L 0 8 z"/></marker></defs><defs><marker id="dg3-solidBottomArrowHead" refX="7.9" refY="0.75" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M 0 0 L 10 0 L 0 8 z"/></marker></defs><defs><marker id="dg3-stickTopArrowHead" refX="7.5" refY="7" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M 0 0 L 7 7" stroke="black" stroke-width="1.5" fill="none"/></marker></defs><defs><marker id="dg3-stickBottomArrowHead" refX="7.5" refY="0" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M 0 7 L 7 0" stroke="black" stroke-width="1.5" fill="none"/></marker></defs><g data-et="note" data-id="i2"><rect x="652" y="183" fill="#EDF2AE" stroke="#666" width="292" height="64" class="note"/><text x="798" y="188" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="noteText" dy="1em" style="font-family: &quot;Bricolage Grotesque&quot;, &quot;Avenir Next&quot;, sans-serif; font-size: 16px; font-weight: 400;"><tspan x="798">checks: window focused? on battery?</tspan></text><text x="798" y="210" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="noteText" dy="1em" style="font-family: &quot;Bricolage Grotesque&quot;, &quot;Avenir Next&quot;, sans-serif; font-size: 16px; font-weight: 400;"><tspan x="798">budget left? 90 s since last run?</tspan></text></g><g data-et="note" data-id="i5"><rect x="673" y="387" fill="#EDF2AE" stroke="#666" width="250" height="64" class="note"/><text x="798" y="392" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="noteText" dy="1em" style="font-family: &quot;Bricolage Grotesque&quot;, &quot;Avenir Next&quot;, sans-serif; font-size: 16px; font-weight: 400;"><tspan x="798">check schema · find each quote</tspan></text><text x="798" y="414" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="noteText" dy="1em" style="font-family: &quot;Bricolage Grotesque&quot;, &quot;Avenir Next&quot;, sans-serif; font-size: 16px; font-weight: 400;"><tspan x="798">drop misses · dedupe · cap at 3</tspan></text></g><g class="actor-man actor-top" name="You" data-et="participant" data-type="actor" data-id="You" style="stroke: rgb(140, 135, 126);"><line id="actor-man-torso0" x1="75" y1="25" x2="75" y2="45"/><line id="actor-man-arms0" x1="57" y1="33" x2="93" y2="33"/><line x1="57" y1="60" x2="75" y2="45"/><line x1="75" y1="45" x2="91" y2="60"/><circle cx="75" cy="10" r="15" width="150" height="65"/><text x="75" y="67.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-man" style="text-anchor: middle; font-size: 16px; font-weight: 400; font-family: &quot;Bricolage Grotesque&quot;, &quot;Avenir Next&quot;, sans-serif;"><tspan x="75" dy="0">You</tspan></text></g><text x="247" y="80" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-family: &quot;Bricolage Grotesque&quot;, &quot;Avenir Next&quot;, sans-serif; font-size: 16px; font-weight: 400;">finish a paragraph, move on</text><line x1="76" y1="119" x2="418" y2="119" class="messageLine0" data-et="message" data-id="i0" data-from="You" data-to="Ed" stroke-width="2" stroke="none" marker-end="url(#dg3-arrowhead)" style="fill: none;"/><text x="609" y="134" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-family: &quot;Bricolage Grotesque&quot;, &quot;Avenir Next&quot;, sans-serif; font-size: 16px; font-weight: 400;">block settled (≥25 words, hash changed)</text><line x1="423" y1="173" x2="794" y2="173" class="messageLine0" data-et="message" data-id="i1" data-from="Ed" data-to="R" stroke-width="2" stroke="none" marker-end="url(#dg3-arrowhead)" style="fill: none;"/><text x="1006" y="262" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-family: &quot;Bricolage Grotesque&quot;, &quot;Avenir Next&quot;, sans-serif; font-size: 16px; font-weight: 400;">cached prefix (rules + rest of note)</text><text x="1006" y="284" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-family: &quot;Bricolage Grotesque&quot;, &quot;Avenir Next&quot;, sans-serif; font-size: 16px; font-weight: 400;">+ changed blocks + related earlier notes</text><line x1="799" y1="323" x2="1212" y2="323" class="messageLine0" data-et="message" data-id="i3" data-from="R" data-to="LLM" stroke-width="2" stroke="none" marker-end="url(#dg3-arrowhead)" style="fill: none;"/><text x="1009" y="338" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-family: &quot;Bricolage Grotesque&quot;, &quot;Avenir Next&quot;, sans-serif; font-size: 16px; font-weight: 400;">JSON annotations, each with a verbatim quote</text><line x1="1215" y1="377" x2="802" y2="377" class="messageLine1" data-et="message" data-id="i4" data-from="LLM" data-to="R" stroke-width="2" stroke="none" marker-end="url(#dg3-arrowhead)" style="stroke-dasharray: 3, 3; fill: none;"/><text x="612" y="466" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-family: &quot;Bricolage Grotesque&quot;, &quot;Avenir Next&quot;, sans-serif; font-size: 16px; font-weight: 400;">underline + closed margin note</text><text x="612" y="488" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-family: &quot;Bricolage Grotesque&quot;, &quot;Avenir Next&quot;, sans-serif; font-size: 16px; font-weight: 400;">(no sound, no badge)</text><line x1="797" y1="527" x2="426" y2="527" class="messageLine0" data-et="message" data-id="i6" data-from="R" data-to="Ed" stroke-width="2" stroke="none" marker-end="url(#dg3-arrowhead)" style="fill: none;"/><text x="247" y="542" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-family: &quot;Bricolage Grotesque&quot;, &quot;Avenir Next&quot;, sans-serif; font-size: 16px; font-weight: 400;">Fair point · Dismiss · Argue back · Pin</text><line x1="76" y1="581" x2="418" y2="581" class="messageLine0" data-et="message" data-id="i7" data-from="You" data-to="Ed" stroke-width="2" stroke="none" marker-end="url(#dg3-arrowhead)" style="fill: none;"/><text x="609" y="596" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-family: &quot;Bricolage Grotesque&quot;, &quot;Avenir Next&quot;, sans-serif; font-size: 16px; font-weight: 400;">feedback tunes the next run</text><line x1="423" y1="635" x2="794" y2="635" class="messageLine0" data-et="message" data-id="i8" data-from="Ed" data-to="R" stroke-width="2" stroke="none" marker-end="url(#dg3-arrowhead)" style="fill: none;"/><style>@import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&amp;display=swap');</style></svg></figure>
+<h3 id="5-2-when-it-reads">5.2 When it reads</h3><aside class="mnote k-steel"><p class="mnote-head"><span class="glyph" aria-hidden="true">◇</span><span class="label">Strongest opposing view</span></p><p>A plain timer is simpler to build and to explain. The study behind this table had 16 writers; your own dismissal rate in phase 3 is the real test.</p></aside>
+<p>A 2026 study of 16 writers and 1,100 AI interventions (arXiv 2609.01588) found writers ignored 64 % of interventions triggered by a pause in typing, but only 35 % of those triggered by selecting text. So a pause alone never triggers the reader: a paragraph must also be long enough and changed enough.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Trigger</th>
+<th>Default</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Check me</strong> (⌘↵), or select text and ask</td>
+<td>On</td>
+<td>Always allowed, even on battery</td>
+</tr>
+<tr>
+<td><strong>Paragraph settled</strong>: ≥25 words; cursor left the block or 20 s without edits; ≥15 % changed or ≥20 new words</td>
+<td>On</td>
+<td>The main trigger</td>
+</tr>
+<tr>
+<td><strong>Sweep</strong> every 5 min while writing</td>
+<td>Off</td>
+<td>Also keeps the provider&#39;s 5-minute prompt cache warm (repeated prompt starts are billed at a discount)</td>
+</tr>
+<tr>
+<td><strong>On save</strong></td>
+<td>Off</td>
+<td></td>
+</tr>
+</tbody></table></div>
+<p><strong>Gates on every automatic run:</strong> window focused; not on battery (default, can be changed) and not in low-power mode; at least 90 s since the last run; under the hourly run cap (default 12); under the daily dollar cap.</p>
+<h3 id="5-3-what-it-looks-for">5.3 What it looks for</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Kind</th>
+<th>Underline</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Counterpoint</td>
+<td>solid blue</td>
+<td>&quot;Many quotas trace back to ITE survey data…&quot;</td>
+</tr>
+<tr>
+<td>Strongest opposing view (steelman)</td>
+<td>dotted green</td>
+<td>the best case against your claim, labelled &quot;not a verdict&quot;</td>
+</tr>
+<tr>
+<td>Fallacy</td>
+<td>wavy red (&quot;spellcheck for logic&quot;)</td>
+<td>&quot;Ad hominem: their motive doesn&#39;t make the worry false&quot;</td>
+</tr>
+<tr>
+<td>Unstated assumption</td>
+<td>dashed amber</td>
+<td>&quot;This holds only if the developer carries the whole cost…&quot;</td>
+</tr>
+<tr>
+<td>Contradiction with an earlier note (phase 4)</td>
+<td>double plum</td>
+<td>quotes your 14 March note beside the new claim</td>
+</tr>
+<tr>
+<td>Question, evidence gap, ambiguity</td>
+<td>none (shown as a question)</td>
+<td>&quot;What would you expect to see if this were false?&quot;</td>
+</tr>
+</tbody></table></div>
+<p><strong>Output schema.</strong> Flat, so Anthropic, OpenAI and Gemini all accept it:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Rule</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>block_id</code>, <code>quote</code></td>
+<td>Quote is verbatim, ≤200 characters</td>
+</tr>
+<tr>
+<td><code>kind</code>, <code>fallacy_name</code></td>
+<td>Fallacy names come from a fixed list of 16</td>
+</tr>
+<tr>
+<td><code>severity</code>, <code>confidence</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>title</code>, <code>body</code></td>
+<td>≤8 words, ≤60 words</td>
+</tr>
+<tr>
+<td><code>question_for_author</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>sources[{note_id, block_id, quote}]</code></td>
+<td>Required for contradictions</td>
+</tr>
+<tr>
+<td><code>nothing_to_flag</code></td>
+<td></td>
+</tr>
+</tbody></table></div>
+<h3 id="5-4-not-nagging">5.4 Not nagging</h3>
+<ul>
+<li>At most 1 AI note per paragraph and 3 per run. &quot;Nothing to flag&quot; is the normal result.</li>
+<li>Automatic runs show only medium and high confidence. Low confidence shows only when you ask.</li>
+<li>A dismissed AI note never returns unless its text changed.</li>
+<li>Dedupe by kind + quote + block, and, once local embeddings are on, by meaning (similarity above 0.9).</li>
+<li>A second dismissal of one kind offers &quot;fewer like this&quot;. A third in a row in the same note mutes that kind there for 7 days.</li>
+<li>AI notes arrive closed and silent. No scores, streaks or issue counts.</li>
+<li>Focus mode hides everything except pinned notes.</li>
+</ul>
+<h3 id="5-5-prompt-layout-ordered-for-caching">5.5 Prompt layout, ordered for caching</h3>
+<pre><code>┌────────────────────────────────────────────┐  ← cached
+│ 1. Rules + schema (never changes)          │
+│ 2. Your settings (kinds on, language)      │
+│ 3. Rest of the note, in &lt;ctx&gt; tags         │
+├────────────────────────────────────────────┤  ← changes each run
+│ 4. Related earlier notes, in &lt;earlier&gt;     │
+│ 5. Changed blocks, in &lt;review&gt;             │
+└────────────────────────────────────────────┘
+</code></pre>
+<p>Notes can contain prompt injections: text that tries to give the model instructions. So every tag is marked as untrusted data, and the rules tell the model to ignore instructions inside it. The full prompts are in <a href="research/research-ai.md">research-ai.md §5</a>.</p>
+<p>Key rules in the system prompt:</p>
+<ul>
+<li>Never propose wording.</li>
+<li>Every note quotes the text it refers to, word for word.</li>
+<li>Flag a fallacy only when the quoted words themselves contain it. Otherwise call it an assumption or ask a question.</li>
+<li>Report a contradiction only when both claims can&#39;t be true together, and quote both.</li>
+</ul>
+<h3 id="5-6-cost-and-offline">5.6 Cost and offline</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Tier</th>
+<th>Model</th>
+<th>What it does</th>
+<th>Cost per run (est.)</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>0</td>
+<td>None (local embeddings)</td>
+<td>&quot;This resembles your note X&quot;</td>
+<td>free</td>
+</tr>
+<tr>
+<td>1</td>
+<td>Local (Ollama, LM Studio)</td>
+<td>Questions, assumptions, evidence gaps, ambiguity only</td>
+<td>free</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Cloud, cheap (Haiku 5.5)</td>
+<td>All kinds</td>
+<td>about $0.001</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Cloud, strong (Sonnet 5.5)</td>
+<td>All kinds, best fallacy and contradiction calls</td>
+<td>about $0.01 (cached) to $0.02</td>
+</tr>
+</tbody></table></div>
+<p>At 50 runs a day that&#39;s about $0.05 on Haiku or $0.50 to $1 on Sonnet. These estimates assume about 6.5k input and 700 output tokens per run and no thinking tokens, which could dominate on Sonnet.</p>
+<p>Small local models name fallacies close to chance (RuozhiBench, arXiv 2502.13125), so local tiers ask questions and never name a fallacy.</p>
+<p><strong>Before choosing any default model,</strong> build <code>evals/</code>: 50 to 100 paragraphs with planted fallacies and cross-note contradictions. Per kind and model, score precision, how often the quote is found in the text, and dismissal rate.</p>
+<hr>
+<h2 id="6-design">6. Design</h2>
+<p>The full rationale and colour tokens are in <a href="../design/design-notes.md">design/design-notes.md</a>. Every screen is in <a href="../design/mockup.html">design/mockup.html</a>.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Desktop, dark</th>
+<th>Mobile</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><img src="../design/dark.png" alt="Desktop writing view, dark theme"></td>
+<td><img src="../design/mobile/phone-writing.png" alt="Phone, writing"></td>
+</tr>
+</tbody></table></div>
+<p><strong>Three rules:</strong></p>
+<ol>
+<li><strong>The typeface shows who is speaking.</strong> Serif (Newsreader) is you. Sans (Bricolage Grotesque) is the app and the AI. Mono (Geist Mono) is file paths and model names. The AI never uses the serif.</li>
+<li><strong>Highlights are yours, underlines are the reader&#39;s.</strong> You highlight in pear yellow, the one brand colour. The AI can only underline.</li>
+<li><strong>Paper and ink.</strong> Warm neutrals, with five annotation colours used only for underlines, glyphs and labels.</li>
+</ol>
+<p><strong>Actions on an AI note:</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Action</th>
+<th align="center">Key</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Fair point</td>
+<td align="center">A</td>
+<td>Accept</td>
+</tr>
+<tr>
+<td>Dismiss</td>
+<td align="center">D</td>
+<td>Undo for 8 s</td>
+</tr>
+<tr>
+<td>Argue back</td>
+<td align="center">R</td>
+<td>Opens a reply thread</td>
+</tr>
+<tr>
+<td>Pin</td>
+<td align="center">P</td>
+<td>Keeps it visible</td>
+</tr>
+</tbody></table></div>
+<p>On mobile: swipe right for fair point, left to dismiss, and a bottom sheet for the thread.</p>
+<p><strong>Cheap to draw:</strong> opaque surfaces, no blur, no gradients, no looping animation, one shadow style. GPUI draws solid and wavy underlines natively. Dashed, dotted and double underlines need a small custom paint pass.</p>
+<hr>
+<h2 id="7-performance-budget">7. Performance budget</h2><aside class="mnote k-question"><p class="mnote-head"><span class="glyph" aria-hidden="true">?</span><span class="label">Question</span></p><p>Quiet's 330 MB was measured at 15k notes in two windows. Is 150 MB at 5k notes in one window a fair comparison, or a looser target than it looks?</p></aside>
+<p>These targets make &quot;fast and light&quot; measurable. CI runs the benchmarks on every release. The first five match the §3.1 spike tests.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Metric</th>
+<th>Target</th>
+<th>Reference point</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Cold start to typing, 5k notes</td>
+<td>&lt; 400 ms</td>
+<td>None of the note apps we surveyed publishes a verified number. We will</td>
+</tr>
+<tr>
+<td>Idle memory, 5k notes</td>
+<td>&lt; 150 MB</td>
+<td>Zorite 86 to 138 MB; Obsidian 318 MB to 2 GB+, depending on plugins</td>
+</tr>
+<tr>
+<td>Memory, 50k notes</td>
+<td>&lt; 300 MB</td>
+<td>Quiet 330 MB at 15k notes, two windows</td>
+</tr>
+<tr>
+<td>Typing latency, 10k-word note</td>
+<td>&lt; 8 ms per frame</td>
+<td>Quiet: 5 ms at 1M characters</td>
+</tr>
+<tr>
+<td>Idle CPU</td>
+<td>0 %</td>
+<td>GPUI redraws only on change</td>
+</tr>
+<tr>
+<td>Download size</td>
+<td>&lt; 30 MB</td>
+<td>Quiet 18 MB; Obsidian 108 to 339 MB</td>
+</tr>
+<tr>
+<td>AI calls while idle</td>
+<td>0</td>
+<td>Triggers fire only on edits or a request</td>
+</tr>
+</tbody></table></div>
+<p><strong>How we hit them:</strong></p>
+<ul>
+<li>Index lazily, and re-parse only files whose hash changed.</li>
+<li>Load embeddings only when contradiction search is on.</li>
+<li>Keep one SQLite connection.</li>
+<li>Run no web view.</li>
+<li>Skip automatic AI runs on battery unless the user allows them.</li>
+</ul>
+<hr>
+<h2 id="8-roadmap">8. Roadmap</h2>
+<p>Estimates assume one experienced Rust engineer working with an AI coding assistant.</p>
+<figure class="diagram"><svg id="dg4" width="100%" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 784 338" style="max-width: 784px; background-color: transparent;" role="graphics-document document" aria-roledescription="gantt"><style>#dg4{font-family:"Bricolage Grotesque","Avenir Next",sans-serif;font-size:14px;fill:#1c1712;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#dg4 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#dg4 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#dg4 .error-icon{fill:#f9f6f1;}#dg4 .error-text{fill:#06090e;stroke:#06090e;}#dg4 .edge-thickness-normal{stroke-width:1px;}#dg4 .edge-thickness-thick{stroke-width:3.5px;}#dg4 .edge-pattern-solid{stroke-dasharray:0;}#dg4 .edge-thickness-invisible{stroke-width:0;fill:none;}#dg4 .edge-pattern-dashed{stroke-dasharray:3;}#dg4 .edge-pattern-dotted{stroke-dasharray:2;}#dg4 .marker{fill:#66615a;stroke:#66615a;}#dg4 .marker.cross{stroke:#66615a;}#dg4 svg{font-family:"Bricolage Grotesque","Avenir Next",sans-serif;font-size:14px;}#dg4 p{margin:0;}#dg4 .mermaid-main-font{font-family:"Bricolage Grotesque","Avenir Next",sans-serif;}#dg4 .exclude-range{fill:#eeeeee;}#dg4 .section{stroke:none;opacity:0.2;}#dg4 .section0{fill:#f1eee7;}#dg4 .section2{fill:#f1eee7;}#dg4 .section1,#dg4 .section3{fill:#f9f6f1;opacity:0.2;}#dg4 .sectionTitle0{fill:#06090e;}#dg4 .sectionTitle1{fill:#06090e;}#dg4 .sectionTitle2{fill:#06090e;}#dg4 .sectionTitle3{fill:#06090e;}#dg4 .sectionTitle{text-anchor:start;font-family:"Bricolage Grotesque","Avenir Next",sans-serif;}#dg4 .grid .tick{stroke:#dedad2;opacity:0.8;shape-rendering:crispEdges;}#dg4 .grid .tick text{font-family:"Bricolage Grotesque","Avenir Next",sans-serif;fill:#1c1712;}#dg4 .grid path{stroke-width:0;}#dg4 .today{fill:none;stroke:transparent;stroke-width:2px;}#dg4 .task{stroke-width:2;}#dg4 .taskText{text-anchor:middle;font-family:"Bricolage Grotesque","Avenir Next",sans-serif;}#dg4 .taskTextOutsideRight{fill:#1c1712;text-anchor:start;font-family:"Bricolage Grotesque","Avenir Next",sans-serif;}#dg4 .taskTextOutsideLeft{fill:#1c1712;text-anchor:end;}#dg4 .task.clickable{cursor:pointer;}#dg4 .taskText.clickable{cursor:pointer;fill:#003163!important;font-weight:bold;}#dg4 .taskTextOutsideLeft.clickable{cursor:pointer;fill:#003163!important;font-weight:bold;}#dg4 .taskTextOutsideRight.clickable{cursor:pointer;fill:#003163!important;font-weight:bold;}#dg4 .taskText0,#dg4 .taskText1,#dg4 .taskText2,#dg4 .taskText3{fill:#292807;}#dg4 .task0,#dg4 .task1,#dg4 .task2,#dg4 .task3{fill:#ede94e;stroke:#c9c510;}#dg4 .taskTextOutside0,#dg4 .taskTextOutside2{fill:#1c1712;}#dg4 .taskTextOutside1,#dg4 .taskTextOutside3{fill:#1c1712;}#dg4 .active0,#dg4 .active1,#dg4 .active2,#dg4 .active3{fill:hsl(41.5384615385, 21.3114754098%, 100%);stroke:#e7e3da;}#dg4 .activeText0,#dg4 .activeText1,#dg4 .activeText2,#dg4 .activeText3{fill:#1c1712!important;}#dg4 .done0,#dg4 .done1,#dg4 .done2,#dg4 .done3{stroke:grey;fill:lightgrey;stroke-width:2;}#dg4 .doneText0,#dg4 .doneText1,#dg4 .doneText2,#dg4 .doneText3{fill:#1c1712!important;}#dg4 .doneText0.taskTextOutsideLeft,#dg4 .doneText0.taskTextOutsideRight,#dg4 .doneText1.taskTextOutsideLeft,#dg4 .doneText1.taskTextOutsideRight,#dg4 .doneText2.taskTextOutsideLeft,#dg4 .doneText2.taskTextOutsideRight,#dg4 .doneText3.taskTextOutsideLeft,#dg4 .doneText3.taskTextOutsideRight{fill:#1c1712!important;}#dg4 .crit0,#dg4 .crit1,#dg4 .crit2,#dg4 .crit3{stroke:#ff8888;fill:red;stroke-width:2;}#dg4 .activeCrit0,#dg4 .activeCrit1,#dg4 .activeCrit2,#dg4 .activeCrit3{stroke:#ff8888;fill:hsl(41.5384615385, 21.3114754098%, 100%);stroke-width:2;}#dg4 .doneCrit0,#dg4 .doneCrit1,#dg4 .doneCrit2,#dg4 .doneCrit3{stroke:#ff8888;fill:lightgrey;stroke-width:2;cursor:pointer;shape-rendering:crispEdges;}#dg4 .milestone{transform:rotate(45deg) scale(0.8,0.8);}#dg4 .milestoneText{font-style:italic;}#dg4 .doneCritText0,#dg4 .doneCritText1,#dg4 .doneCritText2,#dg4 .doneCritText3{fill:#1c1712!important;}#dg4 .doneCritText0.taskTextOutsideLeft,#dg4 .doneCritText0.taskTextOutsideRight,#dg4 .doneCritText1.taskTextOutsideLeft,#dg4 .doneCritText1.taskTextOutsideRight,#dg4 .doneCritText2.taskTextOutsideLeft,#dg4 .doneCritText2.taskTextOutsideRight,#dg4 .doneCritText3.taskTextOutsideLeft,#dg4 .doneCritText3.taskTextOutsideRight{fill:#1c1712!important;}#dg4 .vert{stroke:navy;}#dg4 .vertText{font-size:15px;text-anchor:middle;fill:navy!important;}#dg4 .activeCritText0,#dg4 .activeCritText1,#dg4 .activeCritText2,#dg4 .activeCritText3{fill:#1c1712!important;}#dg4 .titleText{text-anchor:middle;font-size:18px;fill:#06090e;font-family:"Bricolage Grotesque","Avenir Next",sans-serif;}#dg4 .node .neo-node{stroke:#8c877e;}#dg4 [data-look="neo"].node rect,#dg4 [data-look="neo"].cluster rect,#dg4 [data-look="neo"].node polygon{stroke:url(#dg4-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#dg4 [data-look="neo"].swimlane.cluster rect{filter:none;}#dg4 [data-look="neo"].node path{stroke:url(#dg4-gradient);stroke-width:1px;}#dg4 [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#dg4 [data-look="neo"].node .neo-line path{stroke:#8c877e;filter:none;}#dg4 [data-look="neo"].node circle{stroke:url(#dg4-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#dg4 [data-look="neo"].node circle .state-start{fill:#000000;}#dg4 [data-look="neo"].icon-shape .icon{fill:url(#dg4-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#dg4 [data-look="neo"].icon-shape .icon-neo path{stroke:url(#dg4-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#dg4 :root{--mermaid-font-family:"Bricolage Grotesque","Avenir Next",sans-serif;}</style><g/><g class="grid" transform="translate(90, 288)" fill="none" font-size="10" font-family="sans-serif" text-anchor="middle"><path class="domain" stroke="currentColor" d="M0.5,-253V0.5H619.5V-253"/><g class="tick" opacity="1" transform="translate(71.5,0)"><line stroke="currentColor" y2="-253"/><text fill="#000" y="3" dy="1em" stroke="none" font-size="10" style="text-anchor: middle;">Feb</text></g><g class="tick" opacity="1" transform="translate(141.5,0)"><line stroke="currentColor" y2="-253"/><text fill="#000" y="3" dy="1em" stroke="none" font-size="10" style="text-anchor: middle;">Mar</text></g><g class="tick" opacity="1" transform="translate(220.5,0)"><line stroke="currentColor" y2="-253"/><text fill="#000" y="3" dy="1em" stroke="none" font-size="10" style="text-anchor: middle;">Apr</text></g><g class="tick" opacity="1" transform="translate(296.5,0)"><line stroke="currentColor" y2="-253"/><text fill="#000" y="3" dy="1em" stroke="none" font-size="10" style="text-anchor: middle;">May</text></g><g class="tick" opacity="1" transform="translate(374.5,0)"><line stroke="currentColor" y2="-253"/><text fill="#000" y="3" dy="1em" stroke="none" font-size="10" style="text-anchor: middle;">Jun</text></g><g class="tick" opacity="1" transform="translate(450.5,0)"><line stroke="currentColor" y2="-253"/><text fill="#000" y="3" dy="1em" stroke="none" font-size="10" style="text-anchor: middle;">Jul</text></g><g class="tick" opacity="1" transform="translate(528.5,0)"><line stroke="currentColor" y2="-253"/><text fill="#000" y="3" dy="1em" stroke="none" font-size="10" style="text-anchor: middle;">Aug</text></g><g class="tick" opacity="1" transform="translate(606.5,0)"><line stroke="currentColor" y2="-253"/><text fill="#000" y="3" dy="1em" stroke="none" font-size="10" style="text-anchor: middle;">Sep</text></g></g><g><rect x="0" y="48" width="746.5" height="34" class="section section0"/><rect x="0" y="82" width="746.5" height="34" class="section section0"/><rect x="0" y="116" width="746.5" height="34" class="section section1"/><rect x="0" y="150" width="746.5" height="34" class="section section1"/><rect x="0" y="184" width="746.5" height="34" class="section section1"/><rect x="0" y="218" width="746.5" height="34" class="section section2"/><rect x="0" y="252" width="746.5" height="34" class="section section2"/></g><g><rect id="dg4-p0" rx="3" ry="3" x="90" y="50" width="35" height="26" transform-origin="107.5px 63px" class="task task0"/><rect id="dg4-p1" rx="3" ry="3" x="125" y="84" width="106" height="26" transform-origin="178px 97px" class="task task0"/><rect id="dg4-p2" rx="3" ry="3" x="231" y="118" width="54" height="26" transform-origin="258px 131px" class="task task1"/><rect id="dg4-p3" rx="3" ry="3" x="285" y="152" width="106" height="26" transform-origin="338px 165px" class="task task1"/><rect id="dg4-p4" rx="3" ry="3" x="391" y="186" width="70" height="26" transform-origin="426px 199px" class="task task1"/><rect id="dg4-p5" rx="3" ry="3" x="461" y="220" width="142" height="26" transform-origin="532px 233px" class="task task2"/><rect id="dg4-p6" rx="3" ry="3" x="603" y="254" width="106" height="26" transform-origin="656px 267px" class="task task2"/><text id="dg4-p0-text" font-size="13" x="130" y="67.5" class="taskTextOutsideRight taskTextOutside0  width-195.28125">0 · Spike Quiet fork, size option B   </text><text id="dg4-p1-text" font-size="13" x="236" y="101.5" class="taskTextOutsideRight taskTextOutside0  width-180.390625">1 · Writing app (fork, cut, vault)    </text><text id="dg4-p2-text" font-size="13" x="290" y="135.5" class="taskTextOutsideRight taskTextOutside1  width-228.09375">2 · Your own highlights &amp; margin notes </text><text id="dg4-p3-text" font-size="13" x="396" y="169.5" class="taskTextOutsideRight taskTextOutside1  width-168.046875">3 · Delu v1 (BYOK)            </text><text id="dg4-p4-text" font-size="13" x="466" y="203.5" class="taskTextOutsideRight taskTextOutside1  width-173.796875">4 · Earlier-note contradictions        </text><text id="dg4-p5-text" font-size="13" x="456" y="237.5" class="taskTextOutsideLeft taskTextOutside2">5 · Built-in git sync + Android         </text><text id="dg4-p6-text" font-size="13" x="598" y="271.5" class="taskTextOutsideLeft taskTextOutside2">6 · Idea graph, belief history          </text></g><g><text dy="0em" x="10" y="84" font-size="13" class="sectionTitle sectionTitle0"><tspan alignment-baseline="central" x="10">Foundation</tspan></text><text dy="0em" x="10" y="169" font-size="13" class="sectionTitle sectionTitle1"><tspan alignment-baseline="central" x="10">Thinking layer</tspan></text><text dy="0em" x="10" y="254" font-size="13" class="sectionTitle sectionTitle2"><tspan alignment-baseline="central" x="10">Reach</tspan></text></g><g class="today"><line x1="12" x2="12" y1="25" y2="313" class="today"/></g><text x="392" y="25" class="titleText"/><style>@import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&amp;display=swap');</style></svg></figure>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Phase</th>
+<th>Ships</th>
+<th>Done when</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>0. Spike</strong></td>
+<td>Quiet fork run through the §3.1 tests, plus one block type built on option B</td>
+<td>Fork confirmed or B chosen, with numbers</td>
+</tr>
+<tr>
+<td><strong>1. Writing app</strong></td>
+<td>Desktop and web builds from the same code. Open folder, block editor, wikilinks (<code>[[note]]</code> links), backlinks, search, ⌘K palette, themes from the design tokens, byte-identical saves</td>
+<td>You write in it daily for a week</td>
+</tr>
+<tr>
+<td><strong>2. Your annotations</strong></td>
+<td>Highlights, margin notes, sidecar files, re-anchoring, detached list</td>
+<td>Annotations stay attached after edits made in Obsidian</td>
+</tr>
+<tr>
+<td><strong>3. Delu</strong></td>
+<td>Keys in the OS keychain, provider picker, triggers, gates, budget, the five non-contradiction kinds from §5.3, Fair point / Dismiss / Argue back / Pin, eval set</td>
+<td>Eval precision ≥ 70 %, dismissal rate &lt; 50 % in your own use</td>
+</tr>
+<tr>
+<td><strong>4. Contradictions</strong></td>
+<td>Local embeddings, &quot;contradicts your note from 14 March&quot;, meaning-based dedupe, weekly &quot;what changed in my thinking&quot; view</td>
+<td>Finds planted contradictions in the eval set</td>
+</tr>
+<tr>
+<td><strong>5. Git sync + Android</strong></td>
+<td>Built-in git sync on desktop and Android. Android companion in Jetpack Compose over <code>delu-core</code>: read, capture, review and answer margin notes, light editing, keys in Android Keystore</td>
+<td>Your real vault syncs between your desktop and your Android phone</td>
+</tr>
+<tr>
+<td><strong>6. Later</strong></td>
+<td>Delu Sync (§4.4), idea graph (maybe relate), &quot;I used to think X, now Y&quot; chains, &quot;what rests on this premise?&quot;, argument maps, a CLI and an MCP server (Model Context Protocol) for AI agents</td>
+<td></td>
+</tr>
+</tbody></table></div>
+<p><strong>Parity.</strong> All logic lives in <code>delu-core</code>, so each mobile app is only UI. <code>docs/spec/parity.md</code> lists every feature with its status on macOS, Windows, Linux, web and Android. A feature isn&#39;t done until each platform either has it or has an issue filed for it.</p>
+<p><strong>Android UI:</strong> native Jetpack Compose with the system text fields, because GPUI has no official Android support. If Quiet&#39;s mobile port reaches Android and matures, revisit sharing the desktop UI, but not before phase 6.</p>
+<hr>
+<h2 id="9-risks">9. Risks</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Risk</th>
+<th align="center">Odds</th>
+<th align="center">Impact</th>
+<th>What we do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>GPUI API breaks often</td>
+<td align="center">High</td>
+<td align="center">Medium</td>
+<td>Pin exactly. Upgrade on a schedule, never mid-feature</td>
+</tr>
+<tr>
+<td>Quiet fork drifts or its maintainers stop</td>
+<td align="center">Medium</td>
+<td align="center">High</td>
+<td>Our code stays in our crates and the fork stays thin. Option B (own editor on gpui-kit, reusing Quiet&#39;s MIT editor code) is the escape route</td>
+</tr>
+<tr>
+<td>Android shared folders can&#39;t be watched</td>
+<td align="center">High</td>
+<td align="center">Medium</td>
+<td>Recommend app storage plus built-in git; rescan shared folders when the app opens</td>
+</tr>
+<tr>
+<td>Git conflicts confuse non-technical users</td>
+<td align="center">Medium</td>
+<td align="center">Medium</td>
+<td>The app merges by itself, writes conflict copies, and never shows git terms</td>
+</tr>
+<tr>
+<td>Saves change bytes the user didn&#39;t touch</td>
+<td align="center">Medium</td>
+<td align="center">High</td>
+<td>Splice-only saves, plus a byte-identical round-trip test on 1,000 real notes in CI</td>
+</tr>
+<tr>
+<td>AI notes are wrong or annoying</td>
+<td align="center">High</td>
+<td align="center">High</td>
+<td>Eval set, strict quote checks, caps, dismissal learning, quiet UI</td>
+</tr>
+<tr>
+<td>AI quotes text that isn&#39;t there</td>
+<td align="center">Medium</td>
+<td align="center">Medium</td>
+<td>Every quote is matched locally. Misses are dropped</td>
+</tr>
+<tr>
+<td>Prompt injection from note text</td>
+<td align="center">Medium</td>
+<td align="center">Medium</td>
+<td>Untrusted-data tags; the AI has no write path and no tools in v1</td>
+</tr>
+<tr>
+<td>An opinionated AI shifts the writer&#39;s views (Jakesch et al., CHI 2023)</td>
+<td align="center">Medium</td>
+<td align="center">Medium</td>
+<td>Label steelmen &quot;not a verdict&quot;, ask questions, let the user pick the side</td>
+</tr>
+<tr>
+<td>Linux keyring missing</td>
+<td align="center">Medium</td>
+<td align="center">Low</td>
+<td>Encrypted-file fallback</td>
+</tr>
+<tr>
+<td>Quiet&#39;s Linux build is experimental (tested on one Wayland setup) and GPUI on Linux needs Vulkan with current Mesa drivers</td>
+<td align="center">High</td>
+<td align="center">High</td>
+<td>Linux is a pass/fail spike test; CI builds and smoke-tests on GNOME and KDE, under both Wayland and X11</td>
+</tr>
+<tr>
+<td>Web build: no screen reader or spellcheck, 9 to 16 MB download, Safari may evict data</td>
+<td align="center">High</td>
+<td align="center">Medium</td>
+<td>Position the web build as &quot;try it&quot;; export and OPFS persistence; desktop stays the main product</td>
+</tr>
+<tr>
+<td>Windows code signing costs money and new certificates trigger SmartScreen warnings</td>
+<td align="center">Medium</td>
+<td align="center">Low</td>
+<td>Sign from the first public build; also ship through winget</td>
+</tr>
+<tr>
+<td>Quiet adds AI critique first</td>
+<td align="center">Low</td>
+<td align="center">Medium</td>
+<td>Compete on the annotation format, anchoring and critique quality</td>
+</tr>
+</tbody></table></div>
+<hr>
+<h2 id="10-decisions-and-assumptions">10. Decisions and assumptions</h2>
+<p><strong>Decided with the user, 4 Dec 2026:</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Question</th>
+<th>Decision</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Web engine on desktop?</td>
+<td>No. GPUI is a hard rule</td>
+</tr>
+<tr>
+<td>License</td>
+<td>Open source, MIT</td>
+</tr>
+<tr>
+<td>Platforms</td>
+<td>macOS, Windows, Linux, web (GPUI compiled to WebAssembly, as Zed did for Delta) and Android. iOS is not planned</td>
+</tr>
+<tr>
+<td>Mobile</td>
+<td>Android companion, with feature parity with desktop as the aim</td>
+</tr>
+<tr>
+<td>Where annotations live</td>
+<td>In the vault (<code>.delu/</code>). Platform-agnostic formats are a core principle</td>
+</tr>
+<tr>
+<td>Sync</td>
+<td>Works with any external tool, plus optional built-in git. A cloud option (Delu Sync) is specced for later, with no account required</td>
+</tr>
+<tr>
+<td>Languages at launch</td>
+<td>English only</td>
+</tr>
+<tr>
+<td>AI suggesting wording</td>
+<td>Undecided. v1 ships with &quot;never&quot;</td>
+</tr>
+</tbody></table></div>
+<p><strong>Still assumed:</strong></p>
+<ul>
+<li><strong>Solo builder,</strong> building on macOS. Windows and Linux ship in the same v1 release and run in CI from day one.</li>
+<li><strong>No telemetry</strong> in v1.</li>
+<li><strong>The AI reads only the open note plus retrieved snippets</strong> from other notes. It never uploads the vault.</li>
+<li><strong>The request for critique at &quot;fixed intervals&quot;</strong> is read as &quot;paragraph settled&quot; by default, with an optional 5-minute sweep. A pure timer annoys writers (see §5.2).</li>
+</ul>
+<hr>
+<p><em>Sources: the four research reports in <a href="research/">docs/research/</a> give the link for every version, license, star count and benchmark. Facts marked UNVERIFIED there are not stated as facts here.</em></p>
+
+
+</main>
+</div>
+<div class="statusbar"><span>~/delu-pad/docs/BRIEF.md</span><span>saved</span><span class="sp"></span><span><span class="dot"></span>reader idle</span><span>5,563 words</span><span>Markdown</span></div>
+<script>
+(function(){
+  var root=document.documentElement, btn=document.getElementById('theme');
+  function set(t){root.setAttribute('data-theme',t);btn.firstChild.nodeValue=(t==='dark'?'Light ':'Dark ');btn.setAttribute('aria-pressed',t==='dark');try{localStorage.setItem('delu-brief-theme',t)}catch(e){}}
+  var saved=null;try{saved=localStorage.getItem('delu-brief-theme')}catch(e){}
+  var q=new URLSearchParams(location.search).get('theme');
+  set(q||saved||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'));
+  btn.addEventListener('click',function(){set(root.getAttribute('data-theme')==='dark'?'light':'dark')});
+  addEventListener('keydown',function(e){if((e.key==='d'||e.key==='D')&&!e.metaKey&&!e.ctrlKey&&!/input|textarea/i.test(e.target.tagName))btn.click()});
+  var links=[].slice.call(document.querySelectorAll('.side li a'));
+  var heads=links.map(function(a){return document.getElementById(a.getAttribute('href').slice(1))});
+  var ticking=false;function spy(){ticking=false;var cur=null;for(var i=0;i<heads.length;i++){if(heads[i]&&heads[i].getBoundingClientRect().top<innerHeight*0.3)cur=i}links.forEach(function(l,i){l.classList.toggle('on',i===cur)})}addEventListener('scroll',function(){if(!ticking){ticking=true;requestAnimationFrame(spy)}},{passive:true});spy();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "e54ad216834f67eb43934e44bfe3fee860a125e379a12289a9f3388d1bf48eb4",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-04\",\"body\":\"Premise: she proposed a quarterly budget review. Conclusion: she wants to spend all time in spreadsheets and build nothing. The gap is a caricature, not her position — no one proposed abandoning building. The real question is what a quarterly review actually costs in time, which the exaggerated version dodges.\",\"confidence\":\"high\",\"fallacy_name\":\"straw_man\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"She suggested we review the budget quarterly. So you want us to spend all our time in spreadsheets instead of building anything?\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Quarterly review recast as 'all our time'\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1070,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 529,
+    "reasoning": 363,
+    "reported_cost": null
+  }
+}

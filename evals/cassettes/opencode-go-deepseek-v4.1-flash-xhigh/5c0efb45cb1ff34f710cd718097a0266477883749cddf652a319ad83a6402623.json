@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "5c0efb45cb1ff34f710cd718097a0266477883749cddf652a319ad83a6402623",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-31\",\"body\":\"The claim is rescued by withdrawing Mia's membership rather than by evidence: any mouse-user is reclassified as not 'real', so no observation could ever count against it. Nothing independent fixes what 'real programmer' means here. What criterion, stated before meeting Mia, would have settled her status?\",\"confidence\":\"high\",\"fallacy_name\":\"no_true_scotsman\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Mia uses a mouse, but then she is not a real programmer, so my claim stands.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Category revised to exclude counterexample\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1062,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 654,
+    "reasoning": 500,
+    "reported_cost": null
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "fd055d88aad333166b7ca7ac0c0bb881c5b00b1009685df31be17905becad0d7",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"con-02\",\"body\":\"Your earlier note says the opposite: that raising the minimum wage lowers young-worker employment. Both are stated as flat general claims, so they can't both be true as written unless one is scoped to different studies, countries, or periods. Which scope applies to each?\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"contradiction\",\"question_for_author\":\"\",\"quote\":\"Raising the minimum wage raises employment among young workers\",\"severity\":\"major\",\"sources\":[{\"block_id\":\"e1\",\"note_id\":\"earlier-con-02\",\"quote\":\"Raising the minimum wage lowers employment among young workers.\"}],\"title\":\"Clashes with your earlier note\"},{\"block_id\":\"con-02\",\"body\":\"The whole claim rests on unnamed studies. Without knowing which ones and how they were chosen, a reader can't tell whether this reflects the recent minimum-wage literature or a selective sample that happens to show positive employment effects.\",\"confidence\":\"medium\",\"fallacy_name\":\"\",\"kind\":\"evidence_gap\",\"question_for_author\":\"\",\"quote\":\"according to the studies I read\",\"severity\":\"minor\",\"sources\":[],\"title\":\"The studies are never named\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 193,
+    "cache_read": 896,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 664,
+    "reasoning": 393,
+    "reported_cost": null
+  }
+}

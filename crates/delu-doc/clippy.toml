@@ -1,0 +1,10 @@
+# Calls that panic on wasm32-unknown-unknown (the website's demo, platforms/web/README.md).
+# Enforced only when linting for wasm32: natively web_time re-exports std, so the
+# crate allows the lint and lib.rs denies it on wasm32. (clippy reads the nearest clippy.toml and
+# does not merge: the strict library list is in the root clippy.toml, this is the web_time tier.)
+disallowed-methods = [
+  { path = "std::time::Instant::now", reason = "panics in a browser: use web_time::Instant" },
+  { path = "std::time::SystemTime::now", reason = "panics in a browser: use web_time::SystemTime" },
+  { path = "std::env::temp_dir", reason = "no temp dir in a browser: use delu_doc::vfs::temp_dir" },
+  { path = "std::process::id", reason = "no process in a browser: use delu_doc::vfs::process_id" },
+]

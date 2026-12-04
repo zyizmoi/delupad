@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "cf85f9ad882f04607b36ac556a305b17c3dddcf12daa1aba15a880dfad710658",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"sub-06\",\"body\":\"Strongest opposing case: laptop advocates can concede that handwriting may aid memory while arguing that laptops improve capture speed, searchability, accessibility, and later review; benefits vary by course and student. The exposed premise is that the memory gain outweighs these advantages and justifies a blanket drop. What evidence shows that outweighing for all students?\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"steelman\",\"question_for_author\":\"\",\"quote\":\"Studies show that handwriting improves memory, so students should drop their laptops.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Strongest laptop case\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1032,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 3353,
+    "reasoning": 3206,
+    "reported_cost": null
+  }
+}

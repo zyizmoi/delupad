@@ -1,9 +1,9 @@
 # Prepare a release: compute the version, run every gate, collect the budgets, draft the notes, and make the
-# release commit. Publishes nothing: no tag, no push, no upload. docs/VERSIONING.md, section 9.1.
+# release commit. Publishes nothing: no tag, no push, no upload. docs/spec/VERSIONING.md, section 9.1.
 #   export DAGU_HOME="$PWD/cicd/.dagu"
 #   dagu start cicd/release-prepare.yaml                        # VERSION from git-cliff's bumped version
 #   dagu start cicd/release-prepare.yaml -- VERSION=0.1.0       # or name it
-#   dagu start cicd/release-prepare.yaml -- VERSION=0.1.0 "BUDGET_ARGS=--apk app/target/android/delu-pad-debug.apk --set idle_mem_mb=148.9"
+#   dagu start cicd/release-prepare.yaml -- VERSION=0.1.0 "BUDGET_ARGS=--apk target/android/delu-pad-debug.apk --set idle_mem_mb=148.9"
 # It stops at review-gate until a person has edited docs/releases/<version>.md and removed its DRAFT line.
 # Edit the file, then run it again: edits under docs/releases/ are allowed, and an existing notes file is kept.
 # Then run cicd/release-publish.yaml. Not run yet with Dagu: the params and output keys follow Dagu's docs,
@@ -11,6 +11,8 @@
 description: Compute the version, run every gate, collect budgets, draft notes, make the release commit. Publishes nothing.
 working_dir: ..
 shell: /bin/bash -eo pipefail
+env:
+  - PATH=${HOME}/.cargo/bin:${PATH}
 params:
   - VERSION=                # X.Y.Z or X.Y.Z-beta.N; empty: the version git-cliff computes from the commits
   - BUDGET_ARGS=            # extra scripts/release-budgets.sh options: --apk FILE, --installer FILE, --set key=value

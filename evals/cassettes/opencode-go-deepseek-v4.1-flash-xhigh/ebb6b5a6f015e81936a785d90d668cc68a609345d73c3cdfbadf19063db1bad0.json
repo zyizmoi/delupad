@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "ebb6b5a6f015e81936a785d90d668cc68a609345d73c3cdfbadf19063db1bad0",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\n  \"annotations\": [\n    {\n      \"block_id\": \"hard-06\",\n      \"body\": \"\",\n      \"confidence\": \"medium\",\n      \"fallacy_name\": \"\",\n      \"kind\": \"question\",\n      \"question_for_author\": \"Where does 1 May come from — a notice clause in the lease, or your own buffer ahead of the term end?\",\n      \"quote\": \"So we need to decide by the first of May whether to stay.\",\n      \"severity\": \"minor\",\n      \"sources\": [],\n      \"title\": \"May 1 deadline unstated in the lease\"\n    }\n  ],\n  \"nothing_to_flag\": false\n}",
+  "usage": {
+    "input": 1070,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 794,
+    "reasoning": 649,
+    "reported_cost": null
+  }
+}

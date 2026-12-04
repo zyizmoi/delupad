@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "ae14fddf532deed88eef9ec0a6433d57f1625851ce739f45af1f6a2d4f2082cf",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-02\",\"body\":\"Premises -> conclusion: Priya is new and has never shipped here, so her case can be dismissed. Her status does not address whether the case for shorter weeks is sound; that gap matches ad_hominem.\",\"confidence\":\"high\",\"fallacy_name\":\"ad_hominem\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Priya argued for it, but she is new and has never shipped a product here, so her case for shorter weeks can be dismissed.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Ad hominem dismissal\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1056,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1356,
+    "reasoning": 1214,
+    "reported_cost": null
+  }
+}

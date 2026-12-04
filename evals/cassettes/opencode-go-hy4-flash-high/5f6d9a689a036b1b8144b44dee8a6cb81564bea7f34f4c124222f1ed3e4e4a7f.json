@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "5f6d9a689a036b1b8144b44dee8a6cb81564bea7f34f4c124222f1ed3e4e4a7f",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"con-02\",\"body\":\"This says minimum wage raises young-worker employment; the earlier note says it lowers it.\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"contradiction\",\"question_for_author\":\"\",\"quote\":\"Raising the minimum wage raises employment among young workers, according to the studies I read.\",\"severity\":\"major\",\"sources\":[{\"block_id\":\"e1\",\"note_id\":\"earlier-con-02\",\"quote\":\"Raising the minimum wage lowers employment among young workers.\"}],\"title\":\"Opposite employment claim\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1069,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1174,
+    "reasoning": 1044,
+    "reported_cost": null
+  }
+}
