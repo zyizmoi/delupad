@@ -4,7 +4,7 @@ Delu Pad's desktop app began as a fork of [Quiet.md](https://github.com/s1dashu/
 
 ## Names
 
-Delu Pad is the only name a user or developer sees. The app package and binary are `delu-pad` (lib `delu_pad`), the command line is `delu` (crate `delu_cli`), the test and dev environment variable is `DELU_HOME`, and a dev run shows as "Delu Pad Dev" (`scripts/dev-bundle.sh` wraps the debug binary in `target/dev/Delu Pad Dev.app`). The library's hidden store folder is `.delu/library/`; a library made with the old folder name is moved once when it is opened (`LEGACY_STORE_DIR` in `crates/delu-doc/src/store.rs`). `cargo xtask guard brand` fails when the old name returns outside our own docs. Only the README credit, `LICENSE-UPSTREAM`, `THIRD_PARTY.md` and these docs name the upstream project.
+Delu Pad is the only name a user or developer sees. The app package and binary are `delu-pad` (lib `delu_pad`), the command line is `delu` (crate `delu_cli`), the test and dev environment variable is `DELU_HOME`, and a dev run shows as "Delu Pad Dev" (`scripts/dev-bundle.sh` wraps the debug binary in `target/dev/Delu Pad Dev.app`). The library's hidden store folder is `.delu/library/`; libraries made by pre-rename dev builds are no longer migrated. `cargo xtask guard brand` fails when the old name returns outside our own docs. Only the README credit, `LICENSE-UPSTREAM`, `THIRD_PARTY.md` and our docs name the upstream project.
 
 ## What the fork changed
 

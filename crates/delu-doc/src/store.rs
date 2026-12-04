@@ -763,23 +763,6 @@ pub const NOT_DOWNLOADED: &str =
 /// The hidden folder holding the library's own data. It sits inside `.delu/`, beside the
 /// vault sidecar (`.delu/format.json`, `.delu/graph`), and not in a folder of its own.
 pub const INTERNAL: &str = ".delu/library";
-/// The folder libraries made before the store moved into `.delu/` keep their data in. Read once,
-/// to move it to [`INTERNAL`] (`adopt_legacy_store_dir`); nothing else names it.
-const LEGACY_STORE_DIR: &str = ".quiet";
-
-/// Moves a library's old store folder to [`INTERNAL`] when the library has the old one and not the
-/// new one. A rename: the same files, the same `format.json`, nothing copied. Returns whether it moved.
-fn adopt_legacy_store_dir(root: &Path) -> bool {
-    let old = root.join(LEGACY_STORE_DIR);
-    let new = root.join(INTERNAL);
-    if !old.join("format.json").fs_is_file() || new.fs_exists() {
-        return false;
-    }
-    let Some(parent) = new.parent() else {
-        return false;
-    };
-    crate::vfs::create_dir_all(parent).is_ok() && crate::vfs::rename(&old, &new).is_ok()
-}
 /// The hidden folder holding pasted and inserted images and attachments.
 pub const ASSETS: &str = ".assets";
 
@@ -1969,9 +1952,7 @@ impl Store {
 
     /// Whether `dir` holds a library, of this layout or an older one.
     pub fn is_library(dir: &Path) -> bool {
-        dir.join(INTERNAL).join("format.json").fs_is_file()
-            || dir.join(LEGACY_STORE_DIR).join("format.json").fs_is_file()
-            || migrate::legacy(dir)
+        dir.join(INTERNAL).join("format.json").fs_is_file() || migrate::legacy(dir)
     }
 
     /// The pointer to a library outside Documents; per user, never synced.
@@ -2216,7 +2197,6 @@ impl Store {
 
     fn open_with(root: PathBuf, key: &str, me: Device, recover: bool) -> Result<Self> {
         crate::vfs::create_dir_all(&root)?;
-        adopt_legacy_store_dir(&root);
         Self::adopt_path_data(&root, key);
         let mut warnings = vec![];
         let internal = root.join(INTERNAL);
@@ -7484,34 +7464,6 @@ mod tests {
     thread_local!(pub static STAY_4: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
     // … and FORMAT 5.
     thread_local!(pub static STAY_5: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
-
-    #[test]
-    fn a_library_with_the_old_store_folder_is_moved_into_the_new_one_once() {
-        let lib = Lib::new("legacy-store-dir");
-        let old = lib.0.join(LEGACY_STORE_DIR);
-        crate::vfs::create_dir_all(old.join("meta")).unwrap();
-        crate::vfs::write(
-            old.join("format.json"),
-            format!("{{\"format\": {FORMAT}, \"id\": \"abc\"}}"),
-        )
-        .unwrap();
-        crate::vfs::write(old.join("meta/device.json"), "{}").unwrap();
-        assert!(
-            Store::is_library(&lib.0),
-            "the old folder still marks a library"
-        );
-        assert!(adopt_legacy_store_dir(&lib.0));
-        assert!(!old.fs_exists(), "nothing is left behind");
-        assert!(
-            lib.0.join(INTERNAL).join("format.json").fs_is_file()
-                && lib.0.join(INTERNAL).join("meta/device.json").fs_is_file()
-        );
-        assert!(Store::is_library(&lib.0));
-        // Once: with the new folder there, an old one that turns up is left alone.
-        crate::vfs::create_dir_all(&old).unwrap();
-        crate::vfs::write(old.join("format.json"), "{}").unwrap();
-        assert!(!adopt_legacy_store_dir(&lib.0) && old.join("format.json").fs_is_file());
-    }
 
     #[test]
     fn someone_new_gets_delu_notes_and_an_old_library_stays_the_default() {
