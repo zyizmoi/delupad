@@ -201,7 +201,7 @@ impl Workspace {
                                 .font_family(crate::theme::UI_FONT).text_size(px(if phone { 14. } else { 13.5 })).font_weight(gpui::FontWeight(600.)).text_color(color(Token::Ink2))
                                 .on_click(cx.listener(|w, _, window, cx| w.leave_focus(window, cx)))
                                 .child("Focus")
-                                .child(if phone { crate::design::icon("x", 16., color(Token::Ink2)).into_any_element() } else if env.input.shortcut_hints() { crate::design::Kbd::new(if cfg!(target_os = "macos") { "\u{2318}." } else { "\u{2303}\u{21e7}\u{21b5}" }).into_any_element() } else { div().into_any_element() }),
+                                .child(if phone || !env.input.shortcut_hints() { crate::design::icon("x", 16., color(Token::Ink2)).into_any_element() } else { crate::design::Kbd::new(if cfg!(target_os = "macos") { "\u{2318}." } else { "\u{2303}\u{21e7}\u{21b5}" }).into_any_element() }),
                         ),
                 )
                 .into_any_element();
