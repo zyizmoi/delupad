@@ -437,9 +437,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.search_open {
+        // closing keeps the palette and its scrim for their exit (design/motion.md, "Palette and search")
+        let pres = crate::design::motion::presence("palette", 0, self.search_open, window);
+        if !pres.shown() {
             return None;
         }
+        let leaving = pres.leaving();
         let raw = self.search.read(cx).text.trim().to_owned();
         let q = if raw.starts_with('#') {
             String::new()
@@ -536,8 +539,19 @@ impl Workspace {
                 list = list.child(section(if is_cmd { "Commands" } else { "Notes" }));
                 group = Some(is_cmd);
             }
-            list =
-                list.child(self.palette_row(ix, *row, sel == Some(ix), &q, now, &pm, window, cx));
+            // first results arrive staggered, once per opening: the rows keep their ids while the user types
+            // (design/motion.md, "Palette and search")
+            let row = self.palette_row(ix, *row, sel == Some(ix), &q, now, &pm, window, cx);
+            list = list.child(
+                crate::design::motion::arrive(("pal-row", ix), row)
+                    .from(0., crate::design::motion::SHIFT_S)
+                    .over(crate::design::motion::SHORT)
+                    .after(
+                        crate::design::motion::STAGGER
+                            * ix.min(crate::design::motion::STAGGER_STEPS) as u32
+                            + std::time::Duration::from_millis(40),
+                    ),
+            );
         }
         if group.is_some() {
             list = list.child(div().flex_none().h(px(8.)));
@@ -634,11 +648,14 @@ impl Workspace {
         // the panel drops 8 px into place (on a phone the full screen rises 16) while the scrim fades in;
         // the input has the focus from the first frame (design/motion.md, "Palette and search")
         let palette = if pm.compact() {
-            motion::arrive("palette-arrive", palette).from(0., motion::SHIFT_L)
+            motion::arrive("palette-arrive", palette)
+                .from(0., motion::SHIFT_L)
+                .leave_if(leaving)
         } else {
             motion::arrive("palette-arrive", palette)
                 .from(0., -motion::SHIFT_M)
                 .over(motion::SHORT)
+                .leave_if(leaving)
         };
         Some(
             deferred(
@@ -664,7 +681,8 @@ impl Workspace {
                         .child(palette)
                         .children(chips),
                 )
-                .over(motion::SHORT),
+                .over(motion::SHORT)
+                .leave_if(leaving),
             )
             .with_priority(3)
             .into_any_element(),

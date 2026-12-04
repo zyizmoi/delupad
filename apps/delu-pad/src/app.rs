@@ -724,6 +724,27 @@ fn notify_system(title: &str, body: &str) {
 }
 
 impl Workspace {
+    /// The desktop top bar of a document (the focus strip replaces it in focus mode).
+    fn desk_top_bar(
+        &self,
+        layout: crate::delu_mobile::Layout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        crate::regions::part(div().flex_none(), &self.parts.header, &self.focus)
+            .child(self.delu_top_bar(
+                crate::delu_mobile::pane_width(
+                    layout,
+                    f32::from(window.viewport_size().width),
+                    self.sidebar_open,
+                    self.sidebar_w(window),
+                ),
+                self.shell.check_hop(window),
+                cx,
+            ))
+            .into_any_element()
+    }
+
     /// Other active windows take the lists a background write left; `trash`
     /// only when that write touched it.
     pub(crate) fn sync_peers(
@@ -3868,27 +3889,40 @@ impl Workspace {
                 .h_full()
                 .flex()
                 .flex_col()
-                .child(self.chrome_fade(
-                    "chrome-top",
-                    if self.focus_mode.on() {
-                        self.focus_bar(cx)
-                    } else if compact {
-                        self.phone_top_bar(cx).into_any_element()
-                    } else {
-                        crate::regions::part(div().flex_none(), &self.parts.header, &self.focus)
-                            .child(self.delu_top_bar(
-                                crate::delu_mobile::pane_width(
-                                    layout,
-                                    f32::from(window.viewport_size().width),
-                                    self.sidebar_open,
-                                    self.sidebar_w(window),
-                                ),
-                                self.shell.check_hop(window),
-                                cx,
-                            ))
-                            .into_any_element()
-                    },
-                ))
+                .child({
+                    // entering focus mode: the desktop bar does not vanish, it fades out as the focus strip
+                    // fades in (design/motion.md, "Focus mode")
+                    let out = crate::design::motion::presence(
+                        "chrome-top-out",
+                        0,
+                        !self.focus_mode.on() || compact,
+                        window,
+                    )
+                    .leaving();
+                    let ghost = out.map(|p| {
+                        div().absolute().top_0().left_0().w_full().child(
+                            crate::design::motion::arrive(
+                                "chrome-top-ghost",
+                                self.desk_top_bar(layout, window, cx),
+                            )
+                            .leave(p),
+                        )
+                    });
+                    div()
+                        .relative()
+                        .flex_none()
+                        .child(self.chrome_fade(
+                            "chrome-top",
+                            if self.focus_mode.on() {
+                                self.focus_bar(cx)
+                            } else if compact {
+                                self.phone_top_bar(cx).into_any_element()
+                            } else {
+                                self.desk_top_bar(layout, window, cx)
+                            },
+                        ))
+                        .children(ghost)
+                })
                 .children(self.render_history_banner(cx))
                 .children(self.sync_banner(cx))
                 .child(
@@ -3937,7 +3971,7 @@ impl Workspace {
                 })
                 .into_any_element(),
             View::Default if compact => self.mobile_library(window, cx),
-            View::Default => self.render_empty(cx),
+            View::Default => self.render_empty(window, cx),
             View::Folder => self.render_folder(window, cx),
             View::Trash => self.render_trash(cx),
             // the settings page fades in 16 px up (design/motion.md, "Settings")
