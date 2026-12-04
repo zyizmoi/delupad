@@ -1321,6 +1321,7 @@ impl Workspace {
                         .flex()
                         .items_center()
                         .gap(px(4.))
+                        .title_bar()
                         .map(|d| {
                             if phone {
                                 // "‹ place": the chevron has a name beside it (DESIGN.md 10b). On a
@@ -1334,6 +1335,7 @@ impl Workspace {
                                 d.child(
                                     div()
                                         .id("settings-back")
+                                        .no_drag()
                                         .h(px(48.))
                                         .min_w_0()
                                         .pr(px(12.))
@@ -1378,6 +1380,7 @@ impl Workspace {
                                 d.child(
                                     div()
                                         .id("tb-sidebar")
+                                        .no_drag()
                                         .size(px(48.))
                                         .flex_none()
                                         .flex()
