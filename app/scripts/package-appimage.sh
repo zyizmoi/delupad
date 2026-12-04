@@ -25,7 +25,7 @@ for package in libxkbcommon0 libxkbcommon-x11-0 libxau6 libxdmcp6 libxcb-xkb1 li
 done
 convert assets/branding/app-icon.png -resize 512x512 "$stage/app.delu.pad.png"
 export APPIMAGE_EXTRACT_AND_RUN=1
-export OUTPUT="$out/quiet-md-$version-x86_64.AppImage"
+export OUTPUT="$out/delu-pad-$version-x86_64.AppImage"
 export VERSION="$version"
 "$tool" --appdir "$appdir" --executable "${CARGO_TARGET_DIR:-target}/dist/quiet_md" --executable "${CARGO_TARGET_DIR:-target}/dist/quiet" \
   --desktop-file packaging/linux/app.delu.pad.desktop \

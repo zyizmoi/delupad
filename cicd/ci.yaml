@@ -25,6 +25,10 @@ steps:
     description: dev-only hot patching is not in CI, release scripts or the default dependency graph
     run: 'scripts/check-no-hotpatch.sh'
 
+  - name: check-network
+    description: no host outside cicd/network-allowlist.txt in the shipped sources (scripts/check-network.sh; ci.yml network job)
+    run: 'scripts/check-network.sh'
+
   - name: clippy
     description: root workspace, clippy with pedantic lints (ci.yml clippy job)
     depends: fmt
