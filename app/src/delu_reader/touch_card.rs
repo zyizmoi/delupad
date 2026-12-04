@@ -462,7 +462,6 @@ impl MarginView {
                     .gap(px(6.))
                     .child(a)
                     .child(d)
-                    .child(r)
                     .child(pin),
             );
         }
