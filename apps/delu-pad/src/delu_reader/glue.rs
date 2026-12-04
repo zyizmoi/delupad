@@ -1386,7 +1386,6 @@ impl Workspace {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let http = delu_llm::FetchHttp::new();
-            let key = delu_ports::SecretValue::new(key);
             let mut done = Vec::new();
             for t in pending {
                 let t0 = super::clock::now_ms();

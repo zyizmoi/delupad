@@ -698,9 +698,8 @@ pub(crate) mod dev {
     }
 
     /// The dev key for `p`, for building a client. Never shown in the UI.
-    pub(crate) fn key(p: Provider) -> Option<String> {
-        let value = keys().get(&name(p)?).ok().flatten()?;
-        Some(value.expose().to_owned())
+    pub(crate) fn key(p: Provider) -> Option<SecretValue> {
+        keys().get(&name(p)?).ok().flatten()
     }
 }
 
@@ -715,14 +714,14 @@ pub(crate) mod dev {
     pub(crate) fn present(_: Provider) -> bool {
         false
     }
-    pub(crate) fn key(_: Provider) -> Option<String> {
+    pub(crate) fn key(_: Provider) -> Option<delu_ports::SecretValue> {
         None
     }
 }
 
 /// The key to run `p` with: the app's own store first, then (debug builds) the dev keychain.
-fn resolve_key<S: SecretStore>(secrets: &S, p: Provider) -> Option<String> {
-    key_of(secrets, p).or_else(|| dev::key(p))
+fn resolve_key<S: SecretStore>(secrets: &S, p: Provider) -> Option<SecretValue> {
+    secret_of(secrets, p).or_else(|| dev::key(p))
 }
 
 /// The note on a "via dev proxy" entry (only that build lists one).
@@ -844,11 +843,16 @@ fn has_key<S: SecretStore>(secrets: &S, p: Provider) -> bool {
         .is_some()
 }
 
-fn key_of<S: SecretStore>(secrets: &S, p: Provider) -> Option<String> {
+/// The saved key, still wrapped: it is unwrapped only where a header is built.
+fn secret_of<S: SecretStore>(secrets: &S, p: Provider) -> Option<SecretValue> {
     crate::delu_reader::bridge::drive(secrets.get(&p.secret_key()))
         .and_then(Result::ok)
         .flatten()
-        .map(|v| v.expose().to_owned())
+}
+
+/// The saved key as text, for the masked field only.
+fn key_of<S: SecretStore>(secrets: &S, p: Provider) -> Option<String> {
+    secret_of(secrets, p).map(|v| v.expose().to_owned())
 }
 
 /// Stores or clears the key for `p`.
