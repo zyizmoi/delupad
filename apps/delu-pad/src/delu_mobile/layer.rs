@@ -53,7 +53,15 @@ pub(crate) struct MobileUi {
 
 impl TouchLayer {
     fn new(ws: WeakEntity<Workspace>, ed: Entity<Editor>, cx: &mut Context<Self>) -> Self {
-        let subs = vec![cx.observe(&ed, |_, _, cx| cx.notify())];
+        // On a pointer the layer draws nothing that follows the caret's blink; under a finger it is
+        // notified as before.
+        let mut last = None;
+        let subs = vec![cx.observe(&ed, move |_, ed, cx| {
+            let key = ed.read(cx).follow_key();
+            if last.replace(key) != Some(key) || super::env(cx).input.mode() == InputMode::Touch {
+                cx.notify();
+            }
+        })];
         Self {
             ws,
             ed,
@@ -533,10 +541,18 @@ impl Workspace {
             let layer = cx.new(|cx| TouchLayer::new(ws, ed, cx));
             self.mobile.layer = Some((id, layer));
         }
-        self.mobile
-            .layer
-            .as_ref()
-            .map(|(_, l)| l.clone().into_any_element())
+        self.mobile.layer.as_ref().map(|(_, l)| {
+            gpui::AnyView::from(l.clone())
+                .cached(
+                    gpui::StyleRefinement::default()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .bottom_0(),
+                )
+                .into_any_element()
+        })
     }
 
     /// A long press at `p` (debug API and tests).
