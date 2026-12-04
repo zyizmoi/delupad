@@ -45,11 +45,11 @@ use rig::operation::Completion;
 use rig_core as rig;
 
 pub use auth::Auth;
-pub use fetch_http::FetchHttp;
 pub use factory::{
     BearerSource, BoxedClient, DEV_PROVIDER_IDS, SharedBearer, SharedSecrets, client_for,
     client_for_dev_proxy, client_with_bearer, config_for_id, credential_id,
 };
+pub use fetch_http::FetchHttp;
 #[cfg(not(target_family = "wasm"))]
 pub use http_port::NativeHttp;
 
