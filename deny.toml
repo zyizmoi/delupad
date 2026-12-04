@@ -1,10 +1,30 @@
 # cargo-deny policy (cicd/ci.yaml step "deny": cargo deny check bans licenses sources).
-# Advisories need the network and a database, so they run in the nightly DAG: cargo deny check advisories.
+# Advisories need the network and a database, so they run in the nightly DAG and in both release DAGs
+# (cicd/nightly.yaml, release-web.yaml, release-native.yaml): cargo deny check advisories.
+# cicd/ci.yaml (every push) runs bans licenses sources only, so a push does not need the network.
 # Install once: cargo install cargo-deny --locked
 
 [graph]
 # Every target the repo builds for (native, wasm32, Android): do not hide a licence behind a cfg.
 all-features = false
+
+[advisories]
+# Vulnerabilities, unsound crates and yanked crates fail the check: upgrade, do not waive.
+yanked = "deny"
+# Unmaintained crates that reach us only through vendor/zed (GPUI and its dependencies) are waived below:
+# upstream Zed ships the same crates, and replacing them means forking GPUI. Re-check each one when
+# vendor/zed is synced (cargo xtask vendor sync) and drop the entry once upstream moves off the crate.
+# A crate that comes only from our own crates is never waived here: replace it or raise it with the owner.
+# Verified 2026-12-04 with cargo tree --workspace -i <crate> --target all.
+ignore = [
+  { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained; reached through gpui and scheduler (vendor/zed). Upstream Zed uses it too." },
+  { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained (proc macro); reached through gpui and its image/exr/pulp chain (vendor/zed). Upstream Zed uses it too." },
+  { id = "RUSTSEC-2026-0206", reason = "rustybuzz is unmaintained; reached through gpui via usvg/resvg (vendor/zed). Upstream Zed uses it too." },
+  { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained; reached through gpui via cosmic-text, fontdb and usvg (vendor/zed). Upstream Zed uses it too." },
+  { id = "RUSTSEC-2026-0371", reason = "zbus_names is unmaintained; reached through gpui_linux (notify-rust, zbus 6) in vendor/zed; the keyring store in delu-native pulls it too on Linux. Upstream Zed uses it too." },
+  { id = "RUSTSEC-2026-0370", reason = "zvariant is unmaintained; reached through gpui_linux (notify-rust, zbus 6) in vendor/zed; the keyring store in delu-native pulls it too on Linux. Upstream Zed uses it too." },
+  { id = "RUSTSEC-2026-0372", reason = "zvariant_derive is unmaintained; reached through gpui_linux (notify-rust, zbus 6) in vendor/zed; the keyring store in delu-native pulls it too on Linux. Upstream Zed uses it too." },
+]
 
 [licenses]
 confidence-threshold = 0.93

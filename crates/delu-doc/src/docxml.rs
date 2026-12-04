@@ -5,8 +5,9 @@
 
 use crate::model::*;
 use anyhow::{Result, anyhow};
-use quick_xml::Reader;
+use quick_xml::escape::resolve_predefined_entity;
 use quick_xml::events::Event;
+use quick_xml::{Reader, XmlVersion};
 
 #[derive(Clone, Debug)]
 enum Node {
@@ -64,12 +65,22 @@ fn parse_dom(xml: &str) -> Result<Vec<Node>> {
                     .push(Node::El(el));
             }
             Event::Text(t) => {
-                let s = t.unescape()?.into_owned();
-                stack.last_mut().unwrap().children.push(Node::Text(s));
+                let s = t.xml_content(XmlVersion::Implicit1_0);
+                push_text(stack.last_mut().unwrap(), &s);
             }
             Event::CData(t) => {
-                let s = String::from_utf8_lossy(&t.into_inner()).into_owned();
-                stack.last_mut().unwrap().children.push(Node::Text(s));
+                push_text(stack.last_mut().unwrap(), &t.into_inner());
+            }
+            // quick-xml 0.38+ reports `&amp;` and `&#x41;` as their own events, not inside Text.
+            Event::GeneralRef(r) => {
+                let name = r.into_inner();
+                let mut buf = [0u8; 4];
+                let s: &str = match r_char(&name) {
+                    Some(c) => c.encode_utf8(&mut buf),
+                    None => resolve_predefined_entity(&name)
+                        .ok_or_else(|| anyhow!("unknown entity &{name};"))?,
+                };
+                push_text(stack.last_mut().unwrap(), s);
             }
             Event::Eof => break,
             _ => {}
@@ -81,15 +92,37 @@ fn parse_dom(xml: &str) -> Result<Vec<Node>> {
     Ok(stack.pop().unwrap().children)
 }
 
-fn name_of(b: &[u8]) -> String {
-    String::from_utf8_lossy(b).into_owned()
+fn name_of(b: &str) -> String {
+    b.to_string()
+}
+
+/// Appends text, merging with a text node just before it (a reference splits one run of text).
+fn push_text(parent: &mut Element, s: &str) {
+    if let Some(Node::Text(last)) = parent.children.last_mut() {
+        last.push_str(s);
+    } else {
+        parent.children.push(Node::Text(s.to_string()));
+    }
+}
+
+/// The character a `#65` or `#x41` reference names, when it is one.
+fn r_char(name: &str) -> Option<char> {
+    let num = name.strip_prefix('#')?;
+    let v = match num.strip_prefix('x') {
+        Some(h) => u32::from_str_radix(h, 16).ok()?,
+        None => num.parse().ok()?,
+    };
+    char::from_u32(v)
 }
 
 fn attrs_of(e: &quick_xml::events::BytesStart) -> Result<Vec<(String, String)>> {
     let mut out = vec![];
     for a in e.attributes() {
         let a = a?;
-        out.push((name_of(a.key.as_ref()), a.unescape_value()?.into_owned()));
+        // normalized_value() would turn a tab or newline in a value into a space, so the round trip
+        // would change it; unescape() only resolves entities, which is all the writer undoes.
+        let v = quick_xml::escape::unescape(&a.value)?.into_owned();
+        out.push((name_of(a.key.as_ref()), v));
     }
     Ok(out)
 }
@@ -236,59 +269,6 @@ fn parse_blocks(children: &[Node]) -> Vec<Block> {
 
 fn parse_block(e: &Element, out: &mut Vec<Block>) {
     let name = e.name.as_str();
-    // Ours: an Excalidraw scene. Other boards (飞书's `type="blank"`, cloud
-    // ones), or a scene that doesn't read, stay as they came.
-    if name == "whiteboard" && e.attr("type") == Some("excalidraw") {
-        let json: String = e
-            .children
-            .iter()
-            .filter_map(|n| {
-                if let Node::Text(t) = n {
-                    Some(t.as_str())
-                } else {
-                    None
-                }
-            })
-            .collect();
-        let height = e
-            .attr("height")
-            .and_then(|v| v.parse::<f32>().ok())
-            .filter(|h| h.is_finite() && *h > 0.)
-            .unwrap_or(crate::whiteboard::DEFAULT_HEIGHT);
-        if let Some(bd) = crate::whiteboard::Board::from_scene(&json, height) {
-            out.push(Block::new(
-                BlockKind::Board(std::sync::Arc::new(bd)),
-                RichText::default(),
-            ));
-            return;
-        }
-    }
-    // Ours: a 数据表, by the file it shows. Without one it stays as it came.
-    if name == "datatable"
-        && let Some(src) = e.attr("src").filter(|s| !s.is_empty())
-    {
-        let height = e
-            .attr("height")
-            .and_then(|v| v.parse::<f32>().ok())
-            .filter(|h| h.is_finite() && *h > 0.)
-            .unwrap_or(crate::table::DEFAULT_HEIGHT);
-        let named = |k: &str| e.attr(k).filter(|v| !v.is_empty()).map(str::to_string);
-        let width = e
-            .attr("width")
-            .and_then(|v| v.parse::<f32>().ok())
-            .filter(|w| w.is_finite() && *w > 0.);
-        out.push(Block::new(
-            BlockKind::DataTable(crate::table::TableRef {
-                src: src.to_string(),
-                table: named("table"),
-                view: named("view"),
-                height,
-                width,
-            }),
-            RichText::default(),
-        ));
-        return;
-    }
     let mut block = match name {
         // Blocks nested in a paragraph or heading are its (indented) children.
         "p" => {
@@ -1273,28 +1253,6 @@ fn write_block(b: &Block, s: &mut String, depth: usize) {
             indent(s, depth);
             s.push_str("</column>\n");
         }
-        BlockKind::Board(bd) => {
-            s.push_str(&format!(
-                "<whiteboard type=\"excalidraw\" height=\"{}\">",
-                fmt_num(bd.height)
-            ));
-            s.push_str(&esc(&bd.scene_json()));
-            s.push_str("</whiteboard>\n");
-        }
-        BlockKind::DataTable(t) => {
-            s.push_str(&format!("<datatable src=\"{}\"", esc_attr(&t.src)));
-            if let Some(n) = &t.table {
-                s.push_str(&format!(" table=\"{}\"", esc_attr(n)));
-            }
-            if let Some(n) = &t.view {
-                s.push_str(&format!(" view=\"{}\"", esc_attr(n)));
-            }
-            s.push_str(&format!(" height=\"{}\"", fmt_num(t.height)));
-            if let Some(w) = t.width {
-                s.push_str(&format!(" width=\"{}\"", fmt_num(w)));
-            }
-            s.push_str("/>\n");
-        }
         BlockKind::Raw { xml, .. } => {
             if IN_CELL.get() {
                 s.push_str(&xml.replace('\n', "&#10;"));
@@ -2022,7 +1980,6 @@ mod tests {
         let x = include_str!("../tests/fixtures/all-blocks.xml");
         let doc = parse(x).unwrap();
         assert_eq!(serialize(&doc), x);
-        assert!(doc.blocks.iter().any(|b| matches!(&b.kind, BlockKind::Board(bd) if bd.elements.len() == 3 && bd.height == 360.)));
         assert!(
             doc.blocks
                 .iter()
@@ -2068,7 +2025,6 @@ mod tests {
             "a = 1\nb = 2",
             "\\frac{1}{2}",
             "空项下的段落",
-            "画板 <&>",
         ] {
             assert!(text.contains(s), "{s:?} missing from {text:?}");
         }

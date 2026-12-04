@@ -40,10 +40,15 @@ fn the_seed_set_passes_every_hard_limit_and_floor() {
     let lib = library();
     let routing = std::fs::read_to_string(data().join("routing.jsonl")).expect("routing");
     let placement = std::fs::read_to_string(data().join("placement.jsonl")).expect("placement");
+    let titles = std::fs::read_to_string(data().join("titles.jsonl")).expect("titles");
+    let title_replies =
+        std::fs::read_to_string(data().join("title-replies.jsonl")).expect("title replies");
     let input = VoiceEvalInput {
         library: &lib,
         routing: &routing,
         placement: &placement,
+        titles: &titles,
+        title_replies: &title_replies,
     };
     let hashing = HashingEmbedder::new(256);
     for (mode, embedder) in [

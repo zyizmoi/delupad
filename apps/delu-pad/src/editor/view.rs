@@ -50,16 +50,10 @@ pub enum EditorEvent {
     Info(crate::store::InfoRow),
     /// A 创建副本 button was clicked.
     Duplicate,
-    /// A standalone 画板 was closed (退出 / Esc): go back to where it is.
-    Leave,
     /// Esc while 版本历史 is open: back to the live document, then close.
     HistoryEscape,
     /// Esc in 专注模式 with nothing else to cancel: leave it.
     FocusEscape,
-    /// A 数据库 made, trashed or restored a note for a 笔记 cell: the library's lists are read again.
-    LibraryChanged,
-    /// A note edited in a 数据库's record panel was saved: its row follows.
-    NoteSaved(Box<crate::table::NoteSaved>),
 }
 
 /// A child page shown by 子页面列表 blocks.
@@ -177,11 +171,6 @@ pub enum Menu {
     Equation {
         block: BlockId,
         offset: usize,
-    },
-    /// 编辑封面 and its 选择图片 panel (官方图库 / 本地上传).
-    CoverEdit,
-    CoverPick {
-        upload: bool,
     },
     /// The info row's handle: 选择要展示的文档信息.
     /// 按钮设置 of the button at `offset`.
@@ -332,7 +321,7 @@ pub struct Editor {
     pub emoji_bar: std::rc::Rc<crate::design::ScrollBar>,
     /// The emoji search box was clicked or typed into (draws its focus ring).
     pub emoji_search_active: bool,
-    pub(super) cover_ui: super::cover::CoverUi,
+    pub(super) icon_ui: super::doc_icon::IconUi,
     pub find: Option<super::find::Find>,
     pub find_field: Entity<TextField>,
     pub replace_field: Entity<TextField>,
@@ -387,10 +376,6 @@ pub struct Editor {
     pub(super) caption_editing: Option<BlockId>,
     pub(super) img: super::image::ImageUi,
     pub(super) cd: super::countdown::CdUi,
-    pub(super) boards: super::board::BoardUi,
-    pub(super) datatables: super::datatable::DataTablesUi,
-    /// A standalone 数据库 (`.sqlite`): its table fills the pane.
-    pub table_file: bool,
     pub(super) btn: super::button::BtnUi,
     pub(super) rm: super::reminder::RmUi,
     pub(super) file: super::file::FileUi,
@@ -403,11 +388,8 @@ pub struct Editor {
     /// 阅读模式 (`reading.rs`), and the document as it was when it began.
     pub read_only: bool,
     /// A Markdown file: only what Markdown can hold is offered (no colors,
-    /// alignment, callouts, columns, add-on blocks, icon or cover).
+    /// alignment, callouts, columns, add-on blocks, or icon).
     pub markdown: bool,
-    /// A standalone 画板 (`.excalidraw`): its one board is open over the
-    /// window, and leaving it leaves the file.
-    pub board_file: bool,
     pub(super) ro_doc: Option<crate::model::Document>,
     /// 版本历史 preview: this snapshot is not the live document. Only the
     /// hint text differs from 阅读模式.
@@ -669,7 +651,7 @@ impl Editor {
             emoji_scroll: ScrollHandle::new(),
             emoji_bar: std::rc::Rc::new(crate::design::ScrollBar::rounded(0.)),
             emoji_search_active: false,
-            cover_ui: super::cover::CoverUi::new(),
+            icon_ui: super::doc_icon::IconUi::new(),
             find: None,
             find_field,
             replace_field,
@@ -709,7 +691,6 @@ impl Editor {
             created: modified,
             read_only: false,
             markdown: false,
-            board_file: false,
             ro_doc: None,
             preview: false,
             history_drawer: false,
@@ -718,9 +699,6 @@ impl Editor {
             delu_props: Default::default(),
             restore_top: None,
             cd,
-            boards: Default::default(),
-            datatables: Default::default(),
-            table_file: false,
             btn,
             rm,
             vim: Default::default(),
@@ -836,7 +814,6 @@ impl Editor {
     pub fn receive_document(&mut self, core: &Core, cx: &mut Context<Self>) {
         let sel = self.core.sel;
         let generation = self.core.generation;
-        let board_at = self.open_board_at();
         self.core = core.clone();
         self.core.sel = sel;
         self.core.block_sel = None;
@@ -862,7 +839,6 @@ impl Editor {
         self.ro_doc = self.read_only.then(|| self.core.doc.clone());
         self.vim.reset_for_document();
         (self.which_key.0, self.which_key.1) = (false, None);
-        self.follow_open_board(board_at, cx);
         self.refresh_find(false, cx);
         cx.notify();
     }
@@ -1444,28 +1420,6 @@ impl Editor {
                 self.core.sel = Selection::caret(Pos::new(p, 0));
                 self.changed(window, cx);
                 return self.open_countdown(nid, window, cx);
-            }
-            // an empty board, opened over the window at once
-            SlashKind::Board => {
-                let nid = self.core.insert_block(Block::new(
-                    BlockKind::Board(std::sync::Arc::default()),
-                    RichText::default(),
-                ));
-                let p = self.core.ensure_paragraph_after(nid);
-                self.core.sel = Selection::caret(Pos::new(p, 0));
-                self.changed(window, cx);
-                return self.open_board(nid, window, cx);
-            }
-            // an empty 数据库 in a file of its own, shown in the page
-            SlashKind::DataTable => {
-                let Some(src) = new_table_file() else { return };
-                let nid = self.core.insert_block(Block::new(
-                    BlockKind::DataTable(crate::table::TableRef::new(src)),
-                    RichText::default(),
-                ));
-                let p = self.core.ensure_paragraph_after(nid);
-                self.core.sel = Selection::caret(Pos::new(p, 0));
-                return self.changed(window, cx);
             }
             SlashKind::Table => {
                 let (rows, cols) = size.unwrap_or((3, 3));
@@ -4278,7 +4232,7 @@ fn guard<A: Action, F: Fn(&mut Editor, &A, &mut Window, &mut Context<Editor>) + 
     f: F,
 ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
     cx.listener(move |e, a: &A, w, cx| {
-        if e.cd.dialog.is_none() && !e.tables_focused(w, cx) {
+        if e.cd.dialog.is_none() {
             f(e, a, w, cx)
         } else {
             cx.propagate()
@@ -4293,15 +4247,10 @@ impl Editor {
     }
 }
 
-/// A blank `.sqlite` in the library's assets for a new 数据库 block; its path relative to the library.
-#[cfg(not(target_family = "wasm"))]
-fn new_table_file() -> Option<String> {
-    let name = format!("{}.sqlite", uuid::Uuid::new_v4());
-    let path = crate::store::Store::assets_dir().join(&name);
-    crate::table::sqlite::create(&path, &crate::table::blank_base()).ok()?;
-    delu_doc::paths::portable_in(&path, &crate::store::Store::active_dir())
-}
-#[cfg(target_family = "wasm")]
-fn new_table_file() -> Option<String> {
-    None
+impl Editor {
+    /// The page has the keys: its text, or anything open over it. ⌘Z / ⌘⇧Z are then this
+    /// document's own, never the folders'.
+    pub fn holds_focus(&self, window: &Window, cx: &App) -> bool {
+        self.focus.contains_focused(window, cx)
+    }
 }

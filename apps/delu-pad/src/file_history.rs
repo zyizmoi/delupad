@@ -802,7 +802,7 @@ mod tests {
     // (`test` here is GPUI's, through the glob)
     use super::*;
 
-    /// The report (2026-11-27): 创建副本 of a 数据库 on a folder's page, the copy opened and a cell edited,
+    /// The report (2026-11-27): 创建副本 on a folder's page, the copy opened and edited,
     /// ⌘Z undid the 创建副本. Whatever the folders did last, the document's keys keep its ⌘Z, its own
     /// history spent or not; back in the sidebar or a folder's page, ⌘Z is the folders' again.
     #[core::prelude::v1::test]
@@ -817,16 +817,9 @@ mod tests {
             tops: vec![],
             places: Places::default(),
         });
-        let mut table = delu_doc::table::Doc::new(delu_doc::table::Base::blank_seeded(0, 2));
-        let (t, f) = (table.base.tables[0].id, table.base.tables[0].fields[0].id);
-        let r = table.base.tables[0].records[0].id;
-        assert!(table.set_cells(t, vec![(r, f, delu_doc::table::Value::Text("改过".into()))]));
-        // in the table: its ⌘Z, the cell back, the folders' step still there
+        // in the document: its keys, the folders' step still there
         assert!(!files_take_undo(false, true));
-        assert!(table.undo());
         assert_eq!(h.undo.len(), 1);
-        // its history spent: still not the folders'
-        assert!(!files_take_undo(false, true) && !table.undo());
         // the sidebar or the folder's page: the folders'; a field of the workspace's own keeps its keys
         assert!(files_take_undo(false, false));
         assert!(!files_take_undo(true, false));

@@ -1,6 +1,6 @@
 # Third-party components and assets
 
-Delu Pad is a fork of [Quiet.md](https://github.com/s1dashu/quiet-md) by s1dashu (upstream commit 3b1f4a33), used under the MIT license: its text and copyright notice are kept in [LICENSE-QUIET](LICENSE-QUIET). The license does not cover the name "Quiet" or its icon; this fork uses its own name and a placeholder icon. Delu Pad is distributed under the [MIT license](LICENSE-QUIET). The following third-party code and assets ship with the application.
+Delu Pad is a fork of [Quiet.md](https://github.com/s1dashu/quiet-md) by s1dashu (upstream commit 3b1f4a33), used under the MIT license: its text and copyright notice are kept in [LICENSE-UPSTREAM](LICENSE-UPSTREAM). The license does not cover the name "Quiet" or its icon; this fork uses its own name and a placeholder icon. Delu Pad is distributed under the [MIT license](LICENSE). The following third-party code and assets ship with the application.
 
 ## Fonts (SIL Open Font License 1.1)
 
@@ -170,8 +170,6 @@ GPUI and its Zed dependencies (the `gpui*`, `collections`, `refineable`, `derive
 | event-listener | 5.4.2 | Apache-2.0 OR MIT |
 | event-listener-strategy | 0.5.4 | Apache-2.0 OR MIT |
 | exr | 1.74.2 | BSD-3-Clause |
-| fallible-iterator | 0.3.0 | MIT/Apache-2.0 |
-| fallible-streaming-iterator | 0.1.9 | MIT/Apache-2.0 |
 | fastrand | 2.5.0 | Apache-2.0 OR MIT |
 | fax | 0.2.7 | MIT |
 | fdeflate | 0.3.7 | MIT OR Apache-2.0 |
@@ -296,7 +294,6 @@ GPUI and its Zed dependencies (the `gpui*`, `collections`, `refineable`, `derive
 | libloading | 0.8.9 | ISC |
 | libm | 0.2.16 | MIT |
 | libredox | 0.1.25 | MIT |
-| libsqlite3-sys | 0.40.0 | MIT |
 | linebender_resource_handle | 0.1.1 | Apache-2.0 OR MIT |
 | link-section | 0.19.4 | Apache-2.0 OR MIT |
 | linktime-proc-macro | 0.2.3 | Apache-2.0 OR MIT |
@@ -474,8 +471,6 @@ GPUI and its Zed dependencies (the `gpui*`, `collections`, `refineable`, `derive
 | rquickjs | 0.14.0 | MIT |
 | rquickjs-core | 0.14.0 | MIT |
 | rquickjs-sys | 0.14.0 | MIT |
-| rsqlite-vfs | 0.2.0 | MIT |
-| rusqlite | 0.43.0 | MIT |
 | rustc-demangle | 0.1.28 | MIT/Apache-2.0 |
 | rustc-hash | 1.1.0 | Apache-2.0/MIT |
 | rustc-hash | 2.1.3 | Apache-2.0 OR MIT |
@@ -525,7 +520,6 @@ GPUI and its Zed dependencies (the `gpui*`, `collections`, `refineable`, `derive
 | spin | 0.9.9 | MIT |
 | spin | 0.10.1 | MIT |
 | spirv | 0.4.0+sdk-1.4.341.0 | Apache-2.0 |
-| sqlite-wasm-rs | 0.6.3 | MIT |
 | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 |
 | static_assertions | 1.1.0 | MIT OR Apache-2.0 |
 | strict-num | 0.1.1 | MIT |
@@ -749,47 +743,11 @@ GPUI and its Zed dependencies (the `gpui*`, `collections`, `refineable`, `derive
 
 ## Ported source
 
-The whiteboard (`crates/delu-doc/src/board/` and `src/board/`) ports code from the projects below to Rust. Each file identifies its upstream source.
+`crates/delu-doc/src/fractional_index.rs` ports code from the project below to Rust, and identifies its upstream source.
 
 | Project | Version | License | Port |
 |---|---|---|---|
-| [Excalidraw](https://github.com/excalidraw/excalidraw) | `3a317b5` (0.18.0) | MIT | Element model, geometry, editing algorithms, undo, clipboard and file formats, tools and UI logic |
-| [rough.js](https://github.com/rough-stuff/rough) | 4.6.4 | MIT (Preet Shihn) | `rough/` generation, sketch strokes and all fill methods, plus Park–Miller RNG in `random.rs` |
-| [hachure-fill](https://github.com/pshihn/hachure-fill) | 0.5.2 | MIT (Preet Shihn) | Scanlines in `rough/fillers.rs` |
-| [points-on-curve](https://github.com/pshihn/bezier-points) | 0.2.0 / 1.0.1 | MIT (Preet Shihn) | Bézier sampling and simplification in `rough/curve.rs` |
-| [points-on-path](https://github.com/pshihn/points-on-path) | 0.2.1 | MIT (Preet Shihn) | Path sampling in `rough/path_data.rs` |
-| [path-data-parser](https://github.com/pshihn/path-data-parser) | 0.1.0 | MIT (Preet Shihn) | SVG path parsing and normalization in `rough/path_data.rs` |
-| [perfect-freehand](https://github.com/steveruizok/perfect-freehand) | 1.2.0 | MIT (Steve Ruiz) | Stroke outlines in `freehand.rs` |
-| [fractional-indexing](https://github.com/rocicorp/fractional-indexing) (via Excalidraw's bundled copy) | — | CC0 | `fractional_index.rs` (also the 数据表's row order, `table/order.rs`) |
-| [nanoid](https://github.com/ai/nanoid) | — | MIT (Andrey Sitnik) | ID alphabet only, in `random.rs` |
-
-Excalidraw license notice:
-
-```
-MIT License
-
-Copyright (c) 2020 Excalidraw
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-rough.js, hachure-fill, points-on-curve, points-on-path, path-data-parser, perfect-freehand and nanoid use the same MIT terms. Copyright holders are listed in the table.
+| [fractional-indexing](https://github.com/rocicorp/fractional-indexing) | — | CC0 | `fractional_index.rs` (the pins' order) |
 
 ## Android platform backend
 
@@ -810,7 +768,7 @@ pele: Copyright (c) 2026 kepano
 Mermaid: Copyright (c) 2014-2022 Knut Sveidqvist
 ```
 
-pele-rs, Pele and Mermaid use the MIT terms quoted under Excalidraw above, with the copyright holders listed here.
+pele-rs, Pele and Mermaid use the MIT terms quoted above, with the copyright holders listed here.
 
 ## Windows runtime
 
@@ -821,29 +779,25 @@ The Windows installer includes an unmodified Microsoft Visual C++ Runtime, `vcru
 | Asset | License |
 |---|---|
 | `assets/fonts/katex/` (20 KaTeX fonts) | SIL Open Font License / MIT. See `LICENSE` in the same directory. Nine bold or italic faces have updated OS/2 `fsSelection` and `head.macStyle` bits. The originals were marked Regular, which caused Windows and Linux to select italics as upright faces. The glyphs are unchanged. |
-| `assets/fonts/excalidraw/` (board fonts from Excalidraw `3a317b5`, `packages/excalidraw/fonts/`) | SIL Open Font License 1.1, full text and copyright notices in the adjacent `OFL.txt`. Excalifont (2024 Excalidraw, Ján Filípek / DizajnDesign), Virgil (2011 Your Own Font Foundry), Nunito Medium (Nunito Project Authors), Lilita One (2011 Juan Montoreano), Cascadia Code (2020 Microsoft), four Assistant weights (Assistant Project Authors / Source Sans Pro Authors), and Xiaolai SC (2020 LXGW, Seto Nozomi). Excalidraw removed non-CJK characters from Xiaolai and adjusted the positioning of Hangul and some CJK glyphs. |
 | `assets/fonts/emoji/NotoColorEmoji.ttf` (Noto Color Emoji 2.057, CBDT bitmap, from googlefonts/noto-emoji `v2026-09-24-unicode18_0`, `2D/fonts/`, embedded on Linux only) | SIL Open Font License 1.1 (2022 Google Inc.). Unmodified. See adjacent `OFL.txt`. |
-| `assets/fonts/excalidraw/ComicShanns-Regular.ttf` (Comic Shanns Mono 1.3.0) | MIT (Shannon Miwa et al.). See adjacent `LICENSE-ComicShanns.txt`. |
-| 霞鹜文楷 LXGW WenKai 1.530 (Regular, Medium; github.com/lxgw/LxgwWenKai release `v1.530`), downloadable document font, not in the packages | SIL Open Font License 1.1 (2021-2026 LXGW). Unmodified. Served from download.quiet.md with its license as `fonts/lxgw-wenkai-LICENSE.txt`. |
-| 朱雀仿宋 Zhuque Fangsong 0.212 (Regular; github.com/TrionesType/zhuque release `v0.212`, a technical-preview release), downloadable document font, not in the packages | SIL Open Font License 1.1 (2023 Zhejiang JadeFoci Technology Co., Ltd., TrionesType). Unmodified. Served from download.quiet.md with its license as `fonts/zhuque-fangsong-LICENSE.txt`. |
+| 霞鹜文楷 LXGW WenKai 1.530 (Regular, Medium; github.com/lxgw/LxgwWenKai release `v1.530`), downloadable document font, not in the packages | SIL Open Font License 1.1 (2021-2026 LXGW). Unmodified. Not fetched by Delu Pad. |
+| 朱雀仿宋 Zhuque Fangsong 0.212 (Regular; github.com/TrionesType/zhuque release `v0.212`, a technical-preview release), downloadable document font, not in the packages | SIL Open Font License 1.1 (2023 Zhejiang JadeFoci Technology Co., Ltd., TrionesType). Unmodified. Not fetched by Delu Pad. |
 
-Upstream distributes the Excalidraw board fonts as WOFF2 subsets by Unicode range. The project uses fontTools to convert and merge each family's subsets into one TrueType file. Coverage and outlines were compared glyph by glyph. Outlines, advance widths, kerning and OpenType features are preserved. The name tables for Nunito, Comic Shanns, Cascadia and Xiaolai match the family names in Excalidraw CSS. Xiaolai is stored as `Xiaolai-Regular.ttf.zlib` (14 MB, 21 MB uncompressed). Shipped packages leave it out and download it from download.quiet.md on first CJK use (docs/architecture/FONTS.md), with its license as `fonts/xiaolai-LICENSE.txt`; it is inflated then. Upstream's Liberation Sans 1.05 (GPL with font exception) is omitted. System Arial supplies compatible widths.
 
 ## Icons
 
 | Asset | License |
 |---|---|
-| `assets/editor-icons/` (169 editor and document icons) | 24 icons, the block types (block handle, slash menu, 转换为) and the colour pickers' `palette`, are Nucleo UI Outline 18 (see the adjacent `LICENSE-nucleo`), under the same commercial Nucleo license as `assets/icons/` and **likewise excluded from the MIT license**; 14 of them are Nucleo icons not used elsewhere, which brings the project to 87 distinct Nucleo icons of the 100 the license allows. 59 are from Lucide (ISC, see the adjacent `LICENSE-lucide`): 53 unchanged, 6 adapted or from an earlier Lucide version. The other 88 were drawn by the project (MIT): `callout`, `divider`, `board` and `doc-table` to the Nucleo-matching rules in docs/architecture/ICONS.md, each opening with a comment saying so, the rest to Lucide's 24 px grid and 2 px stroke. Each icon’s source is listed in [docs/architecture/ICONS.md](docs/architecture/ICONS.md). |
-| `assets/icons/` (fifteen more, `dl-check`, `dl-check-bold`, `dl-chev-d`, `dl-chev-r`, `dl-plus`, `dl-reply`, `dl-search`, the idea graph set `dl-graph`, `dl-fit`, `dl-filter`, `dl-table`, `dl-list`, `dl-arrow-r`, `dl-arrow-l`, `dl-beside`, `dl-route`, `dl-target`, `dl-sort`, `dl-refresh`, `dl-x`, `dl-folder-plus`, `delu-mark`, `dl-lock`, `dl-ne`, `dl-minus`, plus `today`, `inbox`, `link-chain`, `sliders`, `grip`, `dots`, `panel-left`, `pin-tack`, are Delu Pad project artwork under the MIT license, each marked in its file; the other 82 interface icons, including `doc-md.svg`, which adds MD lettering to a Nucleo icon, and the insert menu’s `whiteboard.svg` from Nucleo UI Essential Outline 18 under the same license) | Nucleo UI Outline / Fill 18; 82 files drawing on 73 distinct Nucleo icons, each listed with its Nucleo name in [docs/architecture/ICONS.md](docs/architecture/ICONS.md). The project holds a commercial license permitting up to 100 icons in an open-source project. **These icons are excluded from the MIT license.** If you fork the project, verify your own license coverage or replace the icons. You may not extract them to create an icon library or pack. See the [Nucleo license](https://nucleoapp.com/license). |
-| `assets/icons/folder.svg`, `assets/icons/folder-open.svg`, `assets/icons/disclosure.svg`, `assets/icons/import.svg`, `assets/icons/globe.svg`, `assets/icons/doc-table.svg`, `assets/icons/board.svg`, `assets/icons/doc-blocks.svg`, `assets/icons/diamond.svg`, the four margin-note kind glyphs `assets/icons/kind-*.svg`, and the ten data-table field-type icons `assets/icons/ft-*.svg` (`ft-attach`, `ft-check`, `ft-date`, `ft-link`, `ft-lock`, `ft-multi`, `ft-number`, `ft-person`, `ft-select`, `ft-text`) | Drawn by the project and distributed under MIT; each SVG opens with a comment saying so. These 19 are counted separately from the 82 Nucleo icons. |
-| `assets/icons/excalidraw/` (96 board icons; the property panel and its pickers draw with them, showing what each option draws on the canvas; the toolbar, menus and footer use the Nucleo icons in `assets/icons/`) | From Excalidraw `packages/excalidraw/components/icons.tsx` at 3a317b5 (MIT, © Excalidraw), mostly adapted from tabler-icons (MIT, © Paweł Kuna). SVG headers identify upstream icons. Rendering preserves the upstream SVG except for replacing `var(--icon-fill-color)` with `currentColor`, converting root CSS rotation to an SVG transform, and masking the white group/ungroup handles for monochrome drawing. These are separate from the Nucleo set. |
+| `assets/editor-icons/` (167 editor and document icons) | 24 icons, the block types (block handle, slash menu, 转换为) and the colour pickers' `palette`, are Nucleo UI Outline 18 (see the adjacent `LICENSE-nucleo`), under the same commercial Nucleo license as `assets/icons/` and **likewise excluded from the MIT license**; 14 of them are Nucleo icons not used elsewhere, which brings the project to 74 distinct Nucleo icons of the 100 the license allows. 59 are from Lucide (ISC, see the adjacent `LICENSE-lucide`): 53 unchanged, 6 adapted or from an earlier Lucide version. The other 86 were drawn by the project (MIT): `callout` and `divider` to the Nucleo-matching rules in docs/architecture/ICONS.md, each opening with a comment saying so, the rest to Lucide's 24 px grid and 2 px stroke. Each icon’s source is listed in [docs/architecture/ICONS.md](docs/architecture/ICONS.md). |
+| `assets/icons/` (fifteen more, `dl-check`, `dl-check-bold`, `dl-chev-d`, `dl-chev-r`, `dl-plus`, `dl-reply`, `dl-search`, the idea graph set `dl-graph`, `dl-fit`, `dl-filter`, `dl-table`, `dl-list`, `dl-arrow-r`, `dl-arrow-l`, `dl-beside`, `dl-route`, `dl-target`, `dl-sort`, `dl-refresh`, `dl-x`, `dl-folder-plus`, `delu-mark`, `dl-lock`, `dl-ne`, `dl-minus`, plus `today`, `inbox`, `glasses`, `link-chain`, `sliders`, `grip`, `dots`, `panel-left`, `pin-tack`, are Delu Pad project artwork under the MIT license, each marked in its file; the other 69 interface icons, including `doc-md.svg`, which adds MD lettering to a Nucleo icon) | Nucleo UI Outline / Fill 18; 69 files drawing on 60 distinct Nucleo icons, each listed with its Nucleo name in [docs/architecture/ICONS.md](docs/architecture/ICONS.md). The project holds a commercial license permitting up to 100 icons in an open-source project. **These icons are excluded from the MIT license.** If you fork the project, verify your own license coverage or replace the icons. You may not extract them to create an icon library or pack. See the [Nucleo license](https://nucleoapp.com/license). |
+| `assets/icons/folder.svg`, `assets/icons/folder-open.svg`, `assets/icons/disclosure.svg`, `assets/icons/import.svg`, `assets/icons/globe.svg`, `assets/icons/doc-blocks.svg`, `assets/icons/diamond.svg`, the four margin-note kind glyphs `assets/icons/kind-*.svg`, and the eight field-type icons `assets/icons/ft-*.svg` (`ft-check`, `ft-date`, `ft-link`, `ft-lock`, `ft-multi`, `ft-number`, `ft-select`, `ft-text`) | Drawn by the project and distributed under MIT; each SVG opens with a comment saying so. These 15 are counted separately from the 69 Nucleo icons. |
 | `assets/icons/marker.svg`, `note-bubble.svg`, `delu-mark.svg`, `arrow-up.svg`, `arrow-down.svg`, `clipboard.svg` (the phone selection bar and keyboard toolbar), and the PWA and tab icons in `platforms/web/icons/` (drawn by `platforms/web/make-icons.py` and `scripts/brand-assets.sh`), the Android launcher icons and `drawable/ic_launcher_monochrome.xml`, and `platforms/windows/wizard-logo.bmp` | Drawn by the project and distributed under MIT; each SVG opens with a comment saying so. |
 | `assets/branding/delu-pad-symbol-small.svg` (the sidebar library tile; the logo symbol for 24 px and below, from `design/logo/svg/`) | Project artwork, owned by the project and distributed under MIT. |
 | `assets/branding/app-icon.png`, `assets/branding/app-icon-dev.png` | Owned by the project. The preview icon has a dev ribbon generated by `tools/branding/dev_icon.py`. |
 
-## Covers and illustrations
+## Illustrations
 
-The 26 covers and their thumbnails in `assets/covers/` and the project-drawn illustrations in `assets/illus/` (three empty-state illustrations, and under `kinds/` the five colored kind icons of the New menu) are distributed under MIT.
+The project-drawn illustrations in `assets/illus/` (three empty-state illustrations, and under `kinds/` the five colored kind icons of the New menu) are distributed under MIT.
 
 ## Built-in theme values
 
@@ -853,4 +807,4 @@ The design system in `src/design/` takes its colour, radius and spacing values f
 
 ## Bundled documents
 
-The project wrote the Getting Started sample documents in `shared-mock/library/` and distributes them under MIT.
+The project wrote the welcome notes in `apps/delu-pad/welcome/` and distributes them under MIT.

@@ -1466,8 +1466,6 @@ pub(crate) struct FileDrop {
     paths: Vec<std::path::PathBuf>,
     md: usize,
     xml: usize,
-    /// CSV / TSV: each becomes a 数据库.
-    csv: usize,
     dirs: usize,
     other: usize,
     at: Point<Pixels>,
@@ -1500,7 +1498,7 @@ const ART_H: f32 = 168.;
 
 impl FileDrop {
     fn new(paths: Vec<std::path::PathBuf>) -> Self {
-        let (mut md, mut xml, mut csv, mut dirs, mut other) = (0, 0, 0, 0, 0);
+        let (mut md, mut xml, mut dirs, mut other) = (0, 0, 0, 0);
         for p in &paths {
             if p.fs_is_dir() {
                 dirs += 1;
@@ -1508,8 +1506,6 @@ impl FileDrop {
                 md += 1;
             } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("xml")) {
                 xml += 1;
-            } else if crate::transfer::is_csv_path(p) {
-                csv += 1;
             } else {
                 other += 1;
             }
@@ -1518,7 +1514,6 @@ impl FileDrop {
             paths,
             md,
             xml,
-            csv,
             dirs,
             other,
             at: point(px(0.), px(0.)),
@@ -1547,7 +1542,7 @@ impl FileDrop {
     }
 
     fn importable(&self) -> usize {
-        self.md + self.xml + self.csv + self.dirs
+        self.md + self.xml + self.dirs
     }
 
     /// The pointer went somewhere else that takes the drop (the sidebar).
@@ -1578,15 +1573,6 @@ impl FileDrop {
                 self.xml
             ));
         }
-        if self.csv > 0 {
-            parts.push(crate::localized_count!(
-                self.csv,
-                "{} 个 CSV 文件",
-                "{} CSV file",
-                "{} CSV files",
-                self.csv
-            ));
-        }
         if self.dirs > 0 {
             parts.push(crate::localized_count!(
                 self.dirs,
@@ -1612,8 +1598,6 @@ impl FileDrop {
             Some("MD")
         } else if self.xml > 0 {
             Some("XML")
-        } else if self.csv > 0 {
-            Some("CSV")
         } else {
             None
         }
@@ -1951,7 +1935,6 @@ impl Workspace {
             .iter()
             .find(|p| match tag {
                 Some("MD") => crate::local_files::is_markdown_path(p),
-                Some("CSV") => crate::transfer::is_csv_path(p),
                 Some(_) => p.extension().is_some_and(|x| x.eq_ignore_ascii_case("xml")),
                 None => p.fs_is_dir(),
             })

@@ -227,6 +227,23 @@ pub trait SpeechEngine {
     fn stop(&mut self);
     /// Stops at once and keeps nothing.
     fn cancel(&mut self);
+    /// True when [`pause`](Self::pause) and [`resume`](Self::resume) keep the words so far. An
+    /// engine that cannot do that says so, and the host hides Pause (voice-capture §5.3).
+    fn can_pause(&self) -> bool {
+        false
+    }
+    /// Closes the microphone but keeps the session and the words heard so far. Returns false when
+    /// the engine cannot pause.
+    fn pause(&mut self) -> bool {
+        false
+    }
+    /// Opens the microphone again in the same session, after [`pause`](Self::pause).
+    ///
+    /// # Errors
+    /// [`SpeechError::Unavailable`] when the engine cannot pause or resume.
+    fn resume(&mut self) -> Result<(), SpeechError> {
+        Err(SpeechError::Unavailable(Unavailable::NoEngine))
+    }
     /// Takes the queued events, oldest first.
     fn drain(&mut self) -> Vec<SpeechEvent>;
 }

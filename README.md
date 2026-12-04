@@ -6,13 +6,13 @@ Read [CONSTITUTION.md](CONSTITUTION.md) first: memory footprint, power consumpti
 
 Delu Pad is a writing app for people who think by writing. As you draft, an AI reads along like a sharp friend and leaves notes in the margin: a counterpoint, an assumption you didn't state, a line that contradicts something you wrote last month. It helps you find the gaps and the links between your ideas, but it never writes a word for you. Your notes stay plain Markdown files in a folder you own.
 
-**Status: pre-alpha.** The repo holds the product brief, the design and the first Rust crates, which are still stubs. There is no app to run yet.
+**Status: pre-alpha (0.1.0, internal).** The desktop app (GPUI), the web build and the Android build run from this repo, with Delu mocked by default. Live AI works only through the dev keychain. See [docs/spec/parity.md](docs/spec/parity.md) for what each platform has.
 
 ## Platforms
 
 - macOS, Windows and Linux desktop apps
 - Web
-- Android companion app
+- Android app (the same GPUI code, run natively)
 
 iOS is not planned. Feature status on each platform is in [docs/spec/parity.md](docs/spec/parity.md).
 
@@ -20,10 +20,14 @@ iOS is not planned. Feature status on each platform is in [docs/spec/parity.md](
 
 | Path | Contents |
 |---|---|
-| `crates/` | Rust core crates: `delu-md` (Markdown blocks), `delu-annot` (annotations), `delu-ai` (Delu). More are planned, see [docs/spec/BRIEF.md](docs/spec/BRIEF.md) §3.3 |
-| `app/` | Desktop app, a fork of Quiet.md. Not added yet. It builds separately, and its steps will be in `docs/architecture/DELU.md` |
+| `apps/delu-pad/` | The GPUI app (desktop, web, Android): windows, editor, sidebar, settings, Delu's margin. Began as a fork of Quiet.md, see [docs/architecture/APP.md](docs/architecture/APP.md) |
+| `apps/delu-cli/` | The `delu` command line for scripts and agents |
+| `crates/` | Core crates with no UI: `delu-md`, `delu-doc`, `delu-core`, `delu-annot`, `delu-ai`, `delu-llm`, `delu-embed`, `delu-graph`, `delu-sync` and more. Each builds for wasm32 too |
+| `platforms/` | Per-OS packaging and the web build (`android`, `linux`, `macos`, `web`, `windows`) |
+| `vendor/` | A pinned snapshot of Zed's GPUI with our patches ([vendor/PATCHES.md](vendor/PATCHES.md)) |
 | `design/` | Mockups and design notes |
-| `docs/` | Product brief, research and feature parity table |
+| `docs/` | Product brief, architecture, research and plans: start at [docs/README.md](docs/README.md) |
+| `cicd/`, `scripts/`, `tools/`, `xtask/` | Local CI (Dagu), dev scripts, perf and test tools, repo guards |
 
 ## Build and test
 
@@ -50,7 +54,7 @@ Run these from the repo root. [just](https://just.systems) runs them (`brew inst
 | Command | What it does | Runs |
 |---|---|---|
 | `just mac` | Debug run of the mac app on a scratch library: `LIB` (default `target/dev-library`), seeded from the demo library with its filler counts. Never your own notes | `scripts/mac-dev.sh` |
-| `just dev` | The same, with watch: rebuilds and relaunches when `apps/delu-pad/src`, `app/crates`, `apps/delu-pad/assets`, `vendor`, `crates/` or a Cargo file changes. Output in `target/mac-dev.log` | `scripts/mac-dev.sh` with `WATCH=1` |
+| `just dev` | The same, with watch: rebuilds and relaunches when `apps/delu-pad/src`, `apps/delu-pad/assets`, `vendor`, `crates/` or a Cargo file changes. Output in `target/mac-dev.log` | `scripts/mac-dev.sh` with `WATCH=1` |
 | `just app` | Release build bundled as `target/delu-mac/Delu Pad.app` (ad-hoc signed), then opened. `OPEN=0` builds without opening | `scripts/mac-app.sh` |
 | `just web` | Web dev build on `http://127.0.0.1:8791` (`PORT` changes it), rebuilt on changes. The open page reloads when a build lands | `scripts/web-dev.sh` with `WATCH=1` |
 | `just web-release` | Release web build in `target/web-release` | `scripts/web-build.sh` |
@@ -61,6 +65,7 @@ Run these from the repo root. [just](https://just.systems) runs them (`brew inst
 | `just fake-llm` | Fake LLM server on `http://127.0.0.1:8819` (`just fake-llm --port 8820` to change it) | `scripts/fake-llm-server.py` |
 | `just keys` | Dev API keys in the Keychain: `just keys set anthropic`, `list`, `rm` (see [API keys](#api-keys-for-development)) | `scripts/keys.sh` |
 | `just ci` | The CI: the DAG in `cicd/ci.yaml`, run with Dagu | `scripts/ci-local.sh` |
+| `just hot` | Opt-in hot patching of the native macOS app on a scratch library (launches the GUI; see [docs/research/research-hot-reload.md](docs/research/research-hot-reload.md)) | `scripts/mac-hot.sh` |
 | `just ci-ui` | Dagu's web UI for the DAGs, on `http://127.0.0.1:8099` | `dagu server` ([cicd/README.md](cicd/README.md)) |
 | `?debug` | Web URL flag: development options, the local fake provider and, with `scripts/dev-proxy`, the dev-key providers | web page |
 | `?input=touch` | Web URL flag: forces touch input (`?input=pointer` forces the mouse), for testing | web page |
@@ -68,7 +73,7 @@ Run these from the repo root. [just](https://just.systems) runs them (`brew inst
 | `?lib=<name>` | Web URL flag: opens the library bundled as `libraries/<name>.qmdb` (default `delu`) | web page |
 | `?demo=mobile` | Web URL flag: the phone and tablet components instead of the app | web page |
 
-There is no Rust hot reload. Changing Rust code rebuilds and relaunches the app (`just dev`) or rebuilds the page (`just web`); a running app is not patched. Theme CSS files reload live: a `.css` file in the library's `themes/` folder takes effect while the app runs, with no rebuild. The web dev page's reload poll goes only into the dev copy of `index.html` in `target/web-dev`; the release build never has it.
+By default, changing Rust code rebuilds and relaunches the app (`just dev`) or rebuilds the page (`just web`). `just hot` patches a running native app instead; it is opt-in and never in a release build. Theme CSS files reload live: a `.css` file in the library's `themes/` folder takes effect while the app runs, with no rebuild. The web dev page's reload poll goes only into the dev copy of `index.html` in `target/web-dev`; the release build never has it.
 
 ## API keys for development
 
@@ -99,7 +104,7 @@ scripts/dev-proxy                  # web build: http://127.0.0.1:8830, adds the 
 ## Docs
 
 - [docs/spec/BRIEF.md](docs/spec/BRIEF.md): the product and build brief. It is the spec.
-- [docs/spec/brief.html](docs/spec/brief.html): the same brief as a web page.
+- [docs/README.md](docs/README.md): the docs index (architecture, research, plans, specs).
 - [design/](design/): mockups. Visual tokens are in [design/design-notes.md](design/design-notes.md).
 
 ## Contributing
@@ -110,4 +115,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 MIT. See [LICENSE](LICENSE).
 
-The desktop app in `app/` is a fork of [Quiet.md](https://github.com/s1dashu/quiet-md), which is MIT licensed. Quiet's license does not cover the Quiet name and icon.
+The app in `apps/delu-pad/` is a fork of [Quiet.md](https://github.com/s1dashu/quiet-md), which is MIT licensed. Quiet's license does not cover the Quiet name and icon.

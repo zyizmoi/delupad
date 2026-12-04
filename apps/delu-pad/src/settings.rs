@@ -465,7 +465,6 @@ pub fn font_changed(cx: &mut App) {
     if !(uses || pending.is_some()) {
         return;
     }
-    // Xiaolai registers when a board first needs it; as a document font, now.
     fd::register(&e.id, cx.text_system());
     crate::fonts::added(&e.family);
     let family = e.family.clone();
@@ -2428,8 +2427,7 @@ impl Workspace {
     }
 
     /// The trash button of a downloaded font: its files go; the document
-    /// font goes back to 跟随主题 if it was this one. Xiaolai stays loaded
-    /// for the boards open now and is fetched again when a board next needs it.
+    /// font goes back to 跟随主题 if it was this one.
     fn delete_download(&mut self, id: &str, cx: &mut Context<Self>) {
         use crate::font_downloads as fd;
         let Some(e) = fd::entry(id) else { return };
@@ -2443,19 +2441,10 @@ impl Workspace {
         if prefs().doc_family.eq_ignore_ascii_case(&e.family) {
             self.set_pref(|p| p.doc_family.clear(), cx);
         }
-        let t = if id == fd::XIAOLAI {
-            crate::design::Toast::new(ui::ToastKind::Success, tr("已删除", "Deleted")).description(
-                tr(
-                    "画板需要中文手写字体时会重新下载",
-                    "Boards download the handwriting font again when they need it",
-                ),
-            )
-        } else {
-            crate::design::Toast::new(
-                ui::ToastKind::Success,
-                crate::localized_format!("已删除 {}", "Deleted {}", e.name()),
-            )
-        };
+        let t = crate::design::Toast::new(
+            ui::ToastKind::Success,
+            crate::localized_format!("已删除 {}", "Deleted {}", e.name()),
+        );
         self.show_toast_with(t, cx);
     }
 
@@ -3256,9 +3245,9 @@ impl Workspace {
             .child(div().text_size(px(20.)).line_height(px(26.)).font_weight(FontWeight::SEMIBOLD).child("Delu Pad"))
             .child(div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 5.)).text_color(Theme::text_caption()).child(format!("{} {}", tr("版本", "Version"), crate::buildinfo::display())))
             .child(div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 7.)).text_color(Theme::text_caption()).child(tr("本地优先的笔记应用：无需账号，文档就是你电脑上的文件。", "Delu Pad is a writing app for people who think by writing. As you draft, an AI reads along like a sharp friend and leaves notes in the margin: a counterpoint, an assumption you didn't state, a line that contradicts something you wrote last month. It helps you find the gaps and the links between your ideas, but it never writes a word for you. Your notes stay plain Markdown files in a folder you own."))))
-            // The guides of this version beside the ones there are (a first launch's, maybe older).
-            .child(group("group-guide", None, vec![row(tr("开始指南", "Getting started"), desc(tr("把这个版本的开始指南放进一个新文件夹，已有的指南和文档不变。", "Puts this version’s guide in a new folder; your existing guides and documents stay as they are.")),
-                button("import-guide", tr("导入最新的开始指南", "Import the latest guide")).on_click(cx.listener(|w, _, window, cx| w.import_guides(window, cx)))).into_any_element()]))
+            // The welcome notes of this version beside the ones there are (a first launch's, maybe older).
+            .child(group("group-guide", None, vec![row(tr("开始指南", "Welcome notes"), desc(tr("把这个版本的开始指南放进一个新文件夹，已有的指南和文档不变。", "Puts this version’s welcome notes in a new folder; your existing notes stay as they are.")),
+                button("import-guide", tr("导入最新的开始指南", "Import the welcome notes")).on_click(cx.listener(|w, _, window, cx| w.import_welcome(window, cx)))).into_any_element()]))
             .child(group("group-repo", None, vec![row(tr("项目主页", "Project page"), Some(REPO.trim_start_matches("https://").into()),
                 button("open-repo", tr("打开", "Open")).on_click(|_, _, cx| { crate::editor::open_link(cx, REPO); })).into_any_element()]))
             .into_any_element()
@@ -3389,9 +3378,6 @@ pub(crate) fn localize(text: &str) -> &str {
         "背景颜色" => "Background color",
         "边框颜色" => "Border color",
         "添加图标" => "Add icon",
-        "添加封面" => "Add cover",
-        "编辑封面" => "Edit cover",
-        "移除封面" => "Remove cover",
         "自动换行" => "Wrap lines",
         "取消换行" => "Unwrap lines",
         "文档库内搜索" => "Search documents",
@@ -3618,21 +3604,8 @@ pub(crate) fn localize(text: &str) -> &str {
         "链接已复制到剪贴板" => "Link copied to clipboard",
         "编辑链接" => "Edit link",
         "移除链接" => "Remove link",
-        "渐变" => "Gradients",
-        "极光" => "Aurora",
-        "山峦" => "Mountains",
-        "几何" => "Geometry",
-        "上传图片" => "Upload image",
         "展示文档信息" => "Show document information",
         "更换图标" => "Change icon",
-        "拖拽以调整图片的位置" => "Drag to reposition the image",
-        "选择图片" => "Choose image",
-        "调整图片位置" => "Reposition image",
-        "官方图库" => "Gallery",
-        "本地上传" => "Upload",
-        "推荐使用尺寸为 2,000 × 400 的图片，显示效果最佳" => {
-            "For best results, use a 2,000 × 400 image."
-        }
         "新增分栏" => "Add column",
         "图片格式仅支持 jpeg、jpg、png、gif、webp、bmp" => {
             "Supported image formats: JPEG, JPG, PNG, GIF, WebP and BMP"
@@ -3789,7 +3762,6 @@ pub(crate) fn localize(text: &str) -> &str {
         "插入视频或文件" => "Insert video or file",
         "文件读取失败" => "Could not read file",
         "未命名文档" => "Untitled",
-        "画板" => "Board",
         // 数据库
         "查看" => "Open",
         "退出全屏" => "Exit full screen",
@@ -4039,10 +4011,6 @@ pub(crate) fn localize(text: &str) -> &str {
         "日期" => "Date",
         "添加" => "Add",
         "清除" => "Clear",
-        "未命名画板" => "Untitled board",
-        "退出画板" => "Exit board",
-        "空画板" => "Empty board",
-        "双击打开画板" => "Double-click to open the board",
         "重置缩放" => "Reset zoom",
         "缩放到全部内容" => "Zoom to fit all elements",
         "打开超链接" => "Open link",
@@ -4145,10 +4113,6 @@ pub fn diagnostic(message: &str) -> String {
         (
             "{}还在 iCloud 上没有下载，没有写入，以免覆盖其他设备的内容",
             "{} is still only in iCloud and wasn't written, so as not to overwrite another device's data",
-        ),
-        (
-            "这篇文档还在从 iCloud 下载，请稍后再打开",
-            "This document is still downloading from iCloud. Open it again in a moment.",
         ),
         (
             "恢复文档 {} 失败，已恢复的文档保留在文档库",
