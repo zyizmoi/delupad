@@ -1502,7 +1502,6 @@ dependencies = [
  "anyhow",
  "delu-doc",
  "rquickjs",
- "serde",
  "serde_json",
  "sha1_smol",
 ]

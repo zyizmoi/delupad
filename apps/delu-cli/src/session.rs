@@ -88,12 +88,12 @@ pub(crate) enum Pending {
     Trash {
         id: String,
     },
-    /// 添加到「置顶」/ 从「置顶」移除: the index only, the file stays.
+    /// Pin / Unpin: the index only, the file stays.
     Pin {
         id: String,
         on: bool,
     },
-    /// 创建副本: beside it, under `title`.
+    /// Duplicate: beside it, under `title`.
     Duplicate {
         id: String,
         title: String,
@@ -108,18 +108,18 @@ pub(crate) enum Pending {
         path: PathBuf,
         folder: Option<String>,
     },
-    /// 导入最新的开始指南: this build's guides as a new folder at `top`'s top.
+    /// Import the latest guide: this build's guides as a new folder at `top`'s top.
     ImportGuides {
         top: String,
         chinese: bool,
     },
-    /// 彻底删除 from the 回收站 of `top`.
+    /// Delete forever from the trash of `top`.
     Purge {
         top: String,
         id: String,
         title: String,
     },
-    /// Settings › 文档库 of top-level folder `top`.
+    /// Settings › Library of top-level folder `top`.
     Settings {
         top: String,
         trash_days: Option<u64>,
@@ -129,12 +129,12 @@ pub(crate) enum Pending {
         id: String,
         what: VersionOp,
     },
-    /// 清理未使用的资源 of `top`: these files out of its `.assets/`.
+    /// Clean up unused pictures and files of `top`: these files out of its `.assets/`.
     CleanAssets {
         top: String,
         names: Vec<String>,
     },
-    /// What the index keeps of a document's look: 页宽, 阅读模式, 引用列表, 目录, 文档信息 row.
+    /// What the index keeps of a document's look: page width, reading mode, references list, outline, info row.
     Props {
         id: String,
         width: Option<delu_doc::store::PageWidth>,
@@ -143,14 +143,14 @@ pub(crate) enum Pending {
         outline: Option<bool>,
         info: Option<delu_doc::store::InfoRow>,
     },
-    /// 转换为 Markdown (`markdown`) / 转换为 Delu Pad 文档.
+    /// Convert to Markdown (`markdown`) / Convert to Delu Pad document.
     Convert {
         id: String,
         markdown: bool,
     },
 }
 
-/// What a `Pending::Version` does to a document's 版本历史.
+/// What a `Pending::Version` does to a document's Version history.
 pub(crate) enum VersionOp {
     Save(Option<String>),
     Label(String, Option<String>),
@@ -270,7 +270,7 @@ pub(crate) fn open_top(e: &TopFolderEntry) -> anyhow::Result<Store> {
     Store::open_for_tools_as(e.path.clone(), &e.key)
 }
 
-/// Top-level folder `key`'s library, made the one image and 数据表 paths resolve
+/// Top-level folder `key`'s library, made the one image and table paths resolve
 /// against (as the app does for the document in front).
 fn lib_in<'a>(tops: &'a mut TopFolders, key: &str) -> R<&'a mut Store> {
     let r = tops
@@ -323,7 +323,7 @@ impl Session {
             None => TopFolders::open_with(TopFolders::entries().0, true, open_top),
         };
         if tops.folders.is_empty() {
-            return Err(fail("no_library", "Delu Pad has no folders open on this computer")).map_err(|f| f.hint("`delu folders add PATH` adds the folder your notes are in (as 添加文件夹 in Delu Pad does), or pass --library DIR"));
+            return Err(fail("no_library", "Delu Pad has no folders open on this computer")).map_err(|f| f.hint("`delu folders add PATH` adds the folder your notes are in (as Add folder in Delu Pad does), or pass --library DIR"));
         }
         let mut s = Session {
             tops,
@@ -549,9 +549,9 @@ impl Session {
         self.entries.iter().find(|e| e.id == id)
     }
 
-    /// A document by path (`工作/周报.xml`, with or without the extension) or title.
+    /// A document by path (`Work/Weekly.xml`, with or without the extension) or title.
     pub(crate) fn find_entry(&self, spec: &str) -> R<String> {
-        // A path copied on Windows (复制相对路径 there writes backslashes).
+        // A path copied on Windows (Copy relative path there writes backslashes).
         let spec = &slashes(spec);
         let s = spec.trim().trim_start_matches("./").trim_start_matches('/');
         // An id finds its document in whichever top-level folder it is (W14).
@@ -973,8 +973,8 @@ impl Session {
     }
 
     /// `delu path`: where a document, folder or top-level folder is on disk, as Delu Pad's
-    /// 复制路径 copies it (#549): a document's own file (a folder with a 正文: that file),
-    /// a folder itself; and its path from its top-level folder (复制相对路径).
+    /// Copy path copies it (#549): a document's own file (a folder with a own document: that file),
+    /// a folder itself; and its path from its top-level folder (Copy relative path).
     fn disk_path(&mut self, a: &Value) -> R<Value> {
         let spec = need(a, "doc")?;
         let (top, id) = match self.find_entry(spec) {
@@ -1505,7 +1505,7 @@ impl Session {
         Ok(json!({ "path": self.docs[i].path, "moved": self.refs(i, &ids) }))
     }
 
-    /// 查找和替换 › 全部替换: every hit in the title and text lines, one step.
+    /// Find and replace › Replace all: every hit in the title and text lines, one step.
     fn replace_text(&mut self, a: &Value) -> R<Value> {
         let i = self.doc_arg(a)?;
         let (q, with, regex) = (
@@ -1556,7 +1556,7 @@ impl Session {
             })?),
             None => None,
         };
-        // 块菜单's 对齐 and 颜色: the block's fill, its text's color and highlight.
+        // block menu's Align and Color: the block's fill, its text's color and highlight.
         let align = match arg(a, "align") {
             None => None,
             Some("left") => Some(Align::Left),
@@ -1740,7 +1740,7 @@ impl Session {
             }
             _ => None,
         });
-        // 新建子文档: under a document (or a folder with a 正文); it lands in that folder, made at commit.
+        // New subpage: under a document (or a folder with a own document); it lands in that folder, made at commit.
         let child_of = match arg(a, "child_of") {
             Some(_) if folder.is_some() => {
                 return Err(fail(
@@ -2139,7 +2139,7 @@ impl Session {
                         .entry_by_id(&id)
                         .map(|e| self.label(e))
                         .unwrap_or_default();
-                    // on top of 置顶, as the app pins (`delu_doc::pins`)
+                    // on top of Pinned, as the app pins (`delu_doc::pins`)
                     let pin = on.then(|| {
                         Some(delu_doc::pins::top_key(&delu_doc::pins::sorted(
                             &self.entries,
@@ -2260,7 +2260,7 @@ impl Session {
                             );
                         }
                         VersionOp::Copy(name, title) => {
-                            // 另存副本: a document's, at its top-level folder's top, as the app does.
+                            // Save as copy: a document's, at its top-level folder's top, as the app does.
                             let made = {
                                 let mut doc = store.version_document(&id, &name).map_err(io)?;
                                 doc.title = RichText::plain(&title);

@@ -268,7 +268,7 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
         if need_ref {
             v["need_ref"] = json!(true);
         }
-        // `delu delete 周报 风险` as `delu delete 周报#风险`; `--at` wins.
+        // `delu delete Weekly Risks` as `delu delete Weekly#Risks`; `--at` wins.
         let second = (need_ref || matches!(cmd, "read" | "cat" | "blocks")) && a.pos.len() == 2;
         put(
             v,
@@ -302,7 +302,7 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
         "links" => { with_doc(&mut v, false)?; "links" }
         "path" => { v["doc"] = json!(a.nth(0, "a document or folder")?); if a.has("relative") { v["relative"] = json!(true); } "path" }
         "check" => "check",
-        // `history save|label|delete|copy DOC …`: 版本历史's buttons (the word first).
+        // `history save|label|delete|copy DOC …`: Version history's buttons (the word first).
         "history" if a.pos.len() >= 2 && matches!(a.pos[0].as_str(), "save" | "label" | "name" | "delete" | "rm" | "copy") => {
             let what = a.pos[0].clone();
             let mut v = json!({ "doc": a.pos[1], "split": true });
@@ -319,7 +319,7 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
         "restore" => { with_doc(&mut v, false)?; v["version"] = json!(a.nth(1, "a version (from `delu history DOC`)")?); "restore" }
         "trash" => match a.pos.first().map(String::as_str) {
             None | Some("ls" | "list") => "trash_list",
-            // 彻底删除 / 清空回收站: for good, so --force.
+            // Delete forever / Empty trash: for good, so --force.
             Some(w @ ("purge" | "empty" | "delete")) => {
                 let all = w == "empty" || a.has("all");
                 if !all && a.pos.len() < 2 { return Err(fail("usage", "delu trash purge NAME… --force | delu trash empty --force")); }
@@ -372,7 +372,7 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
             a.nth(0, "a title or id from `delu trash`")?;
             return Ok((a.pos.iter().map(|n| ("untrash".to_string(), json!({ "name": n }))).collect(), true));
         }
-        // 导入最新的开始指南, as Settings › About does in the app.
+        // Import the latest guide, as Settings › About does in the app.
         "guide" => { put(&mut v, "folder", a.get("in")); put(&mut v, "lang", a.get("lang")); "guide_import" }
         "import" => {
             if a.pos.is_empty() { return Err(fail("usage", "import needs files")); }
@@ -580,7 +580,7 @@ pub fn execute(raw: Vec<String>, mut input: Input, out: &mut String) -> R<()> {
     if json_out {
         *out += &format!("{v}\n");
     }
-    // `new … --open`: written, then shown in Delu Pad, as 新建 there opens what it made.
+    // `new … --open`: written, then shown in Delu Pad, as New there opens what it made.
     if cmd == "new"
         && a.has("open")
         && !dry

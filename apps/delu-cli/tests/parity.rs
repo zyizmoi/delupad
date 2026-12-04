@@ -151,10 +151,10 @@ fn folders_take_what_documents_take() {
     let v = json(&lib, &["duplicate", "Projects/"]);
     assert_eq!(
         (v["kind"].as_str(), v["duplicate"].as_str()),
-        (Some("folder"), Some("Projects 副本"))
+        (Some("folder"), Some("Projects copy"))
     );
     assert!(
-        lib.join("Projects 副本/Plan.xml").is_file(),
+        lib.join("Projects copy/Plan.xml").is_file(),
         "the copy holds what the folder holds"
     );
     ok(&lib, &["pin", "Projects/"]);
@@ -168,7 +168,7 @@ fn folders_take_what_documents_take() {
         true
     );
     // Several in one go: one commit, a line each.
-    let out = ok(&lib, &["rm", "Projects/Old/", "Projects 副本/"]);
+    let out = ok(&lib, &["rm", "Projects/Old/", "Projects copy/"]);
     assert_eq!(
         out.lines()
             .filter(|l| l.starts_with("moved to trash"))
@@ -177,8 +177,8 @@ fn folders_take_what_documents_take() {
         "{out}"
     );
     assert_eq!(json(&lib, &["trash"])["items"].as_array().unwrap().len(), 2);
-    ok(&lib, &["untrash", "Old", "Projects 副本"]);
-    assert!(lib.join("Projects/Old").is_dir() && lib.join("Projects 副本").is_dir());
+    ok(&lib, &["untrash", "Old", "Projects copy"]);
+    assert!(lib.join("Projects/Old").is_dir() && lib.join("Projects copy").is_dir());
     // A top-level folder is `delu folders`' to change.
     assert_eq!(fails(&lib, &["rm", "/"]).0, "bad_args");
     let _ = std::fs::remove_dir_all(&lib);
@@ -452,9 +452,9 @@ fn format_json_is_json() {
     let _ = std::fs::remove_dir_all(&lib);
 }
 
-/// 下载为 → Markdown (仅文本 / 所有内容), a 画板 as SVG; never over a file without --force.
+/// Download as › Markdown (text only / everything); never over a file without --force.
 #[test]
-fn export_markdown_and_svg() {
+fn export_markdown() {
     let lib = library(&[("Plan", "Ship it.")]);
     let pic = lib.with_extension("png");
     std::fs::write(

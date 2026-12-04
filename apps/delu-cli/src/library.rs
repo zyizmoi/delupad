@@ -1,5 +1,5 @@
-//! Undoing and bringing in: a document's 版本历史 (every save keeps the
-//! text before it), the 回收站, and files from outside the library.
+//! Undoing and bringing in: a document's Version history (every save keeps the
+//! text before it), the trash, and files from outside the library.
 
 use std::path::{Path, PathBuf};
 
@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::fail::{R, fail};
 use crate::session::{Pending, Session, VersionOp, arg, date_ms, diff_lines, flag, need};
 
-/// Bigger files are not documents (as the app's 导入).
+/// Bigger files are not documents (as the app's Import).
 const IMPORT_LIMIT: u64 = 32 * 1024 * 1024;
 
 impl Session {
@@ -79,7 +79,7 @@ impl Session {
         Ok(json!({ "path": d.path, "restore": v.name, "time": date_ms(v.ms) }))
     }
 
-    /// Every top-level folder's 回收站 (each top-level folder keeps its own), as (top-level folder key, entry).
+    /// Every top-level folder's trash (each top-level folder keeps its own), as (top-level folder key, entry).
     fn all_trash(&mut self) -> Vec<(String, delu_doc::store::TrashEntry)> {
         self.tops
             .folders
@@ -100,9 +100,9 @@ impl Session {
         Ok(json!({ "days": days, "items": list }))
     }
 
-    /// Bring a document back from the 回收站 (by title or id), when the command or script ends.
+    /// Bring a document back from the trash (by title or id), when the command or script ends.
     pub(crate) fn untrash(&mut self, a: &Value) -> R<Value> {
-        // Back into the top-level folder whose 回收站 it is in.
+        // Back into the top-level folder whose trash it is in.
         let (k, t) = self.trashed(need(a, "name")?)?;
         self.pending.push(Pending::Untrash {
             top: k.clone(),
@@ -112,7 +112,7 @@ impl Session {
         Ok(json!({ "title": t.title, "id": t.id, "folder": self.top_name(&k), "untrash": true }))
     }
 
-    /// The 回收站's items `spec` names (title or id; a part of a title when nothing else matches).
+    /// The trash's items `spec` names (title or id; a part of a title when nothing else matches).
     fn trashed(&mut self, spec: &str) -> R<(String, delu_doc::store::TrashEntry)> {
         let spec = spec.trim();
         let list = self.all_trash();
@@ -148,7 +148,7 @@ impl Session {
         }
     }
 
-    /// 彻底删除 (`name`) or 清空回收站 (`all`): gone for good at commit, so `force` must say so.
+    /// Delete forever (`name`) or Empty trash (`all`): gone for good at commit, so `force` must say so.
     pub(crate) fn trash_purge(&mut self, a: &Value) -> R<Value> {
         let items: Vec<(String, delu_doc::store::TrashEntry)> = if flag(a, "all") {
             self.all_trash()
@@ -185,8 +185,8 @@ impl Session {
         Ok(json!({ "purge": out }))
     }
 
-    /// Settings › 文档库, per top-level folder: 自动删除 days of the 回收站 (the app sets them on
-    /// every top-level folder at once) and 版本历史's versions kept per document. Read, or set at commit.
+    /// Settings › Library, per top-level folder: auto-delete days of the trash (the app sets them on
+    /// every top-level folder at once) and Version history's versions kept per document. Read, or set at commit.
     pub(crate) fn settings(&mut self, a: &Value) -> R<Value> {
         let only = match arg(a, "folder") {
             Some(f) => match self.landing(Some(f))? {
@@ -256,7 +256,7 @@ impl Session {
         Ok(json!({ "folders": list, "quick_note_folder": quick }))
     }
 
-    /// 版本历史's buttons: 保存当前版本 (`label`: named), 重命名版本, 删除版本, 另存副本.
+    /// Version history's buttons: Save version (`label`: named), Rename version, Delete version, Save as copy.
     pub(crate) fn version_op(&mut self, op: &str, a: &Value) -> R<Value> {
         let i = self.doc_arg(a)?;
         let id = self.saved_id(i)?;
@@ -334,7 +334,7 @@ impl Session {
         Ok(out)
     }
 
-    /// 清理未使用的资源 (Settings › 文档库): pictures and files no document uses, moved out of
+    /// Clean up unused pictures and files (Settings › Library): pictures and files no document uses, moved out of
     /// `.assets/` (kept aside 30 days, as the app does); `names` limits it to those.
     pub(crate) fn assets_clean(&mut self, a: &Value) -> R<Value> {
         let unused = self.unused_assets()?;
@@ -449,7 +449,7 @@ pub(crate) struct Scanned {
     files: usize,
 }
 
-/// As the app's 导入文件夹: hidden folders, `node_modules`, `target` and symlinks are skipped.
+/// As the app's Import folder: hidden folders, `node_modules`, `target` and symlinks are skipped.
 fn scan(dir: &Path, depth: usize) -> Option<Scanned> {
     let name = dir.file_name()?.to_string_lossy().into_owned();
     let mut t = Scanned {
@@ -561,7 +561,7 @@ fn keep_times(store: &mut Store, id: &str, src: &Path) {
 }
 
 impl Session {
-    /// `delu guide import`: this build's 开始指南 as a new folder (numbered when the name is
+    /// `delu guide import`: this build's Getting started guide as a new folder (numbered when the name is
     /// taken) at the top of the top-level folder `--in` names, else the one Delu Pad first put
     /// them in (the default library), else the first; in `--lang zh|en`, else Delu Pad's language.
     pub(crate) fn guide_import(&mut self, a: &Value) -> R<Value> {
@@ -612,7 +612,7 @@ impl Session {
     }
 }
 
-/// Delu Pad's interface language is 简体中文 (its preferences, as the app reads them):
+/// Delu Pad's interface language is Simplified Chinese (its preferences, as the app reads them):
 /// the guide it would import is the Chinese one.
 fn app_language_is_chinese() -> bool {
     let prefs = [
@@ -658,7 +658,7 @@ fn kind_of_file(p: &Path) -> R<FileKind> {
     })
 }
 
-/// `path` as a new document in folder `parent` (as the app's 导入): Markdown
+/// `path` as a new document in folder `parent` (as the app's Import): Markdown
 /// stays Markdown with its pictures copied in.
 pub(crate) fn import_file(
     store: &mut Store,
@@ -682,7 +682,7 @@ pub(crate) fn import_file(
             if let Some(dir) = path.parent() {
                 delu_doc::markdown::wiki_images(&mut doc.blocks, dir, root);
             }
-            // Its pictures copied in, as the app's 导入 does.
+            // Its pictures copied in, as the app's Import does.
             let assets = Store::assets_in(top);
             let mut n = 0;
             let mut failed = None;

@@ -12,7 +12,7 @@ app; a clean editor there takes in what you wrote.
 
 ## Two ways in
 
-- **Commands** for one step: `delu outline 周报`, `delu insert 周报 --after '#3~k7f2' --md '...'`.
+- **Commands** for one step: `delu outline Weekly`, `delu insert Weekly --after '#3~k7f2' --md '...'`.
 - **`delu run`** for anything with a loop, a filter or several steps: a short
   JavaScript script against `lib`. Intermediate results stay in the script;
   only what you print or return comes back. The whole script is one
@@ -23,15 +23,15 @@ judgement on the previous result.
 
 ## Addressing
 
-- A document is its path (`工作/周报.xml`; the extension may be left off) or its title.
+- A document is its path (`Work/Weekly.xml`; the extension may be left off) or its title.
 - A block is a **ref** as `outline`, `blocks` and `find` print it: `#3~k7f2`,
   its 1-based position (`#3.2` is the second child of `#3`) and a
   fingerprint of its text. A ref checks itself: if the document changed and
   the block moved, it is still found; if the block itself changed or is
   gone, the command fails with `stale_ref` instead of touching another block.
   So you can use refs from an earlier read; on `stale_ref`, read again.
-- On the command line the block may also be the next argument: `delu delete 周报 风险 --section`.
-- A bare position (`#3`) or a heading's text (`'本周进展'`) also works, unchecked;
+- On the command line the block may also be the next argument: `delu delete Weekly Risks --section`.
+- A bare position (`#3`) or a heading's text (`'Progress'`) also works, unchecked;
   a text that several headings contain fails with `ambiguous_ref`, listing their refs.
 - `--section` (or `{section: true}`) extends a heading to its section: the
   heading and everything after it up to the next heading at its level or above.
@@ -52,7 +52,7 @@ delu outline DOC                              headings with refs and section siz
 delu read DOC[#REF] [--section|--no-heading] [--as md|text|xml|json] [--max-chars N]   the body (the title is the document's name); 40000 chars by default, 0: all
 delu blocks DOC[#REF] [--kind K] [--grep TEXT] [--done|--undone]
 delu links DOC                                @mentions out of DOC and into it
-delu path DOC|FOLDER [--relative]             the file or folder on disk (what Delu Pad's 复制路径 copies); every command takes it back as DOC
+delu path DOC|FOLDER [--relative]             the file or folder on disk (what Delu Pad's Copy path copies); every command takes it back as DOC
 delu check                                    unreadable files, broken links, empty pages, unused assets
 
 delu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind doc|md]
@@ -65,13 +65,13 @@ delu set DOC#REF [--text TEXT] [--done|--undone] [--kind text|h1..h9|bullet|orde
               [--align left|center|right] [--bg COLOR] [--color COLOR] [--highlight COLOR]   none clears
 delu replace-text DOC FIND WITH [--regex]   every hit, any case, one change ($1 with --regex)
 delu tidy-spacing DOC       a space between Chinese and Latin letters or digits
-ITEM below is a document, or a folder written with a trailing slash (工作/项目/):
+ITEM below is a document, or a folder written with a trailing slash (Work/Projects/):
 delu rename ITEM TITLE
 delu mv ITEM… FOLDER        (into another top folder too; its name alone: its top)
 delu mv ITEM --before ITEM | --after ITEM | --start | --end [--in FOLDER]   the sidebar's order
 delu rm ITEM…               to the trash (kept 30 days unless `delu settings` says otherwise)
-delu duplicate ITEM [TITLE] a copy beside it ("<title> 副本")
-delu pin|unpin ITEM…        the sidebar's 置顶 list
+delu duplicate ITEM [TITLE] a copy beside it ("<title> copy")
+delu pin|unpin ITEM…        the sidebar's Pinned list
 delu info ITEM              where, created/modified, words, characters, size, versions
 delu props DOC [--icon EMOJI|none] [--cover FILE|none] [--width standard|wide|full]
               [--reading on|off] [--refs on|off] [--outline on|off] [--info-row off|created,modified]
@@ -92,10 +92,10 @@ delu trash                  what is in the trash
 delu trash purge NAME… --force | delu trash empty --force   delete for good
 delu untrash NAME…          bring documents and folders back
 delu import PATH… [--in FOLDER]   .md/.txt, .xml; a folder of notes
-                             (Obsidian, Typora…) with its folders; 思源笔记 (workspace, notebook, .sy.zip)
+                             (Obsidian, Typora…) with its folders
 delu settings [--trash-days N] [--history-limit N]   days the trash keeps things, versions kept
 delu assets | delu assets clean [NAME…]   pictures and files no document uses
-delu guide import [--in FOLDER] [--lang zh|en]   Delu Pad's 开始指南 as a new folder
+delu guide import [--in FOLDER] [--lang zh|en]   Delu Pad's Getting started guide as a new folder
 
 delu run [FILE|-] [-e CODE] [--timeout SECS]
 delu call OP [JSON]         any operation by name, as run's lib calls it
@@ -113,7 +113,7 @@ Every write takes `--dry-run` (print what would change, write nothing) and
 quotes, code fences, tables, links, **bold** and so on; `--md -` reads stdin.
 **Links to other documents** (@mentions, which follow a document when it
 moves and show as backlinks) are written `[[path or title]]`, e.g.
-`见 [[项目/方案]]`; a Markdown link to a library file (`[方案](项目/方案.xml)`)
+`see [[Projects/Plan]]`; a Markdown link to a library file (`[Plan](Projects/Plan.xml)`)
 becomes one too. `[[…]]` looks in the document's own top folder first (a
 new document's: the one it lands in), then in the others; a name only one
 other document has is that one, and several are `ambiguous` (the error lists
@@ -123,7 +123,7 @@ the path would find another document from here, so copied sections keep
 their links.
 **Where the library is.** Every folder the user has open in Delu Pad on
 this computer: its top folders. Paths start with one of them: the
-first part is the top folder's name (any case), e.g. `Delu Pad/工作/周报`;
+first part is the top folder's name (any case), e.g. `Delu Pad/Work/Weekly`;
 `delu ls` lists the top folders, where each is on disk, and why one is
 unavailable. Every path the CLI prints is such a path. A path or title only
 one document has works without the top folder; one that several have is
@@ -150,14 +150,14 @@ Markdown page cannot keep heading numbering.
 
 ## The app
 
-`delu folders add` / `remove` change the sidebar's list as 添加文件夹 / 从侧栏移除
+`delu folders add` / `remove` change the sidebar's list as Add folder / Remove from sidebar
 do; a running app follows within a couple of seconds. A folder that is a code
 project or holds a great many files fails with `confirm` (the app asks first):
 ask the user, then pass `--force`. A disk's top, the home folder or a system
 folder is refused (`too_broad`).
 
 `delu open` hands the app a `delu://` link, which only navigates: use it
-to show the user what you wrote (`delu open 周报#风险` after an insert there).
+to show the user what you wrote (`delu open Weekly#Risks` after an insert there).
 It changes nothing in the library. `--dry-run` prints the link without
 opening it.
 
@@ -175,7 +175,7 @@ Top-level `await` and `return` work; a returned value is printed. `help()` and
 - `lib.mkdir(name, {folder})`
 - `lib.check()` → `{documents, issues: [{path, code, message}]}`
 - `lib.trash()` → `[{id, title, folder, deleted}]`; `lib.untrash(name)`; `lib.purge(name | "all", {force})`
-- `lib.rename(path, title)`, `lib.move(path, folder, {before, after, to})`, `lib.remove(path)`, `lib.pin(path, on = true)`, `lib.duplicate(path, title?)` — documents and folders (`"工作/项目/"`) alike, applied when the script ends
+- `lib.rename(path, title)`, `lib.move(path, folder, {before, after, to})`, `lib.remove(path)`, `lib.pin(path, on = true)`, `lib.duplicate(path, title?)` — documents and folders (`"Work/Projects/"`) alike, applied when the script ends
 - `lib.info(path)` → `{path, id, kind, folder, created, modified, words?, chars?, size?, versions?, documents?, disk}`
 - `lib.settings({folder, trashDays, historyLimit})` → `{folders: [{folder, trash_days, history_limit}], quick_note_folder}`; `lib.unusedAssets()` → `[{path, size}]`
 - `lib.call(op, args)` → any operation, as `delu call`; `load` is the one `lib.doc` uses (a document's path, title, rev… loaded into the script). It used to be called `open`, a name that still works for one more version, with a warning; `delu open` is something else: it shows a document in the app
@@ -211,13 +211,13 @@ ends, so later reads in the same script see the old paths.
 Collect the open todos of every meeting note into one page:
 
 ```js
-const notes = lib.ls("会议", { recursive: true }).filter(e => e.kind === "doc" || e.kind === "md");
+const notes = lib.ls("Meetings", { recursive: true }).filter(e => e.kind === "doc" || e.kind === "md");
 let md = "";
 for (const e of notes) {
   const open = lib.doc(e.path).blocks({ kind: "todo", done: false });
   if (open.length) md += `## ${e.title}\n` + open.map(t => `- [ ] ${t.text}`).join("\n") + "\n\n";
 }
-return lib.create("待办汇总", { md }).path;
+return lib.create("Todo summary", { md }).path;
 ```
 
 Split a long document into one page per second-level section (the heading
@@ -225,22 +225,22 @@ becomes the title, so it is left out of the body); link them from the
 original in a second run, once they exist:
 
 ```js
-const doc = lib.doc("方案");
-lib.mkdir("方案拆分");
+const doc = lib.doc("Plan");
+lib.mkdir("Plan split");
 for (const h of doc.outline().headings.filter(h => h.level === 2)) {
-  lib.create(h.text, { folder: "方案拆分", md: doc.markdown(h.ref, { section: true, heading: false }) });
+  lib.create(h.text, { folder: "Plan split", md: doc.markdown(h.ref, { section: true, heading: false }) });
 }
 ```
 
 ```sh
-delu insert 方案 --end --md $'## 拆分后的文档\n- [[方案拆分/背景]]\n- [[方案拆分/目标]]'
+delu insert Plan --end --md $'## Split documents\n- [[Plan split/Background]]\n- [[Plan split/Goals]]'
 ```
 
 Check off every todo that mentions a shipped feature, then show what is left:
 
 ```js
-const doc = lib.doc("发布计划");
-for (const t of doc.blocks({ kind: "todo", done: false, grep: "导出" })) doc.setDone(t);
+const doc = lib.doc("Launch");
+for (const t of doc.blocks({ kind: "todo", done: false, grep: "export" })) doc.setDone(t);
 return doc.blocks({ kind: "todo", done: false }).map(t => t.text);
 ```
 

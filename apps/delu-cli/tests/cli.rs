@@ -1531,7 +1531,7 @@ fn pins_and_duplicates() {
     assert_ne!(entry(&lib, "Plan")["pinned"], true);
     assert!(ok(&lib, &["duplicate", "Plan"]).contains("duplicated"));
     assert!(
-        ok(&lib, &["read", "Plan 副本"]).contains("Ship the CLI."),
+        ok(&lib, &["read", "Plan copy"]).contains("Ship the CLI."),
         "the copy holds the same text"
     );
     ok(&lib, &["duplicate", "Plan", "Template"]);
