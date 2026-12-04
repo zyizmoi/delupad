@@ -120,6 +120,8 @@ pub(crate) struct Line {
     /// True for the author (drawn in the prose face), false for the reader (sans).
     pub(crate) mine: bool,
     pub(crate) body: String,
+    /// When it was sent, ms since the epoch.
+    pub(crate) at: i64,
 }
 
 /// A margin note, ready to draw.
@@ -212,6 +214,14 @@ pub(crate) fn short_date(iso: &str) -> Option<String> {
     Some(format!("{day} {}", MONTHS.get(month.checked_sub(1)?)?))
 }
 
+/// Accepted and pinned notes of the reader, not the author's own.
+pub(crate) fn count_open_points(cards: &[Card]) -> usize {
+    cards
+        .iter()
+        .filter(|c| matches!(c.state, State::Accepted | State::Pinned) && !c.is_own())
+        .count()
+}
+
 /// "just now", "2 min ago", "3 h ago", "5 d ago".
 pub(crate) fn ago(now_ms: i64, at_ms: i64) -> String {
     let s = (now_ms - at_ms).max(0) / 1000;
@@ -227,6 +237,36 @@ impl Card {
     /// A note the author wrote (drawn in the author's serif, with Edit and Delete), not the reader's.
     pub(crate) fn is_own(&self) -> bool {
         self.kind.is_user()
+    }
+
+    /// The kind row's quiet second label: the fallacy's name, or "not a verdict" on a steelman
+    /// (BRIEF: the strongest opposing view is never a ruling).
+    pub(crate) fn sub_label(&self) -> Option<String> {
+        match (&self.fallacy, self.kind) {
+            (Some(f), _) => Some(f.to_lowercase()),
+            (None, Kind::Steelman) => Some("not a verdict".into()),
+            _ => None,
+        }
+    }
+
+    /// When the reader last spoke on this note: its creation, or its latest reply.
+    pub(crate) fn read_at(&self) -> i64 {
+        self.thread
+            .iter()
+            .filter(|l| !l.mine)
+            .map(|l| l.at)
+            .fold(self.at, i64::max)
+    }
+
+    /// The open card's meta line: "read 2 min ago · model-id" (DESIGN.md, margin cards). The time is
+    /// the reader's latest word (a reply it just sent counts), the model is the one that ran; the
+    /// provider prefix is left off ("mock" for the offline model).
+    pub(crate) fn meta(&self, now: i64) -> String {
+        let when = ago(now, self.read_at());
+        match self.model.rsplit('/').next().filter(|m| !m.is_empty()) {
+            Some(m) => format!("read {when} \u{b7} {m}"),
+            None => format!("read {when}"),
+        }
     }
 
     /// Builds a card from a stored annotation. `title_of` resolves a source note id.
@@ -270,6 +310,7 @@ impl Card {
                 .map(|r| Line {
                     mine: matches!(r.author, Author::User),
                     body: r.body.clone(),
+                    at: r.at,
                 })
                 .collect(),
             quote: a.anchor.exact.clone(),
@@ -432,12 +473,9 @@ impl DeluReader {
             .filter(|c| c.state != State::Dismissed && !c.is_own())
     }
 
-    /// Pinned notes: the "open points" (what the writer keeps coming back to).
+    /// The "open points": notes the writer accepted or pinned (DESIGN.md, card states).
     pub(crate) fn open_points(&self) -> usize {
-        self.cards
-            .iter()
-            .filter(|c| c.state == State::Pinned && !c.is_own())
-            .count()
+        count_open_points(&self.cards)
     }
 
     /// The status line after "Delu": "read to ¶5 · 4 notes · 1 open point".
@@ -515,6 +553,86 @@ mod tests {
         );
         assert_eq!(c.quote, "Everyone");
         assert_eq!(c.label, "Fallacy");
+    }
+
+    #[test]
+    fn accepted_and_pinned_notes_are_the_open_points() {
+        let mk = |state| {
+            let mut a = Annotation::new(
+                "a",
+                "n",
+                Kind::Counterpoint,
+                Author::Ai { model: "m".into() },
+                Anchor::from_range("Some words here.", 0, 4),
+                0,
+            );
+            a.state = state;
+            Card::from_annotation(&a, &|_| None)
+        };
+        let cards = [
+            mk(State::Open),
+            mk(State::Accepted),
+            mk(State::Pinned),
+            mk(State::Dismissed),
+        ];
+        assert_eq!(count_open_points(&cards), 2);
+        assert_eq!(count_open_points(&cards[..1]), 0);
+    }
+
+    #[test]
+    fn the_meta_line_names_the_latest_read_and_the_model_that_ran() {
+        let mut a = Annotation::new(
+            "a",
+            "n",
+            Kind::Counterpoint,
+            Author::Ai {
+                model: "ollama/mock".into(),
+            },
+            Anchor::from_range("Some words here.", 0, 4),
+            0,
+        );
+        a.created_at = 0;
+        let c = Card::from_annotation(&a, &|_| None);
+        assert_eq!(c.meta(2 * 3_600_000), "read 2 h ago \u{b7} mock");
+        a.replies.push(delu_annot::Reply {
+            id: delu_annot::ReplyId::new("r1"),
+            author: Author::Ai {
+                model: "ollama/mock".into(),
+            },
+            body: "ok".into(),
+            at: 2 * 3_600_000 - 5_000,
+        });
+        let c = Card::from_annotation(&a, &|_| None);
+        assert_eq!(c.meta(2 * 3_600_000), "read just now \u{b7} mock");
+        a.author = Author::User;
+        assert_eq!(
+            Card::from_annotation(&a, &|_| None).meta(0),
+            "read just now"
+        );
+    }
+
+    #[test]
+    fn a_steelman_is_labelled_not_a_verdict() {
+        let mk = |kind| {
+            let mut a = Annotation::new(
+                "a",
+                "n",
+                kind,
+                Author::Ai { model: "m".into() },
+                Anchor::from_range("Some words here.", 0, 4),
+                0,
+            );
+            if kind == Kind::Fallacy {
+                a.fallacy_name = Some("straw_man".into());
+            }
+            Card::from_annotation(&a, &|_| None)
+        };
+        assert_eq!(
+            mk(Kind::Steelman).sub_label().as_deref(),
+            Some("not a verdict")
+        );
+        assert_eq!(mk(Kind::Fallacy).sub_label().as_deref(), Some("straw man"));
+        assert_eq!(mk(Kind::Counterpoint).sub_label(), None);
     }
 
     #[test]

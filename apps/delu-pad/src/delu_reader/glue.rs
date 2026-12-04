@@ -1174,6 +1174,11 @@ impl Workspace {
             },
             cx,
         );
+        // Fair point closes the card to its kind row and tick (DESIGN.md, "Accepted")
+        if action == Action::Accept && self.reader.selected.as_deref() == Some(id) {
+            self.reader.selected = None;
+            self.reader.replying = None;
+        }
         if action == Action::Dismiss {
             self.reader.undo.push((
                 id.to_owned(),

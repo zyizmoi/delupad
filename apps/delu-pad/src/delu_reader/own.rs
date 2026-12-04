@@ -107,6 +107,38 @@ pub(crate) fn md_range(
     Some((start, start + selected.chars().count()))
 }
 
+/// A quote as plain text: emphasis, code and strike marks gone, `[text](url)` reduced to its text, and
+/// backslash escapes undone ("*Parking Generation*" reads "Parking Generation").
+pub(crate) fn plain(quote: &str) -> String {
+    let cs: Vec<char> = quote.chars().collect();
+    let mut out = String::with_capacity(quote.len());
+    let mut i = 0;
+    while i < cs.len() {
+        match cs[i] {
+            '*' | '`' | '~' => {}
+            '\\' => {
+                i += 1;
+                out.extend(cs.get(i));
+            }
+            '[' => {
+                // a link: keep its text, drop the target
+                let close = cs[i..].windows(2).position(|w| w == [']', '(']);
+                let end =
+                    close.and_then(|c| cs[i + c..].iter().position(|&x| x == ')').map(|e| (c, e)));
+                if let Some((c, e)) = end {
+                    out.push_str(&plain(&cs[i + 1..i + c].iter().collect::<String>()));
+                    i += c + e;
+                } else {
+                    out.push('[');
+                }
+            }
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    out
+}
+
 /// A short label for a quote: the first words, cut at `max` chars with an ellipsis.
 pub(crate) fn snippet(quote: &str, max: usize) -> String {
     let flat: String = quote.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -120,6 +152,17 @@ pub(crate) fn snippet(quote: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quote_reads_as_text_not_markdown() {
+        assert_eq!(plain("*Parking Generation*"), "Parking Generation");
+        assert_eq!(
+            plain("a **bold** and `code` ~~gone~~"),
+            "a bold and code gone"
+        );
+        assert_eq!(plain("see [Shoup](https://x.y/z) now"), "see Shoup now");
+        assert_eq!(plain("2 \\* 3 [open"), "2 * 3 [open");
+    }
 
     fn p(block: u64, r: Range<usize>) -> Portion {
         Portion { block, range: r }
