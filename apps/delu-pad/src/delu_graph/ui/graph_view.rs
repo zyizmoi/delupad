@@ -1376,16 +1376,22 @@ impl Workspace {
                     .gap(px(6.))
                     .text_color(c(Token::Ink2))
                     .text_size(px(14.))
+                    // the icon tile pops in as the block arrives (design/motion.md, "Onboarding and empty states")
                     .child(
-                        div()
-                            .size(px(44.))
-                            .mb(px(8.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(10.))
-                            .bg(c(Token::Paper3))
-                            .child(icon("dl-glasses", 22., c(Token::Ink2))),
+                        crate::design::motion::arrive(
+                            "gx-empty-tile",
+                            div()
+                                .size(px(44.))
+                                .mb(px(8.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(10.))
+                                .bg(c(Token::Paper3))
+                                .child(icon("dl-glasses", 22., c(Token::Ink2))),
+                        )
+                        .from(0., crate::design::motion::SHIFT_M)
+                        .pop(),
                     )
                     .child(
                         div()

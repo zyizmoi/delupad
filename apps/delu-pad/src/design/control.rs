@@ -115,8 +115,8 @@ impl Switch {
     }
 }
 
-/// How long a keyed switch takes to slide (`--dur-short`, 160 ms).
-const SLIDE: std::time::Duration = super::motion::SHORT;
+/// How long a keyed switch's thumb takes to pop across (`--spring-pop`, 320 ms).
+const SLIDE: std::time::Duration = super::motion::POP;
 
 fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
     let (a, b): (Rgba, Rgba) = (a.into(), b.into());
@@ -159,14 +159,19 @@ impl RenderOnce for Switch {
                 } else {
                     at
                 };
-                let k = at.map_or(1., |at| {
-                    (at.elapsed().as_secs_f32() / SLIDE.as_secs_f32()).min(1.)
-                });
+                // the thumb pops across on the pop spring (design/motion.md, "Settings"); with reduced
+                // motion it is there at once
+                let k = if super::motion::full() {
+                    at.map_or(1., |at| {
+                        (at.elapsed().as_secs_f32() / SLIDE.as_secs_f32()).min(1.)
+                    })
+                } else {
+                    1.
+                };
                 if k < 1. {
                     window.request_animation_frame();
                 }
-                // `--ease-out`, the notes' named curve
-                let e = super::motion::ease_out(k);
+                let e = super::motion::spring_pop(k);
                 if on { e } else { 1. - e }
             }
             None => {
@@ -189,14 +194,15 @@ impl RenderOnce for Switch {
             .rounded_full()
             .flex()
             .items_center()
-            .bg(mix(track_of(false), track_of(true), t))
+            // the spring takes `t` a little past 0 and 1: the thumb overshoots by a pixel, the colours do not
+            .bg(mix(track_of(false), track_of(true), t.clamp(0., 1.)))
             .when(self.disabled, |d| d.opacity(0.5))
             .child(
                 div()
-                    .ml(px(travel * t))
+                    .ml(px((travel * t).clamp(0., travel + 2.)))
                     .size(px(g.thumb))
                     .rounded_full()
-                    .bg(mix(thumb_of(false), thumb_of(true), t)),
+                    .bg(mix(thumb_of(false), thumb_of(true), t.clamp(0., 1.))),
             );
         d.style().refine(&caller);
         d

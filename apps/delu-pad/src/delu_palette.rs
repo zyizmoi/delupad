@@ -625,27 +625,41 @@ impl Workspace {
                 }))
         });
 
+        use crate::design::motion;
+        // the panel drops 8 px into place (on a phone the full screen rises 16) while the scrim fades in;
+        // the input has the focus from the first frame (design/motion.md, "Palette and search")
+        let palette = if pm.compact() {
+            motion::arrive("palette-arrive", palette).from(0., motion::SHIFT_L)
+        } else {
+            motion::arrive("palette-arrive", palette)
+                .from(0., -motion::SHIFT_M)
+                .over(motion::SHORT)
+        };
         Some(
             deferred(
-                div()
-                    .id("search-mask")
-                    .absolute()
-                    .inset_0()
-                    .occlude()
-                    .when(!pm.compact(), |d| d.bg(scrim_color()))
-                    .flex()
-                    .justify_center()
-                    .items_start()
-                    .pt(px(pm.top))
-                    .when(pm.compact(), |d| {
-                        d.pb(px(kb + chips_bar_h())).bg(ink(Token::Raised))
-                    })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|w, _, window, cx| w.close_search(window, cx)),
-                    )
-                    .child(palette)
-                    .children(chips),
+                motion::arrive(
+                    "palette-mask-arrive",
+                    div()
+                        .id("search-mask")
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .when(!pm.compact(), |d| d.bg(scrim_color()))
+                        .flex()
+                        .justify_center()
+                        .items_start()
+                        .pt(px(pm.top))
+                        .when(pm.compact(), |d| {
+                            d.pb(px(kb + chips_bar_h())).bg(ink(Token::Raised))
+                        })
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|w, _, window, cx| w.close_search(window, cx)),
+                        )
+                        .child(palette)
+                        .children(chips),
+                )
+                .over(motion::SHORT),
             )
             .with_priority(3)
             .into_any_element(),
