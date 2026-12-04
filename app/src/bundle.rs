@@ -24,8 +24,7 @@ pub(crate) fn unpack(bytes: &[u8], mut put: impl FnMut(&str, Vec<u8>)) -> Result
         at = end;
         Ok(slice)
     };
-    loop {
-        let Ok(len) = take(4) else { break };
+    while let Ok(len) = take(4) {
         let len = u32::from_le_bytes([len[0], len[1], len[2], len[3]]) as usize;
         let path = std::str::from_utf8(take(len)?).map_err(|_| "bad path")?.to_string();
         let len = take(4)?;
