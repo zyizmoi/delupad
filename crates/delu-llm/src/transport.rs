@@ -21,6 +21,63 @@ pub(crate) struct Transport {
     rewrite: Rewrite,
 }
 
+/// The shared HTTP client: reqwest over the browser's `fetch` on the web, rustls with ring elsewhere.
+fn client() -> ReqwestClient {
+    #[cfg(target_family = "wasm")]
+    {
+        ReqwestClient::default()
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        native_client()
+    }
+}
+
+/// One process-wide client, so every call shares a connection pool.
+// Reason: rustls deprecates its ring provider only for lacking post-quantum key exchange, which
+// aws-lc-rs would add at the price of a C build on every platform; ring is the choice here.
+#[cfg(not(target_family = "wasm"))]
+#[allow(deprecated)]
+fn native_client() -> ReqwestClient {
+    use std::sync::OnceLock;
+    static CLIENT: OnceLock<ReqwestClient> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            // Some other crate of the app may have enabled rustls's other provider; name ours so
+            // there is never an ambiguity. An error only means one is installed already.
+            let _ = rustls::crypto::ring::default_provider().install_default();
+            build_native()
+        })
+        .clone()
+}
+
+#[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
+fn build_native() -> ReqwestClient {
+    ReqwestClient::default()
+}
+
+/// Android: the platform verifier needs a JNI handle we do not have, so trust the bundled roots.
+// Reason: see `native_client`.
+#[cfg(target_os = "android")]
+#[allow(deprecated)]
+fn build_native() -> ReqwestClient {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let config = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .map(|b| b.with_root_certificates(roots).with_no_client_auth());
+    let built = config.ok().and_then(|cfg| {
+        reqwest::Client::builder()
+            .use_preconfigured_tls(cfg)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .ok()
+    });
+    built.map_or_else(ReqwestClient::default, ReqwestClient::from)
+}
+
 impl Transport {
     /// Wraps the shared reqwest transport. Pairs that are not valid HTTP headers are dropped.
     pub(crate) fn new(extra: &[(String, String)], rewrite: Rewrite) -> Self {
@@ -34,7 +91,7 @@ impl Transport {
             })
             .collect();
         Self {
-            inner: ReqwestClient::default(),
+            inner: client(),
             headers,
             rewrite,
         }
