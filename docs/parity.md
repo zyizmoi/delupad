@@ -22,7 +22,12 @@ Phases are from [BRIEF §8](BRIEF.md#8-roadmap). Last updated 4 Dec 2026.
 | Command palette (⌘K) | 1 | built | inherited | inherited | built | planned |
 | Themes (paper and ink, dark) | 1 | built | inherited | inherited | verified | planned |
 | Byte-identical saves | 1 | verified (tests) | verified (core tests) | verified (core tests) | built | planned |
-| Highlights | 2 | planned | planned | planned | planned | planned |
+| Highlights (own pear highlight and own note, Cmd/Ctrl+Shift+Y and K) | 2 | built | built | built | verified (mouse events, touch emulated by `?input=touch`) | planned |
+| Size classes and input mode (touch vs pointer, hardware-key switch) | 7 | built (tests) | built (tests) | built (tests) | verified | planned |
+| Touch selection: long press, 44 px handles, selection bar | 7 | built | built | built | verified (mouse events, not a real touch) | planned |
+| Keyboard accessory toolbar (48 px, full and reduced) | 7 | built | built | built | verified (on-screen keyboard height not tested) | planned |
+| Bottom sheet, swipe cards, glyph gutter, phone bottom bar (gallery and `?demo=mobile`) | 7 | built | built | built | verified (demo) | planned |
+| Installable web app (manifest, icons, safe areas, theme colour) | 7 | n/a | n/a | n/a | built (no service worker) | planned |
 | Margin notes | 2 | built | inherited | inherited | verified | planned |
 | Sidecar files (`.delu/`) | 2 | built | inherited | inherited | verified (persist in OPFS) | planned |
 | Re-anchoring | 2 | verified (core tests) | verified (core tests) | verified (core tests) | verified (core tests) | planned |
