@@ -202,6 +202,19 @@ fn edits_to_different_blocks_merge_without_a_conflict_and_both_devices_converge(
 }
 
 #[test]
+fn format_epochs_merge_to_the_larger_one_without_a_conflict_copy() {
+    let (_remote, a, b) = pair(&[("Plan.md", PLAN), (".delu/format.json", "{\"epoch\":1}\n")]);
+    a.write(".delu/format.json", "{\"epoch\":2}\n");
+    b.write(".delu/format.json", "{\"epoch\":1, \"x\":0}\n");
+    a.sync(10);
+    let report = b.sync(11);
+    assert!(!report.needs_attention(), "{report:?}");
+    assert_eq!(b.read(".delu/format.json"), "{\"epoch\":2}\n");
+    a.sync(12);
+    assert_eq!(a.read(".delu/format.json"), "{\"epoch\":2}\n");
+}
+
+#[test]
 fn the_same_text_edited_twice_keeps_both_in_a_callout_and_a_copy_named_for_the_other_device() {
     let (_remote, a, b) = pair(&[("Essays/Plan.md", PLAN)]);
     a.write(

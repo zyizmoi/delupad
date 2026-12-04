@@ -44,8 +44,24 @@ fn classify_by_path() {
         classify("vault/.delu/annotations/abc.jsonl"),
         MergeStrategy::JsonlUnion
     );
+    assert_eq!(classify(".delu/format.json"), MergeStrategy::EpochMax);
     assert_eq!(classify("assets/pic.png"), MergeStrategy::ConflictCopy);
     assert_eq!(classify(".delu/config.toml"), MergeStrategy::ConflictCopy);
+}
+
+#[test]
+fn format_files_keep_the_larger_epoch_both_ways() {
+    let (one, two) = (r#"{"epoch":1}"#, r#"{"epoch":2}"#);
+    let merged = delu_sync::merge_format_files(one, two).expect("merge");
+    assert_eq!(
+        merged,
+        delu_sync::merge_format_files(two, one).expect("merge")
+    );
+    assert_eq!(
+        delu_annot::parse_format(&merged).map(delu_annot::Epoch::get),
+        Ok(2)
+    );
+    assert!(delu_sync::merge_format_files("not json", one).is_err());
 }
 
 #[test]
