@@ -83,6 +83,9 @@ const TABLET: Rows = Rows {
     radius: 6.,
 };
 
+/// The quick rows, in the order of `shell.quick`.
+const QUICK: [&str; 3] = ["Today", "Inbox", "Pinned"];
+
 impl Workspace {
     /// The note rows of the tree, in the library's folder order: what both the phone screen and
     /// the tablet sidebar list under "Notes".
@@ -178,7 +181,20 @@ impl Workspace {
                     .child(n.to_string())
             }))
             .on_click(cx.listener(move |w, _: &gpui::ClickEvent, window, cx| {
-                if folder {
+                if key == "graph" {
+                    w.mobile.drawer = false;
+                    if open_id == "all-connections" {
+                        w.gx_show_connections(cx);
+                    } else {
+                        w.gx_open(crate::delu_graph::ui::Mode::Graph, cx);
+                    }
+                } else if key == "quick" {
+                    // Today, Inbox and Pinned open into their list of notes, as on the desktop
+                    if let Some(i) = QUICK.iter().position(|n| *n == open_id) {
+                        w.shell.quick[i] = !w.shell.quick[i];
+                    }
+                    cx.notify();
+                } else if folder {
                     if !w.expanded.remove(&open_id) {
                         w.expanded.insert(open_id.clone());
                     }
@@ -229,8 +245,42 @@ impl Workspace {
                 )
                 .into_any_element(),
             );
-            let _ = i;
+            if self.shell.quick[i] {
+                let items = self.shell_quick_items(i);
+                if items.is_empty() {
+                    q = q.child(
+                        div()
+                            .pl(px(m.lv2))
+                            .h(px(m.height * 0.7))
+                            .flex()
+                            .items_center()
+                            .text_size(px(m.font - 2.))
+                            .text_color(ink3)
+                            .child("Nothing here yet"),
+                    );
+                }
+                for (id, title) in items {
+                    let active = current.as_deref() == Some(id.as_str());
+                    q = q.child(self.touch_row(
+                        "doc", &id, title, None, None, None, true, active, false, m, cx,
+                    ));
+                }
+            }
         }
+        let graph_on = self.view == View::Graph;
+        q = q.child(self.touch_row(
+            "graph",
+            "graph",
+            "Graph".to_string(),
+            None,
+            Some(ic("dl-graph")),
+            None,
+            false,
+            graph_on,
+            false,
+            m,
+            cx,
+        ));
         let counts = self.shell_counts();
         let mut notes = div().flex_none().flex().flex_col().px(px(8.));
         let now_notes = self.reader.live().count();
@@ -293,6 +343,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ink3 = c(Token::Ink3);
+        let was_open = self.create_menu.is_some();
         let tops = self.store.shown_tops();
         let lib_name = tops
             .first()
@@ -401,9 +452,11 @@ impl Workspace {
                     .justify_center()
                     .cursor_pointer()
                     .child(icon("folder-plus", 20., c(Token::Ink)))
-                    .on_click(cx.listener(|w, _, window, cx| {
+                    .on_click(cx.listener(move |w, _, window, cx| {
+                        // A second press closes it (render-time state, as the outside press shuts it first).
                         w.set_create_menu(
-                            Some((None, gpui::point(px(0.), px(0.)), "dl-vault".into())),
+                            (!was_open)
+                                .then(|| (None, gpui::point(px(0.), px(0.)), "dl-vault".into())),
                             window,
                             cx,
                         )
@@ -434,10 +487,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .bg(c(Token::Paper2))
-            .children((super::pane_top() > 0.).then(|| {
-                use crate::ui::TitleBarExt;
-                div().h(px(super::pane_top())).flex_none().title_bar()
-            }))
+            .child(crate::design::chrome::titlebar_row())
             .child(head)
             .child(search)
             .child(
@@ -493,6 +543,24 @@ impl Workspace {
                 None,
                 false,
                 false,
+                false,
+                TABLET,
+                cx,
+            ));
+        }
+        if self.view == View::Doc
+            && let Some((n, _, p)) = self.gx_chip(cx)
+            && n + p > 0
+        {
+            linked_rows = linked_rows.child(self.touch_row(
+                "graph",
+                "all-connections",
+                "Show all connections".to_string(),
+                None,
+                Some(icon("dl-graph", 18., ink3).into_any_element()),
+                Some(n),
+                false,
+                self.gx.panel,
                 false,
                 TABLET,
                 cx,
@@ -632,7 +700,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .bg(c(Token::Paper2))
-            .pt(px(env.safe.top + super::pane_top()))
+            .pt(px(env.safe.top + crate::design::chrome::top_clear()))
             .border_r_1()
             .border_color(c(Token::Rule))
             .child(vault)
@@ -662,9 +730,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.mobile.drawer {
+        // the drawer stays alive for its exit: it slides back out and the scrim fades (design/motion.md, "Shell")
+        let pres = crate::design::motion::presence("drawer", 0, self.mobile.drawer, window);
+        if !pres.shown() {
             return None;
         }
+        let out = pres.leaving();
         let side = self.render_touch_sidebar(320., window, cx);
         Some(
             div()
@@ -685,7 +756,8 @@ impl Workspace {
                                 cx.notify()
                             })),
                     )
-                    .over(crate::design::motion::SHORT),
+                    .over(crate::design::motion::SHORT)
+                    .leave_if(out),
                 )
                 .child(
                     crate::design::motion::arrive(
@@ -699,7 +771,8 @@ impl Workspace {
                             .shadow(crate::design::shadow::popover())
                             .child(side),
                     )
-                    .travel(crate::design::motion::Travel::OwnWidthLeft),
+                    .travel(crate::design::motion::Travel::OwnWidthLeft)
+                    .leave_if(out),
                 )
                 .into_any_element(),
         )
@@ -728,7 +801,9 @@ impl Workspace {
             .flex_none()
             .flex()
             .items_center()
-            .pl(px(4. + super::bar_left()))
+            .pl(px(
+                4. + crate::design::chrome::bar_clear(super::metrics::beside())
+            ))
             .pr(px(4.))
             .text_size(px(15.5))
             .text_color(ink2)
@@ -761,6 +836,30 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .flex_none()
+                    .children(self.gx_chip(cx).map(|(n, t, _)| {
+                        div()
+                            .id("phone-conn")
+                            .h(px(36.))
+                            .px(px(12.))
+                            .mr(px(6.))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .rounded_full()
+                            .bg(if self.gx.panel {
+                                c(Token::Rule2)
+                            } else {
+                                c(Token::Paper3)
+                            })
+                            .font_weight(FontWeight(650.))
+                            .text_size(px(14.))
+                            .text_color(ink)
+                            .cursor_pointer()
+                            .child(icon("dl-graph", 18., ink))
+                            .child(n.to_string())
+                            .children((t > 0).then(|| crate::delu_graph::ui::atoms::kg_plum(22.)))
+                            .on_click(cx.listener(|w, _, _, cx| w.gx_toggle_panel(cx)))
+                    }))
                     .children(
                         (self.reader.path.is_some() && self.reader.bridge.is_some()).then(|| {
                             div()
@@ -776,7 +875,7 @@ impl Workspace {
                                 .text_size(px(14.))
                                 .text_color(ink)
                                 .cursor_pointer()
-                                .child(icon("glasses", 18., ink))
+                                .child(icon("delu-mark", 18., ink))
                                 .child(count.to_string())
                                 .on_click(cx.listener(|w, _, _, cx| w.reader_toggle_margin(cx)))
                         }),
@@ -805,7 +904,11 @@ impl Workspace {
     }
 
     /// The phone's dock: search, the notes pill, Check me.
-    pub(crate) fn phone_dock(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn phone_dock(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let safe = super::env(cx).safe.bottom;
         let ws = cx.entity().downgrade();
         let kinds: Vec<delu_annot::Kind> = {
@@ -821,7 +924,7 @@ impl Workspace {
         let count = self.reader.live().count();
         let reading = (self.reader.status == crate::delu_reader::state::Status::Reading)
             .then_some(self.reader.read_to.unwrap_or(1));
-        let (w1, w2, w3) = (ws.clone(), ws.clone(), ws);
+        let (w1, w2, w3, w4) = (ws.clone(), ws.clone(), ws.clone(), ws);
         let actions = BottomBarActions {
             search: Rc::new(move |window: &mut Window, cx: &mut App| {
                 let _ = &w1;
@@ -833,7 +936,19 @@ impl Workspace {
             check: Rc::new(move |_: &mut Window, cx: &mut App| {
                 let _ = w3.update(cx, |w, cx| w.reader_check_me(cx));
             }),
+            speak: Rc::new(move |window: &mut Window, cx: &mut App| {
+                let _ = w4.update(cx, |w, cx| w.voice_toggle(window, cx));
+            }),
+            listening: self.voice.listening(),
         };
-        phone_bottom_bar(count, &kinds, reading, safe, super::env(cx).size.0, actions)
+        phone_bottom_bar(
+            count,
+            &kinds,
+            reading,
+            safe,
+            super::env(cx).size.0,
+            self.shell.check_hop(window),
+            actions,
+        )
     }
 }

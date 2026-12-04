@@ -9,19 +9,29 @@
 //! | Tier | OpenCode Go model | Effort | Used for |
 //! |---|---|---|---|
 //! | [`ModelTier::Decision`] | `jev-1.14` (decision endpoint) | none, no tokens generated | "speak now?" gate, labels |
-//! | [`ModelTier::Heavy`] | `deepseek-v4.1-flash` | `xhigh` (sent as `max`, see [`wire_effort`]) | fallacy, steelman and contradiction critiques, Check me |
-//! | [`ModelTier::Light`] | `hy4-flash` | `high` | the paragraph critique, Argue back, relation checks |
+//! | [`ModelTier::Heavy`] | `deepseek-v4.1-flash` | `high` | Check me, the whole note on request |
+//! | [`ModelTier::Light`] | `deepseek-v4.1-flash` | `low` | the automatic paragraph critique, Argue back, relation checks |
+//!
+//! The light tier moved from `hy4-flash` at `high` to `deepseek-v4.1-flash` at `low` on 4 Dec
+//! 2026 (owner decision, from the eval numbers in `docs/plans/ai-quality-latency.md`): about twice
+//! as fast, half the cost, and fewer truncated replies. There is no automatic "deep" critique: the
+//! heavy tier runs only through Check me.
 
 use serde::{Deserialize, Serialize};
 
 use crate::client::{ProviderKind, Thinking};
+use crate::schema::Severity;
 
 /// The decision model on OpenCode Go (Jev, "System One").
 pub const GO_DECISION_MODEL: &str = "jev-1.14";
 /// The heavy-thinking model on OpenCode Go.
 pub const GO_HEAVY_MODEL: &str = "deepseek-v4.1-flash";
-/// The light-to-medium model on OpenCode Go.
-pub const GO_LIGHT_MODEL: &str = "hy4-flash";
+/// The light model on OpenCode Go (the same model as the heavy tier, at a lower effort, so the two
+/// share one cache prefix family).
+pub const GO_LIGHT_MODEL: &str = GO_HEAVY_MODEL;
+/// The model the light tier used before 4 Dec 2026. Still priced and still known to
+/// [`wire_effort`], so old cassettes and a settings override keep working.
+pub const GO_HY4_MODEL: &str = "hy4-flash";
 
 /// How much model a job gets.
 ///
@@ -54,10 +64,8 @@ pub enum ModelTier {
 pub enum AiTask {
     /// "Should the reader speak about this paragraph, and about what?" (the gate).
     Gate,
-    /// The automatic critique of a paragraph: counterpoint, assumption, evidence gap, question.
+    /// The automatic critique of a paragraph (never steelman, never a "deep" tier).
     Critique,
-    /// The automatic critique when the gate asked for the strong tier: fallacy, steelman, contradiction.
-    CritiqueDeep,
     /// "Check me": the whole note on request.
     CheckMe,
     /// "Argue back": one short reply to the author's answer on a card.
@@ -66,26 +74,36 @@ pub enum AiTask {
     RelationCheck,
     /// A short label or a classification (a yes/no or one choice, never prose).
     Label,
+    /// Voice capture: which note a voice note belongs to (a choice among the app's options).
+    Route,
+    /// Voice capture: which spot in the chosen note (a choice among the app's options).
+    Place,
+    /// Voice capture: a proposed title for a new note, made of the user's own words.
+    Title,
 }
 
 impl AiTask {
     /// Every task, in the order of the table in the docs.
-    pub const ALL: [AiTask; 7] = [
+    pub const ALL: [AiTask; 9] = [
         Self::Gate,
         Self::Critique,
-        Self::CritiqueDeep,
         Self::CheckMe,
         Self::ArgueBack,
         Self::RelationCheck,
         Self::Label,
+        Self::Route,
+        Self::Place,
+        Self::Title,
     ];
 
     /// The tier this task runs on unless the user overrides it.
     pub fn default_tier(self) -> ModelTier {
         match self {
-            Self::Gate | Self::Label => ModelTier::Decision,
-            Self::Critique | Self::ArgueBack | Self::RelationCheck => ModelTier::Light,
-            Self::CritiqueDeep | Self::CheckMe => ModelTier::Heavy,
+            Self::Gate | Self::Label | Self::Route | Self::Place => ModelTier::Decision,
+            Self::Critique | Self::ArgueBack | Self::RelationCheck | Self::Title => {
+                ModelTier::Light
+            }
+            Self::CheckMe => ModelTier::Heavy,
         }
     }
 }
@@ -124,6 +142,9 @@ impl TierSettings {
     }
 }
 
+/// The severity cut-off of the light tier's model on automatic runs: the one number to change.
+const LIGHT_MIN_SEVERITY: Severity = Severity::Minor;
+
 /// A model and the effort to ask of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TierModel {
@@ -131,6 +152,10 @@ pub struct TierModel {
     pub model: &'static str,
     /// The reasoning effort.
     pub thinking: Thinking,
+    /// The lowest severity shown from an automatic run on this model ([`Severity::Minor`] shows
+    /// everything). Models rate severity differently, so the cut-off is per model: changing it is
+    /// a one-line edit of the tier's entry in [`ProviderKind::tier_model`]. Check me ignores it.
+    pub min_severity_auto: Severity,
 }
 
 impl ProviderKind {
@@ -140,9 +165,9 @@ impl ProviderKind {
     /// ```
     /// use delu_ai::{ModelTier, ProviderKind, Thinking};
     /// let heavy = ProviderKind::OpenCodeGo.tier_model(ModelTier::Heavy).unwrap();
-    /// assert_eq!((heavy.model, heavy.thinking), ("deepseek-v4.1-flash", Thinking::XHigh));
+    /// assert_eq!((heavy.model, heavy.thinking), ("deepseek-v4.1-flash", Thinking::High));
     /// let light = ProviderKind::OpenCodeGo.tier_model(ModelTier::Light).unwrap();
-    /// assert_eq!((light.model, light.thinking), ("hy4-flash", Thinking::High));
+    /// assert_eq!((light.model, light.thinking), ("deepseek-v4.1-flash", Thinking::Low));
     /// assert!(ProviderKind::Anthropic.tier_model(ModelTier::Heavy).is_none());
     /// ```
     pub fn tier_model(&self, tier: ModelTier) -> Option<TierModel> {
@@ -153,16 +178,44 @@ impl ProviderKind {
             ModelTier::Decision => TierModel {
                 model: GO_DECISION_MODEL,
                 thinking: Thinking::Off,
+                min_severity_auto: Severity::Minor,
             },
             ModelTier::Heavy => TierModel {
                 model: GO_HEAVY_MODEL,
-                thinking: Thinking::XHigh,
+                thinking: Thinking::High,
+                min_severity_auto: Severity::Minor,
             },
             ModelTier::Light => TierModel {
                 model: GO_LIGHT_MODEL,
-                thinking: Thinking::High,
+                thinking: Thinking::Low,
+                min_severity_auto: LIGHT_MIN_SEVERITY,
             },
         })
+    }
+}
+
+impl ProviderKind {
+    /// Like [`ProviderKind::tier_model`], but honouring the model the user picked in Settings.
+    /// The only choice that matters today is the light tier on OpenCode Go: `hy4-flash` (at `high`,
+    /// as before 4 Dec 2026) instead of the default `deepseek-v4.1-flash`. The decision and heavy
+    /// tiers never move, and every other provider has no tier map.
+    ///
+    /// ```
+    /// use delu_ai::{ModelTier, ProviderKind, Thinking};
+    /// let k = ProviderKind::OpenCodeGo;
+    /// let light = k.tier_model_for(ModelTier::Light, "hy4-flash").unwrap();
+    /// assert_eq!((light.model, light.thinking), ("hy4-flash", Thinking::High));
+    /// let heavy = k.tier_model_for(ModelTier::Heavy, "hy4-flash").unwrap();
+    /// assert_eq!(heavy.model, "deepseek-v4.1-flash");
+    /// assert_eq!(k.tier_model_for(ModelTier::Light, "").unwrap().model, "deepseek-v4.1-flash");
+    /// ```
+    pub fn tier_model_for(&self, tier: ModelTier, chosen: &str) -> Option<TierModel> {
+        let mut m = self.tier_model(tier)?;
+        if tier == ModelTier::Light && chosen == GO_HY4_MODEL {
+            m.model = GO_HY4_MODEL;
+            m.thinking = Thinking::High;
+        }
+        Some(m)
     }
 }
 
@@ -178,7 +231,7 @@ pub fn thinking_headroom(t: Thinking) -> u32 {
     match t {
         Thinking::Off => 0,
         Thinking::Low | Thinking::Medium => 1_024,
-        Thinking::High => 4_096,
+        Thinking::High => 6_144,
         _ => 8_192,
     }
 }
@@ -211,7 +264,7 @@ pub fn wire_effort(model: &str, thinking: Thinking) -> Option<&'static str> {
     }
     let listed: &[&str] = match model {
         GO_HEAVY_MODEL => &["low", "high", "max"],
-        GO_LIGHT_MODEL => &["none", "high"],
+        GO_HY4_MODEL => &["none", "high"],
         _ => return ladder.iter().find(|(t, _)| *t == thinking).map(|(_, n)| *n),
     };
     let wanted = ladder.iter().position(|(t, _)| *t == thinking)?;
@@ -268,5 +321,38 @@ mod tests {
         );
         assert_eq!(wire_effort("hy4-flash", Thinking::XHigh), Some("high"));
         assert_eq!(wire_effort("hy4-flash", Thinking::Medium), Some("none"));
+    }
+
+    #[test]
+    fn the_light_tier_is_deepseek_low_and_there_is_no_deep_automatic_task() {
+        let light = ProviderKind::OpenCodeGo
+            .tier_model(ModelTier::Light)
+            .unwrap();
+        assert_eq!(
+            (light.model, light.thinking),
+            (GO_LIGHT_MODEL, Thinking::Low)
+        );
+        assert_eq!(AiTask::Critique.default_tier(), ModelTier::Light);
+        assert_eq!(AiTask::ALL.len(), 9);
+        assert_eq!(wire_effort(light.model, light.thinking), Some("low"));
+    }
+
+    #[test]
+    fn every_model_has_a_severity_cutoff_and_check_me_shows_everything() {
+        for tier in [ModelTier::Decision, ModelTier::Light, ModelTier::Heavy] {
+            let m = ProviderKind::OpenCodeGo.tier_model(tier).unwrap();
+            assert!(m.min_severity_auto <= Severity::Major);
+        }
+        let heavy = ProviderKind::OpenCodeGo
+            .tier_model(ModelTier::Heavy)
+            .unwrap();
+        assert_eq!(heavy.min_severity_auto, Severity::Minor);
+    }
+
+    #[test]
+    fn thinking_headroom_leaves_room_for_the_answer() {
+        assert_eq!(thinking_headroom(Thinking::Low), 1_024);
+        assert_eq!(thinking_headroom(Thinking::High), 6_144);
+        assert_eq!(thinking_headroom(Thinking::XHigh), 8_192);
     }
 }

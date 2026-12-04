@@ -115,6 +115,67 @@ fn bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
     at(y1, y2, (lo + hi) / 2.)
 }
 
+/// The dev clock: tests and the quick web builds (`dev-seed`, `devtools`) can freeze every
+/// animation at one elapsed time, so a screenshot lands on an exact frame (design/motion.md, "How
+/// to check"). Zed's pattern is a test clock that only the test advances (`TestClock` in
+/// `vendor/zed/crates/scheduler/src/clock.rs`, `advance_clock` in `gpui/src/executor.rs`); the
+/// app reads `web_time::Instant`, not the executor's clock, so the same switch lives here, behind
+/// `since`. Release builds have no switch: `since` is `start.elapsed()`.
+#[cfg(any(test, feature = "dev-seed", feature = "devtools"))]
+mod dev_clock {
+    use std::{cell::Cell, time::Duration};
+    use web_time::Instant;
+    thread_local! {
+        /// The age everything that began after the first freeze is pinned at, and when that was.
+        static FROZEN: Cell<Option<(Duration, Instant)>> = const { Cell::new(None) };
+    }
+    pub(super) fn frozen() -> Option<(Duration, Instant)> {
+        FROZEN.get()
+    }
+    pub(super) fn set(age: Option<Duration>) {
+        FROZEN.set(age.map(|a| (a, FROZEN.get().map_or_else(Instant::now, |(_, at)| at))));
+    }
+}
+
+/// How long ago `start` is on the animation clock: the real time, or the frozen age under
+/// [`freeze`] (dev builds and tests) for what began after the freeze; what was already on screen
+/// keeps its real age, so it stays settled. Every animation reads its age here.
+pub fn since(start: Instant) -> Duration {
+    #[cfg(any(test, feature = "dev-seed", feature = "devtools"))]
+    if let Some((age, since_when)) = dev_clock::frozen()
+        && start >= since_when
+    {
+        return age;
+    }
+    start.elapsed()
+}
+
+/// The animation clock's now: a start for something that begins on this frame.
+pub fn now() -> Instant {
+    Instant::now()
+}
+
+/// Dev builds and tests: freezes every animation at `at` since it began (None: back to real time).
+/// Only what begins after the first freeze is pinned: a surface that was already settled stays so. Not in
+/// release builds.
+#[cfg(any(test, feature = "dev-seed", feature = "devtools"))]
+pub fn freeze(at: Option<Duration>) {
+    dev_clock::set(at);
+}
+
+/// Dev builds: the clock is frozen, so animations keep asking for frames (the page can change the
+/// frozen time at any moment and must repaint). False in release builds.
+pub fn frozen() -> bool {
+    #[cfg(any(test, feature = "dev-seed", feature = "devtools"))]
+    {
+        dev_clock::frozen().is_some()
+    }
+    #[cfg(not(any(test, feature = "dev-seed", feature = "devtools")))]
+    {
+        false
+    }
+}
+
 /// How much motion plays (design/motion.md, "Levels").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
@@ -230,7 +291,13 @@ pub struct Frame {
 /// The frame of `spec` at `elapsed` since it first drew, at the given level. Pure, so the rule
 /// "every arrival ends" is a test.
 pub fn frame(spec: Spec, elapsed: Duration, level: Level) -> Frame {
-    let Some(run) = elapsed.checked_sub(spec.delay) else {
+    // Reduced: no stagger, everything fades together
+    let delay = if level == Level::Full {
+        spec.delay
+    } else {
+        Duration::ZERO
+    };
+    let Some(run) = elapsed.checked_sub(delay) else {
         return Frame {
             opacity: spec.seen,
             left: if level == Level::Full { 1. } else { 0. },
@@ -269,6 +336,126 @@ pub fn frame(spec: Spec, elapsed: Duration, level: Level) -> Frame {
     }
 }
 
+/// The frame of a surface leaving, `progress` of the way: the arrival backwards, on `ease_in`.
+fn leave_frame(spec: Spec, progress: f32, level: Level) -> Frame {
+    let e = ease_in(progress);
+    Frame {
+        opacity: 1. - e,
+        left: if level == Level::Full && spec.travel != Travel::None {
+            e
+        } else {
+            0.
+        },
+        moving: progress < 1.,
+    }
+}
+
+/// Where a surface that can leave stands (see [`presence`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Presence {
+    /// Open: draw it as usual.
+    Open,
+    /// Its state says closed but it is still on its way out, this far along (0 to 1): keep drawing
+    /// it, pass the progress to [`Arrive::leave`].
+    Leaving(f32),
+    /// Gone: draw nothing.
+    Closed,
+}
+
+impl Presence {
+    /// Draw it (open or leaving).
+    pub fn shown(self) -> bool {
+        self != Self::Closed
+    }
+    /// How far along its exit is, if it is leaving.
+    pub fn leaving(self) -> Option<f32> {
+        match self {
+            Self::Leaving(p) => Some(p),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Slot {
+    Open,
+    Leaving(Instant),
+}
+
+/// One step of a surface's presence: what it is now, given what it was and whether its state says open.
+fn step(
+    slot: &mut Option<Slot>,
+    open: bool,
+    age: impl FnOnce(Instant) -> Duration,
+    now: Instant,
+) -> Presence {
+    if open {
+        *slot = Some(Slot::Open);
+        return Presence::Open;
+    }
+    match *slot {
+        None => Presence::Closed,
+        Some(Slot::Open) => {
+            *slot = Some(Slot::Leaving(now));
+            Presence::Leaving(0.)
+        }
+        Some(Slot::Leaving(at)) => {
+            let t = age(at).as_secs_f32() / EXIT.as_secs_f32();
+            if t >= 1. {
+                *slot = None;
+                Presence::Closed
+            } else {
+                Presence::Leaving(t)
+            }
+        }
+    }
+}
+
+thread_local! {
+    /// Surfaces that were open on their last frame (or are leaving). Bounded by [`MAX_SLOTS`].
+    static SLOTS: std::cell::RefCell<std::collections::HashMap<(&'static str, u64), Slot>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+/// More surfaces than this cannot be open at once; the table is cleared past it so it never grows.
+const MAX_SLOTS: usize = 64;
+
+/// Keeps a surface alive for its exit. GPUI drops an element the frame its state says it is gone, so
+/// the owner asks here each frame it renders, with its state (`open`) and a key (`kind`, plus a number
+/// for one of many). It gets `Open`, then `Leaving(p)` for [`EXIT`] after the state flips (draw it
+/// still and pass `p` to [`Arrive::leave`]), then `Closed`. The window asks for frames while it leaves.
+/// Nothing is stored for a surface that is closed.
+pub fn presence(kind: &'static str, n: u64, open: bool, window: &Window) -> Presence {
+    let p = SLOTS.with_borrow_mut(|m| {
+        if m.len() >= MAX_SLOTS {
+            m.clear();
+        }
+        let mut slot = m.get(&(kind, n)).copied();
+        let now = Instant::now();
+        let p = step(&mut slot, open, since, now);
+        match slot {
+            Some(s) => m.insert((kind, n), s),
+            None => m.remove(&(kind, n)),
+        };
+        p
+    });
+    if matches!(p, Presence::Leaving(_))
+        || frozen() && SLOTS.with_borrow(|m| m.contains_key(&(kind, n)))
+    {
+        window.request_animation_frame();
+    }
+    p
+}
+
+/// The release spring: how far from rest a thing let go at `from` px is, `elapsed` after the finger
+/// lifted ([`spring_soft`] over [`MEDIUM`]). None once it is at rest. At the Reduced level it is at
+/// rest at once: the thing still follows a finger, but it does not spring.
+pub fn release(from: f32, elapsed: Duration) -> Option<f32> {
+    if elapsed >= MEDIUM || from == 0. || !full() {
+        return None;
+    }
+    Some(from * (1. - spring_soft(elapsed.as_secs_f32() / MEDIUM.as_secs_f32())))
+}
+
 /// Wraps a surface so that it arrives: it fades in and, at the Full level, travels into place.
 /// The animation runs once, from the first frame the element (by its id) is drawn, and starts
 /// again only after a frame without it. The child is laid out at its final place from the first
@@ -279,6 +466,8 @@ pub struct Arrive {
     child: Option<AnyElement>,
     spec: Spec,
     now: Frame,
+    /// Set by [`Arrive::leave`]: the surface is on its way out, this far along (0 to 1).
+    leaving: Option<f32>,
 }
 
 /// `child` arriving with a fade over [`MEDIUM`]; add travel with [`Arrive::from`].
@@ -298,10 +487,24 @@ pub fn arrive(id: impl Into<ElementId>, child: impl IntoElement) -> Arrive {
             left: 0.,
             moving: false,
         },
+        leaving: None,
     }
 }
 
 impl Arrive {
+    /// [`Arrive::leave`] when `progress` is Some (the value from [`Presence::leaving`]).
+    pub fn leave_if(self, progress: Option<f32>) -> Self {
+        match progress {
+            Some(p) => self.leave(p),
+            None => self,
+        }
+    }
+    /// The surface is leaving, `progress` of the way (0 to 1, from [`presence`]): it fades out on
+    /// `ease_in` and, at the Full level, travels back to where it came from. Hit areas stay where they are.
+    pub fn leave(mut self, progress: f32) -> Self {
+        self.leaving = Some(progress.clamp(0., 1.));
+        self
+    }
     /// Travels from (dx, dy) px away.
     pub fn from(mut self, dx: f32, dy: f32) -> Self {
         self.spec.travel = Travel::By(dx, dy);
@@ -361,13 +564,15 @@ impl Element for Arrive {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let spec = self.spec;
-        if let Some(gid) = global_id {
+        if let Some(p) = self.leaving {
+            self.now = leave_frame(spec, p, level());
+        } else if let Some(gid) = global_id {
             self.now = window.with_element_state(gid, |start: Option<Instant>, _| {
                 let start = start.unwrap_or_else(Instant::now);
-                (frame(spec, start.elapsed(), level()), start)
+                (frame(spec, since(start), level()), start)
             });
         }
-        if self.now.moving {
+        if self.now.moving || frozen() {
             window.request_animation_frame();
         }
         match self.child.take() {
@@ -442,7 +647,7 @@ fn veil_opacity(elapsed: Duration) -> Option<f32> {
 pub fn veil(window: &mut Window) -> Option<gpui::Div> {
     use gpui::Styled;
     let (color, at) = VEIL.get()?;
-    let Some(opacity) = veil_opacity(at.elapsed()) else {
+    let Some(opacity) = veil_opacity(since(at)) else {
         VEIL.set(None);
         return None;
     };
@@ -610,6 +815,95 @@ mod tests {
         let waiting = frame(s, Duration::from_millis(60), Level::Full);
         assert_eq!((waiting.opacity, waiting.moving), (0., true));
         assert!(!frame(s, STAGGER * 3 + SHORT, Level::Full).moving);
+    }
+
+    #[test]
+    fn a_surface_stays_alive_for_its_exit_then_is_gone() {
+        let t0 = Instant::now();
+        let go = |slot: &mut Option<Slot>, open, now: Instant| {
+            step(slot, open, |at| now.saturating_duration_since(at), now)
+        };
+        let mut slot = None;
+        assert_eq!(go(&mut slot, false, t0), Presence::Closed);
+        assert_eq!(go(&mut slot, true, t0), Presence::Open);
+        // the state flips: it starts leaving on this frame
+        assert_eq!(go(&mut slot, false, t0), Presence::Leaving(0.));
+        assert!(matches!(
+            go(&mut slot, false, t0 + EXIT / 2),
+            Presence::Leaving(p) if (p - 0.5).abs() < 1e-3
+        ));
+        assert_eq!(go(&mut slot, false, t0 + EXIT), Presence::Closed);
+        // and nothing is kept for it
+        assert!(slot.is_none());
+        // opened again while leaving: it is simply open
+        assert_eq!(go(&mut slot, true, t0), Presence::Open);
+        go(&mut slot, false, t0);
+        assert_eq!(go(&mut slot, true, t0 + EXIT / 4), Presence::Open);
+    }
+
+    #[test]
+    fn leaving_fades_out_travels_back_and_ends() {
+        let s = spec(Travel::OwnHeight, Curve::Out, MEDIUM, Duration::ZERO);
+        let start = leave_frame(s, 0., Level::Full);
+        assert_eq!((start.opacity, start.left), (1., 0.));
+        let end = leave_frame(s, 1., Level::Full);
+        assert_eq!((end.opacity, end.left, end.moving), (0., 1., false));
+        // reduced: the fade alone
+        assert_eq!(leave_frame(s, 0.7, Level::Reduced).left, 0.);
+        // slow first, like every exit
+        assert!(leave_frame(s, 0.2, Level::Full).opacity > 0.9);
+    }
+
+    #[test]
+    fn a_release_springs_back_from_where_the_finger_left_and_rests() {
+        // (the level is Full in tests)
+        assert_eq!(release(80., Duration::ZERO), Some(80.));
+        let mid = release(80., Duration::from_millis(60)).unwrap_or(0.);
+        assert!(mid < 40. && mid > -10., "{mid}");
+        assert_eq!(release(80., MEDIUM), None);
+        assert_eq!(release(0., Duration::ZERO), None);
+    }
+
+    /// The mockup's own curves (design/mockup-motion.html: `cubic-bezier` and `spring(z)`), sampled at
+    /// 10, 25, 50, 75 and 90 % with the same formulas in JS. The app must draw the curves the design shows.
+    #[test]
+    fn the_curves_match_the_mockup_at_five_points() {
+        const AT: [f32; 5] = [0.1, 0.25, 0.5, 0.75, 0.9];
+        let golden: [(fn(f32) -> f32, [f32; 5]); 6] = [
+            (ease_out, [0.4944, 0.8256, 0.9718, 0.9977, 0.9999]),
+            (ease_in, [0.0001, 0.0023, 0.0282, 0.1744, 0.5056]),
+            (ease_move, [0.0089, 0.0708, 0.5000, 0.9292, 0.9911]),
+            (spring_soft, [0.2226, 0.6978, 0.9931, 1.0087, 1.0034]),
+            (spring_pop, [0.3968, 1.0191, 1.0272, 0.9929, 0.9995]),
+            (spring_hop, [0.7286, 1.1941, 0.9741, 1.0015, 0.9980]),
+        ];
+        for (f, want) in golden {
+            for (t, w) in AT.iter().zip(want) {
+                assert!((f(*t) - w).abs() < 0.004, "{t}: {} vs {w}", f(*t));
+            }
+        }
+    }
+
+    #[test]
+    fn a_frozen_clock_pins_every_age_and_thaws() {
+        let before = Instant::now();
+        freeze(Some(Duration::from_millis(80)));
+        // began after the freeze
+        let start = Instant::now();
+        assert!(frozen());
+        assert_eq!(since(start), Duration::from_millis(80));
+        // already on screen: keeps its real age
+        assert!(since(before) < Duration::from_millis(80));
+        // a later freeze keeps the same start line
+        freeze(Some(Duration::from_millis(120)));
+        assert_eq!(since(start), Duration::from_millis(120));
+        // an animation frozen mid-way is at its mid-way frame
+        let s = spec(Travel::By(0., 8.), Curve::Out, MEDIUM, Duration::ZERO);
+        let f = frame(s, since(start), Level::Full);
+        assert!(f.moving && f.opacity > 0. && f.opacity < 1.);
+        freeze(None);
+        assert!(!frozen());
+        assert!(since(start) < Duration::from_millis(80));
     }
 
     #[test]

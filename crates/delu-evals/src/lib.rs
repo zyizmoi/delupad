@@ -39,14 +39,21 @@
 // Reason: tests favour readable asserts over pedantic style.
 #![cfg_attr(test, allow(clippy::float_cmp, clippy::assert_is_empty))]
 
+mod app;
 mod cassette;
 mod dataset;
 mod graph;
 mod matching;
+mod notes;
 mod report;
 mod runner;
 mod score;
+mod voice;
 
+pub use app::{
+    AppPolicy, JEV_CASSETTE_VERSION, JevCassette, JevRecorder, JevReplay, JevSignals, SignalSource,
+    http_key,
+};
 pub use cassette::{
     CASSETTE_VERSION, Cassette, CassetteError, Recorder, Replay, find_secret_marker, request_key,
 };
@@ -57,6 +64,14 @@ pub use graph::{
     CassetteRow, Gold, GraphEvalError, GraphEvalInput, GraphReport, Metric, Rule, api_violations,
     parse_cassette, parse_gold, run_graph,
 };
-pub use report::{DatasetInfo, Headline, KindRow, Report, UsageTotals};
-pub use runner::{Budget, Run, RunConfig, run, run_budgeted};
-pub use score::{CaseScore, KindCounts, score_case};
+pub use notes::{NotesRun, group_notes, run_notes};
+pub use report::{
+    AppSection, CallStats, DatasetInfo, GatePass, GateStats, Headline, KindRow, Report, Spread,
+    UsageTotals, VerdictRow,
+};
+pub use runner::{Budget, Run, RunConfig, run, run_budgeted, run_with, run_with_related};
+pub use score::{AnnotationVerdict, CaseScore, KindCounts, Outcome, score_case};
+pub use voice::{
+    PlacementReport, RoutingReport, VoiceEvalError, VoiceEvalInput, VoiceReport, library_notes,
+    run_voice, spoken,
+};

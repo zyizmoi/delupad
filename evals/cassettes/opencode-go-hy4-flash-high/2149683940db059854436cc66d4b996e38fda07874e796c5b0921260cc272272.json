@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "2149683940db059854436cc66d4b996e38fda07874e796c5b0921260cc272272",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-29\",\"body\":\"Premise: each player is excellent; conclusion: the team is excellent. The gap is treating excellence of parts as excellence of the whole, when coordination or fit could change team performance.\",\"confidence\":\"high\",\"fallacy_name\":\"composition_division\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Every player on the team is excellent, so the team must be excellent.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Parts-to-whole leap\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1136,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 2009,
+    "reasoning": 1888,
+    "reported_cost": null
+  }
+}

@@ -156,6 +156,7 @@ mod tree;
 mod tree_writes;
 mod ui;
 mod update;
+mod voice;
 #[cfg(target_family = "wasm")]
 mod web;
 
@@ -232,7 +233,7 @@ pub(crate) fn main_window_options(
         titlebar: Some(TitlebarOptions {
             title: Some("Delu Pad".into()),
             appears_transparent: cfg!(any(target_os = "macos", target_os = "windows")),
-            traffic_light_position: Some(crate::focus::lights_at()),
+            traffic_light_position: Some(crate::design::chrome::lights_at()),
         }),
         window_min_size: Some(size(px(app::DOC_MIN_W), px(480.))),
         // AppKit does not drag from the transparent title bar: the app marks its

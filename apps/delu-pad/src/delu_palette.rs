@@ -31,6 +31,16 @@ pub(crate) enum Act {
     NewNote,
     /// Link the selected text.
     Link,
+    /// The Graph of the whole library.
+    Graph,
+    /// The Connections of the open note.
+    Connections,
+    /// The Graph's Tensions view.
+    Tensions,
+    /// The Graph's Proposed relations view.
+    Proposed,
+    /// Start a voice note.
+    Speak,
 }
 
 /// One command row.
@@ -45,18 +55,25 @@ pub(crate) struct Cmd {
 }
 
 /// The commands, in the order of the palette.
-pub(crate) const COMMANDS: [Cmd; 8] = [
+pub(crate) const COMMANDS: [Cmd; 13] = [
     Cmd {
         title: "Check me",
         sub: Some("Ask Delu to read now"),
-        icon: "glasses",
+        icon: "delu-mark",
         keys: &["\u{2318}", "\u{21b5}"],
         act: Act::CheckMe,
     },
     Cmd {
+        title: "Speak a note",
+        sub: Some("voice, filed for you"),
+        icon: "dl-mic",
+        keys: &["\u{2318}", "\u{21e7}", "M"],
+        act: Act::Speak,
+    },
+    Cmd {
         title: "Check from cursor to end",
         sub: None,
-        icon: "glasses",
+        icon: "delu-mark",
         keys: &[],
         act: Act::CheckMe,
     },
@@ -80,6 +97,34 @@ pub(crate) const COMMANDS: [Cmd; 8] = [
         icon: "sidebar",
         keys: &["\u{2318}", "\\"],
         act: Act::Sidebar,
+    },
+    Cmd {
+        title: "Open graph",
+        sub: Some("whole library"),
+        icon: "dl-graph",
+        keys: &["\u{2318}", "\u{21e7}", "G"],
+        act: Act::Graph,
+    },
+    Cmd {
+        title: "Connections of this note",
+        sub: None,
+        icon: "dl-graph",
+        keys: &["\u{2318}", "\u{21e7}", "C"],
+        act: Act::Connections,
+    },
+    Cmd {
+        title: "Tensions",
+        sub: Some("passages that pull against each other"),
+        icon: "dl-graph",
+        keys: &[],
+        act: Act::Tensions,
+    },
+    Cmd {
+        title: "Proposed relations",
+        sub: Some("to confirm"),
+        icon: "dl-graph",
+        keys: &[],
+        act: Act::Proposed,
     },
     Cmd {
         title: "Open settings",
@@ -426,6 +471,11 @@ impl Workspace {
                     Act::Settings => window.dispatch_action(Box::new(crate::app::OpenSettings), cx),
                     Act::NewNote => window.dispatch_action(Box::new(crate::app::NewDoc), cx),
                     Act::Link => window.dispatch_action(Box::new(crate::editor::keymap::Link), cx),
+                    Act::Graph => self.gx_open(crate::delu_graph::ui::Mode::Graph, cx),
+                    Act::Tensions => self.gx_open(crate::delu_graph::ui::Mode::Tensions, cx),
+                    Act::Proposed => self.gx_open(crate::delu_graph::ui::Mode::Proposed, cx),
+                    Act::Connections => self.gx_show_connections(cx),
+                    Act::Speak => window.dispatch_action(Box::new(crate::voice::Speak), cx),
                 }
             }
             None => {}
@@ -437,9 +487,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.search_open {
+        // closing keeps the palette and its scrim for their exit (design/motion.md, "Palette and search")
+        let pres = crate::design::motion::presence("palette", 0, self.search_open, window);
+        if !pres.shown() {
             return None;
         }
+        let leaving = pres.leaving();
         let raw = self.search.read(cx).text.trim().to_owned();
         let q = if raw.starts_with('#') {
             String::new()
@@ -536,8 +589,19 @@ impl Workspace {
                 list = list.child(section(if is_cmd { "Commands" } else { "Notes" }));
                 group = Some(is_cmd);
             }
-            list =
-                list.child(self.palette_row(ix, *row, sel == Some(ix), &q, now, &pm, window, cx));
+            // first results arrive staggered, once per opening: the rows keep their ids while the user types
+            // (design/motion.md, "Palette and search")
+            let row = self.palette_row(ix, *row, sel == Some(ix), &q, now, &pm, window, cx);
+            list = list.child(
+                crate::design::motion::arrive(("pal-row", ix), row)
+                    .from(0., crate::design::motion::SHIFT_S)
+                    .over(crate::design::motion::SHORT)
+                    .after(
+                        crate::design::motion::STAGGER
+                            * ix.min(crate::design::motion::STAGGER_STEPS) as u32
+                            + std::time::Duration::from_millis(40),
+                    ),
+            );
         }
         if group.is_some() {
             list = list.child(div().flex_none().h(px(8.)));
@@ -634,11 +698,14 @@ impl Workspace {
         // the panel drops 8 px into place (on a phone the full screen rises 16) while the scrim fades in;
         // the input has the focus from the first frame (design/motion.md, "Palette and search")
         let palette = if pm.compact() {
-            motion::arrive("palette-arrive", palette).from(0., motion::SHIFT_L)
+            motion::arrive("palette-arrive", palette)
+                .from(0., motion::SHIFT_L)
+                .leave_if(leaving)
         } else {
             motion::arrive("palette-arrive", palette)
                 .from(0., -motion::SHIFT_M)
                 .over(motion::SHORT)
+                .leave_if(leaving)
         };
         Some(
             deferred(
@@ -664,7 +731,8 @@ impl Workspace {
                         .child(palette)
                         .children(chips),
                 )
-                .over(motion::SHORT),
+                .over(motion::SHORT)
+                .leave_if(leaving),
             )
             .with_priority(3)
             .into_any_element(),
@@ -978,6 +1046,27 @@ mod tests {
                 "Turn block into to-do"
             ]
         );
+    }
+
+    #[test]
+    fn speak_a_note_is_in_the_palette_with_its_key() {
+        let found = matching_commands("speak");
+        assert!(found.iter().any(|&i| COMMANDS[i].title == "Speak a note"
+            && COMMANDS[i].keys == ["\u{2318}", "\u{21e7}", "M"]));
+    }
+
+    #[test]
+    fn the_graph_commands_are_in_the_palette() {
+        let found = |q: &str| -> Vec<&str> {
+            matching_commands(q)
+                .into_iter()
+                .map(|i| COMMANDS[i].title)
+                .collect()
+        };
+        assert_eq!(found("graph"), ["Open graph"]);
+        assert_eq!(found("connections"), ["Connections of this note"]);
+        assert_eq!(found("tension"), ["Tensions"]);
+        assert_eq!(found("proposed"), ["Proposed relations"]);
     }
 
     #[test]

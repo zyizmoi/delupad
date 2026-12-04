@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "be33553cfe56bcfcacf1bec32c4fc2a2469228edeffe3c277dfe80c185e50f0e",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-07\",\"body\":\"Premise: one truck is allowed; conclusion: fifty trucks and downtown collapse. The quote assumes the first approval mechanically triggers the extreme chain without showing permits, demand, or limits that could stop it.\",\"confidence\":\"high\",\"fallacy_name\":\"slippery_slope\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"If the city allows one food truck on this street, soon there will be fifty. Then the sidewalks will clog, restaurants will close, and the whole downtown will empty out.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Unshown slide to fifty\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1157,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1798,
+    "reasoning": 1651,
+    "reported_cost": null
+  }
+}

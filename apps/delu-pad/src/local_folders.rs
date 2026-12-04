@@ -602,7 +602,9 @@ impl Workspace {
     }
 
     /// The main area with no top-level folder open (2.8), centred: what to do first.
-    pub(crate) fn empty_main(&self, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn empty_main(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        // Delu says hello once, on the frame this page first draws (design/motion.md, "Onboarding")
+        crate::delu_face::hello();
         div()
             .flex_1()
             .flex()
@@ -610,24 +612,41 @@ impl Workspace {
             .items_center()
             .justify_center()
             .pb(px(64.))
-            .child(img(crate::trash::illus_for("illus/empty-list.svg")).size(px(120.)))
+            // first run (design/motion.md, "Onboarding and empty states"): the illustration pops in, then the
+            // line and the one button fade in 16 px up, 60 ms apart
             .child(
-                div()
-                    .mt(px(16.))
-                    .text_size(px(13.))
-                    .line_height(px(20.))
-                    .text_color(Theme::text_caption())
-                    .child(tr(
-                        "还没有打开任何文件夹。笔记就是文件夹里的文件。",
-                        "No folder is open yet. Your notes are the files in a folder.",
-                    )),
+                crate::design::motion::arrive("first-illus", crate::delu_face::face(96., window))
+                    .over(crate::design::motion::LONG),
             )
             .child(
-                div().mt(px(20.)).flex().gap(px(8.)).child(
-                    crate::design::Button::primary("empty-main-open")
-                        .label(tr("添加文件夹…", "Add folder…"))
-                        .on_click(cx.listener(|w, _, window, cx| w.open_folder_dialog(window, cx))),
-                ),
+                crate::design::motion::arrive(
+                    "first-line",
+                    div()
+                        .mt(px(16.))
+                        .text_size(px(13.))
+                        .line_height(px(20.))
+                        .text_color(Theme::text_caption())
+                        .child(tr(
+                            "还没有打开任何文件夹。笔记就是文件夹里的文件。",
+                            "No folder is open yet. Your notes are the files in a folder.",
+                        )),
+                )
+                .from(0., crate::design::motion::SHIFT_L)
+                .after(std::time::Duration::from_millis(60)),
+            )
+            .child(
+                crate::design::motion::arrive(
+                    "first-button",
+                    div().mt(px(20.)).flex().gap(px(8.)).child(
+                        crate::design::Button::primary("empty-main-open")
+                            .label(tr("添加文件夹…", "Add folder…"))
+                            .on_click(
+                                cx.listener(|w, _, window, cx| w.open_folder_dialog(window, cx)),
+                            ),
+                    ),
+                )
+                .from(0., crate::design::motion::SHIFT_L)
+                .after(std::time::Duration::from_millis(120)),
             )
     }
 

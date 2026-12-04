@@ -1156,7 +1156,7 @@ mod tests {
         };
         let before = snapshot();
         let out = Command::new(std::env::current_exe().unwrap())
-            .args(["--ignored", "--exact", "tests::in_hook_env"])
+            .args(["--ignored", "--exact", "vendor::tests::in_hook_env"])
             .env("GIT_DIR", outer.join(".git"))
             .env("GIT_WORK_TREE", &outer)
             .env("GIT_INDEX_FILE", outer.join(".git/index"))

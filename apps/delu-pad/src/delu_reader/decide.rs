@@ -60,7 +60,6 @@ pub(crate) fn decider(choice: &Choice) -> Option<Decider> {
     };
     let gate = JevGate {
         url,
-        allow_strong: true,
         ..JevGate::default()
     };
     Some(Decider {

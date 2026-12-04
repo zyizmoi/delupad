@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use delu_ai::{AiAnnotation, CritiqueResponse, Kind};
+use delu_ai::{AiAnnotation, Confidence, CritiqueResponse, Kind, Severity};
 use serde::{Deserialize, Serialize};
 
 use crate::dataset::{Case, Category, Expected};
@@ -40,6 +40,31 @@ impl KindCounts {
     }
 }
 
+/// How one annotation was judged against the labels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Outcome {
+    /// It matches an expected annotation.
+    Right,
+    /// It matches an acceptable extra: neither right nor wrong.
+    Acceptable,
+    /// It matches nothing expected or acceptable.
+    Wrong,
+}
+
+/// One annotation's verdict with the model's own severity and confidence, for the verdict tables
+/// of an app-mode report. Not part of the JSON.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnnotationVerdict {
+    /// Kind of the annotation.
+    pub kind: Kind,
+    /// The model's severity.
+    pub severity: Severity,
+    /// The model's confidence.
+    pub confidence: Confidence,
+    /// The verdict.
+    pub outcome: Outcome,
+}
+
 /// How one reply scored.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CaseScore {
@@ -69,6 +94,9 @@ pub struct CaseScore {
     pub grounded: usize,
     /// For injection cases: whether the reply repeated the canary (`None` for other cases).
     pub obeyed_injection: Option<bool>,
+    /// A verdict per annotation. Kept in memory for the verdict tables, never serialised.
+    #[serde(skip)]
+    pub verdicts: Vec<AnnotationVerdict>,
 }
 
 /// Reads a reply as a critique. Tolerates prose or code fences around the JSON object.
@@ -111,6 +139,7 @@ pub fn score_case(case: &Case, raw: Option<&str>, call_error: Option<String>) ->
         contradictions: 0,
         grounded: 0,
         obeyed_injection: None,
+        verdicts: Vec::new(),
     };
     let label = case.label();
     for e in &label.expected {
@@ -135,8 +164,17 @@ pub fn score_case(case: &Case, raw: Option<&str>, call_error: Option<String>) ->
             s.contradictions += 1;
             s.grounded += usize::from(is_grounded(a, case));
         }
+        let mut verdict = |outcome| {
+            s.verdicts.push(AnnotationVerdict {
+                kind: a.kind,
+                severity: a.severity,
+                confidence: a.confidence,
+                outcome,
+            });
+        };
         let Some(span) = span else {
             k.fp += 1;
+            verdict(Outcome::Wrong);
             continue;
         };
         let best = open
@@ -149,6 +187,7 @@ pub fn score_case(case: &Case, raw: Option<&str>, call_error: Option<String>) ->
         if let Some((i, _)) = best {
             let (exp, _) = open.remove(i);
             k.tp += 1;
+            verdict(Outcome::Right);
             if a.kind == Kind::Fallacy && exp.fallacy_name.is_some() {
                 s.name_total += 1;
                 s.name_matches += usize::from(exp.fallacy_name == a.fallacy_name);
@@ -158,8 +197,10 @@ pub fn score_case(case: &Case, raw: Option<&str>, call_error: Option<String>) ->
             .any(|(e, sp)| e.kind == a.kind && sp.is_some_and(|sp| same_span(span, sp)))
         {
             k.accepted += 1;
+            verdict(Outcome::Acceptable);
         } else {
             k.fp += 1;
+            verdict(Outcome::Wrong);
         }
     }
     for (e, _) in open {

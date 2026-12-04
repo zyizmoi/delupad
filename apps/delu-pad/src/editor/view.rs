@@ -18,6 +18,11 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
+/// How long the caret stays on or off while it blinks.
+const BLINK_HALF: Duration = Duration::from_millis(500);
+/// Blinks before an idle caret settles on (10 s); typing or a click starts them again.
+const BLINKS: u32 = 10;
+
 pub enum EditorEvent {
     Changed,
     /// The pointer moved onto (or off) a Delu underline.
@@ -269,6 +274,8 @@ pub struct Editor {
     pub(super) caret_row_end: Option<(BlockId, usize)>,
     pub slash: Option<Slash>,
     pub menu: Option<Menu>,
+    /// The menu as it was while open, so it can be drawn once more for its exit (`render_overlays`).
+    pub(super) menu_last: Option<Menu>,
     pub menu_hovered: bool,
     /// Toolbar suppressed after typing / Esc until the selection changes.
     pub toolbar_hidden: bool,
@@ -616,6 +623,7 @@ impl Editor {
             caret_row_end: None,
             slash: None,
             menu: None,
+            menu_last: None,
             menu_hovered: false,
             toolbar_hidden: false,
             focus_mode: false,
@@ -698,6 +706,10 @@ impl Editor {
             _subs: subs,
         };
         e.cat_seen.1 = e.core.sel.head.block;
+        // the blink stops when the editor loses focus or idles; focus brings it back (Zed's BlinkManager does the same)
+        let focus = e.focus.clone();
+        e._subs
+            .push(cx.on_focus_in(&focus, window, |e, window, cx| e.restart_blink(window, cx)));
         e.restart_blink(window, cx);
         e
     }
@@ -712,6 +724,9 @@ impl Editor {
             .then(|| (top.item_ix, f32::from(top.offset_in_item)))
     }
 
+    /// Shows the caret and blinks it for a while: it stops after [`BLINKS`] blinks of idling and
+    /// when the editor loses focus, so a settled or unfocused editor asks for no frames (CONSTITUTION
+    /// Article 2). Any key, click or focus restarts it, as Zed's `BlinkManager` does.
     pub fn restart_blink(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.caret_visible = true;
         // Screenshot comparisons need a steady caret.
@@ -720,20 +735,27 @@ impl Editor {
             return;
         }
         self.blink = Some(cx.spawn_in(window, async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(500))
-                    .await;
-                let ok = this.update_in(cx, |e, window, cx| {
-                    if e.focus.is_focused(window) {
-                        e.caret_visible = !e.caret_visible;
-                        cx.notify();
+            for _ in 0..BLINKS * 2 {
+                cx.background_executor().timer(BLINK_HALF).await;
+                let live = this.update_in(cx, |e, window, cx| {
+                    if !e.focus.is_focused(window) {
+                        return false;
                     }
+                    e.caret_visible = !e.caret_visible;
+                    cx.notify();
+                    true
                 });
-                if ok.is_err() {
+                if !live.unwrap_or(false) {
                     break;
                 }
             }
+            // end with the caret on, so the settled editor is the same frame as at rest
+            let _ = this.update(cx, |e, cx| {
+                if !e.caret_visible {
+                    e.caret_visible = true;
+                    cx.notify();
+                }
+            });
         }));
     }
 

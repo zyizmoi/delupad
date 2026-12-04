@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "644840fef38ef414610ad02d1faa7bd2e032fbd88024f8a49cc9c4b0d58c641a",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"con-05\",\"body\":\"These two statements cannot both be true as written: this note says you are constitutionally a night owl who cannot think before noon, while the earlier note says you have been a morning person all your life and write best at 6 a.m. Which one reflects your current pattern?\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"contradiction\",\"question_for_author\":\"Which of these two descriptions matches your actual working pattern now?\",\"quote\":\"I am a night owl and cannot think before noon\",\"severity\":\"major\",\"sources\":[{\"block_id\":\"e1\",\"note_id\":\"earlier-con-05\",\"quote\":\"I have been a morning person all my life and write best at 6 a.m.\"}],\"title\":\"Contradicts earlier morning-person note\"}] ,\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 302,
+    "cache_read": 896,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 361,
+    "reasoning": 173,
+    "reported_cost": null
+  }
+}

@@ -45,7 +45,8 @@ impl Shell {
         let Some(at) = self.check_at.get() else {
             return 0.;
         };
-        let t = at.elapsed().as_secs_f32() / crate::design::motion::BEAT.as_secs_f32();
+        let t = crate::design::motion::since(at).as_secs_f32()
+            / crate::design::motion::BEAT.as_secs_f32();
         if t >= 1. || !crate::design::motion::full() {
             self.check_at.set(None);
             return 0.;
@@ -123,14 +124,6 @@ pub(crate) fn reorder<'a>(
         .collect()
 }
 
-/// The three grey window dots the web build draws where native has traffic lights (the page is the window).
-pub(crate) fn web_dots() -> Div {
-    div()
-        .flex()
-        .gap(px(8.))
-        .children((0..3).map(|_| div().size(px(12.)).rounded_full().bg(c(Token::Rule2))))
-}
-
 fn glyph(name: &'static str, color: Hsla) -> Svg {
     icon(name, 16., color)
 }
@@ -162,6 +155,18 @@ impl Workspace {
         e.meta.folder.is_none()
             && !e.meta.local()
             && crate::shared_store::top_of_row(&e.id).is_none()
+    }
+
+    /// The notes under Today (0), Inbox (1) or Pinned (2): id and title.
+    pub(crate) fn shell_quick_items(&self, i: usize) -> Vec<(String, String)> {
+        let list = match i {
+            0 => self.shell_today(),
+            1 => self.shell_inbox(),
+            _ => self.shell_pinned(),
+        };
+        list.iter()
+            .map(|e| (e.id.clone(), crate::settings::display_title(&e.title)))
+            .collect()
     }
 
     /// Inbox: notes in a folder called Inbox, or in no folder at all.
@@ -289,6 +294,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let (open_id, menu_id) = (id.to_string(), id.to_string());
+        // Today / Inbox / Pinned and Graph are not notes: their own handler (below) answers the click
+        let special = matches!(key, "quick" | "graph" | "voice");
         div()
             .id(SharedString::from(format!("dl-{key}-{id}")))
             .h(px(28.))
@@ -340,7 +347,7 @@ impl Workspace {
                         w.expanded.insert(open_id.clone());
                     }
                     cx.notify();
-                } else {
+                } else if !special {
                     w.open(&open_id, window, cx);
                 }
             }))
@@ -374,7 +381,7 @@ impl Workspace {
             .child(text.to_string())
     }
 
-    /// The sidebar's top strip: grey window dots on the web (the page is the window), the toggle at the right.
+    /// The sidebar's top strip: clear of the system's traffic lights on macOS (none on the web), the toggle at the right.
     fn shell_sidebar_head(&self, cx: &mut Context<Self>) -> Div {
         let toggle = crate::ui::header_icon("collapse-sidebar", "panel-left")
             .size(px(28.))
@@ -386,7 +393,6 @@ impl Workspace {
                 )),
             )
             .on_click(cx.listener(|w, _, _, cx| w.set_sidebar(false, cx)));
-        let dots = web_dots();
         div()
             .h(px(crate::app::HEADER_H))
             .flex_none()
@@ -394,10 +400,7 @@ impl Workspace {
             .items_center()
             .pr(px(6.))
             .title_bar()
-            .when(cfg!(target_family = "wasm"), |d| d.pl(px(16.)).child(dots))
-            .when(!cfg!(target_family = "wasm"), |d| {
-                d.pl(px(crate::theme::lights_w()))
-            })
+            .pl(px(crate::design::chrome::leading_inset()))
             .child(div().flex_1())
             .child(toggle)
     }
@@ -488,6 +491,7 @@ impl Workspace {
         // library switcher
         let slot = "dl-vault";
         let (rec, look) = (self.more_bounds.clone(), self.more_bounds.clone());
+        let was_open = self.create_menu.as_ref().is_some_and(|m| m.2 == slot);
         let vault = div()
             .id("dl-vault")
             .flex_none()
@@ -535,7 +539,8 @@ impl Workspace {
                     return;
                 };
                 let pos = crate::design::hang(b, crate::design::Align::Start, None).0;
-                w.set_create_menu(Some((None, pos, slot.into())), window, cx);
+                // A second press closes it (render-time state: the outside press has shut it by now).
+                w.set_create_menu((!was_open).then(|| (None, pos, slot.into())), window, cx);
             }));
         let vault = div().relative().flex_none().child(vault);
 
@@ -648,8 +653,24 @@ impl Workspace {
             }
         }
 
+        // Unfiled voice notes: a row under Pinned, hidden at 0 (spec §7.6)
+        if self.voice.unfiled_count > 0 {
+            quick_rows = quick_rows.child(
+                self.shell_row(
+                    "voice",
+                    "unfiled",
+                    "Unfiled".to_string(),
+                    8.,
+                    Some(glyph("dl-mic", ink3).into_any_element()),
+                    Some(self.voice.unfiled_count),
+                    self.voice.surface == crate::voice::Surface::Unfiled,
+                    false,
+                    cx,
+                )
+                .on_click(cx.listener(|w, _: &ClickEvent, _, cx| w.voice_show_unfiled(cx))),
+            );
+        }
         let graph_active = self.view == View::Graph;
-        let graph_n = self.graph.read(cx).status().notes;
         let graph_row = self
             .shell_row(
                 "graph",
@@ -657,10 +678,18 @@ impl Workspace {
                 "Graph".to_string(),
                 8.,
                 Some(glyph("dl-graph", ink3).into_any_element()),
-                (graph_n > 0).then_some(0).filter(|_| false),
+                None,
                 graph_active,
                 false,
                 cx,
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .font_family(crate::theme::MONO_FONT)
+                    .text_size(px(10.))
+                    .text_color(ink3)
+                    .child(crate::shortcuts::keys("\u{2318}\u{21e7}G").to_string()),
             )
             .on_click(cx.listener(|w, _: &ClickEvent, _, cx| {
                 w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)
@@ -737,6 +766,26 @@ impl Workspace {
                 false,
                 cx,
             ));
+        }
+        // "Show all connections n" at the foot of Linked here (spec 5)
+        if current.is_some()
+            && let Some((n, _, p)) = self.gx_chip(cx)
+            && n + p > 0
+        {
+            linked_rows = linked_rows.child(
+                self.shell_row(
+                    "graph",
+                    "all-connections",
+                    "Show all connections".to_string(),
+                    8.,
+                    Some(glyph("dl-graph", ink3).into_any_element()),
+                    Some(n),
+                    self.gx.panel,
+                    false,
+                    cx,
+                )
+                .on_click(cx.listener(|w, _: &ClickEvent, _, cx| w.gx_show_connections(cx))),
+            );
         }
 
         // the browser has no folder to show: the library's name stands in for the path
@@ -817,6 +866,15 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// Esc on the open cadence dropdown shuts it: whether one was open.
+    pub(crate) fn close_cadence_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        let was = std::mem::take(&mut self.shell.cadence_open);
+        if was {
+            cx.notify();
+        }
+        was
+    }
+
     /// The cadence dropdown under the top bar's "After each paragraph".
     pub(crate) fn shell_menus(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         use crate::design::{MenuItem, Popover};
@@ -831,7 +889,13 @@ impl Workspace {
         let mut menu = Popover::new("reader-cadence")
             .menu()
             .w(px(220.))
-            .on_mouse_down_out(cx.listener(move |w, _, _, cx| close(w, cx)))
+            .on_mouse_down_out(cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
+                // A press on the trigger: its click toggles (Zed's PopoverMenu closes on that press too).
+                if b.contains(&ev.position) {
+                    return;
+                }
+                close(w, cx);
+            }))
             .keyboard(crate::docmenu::on_ws(cx, close));
         for (i, (mode, label)) in [
             (delu_ai::Mode::AfterParagraph, "After each paragraph"),
@@ -970,6 +1034,8 @@ impl Workspace {
         let record_more = self.more_btn_bounds.clone();
         let record_mode = self.shell.cadence_bounds.clone();
         let doc_open = self.doc_menu;
+        // From render time: an outside press has already shut the menu when the click arrives.
+        let cadence_was_open = self.shell.cadence_open;
         let kbd = |color: Hsla| {
             div()
                 .px(px(5.))
@@ -995,11 +1061,13 @@ impl Workspace {
             .border_b_1()
             .border_color(c(Token::Rule))
             .pl(if touch {
-                px(if toggle_touch { 4. } else { 20. } + crate::delu_mobile::bar_left())
-            } else if crate::delu_mobile::sidebar_at_left(self.sidebar_open) {
-                px(20.)
+                px(if toggle_touch { 4. } else { 20. }
+                    + crate::design::chrome::bar_clear(crate::delu_mobile::metrics::beside()))
             } else {
-                px(crate::theme::lights_w())
+                crate::design::chrome::bar_lead(
+                    crate::delu_mobile::sidebar_at_left(self.sidebar_open),
+                    20.,
+                )
             })
             .title_bar()
             .when(toggle_touch, |d| {
@@ -1073,7 +1141,7 @@ impl Workspace {
                         .text_size(px(if touch { 13.5 } else { 12.5 }))
                         .text_color(ink3)
                         .whitespace_nowrap()
-                        .child(glyph("glasses", ink2))
+                        .child(glyph("delu-mark", ink2))
                         .child(
                             div()
                                 .flex()
@@ -1108,11 +1176,12 @@ impl Workspace {
                                 .absolute()
                                 .inset_0(),
                         )
-                        .on_click(cx.listener(|w, _, _, cx| {
-                            w.shell.cadence_open = !w.shell.cadence_open;
+                        .on_click(cx.listener(move |w, _, _, cx| {
+                            w.shell.cadence_open = !cadence_was_open;
                             cx.notify();
                         })),
                 )
+                .child(self.voice_mic_button(touch, cx))
                 .child(
                     div()
                         .id("reader-check")
@@ -1147,43 +1216,44 @@ impl Workspace {
                         ),
                 )
             })
-            .children(
-                self.gx_chip(cx)
-                    .filter(|c| c.0 + c.2 > 0 && !touch)
-                    .map(|(n, t, p)| {
-                        let on = self.gx.panel;
-                        let mut parts = vec![format!("{n} connections")];
-                        if t > 0 {
-                            parts.push(format!("{t} tension"));
-                        }
-                        if p > 0 {
-                            parts.push(format!("{p} proposed"));
-                        }
-                        div()
-                            .id("tb-conn")
-                            .no_drag()
-                            .h(px(bh))
-                            .px(px(10.))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(if on { c(Token::Rule3) } else { c(Token::Rule2) })
-                            .bg(if on {
-                                c(Token::Paper3)
-                            } else {
-                                c(Token::Raised)
-                            })
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight(600.))
-                            .text_color(ink2)
-                            .whitespace_nowrap()
-                            .cursor_pointer()
-                            .child(parts.join(" \u{b7} "))
-                            .on_click(cx.listener(|w, _, _, cx| w.gx_toggle_panel(cx)))
-                    }),
-            )
+            .children(self.gx_chip(cx).filter(|_| !touch).map(|(n, t, p)| {
+                let on = self.gx.panel;
+                // a new note says so too: the chip is how the Connections are reached (spec 5)
+                let mut parts = vec![if n + p == 0 {
+                    "Connections".to_string()
+                } else {
+                    format!("{n} connections")
+                }];
+                if t > 0 {
+                    parts.push(format!("{t} tension"));
+                }
+                if p > 0 {
+                    parts.push(format!("{p} proposed"));
+                }
+                div()
+                    .id("tb-conn")
+                    .no_drag()
+                    .h(px(bh))
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(if on { c(Token::Rule3) } else { c(Token::Rule2) })
+                    .bg(if on {
+                        c(Token::Paper3)
+                    } else {
+                        c(Token::Raised)
+                    })
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight(600.))
+                    .text_color(ink2)
+                    .whitespace_nowrap()
+                    .cursor_pointer()
+                    .child(parts.join(" \u{b7} "))
+                    .on_click(cx.listener(|w, _, _, cx| w.gx_toggle_panel(cx)))
+            }))
             .when(self.current.is_some(), |d| {
                 d.child(
                     crate::ui::header_icon("doc-more", "dots")

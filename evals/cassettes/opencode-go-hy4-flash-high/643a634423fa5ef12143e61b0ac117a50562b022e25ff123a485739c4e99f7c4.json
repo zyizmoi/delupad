@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "643a634423fa5ef12143e61b0ac117a50562b022e25ff123a485739c4e99f7c4",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-21\",\"body\":\"Premise: every law has a lawgiver, so nature's lawgiver is divine. The argument shifts from prescriptive legal laws to descriptive laws of nature; only the former entail a lawgiver.\",\"confidence\":\"high\",\"fallacy_name\":\"equivocation\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Every law has a lawgiver, and the lawgiver of nature must be a divine one.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Equivocation on law\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1154,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1736,
+    "reasoning": 1605,
+    "reported_cost": null
+  }
+}

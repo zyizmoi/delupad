@@ -211,7 +211,7 @@ pub(crate) fn toolbar(
             .into_any_element(),
     });
     let fixed_keys = fixed(mode).into_iter().map(|k| match k {
-        // phone: the glasses alone, as the dock's peek has them
+        // phone: the Delu mark alone, as the dock's peek has them
         ToolKey::CheckMe if super::metrics::current() == super::Layout::Compact => {
             let p = press.clone();
             div()
@@ -224,7 +224,11 @@ pub(crate) fn toolbar(
                 .justify_center()
                 .cursor_pointer()
                 .on_click(move |_, window, cx| p(ToolKey::CheckMe, window, cx))
-                .child(crate::design::icon("glasses", 20., delu::color(Token::Ink)))
+                .child(crate::design::icon(
+                    "delu-mark",
+                    20.,
+                    delu::color(Token::Ink),
+                ))
                 .into_any_element()
         }
         ToolKey::CheckMe => {

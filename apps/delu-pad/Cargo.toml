@@ -95,6 +95,8 @@ delu-core.workspace = true
 delu-md.workspace = true
 # `testing` brings MemoryVault, the in-memory mirror of the library's Markdown.
 delu-ports = { workspace = true, features = ["testing"] }
+# Voice capture (src/voice/): the session, routing, placement and the verbatim splice, no UI.
+delu-voice.workspace = true
 futures.workspace = true
 # Sync and earlier-note search (src/delu_sync/): the pure parts build for the web too.
 delu-embed.workspace = true
@@ -148,6 +150,12 @@ openssl-sys = "0.9"
 core-graphics = "0.24"
 core-foundation = "=0.10.0"
 objc = "0.2"
+
+# Render tests (gallery/render_tests.rs, render_tests.rs): GPUI's test platform and
+# VisualTestContext draw whole views in a debug build, where its debug_asserts
+# (one `hover` per element, one tooltip, ...) fire. Test builds only.
+[dev-dependencies]
+gpui = { path = "../../vendor/zed/crates/gpui", features = ["test-support"] }
 
 # editor::text::tests drives the macOS text system directly.
 # A bare repository stands in for the remote in the sync tests.

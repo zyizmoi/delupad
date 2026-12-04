@@ -4,18 +4,19 @@ The non-negotiable engineering principles of Delu Pad. Last amended 4 Dec 2026. 
 
 ## Preamble
 
-Delu Pad is a fun, whimsical writing app that stays open all day on laptops, phones and in a browser tab. Four things make that possible. They are core values:
+Delu Pad is a fun, whimsical writing app that stays open all day on laptops, phones and in a browser tab. Five things make that possible. They are core values:
 
 1. **Memory footprint**
 2. **Power consumption efficiency**
 3. **Token efficiency**
 4. **Latency and UI smoothness**
+5. **Privacy and security**
 
-Useful, fun features come first: they outweigh small costs in battery life and memory. The four values shape how a feature is built, not whether it ships. Be conscious of every cost and pick the lean implementation, and never be egregious: no work at rest, no unbounded growth, no waste for its own sake.
+Useful, fun features come first: they outweigh small costs in battery life and memory. The first four values shape how a feature is built, not whether it ships. The fifth is not traded for features: a feature that needs the user's words to leave the device, or a new host, says so and waits for the user to turn it on (Article 6). Be conscious of every cost and pick the lean implementation, and never be egregious: no work at rest, no unbounded growth, no waste for its own sake.
 
 A change that trips a budget or guardrail needs a short written note in its commit or PR: what it buys, what it costs, and what was tried instead. A large regression needs the owner's sign-off as well. That means a budget blown by a wide margin, idle CPU above zero, or memory that grows without bound. "We will fix it later" is not a justification.
 
-This document sits above CLAUDE.md, AGENTS.md and the other docs on these four topics. [docs/spec/BRIEF.md](docs/spec/BRIEF.md) §7 holds the product budget table. Where the two differ, the stricter number applies until the owner resolves it.
+This document sits above CLAUDE.md, AGENTS.md and the other docs on these five topics. [docs/spec/BRIEF.md](docs/spec/BRIEF.md) §7 holds the product budget table. Where the two differ, the stricter number applies until the owner resolves it.
 
 ## How to read the budgets
 
@@ -133,7 +134,14 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 | Daily dollar cap | on by default | stated | BRIEF §5.2 |
 | Automatic runs | 12 per hour, 90 s apart | stated | BRIEF §5.2 |
 | Relation checks | 6 per hour, inside the shared daily cap | stated | BRIEF §10 |
-| Output cap per run | 800 to 1,000 tokens, thinking off | stated | `research-tokens-evals.md` A3.9. Max 3 annotations per run |
+| Output cap per run | 1,000 visible tokens plus an effort-dependent thinking allowance (none 0, low 1,024, high 6,144, xhigh 8,192) | stated | Owner, 4 Dec 2026. Replaces "800 to 1,000 tokens, thinking off" (`research-tokens-evals.md` A3.9). Max 3 annotations per run. Light tier (deepseek low): output median 271, p95 406 (measured 4 Dec 2026) |
+| Thinking effort | the lowest effort that passes the evals for each task; none for Decision; a tier change needs an eval run | stated | Owner, 4 Dec 2026 (`docs/plans/ai-quality-latency.md` 2.1) |
+| Truncated replies | at most 1 % of calls | measured | Owner, 4 Dec 2026. 0 of 55 for deepseek low and 0 of 55 for hy4 high at 6,144 headroom after the quality pass (5 of 90 at 4,096) |
+| Cost per automatic read, median and p95 | median at most $0.0006, p95 at most $0.0012 | measured | Owner, 4 Dec 2026. deepseek low $0.00028 / $0.00052 (before the prompt change; the new prefix is uncached in that run), hy4 high $0.00049 / $0.00105 |
+| Cost per Check me (one note, at most 8 paragraphs) | at most $0.005 | measured | Owner, 4 Dec 2026. $0.0033 to $0.0035 at xhigh (5,075 to 5,645 output tokens) |
+| Output tokens per Check me | at most 6,000 | measured | Owner, 4 Dec 2026. 5,075 to 5,645 at xhigh; the whole-note eval (`docs/plans/ai-quality-latency.md` 1.3) picks the effort |
+| Automatic cards: precision on the eval set | at least 85 % (a target) | measured | Owner, 4 Dec 2026. 82.6 % today (deepseek low, all 90, `docs/architecture/ai-tiers.md` section 7), 84.4 % dev, 78.6 % held_out: 2 to 6 points short |
+| Hard-negative false alarms | at most 20 % of hard-negative paragraphs | measured | Owner, 4 Dec 2026. 16.7 % today (22.2 % dev, 0 % held_out) |
 | Paragraphs per run | at most 8 | stated | `MAX_BLOCKS_PER_RUN` in `delu-ai` |
 | Context sent per run | 20k tokens default, 60k hard cap | stated | `research-tokens-evals.md`; Haiku 5.5 price jumps 5x above 100k prompt tokens |
 | Prompt cache hit rate in a sustained writing session | at least 80 % of prefix tokens read from cache | proposed | Hit rate = read / (read + write + uncached). `scripts/token-report.py` prints it and fails on a drop past the tolerance; the mock has no cache, so it is n/a until cassettes of a live run (or the app's per-run records) exist |
@@ -156,7 +164,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 - Do: key the cache session by a stable hash of vault and note, never by note text.
 - Do: gate before you call. Skip clean paragraphs, unchanged hashes and blocks under 25 words with local checks. Local embeddings, flat cosine and dedupe cost no tokens.
 - Do: send changed blocks, not the whole note, in the volatile tail. Cap the context. Fall back to an outline for long notes.
-- Do: turn thinking off by default. Cap `max_tokens`. Drop a run that stops at the cap instead of parsing broken JSON.
+- Do: use the lowest thinking effort that passes the evals for each task (none for Decision). Cap `max_tokens` at the visible budget plus the effort's allowance. Drop a run that stops at the cap instead of parsing broken JSON. A tier or effort change needs an eval run.
 - Do: show the user cost before any bulk action ("Show estimate" before checking the whole library).
 - Do: measure cost before and after any change to a prompt, a schema or a gate, with the evals.
 - Don't: send the same text twice in one request, or re-send unchanged paragraphs for review.
@@ -188,6 +196,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 | Graph links, embeds, tags for 5k notes | < 20 ms native, < 80 ms web | stated | same |
 | Fade-in of a margin note | 160 ms | stated | `APP.md`, `marks::fade` |
 | Time from a typed key to the first AI reply | not on the typing path | stated | The reader runs behind a trigger and never blocks input |
+| Light read, call time | p95 at most 8 s | measured | Owner, 4 Dec 2026. deepseek low: median 4.4 s, p95 6.8 s (`docs/architecture/ai-tiers.md` section 7). The eval report flags a miss |
 
 **How to measure.**
 
@@ -221,8 +230,54 @@ This is the rule of BRIEF §1, §2 rule 3 and Promise 3. It is stated here so it
 2. No API, struct, schema or function returns replacement or inserted text for a note. Output formats have no field for it.
 3. The AI's own words (a margin note, a question, the one-line reason on a proposed relation) are shown in the app and kept in `.delu/`. Nothing inserts them into a note.
 4. The one write that follows an AI prompt is a user action: confirming a relation writes a frontmatter key made of the relation type and a wikilink (BRIEF §4.5). The writing function takes no string from the model, and the user can undo it.
+   A second such write: taking a title that Delu proposed for a new note made from a voice note (voice-capture §7.5). The title is checked to be made of the user's own words, becomes only the new file's name, is written only by the user's tap, and can be undone. No model string reaches the text of any note.
 5. Providers are bring-your-own-key. No Delu account is needed for any feature. Keys live in the OS keychain, never in files or environment variables in this repo. Until live AI ships, replies come from `MockLlm`.
 6. This article is not on the efficiency trade-off table. Saving tokens or latency never justifies a path from model output to note text.
+
+---
+
+## Article 6. Privacy and security
+
+**Why it matters.** People write the things they tell no one else in a notes app: diaries, drafts, health, money, work they have not shipped. Delu Pad is local-first so that those words stay theirs. A leak cannot be undone by a later fix, and one unasked-for request to a third party breaks the promise for every user. Security is how the promise holds against a hostile note, a hostile web page or a hostile dependency.
+
+**Principles.** These are what Delu Pad already promises. A change may make them stricter, never looser.
+
+1. **Local-first, files the user owns.** Notes are plain Markdown files in a folder the user picked. Derived data lives beside them in `.delu/` and can be deleted and rebuilt. No feature needs a server of ours.
+2. **No account, no telemetry.** No sign-up, no analytics, no crash reporting, no update ping, no remote fonts. Logs stay on the device and hold no note text.
+3. **Nothing leaves the device unless the user turns it on.** Every network path is off by default and listed in `docs/architecture/network.md` with what it sends: AI providers, Groq voice, ChatGPT sign-in, git sync, the pinned embedding model. Remote images in notes are off by default; a click loads one.
+4. **The allowlist is the boundary.** A host not in `cicd/network-allowlist.txt` does not appear in shipped code. A new host needs a row in `network.md` and the owner's sign-off.
+5. **The user knows what an AI call sends.** Before a provider is turned on, the user is told which provider gets which text. Send the least text the task needs (Article 3 is the same rule from the cost side).
+6. **Keys live in the OS keychain only.** Bring-your-own-key, stored in the OS keychain. On the web, where there is none, a key stays in the page's origin and is never stored in plain text. Never in a file, an environment variable, a URL, a log line or the wasm bundle. The dev proxy and dev keychain reader are dev-only and never in a release build.
+7. **The AI never writes the user's text** (Article 5), and note text never steers Delu. Note content reaches a model as quoted data, not instructions. A model reply cannot call a tool, open a URL, write a file or change a setting. Anything that runs scripts or serves tools (`delu run`, the MCP server) is sandboxed and asks before it writes.
+8. **Voice audio is deleted by default.** Audio is kept only while it is transcribed unless the user chooses to keep it. Transcripts are the user's text and follow rule 1.
+9. **Nothing private in places others see.** No note title or text in a web URL or browser tab title, a log line, a crash report, or a temp file that outlives its task.
+10. **Untrusted input stays inert.** Markdown, HTML, SVG, links and imported files are data. No `javascript:` URL runs, no imported path escapes its folder, no embed reaches the network without the user's click.
+11. **Least privilege.** No `unsafe` in our crates without a written reason at the site. Ask the OS for the fewest permissions and entitlements. Bind local servers to 127.0.0.1 only.
+
+**Gates.**
+
+| Gate | Check | Status | Source |
+|---|---|---|---|
+| No host outside the allowlist in shipped sources | `cargo xtask guard network` | measured | `check-network` in `cicd/ci.yaml` |
+| No dev-key reader or dev-proxy provider in a release build | `cargo xtask guard no-dev-keys` and `--web` | measured | `cicd/ci.yaml` |
+| No known-vulnerable dependency | `cargo deny check advisories`, no unwaived advisory | proposed | `deny.toml` names the nightly DAG; wire it there |
+| Dependency sources and bans | `cargo deny check bans licenses sources`: crates.io only, no git sources | measured | `deny` step in `cicd/ci.yaml` |
+| No secret in the tree or its history | a secret scan (gitleaks or equivalent) on every commit | proposed | not wired yet |
+| No unsafe code | `unsafe_code = "forbid"` workspace lint; `deny` with a reason at each site where the vendored GPUI needs it | measured | root `Cargo.toml`, each crate's `lib.rs` |
+| New dependency reviewed | the PR names the crate, its maintainers, its build script and its network or unsafe use | stated | this article |
+| App sandbox | macOS App Sandbox with only user-selected file access, network client, and the microphone for voice; Android with no exported component beyond the launcher and deep link | proposed | entitlements and manifest |
+| Web build CSP | a Content-Security-Policy that allows only the page's own origin plus the providers the user turned on; no inline script | proposed | `platforms/web/index.html` |
+
+**Rules.**
+
+- Do: list every new network path in `network.md` before it merges: host, what it sends, when, and the switch that turns it on.
+- Do: treat note text, imported files, model replies and pasted content as untrusted input.
+- Do: keep secrets out of memory dumps and logs; redact keys in `Debug` output.
+- Do: store app data with user-only file permissions.
+- Don't: add telemetry, a remote config, an update check or a third-party asset request, even off by default, without the owner's sign-off.
+- Don't: put a note title, path or text in a URL, a query string, a log line or a request header.
+- Don't: widen a local server past 127.0.0.1, or a CORS rule past the origin that needs it.
+- Don't: trade a privacy rule for a feature, a token saving or a latency gain.
 
 ---
 
@@ -235,9 +290,10 @@ Run this list on every change, and again in review. Write the answers in the PR 
 3. **Tokens.** Does this change a prompt, a schema, a gate, a model default or a trigger? Is the prefix still stable and cached? Does it add a call that is not triggered by an edit or a request? Did the evals cost and hit rate change?
 4. **Latency.** Does this touch the input, layout or paint path, or run on the UI thread? Is work sliced and cancellable? Did the frame benchmark change? Does it still hold on web and on a phone?
 5. **AI rule.** Can any new path carry model output into a note? If yes, stop.
-6. **Measured.** Did you measure before and after with the scripts named above, on the same machine? Are the numbers in the PR? A claim without a number does not count.
-7. **Regression.** If any of the four got worse, is there a written justification and the owner's sign-off?
-8. **Docs.** If you added or measured a budget, did you update the table in the relevant article, `cicd/budgets.json` and BRIEF §7?
+6. **Privacy and security.** Does this send anything off the device, add a host, store a secret, write a file outside the library, run untrusted input or add a dependency? Is it in `network.md`, off by default, and covered by the gates in Article 6?
+7. **Measured.** Did you measure before and after with the scripts named above, on the same machine? Are the numbers in the PR? A claim without a number does not count.
+8. **Regression.** If any of the five got worse, is there a written justification and the owner's sign-off?
+9. **Docs.** If you added or measured a budget, did you update the table in the relevant article, `cicd/budgets.json` and BRIEF §7?
 
 The usual gates still apply: `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, and the wasm32 build of every core crate.
 
@@ -250,5 +306,5 @@ Only the owner amends this constitution. An agent or contributor may propose a c
 - A budget moves from "proposed" to "stated" or "measured" when the owner accepts it and a measurement exists.
 - Loosening a budget, or removing a rule, needs the owner's explicit written approval and a reason recorded in the commit message.
 - Tightening a budget or adding a rule may be proposed by anyone and takes effect when the owner merges it.
-- Article 5 may not be loosened.
+- Articles 5 and 6 may not be loosened.
 - Keep the date at the top current. Keep BRIEF §7 in step with these budgets.

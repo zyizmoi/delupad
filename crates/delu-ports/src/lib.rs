@@ -25,6 +25,7 @@ mod http;
 mod oauth;
 mod path;
 mod secret;
+mod speech;
 mod vault;
 
 #[cfg(any(test, feature = "testing"))]
@@ -43,6 +44,10 @@ pub use http_testing::{Recorded, RecordingHttp, ReplayHttp, RequestHash};
 pub use oauth::{CallbackParams, OAuthRedirect};
 pub use path::{PathError, VaultPath};
 pub use secret::{MemorySecretStore, SecretStore, SecretValue};
+pub use speech::{
+    Availability, EndReason, MockSpeechEngine, SpeechEngine, SpeechEngineKind, SpeechError,
+    SpeechEvent, SpeechOptions, SpeechSegment, SpeechWake, Unavailable,
+};
 #[cfg(any(test, feature = "testing"))]
 pub use testing::{FixedClock, MemoryVault, SeqIdGen};
 pub use vault::{Meta, Vault};

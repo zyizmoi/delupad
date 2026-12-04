@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "a8be195743e7649d94826a96d08fb10cbfc7bb5b05f34f4d5dfc208f3f6a9354",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-31\",\"body\":\"Premise: real programmers don't use mice; Mia does. Conclusion: she isn't real, so claim stands. The only exclusion criterion is the disputed trait.\",\"confidence\":\"high\",\"fallacy_name\":\"no_true_scotsman\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"No real programmer uses a mouse. Mia uses a mouse, but then she is not a real programmer, so my claim stands.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Ad hoc exclusion\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1147,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 2276,
+    "reasoning": 2149,
+    "reported_cost": null
+  }
+}

@@ -222,12 +222,12 @@ impl Workspace {
         let mut col = div()
             .flex()
             .flex_col()
-            .px(px(30.))
+            .px(px(40.))
             .pt(px(26.))
             .pb(px(30.))
             .gap(px(6.));
-        col = col.child(div().text_size(px(32.)).font_weight(FontWeight(800.)).line_height(px(38.)).text_color(c(Token::Ink)).child("Tensions"))
-            .child(div().max_w(px(780.)).mb(px(14.)).text_size(px(17.)).line_height(px(24.)).text_color(c(Token::Ink2)).child("Pairs of your own passages that can\u{2019}t both be true. Delu found them while you wrote. Nothing here is rewritten or summarised."));
+        col = col.child(div().text_size(px(28.)).font_weight(FontWeight(750.)).line_height(px(31.)).text_color(c(Token::Ink)).child("Tensions"))
+            .child(div().max_w(px(560.)).mb(px(14.)).text_size(px(14.5)).line_height(px(21.)).text_color(c(Token::Ink2)).child("Pairs of your own passages that can\u{2019}t both be true. Delu found them while you wrote. Nothing here is rewritten or summarised."));
         if total == 0 {
             col = col.child(
                 div()
@@ -300,8 +300,8 @@ impl Workspace {
                 col = col.child(
                     div()
                         .id(SharedString::from(format!("tn-{idx}")))
-                        .ml(px(44.))
-                        .max_w(px(1000.))
+                        .ml(px(32.))
+                        .max_w(px(960.))
                         .flex()
                         .flex_col()
                         .gap(px(10.))
@@ -352,7 +352,7 @@ impl Workspace {
                                 .gap(px(10.))
                                 .text_size(px(16.))
                                 .text_color(c(Token::Ink2))
-                                .child(icon("dl-glasses", 16., c(Token::Ink3)))
+                                .child(icon("delu-mark", 16., c(Token::Ink3)))
                                 .child(r)
                                 .child(
                                     div()
@@ -416,12 +416,12 @@ impl Workspace {
         let mut col = div()
             .flex()
             .flex_col()
-            .px(px(30.))
+            .px(px(40.))
             .pt(px(26.))
             .pb(px(30.))
             .gap(px(6.));
-        col = col.child(div().text_size(px(32.)).font_weight(FontWeight(800.)).line_height(px(38.)).text_color(c(Token::Ink)).child("Proposed"))
-            .child(div().max_w(px(780.)).mb(px(14.)).text_size(px(17.)).line_height(px(24.)).text_color(c(Token::Ink2)).child("Relations Delu suggests between your notes. They count only if you confirm them. Confirming adds one key to a note\u{2019}s frontmatter."));
+        col = col.child(div().text_size(px(28.)).font_weight(FontWeight(750.)).line_height(px(31.)).text_color(c(Token::Ink)).child("Proposed"))
+            .child(div().max_w(px(560.)).mb(px(14.)).text_size(px(14.5)).line_height(px(21.)).text_color(c(Token::Ink2)).child("Relations Delu suggests between your notes. They count only if you confirm them. Confirming adds one key to a note\u{2019}s frontmatter."));
         if list.is_empty() {
             let on = crate::settings::prefs().graph.ai_relations;
             col = col.child(
@@ -500,7 +500,7 @@ impl Workspace {
                 col = col.child(
                     div()
                         .id(SharedString::from(format!("pq-{idx}")))
-                        .max_w(px(1000.))
+                        .max_w(px(960.))
                         .flex()
                         .flex_col()
                         .gap(px(10.))
@@ -562,7 +562,7 @@ impl Workspace {
                                 .gap(px(10.))
                                 .text_size(px(16.))
                                 .text_color(c(Token::Ink2))
-                                .child(icon("dl-glasses", 16., c(Token::Ink3)))
+                                .child(icon("delu-mark", 16., c(Token::Ink3)))
                                 .child(p.reason.clone())
                                 .child(
                                     div()

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "608f0fef73ce2c6cf4355f08929ba186e00c8854a8fc01ee65f0014be9b2c2ab",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-10\",\"body\":\"\",\"confidence\":\"high\",\"fallacy_name\":\"hasty_generalisation\",\"kind\":\"fallacy\",\"question_for_author\":\"What would you need to know about the neighbour's car (age, model, maintenance, cause of the breakdowns) before this instance could tell you anything about electric cars as a class?\",\"quote\":\"My neighbour's electric car broke down twice in a single month. Electric cars are unreliable machines.\",\"severity\":\"major\",\"sources\":[],\"title\":\"One neighbour's car to all EVs\"},{\"block_id\":\"fal-10\",\"body\":\"\",\"confidence\":\"low\",\"fallacy_name\":\"\",\"kind\":\"question\",\"question_for_author\":\"What baseline rate of breakdowns among petrol cars in the same period would make two failures in one car unremarkable?\",\"quote\":\"Electric cars are unreliable machines.\",\"severity\":\"minor\",\"sources\":[],\"title\":\"Base rate for comparison\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1161,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 318,
+    "reasoning": 103,
+    "reported_cost": null
+  }
+}

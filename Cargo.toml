@@ -23,7 +23,7 @@ authors = ["Delu Pad contributors"]
 
 [workspace.metadata.delu]
 # Crates that must build and lint for wasm32-unknown-unknown (cargo xtask core-wasm).
-core = ["delu-md", "delu-annot", "delu-ports", "delu-core", "delu-doc", "delu-ai", "delu-graph", "delu-reader", "delu-sync", "delu-embed", "delu-llm"]
+core = ["delu-md", "delu-annot", "delu-ports", "delu-core", "delu-doc", "delu-ai", "delu-graph", "delu-reader", "delu-sync", "delu-embed", "delu-llm", "delu-voice"]
 
 # Lints. [workspace.lints] is the strict library tier. Cargo cannot merge a member's own table with
 # it, so delu-pad, delu-doc and delu-cli write their own (unsafe_code deny or forbid plus a relaxed
@@ -50,6 +50,7 @@ delu-native = { path = "crates/delu-native" }
 delu-ports = { path = "crates/delu-ports" }
 delu-reader = { path = "crates/delu-reader" }
 delu-sync = { path = "crates/delu-sync" }
+delu-voice = { path = "crates/delu-voice" }
 # Shared third-party versions (one place per version).
 anyhow = "1.0.104"
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }

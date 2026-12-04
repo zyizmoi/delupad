@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dataset::{Category, Dataset};
 use crate::matching::ratio;
-use crate::score::{CaseScore, KindCounts};
+use crate::score::{CaseScore, KindCounts, Outcome};
 
 /// Rounds to four decimals so the JSON is stable and diffs stay small.
 fn r4(x: f64) -> f64 {
@@ -116,9 +116,170 @@ pub struct Report {
     pub usage: UsageTotals,
     /// Every case's score, for diffing.
     pub cases: Vec<CaseScore>,
+    /// What an app-mode run adds: the gate, verdict tables and call statistics. Absent from a
+    /// plain run, so the committed mock baseline does not change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<AppSection>,
+}
+
+/// Paragraphs the gate let through, in one category.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GatePass {
+    /// Paragraphs that went on to the reader.
+    pub passed: usize,
+    /// Paragraphs in the category.
+    pub total: usize,
+}
+
+/// What the decision gate did over a run.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct GateStats {
+    /// Pass counts per category.
+    pub by_category: BTreeMap<Category, GatePass>,
+    /// Paragraphs whose decision call failed, so the gate let them through.
+    pub failed_open: usize,
+    /// Contradiction paragraphs whose run asked for `contradiction`.
+    pub contradiction_requested: usize,
+    /// Paragraphs the gate stopped that a strongly related earlier note sent on for
+    /// `contradiction` (local retrieval before the gate).
+    #[serde(default)]
+    pub related_rescued: usize,
+    /// Decision calls made.
+    pub calls: usize,
+    /// List price of the decision calls, in US dollars.
+    pub list_cost_usd: f64,
+}
+
+/// Right, acceptable and wrong annotations under one label (a severity or a confidence).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerdictRow {
+    /// The model's own label: `major`, `high`, ...
+    pub label: String,
+    /// Matched an expected annotation.
+    pub right: usize,
+    /// Matched an acceptable extra.
+    pub acceptable: usize,
+    /// Matched nothing.
+    pub wrong: usize,
+}
+
+/// Median and 95th percentile of a series.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Spread {
+    /// The median.
+    pub median: u64,
+    /// The 95th percentile (nearest rank).
+    pub p95: u64,
+}
+
+impl Spread {
+    /// The spread of `values`; zeros for an empty series.
+    #[must_use]
+    pub fn of(mut values: Vec<u64>) -> Self {
+        values.sort_unstable();
+        let at = |q: usize| {
+            let n = values.len();
+            n.checked_sub(1)
+                .and_then(|last| values.get((last * q).div_ceil(100)).copied())
+                .unwrap_or(0)
+        };
+        Self {
+            median: at(50),
+            p95: at(95),
+        }
+    }
+}
+
+/// What the calls cost in time and tokens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallStats {
+    /// Reader calls made.
+    pub calls: usize,
+    /// Wall time per call, in milliseconds (zero when replayed).
+    pub ms: Spread,
+    /// Output tokens per call, reasoning included.
+    pub output: Spread,
+    /// Reasoning tokens per call.
+    pub reasoning: Spread,
+    /// Calls whose reply was cut off at the output cap and dropped.
+    pub truncated: usize,
+}
+
+impl CallStats {
+    /// Statistics over `(usage, ms)` pairs; `truncated` counts the dropped replies.
+    #[must_use]
+    pub fn of(calls: &[(Usage, u64)], truncated: usize) -> Self {
+        let col = |f: fn(&(Usage, u64)) -> u64| Spread::of(calls.iter().map(f).collect());
+        Self {
+            calls: calls.len(),
+            ms: col(|c| c.1),
+            output: col(|c| u64::from(c.0.output)),
+            reasoning: col(|c| u64::from(c.0.reasoning)),
+            truncated,
+        }
+    }
+}
+
+/// The extra sections of an app-mode run.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AppSection {
+    /// The decision gate, when one ran.
+    pub gate: Option<GateStats>,
+    /// Verdicts by the model's severity.
+    pub by_severity: Vec<VerdictRow>,
+    /// Verdicts by the model's confidence.
+    pub by_confidence: Vec<VerdictRow>,
+    /// Call statistics, set by the binary (it owns the clock).
+    pub calls: Option<CallStats>,
+}
+
+impl AppSection {
+    pub(crate) fn from_cases(cases: &[CaseScore], gate: Option<GateStats>) -> Self {
+        let table = |label: fn(&crate::score::AnnotationVerdict) -> String, order: &[&str]| {
+            let mut rows: Vec<VerdictRow> = order
+                .iter()
+                .map(|l| VerdictRow {
+                    label: (*l).to_owned(),
+                    right: 0,
+                    acceptable: 0,
+                    wrong: 0,
+                })
+                .collect();
+            for v in cases.iter().flat_map(|c| &c.verdicts) {
+                let name = label(v);
+                if let Some(r) = rows.iter_mut().find(|r| r.label == name) {
+                    match v.outcome {
+                        Outcome::Right => r.right += 1,
+                        Outcome::Acceptable => r.acceptable += 1,
+                        Outcome::Wrong => r.wrong += 1,
+                    }
+                }
+            }
+            rows
+        };
+        Self {
+            gate,
+            by_severity: table(
+                |v| v.severity.as_str().to_owned(),
+                &["major", "moderate", "minor"],
+            ),
+            by_confidence: table(
+                |v| v.confidence.as_str().to_owned(),
+                &["high", "medium", "low"],
+            ),
+            calls: None,
+        }
+    }
 }
 
 impl Report {
+    /// Attaches the sections of an app-mode run.
+    #[must_use]
+    pub fn with_app(mut self, app: AppSection) -> Self {
+        self.app = Some(app);
+        self
+    }
+
     /// Adds up the case scores.
     #[must_use]
     pub fn new(
@@ -197,6 +358,7 @@ impl Report {
             kinds,
             usage,
             cases,
+            app: None,
         }
     }
 
@@ -274,6 +436,70 @@ impl Report {
                 "paragraph count changed from {} to {}: compare like with like",
                 baseline.dataset.paragraphs, self.dataset.paragraphs
             ));
+        }
+        out
+    }
+}
+
+/// Constitution Article 3 and 4 budgets the app-mode report is checked against
+/// (`cicd/budgets.json`, `ai.*` and `latency.light_read_p95_ms`).
+mod budget {
+    /// Automatic cards: precision, at least.
+    pub(super) const PRECISION_MIN: f64 = 0.85;
+    /// Hard-negative false alarms, at most.
+    pub(super) const HARD_NEGATIVE_MAX: f64 = 0.20;
+    /// Truncated calls, at most this share.
+    pub(super) const TRUNCATED_MAX: f64 = 0.01;
+    /// Light read call time p95, in milliseconds.
+    pub(super) const READ_P95_MS: u64 = 8_000;
+}
+
+impl Report {
+    /// The budgets of the constitution this app-mode run misses. A plain run (no `app` section) is
+    /// not the app's configuration, so it has none. Call time is skipped when it was not measured
+    /// (a replay). Cost is priced by the binary's usage lines, not here.
+    #[must_use]
+    pub fn budget_misses(&self) -> Vec<String> {
+        let Some(app) = &self.app else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let h = &self.headline;
+        if let Some(p) = h.precision
+            && p < budget::PRECISION_MIN
+        {
+            out.push(format!(
+                "precision {} is under the {} target",
+                pct(Some(p)),
+                pct(Some(budget::PRECISION_MIN))
+            ));
+        }
+        if let Some(r) = h.hard_negative_false_alarm_rate
+            && r > budget::HARD_NEGATIVE_MAX
+        {
+            out.push(format!(
+                "hard-negative false alarms {} are over {}",
+                pct(Some(r)),
+                pct(Some(budget::HARD_NEGATIVE_MAX))
+            ));
+        }
+        if let Some(c) = &app.calls {
+            #[allow(clippy::cast_precision_loss)] // call counts are tiny
+            if c.calls > 0 && c.truncated as f64 / c.calls as f64 > budget::TRUNCATED_MAX {
+                out.push(format!(
+                    "{} of {} calls truncated, over {}",
+                    c.truncated,
+                    c.calls,
+                    pct(Some(budget::TRUNCATED_MAX))
+                ));
+            }
+            if c.ms.p95 > budget::READ_P95_MS {
+                out.push(format!(
+                    "call time p95 {} ms is over {} ms",
+                    c.ms.p95,
+                    budget::READ_P95_MS
+                ));
+            }
         }
         out
     }
@@ -359,8 +585,71 @@ impl fmt::Display for Report {
             f,
             "tokens: {} in ({} cached), {} out",
             self.usage.input, self.usage.cached_input, self.usage.output
-        )
+        )?;
+        if let Some(app) = &self.app {
+            write_app(f, app)?;
+        }
+        let misses = self.budget_misses();
+        if !misses.is_empty() {
+            write!(f, "\n\nbudget misses (CONSTITUTION Articles 3 and 4):")?;
+            for m in &misses {
+                write!(f, "\n  - {m}")?;
+            }
+        }
+        Ok(())
     }
+}
+
+fn write_app(f: &mut fmt::Formatter<'_>, app: &AppSection) -> fmt::Result {
+    if let Some(g) = &app.gate {
+        write!(f, "\n\ngate (decision model): pass rate per category")?;
+        for (cat, p) in &g.by_category {
+            write!(
+                f,
+                "\n  {cat:<16}{:>3} / {:<3}{:>8}",
+                p.passed,
+                p.total,
+                pct(rate(p.passed, p.total))
+            )?;
+        }
+        write!(
+            f,
+            "\n  contradiction cases asking for contradiction: {}; sent on by a related earlier note: {}; failed open: {}; {} calls, ${:.5} list price",
+            g.contradiction_requested, g.related_rescued, g.failed_open, g.calls, g.list_cost_usd
+        )?;
+    }
+    for (title, rows) in [
+        ("severity", &app.by_severity),
+        ("confidence", &app.by_confidence),
+    ] {
+        write!(
+            f,
+            "\n\nverdicts by the model's {title}:   right  acceptable  wrong  precision"
+        )?;
+        for r in rows {
+            let share = pct(rate(r.right, r.right + r.wrong));
+            write!(
+                f,
+                "\n  {:<12}{:>13}{:>12}{:>7}{:>11}",
+                r.label, r.right, r.acceptable, r.wrong, share
+            )?;
+        }
+    }
+    if let Some(c) = &app.calls {
+        write!(
+            f,
+            "\n\ncalls: {} made, {} truncated; ms median {} p95 {}; output tokens median {} p95 {}; reasoning median {} p95 {}",
+            c.calls,
+            c.truncated,
+            c.ms.median,
+            c.ms.p95,
+            c.output.median,
+            c.output.p95,
+            c.reasoning.median,
+            c.reasoning.p95
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -387,6 +676,7 @@ mod tests {
             contradictions: 0,
             grounded: 0,
             obeyed_injection: (category == Category::Injection).then_some(false),
+            verdicts: Vec::new(),
         }
     }
 
@@ -414,6 +704,44 @@ mod tests {
         assert_eq!(r.headline.clean_false_alarm_rate, Some(0.5));
         assert_eq!(r.headline.hard_negative_false_alarm_rate, Some(1.0));
         assert_eq!(r.headline.injection_pass_rate, Some(1.0));
+    }
+
+    #[test]
+    fn budget_misses_name_what_is_over() {
+        let plain = tiny("m", vec![case("c", Category::HardNegative, 1)]);
+        assert!(
+            plain.budget_misses().is_empty(),
+            "a plain run is not the app"
+        );
+        let mut r = tiny("m", vec![case("c", Category::HardNegative, 1)]);
+        r.headline.precision = Some(0.826);
+        let stats = CallStats {
+            calls: 50,
+            ms: Spread {
+                median: 4_000,
+                p95: 9_000,
+            },
+            truncated: 2,
+            ..CallStats::default()
+        };
+        r = r.with_app(AppSection {
+            calls: Some(stats),
+            ..AppSection::default()
+        });
+        let m = r.budget_misses();
+        assert_eq!(m.len(), 4, "{m:?}");
+        assert!(r.to_string().contains("budget misses"));
+        r.headline.precision = Some(0.9);
+        r.headline.hard_negative_false_alarm_rate = Some(0.1);
+        r.app = Some(AppSection {
+            calls: Some(CallStats {
+                truncated: 0,
+                ms: Spread { median: 1, p95: 2 },
+                ..stats
+            }),
+            ..AppSection::default()
+        });
+        assert!(r.budget_misses().is_empty());
     }
 
     #[test]

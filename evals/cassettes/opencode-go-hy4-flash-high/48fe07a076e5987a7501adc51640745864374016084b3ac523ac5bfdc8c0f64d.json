@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "48fe07a076e5987a7501adc51640745864374016084b3ac523ac5bfdc8c0f64d",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-27\",\"body\":\"The argument starts with a sweeping cure claim, then retreats to a modest undisputed claim; the modest claim doesn't support the initial one.\",\"confidence\":\"high\",\"fallacy_name\":\"motte_and_bailey\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Our diet plan will reverse aging and cure chronic disease. Of course, all we really mean is that eating vegetables is good for you, which nobody disputes.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Motte-and-bailey retreat\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1152,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1426,
+    "reasoning": 1291,
+    "reported_cost": null
+  }
+}

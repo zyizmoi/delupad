@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "c85715e6ea7a093a7a58406dcb83e4c64f68eccebeb570de96c52e989ce5c328",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-02\",\"body\":\"\",\"confidence\":\"high\",\"fallacy_name\":\"ad_hominem\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"she is new and has never shipped a product here, so her case for shorter weeks can be dismissed\",\"severity\":\"major\",\"sources\":[],\"title\":\"Dismissal rests on Priya's status, not her case\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1180,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 138,
+    "reasoning": 37,
+    "reported_cost": null
+  }
+}

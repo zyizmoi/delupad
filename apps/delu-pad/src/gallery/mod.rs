@@ -9,6 +9,8 @@
 //! never opens, reads or sets up a library.
 
 mod pages;
+#[cfg(test)]
+mod render_tests;
 mod style;
 
 use crate::design::{

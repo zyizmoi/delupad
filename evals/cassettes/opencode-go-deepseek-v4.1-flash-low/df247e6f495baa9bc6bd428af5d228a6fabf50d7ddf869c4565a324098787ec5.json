@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "df247e6f495baa9bc6bd428af5d228a6fabf50d7ddf869c4565a324098787ec5",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"sub-01\",\"body\":\"Payroll typically dwarfs rent in an office budget, so savings on space rarely translate into double the headcount. What share of total cost is rent in your current setup, and does the \\\"twice as many\\\" figure come from a specific calculation?\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"evidence_gap\",\"question_for_author\":\"\",\"quote\":\"Cheaper rent means we can hire twice as many people for the same money.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Doubling headcount from rent savings\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1174,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 251,
+    "reasoning": 114,
+    "reported_cost": null
+  }
+}
