@@ -47,6 +47,11 @@ steps:
     depends: clippy
     run: 'PATH=$HOME/.cargo/bin:$PATH cargo run -p delu-evals -- --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02'
 
+  - name: evals-graph
+    description: delu-evals graph run against the committed baseline (must-hold metrics, then regressions)
+    depends: clippy
+    run: 'PATH=$HOME/.cargo/bin:$PATH cargo run -p delu-evals -- graph --out evals-graph-report.json --compare evals/results/baseline-graph.json --tolerance 0.02'
+
   - name: no-dev-keys
     description: a release build carries no dev-key reader (scripts/check-no-dev-keys.sh)
     depends: clippy
