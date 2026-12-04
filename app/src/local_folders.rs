@@ -323,10 +323,10 @@ impl Workspace {
 
 }
 
-/// The sidebar follows `folders.json`: a top-level folder another program (`quiet folders
+/// The sidebar follows `folders.json`: a top-level folder another program (`delu folders
 /// add` / `remove`) put on the list or took off it comes into every window or leaves it
 /// within a couple of seconds, as if added or removed here. The list is read off the main
-/// thread; a test run's fixed list (`QUIET_MD_HOME`) follows nothing.
+/// thread; a test run's fixed list (`DELU_HOME`) follows nothing.
 pub(crate) fn follow_folder_list(cx: &mut App) {
     if cfg!(target_family = "wasm") { return }
     cx.spawn(async move |cx| loop {

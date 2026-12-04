@@ -53,11 +53,11 @@ fn set_environment(files: &Path, cache: &Path, library: &Path) {
         std::env::set_var("XDG_CONFIG_HOME", files.join("config"));
         std::env::set_var("XDG_CACHE_HOME", cache);
         // One fixed library, nothing remembered outside it (the same switch the tests use).
-        std::env::set_var("QUIET_MD_HOME", library);
+        std::env::set_var("DELU_HOME", library);
         // The folders the user opens (a shared folder's mirror) are remembered in this list, the
         // app's own library first.
-        std::env::set_var("QUIET_MD_FOLDERS", files.join("config").join("folders.json"));
-        std::env::set_var("QUIET_MD_LOG_DIR", files.join("logs"));
+        std::env::set_var("DELU_FOLDERS", files.join("config").join("folders.json"));
+        std::env::set_var("DELU_LOG_DIR", files.join("logs"));
     }
 }
 

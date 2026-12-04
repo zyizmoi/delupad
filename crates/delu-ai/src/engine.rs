@@ -465,7 +465,7 @@ impl ReaderEngine {
     /// let b = BlockId::new("b");
     /// assert_eq!(e.next_wake(0), None, "nothing to read yet");
     /// e.on_block_edited(&b, &"word ".repeat(30), 1_000);
-    /// assert_eq!(e.next_wake(1_000), Some(21_000), "settles after 20 s of quiet");
+    /// assert_eq!(e.next_wake(1_000), Some(21_000), "settles after 20 s of calm");
     /// e.on_cursor_left_block(&b, 2_000);
     /// assert_eq!(e.next_wake(2_000), Some(2_000), "the caret left: due now");
     /// ```

@@ -92,7 +92,7 @@ impl SharedStore {
     }
     pub fn retry_folder(&self, key: &str) { self.0.borrow_mut().tops.retry(key) }
     /// `folders.json` as it is now against the list here: top-level folders another program
-    /// (the `quiet` CLI) added there, and the keys of those it removed (`TopFolders::changed_elsewhere`).
+    /// (the `delu` CLI) added there, and the keys of those it removed (`TopFolders::changed_elsewhere`).
     pub fn changed_elsewhere(&self, now: &[fdl_core::top_folders::TopFolderEntry]) -> (Vec<fdl_core::top_folders::TopFolderEntry>, Vec<String>) { self.0.borrow().tops.changed_elsewhere(now) }
     /// Top-level folders another program added to the list, opened here; their keys.
     pub fn adopt_folders(&self, added: Vec<fdl_core::top_folders::TopFolderEntry>) -> Vec<String> {
@@ -103,7 +103,7 @@ impl SharedStore {
     }
     /// The top-level folders the window shows: those open (one gone from the disk is not shown).
     pub fn shown_tops(&self) -> Vec<(String, String, PathBuf, Option<String>)> { self.top_folders().into_iter().filter(|r| r.3.is_none()).collect() }
-    /// Each top-level folder against the disk: one whose folder is gone (no `.quiet/format.json`
+    /// Each top-level folder against the disk: one whose folder is gone (no `.delu/library/format.json`
     /// any more) closes and leaves the window; one gone before that is back opens again.
     /// The keys lost and found.
     pub fn check_presence(&self) -> (Vec<String>, Vec<String>) {
@@ -610,7 +610,7 @@ mod tests {
 
     /// Outer holding Inner, both top-level folders, each with a page of its own and one shared (`inner/<name>`).
     fn nested(name: &str, body: &str) -> (SharedStore, PathBuf) {
-        let o = std::env::temp_dir().join(format!("quiet-shared-{}", uuid::Uuid::new_v4()));
+        let o = std::env::temp_dir().join(format!("delu-shared-{}", uuid::Uuid::new_v4()));
         fdl_core::vfs::create_dir_all(&o).unwrap();
         let o = o.fs_canonicalize().unwrap();
         fdl_core::vfs::create_dir_all(o.join("inner")).unwrap();

@@ -935,7 +935,7 @@ impl Workspace {
 
         // ---- Elements.
         let accent = Theme::primary();
-        let quiet = if reject { 1. } else { 0. };
+        let calm = if reject { 1. } else { 0. };
         let (title, sub) = if reject {
             (crate::settings::tr("这些文件不能导入", "These files can't be imported").to_string(), crate::settings::tr("支持 Markdown、DocxXML 文件和文件夹", "Markdown, DocxXML files and folders are supported").to_string())
         } else if d.landed.is_some() {
@@ -961,7 +961,7 @@ impl Workspace {
                 .font_weight(FontWeight::SEMIBOLD).text_color(Theme::text()).child(ui_text(first.clone()))));
         let front = { let pose = pose.clone(); canvas(|_, _, _| {}, move |b, _, window, _| glass(b.origin, &pose, window)).absolute().inset_0() };
         let grow = 0.9 + 0.1 * show + 0.05 * lit;
-        let art = div().relative().flex_none().w(px(w)).h(px(h)).ml(px(shake_x)).opacity(1. - 0.35 * quiet)
+        let art = div().relative().flex_none().w(px(w)).h(px(h)).ml(px(shake_x)).opacity(1. - 0.35 * calm)
             .child(back).children(chip).child(front);
         // The middle: the glass folder on a halo of the accent, the line under it. No box:
         // the whole pane is the place to drop.

@@ -1,6 +1,6 @@
-//! `quiet mcp`: the CLI as an MCP server (JSON-RPC 2.0, one message per
+//! `delu mcp`: the CLI as an MCP server (JSON-RPC 2.0, one message per
 //! line on stdin/stdout) for agents with no shell. Two tools only, so the
-//! schemas cost little context: `quiet` runs a command line, `quiet_run` a
+//! schemas cost little context: `delu` runs a command line, `delu_run` a
 //! script. Each call opens the library afresh, as a command would.
 
 use std::io::{BufRead, Write};
@@ -9,20 +9,20 @@ use serde_json::{Value, json};
 
 use crate::{Input, execute};
 
-const INSTRUCTIONS: &str = "Quiet is a notes library of documents, boards and databases. Read the guide first: call `quiet` with args [\"skill\"]. Use `quiet` for one step (outline, read a section, insert…) and `quiet_run` for anything with a loop or several steps.";
+const INSTRUCTIONS: &str = "Delu Pad is a notes library of documents, boards and databases. Read the guide first: call `delu` with args [\"skill\"]. Use `delu` for one step (outline, read a section, insert…) and `delu_run` for anything with a loop or several steps.";
 
 fn tools() -> Value {
     json!([
         {
-            "name": "quiet",
-            "description": "Run one `quiet` command on the Quiet library and get its output, e.g. [\"outline\", \"周报\"], [\"find\", \"budget\"], [\"insert\", \"周报\", \"--after\", \"#3~k7f2\", \"--md\", \"- [ ] item\"]. [\"help\"] lists commands; [\"skill\"] prints the full guide. An option value of \"-\" reads `stdin`.",
+            "name": "delu",
+            "description": "Run one `delu` command on the Delu Pad library and get its output, e.g. [\"outline\", \"周报\"], [\"find\", \"budget\"], [\"insert\", \"周报\", \"--after\", \"#3~k7f2\", \"--md\", \"- [ ] item\"]. [\"help\"] lists commands; [\"skill\"] prints the full guide. An option value of \"-\" reads `stdin`.",
             "inputSchema": { "type": "object", "properties": {
-                "args": { "type": "array", "items": { "type": "string" }, "description": "The command line after `quiet`, one argument per item" },
+                "args": { "type": "array", "items": { "type": "string" }, "description": "The command line after `delu`, one argument per item" },
                 "stdin": { "type": "string", "description": "Text for an option given as -, e.g. --md -" }
             }, "required": ["args"] }
         },
         {
-            "name": "quiet_run",
+            "name": "delu_run",
             "description": "Run a JavaScript script against the library's `lib` API (see the guide's Script API) as one transaction: nothing is written if it throws. Return or print a small result.",
             "inputSchema": { "type": "object", "properties": {
                 "code": { "type": "string" },
@@ -38,13 +38,13 @@ fn call(name: &str, args: &Value, library: &[String]) -> (String, bool) {
     let mut raw: Vec<String> = library.to_vec();
     let mut input = None;
     match name {
-        "quiet" => {
+        "delu" => {
             let Some(list) = args.get("args").and_then(Value::as_array) else { return ("args: a list of strings".into(), true) };
             raw.extend(list.iter().map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string)));
             input = args.get("stdin").and_then(Value::as_str).map(str::to_string);
             if raw.get(library.len()).is_some_and(|c| c == "mcp") { return ("already serving".into(), true); }
         }
-        "quiet_run" => {
+        "delu_run" => {
             let Some(code) = args.get("code").and_then(Value::as_str) else { return ("code: the script".into(), true) };
             raw.extend(["run".to_string(), "-e".to_string(), code.to_string()]);
             if args.get("dry_run").and_then(Value::as_bool) == Some(true) { raw.push("--dry-run".into()); }
@@ -72,7 +72,7 @@ fn handle(msg: &Value, library: &[String]) -> Option<Value> {
     Some(match method {
         "initialize" => {
             let version = params.get("protocolVersion").and_then(Value::as_str).unwrap_or("2025-06-18");
-            answer(&id, json!({ "protocolVersion": version, "capabilities": { "tools": {} }, "serverInfo": { "name": "quiet", "version": env!("CARGO_PKG_VERSION") }, "instructions": INSTRUCTIONS }))
+            answer(&id, json!({ "protocolVersion": version, "capabilities": { "tools": {} }, "serverInfo": { "name": "delu", "version": env!("CARGO_PKG_VERSION") }, "instructions": INSTRUCTIONS }))
         }
         "ping" => answer(&id, json!({})),
         "tools/list" => answer(&id, json!({ "tools": tools() })),

@@ -1,12 +1,11 @@
 //! Embed the 开始指南 (shared-mock/library, built by shared-mock/guides/build.py)
-//! into `guides` (src/guides.rs): the app and `quiet` both bring them along.
+//! into `guides` (src/guides.rs): the app and `delu` both bring them along.
 
 use std::fmt::Write;
 use std::path::Path;
 
 fn main() {
     embed("../../shared-mock/library", "guides.rs");
-    embed("../../shared-mock/library-zh", "guides_zh.rs");
 }
 
 fn embed(source: &str, output: &str) {

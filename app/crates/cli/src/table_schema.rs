@@ -3,7 +3,7 @@
 //! rows imported by their column names. Each goes through the engine's own
 //! edit (`ops::Doc`), so it does what the app does: a type change converts
 //! the cells, a 双向关联's mirror follows, a removed table's links turn to text.
-//! What the engine would quietly adjust (a taken name, the primary field's
+//! What the engine would calmly adjust (a taken name, the primary field's
 //! type, the last view) is refused here instead, with the reason.
 
 use fdl_core::table::{BaseOp, DateFmt, Field, FieldId, FieldOpts, FieldType, Filter, NumberStyle, RecId, Rollup, SelectOption, Table, TableId, Value as Cell, ViewKind, csv, field, formula, query};
@@ -229,7 +229,7 @@ impl Session {
         let mut ids: Vec<FieldId> = vec![];
         for n in &list {
             let f = field_of(t, n)?;
-            if t.fields[0].id == f.id { return Err(fail("bad_args", format!("{} is the primary field (the first column): every table keeps one", f.name)).hint("rename it or change its type instead (`quiet table field change`)")); }
+            if t.fields[0].id == f.id { return Err(fail("bad_args", format!("{} is the primary field (the first column): every table keeps one", f.name)).hint("rename it or change its type instead (`delu table field change`)")); }
             ids.push(f.id);
         }
         // what reads them: formulas and lookups that will show #引用失效
@@ -305,7 +305,7 @@ impl Session {
         let (k, tid) = self.open_table(a)?;
         let t = self.tab(k, tid);
         let v = view_of(t, need(a, "view")?)?;
-        if t.views.len() <= 1 { return Err(fail("bad_args", format!("{} is the only view of {}: a table keeps one", v.name, t.name)).hint("add another view first, or change this one with `quiet table view set`")); }
+        if t.views.len() <= 1 { return Err(fail("bad_args", format!("{} is the only view of {}: a table keeps one", v.name, t.name)).hint("add another view first, or change this one with `delu table view set`")); }
         let (vid, name) = (v.id, v.name.clone());
         self.tables[k].doc.run_in(tid, vec![fdl_core::table::Op::RemoveView(vid)]);
         self.tables[k].log.push(format!("- view {name}"));
@@ -410,7 +410,7 @@ impl Session {
         let (k, tid) = self.open_table(a)?;
         let base = &self.tables[k].doc.base;
         let t = base.table(tid).unwrap();
-        if base.tables.len() <= 1 { return Err(fail("bad_args", format!("{} is the only table in {}: a file keeps one", t.name, self.tables[k].src)).hint("`quiet rm DOC` moves the whole file to the trash")); }
+        if base.tables.len() <= 1 { return Err(fail("bad_args", format!("{} is the only table in {}: a file keeps one", t.name, self.tables[k].src)).hint("`delu rm DOC` moves the whole file to the trash")); }
         let links: Vec<String> = base.tables.iter().filter(|o| o.id != tid).flat_map(|o| o.fields.iter().filter(|f| f.ty == FieldType::Link && f.opts.link_table == Some(tid)).map(move |f| format!("{}.{}", o.name, f.name))).collect();
         if !links.is_empty() && !flag(a, "force") {
             return Err(fail("linked", format!("{} is linked from {}", t.name, links.join(", "))).hint("pass --force to remove it anyway: those link cells turn into the text they showed"));
@@ -442,7 +442,7 @@ impl Session {
             }
             _ => return Err(fail("bad_args", "import takes csv (text, header first) or rows ([{field: value}])")),
         };
-        // `_id` (as `quiet table --as csv` has none, but a JSON read does) is not a column to write
+        // `_id` (as `delu table --as csv` has none, but a JSON read does) is not a column to write
         let cols: Vec<usize> = (0..header.len()).filter(|i| header[*i] != "_id" && !header[*i].is_empty()).collect();
         let t = self.tab(k, tid);
         let missing: Vec<&str> = cols.iter().map(|i| header[*i].as_str()).filter(|h| t.field_named(h).is_none()).collect();

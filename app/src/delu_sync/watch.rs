@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use delu_native::{Change, ChangeKind, VaultWatcher, WatchBatch};
 
-/// How long a file must be quiet before the watcher reports it.
+/// How long a file must be calm before the watcher reports it.
 const DEBOUNCE: Duration = Duration::from_millis(800);
 
 /// A watcher and the folder it watches.

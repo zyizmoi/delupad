@@ -6,19 +6,19 @@ use std::path::Path;
 #[cfg(not(target_family = "wasm"))]
 use fdl_core::vfs as fs;
 
-// The bundle is core's (`quiet guide import` brings it too).
+// The bundle is core's (`delu guide import` brings it too).
 use fdl_core::guides::files;
 #[cfg(test)]
-use fdl_core::guides::{FILES, zh};
+use fdl_core::guides::FILES;
 
 /// Any entry but the lock file means an existing library, even if all
-/// documents were deleted (`.quiet/` keeps its index); a pending directory is
+/// documents were deleted (`.delu/library/` keeps its index); a pending directory is
 /// a first launch to finish. Other hidden files (`.DS_Store`) are not a library.
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn seeded(root: &Path) -> std::io::Result<bool> {
     if root.join(".guides-pending").fs_exists() { return Ok(false); }
-    let quiet = root.join(crate::store::INTERNAL);
-    let internal = quiet.fs_is_dir() && fs::read_dir(&quiet)?.any(|e| e.map_or(true, |e| e.file_name() != ".lock"));
+    let calm = root.join(crate::store::INTERNAL);
+    let internal = calm.fs_is_dir() && fs::read_dir(&calm)?.any(|e| e.map_or(true, |e| e.file_name() != ".lock"));
     Ok(internal || fs::read_dir(root)?.any(|e| e.map_or(true, |e| { let n = e.file_name().to_string_lossy().into_owned(); !n.starts_with('.') || n == crate::store::ASSETS })))
 }
 
@@ -124,9 +124,9 @@ fn seed(root: &Path, chinese: bool) -> anyhow::Result<()> {
     if seeded(root)? { return Ok(()); }
     // Copies of the app may share a library: two started together on a new
     // one seed it in turn. Released when `lock` drops.
-    let quiet = root.join(crate::store::INTERNAL);
-    fs::create_dir_all(&quiet)?;
-    let lock = fs::OpenOptions::new().create(true).truncate(false).write(true).open(quiet.join(".lock"))?;
+    let calm = root.join(crate::store::INTERNAL);
+    fs::create_dir_all(&calm)?;
+    let lock = fs::OpenOptions::new().create(true).truncate(false).write(true).open(calm.join(".lock"))?;
     lock.lock()?;
     if seeded(root)? { return Ok(()); }
     let pending = root.join(".guides-pending");
@@ -154,7 +154,7 @@ fn seed(root: &Path, chinese: bool) -> anyhow::Result<()> {
     let mut marker: serde_json::Value = serde_json::from_slice(&fs::read(&format)?)?;
     marker["id"] = uuid::Uuid::new_v4().to_string().into();
     fs::write(&format, serde_json::to_vec_pretty(&marker)?)?;
-    // Published top level first, `.quiet/` (the metadata, then the format)
+    // Published top level first, `.delu/library/` (the metadata, then the format)
     // last: an interrupted launch is still pending, never a library missing its notes.
     let mut names: Vec<_> = fs::read_dir(&pending)?.collect::<Result<Vec<_>, _>>()?.into_iter().map(|e| e.file_name()).collect();
     names.sort_by_key(|n| *n == *crate::store::INTERNAL);
@@ -163,7 +163,7 @@ fn seed(root: &Path, chinese: bool) -> anyhow::Result<()> {
             let mut inner: Vec<_> = fs::read_dir(pending.join(&name))?.collect::<Result<Vec<_>, _>>()?.into_iter().map(|e| e.file_name()).collect();
             inner.sort_by_key(|n| n == "format.json");
             for n in inner {
-                let dest = quiet.join(&n);
+                let dest = calm.join(&n);
                 if !dest.fs_exists() { fs::rename(pending.join(&name).join(&n), dest)?; }
             }
             continue;
@@ -201,7 +201,7 @@ mod tests {
         fdl_core::vfs::write(&first, "<title>mine</title>").unwrap();
         super::initialize(&root, false).unwrap();
         assert_eq!(fdl_core::vfs::read_to_string(&first).unwrap(), "<title>mine</title>");
-        // Every note and folder deleted: `.quiet/` still says it is a library.
+        // Every note and folder deleted: `.delu/library/` still says it is a library.
         for e in fdl_core::vfs::read_dir(&root).unwrap() {
             let p = e.unwrap().path();
             if p.file_name().unwrap().to_string_lossy().starts_with('.') { continue; }
@@ -216,13 +216,13 @@ mod tests {
     /// metadata as one device's shards: a new library has nothing to upgrade.
     #[test]
     fn guides_are_in_the_current_format() {
-        for files in [super::FILES, super::zh::FILES] {
-            let (_, marker) = files.iter().find(|(n, _)| *n == ".quiet/format.json").unwrap();
+        for files in [super::FILES] {
+            let (_, marker) = files.iter().find(|(n, _)| *n == ".delu/library/format.json").unwrap();
             let marker: serde_json::Value = serde_json::from_slice(marker).unwrap();
             assert_eq!(marker["format"], fdl_core::store::FORMAT, "rebuild the guides with shared-mock/guides/build.py");
             assert!(marker.get("id").is_none(), "each library gets its own id when seeded");
-            let meta: Vec<&str> = files.iter().map(|(n, _)| *n).filter(|n| n.starts_with(".quiet/") && *n != ".quiet/format.json").collect();
-            assert!(meta.iter().all(|n| n.starts_with(&format!(".quiet/meta/{}/", super::BUNDLED_DEVICE))), "{meta:?}");
+            let meta: Vec<&str> = files.iter().map(|(n, _)| *n).filter(|n| n.starts_with(".delu/library/") && *n != ".delu/library/format.json").collect();
+            assert!(meta.iter().all(|n| n.starts_with(&format!(".delu/library/meta/{}/", super::BUNDLED_DEVICE))), "{meta:?}");
             assert!(meta.len() > 1);
         }
     }
@@ -232,21 +232,21 @@ mod tests {
     /// links resolved to the documents, names following the store's rules.
     #[test]
     fn seeded_library_opens_with_its_folders_and_links() {
-        for chinese in [false, true] { seeded_library_opens(chinese); }
+        seeded_library_opens(false);
     }
 
     fn seeded_library_opens(chinese: bool) {
         let root = fdl_core::vfs::temp_dir().join(format!("qmd-guides-open-{}", uuid::Uuid::new_v4()));
         super::seed(&root, chinese).unwrap();
-        let quiet = root.join(crate::store::INTERNAL);
+        let calm = root.join(crate::store::INTERNAL);
         let me = crate::store::device().id;
-        assert_eq!(fdl_core::vfs::read_dir(quiet.join("meta")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect::<Vec<_>>(), std::slice::from_ref(&me));
-        let shared = || (tree(&quiet.join("meta")), fdl_core::vfs::read(quiet.join("format.json")).unwrap());
+        assert_eq!(fdl_core::vfs::read_dir(calm.join("meta")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect::<Vec<_>>(), std::slice::from_ref(&me));
+        let shared = || (tree(&calm.join("meta")), fdl_core::vfs::read(calm.join("format.json")).unwrap());
         let before = shared();
         let mut store = crate::store::Store::open_at(root.clone()).unwrap();
         let list = store.list();
         assert!(store.warnings.is_empty(), "{:?}", store.warnings);
-        // This computer's caches (`.quiet/local/`) aside.
+        // This computer's caches (`.delu/library/local/`) aside.
         assert!(shared() == before, "opening the seeded library rewrote its metadata");
         assert_eq!(store.devices().iter().map(|d| d.device.id.clone()).collect::<Vec<_>>(), [me]);
         // The top level in build.py's TOP order: the first guide, then its folders.
@@ -284,7 +284,7 @@ mod tests {
     /// key, in English and in Chinese.
     #[test]
     fn windows_guides_use_windows_keys() {
-        for (chinese, table) in [(false, super::WINDOWS_TEXT), (true, super::WINDOWS_TEXT_ZH)] {
+        for (chinese, table) in [(false, super::WINDOWS_TEXT)] {
             let files = super::files(chinese);
             let docs: Vec<&str> = files.iter().filter(|(n, _)| super::is_doc(n)).map(|(_, b)| std::str::from_utf8(b).unwrap()).collect();
             for (mac, _) in table { assert!(docs.iter().any(|d| d.contains(mac)), "stale WINDOWS_TEXT entry: {mac}"); }
@@ -298,38 +298,6 @@ mod tests {
             let linux: String = docs.iter().map(|d| super::for_linux(d)).collect();
             assert!(!linux.lines().any(|l| mac(&l)) && linux.contains("<code>Ctrl+B</code>"));
             for windows in ["File Explorer", "文件资源管理器", "Win+"] { assert!(!linux.contains(windows), "{}", linux.lines().find(|l| l.contains(windows)).unwrap_or_default()); }
-        }
-    }
-
-    /// The Chinese guides are the English ones in other words: the same
-    /// documents and folders (ids, places, order), and only images the
-    /// English library brings along.
-    #[test]
-    fn chinese_guides_match_the_english_ones() {
-        // Each item's fields from the shards, but its path, times and the stamps.
-        let index = |files: &[(&str, &[u8])]| -> Vec<(String, serde_json::Value)> {
-            let mut v = vec![];
-            for (n, json) in files.iter().filter(|(n, _)| n.starts_with(".quiet/meta/") && !n.ends_with("/device.json")) {
-                let shard: serde_json::Value = serde_json::from_slice(json).unwrap();
-                for (id, fields) in shard["items"].as_object().unwrap() {
-                    let f: serde_json::Map<_, _> = fields.as_object().unwrap().iter().filter(|(k, _)| !matches!(k.as_str(), "created" | "modified" | "path")).map(|(k, w)| (k.clone(), w[0].clone())).collect();
-                    v.push((format!("{n} {id}"), f.into()));
-                }
-            }
-            v.sort_by(|a, b| a.0.cmp(&b.0));
-            v
-        };
-        assert_eq!(index(super::zh::FILES), index(super::FILES));
-        let names = |files: &[(&str, &[u8])]| files.iter().filter(|(n, _)| super::is_doc(n)).count();
-        assert_eq!(names(super::zh::FILES), names(super::FILES));
-        assert!(super::zh::FILES.iter().all(|(n, _)| !n.starts_with(".assets/")));
-        let assets: std::collections::HashSet<&str> = super::FILES.iter().map(|(n, _)| *n).filter(|n| n.starts_with(".assets/")).collect();
-        for (n, b) in super::zh::FILES.iter().filter(|(n, _)| super::is_doc(n)) {
-            let xml = std::str::from_utf8(b).unwrap();
-            for part in xml.split("=\".assets/").skip(1) {
-                let path = format!(".assets/{}", &part[..part.find('"').unwrap()]);
-                assert!(assets.contains(path.as_str()), "{n}: {path} is not in the English library");
-            }
         }
     }
 

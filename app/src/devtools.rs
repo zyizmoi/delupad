@@ -20,7 +20,7 @@
 //!   sel [label] (logs the caret's unit, offset, x/y on the page, goal column and the text after it) |
 //!   showing <title> (the document or folder page in front has that title; else the run ends with exit code 3) |
 //!   frame (logs `frame <w> <h> sidebar <open> <width>`: the window's size and its sidebar) |
-//!   url <delu://…> | url @<file> (a link handed over as `quiet open` hands one, or the one in that file; logs the block selected after it) |
+//!   url <delu://…> | url @<file> (a link handed over as `delu open` hands one, or the one in that file; logs the block selected after it) |
 //!   origin board | origin window (the points of the mouse and file steps after it count from the open
 //!   画板's top-left corner, or again from the window's; no board open ends the run with exit code 3)
 //!   filedrag x y <path>[|<path>...] / filedrop x y / fileleave (files dragged in from the Finder) |
@@ -295,7 +295,7 @@ pub fn start(window: &mut Window, cx: &mut App) {
                     eprintln!("devtools: {cmd}: wanted {}, {} open", rest.trim(), all.len());
                     std::process::exit(3);
                 }
-                // `url <delu://…>`: a link handed over as the system hands one (`quiet open`);
+                // `url <delu://…>`: a link handed over as the system hands one (`delu open`);
                 // logs the block selected afterwards, if any.
                 "url" => {
                     // `url @file`: the link another process wrote there meanwhile.

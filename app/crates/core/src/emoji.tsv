@@ -31,7 +31,7 @@
 0	face_with_hand_over_mouth	🤭	不说	Face with Hand over Mouth	微笑,眼睛,遮盖,嘶哑,震惊,惊喜,目,脸上的嘴巴,不说,哎呀,脸,smiling,eyes,and,covering,whoops,shock,surprise	
 0	face_with_open_eyes_and_hand_over_mouth	🫢	睁眼捂嘴	Face with Open Eyes and Hand over Mouth	沉默,秘密,震惊,惊喜,沈黙,睁开眼睛的脸和手嘴巴,害怕,尴尬,怀疑,惊奇,惊愕,敬畏,睁眼捂嘴,silence,secret,shock,surprise	
 0	face_with_peeking_eye	🫣	偷看	Face with Peeking Eye	害怕,恐惧,尴尬,窥视眼睛,偷看,偷窥,凝视,迷住,scared,frightening,embarrassing	
-0	shushing_face	🤫	安静的脸	Shushing Face	手指,遮盖,闭合,嘴唇,安静,嘘,指,唇,舒什的脸,安静的脸,with,finger,covering,closed,lips,quiet,shhh	
+0	shushing_face	🤫	安静的脸	Shushing Face	手指,遮盖,闭合,嘴唇,安静,嘘,指,唇,舒什的脸,安静的脸,with,finger,covering,closed,lips,calm,shhh	
 0	thinking_face	🤔	想一想	Thinking Face	嗯,考虑,思考的面孔,思考的脸,思考,想,想一想,脸,hmmm,think,consider	
 0	saluting_face	🫡	致敬	Saluting Face	尊重,致敬,尊敬,敬礼,敬礼的脸,军队,好,是,阳光,respect,salute	
 0	zipper_mouth_face	🤐	闭嘴	Zipper-Mouth Face	拉链,嘴,密封,秘密,口,拉链口脸,脸,闭嘴,zipper,mouth,sealed,secret	
@@ -1147,7 +1147,7 @@
 5	lipstick	💄	唇膏	Lipstick	女,女孩,时尚,女人,女性,口红,化妆品,唇膏,female,girl,fashion,woman	
 5	ring	💍	戒指	Ring	婚礼,求婚,婚姻,情人,钻石,时尚,珠宝,宝石,订婚,提案,戒指,钻戒,wedding,propose,marriage,valentines,diamond,fashion,jewelry,gem,engagement	
 5	gem	💎	宝石	Gem Stone	蓝色,红宝石,钻石,珠宝,青,宝石,宝石石,blue,ruby,diamond,jewelry	
-5	mute	🔇	已静音的扬声器	Muted Speaker	静音,声音,音量,沉默,安静,沈黙,柔和的说话者,已静音的扬声器,扬声器,扬声器关闭,无声,mute,sound,volume,silence,quiet	
+5	mute	🔇	已静音的扬声器	Muted Speaker	静音,声音,音量,沉默,安静,沈黙,柔和的说话者,已静音的扬声器,扬声器,扬声器关闭,无声,mute,sound,volume,silence,calm	
 5	speaker	🔈	低音量的扬声器	Speaker	低,音量,声音,沉默,广播,音,沈黙,放送,扬声器,低音量的扬声器,小声,小音量,轻声,low,volume,sound,silence,broadcast	
 5	sound	🔉	中等音量的扬声器	Speaker Medium Volume	声音,广播,放送,扬声器中等音量,中等,中等音量,中等音量的扬声器,扬声器,sound,broadcast	
 5	loud_sound	🔊	高音量的扬声器	Speaker High Volume	大声,声音,噪音,嘈杂,广播,大音量,音,扬声器高音量,扬声器,高音量的扬声器,loud,sound,noise,noisy,broadcast	
@@ -1155,7 +1155,7 @@
 5	mega	📣	扩音器	Megaphone	巨型,声音,扬声器,音量,扩音器,呼喊,喇叭筒,大声,通知,mega,sound,speaker,volume	
 5	postal_horn	📯	邮号	Postal Horn	乐器,音乐,楽器,音楽,邮政号角,号,号角,喇叭,邮号,邮政,instrument,music	
 5	bell	🔔	铃铛	Bell	声音,通知,圣诞节,铃声,音,钟,叮当,响铃,铃铛,sound,notification,christmas,xmas,chime	
-5	no_bell	🔕	禁止响铃	Bell with Slash	不,声音,音量,静音,安静,沉默,音,钟声,响铃关闭,无声,禁止响铃,no,sound,volume,mute,quiet,silent	
+5	no_bell	🔕	禁止响铃	Bell with Slash	不,声音,音量,静音,安静,沉默,音,钟声,响铃关闭,无声,禁止响铃,no,sound,volume,mute,calm,silent	
 5	musical_score	🎼	乐谱	Musical Score	高音,撰写,作曲,乐谱,五线谱,音乐,音符,treble,clef,compose,CLEF	
 5	musical_note	🎵	音符	Musical Note	得分,音调,声音,音符,乐谱,五线谱,八分音符,音乐,score,tone,sound	
 5	notes	🎶	多个音符	Musical Notes	音乐,得分,音符,乐谱,五线谱,八分音符,多个音符,music,score	
@@ -1452,7 +1452,7 @@
 6	high_brightness	🔆	高亮度按钮	Bright Button	高,亮度,阳光,光线,光,明亮的按钮,太阳,明亮,高亮度按钮,high,brightness,sun,light	
 6	signal_strength	📶	信号强度条	Antenna Bars	信号,强度,蓝色,正方形,接收,电话,互联网,连接,蓝牙,青,接続,天线条,信号强度条,天线,手机,条,signal,strength,blue,square,reception,phone,internet,connection,wifi,bluetooth,Wi -Fi,Bluetooth	
 6	vibration_mode	📳	振动模式	Vibration Mode	橙色,广场,电话,正方形,振动模式,手机,震动,orange,square,phone	
-6	mobile_phone_off	📴	手机关机	Mobile Phone off	静音,橙色,正方形,沉默,安静,沈黙,手机关闭,关闭,手机,手机关机,mute,orange,square,silence,quiet	
+6	mobile_phone_off	📴	手机关机	Mobile Phone off	静音,橙色,正方形,沉默,安静,沈黙,手机关闭,关闭,手机,手机关机,mute,orange,square,silence,calm	
 6	transgender_symbol	⚧️	跨性别符号	Transgender Symbol	变性符号,跨性别,跨性别符号,lgbtq,LGBTQ	
 6	heavy_multiplication_x	✖️	乘	Multiply	重型,乘法,符号,数学,计算,乗算,乘,乘号,取消,相乘,heavy,multiplication,x,sign,math,calculation,X	
 6	heavy_plus_sign	➕	加	Plus	重,标志,数学,计算,加法,更多,增加,追加,増加,加,加号,十字,相加,符号,heavy,sign,math,calculation,addition,more,increase	

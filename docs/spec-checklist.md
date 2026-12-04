@@ -368,7 +368,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | SEC-06 | Prompt: untrusted data tags on ctx, review, earlier, note | BRIEF §5.5 | All | done-verified | prompt.rs TAGS; tests |
 | SEC-07 | CI: fmt, clippy pedantic `-D warnings`, tests on 3 OS, wasm32, app builds on macOS/Windows/Linux/web | CLAUDE.md | All | partial | cicd/ci.yaml covers fmt, clippy, tests, wasm32 and the app builds on macOS and web. The 3-OS matrix was in .github/workflows/ci.yml, removed 4 Dec 2026; Windows and Linux are not built now |
 | SEC-08 | Doc tests on all public items; missing_docs warned | CLAUDE.md | All | done-verified | `cargo test --workspace` run on this branch: 435 passed, 0 failed (unit + integration + 56 doc tests) |
-| SEC-09 | MIT licence; Quiet MIT notice retained; OFL fonts credited | BRIEF §10 | All | done-verified | app/LICENSE-QUIET, THIRD_PARTY.md, fonts/delu OFL texts |
+| SEC-09 | MIT licence; Quiet MIT notice retained; OFL fonts credited | BRIEF §10 | All | done-verified | app/LICENSE-UPSTREAM, THIRD_PARTY.md, fonts/delu OFL texts |
 | SEC-10 | Dependencies pinned (exact before 1.0), default-features off | CLAUDE.md, BRIEF §3.2 | All | partial | Workspace uses major-version ranges; GPUI vendored. Brief asks exact pins. |
 | SEC-11 | Signed and notarised macOS dmg | BRIEF §3.2 packaging | macOS | missing | scripts/release.sh referenced in DELU.md; no signing set-up checked. |
 | SEC-12 | Windows installer/MSIX + winget; Linux AppImage + Flatpak; Android APK | BRIEF §3.2 packaging | Windows, Linux, Android | deferred | Cannot be exercised without those systems. |

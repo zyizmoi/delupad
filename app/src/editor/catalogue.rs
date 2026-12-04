@@ -425,7 +425,7 @@ impl Editor {
                     let avail = text_w - indent - 16.;
                     let runs = crate::editor_ui::ui_runs(&e.text, &TextStyle { font_size: px(size).into(), ..style.clone() }, &[], style.color);
                     let full_w = window.text_system().shape_line(e.text.clone(), px(size), &runs, None).width;
-                    // The outline: quiet secondary rows, the current one in full text colour.
+                    // The outline: calm secondary rows, the current one in full text colour.
                     let on = Some(e.id) == active;
                     let color = if on { Theme::text() } else { Theme::text_caption() };
                     let (id, ent, ent2) = (e.id, entity.clone(), entity.clone());

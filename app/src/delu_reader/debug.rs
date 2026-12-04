@@ -36,7 +36,7 @@ fn act(id: &str, action: &str, body: &str) -> String {
         "reply" => { w.reader_reply(id, body, cx); "ok".into() }
         "fewer" => { w.reader_fewer(true, cx); "ok".into() }
         "keep" => { w.reader_fewer(false, cx); "ok".into() }
-        "focus" => { w.reader_set_quiet(body == "on", cx); "ok".into() }        other => format!("unknown action: {other}"),
+        "focus" => { w.reader_set_calm(body == "on", cx); "ok".into() }        other => format!("unknown action: {other}"),
     });
     r.unwrap_or_else(|| "the app is not ready".into())
 }

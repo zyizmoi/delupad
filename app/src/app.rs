@@ -343,7 +343,7 @@ pub enum Confirm {
     Migrate(crate::store::ConsentReason),
     /// 从侧栏移除 a top-level folder (key, name): the folder and its files stay.
     RemoveFolder(String, String),
-    /// 转换为 Markdown / 转换为 Quiet 文档 when the other format drops something.
+    /// 转换为 Markdown / 转换为 Delu Pad 文档 when the other format drops something.
     Convert { id: String, markdown: bool, losses: Vec<crate::markdown::Loss> },
     /// Dropped on the sidebar from outside: import it into the library there?
     Import { what: DropImport, target: crate::sidebar_drop::SidebarDropAt },
@@ -725,7 +725,7 @@ impl Workspace {
         // note, say) joins it without going away and back: each top-level folder's
         // shape is compared every couple of seconds, and those that changed are
         // listed again off the main thread (`relist`). So is the open document or
-        // 画板: a clean editor takes in what another program (the `quiet` CLI, an
+        // 画板: a clean editor takes in what another program (the `delu` CLI, an
         // agent drawing) wrote to it; a file caught half written is read again next time.
         cx.spawn(async move |this, cx| {
             let bg = cx.background_executor().clone();
@@ -1096,7 +1096,7 @@ impl Workspace {
     }
 
     /// Where the page goes while a big one is read and nothing is open yet (at launch): its title,
-    /// quietly, so the window says what it is doing.
+    /// calmly, so the window says what it is doing.
     fn opening_placeholder(&self, _cx: &mut Context<Self>) -> Option<AnyElement> {
         let id = self.opening.as_deref()?;
         let title = self.entries.iter().find(|e| e.id == id).map(|e| e.title.to_string()).filter(|t| !t.is_empty()).unwrap_or_default();

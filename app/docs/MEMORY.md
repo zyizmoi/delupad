@@ -1,6 +1,6 @@
 # Memory experiments
 
-[Issue #173](https://github.com/s1dashu/quiet-md/issues/173) reported about 33 MB at startup on Windows and over 400 MB after opening a few sample documents. Another report reproduced the increase simply by opening Home.
+Issue #173 reported about 33 MB at startup on Windows and over 400 MB after opening a few sample documents. Another report reproduced the increase simply by opening Home.
 
 ## Results
 

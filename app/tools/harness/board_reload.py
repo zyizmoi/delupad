@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 here = Path(__file__).resolve().parent
-root = Path(tempfile.mkdtemp(prefix="quiet-board-reload-"))
+root = Path(tempfile.mkdtemp(prefix="delu-board-reload-"))
 source = root / "source"
 (source / "docs").mkdir(parents=True)
 uid = "aaaaaaaa-0000-0000-0000-000000000001"

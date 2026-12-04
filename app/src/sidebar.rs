@@ -739,7 +739,7 @@ impl Workspace {
         let doc = self.note_or(&m.id);
         let child = !m.batch && self.takes_children(&m.id);
         let Some((pinned, kind, markdown)) = self.entries.iter().find(|e| e.id == doc).map(|e| (e.meta.pinned, e.meta.kind, e.meta.markdown)) else { return vec![] };
-        // 转换为 Markdown / 转换为 Quiet 文档: documents only, not a 画板, a 数据表 or a folder's 正文.
+        // 转换为 Markdown / 转换为 Delu Pad 文档: documents only, not a 画板, a 数据表 or a folder's 正文.
         let convertible = !m.batch && kind.is_doc() && doc == m.id;
         let item = |id: &'static str, ic: &'static str, label: &'static str| MenuItem::new(id).icon(ic).label(crate::settings::label(label));
         let divider = MenuSeparator::new;

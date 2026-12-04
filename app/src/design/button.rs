@@ -83,7 +83,7 @@ impl Button {
     pub fn primary(id: impl Into<ElementId>) -> Self { Self::new(id, ButtonVariant::Primary) }
     pub fn outline(id: impl Into<ElementId>) -> Self { Self::new(id, ButtonVariant::Outline) }
     pub fn secondary(id: impl Into<ElementId>) -> Self { Self::new(id, ButtonVariant::Secondary) }
-    /// A quiet button; its size is a toolbar's (28) unless asked otherwise.
+    /// A calm button; its size is a toolbar's (28) unless asked otherwise.
     pub fn ghost(id: impl Into<ElementId>) -> Self { Self::new(id, ButtonVariant::Ghost).sized(ButtonSize::Tool) }
     pub fn destructive(id: impl Into<ElementId>) -> Self { Self::new(id, ButtonVariant::Destructive) }
     pub fn link(id: impl Into<ElementId>) -> Self { Self::new(id, ButtonVariant::Link) }

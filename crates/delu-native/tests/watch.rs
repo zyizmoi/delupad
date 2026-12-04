@@ -155,10 +155,10 @@ fn a_file_removed_before_it_is_read_leaves_the_index() {
     assert_eq!(ws.note_count(), 0);
 }
 
-/// The watcher wakes its owner only when a file changes: a quiet folder costs no wake-ups, so an
+/// The watcher wakes its owner only when a file changes: a calm folder costs no wake-ups, so an
 /// app that waits on the wake-up (instead of looking every half second) sleeps while idle.
 #[test]
-fn a_quiet_folder_never_wakes_the_owner_and_an_edit_does() {
+fn a_calm_folder_never_wakes_the_owner_and_an_edit_does() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, mpsc};
 

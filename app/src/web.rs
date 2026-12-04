@@ -28,10 +28,10 @@ async fn fetch(url: &str) -> Result<Vec<u8>, String> {
 }
 
 /// `?lib=<name>` picks `libraries/<name>.qmdb`; the page can also set
-/// `window.QUIET_MD_LIBRARY`.
+/// `window.DELU_LIBRARY`.
 fn library_name() -> String {
     let window = web_sys::window();
-    let from_global = window.as_ref().and_then(|w| js_sys::Reflect::get(w, &"QUIET_MD_LIBRARY".into()).ok()).and_then(|v| v.as_string());
+    let from_global = window.as_ref().and_then(|w| js_sys::Reflect::get(w, &"DELU_LIBRARY".into()).ok()).and_then(|v| v.as_string());
     let from_query = window.and_then(|w| w.location().search().ok())
         .and_then(|q| web_sys::UrlSearchParams::new_with_str(&q).ok()).and_then(|p| p.get("lib"))
         .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
