@@ -216,7 +216,8 @@ mod tests {
     /// metadata as one device's shards: a new library has nothing to upgrade.
     #[test]
     fn guides_are_in_the_current_format() {
-        for files in [super::FILES] {
+        {
+            let files = super::FILES;
             let (_, marker) = files.iter().find(|(n, _)| *n == ".delu/library/format.json").unwrap();
             let marker: serde_json::Value = serde_json::from_slice(marker).unwrap();
             assert_eq!(marker["format"], fdl_core::store::FORMAT, "rebuild the guides with shared-mock/guides/build.py");

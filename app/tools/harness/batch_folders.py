@@ -1,4 +1,4 @@
-"""批量管理 with folders (docs/design/BATCH_FOLDERS.md): folders check like documents
+"""批量管理 with folders (the retired design notes): folders check like documents
 in a folder page's grid and list and in the sidebar, and 创建副本, 移动到 and 删除
 take them along with everything in them, each undone in one step.
 

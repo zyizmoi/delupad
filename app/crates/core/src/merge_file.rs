@@ -1,4 +1,4 @@
-//! Three-way merge of a whole file's bytes (docs/design/sync.md §3.2): the
+//! Three-way merge of a whole file's bytes (the retired design notes §3.2): the
 //! layer between the sync engine, which only knows files, and `merge3`, which
 //! only knows documents. Equal bytes are decided without parsing; XML and
 //! Markdown files are parsed, merged by block and written back; anything else,

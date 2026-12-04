@@ -3,7 +3,7 @@
 //! a folder or goes to its first row, ← shuts it or goes to its parent, ↩ opens the row (the page
 //! then has the keys), Space opens it and keeps them here, F2 renames, ⇧F10 or the menu key opens
 //! its menu. F6 brings the keys here with the cursor on the open page's row. The cursor row shows
-//! the focus ring while the keyboard moved last. See docs/design/FOCUS.md.
+//! the focus ring while the keyboard moved last. See the retired design notes.
 use crate::app::{RowMenu, Workspace};
 use gpui::*;
 

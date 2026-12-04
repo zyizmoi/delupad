@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # Fails when an old brand asset or the old "d" tile comes back (CI step "brand"; see design/logo/INVENTORY.md).
-#  1. No tracked file under the asset folders has the hash of a retired icon: the Delu Pad and placeholder
-#     icons, the Delu Pad hamster installer image, and the pre-dog-ear Delu icons.
+#  1. No tracked file under the asset folders has the hash of a retired icon: the upstream fork's and placeholder
+#     icons, the upstream hamster installer image, and the pre-dog-ear Delu icons.
 #  2. The retired brand art paths do not exist.
 #  3. The "d" letter tile is not drawn in the app shell, the mockups or docs/brief.html.
 #  4. The files every platform needs are present.
+#  5. The old name does not come back: no tracked file outside the exempt ones contains "quiet" in any
+#     case (code, scripts, config, assets, plists, manifest, index.html, strings.xml, shared-mock guides).
+#     Exempt: our own docs (*.md, docs/, design/), which explain what changed from the fork, the upstream
+#     licence notice, THIRD_PARTY.md, and this script. One allowlisted code line: LEGACY_STORE_DIR in
+#     app/crates/core/src/store.rs, the old store folder name that an old library is moved out of once.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
@@ -35,7 +40,7 @@ if [ -n "$files" ]; then
   done <<<"$denied"
 fi
 
-for p in app/assets/branding/hamster-source.png app/assets/branding/delu-q app/web/icon.png; do
+for p in app/assets/branding/hamster-source.png app/assets/branding/quiet-q app/web/icon.png; do
   [ ! -e "$p" ] || bad "retired brand art exists: $p"
 done
 
@@ -55,6 +60,13 @@ for f in app/assets/branding/app-icon.png app/assets/branding/app-icon.ico app/a
 done
 grep -q 'favicon.svg' app/web/index.html || bad "app/web/index.html does not link the SVG favicon"
 grep -q 'monochrome' app/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml || bad "the Android adaptive icon has no monochrome layer"
+
+# 5. The old name. -I skips binary files.
+hits=$(git grep -nIi 'quiet' -- . ':!*.md' ':!docs' ':!design' ':!app/LICENSE-UPSTREAM' ':!scripts/check-brand.sh' \
+  | grep -vF 'const LEGACY_STORE_DIR: &str = ".quiet";' || true)
+if [ -n "$hits" ]; then bad "the old name is back (outside the allowlist):"; printf '%s\n' "$hits" | head -20 >&2; fi
+# The dev bundle says Delu Pad Dev.
+grep -q '<string>Delu Pad Dev</string>' scripts/dev-bundle.sh || bad "scripts/dev-bundle.sh no longer names the dev app Delu Pad Dev"
 
 [ $fail = 0 ] && echo "brand check passed"
 exit $fail

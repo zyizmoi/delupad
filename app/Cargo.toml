@@ -20,6 +20,10 @@ crate-type = ["cdylib"]
 test = false
 doctest = false
 
+[[bin]]
+name = "delu-pad"
+path = "src/main.rs"
+
 [features]
 # Debug native builds read API keys added with scripts/keys.sh from the OS keychain when the app's
 # own store has none. On by default; compiled out of every release build (it needs debug_assertions).

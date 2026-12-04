@@ -3,7 +3,7 @@
 //! scene JSON) or a standalone `.excalidraw` file (the official JSON). Reading
 //! goes through `board::restore`, writing through `board::json`; deleted
 //! elements are left out, as upstream's export does. See
-//! docs/design/whiteboard-excalidraw.md (存储).
+//! the retired design notes (存储).
 
 use crate::board::export_svg::{SvgExportOpts, export_to_svg};
 use crate::board::json::{serialize_as_json, serialize_scene};

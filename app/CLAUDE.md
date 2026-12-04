@@ -26,7 +26,7 @@ The root `CLAUDE.md` (one level up) is authoritative; read it and `docs/BRIEF.md
 
 ## Protect user data
 
-- Never touch `~/Documents/Delu Pad`, `~/Documents/Delu Notes` or any other real library: do not commit, delete or modify its files, and do not run the app against it.
+- Never touch real note libraries in `~/Documents` or anywhere else: do not commit, delete or modify their files, and do not run the app against them. Scripts refuse any library path outside `app/target`, the repo and `$TMPDIR`.
 - Tests always use a temporary library with `DELU_HOME` set to its path.
 - Leave other applications' processes and data alone. When terminating a process, match only one you started from this repository.
 - Do not launch the native app except through the perf probes (temporary `DELU_HOME`, kill only their own pid), and do not use the `open` command.

@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Build Delu Pad for the iOS simulator, install it on a booted simulator and
-# launch it (docs/design/mobile.md). Not a release path: no Xcode project,
+# launch it (the retired design notes). Not a release path: no Xcode project,
 # ad-hoc signed, debug unless PROFILE=release.
 #
 #   DELU_HOME=<temporary library> packaging/ios/simulator.sh [device]

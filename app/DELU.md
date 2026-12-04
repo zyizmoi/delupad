@@ -2,6 +2,10 @@
 
 Forked from https://github.com/s1dashu/quiet-md (MIT) at upstream commit 3b1f4a33, imported with git subtree (squashed). Quiet's licence and copyright are in LICENSE-UPSTREAM.
 
+## Names
+
+Delu Pad is the only name a user or developer sees. The app package and binary are `delu-pad` (lib `delu_pad`), the command line is `delu` (crate `delu_cli`), the test and dev environment variable is `DELU_HOME`, and a dev run shows as "Delu Pad Dev" (scripts/dev-bundle.sh wraps the debug binary in app/target/dev/Delu Pad Dev.app). The library's hidden store folder is `.delu/library/`; a library made with the old folder name is moved once when it is opened (`LEGACY_STORE_DIR` in crates/core/src/store.rs). scripts/check-brand.sh fails when the old name returns outside our own docs. Only the README credit, `LICENSE-UPSTREAM` and `THIRD_PARTY.md` name the upstream project.
+
 ## Native build (macOS)
 
 Needs Xcode's Metal toolchain once: `xcodebuild -downloadComponent MetalToolchain`. The pinned Rust toolchain (rust-toolchain.toml, 1.100.1) installs itself.
