@@ -1,7 +1,7 @@
 //! The web build: sync is not available in the browser (git hosts send no CORS headers, and a
 //! page cannot watch a folder). Settings says so; nothing else shows.
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder, px};
 
 use crate::app::Workspace;
 use crate::delu_theme::{Token, color};
@@ -35,9 +35,11 @@ impl Workspace {
 
     /// The "Earlier-note search" row of Settings > Second reader, in its web state.
     pub(crate) fn sync_search_row(&self, _cx: &mut Context<Self>) -> AnyElement {
-        div().flex().items_center().gap(px(10.)).min_h(px(30.)).text_size(px(13.))
-            .child(div().flex().items_baseline().child("Earlier-note search").child(
-                div().ml(px(8.)).text_size(px(12.)).text_color(color(Token::Ink3)).child("finds contradictions in your vault"),
+        let t = crate::delu_mobile::metrics::current() != crate::delu_mobile::Layout::Wide;
+        div().flex().items_center().gap(px(10.)).min_h(px(if t { 48. } else { 30. })).text_size(px(if t { 15. } else { 13. }))
+            .when(t, |d| d.border_t_1().border_color(color(Token::Rule)))
+            .child(div().flex().when(t, |d| d.flex_col()).when(!t, |d| d.items_baseline()).child("Earlier-note search").child(
+                div().when(!t, |d| d.ml(px(8.))).text_size(px(if t { 12.5 } else { 12. })).text_color(color(Token::Ink3)).child("finds contradictions in your vault"),
             ))
             .child(div().ml_auto().text_size(px(12.5)).text_color(color(Token::Ink3)).child("Desktop app only"))
             .into_any_element()
