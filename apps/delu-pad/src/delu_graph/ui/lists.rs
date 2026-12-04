@@ -217,26 +217,29 @@ impl Workspace {
         };
         let name =
             |id: delu_graph::AreaId| areas.iter().find(|a| a.id == id).map(|a| a.label.clone());
-        let mut groups: Vec<(String, Vec<String>, Vec<Tension>)> = Vec::new();
+        #[allow(clippy::type_complexity, reason = "a local grouping tuple, used once")]
+        let mut groups: Vec<(String, Vec<String>, Option<String>, Vec<Tension>)> = Vec::new();
         for t in list {
             let title = |e: &delu_graph::Endpoint| match e {
                 delu_graph::Endpoint::Note { title, .. } => title.clone(),
                 _ => String::new(),
             };
-            let head = match t.areas {
-                Some((a, b)) if a != b => format!(
+            // The head is the two notes the quotes come from; the areas, when they differ, are a small line under it.
+            let head = format!("{} \u{2260} {}", title(&t.edge.from), title(&t.edge.to));
+            let area_line = match t.areas {
+                Some((a, b)) if a != b => Some(format!(
                     "{} \u{2260} {}",
                     name(a).unwrap_or_default(),
                     name(b).unwrap_or_default()
-                ),
-                _ => format!("{} \u{2260} {}", title(&t.edge.from), title(&t.edge.to)),
+                )),
+                _ => None,
             };
             match groups.iter_mut().find(|g| g.0 == head) {
-                Some(g) => g.2.push(t),
-                None => groups.push((head, t.keywords.clone(), vec![t])),
+                Some(g) => g.3.push(t),
+                None => groups.push((head, t.keywords.clone(), area_line, vec![t])),
             }
         }
-        let total: usize = groups.iter().map(|g| g.2.len()).sum();
+        let total: usize = groups.iter().map(|g| g.3.len()).sum();
         let mut col = div()
             .flex()
             .flex_col()
@@ -271,7 +274,7 @@ impl Workspace {
             ));
         }
         let mut idx = 0;
-        for (head, kws, items) in groups {
+        for (head, kws, area_line, items) in groups {
             col = col.child(
                 div()
                     .flex()
@@ -306,7 +309,12 @@ impl Workspace {
                                     .text_size(px(13.))
                                     .text_color(c(Token::Ink3))
                                     .mb(px(4.))
-                                    .child(format!("on: {}", kws.join(" \u{b7} "))),
+                                    .child(match &area_line {
+                                        Some(a) => {
+                                            format!("{a} \u{b7} on: {}", kws.join(" \u{b7} "))
+                                        }
+                                        None => format!("on: {}", kws.join(" \u{b7} ")),
+                                    }),
                             ),
                     ),
             );
@@ -405,7 +413,7 @@ impl Workspace {
                                         .font_family(mono())
                                         .text_size(px(12.))
                                         .text_color(c(Token::Ink3))
-                                        .child(format!("Delu \u{b7} {}", ago(e.at))),
+                                        .child(format!("Delu \u{b7} noticed {}", ago(e.at))),
                                 )
                         }))
                         .child(
