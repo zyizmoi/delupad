@@ -70,7 +70,7 @@ def order(lib, folder="Project"):
 
 # Into Project's page, as a grid or a list.
 # The sidebar's folder row only unfolds; the folder's page opens from its card on the library's page.
-OPEN = "anchor card:Project\nwait 800\n"
+OPEN = "key cmd-k\nwait 300\ntype Project\nwait 600\nkey enter\nwait 800\n"
 LIST = "anchor page-view\nwait 300\nrow List\nwait 500\n"
 TITLE = "anchor page-view\nwait 300\nrow Title\nwait 500\n"
 
