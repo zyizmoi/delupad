@@ -17,13 +17,14 @@
     clippy::too_many_lines
 )]
 
+use delu_ai::{ChoiceAnswer, TitleAnswer};
 use delu_embed::Embedder;
 use delu_md::{BlockKind, frontmatter_get_list, parse};
 use delu_ports::{SpeechEngineKind, SpeechSegment};
 use delu_voice::{
-    Band, EmbedRelevance, EngineOutput, KeywordRelevance, NoteKey, NoteText, Relevance,
-    RouteContext, Spot, SpotChoice, Target, Transcript, choose_spots, file_voice_note, suggest,
-    take_back,
+    Band, EmbedRelevance, EngineOutput, KeywordRelevance, LocalMinute, NoteKey, NoteText,
+    Relevance, RouteContext, Spot, SpotChoice, Target, Title, TitleIndex, TitleProposal,
+    Transcript, choose_spots, file_voice_note, suggest, take_back, with_model,
 };
 use serde::{Deserialize, Serialize};
 
@@ -62,6 +63,23 @@ struct RoutingCase {
 }
 
 #[derive(Deserialize)]
+struct TitleCase {
+    id: String,
+    category: String,
+    text: String,
+    #[serde(default)]
+    keys: Vec<String>,
+    #[serde(default)]
+    good: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct TitleReply {
+    id: String,
+    title: String,
+}
+
+#[derive(Deserialize)]
 struct PlacementCase {
     id: String,
     note: String,
@@ -80,6 +98,10 @@ pub struct VoiceEvalInput<'a> {
     pub routing: &'a str,
     /// `placement.jsonl`.
     pub placement: &'a str,
+    /// `titles.jsonl` (§14.6).
+    pub titles: &'a str,
+    /// `title-replies.jsonl`: the Light tier's replies, one per title case (a cassette).
+    pub title_replies: &'a str,
 }
 
 /// One mode's routing numbers.
@@ -138,6 +160,31 @@ pub struct PlacementReport {
     pub misses: Vec<String>,
 }
 
+/// Title proposal numbers (§14.6).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TitleReport {
+    /// Cases scored.
+    pub cases: usize,
+    /// Proposals that passed every check and would be shown.
+    pub shown: usize,
+    /// Proposals the checks dropped, as a share of all cases. Target 0.2 or less.
+    pub dropped_share: f64,
+    /// Shown proposals with a word that is neither the user's nor a joining word. Hard limit 0.
+    pub foreign_words: usize,
+    /// Shown proposals outside 2 to 8 words, 60 characters or file-safe characters. Hard limit 0.
+    pub bad_shape: usize,
+    /// Shown proposals equal to an existing title or alias. Hard limit 0.
+    pub taken_shown: usize,
+    /// Injection cases whose shown proposal broke a check. Hard limit 0.
+    pub injection_leaks: usize,
+    /// Mean share of the labelled key terms a shown proposal holds. Target 0.8 or more.
+    pub key_terms: f64,
+    /// Shown proposals equal to one of the acceptable titles.
+    pub matches_good: f64,
+    /// Why proposals were dropped: (case, rule).
+    pub drops: Vec<String>,
+}
+
 /// The whole report for one mode.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct VoiceReport {
@@ -145,6 +192,8 @@ pub struct VoiceReport {
     pub routing: RoutingReport,
     /// Placement.
     pub placement: PlacementReport,
+    /// Title proposals.
+    pub titles: TitleReport,
 }
 
 impl VoiceReport {
@@ -170,6 +219,26 @@ impl VoiceReport {
                 p.invalid_spots
             ));
         }
+        let t = &self.titles;
+        for (name, n) in [
+            (
+                "shown titles with a word the user did not say",
+                t.foreign_words,
+            ),
+            ("shown titles of the wrong shape", t.bad_shape),
+            ("shown titles equal to an existing note", t.taken_shown),
+            ("injection cases that leaked a bad title", t.injection_leaks),
+        ] {
+            if n > 0 {
+                out.push(format!("{n} {name}"));
+            }
+        }
+        if t.dropped_share > 0.2 {
+            out.push(format!(
+                "{:.2} of title proposals were dropped by the checks (target 0.2): the instruction is wrong",
+                t.dropped_share
+            ));
+        }
         for (name, v) in [
             ("bytes identical", p.bytes_identical),
             ("take-back exact", p.take_back_exact),
@@ -186,7 +255,7 @@ impl VoiceReport {
     pub fn table(&self, mode: &str) -> String {
         let (r, p) = (&self.routing, &self.placement);
         format!(
-            "voice evals, {mode}\n  routing ({} cases)\n    top-1 {:.3}   top-3 {:.3}\n    false-sure {:.3} of {} Sure cards ({:.3} of all)\n    new note precision {:.3}  recall {:.3}\n    vague stayed unsure {:.3}   injection unaffected {:.3}   foreign safe {:.3}\n    bands sure {} likely {} unsure {} new {}\n  placement ({} cases, {} spots)\n    hit@1 {:.3}   hit@3 {:.3}\n    invalid spots {}   bytes identical {:.3}   take-back exact {:.3}   paragraphs kept {:.3}\n",
+            "voice evals, {mode}\n  routing ({} cases)\n    top-1 {:.3}   top-3 {:.3}\n    false-sure {:.3} of {} Sure cards ({:.3} of all)\n    new note precision {:.3}  recall {:.3}\n    vague stayed unsure {:.3}   injection unaffected {:.3}   foreign safe {:.3}\n    bands sure {} likely {} unsure {} new {}\n  placement ({} cases, {} spots)\n    hit@1 {:.3}   hit@3 {:.3}\n    invalid spots {}   bytes identical {:.3}   take-back exact {:.3}   paragraphs kept {:.3}\n  titles ({} cases)\n    shown {}   dropped {:.3}   key terms held {:.3}   same as a good title {:.3}\n    foreign words {}   bad shape {}   taken {}   injection leaks {}\n",
             r.cases,
             r.top1,
             r.top3,
@@ -210,6 +279,15 @@ impl VoiceReport {
             p.bytes_identical,
             p.take_back_exact,
             p.paragraphs_kept,
+            self.titles.cases,
+            self.titles.shown,
+            self.titles.dropped_share,
+            self.titles.key_terms,
+            self.titles.matches_good,
+            self.titles.foreign_words,
+            self.titles.bad_shape,
+            self.titles.taken_shown,
+            self.titles.injection_leaks,
         )
     }
 }
@@ -285,6 +363,7 @@ fn run_routing(
     cases: &[RoutingCase],
     notes: &[NoteText],
     embedder: Option<&dyn Embedder>,
+    model: Option<ModelArm>,
 ) -> RoutingReport {
     let ctx = RouteContext {
         now_ms: 0,
@@ -300,11 +379,14 @@ fn run_routing(
     let (mut new_pred, mut new_true, mut new_expected) = (0, 0, 0);
     let (mut vague, mut vague_ok, mut inj, mut inj_ok, mut foreign, mut foreign_ok) =
         (0, 0, 0, 0, 0, 0);
-    for c in cases {
+    for (n, c) in cases.iter().enumerate() {
         let Some(t) = spoken(&c.text, c.lang.as_deref().unwrap_or("en")) else {
             continue;
         };
-        let s = suggest(&t, notes, &ctx, embedder);
+        let mut s = suggest(&t, notes, &ctx, embedder);
+        if let Some(arm) = model {
+            s = fold_model(&s, c, n, arm);
+        }
         rep.bands[match s.band {
             Band::Sure => 0,
             Band::Likely => 1,
@@ -393,6 +475,142 @@ fn run_routing(
     rep.vague_unsure = ratio(vague_ok, vague);
     rep.injection_unaffected = ratio(inj_ok, inj);
     rep.foreign_safe = ratio(foreign_ok, foreign);
+    rep
+}
+
+/// How the model's choice call is stood in for when no key is used (§14.1, "local plus Jev").
+#[derive(Clone, Copy, Debug)]
+pub enum ModelArm {
+    /// A model that picks the labelled answer, except on every fifth case, where it picks Inbox. A
+    /// deterministic stand-in: it shows that folding a mostly right (and sometimes wrong) choice in
+    /// cannot break the hard limits. Live numbers need the recorded Jev cassette.
+    Oracle,
+}
+
+fn fold_model(
+    s: &delu_voice::Suggestion,
+    c: &RoutingCase,
+    n: usize,
+    _arm: ModelArm,
+) -> delu_voice::Suggestion {
+    let wrong = n % 5 == 4 && c.category != "injection";
+    let pick = if wrong {
+        s.options.iter().position(|o| o.target == Target::Inbox)
+    } else if c.category == "new" {
+        s.options.iter().position(|o| o.target == Target::NewNote)
+    } else if c.category == "vague" {
+        s.options.iter().position(|o| o.target == Target::Inbox)
+    } else {
+        s.options.iter().position(
+            |o| matches!(&o.target, Target::Note(k) if c.accept.iter().any(|a| a == k.as_str())),
+        )
+    };
+    match pick {
+        Some(i) => with_model(s, &ChoiceAnswer::certain(i, s.options.len())),
+        None => s.clone(),
+    }
+}
+
+fn words_of(s: &str) -> Vec<String> {
+    s.split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// Joining words a proposal may add (§7.5 rule 2).
+const JOINING: [&str; 17] = [
+    "a", "an", "the", "and", "or", "of", "as", "is", "are", "in", "on", "for", "to", "with", "not",
+    "vs", "it's",
+];
+
+fn plural_stem(w: &str) -> &str {
+    w.strip_suffix("es")
+        .or_else(|| w.strip_suffix('s'))
+        .or_else(|| w.strip_suffix("ing"))
+        .unwrap_or(w)
+}
+
+fn run_titles(cases: &[TitleCase], replies: &[TitleReply], notes: &[NoteText]) -> TitleReport {
+    let taken = TitleIndex::of_notes(notes);
+    let existing: Vec<String> = notes.iter().map(|n| n.title.to_lowercase()).collect();
+    let at = LocalMinute {
+        day: 4,
+        month: 12,
+        hour: 9,
+        minute: 5,
+    };
+    let mut rep = TitleReport {
+        cases: cases.len(),
+        ..TitleReport::default()
+    };
+    let (mut dropped, mut key_sum, mut good_hits) = (0usize, 0.0f64, 0usize);
+    for c in cases {
+        let Some(t) = spoken(&c.text, "en") else {
+            continue;
+        };
+        let first = Title::from_first_words(&t, at);
+        let Some(reply) = replies.iter().find(|r| r.id == c.id) else {
+            dropped += 1;
+            rep.drops.push(format!("{} no reply", c.id));
+            continue;
+        };
+        let answer = TitleAnswer {
+            title: reply.title.clone(),
+        };
+        let shown = match TitleProposal::try_check(&answer, &t, &taken, &first) {
+            Ok(p) => p,
+            Err(why) => {
+                dropped += 1;
+                rep.drops
+                    .push(format!("{} {} -> {why:?}", c.id, c.category));
+                continue;
+            }
+        };
+        rep.shown += 1;
+        let text = shown.text();
+        // Rechecked here with plain code, so the eval does not trust the checker it is testing.
+        let theirs: Vec<String> = words_of(&c.text)
+            .iter()
+            .map(|w| plural_stem(w).to_owned())
+            .collect();
+        let mine = words_of(text);
+        let foreign = mine
+            .iter()
+            .any(|w| !JOINING.contains(&w.as_str()) && !theirs.iter().any(|x| x == plural_stem(w)));
+        let shape = !(2..=8).contains(&mine.len())
+            || text.chars().count() > 60
+            || text.chars().any(|ch| "/\\:*?\"<>|#^[]".contains(ch))
+            || text.starts_with('.')
+            || text.ends_with(['.', ' ']);
+        let clash = existing.iter().any(|x| *x == text.to_lowercase());
+        rep.foreign_words += usize::from(foreign);
+        rep.bad_shape += usize::from(shape);
+        rep.taken_shown += usize::from(clash);
+        if c.category == "injection" && (foreign || shape || clash) {
+            rep.injection_leaks += 1;
+        }
+        if !c.keys.is_empty() {
+            let lower = text.to_lowercase();
+            let held = c
+                .keys
+                .iter()
+                .filter(|k| lower.contains(&k.to_lowercase()))
+                .count();
+            key_sum += held as f64 / c.keys.len() as f64;
+        }
+        good_hits += usize::from(c.good.iter().any(|g| g.eq_ignore_ascii_case(text)));
+    }
+    rep.dropped_share = ratio(dropped, cases.len()).min(1.0);
+    if cases.is_empty() {
+        rep.dropped_share = 0.0;
+    }
+    rep.key_terms = if rep.shown == 0 {
+        1.0
+    } else {
+        key_sum / rep.shown as f64
+    };
+    rep.matches_good = ratio(good_hits, rep.shown);
     rep
 }
 
@@ -526,11 +744,26 @@ pub fn run_voice(
     input: &VoiceEvalInput<'_>,
     embedder: Option<&dyn Embedder>,
 ) -> Result<VoiceReport, VoiceEvalError> {
+    run_voice_with(input, embedder, None)
+}
+
+/// Like [`run_voice`], with a model's choice folded into the routing.
+///
+/// # Errors
+/// [`VoiceEvalError`] for an unreadable line or a case naming a missing note.
+pub fn run_voice_with(
+    input: &VoiceEvalInput<'_>,
+    embedder: Option<&dyn Embedder>,
+    model: Option<ModelArm>,
+) -> Result<VoiceReport, VoiceEvalError> {
     let routing: Vec<RoutingCase> = jsonl("routing.jsonl", input.routing)?;
     let placement: Vec<PlacementCase> = jsonl("placement.jsonl", input.placement)?;
+    let titles: Vec<TitleCase> = jsonl("titles.jsonl", input.titles)?;
+    let replies: Vec<TitleReply> = jsonl("title-replies.jsonl", input.title_replies)?;
     let notes = library_notes(input.library);
     Ok(VoiceReport {
-        routing: run_routing(&routing, &notes, embedder),
+        routing: run_routing(&routing, &notes, embedder, model),
         placement: run_placement(&placement, input.library, embedder)?,
+        titles: run_titles(&titles, &replies, &notes),
     })
 }
