@@ -5,6 +5,7 @@ Many agents run web builds and servers in parallel worktrees. Every script that 
 | Port | Owner | Started by |
 | --- | --- | --- |
 | 8791 | main watch build, for the owner and QA | `just web` on main |
+| 8792 | demo: the show-off library (`platforms/web/delu-demo`) as the default library | `just web-demo` on main |
 | 8830 | dev proxy | `just proxy`, `just web-ai` |
 | 8099 | Dagu UI | `just ci-ui` |
 | 8819 | fake LLM | `just fake-llm` |
