@@ -58,8 +58,8 @@ pub use cost::{DailyBudget, MicroUsd, ModelPrice, PriceTable};
 pub use engine::{EngineError, EnvState, Mode, ReaderEngine, ReaderSettings, RunPlan};
 pub use feedback::{Feedback, FeedbackAction, KindCounts, MUTE_DURATION_MS};
 pub use gate::{
-    Gate, GateDecision, GateInput, GateReason, HeuristicGate, RemoteSignals, Tier, allowed_kinds,
-    content_hash,
+    Gate, GateDecision, GateInput, GateReason, HeuristicGate, RemoteSignals, allowed_kinds,
+    automatic_kinds, content_hash,
 };
 pub use ids::{BlockId, ByteRange, NoteId};
 pub use jev::{DecisionUsage, JevGate, RemoteOutcome};
@@ -77,7 +77,7 @@ pub use schema::{
     critique_json_schema,
 };
 pub use tiers::{
-    AiTask, GO_DECISION_MODEL, GO_HEAVY_MODEL, GO_LIGHT_MODEL, ModelTier, TierModel, TierSettings,
-    thinking_headroom, wire_effort,
+    AiTask, GO_DECISION_MODEL, GO_HEAVY_MODEL, GO_HY4_MODEL, GO_LIGHT_MODEL, ModelTier, TierModel,
+    TierSettings, thinking_headroom, wire_effort,
 };
 pub use usage::Usage;

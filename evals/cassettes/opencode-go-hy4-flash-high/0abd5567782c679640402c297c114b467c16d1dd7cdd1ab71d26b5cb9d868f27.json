@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "0abd5567782c679640402c297c114b467c16d1dd7cdd1ab71d26b5cb9d868f27",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"sub-04\",\"body\":\"What evidence shows people would trust the brand less without the newsletter, or more than they do because of other sources?\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"question\",\"question_for_author\":\"\",\"quote\":\"Our newsletter is the main reason people trust the brand. Subscribers are loyal and they open every issue.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Comparative trust evidence\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1142,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 2511,
+    "reasoning": 2403,
+    "reported_cost": null
+  }
+}

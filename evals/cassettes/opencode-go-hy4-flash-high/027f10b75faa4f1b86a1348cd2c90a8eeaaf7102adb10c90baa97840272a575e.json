@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "027f10b75faa4f1b86a1348cd2c90a8eeaaf7102adb10c90baa97840272a575e",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"sub-01\",\"body\":\"This assumes the Lisbon lease replaces current space rather than adds to it, and that rent savings cover twice the hiring costs.\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"assumption\",\"question_for_author\":\"\",\"quote\":\"Cheaper rent means we can hire twice as many people for the same money.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Second-office cost assumption\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1153,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1941,
+    "reasoning": 1833,
+    "reported_cost": null
+  }
+}

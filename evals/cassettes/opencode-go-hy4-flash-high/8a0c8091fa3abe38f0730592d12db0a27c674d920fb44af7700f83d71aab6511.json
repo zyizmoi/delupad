@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "8a0c8091fa3abe38f0730592d12db0a27c674d920fb44af7700f83d71aab6511",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-20\",\"body\":\"Premise: crowing precedes sunrise; conclusion: crowing causes sunrise. Temporal order alone doesn't establish causation, so this is post hoc.\",\"confidence\":\"high\",\"fallacy_name\":\"post_hoc\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"The rooster crows every morning just before the sun comes up. Therefore the rooster's crowing makes the sun rise.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Post hoc causation\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1147,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1346,
+    "reasoning": 1224,
+    "reported_cost": null
+  }
+}

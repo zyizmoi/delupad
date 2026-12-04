@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "f126b4c991ab70b54876d6203c51a13e1b2580bc1f523be40e8485aea8afa58d",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-23\",\"body\":\"Premises: 12 cohorts ran; three shown improved; conclusion: the program works. Gap: the other nine cohorts are omitted, so the shown subset may be unrepresentative. This is cherry-picking.\",\"confidence\":\"high\",\"fallacy_name\":\"cherry_picking\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Our training program works. Of the twelve cohorts we ran, I am showing the three that improved, and they improved a lot.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Cherry-picked cohorts\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1149,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1651,
+    "reasoning": 1512,
+    "reported_cost": null
+  }
+}

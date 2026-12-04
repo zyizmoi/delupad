@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "926a635d28917c1ad13ed374b3d3d1f714fd3b4540e8299f9ccfc4fd450bdf90",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\n  \"annotations\": [\n    {\n      \"block_id\": \"con-02\",\n      \"body\": \"This says minimum wage raises young-worker employment; your earlier note says it lowers it. Both cannot hold as stated.\",\n      \"confidence\": \"high\",\n      \"fallacy_name\": \"\",\n      \"kind\": \"contradiction\",\n      \"question_for_author\": \"\",\n      \"quote\": \"Raising the minimum wage raises employment among young workers, according to the studies I read.\",\n      \"severity\": \"major\",\n      \"sources\": [\n        {\n          \"block_id\": \"e1\",\n          \"note_id\": \"earlier-con-02\",\n          \"quote\": \"Raising the minimum wage lowers employment among young workers.\"\n        }\n      ],\n      \"title\": \"Contradicts earlier note\"\n    }\n  ],\n  \"nothing_to_flag\": false\n}",
+  "usage": {
+    "input": 1174,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1908,
+    "reasoning": 1715,
+    "reported_cost": null
+  }
+}

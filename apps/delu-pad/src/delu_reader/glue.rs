@@ -898,8 +898,6 @@ impl Workspace {
         let model = run.request().model.model.clone();
         let task = if run.plan().manual {
             "check_me"
-        } else if run.plan().tier == delu_ai::Tier::Strong {
-            "critique_deep"
         } else {
             "critique"
         };
