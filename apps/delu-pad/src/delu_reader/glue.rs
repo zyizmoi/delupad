@@ -989,7 +989,25 @@ impl Workspace {
         self.reader_sync_client(cx);
         if let Some(why) = self.reader.refusal.clone() {
             // the chosen model cannot run (no key, not signed in): Delu was asked and could not
+            // The status words can be folded away on a narrow bar, so the refusal also comes as a toast
+            // whose button opens Settings at the key field (the key is typed there, never read here).
+            let wants_key = why.contains("key");
+            let ws = cx.entity().downgrade();
+            let toast = crate::design::Toast::new(crate::ui::ToastKind::Error, why.clone())
+                .worried()
+                .action(
+                    if wants_key {
+                        "Add key"
+                    } else {
+                        "Open Settings"
+                    },
+                    move |window, cx| {
+                        let _ =
+                            ws.update(cx, |w, cx| w.open_reader_settings(wants_key, window, cx));
+                    },
+                );
             self.reader_trouble(why, cx);
+            self.show_toast_with(toast, cx);
             cx.notify();
             return;
         }
@@ -1657,6 +1675,21 @@ impl Workspace {
     pub(crate) fn reader_toggle_margin(&mut self, cx: &mut Context<Self>) {
         self.reader.margin_open = !self.reader.margin_open;
         cx.notify();
+    }
+
+    /// The "N notes" pill and the count chip. Beside, in a panel or behind the toggle, they show or
+    /// hide the margin; on a phone the margin is the glyph gutter, so they open the first note's
+    /// sheet (or shut the open one).
+    pub(crate) fn reader_toggle_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.layout_seen != crate::delu_mobile::Layout::Compact {
+            return self.reader_toggle_margin(cx);
+        }
+        let first = self.reader.live().next().map(|c| c.id.clone());
+        if self.reader.selected.is_some() {
+            self.reader_select(None, window, cx);
+        } else if first.is_some() {
+            self.reader_select(first, window, cx);
+        }
     }
 
     fn reader_notify_margin(&self, cx: &mut Context<Self>) {

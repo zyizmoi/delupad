@@ -96,6 +96,13 @@ pub fn name_holds(stem: &str, title: &str) -> bool {
     !title.is_empty() && (name_fits(stem, &file_name_for(title)) || stem == local_name_for(title))
 }
 
+/// Whether a file name, under the library's rule or a 本机文件's, could not say `title` whole:
+/// the only kind of title Delu keeps in the front matter, so it is also the only kind it reads
+/// back. A title any name says whole (`My Post`) is never Delu's key.
+pub(crate) fn says_less_than_title(title: &str) -> bool {
+    !(name_is_title(title, false) && name_is_title(title, true))
+}
+
 /// Whether the name a title is given says all of it: no character swapped, folded or cut.
 pub(crate) fn name_is_title(title: &str, local: bool) -> bool {
     let title = title.trim();

@@ -44,7 +44,8 @@ impl Workspace {
             .map_or(0, |i| i + 1);
         div()
             .id(SharedString::from(format!("fc-{n}")))
-            .h(px(if self.gx_touch() { 36. } else { 24. }))
+            .h(px(super::page::chip_h(self.gx_touch())))
+            .debug_selector(|| format!("gx-chip-{n}"))
             .pl(px(7.))
             .pr(px(8.))
             .flex()
@@ -95,6 +96,7 @@ impl Workspace {
                      cx: &mut Context<Self>| {
             div()
                 .id(id)
+                .debug_selector(|| format!("gx-pill-{id}"))
                 .h(px(28.))
                 .pl(px(6.))
                 .pr(px(10.))
@@ -131,9 +133,9 @@ impl Workspace {
                 .child(label.to_owned())
                 .child(num(count.to_string()))
                 .on_click(cx.listener(move |w, _, _, cx| {
-                    w.gx.mode = if w.gx.mode == m { Mode::Graph } else { m };
+                    let to = if w.gx.mode == m { Mode::Graph } else { m };
                     w.gx.card = 0;
-                    cx.notify();
+                    w.gx_set_mode(to, cx);
                 }))
         };
         let table = mode == Mode::Table;
@@ -177,7 +179,9 @@ impl Workspace {
                 ));
             return div()
                 .id("gx-top")
-                .h(px(48.))
+                .debug_selector(|| "gx-top".into())
+                .w_full()
+                .h(px(super::page::top_h(true)))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -208,6 +212,7 @@ impl Workspace {
                     d.child(
                         div()
                             .id("gx-table-toggle")
+                            .debug_selector(|| "gx-pill-table".into())
                             .h(px(36.))
                             .px(px(12.))
                             .flex()
@@ -227,8 +232,7 @@ impl Workspace {
                             .child(icon("dl-table", 14., c(Token::Ink2)))
                             .child("Table")
                             .on_click(cx.listener(move |w, _, _, cx| {
-                                w.gx.mode = if table { Mode::Graph } else { Mode::Table };
-                                cx.notify();
+                                w.gx_set_mode(if table { Mode::Graph } else { Mode::Table }, cx);
                             })),
                     )
                 })
@@ -259,10 +263,7 @@ impl Workspace {
                         d.font_weight(FontWeight(550.)).text_color(c(Token::Ink2))
                     })
                     .child("Links")
-                    .on_click(cx.listener(|w, _, _, cx| {
-                        w.gx.mode = Mode::Graph;
-                        cx.notify();
-                    })),
+                    .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Graph, cx))),
             )
             .child(
                 div()
@@ -294,10 +295,7 @@ impl Workspace {
                     })
                     .child(icon("dl-table", 14., c(Token::Ink2)))
                     .child("Table")
-                    .on_click(cx.listener(|w, _, _, cx| {
-                        w.gx.mode = Mode::Table;
-                        cx.notify();
-                    })),
+                    .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Table, cx))),
             );
         let find = div()
             .id("gx-find")
@@ -345,10 +343,7 @@ impl Workspace {
                 .cursor_pointer()
                 .hover(|s| s.bg(c(Token::Paper3)).text_color(c(Token::Ink)))
                 .child("Graph")
-                .on_click(cx.listener(|w, _, _, cx| {
-                    w.gx.mode = Mode::Graph;
-                    cx.notify();
-                }))
+                .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Graph, cx)))
         };
         let crumb = match mode {
             Mode::Graph | Mode::Table => div()
@@ -374,7 +369,9 @@ impl Workspace {
         };
         div()
             .id("gx-top")
-            .h(px(44.))
+            .debug_selector(|| "gx-top".into())
+            .w_full()
+            .h(px(super::page::top_h(false)))
             .flex_none()
             .flex()
             .items_center()
@@ -419,8 +416,12 @@ impl Workspace {
     pub(super) fn gx_filter_row(&self, ready: bool, cx: &mut Context<Self>) -> Div {
         let keys = !self.gx_touch();
         let only = self.gx.only_tensions();
+        let touch = self.gx_touch();
+        let scroll = self.gx.page.chips_scroll.clone();
         div()
-            .h(px(36.))
+            .w_full()
+            .h(px(super::page::chips_h(touch)))
+            .debug_selector(|| "gx-chips-row".into())
             .flex_none()
             .flex()
             .items_center()
@@ -433,24 +434,34 @@ impl Workspace {
             // the relation chips scroll sideways when the canvas is narrow; "Only tensions" stays in view beside them
             .child(
                 div()
-                    .id("gx-chips")
+                    .relative()
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .overflow_x_scroll()
-                    .children(Filter::ALL.into_iter().map(|f| {
-                        self.gx_chip_button(f, keys && ready, ready, cx)
-                            .into_any_element()
-                    })),
+                    .child(
+                        div()
+                            .id("gx-chips")
+                            .size_full()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .overflow_x_scroll()
+                            .track_scroll(&scroll)
+                            .on_scroll(cx.listener(|w, _, _, cx| w.gx.page.notify_chips(cx)))
+                            .children(Filter::ALL.into_iter().map(|f| {
+                                self.gx_chip_button(f, keys && ready, ready, cx)
+                                    .into_any_element()
+                            })),
+                    )
+                    // a chip is never cut without a sign: the edge that has more behind it fades to the row
+                    .child(edge_fades(scroll.clone())),
             )
             .child(
                 div()
                     .id("fc-only")
+                    .debug_selector(|| "gx-chip-only".into())
                     .ml(px(6.))
-                    .h(px(24.))
+                    .h(px(super::page::chip_h(touch)))
                     .pl(px(6.))
                     .pr(px(8.))
                     .flex()
@@ -712,14 +723,17 @@ impl Workspace {
     pub(crate) fn gx_canvas_out(&mut self, out: Out, cx: &mut Context<Self>) {
         match out {
             // the peek card is drawn by the overlay: the Workspace and the other regions stay as they are
-            Out::Peek(hit) => {
-                if self.gx.peek != hit {
-                    self.gx.peek = hit;
+            Out::Peek(Some(hit)) => {
+                self.gx.peek_close = None;
+                if self.gx.peek != Some(hit) {
+                    self.gx.peek = Some(hit);
                     if !self.gx.page.notify_overlay(cx) {
                         cx.notify();
                     }
                 }
             }
+            // off the line: the card waits a moment, so the pointer can reach it
+            Out::Peek(None) => self.gx_peek_leave(PEEK_BRIDGE, cx),
             // the hairball guard flipped: only the strip shows it
             Out::Guard => {
                 if !self.gx.page.notify_strip(cx) {
@@ -853,6 +867,36 @@ impl Workspace {
         v
     }
 
+    /// The pointer left the line or the card: the card closes after `wait`, unless the pointer is on it or on
+    /// another line by then.
+    fn gx_peek_leave(&mut self, wait: std::time::Duration, cx: &mut Context<Self>) {
+        if self.gx.peek.is_none() || self.gx.peek_hold {
+            return;
+        }
+        self.gx.peek_close = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |w, cx| {
+                w.gx.peek_close = None;
+                if w.gx.peek_hold || w.gx.peek.take().is_none() {
+                    return;
+                }
+                if !w.gx.page.notify_overlay(cx) {
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// The pointer entered or left the peek card.
+    fn gx_peek_card_hover(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.gx.peek_hold = on;
+        if on {
+            self.gx.peek_close = None;
+        } else {
+            self.gx_peek_leave(PEEK_AFTER_CARD, cx);
+        }
+    }
+
     /// The peek card on a line (spec 6.9): the relation, the two quotes, where it comes from.
     pub(super) fn gx_peek(
         &self,
@@ -888,8 +932,19 @@ impl Workspace {
         let derived = !matches!(view.origin, delu_graph::Origin::Authored);
         let id = view.id.clone();
         let sz = self.gx.size.get();
+        let open_rel = {
+            let sel = self.gx.selected.as_deref();
+            let far = if sel.is_some_and(|s| a.key.as_str().eq_ignore_ascii_case(s)) {
+                b
+            } else {
+                a
+            };
+            far.key.as_str().to_owned()
+        };
         Some(
             div()
+                .id("peek-card")
+                .on_hover(cx.listener(|w, on, _, cx| w.gx_peek_card_hover(*on, cx)))
                 .absolute()
                 .left(px((sz[0] / 2. - 160.).max(8.)))
                 .bottom(px(70.))
@@ -952,7 +1007,11 @@ impl Workspace {
                                 .h(px(26.))
                                 .px(px(8.))
                                 .text_size(px(12.))
-                                .child(kbd_s("\u{21b5}", c(Token::Ink3))),
+                                .child(kbd_s("\u{21b5}", c(Token::Ink3)))
+                                .on_click(cx.listener(move |w, _, window, cx| {
+                                    w.gx.peek = None;
+                                    w.gx_open_note(&open_rel, window, cx);
+                                })),
                         ),
                 )
                 .into_any_element(),
@@ -1395,7 +1454,7 @@ impl Workspace {
         &self,
         scene: Option<&super::scene::Scene>,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> Stateful<Div> {
         let st = self.graph.read(cx).status();
         let mut left: Vec<String> = Vec::new();
         let frame = self.gx.frame.borrow();
@@ -1403,7 +1462,8 @@ impl Workspace {
             .iter()
             .filter(|f| self.gx.mask & f.bit() == 0)
             .count();
-        let (conn, lines) = scene.map_or((0, 0), |s| (s.connections, s.edges.len()));
+        let (conn, lines) =
+            scene.map_or((0, 0), |s| (s.connections, s.lines_visible(self.gx.mask)));
         let (connected, loose) = scene.map_or((0, 0), |s| (s.connected(), s.loose.len()));
         let building = match st.phase {
             crate::delu_graph::model::Phase::Building { done, total } => Some((done, total)),
@@ -1446,8 +1506,12 @@ impl Workspace {
             }
         }
         let guard = frame.as_ref().is_some_and(|f| f.guard);
+        let phone = self.gx_touch_phone();
         let mut row = div()
-            .h(px(28.))
+            .w_full()
+            .debug_selector(|| "gx-strip".into())
+            .h(px(super::page::STRIP_H))
+            .id("gx-strip")
             .flex_none()
             .flex()
             .items_center()
@@ -1460,8 +1524,13 @@ impl Workspace {
             .text_size(px(11.))
             .text_color(c(Token::Ink3))
             .whitespace_nowrap()
-            .overflow_hidden()
-            .children(left.into_iter().map(|s| div().child(s).into_any_element()));
+            // a phone's strip is wider than the screen: it scrolls sideways instead of running off the edge
+            .when(phone, |d| d.overflow_x_scroll())
+            .when(!phone, |d| d.overflow_hidden())
+            .children(
+                left.into_iter()
+                    .map(|s| div().flex_none().child(s).into_any_element()),
+            );
         // never a modal: a failure is one line in the strip (spec 6.5, Error)
         if let Some(e) = st.error.as_deref() {
             row = row.child(
@@ -1520,7 +1589,7 @@ impl Workspace {
                 );
         }
         row.child(div().flex_1())
-            .child(div().child("on this device"))
+            .when(!phone, |d| d.child(div().child("on this device")))
     }
 
     /// The whole Graph screen, in place of the editor.
@@ -1613,10 +1682,12 @@ impl Workspace {
         if self.gx.notice_dismissed || self.graph_embedder_on() {
             return None;
         }
-        Some(div().absolute().left_0().right_0().top_0().h(px(36.)).flex().items_center().gap(px(12.)).pl(px(20.)).pr(px(10.)).bg(c(Token::Paper2)).border_b_1().border_color(c(Token::Rule)).text_size(px(12.5)).text_color(c(Token::Ink2))
-            .child("Similar notes and same questions need earlier-note search (30 MB, on this device).")
-            .child(btn("nt-on", "Turn on").h(px(24.)).text_size(px(12.)).on_click(cx.listener(|w, _, _, cx| w.open_settings(crate::settings::Page::Library, cx))))
-            .child(div().id("nt-x").ml_auto().size(px(24.)).flex().items_center().justify_center().cursor_pointer().child(icon("dl-x", 16., c(Token::Ink3))).on_click(cx.listener(|w, _, _, cx| { w.gx.notice_dismissed = true; cx.notify(); })))
+        let touch = self.gx_touch();
+        // the strip is as tall as its button and a margin; the line never wraps (it ends in an ellipsis when the pane is narrow)
+        Some(div().debug_selector(|| "gx-notice".into()).absolute().left_0().right_0().top_0().h(px(super::page::notice_h(touch))).flex().items_center().gap(px(12.)).pl(px(20.)).pr(px(10.)).bg(c(Token::Paper2)).border_b_1().border_color(c(Token::Rule)).text_size(px(12.5)).text_color(c(Token::Ink2)).whitespace_nowrap()
+            .child(div().min_w_0().flex_1().overflow_hidden().text_ellipsis().child("Similar notes and same questions need earlier-note search (30 MB, on this device)."))
+            .child(btn("nt-on", "Turn on").debug_selector(|| "gx-notice-btn".into()).flex_none().h(px(super::page::notice_btn_h(touch))).text_size(px(12.)).on_click(cx.listener(|w, _, _, cx| w.open_settings(crate::settings::Page::Library, cx))))
+            .child(div().id("nt-x").flex_none().size(px(24.)).flex().items_center().justify_center().cursor_pointer().child(icon("dl-x", 16., c(Token::Ink3))).on_click(cx.listener(|w, _, _, cx| { w.gx.notice_dismissed = true; cx.notify(); })))
             .into_any_element())
     }
 
@@ -1628,7 +1699,7 @@ impl Workspace {
         let top = if self.gx.notice_dismissed || self.graph_embedder_on() {
             16.
         } else {
-            52.
+            super::page::notice_h(self.gx_touch()) + 16.
         };
         // a library with no areas gets the wording about loose notes; one with areas, the one about areas (never both)
         let loose = self
@@ -1645,7 +1716,7 @@ impl Workspace {
             ),
             None => (
                 "Your notes, grouped by how they connect".to_owned(),
-                "Areas are named after their most connected note, in your words. A dashed line is a relation Delu proposes; it counts only if you confirm it.".to_owned(),
+                "Areas are named after their folder, or their most connected note. A dashed line is a relation Delu proposes; it counts only if you confirm it.".to_owned(),
                 "Show tensions",
             ),
         };
@@ -1707,7 +1778,7 @@ impl Workspace {
                                 if to_loose {
                                     w.gx_open_loose(cx);
                                 } else {
-                                    w.gx.mode = Mode::Tensions;
+                                    w.gx_set_mode(Mode::Tensions, cx);
                                 }
                                 cx.notify();
                             }))
@@ -1780,7 +1851,7 @@ impl Workspace {
             .items_center()
             .pb(px(60.))
             .child(gx_notice_block(
-                "delu-mark",
+                empty_mark(reading),
                 c(Token::Paper3),
                 c(Token::Ink2),
                 title,
@@ -1792,6 +1863,16 @@ impl Workspace {
     pub(crate) fn graph_embedder_on(&self) -> bool {
         self.graph_embedder().is_some()
     }
+}
+
+/// How long a peek card waits for the pointer after it leaves the line, and after it leaves the card.
+const PEEK_BRIDGE: std::time::Duration = std::time::Duration::from_millis(700);
+const PEEK_AFTER_CARD: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The mark of the empty Graph: the worried one when nothing is found, the standard one while the notes are
+/// still being read.
+fn empty_mark(reading: bool) -> &'static str {
+    crate::delu_face::mark(!reading)
 }
 
 /// A centred empty-state block (DESIGN.md empty states): a 44 px tile, a heading, one line of body.
@@ -1887,4 +1968,46 @@ fn crumb_touch(mode: Mode) -> Div {
 
 fn _unused(_: &str) -> (String, usize) {
     (folder_of(""), short("").len() + theme::MONO_FONT.len())
+}
+
+/// The fades at the left and right edge of the chips: from the row's colour to nothing, over the chips, where more
+/// of them lie beyond. Read at paint, after the scroller has laid out, so the first frame is right too.
+fn edge_fades(scroll: ScrollHandle) -> impl IntoElement {
+    const W: f32 = 24.;
+    canvas(
+        |_, _, _| (),
+        move |b, _, window, _| {
+            let (off, max) = (
+                -f32::from(scroll.offset().x),
+                f32::from(scroll.max_offset().x),
+            );
+            let (from, to) = (c(Token::Paper), c(Token::Paper).opacity(0.));
+            let strip = |x: Pixels| Bounds::new(point(x, b.origin.y), size(px(W), b.size.height));
+            if off > 1. {
+                window.paint_quad(fill(
+                    strip(b.origin.x),
+                    linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.)),
+                ));
+            }
+            if max - off > 1. {
+                window.paint_quad(fill(
+                    strip(b.right() - px(W)),
+                    linear_gradient(90., linear_color_stop(to, 0.), linear_color_stop(from, 1.)),
+                ));
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
+#[cfg(test)]
+mod empty_mark_tests {
+    use super::empty_mark;
+
+    #[test]
+    fn an_empty_graph_wears_the_worried_mark_and_reading_the_standard_one() {
+        assert_eq!(empty_mark(false), crate::delu_face::mark(true));
+        assert_eq!(empty_mark(true), crate::delu_face::mark(false));
+    }
 }

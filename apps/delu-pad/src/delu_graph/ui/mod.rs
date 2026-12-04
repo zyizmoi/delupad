@@ -192,6 +192,10 @@ pub(crate) struct GraphUi {
     pub(crate) only_this: bool,
     pub(crate) sort: (usize, bool),
     pub(crate) peek: Option<u32>,
+    /// The pointer is on the peek card, and the pending close of a card the pointer left the line of: the
+    /// card stays open while the pointer travels from the line to it (as menus do).
+    pub(crate) peek_hold: bool,
+    pub(crate) peek_close: Option<gpui::Task<()>>,
     /// A path is being drawn: the canvas asks for frames until it is whole.
     pub(crate) revealing: std::cell::Cell<bool>,
     pub(crate) toast: Option<UndoToast>,
@@ -253,6 +257,8 @@ impl Default for GraphUi {
             only_this: false,
             sort: (1, false),
             peek: None,
+            peek_hold: false,
+            peek_close: None,
             revealing: std::cell::Cell::new(false),
             toast: None,
             drawn: None,
@@ -312,6 +318,10 @@ pub(crate) fn day_month(ms: i64) -> String {
 impl Workspace {
     /// Opens the Graph (or one of its views), centred on the open note.
     pub(crate) fn gx_open(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        // a step between the Graph's own views leaves its place with where it was
+        if self.view == View::Graph {
+            self.nav_capture(cx);
+        }
         self.gx.mode = mode;
         self.gx.compare = None;
         if self.gx.selected.is_none() {
@@ -325,6 +335,10 @@ impl Workspace {
         self.gx.picked = false;
         self.gx.fit_next = false;
         self.gx.card = 0;
+        // a window that landed here with no note open has not given the graph its library yet
+        if self.graph.read(cx).library().is_none() {
+            self.graph_open(cx);
+        }
         // the reader's contradictions may be newer than the graph's copy; a no-op when nothing changed
         self.graph_push_annotations(cx);
         self.graph.update(cx, |g, cx| {
@@ -332,6 +346,22 @@ impl Workspace {
             g.request_layout(false, cx);
         });
         self.show_view(View::Graph, cx);
+    }
+
+    /// Switches the Graph's view (Links, Tensions, Proposed, Table). Each is a place in the history, so Back
+    /// steps through them in order; the one left keeps its focus and camera.
+    pub(crate) fn gx_set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        if self.gx.mode == mode {
+            return;
+        }
+        if self.view == View::Graph {
+            self.nav_capture(cx);
+        }
+        self.gx.mode = mode;
+        if self.view == View::Graph {
+            self.nav_here(cx);
+        }
+        cx.notify();
     }
 
     /// Esc: clear the path, then the focus, then leave the Graph.
@@ -347,7 +377,7 @@ impl Workspace {
         }
         let mut cleared = self.gx.peek.take().is_some() || self.gx.path.take().is_some();
         if !cleared && self.gx.mode != Mode::Graph {
-            self.gx.mode = Mode::Graph;
+            self.gx_set_mode(Mode::Graph, cx);
             cleared = true;
         }
         if self.gx.focus_auto {

@@ -120,6 +120,10 @@ core-wasm *args:
 evals *args:
     cargo run -p delu-evals -- --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02 "$@"
 
+# Free disk: finished agent worktrees and idle build output. Dry run by default; 'just clean-agents --apply --keep id1,id2' acts (scripts/clean-agents.sh).
+clean-agents *args:
+    scripts/clean-agents.sh "$@"
+
 # Dev recipes. Hot-patching is dev only: see docs/research/research-hot-reload.md.
 
 # Hot-patch the native macOS app on a scratch library (launches the GUI: owner only).

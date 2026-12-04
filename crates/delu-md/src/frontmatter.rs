@@ -357,6 +357,63 @@ pub fn frontmatter_set(src: &str, key: &str, value: &str) -> String {
     out
 }
 
+/// What a frontmatter key holds, for a caller that must not touch what is not its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum KeyValue {
+    /// No such key (or no frontmatter).
+    Absent,
+    /// A scalar on one line (quotes removed): nothing follows it but a comment.
+    Scalar(String),
+    /// The key is there but is not a one-line scalar: empty, a block scalar (`>`, `|`), a block
+    /// list, or a value continued on indented lines.
+    Other,
+}
+
+/// Looks at one key of the frontmatter: absent, a one-line scalar, or something else.
+///
+/// ```
+/// use delu_md::{frontmatter_key, KeyValue};
+/// assert_eq!(frontmatter_key("---\na: b\n---\n", "a"), KeyValue::Scalar("b".into()));
+/// assert_eq!(frontmatter_key("---\na: >\n  b\n---\n", "a"), KeyValue::Other);
+/// assert_eq!(frontmatter_key("---\na: b\n---\n", "c"), KeyValue::Absent);
+/// ```
+#[must_use]
+pub fn frontmatter_key(src: &str, key: &str) -> KeyValue {
+    let Some(layout) = locate(src) else {
+        return KeyValue::Absent;
+    };
+    let Some(k) = find_key(src, &layout, key) else {
+        return KeyValue::Absent;
+    };
+    let raw = &src[k.value.clone()];
+    if raw.is_empty() || raw.starts_with(['|', '>']) || k.cont_end > k.next_line {
+        return KeyValue::Other;
+    }
+    KeyValue::Scalar(unquote(raw))
+}
+
+/// The byte offset just after the closing fence line of a leading frontmatter block, its line
+/// ending included (`None` without a block). The one place the app finds where a block ends.
+///
+/// ```
+/// assert_eq!(delu_md::frontmatter_end("---\na: 1\n...\nbody"), Some(13));
+/// assert_eq!(delu_md::frontmatter_end("body"), None);
+/// ```
+#[must_use]
+pub fn frontmatter_end(src: &str) -> Option<usize> {
+    let l = locate(src)?;
+    let rest = &src[l.close_end..];
+    Some(
+        l.close_end
+            + if rest.starts_with("\r\n") {
+                2
+            } else {
+                usize::from(rest.starts_with('\n'))
+            },
+    )
+}
+
 /// Removes a key and its continuation lines, touching nothing else; `src` as it was when the
 /// key is missing or there is no frontmatter.
 ///

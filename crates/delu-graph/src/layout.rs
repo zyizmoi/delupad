@@ -514,7 +514,7 @@ impl Layout {
             mass: size.iter().map(|s| (*s as f32).max(1.0)).collect(),
             radius: size
                 .iter()
-                .map(|s| 16.0 * (*s as f32).max(1.0).sqrt())
+                .map(|s| 30.0 * (*s as f32).max(1.0).sqrt())
                 .collect(),
             edges: super_edges
                 .iter()
@@ -940,6 +940,40 @@ mod tests {
             }
         }
         (own as f32 / area_of.iter().flatten().count() as f32, gap)
+    }
+
+    /// A small library (the demo's size): eight areas of six notes, every area tied to every other.
+    #[test]
+    fn a_small_cross_linked_library_still_separates_its_areas() {
+        let (k, per) = (8_u32, 6_u32);
+        let mut edges = Vec::new();
+        for a in 0..k {
+            for i in 0..per {
+                for step in 1..=2 {
+                    edges.push((a * per + i, a * per + (i + step) % per, 1.0));
+                }
+            }
+            for b in a + 1..k {
+                for j in 0..2 {
+                    edges.push((a * per + j, b * per + j + 2, 0.7));
+                }
+            }
+        }
+        let area_of: Vec<Option<u32>> = (0..k * per).map(|i| Some(i / per)).collect();
+        let mut l = Layout::start(
+            &LayoutInput {
+                n: (k * per) as usize,
+                edges: &edges,
+                area_of: &area_of,
+                saved: &[],
+                seed: 7,
+            },
+            LayoutConfig::default(),
+        );
+        l.run(3000);
+        let (own, gap) = separation(l.positions(), &area_of);
+        assert!(own >= 0.95, "own-area share {own}");
+        assert!(gap >= 1.5, "areas overlap: gap {gap}");
     }
 
     #[test]
