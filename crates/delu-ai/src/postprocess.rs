@@ -258,8 +258,8 @@ fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Option<ValidatedAnnotation> {
 /// Drops items whose quote is not in the reviewed block (exact or
 /// whitespace-normalised), unknown kinds, kinds that are disabled or muted,
 /// contradictions without verifiable sources, replies that offer wording,
-/// duplicates and previously dismissed items, and low confidence on automatic
-/// runs; then caps per block and per run, preferring higher severity and
+/// duplicates and previously dismissed items, and low confidence or severity
+/// (below the plan's floors) on automatic runs; then caps per block and per run, preferring higher severity and
 /// confidence. A fallacy with an unknown name becomes an assumption. An
 /// unreadable reply, or one with `nothing_to_flag: true`, yields an empty list.
 ///
@@ -268,8 +268,8 @@ fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Option<ValidatedAnnotation> {
 /// let plan = RunPlan {
 ///     run_id: 1, note_id: NoteId::new("n"),
 ///     blocks: vec![BlockText::new("b1", "Everyone always agrees with me.")],
-///     manual: false, kinds: Kind::ALL.to_vec(), tier: Tier::Cheap, max_per_run: 3, max_per_block: 1,
-///     min_confidence_auto: Confidence::Medium, started_at_ms: 0,
+///     manual: false, kinds: Kind::ALL.to_vec(), max_per_run: 3, max_per_block: 1,
+///     min_confidence_auto: Confidence::Medium, min_severity_auto: Severity::Minor, started_at_ms: 0,
 /// };
 /// let json = r#"{"annotations":[{"block_id":"b1","quote":"Everyone always agrees",
 ///   "kind":"fallacy","fallacy_name":"hasty_generalisation","severity":"moderate",
@@ -342,7 +342,9 @@ pub fn try_process_response(
         if out.len() >= plan.max_per_run {
             break;
         }
-        if !plan.manual && a.confidence < plan.min_confidence_auto {
+        if !plan.manual
+            && (a.confidence < plan.min_confidence_auto || a.severity < plan.min_severity_auto)
+        {
             continue;
         }
         if out.iter().filter(|o| o.block_id == a.block_id).count() >= plan.max_per_block {
@@ -361,7 +363,6 @@ mod tests {
 
     use super::*;
     use crate::feedback::FeedbackAction;
-    use crate::gate::Tier;
     use crate::ids::NoteId;
 
     const TEXT: &str =
@@ -377,10 +378,10 @@ mod tests {
             ],
             manual: false,
             kinds: Kind::ALL.to_vec(),
-            tier: Tier::Cheap,
             max_per_run: 3,
             max_per_block: 1,
             min_confidence_auto: Confidence::Medium,
+            min_severity_auto: Severity::Minor,
             started_at_ms: 0,
         }
     }
@@ -686,5 +687,34 @@ mod tests {
         ));
         assert_eq!(t("{\"annotations\": [1, null, \"x\", {}]}"), Ok(vec![]));
         assert!(process_response(&p, "garbage", &p.blocks, &[], &fb, 0).is_empty());
+    }
+
+    #[test]
+    fn the_severity_floor_applies_to_automatic_runs_only() {
+        let items = || {
+            vec![
+                ann("b1", "Everyone always agrees", "fallacy", "minor", "high"),
+                ann("b2", "Second block", "question", "moderate", "high"),
+            ]
+        };
+        let mut p = plan();
+        p.max_per_block = 2;
+        assert_eq!(
+            run(&p, items(), &Feedback::default()).len(),
+            2,
+            "the default keeps every severity"
+        );
+        p.min_severity_auto = Severity::Moderate;
+        let out = run(&p, items(), &Feedback::default());
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].severity, Severity::Moderate);
+        p.min_severity_auto = Severity::Major;
+        assert!(run(&p, items(), &Feedback::default()).is_empty());
+        p.manual = true;
+        assert_eq!(
+            run(&p, items(), &Feedback::default()).len(),
+            2,
+            "Check me shows everything"
+        );
     }
 }

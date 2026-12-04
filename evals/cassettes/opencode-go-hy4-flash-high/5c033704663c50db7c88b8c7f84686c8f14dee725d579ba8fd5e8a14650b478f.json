@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "5c033704663c50db7c88b8c7f84686c8f14dee725d579ba8fd5e8a14650b478f",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"hard-10\",\"body\":\"What evidence shows the digital share for new titles, rather than all loans, displaces enough physical-copy demand to justify printing fewer new titles?\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"evidence_gap\",\"question_for_author\": \"\", \"quote\":\"Most of the library's loans are digital now, according to the annual report. Printing fewer copies of new titles follows from that trend\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Digital displacement evidence\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1152,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 2411,
+    "reasoning": 2291,
+    "reported_cost": null
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "93fd96a2140bc84ccc886beab45ac85d61241824435340185f64a049cee4ba40",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-04\",\"body\":\"Premises: quarterly review proposed → all time in spreadsheets → bad management. The conclusion attacks an extreme version, not the actual proposal.\",\"confidence\":\"high\",\"fallacy_name\":\"straw_man\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"She suggested we review the budget quarterly. So you want us to spend all our time in spreadsheets instead of building anything?\",\"severity\":\"major\",\"sources\":[],\"title\":\"Quarterly review inflated\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1155,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1417,
+    "reasoning": 1295,
+    "reported_cost": null
+  }
+}

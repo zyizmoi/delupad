@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "80df7c70eaed0db61d2c5fe945add76700c0992c115eea14a1026231d9fb90cc",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\n  \"annotations\": [\n    {\n      \"block_id\": \"fal-26\",\n      \"body\": \"\",\n      \"confidence\": \"high\",\n      \"fallacy_name\": \"burden_of_proof_shift\",\n      \"kind\": \"fallacy\",\n      \"question_for_author\": \"\",\n      \"quote\": \"Prove me wrong, because you cannot, and that shows I am right.\",\n      \"severity\": \"moderate\",\n      \"sources\": [],\n      \"title\": \"Unable to disprove is not proof\"\n    }\n  ],\n  \"nothing_to_flag\": false\n}",
+  "usage": {
+    "input": 1165,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 285,
+    "reasoning": 155,
+    "reported_cost": null
+  }
+}

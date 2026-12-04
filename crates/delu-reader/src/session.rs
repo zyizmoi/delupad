@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use delu_ai::{
     AiTask, BlockText, CompletionResponse, EnvState, Feedback, FeedbackAction, Kind, LlmClient,
-    LlmError, ModelRef, NoteId, PromptInput, ReaderEngine, ReaderSettings, Thinking, Tier,
-    TierSettings, build_prompt, try_process_response,
+    LlmError, ModelRef, NoteId, PromptInput, ReaderEngine, ReaderSettings, Thinking, TierSettings,
+    build_prompt, try_process_response,
 };
 use delu_annot::{Annotation, AnnotationId, ReplyId};
 use delu_core::{Author, State, Workspace};
@@ -261,6 +261,19 @@ impl<L: LlmClient> ReaderSession<L> {
             ),
             None => (self.model.clone(), Thinking::Off),
         }
+    }
+
+    /// The lowest severity shown from an automatic run of `task`: the cut-off of the tier's model
+    /// (see [`delu_ai::TierModel::min_severity_auto`]); everything when the provider has no tier map.
+    pub fn min_severity_for(&self, task: AiTask) -> delu_ai::Severity {
+        let mut tier = self.tiers.tier(task);
+        if tier == delu_ai::ModelTier::Decision {
+            tier = delu_ai::ModelTier::Light;
+        }
+        self.model
+            .provider
+            .tier_model(tier)
+            .map_or(delu_ai::Severity::Minor, |m| m.min_severity_auto)
     }
 
     /// The current reader settings.
@@ -564,14 +577,19 @@ impl<L: LlmClient> ReaderSession<L> {
             }
         }
         let earlier = self.related(ws, path, &plan.blocks);
+        // The gate cannot see earlier notes, so it never asks for contradictions: ask for them
+        // here, whenever retrieval put an earlier block in the prompt.
+        if let Some(st) = self.notes.get(path) {
+            plan.request_contradiction(&st.engine.settings().enabled_kinds, !earlier.is_empty());
+        }
         let task = if plan.manual {
             AiTask::CheckMe
-        } else if plan.tier == Tier::Strong {
-            AiTask::CritiqueDeep
         } else {
             AiTask::Critique
         };
         let (model, thinking) = self.model_for(task);
+        // Models rate severity differently: an automatic run keeps what its own model's cut-off allows.
+        plan.min_severity_auto = self.min_severity_for(task);
         let request = build_prompt(&PromptInput {
             model,
             enabled_kinds: plan.kinds.clone(),

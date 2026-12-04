@@ -1,8 +1,8 @@
 {
   "cache_hit_rate": 0.0,
   "cost_micro_usd_per_run": {
-    "median": 116.0,
-    "p95": 195.5999999999999
+    "median": 129.0,
+    "p95": 208.5999999999999
   },
   "has_cache_data": false,
   "priced_as": [
@@ -10,7 +10,7 @@
   ],
   "runs": 90,
   "tokens_per_run": {
-    "median": 1113.0,
-    "p95": 1273.85
+    "median": 1242.0,
+    "p95": 1403.85
   }
 }

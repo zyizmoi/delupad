@@ -102,6 +102,54 @@
     "source": "CONSTITUTION Article 4, manual in the Orca browser",
     "measured": null
   },
+  "ai.truncated_rate": {
+    "max": 0.01,
+    "status": "measured",
+    "source": "CONSTITUTION Article 3: at most 1 % of calls truncated; 0 of 55 (deepseek low) on 4 Dec 2026",
+    "measured": 0
+  },
+  "ai.read_cost_median_usd": {
+    "max": 0.0006,
+    "status": "measured",
+    "source": "CONSTITUTION Article 3, per automatic read; deepseek low 0.00028 on 4 Dec 2026",
+    "measured": 0.00028
+  },
+  "ai.read_cost_p95_usd": {
+    "max": 0.0012,
+    "status": "measured",
+    "source": "CONSTITUTION Article 3, per automatic read; deepseek low 0.00052 on 4 Dec 2026",
+    "measured": 0.00052
+  },
+  "ai.check_me_cost_usd": {
+    "max": 0.005,
+    "status": "measured",
+    "source": "CONSTITUTION Article 3: Check me at xhigh 0.0033 to 0.0035 on 4 Dec 2026",
+    "measured": 0.0035
+  },
+  "ai.check_me_output_tokens": {
+    "max": 6000,
+    "status": "measured",
+    "source": "CONSTITUTION Article 3: 5,075 to 5,645 at xhigh on 4 Dec 2026",
+    "measured": 5645
+  },
+  "ai.precision": {
+    "min": 0.85,
+    "status": "proposed",
+    "source": "CONSTITUTION Article 3, a target: 0.826 on 4 Dec 2026 (deepseek low, app mode, all 90)",
+    "measured": 0.826
+  },
+  "ai.hard_negative_false_alarm_rate": {
+    "max": 0.2,
+    "status": "measured",
+    "source": "CONSTITUTION Article 3: 0.167 on 4 Dec 2026 (deepseek low, app mode, all 90)",
+    "measured": 0.167
+  },
+  "latency.light_read_p95_ms": {
+    "max": 8000,
+    "status": "measured",
+    "source": "CONSTITUTION Article 4: light read call time p95; 6,800 ms (deepseek low) on 4 Dec 2026",
+    "measured": 6800
+  },
   "tokens.tolerance": {
     "max": 0.05,
     "status": "proposed",

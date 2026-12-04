@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "8c70b2dcca38a3b8967f38c65f5ac8c4f0de914fcd4b861c68f434f4c0be3ca8",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-14\",\"body\":\"Twenty years of running a company is evidence of managerial judgment, not of database engineering. The verdict \\\"technically sound\\\" rests on a premise — that his tenure transfers to this domain — which the sentence does not supply.\",\"confidence\":\"high\",\"fallacy_name\":\"appeal_to_authority\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"The CEO is convinced the new database is the right choice, and he has run the company for twenty years. That alone proves the migration is technically sound.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Tenure isn't technical validation\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1173,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 194,
+    "reasoning": 44,
+    "reported_cost": null
+  }
+}

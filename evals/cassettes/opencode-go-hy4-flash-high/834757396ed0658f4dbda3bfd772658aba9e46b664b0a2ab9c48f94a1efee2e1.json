@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "834757396ed0658f4dbda3bfd772658aba9e46b664b0a2ab9c48f94a1efee2e1",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-08\",\"body\":\"Premises: one resubmission leads to every essay, then grades and degree lose value. Conclusion: don't allow resubmissions. No mechanism is given for why a bounded policy must slide that far.\",\"confidence\":\"high\",\"fallacy_name\":\"slippery_slope\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Letting students resubmit one essay will lead to resubmitting every essay. Before long no grade will mean anything and the degree itself becomes worthless.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Slippery slope\"},{\"block_id\":\"fal-08\",\"body\":\"\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"question\",\"question_for_author\":\"What evidence shows that a one-essay resubmission policy would remove grade meaning rather than remain limited?\",\"quote\":\"Letting students resubmit one essay will lead to resubmitting every essay. Before long no grade will mean anything and the degree itself becomes worthless.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Missing evidence\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1153,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1400,
+    "reasoning": 1152,
+    "reported_cost": null
+  }
+}

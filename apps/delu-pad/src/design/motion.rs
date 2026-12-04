@@ -230,7 +230,13 @@ pub struct Frame {
 /// The frame of `spec` at `elapsed` since it first drew, at the given level. Pure, so the rule
 /// "every arrival ends" is a test.
 pub fn frame(spec: Spec, elapsed: Duration, level: Level) -> Frame {
-    let Some(run) = elapsed.checked_sub(spec.delay) else {
+    // Reduced: no stagger, everything fades together
+    let delay = if level == Level::Full {
+        spec.delay
+    } else {
+        Duration::ZERO
+    };
+    let Some(run) = elapsed.checked_sub(delay) else {
         return Frame {
             opacity: spec.seen,
             left: if level == Level::Full { 1. } else { 0. },
@@ -269,6 +275,118 @@ pub fn frame(spec: Spec, elapsed: Duration, level: Level) -> Frame {
     }
 }
 
+/// The frame of a surface leaving, `progress` of the way: the arrival backwards, on `ease_in`.
+fn leave_frame(spec: Spec, progress: f32, level: Level) -> Frame {
+    let e = ease_in(progress);
+    Frame {
+        opacity: 1. - e,
+        left: if level == Level::Full && spec.travel != Travel::None {
+            e
+        } else {
+            0.
+        },
+        moving: progress < 1.,
+    }
+}
+
+/// Where a surface that can leave stands (see [`presence`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Presence {
+    /// Open: draw it as usual.
+    Open,
+    /// Its state says closed but it is still on its way out, this far along (0 to 1): keep drawing
+    /// it, pass the progress to [`Arrive::leave`].
+    Leaving(f32),
+    /// Gone: draw nothing.
+    Closed,
+}
+
+impl Presence {
+    /// Draw it (open or leaving).
+    pub fn shown(self) -> bool {
+        self != Self::Closed
+    }
+    /// How far along its exit is, if it is leaving.
+    pub fn leaving(self) -> Option<f32> {
+        match self {
+            Self::Leaving(p) => Some(p),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Slot {
+    Open,
+    Leaving(Instant),
+}
+
+/// One step of a surface's presence: what it is now, given what it was and whether its state says open.
+fn step(slot: &mut Option<Slot>, open: bool, now: Instant) -> Presence {
+    if open {
+        *slot = Some(Slot::Open);
+        return Presence::Open;
+    }
+    match *slot {
+        None => Presence::Closed,
+        Some(Slot::Open) => {
+            *slot = Some(Slot::Leaving(now));
+            Presence::Leaving(0.)
+        }
+        Some(Slot::Leaving(at)) => {
+            let t = now.saturating_duration_since(at).as_secs_f32() / EXIT.as_secs_f32();
+            if t >= 1. {
+                *slot = None;
+                Presence::Closed
+            } else {
+                Presence::Leaving(t)
+            }
+        }
+    }
+}
+
+thread_local! {
+    /// Surfaces that were open on their last frame (or are leaving). Bounded by [`MAX_SLOTS`].
+    static SLOTS: std::cell::RefCell<std::collections::HashMap<(&'static str, u64), Slot>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+/// More surfaces than this cannot be open at once; the table is cleared past it so it never grows.
+const MAX_SLOTS: usize = 64;
+
+/// Keeps a surface alive for its exit. GPUI drops an element the frame its state says it is gone, so
+/// the owner asks here each frame it renders, with its state (`open`) and a key (`kind`, plus a number
+/// for one of many). It gets `Open`, then `Leaving(p)` for [`EXIT`] after the state flips (draw it
+/// still and pass `p` to [`Arrive::leave`]), then `Closed`. The window asks for frames while it leaves.
+/// Nothing is stored for a surface that is closed.
+pub fn presence(kind: &'static str, n: u64, open: bool, window: &Window) -> Presence {
+    let p = SLOTS.with_borrow_mut(|m| {
+        if m.len() >= MAX_SLOTS {
+            m.clear();
+        }
+        let mut slot = m.get(&(kind, n)).copied();
+        let p = step(&mut slot, open, Instant::now());
+        match slot {
+            Some(s) => m.insert((kind, n), s),
+            None => m.remove(&(kind, n)),
+        };
+        p
+    });
+    if matches!(p, Presence::Leaving(_)) {
+        window.request_animation_frame();
+    }
+    p
+}
+
+/// The release spring: how far from rest a thing let go at `from` px is, `elapsed` after the finger
+/// lifted ([`spring_soft`] over [`MEDIUM`]). None once it is at rest. At the Reduced level it is at
+/// rest at once: the thing still follows a finger, but it does not spring.
+pub fn release(from: f32, elapsed: Duration) -> Option<f32> {
+    if elapsed >= MEDIUM || from == 0. || !full() {
+        return None;
+    }
+    Some(from * (1. - spring_soft(elapsed.as_secs_f32() / MEDIUM.as_secs_f32())))
+}
+
 /// Wraps a surface so that it arrives: it fades in and, at the Full level, travels into place.
 /// The animation runs once, from the first frame the element (by its id) is drawn, and starts
 /// again only after a frame without it. The child is laid out at its final place from the first
@@ -279,6 +397,8 @@ pub struct Arrive {
     child: Option<AnyElement>,
     spec: Spec,
     now: Frame,
+    /// Set by [`Arrive::leave`]: the surface is on its way out, this far along (0 to 1).
+    leaving: Option<f32>,
 }
 
 /// `child` arriving with a fade over [`MEDIUM`]; add travel with [`Arrive::from`].
@@ -298,10 +418,24 @@ pub fn arrive(id: impl Into<ElementId>, child: impl IntoElement) -> Arrive {
             left: 0.,
             moving: false,
         },
+        leaving: None,
     }
 }
 
 impl Arrive {
+    /// [`Arrive::leave`] when `progress` is Some (the value from [`Presence::leaving`]).
+    pub fn leave_if(self, progress: Option<f32>) -> Self {
+        match progress {
+            Some(p) => self.leave(p),
+            None => self,
+        }
+    }
+    /// The surface is leaving, `progress` of the way (0 to 1, from [`presence`]): it fades out on
+    /// `ease_in` and, at the Full level, travels back to where it came from. Hit areas stay where they are.
+    pub fn leave(mut self, progress: f32) -> Self {
+        self.leaving = Some(progress.clamp(0., 1.));
+        self
+    }
     /// Travels from (dx, dy) px away.
     pub fn from(mut self, dx: f32, dy: f32) -> Self {
         self.spec.travel = Travel::By(dx, dy);
@@ -361,7 +495,9 @@ impl Element for Arrive {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let spec = self.spec;
-        if let Some(gid) = global_id {
+        if let Some(p) = self.leaving {
+            self.now = leave_frame(spec, p, level());
+        } else if let Some(gid) = global_id {
             self.now = window.with_element_state(gid, |start: Option<Instant>, _| {
                 let start = start.unwrap_or_else(Instant::now);
                 (frame(spec, start.elapsed(), level()), start)
@@ -610,6 +746,50 @@ mod tests {
         let waiting = frame(s, Duration::from_millis(60), Level::Full);
         assert_eq!((waiting.opacity, waiting.moving), (0., true));
         assert!(!frame(s, STAGGER * 3 + SHORT, Level::Full).moving);
+    }
+
+    #[test]
+    fn a_surface_stays_alive_for_its_exit_then_is_gone() {
+        let t0 = Instant::now();
+        let mut slot = None;
+        assert_eq!(step(&mut slot, false, t0), Presence::Closed);
+        assert_eq!(step(&mut slot, true, t0), Presence::Open);
+        // the state flips: it starts leaving on this frame
+        assert_eq!(step(&mut slot, false, t0), Presence::Leaving(0.));
+        assert!(matches!(
+            step(&mut slot, false, t0 + EXIT / 2),
+            Presence::Leaving(p) if (p - 0.5).abs() < 1e-3
+        ));
+        assert_eq!(step(&mut slot, false, t0 + EXIT), Presence::Closed);
+        // and nothing is kept for it
+        assert!(slot.is_none());
+        // opened again while leaving: it is simply open
+        assert_eq!(step(&mut slot, true, t0), Presence::Open);
+        step(&mut slot, false, t0);
+        assert_eq!(step(&mut slot, true, t0 + EXIT / 4), Presence::Open);
+    }
+
+    #[test]
+    fn leaving_fades_out_travels_back_and_ends() {
+        let s = spec(Travel::OwnHeight, Curve::Out, MEDIUM, Duration::ZERO);
+        let start = leave_frame(s, 0., Level::Full);
+        assert_eq!((start.opacity, start.left), (1., 0.));
+        let end = leave_frame(s, 1., Level::Full);
+        assert_eq!((end.opacity, end.left, end.moving), (0., 1., false));
+        // reduced: the fade alone
+        assert_eq!(leave_frame(s, 0.7, Level::Reduced).left, 0.);
+        // slow first, like every exit
+        assert!(leave_frame(s, 0.2, Level::Full).opacity > 0.9);
+    }
+
+    #[test]
+    fn a_release_springs_back_from_where_the_finger_left_and_rests() {
+        // (the level is Full in tests)
+        assert_eq!(release(80., Duration::ZERO), Some(80.));
+        let mid = release(80., Duration::from_millis(60)).unwrap_or(0.);
+        assert!(mid < 40. && mid > -10., "{mid}");
+        assert_eq!(release(80., MEDIUM), None);
+        assert_eq!(release(0., Duration::ZERO), None);
     }
 
     #[test]

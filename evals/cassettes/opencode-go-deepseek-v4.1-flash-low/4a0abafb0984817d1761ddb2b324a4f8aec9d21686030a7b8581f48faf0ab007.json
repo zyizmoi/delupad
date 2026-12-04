@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "4a0abafb0984817d1761ddb2b324a4f8aec9d21686030a7b8581f48faf0ab007",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"con-02\",\"body\":\"This states a direction of effect opposite to your earlier note \\u201cRaising the minimum wage lowers employment among young workers.\\u201d Both cannot hold as written. Is the earlier note based on different studies, a different time span, or a different subgroup of young workers?\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"contradiction\",\"question_for_author\":\"Which studies led to the opposite conclusion in your earlier note, and do they differ in time span or subgroup?\",\"quote\":\"Raising the minimum wage raises employment among young workers, according to the studies I read.\",\"severity\":\"major\",\"sources\":[{\"block_id\":\"e1\",\"note_id\":\"earlier-con-02\",\"quote\":\"Raising the minimum wage lowers employment among young workers.\"}],\"title\":\"Contradicts earlier note on direction\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 301,
+    "cache_read": 896,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 406,
+    "reasoning": 205,
+    "reported_cost": null
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "af7d08f737c10a4dcc939243eeb318945d842bd30f0a071173cdd125aff4c1ef",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\n  \"annotations\": [\n    {\n      \"block_id\": \"sub-03\",\n      \"body\": \"What makes you expect the freed hour becomes focused work rather than being absorbed by other tasks or interruptions?\",\n      \"confidence\": \"high\",\n      \"fallacy_name\": \"\",\n      \"kind\": \"question\",\n      \"question_for_author\": \"\",\n      \"quote\": \"Every minute of meeting time is wasted, so cancelling the weekly sync gives each engineer back an hour of focused work.\",\n      \"severity\": \"moderate\",\n      \"sources\": [],\n      \"title\": \"Focus work assumed\"\n    }\n  ],\n  \"nothing_to_flag\": false\n}",
+  "usage": {
+    "input": 1147,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 975,
+    "reasoning": 827,
+    "reported_cost": null
+  }
+}

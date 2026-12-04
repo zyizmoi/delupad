@@ -16,13 +16,14 @@ path = "src/main.rs"
 # only). Off by default, so the CI evals gate links no provider code: the binary has mock and
 # cassette replay of mock runs only. `cargo run -p delu-evals --features live` turns it on.
 default = []
-live = ["dep:delu-llm", "dep:delu-native", "dep:delu-ports"]
+live = ["dep:delu-llm", "dep:delu-native", "dep:tokio"]
 
 [dependencies]
 delu-ai = { path = "../delu-ai" }
 delu-annot = { path = "../delu-annot" }
 delu-embed = { path = "../delu-embed" }
 delu-graph = { path = "../delu-graph" }
+delu-ports = { path = "../delu-ports" }
 sha2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -31,8 +32,8 @@ futures = { workspace = true, features = ["executor"] }
 
 # The binary only: none of this is built for the web.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-delu-ports = { path = "../delu-ports", optional = true }
 delu-llm = { path = "../delu-llm", optional = true }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread"], optional = true }
 delu-native = { path = "../delu-native", optional = true, features = ["dev-keys"] }
 
 [dev-dependencies]

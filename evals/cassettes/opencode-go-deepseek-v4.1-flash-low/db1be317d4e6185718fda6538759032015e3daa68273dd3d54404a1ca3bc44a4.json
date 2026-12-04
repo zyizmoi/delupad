@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "db1be317d4e6185718fda6538759032015e3daa68273dd3d54404a1ca3bc44a4",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"hard-pair-2\",\"body\":\"Past safe runs support continuing, but only if what remains resembles what already ran. Which parts of the remaining rollout — data volumes, schema shapes, write paths — are untested by the production run so far?\",\"confidence\":\"low\",\"fallacy_name\":\"\",\"kind\":\"question\",\"question_for_author\":\"What differs between the rollout already run and what remains — data volume, schema shapes, or write paths — and how would you know if it mattered?\",\"quote\":\"The Postgres migration has run safely in production for us, so we are continuing with the rollout.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Past safety as proof for remaining rollout\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1197,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 533,
+    "reasoning": 370,
+    "reported_cost": null
+  }
+}
