@@ -545,6 +545,13 @@ pub struct Workspace {
     /// The sidebar was open at the last render: opening it in a narrow window
     /// widens the window, narrowing the window below it hides it again.
     sidebar_was_open: bool,
+    /// The sidebar was last shown or hidden by the user (⌘\\, the button): it slides, as design/motion.md
+    /// says. A window that starts with it open, or opens it for a layout reason, draws it at once.
+    pub(crate) sidebar_user: bool,
+    /// Counts the user's showings, so each one is a new arrival.
+    pub(crate) sidebar_epoch: u32,
+    /// Counts entering and leaving 专注模式, so the bars that come back fade in each time (0: never yet).
+    pub(crate) chrome_epoch: u32,
     /// The traffic lights have been put on the header row's middle after the window showed.
     lights_placed: bool,
     /// The window width before that widening, until the window takes the new size.
@@ -1138,6 +1145,9 @@ impl Workspace {
             sidebar_width,
             // a sidebar taken from the main window is already there: too narrow, it hides rather than widening the window (`render`)
             sidebar_was_open: quick && sidebar_open,
+            sidebar_user: false,
+            sidebar_epoch: 0,
+            chrome_epoch: 0,
             lights_placed: false,
             widen_from: None,
             keyboard_inset: 0.,
@@ -3759,13 +3769,19 @@ impl Workspace {
         self.sync_focus(window, cx);
         let touch = layout != crate::delu_mobile::Layout::Wide;
         let settings_view = matches!(self.view, View::Settings | View::Trash);
+        // the sidebar slides out over a page that has already taken its room (design/motion.md, "Shell")
+        let sb_pres = crate::design::motion::presence("sidebar", 0, self.sidebar_open, window);
+        let sb_leaving = sb_pres
+            .leaving()
+            .filter(|_| self.sidebar_user && crate::design::motion::full());
+        let sb_on = self.sidebar_open || sb_leaving.is_some();
         let sidebar = match layout {
             // phones have the library screen, tablets the drawer (below)
             crate::delu_mobile::Layout::Compact | crate::delu_mobile::Layout::Medium => None,
-            crate::delu_mobile::Layout::Expanded if self.sidebar_open && !settings_view => {
+            crate::delu_mobile::Layout::Expanded if sb_on && !settings_view => {
                 Some(self.render_touch_sidebar(280., window, cx))
             }
-            _ if self.sidebar_open => Some(if settings_view {
+            _ if sb_on => Some(if settings_view {
                 self.render_settings_sidebar(window, cx)
             } else {
                 crate::hot::call(|| self.render_delu_sidebar(window, cx))
@@ -3811,7 +3827,7 @@ impl Workspace {
         } else {
             None
         };
-        let mode_menu = self.render_mode_menu(cx);
+        let mode_menu = self.render_mode_menu(window, cx);
         let main = match self.view {
             View::Doc => div()
                 .flex_1()
@@ -3819,15 +3835,18 @@ impl Workspace {
                 .h_full()
                 .flex()
                 .flex_col()
-                .child(if self.focus_mode.on() {
-                    self.focus_bar(cx)
-                } else if compact {
-                    self.phone_top_bar(cx).into_any_element()
-                } else {
-                    crate::regions::part(div().flex_none(), &self.parts.header, &self.focus)
-                        .child(self.delu_top_bar(self.shell.check_hop(window), cx))
-                        .into_any_element()
-                })
+                .child(self.chrome_fade(
+                    "chrome-top",
+                    if self.focus_mode.on() {
+                        self.focus_bar(cx)
+                    } else if compact {
+                        self.phone_top_bar(cx).into_any_element()
+                    } else {
+                        crate::regions::part(div().flex_none(), &self.parts.header, &self.focus)
+                            .child(self.delu_top_bar(self.shell.check_hop(window), cx))
+                            .into_any_element()
+                    },
+                ))
                 .children(self.render_history_banner(cx))
                 .children(self.sync_banner(cx))
                 .child(
@@ -3863,13 +3882,16 @@ impl Workspace {
                 )
                 .child(if compact {
                     if !self.focus_mode.on() && keyboard < 100. && !mobile_env.short() {
-                        self.phone_dock(cx).into_any_element()
+                        self.phone_dock(window, cx).into_any_element()
                     } else {
                         div().into_any_element()
                     }
                 } else {
-                    self.delu_status_bar(if touch { mobile_env.safe.bottom } else { 0. })
-                        .into_any_element()
+                    self.chrome_fade(
+                        "chrome-status",
+                        self.delu_status_bar(if touch { mobile_env.safe.bottom } else { 0. })
+                            .into_any_element(),
+                    )
                 })
                 .into_any_element(),
             View::Default if compact => self.mobile_library(window, cx),
@@ -4319,12 +4341,27 @@ impl Workspace {
                 cx.stop_propagation();
             }))
             .children(sidebar.map(|s| {
-                crate::regions::part(div().flex_none().h_full(), &self.parts.sidebar, &self.focus)
+                // shown by the user: it slides in from its own width; leaving, it is an overlay over the page
+                let anim = self.sidebar_user && crate::design::motion::full();
+                let arriving = crate::design::motion::arrive(("sidebar-arrive", self.sidebar_epoch), s)
+                    .travel(crate::design::motion::Travel::OwnWidthLeft)
+                    .over(if anim {
+                        crate::design::motion::MEDIUM
+                    } else {
+                        std::time::Duration::ZERO
+                    })
+                    .leave_if(sb_leaving);
+                let part = crate::regions::part(div().flex_none().h_full(), &self.parts.sidebar, &self.focus)
                     .when(!touch && inset_top + inset_bottom > 0., |d| {
                         d.pt(px(inset_top))
                             .pb(px(if keyboard > 0. { 0. } else { inset_bottom }))
                     })
-                    .child(s)
+                    .child(arriving);
+                if sb_leaving.is_some() {
+                    div().absolute().top_0().left_0().h_full().child(part).into_any_element()
+                } else {
+                    part.into_any_element()
+                }
             }))
             .child(note)
             .children(drawer)

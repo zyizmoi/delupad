@@ -44,11 +44,17 @@ const PANEL_LEFT: f32 = 10.;
 pub(crate) struct MarginView {
     pub(super) ws: WeakEntity<Workspace>,
     pub(super) editor: Entity<Editor>,
+    /// The note the phone sheet showed last, kept so the sheet can be drawn while it slides out.
+    last_sheet: std::cell::RefCell<Option<Card>>,
 }
 
 impl MarginView {
     pub(crate) fn new(ws: WeakEntity<Workspace>, editor: Entity<Editor>) -> Self {
-        Self { ws, editor }
+        Self {
+            ws,
+            editor,
+            last_sheet: std::cell::RefCell::new(None),
+        }
     }
 }
 
@@ -266,7 +272,13 @@ impl Render for MarginView {
                     )
                     .into_any_element()
                 } else if dismissed {
-                    dismissed_strip(c, cx).into_any_element()
+                    // the strip fades in as the card fades out (the ghost below)
+                    crate::design::motion::arrive(
+                        format!("mn-dismissed-{}", c.id),
+                        dismissed_strip(c, cx),
+                    )
+                    .over(crate::design::motion::EXIT)
+                    .into_any_element()
                 } else {
                     card(
                         c,
@@ -296,6 +308,32 @@ impl Render for MarginView {
                 } else {
                     body
                 };
+                // Dismiss: the card does not vanish, it fades out over EXIT while the strip fades in (design/motion.md, "Margin cards")
+                let ghost = (!c.is_own())
+                    .then(|| {
+                        use std::hash::{Hash, Hasher};
+                        let mut h = std::hash::DefaultHasher::new();
+                        c.id.hash(&mut h);
+                        crate::design::motion::presence("dismiss", h.finish(), !dismissed, window)
+                            .leaving()
+                    })
+                    .flatten()
+                    .map(|p| {
+                        let old = card(
+                            c,
+                            false,
+                            false,
+                            false,
+                            field.clone(),
+                            (seen_live, n_live),
+                            now,
+                            cx,
+                        );
+                        div().absolute().top_0().left_0().w_full().child(
+                            crate::design::motion::arrive(format!("mn-ghost-{}", c.id), old)
+                                .leave(p),
+                        )
+                    });
                 div()
                     .absolute()
                     .top(px(top))
@@ -309,6 +347,7 @@ impl Render for MarginView {
                         div()
                             .relative()
                             .child(body)
+                            .children(ghost)
                             .child(measure)
                             .when(open && !dismissed && composed, |d| {
                                 d.child(leader(c, lh_mid()))
@@ -472,7 +511,20 @@ impl MarginView {
                 c.state != State::Dismissed && (!c.is_own() || Some(c.id.as_str()) == selected)
             })
             .collect();
-        let layer = open.filter(|_| !calm).map(|c| {
+        // the phone sheet stays alive for its exit (design/motion.md, "Phone bottom sheet")
+        let sheet_now = compact && !calm;
+        let pres = crate::design::motion::presence("sheet", 0, open.is_some() && sheet_now, window);
+        if let (Some(c), true) = (open, sheet_now) {
+            let mut last = self.last_sheet.borrow_mut();
+            if last.as_ref() != Some(c) {
+                *last = Some(c.clone());
+            }
+        }
+        let ghost = pres
+            .leaving()
+            .and_then(|_| self.last_sheet.borrow().clone());
+        let leaving = pres.leaving();
+        let layer = open.filter(|_| !calm).or(ghost.as_ref()).map(|c| {
             self.touch_open(
                 c,
                 &live,
@@ -483,6 +535,7 @@ impl MarginView {
                 field,
                 heights,
                 now,
+                leaving,
                 window,
                 cx,
             )

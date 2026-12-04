@@ -161,6 +161,7 @@ fn bottom_bar_stills() -> AnyElement {
             ],
             None,
             34.,
+            0.,
             n(),
         ))
         .child(phone_bottom_bar(
@@ -168,6 +169,7 @@ fn bottom_bar_stills() -> AnyElement {
             &[Kind::Counterpoint, Kind::Assumption],
             Some(6),
             34.,
+            0.,
             n(),
         ))
         .into_any_element()
@@ -187,6 +189,8 @@ pub(crate) fn stills() -> Vec<(&'static str, AnyElement)> {
 pub(crate) struct MobileDemo {
     detent: Detent,
     drag: f32,
+    /// After a drag that ends on a detent: how far the top edge still is from it, and since when.
+    released: Option<(f32, web_time::Instant)>,
     start: Rc<Cell<Option<f32>>>,
     sheet_open: bool,
     swipe: Rc<RefCell<SwipeTracker>>,
@@ -201,6 +205,7 @@ impl MobileDemo {
         Self {
             detent: Detent::Content,
             drag: 0.,
+            released: None,
             start: Rc::default(),
             sheet_open: true,
             swipe: Rc::default(),
@@ -290,6 +295,7 @@ impl Render for MobileDemo {
                 DragPhase::Move => {
                     m1.update(cx, |d, cx| {
                         d.drag = dy;
+                        d.released = None;
                         cx.notify();
                     });
                 }
@@ -302,7 +308,14 @@ impl Render for MobileDemo {
                             h,
                             height(Detent::Content, vh, content_h_now, 55.),
                         ) {
-                            Release::Settle(x) => d.detent = x,
+                            Release::Settle(x) => {
+                                d.detent = x;
+                                // it springs from where the finger left its top edge to the detent
+                                // (design/motion.md, "Phone bottom sheet": release)
+                                let from = dy.max(0.) + height(x, vh, content_h_now, 55.) - h;
+                                d.released = (from > 0.5)
+                                    .then(|| (from, web_time::Instant::now()));
+                            }
                             Release::Close => {
                                 d.sheet_open = false;
                                 d.detent = Detent::Content;
@@ -331,9 +344,17 @@ impl Render for MobileDemo {
             })
             .child("Open the sheet");
 
+        // after a release the top edge springs home; frames are asked for only while it does
+        let springing = self
+            .released
+            .and_then(|(from, at)| crate::design::motion::release(from, at.elapsed()));
+        if springing.is_some() {
+            window.request_animation_frame();
+        }
+        let drag_now = self.drag.max(0.) + springing.unwrap_or(0.);
         let sheet = self.sheet_open.then(|| {
             div().absolute().left_0().w_full().bottom_0().child(
-                BottomSheet::new().height(sheet_h).drag(self.drag).safe_bottom(env.safe.bottom)
+                BottomSheet::new().height(sheet_h).drag(drag_now).safe_bottom(env.safe.bottom)
                     .handle(div().relative().w_full().child(grab_handle()).child(drag_strip(start, on_drag)))
                     .child(div().pt(px(6.)).flex().flex_col().gap(px(8.))
                         .child(div().font_weight(gpui::FontWeight::BOLD).text_color(delu::color(Token::Ink)).child("Fallacy \u{b7} appeal to motive"))

@@ -70,6 +70,9 @@ pub(crate) struct SwipeTracker {
     spent_x: f32,
     spent_y: f32,
     mouse_last: Option<f32>,
+    /// A swipe that did not commit comes back: where the finger left the card and when
+    /// (design/motion.md, "Swipe on a card": `--spring-soft`).
+    released: Option<(f32, web_time::Instant)>,
 }
 
 impl SwipeTracker {
@@ -83,6 +86,7 @@ impl SwipeTracker {
             }
             self.claimed = true;
         }
+        self.released = None;
         self.dx += ddx;
         true
     }
@@ -101,15 +105,33 @@ impl SwipeTracker {
         self.pan(x - last, 0.)
     }
 
-    /// The finger lifted: what to do, and reset.
+    /// The finger lifted: what to do, and reset. A swipe that does not commit springs back from here.
     pub(crate) fn end(&mut self, width: f32) -> Option<SwipeAction> {
         let a = if self.claimed {
             action_for(self.dx, width)
         } else {
             None
         };
+        let back = (self.claimed && a.is_none() && self.dx != 0.)
+            .then(|| (self.dx, web_time::Instant::now()));
         *self = Self::default();
+        self.released = back;
         a
+    }
+
+    /// Where the card is drawn: the finger's offset, or, after a swipe that came back, its place on
+    /// the way home.
+    pub(crate) fn shown_dx(&self) -> f32 {
+        match self.released {
+            Some((from, at)) => crate::design::motion::release(from, at.elapsed()).unwrap_or(self.dx),
+            None => self.dx,
+        }
+    }
+
+    /// The card is still springing back, so another frame is due.
+    pub(crate) fn settling(&self) -> bool {
+        self.released
+            .is_some_and(|(from, at)| crate::design::motion::release(from, at.elapsed()).is_some())
     }
 
     /// Whether the card has claimed the gesture.
@@ -154,6 +176,16 @@ fn behind(dx: f32, width: f32) -> Option<AnyElement> {
     Some(d.child(action.label()).into_any_element())
 }
 
+/// Asks for frames while the card springs back; the swipe's handlers have no render to do it from.
+fn pump(offset: Rc<RefCell<SwipeTracker>>, window: &mut Window) {
+    window.on_next_frame(move |window, _| {
+        window.refresh();
+        if offset.borrow().settling() {
+            pump(offset.clone(), window);
+        }
+    });
+}
+
 /// A card that follows a sideways swipe. `offset` is its live tracker (owned by the caller so it
 /// survives re-renders); `on_commit` runs when the swipe passes the commit distance.
 pub(crate) fn swipe_card(
@@ -164,7 +196,7 @@ pub(crate) fn swipe_card(
     on_commit: impl Fn(SwipeAction, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let on_commit = Rc::new(on_commit);
-    let dx = offset.borrow().dx;
+    let dx = offset.borrow().shown_dx();
     let (o1, o2, o3, o4) = (
         offset.clone(),
         offset.clone(),
@@ -184,9 +216,14 @@ pub(crate) fn swipe_card(
             };
             let mut t = o1.borrow_mut();
             if matches!(ev.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-                if let Some(a) = t.end(width) {
-                    drop(t);
+                let a = t.end(width);
+                let settling = t.settling();
+                drop(t);
+                if let Some(a) = a {
                     c1(a, window, cx);
+                }
+                if settling {
+                    pump(o1.clone(), window);
                 }
                 window.refresh();
                 return;
@@ -210,6 +247,9 @@ pub(crate) fn swipe_card(
             let a = o4.borrow_mut().end(width);
             if let Some(a) = a {
                 c2(a, window, cx);
+            }
+            if o4.borrow().settling() {
+                pump(o4.clone(), window);
             }
             window.refresh();
         })

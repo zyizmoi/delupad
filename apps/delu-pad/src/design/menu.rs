@@ -160,6 +160,8 @@ pub struct Popover {
     inset: Option<f32>,
     sub: bool,
     keys: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    /// How far through its exit it is (`motion::presence`), while the caller still draws it after closing.
+    leaving: Option<f32>,
 }
 element!(Popover, parent);
 
@@ -176,7 +178,14 @@ impl Popover {
             inset: None,
             sub: false,
             keys: None,
+            leaving: None,
         }
+    }
+    /// The caller's state says closed but it draws the menu for its exit (`motion::presence`): it fades
+    /// out and moves back 4 px, over `--dur-exit`.
+    pub fn leaving(mut self, progress: Option<f32>) -> Self {
+        self.leaving = progress;
+        self
     }
     /// A column of menu rows, `PAD` above and below them (rows keep `PAD` from the sides), `min-w-32`.
     pub fn menu(mut self) -> Self {
@@ -319,7 +328,8 @@ impl RenderOnce for Popover {
                 super::motion::MICRO
             } else {
                 super::motion::SHORT
-            });
+            })
+            .leave_if(self.leaving);
         MenuScope {
             id: self.id,
             child: arriving.into_any_element(),
