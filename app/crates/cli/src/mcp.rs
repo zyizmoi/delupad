@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::{Input, execute};
 
-const INSTRUCTIONS: &str = "Delu Pad is a notes library of documents, boards and databases. Read the guide first: call `delu` with args [\"skill\"]. Use `delu` for one step (outline, read a section, insert…) and `delu_run` for anything with a loop or several steps.";
+const INSTRUCTIONS: &str = "Delu Pad's library is a folder of Markdown notes. Read the guide first: call `delu` with args [\"skill\"]. Use `delu` for one step (outline, read a section, insert…) and `delu_run` for anything with a loop or several steps.";
 
 fn tools() -> Value {
     json!([
