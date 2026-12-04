@@ -68,7 +68,7 @@ impl Workspace {
     pub(crate) fn gx_confirm(&mut self, card: &ProposalCard, me: Option<&str>, window: &Window, cx: &mut Context<Self>) {
         let from = me.filter(|m| card.left.as_str() == *m || card.right.as_str() == *m);
         let toast = match self.graph_confirm(&card.edge, from, window, cx) {
-            Ok(done) => UndoToast { text: done.toast(), edge: Some(done.edge.clone()) },
+            Ok(done) => { crate::delu_face::play(crate::delu_face::Moment::Wiggle, cx); UndoToast { text: done.toast(), edge: Some(done.edge.clone()) } }
             Err(e) => UndoToast { text: e.to_string(), edge: None },
         };
         self.gx.toast = Some(toast);

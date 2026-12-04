@@ -319,7 +319,7 @@ impl Workspace {
             .text_size(px(21.))
             .text_color(c(Token::Ink))
             .child(
-                gpui::img("branding/delu-pad-symbol-small.svg").size(px(28.)).flex_none(),
+                crate::delu_face::face(28., window),
             )
             .child(lib_name.clone())
             .child(icon("dl-chev-d", 18., ink3))
@@ -511,7 +511,7 @@ impl Workspace {
             .text_size(px(16.))
             .text_color(c(Token::Ink))
             .child(
-                gpui::img("branding/delu-pad-symbol-small.svg").size(px(26.)).flex_none(),
+                crate::delu_face::face(26., window),
             )
             .child(lib_name.clone())
             .child(icon("dl-chev-d", 16., ink3))

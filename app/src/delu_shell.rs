@@ -24,6 +24,8 @@ pub(crate) struct Shell {
     /// The cadence dropdown is open, and where its button is.
     cadence_open: bool,
     cadence_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    /// When "Check me" was last pressed: the pear button hops from then (design/motion.md).
+    pub(crate) check_at: std::cell::Cell<Option<web_time::Instant>>,
 }
 
 impl Shell {
@@ -35,6 +37,20 @@ impl Shell {
     /// Notes that link to the open one: (id, title).
     pub(crate) fn linked_notes(&self) -> &[(String, String)] {
         &self.linked
+    }
+
+    /// How far down the pear button sits right now, px: it goes down 1, hops and lands after a
+    /// press, and is 0 at rest. Asks for frames only while it moves.
+    pub(crate) fn check_hop(&self, window: &mut Window) -> f32 {
+        let Some(at) = self.check_at.get() else { return 0. };
+        let t = at.elapsed().as_secs_f32() / crate::design::motion::BEAT.as_secs_f32();
+        if t >= 1. || !crate::design::motion::full() {
+            self.check_at.set(None);
+            return 0.;
+        }
+        window.request_animation_frame();
+        // a third of Delu's hop: the button answers, it does not jump about
+        crate::delu_face::pose(crate::delu_face::Moment::Hop, t, false).dy / 3.
     }
 }
 
@@ -237,7 +253,7 @@ impl Workspace {
         let (rec, look) = (self.more_bounds.clone(), self.more_bounds.clone());
         let vault = div().id("dl-vault").flex_none().mx(px(8.)).mt(px(4.)).mb(px(8.)).px(px(8.)).py(px(6.)).flex().items_center().gap(px(8.)).rounded(px(6.)).cursor_default()
             .hover(|s| s.bg(c(Token::Paper3).opacity(0.6)))
-            .child(img("branding/delu-pad-symbol-small.svg").size(px(22.)).flex_none())
+            .child(crate::delu_face::face(22., window))
             .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().font_weight(FontWeight(650.)).text_size(px(14.)).text_color(c(Token::Ink)).child(if lib_name.is_empty() { "Delu Notes".to_string() } else { lib_name.clone() }))
             .child(glyph("dl-chev-d", ink3).size(px(16.)))
             .child(canvas(move |b, _, _| { rec.borrow_mut().insert(slot.to_string(), b); }, |_, _, _, _| {}).absolute().inset_0())
@@ -378,7 +394,8 @@ impl Workspace {
     }
 
     /// The top bar of the mockup: crumb on the left; the reader's state, cadence, Check me and "more" on the right.
-    pub(crate) fn delu_top_bar(&self, _pane_w: f32, cx: &mut Context<Self>) -> impl IntoElement {
+    /// `check_dy`: how far down the pear button sits on this frame (`Shell::check_hop`; 0 at rest).
+    pub(crate) fn delu_top_bar(&self, check_dy: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let title = self.editor.as_ref().map(|e| crate::settings::display_title(&e.read(cx).core.doc.title.text)).unwrap_or_default();
         let folder = self.current.as_deref().and_then(|id| self.ancestors(id).into_iter().find(|e| crate::shared_store::top_of_row(&e.id).is_none()).map(|e| crate::settings::display_title(&e.title)))
             .or_else(|| self.store.shown_tops().first().map(|t| t.1.clone())).unwrap_or_default();
@@ -422,7 +439,7 @@ impl Workspace {
                 .child(ghost("reader-mode").no_drag().relative().child(mode).child(glyph("dl-chev-d", ink3))
                     .child(canvas(move |b, _, _| record_mode.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
                     .on_click(cx.listener(|w, _, _, cx| { w.shell.cadence_open = !w.shell.cadence_open; cx.notify(); })))
-                .child(div().id("reader-check").no_drag().h(px(bh)).px(px(if touch { 14. } else { 10. })).flex().items_center().gap(px(6.)).rounded(px(6.)).border_1().border_color(c(Token::HlEdge)).bg(c(Token::Hl)).text_color(c(Token::HlInk))
+                .child(div().id("reader-check").no_drag().relative().top(px(check_dy)).h(px(bh)).px(px(if touch { 14. } else { 10. })).flex().items_center().gap(px(6.)).rounded(px(6.)).border_1().border_color(c(Token::HlEdge)).bg(c(Token::Hl)).text_color(c(Token::HlInk))
                     .text_size(px(if touch { 14.5 } else { 12.5 })).font_weight(FontWeight(650.)).cursor_pointer().opacity(if reading { 0.6 } else { 1. }).hover(|s| s.bg(c(Token::HlEdge)))
                     .on_click(cx.listener(|w, _, _, cx| w.reader_check_me(cx)))
                     .child("Check me")

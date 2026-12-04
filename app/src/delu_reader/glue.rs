@@ -109,7 +109,16 @@ impl Workspace {
     pub(crate) fn reader_set_calm(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.reader.calm == on { return }
         self.reader.calm = on;
+        self.reader_rest_delu(cx);
         self.reader_refresh(cx);
+    }
+
+    /// Delu naps while the writer focuses or a gate holds the reader, and wakes after (design/motion.md
+    /// section 5). A window that lost focus changes nothing: nobody is looking.
+    fn reader_rest_delu(&self, cx: &mut Context<Self>) {
+        if self.reader.held == "window not focused" { return }
+        let nap = self.reader.calm || matches!(self.reader.held, "low-power mode" | "on battery" | "daily limit reached");
+        crate::delu_face::rest_state(nap, cx);
     }
 
     /// Alt+] / Alt+[: selects the next or previous AI note in reading order and scrolls it into view.
@@ -316,7 +325,7 @@ impl Workspace {
             else if !self.reader.spend.borrow().allows_auto(now) { "daily limit reached" }
             else if self.reader.refusal.is_some() { "no provider ready" }
             else { "" };
-        if self.reader.held != held { self.reader.held = held; cx.notify(); }
+        if self.reader.held != held { self.reader.held = held; self.reader_rest_delu(cx); cx.notify(); }
         let mut ticked = false;
         if held.is_empty() {
             let runs = self.reader.bridge.as_mut().map(|b| b.tick_at(now, sensed.env_state())).unwrap_or_default();
@@ -421,6 +430,9 @@ impl Workspace {
     /// ⌘↵ and the Check me button.
     pub(crate) fn reader_check_me(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.reader.path.clone() else { return };
+        // the press is answered on this frame: the pear button and Delu hop (design/motion.md, "Check me")
+        self.shell.check_at.set(Some(web_time::Instant::now()));
+        crate::delu_face::play(crate::delu_face::Moment::Hop, cx);
         // A vault a newer Delu Pad changed: read it, write nothing; the status line says why.
         if self.reader.read_only { cx.notify(); return }
         // Make sure the mirror holds what is on screen right now.
@@ -459,6 +471,7 @@ impl Workspace {
 
     fn reader_finish(&mut self, run: delu_reader::PendingRun, model: &str, result: Result<delu_ai::CompletionResponse, delu_ai::LlmError>, cx: &mut Context<Self>) {
         self.reader.status = Status::Idle;
+        let notes_before = self.reader.cards.len();
         // Whatever the run cost counts toward today's cap, even when its notes are discarded.
         let spent = match (&result, self.reader.mock) {
             (Ok(r), false) => {
@@ -477,6 +490,8 @@ impl Workspace {
         self.graph_push_annotations(cx);
         if let Some((day, micro)) = spent { self.set_pref(|p| { p.reader.spent_day = day; p.reader.spent_micro = micro; }, cx); }
         self.reader_refresh(cx);
+        // a read that landed a note: Delu peeks at the margin, once
+        if self.reader.cards.len() > notes_before { crate::delu_face::play(crate::delu_face::Moment::Peek, cx); }
         self.reader_evaluate(cx);
     }
 
@@ -486,6 +501,7 @@ impl Workspace {
         let ann = AnnotationId::new(id);
         let kind = self.reader.cards.iter().find(|c| c.id == id).map(|c| c.kind);
         if let Err(e) = b.act(&path, &ann, action) { self.reader.error = Some(e.to_string()); return }
+        crate::delu_face::play(match action { Action::Accept => crate::delu_face::Moment::Nod, Action::Dismiss => crate::delu_face::Moment::Sheepish, Action::Pin => crate::delu_face::Moment::Flick }, cx);
         if action == Action::Dismiss {
             self.reader.undo.push((id.to_owned(), Instant::now() + Duration::from_secs(UNDO_SECS)));
             if self.reader.selected.as_deref() == Some(id) { self.reader.selected = None; }
@@ -517,6 +533,7 @@ impl Workspace {
     pub(crate) fn reader_begin_reply(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.reader.selected = Some(id.to_owned());
         self.reader.replying = Some(id.to_owned());
+        crate::delu_face::play(crate::delu_face::Moment::Perk, cx);
         self.reader.reply_field.update(cx, |f, cx| f.set_text("", cx));
         let f = self.reader.reply_field.focus_handle(cx);
         window.focus(&f, cx);

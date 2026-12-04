@@ -3248,6 +3248,8 @@ impl EntityInputHandler for Editor {
 
     fn replace_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.pointer_hidden = true;
+        // Delu keeps still while the writer types (design/motion.md section 5): a clock read and a store
+        crate::delu_face::typed();
         if self.core.in_block_mode() || self.menu_holds_keys() {
             return;
         }
