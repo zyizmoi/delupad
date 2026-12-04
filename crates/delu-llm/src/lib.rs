@@ -252,6 +252,9 @@ mod tests {
 
     use super::offload;
 
+    /// Failure guard only: the test never waits this long when it passes.
+    const GUARD: Duration = Duration::from_secs(60);
+
     /// Tells the test when the request future (and so its connection) is dropped.
     struct Recorder(mpsc::Sender<&'static str>);
     impl Drop for Recorder {
@@ -263,18 +266,25 @@ mod tests {
     #[test]
     fn dropping_the_call_cancels_the_request_on_the_network_runtime() {
         let (tx, rx) = mpsc::channel();
+        let (started_tx, started_rx) = mpsc::channel();
         let call = offload(async move {
             let _rec = Recorder(tx);
+            let _ = started_tx.send(());
             tokio::time::sleep(Duration::from_secs(3600)).await;
         });
         let mut call = Box::pin(call);
-        // One poll starts the task; the reply never comes.
+        // One poll spawns the task; the reply never comes.
         assert!(call.as_mut().now_or_never().is_none());
+        // Wait until the task has really begun on the network runtime. Aborting a task that never
+        // ran would drop its captured sender and prove nothing about cancelling a live request.
+        started_rx
+            .recv_timeout(GUARD)
+            .expect("the request task never started");
         assert!(rx.try_recv().is_err(), "still running");
-        // Stop: the future is dropped.
+        // Stop: the future is dropped, which aborts the task and so drops the recorder.
         drop(call);
         assert_eq!(
-            rx.recv_timeout(Duration::from_secs(5)),
+            rx.recv_timeout(GUARD),
             Ok("cancelled"),
             "the request task must be aborted, not left to finish"
         );
