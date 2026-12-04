@@ -117,6 +117,7 @@ mod delu_theme;
 mod delu_palette;
 mod delu_reader;
 mod delu_settings;
+mod delu_sync;
 mod update;
 mod usage;
 #[cfg(target_family = "wasm")]

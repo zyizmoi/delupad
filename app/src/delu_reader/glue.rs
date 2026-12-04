@@ -205,7 +205,7 @@ impl Workspace {
             // What the Second reader page saved: when it reads, notes per read, kinds, battery.
             let settings = crate::settings::prefs().reader.to_settings();
             match Bridge::open(&notes, root, settings) {
-                Ok(b) => { self.reader.bridge = Some(b); self.reader.error = None; self.reader.choice = None; }
+                Ok(b) => { self.reader.bridge = Some(b); self.reader.error = None; self.reader.choice = None; self.sync_embed_attach(); }
                 Err(e) => { self.reader.bridge = None; self.reader.error = Some(e.to_string()); }
             }
             self.reader.top = top;

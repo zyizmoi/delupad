@@ -112,6 +112,16 @@ Debug API additions: `__delu.select(quote)` selects text in the note; `__delu.ow
 - Automatic runs are gated in `reader_evaluate` (focus, power, daily cap, 90 s gap, 12 per hour). There is no poll: the glue schedules one wake-up from `ReaderSession::next_wake`. Check me bypasses the gates.
 - `__delu.state()` also returns `held`, `spend`, `provider`, `mock` and `refusal`.
 
+## Sync, watcher and earlier-note search (native)
+
+`src/delu_sync/` (see docs/sync-protocol.md, docs/embeddings.md). Pure parts (`model`, `prefs`) build for the web; `engine`, `scan`, `watch`, `embed`, `native`, `ui` are native only, and `stub` gives the web its entry points (Settings shows "Not available in the browser").
+
+- **Watcher.** `LibraryWatch` (`delu_native::VaultWatcher`) follows the open library's top folder, polled every 500 ms. A change to the open note calls `refresh_external` at once (the old 2 s poll stays), the editor reloads in place and the reader re-anchors; other changed notes are pushed into the reader mirror (`Bridge::sync_note` / `remove_note`).
+- **Git sync.** Settings > Vault and files > Sync, saved in its own file `delu-sync.json` (settings folder), off by default. The access token is in the OS keychain (`NativeSecretStore`, key `git-token:<host>`), or in memory for the session if there is no keychain; never in a file. `CommitDebounce` (2 min) is fed by watcher events; the sync runs on a background thread (`engine::sync_once`), once on open and when due; quit commits pending edits without pushing. The sync folder is the library open when the switch is turned on.
+- **Status and conflicts.** Top bar "Sync · synced 3 min ago"; a banner under the header when notes need a look; the merge view (dialog) shows this device and the other device side by side and keeps either or both (`delu_sync::find_conflicts` / `resolve_conflict`; conflict copies: keep this note and delete the copy, use the other version, keep both). A scan of the library finds callouts and conflict copies (also Syncthing and Dropbox names).
+- **Earlier-note search.** Settings switch "Search by meaning". On first use `embed::ensure` fetches `model.safetensors` and `vocab.txt` of potion-base-8M from a URL pinned to one revision through `curl` (the `Fetch` port), checks size and SHA-256, and keeps them in the app cache (`dirs::cache_dir()/delu-pad/models`). The model is never bundled. A `LazyEmbedder` is given to `ReaderSession` and reads the files at the first run that needs related notes; switching off drops it.
+- **Tests.** `cargo test --bin quiet_md delu_sync`: temp bare repo (two devices, a conflict), file watcher on a temp library with annotation re-anchoring, merge-view file operations, download checks with a fake network (`HashingEmbedder` / lazy double for the reader).
+
 ## AI harness
 
 AI calls go through one module, `packages/ai-harness` (Vercel AI SDK, built by `bun run build.ts` into `dist/ai-harness.iife.js`). The app still uses `MockLlm` by default; no keys are stored or read from the environment.
