@@ -29,14 +29,20 @@
 #![cfg(not(target_arch = "wasm32"))]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+// Reason: provider names (ChatGPT, OpenAI) appear in most doc lines; same stance as delu-ai.
+#![allow(clippy::doc_markdown)]
+// Reason: nearly every public fn is a cheap getter or builder; same stance as delu-ai.
+#![allow(clippy::must_use_candidate)]
 
 mod atomic;
+pub mod chatgpt_auth;
 mod clock;
 mod error;
 mod file_secrets;
 mod fs_vault;
 mod ids;
 mod keychain;
+mod loopback;
 mod resolve;
 mod secrets;
 mod walk;
@@ -47,4 +53,5 @@ pub use file_secrets::{EncryptedFileStore, KdfParams};
 pub use fs_vault::FsVault;
 pub use ids::UlidGen;
 pub use keychain::KeyringSecretStore;
+pub use loopback::{LoopbackRedirect, parse_redirect_request};
 pub use secrets::{FileFallback, NativeSecretStore, SecretBackend};

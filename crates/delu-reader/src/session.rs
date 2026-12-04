@@ -430,22 +430,25 @@ impl<L: LlmClient> ReaderSession<L> {
                 }
             }
         }
-        let context = snapshot
-            .iter()
-            .filter(|b| !plan.blocks.iter().any(|r| r.block_id == b.block_id))
-            .cloned()
-            .collect();
         let earlier = retrieve(ws, path, &plan.blocks, MAX_EARLIER);
         let request = build_prompt(&PromptInput {
             model: self.model.clone(),
-            enabled_kinds: plan.enabled_kinds.clone(),
+            enabled_kinds: plan.kinds.clone(),
             language: None,
             max_per_block: plan.max_per_block,
             max_per_run: plan.max_per_run,
             max_tokens: MAX_TOKENS,
-            context,
+            note: snapshot.clone(),
             earlier: earlier.iter().map(|e| e.block.clone()).collect(),
             review: plan.blocks.clone(),
+            previous: Vec::new(),
+            cache_ttl: if self.model.provider.capabilities().one_hour_cache {
+                delu_ai::CacheTtl::OneHour
+            } else {
+                delu_ai::CacheTtl::FiveMinutes
+            },
+            session_key: Some(delu_ai::SessionKey::derive(&[plan.note_id.as_str()])),
+            thinking: delu_ai::Thinking::Off,
         });
         PendingRun {
             path: path.clone(),

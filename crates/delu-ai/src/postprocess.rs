@@ -198,9 +198,7 @@ fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Option<ValidatedAnnotation> {
             kind = Kind::Assumption;
         }
     }
-    if !ctx.plan.enabled_kinds.contains(&kind)
-        || ctx.feedback.is_muted(&ctx.plan.note_id, kind, ctx.now)
-    {
+    if !ctx.plan.kinds.contains(&kind) || ctx.feedback.is_muted(&ctx.plan.note_id, kind, ctx.now) {
         return None;
     }
 
@@ -270,7 +268,7 @@ fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Option<ValidatedAnnotation> {
 /// let plan = RunPlan {
 ///     run_id: 1, note_id: NoteId::new("n"),
 ///     blocks: vec![BlockText::new("b1", "Everyone always agrees with me.")],
-///     manual: false, enabled_kinds: Kind::ALL.to_vec(), max_per_run: 3, max_per_block: 1,
+///     manual: false, kinds: Kind::ALL.to_vec(), tier: Tier::Cheap, max_per_run: 3, max_per_block: 1,
 ///     min_confidence_auto: Confidence::Medium, started_at_ms: 0,
 /// };
 /// let json = r#"{"annotations":[{"block_id":"b1","quote":"Everyone always agrees",
@@ -363,6 +361,7 @@ mod tests {
 
     use super::*;
     use crate::feedback::FeedbackAction;
+    use crate::gate::Tier;
     use crate::ids::NoteId;
 
     const TEXT: &str =
@@ -377,7 +376,8 @@ mod tests {
                 BlockText::new("b2", "Second block here."),
             ],
             manual: false,
-            enabled_kinds: Kind::ALL.to_vec(),
+            kinds: Kind::ALL.to_vec(),
+            tier: Tier::Cheap,
             max_per_run: 3,
             max_per_block: 1,
             min_confidence_auto: Confidence::Medium,
@@ -597,7 +597,7 @@ mod tests {
             .len(),
             1
         );
-        p.enabled_kinds = vec![Kind::Assumption];
+        p.kinds = vec![Kind::Assumption];
         assert!(
             run(
                 &p,
