@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "9c66417d09eb9a96264c3fdf9f8b48112f10807bda928147a2002e509af623fb",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[],\"nothing_to_flag\":true}",
+  "usage": {
+    "input": 1050,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 826,
+    "reasoning": 813,
+    "reported_cost": null
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "880588e817eddea3d90b88d735d2b7164290b6b699e8107681df18733afc5646",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-28\",\"body\":\"Premises -> conclusion: seize housing because tenants deserve working heaters; when pressed, the radical claim retreats to that modest premise. Gap: working heaters do not entail abolition or seizure. This is motte_and_bailey.\",\"confidence\":\"high\",\"fallacy_name\":\"motte_and_bailey\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Landlords should be abolished entirely and all housing seized. When pressed, I only mean that tenants deserve a working heater.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Motte-and-bailey retreat\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1042,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1690,
+    "reasoning": 1547,
+    "reported_cost": null
+  }
+}

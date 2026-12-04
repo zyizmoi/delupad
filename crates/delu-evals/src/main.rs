@@ -277,6 +277,8 @@ mod cli {
             req: CompletionRequest,
         ) -> LlmFuture<'_, Result<CompletionResponse, LlmError>> {
             Box::pin(async move {
+                // The eval binary is native only: timing a live call is its job.
+                #[allow(clippy::disallowed_methods)]
                 let t0 = std::time::Instant::now();
                 let reply = self.inner.complete(req).await?;
                 let ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX);

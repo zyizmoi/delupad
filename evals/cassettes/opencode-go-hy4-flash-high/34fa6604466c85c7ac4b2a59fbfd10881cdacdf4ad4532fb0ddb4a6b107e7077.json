@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "34fa6604466c85c7ac4b2a59fbfd10881cdacdf4ad4532fb0ddb4a6b107e7077",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-09\",\"body\":\"1) Premises: two recipes from one blog failed -> conclusion: blog sourdough never works. 2) Gap: too few cases from one source. 3) hasty_generalisation.\",\"confidence\":\"high\",\"fallacy_name\":\"hasty_generalisation\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"I tried two sourdough recipes from the same blog and both failed. Sourdough baking from blogs simply does not work.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Hasty generalisation\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1044,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1451,
+    "reasoning": 1312,
+    "reported_cost": null
+  }
+}
