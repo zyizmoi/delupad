@@ -1184,9 +1184,14 @@ impl Workspace {
             if let Some(k) = kind.filter(|k| b.suggest_fewer(*k)) {
                 self.reader.fewer = Some(k);
             }
+            // one callback starts the strip's fade-out, a second drops it (design/motion.md, "Margin cards")
             cx.spawn(async move |this, cx| {
                 cx.background_executor()
-                    .timer(Duration::from_secs(UNDO_SECS) + Duration::from_millis(300))
+                    .timer(Duration::from_secs(UNDO_SECS) - crate::design::motion::EXIT)
+                    .await;
+                let _ = this.update(cx, |w, cx| w.reader_refresh(cx));
+                cx.background_executor()
+                    .timer(crate::design::motion::EXIT + Duration::from_millis(300))
                     .await;
                 let _ = this.update(cx, |w, cx| w.reader_refresh(cx));
             })
