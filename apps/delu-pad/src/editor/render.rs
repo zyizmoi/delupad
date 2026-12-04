@@ -38,6 +38,8 @@ pub(super) struct R<'a> {
 pub(super) struct Frame {
     /// `core.generation` that `units` / `eqnos` were computed at.
     generation: Option<u64>,
+    /// `Editor::struct_gen` that `units` was computed at.
+    struct_gen: Option<u64>,
     units: Rc<Vec<Unit>>,
     pub eqnos: Rc<HashMap<BlockId, u32>>,
     selected: Rc<HashSet<BlockId>>,
@@ -1623,7 +1625,7 @@ impl Editor {
     /// them changed (only those are re-measured; off-screen ones keep their
     /// heights).
     fn sync_items(&mut self, focused: bool) {
-        let mut items = vec![Item::Header];
+        let mut items = vec![];
         let mut h = FxHasher::default();
         // Every row re-measures when the text column changes width.
         let seed = (
@@ -1643,9 +1645,12 @@ impl Editor {
         self.info.hidden.hash(&mut h);
         let mut keys = vec![h.finish()];
         // The space below the last block changes with 打字机模式 and the page's height.
-        let links = self.links_key() ^ (self.below_h.to_bits() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
-            // a note open in the flow (phones, tablets) changes the room under its block
-            ^ crate::delu_mobile::metrics::inflow().map_or(0, |(b, h)| b.wrapping_mul(31) ^ u64::from(h.to_bits()));
+        // a note open in the flow (phones, tablets) changes the room under its block
+        let inflow = crate::delu_mobile::metrics::inflow()
+            .map_or(0, |(b, h)| b.wrapping_mul(31) ^ u64::from(h.to_bits()));
+        let links = self.links_key()
+            ^ (self.below_h.to_bits() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ inflow;
         // Rows whose look depends on editor state, not the document.
         let mut nonces = self.grid_overrides();
         nonces.extend(
@@ -1663,7 +1668,14 @@ impl Editor {
             return;
         }
         self.items_key = Some(frame_key);
-        self.heading_orders = core::heading_orders(&self.core.doc.blocks);
+        // Typing in a paragraph keeps the rows (paths and gaps) and the heading numbers: only the keys,
+        // which carry each block's length, are made again. The rows are rebuilt when the structure moves.
+        let shape = (self.struct_gen, seed, inflow);
+        let fill = self.items_shape != Some(shape) || self.items.is_empty();
+        if self.orders_gen != Some(self.struct_gen) {
+            self.heading_orders = core::heading_orders(&self.core.doc.blocks);
+            self.orders_gen = Some(self.struct_gen);
+        }
         let orders = &self.heading_orders;
         #[allow(clippy::too_many_arguments)]
         fn rows(
@@ -1674,6 +1686,7 @@ impl Editor {
             seed: u64,
             items: &mut Vec<Item>,
             keys: &mut Vec<u64>,
+            fill: bool,
         ) {
             for (n, (ix, gap)) in visible_with_gaps(list, TOP).into_iter().enumerate() {
                 // A nested column starts 8px below its parent (`children_of`).
@@ -1684,13 +1697,24 @@ impl Editor {
                 gap.to_bits().hash(&mut h);
                 path.len().hash(&mut h);
                 hash_block(&list[ix], orders, &mut h);
-                items.push(Item::Block {
-                    path: path.clone(),
-                    gap,
-                });
+                if fill {
+                    items.push(Item::Block {
+                        path: path.clone(),
+                        gap,
+                    });
+                }
                 keys.push(h.finish());
                 if flattens(&list[ix]) {
-                    rows(&list[ix].children, orders, path, 8., seed, items, keys);
+                    rows(
+                        &list[ix].children,
+                        orders,
+                        path,
+                        8.,
+                        seed,
+                        items,
+                        keys,
+                        fill,
+                    );
                 }
                 path.pop();
             }
@@ -1703,8 +1727,15 @@ impl Editor {
             seed,
             &mut items,
             &mut keys,
+            fill,
         );
-        items.push(Item::Below);
+        if fill {
+            items.insert(0, Item::Header);
+            items.push(Item::Below);
+        } else {
+            items = std::mem::take(&mut self.items);
+        }
+        self.items_shape = Some(shape);
         keys.push(links);
         for (id, nonce) in nonces {
             if let Some(ix) = super::grid::item_containing(&items, &self.core.doc.blocks, id) {
@@ -2368,7 +2399,13 @@ impl Editor {
             .is_some_and(|b| b.top() < viewport.top() || b.top() + px(26.) > viewport.bottom());
         self.code_rows = code_rows(&self.cache.borrow());
         // Sets the margins `sync_items` keys on.
+        let _s = crate::devtools::span("editor: outline");
         self.update_catalogue(window);
+        #[allow(
+            dropping_copy_types,
+            reason = "the span guard is a Copy unit without devtools; with it, drop ends the span"
+        )]
+        drop(_s);
         let catalogue = self.render_catalogue(window, cx);
         // Reads last frame's bar segments.
         self.table_autoscroll(window);
@@ -2407,13 +2444,24 @@ impl Editor {
         }
         self.which_key.2 = active;
         self.below_h = self.below_height();
+        let _s = crate::devtools::span("editor: items");
         self.sync_items(focused);
+        #[allow(
+            dropping_copy_types,
+            reason = "the span guard is a Copy unit without devtools; with it, drop ends the span"
+        )]
+        drop(_s);
         self.sync_lit(window);
         let generation = self.core.generation;
+        let _s = crate::devtools::span("editor: units");
         let (units, eqnos) = match self.frame.generation == Some(generation) {
             true => (self.frame.units.clone(), self.frame.eqnos.clone()),
             false => (
-                Rc::new(self.core.units()),
+                // The cursor units follow the document's structure only (`structure_key`).
+                match self.frame.struct_gen == Some(self.struct_gen) {
+                    true => self.frame.units.clone(),
+                    false => Rc::new(self.core.units()),
+                },
                 Rc::new(equation_numbers(&self.core.doc)),
             ),
         };
@@ -2432,8 +2480,14 @@ impl Editor {
             };
             (selected, self.core.block_sel)
         };
+        #[allow(
+            dropping_copy_types,
+            reason = "the span guard is a Copy unit without devtools; with it, drop ends the span"
+        )]
+        drop(_s);
         self.frame = Frame {
             generation: Some(generation),
+            struct_gen: Some(self.struct_gen),
             units,
             eqnos,
             selected,

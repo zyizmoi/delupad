@@ -627,3 +627,41 @@ Measured by render counts (deterministic, `cargo test -p delu-pad --bin delu-pad
 **Harness scripts.** `sort_stable.py`, `manual_order.py` and `pins_order.py` were updated to the Delu sidebar (a folder row only unfolds; a folder's page opens from its card; back is `cmd-[`; the sidebar has no drag handlers and no 置顶 heading, so the sidebar, pin_drag, pin_undo, top_drag and top_undo cases are removed and pin order is read from the library's files). They could not be run here (a native launch is for the perf probes only): they compile (`py_compile`) and need a run on main.
 
 **Not done in this batch.** The note-scroll items (glyph atlas warm-up on an idle tick, laid-out height cache, shaped-line reuse): the editor's list already splices by item key and GPUI's `List` keeps measured heights, and rebuilding visible items per frame is GPUI's list design; all three live in `editor/` and the glyph warm-up needs a paint-time hook, so they need their own batch with release profiles (the p95 targets 6 ms release and 10 ms dev cannot be judged without them). `ReaderState` as a model: the margin is already a cached view following the editor's `follow_key` and `reader_notify_margin`; its per-render clone of cards happens only when it renders.
+
+## Autosave off the window's thread, editor frame keys (batch 6)
+
+Autosave used to serialise the whole note on the window's thread: about 300 to 450 ms on the 1M-character "Perf Million" note, every 2 s of typing. It now runs on the background executor (`apps/delu-pad/src/autosave.rs`).
+
+Design:
+- `Store::save_writer` hands the job a Send copy of the library (`tree_writer`) plus the note's loaded, written and copied state. The job serialises (a splice against the disk text), writes the temp file and renames it, snapshots history and saves the index. The window's thread only clones the document (shared blocks) and spawns.
+- One job at a time. `Store::adopt_saved` takes the writer's result back on the window's thread. Edits typed meanwhile bump `Workspace::edits`; the note stays dirty, and a new save is armed. The "saving..." / "saved" status follows the job, so order is kept: the later text is always written last.
+- Anything that must read the disk (flush on quit, switching notes, tree writes pending, a file task busy, a preview, wasm/OPFS) waits for the job (`settle_autosave`) or uses the old synchronous `flush`. Wasm always takes the synchronous path.
+- Finding: the 2 s poll in `refresh_external` ran a synchronous full save whenever the note was unsaved. That was the larger stall (`key backspace` step p95 40 to 45 ms); it now starts the background save.
+- Editor frame: the outline/catalogue entries and item rows are keyed on a structure key (`struct_gen`), so typing in a paragraph no longer rebuilds them; a heading edit still does.
+- Budget: `latency.autosave_main_ms` (max 40, proposed) from the `autosave main` row that `tools/perf/perf_run.py` collects.
+
+Measured (release, devtools, noisy shared machine; before = base binary, after = this batch):
+
+| metric | before | after |
+| --- | --- | --- |
+| autosave main-thread time (1M note) | 300 to 450 ms | 10 to 15 ms |
+| `key backspace` step p95 | 40 to 45 ms | 10 to 13 ms |
+| typing step p95 (`type x`) | about 1 ms | about 0.5 to 1 ms |
+| editor render p95 while typing | 2 to 3 ms | 2 to 3 ms (noise-dominated, no measurable gain) |
+| note scroll frame p95 | 3.7 to 7.5 ms | not improved, not claimed |
+
+Not done: glyph-atlas warm-up and a laid-out-height cache (no paint-time hook was tried), so the scroll p95 target of 6 ms release is unproven. Timings vary run to run on a loaded machine; read them as ranges.
+
+### Autosave with two windows, and what the job is handed (review of batch 6)
+
+- One save queue per file (`crates/delu-doc/src/save_order.rs`, used by `Store::save_editor`): every save takes a ticket when its text is taken (a background job in `save_writer`, a window's own save at its call), and a file's writes go one at a time. A save whose ticket is below the last one written has been overtaken by another window's newer save: it writes nothing (`Superseded`), and the window saves again what it holds (a no-op when equal). `Store::adopt_saved` takes a job's baseline (`loaded`, `written`, the `title:` Delu wrote, modified time) only when that job is the newest write, so a late-landing job never restores an older baseline, and the 2 s check never reads the app's own save as an outside edit. A window whose own save is on its way is not made clean by a sibling's, and the 2 s check skips a note while a save of it is on its way.
+- `save_writer` hands the job only what saving one page reads: that page's index entry, parsed entry, inode record and baseline text. A save re-reads the library's index under its lock, so the rest was never used. Layouts older than FORMAT 6 keep the whole copy.
+- Measured on generated vaults (`tools/perf/gen_library.py --vault N`, `crates/delu-doc/tests/save_writer_cost.rs`, a dev build that is optimised): the window thread's cost of `save_writer`, and the extra memory held while the job runs.
+
+| notes | before: main thread / extra memory | after: main thread / extra memory | job (off thread), before / after |
+| --- | --- | --- | --- |
+| 1,174 | 1.0 ms / 3.0 MB | under 0.01 ms / about 30 KB | 23 / 17 ms |
+| 15,174 | 24 ms / 39 MB | under 0.01 ms / about 16 KB | 147 / 104 ms |
+| 50,174 | 91 ms / 150 MB | under 0.02 ms / about 32 KB | 746 / 389 ms |
+
+Landing a job (`adopt_saved`) costs the window's thread 0.04 to 0.05 ms at every size.
