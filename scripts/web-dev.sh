@@ -43,11 +43,13 @@ swap_in() {
 
 # Adds the poll to the dev index.html (in the directory given) and writes the build stamp it watches.
 inject_reload() {
-  python3 - "$1/index.html" <<'PY'
+  python3 - "$1" <<'PY'
 import sys
-path = sys.argv[1]
+dev = sys.argv[1]
+path = dev + "/index.html"
 html = open(path, encoding="utf-8").read()
-snippet = """<script>/* dev reload: scripts/web-dev.sh WATCH=1 */
+# A file of its own, not an inline script: the page's CSP allows only hashed inline scripts.
+js = """/* dev reload: scripts/web-dev.sh WATCH=1 */
 (() => { let seen = null;
   const banner = document.createElement("pre");
   banner.style.cssText = "display:none;position:fixed;z-index:99999;left:0;right:0;top:0;margin:0;padding:8px 12px;" +
@@ -66,11 +68,12 @@ snippet = """<script>/* dev reload: scripts/web-dev.sh WATCH=1 */
     } catch (e) { /* the build is writing or the server is restarting: try again */ }
   }, 1000);
 })();
-</script>
 """
-if "dev reload:" not in html:
-    html = html.replace("</body>", snippet + "</body>", 1)
-open(path, "w", encoding="utf-8").write(html)
+tag = '<script src="dev-reload.js"></script>\n'
+if "dev-reload.js" not in html:
+    open(dev + "/dev-reload.js", "w", encoding="utf-8").write(js)
+    html = html.replace("</body>", tag + "</body>", 1)
+    open(path, "w", encoding="utf-8").write(html)
 PY
   python3 -c 'import time; print(time.time_ns())' > "$1/build-stamp.txt"
 }
