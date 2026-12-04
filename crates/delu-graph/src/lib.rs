@@ -95,13 +95,13 @@ pub use model::{
     Compass, Edge, EdgeType, Evidence, Node, NodeData, NoteNode, Origin, RelationKeys, Similarity,
     SourceKind, SourceRef, Status,
 };
-pub use petgraph_engine::PetGraphEngine;
+pub use petgraph_engine::{EngineParts, PetGraphEngine};
 pub use question::{QuestionConfig, add_same_question_edges, question_pair};
 #[cfg(feature = "relate")]
 pub use relate_engine::{MAX_CYPHER_HOPS, RelateEngine, check_hops};
 pub use similar::{
     Centring, EmbeddedBlock, EmbeddedNote, HubStats, PassagePair, Progress, RankMode,
-    SimilarConfig, SimilarPair, SimilarityBuilder, SimilarityIndex, embed_notes, passage_evidence,
+    SimilarConfig, SimilarPair, SimilarUpdate, SimilarityBuilder, SimilarityIndex, embed_notes, passage_evidence,
 };
 pub use store::{
     Actor, Decision, Decisions, GraphStore, ParsedLog, Proposal, RELATIONS_PATH, RelationEvent,
