@@ -66,7 +66,7 @@ fn opening_and_saving_unchanged_pages_changes_no_byte() {
     // What Delu Pad adds to the vault: its own folder, nothing else.
     let mut top: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with('.')).collect();
     top.sort();
-    assert_eq!(top, [".obsidian", ".delu/library"]);
+    assert_eq!(top, [".delu", ".obsidian"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
