@@ -90,6 +90,12 @@
     "source": "CONSTITUTION Article 2: no work at rest. Window draws counted by `idle 5000` once the caret blink has ended (docs/architecture/perf-shell-plan.md section 7), shell scene",
     "measured": 0
   },
+  "shell.idle_after_typing_draws": {
+    "max": 0,
+    "status": "proposed",
+    "source": "CONSTITUTION Article 2: no work at rest. Window draws in `idle 6000`, 15 s after typing a character (perf-shell.txt). It was 1.25 a second on main until the library watcher stopped treating the app's own hidden files as notes (4 Dec 2026)",
+    "measured": 0
+  },
   "graph.idle_draws": {
     "max": 0,
     "status": "proposed",
