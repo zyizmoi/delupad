@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "4eb321bae5f024d191750caf1126c425a768b81490dde3651e608b33b6c4fd4f",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\n  \"annotations\": [\n    {\n      \"block_id\": \"fal-16\",\n      \"body\": \"Premise: most local startups use microservices. Conclusion: they're right for our small team. Prevalence among other orgs doesn't establish fit here; the argument treats popularity as proof of correctness. That's appeal to popularity.\",\n      \"confidence\": \"high\",\n      \"fallacy_name\": \"appeal_to_popularity\",\n      \"kind\": \"fallacy\",\n      \"question_for_author\": \"\",\n      \"quote\": \"Nine out of ten startups in our city use microservices. It follows that microservices are the right architecture for our small team.\",\n      \"severity\": \"major\",\n      \"sources\": [],\n      \"title\": \"Popularity doesn't prove fit\"\n    }\n  ],\n  \"nothing_to_flag\": false\n}",
+  "usage": {
+    "input": 1146,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 2610,
+    "reasoning": 2429,
+    "reported_cost": null
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "3651f585c82aec62596a4765c7880c89477959f74809fe1a2f2657f34144c6f4",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"con-01\",\"body\":\"\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"contradiction\",\"question_for_author\":\"\",\"quote\":\"Remote teams ship slower than office teams, and our numbers show it clearly.\",\"severity\":\"major\",\"sources\":[{\"block_id\":\"e1\",\"note_id\":\"earlier-con-01\",\"quote\":\"Remote teams ship faster than office teams, and our own numbers from 2024 confirm it.\"}],\"title\":\"Contradicts earlier note on remote speed\"}]  ,\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 304,
+    "cache_read": 896,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 320,
+    "reasoning": 190,
+    "reported_cost": null
+  }
+}

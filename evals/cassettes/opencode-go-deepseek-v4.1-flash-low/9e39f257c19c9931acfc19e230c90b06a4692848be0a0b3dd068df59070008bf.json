@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "9e39f257c19c9931acfc19e230c90b06a4692848be0a0b3dd068df59070008bf",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-15\",\"body\":\"The premise counts users; the conclusion is about quality. Nothing in the span rules out that a smaller app suits note-taking better, so the inference rests only on popularity.\",\"confidence\":\"high\",\"fallacy_name\":\"appeal_to_popularity\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Millions of people use this app, so it must be the best way to take notes.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Popularity does not establish quality\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1161,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 198,
+    "reasoning": 70,
+    "reported_cost": null
+  }
+}

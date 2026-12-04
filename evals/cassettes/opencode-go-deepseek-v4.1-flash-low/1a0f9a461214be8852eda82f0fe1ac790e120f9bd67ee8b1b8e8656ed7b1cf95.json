@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "1a0f9a461214be8852eda82f0fe1ac790e120f9bd67ee8b1b8e8656ed7b1cf95",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[],\"nothing_to_flag\":true}",
+  "usage": {
+    "input": 147,
+    "cache_read": 1024,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 38,
+    "reasoning": 24,
+    "reported_cost": null
+  }
+}

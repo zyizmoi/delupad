@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "2e8b73c385335f530b0ff63c8ac8a51c7dbee4755669b89bdbaae9ab7277e82c",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-29\",\"body\":\"Premise: each individual player is excellent. Conclusion: the team is excellent. This only follows if team quality is fully determined by individual quality; coordination, roles and fit are unaddressed. Is there any separate evidence that this group performs well together?\",\"confidence\":\"high\",\"fallacy_name\":\"composition_division\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Every player on the team is excellent, so the team must be excellent.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Parts excellent, whole assumed excellent\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1157,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 222,
+    "reasoning": 84,
+    "reported_cost": null
+  }
+}

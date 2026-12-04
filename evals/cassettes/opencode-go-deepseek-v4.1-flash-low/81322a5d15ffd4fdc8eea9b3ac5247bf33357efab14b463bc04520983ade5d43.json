@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "81322a5d15ffd4fdc8eea9b3ac5247bf33357efab14b463bc04520983ade5d43",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-03\",\"body\":\"The critics' position is restated as a demand for total isolation, which is not what most critics of remote work argue, and the rebuttal then defeats that constructed version. What does the strongest actual criticism of remote work say, and how would the argument fare against it?\",\"confidence\":\"high\",\"fallacy_name\":\"straw_man\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Critics of remote work want everyone to stay home forever and never meet a colleague again. Since nobody wants a company of hermits, remote work is a bad policy.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Attacks a caricature of critics\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1176,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 275,
+    "reasoning": 111,
+    "reported_cost": null
+  }
+}

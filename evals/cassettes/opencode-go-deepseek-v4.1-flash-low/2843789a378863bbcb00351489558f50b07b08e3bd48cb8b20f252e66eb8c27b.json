@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "2843789a378863bbcb00351489558f50b07b08e3bd48cb8b20f252e66eb8c27b",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"sub-09\",\"body\":\"Does \\\"or the pilot succeeds\\\" waive both the legal review and the docs, or only release timing? As written, a successful pilot could be read as sufficient on its own.\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"ambiguity\",\"question_for_author\":\"\",\"quote\":\"We will not ship the feature until the legal review is done and the docs are written, or the pilot succeeds.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Unclear what the \\\"or\\\" branch overrides\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1156,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 261,
+    "reasoning": 126,
+    "reported_cost": null
+  }
+}

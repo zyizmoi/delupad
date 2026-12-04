@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "c0afb291fd706735c5e7c863d0730a17c55f084ad0447555d7b3ee4c9749f7ac",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-17\",\"body\":\"Premises -> conclusion: only natural plants -> safe and better than any tested drug. Gap: natural origin doesn't establish safety or comparative superiority.\",\"confidence\":\"high\",\"fallacy_name\":\"appeal_to_nature\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"This remedy is made only from natural plants, so it is safe and better for you than any tested drug.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Natural-is-safe appeal\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1143,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1395,
+    "reasoning": 1275,
+    "reported_cost": null
+  }
+}

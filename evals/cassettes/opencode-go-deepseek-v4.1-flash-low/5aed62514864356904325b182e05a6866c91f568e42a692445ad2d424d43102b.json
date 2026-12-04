@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "5aed62514864356904325b182e05a6866c91f568e42a692445ad2d424d43102b",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"sub-03\",\"body\":\"\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"assumption\",\"question_for_author\":\"\",\"quote\":\"cancelling the weekly sync gives each engineer back an hour of focused work\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Freed time is not automatically focus time\"}] ,\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1168,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 358,
+    "reasoning": 266,
+    "reported_cost": null
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "97f100a841bafb327dcd2ca3374d0e141424e87005c5b3016f394e0ac6c47fb2",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"sub-09\",\"body\":\"Does the final “or” make pilot success an alternative to both legal review and docs, or only to docs after legal review?\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"ambiguity\",\"question_for_author\":\"\",\"quote\":\"We will not ship the feature until the legal review is done and the docs are written, or the pilot succeeds.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Ambiguous ship gate\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 623,
+    "cache_read": 512,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1381,
+    "reasoning": 1267,
+    "reported_cost": null
+  }
+}

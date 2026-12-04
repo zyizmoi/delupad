@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "617c12ce663a25c49fad033c31e06e22b84f7b8e9ca48940fcbdea4b91ff8cd8",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-19\",\"body\":\"The sequence is that green appeared, then sign-ups rose. Concluding causation from one day's ordering ignores a rival cause such as day-of-week traffic, a mailing, or normal variance.\",\"confidence\":\"high\",\"fallacy_name\":\"post_hoc\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Sign-ups rose on Tuesday, so the green button caused the increase.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Sequence alone does not show cause\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 141,
+    "cache_read": 1024,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 182,
+    "reasoning": 58,
+    "reported_cost": null
+  }
+}

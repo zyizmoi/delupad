@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "02d6f78d148e717650cf792fab07d8efc8d6057882e85f2eeab981cfd6e953d0",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-22\",\"body\":\"Premises: notice says a fine applies; author felt fine; conclusion: notice wrong about author. “Fine” shifts from penalty to feeling well, so the conclusion does not follow.\",\"confidence\":\"high\",\"fallacy_name\":\"equivocation\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"The notice said parking here carries a fine. I felt fine afterwards, so the notice was clearly wrong about me.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Equivocation on fine\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1146,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1368,
+    "reasoning": 1241,
+    "reported_cost": null
+  }
+}
