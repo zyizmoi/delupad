@@ -48,6 +48,7 @@ mod notes;
 mod report;
 mod runner;
 mod score;
+mod voice;
 
 pub use app::{
     AppPolicy, JEV_CASSETTE_VERSION, JevCassette, JevRecorder, JevReplay, JevSignals, SignalSource,
@@ -70,3 +71,7 @@ pub use report::{
 };
 pub use runner::{Budget, Run, RunConfig, run, run_budgeted, run_with, run_with_related};
 pub use score::{AnnotationVerdict, CaseScore, KindCounts, Outcome, score_case};
+pub use voice::{
+    PlacementReport, RoutingReport, VoiceEvalError, VoiceEvalInput, VoiceReport, library_notes,
+    run_voice, spoken,
+};

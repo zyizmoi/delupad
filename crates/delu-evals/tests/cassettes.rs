@@ -6,6 +6,7 @@ use std::process::Command;
 
 use delu_ai::{MicroUsd, MockLlm, ModelRef, PriceTable, ProviderKind};
 use delu_evals::{Budget, Dataset, RunConfig, find_secret_marker, run_budgeted};
+// Only the live-spec tests use these (they need the provider table the `live` feature links).
 #[cfg(feature = "live")]
 use delu_evals::{Cassette, Recorder, Report, run};
 

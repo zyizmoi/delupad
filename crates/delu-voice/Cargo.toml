@@ -1,0 +1,23 @@
+[package]
+name = "delu-voice"
+description = "Voice capture core: verbatim transcripts, routing a voice note to a note, placing it, the splice and its undo, and the voice log"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+delu-ai.workspace = true
+delu-embed.workspace = true
+delu-md.workspace = true
+delu-ports.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+delu-ports = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true
