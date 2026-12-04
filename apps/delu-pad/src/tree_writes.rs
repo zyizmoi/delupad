@@ -570,6 +570,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let was = self.graph_paths();
         let Written {
             result,
             entries,
@@ -652,6 +653,7 @@ impl Workspace {
                 self.sync_sub_pages(cx);
             }
         }
+        self.graph_follow_moves(was, cx);
     }
 
     /// What a move wrote takes the place of what the rows recorded for it.
@@ -682,6 +684,7 @@ impl Workspace {
         }
         self.tree_writes.epoch += 1;
         self.tree_writes.saving = false;
+        let was = self.graph_paths();
         for write in std::mem::take(&mut self.tree_writes.pending) {
             let journal = self.store.track_file_changes();
             if let TreeWrite::Move(m) = &write
@@ -764,6 +767,7 @@ impl Workspace {
             }
         }
         self.entries.set(self.store.list());
+        self.graph_follow_moves(was, cx);
         self.sort();
         self.sync_sub_pages(cx);
         self.run_after_tree_writes(cx);
