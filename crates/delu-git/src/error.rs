@@ -33,6 +33,10 @@ pub enum Error {
     /// Annotation logs could not be merged.
     #[error("cannot merge annotation logs: {0}")]
     Merge(#[from] delu_sync::Error),
+    /// The server's identity could not be verified: its host key or certificate is unknown or
+    /// changed. Nothing was sent. Fix `~/.ssh/known_hosts` (or the server) and try again.
+    #[error("the server's identity could not be verified: {0}")]
+    HostKey(String),
     /// The remote address is empty or has no host.
     #[error("not a usable remote address: {0:?}")]
     BadRemote(String),
@@ -41,7 +45,10 @@ pub enum Error {
 impl From<git2::Error> for Error {
     fn from(e: git2::Error) -> Self {
         match (e.code(), e.class()) {
-            (ErrorCode::Auth | ErrorCode::Certificate, _) => Self::Auth,
+            // Checked first: a host key or certificate that does not match is not a bad password,
+            // and must never read as one (the person would retype a token to a wrong server).
+            (ErrorCode::Certificate, _) => Self::HostKey(e.message().to_owned()),
+            (ErrorCode::Auth, _) => Self::Auth,
             (ErrorCode::NotFastForward, _) => Self::Rejected,
             (ErrorCode::Conflict | ErrorCode::Locked, _) => Self::Busy,
             (_, ErrorClass::Net | ErrorClass::Http | ErrorClass::Ssl | ErrorClass::Ssh) => {
@@ -62,6 +69,9 @@ impl Error {
         match self {
             Self::Auth => "Sign-in was refused. Check your access token.",
             Self::Network(_) => "Could not reach the sync server. Your notes are safe here.",
+            Self::HostKey(_) => {
+                "Could not confirm the sync server is the one you set up. Nothing was sent."
+            }
             Self::NoRemote | Self::BadRemote(_) => "Sync is not set up yet.",
             Self::Rejected | Self::Busy => "Your notes changed while syncing. Trying again later.",
             Self::Secret(_) => "Could not read the saved sign-in details.",

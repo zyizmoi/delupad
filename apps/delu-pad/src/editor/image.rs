@@ -72,6 +72,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("up", LbZoomIn, c),
         KeyBinding::new("cmd-=", LbZoomIn, c),
         KeyBinding::new("cmd-+", LbZoomIn, c),
+        KeyBinding::new("cmd-shift-=", LbZoomIn, c),
+        KeyBinding::new("cmd-shift-+", LbZoomIn, c),
         KeyBinding::new("down", LbZoomOut, c),
         KeyBinding::new("cmd--", LbZoomOut, c),
         KeyBinding::new("cmd-0", LbToggle, c),

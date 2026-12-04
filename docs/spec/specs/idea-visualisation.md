@@ -174,24 +174,33 @@ The editor pane becomes the graph. The sidebar stays. Anatomy:
 - **Side panel**, 340, on the right, shown when a note is selected: title (Bricolage 650, 17), path in mono, word count and dates in mono, the local graph at 340 × 250 (no axis labels here), then the Connections groups as in §6.2. Buttons: "Open note" (Enter), "Focus" (Space), "Path from here" (P).
 - **Zoom controls**, bottom right, 3 stacked 32 px buttons: +, −, "fit". Mono zoom level above them only while zooming.
 - **Status strip**, 28: mono, "2,014 notes · 41 areas · 6,880 connections shown of 19,210 · on this device".
-- **Loose notes pill**, bottom left, 28 high: "Loose notes 63". It opens the loose notes as a list. Loose notes are not scattered over the canvas (§6.6 is the exception for small libraries).
+- **Loose notes**: a note with no connection is never a dot on the canvas, at any library size. The canvas draws connected notes only and "fit" fits those. A library with areas shows the pill, bottom left, 28 high: "Loose notes 63". A library with no areas, in an expanded or wide window, shows one row along the bottom instead (§6.6); compact and medium windows use the pill. Either opens one list of the loose notes in the 340 side panel (§6.5a).
 
-On open, the graph is at "fit": the whole library in view with 72 px margins, the current note filled pear and its neighbourhood in full ink (frames `desktop-graph-10`, `desktop-graph-2000`). A big library reads as area discs there, and the area that holds the current note is open. The camera does not open zoomed on the note: that left the rest of the library off screen and the graph looked empty. Space (§6.9) is what centres on the focused note. The portrait tablet has one pane, so the selected note's panel is a 340 px drawer over a flat scrim, shown after a pick (`tablet-portrait-graph`).
+On open, the graph is at "fit": every connected note in view with 72 px margins (never past 100 %), the current note filled pear and its neighbourhood in full ink (frames `desktop-graph-10`, `desktop-graph-2000`). A big library reads as area discs there, and the area that holds the current note is open. The camera does not open zoomed on the note: that left the rest of the library off screen and the graph looked empty. Space (§6.9) is what centres on the focused note. The portrait tablet has one pane, so the selected note's panel is a 340 px drawer over a flat scrim, shown after a pick (`tablet-portrait-graph`).
 
 ### 6.5 States of the Graph
 
 | State | What shows |
 |---|---|
 | **Earlier-note search off** | The graph works from links, tags and citations only. A one-line notice above the canvas, `--paper-2` strip: "Similar notes and same questions need earlier-note search (30 MB, on this device)." Button "Turn on". Dismiss stores the choice |
+| **No connections** (2 or more notes, none linked) | The same centred block: "Nothing to draw yet", "None of your 412 notes connect yet. Link two with [[ and the graph starts there." Only the empty state: no dots, no row |
 | **Empty** (0 or 1 note) | Centred, max 360 wide: the Delu mark icon, "Nothing to draw yet", no sample text (none of it would be the user's), sans line "Write a few notes and link them with [[. The graph fills in as you go." The relation chips show as unavailable and carry no key hints |
 | **Indexing** | The graph draws what it has (links are instant). The status strip reads "Reading notes for meaning · 640 of 2,014" in mono. No spinner, no progress animation; the number changes at most once a second. The Similar and Same question chips show as unavailable (outlined, faded) until the pass ends. Nodes whose meaning isn't known yet have no similar edges. Area labels appear when clustering finishes, all at once, with the 160 ms fade from design-notes §6 |
 | **Layout settling** | Only on the first open after a large change. Nodes move for at most 1.5 s, then stop. Reduced motion: no movement; the final layout appears at once |
 | **On battery** | No re-layout. New notes appear at the centre of their neighbours. Status strip adds "layout paused on battery · Tidy" (Tidy runs it once) |
 | **Error** | If the meaning index fails to load, the graph falls back to links and says so in the strip: "Similar notes unavailable: model didn't load". Never a modal |
 
+### 6.5a Loose notes
+
+A note with no connection is listed, never drawn. The status strip counts both sides when loose notes outnumber connected ones: "412 notes · 7 connected · 405 loose".
+
+- **Row** (no areas; expanded and wide): title "Loose notes · n" in mono 11 over a hairline, then as many of the most recently edited as fit on one line, 250 px each (ring, title 13/500), then a "+n more" button (24 high, radius 6, `--raised`, 1 px `--rule-2`, 12/600 `--ink-2`).
+- **Pill** (areas, or compact and medium windows): "Loose notes n", bottom left.
+- **List**: the title, "+n more", the pill and the palette command "Loose notes" open it in the 340 side panel: 44 px head (ring, "Loose notes", count, close), one help line "Not tied to anything yet. Link one with [[ and it joins the graph.", rows 36 high (48 on touch) with the ring, the title 13/500 and the folder in mono 11, grouped by when they were last edited ("This week", the month, "Earlier in 2026"), newest first, virtualised; a 28 px foot "405 loose · newest first". The first row is selected; ↑ and ↓ move, ↵ opens the note, Esc closes the list.
+
 ### 6.6 A 10-note library
 
-Everything fits. No areas (areas need at least 12 notes and 2 clusters of 3). Every node is labelled. Every edge type in the filter is drawn. Layout is the force layout, fit to the pane with 72 px margins. If 3 or more notes are loose, they line up along the bottom edge in a row titled "Loose notes" (mono 11) under a hairline, so they read as a list, not as scattered dots. Once a library has areas, loose notes move into the "Loose notes n" pill (§6.4). The status strip separates connections from lines: "10 notes · 14 connections · 12 lines drawn: a pair with several relations shares one line and a count".
+Everything fits. No areas (areas need at least 12 notes and 2 clusters of 3). Every node is labelled. Every edge type in the filter is drawn. Layout is the force layout, fit to the pane with 72 px margins. Loose notes line up along the bottom edge in the row of §6.5a, so they read as a list, not as scattered dots. Once a library has areas, they move into the "Loose notes n" pill (§6.4). The status strip separates connections from lines: "10 notes · 14 connections · 12 lines drawn: a pair with several relations shares one line and a count".
 
 ### 6.7 A 2,000-note library and the hairball-avoidance state
 
@@ -274,7 +283,7 @@ Same tokens in their dark values. Pear focus fill becomes `#e2df50` with `--hl-i
 
 No tour. Three moments:
 
-1. **First open of the Graph** with at least 12 notes: a small card, top left of the canvas, 320 wide, dismissible: "Your notes, grouped by how they connect. Areas are named after their most connected note, in your words. A dashed line is a relation Delu proposes; it counts only if you confirm it." Buttons: "Show tensions", "Got it".
+1. **First open of the Graph** with at least 12 notes: a small card, top left of the canvas, 320 wide, dismissible: "Your notes, grouped by how they connect. Areas are named after their most connected note, in your words. A dashed line is a relation Delu proposes; it counts only if you confirm it." Buttons: "Show tensions", "Got it". A library of 12 notes or more with no areas gets a second wording instead (never both): "7 notes connect so far. The graph draws the notes that connect. The other 405 are loose. They wait in a row at the bottom instead of floating about, and each one joins in the moment you link it with [[." Buttons: "Show loose notes", "Got it". Dismissing it is kept across launches.
 2. **First time the status chip shows a tension**: nothing extra. The plum glyph and the count are the signal.
 3. **Earlier-note search off**: the notice in §6.5 is the only prompt.
 
@@ -904,6 +913,7 @@ Rules kept: opaque surfaces, one shadow (popovers, sheets and the toast), no gra
 | 16 | `desktop-graph-indexing` | 1440 × 1100 | 412 notes: links drawn, no areas yet, strip "Reading notes for meaning · 140 of 412" |
 | 17 | `desktop-graph-indexing-notice` | crop, 1192 × 330 | The notice strip when earlier-note search is off |
 | 18 | `desktop-graph-onboarding` | 1440 × 1100 | First-open card on the canvas, top left |
+| 18a | `desktop-graph-loose`, `-dark`, `-first`, `-list` | 1440 × 1100 | A library where 7 of 412 notes connect: the row of loose notes, its dark twin, the first-open card for a library with no areas, and the list in the side panel |
 | 19 | `desktop-graph-table` | 1440 × 1100 | Table view, sorted by Relation, with a proposed row |
 | 20 | `settings-connections` | 1440 × 1100 | Settings section "Connections and graph": every row of §6.17, the written and read-only keys, the relation-check rows, the legend, the privacy line |
 | 21 | `phone-connections` | 390 × 844 | Connections sheet at content height: one tension card, flat rows, a proposed row first |

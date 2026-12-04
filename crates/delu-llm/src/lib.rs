@@ -26,6 +26,7 @@
 #![allow(clippy::doc_markdown)]
 
 mod auth;
+mod endpoint;
 mod errors;
 mod factory;
 mod fetch_http;
@@ -45,6 +46,7 @@ use rig::operation::Completion;
 use rig_core as rig;
 
 pub use auth::Auth;
+pub use endpoint::{EndpointError, EndpointTrust, check_endpoint};
 pub use factory::{
     BearerSource, BoxedClient, DEV_PROVIDER_IDS, SharedBearer, SharedSecrets, client_for,
     client_for_dev_proxy, client_with_bearer, config_for_id, credential_id,
