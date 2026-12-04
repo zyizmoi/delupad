@@ -517,9 +517,9 @@ fn export_markdown_and_svg() {
     let _ = std::fs::remove_dir_all(&out);
 }
 
-/// 导入: a folder of notes keeps its folders and its files' times; 思源笔记 reports what changed form.
+/// 导入: a folder of notes keeps its folders and its files' times.
 #[test]
-fn imports_folders_and_siyuan() {
+fn imports_folders() {
     let lib = library(&[]);
     let src = temp("vault");
     std::fs::create_dir_all(src.join("sub/.obsidian")).unwrap();
@@ -550,21 +550,6 @@ fn imports_folders_and_siyuan() {
             .as_str()
             .unwrap()
             .starts_with("2020-01-02")
-    );
-    let siyuan = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/siyuan/data");
-    let v = json(&lib, &["import", siyuan.to_str().unwrap()]);
-    let r = &v["changes"][0]["siyuan"];
-    assert_eq!(
-        (
-            v["import"].as_str(),
-            r["notebooks"].as_u64(),
-            r["documents"].as_u64()
-        ),
-        (Some("siyuan"), Some(2), Some(4)),
-        "{v}"
-    );
-    assert!(
-        r["databases"].as_array().unwrap().len() == 1 && r["failed"].as_array().unwrap().is_empty()
     );
     let _ = std::fs::remove_dir_all(&lib);
     let _ = std::fs::remove_dir_all(&src);

@@ -4339,8 +4339,8 @@ mod menu_tests {
         out
     }
 
-    /// 文件's import group has what the in-window 导入 menus have: 从其他应用导入… (思源笔记,
-    /// Obsidian, Typora…) next to 导入文件夹.
+    /// 文件's import group has what the in-window 导入 menus have: 从其他应用导入… (Obsidian,
+    /// Typora…) next to 导入文件夹.
     #[test]
     fn the_file_menu_imports_from_other_apps() {
         let file = names(&menu_bar(false));
@@ -4352,12 +4352,6 @@ mod menu_tests {
         assert_eq!(
             at(tr("从其他应用导入…", "Import from Another App…")),
             at(tr("导入文件夹…", "Import Folder…")) + 1
-        );
-        assert!(
-            !file
-                .iter()
-                .any(|d| d == "导入思源笔记…" || d == "Import from SiYuan…"),
-            "思源笔记 is one of the apps now"
         );
         assert_eq!(
             at(tr("导入文件夹…", "Import Folder…")),

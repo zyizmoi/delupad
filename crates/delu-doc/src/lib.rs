@@ -35,7 +35,6 @@ pub mod paths;
 pub mod pins;
 pub mod remote;
 pub mod shown;
-pub mod siyuan;
 pub mod spacing;
 pub mod store;
 pub mod sync_base;

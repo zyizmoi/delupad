@@ -1539,7 +1539,6 @@ dependencies = [
  "html5ever",
  "js-sys",
  "markup5ever_rcdom",
- "miniz_oxide 0.9.1",
  "quick-xml 0.37.5",
  "regex",
  "rustc-hash 2.1.3",

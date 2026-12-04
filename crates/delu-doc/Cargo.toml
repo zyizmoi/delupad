@@ -27,7 +27,6 @@ rustc-hash.workspace = true
 web-time.workspace = true
 html5ever.workspace = true
 markup5ever_rcdom.workspace = true
-miniz_oxide.workspace = true
 sha1_smol.workspace = true
 
 # file_ids: a file's NTFS index (GetFileInformationByHandle), what an inode is elsewhere.

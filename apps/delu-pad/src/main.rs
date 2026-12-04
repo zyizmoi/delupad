@@ -99,7 +99,6 @@ mod regions;
 mod search;
 #[cfg(not(target_family = "wasm"))]
 mod selftest;
-mod siyuan;
 mod tree_keys;
 mod typewriter;
 mod zoom;

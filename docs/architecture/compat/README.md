@@ -37,8 +37,6 @@ Known global exceptions (to be fixed, see each page):
 | Tool | Method | Status | Page |
 |---|---|---|---|
 | Obsidian | Open the vault directly and edit in place, or import a copy | Unchanged content is safe. Editing a block that has certain syntax has ⚠ meaning changes (escapes, nested callouts, custom task states, unknown code block languages) | [obsidian.md](obsidian.md) |
-| Notion | Import an export package, export for Notion | **No dedicated support**: an export package can only be imported as a plain Markdown folder. ID suffixes, the subpage hierarchy and database CSVs are not handled | [notion.md](notion.md) |
-| SiYuan | Workspace / notebook / `.sy.zip` import (one way) | Import is complete. Block references, embeds and databases are downgraded | [siyuan.md](siyuan.md) |
 | Typora, iA Writer, plain Markdown | Open a folder or import a copy | Follows the global guarantees above. Inline HTML tags are escaped when edited | Merged into the general Markdown part of obsidian.md |
 | Logseq | Import a copy (plain Markdown folder) | Not specifically tested: outline `- ` nesting, `key:: value` properties and `((uuid))` block references are all treated as plain text | Second tier, to be written |
 | Feishu / Lark | DocxXML native format, paste | DocxXML is Delu Pad's own format, see FORMAT.md. For paste, see the `paste.rs` `feishu_*` tests | Second tier, to be written |
@@ -47,5 +45,5 @@ Known global exceptions (to be fixed, see each page):
 ## Maintenance rules
 
 - When you add or fix an item, change its row here and add the test name in the same change. Write test names as full paths (`module::tests::name`).
-- When an Obsidian or Notion issue or user report arrives, add a row to the "Feedback" section of the matching page (source, date, which row it belongs to).
-- When the other tool's format changes (for example Obsidian Bases `.base`, Canvas `.canvas`, Notion export format changes), record the version and the impact in the "Format tracking" section of the matching page.
+- When an Obsidian issue or user report arrives, add a row to the "Feedback" section of the matching page (source, date, which row it belongs to).
+- When the other tool's format changes (for example Obsidian Bases `.base`, Canvas `.canvas`), record the version and the impact in the "Format tracking" section of the matching page.

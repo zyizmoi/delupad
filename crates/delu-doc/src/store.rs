@@ -14882,18 +14882,6 @@ mod tests {
             crate::vfs::create_dir_all(to.parent().unwrap()).unwrap();
             crate::vfs::copy(from, to).unwrap();
         }
-        // 思源导入.
-        let siyuan = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/siyuan/data");
-        s.begin_batch().unwrap();
-        crate::siyuan::import(
-            &mut s,
-            &crate::siyuan::open(&siyuan).unwrap(),
-            None,
-            &Default::default(),
-            &mut crate::siyuan::StaticTables,
-        )
-        .unwrap();
-        s.end_batch().unwrap();
         fn files(dir: &Path, out: &mut Vec<PathBuf>) {
             for e in crate::vfs::read_dir(dir).unwrap().flatten() {
                 let p = e.path();

@@ -30,7 +30,6 @@ const MARKDOWN_EXTS: [&str; 4] = ["md", "markdown", "mark", "txt"];
 pub(crate) enum ImportKind {
     Markdown,
     Folder,
-    SiYuan,
     DocxXml,
 }
 
@@ -395,9 +394,6 @@ fn read_markdown(
     let bytes = crate::store::read_bounded(path, IMPORT_FILE_LIMIT)?;
     let text = String::from_utf8_lossy(&bytes);
     let text = text.trim_start_matches('\u{feff}');
-    // Markdown 思源 exported: its attribute lists, references, tags and embeds become plain Markdown.
-    let siyuan = delu_doc::siyuan::markdown_text(text);
-    let text = siyuan.as_deref().unwrap_or(text);
     let stem = path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -416,9 +412,8 @@ fn read_markdown(
     Ok((doc, crate::markdown::front_matter(text).0.to_string()))
 }
 
-/// Pictures at `assets/…` that are not beside the file: 思源 exports a
-/// notebook's pages in folders and its pictures once, in `assets/` at the
-/// top. Looked up in the folders above, up to `root` (the folder being
+/// Pictures at `assets/…` that are not beside the file: some exporters write
+/// pages in folders and pictures once, in `assets/` at the top. Looked up in the folders above, up to `root` (the folder being
 /// imported; one level for a lone file).
 fn assets_above(blocks: &mut [Block], dir: &Path, root: Option<&Path>) {
     for b in blocks.iter_mut() {
@@ -547,15 +542,6 @@ pub(crate) fn keep_times(store: &mut crate::store::Store, id: &str, src: &Path) 
         crate::markdown::front_matter_times(&store.front_matter_of(id))
     } else {
         (None, None)
-    };
-    // A page 思源 exported keeps its times in its own attribute list, which the import took out.
-    let front = match front {
-        (None, None) if crate::local_files::is_markdown_path(src) => {
-            crate::store::read_bounded(src, IMPORT_FILE_LIMIT)
-                .map(|b| delu_doc::siyuan::markdown_times(&String::from_utf8_lossy(&b)))
-                .unwrap_or_default()
-        }
-        f => f,
     };
     let Some((made, changed)) = times(delu_doc::vfs::file_times(src), front) else {
         return;
@@ -1170,8 +1156,6 @@ impl Workspace {
         let (folders, extensions): (bool, &[&str]) = match kind {
             ImportKind::Markdown => (false, &["md", "markdown", "mdown"]),
             ImportKind::Folder => (true, &[]),
-            // A workspace or notebook folder, or a `.sy.zip`.
-            ImportKind::SiYuan => (true, &["zip"]),
             ImportKind::DocxXml => (false, &["xml"]),
         };
         let options = PathPromptOptions {
@@ -1212,7 +1196,6 @@ impl Workspace {
                     }
                 }
                 ImportKind::Folder => w.import_folder(&paths[0], parent.clone(), true, window, cx),
-                ImportKind::SiYuan => w.import_siyuan(&paths[0], parent.clone(), window, cx),
                 _ => w.import_paths(&paths, parent.clone(), true, window, cx),
             });
         })
@@ -1295,10 +1278,7 @@ impl Workspace {
         let Some(f) = apps.found.and_then(|f| f.into_iter().nth(i)) else {
             return cx.notify();
         };
-        match f.source().kind() {
-            ImportKind::SiYuan => self.import_siyuan(&f.path, apps.parent, window, cx),
-            _ => self.import_folder_as(&f.path, Some(f.name), apps.parent, true, None, window, cx),
-        }
+        self.import_folder_as(&f.path, Some(f.name), apps.parent, true, None, window, cx);
         cx.notify();
     }
 
@@ -1682,115 +1662,10 @@ impl Workspace {
         .detach();
     }
 
-    /// 导入思源笔记: a workspace, notebook or `.sy.zip` into `parent`, off the
-    /// window's thread on its own store as `import_folder_then` does.
-    pub(crate) fn import_siyuan(
-        &mut self,
-        path: &Path,
-        parent: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.store.file_task_busy() || self.file_history.busy {
-            return;
-        }
-        let (later, into) = (path.to_path_buf(), parent.clone());
-        if self.after_tree_writes(move |w, window, cx| w.import_siyuan(&later, into, window, cx)) {
-            return;
-        }
-        if !delu_doc::siyuan::recognizes(path) {
-            return self.show_toast_kind(
-                ToastKind::Error,
-                crate::settings::tr(
-                    "请选择思源笔记的工作空间、笔记本文件夹或 .sy.zip 文件",
-                    "Pick a SiYuan workspace, notebook folder or .sy.zip file",
-                ),
-                cx,
-            );
-        }
-        let (again, retry) = (path.to_path_buf(), parent.clone());
-        if !self.save_before(cx, move |w, window, cx| {
-            w.import_siyuan(&again, retry.clone(), window, cx)
-        }) {
-            return;
-        }
-        let Some((key, mut writer)) = self.store.tree_writer(parent.as_deref()) else {
-            return self.show_toast_kind(
-                ToastKind::Error,
-                &crate::shared_store::no_folder().to_string(),
-                cx,
-            );
-        };
-        let Some(task_guard) = self.store.begin_file_task() else {
-            return;
-        };
-        let parent = self
-            .store
-            .real_parent(parent.as_deref())
-            .map(str::to_string);
-        let path = path.to_path_buf();
-        let task = cx.background_executor().spawn(async move {
-            let journal = writer.track_file_changes();
-            let batch = writer.begin_batch().is_ok();
-            let done = crate::siyuan::import(&mut writer, &path, parent.as_deref());
-            let saved = if batch { writer.end_batch() } else { Ok(()) };
-            let changes = journal.take();
-            (
-                done.and_then(|d| saved.map(|_| d)),
-                changes,
-                Listed::of(key, writer),
-            )
-        });
-        self.show_toast_kind(
-            ToastKind::Info,
-            crate::settings::tr("正在导入…", "Importing…"),
-            cx,
-        );
-        cx.spawn_in(window, async move |this, cx| {
-            let (done, changes, listed) = task.await;
-            drop(task_guard);
-            let _ = this.update_in(cx, |w, window, cx| {
-                w.take_import(listed, cx);
-                w.remember_file_changes(
-                    changes,
-                    crate::settings::tr("导入思源笔记", "Import from SiYuan"),
-                );
-                match done {
-                    Ok((top, report)) => {
-                        if let Some(id) = &top {
-                            w.reveal_in_tree(id);
-                            w.open(id, window, cx);
-                        }
-                        let (error, text) = crate::siyuan::summary(&report);
-                        w.show_toast_kind(
-                            if error {
-                                ToastKind::Error
-                            } else {
-                                ToastKind::Info
-                            },
-                            &text,
-                            cx,
-                        );
-                    }
-                    Err(e) => w.show_toast_with(
-                        crate::design::Toast::new(
-                            ToastKind::Error,
-                            crate::settings::tr("导入中断", "Import stopped"),
-                        )
-                        .description(crate::settings::diagnostic(&e.to_string())),
-                        cx,
-                    ),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     /// 设置 › 关于 › 导入最新的开始指南: this build's guides as a new folder at the top of the
     /// default top-level folder (the one the first launch put them in, `default_folder`), named
     /// for the interface language and numbered when taken; written off the window's thread
-    /// on its own store as `import_siyuan` does, then shown in the sidebar with its first page
+    /// on its own store as `import_folder_then` does, then shown in the sidebar with its first page
     /// open. One step of the folders' history: 撤销 takes the whole folder back.
     pub(crate) fn import_guides(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.store.file_task_busy() || self.file_history.busy {
@@ -2931,50 +2806,6 @@ mod tests {
             panic!("{:?}", doc.blocks[0].kind)
         };
         assert_eq!(mtime(std::path::Path::new(src)), THEN);
-        std::fs::remove_dir_all(tmp).unwrap();
-    }
-
-    #[test]
-    fn siyuan_markdown_comes_in_as_plain_markdown_with_its_times() {
-        let (tmp, from, mut store) = places("siyuan-md");
-        // 思源's 导出 Markdown of a notebook: pages in folders, pictures once in `assets/` at the top.
-        let nb = from.join("笔记本");
-        std::fs::create_dir_all(nb.join("assets")).unwrap();
-        image::RgbImage::new(2, 2)
-            .save(nb.join("assets").join("图-20240101120000-abcdefg.png"))
-            .unwrap();
-        aged(
-            &nb.join("文档").join("页.md"),
-            "# 标题\n{: id=\"20240101120000-aaaaaaa\"}\n\n见 ((20240101120000-bbbbbbb \"另一篇\"))，#读书#。\n\n![图](assets/图-20240101120000-abcdefg.png)\n\n{{SELECT * FROM blocks WHERE content LIKE '%x%'}}\n\n{: id=\"20240101120000-ccccccc\" title=\"页\" type=\"doc\" updated=\"20240305081500\"}\n",
-            THEN,
-        );
-        let t = super::scan_folder(&nb, 0).unwrap();
-        let mut failed = 0;
-        super::import_tree(&mut store, &t, None, &mut failed);
-        assert_eq!(failed, 0);
-        let page = store.list().into_iter().find(|e| e.title == "页").unwrap();
-        assert_eq!(
-            (page.meta.created, page.meta.modified),
-            (
-                delu_doc::siyuan::time("20240101120000").unwrap(),
-                delu_doc::siyuan::time("20240305081500").unwrap()
-            )
-        );
-        let doc = store.load(&page.id).unwrap();
-        let texts: Vec<&str> = doc.blocks.iter().map(|b| b.text.text.as_str()).collect();
-        assert_eq!(&texts[..2], ["标题", "见 另一篇，#读书。"]);
-        let BlockKind::Image { src, .. } = &doc.blocks[2].kind else {
-            panic!("{:?}", doc.blocks[2].kind)
-        };
-        assert!(
-            std::path::Path::new(src).is_file() && !src.contains("笔记本"),
-            "{src}"
-        );
-        assert!(
-            matches!(&doc.blocks[3].kind, BlockKind::Code { lang, .. } if lang == "SQL"),
-            "{:?}",
-            doc.blocks[3].kind
-        );
         std::fs::remove_dir_all(tmp).unwrap();
     }
 

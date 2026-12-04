@@ -111,7 +111,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | LIB-08 | Open note is a raised page with 1 px border and whisper shadow | design-notes §4 | All | partial | Theme tokens exist; shadow recipe not audited. |
 | LIB-09 | Renaming a note keeps its annotations and feedback (id in frontmatter) | BRIEF §4.2 | All | done-verified | delu-reader test `renaming_a_note_keeps_its_feedback`; delu-core annotations tests |
 | LIB-10 | Back / forward navigation history | BRIEF §1 (writing app) | Desktop, Web | done-unverified | apps/delu-pad/src/nav_history.rs inherited. |
-| LIB-11 | Fork cut down to Markdown only (no databases, boards, `.xml` notes) | BRIEF §3.1 bullet 2 | All | partial | Boards and databases are removed outright (feat!: remove boards, feat!: remove databases). apps/delu-pad/src/delu.rs flag hides .xml creation; feishu_theme.rs, siyuan.rs and the .xml code still compiled and shipped (wasm 25.9 MB). |
+| LIB-11 | Fork cut down to Markdown only (no databases, boards, `.xml` notes) | BRIEF §3.1 bullet 2 | All | partial | Boards and databases are removed outright (feat!: remove boards, feat!: remove databases). apps/delu-pad/src/delu.rs flag hides .xml creation; feishu_theme.rs and the .xml code still compiled and shipped (wasm 25.9 MB). |
 | LIB-12 | English only at launch | BRIEF §10 | All | partial | Eight extra locale tables in apps/delu-pad/src/l10n/ and Chinese source strings remain compiled; user-visible default English. |
 | LIB-13 | Rebrand: no "Quiet" in UI, default folder "Delu Notes", bundle id | BRIEF §10 | All | partial | Done per docs/architecture/fork-history.md. Still Quiet: `quiet` CLI and `.quiet/` data folder, settings "Agent" page (see SET-12), GUIDE URL to s1dashu/quiet-md. |
 | LIB-14 | Command palette (⌘K) is the primary jump surface | BRIEF §7, mockup Palette | All | missing | See KB-01. parity.md lists the palette as "built"; no such surface exists (Cmd+K is Link). |
@@ -453,7 +453,7 @@ Touches: `crates/delu-sync/` (conflict-file detection, git wrapper behind a trai
 ### Batch 8. Cut-down, performance, packaging, docs and visual audit
 
 Covers: LIB-11, LIB-12, LIB-13, SEC-02, SEC-03, SEC-10, SEC-11, PERF-04 to PERF-12, ED-05, TH-25, TH-26, WEB-13, DOC-01 to DOC-03.
-Touches: delete or feature-gate `table/`, `gallery/`, `feishu_theme.rs`, `siyuan.rs`, `usage.rs`, `update.rs`, `l10n/` (keep English), `apps/delu-pad/Cargo.toml`; `platforms/web/build.sh`; new `crates/*/benches` and a bench step in `cicd/`; new test corpus under `crates/delu-md/tests/`; `scripts/` packaging; `docs/spec/parity.md`, `docs/spec/BRIEF.md`, `design/design-notes.md` fixes (DOC-02); `docs/screenshots/` plus a repeatable Orca screenshot script for the side-by-side audit. Runs last on app files it deletes, so merge it after Batches 3 to 5 land, or rebase often.
+Touches: delete or feature-gate `table/`, `gallery/`, `feishu_theme.rs`, `usage.rs`, `update.rs`, `l10n/` (keep English), `apps/delu-pad/Cargo.toml`; `platforms/web/build.sh`; new `crates/*/benches` and a bench step in `cicd/`; new test corpus under `crates/delu-md/tests/`; `scripts/` packaging; `docs/spec/parity.md`, `docs/spec/BRIEF.md`, `design/design-notes.md` fixes (DOC-02); `docs/screenshots/` plus a repeatable Orca screenshot script for the side-by-side audit. Runs last on app files it deletes, so merge it after Batches 3 to 5 land, or rebase often.
 
 ### Not in any batch (deferred or owner decision)
 

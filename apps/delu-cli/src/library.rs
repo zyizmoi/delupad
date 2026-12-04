@@ -382,10 +382,8 @@ impl Session {
                 format!("no file or folder {}", path.display()),
             ));
         }
-        // A 思源笔记 workspace, notebook or `.sy.zip`; a folder of notes (Obsidian, Typora, …); one file.
-        let how = if delu_doc::siyuan::recognizes(&path) {
-            "siyuan"
-        } else if path.is_dir() {
+        // A folder of notes (Obsidian, Typora, …); one file.
+        let how = if path.is_dir() {
             "folder"
         } else {
             kind_of_file(&path)?;
@@ -410,7 +408,7 @@ impl Session {
 }
 
 /// What `delu import` brings in at commit: a file, a folder of notes as a folder (its
-/// sub-folders kept, each file's times kept), or 思源笔记 through `delu_doc::siyuan`.
+/// sub-folders kept, each file's times kept).
 /// The new item's id and what to report besides.
 pub(crate) fn import_any(
     store: &mut Store,
@@ -418,55 +416,6 @@ pub(crate) fn import_any(
     path: &Path,
     parent: Option<&str>,
 ) -> R<(String, Value)> {
-    if delu_doc::siyuan::recognizes(path) {
-        let src = delu_doc::siyuan::open(path)
-            .map_err(|e| fail("parse", format!("{}: {e:#}", path.display())))?;
-        let zh = app_language_is_chinese();
-        let tr = |z: &str, e: &str| if zh { z.to_string() } else { e.to_string() };
-        let labels = delu_doc::siyuan::Labels {
-            attributes: tr("思源笔记属性", "SiYuan attributes"),
-            block: tr("块", "Block"),
-            name: tr("属性", "Attribute"),
-            value: tr("值", "Value"),
-            document: tr("文档", "Document"),
-            query: tr(
-                "思源笔记嵌入块（查询结果没有导入）：",
-                "SiYuan embed (its query results were not imported):",
-            ),
-        };
-        let io = |e: anyhow::Error| fail("io", format!("{}: {e:#}", path.display()));
-        // Several notebooks go inside one folder, as the app does.
-        let wrap = if src.notebooks.len() > 1 {
-            let id = store
-                .create_folder(&tr("思源笔记", "SiYuan"), parent)
-                .map_err(io)?;
-            if parent.is_some() {
-                let _ = store.set_parent(&id, parent);
-            }
-            Some(id)
-        } else {
-            None
-        };
-        let r = delu_doc::siyuan::import(
-            store,
-            &src,
-            wrap.as_deref().or(parent),
-            &labels,
-            &mut delu_doc::siyuan::StaticTables,
-        )
-        .map_err(io)?;
-        let id = wrap
-            .or_else(|| r.folders.first().cloned())
-            .ok_or_else(|| fail("not_found", format!("no notebook in {}", path.display())))?;
-        let refs = |l: &[delu_doc::siyuan::Ref]| {
-            l.iter()
-                .map(|x| json!({ "doc": x.doc, "text": x.text }))
-                .collect::<Vec<_>>()
-        };
-        let report = json!({ "notebooks": r.notebooks, "documents": r.docs, "failed": r.failed, "degraded": r.degraded, "block_refs": refs(&r.block_refs), "broken_refs": refs(&r.broken_refs),
-            "embeds": r.embeds, "queries": r.queries, "databases": r.databases, "missing_assets": r.missing_assets, "attributes": r.attributes });
-        return Ok((id, json!({ "siyuan": report })));
-    }
     if path.is_dir() {
         let t = scan(path, 0)
             .ok_or_else(|| fail("not_found", format!("no folder {}", path.display())))?;
@@ -586,20 +535,13 @@ fn import_tree(
     Some(id)
 }
 
-/// The document `id` made from `src` keeps its times: its front matter's (or those 思源 wrote
-/// in its attribute list), else the file's; made never after changed. As the app's import.
+/// The document `id` made from `src` keeps its times: its front matter's, else the file's; made never after changed. As the app's import.
 fn keep_times(store: &mut Store, id: &str, src: &Path) {
-    let md = matches!(kind_of_file(src), Ok(FileKind::Markdown));
-    let mut front = if store.is_markdown(id) {
+    let front = if store.is_markdown(id) {
         delu_doc::markdown::front_matter_times(&store.front_matter_of(id))
     } else {
         (None, None)
     };
-    if front == (None, None) && md {
-        front = delu_doc::store::read_bounded(src, IMPORT_LIMIT)
-            .map(|b| delu_doc::siyuan::markdown_times(&String::from_utf8_lossy(&b)))
-            .unwrap_or_default();
-    }
     let file = delu_doc::vfs::file_times(src);
     if file.is_none() && front == (None, None) {
         return;
@@ -736,9 +678,6 @@ pub(crate) fn import_file(
         .to_string();
     let made = match kind_of_file(path)? {
         FileKind::Markdown => {
-            // Markdown 思源 exported: its attribute lists, references and embeds as plain Markdown.
-            let siyuan = delu_doc::siyuan::markdown_text(text);
-            let text = siyuan.as_deref().unwrap_or(text);
             let mut doc = delu_doc::markdown::parse_file(text, &stem, path.parent());
             if let Some(dir) = path.parent() {
                 delu_doc::markdown::wiki_images(&mut doc.blocks, dir, root);
