@@ -392,7 +392,8 @@ impl Workspace {
             list = list.child(
                 div()
                     .id(key.clone())
-                    .h(px(56.))
+                    .when(phone, |d| d.min_h(px(64.)).py(px(6.)))
+                    .when(!phone, |d| d.h(px(56.)))
                     .flex()
                     .items_center()
                     .when(i > 0, |d| {
@@ -435,44 +436,71 @@ impl Workspace {
                             })
                             .child(
                                 div()
+                                    .flex_1()
                                     .min_w_0()
-                                    .text_size(px(15.))
-                                    .line_height(px(22.))
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .child(ui_text(title)),
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .text_size(px(15.))
+                                            .line_height(px(22.))
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
+                                            .child(ui_text(title)),
+                                    )
+                                    // a phone stacks the row: the title, then where it goes back to and when it goes
+                                    .when(phone, |d| {
+                                        d.child(
+                                            div()
+                                                .min_w_0()
+                                                .text_size(px(12.))
+                                                .line_height(px(18.))
+                                                .text_color(Theme::text_caption())
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_ellipsis()
+                                                .child(ui_text(format!(
+                                                    "{} \u{b7} {}",
+                                                    self.trash_location(t),
+                                                    remaining(t.deleted, days)
+                                                ))),
+                                        )
+                                    }),
                             ),
                     )
-                    .child(
-                        div()
-                            .w(px(168.))
-                            .flex_none()
-                            .pl(px(16.))
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .child(icon("folder", 16., Theme::icon()))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .text_size(px(13.))
-                                    .text_color(Theme::text_caption())
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .child(ui_text(self.trash_location(t))),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .w(px(168.))
-                            .flex_none()
-                            .pl(px(20.))
-                            .text_size(px(13.))
-                            .text_color(Theme::text_caption())
-                            .child(remaining(t.deleted, days)),
-                    )
+                    .when(!phone, |d| {
+                        d.child(
+                            div()
+                                .w(px(168.))
+                                .flex_none()
+                                .pl(px(16.))
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .child(icon("folder", 16., Theme::icon()))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .text_size(px(13.))
+                                        .text_color(Theme::text_caption())
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .child(ui_text(self.trash_location(t))),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w(px(168.))
+                                .flex_none()
+                                .pl(px(20.))
+                                .text_size(px(13.))
+                                .text_color(Theme::text_caption())
+                                .child(remaining(t.deleted, days)),
+                        )
+                    })
                     .child(
                         div()
                             .w(px(48.))
@@ -486,7 +514,7 @@ impl Workspace {
         }
         // the shared scrollbar, down to the window's corner (the rows keep 24 from the side: room enough)
         page = page
-            .child(table_header)
+            .when(!phone, |p| p.child(table_header))
             .child(list.child(crate::design::scroll::bar_corners(
                 "trash-list",
                 &scroll,

@@ -361,8 +361,14 @@ impl Workspace {
             None => find.child("Find a note"),
         }
         .when(!find_on, |d| d.child(div().ml_auto().child(kbd("/"))));
+        let scope_open = self.gx.scope.open;
+        let scope_rec = self.gx.scope.bounds.clone();
         let scope = div()
             .id("gx-scope")
+            .relative()
+            .cursor_pointer()
+            .when(scope_open, |d| d.bg(c(Token::Paper3)))
+            .hover(|s| s.bg(c(Token::Paper3)))
             .no_drag()
             .h(px(28.))
             .px(px(10.))
@@ -376,8 +382,18 @@ impl Workspace {
             .bg(c(Token::Raised))
             .text_size(px(12.5))
             .font_weight(FontWeight(600.))
-            .child("All notes")
-            .child(icon("dl-chev-d", 16., c(Token::Ink3)));
+            .child(self.gx.scope.scope.label())
+            .child(icon("dl-chev-d", 16., c(Token::Ink3)))
+            .child(
+                canvas(move |b, _, _| scope_rec.set(Some(b)), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
+            // a second press closes it (the outside-press dismissal leaves this button alone)
+            .on_click(cx.listener(|w, _, _, cx| {
+                w.gx.scope.open = !w.gx.scope.open;
+                cx.notify();
+            }));
         // the first segment goes back to the graph, as Esc does
         let back = |cx: &mut Context<Self>| {
             div()
@@ -708,6 +724,10 @@ impl Workspace {
             self.gx.drawn = None;
         }
         let animate = self.gx.revealing.get() || draw.is_some();
+        let scope = self
+            .gx
+            .scope
+            .set(&scene, self.reader.path.as_deref(), self.gx.mask);
         Some(Input {
             scene,
             selected,
@@ -717,6 +737,7 @@ impl Workspace {
             touch: self.gx_touch(),
             path,
             draw,
+            scope,
             animate,
             hold: self.mobile.drawer,
         })
@@ -1547,9 +1568,11 @@ impl Workspace {
             }
             if conn > 0 {
                 left.push(format!(
-                    "{} connections \u{b7} {} lines drawn",
+                    "{} connection{} \u{b7} {} line{} drawn",
                     crate::delu_graph::ui::fmt_n(conn),
-                    crate::delu_graph::ui::fmt_n(lines)
+                    if conn == 1 { "" } else { "s" },
+                    crate::delu_graph::ui::fmt_n(lines),
+                    if lines == 1 { "" } else { "s" }
                 ));
             }
         }

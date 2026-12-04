@@ -14,6 +14,7 @@ pub(crate) mod page;
 pub(crate) mod paint;
 pub(crate) mod panel;
 pub(crate) mod scene;
+pub(crate) mod scope;
 
 pub(crate) use graph_view::fmt_n;
 
@@ -193,6 +194,8 @@ pub(crate) struct GraphUi {
     pub(crate) card: usize,
     /// The scope of Tensions and Proposed: only the open note.
     pub(crate) only_this: bool,
+    /// The scope button and its menu.
+    pub(crate) scope: scope::ScopeUi,
     pub(crate) sort: (usize, bool),
     pub(crate) peek: Option<u32>,
     /// The pointer is on the peek card, and the pending close of a card the pointer left the line of: the
@@ -261,6 +264,7 @@ impl Default for GraphUi {
             loose_scroll: gpui::UniformListScrollHandle::new(),
             card: 0,
             only_this: false,
+            scope: scope::ScopeUi::default(),
             sort: (1, false),
             peek: None,
             peek_hold: false,

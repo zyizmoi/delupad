@@ -194,13 +194,16 @@ impl Detached {
 pub(crate) struct Source {
     /// The earlier note's id.
     pub(crate) note_id: String,
-    /// Its title (the id when the note is gone).
+    /// Its title ("An earlier note" when it is not in the reader's mirror; never the id).
     pub(crate) title: String,
     /// The earlier claim, verbatim.
     pub(crate) quote: String,
     /// When the earlier note was written ("14 Mar"), from its frontmatter `created`.
     pub(crate) date: Option<String>,
 }
+
+/// The source line of a card whose earlier note the reader cannot find. An id is for machines.
+pub(crate) const UNKNOWN_SOURCE: &str = "An earlier note";
 
 /// "2026-03-14" as "14 Mar" (the date of an earlier note on a contradiction card).
 pub(crate) fn short_date(iso: &str) -> Option<String> {
@@ -307,7 +310,7 @@ impl Card {
                 .iter()
                 .map(|s| {
                     let (title, date) =
-                        title_of(&s.note_id).unwrap_or_else(|| (s.note_id.to_string(), None));
+                        title_of(&s.note_id).unwrap_or_else(|| (UNKNOWN_SOURCE.to_owned(), None));
                     Source {
                         note_id: s.note_id.to_string(),
                         title,
@@ -616,6 +619,28 @@ mod tests {
         );
         assert_eq!(c.quote, "Everyone");
         assert_eq!(c.label, "Fallacy");
+    }
+
+    #[test]
+    fn a_source_the_mirror_lacks_never_shows_its_id() {
+        let mut a = Annotation::new(
+            "a",
+            "n1",
+            Kind::Contradiction,
+            Author::Ai {
+                model: "mock".into(),
+            },
+            Anchor::from_range("Everyone hates it.", 0, 8),
+            0,
+        );
+        a.sources.push(delu_annot::SourceQuote {
+            note_id: "01JET5W3CQ8M2K4N6P7R9S0TW5".into(),
+            block_id: "b".into(),
+            quote: "q".into(),
+        });
+        let c = Card::from_annotation(&a, &|_| None);
+        assert_eq!(c.sources[0].title, UNKNOWN_SOURCE);
+        assert!(!c.sources[0].title.contains("01JET"));
     }
 
     #[test]
