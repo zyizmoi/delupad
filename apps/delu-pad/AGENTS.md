@@ -15,6 +15,6 @@ The root [AGENTS.md](../../AGENTS.md) is authoritative (product rules, mocked AI
 - Increment `store::FORMAT` if older versions would misread a library layout change. Add `#[serde(default)]` to every new Meta field.
 
 ## Checks
-- Scoped: `cargo check -p delu-pad`, `cargo clippy -p delu-pad --all-targets -- -D warnings`, `cargo test -p delu-pad <filter>`. More fuzz seeds: `FDL_FUZZ_SEEDS=2000 cargo test --release random_edits`. `scripts/check.sh` is the owner's full pass.
+- Scoped: `cargo check -p delu-pad`, `cargo clippy -p delu-pad --all-targets -- -D warnings`, `cargo test -p delu-pad <filter>`. More fuzz seeds: `FDL_FUZZ_SEEDS=2000 cargo test --release random_edits`. The full pass is `scripts/ci-local.sh` (cicd/).
 - Features are all off by default: `dev-keys` (`just dev`, `scripts/mac-dev.sh` turn it on), `devtools`, `dev-proxy`, `dev-seed`, `hotpatch`. `cargo xtask guard no-hotpatch` keeps them out of release graphs.
 - The shell is zsh. Quote glob arguments such as `'--include=*.rs'`. `grep` resolves to ugrep. On macOS use `sed -i ''`.

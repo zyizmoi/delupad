@@ -1,13 +1,13 @@
 #!/bin/sh
 # An evaluation library at $1 (a folder that does not exist yet): the
-# guides library plus meeting notes, a plan, a proposal, a weekly report,
+# welcome notes plus meeting notes, a plan, a proposal, a weekly report,
 # made with `delu` itself (DELU_BIN, default target/release/delu).
 set -e
 cd "$(dirname "$0")/../.."
 Q=${DELU_BIN:-$PWD/target/release/delu}
 out=$1
 [ -n "$out" ] && [ ! -e "$out" ] || { echo "usage: $0 <new folder>" >&2; exit 2; }
-cp -R apps/delu-pad/shared-mock/library "$out"
+cp -R apps/delu-pad/welcome "$out"
 export DELU_HOME="$out"
 $Q mkdir 会议 >/dev/null
 $Q mkdir 项目 >/dev/null

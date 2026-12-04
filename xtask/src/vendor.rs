@@ -199,7 +199,7 @@ fn set_rev(p: &Paths, rev: &str) -> Result<()> {
 // ---- git -------------------------------------------------------------------
 
 /// Git, cut loose from any repository named in the environment. A git hook
-/// (pre-push running scripts/check.py) sets GIT_DIR and friends; inherited,
+/// (a pre-push hook) sets GIT_DIR and friends; inherited,
 /// they point `git -C <tree>` at the outer repository, so `init` rewrote its
 /// config (core.bare = true) instead of making the scratch tree. The list is
 /// `git rev-parse --local-env-vars`, what git itself clears for submodules.

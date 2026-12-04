@@ -561,9 +561,9 @@ fn keep_times(store: &mut Store, id: &str, src: &Path) {
 }
 
 impl Session {
-    /// `delu guide import`: this build's Getting started guide as a new folder (numbered when the name is
+    /// `delu guide import`: this build's welcome notes as a new folder (numbered when the name is
     /// taken) at the top of the top-level folder `--in` names, else the one Delu Pad first put
-    /// them in (the default library), else the first; in `--lang zh|en`, else Delu Pad's language.
+    /// them in (the default library), else the first.
     pub(crate) fn guide_import(&mut self, a: &Value) -> R<Value> {
         let top = match arg(a, "folder") {
             Some(spec) => match self.landing(Some(spec))? {
@@ -591,49 +591,9 @@ impl Session {
                 }
             }
         };
-        let chinese = match arg(a, "lang") {
-            Some("zh") => true,
-            Some("en") => false,
-            Some(l) => {
-                return Err(
-                    fail("usage", format!("no guide in {l:?}")).hint("--lang zh or --lang en")
-                );
-            }
-            None => app_language_is_chinese(),
-        };
-        let name = delu_doc::guides::folder_name(chinese);
-        self.pending.push(Pending::ImportGuides {
-            top: top.clone(),
-            chinese,
-        });
-        Ok(
-            json!({ "path": self.full_path(&top, name), "guide": if chinese { "zh" } else { "en" } }),
-        )
-    }
-}
-
-/// Delu Pad's interface language is Simplified Chinese (its preferences, as the app reads them):
-/// the guide it would import is the Chinese one.
-fn app_language_is_chinese() -> bool {
-    let prefs = [
-        Store::settings_dir(),
-        Store::legacy_dir().join(".delu/library"),
-    ]
-    .map(|d| d.join("preferences.json"));
-    let Some(p) = prefs
-        .iter()
-        .find_map(|f| std::fs::read(f).ok())
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-    else {
-        return false;
-    };
-    match p
-        .get("language")
-        .and_then(Value::as_str)
-        .filter(|l| !l.is_empty())
-    {
-        Some(l) => l == "zh",
-        None => p.get("english").and_then(Value::as_bool) == Some(false),
+        self.pending
+            .push(Pending::ImportWelcome { top: top.clone() });
+        Ok(json!({ "path": self.full_path(&top, delu_doc::welcome::FOLDER) }))
     }
 }
 
