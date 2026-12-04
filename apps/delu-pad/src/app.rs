@@ -926,7 +926,11 @@ impl Workspace {
                 }
             }),
             cx.observe_window_bounds(window, |this, window, cx| {
-                crate::quick_note::remember(window, this.frame, cx)
+                crate::quick_note::remember(window, this.frame, cx);
+                // A menu hung from a field would stay where it was and run off the edge.
+                if crate::delu_settings::close_model_menu(cx) {
+                    cx.notify();
+                }
             }),
             // What had the keys is gone (a menu closed under them): back to whoever had them before it,
             // else the nearest thing around it, else the window's own keys (`sidebar_keys`).

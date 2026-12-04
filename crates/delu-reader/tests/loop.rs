@@ -1237,3 +1237,66 @@ fn a_second_check_me_never_stacks_a_second_note_of_the_same_kind_on_a_paragraph(
         }
     });
 }
+
+#[test]
+fn check_me_after_adding_paragraphs_never_trips_on_blocks_without_text() {
+    block_on(async {
+        let (mut ws, llm, mut r, path) = essay().await;
+        // The editor keeps empty paragraphs and rules between the ones the author wrote.
+        let grown = format!(
+            "{}\n\n{P1} Again.\n\n&nbsp;\n\n---\n\n{P2} Once more.\n\n\\\n\n![](pic.png)\n",
+            ws.text(&path).unwrap().trim_end()
+        );
+        ws.external_change(&path, grown.as_bytes()).await.unwrap();
+        r.note_changed(&ws, &path, 5_000).unwrap();
+        // The app names every block of the note by index, as it parsed it.
+        let n = delu_md::parse(ws.text(&path).unwrap()).blocks().len();
+        let all: Vec<BlockRef> = (0..n).map(BlockRef::Index).collect();
+        let run = r.check_me(&ws, &path, &all, 6_000).unwrap();
+        let out = r.run(&mut ws, run, 6_000).await.unwrap();
+        assert!(matches!(out, RunOutcome::Created(_)));
+        assert_eq!(llm.calls(), 1);
+        // A block that is not in the note at all is still refused, and says so kindly.
+        let err = r
+            .check_me(&ws, &path, &[BlockRef::Index(n + 3)], 7_000)
+            .unwrap_err();
+        assert!(!err.friendly().contains("Index"), "{}", err.friendly());
+    });
+}
+
+#[test]
+fn the_light_read_calls_the_model_once_per_spacing_and_marks_nothing_read_without_a_call() {
+    block_on(async {
+        let (mut ws, llm, mut r, path) = essay().await;
+        assert_eq!(llm.calls(), 0, "writing alone never calls the model");
+        // Two finished paragraphs are due: one run, one call.
+        let first = r.tick(&ws, 1_000, ENV);
+        assert_eq!(first.len(), 1);
+        assert_eq!(llm.calls(), 0, "a plan is not a call");
+        r.run(&mut ws, first.into_iter().next().unwrap(), 1_000)
+            .await
+            .unwrap();
+        assert_eq!(llm.calls(), 1);
+        // Nothing changed: nothing is read again, however long the author waits.
+        assert!(r.tick(&ws, 500_000, ENV).is_empty());
+        assert_eq!(r.next_wake(500_000), None);
+        // A new finished paragraph inside the 90 s spacing waits for it, then reads.
+        ws.apply_block_edit(&path, 3, "Landlords never pass savings on to tenants, because every landlord everywhere always raises the rent whenever any cost goes down for any reason at all.")
+            .await
+            .unwrap();
+        r.block_edited(&ws, &path, &BlockRef::Index(3), 31_000)
+            .unwrap();
+        r.cursor_left_block(&path, &BlockRef::Index(3), 31_000)
+            .unwrap();
+        assert!(r.tick(&ws, 31_000, ENV).is_empty(), "inside the spacing");
+        assert_eq!(llm.calls(), 1);
+        let wake = r.next_wake(31_000);
+        assert_eq!(wake, Some(91_000));
+        let runs = r.tick(&ws, wake.unwrap(), ENV);
+        assert_eq!(runs.len(), 1);
+        r.run(&mut ws, runs.into_iter().next().unwrap(), wake.unwrap())
+            .await
+            .unwrap();
+        assert_eq!(llm.calls(), 2);
+    });
+}

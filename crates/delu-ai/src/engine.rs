@@ -245,6 +245,16 @@ impl ReaderEngine {
         }
     }
 
+    /// Holds every block as it is now: none is read on its own until its text changes (Check me
+    /// still reads it). The host calls this when the provider or model changes, so switching does
+    /// not by itself start a read (and spend) the author did not ask for.
+    pub fn hold_unread(&mut self) {
+        for (id, st) in &self.blocks {
+            self.gate_skipped
+                .insert(id.clone(), (content_hash(&st.text), GateReason::Held));
+        }
+    }
+
     /// Records a decision model's answer for `block`. Ignored unless `content_hash` is the hash
     /// of the block's current text, so a stale answer can never gate newer text.
     pub fn record_remote(&mut self, block: &BlockId, content_hash: u64, signals: RemoteSignals) {
@@ -1016,6 +1026,30 @@ mod tests {
         e.on_block_edited(&b("a"), &words(30, "w"), 0);
         e.on_cursor_left_block(&b("a"), 0);
         assert!(e.tick(1_000_000, ENV).is_none());
+    }
+
+    #[test]
+    fn held_blocks_wait_for_an_edit_but_check_me_still_reads() {
+        let mut e = engine();
+        e.on_block_edited(&b("a"), &words(30, "w"), 0);
+        e.on_cursor_left_block(&b("a"), 0);
+        e.hold_unread();
+        assert!(
+            e.tick(100_000, ENV).is_none(),
+            "a provider switch starts no read"
+        );
+        assert_eq!(e.next_wake(100_000), None, "and no wake-up is scheduled");
+        assert!(
+            e.manual_request(&[b("a")], 100_000).is_ok(),
+            "Check me still reads"
+        );
+        let mut e = engine();
+        e.on_block_edited(&b("a"), &words(30, "w"), 0);
+        e.on_cursor_left_block(&b("a"), 0);
+        e.hold_unread();
+        e.on_block_edited(&b("a"), &words(40, "v"), 1_000);
+        e.on_cursor_left_block(&b("a"), 1_000);
+        assert!(e.tick(2_000, ENV).is_some(), "an edit lifts the hold");
     }
 
     #[test]
