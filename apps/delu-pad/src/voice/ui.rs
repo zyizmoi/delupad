@@ -386,7 +386,7 @@ impl Workspace {
                 let words = self.voice.session.settled_text();
                 pad(div())
                     .child(self.voice_header("Finishing\u{2026}", None, Held::Reading, window))
-                    .child(live_words(&words, ""))
+                    .child(live_words(&words, "", &self.voice.live_scroll))
                     .into_any_element()
             }
             Surface::Card => self.voice_card(window, cx),
@@ -458,7 +458,7 @@ impl Workspace {
             .gap(px(12.))
             .child(head)
             .child(strokes(v.session.level(), heard))
-            .child(live_words(&words, &partial))
+            .child(live_words(&words, &partial, &self.voice.live_scroll))
             .children(rail)
             .child(
                 div()
@@ -725,10 +725,12 @@ impl Workspace {
             ),
             _ => ("Inbox".to_owned(), "Inbox.md, sort it later".to_owned()),
         };
-        let reason = o
-            .evidence
-            .as_ref()
-            .map(|p| p.text.chars().take(110).collect::<String>());
+        let reason = o.evidence.as_ref().map(|p| {
+            crate::delu_reader::own::plain(&p.text)
+                .chars()
+                .take(110)
+                .collect::<String>()
+        });
         Some(
             div()
                 .id(("voice-row", i))
@@ -1139,13 +1141,22 @@ fn preview_box(said: &str) -> gpui::Div {
 }
 
 /// The live words: settled ink, unsettled grey (design/motion.md M3).
-fn live_words(settled: &str, partial: &str) -> gpui::Div {
+fn live_words(
+    settled: &str,
+    partial: &str,
+    scroll: &gpui::ScrollHandle,
+) -> gpui::Stateful<gpui::Div> {
+    // a box of five lines whatever has been said (design/mockup-voice.html, `.vn-live.is-clip`): the
+    // words scroll inside it, newest at the bottom, so Stop, Pause and Cancel stay where they are
+    scroll.scroll_to_bottom();
     let mut d = div()
+        .id("voice-live")
         .font_family(crate::theme::PROSE_FONT)
         .text_size(px(16.5))
         .line_height(px(24.))
-        .max_h(px(160.))
-        .overflow_hidden();
+        .h(px(120.))
+        .overflow_y_scroll()
+        .track_scroll(scroll);
     if settled.is_empty() && partial.is_empty() {
         return d
             .text_color(c(Token::Ink3))
