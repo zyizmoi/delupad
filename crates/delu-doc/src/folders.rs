@@ -13,6 +13,7 @@ impl Store {
             flat: self.flat,
             loaded: Default::default(),
             written: Default::default(),
+            titled: Default::default(),
             copied: Default::default(),
             parsed: self.parsed.clone(),
             checked: self.checked.clone(),

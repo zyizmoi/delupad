@@ -211,12 +211,7 @@ impl Workspace {
         }
         self.gx.pairs.clear();
         let scope = self.gx_scope();
-        let (list, areas) = {
-            let g = self.graph.read(cx);
-            (g.tensions(scope.as_deref()), g.areas())
-        };
-        let name =
-            |id: delu_graph::AreaId| areas.iter().find(|a| a.id == id).map(|a| a.label.clone());
+        let list = self.graph.read(cx).tensions(scope.as_deref());
         #[allow(clippy::type_complexity, reason = "a local grouping tuple, used once")]
         let mut groups: Vec<(String, Vec<String>, Option<String>, Vec<Tension>)> = Vec::new();
         for t in list {
@@ -226,12 +221,17 @@ impl Workspace {
             };
             // The head is the two notes the quotes come from; the areas, when they differ, are a small line under it.
             let head = format!("{} \u{2260} {}", title(&t.edge.from), title(&t.edge.to));
-            let area_line = match t.areas {
-                Some((a, b)) if a != b => Some(format!(
-                    "{} \u{2260} {}",
-                    name(a).unwrap_or_default(),
-                    name(b).unwrap_or_default()
-                )),
+            // the folders of the two notes when they differ, muted: never the notes' names again
+            let folder = |e: &delu_graph::Endpoint| {
+                e.note()
+                    .map(|n| n.as_str())
+                    .and_then(|rel| rel.rsplit_once('/'))
+                    .and_then(|(dir, _)| dir.rsplit('/').next())
+                    .filter(|d| !d.is_empty())
+                    .map(str::to_owned)
+            };
+            let area_line = match (folder(&t.edge.from), folder(&t.edge.to)) {
+                (Some(a), Some(b)) if a != b => Some(format!("{a} \u{2260} {b}")),
                 _ => None,
             };
             match groups.iter_mut().find(|g| g.0 == head) {

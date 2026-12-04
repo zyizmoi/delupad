@@ -1046,16 +1046,20 @@ fn lit_fill(
                 watch_grace(bounds, window);
             }
             let was = hit.is_hovered(window);
-            window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, _| {
+            // the view that paints this row draws it again, as Zed's animations do
+            // (`vendor/zed/crates/gpui/src/elements/animation.rs:447`): `window.refresh()` would also
+            // switch off every cached region for the frame
+            let view = window.current_view();
+            window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
                 if phase != DispatchPhase::Capture {
                     return;
                 }
                 let now = hit.is_hovered(window);
                 if now != was {
-                    window.refresh();
+                    cx.notify(view);
                 } else if now && !rows.borrow().pointer {
                     rows.borrow_mut().moved = true;
-                    window.refresh();
+                    cx.notify(view);
                 }
             });
         },
