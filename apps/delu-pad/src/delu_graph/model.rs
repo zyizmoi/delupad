@@ -788,6 +788,7 @@ impl GraphModel {
                     .background_executor()
                     .spawn(async move {
                         layout.run(cap);
+                        layout.pack();
                         layout
                     })
                     .await;
@@ -802,6 +803,9 @@ impl GraphModel {
                     let progress = layout.step(WEB_TICKS);
                     ticks += WEB_TICKS;
                     let settled = matches!(progress, LayoutProgress::Settled) || ticks >= cap;
+                    if settled {
+                        layout.pack();
+                    }
                     let _ = this.update(cx, |m, cx| {
                         if settled {
                             m.finish_layout(&notes, layout.positions(), cx);

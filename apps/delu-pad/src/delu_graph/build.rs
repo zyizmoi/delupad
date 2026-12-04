@@ -1287,4 +1287,81 @@ pub(crate) mod tests {
         assert_eq!(third.engine.decisions().iter().count(), 2);
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    /// QA 31: the demo's areas laid out and packed: no two circles round an area's notes touch, so every ring can be
+    /// seen apart at fit. Skipped where there is no python3 to stage the demo library.
+    #[test]
+    fn delu_the_demo_areas_are_apart_after_layout() {
+        use delu_graph::{GraphEngine, Layout, LayoutConfig, LayoutInput};
+        let dir = temp("demo");
+        let py = std::process::Command::new("python3")
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../platforms/web/demo_library.py"
+            ))
+            .arg(&dir)
+            .arg("--native")
+            .output();
+        if !py.is_ok_and(|o| o.status.success()) {
+            return;
+        }
+        let b = BuildJob::new(spec_for(&dir, None)).run();
+        let d = b.engine.data();
+        let n = d.node_count();
+        let mut area_of: Vec<Option<u32>> = vec![None; n];
+        for (id, note) in d.note_nodes() {
+            area_of[id.index()] = b.engine.area_of(&note.key).map(|a| a.0);
+        }
+        let edges: Vec<(u32, u32, f32)> = d
+            .edges()
+            .iter()
+            .filter(|e| e.status.is_visible())
+            .map(|e| (e.from.index() as u32, e.to.index() as u32, e.weight.get()))
+            .collect();
+        let mut l = Layout::start(
+            &LayoutInput {
+                n,
+                edges: &edges,
+                area_of: &area_of,
+                saved: &[],
+                seed: 1,
+            },
+            LayoutConfig::default(),
+        );
+        l.run(3000);
+        l.pack();
+        let k = area_of
+            .iter()
+            .flatten()
+            .max()
+            .map_or(0, |m| *m as usize + 1);
+        assert!(k >= 4, "the demo has areas: {k}");
+        let circles: Vec<([f32; 2], f32)> = (0..k as u32)
+            .map(|a| {
+                let m: Vec<[f32; 2]> = (0..n)
+                    .filter(|i| area_of[*i] == Some(a))
+                    .map(|i| l.positions()[i])
+                    .collect();
+                let c = [
+                    m.iter().map(|p| p[0]).sum::<f32>() / m.len() as f32,
+                    m.iter().map(|p| p[1]).sum::<f32>() / m.len() as f32,
+                ];
+                let r = m
+                    .iter()
+                    .map(|p| (p[0] - c[0]).hypot(p[1] - c[1]))
+                    .fold(0., f32::max);
+                (c, r)
+            })
+            .collect();
+        for a in 0..k {
+            for c in a + 1..k {
+                let gap = (circles[a].0[0] - circles[c].0[0])
+                    .hypot(circles[a].0[1] - circles[c].0[1])
+                    - circles[a].1
+                    - circles[c].1;
+                assert!(gap > 0., "areas {a} and {c} touch (gap {gap})");
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
