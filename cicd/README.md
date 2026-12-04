@@ -53,6 +53,7 @@ Open http://127.0.0.1:8099. Dagu warns that no `auth.mode` is set and falls back
 | `wasm32` (after clippy) | `cargo build --workspace --target wasm32-unknown-unknown` | wasm32 build |
 | `wasm32-clippy` (after clippy) | `cargo clippy --workspace --target wasm32-unknown-unknown -- -D warnings` | wasm32 job (clippy step) |
 | `evals` (after clippy) | `cargo run -p delu-evals -- --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02` | evals job |
+| `no-dev-keys` (after clippy) | `scripts/check-no-dev-keys.sh` | no-dev-keys job |
 | `app-build` (after clippy, in `app/`) | `cargo build --locked`: compiles the app, never launches it | app (macOS) |
 | `app-test-fdl` (after app-build, in `app/`) | `cargo test -p fdl_core --locked` | app (Linux) fdl_core tests |
 | `app-test-delu` (after app-build, in `app/`) | `cargo test --bin quiet_md delu --locked` | quiet_md tests with "delu" in their names (app/CLAUDE.md) |
@@ -69,6 +70,18 @@ Not mirrored: the Linux and Windows jobs and the macOS and Windows test matrix (
 1. `wasm-opt-check` fails unless `wasm-opt` (binaryen) is on PATH. The release build runs `wasm-opt -Oz`, and `app/web/build.sh` skips that step silently when the tool is missing, so the check fails here instead. app/DELU.md describes the tools.
 2. `build` runs `scripts/web-build.sh "$PWD/dist/delu-web"` (the web profile, not FAST).
 3. `size-report` prints the raw and `gzip -9` size of every file in `dist/delu-web`, with totals. `dist/` is gitignored.
+
+## API keys for development
+
+CI needs no key: the evals step runs the mock, and `--client live` runs are replayed from committed cassettes (`--replay`). Keys are for a developer's machine only and live in the macOS Keychain (service `delu-pad-dev`):
+
+```sh
+scripts/keys.sh set anthropic    # once per key; list and rm also exist
+scripts/test-dev-keys.sh         # checks the setup with a throwaway service and the fake server
+scripts/check-no-dev-keys.sh     # proves a release build carries no dev-key reader
+```
+
+Live tests (`cargo test -p delu-llm --features live`) and live evals (`--client live --max-usd 0.50`) stay out of the DAG. See the README section "API keys for development".
 
 ## Logs and history
 

@@ -43,6 +43,11 @@ steps:
     depends: clippy
     run: 'PATH=$HOME/.cargo/bin:$PATH cargo run -p delu-evals -- --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02'
 
+  - name: no-dev-keys
+    description: a release build carries no dev-key reader (scripts/check-no-dev-keys.sh)
+    depends: clippy
+    run: 'scripts/check-no-dev-keys.sh'
+
   # app/ is its own Cargo workspace with a pinned toolchain. It is compiled, never launched.
   - name: app-build
     description: app native build, cargo build --locked in app/ (ci.yml app-macos job)
