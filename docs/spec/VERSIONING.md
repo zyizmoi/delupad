@@ -230,7 +230,7 @@ steps:
   - name: version
     depends: preflight
     output: NEXT
-    run: 'v="${VERSION:-$(git cliff --bumped-version | sed s/^v//)}"; echo "$v"'
+    run: 'v="${VERSION:-$(git cliff --config cicd/cliff.toml --bumped-version | sed s/^v//)}"; echo "$v"'
   - name: gates
     depends: version
     run: scripts/ci-local.sh          # fmt, clippy, tests, wasm32, evals, app gates
@@ -242,7 +242,7 @@ steps:
     run: 'scripts/release-budgets.sh "${NEXT}"'   # docs/releases/budgets/<version>.json and the table
   - name: notes
     depends: budgets
-    run: 'git cliff --unreleased --tag "v${NEXT}" -o CHANGELOG.md && scripts/draft-release-notes.sh "${NEXT}"'
+    run: 'git cliff --config cicd/cliff.toml --unreleased --tag "v${NEXT}" -o CHANGELOG.md && scripts/draft-release-notes.sh "${NEXT}"'
   - name: review-gate
     depends: notes
     # Fails until a human edited the draft: no DRAFT marker, a Budgets table with no blank cell.
@@ -350,7 +350,7 @@ In order, one small commit each:
 3. `BuildInfo` in the app; the user agent passed into `delu-llm`'s factory as an argument.
 4. The web stamp in `platforms/web/build.sh` and `__delu.version()`. Measure: bytes in the size report.
 5. Lossless merge in `delu-annot` and `.delu/format.json`, with the read-only fallback test. Measure: merge time.
-6. `cliff.toml`, the two release DAGs, `release-budgets.sh`.
+6. `cicd/cliff.toml`, the two release DAGs, `release-budgets.sh`.
 7. Rename the `quiet-md-*` artifacts; make `update-cask.sh` accept pre-releases and Delu's URL.
 8. `update::newer` ordering of numbered pre-releases, before any updater is turned on.
 
@@ -368,6 +368,6 @@ What was built, and where it differs from the sketch above.
 - **What's new:** Quiet's notes are gone from `apps/delu-pad/src/changelog.rs`. The card reads a table of Delu's own "What's new" lines, one entry per release, and a test requires each entry to equal the same section of `docs/releases/X.Y.Z.md`. A version with no entry shows no card.
 - **Epoch:** `delu_annot::format` (`Epoch`, `Support`, `Access`, `Channel`), `delu_core::{vault_access, stamp_vault}`, `delu-sync` classifies `.delu/format.json` as `EpochMax` and `delu-git` merges it. In the app, `SidecarVault` opens read-only when the epoch is newer (or the file is unreadable), writes nothing under `.delu/`, and the reader's status line says "This vault was updated by a newer Delu Pad. Update Delu to edit it." The file is created on the first sidecar write; it is never rewritten. A pre-release writes the stable epoch. Not built yet: the prompt that raises an epoch in a synced vault (nothing raises one at 0.1.0), and the local backup before a migration.
 - **`update::newer`** now follows SemVer precedence (`-beta.2` above `-beta.1`, `-beta.10` above `-beta.2`, build metadata ignored). It also treats `-rc.2` as newer than `-rc.1`, which the old code did not.
-- **Changelog and notes:** `cliff.toml` (CHANGELOG.md, 0.x bump rules), `cliff-notes.toml` (footers only), `docs/releases/` (README with the footer and waiver rules, `TEMPLATE.md`, `0.1.0.md`, `budgets/0.1.0.json`), `scripts/draft-release-notes.sh`, `scripts/release-budgets.sh`, `scripts/check-release-notes.sh`. git-cliff was not installed where this was written, so `cliff*.toml` have not been run; the scripts were tested with a stub.
+- **Changelog and notes:** `cicd/cliff.toml` (CHANGELOG.md, 0.x bump rules), `cicd/cliff-notes.toml` (footers only), `docs/releases/` (README with the footer and waiver rules, `TEMPLATE.md`, `0.1.0.md`, `budgets/0.1.0.json`), `scripts/draft-release-notes.sh`, `scripts/release-budgets.sh`, `scripts/check-release-notes.sh`. git-cliff was not installed where this was written, so `cliff*.toml` have not been run; the scripts were tested with a stub.
 - **Release flow:** `cicd/release-prepare.yaml`, `cicd/release-publish.yaml`, `cicd/nightly.yaml`. The GitHub Actions workflows that first held the tag build (`release.yml`, `nightly.yml`, `ci.yml`) were removed on 4 Dec 2026: CI and releases run only through the Dagu DAGs, and nothing publishes to GitHub on its own (section 9.2). Signing and notarisation stay the documented TODOs of section 9.3. The Dagu files pass `dagu validate` and `dagu dry`; none has run. No tag, release or push was made.
 - **Still open from section 13:** nothing blocks the 0.1.0 tag. The lossless merge landed on main, the artifacts are named `delu-pad-*`, and the updater and cask were removed (`update::newer` stays, with the pre-release ordering, for the What's new card and a future updater).

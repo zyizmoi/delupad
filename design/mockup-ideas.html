@@ -704,6 +704,29 @@ body.shot-mode .trio{padding:0}
 .split .sb+.col .tb>.ib:first-child{display:none}
 .split .sb+.col .tb{padding-left:20px}
 
+/* ---------- navigation: the Back and Forward pair and the settings exit row (mockup-navigation.html, DESIGN.md §10b) ---------- */
+.nv{display:flex;align-items:center;gap:2px;flex:none;position:relative;margin-right:2px}
+.nv-b{position:relative;width:28px;height:28px;padding:0;border:0;border-radius:var(--r-sm);background:transparent;color:var(--ink-2);display:grid;place-items:center;flex:none;transition:background-color var(--dur-micro) var(--ease-out),color var(--dur-micro) var(--ease-out),transform var(--dur-micro) var(--ease-out)}
+.nv-b>svg.i{width:18px;height:18px}
+.nv-b:hover{background:var(--paper-3);color:var(--ink)}
+.nv-b:active{transform:translateY(1px)}
+.nv-b:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.nv-b[disabled],.nv-b[disabled]:hover,.nv-b[disabled]:active{color:var(--ink-4);background:transparent;transform:none;cursor:default}
+.tb.nv-tb{padding-left:16px}
+.ib.nv-ib{border:0;background:transparent;padding:0}
+.ib.nv-ib[disabled]{color:var(--ink-4)}
+.nv-exit{display:flex;align-items:center;gap:6px;height:28px;padding:0 6px 0 4px;border-radius:var(--r-sm);color:var(--ink);font-weight:600;white-space:nowrap;cursor:default;transition:background-color var(--dur-micro) var(--ease-out)}
+.nv-exit>svg.i{color:var(--ink-3);flex:none}
+.nv-exit .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.nv-exit .kbd{flex:none}
+.nv-exit:hover{background:color-mix(in oklch,var(--paper-3) 60%,transparent)}
+.nv-exit:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.set-nav .sb-label.nv-lab{padding:14px 8px 6px}
+.dev .nv-exit{height:44px;margin-top:8px;font-size:14.5px;gap:8px;padding:0 10px 0 6px;border-radius:var(--r-md)}
+.dev .nv-exit>svg.i{width:18px;height:18px}
+.dev .set-nav .sb-label.nv-lab{padding:14px 10px 6px}
+/* ---------- end navigation ---------- */
+
 
 /* ================= idea visualisation (design-notes.md §12) ================= */
 /* No new colours. These names only say which existing token a graph part uses. */
@@ -1132,6 +1155,8 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
 <symbol id="i-todo" viewBox="0 0 16 16"><rect x="2.75" y="2.75" width="10.5" height="10.5" rx="2.5"/><path d="m5.4 8.2 1.8 1.8 3.4-3.9"/></symbol>
 <symbol id="i-unlink" viewBox="0 0 16 16"><path d="M7.2 4.6 8.3 3.5a3 3 0 0 1 4.2 4.2l-1.1 1.1M8.8 11.4l-1.1 1.1a3 3 0 0 1-4.2-4.2l1.1-1.1"/><path d="M2.5 2.5l11 11"/></symbol>
 <symbol id="i-folder-plus" viewBox="0 0 16 16"><path d="M2 4h4l1.5 1.75H14v6.75H2z"/><path d="M8 7.6v3M6.5 9.1h3"/></symbol>
+<symbol id="n-back" viewBox="0 0 18 18"><path d="M15.25 9H2.75M7 13.25 2.75 9 7 4.75"/></symbol>
+<symbol id="n-fwd" viewBox="0 0 18 18"><path d="M2.75 9h12.5M11 4.75 15.25 9 11 13.25"/></symbol>
 
 <symbol id="i-graph" viewBox="0 0 16 16"><circle cx="4" cy="4.5" r="1.75"/><circle cx="12" cy="6" r="1.75"/><circle cx="6.5" cy="12" r="1.75"/><path d="M5.7 4.9 10.3 5.7M4.6 6.2l1.3 4.1M10.8 7.3 7.7 10.8"/></symbol>
 <symbol id="i-minus" viewBox="0 0 16 16"><path d="M3.5 8h9"/></symbol>
@@ -1660,8 +1685,8 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
 
 <figure class="shot" id="fig-settings-connections">
   <figcaption><h2>Settings: connections and graph</h2><p>One section, every row from the spec. Relation checks have their own switch and hourly cap, and share the daily cap with Delu. The keys Confirm writes are listed apart from the ones Delu only reads. The legend under the keys shows every line style, including the dashed one of a proposed relation.<span class="alt"><b>Size:</b> drawn at 1440 × 1100 like the other desktop frames. The settings window itself keeps the 1180 × 820 layout of settings.png; there this section is one scrolling column.</span></p></figcaption>
-  <div class="stage"><div class="trio"><div class="fwrap" data-frame="settings-connections"><div class="framecap">settings-connections</div><div class="win win--set2" id="settings-connections" data-theme="light"><nav class="sb set-nav" aria-label="Settings sections"><div class="sb-top" style="padding-left:8px"><span class="wc"><i></i><i></i><i></i></span></div><div class="sb-label" style="padding-left:8px;padding-top:8px">Settings</div>
-    <ul class="sb-list" style="padding:0"><li class="sb-item"><span class="t">General</span></li><li class="sb-item"><span class="t">Editor</span></li><li class="sb-item"><span class="t">Appearance</span></li><li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-delu"/></svg><span class="t">Delu</span></li><li class="sb-item is-active"><svg class="i " aria-hidden="true"><use href="#i-graph"/></svg><span class="t">Connections and graph</span></li><li class="sb-item"><span class="t">Vault and files</span></li><li class="sb-item"><span class="t">Shortcuts</span></li><li class="sb-item"><span class="t">About</span></li></ul></nav><div class="set-main"><header class="tb"><div class="crumb">Settings <svg class="i " aria-hidden="true"><use href="#i-chev-r"/></svg> <b>Connections and graph</b></div><div class="tb-right"><span class="reader-state"><span class="kbd">esc</span> back to writing</span></div></header><div class="set-body2"><div class="set-h"><h3>Connections and graph</h3><p>Delu connects your notes by what you wrote: links, tags, sources and meaning. It runs on this device. The only thing it adds to a note is a relation you confirm, as a key in the frontmatter.</p></div>
+  <div class="stage"><div class="trio"><div class="fwrap" data-frame="settings-connections"><div class="framecap">settings-connections</div><div class="win win--set2" id="settings-connections" data-theme="light"><nav class="sb set-nav" aria-label="Settings sections"><div class="sb-top" style="padding-left:8px"><span class="wc"><i></i><i></i><i></i></span></div><div class="nv-exit" role="button" tabindex="0" aria-label="Back to Graph"><svg class="i " aria-hidden="true"><use href="#i-chev-l"/></svg><span class="t">Graph</span><span class="kbd">esc</span></div><div class="sb-label nv-lab">Settings</div>
+    <ul class="sb-list" style="padding:0"><li class="sb-item"><span class="t">General</span></li><li class="sb-item"><span class="t">Editor</span></li><li class="sb-item"><span class="t">Appearance</span></li><li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-delu"/></svg><span class="t">Delu</span></li><li class="sb-item is-active"><svg class="i " aria-hidden="true"><use href="#i-graph"/></svg><span class="t">Connections and graph</span></li><li class="sb-item"><span class="t">Vault and files</span></li><li class="sb-item"><span class="t">Shortcuts</span></li><li class="sb-item"><span class="t">About</span></li></ul></nav><div class="set-main"><header class="tb nv-tb"><span class="nv" role="group" aria-label="History"><button class="nv-b" aria-label="Back"><svg class="i " aria-hidden="true"><use href="#n-back"/></svg></button><button class="nv-b" aria-label="Forward" disabled><svg class="i " aria-hidden="true"><use href="#n-fwd"/></svg></button></span><div class="crumb">Settings <svg class="i " aria-hidden="true"><use href="#i-chev-r"/></svg> <b>Connections and graph</b></div></header><div class="set-body2"><div class="set-h"><h3>Connections and graph</h3><p>Delu connects your notes by what you wrote: links, tags, sources and meaning. It runs on this device. The only thing it adds to a note is a relation you confirm, as a key in the frontmatter.</p></div>
     <div>
       <div class="sec-label">In the editor</div>
       <div class="srow"><div class="l"><b>Show connections count in the top bar</b><small>“12 connections · 1 tension”, after the Delu status</small></div><div class="r"><span class="sw is-on"></span></div></div>

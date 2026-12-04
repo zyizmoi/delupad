@@ -30,7 +30,6 @@ pub struct Session {
     /// The same, for `[[…]]` (`find_linked`).
     pub(crate) all: Vec<Entry>,
     pub(crate) docs: Vec<Open>,
-    pub(crate) tables: Vec<crate::tables::OpenTable>,
     pub(crate) pending: Vec<Pending>,
     /// Pictures from outside the library new blocks show: copied into their
     /// top-level folder's assets at commit, before the documents that point at them are saved.
@@ -64,17 +63,11 @@ pub(crate) struct Open {
 }
 
 pub(crate) enum Pending {
-    /// A document, Markdown file or board opened in this run (`key`).
+    /// A document or Markdown file opened in this run (`key`).
     Create {
         key: String,
         folder: Option<String>,
         child_of: Option<String>,
-    },
-    CreateTable {
-        top: String,
-        title: String,
-        folder: Option<String>,
-        csv: String,
     },
     Mkdir {
         top: String,
@@ -97,12 +90,12 @@ pub(crate) enum Pending {
     Trash {
         id: String,
     },
-    /// 添加到「置顶」/ 从「置顶」移除: the index only, the file stays.
+    /// Pin / Unpin: the index only, the file stays.
     Pin {
         id: String,
         on: bool,
     },
-    /// 创建副本: beside it, under `title`.
+    /// Duplicate: beside it, under `title`.
     Duplicate {
         id: String,
         title: String,
@@ -117,22 +110,17 @@ pub(crate) enum Pending {
         path: PathBuf,
         folder: Option<String>,
     },
-    /// 导入最新的开始指南: this build's guides as a new folder at `top`'s top.
-    ImportGuides {
+    /// Import the welcome notes: this build's notes as a new folder at `top`'s top.
+    ImportWelcome {
         top: String,
-        chinese: bool,
     },
-    RestoreTable {
-        id: String,
-        version: String,
-    },
-    /// 彻底删除 from the 回收站 of `top`.
+    /// Delete forever from the trash of `top`.
     Purge {
         top: String,
         id: String,
         title: String,
     },
-    /// Settings › 文档库 of top-level folder `top`.
+    /// Settings › Library of top-level folder `top`.
     Settings {
         top: String,
         trash_days: Option<u64>,
@@ -142,12 +130,12 @@ pub(crate) enum Pending {
         id: String,
         what: VersionOp,
     },
-    /// 清理未使用的资源 of `top`: these files out of its `.assets/`.
+    /// Clean up unused pictures and files of `top`: these files out of its `.assets/`.
     CleanAssets {
         top: String,
         names: Vec<String>,
     },
-    /// What the index keeps of a document's look: 页宽, 阅读模式, 引用列表, 目录, 文档信息 row.
+    /// What the index keeps of a document's look: page width, reading mode, references list, outline, info row.
     Props {
         id: String,
         width: Option<delu_doc::store::PageWidth>,
@@ -156,14 +144,14 @@ pub(crate) enum Pending {
         outline: Option<bool>,
         info: Option<delu_doc::store::InfoRow>,
     },
-    /// 转换为 Markdown (`markdown`) / 转换为 Delu Pad 文档.
+    /// Convert to Markdown (`markdown`) / Convert to Delu Pad document.
     Convert {
         id: String,
         markdown: bool,
     },
 }
 
-/// What a `Pending::Version` does to a document's 版本历史.
+/// What a `Pending::Version` does to a document's Version history.
 pub(crate) enum VersionOp {
     Save(Option<String>),
     Label(String, Option<String>),
@@ -191,8 +179,6 @@ pub(crate) fn kind_of(e: &Entry) -> &'static str {
     match e.meta.kind {
         DocKind::Doc if e.meta.markdown => "md",
         DocKind::Doc => "doc",
-        DocKind::Board => "board",
-        DocKind::Table => "table",
     }
 }
 
@@ -285,7 +271,7 @@ pub(crate) fn open_top(e: &TopFolderEntry) -> anyhow::Result<Store> {
     Store::open_for_tools_as(e.path.clone(), &e.key)
 }
 
-/// Top-level folder `key`'s library, made the one image and 数据表 paths resolve
+/// Top-level folder `key`'s library, made the one image and table paths resolve
 /// against (as the app does for the document in front).
 fn lib_in<'a>(tops: &'a mut TopFolders, key: &str) -> R<&'a mut Store> {
     let r = tops
@@ -354,8 +340,6 @@ const SANDBOX_OPS: &[&str] = &[
     "table_update",
     "table_delete",
     "table_duplicate",
-    "board_act",
-    "board_set",
     "table_move",
     "table_field_duplicate",
     "table_field_add",
@@ -370,9 +354,6 @@ const SANDBOX_OPS: &[&str] = &[
     "table_rename",
     "table_remove",
     "table_import",
-    "board",
-    "board_add",
-    "board_remove",
 ];
 
 impl Session {
@@ -425,14 +406,13 @@ impl Session {
             None => TopFolders::open_with(TopFolders::entries().0, true, open_top),
         };
         if tops.folders.is_empty() {
-            return Err(fail("no_library", "Delu Pad has no folders open on this computer")).map_err(|f| f.hint("`delu folders add PATH` adds the folder your notes are in (as 添加文件夹 in Delu Pad does), or pass --library DIR"));
+            return Err(fail("no_library", "Delu Pad has no folders open on this computer")).map_err(|f| f.hint("`delu folders add PATH` adds the folder your notes are in (as Add folder in Delu Pad does), or pass --library DIR"));
         }
         let mut s = Session {
             tops,
             entries: vec![],
             all: vec![],
             docs: vec![],
-            tables: vec![],
             pending: vec![],
             assets: vec![],
             sandbox: false,
@@ -653,9 +633,9 @@ impl Session {
         self.entries.iter().find(|e| e.id == id)
     }
 
-    /// A document by path (`工作/周报.xml`, with or without the extension) or title.
+    /// A document by path (`Work/Weekly.xml`, with or without the extension) or title.
     pub(crate) fn find_entry(&self, spec: &str) -> R<String> {
-        // A path copied on Windows (复制相对路径 there writes backslashes).
+        // A path copied on Windows (Copy relative path there writes backslashes).
         let spec = &slashes(spec);
         let s = spec.trim().trim_start_matches("./").trim_start_matches('/');
         // An id finds its document in whichever top-level folder it is (W14).
@@ -1052,7 +1032,6 @@ impl Session {
             "rename" | "mv" | "trash" | "pin" | "unpin" | "duplicate" => self.entry_op(op, a),
             "links" => self.links(a),
             "path" => self.disk_path(a),
-            "table" => self.table(a),
             "check" => self.check(),
             "history" => self.history(a),
             "restore" => self.restore(a),
@@ -1082,37 +1061,14 @@ impl Session {
             "untrash" => self.untrash(a),
             "import" => self.import(a),
             "guide_import" => self.guide_import(a),
-            "table_add" => self.table_add(a),
-            "table_update" => self.table_update(a),
-            "table_delete" => self.table_delete(a),
-            "table_duplicate" => self.table_duplicate(a),
-            "board_act" => self.board_act(a),
-            "board_set" => self.board_set(a),
-            "table_move" => self.table_move(a),
-            "table_field_duplicate" => self.table_field_duplicate(a),
-            "table_field_add" => self.table_field_add(a),
-            "table_field_change" => self.table_field_change(a),
-            "table_field_delete" => self.table_field_delete(a),
-            "table_views" => self.table_views(a),
-            "table_view_add" => self.table_view_add(a),
-            "table_view_set" => self.table_view_set(a),
-            "table_view_rename" => self.table_view_rename(a),
-            "table_view_delete" => self.table_view_delete(a),
-            "table_new" => self.table_new(a),
-            "table_rename" => self.table_rename(a),
-            "table_remove" => self.table_remove(a),
-            "table_import" => self.table_import(a),
-            "board" => self.board(a),
-            "board_add" => self.board_add(a),
-            "board_remove" => self.board_remove(a),
             _ => Err(fail("usage", format!("unknown operation {op:?}"))
                 .hint("`delu help` lists the commands")),
         }
     }
 
     /// `delu path`: where a document, folder or top-level folder is on disk, as Delu Pad's
-    /// 复制路径 copies it (#549): a document's own file (a folder with a 正文: that file),
-    /// a folder itself; and its path from its top-level folder (复制相对路径).
+    /// Copy path copies it (#549): a document's own file (a folder with a own document: that file),
+    /// a folder itself; and its path from its top-level folder (Copy relative path).
     fn disk_path(&mut self, a: &Value) -> R<Value> {
         let spec = need(a, "doc")?;
         let (top, id) = match self.find_entry(spec) {
@@ -1643,7 +1599,7 @@ impl Session {
         Ok(json!({ "path": self.docs[i].path, "moved": self.refs(i, &ids) }))
     }
 
-    /// 查找和替换 › 全部替换: every hit in the title and text lines, one step.
+    /// Find and replace › Replace all: every hit in the title and text lines, one step.
     fn replace_text(&mut self, a: &Value) -> R<Value> {
         let i = self.doc_arg(a)?;
         let (q, with, regex) = (
@@ -1653,15 +1609,6 @@ impl Session {
         );
         if q.is_empty() {
             return Err(fail("bad_args", "nothing to find"));
-        }
-        if self.docs[i].kind == "board" || self.docs[i].kind == "table" {
-            return Err(fail(
-                "bad_kind",
-                format!(
-                    "{} is a {}: replace text in a document",
-                    self.docs[i].path, self.docs[i].kind
-                ),
-            ));
         }
         let n = self.edit(i, |core| {
             delu_doc::find::replace_all(core, &q, &with, regex)
@@ -1703,7 +1650,7 @@ impl Session {
             })?),
             None => None,
         };
-        // 块菜单's 对齐 and 颜色: the block's fill, its text's color and highlight.
+        // block menu's Align and Color: the block's fill, its text's color and highlight.
         let align = match arg(a, "align") {
             None => None,
             Some("left") => Some(Align::Left),
@@ -1867,12 +1814,10 @@ impl Session {
             None if flag(a, "markdown") => "md",
             None | Some("doc") => "doc",
             Some("md" | "markdown") => "md",
-            Some("board") => "board",
-            Some("table") => "table",
             Some(k) => {
                 return Err(fail(
                     "bad_args",
-                    format!("kind {k:?}: a new file is a doc, md, board or table"),
+                    format!("kind {k:?}: a new file is a doc or md"),
                 ));
             }
         };
@@ -1889,7 +1834,7 @@ impl Session {
             }
             _ => None,
         });
-        // 新建子文档: under a document (or a folder with a 正文); it lands in that folder, made at commit.
+        // New subpage: under a document (or a folder with a own document); it lands in that folder, made at commit.
         let child_of = match arg(a, "child_of") {
             Some(_) if folder.is_some() => {
                 return Err(fail(
@@ -1900,7 +1845,7 @@ impl Session {
             Some(_) if kind != "doc" => {
                 return Err(fail(
                     "bad_args",
-                    "a child page is a Delu Pad document (not --kind md, board or table)",
+                    "a child page is a Delu Pad document (not --kind md)",
                 ));
             }
             Some(p) => Some(self.child_parent(p)?),
@@ -1932,8 +1877,6 @@ impl Session {
         };
         let ext = match kind {
             "md" => "md",
-            "board" => "excalidraw",
-            "table" => "sqlite",
             _ => "xml",
         };
         let path = self.full_path(
@@ -1944,43 +1887,7 @@ impl Session {
             ),
         );
         let folder = Some(base).filter(|b| !b.is_empty());
-        if kind == "table" {
-            // Columns from a CSV (its first row names them), or just their names.
-            let csv = match (arg(a, "csv"), a.get("fields")) {
-                (Some(c), _) => c.to_string(),
-                (None, Some(Value::Array(l))) => {
-                    l.iter()
-                        .filter_map(Value::as_str)
-                        .map(|f| {
-                            if f.contains([',', '"']) {
-                                format!("{:?}", f)
-                            } else {
-                                f.to_string()
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                        .join(",")
-                        + "\n"
-                }
-                (None, Some(Value::String(f))) => format!("{f}\n"),
-                _ => {
-                    return Err(fail(
-                        "bad_args",
-                        "a new 数据库 needs its columns: csv (with a header row) or fields",
-                    ));
-                }
-            };
-            self.pending.push(Pending::CreateTable {
-                top,
-                title,
-                folder,
-                csv,
-            });
-            return Ok(json!({ "path": path, "kind": "table", "new": true }));
-        }
-        let doc = if kind == "board" {
-            delu_doc::whiteboard::file_doc(delu_doc::whiteboard::Board::default(), &title)
-        } else {
+        let doc = {
             let mut doc = Document {
                 title: RichText::plain(&title),
                 ..Default::default()
@@ -2100,11 +2007,6 @@ impl Session {
                 continue;
             };
             l.extend(doc.asset_sources());
-            doc.for_each_block(|b| {
-                if let BlockKind::DataTable(t) = &b.kind {
-                    l.push(t.src.clone())
-                }
-            });
         }
         Ok(live)
     }
@@ -2113,25 +2015,17 @@ impl Session {
     fn check(&mut self) -> R<Value> {
         let mut issues = vec![];
         let mut live: std::collections::HashMap<String, Vec<String>> = Default::default();
-        let ids: Vec<(String, String, String, &'static str)> = self
+        let ids: Vec<(String, String, String)> = self
             .docs_list()
-            .map(|e| (e.id.clone(), e.top.clone(), self.label(e), kind_of(e)))
+            .map(|e| (e.id.clone(), e.top.clone(), self.label(e)))
             .collect();
-        for (id, top, rel, kind) in ids {
+        for (id, top, rel) in ids {
             let live = live.entry(top.clone()).or_default();
             match self.lib(&top)?.load(&id) {
                 Err(e) => issues
                     .push(json!({ "path": rel, "code": "parse", "message": format!("{e:#}") })),
                 Ok(doc) => {
                     live.extend(doc.asset_sources());
-                    doc.for_each_block(|b| {
-                        if let BlockKind::DataTable(t) = &b.kind {
-                            live.push(t.src.clone())
-                        }
-                    });
-                    if kind == "board" || kind == "table" {
-                        continue;
-                    }
                     for l in doc.doc_links() {
                         if !self.all.iter().any(|e| e.id == l.target) {
                             issues.push(json!({ "path": rel, "code": "broken_link", "message": format!("mentions a document that is not in the library: {}", line_text(&l.line)) }));
@@ -2162,10 +2056,7 @@ impl Session {
     }
 
     pub fn changed(&self) -> bool {
-        !self.assets.is_empty()
-            || !self.pending.is_empty()
-            || self.docs.iter().any(|d| d.dirty)
-            || self.tables.iter().any(|t| t.dirty())
+        !self.assets.is_empty() || !self.pending.is_empty() || self.docs.iter().any(|d| d.dirty)
     }
 
     /// Write what changed: documents first, then creations, folders, renames,
@@ -2187,7 +2078,6 @@ impl Session {
                 .hint("read it again and redo the edit"));
             }
         }
-        self.check_tables()?;
         if dry {
             for (from, to) in &self.assets {
                 report.push(json!({ "path": self.in_top(to), "action": "would copy picture", "source": from.display().to_string() }));
@@ -2195,7 +2085,6 @@ impl Session {
             for d in self.docs.iter().filter(|d| d.dirty) {
                 report.push(json!({ "path": d.path, "action": if d.id.is_some() { "would save" } else { "would create" }, "diff": diff(&d.orig, &d.doc, &self.top_dir(&d.top)) }));
             }
-            report.extend(self.describe_tables());
             for p in &self.pending {
                 if let Some(v) = self.describe(p) {
                     report.push(v);
@@ -2234,7 +2123,6 @@ impl Session {
                 json!({ "path": d.path, "action": "saved", "rev_before": before, "rev": d.rev }),
             );
         }
-        report.extend(self.save_tables()?);
         for p in std::mem::take(&mut self.pending) {
             match p {
                 Pending::Create {
@@ -2254,11 +2142,6 @@ impl Session {
                     let id = match (d.kind, &child_of) {
                         (_, Some(p)) => store.create_child(p, &d.doc),
                         ("md", _) => store.create_markdown_in(&d.doc, "", parent.as_deref()),
-                        ("board", _) => store.create_board_in(
-                            &d.title,
-                            delu_doc::whiteboard::board_of(&d.doc).unwrap_or(&Default::default()),
-                            parent.as_deref(),
-                        ),
                         _ => store.create_from_in(&d.doc, parent.as_deref()),
                     }
                     .map_err(|e| fail("io", format!("{e:#}")))?;
@@ -2276,23 +2159,6 @@ impl Session {
                     (d.id, d.rev, d.disk, d.dirty, d.orig) =
                         (Some(id), rev_of(&disk), disk, false, d.doc.clone());
                     report.push(json!({ "path": d.path, "action": "created", "rev": d.rev }));
-                }
-                Pending::CreateTable {
-                    top,
-                    title,
-                    folder,
-                    csv,
-                } => {
-                    let parent = self.folder_in(&top, folder.as_deref().unwrap_or(""))?;
-                    let mut base = delu_doc::table::Base::default();
-                    let t = delu_doc::table::csv::import(&mut base, &title, &csv);
-                    base.tables.push(t);
-                    let id = self
-                        .lib(&top)?
-                        .create_table_in(&title, &base, parent.as_deref())
-                        .map_err(|e| fail("io", format!("{e:#}")))?;
-                    self.refresh();
-                    report.push(json!({ "path": self.entry_by_id(&id).map(|e| self.label(e)).unwrap_or_default(), "action": "created" }));
                 }
                 Pending::Mkdir { top, name, folder } => {
                     let id = self.lib(&top)?.create_folder(&name, folder.as_deref())?;
@@ -2367,7 +2233,7 @@ impl Session {
                         .entry_by_id(&id)
                         .map(|e| self.label(e))
                         .unwrap_or_default();
-                    // on top of 置顶, as the app pins (`delu_doc::pins`)
+                    // on top of Pinned, as the app pins (`delu_doc::pins`)
                     let pin = on.then(|| {
                         Some(delu_doc::pins::top_key(&delu_doc::pins::sorted(
                             &self.entries,
@@ -2420,17 +2286,13 @@ impl Session {
                     }
                     report.push(r);
                 }
-                Pending::ImportGuides { top, chinese } => {
-                    let files: Vec<_> = delu_doc::guides::files(chinese)
-                        .into_iter()
-                        .map(|(n, b)| (n, std::borrow::Cow::Borrowed(b)))
-                        .collect();
+                Pending::ImportWelcome { top } => {
                     let id = self
                         .lib(&top)?
-                        .import_guides(&files, delu_doc::guides::folder_name(chinese))
+                        .import_welcome(delu_doc::welcome::FILES, delu_doc::welcome::FOLDER)
                         .map_err(|e| fail("io", format!("{e:#}")))?;
                     self.refresh();
-                    report.push(json!({ "path": self.entry_by_id(&id).map(|e| self.label(e)).unwrap_or_default(), "action": "imported the guide" }));
+                    report.push(json!({ "path": self.entry_by_id(&id).map(|e| self.label(e)).unwrap_or_default(), "action": "imported the welcome notes" }));
                 }
                 Pending::Purge { top, id, title } => {
                     self.lib(&top)?
@@ -2488,10 +2350,8 @@ impl Session {
                             );
                         }
                         VersionOp::Copy(name, title) => {
-                            // 另存副本: a 数据库's snapshot beside it; a document's at its top-level folder's top, as the app does.
-                            let made = if store.kind(&id) == DocKind::Table {
-                                store.copy_table_version(&id, &name, &title).map_err(io)?
-                            } else {
+                            // Save as copy: a document's, at its top-level folder's top, as the app does.
+                            let made = {
                                 let mut doc = store.version_document(&id, &name).map_err(io)?;
                                 doc.title = RichText::plain(&title);
                                 if store.is_markdown(&id) {
@@ -2568,17 +2428,6 @@ impl Session {
                     self.refresh();
                     report.push(json!({ "path": self.entry_by_id(&id).map(|e| self.label(e)).unwrap_or_default(), "action": if markdown { "converted to Markdown" } else { "converted to a Delu Pad document" }, "from": from }));
                 }
-                Pending::RestoreTable { id, version } => {
-                    self.lib_of(&id)?
-                        .restore_version(&id, &version)
-                        .map_err(|e| fail("io", format!("{e:#}")))?;
-                    let path = self
-                        .entry_by_id(&id)
-                        .map(|e| e.meta.rel.clone())
-                        .unwrap_or_default();
-                    report
-                        .push(json!({ "path": path, "action": "restored version", "to": version }));
-                }
             }
         }
         Ok(json!(report))
@@ -2605,11 +2454,6 @@ impl Session {
         };
         Some(match p {
             Pending::Create { .. } => return None,
-            Pending::CreateTable {
-                top, title, folder, ..
-            } => {
-                json!({ "path": self.full_path(top, &join(folder.as_deref().unwrap_or(""), title)), "action": "would create 数据库" })
-            }
             Pending::Mkdir { top, name, folder } => {
                 json!({ "path": self.full_path(top, &join(&self.folder_rel(folder.as_deref()), name)), "action": "would create folder" })
             }
@@ -2642,11 +2486,8 @@ impl Session {
             Pending::Import { top, path, folder } => {
                 json!({ "path": path.display().to_string(), "action": "would import", "to": self.full_path(top, folder.as_deref().unwrap_or("")) })
             }
-            Pending::ImportGuides { top, chinese } => {
-                json!({ "path": self.full_path(top, delu_doc::guides::folder_name(*chinese)), "action": "would import the guide" })
-            }
-            Pending::RestoreTable { id, version } => {
-                json!({ "path": rel(id), "action": "would restore version", "to": version })
+            Pending::ImportWelcome { top } => {
+                json!({ "path": self.full_path(top, delu_doc::welcome::FOLDER), "action": "would import the welcome notes" })
             }
             Pending::Purge { top, title, .. } => {
                 json!({ "path": self.full_path(top, title), "action": "would delete for good" })

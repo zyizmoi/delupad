@@ -20,7 +20,7 @@ fn tools() -> Value {
     json!([
         {
             "name": "delu",
-            "description": "Run one `delu` command on the Delu Pad library (list, read, search, create, edit; nothing outside the library) and get its output, e.g. [\"outline\", \"周报\"], [\"find\", \"budget\"], [\"insert\", \"周报\", \"--after\", \"#3~k7f2\", \"--md\", \"- [ ] item\"]. [\"help\"] lists commands; [\"skill\"] prints the full guide. An option value of \"-\" reads `stdin`.",
+            "description": "Run one `delu` command on the Delu Pad library (list, read, search, create, edit; nothing outside the library) and get its output, e.g. [\"outline\", \"Weekly\"], [\"find\", \"budget\"], [\"insert\", \"Weekly\", \"--after\", \"#3~k7f2\", \"--md\", \"- [ ] item\"]. [\"help\"] lists commands; [\"skill\"] prints the full guide. An option value of \"-\" reads `stdin`.",
             "inputSchema": { "type": "object", "properties": {
                 "args": { "type": "array", "items": { "type": "string" }, "description": "The command line after `delu`, one argument per item" },
                 "stdin": { "type": "string", "description": "Text for an option given as -, e.g. --md -" }

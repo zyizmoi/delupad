@@ -1,216 +1,216 @@
-# Delu Pad 设计系统
+# Delu Pad Design System
 
-状态：**2026-11-22 定稿**（用户定的）。先在数据表上落地，正在推到整个应用（进度见 [COMPONENTS.md](COMPONENTS.md)）。和代码对不上时以代码为准：token 在 `src/design/mod.rs`，组件在 `src/design/` 的各个文件，所有组件的查看面板在 `src/gallery/`。
+Status: **final as of 2026-11-22** (decided by the user). It landed on the data table first and is now being rolled out to the whole app (progress in [COMPONENTS.md](COMPONENTS.md)). When this file and the code disagree, the code wins: tokens are in `src/design/mod.rs`, components are in the files of `src/design/`, and the viewer panel for all components is in `src/gallery/`.
 
-## 一、一句话
+## 1. In one sentence
 
-**shadcn/ui 的 Nova 色彩 + Vega 空间，弹窗和卡片的边缘用 affectUI 的质感。**
+**shadcn/ui Nova colors plus Vega spacing, with affectUI's feel on the edges of popups and cards.**
 
-三条原则：
+Three principles:
 
-1. **空间感取 Vega，控件高度取设计稿。** 按钮 28、输入框 34，菜单项 32，弹窗内边距 16，表头 40，单元格内边距 8。不要 Maia 那样宽松（胶囊控件、圆角 18 的菜单、表头 48），也不要 affectUI 那样紧凑（28 的控件、13 号字）。
-2. **圆润度暂时保持 Vega 的档位。** 控件、菜单、弹窗 8，菜单项 6，卡片 14。长期想要更圆一些：做法是**给组件提档**（像 Maia 那样，菜单从 md 提到 xl），不是调大基准值 `R`。调 `R` 只是整体按比例缩放，风格的性格不变。
-3. **浮起来的东西和卡片，边缘只有一条利落的线。** shadcn 的做法是一圈 1px 边框再套一层阴影，两层叠在一起，边缘发虚。我们改用 affectUI 的做法：0.5px 的细环（用阴影画）加上离边缘较远的淡投影。控件（输入框、选择框、描边按钮）仍用 Vega 的 1px 实线，可点、可输入的边界要清楚。
+1. **Take the spacing from Vega, and the control heights from the design.** Button 28, input 34, menu item 32, popup padding 16, table header 40, cell padding 8. Do not go as loose as Maia (pill controls, menus with radius 18, header 48). Do not go as tight as affectUI (28 controls, 13px text).
+2. **Keep Vega's radius steps for now.** Controls, menus and popups use 8, menu items 6, cards 14. Over the long term we want it rounder. The way to do that is to **move components up a step** (as Maia does, menu from md to xl). Do not raise the base value `R`. Changing `R` only scales everything in proportion, and the character of the style stays the same.
+3. **Floating things and cards get one crisp line on the edge.** shadcn uses a 1px border plus a shadow on top. The two layers stack and the edge looks blurry. We use affectUI's way instead: a 0.5px hairline ring (drawn with a shadow) plus a soft drop shadow set away from the edge. Controls (input, select, outline button) keep Vega's solid 1px line. The edge of something you can click or type in must be clear.
 
-颜色取 Nova 的中性灰，不用 affectUI 的黑白透明度：affectUI 整体太淡。
+Colors come from Nova's neutral grays. We do not use affectUI's black-and-white opacities: affectUI as a whole is too faint.
 
-### 怎么来的
+### How we got here
 
-2026-11-21 起，先是 Nova 色彩加 Maia 空间。之后并排做了一套 affectUI 风格对比（见第六节）。2026-11-22 用户看完两套的对比：
+From 2026-11-21 we used Nova colors with Maia spacing. After that we built a side-by-side affectUI style for comparison (see section 6). On 2026-11-22 the user reviewed the two:
 
-- 整体更喜欢 shadcn，affectUI 太紧凑、太淡；
-- 但 affectUI 的弹窗质感更好，原因在边缘；
-- Maia 的圆角和留白太大，换成 Vega。
+- Overall they prefer shadcn. affectUI is too tight and too faint.
+- But affectUI's popups feel better, because of the edge.
+- Maia's radius and whitespace are too large. Use Vega instead.
 
-于是定成上面三条。
+That gave the three principles above.
 
-### 来源
+### Sources
 
-- shadcn/ui：`shadcn-ui/ui` @ `bfa64ff`，MIT。
-  - 色彩：`apps/v4/registry/themes.ts`（Neutral）、`apps/v4/registry/styles/style-nova.css`。
-  - 尺寸、圆角：`style-vega.css`，并在 ui.shadcn.com/create（Vega / Neutral / Radius Default）上实测核对过。
-- affectUI：[flohoeller/affectui](https://github.com/flohoeller/affectui) @ `e627e5b` 的 clean 风格（`components/*-clean.tsx`），MIT。只取了弹窗和卡片的阴影。
-- 两者都只搬数值和样式配方，不搬代码，登记在 THIRD_PARTY.md。组件是给 GPUI 写的，用到哪个组件再迁哪个。
-- 不参考 BoardUI（Pro 授权，不适合开源仓库）。GPUI Kit（longbridge/gpui-component，Apache-2.0）可作实现参考（在 GPUI 里怎么做菜单的键盘导航、焦点、对话框），不整段搬代码；真有改写过来的，登记在 THIRD_PARTY.md。
-- **2026-11-23 起，细节完全照 shadcn 还原**（维护者要求）。逐个组件、逐个属性的对照在 [SHADCN_AUDIT.md](SHADCN_AUDIT.md)；允许保留的偏差只有下面「和 shadcn 的偏差」一节列的三类。
+- shadcn/ui: `shadcn-ui/ui` @ `bfa64ff`, MIT.
+  - Colors: `apps/v4/registry/themes.ts` (Neutral), `apps/v4/registry/styles/style-nova.css`.
+  - Sizes and radius: `style-vega.css`, checked by measuring on ui.shadcn.com/create (Vega / Neutral / Radius Default).
+- affectUI: [flohoeller/affectui](https://github.com/flohoeller/affectui) @ `e627e5b`, the clean style (`components/*-clean.tsx`), MIT. We took only the shadows of popups and cards.
+- We copy only values and style recipes from both, not code. They are listed in THIRD_PARTY.md. Components are written for GPUI, and we port a component only when it is needed.
+- We do not use BoardUI as a reference (Pro license, not suitable for an open-source repo). GPUI Kit (longbridge/gpui-component, Apache-2.0) can serve as an implementation reference (how to do keyboard navigation, focus and dialogs for menus in GPUI). Do not copy whole blocks of code. If something is really adapted from it, list it in THIRD_PARTY.md.
+- **From 2026-11-23, details follow shadcn exactly** (maintainer's request). The only allowed deviations are the three kinds listed in "Deviations from shadcn" below.
 
-## 二、Token（`src/design/mod.rs`）
+## 2. Tokens (`src/design/mod.rs`)
 
-有四组：`color`、`chip`、`geo()`、`shadow`，外加一个基准圆角 `R`。
+There are four groups: `color`, `chip`, `geo()`, `shadow`, plus a base radius `R`.
 
-### 颜色 `color`
+### Colors `color`
 
-语义色沿用 shadcn 的名字，里面填的是 Delu Pad 的纸和墨（`design::color` 读 `delu_theme::Token`，色值见 design/design-notes.md 第 3 节），浅色、深色各一套，用 `theme::dark()` 选。换主题只是换这张表。
+Semantic colors keep shadcn's names, but the values are Delu Pad's paper and ink (`design::color` reads `delu_theme::Token`, values in section 3 of design/design-notes.md). There is one light set and one dark set, chosen with `theme::dark()`. Changing the theme only swaps this table.
 
-| token | 取自 | 浅色 | 深色 | 用在哪 |
+| token | taken from | light | dark | used for |
 |---|---|---|---|---|
-| `foreground` | `--ink` | #1c1712 | #eae7e2 | 正文、表头 |
-| `muted_foreground` | `--ink-3` | #66615a | #95928b | 说明、图标、行号、占位 |
-| `background` | `--paper` | #f9f6f1 | #15120f | 笔记的底 |
-| `popover` / `card` / `field` | `--raised` | #fdfcf8 | #1e1b17 | 菜单、弹窗、卡片、输入框 |
-| `primary` | `--ink` | #1c1712 | #eae7e2 | 主按钮、勾选的复选框、开着的开关 |
-| `secondary` / `muted` / `accent` | `--paper-3` | #e7e3da | #221f1a | 选中的行、列、格子；菜单项亮起；文字按钮悬停和在用 |
-| `border` | `--rule` | #dedad2 | #282520 | 表格线、分隔线 |
-| `input` | `--rule-3` | #8c877e | #6d6861 | 输入框、复选框、开关轨道的边（标识一个控件） |
-| `ring` / `focus_ring` | `--focus` | #1c1712 | #e2df50 | 焦点环（2px 实线，不透明） |
-| `overlay` | `--scrim` | 墨 28% | 黑褐 50% | 对话框下面的遮罩 |
-| `destructive` | — | #e7000b | #ff6467 | 删除（oklch(0.577 0.245 27.325) / oklch(0.704 0.191 22.216)） |
+| `foreground` | `--ink` | #1c1712 | #eae7e2 | body text, table header |
+| `muted_foreground` | `--ink-3` | #66615a | #95928b | captions, icons, line numbers, placeholders |
+| `background` | `--paper` | #f9f6f1 | #15120f | note background |
+| `popover` / `card` / `field` | `--raised` | #fdfcf8 | #1e1b17 | menus, popups, cards, inputs |
+| `primary` | `--ink` | #1c1712 | #eae7e2 | primary button, checked checkbox, switch that is on |
+| `secondary` / `muted` / `accent` | `--paper-3` | #e7e3da | #221f1a | selected row, column or cell; highlighted menu item; text button on hover and when active |
+| `border` | `--rule` | #dedad2 | #282520 | table lines, dividers |
+| `input` | `--rule-3` | #8c877e | #6d6861 | edge of inputs, checkboxes and switch tracks (marks a control) |
+| `ring` / `focus_ring` | `--focus` | #1c1712 | #e2df50 | focus ring (2px solid, opaque) |
+| `overlay` | `--scrim` | ink 28% | dark brown 50% | scrim under dialogs |
+| `destructive` | n/a | #e7000b | #ff6467 | delete (oklch(0.577 0.245 27.325) / oklch(0.704 0.191 22.216)) |
 
-选区用 `--sel`（`Token::Sel`，浅色 oklch(86% 0.022 85)，深色 oklch(35% 0.018 80)），任何地方都不用梨黄：梨黄表示「已经高亮过」。链接是橄榄色 oklch(42% 0.11 108)（`delu_theme::link()`，深色用 `--hl`）。梨黄只给标志、Check me、提示块的图标和作者自己的高亮，界面状态（悬停、选中、勾选、重命名框的边）一律用上面这些中性色；`theme::craft::B*` 这条旧的蓝色阶现在是墨色阶（B500 是 `--ink`）。
+Selection uses `--sel` (`Token::Sel`, light oklch(86% 0.022 85), dark oklch(35% 0.018 80)). Pear yellow is not used for it anywhere: pear yellow means "already highlighted". Links are olive oklch(42% 0.11 108) (`delu_theme::link()`, dark uses `--hl`). Pear yellow is only for the logo, Check me, the icons of callout blocks and the author's own highlights. UI states (hover, selected, checked, the border of the rename box) always use the neutral colors above. The old blue scale `theme::craft::B*` is now an ink scale (B500 is `--ink`).
 
-和 shadcn 不同的地方只有允许的那几类，见下面「和 shadcn 的偏差」。
+The only differences from shadcn are the allowed kinds, listed below in "Deviations from shadcn".
 
-### 和 shadcn 的偏差
+### Deviations from shadcn
 
-只有这三类，其余一律照 shadcn（逐项见 [SHADCN_AUDIT.md](SHADCN_AUDIT.md)）。
+Only these three kinds. Everything else follows shadcn.
 
-**A. 边缘。** 弹层、卡片、对话框的边是 1px 的 `--rule-2` 环（`shadow::ring`）加设计稿的阴影（见「阴影：层级」），代替 shadcn 的 `ring-1 ring-foreground/10` 加 `shadow-*`。控件（输入框、描边按钮、复选框）是 1px 实线。
+**A. Edges.** The edge of popovers, cards and dialogs is a 1px `--rule-2` ring (`shadow::ring`) plus the design's shadow (see "Shadows: levels"). This replaces shadcn's `ring-1 ring-foreground/10` plus `shadow-*`. Controls (input, outline button, checkbox) use a solid 1px line.
 
-**B. 圆角。** 照设计稿的档位 4 / 6 / 10 / 14 / 22（见「圆角」），不再由 shadcn 的 R 推。macOS 上的圆角画成连续圆角（GPUI 补丁 0047，只改了 Metal 着色器），Windows 和 wgpu 仍是普通圆弧。
+**B. Radius.** We use the design's steps 4 / 6 / 10 / 14 / 22 (see "Radius"), no longer derived from shadcn's R. On macOS the corners are drawn as continuous corners (GPUI patch 0047, which only changes the Metal shader). Windows and wgpu still draw plain arcs.
 
-**C. GPUI 限制逼出来的。**
+**C. Forced by GPUI limits.**
 
-- **浅色输入框铺纸色之上的 `--raised` 底。** GPUI 会把阴影画在元素底下，透明底会透出阴影。设计稿里输入框和按钮本来就没有阴影（`xs()` 是空的）。
-- **块手柄 26 高、42 / 28 宽。** 我们合成一个按钮，中间不画接缝（维护者 2026-11-24：它是一个控件）。编辑器按固定尺寸摆手柄，尺寸不动。
-- **菜单快捷键的字距**（`tracking-widest`）：GPUI 没有 letter-spacing，把字符拆开、每个后面空 0.1em 来模拟。
-- **对话框遮罩的模糊**（`backdrop-blur-xs`）：GPUI 画不了背景模糊，设计稿本来也没有模糊，只有 `--scrim` 的平色。
-- **提示气泡不自动换行**（`max-w-xs`）：气泡按行量宽来定位，调用方用 `\n` 分行。
-- **焦点环画成空心的一圈**：设计稿是 `outline: 2px solid var(--focus); outline-offset: 2px`。GPUI 没有 outline，所以画成叠在控件上的一个空心圆角框（`focus::ring`，宽 2、离盒子 2、不透明）。输入框输入中是 `--focus` 的边加 2px 的环。什么时候显示照 Radix 的 `:focus-visible`，见 [FOCUS.md](FOCUS.md)。
-- **只有图标的 xs 按钮，图标 16。** shadcn 的 icon-xs 是 `size-3`（12）。侧栏行上的 …、新建、关闭 × 这些地方原来都是 15–16，缩到 12 又小又细（维护者 2026-11-24）。带文字的 xs 仍是 12。
+- **A light input gets a `--raised` fill on top of the paper color.** GPUI draws shadows under the element, so a transparent fill would show the shadow through. In the design, inputs and buttons have no shadow anyway (`xs()` is empty).
+- **The block handle is 26 high, 42 / 28 wide.** We compose one button with no seam drawn in the middle (maintainer, 2026-11-24: it is one control). The editor places the handle at a fixed size, and the size does not change.
+- **Letter spacing of menu shortcuts** (`tracking-widest`): GPUI has no letter-spacing, so we split the characters and put a 0.1em gap after each to imitate it.
+- **Blur of the dialog scrim** (`backdrop-blur-xs`): GPUI cannot draw background blur. The design has no blur either, only the flat `--scrim` color.
+- **Tooltips do not wrap automatically** (`max-w-xs`): the tooltip is positioned by measuring the line width, and the caller breaks lines with `\n`.
+- **The focus ring is drawn as a hollow ring.** The design is `outline: 2px solid var(--focus); outline-offset: 2px`. GPUI has no outline, so we draw a hollow rounded box over the control (`focus::ring`, width 2, 2 away from the box, opaque). While typing, an input gets a `--focus` border plus the 2px ring. When it shows follows Radix's `:focus-visible`.
+- **Icon-only xs buttons use a 16 icon.** shadcn's icon-xs is `size-3` (12). The ..., New and close × buttons on sidebar rows were all 15-16 before, and 12 looks small and thin (maintainer, 2026-11-24). An xs button with text is still 12.
 
-### 选项颜色 `chip`
+### Option colors `chip`
 
-单选和多选的选项颜色，shadcn 没有，是我们自己定的：
+Colors for single-select and multi-select options. shadcn has none, so we defined our own:
 
-- 浅色：Tailwind 的 200 作底、800 作字。
-- 深色：950 的 60% 作底、400 或 500 作字。
-- 九种加灰：蓝、绿、黄、橙、红、粉、紫、青、天蓝（`chip::ALL`），外加灰（`chip::neutral()`：`secondary` 底、`muted-foreground` 字）。
-- 旧文件里第 11–20 号颜色仍是飞书的深色一行。
+- Light: Tailwind 200 for the fill, 800 for the text.
+- Dark: 950 at 60% for the fill, 400 or 500 for the text.
+- Nine colors plus gray: blue, green, yellow, orange, red, pink, purple, cyan, sky (`chip::ALL`), plus gray (`chip::neutral()`: `secondary` fill, `muted-foreground` text).
+- Colors 11-20 in old files are still the dark row from Feishu.
 
-### 圆角
+### Radius
 
-所有圆角取设计稿的一把尺（design/design-notes.md 第 4 节，`design::radius`）：
+All radii come from one ruler in the design (section 4 of design/design-notes.md, `design::radius`):
 
-| 档位 | 值 | 用在哪 |
+| step | value | used for |
 |---|---|---|
-| `XS` | 4 | 键帽、复选框、锚点 |
-| `SM` | 6 | 按钮、输入框、选择框、多行输入框、菜单项、工具栏按钮、提示气泡 |
-| `MD` | 10 | 菜单、分段控件的外框、提示块、打开的笔记；`design::R` 等于它 |
-| `LG` | 14 | 对话框、卡片（页面里的表格外框）、Toast、命令面板 |
-| `XL` | 22 | 手机底部面板的上角 |
-| 胶囊 | `radius::PILL` | 选项标签、开关 |
+| `XS` | 4 | keycaps, checkboxes, anchors |
+| `SM` | 6 | buttons, inputs, selects, textareas, menu items, toolbar buttons, tooltips |
+| `MD` | 10 | menus, outer frame of a segmented control, callout blocks, an open note; `design::R` equals it |
+| `LG` | 14 | dialogs, cards (the outer frame of a table in a page), Toast, command palette |
+| `XL` | 22 | top corners of the phone bottom sheet |
+| pill | `radius::PILL` | option tags, switch |
 
-- **改圆角：改 `design::G` 表里的档位，不要写数字。**
-- **连续圆角（macOS）。** 补丁 0047 把每个圆角画成 Apple 式的连续圆角：半径 r 的角从离角 1.528 r 处开始，是一段超椭圆，在对角线上和半径 r 的圆弧相交；放不下时（胶囊）退回圆弧。Windows（DirectX）和 Linux / 网页（wgpu）的着色器没改，同样的半径画成圆弧。
+- **To change a radius, change the step in the `design::G` table. Do not write numbers.**
+- **Continuous corners (macOS).** Patch 0047 draws every corner as an Apple-style continuous corner. A corner of radius r starts 1.528 r away from the corner. It is a superellipse that meets the radius-r arc on the diagonal. When it does not fit (a pill), it falls back to an arc. The shaders for Windows (DirectX) and Linux / web (wgpu) are unchanged, so the same radius is drawn as an arc.
 
-### 尺寸 `geo()`
+### Sizes `geo()`
 
-所有尺寸都从 `geo()` 取，不在组件里现写。
+Take every size from `geo()`. Do not write sizes inline in components.
 
-| | 值 |
+| | value |
 |---|---|
-| 字号 | 14（`text-sm`，行高 20）；小字 12（`text-xs`，行高 16） |
-| 按钮 | 默认 28、Sm 28、工具栏 28、Lg 34（和输入框并排用）、Xs 24（12 号字、12 的图标）；左右 10（Xs 8），图标那一侧 8（Sm、Xs 6） |
-| 输入框、选择框 | 高 34，左右 10；面板里的小号高 28 |
-| 多行输入框 | 内边距 10 |
-| 菜单 | 内边距 4；菜单项高 32、左右 8、图标和文字间距 8；分隔线通栏 |
-| 弹窗 | 内边距 16，字段之间 16，筛选和排序的行之间 8，标签在控件上方 8 |
-| 选项标签 | 高 20，左右 8 |
-| 复选框、开关 | 16；开关 30×18，圆点 14、离边 2，滑动 160ms（`--ease-out`），无阴影 |
-| 分段控件 | 高 36，内边距 3；每段高 29、左右 8、圆角 6 |
-| 对话框 | 默认宽 448（AlertDialog 512），内边距 24，关闭 × 32、距上右 16 |
-| Toast | 宽 356，内边距 16，间距 6，13 号字，圆角 18；结构照 Sonner：类型图标 + 标题 + 可选描述（第二行，`muted-foreground`）+ 可选操作按钮（Xs 的 primary）+ 可选关闭按钮（左上角 20 的圆）；标题和描述各自自动换行，最多 3 行，多出的加省略号。显示 4 秒，带操作的 6 秒（留出够到按钮的时间），最后 0.12 秒（`--dur-short` 的 75%，`--ease-in`）淡出。每个窗口一个堆叠：新的在最前，最多显示 3 条，后面两条从前一条下面各露出 10、每级窄 9；指针移到堆叠上时展开成一列（间距 14）并暂停所有计时，移开后各自接着走。焦点在提示上时（点过它），Esc 关掉最前面一条，提示都关完后焦点还给原来的地方；焦点在别处时 Esc 照旧给编辑器、菜单、对话框（Radix Toast、Sonner 一样）。同样内容的提示再出现时不叠新的，而是把原来那条移到最前、重新计时 |
-| 提示气泡 | 离触发器 10，立即出现（`delayDuration = 0`） |
-| 表格 | 表头 40，单元格左右 8，行高 36（低）或 44（中等），添加记录 36，统计栏 40，分组标题 36 |
+| font size | 14 (`text-sm`, line height 20); small text 12 (`text-xs`, line height 16) |
+| button | default 28, Sm 28, toolbar 28, Lg 34 (used next to inputs), Xs 24 (12px text, 12 icon); left and right 10 (Xs 8), 8 on the icon side (Sm, Xs 6) |
+| input, select | height 34, left and right 10; the small size in panels is 28 high |
+| textarea | padding 10 |
+| menu | padding 4; menu item height 32, left and right 8, gap between icon and text 8; dividers run full width |
+| popup | padding 16, 16 between fields, 8 between filter and sort rows, label 8 above the control |
+| option tag | height 20, left and right 8 |
+| checkbox, switch | 16; switch 30×18, knob 14, 2 from the edge, slide 160ms (`--ease-out`), no shadow |
+| segmented control | height 36, padding 3; each segment 29 high, left and right 8, radius 6 |
+| dialog | default width 448 (AlertDialog 512), padding 24, close × 32, 16 from top and right |
+| Toast | width 356, padding 16, gap 6, 13px text, radius 18. Structure follows Sonner: type icon + title + optional description (second line, `muted-foreground`) + optional action button (Xs primary) + optional close button (a 20 circle at the top left). Title and description wrap on their own, up to 3 lines, and extra text gets an ellipsis. Shown for 4 seconds, 6 seconds when it has an action (to leave time to reach the button), and fades out over the last 0.12 seconds (75% of `--dur-short`, `--ease-in`). Each window has one stack: the newest is in front, at most 3 are shown, and the two behind peek out 10 each from under the one in front, each level 9 narrower. When the pointer is over the stack it expands into one column (gap 14) and pauses all timers, and each timer resumes when the pointer leaves. When focus is on a toast (after clicking it), Esc closes the front one, and when all toasts are closed focus goes back to where it was. When focus is elsewhere, Esc goes to the editor, menu or dialog as before (same as Radix Toast and Sonner). When a toast with the same content appears again, it does not stack a new one. The existing one moves to the front and its timer restarts |
+| tooltip | 10 from the trigger, appears immediately (`delayDuration = 0`) |
+| table | header 40, cell left and right 8, row height 36 (low) or 44 (medium), add record 36, summary bar 40, group title 36 |
 
-### 阴影 `shadow`：两档
+### Shadows `shadow`: two levels
 
-设计稿只有两档阴影（design/design-notes.md 第 4 节），其余的东西都不投影。所有阴影都在 `design::shadow`；深色用设计稿给的深色值，不再另乘系数。
+The design has only two shadow levels (section 4 of design/design-notes.md). Nothing else casts a shadow. All shadows are in `design::shadow`. Dark uses the dark values from the design, with no extra factor.
 
-| token | 构成 | 用在哪 |
+| token | composition | used for |
 |---|---|---|
-| `note()`（`--shadow-note`） | 0 1 2 墨 7%；深色 0 1 2 黑 40% | 打开的笔记卡（读者的和作者自己的）、分段控件选中的一段、静止的不透明贴面（文件卡片、行内按钮、应用图标）、文件夹页的文档卡片（`sheet()`、`rest()`、`sm()` 都是它） |
-| `pop()`（`--shadow-pop`） | 0 16 40 −16 墨 34%；深色 0 16 40 −16 黑 70% | 一切临时浮层：命令面板、菜单、弹出面板、对话框、手机的面板、Toast、被拖的块和卡片（`popover()`、`toast()`、`dialog()` 都是 `pop()` 加 1px `--rule-2` 的边） |
-| `frame()` | 1px `--rule-2` 环 + `note()` | 卡片：页面里的表格外框、组件库里的卡片 |
-| `xs()`、`plane()` | 空 | 输入框、描边按钮、笔记平面压在侧栏上的边缘：设计稿里没有阴影 |
-| `sticky()` | 向右的 1 0 3 / 1 0 2 −1 | 数据表冻结列的右边缘（功能，不是层级） |
-| `ring(c, w)` | 宽 `w` 的环 | 弹窗里嵌的列表（0.5px `border`）、输入框输入中的环 |
+| `note()` (`--shadow-note`) | 0 1 2 ink 7%; dark 0 1 2 black 40% | open note card (reader's and the author's own), the selected segment of a segmented control, opaque surfaces at rest (file cards, inline buttons, app icon), document cards on the folder page (`sheet()`, `rest()`, `sm()` are all this) |
+| `pop()` (`--shadow-pop`) | 0 16 40 −16 ink 34%; dark 0 16 40 −16 black 70% | every temporary layer: command palette, menus, popover panels, dialogs, phone sheets, Toast, dragged blocks and cards (`popover()`, `toast()`, `dialog()` are `pop()` plus a 1px `--rule-2` edge) |
+| `frame()` | 1px `--rule-2` ring + `note()` | cards: the outer frame of a table in a page, cards in the component library |
+| `xs()`, `plane()` | empty | inputs, outline buttons, the edge of the note plane pressed against the sidebar: no shadow in the design |
+| `sticky()` | 1 0 3 / 1 0 2 −1 to the right | right edge of the frozen column in the data table (a function, not a level) |
+| `ring(c, w)` | ring of width `w` | lists embedded in a popup (0.5px `border`), the ring of an input while typing |
 
-- 怎么选：静止在页面上的东西最多用 `note()`；点开才有、拖动中、几秒的提示用 `pop()`。
-- 文件夹页里文件夹卡片的阴影（`folder_card.rs` 里 `paint_drop_shadows` 画的）是插图的一部分，不在这里。
-- **GPUI 的限制：** 阴影画在元素底下，整块都会被盖住。所以用阴影画边缘的元素，自己必须有不透明的底色（卡片要 `bg(Theme::bg_body())`）。半透明的东西（比如颜色块）只能用 1px 边框。
+- How to choose: something resting on the page uses at most `note()`. Something that appears on click, is being dragged, or lasts a few seconds (a toast) uses `pop()`.
+- The shadow of folder cards on the folder page (drawn by `paint_drop_shadows` in `folder_card.rs`) is part of the illustration and is not covered here.
+- **GPUI limit:** the shadow is drawn under the element, and the whole block gets covered. So an element that draws its edge with a shadow must have its own opaque fill (a card needs `bg(Theme::bg_body())`). Semi-transparent things (such as a color swatch) can only use a 1px border.
 
-### 字重
+### Font weights
 
-字体是静态实例，Latin 子集，内嵌在程序里（`src/delu_fonts.rs`，`assets/fonts/delu/`）：Bricolage Grotesque 400 / 500 / 550 / 600 / 650 / 700 / 750 / 800，Newsreader 370 / 400 / 400 斜体 / 600，Geist Mono 400 / 500。设计稿的 CSS 用到 550、600、700、800 和深色正文的 370，每多一个实例约 69 KB（共加了 5 个，约 350 KB，网页的 wasm 压缩后约 250 KB）。深色下正文用 370（`theme::prose_weight()`），其余请求哪个字重就取哪个实例，没有的取最近的。
+Fonts are static instances, Latin subset, embedded in the program (`src/delu_fonts.rs`, `assets/fonts/delu/`): Bricolage Grotesque 400 / 500 / 550 / 600 / 650 / 700 / 750 / 800, Newsreader 370 / 400 / 400 italic / 600, Geist Mono 400 / 500. The design's CSS uses 550, 600, 700, 800 and 370 for dark body text. Each extra instance costs about 69 KB (5 were added, about 350 KB, about 250 KB after compression in the web wasm). In dark mode body text uses 370 (`theme::prose_weight()`). For any other requested weight we take that instance, or the nearest one if it does not exist.
 
-## 三、组件
+## 3. Components
 
-组件库在 `src/design/`，清单、用法约定和替换进度见 [COMPONENTS.md](COMPONENTS.md)。下表是数据表 `src/table/style.rs` 里的名字（现在都转发到组件库）和它们的要点。
+The component library is in `src/design/`. The list, usage rules and replacement progress are in [COMPONENTS.md](COMPONENTS.md). The table below gives the names the data table's `src/table/style.rs` forwarded (the data table is removed; the gallery's `gallery/style.rs` keeps the ones its pages use) and their key points.
 
-| 组件 | 对应 shadcn | 要点 |
+| component | shadcn equivalent | key points |
 |---|---|---|
-| `primary_btn` | Button default | `primary` 底，悬停 `primary/80`，28 高、圆角 6 |
-| `plain_btn` | Button outline | `border` 细边加 `xs`；深色 `input` 边、`input/30` 底 |
-| `ghost_btn` / `icon_btn` / `tool_btn` | Button ghost | 无底，悬停和在用 `muted`（深色悬停 `muted/50`；深色弹层上提一档）；工具栏 28 高 |
-| `danger_btn` | Button destructive | `destructive` 的浅底和字 |
-| `field_box` / `input_box` | Input | `input` 细边，34 / 28 高，圆角 6；输入中是 `--focus` 边加 2px 的环 |
-| `area_box` | Textarea | 圆角 6，内边距 10 |
-| `select_trigger` / `select_box` / `pick_box` | SelectTrigger | 输入框的外观，展开时和输入中一样 |
-| `field_label` | Label | 14，`foreground`，在控件上方 8 |
-| `checkbox` | Checkbox | 16，圆角 4，勾上是 `primary` |
-| `switch` | Switch | 32×18，开 `primary`、关 `input` |
-| `segmented` / `seg_track` / `segment` | Tabs | `muted` 底，36 高、圆角 10、内边距 3；选中的一段 `--raised` 底加 `note()` 阴影（深色 `input/30` 加 `input` 边）、圆角 6 |
-| `swatch` | — | 颜色块；选中时 2pt 的环，用边框画（半透明） |
-| `design::Slider` | Slider | 轨道 6pt `muted`、已选段 `primary`；滑块 16pt `background` 底、`primary` 边、`note()` 阴影，悬停 4pt 半透明 `ring` 光晕 |
-| `tag` / `link_chip` / `person` | Badge | 高 20，胶囊，12 号字 |
-| `popover` | DropdownMenuContent / PopoverContent | `popover` 底，圆角 8，`shadow::popover()`，无描边 |
-| `menu_row` / `menu_item` / `list_row` / `menu_title` / `menu_rule` | DropdownMenuItem / Label / Separator | 32 高、圆角 6；亮的行 `accent` 底、`accent-foreground` 字；不可用整行 50%；分隔线 `border`，0.5pt，左右各收进 12（和行里的图标、文字对齐；维护者 2026-11-24 定的） |
-| 编辑器的浮动工具条、块手柄 | Toggle、ButtonGroup、Popover 拼成（`design::toolbar`） | 工具条 popover 底、内边距 4、工具 32 高、间距 4；按下 / 展开 `muted`，不加阴影；块手柄是一个 outline xs 按钮，类型图标和 ⋮⋮ 之间不画线 |
-| `inset_list` | — | 弹窗里嵌的列表：菜单的外观、0.5px 环，不浮起 |
-| `panel_title` / `close_btn` / `kbd` / `chip_x` | — | 面板标题、关闭按钮、快捷键、选项上的 × |
+| `primary_btn` | Button default | `primary` fill, `primary/80` on hover, 28 high, radius 6 |
+| `plain_btn` | Button outline | `border` hairline plus `xs`; dark: `input` edge, `input/30` fill |
+| `ghost_btn` / `icon_btn` / `tool_btn` | Button ghost | no fill, `muted` on hover and when active (dark hover `muted/50`; one step up on dark popovers); toolbar 28 high |
+| `danger_btn` | Button destructive | light fill and text in `destructive` |
+| `field_box` / `input_box` | Input | `input` hairline, 34 / 28 high, radius 6; while typing, a `--focus` edge plus a 2px ring |
+| `area_box` | Textarea | radius 6, padding 10 |
+| `select_trigger` / `select_box` / `pick_box` | SelectTrigger | looks like an input; when open it looks like an input while typing |
+| `field_label` | Label | 14, `foreground`, 8 above the control |
+| `checkbox` | Checkbox | 16, radius 4, checked is `primary` |
+| `switch` | Switch | 32×18, on is `primary`, off is `input` |
+| `segmented` / `seg_track` / `segment` | Tabs | `muted` fill, 36 high, radius 10, padding 3; the selected segment has a `--raised` fill plus a `note()` shadow (dark: `input/30` plus an `input` edge), radius 6 |
+| `swatch` | n/a | color swatch; when selected, a 2pt ring drawn with a border (semi-transparent) |
+| `design::Slider` | Slider | track 6pt `muted`, selected part `primary`; thumb 16pt `background` fill, `primary` edge, `note()` shadow, on hover a 4pt semi-transparent `ring` halo |
+| `tag` / `link_chip` / `person` | Badge | 20 high, pill, 12px text |
+| `popover` | DropdownMenuContent / PopoverContent | `popover` fill, radius 8, `shadow::popover()`, no stroke |
+| `menu_row` / `menu_item` / `list_row` / `menu_title` / `menu_rule` | DropdownMenuItem / Label / Separator | 32 high, radius 6; the highlighted row has an `accent` fill and `accent-foreground` text; a disabled row is 50% for the whole row; divider is `border`, 0.5pt, pulled in 12 on each side (aligned with the icons and text in the row; decided by the maintainer 2026-11-24) |
+| the editor's floating toolbar, block handle | built from Toggle, ButtonGroup and Popover (`design::toolbar`) | toolbar has a popover fill, padding 4, tools 32 high, gap 4; pressed / expanded is `muted`, no shadow; the block handle is one outline xs button with no line between the type icon and ⋮⋮ |
+| `inset_list` | n/a | list embedded in a popup: looks like a menu, 0.5px ring, does not float |
+| `panel_title` / `close_btn` / `kbd` / `chip_x` | n/a | panel title, close button, shortcut key, × on an option |
 
-数据表网格本身（shadcn 只有静态表格）：
+The data table grid itself (shadcn has only static tables):
 
-- 表头不铺底色，字用 `foreground`。
-- 选中的格子和行用 `muted`。
-- 选区外面一圈 2pt 的 `ring` 框；选区里的当前格子不铺底，描 1pt 细框（和 Excel 一样）。
-- 嵌在页面里时，整张表是一张卡片：圆角 14，`shadow::frame()`，没有边框。
+- The header has no fill, and its text uses `foreground`.
+- Selected cells and rows use `muted`.
+- The selection has a 2pt `ring` frame around the outside. The current cell inside the selection has no fill and gets a 1pt thin outline (like Excel).
+- When embedded in a page, the whole table is one card: radius 14, `shadow::frame()`, no border.
 
-## 四、怎么用、怎么扩
+## 4. How to use and extend
 
-- 界面只用 `src/design/` 的组件和 token（数据表里也可以用 `style.rs` 的转发名）。不写十六进制颜色，不现场写圆角、边框和阴影。
-- **指针：** 按钮、菜单项、行、开关这些可点的控件用普通箭头（`cursor_default()`，和 macOS 原生控件、shadcn 一样），手型只给链接：正文里的链接、@文档和脚注（#538）。画板沿用 Excalidraw 的指针。
-- **缺一个组件：**
-  1. 先在 shadcn 源码里找对应组件，颜色看 `style-nova.css`，尺寸和圆角看 `style-vega.css`。
-  2. 浮层和卡片的边缘用 `shadow::popover()` / `shadow::frame()`，不照抄 shadcn 的 `ring-1` 加 `shadow-md`。
-  3. 写成 `src/design/` 里的一个组件（`RenderOnce` 结构体），加进组件库面板（`src/gallery/pages.rs`，至少一个能操作的实例），登记到 COMPONENTS.md。
-- **缺一个 token：** 从 shadcn 的主题和比例尺里取，加进 `src/design/mod.rs`。新圆角写成 `R ± n` 的形式。
-- **组件库面板：** `scripts/components.sh` 编译并单独打开（就是 `delu-pad --components`，UI 脚本里用 `DELU_COMPONENTS=1`），不开主窗口、不碰文档库。左边是组件目录，右边是当前组件：先是能操作的实例（能点、能切换、能打字、菜单能开能选、弹窗能开关），再是悬停态、展开态、不可用等静态对照。顶部切换浅色、深色、浅深对照。改了 token 或组件，先在这里看一遍浅色和深色。
+- The UI uses only components and tokens from `src/design/`. Do not write hex colors. Do not write radius, border and shadow inline.
+- **Pointer:** clickable controls such as buttons, menu items, rows and switches use the normal arrow (`cursor_default()`, like native macOS controls and shadcn). The hand is only for links: links in body text, @documents and footnotes (#538). The drawing board keeps Excalidraw's pointers.
+- **A component is missing:**
+  1. First find the matching component in the shadcn source. Look at `style-nova.css` for colors, and `style-vega.css` for sizes and radius.
+  2. Use `shadow::popover()` / `shadow::frame()` for the edge of layers and cards. Do not copy shadcn's `ring-1` plus `shadow-md`.
+  3. Write it as one component in `src/design/` (a `RenderOnce` struct), add it to the component library panel (`src/gallery/pages.rs`, at least one interactive instance), and list it in COMPONENTS.md.
+- **A token is missing:** take it from shadcn's theme and scales, and add it to `src/design/mod.rs`. Write a new radius in the form `R ± n`.
+- **Component library panel:** `scripts/components.sh` builds and opens it on its own (it is `delu-pad --components`, or `DELU_COMPONENTS=1` in UI scripts). It does not open the main window and does not touch the document library. On the left is the component list, on the right the current component: first interactive instances (clickable, switchable, typeable, menus that open and select, popups that open and close), then static comparisons of the hover state, expanded state, disabled state and so on. The top switches between light, dark and a light / dark comparison. After changing a token or component, check it here in light and dark first.
 
-## 五、接下来
+## 5. Next
 
-1. ~~把 `style.rs` 里的函数整理成正式组件，移到 `src/design/`~~（2026-11-22 完成）。
-2. 应用里其他部分按模块迁移：应用外壳的菜单已换完，剩下的顺序见 COMPONENTS.md。
-3. ~~字体：评估打包一款有中等字重的界面字体，补上 shadcn 的 500 字重~~（不用打包：补丁 0090 以后系统字体的 500 就是 Medium；组件是否改用 500 另定）。
-4. 圆角提档：等整体迁移完，再按第二节的做法试更圆的一版。
+1. ~~Turn the functions in `style.rs` into proper components and move them to `src/design/`~~ (done 2026-11-22).
+2. Migrate the rest of the app module by module: the menus of the app shell are done, and the order of the rest is in COMPONENTS.md.
+3. ~~Fonts: evaluate bundling a UI font with a medium weight, to supply shadcn's 500 weight~~ (no need to bundle: since patch 0090 the system font's 500 is Medium; whether components switch to 500 is decided separately).
+4. Radius step-up: when the overall migration is done, try a rounder version using the method in section 2.
 
-## 六、对比用的 affectUI 风格（代码已删除）
+## 6. The affectUI style used for comparison (code deleted)
 
-定稿前代码里并排做过一整套 affectUI 风格（`design::Look::Affect`、`DELU_LOOK=affect`），用来逐个组件对比。2026-11-22 建组件库时删掉了：token 和组件不再按风格分支，组件陈列（现在的组件库面板）改成浅色、深色对照。两套当时的对比留在下表。
+Before the design was final, we built a whole affectUI style side by side in the code (`design::Look::Affect`, `DELU_LOOK=affect`), to compare component by component. It was deleted on 2026-11-22 when the component library was built: tokens and components no longer branch by style, and the component display (now the component library panel) became a light / dark comparison. The comparison of the two at that time is kept in the table below.
 
-| | 定稿（shadcn） | affectUI（Clean） |
+| | final (shadcn) | affectUI (Clean) |
 |---|---|---|
-| 正文 | 14 | 13 |
-| 按钮 | 高 36，圆角 8 | 高 28，圆角 6 |
-| 输入框 | 36 / 32，圆角 8 | 32（表单）/ 28（面板），圆角 8 / 6 |
-| 控件边缘 | 1px 实线 `input` 加 shadow-xs | 0.5px 环（黑 8%）加很淡的投影 |
-| 弹窗、卡片边缘 | 同右（从 affectUI 取来的） | 0.5px 环加投影 |
-| 颜色 | 中性灰阶的实色 | 黑白加透明度：字 88% / 61% / 45% / 30%，底 3–6% |
-| 菜单 | 圆角 8，行高 32、圆角 6 | 圆角 12，行高 32、圆角 8，分隔线两端缩进 6 |
-| 弹窗 | 内边距 16，间距 16 | 内边距 14，间距 12 |
-| 选项标签 | Tailwind 200 底 / 800 字，胶囊 | 色相 12% 底 / 深一档的字，圆角 5 |
-| 焦点、选区 | 灰色 `ring` | 蓝色（`rgba(0,96,226,.7)`） |
-| 表格 | 表头 40，行高 36 / 44 | 表头 32，行高 32 / 40 |
+| body text | 14 | 13 |
+| button | height 36, radius 8 | height 28, radius 6 |
+| input | 36 / 32, radius 8 | 32 (form) / 28 (panel), radius 8 / 6 |
+| control edge | solid 1px `input` plus shadow-xs | 0.5px ring (black 8%) plus a very light drop shadow |
+| popup and card edge | same as the right column (taken from affectUI) | 0.5px ring plus drop shadow |
+| color | solid neutral gray scale | black and white with opacity: text 88% / 61% / 45% / 30%, fill 3-6% |
+| menu | radius 8, row height 32, radius 6 | radius 12, row height 32, radius 8, divider ends inset 6 |
+| popup | padding 16, gap 16 | padding 14, gap 12 |
+| option tag | Tailwind 200 fill / 800 text, pill | hue at 12% fill / text one step darker, radius 5 |
+| focus, selection | gray `ring` | blue (`rgba(0,96,226,.7)`) |
+| table | header 40, row height 36 / 44 | header 32, row height 32 / 40 |
 
-深色模式下 affectUI 的浮层是 #1b1b1e，和我们的页面一个颜色，所以升到 #232326。
+In dark mode affectUI's layer is #1b1b1e, which is the same color as our page, so we raised it to #232326.

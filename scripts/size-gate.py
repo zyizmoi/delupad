@@ -13,7 +13,6 @@ import argparse
 import gzip
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -50,13 +49,8 @@ def compressed(path, tool):
 
 def first_load(root):
     """What index.html fetches at start: the script, the wasm, the library, the tab icon (its first
-    icon link), the web manifest and the preloaded fonts."""
+    icon link) and the web manifest."""
     files = ["delu_pad.js", "delu_pad_bg.wasm", "libraries/delu.qmdb", "icons/favicon.svg", "manifest.webmanifest"]
-    index = open(os.path.join(root, "index.html"), encoding="utf-8").read()
-    m = re.search(r"for \(const f of \[([^\]]*)\]\) preload\(`fonts/\$\{f\}\.ttf`\)", index)
-    if not m:
-        die("size-gate: index.html no longer preloads fonts the way this gate reads it; update first_load()")
-    files += [f"fonts/{n}.ttf" for n in re.findall(r'"([^"]+)"', m.group(1))]
     missing = [f for f in files if not os.path.isfile(os.path.join(root, f))]
     if missing:
         die("size-gate: first-load files missing: " + ", ".join(missing))
