@@ -230,18 +230,6 @@ impl Workspace {
             && crate::shared_store::top_of_row(&e.id).is_none()
     }
 
-    /// The notes under Today (0), Inbox (1) or Pinned (2): id and title.
-    pub(crate) fn shell_quick_items(&self, i: usize) -> Vec<(String, String)> {
-        let list = match i {
-            0 => self.shell_today(),
-            1 => self.shell_inbox(),
-            _ => self.shell_pinned(),
-        };
-        list.iter()
-            .map(|e| (e.id.clone(), crate::settings::display_title(&e.title)))
-            .collect()
-    }
-
     /// Inbox: notes in a folder called Inbox, or in no folder at all.
     pub(crate) fn shell_inbox(&self) -> Vec<&Entry> {
         let inbox: Vec<&str> = self

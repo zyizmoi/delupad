@@ -2,7 +2,8 @@
 # (docs/architecture/perf-shell-plan.md, cicd/perf.yaml, tools/perf/perf_run.py bench). Each `bench` line
 # reports frame times, the root's own render time and how many times each view rendered or was reused.
 # Library: the bench vault (5,000 notes plus "Perf Short" and "Perf Ten Thousand Words").
-resize 1280 800
+# 1440 wide: the Wide layout (from 1324) has the desktop sidebar; narrower windows get the touch one
+resize 1440 800
 wait 4000
 # the sidebar must be on screen: `hoverrow` stops the run (exit 3) when the Delu sidebar's row is not drawn
 hoverrow Pinned

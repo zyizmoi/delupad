@@ -52,6 +52,8 @@ pub(crate) struct SidebarModel {
     rows_key: Option<RowsKey>,
     /// Notes in the library (the footer's count).
     pub files: usize,
+    /// Documents under each folder, by folder id.
+    pub counts: Rc<HashMap<String, usize>>,
     /// Today, Inbox and Pinned: id and title.
     pub quick: [Vec<(String, String)>; 3],
     pub rows: Rc<Vec<TreeRow>>,
@@ -69,6 +71,7 @@ impl Default for SidebarModel {
             stats: None,
             rows_key: None,
             files: 0,
+            counts: Rc::default(),
             quick: Default::default(),
             rows: Rc::new(vec![]),
             scroll: UniformListScrollHandle::new(),
@@ -142,33 +145,40 @@ fn open_key(open: &std::collections::HashSet<String>) -> (usize, u64) {
 }
 
 impl Workspace {
-    /// Brings the sidebar's lists up to date: each part is rebuilt only when its key moved.
-    pub(crate) fn sync_sidebar_model(&mut self, single: bool) {
+    /// Brings the counts and the quick lists up to date (what the touch sidebar shows as well):
+    /// rebuilt when the library changes or the day turns. True when they were rebuilt.
+    pub(crate) fn sync_sidebar_stats(&mut self) -> bool {
         let (y, m, d, ..) = delu_doc::time::civil(delu_doc::time::now());
         let stats = StatsKey {
             generation: self.entries.generation(),
             day: (y, m, d),
         };
-        let mut counts: Option<HashMap<String, usize>> = None;
-        if self.sidebar_model.stats != Some(stats) {
-            self.sidebar_model.files = self
-                .entries
-                .iter()
-                .filter(|e| self.shell_is_note(e))
-                .count();
-            let title =
-                |e: &&crate::store::Entry| (e.id.clone(), crate::settings::display_title(&e.title));
-            let quick = [
-                self.shell_today().iter().map(title).collect(),
-                self.shell_inbox().iter().map(title).collect(),
-                self.shell_pinned().iter().map(title).collect(),
-            ];
-            self.sidebar_model.quick = quick;
-            self.sidebar_model.stats = Some(stats);
-            counts = Some(self.shell_counts());
+        if self.sidebar_model.stats == Some(stats) {
+            return false;
         }
+        self.sidebar_model.files = self
+            .entries
+            .iter()
+            .filter(|e| self.shell_is_note(e))
+            .count();
+        let title =
+            |e: &&crate::store::Entry| (e.id.clone(), crate::settings::display_title(&e.title));
+        let quick = [
+            self.shell_today().iter().map(title).collect(),
+            self.shell_inbox().iter().map(title).collect(),
+            self.shell_pinned().iter().map(title).collect(),
+        ];
+        self.sidebar_model.quick = quick;
+        self.sidebar_model.counts = Rc::new(self.shell_counts());
+        self.sidebar_model.stats = Some(stats);
+        true
+    }
+
+    /// Brings the sidebar's lists up to date: each part is rebuilt only when its key moved.
+    pub(crate) fn sync_sidebar_model(&mut self, single: bool) {
+        let rebuilt = self.sync_sidebar_stats();
         let key = RowsKey {
-            generation: stats.generation,
+            generation: self.entries.generation(),
             open: open_key(&self.expanded),
             order: self
                 .shell
@@ -176,10 +186,10 @@ impl Workspace {
                 .map(|o| o.len() + self.shell.listed().len()),
             single,
         };
-        if self.sidebar_model.rows_key == Some(key) && counts.is_none() {
+        if self.sidebar_model.rows_key == Some(key) && !rebuilt {
             return;
         }
-        let counts = counts.unwrap_or_else(|| self.shell_counts());
+        let counts = self.sidebar_model.counts.clone();
         let rows = self.build_tree_rows(single, &counts);
         self.sidebar_model.rows = Rc::new(rows);
         self.sidebar_model.rows_key = Some(key);
