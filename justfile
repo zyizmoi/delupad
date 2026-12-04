@@ -79,7 +79,7 @@ clippy-app:
 
 # Format the workspace. 'just fmt --check' only reports.
 fmt *args:
-    cargo fmt --all "$@"
+    cargo xtask fmt "$@"
 
 # A repo guard: brand, network, no-dev-keys [--web], no-hotpatch, version, size ('just guard brand').
 guard *args:

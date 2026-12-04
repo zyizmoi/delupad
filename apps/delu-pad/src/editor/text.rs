@@ -2046,16 +2046,21 @@ impl Element for RichTextElement {
             }
             let rects = layout.rects_for(m.range.clone());
             let active = self.mark_active.as_deref() == Some(m.ann.as_str());
-            let fade =
-                crate::delu_reader::marks::fade(crate::delu_reader::clock::now_ms() as i64, m.at);
-            if fade < 1. {
+            // a new underline is drawn along its words once (a fade with reduced motion); old ones cost nothing
+            let (fade, drawn) = crate::delu_reader::marks::arrival(
+                crate::delu_reader::clock::now_ms() as i64,
+                m.at,
+                crate::design::motion::full(),
+            );
+            if fade < 1. || drawn < 1. {
                 window.request_animation_frame();
             }
-            crate::delu_reader::marks::paint_mark(
+            crate::delu_reader::marks::paint_mark_drawn(
                 &rects,
                 m.kind,
                 active,
                 fade,
+                drawn,
                 lh,
                 self.spec.size,
                 window,

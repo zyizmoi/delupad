@@ -69,6 +69,11 @@ const REQUIRED: &[&str] = &[
     "apps/delu-pad/assets/branding/app-icon.ico",
     "apps/delu-pad/assets/branding/app-icon-dev.png",
     "apps/delu-pad/assets/branding/delu-pad-symbol-small.svg",
+    // the live mark's layers (apps/delu-pad/src/delu_face.rs)
+    "apps/delu-pad/assets/branding/delu/pad.svg",
+    "apps/delu-pad/assets/branding/delu/ear.svg",
+    "apps/delu-pad/assets/branding/delu/eyes-shut.svg",
+    "apps/delu-pad/assets/branding/delu/eyes-open.svg",
     "platforms/windows/wizard-logo.bmp",
     "platforms/web/icons/favicon.svg",
     "platforms/web/icons/favicon.ico",
@@ -120,7 +125,8 @@ pub fn run() -> Result<()> {
     if shell.contains(".child(\"d\")") {
         report.bad("apps/delu-pad/src/delu_shell.rs draws the \"d\" tile again");
     }
-    if !shell.contains("delu-pad-symbol-small.svg") {
+    // the sidebar tile is the live mark: the small symbol's layers, drawn by delu_face
+    if !shell.contains("delu_face::face") {
         report.bad("the sidebar tile no longer uses the logo symbol");
     }
     for m in [

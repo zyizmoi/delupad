@@ -25,7 +25,6 @@ use std::sync::{Arc, LazyLock, Mutex, RwLock};
 // ---- preferences
 
 static FEISHU: AtomicBool = AtomicBool::new(false);
-static MOTION_HIGH: AtomicBool = AtomicBool::new(false);
 static TYPEWRITER: AtomicBool = AtomicBool::new(false);
 static PARAGRAPH_FOCUS: AtomicBool = AtomicBool::new(false);
 static PREFS: RwLock<Option<Preferences>> = RwLock::new(None);
@@ -41,9 +40,10 @@ pub fn feishu() -> bool {
 pub(crate) fn set_base(feishu: bool) {
     FEISHU.store(feishu, Ordering::Relaxed);
 }
-/// 外观 › 动画 is 丰富: folding, the selection and hover animate too (else they answer at once).
+/// Motion is at the Full level (Settings > Motion is "Playful" and the system does not ask for
+/// less): folding, the selection and hover animate too (else they answer at once).
 pub fn motion_high() -> bool {
-    MOTION_HIGH.load(Ordering::Relaxed)
+    crate::design::motion::full()
 }
 /// 打字机模式 is on (typewriter.rs).
 pub fn typewriter() -> bool {
@@ -131,7 +131,8 @@ pub struct Preferences {
     pub appearance: String,
     /// The last version that opened this library (changelog.rs).
     pub seen_version: String,
-    /// 动画: "high" animates folding, the selection and hover; empty keeps them instant.
+    /// Motion (design/motion.md): "low" is Gentle (fades only); empty, the default, and the older
+    /// "high" are Playful.
     pub motion: String,
     /// 快捷新建 (⌘N) 的默认类型: "doc", "markdown", or empty to repeat the last one.
     pub new_default: String,
@@ -357,7 +358,7 @@ static THEMES_DIR: std::sync::Mutex<std::path::PathBuf> =
 fn apply(p: Preferences) {
     FEISHU.store(p.feishu, Ordering::Relaxed);
     crate::model::set_untitled(localize(crate::model::UNTITLED));
-    MOTION_HIGH.store(p.motion == "high", Ordering::Relaxed);
+    crate::design::motion::set_gentle(p.motion == "low");
     TYPEWRITER.store(p.typewriter, Ordering::Relaxed);
     PARAGRAPH_FOCUS.store(p.paragraph_focus, Ordering::Relaxed);
     VIM.store(p.vim, Ordering::Relaxed);
@@ -513,9 +514,14 @@ pub fn sync_dark(cx: &App) -> bool {
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         ),
     };
+    let old_paper = crate::delu_theme::color(crate::delu_theme::Token::Paper);
     let changed = theme::set_dark(on);
     if changed {
         themes::touch();
+        // the theme blink (design/motion.md): only once a window is up, not at startup
+        if !cx.windows().is_empty() {
+            crate::design::motion::theme_blink(old_paper);
+        }
     }
     changed
 }
@@ -2522,7 +2528,13 @@ impl Workspace {
             || p.doc_family != old.doc_family
             || p.doc_size != old.doc_size
             || p.ui_family != old.ui_family
-            || sync_dark(cx)
+            || {
+                let dark = sync_dark(cx);
+                if dark {
+                    crate::delu_face::play(crate::delu_face::Moment::Blink, cx);
+                }
+                dark
+            }
         {
             refresh_all(self, cx);
         }
@@ -2954,9 +2966,9 @@ impl Workspace {
                         segmented("appearance", &[tr("跟随系统", "System"), tr("浅色", "Light"), tr("深色", "Dark")], at,
                             |w, i, cx| w.set_pref(|p| p.appearance = ["", "light", "dark"][i].into(), cx), cx)
                     }).into_any_element(),
-                    row(tr("动画", "Animation"), Some(tr("克制：切换即时，只有拖拽带动画。丰富：展开收起、选中和悬停也带动画。", "Low: switching is instant, only dragging animates. High: folding, selection and hover animate too.").into()),
-                        segmented("motion", &[tr("克制", "Low"), tr("丰富", "High")], usize::from(prefs().motion == "high"),
-                            |w, i, cx| w.set_pref(|p| p.motion = ["", "high"][i].into(), cx), cx)).into_any_element(),
+                    row(tr("动画", "Motion"), Some(tr("柔和：只有淡入淡出。活泼：界面会动，Delu 也会有反应。", "Gentle: fades only, nothing travels or bounces. Playful: things move, and Delu reacts to what you do.").into()),
+                        segmented("motion", &[tr("柔和", "Gentle"), tr("活泼", "Playful")], usize::from(prefs().motion != "low"),
+                            |w, i, cx| w.set_pref(|p| p.motion = ["low", ""][i].into(), cx), cx)).into_any_element(),
                 ]))
                 // 界面, then 文档: each font before its size, and the document theme last, right above
                 // the sample it shapes (the user's order, 2026-11-25)
@@ -4439,5 +4451,21 @@ mod prefs_tests {
         p.sidebar_closed = true;
         let back: Preferences = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
         assert!(back.sidebar_closed);
+    }
+}
+
+/// Whether macOS has "Reduce motion" on (System Settings, Accessibility, Display).
+#[cfg(target_os = "macos")]
+pub(crate) fn mac_reduce_motion() -> bool {
+    use objc::{class, msg_send, sel, sel_impl};
+    // SAFETY: NSWorkspace.sharedWorkspace is a process-wide singleton, checked for nil, and
+    // accessibilityDisplayShouldReduceMotion is a plain BOOL getter (macOS 10.12 and later).
+    unsafe {
+        let ws: *mut objc::runtime::Object = msg_send![class!(NSWorkspace), sharedWorkspace];
+        if ws.is_null() {
+            return false;
+        }
+        let on: objc::runtime::BOOL = msg_send![ws, accessibilityDisplayShouldReduceMotion];
+        on != objc::runtime::NO
     }
 }

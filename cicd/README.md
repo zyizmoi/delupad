@@ -54,7 +54,7 @@ Open http://127.0.0.1:8099. Dagu warns that no `auth.mode` is set and falls back
 
 | Step | Runs |
 | --- | --- |
-| `fmt` | `cargo fmt --all -- --check` |
+| `fmt` | `cargo xtask fmt --check` |
 | `clippy` (after fmt) | `cargo clippy --workspace --all-targets -- -D warnings -W clippy::pedantic` |
 | `test` (after clippy) | `cargo test --workspace` |
 | `wasm32` (after clippy) | `cargo build --workspace --target wasm32-unknown-unknown` |
@@ -109,7 +109,7 @@ Live tests (`cargo test -p delu-llm --features live`) and live evals (`--client 
 
 ## Pre-commit hook
 
-`.githooks/pre-commit` runs `rustfmt --check --edition 2024` on the staged `.rs` files (vendored `vendor/` trees and merge commits are skipped) and blocks the commit with the list of unformatted files, because `cargo fmt --check` is the first CI step. `scripts/install-hooks.sh` sets `core.hooksPath` to `.githooks` when it is unset; `just setup`, `just dev`, `scripts/ci-local.sh` and every script that sources `scripts/cargo-cache.sh` call it, and the setting is shared by all worktrees. Fix with `cargo fmt --all`; `git commit --no-verify` bypasses it.
+`.githooks/pre-commit` runs `rustfmt --check --edition 2024` on the staged `.rs` files (vendored `vendor/` trees and merge commits are skipped) and blocks the commit with the list of unformatted files, because `cargo fmt --check` is the first CI step. `scripts/install-hooks.sh` sets `core.hooksPath` to `.githooks` when it is unset; `just setup`, `just dev`, `scripts/ci-local.sh` and every script that sources `scripts/cargo-cache.sh` call it, and the setting is shared by all worktrees. Fix with `cargo xtask fmt`; `git commit --no-verify` bypasses it.
 
 ## Logs and history
 
