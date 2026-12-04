@@ -2791,4 +2791,118 @@ fn a_folder_crumb_opens_the_folders_page(cx: &mut TestAppContext) {
             }
         })
     });
+
+/// The library switcher at the top of the sidebar opens the library menu, on a desktop window and a tablet.
+#[gpui::test]
+fn a_second_press_on_the_library_switcher_closes_its_menu(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for size in [(1360., 900.), (1100., 800.)] {
+        second_press_closes(
+            &ws,
+            cx,
+            size,
+            |w| w.library_trigger_bounds(),
+            |w| w.shell.lib_open,
+        );
+    }
+}
+
+/// On a phone it sits in the drawer.
+#[gpui::test]
+fn a_second_press_on_the_library_switcher_closes_its_menu_in_the_phone_drawer(
+    cx: &mut TestAppContext,
+) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    let b = cx
+        .debug_bounds("phone-sidebar")
+        .expect("the sidebar control");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer is open"
+    );
+    // it slides in on the real clock (`motion::since`)
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    second_press_closes(
+        &ws,
+        cx,
+        (390., 844.),
+        |w| w.library_trigger_bounds(),
+        |w| w.shell.lib_open,
+    );
+}
+
+/// The Graph's scope button ("All notes") opens its menu, and a second press closes it.
+#[gpui::test]
+fn a_second_press_on_the_graph_scope_button_closes_its_menu(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Essays/Parking".to_owned(), "# Parking\n\nx\n".to_owned()),
+            ("Essays/Kerbs".to_owned(), "# Kerbs\n\nx\n".to_owned()),
+            ("Journal/Monday".to_owned(), "# Monday\n\nx\n".to_owned()),
+        ],
+    );
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    second_press_closes(
+        &ws,
+        cx,
+        (1360., 900.),
+        |w| w.gx.scope.bounds.get(),
+        |w| w.gx.scope.open,
+    );
+}
+
+/// The folder page's breadcrumb "…" and a Trash row's "…".
+#[gpui::test]
+fn a_second_press_on_the_breadcrumb_and_trash_row_triggers_closes_them(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            (
+                "Deep/One/Two/Three/Note".to_owned(),
+                "# Note\n\nx\n".to_owned(),
+            ),
+            ("Deep/Other".to_owned(), "# Other\n\nx\n".to_owned()),
+        ],
+    );
+    let find = |cx: &mut VisualTestContext, title: &str| {
+        ws.read_with(cx, |w, _| {
+            w.entries
+                .iter()
+                .find(|e| e.title == title)
+                .map(|e| e.id.clone())
+                .expect("listed")
+        })
+    };
+    let (three, other) = (find(cx, "Three"), find(cx, "Other"));
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&three, window, cx)));
+    second_press_closes(
+        &ws,
+        cx,
+        (1360., 900.),
+        |w| w.folder_page.anchor("folder-crumb-more"),
+        |w| w.crumb_menu.is_some(),
+    );
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.delete_docs(std::slice::from_ref(&other), window, cx)
+        })
+    });
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.show_view(View::Trash, cx));
+    let slot = format!(
+        "trash-more-{}",
+        ws.read_with(cx, |w, _| w.trash[0].id.clone())
+    );
+    second_press_closes(
+        &ws,
+        cx,
+        (1360., 900.),
+        |w| w.more_bounds.borrow().get(&slot).copied(),
+        |w| w.trash_menu.is_some(),
+    );
 }

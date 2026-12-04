@@ -371,8 +371,11 @@ impl Workspace {
     ) -> AnyElement {
         let ink3 = c(Token::Ink3);
         let tops = self.store.shown_tops();
+        let active = self.store.active_top();
         let lib_name = tops
-            .first()
+            .iter()
+            .find(|t| Some(&t.0) == active.as_ref())
+            .or(tops.first())
             .map(|t| t.1.clone())
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| "Delu Notes".into());
@@ -392,9 +395,20 @@ impl Workspace {
             .font_weight(FontWeight(750.))
             .text_size(px(21.))
             .text_color(c(Token::Ink))
-            .child(crate::delu_face::face(28., window))
-            .child(lib_name.clone())
-            .child(icon("dl-chev-d", 18., ink3))
+            .child(
+                self.library_trigger(
+                    div()
+                        .id("lib-switch")
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(crate::delu_face::face(28., window))
+                        .child(lib_name.clone())
+                        .child(icon("dl-chev-d", 18., ink3)),
+                    cx,
+                ),
+            )
             .child(div().ml_auto().child(self.voice_mic_button(true, cx)))
             .child(
                 div()
@@ -476,15 +490,7 @@ impl Workspace {
                     .justify_center()
                     .cursor_pointer()
                     .child(icon("folder-plus", 20., c(Token::Ink)))
-                    .on_click(cx.listener(move |w, _, window, cx| {
-                        // a second press closes it (the outside-press dismissal leaves this button alone)
-                        let open = w.create_menu.is_some();
-                        w.set_create_menu(
-                            (!open).then(|| (None, gpui::point(px(0.), px(0.)), "dl-vault".into())),
-                            window,
-                            cx,
-                        )
-                    })),
+                    .on_click(cx.listener(|w, _, window, cx| w.open_folder_dialog(window, cx))),
             )
             .child(
                 div()
@@ -539,8 +545,11 @@ impl Workspace {
         self.sync_sidebar_state(cx);
         let ink3 = c(Token::Ink3);
         let tops = self.store.shown_tops();
+        let active = self.store.active_top();
         let lib_name = tops
-            .first()
+            .iter()
+            .find(|t| Some(&t.0) == active.as_ref())
+            .or(tops.first())
             .map(|t| t.1.clone())
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| "Delu Notes".into());
@@ -601,9 +610,20 @@ impl Workspace {
             .font_weight(FontWeight(700.))
             .text_size(px(16.))
             .text_color(c(Token::Ink))
-            .child(crate::delu_face::face(26., window))
-            .child(lib_name.clone())
-            .child(icon("dl-chev-d", 16., ink3))
+            .child(
+                self.library_trigger(
+                    div()
+                        .id("lib-switch")
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(crate::delu_face::face(26., window))
+                        .child(lib_name.clone())
+                        .child(icon("dl-chev-d", 16., ink3)),
+                    cx,
+                ),
+            )
             .child(
                 div()
                     .ml_auto()
