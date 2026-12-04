@@ -1237,6 +1237,9 @@ impl Workspace {
             .child(div().flex_none().w(px(if touch { 0. } else { 2. })))
             .child(
                 div()
+                    // takes what the right side leaves, so the title is cut only when it really
+                    // does not fit (not by a content measure of the flex row)
+                    .flex_1()
                     .min_w_0()
                     .flex()
                     .items_center()
@@ -1258,7 +1261,7 @@ impl Workspace {
                     ),
             )
             // 16 px stay between the title and the reader status
-            .child(div().flex_1().min_w(px(16.)))
+            .child(div().flex_none().w(px(BAR_GAP)))
             .when(reader, |d| {
                 d.child(
                     div()
