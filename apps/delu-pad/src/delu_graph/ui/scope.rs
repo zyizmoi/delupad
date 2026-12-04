@@ -7,7 +7,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, Bounds, Context, IntoElement as _, ParentElement as _, Pixels, SharedString,
-    StatefulInteractiveElement as _, Styled as _, anchored, deferred, px,
+    StatefulInteractiveElement as _, Styled as _, anchored, deferred, prelude::FluentBuilder as _,
+    px,
 };
 
 use super::scene::Scene;
@@ -95,6 +96,27 @@ impl ScopeUi {
 }
 
 impl Workspace {
+    /// How many notes "Near this note" would keep: the open note and its neighbours.
+    pub(crate) fn gx_near_count(&self) -> Option<usize> {
+        let s = self.gx.scene.as_ref()?;
+        let ix = s.by_path.get(self.reader.path.as_deref()?)?;
+        Some(s.neighbourhood(*ix, 1, self.gx.mask).len())
+    }
+
+    /// What the status strip says of a narrowed scope: "scope: Snailbox · 6 notes".
+    pub(crate) fn gx_scope_line(&self) -> Option<String> {
+        let s = self.gx.scene.as_ref()?;
+        let (_, set) = self
+            .gx
+            .scope
+            .set(s, self.reader.path.as_deref(), self.gx.mask)?;
+        Some(format!(
+            "scope: {} \u{b7} {}",
+            self.gx.scope.scope.label(),
+            crate::plural::counted(set.len(), "note")
+        ))
+    }
+
     /// The scope menu under the top bar's "All notes ▾": all notes, a folder, or this note's neighbourhood.
     pub(crate) fn gx_scope_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         use crate::design::{MenuItem, MenuLabel, MenuSeparator, Popover, menu_w};
@@ -146,6 +168,7 @@ impl Workspace {
             .child(
                 MenuItem::new("gx-scope-near")
                     .label("Near this note")
+                    .when_some(self.gx_near_count(), |m, n| m.shortcut(n.to_string()))
                     .checked(now == Scope::Near)
                     .disabled(!near)
                     .on_click(pick(Scope::Near)),
