@@ -210,6 +210,10 @@ def metrics(idle_j, bench_j):
     for r in runs:
         if r["label"].startswith("type"):
             m["latency.typing_p95_ms"] = r["fp95"]
+        # The key event's own handling (not the frame): it was 261 ms for want of a per-edit sync of the whole note.
+        # Typing only: a backspace step on the off-screen bench window also draws inside the step.
+        if r["label"].startswith("type"):
+            m["latency.typing_step_p95_ms"] = r["sp95"]
         if r["label"].startswith("wheel"):
             m["latency.scroll_p95_ms"] = r["fp95"]
     def p95(vals):
@@ -253,7 +257,7 @@ def report(_a):
         verdict = "no budget" if limit is None else ("OVER" if value > limit else "ok")
         failed |= verdict == "OVER"
         rows.append({"metric": key, "value": value, "max": limit, "status": b["status"] if b else None, "verdict": verdict})
-    missing = [k for k in ("idle.cpu_pct.2k", "idle.cpu_pct.15k", "latency.typing_p95_ms", "latency.open_note_ms", "latency.search_keystroke_ms") if k not in m]
+    missing = [k for k in ("idle.cpu_pct.2k", "idle.cpu_pct.15k", "latency.typing_p95_ms", "latency.typing_step_p95_ms", "latency.open_note_ms", "latency.search_keystroke_ms") if k not in m]
     failed |= bool(missing)
     graph_j, web_j = load("graph.json"), load("web.json")
     # Diff against the last run (perf-results/latest.json), then make this run the latest.

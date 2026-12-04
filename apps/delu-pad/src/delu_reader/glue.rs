@@ -25,6 +25,11 @@ const MIRROR_BYTES: u64 = 200_000;
 /// Slow re-check while a power or spending gate holds automatic runs back (no event says the
 /// battery was plugged in on every platform).
 const HELD_RECHECK: Duration = Duration::from_secs(60);
+
+/// How long typing must pause before the mirror takes the edit. Mirroring writes the whole note out
+/// as Markdown and matches every block again, which on a long note costs far more than a frame; the
+/// reader itself only acts after a pause (its idle timers), so nothing waits on this.
+const SYNC_PAUSE: Duration = Duration::from_millis(350);
 /// A pretend model latency, so "reading\u{2026}" is visible with the mock.
 const MOCK_LATENCY: Duration = Duration::from_millis(900);
 /// A pretend pace between the mock's streamed pieces.
@@ -542,6 +547,7 @@ impl Workspace {
     /// A document was opened: make sure the bridge covers its library folder, mirror the note,
     /// and start the margin and the timer.
     pub(crate) fn reader_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reader.sync_due = None;
         let Some((path, md)) = self.reader_note(cx) else {
             self.reader.path = None;
             self.reader.doc = None;
@@ -676,6 +682,7 @@ impl Workspace {
     /// caret leaving a paragraph, on window focus and blur, power changes, settings changes, a
     /// finished run and the wake-up itself; there is no polling timer.
     pub(crate) fn reader_evaluate(&mut self, cx: &mut Context<Self>) {
+        self.reader_sync_due(cx);
         self.reader.wake = None;
         if self.view != crate::app::View::Doc
             || self.reader.path.is_none()
@@ -752,6 +759,8 @@ impl Workspace {
         if self.reader.caret_block == Some(id) {
             return;
         }
+        // The mirror takes the edit that moved the caret (Enter) before the old paragraph is read as left.
+        self.reader_sync_due(cx);
         let had = self.reader.caret_block.replace(id);
         let now_text = self.reader_caret_text(cx);
         let old = std::mem::replace(&mut self.reader.caret_text, now_text);
@@ -773,6 +782,7 @@ impl Workspace {
     /// Focus, blur, visibility or charging changed (web DOM events, window activation): a blur
     /// finishes the paragraph, then the gates are looked at again.
     pub(crate) fn reader_env_changed(&mut self, cx: &mut Context<Self>) {
+        self.reader_sync_due(cx);
         if !self.reader_sense().focused {
             self.reader_leave_paragraph(self.reader.caret_text.clone());
         }
@@ -840,8 +850,39 @@ impl Workspace {
         }
     }
 
-    /// The editor changed: mirror the text and tell the reader. Never starts a run itself.
+    /// The editor changed. O(the edit): the remembered text of the caret's block is refreshed now and the
+    /// mirror (which writes the whole note out and matches its blocks) follows after a pause in typing, or
+    /// at once when something needs it (`reader_sync_due`). Never starts a run itself.
     pub(crate) fn reader_changed(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.reader.path.is_none() || self.reader.bridge.is_none() {
+            return;
+        }
+        // Enter splits the paragraph and the caret lands in the new block before the caret observer
+        // runs: keep the text of the block the caret just left, or the paragraph just finished is
+        // never reported as left and never read.
+        let in_block = self
+            .editor
+            .as_ref()
+            .map(|e| e.read(cx).core.sel.head.block.0);
+        if keeps_caret_text(self.reader.caret_block, in_block) {
+            self.reader.caret_text = self.reader_caret_text(cx);
+        }
+        self.reader.sync_due = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SYNC_PAUSE).await;
+            let _ = this.update(cx, |w, cx| w.reader_sync_due(cx));
+        }));
+    }
+
+    /// Brings the mirror up to date if an edit is waiting for it: the margin, the engine and the
+    /// anchors then see the text on screen. Does nothing when none is.
+    pub(crate) fn reader_sync_due(&mut self, cx: &mut Context<Self>) {
+        if self.reader.sync_due.take().is_some() {
+            self.reader_sync_edit(cx);
+        }
+    }
+
+    /// Mirrors the text and tells the reader (the work of one edit, once typing paused).
+    fn reader_sync_edit(&mut self, cx: &mut Context<Self>) {
         let Some((path, md)) = self.reader_note(cx) else {
             return;
         };
@@ -851,16 +892,6 @@ impl Workspace {
         let changed = self.reader.bridge.as_mut().map(|b| b.sync_note(&path, &md));
         match changed {
             Some(Ok(true)) => {
-                // Enter splits the paragraph and the caret lands in the new block before the
-                // caret observer runs: keep the text of the block the caret just left, or
-                // the paragraph just finished is never reported as left and never read.
-                let in_block = self
-                    .editor
-                    .as_ref()
-                    .map(|e| e.read(cx).core.sel.head.block.0);
-                if keeps_caret_text(self.reader.caret_block, in_block) {
-                    self.reader.caret_text = self.reader_caret_text(cx);
-                }
                 self.reader_refresh(cx);
                 self.reader_evaluate(cx);
             }
@@ -1796,6 +1827,7 @@ impl Workspace {
 
     /// Makes the mirror hold what is on screen now.
     fn reader_sync_now(&mut self, cx: &gpui::App) {
+        self.reader.sync_due = None;
         if let Some((path, md)) = self.reader_note(cx)
             && self.reader_follow_rename(&path)
             && let Some(b) = &mut self.reader.bridge
