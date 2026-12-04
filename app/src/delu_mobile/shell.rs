@@ -318,19 +318,7 @@ impl Workspace {
             .text_size(px(21.))
             .text_color(c(Token::Ink))
             .child(
-                div()
-                    .size(px(28.))
-                    .flex_none()
-                    .rounded(px(8.))
-                    .bg(c(Token::Hl))
-                    .text_color(c(Token::HlInk))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .font_weight(FontWeight(800.))
-                    .text_size(px(18.))
-                    .line_height(px(18.))
-                    .child("d"),
+                gpui::img("branding/delu-pad-symbol-small.svg").size(px(28.)).flex_none(),
             )
             .child(lib_name.clone())
             .child(icon("dl-chev-d", 18., ink3))
@@ -522,19 +510,7 @@ impl Workspace {
             .text_size(px(16.))
             .text_color(c(Token::Ink))
             .child(
-                div()
-                    .size(px(26.))
-                    .flex_none()
-                    .rounded(px(6.))
-                    .bg(c(Token::Hl))
-                    .text_color(c(Token::HlInk))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .font_weight(FontWeight(800.))
-                    .text_size(px(17.))
-                    .line_height(px(17.))
-                    .child("d"),
+                gpui::img("branding/delu-pad-symbol-small.svg").size(px(26.)).flex_none(),
             )
             .child(lib_name.clone())
             .child(icon("dl-chev-d", 16., ink3))

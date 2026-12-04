@@ -2394,6 +2394,7 @@ impl Workspace {
                 self.sidebar_auto_hidden = false;
             }
         }
+        if layout != crate::delu_mobile::Layout::Wide && crate::delu_mobile::metrics::first_touch_frame() { self.sidebar_open = false; }
         self.sidebar_was_open = self.sidebar_open;
         self.sync_focus(window, cx);
         let touch = layout != crate::delu_mobile::Layout::Wide;
