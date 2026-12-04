@@ -1,15 +1,56 @@
-//! Motion (design/design-notes.md section 6): two durations and two curves, nothing else.
-//! 90 ms for a press or a hover colour, 160 ms for a menu, a note, a sheet or a switch. Ease-out
-//! on the way in, ease-in on the way out; no spring, no overshoot.
+//! Motion (design/motion.md): the named durations, curves, springs and distances, the motion level
+//! (Full or Reduced), and [`Arrive`], the one element that fades and shifts a surface into place.
+//!
+//! Rules this module keeps (CONSTITUTION Article 2 and 4): every animation is one shot with a fixed
+//! length, so a window asks for frames only while one runs and for none at rest; state changes
+//! first and motion plays on top, so nothing here delays input.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+
+use gpui::{
+    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
+    LayoutId, Pixels, Point, Window, point, px,
+};
+use web_time::Instant;
 
 /// A press or a hover colour (`--dur-micro`).
 pub const MICRO: Duration = Duration::from_millis(90);
-/// A palette, menu, note, sheet or switch (`--dur-short`).
+/// Anything leaving (`--dur-exit`).
+pub const EXIT: Duration = Duration::from_millis(120);
+/// A menu, a switch, the selection bar, a camera move (`--dur-short`).
 pub const SHORT: Duration = Duration::from_millis(160);
 /// `--dur-short` in milliseconds.
 pub const SHORT_MS: i64 = 160;
+/// A card opening, the palette, a sheet, the drawer, a toast, an underline being drawn (`--dur-medium`).
+pub const MEDIUM: Duration = Duration::from_millis(240);
+/// `--dur-medium` in milliseconds.
+pub const MEDIUM_MS: i64 = 240;
+/// How long `spring_pop` runs.
+pub const POP: Duration = Duration::from_millis(320);
+/// A whole-view change: focus mode, the theme blink, first run (`--dur-long`).
+pub const LONG: Duration = Duration::from_millis(400);
+/// One Delu moment: a hop, a nod, an ear flick (`--dur-beat`).
+pub const BEAT: Duration = Duration::from_millis(560);
+/// Delu's eyes open, glance and close (`--dur-peek`).
+pub const PEEK: Duration = Duration::from_millis(1100);
+/// The most a graph layout may run (`--dur-settle`).
+pub const SETTLE: Duration = Duration::from_millis(1500);
+/// Rows of one list arrive this far apart (`--stagger`), for at most [`STAGGER_STEPS`] rows.
+pub const STAGGER: Duration = Duration::from_millis(30);
+/// Rows after this one arrive with it.
+pub const STAGGER_STEPS: usize = 4;
+
+/// A press (`--nudge`), px.
+pub const NUDGE: f32 = 1.;
+/// Menus, tooltips, rows (`--shift-s`), px.
+pub const SHIFT_S: f32 = 4.;
+/// Cards, the palette, toasts (`--shift-m`), px.
+pub const SHIFT_M: f32 = 8.;
+/// A view arriving (`--shift-l`), px.
+pub const SHIFT_L: f32 = 16.;
+/// Delu's hop (`--hop`), px.
+pub const HOP: f32 = 3.;
 
 /// `--ease-out`: `cubic-bezier(0.16, 1, 0.3, 1)`, for things that arrive.
 pub fn ease_out(t: f32) -> f32 {
@@ -18,6 +59,38 @@ pub fn ease_out(t: f32) -> f32 {
 /// `--ease-in`: `cubic-bezier(0.7, 0, 0.84, 0)`, for things that leave.
 pub fn ease_in(t: f32) -> f32 {
     bezier(0.7, 0., 0.84, 0., t)
+}
+/// `--ease-move`: `cubic-bezier(0.65, 0, 0.35, 1)`, for things that move in place.
+pub fn ease_move(t: f32) -> f32 {
+    bezier(0.65, 0., 0.35, 1., t)
+}
+/// `--spring-soft`: damping ratio 0.82, 1 % overshoot. Lands what the user was dragging.
+pub fn spring_soft(t: f32) -> f32 {
+    spring(0.82, t)
+}
+/// `--spring-pop`: damping ratio 0.6, about 9 % overshoot. Small marks arriving, over [`POP`].
+pub fn spring_pop(t: f32) -> f32 {
+    spring(0.6, t)
+}
+/// `--spring-hop`: damping ratio 0.42, about 23 % overshoot. Delu and the pear button, over [`BEAT`].
+pub fn spring_hop(t: f32) -> f32 {
+    spring(0.42, t)
+}
+
+/// A damped spring's step response over a fixed time, with damping ratio `zeta` (under 1): 0 at
+/// `t` 0, exactly 1 from `t` 1 on, overshooting in between. Closed form, so it ends on time; the
+/// frequency is set so the envelope has decayed to 0.1 % at `t` 1.
+fn spring(zeta: f32, t: f32) -> f32 {
+    if t <= 0. {
+        return 0.;
+    }
+    if t >= 1. {
+        return 1.;
+    }
+    let w = 6.9 / zeta;
+    let root = (1. - zeta * zeta).sqrt();
+    let wd = w * root;
+    1. - (-zeta * w * t).exp() * ((wd * t).cos() + zeta / root * (wd * t).sin())
 }
 
 /// The CSS `cubic-bezier(x1, y1, x2, y2)` curve at progress `t` (0 to 1): the y of the curve where its x is `t`.
@@ -42,15 +115,375 @@ fn bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
     at(y1, y2, (lo + hi) / 2.)
 }
 
+/// How much motion plays (design/motion.md, "Levels").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    /// Everything.
+    Full,
+    /// Fades only: no travel, no spring, no stagger, no Delu moment. Finger-following stays.
+    Reduced,
+}
+
+/// The system asks for reduced motion (`prefers-reduced-motion` on the web).
+static OS_REDUCED: AtomicBool = AtomicBool::new(false);
+/// Settings > Motion is "Gentle".
+static PREF_GENTLE: AtomicBool = AtomicBool::new(false);
+
+/// Records what the system asks for; read where the platform can say (`web.rs`, `main.rs`).
+pub fn set_os_reduced(on: bool) {
+    OS_REDUCED.store(on, Ordering::Relaxed);
+}
+/// Records the Motion setting (`settings::apply`).
+pub fn set_gentle(on: bool) {
+    PREF_GENTLE.store(on, Ordering::Relaxed);
+}
+/// The level now: Reduced when the setting or the system asks for it.
+pub fn level() -> Level {
+    if OS_REDUCED.load(Ordering::Relaxed) || PREF_GENTLE.load(Ordering::Relaxed) {
+        Level::Reduced
+    } else {
+        Level::Full
+    }
+}
+/// What the system asks for, where the platform can say; false elsewhere.
+pub fn os_reduced() -> bool {
+    #[cfg(target_family = "wasm")]
+    {
+        use wasm_bindgen::JsCast;
+        // window.matchMedia("(prefers-reduced-motion: reduce)").matches, by name: no extra web-sys features
+        let Some(win) = web_sys::window() else {
+            return false;
+        };
+        let ask = || {
+            let f = js_sys::Reflect::get(&win, &"matchMedia".into())
+                .ok()?
+                .dyn_into::<js_sys::Function>()
+                .ok()?;
+            let list = f
+                .call1(&win, &"(prefers-reduced-motion: reduce)".into())
+                .ok()?;
+            js_sys::Reflect::get(&list, &"matches".into())
+                .ok()?
+                .as_bool()
+        };
+        ask().unwrap_or(false)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        crate::settings::mac_reduce_motion()
+    }
+    #[cfg(not(any(target_family = "wasm", target_os = "macos")))]
+    {
+        false
+    }
+}
+/// Whether travel, springs and Delu's moments play.
+pub fn full() -> bool {
+    level() == Level::Full
+}
+
+/// How far the travel of an [`Arrive`] starts from where it ends.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Travel {
+    /// No travel: a fade.
+    None,
+    /// From this many px away (x, y); negative is left or above.
+    By(f32, f32),
+    /// From its own height below (a sheet rising from the bottom edge).
+    OwnHeight,
+    /// From its own width to the left (a drawer sliding in).
+    OwnWidthLeft,
+}
+
+/// Which curve the travel follows. The fade is always `ease_out`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Curve {
+    /// `ease_out`: panels, pages, cards.
+    Out,
+    /// `spring_pop`: small marks.
+    Pop,
+}
+
+/// What an [`Arrive`] does: for how long, after what delay, from where, on which curve.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spec {
+    dur: Duration,
+    delay: Duration,
+    travel: Travel,
+    curve: Curve,
+    /// The opacity it starts from (0 unless something of it was already on screen).
+    seen: f32,
+}
+
+/// One frame of an arrival: the opacity, how much of the travel is left (1 at the start, 0 at
+/// rest, below 0 while a spring overshoots), and whether another frame is needed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Frame {
+    /// 0 to 1.
+    pub opacity: f32,
+    /// The share of the travel still to go.
+    pub left: f32,
+    /// Not at rest yet.
+    pub moving: bool,
+}
+
+/// The frame of `spec` at `elapsed` since it first drew, at the given level. Pure, so the rule
+/// "every arrival ends" is a test.
+pub fn frame(spec: Spec, elapsed: Duration, level: Level) -> Frame {
+    let Some(run) = elapsed.checked_sub(spec.delay) else {
+        return Frame {
+            opacity: spec.seen,
+            left: if level == Level::Full { 1. } else { 0. },
+            moving: true,
+        };
+    };
+    let fade = spec.dur.min(SHORT);
+    // Reduced: the fade alone, with no travel
+    let total = if level == Level::Full && spec.travel != Travel::None {
+        spec.dur
+    } else {
+        fade
+    };
+    if run >= total {
+        return Frame {
+            opacity: 1.,
+            left: 0.,
+            moving: false,
+        };
+    }
+    let opacity =
+        spec.seen + (1. - spec.seen) * ease_out((run.as_secs_f32() / fade.as_secs_f32()).min(1.));
+    let left = if level == Level::Full && spec.travel != Travel::None {
+        let t = run.as_secs_f32() / spec.dur.as_secs_f32();
+        1. - match spec.curve {
+            Curve::Out => ease_out(t),
+            Curve::Pop => spring_pop(t),
+        }
+    } else {
+        0.
+    };
+    Frame {
+        opacity,
+        left,
+        moving: true,
+    }
+}
+
+/// Wraps a surface so that it arrives: it fades in and, at the Full level, travels into place.
+/// The animation runs once, from the first frame the element (by its id) is drawn, and starts
+/// again only after a frame without it. The child is laid out at its final place from the first
+/// frame and takes focus and clicks at once; while it runs the window asks for frames, and stops
+/// when it ends.
+pub struct Arrive {
+    id: ElementId,
+    child: Option<AnyElement>,
+    spec: Spec,
+    now: Frame,
+}
+
+/// `child` arriving with a fade over [`MEDIUM`]; add travel with [`Arrive::from`].
+pub fn arrive(id: impl Into<ElementId>, child: impl IntoElement) -> Arrive {
+    Arrive {
+        id: id.into(),
+        child: Some(child.into_any_element()),
+        spec: Spec {
+            dur: MEDIUM,
+            delay: Duration::ZERO,
+            travel: Travel::None,
+            curve: Curve::Out,
+            seen: 0.,
+        },
+        now: Frame {
+            opacity: 1.,
+            left: 0.,
+            moving: false,
+        },
+    }
+}
+
+impl Arrive {
+    /// Travels from (dx, dy) px away.
+    pub fn from(mut self, dx: f32, dy: f32) -> Self {
+        self.spec.travel = Travel::By(dx, dy);
+        self
+    }
+    /// Travels as [`Travel`] says.
+    pub fn travel(mut self, travel: Travel) -> Self {
+        self.spec.travel = travel;
+        self
+    }
+    /// Takes this long.
+    pub fn over(mut self, dur: Duration) -> Self {
+        self.spec.dur = dur;
+        self
+    }
+    /// Starts after this long (a stagger); invisible until then.
+    pub fn after(mut self, delay: Duration) -> Self {
+        self.spec.delay = delay;
+        self
+    }
+    /// Row `i` of a list: starts [`STAGGER`] after the row before, up to [`STAGGER_STEPS`].
+    pub fn staggered(self, i: usize) -> Self {
+        // at most 4 steps, so the cast cannot truncate
+        self.after(STAGGER * i.min(STAGGER_STEPS) as u32)
+    }
+    /// Starts at this opacity instead of 0: for a thing that was already partly on screen (a
+    /// margin note opening into its card), so its words do not blink.
+    pub fn seen(mut self, opacity: f32) -> Self {
+        self.spec.seen = opacity.clamp(0., 1.);
+        self
+    }
+    /// Travels on `spring_pop` over [`POP`]: for small marks.
+    pub fn pop(mut self) -> Self {
+        self.spec.curve = Curve::Pop;
+        self.spec.dur = POP;
+        self
+    }
+}
+
+impl Element for Arrive {
+    type RequestLayoutState = Option<AnyElement>;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let spec = self.spec;
+        if let Some(gid) = global_id {
+            self.now = window.with_element_state(gid, |start: Option<Instant>, _| {
+                let start = start.unwrap_or_else(Instant::now);
+                (frame(spec, start.elapsed(), level()), start)
+            });
+        }
+        if self.now.moving {
+            window.request_animation_frame();
+        }
+        match self.child.take() {
+            Some(mut child) => (child.request_layout(window, cx), Some(child)),
+            None => (window.request_layout(gpui::Style::default(), [], cx), None),
+        }
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Some(child) = child else { return };
+        let left = self.now.left;
+        let offset: Point<Pixels> = match self.spec.travel {
+            Travel::None => point(px(0.), px(0.)),
+            Travel::By(dx, dy) => point(px(dx * left), px(dy * left)),
+            Travel::OwnHeight => point(px(0.), bounds.size.height * left),
+            Travel::OwnWidthLeft => point(-bounds.size.width * left, px(0.)),
+        };
+        // the opacity is set for prepaint too, as `Div` does: anything the child defers is drawn with it
+        let opacity = (self.now.opacity < 1.).then_some(self.now.opacity);
+        window.with_element_offset(offset, |window| {
+            window.with_element_opacity(opacity, |window| child.prepaint(window, cx))
+        });
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        (): &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Some(child) = child else { return };
+        let opacity = (self.now.opacity < 1.).then_some(self.now.opacity);
+        window.with_element_opacity(opacity, |window| child.paint(window, cx));
+    }
+}
+
+thread_local! {
+    /// The theme blink: the old paper colour and when the theme changed.
+    static VEIL: std::cell::Cell<Option<(gpui::Hsla, Instant)>> = const { std::cell::Cell::new(None) };
+}
+
+/// How opaque the theme blink's veil starts.
+const VEIL_FROM: f32 = 0.7;
+
+/// The theme changed on this frame: a flat veil in the old paper colour fades out over [`MEDIUM`]
+/// (design/motion.md, "Theme switch"). Nothing at the Reduced level.
+pub fn theme_blink(old_paper: gpui::Hsla) {
+    if full() {
+        VEIL.set(Some((old_paper, Instant::now())));
+    }
+}
+
+/// The veil's opacity `elapsed` after a theme change; None once it is over.
+fn veil_opacity(elapsed: Duration) -> Option<f32> {
+    (elapsed < MEDIUM)
+        .then(|| VEIL_FROM * (1. - ease_out(elapsed.as_secs_f32() / MEDIUM.as_secs_f32())))
+}
+
+/// The theme blink's veil over the whole window while it fades; None at rest. It takes no clicks.
+pub fn veil(window: &mut Window) -> Option<gpui::Div> {
+    use gpui::Styled;
+    let (color, at) = VEIL.get()?;
+    let Some(opacity) = veil_opacity(at.elapsed()) else {
+        VEIL.set(None);
+        return None;
+    };
+    window.request_animation_frame();
+    Some(
+        gpui::div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .bg(color.opacity(opacity)),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn the_theme_veil_fades_and_ends() {
+        assert!((veil_opacity(Duration::ZERO).unwrap_or(0.) - VEIL_FROM).abs() < 1e-3);
+        assert!(veil_opacity(Duration::from_millis(120)).is_some_and(|o| o < 0.2));
+        assert_eq!(veil_opacity(MEDIUM), None);
+    }
+
+    const CURVES: [fn(f32) -> f32; 6] = [
+        ease_out,
+        ease_in,
+        ease_move,
+        spring_soft,
+        spring_pop,
+        spring_hop,
+    ];
+
+    #[test]
     fn curves_start_at_0_and_end_at_1() {
-        for f in [ease_out, ease_in] {
+        for f in CURVES {
             assert!(f(0.).abs() < 1e-3);
             assert!((f(1.) - 1.).abs() < 1e-3);
+            // and stay there: an animation read late is at rest
+            assert!((f(7.) - 1.).abs() < 1e-3);
         }
     }
 
@@ -59,16 +492,129 @@ mod tests {
         assert!(ease_out(0.2) > 0.5);
         assert!(ease_in(0.2) < 0.1);
         assert!(ease_out(0.5) > ease_in(0.5));
+        assert!((ease_move(0.5) - 0.5).abs() < 0.01);
     }
 
     #[test]
-    fn curves_never_overshoot() {
+    fn beziers_never_overshoot() {
         for i in 0..=20 {
             let t = i as f32 / 20.;
-            assert!(
-                (0. ..=1.001).contains(&ease_out(t)) && (0. ..=1.001).contains(&ease_in(t)),
-                "{t}"
-            );
+            for f in [ease_out, ease_in, ease_move] {
+                assert!((0. ..=1.001).contains(&f(t)), "{t}");
+            }
         }
+    }
+
+    fn peak(f: fn(f32) -> f32) -> f32 {
+        (0..=1000).map(|i| f(i as f32 / 1000.)).fold(0., f32::max)
+    }
+
+    #[test]
+    fn springs_overshoot_by_their_named_share_and_no_more() {
+        assert!(
+            (1.005..1.02).contains(&peak(spring_soft)),
+            "{}",
+            peak(spring_soft)
+        );
+        assert!(
+            (1.07..1.11).contains(&peak(spring_pop)),
+            "{}",
+            peak(spring_pop)
+        );
+        assert!(
+            (1.20..1.26).contains(&peak(spring_hop)),
+            "{}",
+            peak(spring_hop)
+        );
+    }
+
+    #[test]
+    fn springs_have_settled_when_their_time_is_up() {
+        for f in [spring_soft, spring_pop, spring_hop] {
+            // no visible snap at the end: within half a percent just before 1
+            assert!((f(0.999) - 1.).abs() < 0.005);
+        }
+    }
+
+    #[test]
+    fn tokens_are_finite_and_ordered() {
+        assert!(
+            MICRO < EXIT
+                && EXIT < SHORT
+                && SHORT < MEDIUM
+                && MEDIUM < POP
+                && POP < LONG
+                && LONG < BEAT
+                && BEAT < PEEK
+                && PEEK < SETTLE
+        );
+        assert!(SETTLE <= Duration::from_millis(1500));
+        const { assert!(NUDGE < HOP && HOP < SHIFT_S && SHIFT_S < SHIFT_M && SHIFT_M < SHIFT_L) };
+    }
+
+    fn spec(travel: Travel, curve: Curve, dur: Duration, delay: Duration) -> Spec {
+        Spec {
+            dur,
+            delay,
+            travel,
+            curve,
+            seen: 0.,
+        }
+    }
+
+    #[test]
+    fn an_arrival_starts_unseen_and_away_and_ends_at_rest() {
+        let s = spec(Travel::By(0., 8.), Curve::Out, MEDIUM, Duration::ZERO);
+        let first = frame(s, Duration::ZERO, Level::Full);
+        assert_eq!((first.opacity, first.left, first.moving), (0., 1., true));
+        let mid = frame(s, Duration::from_millis(100), Level::Full);
+        assert!(mid.opacity > 0.5 && mid.left < 0.5 && mid.left > 0. && mid.moving);
+        assert_eq!(
+            frame(s, MEDIUM, Level::Full),
+            Frame {
+                opacity: 1.,
+                left: 0.,
+                moving: false
+            }
+        );
+        // every arrival ends: long after, no frame is asked for
+        assert!(!frame(s, Duration::from_secs(3600), Level::Full).moving);
+    }
+
+    #[test]
+    fn reduced_keeps_the_fade_and_drops_the_travel() {
+        let s = spec(Travel::OwnHeight, Curve::Pop, POP, Duration::ZERO);
+        for ms in [0, 40, 80, 120, 159] {
+            let f = frame(s, Duration::from_millis(ms), Level::Reduced);
+            assert_eq!(f.left, 0., "{ms}");
+            assert!(f.moving);
+        }
+        assert!(frame(s, Duration::from_millis(80), Level::Reduced).opacity > 0.5);
+        // and it is over sooner: the fade's length, not the travel's
+        assert!(!frame(s, SHORT, Level::Reduced).moving);
+    }
+
+    #[test]
+    fn a_pop_overshoots_its_place_and_comes_back() {
+        let s = spec(Travel::By(0., 8.), Curve::Pop, POP, Duration::ZERO);
+        let lows = (0..320)
+            .map(|ms| frame(s, Duration::from_millis(ms), Level::Full).left)
+            .fold(1., f32::min);
+        assert!(lows < -0.05 && lows > -0.12, "{lows}");
+        assert_eq!(frame(s, POP, Level::Full).left, 0.);
+    }
+
+    #[test]
+    fn a_staggered_row_waits_unseen_then_arrives() {
+        let s = spec(Travel::By(0., 4.), Curve::Out, SHORT, STAGGER * 3);
+        let waiting = frame(s, Duration::from_millis(60), Level::Full);
+        assert_eq!((waiting.opacity, waiting.moving), (0., true));
+        assert!(!frame(s, STAGGER * 3 + SHORT, Level::Full).moving);
+    }
+
+    #[test]
+    fn a_plain_fade_is_never_longer_than_short() {
+        let s = spec(Travel::None, Curve::Out, LONG, Duration::ZERO);
+        assert!(!frame(s, SHORT, Level::Full).moving);
     }
 }
