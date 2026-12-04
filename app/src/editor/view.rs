@@ -243,6 +243,8 @@ pub struct Editor {
     /// I-beam left where the user clicked doesn't sit on top of the new text.
     pub pointer_hidden: bool,
     pub autoscroll: bool,
+    /// The slash menu was open last frame (phone: the page scrolls the caret clear of its dock once).
+    pub(super) slash_seen: bool,
     /// 打字机模式's glide toward the middle (丰富 motion): when the last step
     /// ran, where the page stood before it and for how many frames it hasn't
     /// moved (`apply_reveal`).
@@ -525,6 +527,7 @@ impl Editor {
             focus_mode: false,
             pointer_hidden: false,
             autoscroll: false,
+            slash_seen: false,
             glide: None,
             below_h: 200.,
             zoom_badge: None,
