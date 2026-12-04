@@ -1,13 +1,13 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["app", "crates/delu-llm-rig"]
+exclude = ["app"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-rust-version = "1.91"
+rust-version = "1.97.1"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

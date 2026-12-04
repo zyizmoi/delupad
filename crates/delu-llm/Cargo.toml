@@ -1,0 +1,34 @@
+[package]
+name = "delu-llm"
+description = "The provider layer: delu-ai's LlmClient over rig-core, on desktop, Android and the web (wasm32)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+delu-ai = { path = "../delu-ai" }
+delu-ports = { path = "../delu-ports" }
+futures = { workspace = true }
+serde_json = { workspace = true }
+bytes = "1"
+http = "1"
+# Pinned exactly: every rig minor is a breaking release (docs/research/research-harness-spike.md).
+rig-core = { version = "=0.47.2", default-features = false, features = ["reqwest"] }
+rig-reqwest = { version = "=0.47.2", default-features = false }
+
+# Native TLS: rustls with ring (no C compiler for the crypto beyond what ring needs, and it builds for
+# Android). reqwest verifies with the platform's trust store; on Android, which has no JNI handle
+# here, a bundled set of Mozilla roots is used instead (see transport.rs).
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+tokio = { version = "1", default-features = false, features = ["time", "rt-multi-thread"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "charset", "http2", "system-proxy"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+webpki-roots = "1"
+
+[dev-dependencies]
+futures = { workspace = true, features = ["executor"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }

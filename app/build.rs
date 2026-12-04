@@ -14,30 +14,8 @@ fn main() {
     let xiaolai = std::env::var_os("CARGO_FEATURE_EMBED_XIAOLAI").is_some() && !web;
     let skip: Vec<&str> = SKIP.iter().copied().chain((!linux).then_some("fonts/emoji/")).chain((!xiaolai).then_some("fonts/excalidraw/Xiaolai-Regular.ttf.zlib")).collect();
     embed("assets", "assets.rs", &skip);
-    if !web { embed_ai_harness(); }
     // rc.exe comes with the MSVC toolchain; the windows-gnu target is only type-checked (CI's quick job), never shipped.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") { windows_resources(); }
-}
-
-/// The AI harness (packages/ai-harness, the Vercel AI SDK as one script) for the native build, where
-/// QuickJS runs it (crates/delu-js-host). Written to `OUT_DIR/ai-harness.js`: the bundle if it is
-/// built (or can be built with bun), else an empty file, and the app then says the harness is not
-/// part of this build. The web build loads the same bundle from the page (web/build.sh).
-fn embed_ai_harness() {
-    let root = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../packages/ai-harness");
-    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("ai-harness.js");
-    let dist = root.join("dist/ai-harness.iife.js");
-    println!("cargo:rerun-if-changed={}", root.join("src").display());
-    println!("cargo:rerun-if-changed={}", dist.display());
-    if !dist.exists() && root.join("build.ts").exists() {
-        let run = |args: &[&str]| std::process::Command::new("bun").args(args).current_dir(&root).status().is_ok_and(|s| s.success());
-        if root.join("node_modules").exists() || run(&["install", "--frozen-lockfile"]) { run(&["run", "build.ts"]); }
-    }
-    let js = std::fs::read(&dist).unwrap_or_else(|_| {
-        println!("cargo:warning=packages/ai-harness is not built (needs bun): the native build has no real AI providers");
-        Vec::new()
-    });
-    std::fs::write(out, js).unwrap();
 }
 
 fn windows_resources() {

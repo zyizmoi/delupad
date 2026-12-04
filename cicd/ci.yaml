@@ -23,16 +23,9 @@ steps:
     run: 'PATH=$HOME/.cargo/bin:$PATH cargo clippy --workspace --all-targets -- -D warnings -W clippy::pedantic'
 
   # Everything below depends only on the gates, so these run in parallel.
-  # The AI harness bundle that delu-js-host's tests load. Without it those tests skip silently.
-  - name: harness-bundle
-    description: bun install and build of packages/ai-harness (ci.yml test job)
-    depends: clippy
-    working_dir: packages/ai-harness
-    run: 'bun install --frozen-lockfile && bun run build.ts'
-
   - name: test
     description: root workspace tests (ci.yml test job, macOS only here)
-    depends: [clippy, harness-bundle]
+    depends: clippy
     run: 'PATH=$HOME/.cargo/bin:$PATH cargo test --workspace'
 
   - name: wasm32

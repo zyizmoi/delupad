@@ -453,7 +453,8 @@ pub(crate) fn reader_choice(cx: &mut App) -> crate::delu_reader::provider::Choic
     let prefs = crate::settings::prefs().reader;
     let p = prefs.provider;
     let key = (p.caps().auth == Auth::ApiKey).then(|| key_of(&secrets(cx), p)).flatten();
-    crate::delu_reader::provider::Choice { provider: p, model: prefs.model().to_owned(), key }
+    let chatgpt = p.caps().auth == Auth::SignIn && signin_account(&secrets(cx)).is_some();
+    crate::delu_reader::provider::Choice { provider: p, model: prefs.model().to_owned(), key, chatgpt }
 }
 
 /// A key shown as the field shows it: the first seven characters, dots, the last four.

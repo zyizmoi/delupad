@@ -8,10 +8,11 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use delu_js_host::ReqwestClient;
 use delu_native::LoopbackRedirect;
 use delu_native::chatgpt_auth::{self as auth, OAuthTokens, PendingSignIn, Pkce, SignInConfig};
-use delu_ports::{HttpClient, OAuthRedirect, SecretStore};
+use delu_ai::{LlmError, LlmFuture};
+use delu_llm::NativeHttp;
+use delu_ports::{HttpClient, OAuthRedirect, SecretStore, SecretValue};
 
 /// Where the signed-in tokens are kept in the secret store.
 pub(crate) const TOKENS_KEY: &str = "chatgpt/tokens";
@@ -116,7 +117,73 @@ pub(crate) fn sign_in_blocking<S: SecretStore + ?Sized>(
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?;
-    rt.block_on(finish(started, &ReqwestClient::new(), store, token_url))
+    rt.block_on(finish(started, &NativeHttp::new(), store, token_url))
+}
+
+/// The bearer token of the signed-in account for `delu-llm`, refreshed when it is about to expire.
+/// Refresh tokens rotate, so the new set replaces the stored one at once and two refreshes never
+/// run at the same time.
+pub(crate) struct Bearer<S> {
+    store: S,
+    token_url: String,
+    http: NativeHttp,
+    refreshing: futures::lock::Mutex<()>,
+}
+
+impl<S: SecretStore> Bearer<S> {
+    /// A source over `store` that refreshes at the real token endpoint.
+    pub(crate) fn new(store: S) -> Self {
+        Self::with_token_url(store, auth::TOKEN_URL)
+    }
+
+    /// A source that refreshes at `token_url` (tests).
+    pub(crate) fn with_token_url(store: S, token_url: &str) -> Self {
+        Self {
+            store,
+            token_url: token_url.to_owned(),
+            http: NativeHttp::new(),
+            refreshing: futures::lock::Mutex::new(()),
+        }
+    }
+
+    async fn current(&self) -> Result<SecretValue, LlmError> {
+        let _one_at_a_time = self.refreshing.lock().await;
+        let stored = self.store.get(TOKENS_KEY).await.map_err(|_| LlmError::Auth)?;
+        let tokens = stored
+            .and_then(|s| OAuthTokens::from_secret_json(&s).ok())
+            .ok_or(LlmError::Auth)?;
+        let now = now_unix();
+        if !tokens.needs_refresh(now) {
+            return Ok(tokens.access_token().clone());
+        }
+        let mut req = auth::refresh_request(&tokens);
+        req.url.clone_from(&self.token_url);
+        let resp = self
+            .http
+            .send(req)
+            .await
+            .map_err(|e| LlmError::Network(e.to_string()))?;
+        // A refused refresh (revoked, expired) means signing in again: that is an Auth error.
+        let fresh = auth::parse_token_response(
+            &resp,
+            now,
+            &tokens.client_id,
+            &tokens.ext_agent_host_id,
+            Some(&tokens),
+        )
+        .map_err(|_| LlmError::Auth)?;
+        self.store
+            .set(TOKENS_KEY, fresh.to_secret_json())
+            .await
+            .map_err(|_| LlmError::Auth)?;
+        Ok(fresh.access_token().clone())
+    }
+}
+
+impl<S: SecretStore + Send + Sync> delu_llm::BearerSource for Bearer<S> {
+    fn bearer(&self) -> LlmFuture<'_, Result<SecretValue, LlmError>> {
+        Box::pin(self.current())
+    }
 }
 
 /// The signed-in account, if tokens are stored.
@@ -385,5 +452,59 @@ mod tests {
         .unwrap_err();
         h.join().unwrap();
         assert!(e.contains("did not match"), "{e}");
+    }
+
+    /// A one-shot token endpoint that answers a refresh with rotated tokens.
+    fn refresh_server() -> (String, std::thread::JoinHandle<String>) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/token", l.local_addr().unwrap());
+        let h = std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let (_, body) = read_http(&mut s);
+            let json = r#"{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600,"scope":"openid chatgpt.tokens.use.direct"}"#;
+            let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{json}", json.len());
+            body
+        });
+        (url, h)
+    }
+
+    fn tokens(access: &str, expires_in: u64, now: u64) -> OAuthTokens {
+        let body = format!(r#"{{"access_token":"{access}","refresh_token":"old-refresh","expires_in":{expires_in},"scope":"chatgpt.tokens.use.direct"}}"#);
+        let resp = delu_ports::HttpResponse { status: 200, headers: vec![], body: body.into_bytes() };
+        auth::parse_token_response(&resp, now, "cid", "host", None).unwrap()
+    }
+
+    fn bearer_now(b: &Bearer<MemorySecretStore>) -> Result<SecretValue, LlmError> {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(b.current())
+    }
+
+    #[test]
+    fn a_fresh_token_is_used_as_it_is() {
+        let store = MemorySecretStore::new();
+        let t = tokens("fresh-access", 3600, now_unix());
+        super::super::bridge::drive(store.set(TOKENS_KEY, t.to_secret_json()));
+        let b = Bearer::with_token_url(store, "http://127.0.0.1:1/never");
+        assert_eq!(bearer_now(&b).unwrap().expose(), "fresh-access");
+    }
+
+    #[test]
+    fn an_expired_token_is_refreshed_and_the_rotated_set_is_stored() {
+        let store = MemorySecretStore::new();
+        super::super::bridge::drive(store.set(TOKENS_KEY, tokens("old-access", 10, 0).to_secret_json()));
+        let (url, server) = refresh_server();
+        let b = Bearer::with_token_url(store.clone(), &url);
+        assert_eq!(bearer_now(&b).unwrap().expose(), "new-access");
+        let sent = server.join().unwrap();
+        assert!(sent.contains("grant_type=refresh_token") && sent.contains("refresh_token=old-refresh"), "{sent}");
+        let saved = super::super::bridge::drive(store.get(TOKENS_KEY)).unwrap().unwrap().unwrap();
+        let saved = OAuthTokens::from_secret_json(&saved).unwrap();
+        assert_eq!(saved.refresh_token().expose(), "new-refresh");
+    }
+
+    #[test]
+    fn nobody_signed_in_is_an_auth_error() {
+        let b = Bearer::with_token_url(MemorySecretStore::new(), "http://127.0.0.1:1/never");
+        assert_eq!(bearer_now(&b).unwrap_err(), LlmError::Auth);
     }
 }

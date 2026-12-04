@@ -42,7 +42,7 @@ Web download of the release build: 28.5 MB for the whole folder (9.3 MB brotli),
 | Reader keys A / D / P / R, Alt+] / Alt+[ (next/previous note), 8 s undo | 3 | built | inherited | inherited | verified | planned |
 | Underlines fade in over 160 ms | 3 | built | inherited | inherited | built (frame timing not measured) | planned |
 | Narrow window: margin behind a toggle (below 1000 px) | 3 | built | inherited | inherited | verified | planned |
-| AI SDK harness on native (`delu-js-host`, QuickJS; stand-in harness, real one pending) | 3 | verified (tests) | built | built | n/a (the browser runs the SDK itself) | planned (NDK cross-compile not checked) |
+| Provider layer (`delu-llm`, rig-core `=0.47.2`, one code path: exact cache breakpoints, usage with cache read and write, ChatGPT bearer with refresh) | 3 | verified (32 scenarios, tests) | built | built | verified (the 32 scenarios in a browser, and a call from the app wasm) | built (aarch64-linux-android compiled with the NDK, ring TLS; not run on a device) |
 | Git sync (`delu-git`: commit after 2 quiet minutes and on quit, merge with Delu's rules, push; Settings section, status line, conflict banner and merge view; tested on local bare repos) | 5 | built | in progress (CI builds it) | in progress (CI builds it) | n/a for v1 (no CORS on git hosts; Settings says so) | planned |
 | External-edit watcher (`delu-native` `VaultWatcher` on the open library: reloads the note in place, re-anchors annotations; conflict copies from other tools found) | 1 | built | in progress (CI builds it) | in progress (CI builds it) | n/a (no folder events) | n/a (rescan on open) |
 | Delu Sync | 6 | planned | planned | planned | planned | planned |
