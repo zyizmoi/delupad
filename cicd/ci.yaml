@@ -4,7 +4,7 @@
 # Each step runs under bash -eo pipefail.
 # The gates are `scripts/xtask.sh <command>` (xtask/), not shell scripts. The xtask-build step builds the binary once; the steps
 # that call it run the built binary (no cargo run, no build-lock race between parallel steps) and print why they failed.
-description: The CI. The gates (fmt, clippy) run first, so the slow builds start only after they pass.
+description: The CI. The cheap gates run first, so the slow builds start only after they pass. At most 3 steps at once, 3 cargo jobs each (docs/development/build-budget.md).
 # Logs (cicd/README.md, "Logs"): stdout and stderr of each step in one interleaved log, kept 14 days.
 log_output: merged
 hist_retention_days: 14
@@ -17,11 +17,16 @@ env:
   - NO_COLOR=1
   - PYTHONUNBUFFERED=1
   - PATH=${HOME}/.cargo/bin:${PATH}
+  # The CPU budget (docs/development/build-budget.md): max_active_steps x CARGO_BUILD_JOBS is about half the cores
+  # (18 cores here: 3 x 3 = 9). Everything runs niced: scripts/dagu.sh sources scripts/cargo-cache.sh. A machine with
+  # a different core count changes these two numbers, nothing else.
+  - CARGO_BUILD_JOBS=3
 
 # A step starts once every step in its depends has succeeded; steps without a
 # dependency between them run in parallel (the ones that share the native dev
 # target directory take turns on Cargo's build lock). After a failure Dagu starts no new
 # step and marks its dependents aborted, but steps already running are not killed.
+max_active_steps: 3
 steps:
   - name: xtask-build
     description: builds xtask once, so the gate steps run the binary and do not race each other for cargo's locks
@@ -63,12 +68,14 @@ steps:
     run: 'scripts/xtask.sh guard secrets'
 
   - name: check-screenshots
+    depends: xtask-build
     description: every file in docs/screenshots is named by a tracked doc (cargo xtask guard screenshots)
-    run: 'cargo xtask guard screenshots'
+    run: 'scripts/xtask.sh guard screenshots'
 
   - name: check-links
+    depends: xtask-build
     description: every relative link in a tracked Markdown file resolves (cargo xtask links)
-    run: 'cargo xtask links'
+    run: 'scripts/xtask.sh links'
 
   - name: check-shell
     description: shellcheck over the sh and bash scripts, warnings and errors (scripts/check-shell.sh)
@@ -78,12 +85,30 @@ steps:
     description: licences, bans and sources of every dependency (cargo deny check bans licenses sources; deny.toml)
     run: 'cargo deny check bans licenses sources'
 
+  # The first compile-heavy step waits for every cheap gate above, so a failing guard costs seconds, not a build.
   - name: clippy
     description: every crate but the GPUI app, clippy with each crate's lint tier and -D warnings
-    depends: fmt
+    depends: [fmt, version-drift, brand, dev-feature-guard, check-network, big-files, secrets, check-screenshots, check-links, check-shell, deny]
     run: 'cargo clippy --workspace --exclude delu-pad --all-targets --locked -- -D warnings'
 
-  # Everything below depends only on the gates, so these run in parallel.
+  # Everything below depends only on the gates. max_active_steps caps how many run at once; the file order is the order
+# they start in, longest chains first (app-build and web-release lead the longest ones).
+  # The app (GPUI) is a member of the one workspace but not a default member: it is named with -p. It is
+  # compiled, never launched.
+  - name: app-build
+    description: app native build, cargo build -p delu-pad --locked
+    depends: clippy
+    timeout_sec: 5400
+    run: 'cargo build -p delu-pad --locked'
+
+  # The release web build (web profile, wasm-opt -Oz) checked against the download budgets. Slow: it is the
+  # same build as cicd/release-web.yaml, into target/web-size so it never touches dist/.
+  - name: web-release
+    description: release web build into target/web-size (scripts/web-build.sh)
+    depends: clippy
+    timeout_sec: 5400
+    run: 'zsh scripts/web-build.sh "$PWD/target/web-size"'
+
   - name: test
     description: every crate's tests but the GPUI app's (the app's are in app-test)
     depends: clippy
@@ -106,7 +131,7 @@ steps:
 
   - name: evals-graph
     description: delu-evals graph run against the committed baseline (must-hold metrics, then regressions)
-    depends: clippy
+    depends: evals
     run: 'cargo run -p delu-evals -- graph --out evals-graph-report.json --compare evals/results/baseline-graph.json --tolerance 0.02'
 
   - name: no-dev-keys
@@ -121,32 +146,17 @@ steps:
       cargo run -q -p delu-evals -- --usage-out evals-token-runs.jsonl --price-as claude-haiku-5-5 --out evals-report.json
       python3 scripts/token-report.py evals-token-runs.jsonl --baseline evals/results/token-baseline.json --out evals-token-report.json
 
-  # The release web build (web profile, wasm-opt -Oz) checked against the download budgets. Slow: it is the
-  # same build as cicd/release-web.yaml, into target/web-size so it never touches dist/.
-  - name: web-release
-    description: release web build into target/web-size (scripts/web-build.sh)
-    depends: clippy
-    timeout_sec: 5400
-    run: 'zsh scripts/web-build.sh "$PWD/target/web-size"'
-
   - name: size-gate-web
     description: release web wasm, first load and folder against the budgets in cicd/budgets.json (scripts/size-gate.py web)
     depends: web-release
     run: 'python3 scripts/size-gate.py web target/web-size'
 
+  # Scans the two wasm files the steps above built (app-web: release profile with dev-proxy, which must have the
+  # entries; web-release: the web profile, which must not). The native half of the guard is the no-dev-keys step.
   - name: no-dev-proxy-web
-    description: the release web wasm has no "via dev proxy" providers (cargo xtask guard no-dev-keys --web)
-    depends: app-web
-    timeout_sec: 5400
-    run: 'scripts/xtask.sh guard no-dev-keys --web'
-
-  # The app (GPUI) is a member of the one workspace but not a default member: it is named with -p. It is
-  # compiled, never launched.
-  - name: app-build
-    description: app native build, cargo build -p delu-pad --locked
-    depends: clippy
-    timeout_sec: 5400
-    run: 'cargo build -p delu-pad --locked'
+    description: the release web wasm has no "via dev proxy" providers (cargo xtask guard no-dev-keys --no-build --web --web-built)
+    depends: [app-web, web-release]
+    run: 'scripts/xtask.sh guard no-dev-keys --no-build --web --web-built'
 
   # dev-keys is off by default (the default graph is the shipped graph); compile it here so it cannot rot.
   - name: app-build-dev-keys
