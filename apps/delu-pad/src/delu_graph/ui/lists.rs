@@ -4,12 +4,12 @@ use delu_graph::{EdgeType, Tension};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
+use super::Mode;
 use super::atoms::{btn, btn_primary, c, kbd_s, mono, sample};
 use super::graph_view::fmt_n;
 use super::paint::plum;
 use super::panel::ago;
 use super::scene::{Filter, Scene, rank};
-use super::{Mode, day_month};
 use crate::app::Workspace;
 use crate::delu_theme::Token;
 use crate::design::icon;
@@ -63,7 +63,11 @@ fn well_quote(
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .child(format!("{title} \u{b7} {date}")),
+                        .child(if date.is_empty() {
+                            title.to_owned()
+                        } else {
+                            format!("{title} \u{b7} {date}")
+                        }),
                 )
                 .child(
                     div()
@@ -81,6 +85,15 @@ fn well_quote(
 }
 
 impl Workspace {
+    /// A note's date for a well: the same `created` the margin cards show (empty when the note has none).
+    fn note_date(&self, rel: &str) -> String {
+        self.reader
+            .bridge
+            .as_ref()
+            .and_then(|b| b.created_short(rel))
+            .unwrap_or_default()
+    }
+
     /// The view row of Tensions and Proposed: scope, sort, move keys (spec 6.12).
     pub(crate) fn gx_view_row(&self, cx: &mut Context<Self>) -> Div {
         let only = self.gx.only_this;
@@ -337,7 +350,7 @@ impl Workspace {
                                 .child(well_quote(
                                     &q(&fa),
                                     &title(&e.from),
-                                    &day_month(e.at),
+                                    &self.note_date(&fa),
                                     &fa,
                                     format!("tn-o1-{idx}"),
                                     cx,
@@ -355,7 +368,7 @@ impl Workspace {
                                 .child(well_quote(
                                     &q(&fb),
                                     &title(&e.to),
-                                    &day_month(e.at),
+                                    &self.note_date(&fb),
                                     &fb,
                                     format!("tn-o2-{idx}"),
                                     cx,
@@ -536,7 +549,7 @@ impl Workspace {
                                 .child(well_quote(
                                     &p.left_quote,
                                     &p.left_title,
-                                    &ago(p.at),
+                                    &self.note_date(&l),
                                     &l,
                                     format!("pq-o1-{idx}"),
                                     cx,
@@ -554,7 +567,7 @@ impl Workspace {
                                 .child(well_quote(
                                     &p.right_quote,
                                     &p.right_title,
-                                    &ago(p.at),
+                                    &self.note_date(&r),
                                     &r,
                                     format!("pq-o2-{idx}"),
                                     cx,
