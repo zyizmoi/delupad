@@ -292,7 +292,7 @@ impl Workspace {
 
         // the browser has no folder to show: the library's name stands in for the path
         #[cfg(target_family = "wasm")]
-        let path = if lib_name.is_empty() { "Delu Notes".to_string() } else { lib_name.clone() };
+        let path = { let _ = &lib_path; if lib_name.is_empty() { "Delu Notes".to_string() } else { lib_name.clone() } };
         #[cfg(not(target_family = "wasm"))]
         let path = if lib_path.as_os_str().is_empty() { format!("~/{lib_name}") } else { crate::ui::tilde(&lib_path) };
         let footer = div().flex_none().flex().items_center().gap(px(8.)).pt(px(10.)).pb(px(10.)).pl(px(16.)).pr(px(12.)).border_t_1().border_color(c(Token::Rule))
