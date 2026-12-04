@@ -3319,9 +3319,6 @@ pub(crate) fn localize(text: &str) -> &str {
         "背景颜色" => "Background color",
         "边框颜色" => "Border color",
         "添加图标" => "Add icon",
-        "添加封面" => "Add cover",
-        "编辑封面" => "Edit cover",
-        "移除封面" => "Remove cover",
         "自动换行" => "Wrap lines",
         "取消换行" => "Unwrap lines",
         "文档库内搜索" => "Search documents",
@@ -3548,21 +3545,8 @@ pub(crate) fn localize(text: &str) -> &str {
         "链接已复制到剪贴板" => "Link copied to clipboard",
         "编辑链接" => "Edit link",
         "移除链接" => "Remove link",
-        "渐变" => "Gradients",
-        "极光" => "Aurora",
-        "山峦" => "Mountains",
-        "几何" => "Geometry",
-        "上传图片" => "Upload image",
         "展示文档信息" => "Show document information",
         "更换图标" => "Change icon",
-        "拖拽以调整图片的位置" => "Drag to reposition the image",
-        "选择图片" => "Choose image",
-        "调整图片位置" => "Reposition image",
-        "官方图库" => "Gallery",
-        "本地上传" => "Upload",
-        "推荐使用尺寸为 2,000 × 400 的图片，显示效果最佳" => {
-            "For best results, use a 2,000 × 400 image."
-        }
         "新增分栏" => "Add column",
         "图片格式仅支持 jpeg、jpg、png、gif、webp、bmp" => {
             "Supported image formats: JPEG, JPG, PNG, GIF, WebP and BMP"

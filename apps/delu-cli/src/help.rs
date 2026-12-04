@@ -30,7 +30,7 @@ pub const HELP: &str = "delu — A writing app with an AI that questions your dr
   delu duplicate ITEM [TITLE]           a copy beside it (\"TITLE copy\")
   delu pin|unpin ITEM…                  the sidebar's Pinned list
   delu info ITEM                        Info: where, times, word count, size
-  delu props DOC [--icon E] [--cover FILE] [--width W] [--reading on|off] [--refs on|off] …
+  delu props DOC [--icon E] [--width W] [--reading on|off] [--refs on|off] …
   delu convert DOC --to md|doc [--force]   Convert to Markdown / Delu Pad document
   delu export DOC --to FILE.md [--all] [--force]   Download as
 
@@ -252,13 +252,12 @@ clean moves them (or the ones named) out, as the app does."),
 Info: path, id, kind, top-level folder, created and modified, pinned, the
 file on disk; for a document word and character counts (as the app counts), bytes, versions
 kept and rev; for a folder how many documents and folders it holds."),
-    (&["props"], "delu props DOC [--icon EMOJI|none] [--cover FILE|none] [--cover-x N] [--cover-y N]
+    (&["props"], "delu props DOC [--icon EMOJI|none]
       [--width standard|wide|full] [--reading on|off] [--refs on|off] [--outline on|off]
       [--info-row off|created,modified]
 
-A document's own settings, shown, or set: document icon, cover (a picture copied
-in; -1…1 places it), page width, reading mode, references list, the pinned outline, the
-info row under the title. Icon and cover are a Delu Pad document's.
+A document's own settings, shown, or set: document icon, page width, reading mode, references list, the pinned outline, the
+info row under the title. The icon is a Delu Pad document's.
 
   delu props Weekly --icon 📝 --width wide"),
     (&["convert"], "delu convert DOC --to md|doc [--force]

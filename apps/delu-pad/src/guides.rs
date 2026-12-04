@@ -82,10 +82,6 @@ const WINDOWS_TEXT: &[(&str, &str)] = &[
         "you put into the folder in File Explorer show up",
     ),
     (
-        "a project banner from your Mac.",
-        "a project banner from your computer.",
-    ),
-    (
         "<h2>Move to another Mac</h2><ol><li>Quit Delu Pad on the old Mac with",
         "<h2>Move to another computer</h2><ol><li>Quit Delu Pad on the old computer with",
     ),

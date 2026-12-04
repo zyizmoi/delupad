@@ -78,7 +78,7 @@ The same mapping (a page with children ⇄ a folder with its own document) is me
 - A Markdown footnote reference `[^1]` is the inline object `<footnote-ref id="1"/>` (drawn as a superscript); its definition line `[^1]: …` stays an ordinary paragraph. Both are written back to Markdown unescaped.
 - A Markdown callout `> [!tip]+ Title` is a `<callout>` whose `md-type` keeps the type as written and its folding sign (`tip+`); its title is the first paragraph, in bold. It is written back to Markdown the same way, an unknown type included.
 - **Every path a file in the library keeps is relative and uses `/`, on every system**, so a library written on Windows reads the same on a Mac and the other way round. What it is relative to depends on the format:
-  - **DocxXML pages** (our own format): relative to the library folder. Image `src`, attachment `<source path>` and `<title cover>` are `.assets/…`.
+  - **DocxXML pages** (our own format): relative to the library folder. Image `src`, and attachment `<source path>` are `.assets/…`.
   - **Markdown files in the library**: relative to the file's own folder, as Obsidian, Typora and GitHub read them: `.assets/x.png` from the top, `../.assets/x.png` from a folder. Moving the file rewrites them. Reading, a relative source is looked for beside the file first (a `\` in it taken as a separator when no file has the name as written: a note written on Windows, #469), then in the library (`.assets/…`, as older builds wrote it); a picture found only that way is written again relative to the file.
   - Document and plain file links are relative to the current file in both formats (below).
 - `delu_doc::paths` holds the one set of functions for this: `portable` / `portable_in` write a path relative to a folder (the library, or the file's), and `resolve` reads one back, either `/` or `\` taken.
@@ -220,7 +220,7 @@ DocxXML is Feishu/Lark's XML document format. The canonical representation of ev
 - Write each top-level block on its own line. Start children on new lines with two spaces of indentation per level.
 - Write blocks inside table cells on a single line without indentation. Encode content newlines (such as lines of code) as `&#10;` to distinguish them from formatting.
 - An empty list item with a child paragraph starts with `<li><p></p>…`. Without the empty paragraph, the reader merges the child paragraph into the list item.
-- Use `folded="true"` for folded blocks. Store the icon and cover on `<title icon=… cover=… cover-x=… cover-y=…>`.
+- Use `folded="true"` for folded blocks. Store the icon on `<title icon=…>`. An older file may carry `cover`, `cover-x` and `cover-y` on `<title>`; they are read and written back unchanged, and the app neither shows nor edits them.
 
 ### Reading
 
