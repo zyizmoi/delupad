@@ -43,7 +43,7 @@ else
   version_args=($("$root/scripts/version.sh" gradle-args))
 fi
 if [ "$compress" = 1 ]; then libs=-PcompressLibs=true; else libs=-PcompressLibs=false; fi
-./gradlew --no-daemon "${version_args[@]}" $libs $task
+./gradlew --no-daemon ${version_args[@]+"${version_args[@]}"} $libs $task
 mkdir -p "$root/target/android"
 cp $apk "$root/target/android/delu-pad-$variant.apk"
 ls -la "$root/target/android/delu-pad-$variant.apk"
