@@ -1570,8 +1570,11 @@ pub fn retarget_wiki(blocks: &mut [Block], to: &mut dyn FnMut(&str) -> Option<St
                 .as_deref()
                 .and_then(|l| l.strip_prefix("delu-wiki:"))
                 .and_then(|raw| {
-                    let cut = raw.find(['#', '|']).unwrap_or(raw.len());
-                    to(&raw[..cut]).map(|target| (format!("{target}{}", &raw[cut..]), raw))
+                    // (an embed's `!` stays before the target)
+                    let bang = if raw.starts_with('!') { "!" } else { "" };
+                    let body = &raw[bang.len()..];
+                    let cut = body.find(['#', '|']).unwrap_or(body.len());
+                    to(&body[..cut]).map(|target| (format!("{bang}{target}{}", &body[cut..]), raw))
                 });
             match new {
                 Some((raw2, raw)) => {
@@ -1579,8 +1582,8 @@ pub fn retarget_wiki(blocks: &mut [Block], to: &mut dyn FnMut(&str) -> Option<St
                     let mut m = m.clone();
                     m.link = Some(format!("delu-wiki:{raw2}"));
                     fresh.push(
-                        if !raw.contains('|') && shown == raw {
-                            &raw2
+                        if !raw.contains('|') && shown == raw.strip_prefix('!').unwrap_or(raw) {
+                            raw2.strip_prefix('!').unwrap_or(&raw2)
                         } else {
                             shown
                         },
@@ -1598,6 +1601,8 @@ pub fn retarget_wiki(blocks: &mut [Block], to: &mut dyn FnMut(&str) -> Option<St
 /// A `delu-wiki:` link (`[[page#heading|alias]]` as read) split into the
 /// page and the heading: the last of nested `#a#b`, none for a `#^block`.
 pub fn wiki_parts(raw: &str) -> (&str, &str) {
+    // (an embed, `![[…]]`, names its page as a link does)
+    let raw = raw.strip_prefix('!').unwrap_or(raw);
     let target = raw.split('|').next().unwrap_or(raw);
     let (name, anchor) = target.split_once('#').unwrap_or((target, ""));
     let heading = anchor.rsplit('#').next().unwrap_or("").trim();
@@ -2736,12 +2741,19 @@ fn inline(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -
             }
         };
         if let Some(raw) = m.link.as_deref().and_then(|l| l.strip_prefix("delu-wiki:")) {
-            bang(&mut out);
+            // `delu-wiki:!x` is the embed `![[x]]` (see `paste::EMBED_LINK`)
+            let (embed, raw) = match raw.strip_prefix('!') {
+                Some(r) => ("!", r),
+                None => ("", raw),
+            };
+            if embed.is_empty() {
+                bang(&mut out);
+            }
             let (target, label) = raw.split_once('|').unwrap_or((raw, raw));
             if s == label {
-                out.push_str(&format!("[[{raw}]]"));
+                out.push_str(&format!("{embed}[[{raw}]]"));
             } else {
-                out.push_str(&format!("[[{target}|{s}]]"));
+                out.push_str(&format!("{embed}[[{target}|{s}]]"));
             }
             continue;
         }
@@ -5494,7 +5506,7 @@ mod tests {
             vec![
                 "4、",
                 "![[missing.png]]",
-                "![[page#heading]]",
+                "page#heading",
                 "![[drawing.svg]]"
             ]
         );
@@ -5878,7 +5890,8 @@ mod tests {
                 ("a#^block", "a#^block"),
                 ("Quoted", "Quoted"),
                 ("alias", "Page|alias"),
-                ("Plain", "Plain")
+                ("Plain", "Plain"),
+                ("embed", "!embed")
             ]
             .map(|(t, l)| (t.to_string(), format!("delu-wiki:{l}")))
         );
@@ -5903,6 +5916,54 @@ mod tests {
         let xml = crate::docxml::serialize(&parse_file("[[Page#H|alias]]\n", "x", None));
         let back = crate::docxml::parse(&xml).unwrap();
         assert_eq!(to_markdown(&back), "# x\n\n[[Page#H|alias]]\n");
+    }
+
+    /// A `![[Note#Heading]]` note embed reads as a link to the note and heading, and writes back as it was;
+    /// a picture or another file stays words, and `[[!x]]` is never turned into an embed.
+    #[test]
+    fn note_embeds_read_as_links_and_write_back() {
+        let src = "![[Snailbox, the idea#One line]] and ![[Note|shown]]\n\n![[pic.png]] ![[a.pdf#page=2]] ![[v2.0 plan]]\n\n[[!odd]]\n";
+        let doc = parse_file(src, "page", None);
+        let links: Vec<(String, String)> = doc.blocks[0]
+            .text
+            .spans()
+            .filter_map(|(r, m)| Some((doc.blocks[0].text.text[r].to_string(), m.link.clone()?)))
+            .collect();
+        assert_eq!(
+            links,
+            [
+                (
+                    "Snailbox, the idea#One line",
+                    "delu-wiki:!Snailbox, the idea#One line"
+                ),
+                ("shown", "delu-wiki:!Note|shown"),
+            ]
+            .map(|(t, l)| (t.to_string(), l.to_string()))
+        );
+        let words: Vec<_> = doc.blocks[1]
+            .text
+            .spans()
+            .filter(|(_, m)| m.link.is_some())
+            .map(|(r, _)| doc.blocks[1].text.text[r].to_string())
+            .collect();
+        assert_eq!(words, ["v2.0 plan"]);
+        assert!(
+            doc.blocks[2].text.spans().all(|(_, m)| m.link.is_none()),
+            "[[!x]] is never a link"
+        );
+        assert_eq!(write_file(&doc, "", None).replace("\\", ""), src);
+        assert_eq!(
+            wiki_parts("!Snailbox, the idea#One line"),
+            ("Snailbox, the idea", "One line")
+        );
+        // renamed: the `!` and the heading stay, the target changes
+        let mut doc = doc;
+        assert!(retarget_wiki(&mut doc.blocks, &mut |t| (t == "Note")
+            .then(|| "New".into())));
+        assert!(
+            write_file(&doc, "", None)
+                .starts_with("![[Snailbox, the idea#One line]] and ![[New|shown]]")
+        );
     }
 
     /// Headings get GitHub's anchors (repeats numbered); `[x](#anchor)` finds
