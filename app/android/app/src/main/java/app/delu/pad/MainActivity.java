@@ -32,8 +32,20 @@ public class MainActivity extends GameActivity {
         super.onCreate(savedInstanceState);
     }
 
+    // The shared-folder bridge: Rust (src/android/saf.rs) calls these on the activity.
+    public String safName(String tree) { return Saf.rootName(this, tree); }
+    public String safList(String tree) { return Saf.list(this, tree); }
+    public boolean safPull(String tree, String docId, String dest) { return Saf.pull(this, tree, docId, dest); }
+    public boolean safPush(String tree, String rel, String src) { return Saf.push(this, tree, rel, src); }
+    public boolean safRemove(String tree, String docId) { return Saf.remove(this, tree, docId); }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        // A picked folder stays ours across restarts.
+        if (resultCode == RESULT_OK && data != null && data.getData() != null
+                && (data.getFlags() & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0) {
+            Saf.persist(this, data.getData());
+        }
         super.onActivityResult(requestCode, resultCode, data);
         // Codes gpui_android did not issue are dropped on the native side with a log line.
         NativeBridge.onActivityResult(requestCode, resultCode, data);

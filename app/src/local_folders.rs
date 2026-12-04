@@ -21,11 +21,17 @@ pub(crate) fn show_in_files() -> &'static str {
 fn pick(cx: &mut App) -> impl std::future::Future<Output = Option<Vec<PathBuf>>> + use<> {
     let picked = crate::devtools::take_pick();
     let prompt = picked.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: true, prompt: Some(tr("添加到侧栏", "Add to Sidebar").into()), extensions: None }));
+    #[cfg(target_os = "android")]
+    let bg = cx.background_executor().clone();
     async move {
-        match prompt {
+        let paths = match prompt {
             Some(p) => p.await.ok().and_then(Result::ok).flatten(),
             None => picked,
-        }
+        };
+        // Android: a shared folder comes back as a content:// tree; its mirror in app storage is what opens.
+        #[cfg(target_os = "android")]
+        let paths = match paths { Some(p) => Some(bg.spawn(async move { crate::android::resolve_picked(p) }).await), None => None };
+        paths
     }
 }
 
