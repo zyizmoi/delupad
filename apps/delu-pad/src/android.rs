@@ -250,8 +250,10 @@ fn android_main(app: AndroidApp) {
             .with_max_level(log::LevelFilter::Info),
     );
     std::panic::set_hook(Box::new(|info| {
+        // Redacted: a panic message can quote note text, and logcat is readable by adb.
         log::error!(
-            "PANIC {info}\n{}",
+            "PANIC {}\n{}",
+            crate::logging::redacted_panic(info),
             std::backtrace::Backtrace::force_capture()
         )
     }));

@@ -17,26 +17,94 @@ static FILE: OnceLock<Mutex<File>> = OnceLock::new();
 static OPENED: OnceLock<PathBuf> = OnceLock::new();
 
 /// `~/Library/Logs/delu-pad` on macOS, `%LOCALAPPDATA%\delu-pad\logs` on
-/// Windows; independent of where the program itself lives.
+/// Windows; independent of where the program itself lives. Always the app's own
+/// per-user directory, never a shared temp directory. `DELU_LOG_DIR` is honoured
+/// in debug builds only, so a release build cannot be pointed at a shared folder.
 #[cfg(not(target_family = "wasm"))]
-pub fn dir() -> PathBuf {
+pub fn dir() -> Option<PathBuf> {
+    #[cfg(debug_assertions)]
     if let Some(d) = std::env::var_os("DELU_LOG_DIR") {
-        return PathBuf::from(d);
+        return Some(PathBuf::from(d));
     }
     #[cfg(target_os = "macos")]
     let base = dirs::home_dir().map(|h| h.join("Library").join("Logs").join("delu-pad"));
     #[cfg(not(target_os = "macos"))]
     let base = dirs::data_local_dir().map(|d| d.join("delu-pad").join("logs"));
-    base.unwrap_or_else(|| delu_doc::vfs::temp_dir().join("delu-pad-logs"))
+    base
 }
 
-/// The file actually written (the temp fallback included).
+/// The file actually written, or where it would go.
 #[cfg(not(target_family = "wasm"))]
 pub fn path() -> PathBuf {
-    OPENED
-        .get()
-        .cloned()
-        .unwrap_or_else(|| dir().join("delu-pad.log"))
+    OPENED.get().cloned().unwrap_or_else(|| {
+        dir().map_or_else(|| PathBuf::from("delu-pad.log"), |d| d.join("delu-pad.log"))
+    })
+}
+
+/// Creates `dir` (and parents) for the owner only, and tightens it when it already exists.
+#[cfg(not(target_family = "wasm"))]
+fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+    }
+    #[cfg(not(unix))]
+    {
+        // The per-user profile folder is already private on Windows.
+        std::fs::create_dir_all(dir)
+    }
+}
+
+/// Opens `p` for appending, readable by the owner only (0600 on Unix, also for a file an
+/// older build created with the default mode).
+#[cfg(not(target_family = "wasm"))]
+fn open_private(p: &std::path::Path) -> std::io::Result<File> {
+    let mut o = OpenOptions::new();
+    o.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let f = o.open(p)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(f)
+}
+
+/// What a panic leaves in the log and in logcat: where it happened and how long its
+/// message was, never the message. A message can quote a slice of a note (a failed string
+/// slice) or the `Debug` of a value (an `unwrap` on an `Err`), so its text is not safe to
+/// keep. The length is enough to tell panics apart; a hash is left out because a short
+/// text can be guessed back from it.
+pub fn panic_summary(location: Option<(&str, u32, u32)>, payload: Option<&str>) -> String {
+    let at = location.map_or_else(
+        || "unknown location".to_owned(),
+        |(file, line, col)| format!("{file}:{line}:{col}"),
+    );
+    let len = payload.map_or_else(|| "non-text".to_owned(), |p| format!("{} bytes", p.len()));
+    format!("panicked at {at}: message redacted ({len})")
+}
+
+/// [`panic_summary`] for a live panic.
+pub fn redacted_panic(info: &std::panic::PanicHookInfo<'_>) -> String {
+    let p = info.payload();
+    let text = p
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| p.downcast_ref::<String>().map(String::as_str));
+    panic_summary(
+        info.location().map(|l| (l.file(), l.line(), l.column())),
+        text,
+    )
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -56,33 +124,39 @@ impl log::Log for Logger {
 }
 
 /// Opens the log (trimmed when large), captures `log` records (GPUI's
-/// included) and panics. Falls back to the temp directory when the usual one
-/// cannot be created; never fails the launch.
+/// included) and panics. Panic messages are redacted (see [`panic_summary`]). When the
+/// log directory cannot be created, nothing is written to a file; never fails the launch.
 #[cfg(not(target_family = "wasm"))]
 pub fn init() {
     let open = |dir: PathBuf| -> std::io::Result<File> {
-        std::fs::create_dir_all(&dir)?;
+        private_dir(&dir)?;
         let p = dir.join("delu-pad.log");
         let big = std::fs::metadata(&p).is_ok_and(|m| m.len() > 1 << 20);
         if big {
             let _ = std::fs::rename(&p, dir.join("delu-pad.old.log"));
         }
-        let f = OpenOptions::new().create(true).append(true).open(&p)?;
+        let f = open_private(&p)?;
         let _ = OPENED.set(p);
         Ok(f)
     };
-    if let Ok(f) = open(dir()).or_else(|_| open(delu_doc::vfs::temp_dir().join("delu-pad-logs"))) {
+    if let Some(Ok(f)) = dir().map(open) {
         let _ = FILE.set(Mutex::new(f));
     }
     let _ = log::set_logger(&Logger).map(|()| log::set_max_level(log::LevelFilter::Info));
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         write(&format!(
-            "PANIC {info}\n{}\n{}",
+            "PANIC {}\n{}\n{}",
+            redacted_panic(info),
             std::backtrace::Backtrace::force_capture(),
             frames()
         ));
+        // The default hook would print the message to stderr; keep it out of there too in
+        // release builds (a debug run is the developer's own terminal).
+        #[cfg(debug_assertions)]
         default(info);
+        #[cfg(not(debug_assertions))]
+        let _ = &default;
     }));
     let exe = std::env::current_exe()
         .map(|p| p.display().to_string())
@@ -163,6 +237,65 @@ pub fn write(line: &str) {
         .unwrap_or(0);
     let _ = writeln!(f, "[{secs}] {line}");
     let _ = f.flush();
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_panic_message_with_note_text_is_redacted() {
+        let secret = "dear diary, my password is hunter2";
+        let s = panic_summary(Some(("src/editor.rs", 10, 4)), Some(secret));
+        assert!(!s.contains("diary") && !s.contains("hunter2"), "{s}");
+        assert!(s.contains("src/editor.rs:10:4") && s.contains("34 bytes"));
+        assert!(panic_summary(None, None).contains("unknown location"));
+    }
+
+    #[test]
+    fn a_live_panic_is_redacted() {
+        let out = std::sync::Arc::new(Mutex::new(String::new()));
+        let sink = out.clone();
+        let prev = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if let Ok(mut s) = sink.lock() {
+                *s = redacted_panic(info);
+            }
+        }));
+        let note = String::from("secret note text");
+        let _ = std::panic::catch_unwind(|| {
+            let _ = &note[0..100]; // str slice panic quotes the text
+        });
+        let owned =
+            std::panic::catch_unwind(|| std::panic::panic_any(String::from("private words")));
+        std::panic::set_hook(prev);
+        assert!(owned.is_err());
+        let got = out.lock().map(|s| s.clone()).unwrap_or_default();
+        assert!(!got.contains("private") && !got.contains("secret"), "{got}");
+    }
+
+    #[test]
+    fn the_log_file_and_directory_are_owner_only() {
+        let base = std::env::temp_dir().join(format!("delu-log-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dir = base.join("logs");
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let p = dir.join("delu-pad.log");
+        std::fs::write(&p, "old").expect("old file, default mode");
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+        private_dir(&dir).expect("private dir");
+        drop(open_private(&p).expect("open"));
+        let mode =
+            |q: &std::path::Path| std::fs::metadata(q).expect("meta").permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&p), 0o600);
+        let fresh = dir.join("new.log");
+        drop(open_private(&fresh).expect("open"));
+        assert_eq!(mode(&fresh), 0o600);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
 
 /// A launch that cannot continue: logged, shown (Windows has no console),
