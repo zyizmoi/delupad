@@ -75,7 +75,7 @@ impl Entry {
         match self.class.as_str() { "hei" => Class::Hei, "song" => Class::Song, "kai" => Class::Kai, "yuan" => Class::Yuan, "mono" => Class::Mono, "latin-serif" => Class::LatinSerif, "latin-sans" => Class::LatinSans, _ => Class::Other }
     }
     pub fn size(&self) -> u64 { self.files.iter().map(|f| f.size).sum() }
-    pub fn name(&self) -> &str { if matches!(crate::settings::lang(), crate::settings::Lang::Zh | crate::settings::Lang::ZhTw) { &self.zh } else { &self.en } }
+    pub fn name(&self) -> &str { &self.en }
 }
 
 pub fn parse(json: &str) -> Result<Vec<Entry>, serde_json::Error> {

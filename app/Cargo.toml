@@ -72,7 +72,6 @@ ttf-parser = "0.25"
 minisign-verify = "0.3.0"
 sha2 = "0.10.9"
 log = "0.4"
-sys-locale = "0.3.2"
 jpeg-decoder = { version = "0.3", default-features = false }
 png = "0.18"
 icu_plurals = "2.4.0"
@@ -118,7 +117,6 @@ starship-battery = { version = "0.12", default-features = false }
 gpui_platform = { path = "vendor/zed/crates/gpui_platform", default-features = false }
 gpui_web = { path = "vendor/zed/crates/gpui_web", default-features = false }
 uuid = { version = "1.28.0", features = ["v4", "js"] }
-sys-locale = { version = "0.3.2", features = ["js"] }
 wasm-bindgen = "0.2"
 web-sys = { version = "0.3", features = ["Window", "Navigator", "Location", "Document", "Element", "Request", "Response", "Url", "UrlSearchParams"] }
 js-sys = "0.3"
