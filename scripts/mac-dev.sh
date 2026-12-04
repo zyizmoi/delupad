@@ -3,6 +3,9 @@
 #   scripts/mac-dev.sh                   build, then run in the foreground (quit the window to stop)
 #   WATCH=1 scripts/mac-dev.sh           rebuild and relaunch on changes (needs watchexec)
 #   LIB=~/somewhere scripts/mac-dev.sh   another scratch library (default target/dev-library)
+#   RELEASE=1 scripts/mac-dev.sh         the release profile (with dev-keys), for true release smoothness; slower to build
+# The default build is the dev profile: Cargo.toml optimises every dependency (GPUI, taffy, font shaping) and our own
+# crates at opt-level 1, so scrolling is smooth without a release build.
 # A missing or empty library is seeded from platforms/web/delu-library, the demo with the filler counts
 # (platforms/web/demo_filler.py --native, which writes real times into the sidecars). A library that already has files is never changed by seeding.
 # A watched run sends its app's output to target/mac-dev.log. RUN_NAME=<name> gives a run its own pid file and log
@@ -12,7 +15,13 @@ root=${0:A:h:h}
 . "$root/scripts/cargo-cache.sh"
 export PATH="$HOME/.cargo/bin:$PATH"
 app=$root/apps/delu-pad
-built=$root/target/debug/delu-pad
+if [ "${RELEASE:-0}" = 1 ]; then
+  profile_args=(--release)
+  built=$root/target/release/delu-pad
+else
+  profile_args=()
+  built=$root/target/debug/delu-pad
+fi
 # The binary runs from inside a minimal "Delu Pad Dev.app" (scripts/dev-bundle.sh) so macOS names the app
 # "Delu Pad Dev" in the menu bar, Dock and Cmd-Tab. It is launched directly, not with open: the pid and logs stay ours.
 bin=$root/target/dev/"Delu Pad Dev.app"/Contents/MacOS/delu-pad
@@ -37,7 +46,7 @@ seed() {
 }
 
 build() {
-  (cd "$root" && cargo build -p delu-pad --bin delu-pad --features dev-keys)
+  (cd "$root" && cargo build "${profile_args[@]}" -p delu-pad --bin delu-pad --features dev-keys)
 }
 
 # Quits the process this script started, and only while it still runs this checkout's binary.

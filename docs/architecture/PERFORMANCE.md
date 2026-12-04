@@ -414,7 +414,7 @@ Idle (`idle <ms>`, draws counted in `Window::draw`):
 Findings, for the batches to act on:
 
 - **Idle is 0 draws on main** for the Graph and for a note that was opened and not typed in (budgets `graph.idle_draws`, `shell.idle_draws`).
-- **After a keystroke the window never settles** (the last row): about 1.2 draws a second keep coming 25 s after the last key, long past the 10 s blink window. Every draw renders the Workspace, Editor and margin. Something notifies after a typed edit, probably the reader's mock run or its wake timer (`delu_reader/glue.rs`); it needs finding before batch 2 can claim idle at 0 after typing.
+- **After a keystroke the window never settles** (FIXED by batch 2, see below; the last row): about 1.2 draws a second keep coming 25 s after the last key, long past the 10 s blink window. Every draw renders the Workspace, Editor and margin. Something notifies after a typed edit, probably the reader's mock run or its wake timer (`delu_reader/glue.rs`); it needs finding before batch 2 can claim idle at 0 after typing.
 - **A graph pan does not render GraphCanvas** in any step: only the Workspace renders. The canvas paints through its own cached lines, so batch 4's "canvas render 1 per drag step" has to be restated against what a notify of the canvas really renders.
 - **Sidebar hover costs 15 to 18 ms**, over both the 16.7 and the 8.3 ms line, with the Workspace's own render at 2.6 to 5 ms: the sidebar is rebuilt for each hover step (plan section 2.1). `shell.hover_frame_p95_ms` is guarded at 20 ms until batch 3 brings it to 8.3.
 - **Opening a 10k-word note is 104 to 128 ms**, over the 100 ms budget (`latency.open_note_ms`), nearly all of it in the root's render.
@@ -423,3 +423,26 @@ Findings, for the batches to act on:
 - `perf_run.py`'s bench pattern no longer matched the `frame mean ... drops` part of the bench line, so every latency metric came out `missing`. It matches again, and `report` now shows the real values.
 
 Reproduce: `python3 tools/perf/perf_run.py bench --binary target/release/delu-pad`, then `perf_run.py counts` prints this table's rows for every step. The shell scene is [perf-shell.txt](../../tools/harness/examples/perf-shell.txt).
+
+## Shell frame (batch 2 of perf-shell-plan.md, 4 Dec 2026)
+
+Same machine and builds as above (release, `--features devtools`), but a 200-note and a 5,000-note vault with the owner using the machine, so times are noisy; counts are exact.
+
+**The idle-after-typing bug.** Not the reader, a status ticker or autosave: the library watcher. Saving a note writes a history snapshot under `.delu/library/history`; the watcher reported that `.md` file as a changed note; `sync_drain` handed it to the reader bridge, whose `sync_note` wrote it back (it is not indexed, so it counts as new); the watcher saw that write about 0.8 s later, and so on forever, each round ending in `cx.notify()` on the Workspace. Found by logging the notify's call site (`#[track_caller]` on `Context::notify`) and polling file mtimes. Fix: `delu_sync/watch.rs` ignores paths inside hidden folders, and `sync_drain` notifies only when a note, a removal, a conflict copy or a rescan was in the batch. Budget `shell.idle_after_typing_draws` = 0, step `idle 6000` at the end of perf-shell.txt.
+
+| Step (200-note vault) | Before | After |
+|---|---|---|
+| idle 6000 ms, 15 s after typing | 8 draws (Workspace, Editor, MarginView, TouchLayer 8 each) | **0 draws** |
+| idle 5000 ms after the blink window | 0 | 0 |
+| caret blink, 11 s (18 draws) | renders Workspace, Editor, MarginView, TouchLayer 18 each | renders Workspace, Editor 18 each; reused MarginView, StatusBar, TopBar, TouchLayer 18 each |
+| typing, per key (x3) | Workspace, Editor, MarginView, TouchLayer 1; frame p95 2.32 ms | Workspace, Editor, MarginView, TouchLayer, TopBar, StatusBar 1; frame p95 2.42 ms |
+
+On the 5,000-note vault (after only, a loaded machine): idle after the blink 0, idle 6000 after typing 0, typing frame mean 12.5 ms against 24.6 before (noise dominated). Hover and wheel steps there still render only the Workspace, root 1.5 to 2.5 ms (3 to 5 ms before): in this scene the sidebar region was not on screen, so the sidebar's hover is covered by the unit test below, not by the harness; check it in a window where the sidebar is open.
+
+Typing re-renders TopBar and StatusBar once per key because `schedule_save` notifies the Workspace (the "saving" state); the editor, margin and touch layer are the only others.
+
+**Not met or not shown.**
+- Graph pan: the Workspace root p95 is 0.28 to 0.35 ms per drag step (baseline 0.25 to 0.36); batch 2 does not change it because the Graph page is still built inline (`gx_view`, batch 4). The sidebar, top bar, status bar and editor are not on that page. Also: the graph scene did not reach the Graph page in these runs (no `GraphCanvas`/`GraphModel` notify at all), so its pan numbers are the Workspace redrawing something else. The plan's batch 4 line is restated accordingly.
+- Unit test `app::render_tests::region_counts` (needs `--features devtools`): a blink renders the Editor and none of Sidebar, TopBar, StatusBar; a Workspace notify renders each of those once and the Editor 0 times.
+
+Other changes: status bar word count memoised by (note, entries generation); the 15 s reminders loop is one timer at the next due time (re-planned on an entries change and on window activation, because a timer does not count sleep); the editor's 30 s reminder tick redraws only with its panel open; `shell/modal_layer.rs` (Zed's ModalLayer) exists for batch 5.
