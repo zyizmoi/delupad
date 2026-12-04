@@ -1,5 +1,5 @@
-//! Time the core steps of 添加文件夹 on a big folder (docs/PERFORMANCE.md, "Adding a code folder"):
-//!   TMPDIR=<dir's parent> cargo run --release -p delu_doc --example add_folder_bench -- <dir> [rounds]
+//! Time the core steps of 添加文件夹 on a big folder (docs/architecture/PERFORMANCE.md, "Adding a code folder"):
+//!   TMPDIR=<dir's parent> cargo bench -p delu-doc --bench add_folder_bench -- <dir> [rounds]
 //! The folder must be under `$TMPDIR`, so what this computer keeps about it goes there too.
 use std::time::Instant;
 use delu_doc::store::{FolderShape, Store};
@@ -10,8 +10,8 @@ fn rss_mb() -> f64 {
 }
 
 fn main() {
-    let dir = std::path::PathBuf::from(std::env::args().nth(1).expect("dir"));
-    let rounds: usize = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(2);
+    let dir = std::path::PathBuf::from(std::env::args().filter(|a| a != "--bench").nth(1).expect("dir"));
+    let rounds: usize = std::env::args().filter(|a| a != "--bench").nth(2).and_then(|s| s.parse().ok()).unwrap_or(2);
     println!("rss at start {:.0} MB", rss_mb());
     let t = Instant::now();
     let shape = Store::shape_at(&dir);

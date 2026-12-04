@@ -2,7 +2,7 @@
 //! a board's images): written relative to a folder (the library's, or the
 //! document's own) and with `/` on every system, so the same file reads the
 //! same wherever the folder is and whichever system opens it; read back with
-//! either separator, and absolute ones as they were written. docs/FORMAT.md.
+//! either separator, and absolute ones as they were written. docs/architecture/FORMAT.md.
 
 use crate::vfs::PathExt;
 use std::path::{Component, Path, PathBuf};

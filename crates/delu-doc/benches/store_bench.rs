@@ -1,8 +1,8 @@
 //! `Store::open_top_folder`, `Store::list` and `Store::save_editor` timed on a library, for
-//! docs/PERFORMANCE.md ("Large libraries"), and the bytes of device
+//! docs/architecture/PERFORMANCE.md ("Large libraries"), and the bytes of device
 //! metadata (`.delu/library/meta/`) each save writes. Give it a copy: it writes there.
 //!
-//!     DELU_HOME=<lib> cargo run --release -p delu_doc --example store_bench <lib> [n]
+//!     DELU_HOME=<lib> cargo bench -p delu-doc --bench store_bench -- <lib> [n]
 use delu_doc::store::Store;
 use std::time::Instant;
 
@@ -23,8 +23,8 @@ fn meta_files(root: &std::path::Path) -> std::collections::BTreeMap<std::path::P
 }
 
 fn main() {
-    let root = std::path::PathBuf::from(std::env::args().nth(1).expect("a library folder"));
-    let n: usize = std::env::args().nth(2).map_or(15, |s| s.parse().unwrap());
+    let root = std::path::PathBuf::from(std::env::args().filter(|a| a != "--bench").nth(1).expect("a library folder"));
+    let n: usize = std::env::args().filter(|a| a != "--bench").nth(2).map_or(15, |s| s.parse().unwrap());
     let t = Instant::now();
     let mut s = Store::open_top_folder(&root).unwrap();
     println!("open {:.1} ms", ms(t));

@@ -1,4 +1,4 @@
-//! "Saving is a splice" (docs/BRIEF.md 4.1): saving a Markdown note leaves every
+//! "Saving is a splice" (docs/spec/BRIEF.md 4.1): saving a Markdown note leaves every
 //! byte the user did not touch as it was. Each fixture of `crates/delu-md/tests/fixtures`
 //! is opened in place through `Store`, then (a) saved with no edit and (b) saved after
 //! one paragraph was typed into through the editing `Core`.
