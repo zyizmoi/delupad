@@ -478,12 +478,23 @@ impl Bridge {
     /// The title of a note and its date ("14 Mar", from the frontmatter `created`), from its id.
     pub(crate) fn note_title(&self, id: &delu_annot::NoteId) -> Option<(String, Option<String>)> {
         let n = self.ws.note_by_id(id)?;
-        let date = self
-            .ws
-            .text(&n.path)
+        Some((n.title.clone(), self.created_short(n.path.as_str())))
+    }
+
+    /// The text of a note by its library path (the mirror's copy).
+    pub(crate) fn note_text(&self, path: &str) -> Option<String> {
+        let vp = Self::path(path).ok()?;
+        self.ws.text(&vp).map(str::to_owned)
+    }
+
+    /// A note's date ("14 Mar", from the frontmatter `created`), from its library path. The one source of a
+    /// note's date: the margin cards and the Tensions and Proposed wells all ask here.
+    pub(crate) fn created_short(&self, path: &str) -> Option<String> {
+        let vp = Self::path(path).ok()?;
+        self.ws
+            .text(&vp)
             .and_then(|t| delu_md::frontmatter_get(t, "created"))
-            .and_then(|d| super::state::short_date(&d));
-        Some((n.title.clone(), date))
+            .and_then(|d| super::state::short_date(&d))
     }
 
     /// The mirror path of the note with this id (an earlier note a contradiction quotes).

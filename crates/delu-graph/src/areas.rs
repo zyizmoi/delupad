@@ -28,6 +28,8 @@ pub struct AreaConfig {
     pub label_notes: usize,
     /// Characters taken from the start of each sampled note.
     pub label_chars: usize,
+    /// When at least this share of an area's notes sit in one folder, the folder's name is the area's name.
+    pub folder_share: f32,
 }
 
 impl Default for AreaConfig {
@@ -42,6 +44,7 @@ impl Default for AreaConfig {
             keywords: 3,
             label_notes: 20,
             label_chars: 1_000,
+            folder_share: 0.6,
         }
     }
 }
@@ -54,7 +57,7 @@ pub struct Area {
     pub id: AreaId,
     /// The most central note (highest `PageRank` among the area's notes).
     pub hub: NodeId,
-    /// The hub note's title: the area's name.
+    /// The area's name: the folder most of its notes sit in, else the hub note's title.
     pub label: String,
     /// Up to three keywords from the area's own text, never repeating the label.
     pub keywords: Vec<String>,
@@ -97,6 +100,31 @@ fn cohesion(e: &crate::Edge) -> f64 {
             }
         }
     }
+}
+
+/// The folder most of an area's notes sit in (the last part of their directory), when at least `share` of them
+/// agree on one. A note at the top of the library has no folder. Such a name is the author's own word for the
+/// area, so it beats the title of the most central note.
+fn folder_name(keys: impl Iterator<Item = String>, share: f32) -> Option<String> {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut total = 0_usize;
+    for k in keys {
+        total += 1;
+        if let Some((dir, _)) = k.rsplit_once('/')
+            && let Some(last) = dir
+                .rsplit('/')
+                .next()
+                .filter(|d| !d.is_empty() && !d.starts_with('.'))
+        {
+            *counts.entry(last.to_owned()).or_insert(0) += 1;
+        }
+    }
+    let (name, n) = counts
+        .into_iter()
+        .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))?;
+    #[allow(clippy::cast_precision_loss)]
+    // Reason: counts of notes are far below 2^23.
+    (n as f32 >= share * total as f32).then_some(name)
 }
 
 /// Groups the notes of `data` into areas with Leiden.
@@ -296,6 +324,23 @@ pub fn detect_areas(data: &GraphData, texts: &dyn NoteTexts, cfg: &AreaConfig) -
             k(a.hub).cmp(&k(b.hub))
         })
     });
+    // The author's folder names an area when most of its notes share one (biggest areas first, each name once).
+    let mut taken: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for a in &mut areas {
+        let keys = a
+            .members
+            .iter()
+            .filter_map(|m| data.note(*m))
+            .map(|n| n.key.as_str().to_owned());
+        if let Some(f) = folder_name(keys, cfg.folder_share)
+            && taken.insert(f.to_lowercase())
+        {
+            let lower = f.to_lowercase();
+            a.keywords
+                .retain(|k| !k.split(' ').all(|w| lower.contains(w)));
+            a.label = f;
+        }
+    }
     let mut of_note = HashMap::new();
     for (i, a) in areas.iter_mut().enumerate() {
         a.id = AreaId(u32::try_from(i).unwrap_or(u32::MAX));
@@ -313,5 +358,26 @@ pub fn detect_areas(data: &GraphData, texts: &dyn NoteTexts, cfg: &AreaConfig) -
         areas,
         of_note,
         unassigned,
+    }
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::folder_name;
+
+    #[test]
+    fn the_shared_folder_names_an_area() {
+        let k = |v: &[&str]| {
+            v.iter()
+                .map(|s| (*s).to_owned())
+                .collect::<Vec<_>>()
+                .into_iter()
+        };
+        assert_eq!(
+            folder_name(k(&["Essays/a.md", "Essays/b.md", "x.md"]), 0.6).as_deref(),
+            Some("Essays")
+        );
+        assert_eq!(folder_name(k(&["A/a.md", "B/b.md", "C/c.md"]), 0.6), None);
+        assert_eq!(folder_name(k(&["a.md", "b.md"]), 0.6), None);
     }
 }

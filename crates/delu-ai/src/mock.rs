@@ -220,6 +220,7 @@ fn heuristic_reply(req: &CompletionRequest) -> Result<String, LlmError> {
 
     let mut annotations = Vec::new();
     let mut spread = Spread::default();
+    let mut said: BTreeSet<(String, String)> = BTreeSet::new();
     for r in &reviews {
         let Some(id) = r.attr("block_id") else {
             continue;
@@ -235,6 +236,11 @@ fn heuristic_reply(req: &CompletionRequest) -> Result<String, LlmError> {
             }
         };
         for (quote, hit) in analyse(body, &earlier, &is_on, &mut spread) {
+            let (title, text) = personalise(&hit, &quote);
+            // never the same note twice: an identical title and body (the same sentence in two blocks) is dropped
+            if !said.insert((title.clone(), text.clone())) {
+                continue;
+            }
             annotations.push(AiAnnotation {
                 block_id: BlockId::new(id),
                 quote,
@@ -242,8 +248,8 @@ fn heuristic_reply(req: &CompletionRequest) -> Result<String, LlmError> {
                 fallacy_name: hit.fallacy,
                 severity: hit.severity,
                 confidence: hit.confidence,
-                title: hit.title.to_owned(),
-                body: hit.body.to_owned(),
+                title,
+                body: text,
                 question_for_author: hit.question.to_owned(),
                 sources: hit.sources,
             });
@@ -254,6 +260,78 @@ fn heuristic_reply(req: &CompletionRequest) -> Result<String, LlmError> {
         annotations,
     };
     serde_json::to_string(&resp).map_err(|e| LlmError::InvalidResponse(e.to_string()))
+}
+
+/// Words of a sentence around the phrase that made the mock speak (the trigger word and two words either side),
+/// else its first six words. Always a slice of the author's own text.
+fn context_of(quote: &str) -> String {
+    const TRIGGERS: [&str; 14] = [
+        "obviously",
+        "clearly",
+        "everyone",
+        "nobody",
+        "always",
+        "never",
+        "evidence",
+        "will",
+        "must",
+        "best",
+        "worst",
+        "all",
+        "want",
+        "care",
+    ];
+    let words: Vec<&str> = quote.split_whitespace().collect();
+    let hit = words.iter().position(|w| {
+        let w = w
+            .trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase();
+        TRIGGERS.contains(&w.as_str())
+    });
+    let (from, to) = match hit {
+        Some(i) => (i.saturating_sub(2), (i + 3).min(words.len())),
+        None => (0, words.len().min(6)),
+    };
+    words
+        .get(from..to)
+        .unwrap_or_default()
+        .join(" ")
+        .trim_matches(|c: char| !c.is_alphanumeric() && c != '"')
+        .to_owned()
+}
+
+/// The first eight words of a quote, for a note that names two passages.
+fn excerpt(quote: &str) -> String {
+    let words: Vec<&str> = quote.split_whitespace().collect();
+    let cut = words.len() > 8;
+    let head = words.iter().take(8).copied().collect::<Vec<_>>().join(" ");
+    let head = head.trim_end_matches(['.', ',', ';', ':']).to_owned();
+    if cut { format!("{head}\u{2026}") } else { head }
+}
+
+/// The title and body of a note, tied to the sentence it quotes: the generic reading plus a line that names
+/// the words in the author's text it is about. The tie varies with the sentence, so two paragraphs never read
+/// alike.
+fn personalise(hit: &Hit, quote: &str) -> (String, String) {
+    if let Some(src) = hit.sources.first() {
+        let body = format!(
+            "This says \u{201c}{}\u{201d}; the earlier note says \u{201c}{}\u{201d}. {}",
+            excerpt(quote),
+            excerpt(&src.quote),
+            hit.body
+        );
+        return (hit.title.to_owned(), body);
+    }
+    let ctx = context_of(quote);
+    let seed = quote
+        .bytes()
+        .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
+    let tie = match seed % 3 {
+        0 => format!("The phrase \u{201c}{ctx}\u{201d} is where it shows."),
+        1 => format!("It turns on \u{201c}{ctx}\u{201d}."),
+        _ => format!("Look at \u{201c}{ctx}\u{201d} in particular."),
+    };
+    (hit.title.to_owned(), format!("{} {tie}", hit.body))
 }
 
 fn tokens(s: &str) -> Vec<String> {
@@ -615,6 +693,25 @@ mod tests {
         assert_eq!(a.kind, Kind::Steelman);
         let a = &one("All the parts fit together nicely.").annotations[0];
         assert_eq!(a.kind, Kind::Assumption);
+    }
+
+    #[test]
+    fn notes_name_the_words_they_are_about_and_never_repeat() {
+        let r = ask(&input(
+            vec![
+                BlockText::new("b1", "Everyone always loves this idea in our town."),
+                BlockText::new("b2", "Everyone always loves this idea in our town."),
+                BlockText::new("b3", "Nobody ever reads the minutes of those meetings."),
+            ],
+            vec![],
+        ));
+        let mut seen = BTreeSet::new();
+        for a in &r.annotations {
+            assert!(seen.insert((a.title.clone(), a.body.clone())), "{}", a.body);
+            assert!(a.body.contains('\u{201c}'), "{}", a.body);
+        }
+        assert!(r.annotations.iter().any(|a| a.body.contains("always")));
+        assert!(r.annotations.iter().any(|a| a.body.contains("Nobody")));
     }
 
     #[test]

@@ -116,10 +116,11 @@ pub(crate) fn bar_plan(room: f32, folder: f32, words_extra: f32, chip: f32) -> B
         }
         ok
     };
-    // each needs the ones before it: the chip leaves first, then the folder, the words last
+    // the folder leaves first, then the status words (they fold to the counter); the chip stays
+    // longest: a note's connections and tensions do not vanish while other parts have room
+    let chip = chip > 0. && take(chip);
     let words = take(words_extra);
     let folder = words && take(folder);
-    let chip = folder && chip > 0. && take(chip);
     BarPlan {
         folder,
         chip,
@@ -1171,39 +1172,43 @@ impl Workspace {
             }
             s
         });
-        // the mic drops its word when the title would get less than its minimum (Speak: about 60 px)
-        let mic_label = touch
-            || pane_w
-                - left
-                - (14. + 28.)
-                - 112.
-                - 171.
-                - 88.
-                - COUNTER_W
-                - 40.
-                - BAR_GAP
-                - TITLE_MIN
-                >= 0.;
-        let right_never = if touch { 10. + 44. } else { 14. + 28. }
+        // What the right side keeps in any case, and what goes as the room shortens, in the
+        // design's order (design/navigation/desktop-medium.png): the mic's word, then the cadence
+        // list, then the folder and the status words; the title keeps its minimum. Phones keep all.
+        let compact = env.layout == crate::delu_mobile::Layout::Compact;
+        let gap = if touch { 6. } else { 10. };
+        let check_w = if touch && env.layout != crate::delu_mobile::Layout::Expanded {
+            99.
+        } else {
+            112.
+        };
+        let cadence_w = (if touch { 203. } else { 171. }) + gap;
+        let mic_full = if touch { 98. } else { 88. };
+        let mic_icon = if compact {
+            mic_full
+        } else if touch {
+            44.
+        } else {
+            28.
+        };
+        let right_base = if touch { 10. + 44. } else { 14. + 28. }
             + if reader {
-                // Check me (key cap on the desktop), the cadence, the mic, the counter, their gaps
-                (if touch { 99. } else { 112. })
-                    + (if touch { 203. } else { 171. })
-                    // the mic with its label ("Speak": 10 + 16 + 6 + 40 + 10 + borders)
-                    + (if touch {
-                        98.
-                    } else if mic_label {
-                        88.
-                    } else {
-                        28.
-                    })
-                    + COUNTER_W
-                    + 4. * if touch { 6. } else { 10. }
+                // Check me, the mic, the counter, and the gaps between them and the cadence's
+                check_w + mic_icon + COUNTER_W + 3. * gap
             } else {
                 0.
             };
+        let room0 = pane_w - left - right_base - BAR_GAP - TITLE_MIN;
+        let show_cadence = compact || room0 >= cadence_w;
+        let room1 = room0 - if show_cadence { cadence_w } else { 0. };
+        let mic_label = compact || room1 >= mic_full - mic_icon;
+        let room2 = if compact {
+            room1
+        } else {
+            room1 - if mic_label { mic_full - mic_icon } else { 0. }
+        };
         let plan = bar_plan(
-            pane_w - left - right_never - BAR_GAP - TITLE_MIN,
+            room2,
             folder_w(&folder),
             if reader {
                 (words_w(
@@ -1348,6 +1353,7 @@ impl Workspace {
                             .text_ellipsis()
                             .font_weight(FontWeight(600.))
                             .text_color(ink)
+                            .debug_selector(|| "top-bar-title".into())
                             .child(title),
                     ),
             )
@@ -1396,7 +1402,7 @@ impl Workspace {
                 )
                 // the design's order: status, connections, cadence, Check me, more
                 .children(chip_el)
-                .child(
+                .children(show_cadence.then(|| {
                     ghost("reader-mode")
                         .no_drag()
                         .relative()
@@ -1410,8 +1416,8 @@ impl Workspace {
                         .on_click(cx.listener(move |w, _, _, cx| {
                             w.shell.cadence_open = !cadence_was_open;
                             cx.notify();
-                        })),
-                )
+                        }))
+                }))
                 .child(self.voice_mic_button_in(touch, mic_label, cx))
                 .child(
                     div()
@@ -1786,7 +1792,8 @@ mod tests {
                 words: true
             }
         );
-        // the folder leaves first, then the chip; the words last
+        // the folder leaves first, then the words fold to the counter; the chip stays longest
+        // (QA 22: a note's tensions do not vanish beside a long status)
         let p = bar_plan(
             room(910., 86., desk_right),
             folder_w("Reading notes"),
@@ -1797,10 +1804,21 @@ mod tests {
             p,
             BarPlan {
                 folder: false,
-                chip: false,
-                words: true
+                chip: true,
+                words: false
             }
         );
+        // a long status ("Delu · read to ¶10 · 5 notes · 1 open point") and the longest chip
+        let long = words_w(
+            "Delu · read to ¶10 · 5 notes · 1 open point"
+                .chars()
+                .count(),
+            false,
+        ) - COUNTER_W;
+        let chip = chip_w("24 connections · 1 tension · 1 proposed".len());
+        assert!(bar_plan(long + chip + 1., 0., long, chip).chip);
+        assert!(bar_plan(chip + 1., 0., long, chip).chip);
+        assert!(bar_plan(long + chip + 1., 0., long, chip).words);
         let p = bar_plan(
             room(780., 86., desk_right),
             folder_w("Essays"),
