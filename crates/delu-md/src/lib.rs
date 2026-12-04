@@ -23,9 +23,10 @@ mod text;
 pub use blocks::{Block, BlockId, BlockKind, Document, ListItem, parse};
 pub use error::MdError;
 pub use frontmatter::{
-    Frontmatter, FrontmatterEdit, RelationKey, Splice, add_relation, frontmatter_get,
-    frontmatter_get_list, frontmatter_link_add, frontmatter_link_remove, frontmatter_links,
-    frontmatter_remove, frontmatter_set, remove_relation,
+    Frontmatter, FrontmatterEdit, KeyValue, RelationKey, Splice, add_relation, frontmatter_end,
+    frontmatter_get, frontmatter_get_list, frontmatter_key, frontmatter_link_add,
+    frontmatter_link_remove, frontmatter_links, frontmatter_remove, frontmatter_set,
+    remove_relation,
 };
 pub use links::{LinkKind, Tag, WikiLink, links, tags};
 pub use text::{escape_line_start, title, word_count};
