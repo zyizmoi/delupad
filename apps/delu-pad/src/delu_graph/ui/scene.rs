@@ -140,6 +140,31 @@ impl Camera {
         ]
     }
 
+    /// The camera as it is kept in the history: the centre as a share of the layout's size from the
+    /// middle of its bounds, and the zoom times that size. The same when the layout is the same, and
+    /// the same view of it when a new layout came out larger or smaller.
+    pub(crate) fn to_rel(self, bounds: [f32; 4]) -> [f32; 3] {
+        let (c, s) = Self::span(bounds);
+        [(self.x - c[0]) / s, (self.y - c[1]) / s, self.zoom * s]
+    }
+
+    /// The camera of `to_rel`'s reading on the layout with these `bounds`.
+    pub(crate) fn from_rel(rel: [f32; 3], bounds: [f32; 4]) -> Self {
+        let (c, s) = Self::span(bounds);
+        Self {
+            x: c[0] + rel[0] * s,
+            y: c[1] + rel[1] * s,
+            zoom: (rel[2] / s).clamp(Self::MIN, Self::MAX),
+        }
+    }
+
+    fn span(b: [f32; 4]) -> ([f32; 2], f32) {
+        (
+            [(b[0] + b[2]) / 2., (b[1] + b[3]) / 2.],
+            (b[2] - b[0]).max(b[3] - b[1]).max(1.),
+        )
+    }
+
     /// The zoom factor of a wheel or two-finger scroll of `dy` pixels (GPUI's sign: positive is a scroll up, which
     /// follows the system's natural-scrolling setting). Scrolling up zooms in, as in Maps and Figma. `fine` (Ctrl,
     /// Cmd, or a browser's pinch, which arrives as Ctrl and wheel) is the faster zoom.
@@ -1302,6 +1327,45 @@ mod tests {
         p.cam = s.fit([1000., 700.], 72.);
         p.cam.zoom = 2.;
         assert!(s.frame(&p).labels.len() <= MAX_LABELS);
+    }
+
+    /// Back into the Graph shows the same picture: every note at the same screen point, also when the
+    /// layout came out at another scale or place in between.
+    #[test]
+    fn a_kept_camera_puts_every_note_where_it_was() {
+        let size = [1000., 700.];
+        let s = ring(30, 3);
+        let cam = Camera {
+            x: s.nodes[4].p[0],
+            y: s.nodes[4].p[1],
+            zoom: 2.03,
+        };
+        let kept = cam.to_rel(s.bounds);
+        // the same layout: exactly the camera that left
+        let same = Camera::from_rel(kept, s.bounds);
+        for n in &s.nodes {
+            let (a, b) = (cam.to_screen(n.p, size), same.to_screen(n.p, size));
+            assert!((a[0] - b[0]).abs() < 0.01 && (a[1] - b[1]).abs() < 0.01);
+        }
+        // a layout that came out 1.7 times larger and shifted: the same picture
+        let mut t = ring(30, 3);
+        for n in &mut t.nodes {
+            n.p = [n.p[0] * 1.7 + 40., n.p[1] * 1.7 - 25.];
+        }
+        t.bounds = [
+            s.bounds[0] * 1.7 + 40.,
+            s.bounds[1] * 1.7 - 25.,
+            s.bounds[2] * 1.7 + 40.,
+            s.bounds[3] * 1.7 - 25.,
+        ];
+        let moved = Camera::from_rel(kept, t.bounds);
+        for (n, m) in s.nodes.iter().zip(&t.nodes) {
+            let (a, b) = (cam.to_screen(n.p, size), moved.to_screen(m.p, size));
+            assert!(
+                (a[0] - b[0]).abs() < 0.05 && (a[1] - b[1]).abs() < 0.05,
+                "{a:?} {b:?}"
+            );
+        }
     }
 
     #[test]

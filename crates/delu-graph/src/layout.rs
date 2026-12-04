@@ -99,6 +99,8 @@ pub enum Progress {
 }
 
 const NIL: u32 = u32::MAX;
+/// How much of its weight a tie between two areas (or to a note-less tag) keeps in the note layout.
+const CROSS_AREA_WEIGHT: f32 = 0.15;
 const MAX_DEPTH: u32 = 28;
 
 #[derive(Debug, Clone, Copy)]
@@ -397,7 +399,12 @@ impl Layout {
             .map(|(a, b, w)| {
                 let da = deg.get(*a as usize).copied().unwrap_or(1).max(1);
                 let db = deg.get(*b as usize).copied().unwrap_or(1).max(1);
-                (*a, *b, w.clamp(0.05, 1.0), 1.0 / da.min(db) as f32)
+                // A tie across two areas, or to a tag or source that belongs to none, is held loosely: it must
+                // not pull the areas into one blob. Ties inside an area keep their full weight.
+                let across =
+                    !input.area_of.is_empty() && area_of(*a as usize) != area_of(*b as usize);
+                let w = if across { w * CROSS_AREA_WEIGHT } else { *w };
+                (*a, *b, w.clamp(0.02, 1.0), 1.0 / da.min(db) as f32)
             })
             .collect();
         Self {
@@ -507,7 +514,7 @@ impl Layout {
             mass: size.iter().map(|s| (*s as f32).max(1.0)).collect(),
             radius: size
                 .iter()
-                .map(|s| 10.0 * (*s as f32).max(1.0).sqrt())
+                .map(|s| 16.0 * (*s as f32).max(1.0).sqrt())
                 .collect(),
             edges: super_edges
                 .iter()
@@ -850,4 +857,107 @@ pub fn compass_layout<T: Copy>(items: &[(Compass, T)], ring: f32) -> Vec<Point> 
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Layout, LayoutConfig, LayoutInput, Point};
+
+    /// Six dense areas of ten notes, a few weaker links between neighbouring areas.
+    #[allow(clippy::type_complexity, reason = "a test fixture")]
+    fn six_areas() -> (usize, Vec<(u32, u32, f32)>, Vec<Option<u32>>) {
+        let (k, per) = (6_u32, 10_u32);
+        let mut edges = Vec::new();
+        for a in 0..k {
+            for i in 0..per {
+                for step in 1..=3 {
+                    edges.push((a * per + i, a * per + (i + step) % per, 1.0));
+                }
+            }
+            for b in 0..k {
+                if b != a {
+                    for j in 0..2 {
+                        edges.push((a * per + j + b % 3, b * per + j + 4, 0.5));
+                    }
+                }
+            }
+        }
+        edges.push((3, 33, 0.5));
+        // tags: three nodes with no area, each tying three notes of every area together
+        let mut area_of: Vec<Option<u32>> = (0..k * per).map(|i| Some(i / per)).collect();
+        for t in 0..3 {
+            let tag = k * per + t;
+            area_of.push(None);
+            for a in 0..k {
+                for j in 0..3 {
+                    edges.push((tag, a * per + (j * 3 + t) % per, 1.0));
+                }
+            }
+        }
+        (area_of.len(), edges, area_of)
+    }
+
+    fn dist(a: Point, b: Point) -> f32 {
+        ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+    }
+
+    /// (share of notes nearest their own area's centre, the least gap between two areas as a multiple of their
+    /// radii: 1.0 means the areas just touch).
+    fn separation(pos: &[Point], area_of: &[Option<u32>]) -> (f32, f32) {
+        let k = area_of
+            .iter()
+            .flatten()
+            .max()
+            .map_or(0, |m| *m as usize + 1);
+        let mut c = vec![[0.0_f32; 2]; k];
+        let mut n = vec![0.0_f32; k];
+        for (p, a) in pos.iter().zip(area_of) {
+            if let Some(a) = a {
+                c[*a as usize][0] += p[0];
+                c[*a as usize][1] += p[1];
+                n[*a as usize] += 1.0;
+            }
+        }
+        for (c, n) in c.iter_mut().zip(&n) {
+            *c = [c[0] / n, c[1] / n];
+        }
+        let mut r = vec![0.0_f32; k];
+        let mut own = 0;
+        for (p, a) in pos.iter().zip(area_of) {
+            let Some(a) = a.map(|a| a as usize) else {
+                continue;
+            };
+            r[a] = r[a].max(dist(*p, c[a]));
+            let nearest = (0..k)
+                .min_by(|x, y| dist(*p, c[*x]).total_cmp(&dist(*p, c[*y])))
+                .unwrap_or(0);
+            own += usize::from(nearest == a);
+        }
+        let mut gap = f32::MAX;
+        for a in 0..k {
+            for b in a + 1..k {
+                gap = gap.min(dist(c[a], c[b]) / (r[a] + r[b]));
+            }
+        }
+        (own as f32 / area_of.iter().flatten().count() as f32, gap)
+    }
+
+    #[test]
+    fn areas_pull_apart_instead_of_piling_into_one_blob() {
+        let (n, edges, area_of) = six_areas();
+        let mut l = Layout::start(
+            &LayoutInput {
+                n,
+                edges: &edges,
+                area_of: &area_of,
+                saved: &[],
+                seed: 7,
+            },
+            LayoutConfig::default(),
+        );
+        l.run(3000);
+        let (own, gap) = separation(l.positions(), &area_of);
+        assert!(own >= 0.98, "own-area share {own}");
+        assert!(gap >= 1.5, "areas overlap: gap {gap}");
+    }
 }
