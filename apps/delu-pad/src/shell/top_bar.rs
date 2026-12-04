@@ -1,13 +1,22 @@
 //! The desktop top bar region.
 
-use gpui::{AnyElement, Context, Window};
+#[allow(
+    unused_imports,
+    reason = "the selector trait is used in test builds only"
+)]
+use gpui::InteractiveElement as _;
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 
 use crate::app::Workspace;
 use crate::delu_mobile::Layout;
 
-/// Its height: 28 on the desktop, 44 on touch layouts (`delu_top_bar`'s `bh`).
+/// Its height: the bar's own (`delu_top_bar`: `HEADER_H` on the desktop, 56 on touch layouts).
 pub(super) fn height(layout: Layout) -> f32 {
-    if layout == Layout::Wide { 28. } else { 44. }
+    if layout == Layout::Wide {
+        crate::app::HEADER_H
+    } else {
+        56.
+    }
 }
 
 pub(super) fn build(
@@ -15,5 +24,16 @@ pub(super) fn build(
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
-    w.desk_top_bar(crate::delu_mobile::metrics::current(), window, cx)
+    let bar = w.desk_top_bar(w.layout_seen, window, cx);
+    // A cached view is laid out as a root in its slot: this frame fills the slot (the bar's width
+    // is the slot's, never its content's), paints the page colour under the bar and clips to it.
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .bg(crate::editor_theme::Theme::bg_body())
+        .debug_selector(|| "region-top-bar".into())
+        .child(bar)
+        .into_any_element()
 }
