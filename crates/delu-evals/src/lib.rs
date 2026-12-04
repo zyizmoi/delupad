@@ -72,6 +72,6 @@ pub use report::{
 pub use runner::{Budget, Run, RunConfig, run, run_budgeted, run_with, run_with_related};
 pub use score::{AnnotationVerdict, CaseScore, KindCounts, Outcome, score_case};
 pub use voice::{
-    PlacementReport, RoutingReport, VoiceEvalError, VoiceEvalInput, VoiceReport, library_notes,
-    run_voice, spoken,
+    ModelArm, PlacementReport, RoutingReport, TitleReport, VoiceEvalError, VoiceEvalInput,
+    VoiceReport, library_notes, run_voice, run_voice_with, spoken,
 };

@@ -49,6 +49,55 @@ fn mono(text: impl Into<gpui::SharedString>) -> gpui::Div {
         .child(text.into())
 }
 
+/// What a held mic shows on a phone (spec §5.2, design/voice/phone-hold*.png): the lock hint above,
+/// the cancel hint beside it, both following the thumb.
+fn hold_rail(slide: (f32, f32), locked: bool) -> gpui::Div {
+    let (dx, dy) = slide;
+    let lock = (-dy / super::touch::LOCK_PX).clamp(0., 1.);
+    let cancel = (-dx / super::touch::CANCEL_PX).clamp(0., 1.);
+    let armed = |k: f32| {
+        if k >= 0.5 {
+            c(Token::Ink)
+        } else {
+            c(Token::Ink3)
+        }
+    };
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.))
+        .child(
+            div()
+                .px(px(12.))
+                .py(px(6.))
+                .rounded_full()
+                .border_1()
+                .border_color(if locked {
+                    c(Token::Ink)
+                } else {
+                    c(Token::Rule2)
+                })
+                .text_size(px(13.))
+                .text_color(if locked { c(Token::Ink) } else { armed(lock) })
+                .child(if locked {
+                    "locked \u{b7} let go and keep talking"
+                } else {
+                    "\u{2191} slide up to lock"
+                }),
+        )
+        .children((!locked).then(|| {
+            div()
+                .text_size(px(13.))
+                .text_color(armed(cancel))
+                .child(if cancel >= 0.5 {
+                    "release to cancel"
+                } else {
+                    "\u{2190} slide to cancel"
+                })
+        }))
+}
+
 /// The level strokes (design/motion.md M2): ink from the left as far as the voice is loud, flat
 /// `--rule-2` in a still room.
 fn strokes(level: f32, heard: bool) -> gpui::Div {
@@ -141,17 +190,13 @@ impl Workspace {
             .absolute()
             .inset_0(),
         )
-        // tap toggles; hold (over 300 ms) is push to talk: it stops on release (spec §5.2)
+        // tap toggles; hold (over 300 ms) is push to talk; on touch, slide up locks and slide away
+        // cancels (spec §5.2, touch.rs)
         .on_mouse_down(
             gpui::MouseButton::Left,
-            cx.listener(|w, _, window, cx| {
+            cx.listener(|w, ev: &gpui::MouseDownEvent, window, cx| {
                 cx.stop_propagation();
-                if w.voice.listening() {
-                    w.voice.hold = None;
-                } else {
-                    w.voice_toggle(window, cx);
-                    w.voice.hold = w.voice.listening().then(web_time::Instant::now);
-                }
+                w.voice_press(ev.position, window, cx);
             }),
         )
         .on_mouse_up(
@@ -164,17 +209,6 @@ impl Workspace {
         )
     }
 
-    /// The mic button came up: a hold that began listening ends it; a tap that began it leaves it on;
-    /// a tap on a running one stops it.
-    pub(crate) fn voice_mic_release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.voice.hold.take() {
-            Some(at) if at.elapsed().as_millis() >= 300 => self.voice_stop(cx),
-            Some(_) => {}
-            None if self.voice.listening() => self.voice_toggle(window, cx),
-            None => {}
-        }
-    }
-
     /// The popover (a sheet on a phone) and the scope that holds the keyboard for it.
     pub(crate) fn voice_layer(
         &mut self,
@@ -182,6 +216,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let open = self.voice.open();
+        if open {
+            self.voice_ensure_fields(window, cx);
+        }
         let scope = self
             .voice
             .scope
@@ -228,7 +265,17 @@ impl Workspace {
                     if k.modifiers.platform || k.modifiers.control || k.modifiers.alt {
                         return;
                     }
+                    // typing in the title or search field: its own keys (Enter and Esc arrive as
+                    // the field's events)
+                    if w.voice_typing(window, cx) {
+                        return;
+                    }
                     match k.key.as_str() {
+                        "a" if w.voice.surface == Surface::Card
+                            && w.voice.card.title_state == super::TitleState::Proposed =>
+                        {
+                            w.voice_use_title(cx)
+                        }
                         "escape" => w.voice_dismiss(cx),
                         "enter" => match w.voice.surface {
                             Surface::Card if w.voice.card.selected.is_some() => {
@@ -273,7 +320,34 @@ impl Workspace {
                 .child(keys)
                 .into_any_element()
         };
-        vec![deferred(layer).with_priority(3).into_any_element()]
+        let mut out = vec![deferred(layer).with_priority(3).into_any_element()];
+        out.extend(self.voice_hold_listener(cx));
+        out
+    }
+
+    /// While the mic is held, one window listener follows the pointer and the release (touch.rs).
+    /// It exists only during the hold, so nothing listens at rest.
+    fn voice_hold_listener(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.voice.hold_from?;
+        let me = cx.entity();
+        Some(
+            gpui::canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    let m = me.clone();
+                    window.on_mouse_event(move |ev: &gpui::MouseMoveEvent, _, _, cx| {
+                        m.update(cx, |w, cx| w.voice_slide(ev.position, cx));
+                    });
+                    let m = me.clone();
+                    window.on_mouse_event(move |_: &gpui::MouseUpEvent, _, window, cx| {
+                        m.update(cx, |w, cx| w.voice_mic_release(window, cx));
+                    });
+                },
+            )
+            .absolute()
+            .size_0()
+            .into_any_element(),
+        )
     }
 
     fn voice_header(
@@ -383,11 +457,22 @@ impl Workspace {
 
     fn voice_listening(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let v = &self.voice;
-        let heard = v.heard();
+        let heard = v.heard() && !v.paused();
         let pose = if heard { Held::Listening } else { Held::Hush };
+        let paused = v.paused();
+        let pose = if paused { Held::Paused } else { pose };
+        let rail = (crate::delu_mobile::env(cx).layout == crate::delu_mobile::Layout::Compact
+            && (v.hold_from.is_some() || v.locked))
+            .then(|| hold_rail(v.slide, v.locked));
+        let can_pause = self.voice_can_pause();
         let words = v.session.settled_text();
         let partial = v.session.partial().to_owned();
-        let head = self.voice_header("Listening", None, pose, window);
+        let head = self.voice_header(
+            if paused { "Paused" } else { "Listening" },
+            None,
+            pose,
+            window,
+        );
         let v = &self.voice;
         let ink = c(Token::Ink);
         div()
@@ -398,6 +483,7 @@ impl Workspace {
             .child(head)
             .child(strokes(v.session.level(), heard))
             .child(live_words(&words, &partial))
+            .children(rail)
             .child(
                 div()
                     .flex()
@@ -422,6 +508,35 @@ impl Workspace {
                             .child(kbd("\u{2318}\u{21e7}M", c(Token::Paper3)))
                             .on_click(cx.listener(|w, _, _, cx| w.voice_stop(cx))),
                     )
+                    .children(can_pause.then(|| {
+                        div()
+                            .id("voice-pause")
+                            .h(px(32.))
+                            .px(px(12.))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(c(Token::Rule2))
+                            .text_size(px(13.5))
+                            .text_color(c(Token::Ink2))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(c(Token::Paper3)))
+                            .child(crate::design::icon(
+                                if paused { "dl-play" } else { "dl-pause" },
+                                14.,
+                                c(Token::Ink2),
+                            ))
+                            .child(if paused { "Resume" } else { "Pause" })
+                            .on_click(cx.listener(move |w, _, _, cx| {
+                                if w.voice.paused() {
+                                    w.voice_resume(cx)
+                                } else {
+                                    w.voice_pause(cx)
+                                }
+                            }))
+                    }))
                     .child(div().flex_1())
                     .child(
                         div()
@@ -573,6 +688,7 @@ impl Workspace {
                         .label("Somewhere else")
                         .on_click(cx.listener(|w, _, _, cx| {
                             w.voice.card.picker = !w.voice.card.picker;
+                            w.voice.card.touched = true;
                             cx.notify();
                         })),
                 )
@@ -700,17 +816,90 @@ impl Workspace {
                 .on_click(cx.listener(move |w, _, _, cx| {
                     if chevron {
                         w.voice.card.picker = true;
+                        w.voice.card.touched = true;
                         cx.notify();
                     } else {
-                        w.voice_select(Some(i), cx);
+                        w.voice_choose(Some(i), cx);
                     }
                 }))
                 .into_any_element(),
         )
     }
 
-    /// The new note's title: the first words, with its label.
-    fn voice_title_block(&self, selected: bool, _cx: &mut Context<Self>) -> AnyElement {
+    /// The new note's title: an editable field that starts as the first words, and under it Delu's
+    /// suggestion in the sans face inside a dashed "proposed" outline (spec §7.5, design/voice/title-states.png).
+    fn voice_title_block(&self, selected: bool, cx: &mut Context<Self>) -> AnyElement {
+        let card = &self.voice.card;
+        let taken = card.title_state == super::TitleState::Taken;
+        let own = card.title != card.first_words;
+        let row: Option<AnyElement> = match card.title_state {
+            super::TitleState::Idle => None,
+            super::TitleState::Thinking => Some(
+                div()
+                    .min_h(px(40.))
+                    .flex()
+                    .items_center()
+                    .child(mono("thinking of a title"))
+                    .into_any_element(),
+            ),
+            super::TitleState::Proposed => card.proposal.as_ref().map(|p| {
+                div()
+                    .min_h(px(40.))
+                    .px(px(10.))
+                    .py(px(6.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_dashed()
+                    .border_color(c(Token::Ink4))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(crate::design::icon("glasses", 14., c(Token::Ink3)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(mono("Delu suggests"))
+                            .child(
+                                div()
+                                    .font_family(crate::theme::ui_family())
+                                    .font_weight(FontWeight(500.))
+                                    .text_size(px(14.5))
+                                    .text_color(c(Token::Ink2))
+                                    .child(p.text().to_owned()),
+                            ),
+                    )
+                    .child(
+                        crate::design::Button::outline("voice-use-title")
+                            .label("Use it")
+                            .kbd("A")
+                            .on_click(cx.listener(|w, _, _, cx| w.voice_use_title(cx))),
+                    )
+                    .into_any_element()
+            }),
+            super::TitleState::Taken => Some(
+                div()
+                    .min_h(px(40.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(mono("Delu's suggestion, taken by you \u{b7}"))
+                    .child(
+                        div()
+                            .id("voice-undo-title")
+                            .font_family(crate::theme::MONO_FONT)
+                            .text_size(px(11.5))
+                            .text_color(c(Token::Ink2))
+                            .underline()
+                            .cursor_pointer()
+                            .child("Undo")
+                            .on_click(cx.listener(|w, _, _, cx| w.voice_undo_title(cx))),
+                    )
+                    .into_any_element(),
+            ),
+        };
         div()
             .flex()
             .flex_col()
@@ -718,21 +907,26 @@ impl Workspace {
             .child(mono("New note \u{b7} title"))
             .child(
                 div()
+                    .id("voice-title-box")
                     .px(px(12.))
-                    .py(px(10.))
+                    .py(px(8.))
                     .rounded(px(8.))
                     .border_1()
-                    .border_color(if selected {
+                    .border_color(if selected || taken {
                         c(Token::Rule3)
                     } else {
                         c(Token::Rule2)
                     })
                     .bg(c(Token::Raised))
-                    .text_size(px(15.))
                     .font_weight(FontWeight(600.))
-                    .child(self.voice.card.title.clone()),
+                    .children(self.voice.title_field.clone()),
             )
-            .child(mono("Your first words"))
+            .children(row)
+            .child(mono(if own {
+                "Your own words"
+            } else {
+                "Your first words"
+            }))
             .into_any_element()
     }
 
@@ -794,27 +988,105 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// "Somewhere else": a search over every note, then the suggestions, New note and Inbox.
     fn voice_picker(&self, options: &[ScoredOption], cx: &mut Context<Self>) -> AnyElement {
-        div()
+        let query = self
+            .voice
+            .search_field
+            .as_ref()
+            .map(|f| f.read(cx).text.clone())
+            .unwrap_or_default();
+        let hits = self.voice_search_hits(&query);
+        let searching = !query.trim().is_empty();
+        let mut col = div()
             .flex()
             .flex_col()
             .gap(px(6.))
             .child(mono("Somewhere else"))
-            .children((0..options.len()).filter_map(|i| {
-                let sel = self.voice.card.selected == Some(i);
-                self.voice_row(options, i, sel, false, cx).map(|el| {
-                    div()
-                        .on_mouse_up(
-                            gpui::MouseButton::Left,
-                            cx.listener(|w, _, _, cx| {
-                                w.voice.card.picker = false;
-                                cx.notify();
-                            }),
-                        )
-                        .child(el)
-                })
-            }))
-            .into_any_element()
+            .child(
+                div()
+                    .px(px(12.))
+                    .py(px(8.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(c(Token::Rule3))
+                    .bg(c(Token::Raised))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(crate::design::icon("dl-search", 16., c(Token::Ink3)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .children(self.voice.search_field.clone()),
+                    ),
+            );
+        if searching {
+            if hits.is_empty() {
+                col = col.child(mono("no note matches"));
+            }
+            col = col.children(hits.into_iter().enumerate().map(|(i, hit)| {
+                let (name, sub) = (hit.1.clone(), hit.2.clone());
+                div()
+                    .id(("voice-hit", i))
+                    .px(px(12.))
+                    .py(px(10.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(c(Token::Rule2))
+                    .bg(c(Token::Raised))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c(Token::Paper3)))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(crate::design::icon("file", 16., c(Token::Ink2)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_size(px(14.))
+                                    .font_weight(FontWeight(600.))
+                                    .truncate()
+                                    .child(name),
+                            )
+                            .child(
+                                div()
+                                    .font_family(crate::theme::MONO_FONT)
+                                    .text_size(px(11.5))
+                                    .text_color(c(Token::Ink3))
+                                    .truncate()
+                                    .child(if sub.is_empty() {
+                                        String::new()
+                                    } else {
+                                        format!("{sub}/")
+                                    }),
+                            ),
+                    )
+                    .on_click(cx.listener(move |w, _, _, cx| w.voice_pick_note(hit.clone(), cx)))
+            }));
+            return col.into_any_element();
+        }
+        col.children((0..options.len()).filter_map(|i| {
+            let sel = self.voice.card.selected == Some(i);
+            self.voice_row(options, i, sel, false, cx).map(|el| {
+                div()
+                    .on_mouse_up(
+                        gpui::MouseButton::Left,
+                        cx.listener(|w, _, _, cx| {
+                            w.voice.card.picker = false;
+                            cx.notify();
+                        }),
+                    )
+                    .child(el)
+            })
+        }))
+        .into_any_element()
     }
 
     fn voice_unfiled(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -934,7 +1206,7 @@ impl Workspace {
             .map(|(i, _)| i)
             .collect();
         if let Some(i) = notes.get(n).copied() {
-            self.voice_select(Some(i), cx);
+            self.voice_choose(Some(i), cx);
         }
     }
 
