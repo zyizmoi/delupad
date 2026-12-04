@@ -123,7 +123,7 @@ def bench(a):
 def graph(_a):
     crate = os.path.join(ROOT, "crates", "delu-graph")
     if not os.path.isdir(crate):
-        save("graph.json", {"status": "skipped", "reason": "crates/delu-graph is not in the tree yet (spikes/graph holds the spike benches)"})
+        save("graph.json", {"status": "skipped", "reason": "crates/delu-graph is not in the tree yet"})
         return
     r = subprocess.run(["cargo", "bench", "-p", "delu-graph"], cwd=ROOT, capture_output=True, text=True)
     open(os.path.join(out_dir(), "graph.txt"), "w").write(r.stdout + r.stderr)

@@ -8,7 +8,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/*", "xtask", "vendor/xim-ctext"]
-exclude = ["vendor/zed", "vendor/pele-rs", "spikes"]
+exclude = ["vendor/zed", "vendor/pele-rs"]
 # GPUI is not built by a bare cargo build, test or clippy. CI and the owner name the app with -p delu-pad.
 default-members = ["crates/*", "apps/delu-cli", "xtask"]
 

@@ -58,7 +58,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 - Desktop idle footprint: `cicd/perf.yaml` (`idle` step: `tools/perf/idle_probe.py` on scratch libraries of 2,000 and 15,000 notes, macOS physical footprint) judged against `cicd/budgets.json`. Run on demand and nightly by Dagu's schedule; not in the default CI. Growth over cycles: `tools/perf/mem_probe.py`, manual.
 - Sizes: `scripts/size-gate.py` fails the build over a size budget. Web: `size-gate-web` in `cicd/ci.yaml` and `size-gate` in `cicd/release-web.yaml` (after the `size-report` table). Android and macOS: `size-gate-apk` and `size-gate-macos` in `cicd/release-native.yaml`, on demand.
 - Binary and RSS cost of a dependency: build it in a probe and compare, as the harness spike (`docs/research/research-harness-spike.md`) and the graph spike (`docs/research/research-graph-engine-spike.md`) did. Manual.
-- Graph memory: `spikes/graph` bench; the perf DAG runs `cargo bench -p delu-graph` once that crate exists and records "skipped" until then.
+- Graph memory: `cargo bench -p delu-graph` (benches `budgets` and `incremental`); the perf DAG runs it and records the result.
 
 **Rules.**
 
@@ -193,7 +193,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 
 - Frame times: the `devtools` build and the harness in `tools/harness`, replaying `readme-performance.txt`, `perf-open.txt` and `perf-search.txt`. It calls `window.draw` after each step and prints P50, P95 and max. Documented in `docs/architecture/PERFORMANCE.md`. Run by `cicd/perf.yaml` (`bench` step), not in the default CI.
 - Launch and open: `tools/perf/launch` (`run.py`, `summarize.py`). Manual.
-- Graph timings: `spikes/graph` and the budget table in the graph spec.
+- Graph timings: `cargo bench -p delu-graph` and the budget table in the graph spec.
 - Web frame timing: Chrome DevTools Performance panel in the Orca browser, on the web build. Not scriptable without `orca eval`; manual, and the perf DAG records it as manual.
 - Android: emulator and a real mid-range phone, with `adb shell dumpsys gfxinfo`. Not yet measured.
 
