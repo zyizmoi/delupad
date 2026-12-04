@@ -15,7 +15,16 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Delu Pad">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="icon" href="icon.png">
+<!-- Tab icons from design/logo (scripts/brand-assets.sh): SVG first, .ico for old browsers and /favicon.ico fetches. -->
+<link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="icons/favicon-32.png" type="image/png" sizes="32x32">
+<link rel="icon" href="icons/favicon-16.png" type="image/png" sizes="16x16">
+<link rel="icon" href="favicon.ico" sizes="48x48">
+<link rel="mask-icon" href="icons/mask-icon.svg" color="#1c1712">
+<meta property="og:title" content="Delu Pad">
+<meta property="og:description" content="A paper pad with one highlighter, and a second reader who writes only in the margin.">
+<meta property="og:image" content="icons/og-image.png">
+<meta name="twitter:card" content="summary_large_image">
 <title>Delu Pad — web preview</title>
 <link rel="modulepreload" href="./quiet_md.js">
 <link rel="preload" as="fetch" crossorigin href="./quiet_md_bg.wasm" type="application/wasm">

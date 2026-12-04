@@ -17,6 +17,10 @@ steps:
     description: root workspace, cargo fmt --check
     run: 'PATH=$HOME/.cargo/bin:$PATH cargo fmt --all -- --check'
 
+  - name: brand
+    description: no retired brand asset or "d" tile is back, every platform has its logo files (scripts/check-brand.sh)
+    run: 'scripts/check-brand.sh'
+
   - name: dev-feature-guard
     description: dev-only hot patching is not in CI, release scripts or the default dependency graph
     run: 'scripts/check-no-hotpatch.sh'

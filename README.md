@@ -1,3 +1,5 @@
+<p><img src="design/logo/png/delu-pad-horizontal-color-1600.png" alt="Delu Pad" width="320"></p>
+
 # Delu Pad
 
 Read [CONSTITUTION.md](CONSTITUTION.md) first: memory footprint, power consumption, token efficiency and latency are core values, and every change must respect them.
