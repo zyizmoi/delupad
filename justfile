@@ -40,7 +40,7 @@ apk *args:
 fake-llm *args:
     python3 scripts/fake-llm-server.py "$@"
 
-# Dev keys: forwards to scripts/keys.sh once it exists; until then prints "coming".
+# Dev API keys in the Keychain: forwards its arguments to scripts/keys.sh (e.g. just keys set anthropic).
 keys *args:
     @if [ -x scripts/keys.sh ]; then scripts/keys.sh "$@"; else echo coming; fi
 
@@ -67,3 +67,13 @@ fmt *args:
 # Delu evals against the mock baseline, as the CI evals job runs them (evals/README.md).
 evals *args:
     cargo run -p delu-evals -- --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02 "$@"
+
+# Dev recipes. Hot-patching is dev only: see docs/research/research-hot-reload.md.
+
+# Hot-patch the native macOS app on a scratch library (launches the GUI: owner only).
+hot:
+    scripts/mac-hot.sh
+
+# Fail if the hotpatch feature can reach a release or CI build.
+check-no-hotpatch:
+    scripts/check-no-hotpatch.sh
