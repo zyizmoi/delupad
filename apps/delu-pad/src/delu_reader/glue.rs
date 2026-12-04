@@ -569,7 +569,7 @@ impl Workspace {
                 Err(e) => {
                     self.reader.bridge = None;
                     self.reader.read_only = false;
-                    self.reader.error = Some(e.to_string());
+                    self.reader.error = Some(e.friendly());
                 }
             }
             self.reader.top = top;
@@ -578,7 +578,7 @@ impl Workspace {
         if let Some(b) = &mut self.reader.bridge
             && let Err(e) = b.sync_note(&path, &md)
         {
-            self.reader.error = Some(e.to_string());
+            self.reader.error = Some(e.friendly());
         }
         self.reader.path = Some(path);
         self.reader.selected = None;
@@ -624,6 +624,7 @@ impl Workspace {
         ));
         #[cfg(target_family = "wasm")]
         let bearer: Option<provider::Bearer> = None;
+        let switched = self.reader.choice.is_some();
         let built = provider::build(&choice, bearer.as_ref());
         if let Some(b) = self.reader.bridge.as_mut() {
             b.set_client(&built);
@@ -636,6 +637,10 @@ impl Workspace {
                     .as_ref()
                     .map(|d| d.gate.clone() as std::sync::Arc<dyn delu_ai::Gate>),
             );
+            // A new provider must not start reading on its own (it would spend what nobody asked for).
+            if switched {
+                b.hold_unread();
+            }
         }
         self.graph_push_llm(
             crate::delu_graph::LlmHandle {
@@ -847,7 +852,7 @@ impl Workspace {
                 self.reader_refresh(cx);
                 self.reader_evaluate(cx);
             }
-            Some(Err(e)) => self.reader.error = Some(e.to_string()),
+            Some(Err(e)) => self.reader.error = Some(e.friendly()),
             _ => {}
         }
     }
@@ -901,7 +906,7 @@ impl Workspace {
                 self.reader_start(run, cx)
             }
             Some(Err(e)) => {
-                self.reader.error = Some(e.to_string());
+                self.reader.error = Some(e.friendly());
                 cx.notify();
             }
             None => {}
@@ -1139,7 +1144,7 @@ impl Workspace {
         if let Some(b) = &mut self.reader.bridge {
             match b.finish(run, result) {
                 Ok(_) => self.reader.error = None,
-                Err(e) => self.reader.error = Some(e.to_string()),
+                Err(e) => self.reader.error = Some(e.friendly()),
             }
         }
         self.graph_push_annotations(cx);
@@ -1173,7 +1178,7 @@ impl Workspace {
             .find(|c| c.id == id)
             .map(|c| c.kind);
         if let Err(e) = b.act(&path, &ann, action) {
-            self.reader.error = Some(e.to_string());
+            self.reader.error = Some(e.friendly());
             return;
         }
         crate::delu_face::play(
@@ -1278,7 +1283,7 @@ impl Workspace {
         let pending = match b.start_reply(&path, &AnnotationId::new(id), body) {
             Ok(p) => p,
             Err(e) => {
-                self.reader.error = Some(e.to_string());
+                self.reader.error = Some(e.friendly());
                 self.reader_refresh(cx);
                 return;
             }
@@ -1322,8 +1327,8 @@ impl Workspace {
         }
         if let Some(b) = self.reader.bridge.as_ref() {
             match b.finish_reply(pending, result) {
-                Ok(o) => self.reader.error = o.ai_error.map(|e| e.to_string()),
-                Err(e) => self.reader.error = Some(e.to_string()),
+                Ok(o) => self.reader.error = o.ai_error.map(|e| delu_reader::friendly_llm(&e)),
+                Err(e) => self.reader.error = Some(e.friendly()),
             }
         }
         self.reader_refresh(cx);
@@ -1931,7 +1936,7 @@ impl Workspace {
                 self.reader_begin_edit(id.as_str(), "", window, cx);
             }
             Err(e) => {
-                self.reader.error = Some(e.to_string());
+                self.reader.error = Some(e.friendly());
                 cx.notify();
             }
         }
@@ -1990,7 +1995,7 @@ impl Workspace {
                 b.edit(&path, &ann, &body)
             };
             if let Err(e) = r {
-                self.reader.error = Some(e.to_string());
+                self.reader.error = Some(e.friendly());
             }
         }
         self.reader_refresh(cx);
@@ -2015,7 +2020,7 @@ impl Workspace {
             return;
         };
         if let Err(e) = b.remove(&path, &AnnotationId::new(id)) {
-            self.reader.error = Some(e.to_string());
+            self.reader.error = Some(e.friendly());
         }
         if self.reader.editing.as_deref() == Some(id) {
             self.reader.editing = None;
@@ -2051,7 +2056,7 @@ impl Workspace {
             &text[..r.start],
             &text[r.end..],
         ) {
-            self.reader.error = Some(e.to_string());
+            self.reader.error = Some(e.friendly());
         }
         self.reader_refresh(cx);
     }
