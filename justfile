@@ -44,6 +44,10 @@ fake-llm *args:
 keys *args:
     @if [ -x scripts/keys.sh ]; then scripts/keys.sh "$@"; else echo coming; fi
 
+# Show the version, or 'just version set 0.1.1' / 'just version check' (scripts/version.sh; the root Cargo.toml is the source).
+version *args:
+    scripts/version.sh "$@"
+
 # Local Dagu CI, the DAG that mirrors .github/workflows/ci.yml (scripts/ci-local.sh).
 ci:
     scripts/ci-local.sh
