@@ -113,6 +113,9 @@ pub(crate) struct Card {
 pub(crate) struct Undo {
     /// The note's entry id.
     pub(crate) id: String,
+    /// What was inserted, kept here so a new capture starting inside the toast's window (which
+    /// resets the session) cannot lose it.
+    pub(crate) filed: delu_voice::Filed,
 }
 
 /// Everything voice capture holds. Empty at rest.

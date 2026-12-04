@@ -256,6 +256,66 @@ fn putting_a_voice_note_into_the_open_note_does_not_freeze(cx: &mut TestAppConte
     draw(cx, &ws, (1360., 900.));
 }
 
+/// Files into the open note, undoes, and the file holds the original bytes again; the open editor
+/// shows them too and a later save does not put the filing back.
+#[gpui::test]
+fn undoing_a_filing_into_the_open_note_restores_the_bytes(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.voice_test_card(WORDS, cx));
+    let (path, before) = ws.read_with(cx, |w, _| {
+        let id = w.current.clone().expect("open");
+        let p = w.store.file_path(&id).expect("path");
+        let b = std::fs::read(&p).expect("read");
+        (p, b)
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let ix = w
+                .voice
+                .session
+                .suggestion()
+                .and_then(|s| {
+                    s.options
+                        .iter()
+                        .position(|o| matches!(o.target, delu_voice::Target::Note(_)))
+                })
+                .expect("the note is offered");
+            w.voice_choose(Some(ix), cx);
+            w.voice_put_here(window, cx);
+        })
+    });
+    cx.run_until_parked();
+    let filed = std::fs::read(&path).expect("read");
+    assert_ne!(filed, before, "the words were filed");
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.voice_undo(window, cx)));
+    cx.run_until_parked();
+    assert_eq!(
+        std::fs::read(&path).expect("read"),
+        before,
+        "bytes restored"
+    );
+    // the editor follows, and saving it keeps the file as it is
+    ws.update(cx, |w, cx| {
+        let text = w
+            .editor
+            .as_ref()
+            .expect("editor")
+            .read(cx)
+            .core
+            .doc
+            .plain_text();
+        assert!(!text.contains("quota from each other"), "{text}");
+        w.flush(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        std::fs::read(&path).expect("read"),
+        before,
+        "still restored"
+    );
+}
+
 /// Back and Forward: the arrows draw at phone, tablet and desktop sizes with and without a
 /// history, the history list draws under each, and a full-page view's Back is never greyed.
 #[gpui::test]

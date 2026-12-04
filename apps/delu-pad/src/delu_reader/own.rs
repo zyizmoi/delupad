@@ -107,27 +107,115 @@ pub(crate) fn md_range(
     Some((start, start + selected.chars().count()))
 }
 
-/// A quote as plain text: emphasis, code and strike marks gone, `[text](url)` reduced to its text, and
-/// backslash escapes undone ("*Parking Generation*" reads "Parking Generation").
+/// A quote as plain text, whatever Markdown it came in: emphasis (`*`, `_`), code, strike and
+/// highlight marks gone; `[text](url)`, `[text][ref]`, `![alt](url)`, `<url>` and wikilinks
+/// (`[[Note]]`, `[[Note|text]]`, `[[Note#Heading]]`, `![[Note]]`) reduced to what reads; heading,
+/// quote, list and task markers at a line start dropped; backslash escapes undone
+/// ("*Parking Generation*" reads "Parking Generation").
 pub(crate) fn plain(quote: &str) -> String {
-    let cs: Vec<char> = quote.chars().collect();
-    let mut out = String::with_capacity(quote.len());
+    quote.lines().map(plain_line).collect::<Vec<_>>().join("\n")
+}
+
+/// A block marker at the start of a line: `#`s, `>`s, a bullet or number, a task box.
+fn strip_block_marker(line: &str) -> &str {
+    let mut s = line.trim_start();
+    loop {
+        let before = s;
+        let hashes = s.chars().take_while(|&c| c == '#').count();
+        if (1..=6).contains(&hashes) && s[hashes..].starts_with(' ') {
+            s = s[hashes..].trim_start();
+        }
+        if let Some(r) = s.strip_prefix('>') {
+            s = r.trim_start();
+        }
+        for m in ["- ", "* ", "+ "] {
+            if let Some(r) = s.strip_prefix(m) {
+                s = r.trim_start();
+            }
+        }
+        let digits = s.chars().take_while(char::is_ascii_digit).count();
+        if digits > 0 && (s[digits..].starts_with(". ") || s[digits..].starts_with(") ")) {
+            s = s[digits + 2..].trim_start();
+        }
+        for m in ["[ ] ", "[x] ", "[X] "] {
+            if let Some(r) = s.strip_prefix(m) {
+                s = r.trim_start();
+            }
+        }
+        if s == before {
+            return s;
+        }
+    }
+}
+
+/// A wikilink's inner text as it reads: the alias after `|`, else the target with a heading as
+/// "Note > Heading" and a block id (`^id`) dropped.
+fn wikilink_text(inner: &str) -> String {
+    if let Some((_, alias)) = inner.rsplit_once('|') {
+        return alias.trim().to_owned();
+    }
+    let t = inner
+        .split('^')
+        .next()
+        .unwrap_or(inner)
+        .trim()
+        .trim_end_matches('#');
+    match t.split_once('#') {
+        Some(("", head)) => head.trim().to_owned(),
+        Some((note, head)) => format!("{} > {}", note.trim(), head.trim()),
+        None => t.to_owned(),
+    }
+}
+
+fn plain_line(line: &str) -> String {
+    let cs: Vec<char> = strip_block_marker(line).chars().collect();
+    let mut out = String::with_capacity(line.len());
     let mut i = 0;
+    let word = |c: Option<&char>| c.is_some_and(|c| c.is_alphanumeric());
     while i < cs.len() {
         match cs[i] {
             '*' | '`' | '~' => {}
+            '=' if cs.get(i + 1) == Some(&'=') => i += 1,
+            '_' if !(word(i.checked_sub(1).and_then(|p| cs.get(p))) && word(cs.get(i + 1))) => {}
             '\\' => {
                 i += 1;
                 out.extend(cs.get(i));
             }
+            '<' => {
+                // an autolink <https://x.y>: the address, no brackets
+                let end = cs[i + 1..].iter().position(|&x| x == '>');
+                match end {
+                    Some(e) if cs[i + 1..i + 1 + e].iter().all(|c| !c.is_whitespace()) && e > 0 => {
+                        out.extend(&cs[i + 1..i + 1 + e]);
+                        i += e + 1;
+                    }
+                    _ => out.push('<'),
+                }
+            }
+            '!' if cs.get(i + 1) == Some(&'[') => {}
             '[' => {
-                // a link: keep its text, drop the target
-                let close = cs[i..].windows(2).position(|w| w == [']', '(']);
-                let end =
-                    close.and_then(|c| cs[i + c..].iter().position(|&x| x == ')').map(|e| (c, e)));
-                if let Some((c, e)) = end {
-                    out.push_str(&plain(&cs[i + 1..i + c].iter().collect::<String>()));
-                    i += c + e;
+                let rest = &cs[i..];
+                if rest.get(1) == Some(&'[') {
+                    // a wikilink: its text
+                    if let Some(e) = rest.windows(2).position(|w| w == [']', ']']) {
+                        let inner: String = rest[2..e].iter().collect();
+                        out.push_str(&wikilink_text(&inner));
+                        i += e + 1;
+                        i += 1;
+                        continue;
+                    }
+                    out.push('[');
+                } else if let Some(c) = rest.iter().position(|&x| x == ']')
+                    && matches!(rest.get(c + 1), Some('(' | '['))
+                {
+                    // a link or image: keep its text, drop the target or reference
+                    let close = if rest[c + 1] == '(' { ')' } else { ']' };
+                    if let Some(e) = rest[c + 1..].iter().position(|&x| x == close) {
+                        out.push_str(&plain_line(&rest[1..c].iter().collect::<String>()));
+                        i += c + 1 + e + 1;
+                        continue;
+                    }
+                    out.push('[');
                 } else {
                     out.push('[');
                 }
@@ -162,6 +250,31 @@ mod tests {
         );
         assert_eq!(plain("see [Shoup](https://x.y/z) now"), "see Shoup now");
         assert_eq!(plain("2 \\* 3 [open"), "2 * 3 [open");
+    }
+
+    #[test]
+    fn every_markdown_form_reads_as_text() {
+        assert_eq!(
+            plain("see [[Parking Minimums]] now"),
+            "see Parking Minimums now"
+        );
+        assert_eq!(plain("[[Parking|the quota]] rule"), "the quota rule");
+        assert_eq!(plain("[[Parking#Costs]]"), "Parking > Costs");
+        assert_eq!(plain("[[Parking#^abc]] x"), "Parking x");
+        assert_eq!(plain("![[Chart.png]]"), "Chart.png");
+        assert_eq!(plain("![a chart](c.png) here"), "a chart here");
+        assert_eq!(
+            plain("[text][ref] and <https://x.y>"),
+            "text and https://x.y"
+        );
+        assert_eq!(
+            plain("_soft_ and snake_case and ==marked=="),
+            "soft and snake_case and marked"
+        );
+        assert_eq!(plain("## Heading"), "Heading");
+        assert_eq!(plain("> - [ ] a task"), "a task");
+        assert_eq!(plain("1. first\n- second"), "first\nsecond");
+        assert_eq!(plain("a [[open"), "a [[open");
     }
 
     fn p(block: u64, r: Range<usize>) -> Portion {

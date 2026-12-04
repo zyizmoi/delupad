@@ -1050,7 +1050,17 @@ impl Workspace {
             }));
             return col.into_any_element();
         }
-        col.children((0..options.len()).filter_map(|i| {
+        // Other suggestions first (a few, so the card stays short), then New note and Inbox, which
+        // are always offered whatever the band (spec §7.1). Inbox ranks last, so it must never be
+        // left to fall off the end of a long list.
+        let notes = (0..options.len())
+            .filter(|&i| matches!(options[i].target, Target::Note(_)))
+            .take(4);
+        let specials = [Target::NewNote, Target::Inbox]
+            .into_iter()
+            .filter_map(|t| options.iter().position(|o| o.target == t));
+        let order: Vec<usize> = notes.chain(specials).collect();
+        col.children(order.into_iter().filter_map(|i| {
             let sel = self.voice.card.selected == Some(i);
             self.voice_row(options, i, sel, false, cx).map(|el| {
                 div()
