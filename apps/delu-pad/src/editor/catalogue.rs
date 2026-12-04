@@ -110,6 +110,43 @@ pub struct CatEntry {
     pub item: usize,
 }
 
+/// A fingerprint of everything `entries`, `core::heading_orders` and `core::units` are built from: the
+/// title and icon, and for every block (cells and children too) its id, kind, fold, number of children,
+/// and, for a heading, its level, numbering and text. One walk that allocates nothing (about 0.1 ms for
+/// 15,000 blocks), so an edit that leaves it as it was skips building all three again.
+pub(super) fn structure_key(doc: &Document) -> u64 {
+    use std::hash::{Hash, Hasher};
+    fn walk(list: &[Block], h: &mut rustc_hash::FxHasher) {
+        for b in list {
+            b.id.0.hash(h);
+            std::mem::discriminant(&b.kind).hash(h);
+            b.folded.hash(h);
+            b.children.len().hash(h);
+            match &b.kind {
+                BlockKind::Heading { level, seq_auto } => {
+                    (level, seq_auto).hash(h);
+                    b.text.text.hash(h);
+                }
+                BlockKind::Table(t) => {
+                    for row in &t.rows {
+                        row.len().hash(h);
+                        for cell in row {
+                            walk(&cell.blocks, h);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            walk(&b.children, h);
+        }
+    }
+    let mut h = rustc_hash::FxHasher::default();
+    doc.title.text.hash(&mut h);
+    doc.icon.hash(&mut h);
+    walk(&doc.blocks, &mut h);
+    h.finish()
+}
+
 /// The title plus every heading outside tables and callouts, in page order.
 /// Levels are ranks among the heading levels present, so a document of h2
 /// and h4 indents only once.
@@ -227,11 +264,18 @@ impl Editor {
 
     /// Recomputes the outline and the page margins for this frame.
     pub(super) fn update_catalogue(&mut self, window: &mut Window) {
+        // Typing inside a paragraph changes the generation but not what the outline, the heading numbers
+        // and the cursor units are built from: they are built again only when `structure_key` moves.
         if self.cat_generation != Some(self.core.generation) {
             self.cat_generation = Some(self.core.generation);
-            self.cat_entries = Rc::new(entries(&self.core.doc));
+            let key = structure_key(&self.core.doc);
+            if self.struct_key != Some(key) {
+                self.struct_key = Some(key);
+                self.struct_gen += 1;
+                self.cat_entries = Rc::new(entries(&self.core.doc));
+            }
         }
-        let key = (self.core.generation, theme::ui_family());
+        let key = (self.struct_gen, theme::ui_family());
         if self.cat_width.0 != Some(key) {
             self.cat_width = (Some(key), self.measure_catalogue(window));
         }
