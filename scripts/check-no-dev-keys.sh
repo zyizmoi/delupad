@@ -55,14 +55,14 @@ done
 
 if [ "$web" -eq 1 ]; then
   echo "== web: release profile with dev-proxy (the entries must be there)"
-  (cd app && cargo build -q --locked --profile release --target wasm32-unknown-unknown --bin quiet_md --features dev-proxy)
-  fast="$root/app/target/wasm32-unknown-unknown/release/quiet_md.wasm"
+  (cd app && cargo build -q --locked --profile release --target wasm32-unknown-unknown --bin delu-pad --features dev-proxy)
+  fast="$root/app/target/wasm32-unknown-unknown/release/delu-pad.wasm"
   for n in "${proxy_needles[@]}"; do
     has "$fast" "$n" || { echo "FAIL: the dev-proxy wasm does not contain '$n', so this check proves nothing"; fail=1; }
   done
   echo "== web: the release web profile, as scripts/web-build.sh builds it (the entries must be gone)"
-  (cd app && cargo build -q --locked --profile web --target wasm32-unknown-unknown --bin quiet_md)
-  rel_wasm="$root/app/target/wasm32-unknown-unknown/web/quiet_md.wasm"
+  (cd app && cargo build -q --locked --profile web --target wasm32-unknown-unknown --bin delu-pad)
+  rel_wasm="$root/app/target/wasm32-unknown-unknown/web/delu-pad.wasm"
   for n in "${needles[@]}" "${proxy_needles[@]}"; do
     if has "$rel_wasm" "$n"; then echo "FAIL: the release web wasm contains '$n'"; fail=1; fi
   done

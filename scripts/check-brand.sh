@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fails when an old brand asset or the old "d" tile comes back (CI step "brand"; see design/logo/INVENTORY.md).
-#  1. No tracked file under the asset folders has the hash of a retired icon: the Quiet and placeholder
-#     icons, the Quiet hamster installer image, and the pre-dog-ear Delu icons.
+#  1. No tracked file under the asset folders has the hash of a retired icon: the Delu Pad and placeholder
+#     icons, the Delu Pad hamster installer image, and the pre-dog-ear Delu icons.
 #  2. The retired brand art paths do not exist.
 #  3. The "d" letter tile is not drawn in the app shell, the mockups or docs/brief.html.
 #  4. The files every platform needs are present.
@@ -35,7 +35,7 @@ if [ -n "$files" ]; then
   done <<<"$denied"
 fi
 
-for p in app/assets/branding/hamster-source.png app/assets/branding/quiet-q app/web/icon.png; do
+for p in app/assets/branding/hamster-source.png app/assets/branding/delu-q app/web/icon.png; do
   [ ! -e "$p" ] || bad "retired brand art exists: $p"
 done
 

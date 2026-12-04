@@ -14,12 +14,12 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/$name/bin" "$stage/$name/share/applications" "$stage/$name/share/icons/hicolor/512x512/apps"
 for px in 16 32 48 64 128 256; do mkdir -p "$stage/$name/share/icons/hicolor/${px}x${px}/apps"; done
-install -m755 "${CARGO_TARGET_DIR:-target}/dist/quiet_md" "$stage/$name/bin/quiet_md"
-install -m755 "${CARGO_TARGET_DIR:-target}/dist/quiet" "$stage/$name/bin/quiet"
+install -m755 "${CARGO_TARGET_DIR:-target}/dist/delu-pad" "$stage/$name/bin/delu-pad"
+install -m755 "${CARGO_TARGET_DIR:-target}/dist/delu" "$stage/$name/bin/delu"
 install -m644 packaging/linux/app.delu.pad.desktop "$stage/$name/share/applications/"
 for px in 16 32 48 64 128 256 512; do "$resize" assets/branding/app-icon.png -resize ${px}x${px} "$stage/$name/share/icons/hicolor/${px}x${px}/apps/app.delu.pad.png"; done
 install -m644 LICENSE "$stage/$name/"
-ldd "$stage/$name/bin/quiet_md" > "$stage/$name/runtime-libraries.txt"
+ldd "$stage/$name/bin/delu-pad" > "$stage/$name/runtime-libraries.txt"
 if grep -q 'not found' "$stage/$name/runtime-libraries.txt"; then cat "$stage/$name/runtime-libraries.txt" >&2; exit 1; fi
 tar -C "$stage" -czf "dist/linux/$name.tar.gz" "$name"
 (cd dist/linux && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
