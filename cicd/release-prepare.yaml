@@ -36,7 +36,7 @@ steps:
     depends: preflight
     output: NEXT
     run: |
-      v="${VERSION:-$(git-cliff --bumped-version | sed 's/^v//')}"
+      v="${VERSION:-$(git-cliff --config cicd/cliff.toml --bumped-version | sed 's/^v//')}"
       scripts/version.sh android-code "$v" >&2   # refuses a version a release cannot take; to the log, not into NEXT
       echo "$v"
 
@@ -63,7 +63,7 @@ steps:
     description: CHANGELOG.md and a draft of docs/releases/<version>.md (kept if it exists)
     depends: budgets
     run: |
-      git-cliff --unreleased --tag "v${NEXT}" --prepend CHANGELOG.md
+      git-cliff --config cicd/cliff.toml --unreleased --tag "v${NEXT}" --prepend CHANGELOG.md
       test -f "docs/releases/${NEXT}.md" || scripts/draft-release-notes.sh "${NEXT}" -- ${BUDGET_ARGS}
 
   - name: review-gate

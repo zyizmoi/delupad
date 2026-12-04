@@ -733,7 +733,7 @@ pub(super) fn to_keys(
     fields: &mut HashMap<String, BTreeMap<String, Value>>,
     keys: &HashMap<String, String>,
 ) {
-    use crate::board::fractional_index::{generate_n_keys_between, validate_order_key};
+    use crate::fractional_index::{generate_n_keys_between, validate_order_key};
     let mut groups: BTreeMap<String, Vec<(u64, String)>> = BTreeMap::new();
     for (id, f) in fields.iter_mut() {
         let Some(path) = f.get("path").and_then(Value::as_str).map(str::to_string) else {

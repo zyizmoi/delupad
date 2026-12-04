@@ -18,7 +18,7 @@
 //! What crosses the edge is rewritten as `Store::relocate` does inside one
 //! library: pictures and attachments the pages keep in the source (its
 //! `.assets/`, or anywhere in it but what moves) are copied into the
-//! target's `.assets/`; plain links to files and 数据表 笔记 cells that leave
+//! target's `.assets/`; plain links to files that leave
 //! the moved folder are written as paths from where they are now.
 //!
 //! The order keeps both libraries whole at every step (a crash leaves the
@@ -479,33 +479,6 @@ impl Store {
                     .push(format!("未能更新文档中的链接（{}）：{e}", new_rel[k]));
             }
         }
-        // 数据表's 笔记 cells, paths from the table's file: those of a moved table that leave
-        // the moved folder, and those of a table left behind that point into it.
-        #[cfg(not(target_family = "wasm"))]
-        for (k, now) in new_rel.iter().filter(|(k, _)| {
-            to.index
-                .get(*k)
-                .is_some_and(|c| c.folder.is_none() && c.kind == DocKind::Table)
-        }) {
-            let (was, now_dir) = (
-                parent_rel(&self.index[k].rel).to_string(),
-                parent_rel(now).to_string(),
-            );
-            let r = crate::table::sqlite::rewrite_notes(&to.abs(now), |href| {
-                let target = layout::resolve(&was, href)?;
-                let new = match moved(&target) {
-                    Some(r) => layout::relative(&now_dir, &r),
-                    None => {
-                        crate::paths::portable(&src_top.join(&target), &dst_top.join(&now_dir))?
-                    }
-                };
-                (new != href).then_some(new)
-            });
-            if let Err(e) = r {
-                to.warnings
-                    .push(format!("未能更新数据库中的笔记路径（{now}）：{e}"));
-            }
-        }
         // 版本历史 goes along, by id.
         let history: Vec<&String> = ids
             .iter()
@@ -577,27 +550,6 @@ impl Store {
                     "未能更新文档中的链接（{}）：{e}",
                     self.index[&k].rel
                 )),
-            }
-        }
-        #[cfg(not(target_family = "wasm"))]
-        {
-            let tables: Vec<String> = self
-                .index
-                .values()
-                .filter(|c| c.folder.is_none() && !c.local() && c.kind == DocKind::Table)
-                .map(|c| c.rel.clone())
-                .collect();
-            for now in tables {
-                let dir = parent_rel(&now).to_string();
-                let r = crate::table::sqlite::rewrite_notes(&self.abs(&now), |href| {
-                    let r = moved(&layout::resolve(&dir, href)?)?;
-                    crate::paths::portable(&dst_top.join(r), &src_top.join(&dir))
-                        .filter(|n| n != href)
-                });
-                if let Err(e) = r {
-                    self.warnings
-                        .push(format!("未能更新数据库中的笔记路径（{now}）：{e}"));
-                }
             }
         }
         // The page is in the target already: an index not written here only lists it until the next `list` finds its file gone.
@@ -1064,58 +1016,6 @@ mod tests {
             other.ends_with("/%E5%8F%A6%20%E4%B8%80%E4%B8%AA.md#尾")
                 || other.ends_with("/另%20一个.md#尾"),
             "{text}"
-        );
-    }
-
-    /// 数据表 笔记 cells are paths from the table's file: a moved table's cell to a note left
-    /// behind, and a cell of a table left behind to a moved note, read the same notes afterwards.
-    #[cfg(not(target_family = "wasm"))]
-    #[test]
-    fn note_cells_follow_both_ways() {
-        use crate::table::{Base, Doc, FieldOpts, FieldType, Value};
-        let (la, lb) = (Lib::new("a"), Lib::new("b"));
-        let (mut a, mut b) = (la.open(), lb.open());
-        let f = a.create_folder("夹", None).unwrap();
-        a.create_from(&doc("留下")).unwrap();
-        a.create_from_in(&doc("走"), Some(&f)).unwrap();
-        let table = |cell: &str| {
-            let mut d = Doc::new(Base::blank_seeded(1_800_000_000_000, 9));
-            let t = d.base.tables[0].id;
-            let note = d
-                .add_field(t, None, "笔记", FieldType::Note, FieldOpts::default())
-                .unwrap();
-            let row = d.base.tables[0].records[0].id;
-            assert!(d.set_cells(t, vec![(row, note, Value::Text(cell.into()))]));
-            (d.base, note)
-        };
-        let (inside, note) = table("../留下.xml");
-        a.create_table_in("里面", &inside, Some(&f)).unwrap();
-        let (outside, _) = table("夹/走.xml");
-        a.create_table_in("外面", &outside, None).unwrap();
-        a.move_across(&mut b, &f, None, Place::Before(None))
-            .unwrap();
-        let cell = |p: &Path| {
-            crate::table::sqlite::load(p).unwrap().tables[0].records[0]
-                .get(note)
-                .clone()
-        };
-        let at = |dir: &Path, v: Value| {
-            let Value::Text(t) = v else { panic!("{v:?}") };
-            crate::paths::resolve(&t, dir).fs_canonicalize().unwrap()
-        };
-        assert_eq!(
-            at(&lb.0.join("夹"), cell(&lb.0.join("夹/里面.sqlite"))),
-            la.0.join("留下.xml").fs_canonicalize().unwrap()
-        );
-        let outer = a
-            .list()
-            .into_iter()
-            .find(|e| e.title == "外面")
-            .map(|e| la.0.join(&e.meta.rel))
-            .unwrap();
-        assert_eq!(
-            at(&la.0, cell(&outer)),
-            lb.0.join("夹/走.xml").fs_canonicalize().unwrap()
         );
     }
 }

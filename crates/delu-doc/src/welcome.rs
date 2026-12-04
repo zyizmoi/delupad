@@ -1,0 +1,56 @@
+//! The welcome notes built into the binaries (apps/delu-pad/welcome, embedded by
+//! crates/delu-doc/build.rs): the app seeds a new library with them (its `welcome.rs`),
+//! and `delu guide import` and Settings › About put them into a folder of their own
+//! (`Store::import_welcome`).
+
+include!(concat!(env!("OUT_DIR"), "/welcome.rs"));
+
+/// The folder an import makes.
+pub const FOLDER: &str = "Delu Pad Welcome";
+
+#[cfg(test)]
+mod tests {
+    use super::FILES;
+
+    /// A `[[target]]` in `text`, each target without its `|label` or `#heading`.
+    fn wikilinks(text: &str) -> Vec<&str> {
+        // Text between backticks (inline code and fences) is not a link.
+        let prose: Vec<&str> = text.split('`').step_by(2).collect();
+        prose
+            .into_iter()
+            .flat_map(|p| p.split("[[").skip(1))
+            .filter_map(|s| s.split("]]").next())
+            .map(|t| t.split(['|', '#']).next().unwrap_or(t).trim())
+            .collect()
+    }
+
+    fn stem(path: &str) -> &str {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        name.strip_suffix(".md").unwrap_or(name)
+    }
+
+    /// Every embedded welcome note is non-empty Markdown with a title, and the
+    /// links between them reach a note of the set.
+    #[test]
+    fn every_welcome_note_is_valid_and_links_resolve() {
+        assert!(FILES.len() >= 4, "{}", FILES.len());
+        let titles: Vec<&str> = FILES.iter().map(|(n, _)| stem(n)).collect();
+        for (name, bytes) in FILES {
+            assert!(name.ends_with(".md"), "{name} is not a Markdown note");
+            assert!(!name.starts_with('.') && !name.contains("/."), "{name}");
+            let text = std::str::from_utf8(bytes).unwrap_or_default();
+            assert!(!text.trim().is_empty(), "{name} is empty or not UTF-8");
+            assert!(!stem(name).trim().is_empty(), "{name} has no title");
+            assert!(
+                text.matches("```").count().is_multiple_of(2),
+                "{name}: open code fence"
+            );
+            for target in wikilinks(text) {
+                assert!(titles.contains(&target), "{name}: link to {target} is dead");
+            }
+        }
+        assert!(titles.contains(&"Welcome to Delu Pad"));
+        let total: usize = FILES.iter().map(|(_, b)| b.len()).sum();
+        assert!(total < 32 * 1024, "the welcome notes grew to {total} bytes");
+    }
+}

@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Build the web demo (wasm32) into an output folder: delu_pad.js, the optimized
-# wasm, fonts/ and index.html. Libraries go into <out>/libraries/ separately
+# wasm and index.html. Libraries go into <out>/libraries/ separately
 # (platforms/web/bundle.py).
 # usage: [FAST=1] platforms/web/build.sh <out dir>
 # Needs: the wasm32 target (rust-toolchain.toml installs it), wasm-bindgen-cli matching
@@ -36,8 +36,7 @@ case "$ver" in *-nightly*) channel=nightly ;; *-*) channel=beta ;; *) channel=st
 commit=${DELU_BUILD_ID:-$(git -C "$root" rev-parse --short=7 HEAD 2>/dev/null || echo dev)}
 commit_date=$(git -C "$root" log -1 --format=%cs 2>/dev/null || echo unknown)
 printf '{"version":"%s","channel":"%s","commit":"%s","commit_date":"%s"}\n' "$ver" "$channel" "$commit" "$commit_date" > "$out/version.json"
-mkdir -p "$out/fonts" "$out/libraries"
-cp "$here"/fonts/* "$out/fonts/"
+mkdir -p "$out/libraries"
 mkdir -p "$out/icons"
 cp "$here"/icons/* "$out/icons/"
 cp "$here/index.html" "$here/manifest.webmanifest" "$out/"

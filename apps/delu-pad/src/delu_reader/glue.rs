@@ -646,6 +646,7 @@ impl Workspace {
             },
             cx,
         );
+        self.reader.llm = Some((built.client.clone(), built.model.clone()));
         self.reader.refusal = built.refusal;
         self.reader.mock = built.mock;
         self.reader.choice = Some(choice);
@@ -1321,7 +1322,12 @@ impl Workspace {
     }
 
     /// Counts a call toward today's cap and keeps the total in the preferences.
-    fn reader_spend(&mut self, model: &str, usage: &delu_ai::Usage, cx: &mut Context<Self>) {
+    pub(crate) fn reader_spend(
+        &mut self,
+        model: &str,
+        usage: &delu_ai::Usage,
+        cx: &mut Context<Self>,
+    ) {
         let now = super::clock::now_ms();
         self.reader.spend.borrow_mut().record(now, model, usage);
         let (day, micro) = self.reader.spend.borrow().snapshot(now);
@@ -1335,7 +1341,7 @@ impl Workspace {
     }
 
     /// Adds one call to the measurement log (`__delu.usageLog()`).
-    fn reader_log_call(
+    pub(crate) fn reader_log_call(
         &self,
         task: &'static str,
         model: &str,

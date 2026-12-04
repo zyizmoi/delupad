@@ -30,6 +30,28 @@ struct Shared {
     started: f64,
     last_end: u32,
     wake: Option<SpeechWake>,
+    /// Pause stops the recognizer and starts it again on resume (the words so far are already
+    /// delivered as segments). `paused_end` is set when its `end` arrived while paused; `restart`
+    /// when Resume came before that.
+    paused: bool,
+    paused_end: bool,
+    restart: bool,
+    /// Milliseconds spent paused, and when the current pause began (`Date.now`).
+    paused_total: f64,
+    paused_since: f64,
+}
+
+impl Shared {
+    /// Milliseconds of listening so far, without the pauses.
+    fn ran(&self) -> f64 {
+        let now = js_sys::Date::now();
+        let current = if self.paused {
+            now - self.paused_since
+        } else {
+            0.0
+        };
+        (now - self.started - self.paused_total - current).max(0.0)
+    }
 }
 
 impl Shared {
@@ -187,7 +209,7 @@ impl SpeechEngine for WebSpeech {
                     continue;
                 }
                 if get(&r, "isFinal").as_bool().unwrap_or(false) {
-                    let now = (js_sys::Date::now() - s.started).max(0.0) as u32;
+                    let now = s.ran() as u32;
                     let pause = now.saturating_sub(s.last_end).min(3_000);
                     let seg = SpeechSegment {
                         text,
@@ -230,12 +252,25 @@ impl SpeechEngine for WebSpeech {
         });
         let sh = self.shared.clone();
         let max = options.max_ms;
+        let again = rec.clone();
         self.on(&rec, "onend", move |_| {
             let mut s = sh.borrow_mut();
             if s.cancelled {
                 return;
             }
-            let ran = (js_sys::Date::now() - s.started).max(0.0) as u32;
+            if s.paused && !s.stopping {
+                // the recognizer ended because Pause stopped it: wait for Resume
+                s.paused_end = true;
+                return;
+            }
+            if s.restart && !s.stopping {
+                s.restart = false;
+                if let Ok(f) = get(&again, "start").dyn_into::<Function>() {
+                    let _ = f.call0(&again);
+                }
+                return;
+            }
+            let ran = s.ran() as u32;
             let reason = if s.stopping {
                 EndReason::Stopped
             } else if ran >= max {
@@ -257,8 +292,64 @@ impl SpeechEngine for WebSpeech {
         Ok(())
     }
 
+    fn can_pause(&self) -> bool {
+        self.rec.is_some()
+    }
+
+    fn pause(&mut self) -> bool {
+        let Some(rec) = &self.rec else {
+            return false;
+        };
+        {
+            let mut s = self.shared.borrow_mut();
+            if s.paused || s.stopping {
+                return false;
+            }
+            s.paused = true;
+            s.paused_end = false;
+            s.paused_since = js_sys::Date::now();
+        }
+        if let Ok(f) = get(rec, "stop").dyn_into::<Function>() {
+            let _ = f.call0(rec);
+        }
+        true
+    }
+
+    fn resume(&mut self) -> Result<(), SpeechError> {
+        let Some(rec) = &self.rec else {
+            return Err(SpeechError::Engine("no session".into()));
+        };
+        let ended = {
+            let mut s = self.shared.borrow_mut();
+            if !s.paused {
+                return Ok(());
+            }
+            s.paused = false;
+            s.paused_total += js_sys::Date::now() - s.paused_since;
+            let ended = std::mem::take(&mut s.paused_end);
+            s.restart = !ended;
+            ended
+        };
+        if ended {
+            let f = get(rec, "start")
+                .dyn_into::<Function>()
+                .map_err(|_| SpeechError::Engine("no start".into()))?;
+            f.call0(rec)
+                .map_err(|_| SpeechError::Unavailable(Unavailable::Blocked))?;
+        }
+        Ok(())
+    }
+
     fn stop(&mut self) {
-        self.shared.borrow_mut().stopping = true;
+        {
+            let mut s = self.shared.borrow_mut();
+            s.stopping = true;
+            if s.paused && s.paused_end {
+                // already stopped by Pause: nothing more will come
+                s.push(SpeechEvent::Ended(EndReason::Stopped));
+                return;
+            }
+        }
         if let Some(rec) = &self.rec
             && let Ok(f) = get(rec, "stop").dyn_into::<Function>()
         {
