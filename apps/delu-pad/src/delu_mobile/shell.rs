@@ -891,7 +891,11 @@ impl Workspace {
                                     ink,
                                 ))
                                 .child(count.to_string())
-                                .on_click(cx.listener(|w, _, _, cx| w.reader_toggle_margin(cx)))
+                                .on_click(
+                                    cx.listener(|w, _, window, cx| {
+                                        w.reader_toggle_notes(window, cx)
+                                    }),
+                                )
                         }),
                     )
                     .child(
@@ -944,8 +948,8 @@ impl Workspace {
                 let _ = &w1;
                 window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
             }),
-            notes: Rc::new(move |_: &mut Window, cx: &mut App| {
-                let _ = w2.update(cx, |w, cx| w.reader_toggle_margin(cx));
+            notes: Rc::new(move |window: &mut Window, cx: &mut App| {
+                let _ = w2.update(cx, |w, cx| w.reader_toggle_notes(window, cx));
             }),
             check: Rc::new(move |_: &mut Window, cx: &mut App| {
                 let _ = w3.update(cx, |w, cx| w.reader_check_me(cx));

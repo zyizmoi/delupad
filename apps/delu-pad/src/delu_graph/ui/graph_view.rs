@@ -1670,7 +1670,7 @@ impl Workspace {
             ),
             None => (
                 "Your notes, grouped by how they connect".to_owned(),
-                "Areas are named after their most connected note, in your words. A dashed line is a relation Delu proposes; it counts only if you confirm it.".to_owned(),
+                "Areas are named after their folder, or their most connected note. A dashed line is a relation Delu proposes; it counts only if you confirm it.".to_owned(),
                 "Show tensions",
             ),
         };

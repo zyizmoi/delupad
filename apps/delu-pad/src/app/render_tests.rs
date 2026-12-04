@@ -656,6 +656,19 @@ fn the_sidebar_builds_the_rows_in_view_and_rebuilds_on_change(cx: &mut TestAppCo
         }))
         .collect();
     let (ws, cx) = open_files(cx, &files);
+    // `open_files` opens the entry with the smallest id, and ids hash the (random) library path, so
+    // which note that is changes per run: open one in "Area" from a clean tree instead
+    ws.update_in(cx, |w, window, cx| {
+        w.expanded.clear();
+        let id = w
+            .entries
+            .iter()
+            .find(|e| e.title == "Note 000")
+            .map(|e| e.id.clone())
+            .expect("an Area note");
+        w.open(&id, window, cx);
+    });
+    cx.run_until_parked();
     // the saved preference may have the sidebar closed
     ws.update(cx, |w, _| w.sidebar_open = true);
     draw(cx, &ws, (1360., 900.));
@@ -824,6 +837,73 @@ fn drawer_and_sheet_close(cx: &mut TestAppContext) {
         !ws.read_with(cx, |w, _| w.mobile.drawer),
         "a layout change closes it"
     );
+    // Esc with the caret in the note: the drawer takes it, the paragraph behind is not selected
+    draw(cx, &ws, (768., 1000.));
+    ws.update_in(cx, |w, window, cx| {
+        if let Some(ed) = w.editor.clone() {
+            let f = ed.read(cx).focus.clone();
+            window.focus(&f, cx);
+        }
+        w.mobile.drawer = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (768., 1000.));
+    cx.simulate_keystrokes("escape");
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "Esc in the note closes the drawer"
+    );
+    let selected = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .is_some_and(|e| e.read(cx).core.in_block_mode())
+    });
+    assert!(!selected, "the paragraph behind was not block-selected");
+    // the drawer shuts when the window crosses a width band (900 to 768), though the layout is the same
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (900., 1000.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (768., 1000.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "crossing 900 to 768 closes it"
+    );
+}
+
+/// QA 24 item 7: the top bar keeps the whole title at medium widths, sidebar shown or not.
+#[gpui::test]
+fn the_title_stays_whole_at_medium_widths(cx: &mut TestAppContext) {
+    let name = "A street is a room without a ceiling";
+    let (ws, cx) = open_files(
+        cx,
+        &[(
+            name.to_owned(),
+            format!("# {name}\n\nCities copy the parking quota.\n"),
+        )],
+    );
+    for (w, sidebar) in [(1000., true), (900., false), (1000., false), (768., false)] {
+        ws.update(cx, |v, cx| {
+            v.sidebar_open = sidebar;
+            v.sidebar_auto_hidden = false;
+            cx.notify();
+        });
+        for _ in 0..3 {
+            draw(cx, &ws, (w, 800.));
+        }
+        let title = cx.debug_bounds("top-bar-title").expect("title drawn");
+        let need = 6. * name.chars().count() as f32;
+        assert!(
+            f32::from(title.size.width) >= need,
+            "the title is cut at {w}, sidebar {sidebar}: {} < {need}",
+            f32::from(title.size.width)
+        );
+    }
 }
 
 /// What the regions render on a caret blink and on a Workspace notify (perf-shell-plan.md, batch 2).
@@ -1273,5 +1353,96 @@ fn backspace_joining_a_long_paragraph_into_the_title_loses_no_text(cx: &mut Test
     assert!(
         on_disk.contains("tags: [cities, housing]"),
         "the properties stay"
+    );
+}
+
+/// A Hugo-style note: the author's `title: My Post` is theirs. Joining a long first paragraph
+/// into the title keeps every character through a reload (in Delu's own `delu-title:` key, as the
+/// file name is cut), leaves `title: My Post` and `date:` as they were, and Undo restores the
+/// file's exact bytes.
+#[gpui::test]
+fn a_long_title_beside_an_authors_title_key_keeps_every_character_and_undoes_exactly(
+    cx: &mut TestAppContext,
+) {
+    use delu_doc::editor::core::{Pos, Selection};
+    let para = "Almost every new building in an American city arrives with a legal quota of parking spaces attached, and the numbers look like engineering, though they are closer to folklore. "
+        .repeat(2);
+    let para = para.trim();
+    let text = format!("---\ntitle: My Post\ndate: 2024-01-01\n---\n\n{para}\n\nSecond block.\n");
+    let (ws, cx) = open_with_text(cx, &text);
+    let mut prefs = crate::settings::prefs();
+    prefs.backspace_to_title = true;
+    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    crate::settings::set_prefs_for_test(prefs);
+    draw(cx, &ws, (1360., 900.));
+    let path_now = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| {
+            let id = w.current.clone().expect("open");
+            w.store.file_path(&id).expect("a file")
+        })
+    };
+    let settle = |cx: &mut VisualTestContext| {
+        for _ in 0..8 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(2));
+            cx.run_until_parked();
+        }
+    };
+    assert_eq!(
+        std::fs::read_to_string(path_now(&ws, cx)).expect("read"),
+        text,
+        "the file as the author wrote it"
+    );
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, _| {
+            let mut first = None;
+            e.core.doc.for_each_block(|b| {
+                first = first.or(Some(b.id));
+            });
+            e.core.sel = Selection::caret(Pos::new(first.expect("a paragraph"), 0));
+        });
+    });
+    cx.update(|window, cx| {
+        let f = ws
+            .read(cx)
+            .editor
+            .as_ref()
+            .expect("editor")
+            .read(cx)
+            .focus
+            .clone();
+        window.focus(&f, cx);
+    });
+    cx.dispatch_action(crate::editor::keymap::Backspace);
+    cx.run_until_parked();
+    settle(cx);
+    ws.update(cx, |w, cx| w.flush(cx));
+    cx.run_until_parked();
+    let want = format!("Parking{para}");
+    let path = path_now(&ws, cx);
+    let dir = path.parent().expect("a folder").to_path_buf();
+    let on_disk = std::fs::read_to_string(&path).expect("read");
+    assert!(
+        on_disk.contains("\ntitle: My Post\n"),
+        "the author's key: {on_disk}"
+    );
+    assert!(on_disk.contains("\ndate: 2024-01-01\n"), "{on_disk}");
+    let mut store = delu_doc::store::Store::open_at(dir).expect("reopened");
+    let all = store.list();
+    assert_eq!(all.len(), 1, "one note");
+    let doc = store.load(&all[0].id).expect("loaded");
+    assert_eq!(doc.title.text, want, "every character, after a reload");
+    drop(store);
+
+    // Undo: the title and the file are as they were, byte for byte
+    cx.dispatch_action(crate::editor::keymap::Undo);
+    settle(cx);
+    ws.update(cx, |w, cx| w.flush(cx));
+    cx.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(path_now(&ws, cx)).expect("read"),
+        text,
+        "Undo restores the exact bytes"
     );
 }
