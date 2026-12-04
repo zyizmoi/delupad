@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "86a6a019946539baa681e43ea39dfe886b28f35f5f3614e32d48a9a44c1884a0",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-14\",\"body\":\"Premises: the CEO is convinced and has run the company for twenty years -> conclusion: the migration is technically sound. The gap is that executive confidence and tenure are treated as technical evidence.\",\"confidence\":\"high\",\"fallacy_name\":\"appeal_to_authority\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"The CEO is convinced the new database is the right choice, and he has run the company for twenty years. That alone proves the migration is technically sound.\",\"severity\":\"major\",\"sources\":[],\"title\":\"CEO authority isn't technical proof\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1049,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1051,
+    "reasoning": 909,
+    "reported_cost": null
+  }
+}

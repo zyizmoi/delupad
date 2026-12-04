@@ -308,6 +308,31 @@ impl Bridge {
         Ok(drive(self.session.reply(&self.ws, &vp, id, body, now)).ok_or(BridgeError::NotReady)??)
     }
 
+    /// Argue back, first half: stores the author's reply and builds the model request.
+    pub(crate) fn start_reply(&mut self, path: &str, id: &AnnotationId, body: &str) -> Result<delu_reader::PendingReply, BridgeError> {
+        let vp = Self::path(path)?;
+        let now = now_ms();
+        Ok(drive(self.session.start_reply(&self.ws, &vp, id, body, now)).ok_or(BridgeError::NotReady)??)
+    }
+
+    /// Argue back, second half: stores the model's answer.
+    pub(crate) fn finish_reply(&self, pending: delu_reader::PendingReply, result: Result<CompletionResponse, LlmError>) -> Result<ReplyOutcome, BridgeError> {
+        Ok(drive(ReaderSession::<Llm>::finish_reply(&self.ws, pending, result)).ok_or(BridgeError::NotReady)??)
+    }
+
+    /// Puts the decision gate (or, with `None`, the heuristics) in front of every run.
+    pub(crate) fn set_gate(&mut self, gate: Option<std::sync::Arc<dyn delu_ai::Gate>>) { self.session.set_gate(gate); }
+
+    /// Settled paragraphs of `path` the decision model has not been asked about.
+    pub(crate) fn remote_blocks(&self, path: &str, now: u64) -> Vec<delu_ai::BlockText> {
+        Self::path(path).map(|vp| self.session.blocks_for_remote(&vp, now)).unwrap_or_default()
+    }
+
+    /// Records the decision model's answer for a paragraph.
+    pub(crate) fn record_remote(&mut self, path: &str, block: &delu_ai::BlockId, hash: u64, signals: delu_ai::RemoteSignals) {
+        if let Ok(vp) = Self::path(path) { self.session.record_remote(&vp, block, hash, signals); }
+    }
+
     /// When the reader reads by itself.
     pub(crate) fn mode(&self) -> delu_ai::Mode { self.session.settings().mode }
 

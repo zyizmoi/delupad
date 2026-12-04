@@ -27,6 +27,8 @@ const MIRROR_BYTES: u64 = 200_000;
 const HELD_RECHECK: Duration = Duration::from_secs(60);
 /// A pretend model latency, so "reading\u{2026}" is visible with the mock.
 const MOCK_LATENCY: Duration = Duration::from_millis(900);
+/// How long the decision gate may take before the paragraph is let through.
+const DECISION_LIMIT: Duration = Duration::from_millis(4_000);
 
 impl Workspace {
     /// The open note as the mirror knows it: its path and Markdown.
@@ -162,7 +164,7 @@ impl Workspace {
             .child(format!("{} pinned", pinned.len())).into_any_element())
     }
 
-    /// Focus mode's footer: "Delu is calm in focus", and the word count.
+    /// Focus mode's footer: "Delu is napping while you focus", and the word count.
     pub(crate) fn reader_focus_footer(&self, cx: &gpui::App) -> Option<gpui::AnyElement> {
         use gpui::{IntoElement, ParentElement, Styled, div, px};
         use crate::delu_theme::{self as delu, Token};
@@ -170,7 +172,7 @@ impl Workspace {
         let words: usize = self.reader_block_texts(cx).iter().map(|(_, t)| t.split_whitespace().count()).sum();
         let ink3 = delu::color(Token::Ink3);
         Some(div().absolute().bottom_0().right_0().h(px(28.)).pr(px(14.)).flex().items_center().gap(px(16.)).font_family(crate::theme::MONO_FONT).text_size(px(11.)).text_color(ink3)
-            .child(div().flex().items_center().child(div().size(px(6.)).rounded_full().bg(delu::color(Token::Ink4)).mr(px(6.))).child("Delu is calm in focus"))
+            .child(div().flex().items_center().child(div().size(px(6.)).rounded_full().bg(delu::color(Token::Ink4)).mr(px(6.))).child("Delu is napping while you focus"))
             .child(format!("{words} words")).into_any_element())
     }
 
@@ -287,6 +289,10 @@ impl Workspace {
         let bearer: Option<provider::Bearer> = None;
         let built = provider::build(&choice, bearer.as_ref());
         if let Some(b) = self.reader.bridge.as_mut() { b.set_client(&built); }
+        self.reader.decider = super::decide::decider(&choice);
+        if let Some(b) = self.reader.bridge.as_mut() {
+            b.set_gate(self.reader.decider.as_ref().map(|d| d.gate.clone() as std::sync::Arc<dyn delu_ai::Gate>));
+        }
         self.graph_push_llm(crate::delu_graph::LlmHandle { client: built.client.clone(), model: built.model.clone(), mock: built.mock, refusal: built.refusal.clone() }, cx);
         self.reader.refusal = built.refusal;
         self.reader.mock = built.mock;
@@ -319,6 +325,8 @@ impl Workspace {
         if self.reader.held != held { self.reader.held = held; cx.notify(); }
         let mut ticked = false;
         if held.is_empty() {
+            // The decision gate answers first ("speak now?"); the tick follows when it has.
+            if self.reader_ask_decision(now, cx) { return }
             let runs = self.reader.bridge.as_mut().map(|b| b.tick_at(now, sensed.env_state())).unwrap_or_default();
             ticked = true;
             for run in runs { self.reader_start(run, cx); }
@@ -439,11 +447,15 @@ impl Workspace {
     /// Sends a run to the model without holding the bridge, then applies the reply. On desktop the
     /// call waits on a background thread (the first real call also starts the JS engine).
     fn reader_start(&mut self, run: delu_reader::PendingRun, cx: &mut Context<Self>) {
-        let Some((client, model)) = self.reader.bridge.as_ref().map(|b| (b.client(), b.model_name())) else { return };
+        let Some(client) = self.reader.bridge.as_ref().map(|b| b.client()) else { return };
+        // The tier's model, not the session's: the spend table and the log price the model that ran.
+        let model = run.request().model.model.clone();
+        let task = if run.plan().manual { "check_me" } else if run.plan().tier == delu_ai::Tier::Strong { "critique_deep" } else { "critique" };
         let mock = self.reader.mock;
         self.reader.status = Status::Reading;
         self.reader_refresh(cx);
         cx.spawn(async move |this, cx| {
+            let t0 = super::clock::now_ms();
             #[cfg(not(target_family = "wasm"))]
             let result = {
                 let r = run.clone();
@@ -453,12 +465,14 @@ impl Workspace {
             let result = run.call(&*client).await;
             // A pretend latency, so "reading\u{2026}" is visible with the mock.
             if mock { cx.background_executor().timer(MOCK_LATENCY).await; }
-            let _ = this.update(cx, |w, cx| w.reader_finish(run, &model, result, cx));
+            let ms = super::clock::now_ms().saturating_sub(t0);
+            let _ = this.update(cx, |w, cx| w.reader_finish(run, &model, task, ms, result, cx));
         }).detach();
     }
 
-    fn reader_finish(&mut self, run: delu_reader::PendingRun, model: &str, result: Result<delu_ai::CompletionResponse, delu_ai::LlmError>, cx: &mut Context<Self>) {
+    fn reader_finish(&mut self, run: delu_reader::PendingRun, model: &str, task: &'static str, ms: u64, result: Result<delu_ai::CompletionResponse, delu_ai::LlmError>, cx: &mut Context<Self>) {
         self.reader.status = Status::Idle;
+        self.reader_log_call(task, model, ms, &result);
         // Whatever the run cost counts toward today's cap, even when its notes are discarded.
         let spent = match (&result, self.reader.mock) {
             (Ok(r), false) => {
@@ -534,8 +548,115 @@ impl Workspace {
     /// Argue back: the author's words and the mock reader's answer join the thread.
     pub(crate) fn reader_reply(&mut self, id: &str, body: &str, cx: &mut Context<Self>) {
         let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut()) else { return };
-        if let Err(e) = b.reply(&path, &AnnotationId::new(id), body) { self.reader.error = Some(e.to_string()); }
+        // Two phases: the author's words are stored at once, the model answers over the network.
+        let pending = match b.start_reply(&path, &AnnotationId::new(id), body) {
+            Ok(p) => p,
+            Err(e) => { self.reader.error = Some(e.to_string()); self.reader_refresh(cx); return }
+        };
+        let client = b.client();
+        let mock = self.reader.mock;
+        self.reader.status = Status::Reading;
         self.reader_refresh(cx);
+        cx.spawn(async move |this, cx| {
+            let t0 = super::clock::now_ms();
+            #[cfg(not(target_family = "wasm"))]
+            let result = {
+                let p = pending.clone();
+                cx.background_executor().spawn(async move { p.call(&*client).await }).await
+            };
+            #[cfg(target_family = "wasm")]
+            let result = pending.call(&*client).await;
+            if mock { cx.background_executor().timer(MOCK_LATENCY).await; }
+            let ms = super::clock::now_ms().saturating_sub(t0);
+            let _ = this.update(cx, |w, cx| w.reader_reply_done(pending, ms, result, cx));
+        }).detach();
+    }
+
+    fn reader_reply_done(&mut self, pending: delu_reader::PendingReply, ms: u64, result: Result<delu_ai::CompletionResponse, delu_ai::LlmError>, cx: &mut Context<Self>) {
+        self.reader.status = Status::Idle;
+        let model = pending.request().model.model.clone();
+        self.reader_log_call("argue_back", &model, ms, &result);
+        if let (Ok(r), false) = (&result, self.reader.mock) { self.reader_spend(&model, &r.usage, cx); }
+        if let Some(b) = self.reader.bridge.as_ref() {
+            match b.finish_reply(pending, result) {
+                Ok(o) => self.reader.error = o.ai_error.map(|e| e.to_string()),
+                Err(e) => self.reader.error = Some(e.to_string()),
+            }
+        }
+        self.reader_refresh(cx);
+        self.reader_evaluate(cx);
+    }
+
+    /// Counts a call toward today's cap and keeps the total in the preferences.
+    fn reader_spend(&mut self, model: &str, usage: &delu_ai::Usage, cx: &mut Context<Self>) {
+        let now = super::clock::now_ms();
+        self.reader.spend.borrow_mut().record(now, model, usage);
+        let (day, micro) = self.reader.spend.borrow().snapshot(now);
+        self.set_pref(|p| { p.reader.spent_day = day; p.reader.spent_micro = micro; }, cx);
+    }
+
+    /// Adds one call to the measurement log (`__delu.usageLog()`).
+    fn reader_log_call(&self, task: &'static str, model: &str, ms: u64, result: &Result<delu_ai::CompletionResponse, delu_ai::LlmError>) {
+        let usage = result.as_ref().map(|r| r.usage).unwrap_or_default();
+        let cost_micro = delu_ai::PriceTable::bundled().price_for(model).map_or(0, |p| p.cost(&usage).0);
+        super::decide::log_call(super::decide::Call { at_ms: super::clock::now_ms(), task, model: model.to_owned(), ms, usage, cost_micro, error: result.as_ref().err().map(ToString::to_string) });
+    }
+
+    /// Asks the decision model about the settled paragraphs it has not seen. True while an answer is
+    /// awaited: the caller must not tick, and the answer's arrival evaluates again. Any failure lets
+    /// the paragraph through (the gate fails open).
+    fn reader_ask_decision(&mut self, now: u64, cx: &mut Context<Self>) -> bool {
+        let (Some(path), Some(b), Some(d)) = (self.reader.path.clone(), self.reader.bridge.as_ref(), self.reader.decider.as_mut()) else { return false };
+        if d.busy { return true }
+        let pending: Vec<delu_ai::BlockText> = b.remote_blocks(&path, now).into_iter().filter(|t| !d.failed(t.block_id.as_str(), &t.text)).collect();
+        if pending.is_empty() { return false }
+        d.busy = true;
+        let (gate, key) = (d.gate.clone(), d.key.clone());
+        let title = path.rsplit('/').next().unwrap_or(&path).trim_end_matches(".md").to_owned();
+        self.reader.status = Status::Reading;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let http = delu_llm::FetchHttp::new();
+            let key = delu_ports::SecretValue::new(key);
+            let mut done = Vec::new();
+            for t in pending {
+                let t0 = super::clock::now_ms();
+                let ask = Box::pin(gate.assess_measured(&http, &key, &t.text, &title));
+                let limit = Box::pin(cx.background_executor().timer(DECISION_LIMIT));
+                let (outcome, usage) = match futures::future::select(ask, limit).await {
+                    futures::future::Either::Left((r, _)) => r,
+                    futures::future::Either::Right(_) => (delu_ai::RemoteOutcome::FailedOpen("decision model timed out".into()), None),
+                };
+                let ms = super::clock::now_ms().saturating_sub(t0);
+                done.push(super::decide::Assessed { block_id: t.block_id, text: t.text, outcome, usage, ms });
+            }
+            let _ = this.update(cx, |w, cx| w.reader_decided(path, done, cx));
+        }).detach();
+        true
+    }
+
+    fn reader_decided(&mut self, path: String, done: Vec<super::decide::Assessed>, cx: &mut Context<Self>) {
+        self.reader.status = Status::Idle;
+        if let Some(d) = self.reader.decider.as_mut() { d.busy = false; }
+        let model = delu_ai::GO_DECISION_MODEL;
+        for a in done {
+            let usage = a.usage.as_ref().map(super::decide::as_usage).unwrap_or_default();
+            let cost_micro = a.usage.map_or(0, |u| (u.list_cost_usd * 1_000_000.0).round() as u64);
+            let error = match a.outcome {
+                delu_ai::RemoteOutcome::Signals(s) => {
+                    if let Some(b) = self.reader.bridge.as_mut() { b.record_remote(&path, &a.block_id, delu_ai::content_hash(&a.text), s); }
+                    None
+                }
+                delu_ai::RemoteOutcome::FailedOpen(why) => {
+                    if let Some(d) = self.reader.decider.as_mut() { d.fail(a.block_id.as_str(), &a.text); }
+                    Some(why)
+                }
+                _ => None,
+            };
+            if !self.reader.mock && usage.input > 0 { self.reader_spend(model, &usage, cx); }
+            super::decide::log_call(super::decide::Call { at_ms: super::clock::now_ms(), task: "gate", model: model.to_owned(), ms: a.ms, usage, cost_micro, error });
+        }
+        self.reader_evaluate(cx);
     }
 
     /// The pointer moved over an underline in the text.

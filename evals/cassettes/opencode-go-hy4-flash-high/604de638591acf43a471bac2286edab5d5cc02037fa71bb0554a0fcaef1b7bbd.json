@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "604de638591acf43a471bac2286edab5d5cc02037fa71bb0554a0fcaef1b7bbd",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"con-01\",\"body\":\"An earlier note says 2024 numbers confirm remote teams ship faster. What period or metric distinguishes that result from the slower result claimed here?\",\"confidence\":\"low\",\"fallacy_name\":\"\",\"kind\":\"question\",\"question_for_author\":\"What period or metric distinguishes that result from the slower result claimed here?\",\"quote\":\"Remote teams ship slower than office teams, and our numbers show it clearly.\",\"severity\":\"minor\",\"sources\":[{\"block_id\":\"e1\",\"note_id\":\"earlier-con-01\",\"quote\":\"Remote teams ship faster than office teams, and our own numbers from 2024 confirm it.\"}],\"title\":\"Timeframe unclear\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1074,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 4349,
+    "reasoning": 4193,
+    "reported_cost": null
+  }
+}

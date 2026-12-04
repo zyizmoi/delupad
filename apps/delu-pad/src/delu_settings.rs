@@ -62,6 +62,9 @@ pub enum Provider {
     /// Development only, web build: the Vercel AI Gateway through `scripts/dev-proxy`.
     #[cfg(feature = "dev-proxy")]
     ProxyVercelGateway,
+    /// Development only, web build: OpenCode Go through `scripts/dev-proxy` (tiers: Jev, DeepSeek, Hy4).
+    #[cfg(feature = "dev-proxy")]
+    ProxyOpenCodeGo,
 }
 
 /// How a provider is reached.
@@ -116,7 +119,7 @@ impl Provider {
         Provider::LocalFake,
     ];
     #[cfg(feature = "dev-proxy")]
-    pub const ALL: [Provider; 15] = [
+    pub const ALL: [Provider; 16] = [
         Provider::Mock,
         Provider::Anthropic,
         Provider::OpenAi,
@@ -132,6 +135,7 @@ impl Provider {
         Provider::ProxyOpenAi,
         Provider::ProxyOpenRouter,
         Provider::ProxyVercelGateway,
+        Provider::ProxyOpenCodeGo,
     ];
 
     /// The name in the list.
@@ -157,6 +161,8 @@ impl Provider {
             Provider::ProxyOpenRouter => "OpenRouter via dev proxy",
             #[cfg(feature = "dev-proxy")]
             Provider::ProxyVercelGateway => "Vercel AI Gateway via dev proxy",
+            #[cfg(feature = "dev-proxy")]
+            Provider::ProxyOpenCodeGo => "OpenCode Go via dev proxy",
         }
     }
 
@@ -183,6 +189,8 @@ impl Provider {
             Provider::ProxyOpenRouter => "R",
             #[cfg(feature = "dev-proxy")]
             Provider::ProxyVercelGateway => "V",
+            #[cfg(feature = "dev-proxy")]
+            Provider::ProxyOpenCodeGo => "Oc",
         }
     }
 
@@ -204,6 +212,8 @@ impl Provider {
             Provider::ProxyOpenRouter => Some(Provider::OpenRouter),
             #[cfg(feature = "dev-proxy")]
             Provider::ProxyVercelGateway => Some(Provider::VercelGateway),
+            #[cfg(feature = "dev-proxy")]
+            Provider::ProxyOpenCodeGo => Some(Provider::OpenCodeGo),
             _ => None,
         }
     }
@@ -219,7 +229,8 @@ impl Provider {
             Provider::ProxyAnthropic
             | Provider::ProxyOpenAi
             | Provider::ProxyOpenRouter
-            | Provider::ProxyVercelGateway => return None,
+            | Provider::ProxyVercelGateway
+            | Provider::ProxyOpenCodeGo => return None,
             Provider::Anthropic => K::Anthropic,
             Provider::OpenAi => K::OpenAi,
             Provider::ChatGpt => K::OpenAiChatGpt,
@@ -308,6 +319,10 @@ impl Provider {
             Provider::ProxyOpenRouter => Provider::OpenRouter.models(),
             #[cfg(feature = "dev-proxy")]
             Provider::ProxyVercelGateway => Provider::VercelGateway.models(),
+            // The tier map picks the model per task (`delu_ai::ProviderKind::tier_model`); this one
+            // shows in the model field and is the light tier's.
+            #[cfg(feature = "dev-proxy")]
+            Provider::ProxyOpenCodeGo => &[delu_ai::GO_LIGHT_MODEL],
         }
     }
 

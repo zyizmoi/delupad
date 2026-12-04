@@ -22,6 +22,9 @@ pub struct RunConfig {
     pub max_per_run: usize,
     /// Output token limit.
     pub max_tokens: u32,
+    /// Reasoning effort. The output limit grows by [`delu_ai::thinking_headroom`] for it, so the
+    /// thinking does not eat the answer.
+    pub thinking: Thinking,
 }
 
 impl RunConfig {
@@ -34,6 +37,7 @@ impl RunConfig {
             max_per_block: 2,
             max_per_run: 3,
             max_tokens: 700,
+            thinking: Thinking::Off,
         }
     }
 }
@@ -47,7 +51,7 @@ fn input_for(case: &Case, config: &RunConfig) -> PromptInput {
         language: None,
         max_per_block: config.max_per_block,
         max_per_run: config.max_per_run,
-        max_tokens: config.max_tokens,
+        max_tokens: config.max_tokens + delu_ai::thinking_headroom(config.thinking),
         note: vec![block.clone()],
         earlier: p
             .earlier
@@ -64,7 +68,7 @@ fn input_for(case: &Case, config: &RunConfig) -> PromptInput {
             .capabilities()
             .requires_session_key
             .then(|| SessionKey::derive(&["delu-evals", p.id.as_str()])),
-        thinking: Thinking::default(),
+        thinking: config.thinking,
     }
 }
 
