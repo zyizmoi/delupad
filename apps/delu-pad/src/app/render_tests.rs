@@ -656,6 +656,19 @@ fn the_sidebar_builds_the_rows_in_view_and_rebuilds_on_change(cx: &mut TestAppCo
         }))
         .collect();
     let (ws, cx) = open_files(cx, &files);
+    // `open_files` opens the entry with the smallest id, and ids hash the (random) library path, so
+    // which note that is changes per run: open one in "Area" from a clean tree instead
+    ws.update_in(cx, |w, window, cx| {
+        w.expanded.clear();
+        let id = w
+            .entries
+            .iter()
+            .find(|e| e.title == "Note 000")
+            .map(|e| e.id.clone())
+            .expect("an Area note");
+        w.open(&id, window, cx);
+    });
+    cx.run_until_parked();
     // the saved preference may have the sidebar closed
     ws.update(cx, |w, _| w.sidebar_open = true);
     draw(cx, &ws, (1360., 900.));
@@ -1340,5 +1353,96 @@ fn backspace_joining_a_long_paragraph_into_the_title_loses_no_text(cx: &mut Test
     assert!(
         on_disk.contains("tags: [cities, housing]"),
         "the properties stay"
+    );
+}
+
+/// A Hugo-style note: the author's `title: My Post` is theirs. Joining a long first paragraph
+/// into the title keeps every character through a reload (in Delu's own `delu-title:` key, as the
+/// file name is cut), leaves `title: My Post` and `date:` as they were, and Undo restores the
+/// file's exact bytes.
+#[gpui::test]
+fn a_long_title_beside_an_authors_title_key_keeps_every_character_and_undoes_exactly(
+    cx: &mut TestAppContext,
+) {
+    use delu_doc::editor::core::{Pos, Selection};
+    let para = "Almost every new building in an American city arrives with a legal quota of parking spaces attached, and the numbers look like engineering, though they are closer to folklore. "
+        .repeat(2);
+    let para = para.trim();
+    let text = format!("---\ntitle: My Post\ndate: 2024-01-01\n---\n\n{para}\n\nSecond block.\n");
+    let (ws, cx) = open_with_text(cx, &text);
+    let mut prefs = crate::settings::prefs();
+    prefs.backspace_to_title = true;
+    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    crate::settings::set_prefs_for_test(prefs);
+    draw(cx, &ws, (1360., 900.));
+    let path_now = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| {
+            let id = w.current.clone().expect("open");
+            w.store.file_path(&id).expect("a file")
+        })
+    };
+    let settle = |cx: &mut VisualTestContext| {
+        for _ in 0..8 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(2));
+            cx.run_until_parked();
+        }
+    };
+    assert_eq!(
+        std::fs::read_to_string(path_now(&ws, cx)).expect("read"),
+        text,
+        "the file as the author wrote it"
+    );
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, _| {
+            let mut first = None;
+            e.core.doc.for_each_block(|b| {
+                first = first.or(Some(b.id));
+            });
+            e.core.sel = Selection::caret(Pos::new(first.expect("a paragraph"), 0));
+        });
+    });
+    cx.update(|window, cx| {
+        let f = ws
+            .read(cx)
+            .editor
+            .as_ref()
+            .expect("editor")
+            .read(cx)
+            .focus
+            .clone();
+        window.focus(&f, cx);
+    });
+    cx.dispatch_action(crate::editor::keymap::Backspace);
+    cx.run_until_parked();
+    settle(cx);
+    ws.update(cx, |w, cx| w.flush(cx));
+    cx.run_until_parked();
+    let want = format!("Parking{para}");
+    let path = path_now(&ws, cx);
+    let dir = path.parent().expect("a folder").to_path_buf();
+    let on_disk = std::fs::read_to_string(&path).expect("read");
+    assert!(
+        on_disk.contains("\ntitle: My Post\n"),
+        "the author's key: {on_disk}"
+    );
+    assert!(on_disk.contains("\ndate: 2024-01-01\n"), "{on_disk}");
+    let mut store = delu_doc::store::Store::open_at(dir).expect("reopened");
+    let all = store.list();
+    assert_eq!(all.len(), 1, "one note");
+    let doc = store.load(&all[0].id).expect("loaded");
+    assert_eq!(doc.title.text, want, "every character, after a reload");
+    drop(store);
+
+    // Undo: the title and the file are as they were, byte for byte
+    cx.dispatch_action(crate::editor::keymap::Undo);
+    settle(cx);
+    ws.update(cx, |w, cx| w.flush(cx));
+    cx.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(path_now(&ws, cx)).expect("read"),
+        text,
+        "Undo restores the exact bytes"
     );
 }
