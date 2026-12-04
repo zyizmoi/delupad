@@ -254,6 +254,45 @@ fn a_pan_draws_the_canvas_and_moves_the_cached_lines(cx: &mut TestAppContext) {
     );
 }
 
+/// A move draws a lighter frame; the settle frame restores the rest picture exactly (same primitives as before the
+/// move, the view being back where it started), and a settled canvas asks for no more frames.
+#[gpui::test]
+fn the_rest_picture_returns_when_a_move_settles(cx: &mut TestAppContext) {
+    let (rig, vcx) = rig(cx, 500);
+    let rest = rig.canvas.read_with(vcx, |c, _| c.stats);
+    let frame0 = rig.cells.frame.borrow().clone().unwrap();
+    assert!(rest.paths > 0 && rest.quads > 0);
+    vcx.simulate_mouse_down(
+        point(px(600.), px(400.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    for x in [620., 640., 600.] {
+        vcx.simulate_mouse_move(point(px(x), px(400.)), MouseButton::Left, Modifiers::none());
+        vcx.run_until_parked();
+    }
+    vcx.simulate_mouse_up(
+        point(px(600.), px(400.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    assert!(rig.canvas.read_with(vcx, |c, _| c.is_moving()));
+    let moving = rig.canvas.read_with(vcx, |c, _| c.stats);
+    assert!(
+        moving.labels <= rest.labels && moving.tiles == 0,
+        "{moving:?} {rest:?}"
+    );
+    vcx.executor()
+        .advance_clock(super::canvas::SETTLE + std::time::Duration::from_millis(50));
+    vcx.run_until_parked();
+    assert!(!rig.canvas.read_with(vcx, |c, _| c.is_moving()));
+    assert_eq!(rig.canvas.read_with(vcx, |c, _| c.stats), rest);
+    assert_eq!(
+        format!("{:?}", rig.cells.frame.borrow().clone().unwrap()),
+        format!("{frame0:?}")
+    );
+}
+
 /// Idle: a settled canvas asks for no frames. Nothing draws after the first paint.
 #[gpui::test]
 fn an_idle_canvas_draws_no_frames(cx: &mut TestAppContext) {

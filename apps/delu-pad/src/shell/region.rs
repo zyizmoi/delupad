@@ -51,6 +51,10 @@ region_view!(
     Sidebar
 );
 region_view!(
+    /// The sidebar at touch density (the Expanded layout, a window between 840 and 1324 px).
+    TouchSidebar
+);
+region_view!(
     /// The document's top bar.
     TopBar
 );
