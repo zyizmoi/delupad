@@ -893,8 +893,14 @@ impl Workspace {
     }
 
     /// The top bar of the mockup: crumb on the left; the reader's state, cadence, Check me and "more" on the right.
+    /// `pane_w`: the width of the page pane (the status words go when it is narrow).
     /// `check_dy`: how far down the pear button sits on this frame (`Shell::check_hop`; 0 at rest).
-    pub(crate) fn delu_top_bar(&self, check_dy: f32, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn delu_top_bar(
+        &self,
+        pane_w: f32,
+        check_dy: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let title = self
             .editor
             .as_ref()
@@ -948,6 +954,8 @@ impl Workspace {
             == crate::delu_mobile::metrics::MarginShape::Column;
         let bh = if touch { 44. } else { 28. };
         let long_status = !touch || (!medium && !self.sidebar_open);
+        // a pane too narrow for the title, the status and the cadence: the status words go, the glyph stays
+        let show_status = pane_w >= crate::delu_mobile::STATUS_MIN_PANE;
         let reading = self.reader.status == crate::delu_reader::state::Status::Reading;
         let status = self.reader.status_text();
         let status = if touch && !long_status {
@@ -987,8 +995,8 @@ impl Workspace {
             .border_b_1()
             .border_color(c(Token::Rule))
             .pl(if touch {
-                px(if toggle_touch { 4. } else { 20. })
-            } else if self.sidebar_open {
+                px(if toggle_touch { 4. } else { 20. } + crate::delu_mobile::bar_left())
+            } else if crate::delu_mobile::sidebar_at_left(self.sidebar_open) {
                 px(20.)
             } else {
                 px(crate::theme::lights_w())
@@ -1076,10 +1084,12 @@ impl Workspace {
                                         .text_color(ink2)
                                         .child("Delu")
                                 }))
-                                .child(div().child(if long_status {
-                                    format!("\u{b7} {status}")
-                                } else {
-                                    status.clone()
+                                .children(show_status.then(|| {
+                                    div().child(if long_status {
+                                        format!("\u{b7} {status}")
+                                    } else {
+                                        status.clone()
+                                    })
                                 })),
                         )
                         .when(!wide, |d| {
