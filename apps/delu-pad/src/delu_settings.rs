@@ -805,6 +805,22 @@ impl Global for ReaderUi {}
 struct PagesOpen(bool);
 impl Global for PagesOpen {}
 
+/// The phone's Settings is a list of pages first (design/navigation/phone-settings.png), then one page
+/// at a time. True while the list is the screen.
+#[derive(Default)]
+struct PhoneList(bool);
+impl Global for PhoneList {}
+
+/// Whether the phone's list of Settings pages is showing (not one page).
+pub(crate) fn phone_list_open(cx: &App) -> bool {
+    cx.has_global::<PhoneList>() && cx.global::<PhoneList>().0
+}
+
+/// Shows the phone's list of pages (true), or a page (false).
+pub(crate) fn set_phone_list(on: bool, cx: &mut App) {
+    cx.set_global(PhoneList(on));
+}
+
 /// Height of the settings sidebar's top row: its own (44 on the desktop, the safe area plus 14 at
 /// touch density), and never less than the window controls need (Zed's pattern: the sidebar's
 /// header is as tall as the title bar, `design::chrome`).
@@ -1233,7 +1249,9 @@ impl Workspace {
         if matches!(env.layout, Layout::Compact | Layout::Medium) {
             // phone: "‹ Settings"; tablet portrait: "‹ Settings > page" (design: `.dev .tb`)
             let phone = env.layout == Layout::Compact;
-            let open = cx.has_global::<PagesOpen>() && cx.global::<PagesOpen>().0;
+            // the phone has a list screen of its own; the tablet's list is the popup
+            let open = !phone && cx.has_global::<PagesOpen>() && cx.global::<PagesOpen>().0;
+            let list = phone_list_open(cx);
             let exit = (!phone && open).then(|| self.settings_exit_row(cx));
             let pages = open.then(|| {
                 let rows = crate::settings::NAV.iter().flatten().map(|&page| {
@@ -1295,8 +1313,14 @@ impl Workspace {
                         .gap(px(4.))
                         .map(|d| {
                             if phone {
-                                // "‹ place": the chevron has a name beside it (DESIGN.md 10b)
-                                let name = self.back_name();
+                                // "‹ place": the chevron has a name beside it (DESIGN.md 10b). On a
+                                // page it goes to the list ("‹ Settings"); on the list, to the place
+                                // before (navigation spec 9.2)
+                                let name = if list {
+                                    self.back_name()
+                                } else {
+                                    "Settings".to_string()
+                                };
                                 d.child(
                                     div()
                                         .id("settings-back")
@@ -1327,23 +1351,13 @@ impl Workspace {
                                                 .text_color(ink(Token::Ink))
                                                 .child(name),
                                         )
-                                        .on_click(cx.listener(|w, _, window, cx| {
-                                            w.close_settings(window, cx)
-                                        })),
-                                )
-                                .child(div().flex_1())
-                                .child(
-                                    div()
-                                        .id("settings-pages")
-                                        .cursor_pointer()
-                                        .flex_none()
-                                        .text_size(px(17.))
-                                        .font_weight(FontWeight(600.))
-                                        .text_color(ink(Token::Ink))
-                                        .child("Settings")
-                                        .on_click(cx.listener(move |_, _, _, cx| {
-                                            cx.set_global(PagesOpen(!open));
-                                            cx.notify();
+                                        .on_click(cx.listener(move |w, _, window, cx| {
+                                            if list {
+                                                w.close_settings(window, cx)
+                                            } else {
+                                                set_phone_list(true, cx);
+                                                cx.notify();
+                                            }
                                         })),
                                 )
                                 .into_any_element()
@@ -1421,6 +1435,64 @@ impl Workspace {
                             .text_color(ink(Token::Ink))
                             .child(self.settings_page.title_en()),
                     ),
+            )
+            .into_any_element()
+    }
+
+    /// The phone's list of Settings pages: "‹ place", the title, one row per page with its chevron
+    /// (design/navigation/phone-settings.png). A row opens the page; the chevron of the bar then
+    /// reads "‹ Settings".
+    pub(crate) fn phone_settings_list(&self, cx: &mut Context<Self>) -> AnyElement {
+        let pages: Vec<_> = crate::settings::NAV.iter().flatten().copied().collect();
+        let last = pages.len().saturating_sub(1);
+        let rows: Vec<_> = pages
+            .into_iter()
+            .enumerate()
+            .map(|(i, page)| {
+                div()
+                    .id(SharedString::from(format!("settings-list-{page:?}")))
+                    .h(px(44.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .border_color(ink(Token::Rule))
+                    .when(i < last, |d| d.border_b_1())
+                    .cursor_pointer()
+                    .text_size(px(16.))
+                    .text_color(ink(Token::Ink))
+                    .child(page.title_en())
+                    .child(glyph("chevron-right", 18., ink(Token::Ink3)))
+                    .on_click(cx.listener(move |w, _, _, cx| w.open_settings(page, cx)))
+            })
+            .collect();
+        let bar = self.settings_bar(cx);
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(theme::Theme::bg_body())
+            .font_family(theme::UI_FONT)
+            .child(bar)
+            .child(
+                div()
+                    .id("settings-list")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(px(20.))
+                    .child(
+                        div()
+                            .pt(px(6.))
+                            .pb(px(12.))
+                            .text_size(px(28.))
+                            .line_height(px(31.))
+                            .font_weight(FontWeight(750.))
+                            .text_color(ink(Token::Ink))
+                            .child("Settings"),
+                    )
+                    .children(rows),
             )
             .into_any_element()
     }

@@ -13,6 +13,10 @@
 //!   the position of the entry reached comes back from [`NavHistory::visit`], which
 //!   restores it without recording a move.
 //! - Unlike Zed there is no de-duplication of earlier visits, as in a browser.
+//! - Checked against the upstream files at that commit: Zed's `pop` removes an entry before it is
+//!   tried, so one it skips is dropped; here a skipped entry stays (a restored note comes back).
+//!   Zed's "changed nothing" test is by position (`Editor::navigate` is false when the caret is
+//!   already there); here by place, since jumps inside a note are not moves yet.
 //!
 //! This part is pure (no GPUI), so it also builds for the web and is unit-tested.
 
@@ -48,7 +52,7 @@ pub enum Place {
 }
 
 /// Where you were in a place.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Pos {
     /// A note: the top row and how far into it, and the caret as (text unit, offset). Unit
@@ -56,6 +60,15 @@ pub enum Pos {
     Text {
         scroll: Option<(u32, f32)>,
         caret: Option<(u32, u32)>,
+    },
+    /// The Graph (navigation spec 9.3): the note in focus, the camera (centre x, y and zoom; none
+    /// while the view is fitted), which view (`Mode` code) and the relation chips. A focus note
+    /// that is gone opens the Graph unfocused.
+    Graph {
+        focus: Option<String>,
+        cam: Option<[f32; 3]>,
+        mode: u8,
+        mask: u16,
     },
 }
 
@@ -86,6 +99,9 @@ pub struct NavHistory {
     next_seq: u64,
     /// The last `visit` was a move (a new entry), not a step or a repeat.
     moved: bool,
+    /// Read back from the web mirror after a reload: the first visit of the place on screen
+    /// restores its position once.
+    reloaded: bool,
 }
 
 impl NavHistory {
@@ -138,7 +154,7 @@ impl NavHistory {
                 }
             }
             let reached = from.pop_back();
-            let pos = reached.as_ref().and_then(|e| e.pos);
+            let pos = reached.as_ref().and_then(|e| e.pos.clone());
             self.at = reached.or(Some(Entry {
                 seq: self.take_seq(),
                 place,
@@ -147,7 +163,11 @@ impl NavHistory {
             return pos;
         }
         if self.at.as_ref().is_some_and(|e| e.place == place) {
-            return None;
+            return if std::mem::take(&mut self.reloaded) {
+                self.at.as_ref().and_then(|e| e.pos.clone())
+            } else {
+                None
+            };
         }
         self.moved = true;
         if let Some(out) = self.at.take() {
@@ -242,6 +262,149 @@ impl NavHistory {
     #[cfg(test)]
     pub fn can_go(&self, dir: Dir) -> bool {
         self.peek(dir, |_| true).is_some()
+    }
+}
+
+/// The mirror's format version (the web keeps the history in `sessionStorage`, spec 8.4).
+#[cfg(any(target_family = "wasm", test))]
+const MIRROR_VERSION: u64 = 1;
+
+#[cfg(any(target_family = "wasm", test))]
+mod mirror {
+    use super::{Entry, MAX, NavHistory, Place, Pos};
+    use serde_json::{Value, json};
+    use std::collections::VecDeque;
+
+    fn place_json(p: &Place) -> Value {
+        match p {
+            Place::Note(id) => json!(["n", id]),
+            Place::Folder(id) => json!(["f", id]),
+            Place::Default => json!(["d"]),
+            Place::Graph => json!(["g"]),
+            Place::Trash => json!(["t"]),
+            Place::Settings => json!(["s"]),
+        }
+    }
+
+    fn place_from(v: &Value) -> Option<Place> {
+        let a = v.as_array()?;
+        let id = || a.get(1)?.as_str().map(str::to_string);
+        Some(match a.first()?.as_str()? {
+            "n" => Place::Note(id()?),
+            "f" => Place::Folder(id()?),
+            "d" => Place::Default,
+            "g" => Place::Graph,
+            "t" => Place::Trash,
+            "s" => Place::Settings,
+            _ => return None,
+        })
+    }
+
+    fn pos_json(p: Option<&Pos>) -> Value {
+        match p {
+            None => Value::Null,
+            Some(Pos::Text { scroll, caret }) => json!([
+                "t",
+                scroll.map(|(i, y)| json!([i, y])),
+                caret.map(|(a, b)| json!([a, b]))
+            ]),
+            Some(Pos::Graph {
+                focus,
+                cam,
+                mode,
+                mask,
+            }) => json!(["g", focus, cam, mode, mask]),
+        }
+    }
+
+    fn pos_from(v: &Value) -> Option<Pos> {
+        let a = v.as_array()?;
+        let n = |v: &Value, i: usize| v.as_array()?.get(i)?.as_f64();
+        match a.first()?.as_str()? {
+            "t" => Some(Pos::Text {
+                scroll: a
+                    .get(1)
+                    .and_then(|s| Some((n(s, 0)? as u32, n(s, 1)? as f32))),
+                caret: a
+                    .get(2)
+                    .and_then(|c| Some((n(c, 0)? as u32, n(c, 1)? as u32))),
+            }),
+            "g" => Some(Pos::Graph {
+                focus: a.get(1).and_then(|f| f.as_str()).map(str::to_string),
+                cam: a
+                    .get(2)
+                    .and_then(|c| Some([n(c, 0)? as f32, n(c, 1)? as f32, n(c, 2)? as f32])),
+                mode: a.get(3)?.as_u64()? as u8,
+                mask: a.get(4)?.as_u64()? as u16,
+            }),
+            _ => None,
+        }
+    }
+
+    fn entry_json(e: &Entry) -> Value {
+        json!([e.seq, place_json(&e.place), pos_json(e.pos.as_ref())])
+    }
+
+    fn entry_from(v: &Value) -> Option<Entry> {
+        let a = v.as_array()?;
+        Some(Entry {
+            seq: a.first()?.as_u64()?,
+            place: place_from(a.get(1)?)?,
+            pos: a.get(2).and_then(pos_from),
+        })
+    }
+
+    impl NavHistory {
+        /// The history as text for `sessionStorage`: sequence numbers, places and positions
+        /// only (ids, never titles), at most 2 x [`MAX`] + 1 entries.
+        pub fn to_mirror(&self) -> String {
+            let list = |s: &VecDeque<Entry>| s.iter().map(entry_json).collect::<Vec<_>>();
+            json!({
+                "v": super::MIRROR_VERSION,
+                "next": self.next_seq,
+                "back": list(&self.back),
+                "at": self.at.as_ref().map(entry_json),
+                "fwd": list(&self.forward),
+            })
+            .to_string()
+        }
+
+        /// The history a reload left, when it holds the entry the browser reloaded on (`seq`).
+        /// Anything else (missing, damaged, another version, another entry) is `None`: the app
+        /// starts a fresh mirror and the browser's `popstate` still carries each place.
+        pub fn from_mirror(text: &str, seq: u64) -> Option<Self> {
+            let v: Value = serde_json::from_str(text).ok()?;
+            if v.get("v")?.as_u64()? != super::MIRROR_VERSION {
+                return None;
+            }
+            let at = entry_from(v.get("at")?)?;
+            if at.seq != seq {
+                return None;
+            }
+            let list = |k: &str| -> Option<VecDeque<Entry>> {
+                let a = v.get(k)?.as_array()?;
+                if a.len() > MAX {
+                    return None;
+                }
+                a.iter().map(entry_from).collect()
+            };
+            let (back, forward) = (list("back")?, list("fwd")?);
+            let top = back
+                .iter()
+                .chain(&forward)
+                .map(|e| e.seq)
+                .chain([at.seq, v.get("next")?.as_u64()?])
+                .max()?;
+            Some(Self {
+                back,
+                forward,
+                at: Some(at),
+                going: None,
+                next_seq: top,
+                moved: false,
+                reloaded: true,
+            })
+        }
     }
 }
 
@@ -392,7 +555,8 @@ impl Workspace {
     }
 
     /// The window shows `nav_place`: record the move, or finish a step and restore where
-    /// it was left (scroll on the first frame, caret where it was). Restoring records nothing.
+    /// it was left (scroll on the first frame, caret where it was; the Graph's focus and
+    /// camera). Restoring records nothing.
     pub(crate) fn nav_here(&mut self, cx: &mut Context<Self>) {
         let Some(place) = self.nav_place() else {
             return;
@@ -400,47 +564,95 @@ impl Workspace {
         let restore = self.nav.visit(place.clone());
         #[cfg(target_family = "wasm")]
         self.web_mirror(&place);
-        if let (Some(Pos::Text { scroll, caret }), Place::Note(id)) = (restore, &place)
-            && self.current.as_deref() == Some(id)
-            && let Some(editor) = self.editor.clone()
-        {
-            editor.update(cx, |e, cx| {
-                e.restore_top = scroll.map(|(i, y)| (i as usize, y));
-                if let Some((unit, offset)) = caret
-                    && let Some(u) = e.core.units().get(unit as usize).copied()
-                {
-                    let at = (offset as usize).min(e.core.len_of(u.id));
-                    e.core.sel = delu_doc::editor::core::Selection::caret(
-                        delu_doc::editor::core::Pos::new(u.id, at),
-                    );
-                }
-                cx.notify();
-            });
+        match (restore, &place) {
+            (Some(Pos::Text { scroll, caret }), Place::Note(id))
+                if self.current.as_deref() == Some(id) =>
+            {
+                let Some(editor) = self.editor.clone() else {
+                    return;
+                };
+                editor.update(cx, |e, cx| {
+                    e.restore_top = scroll.map(|(i, y)| (i as usize, y));
+                    if let Some((unit, offset)) = caret
+                        && let Some(u) = e.core.units().get(unit as usize).copied()
+                    {
+                        let at = (offset as usize).min(e.core.len_of(u.id));
+                        e.core.sel = delu_doc::editor::core::Selection::caret(
+                            delu_doc::editor::core::Pos::new(u.id, at),
+                        );
+                    }
+                    cx.notify();
+                });
+            }
+            (
+                Some(Pos::Graph {
+                    focus,
+                    cam,
+                    mode,
+                    mask,
+                }),
+                Place::Graph,
+            ) => self.gx_restore(focus, cam, mode, mask, cx),
+            _ => {}
         }
     }
 
-    /// Before a note is left: its scroll and caret go on its history entry.
+    /// The Graph as it was left: the note in focus (unfocused when it is gone), the camera, the
+    /// view and the relation chips. A restored camera counts as the user's own, so a new layout
+    /// does not refit it.
+    fn gx_restore(
+        &mut self,
+        focus: Option<String>,
+        cam: Option<[f32; 3]>,
+        mode: u8,
+        mask: u16,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::delu_graph::ui::{Mode, scene::Camera};
+        self.gx.mode = Mode::from_code(mode);
+        self.gx.mask = mask;
+        self.gx.selected = focus.filter(|id| self.nav_exists(&Place::Note(id.clone())));
+        self.gx.focus_auto = self.gx.selected.is_some() && self.gx.selected == self.reader.path;
+        self.gx
+            .cam
+            .set(cam.map(|[x, y, zoom]| Camera { x, y, zoom }));
+        self.gx.touched = cam.is_some();
+        cx.notify();
+    }
+
+    /// Before a place is left: its position goes on its history entry. A note's scroll and
+    /// caret, or the Graph's focus and camera.
     pub(crate) fn nav_capture(&mut self, cx: &App) {
-        let Some(editor) = self
-            .editor
-            .as_ref()
-            .filter(|_| self.view == crate::app::View::Doc)
-        else {
-            return;
-        };
-        if self.nav.here() != self.current.clone().map(Place::Note).as_ref() {
-            return;
+        use crate::app::View;
+        match self.view {
+            View::Doc => {
+                let Some(editor) = self.editor.as_ref() else {
+                    return;
+                };
+                if self.nav.here() != self.current.clone().map(Place::Note).as_ref() {
+                    return;
+                }
+                let e = editor.read(cx);
+                let scroll = e.scroll_top().map(|(i, y)| (i as u32, y));
+                let head = e.core.sel.head;
+                let caret = e
+                    .core
+                    .units()
+                    .iter()
+                    .position(|u| u.id == head.block)
+                    .map(|i| (i as u32, head.offset as u32));
+                self.nav.set_pos(Some(Pos::Text { scroll, caret }));
+            }
+            View::Graph if self.nav.here() == Some(&Place::Graph) => {
+                self.nav.set_pos(Some(Pos::Graph {
+                    focus: self.gx.selected.clone(),
+                    cam: self.gx.cam.get().map(|c| [c.x, c.y, c.zoom]),
+                    mode: self.gx.mode.code(),
+                    mask: self.gx.mask,
+                }));
+            }
+            _ => {}
         }
-        let e = editor.read(cx);
-        let scroll = e.scroll_top().map(|(i, y)| (i as u32, y));
-        let head = e.core.sel.head;
-        let caret = e
-            .core
-            .units()
-            .iter()
-            .position(|u| u.id == head.block)
-            .map(|i| (i as u32, head.offset as u32));
-        self.nav.set_pos(Some(Pos::Text { scroll, caret }));
     }
 
     /// Whether Back leads off a full-page view with nothing before it: to the default page, so the
@@ -531,15 +743,55 @@ impl Workspace {
 
     /// Shows `place`.
     fn open_place(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
-        #[cfg(target_os = "android")]
-        window.set_back_enabled(true);
         match place {
             Place::Note(id) | Place::Folder(id) => self.open(&id, window, cx),
             Place::Default => self.show_view(crate::app::View::Default, cx),
-            Place::Graph => self.show_view(crate::app::View::Graph, cx),
+            // the Graph's own opening readies the model; a step then restores where it was left
+            Place::Graph => self.gx_open(crate::delu_graph::ui::Mode::Graph, cx),
             Place::Trash => self.show_view(crate::app::View::Trash, cx),
-            Place::Settings => self.show_view(crate::app::View::Settings, cx),
+            Place::Settings => {
+                self.show_view(crate::app::View::Settings, cx);
+                // Forward reopens the page that was left, not the phone's list
+                crate::delu_settings::set_phone_list(false, cx);
+            }
         }
+        #[cfg(target_os = "android")]
+        self.android_sync_back(window, cx);
+    }
+
+    /// Whether a transient layer is open on a phone-sized window: the full-screen palette, the note
+    /// sheet, a menu, a dialog. Esc and the system back close these before touching history
+    /// (spec 5.3, 6.3).
+    #[cfg(any(target_family = "wasm", target_os = "android"))]
+    pub(crate) fn nav_layer_open(&self) -> bool {
+        self.nav_menu.is_some()
+            || self.search_open
+            || self.doc_menu
+            || self.mode_menu
+            || self.mobile.drawer
+            || self.confirm.is_some()
+            || (self.reader.selected.is_some()
+                && crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact)
+    }
+
+    /// Closes the top transient layer (the one [`Self::nav_layer_open`] saw).
+    #[cfg(any(target_family = "wasm", target_os = "android"))]
+    pub(crate) fn nav_close_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.confirm.is_some() {
+            self.confirm = None;
+        } else if self.nav_menu.is_some() {
+            self.nav_menu = None;
+        } else if self.search_open {
+            self.close_search(window, cx);
+        } else if self.doc_menu || self.mode_menu {
+            self.doc_menu = false;
+            self.mode_menu = false;
+        } else if self.mobile.drawer {
+            self.mobile.drawer = false;
+        } else if self.reader.selected.is_some() {
+            self.reader_select(None, window, cx);
+        }
+        cx.notify();
     }
 }
 
@@ -563,15 +815,28 @@ fn settings_slug(p: crate::settings::Page) -> &'static str {
 #[cfg(target_family = "wasm")]
 impl Workspace {
     /// A move is a new browser history entry; the first place of the window, and a place opened
-    /// from the address, replace the entry the page loaded with (spec 8.3).
+    /// from the address, replace the entry the page loaded with (spec 8.3). The mirror goes to
+    /// `sessionStorage` on every change, so a reload keeps the arrows' state (spec 8.4).
     fn web_mirror(&mut self, place: &Place) {
+        // before `web_install` read what a reload left, nothing may overwrite it
+        if !self.web_ready {
+            return;
+        }
         let Some(seq) = self.nav.seq() else { return };
         let hash = hash_for(place, settings_slug(self.settings_page));
         if std::mem::take(&mut self.web_replace) || seq == 1 {
+            // this replaces a layer's entry too, if one was on top
+            self.web_layer = false;
             crate::web::nav::replace(seq, &hash);
         } else if self.nav.moved() {
-            crate::web::nav::push(seq, &hash);
+            // a move made from a layer (a row of the palette) takes the layer's entry
+            if std::mem::take(&mut self.web_layer) {
+                crate::web::nav::replace(seq, &hash);
+            } else {
+                crate::web::nav::push(seq, &hash);
+            }
         }
+        crate::web::nav::mirror_save(&self.nav.to_mirror());
     }
 
     /// The address names a place the library does not have: the default page and one toast.
@@ -586,14 +851,27 @@ impl Workspace {
     }
 
     /// `popstate`: the browser stepped. Our entries carry a sequence number; one older than the
-    /// mirror, or an address typed by hand, is read from the hash.
+    /// mirror, or an address typed by hand, is read from the hash. A layer entry (spec 8.6) is
+    /// the phone's sheet, palette or drawer: stepping off it closes the layer and nothing else.
     fn web_popstate(
         &mut self,
         seq: Option<u64>,
+        layer: bool,
         hash: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if layer {
+            // a layer entry nothing is open for (a reload on it, or forward onto it): nothing to do
+            return;
+        }
+        if std::mem::take(&mut self.web_layer) {
+            // Back from a layer onto the entry under it: close it
+            if seq.is_some() && seq == self.nav.seq() {
+                self.nav_close_layer(window, cx);
+                return;
+            }
+        }
         if let Some(place) = seq.and_then(|s| self.nav.target_seq(s)) {
             self.open_place(place, window, cx);
             return;
@@ -610,20 +888,59 @@ impl Workspace {
         }
     }
 
-    /// Listens for `popstate` and opens the place the address names.
+    /// Each frame: a layer opened on a phone-sized page gets its own browser entry, so the browser's
+    /// Back (and Android Chrome's back gesture) closes it instead of leaving the note; a layer closed
+    /// another way removes that entry again. Desktop-width layers do not (spec 8.6).
+    pub(crate) fn web_sync_layer(&mut self) {
+        let want = self.nav_layer_open()
+            && crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
+        match (want, self.web_layer) {
+            (true, false) => {
+                if let Some(seq) = self.nav.seq() {
+                    self.web_layer = true;
+                    crate::web::nav::push_layer(seq);
+                }
+            }
+            (false, true) => {
+                self.web_layer = false;
+                crate::web::nav::go(-1);
+                // the `popstate` that follows is ours: it must not close a layer again
+                self.web_unwinding = true;
+            }
+            _ => {}
+        }
+    }
+
+    /// Listens for `popstate`, takes back the history a reload left, and opens the place the
+    /// address names.
     pub(crate) fn web_install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // What the page was reloaded on: the browser's state names the entry, the mirror holds the
+        // history around it. Without a match the history starts fresh from the first place shown.
+        let kept = crate::web::nav::state_seq()
+            .zip(crate::web::nav::mirror_load())
+            .and_then(|(seq, text)| NavHistory::from_mirror(&text, seq));
+        self.nav = kept.unwrap_or_default();
+        self.web_ready = true;
         let me = cx.entity().downgrade();
         let handle = window.window_handle();
         let mut app = cx.to_async();
-        crate::web::nav::listen(move |seq, hash| {
+        crate::web::nav::listen(move |seq, layer, hash| {
             let me = me.clone();
             let _ = app.update_window(handle, move |_, window, cx| {
-                let _ = me.update(cx, |w, cx| w.web_popstate(seq, &hash, window, cx));
+                let _ = me.update(cx, |w, cx| {
+                    // the step that removed a layer entry the app closed itself
+                    if std::mem::take(&mut w.web_unwinding) {
+                        return;
+                    }
+                    w.web_popstate(seq, layer, &hash, window, cx)
+                });
             });
         });
         let hash = crate::web::nav::hash();
-        if !hash.is_empty() {
-            self.web_popstate(None, &hash, window, cx);
+        if hash.is_empty() {
+            self.nav_here(cx);
+        } else {
+            self.web_popstate(None, false, &hash, window, cx);
         }
     }
 }
@@ -643,36 +960,42 @@ impl Workspace {
         });
     }
 
+    /// The phone's settings page, as opposed to its list of pages (back goes to the list).
+    fn settings_page_open(&self, cx: &App) -> bool {
+        self.view == crate::app::View::Settings
+            && crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact
+            && !crate::delu_settings::phone_list_open(cx)
+    }
+
+    /// What `back_step` sees now.
+    fn android_back_step(&self, cx: &App) -> BackStep {
+        back_step(
+            self.nav_layer_open(),
+            self.settings_page_open(cx),
+            self.nav_dest(Dir::Back).is_some(),
+            self.view == crate::app::View::Doc,
+        )
+    }
+
     fn android_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let layer = self.nav_menu.is_some()
-            || self.search_open
-            || self.doc_menu
-            || self.mode_menu
-            || self.mobile.drawer
-            || self.confirm.is_some();
-        let note = self.view == crate::app::View::Doc;
-        match back_step(layer, false, self.nav_dest(Dir::Back).is_some(), note) {
-            BackStep::CloseLayer => {
-                self.nav_menu = None;
-                self.doc_menu = false;
-                self.mode_menu = false;
-                self.mobile.drawer = false;
-                if self.search_open {
-                    self.close_search(window, cx);
-                }
-                if self.confirm.is_some() {
-                    self.confirm = None;
-                }
+        match self.android_back_step(cx) {
+            BackStep::CloseLayer => self.nav_close_layer(window, cx),
+            BackStep::SettingsList => {
+                crate::delu_settings::set_phone_list(true, cx);
                 cx.notify();
             }
-            BackStep::History | BackStep::SettingsList => self.go(Dir::Back, window, cx),
-            // case 6 comes next: in the library the system takes the app to the background
-            BackStep::Library => {
-                self.show_view(crate::app::View::Default, cx);
-                window.set_back_enabled(false);
-            }
-            BackStep::Unhandled => window.set_back_enabled(false),
+            BackStep::History => self.go(Dir::Back, window, cx),
+            BackStep::Library => self.show_view(crate::app::View::Default, cx),
+            BackStep::Unhandled => {}
         }
+        self.android_sync_back(window, cx);
+    }
+
+    /// The app takes the system back unless there is nothing for it to do: in the library with
+    /// nothing before it (case 6), where the system sends the app to the background with its
+    /// own animation. Asked each frame, so a note opened by a tap enables it too.
+    pub(crate) fn android_sync_back(&self, window: &Window, cx: &App) {
+        window.set_back_enabled(self.android_back_step(cx) != BackStep::Unhandled);
     }
 }
 
@@ -767,9 +1090,9 @@ mod tests {
         };
         let mut h = NavHistory::default();
         h.visit(n("a"));
-        h.set_pos(Some(p1));
+        h.set_pos(Some(p1.clone()));
         h.visit(n("b"));
-        h.set_pos(Some(p2));
+        h.set_pos(Some(p2.clone()));
         h.visit(n("a")); // a second visit to a, with its own position
         h.set_pos(None);
         h.visit(n("c"));
@@ -790,7 +1113,7 @@ mod tests {
         };
         let mut h = NavHistory::default();
         h.visit(n("a"));
-        h.set_pos(Some(p));
+        h.set_pos(Some(p.clone()));
         h.visit(n("b"));
         h.set_pos(Some(Pos::Text {
             scroll: None,
@@ -932,6 +1255,94 @@ mod tests {
         assert_eq!(hash_for(&n("abc"), "general"), "#/n/abc");
         assert_eq!(hash_for(&Place::Settings, "general"), "#/settings/general");
         assert_eq!(hash_for(&Place::Trash, "general"), "#/trash");
+    }
+
+    fn graph_pos(focus: Option<&str>) -> Pos {
+        Pos::Graph {
+            focus: focus.map(str::to_string),
+            cam: Some([1.5, -2., 3.25]),
+            mode: 3,
+            mask: 0b101,
+        }
+    }
+
+    /// Spec 12.1 (8): focus and camera are position, not moves; Back into the Graph restores them.
+    #[test]
+    fn the_graph_keeps_its_focus_and_camera() {
+        let mut h = NavHistory::default();
+        h.visit(n("a"));
+        h.visit(Place::Graph);
+        // focusing, panning: the position of the entry, never an entry of their own
+        h.set_pos(Some(graph_pos(Some("a"))));
+        h.visit(n("b")); // opened a note from the Graph
+        assert_eq!(h.back.len(), 2);
+        let to = h.target(Dir::Back, 0, all).unwrap();
+        assert_eq!(to, Place::Graph);
+        assert_eq!(h.visit(to), Some(graph_pos(Some("a"))));
+        assert_eq!(h.back.len(), 1);
+    }
+
+    #[test]
+    fn mirror_round_trips_places_and_positions() {
+        let mut h = NavHistory::default();
+        h.visit(n("a"));
+        h.set_pos(Some(Pos::Text {
+            scroll: Some((7, 12.5)),
+            caret: Some((3, 4)),
+        }));
+        h.visit(Place::Graph);
+        h.set_pos(Some(graph_pos(None)));
+        h.visit(Place::Settings);
+        h.visit(Place::Folder("f".into()));
+        h.visit(Place::Trash);
+        h.visit(Place::Default);
+        let _ = step(&mut h, Dir::Back, 0, all);
+        let seq = h.seq().unwrap();
+        let text = h.to_mirror();
+        let back = NavHistory::from_mirror(&text, seq).expect("reads back");
+        assert_eq!(back.here(), h.here());
+        assert_eq!(back.back, h.back);
+        assert_eq!(back.forward, h.forward);
+        // the next entry gets a number no entry has
+        let mut back = back;
+        back.visit(n("z"));
+        assert!(back.seq().unwrap() > seq);
+        // a reload restores the position of the place on screen once
+        let mut again = NavHistory::from_mirror(&text, seq).unwrap();
+        let here = again.here().cloned().unwrap();
+        let got = again.visit(here.clone());
+        assert_eq!(got, h.at.as_ref().and_then(|e| e.pos.clone()));
+        assert_eq!(again.visit(here), None);
+    }
+
+    #[test]
+    fn mirror_without_the_current_entry_or_damaged_is_none() {
+        let mut h = NavHistory::default();
+        visit_all(&mut h, &["a", "b"]);
+        let seq = h.seq().unwrap();
+        let text = h.to_mirror();
+        assert!(NavHistory::from_mirror(&text, seq + 5).is_none());
+        assert!(NavHistory::from_mirror("", seq).is_none());
+        assert!(NavHistory::from_mirror("{\"v\":9}", seq).is_none());
+        assert!(NavHistory::from_mirror("[1,2", seq).is_none());
+        // too many entries for the bound
+        let long: Vec<String> = (0..=MAX).map(|i| format!("[{i},[\"d\"],null]")).collect();
+        let big = format!(
+            "{{\"v\":1,\"next\":300,\"back\":[{}],\"at\":[999,[\"d\"],null],\"fwd\":[]}}",
+            long.join(",")
+        );
+        assert!(NavHistory::from_mirror(&big, 999).is_none());
+    }
+
+    /// The mirror stays small: a full history in `sessionStorage` is far under its quota.
+    #[test]
+    fn mirror_of_a_full_history_is_small() {
+        let mut h = NavHistory::default();
+        for i in 0..250 {
+            h.visit(n(&format!("{i:032x}")));
+        }
+        let text = h.to_mirror();
+        assert!(text.len() < 16 * 1024, "{}", text.len());
     }
 
     #[test]

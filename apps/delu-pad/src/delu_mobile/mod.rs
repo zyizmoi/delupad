@@ -37,9 +37,6 @@ const KEYBOARD_MIN: f32 = 100.;
 /// Below this window width a tablet-class settings page stacks into one column, like the phone's.
 pub(crate) const TWO_COLUMN_MIN: f32 = 760.;
 
-/// A top bar in a pane narrower than this drops the reader's status words ("4 notes · 1 open point") so the title keeps room.
-pub(crate) const STATUS_MIN_PANE: f32 = 700.;
-
 /// The width of the page pane: the window minus the sidebar beside it (280 pinned at touch density,
 /// the dragged width on the desktop layout).
 pub(crate) fn pane_width(
