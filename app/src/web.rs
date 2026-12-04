@@ -29,7 +29,13 @@ async fn fetch(url: &str) -> Result<Vec<u8>, String> {
 
 /// `?lib=<name>` picks `libraries/<name>.qmdb`; the page can also set
 /// `window.DELU_LIBRARY`.
-fn library_name() -> String {
+/// A `?name` flag of the page address (dev builds: `?lib=delu-graph&noprop`).
+#[cfg(feature = "dev-seed")]
+pub(crate) fn query_flag(name: &str) -> bool {
+    web_sys::window().and_then(|w| w.location().search().ok()).is_some_and(|q| q.trim_start_matches('?').split('&').any(|p| p == name))
+}
+
+pub(crate) fn library_name() -> String {
     let window = web_sys::window();
     let from_global = window.as_ref().and_then(|w| js_sys::Reflect::get(w, &"DELU_LIBRARY".into()).ok()).and_then(|v| v.as_string());
     let from_query = window.and_then(|w| w.location().search().ok())

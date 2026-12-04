@@ -101,16 +101,54 @@ Light desktop with no note selected measures 0.875 % before and 0.877 % after, b
 
 ## Mobile (phone 390x844, tablet 820x1180 and 1180x820)
 
-Status: work in progress. The shell is size-class driven and shared with Android; most frames are not yet at the <1% target. Numbers are from `scripts/design-diff.py` (blur 2.2 plus 2 px shift, status bar and home indicator masked) at `?input=touch&safe=...`; "real" is the share of pixels still differing after the filter. Pairs are design | web | diff.
+Status: the shell, library, drawer, pinned sidebar, gutter, in-flow card and phone sheet are in and shared with Android. Numbers are from `scripts/design-diff.py` (blur 2.2 plus 2 px shift; status bar, home indicator and the web status strip masked) at `?input=touch&safe=...`; "real" is the share of pixels still differing after the filter. Pairs are design | web | diff. Scroll positions for the card frames were set by hand, so they are indicative.
 
-| Frame | Real diff | Pair | Notes |
+| Frame | Real diff | Pair | What is left |
 |---|---|---|---|
-| phone-writing | 4.7% | web-match-mobile-phone-writing.png | Run with `?lib=delu-phone` (abridged essay). Remaining: caret, title/props offsets by a few px, gutter glyph colours. |
-| phone-library | 28.6% | web-match-mobile-phone-library.png | Structure matches; row subtitles and exact row metrics still differ. |
-| phone card sheet | 18.0% | web-match-mobile-phone-card-sheet.png | Sheet shape and content in place; spacing and tabs differ; compare against the matching design frame still to do. |
-| tablet-portrait-writing | 21.4% | web-match-mobile-tablet-portrait-writing.png | Measured before the in-flow card and gutter fixes; not re-measured. Content differs (full essay). |
-| tablet-landscape-writing | 21.6% | web-match-mobile-tablet-landscape-writing.png | As above. |
+| phone-writing (`?lib=delu-phone`) | 4.7% | web-match-mobile-phone-writing.png | caret, a few px of title offset |
+| phone-library (`?lib=delu-phone`) | 3.2% | web-match-mobile-phone-library.png | demo library content: folder order, which folder is open, row subtitles |
+| phone card sheet | 17.9% | web-match-mobile-phone-card-sheet.png | measured before the own-note fix (the sheet counted your highlight as a 5th tab); thread text and scroll position differ (demo data, hand scroll) |
+| tablet-portrait-writing | 2.1% | web-match-mobile-tablet-portrait-writing.png | line wrap on 1-2 lines (glyph advances), caret, "edited 1 h ago" chip |
+| tablet-landscape-writing | 1.8% | web-match-mobile-tablet-landscape-writing.png | same; Check me kbd pill shape |
+| tablet-portrait-card | 18.8% | web-match-mobile-tablet-portrait-card.png | scroll position, thread content and Argue back button (since removed) differ; layout of the in-flow card matches |
+| tablet-portrait-library (drawer) | 2.7% | web-match-mobile-tablet-portrait-library.png | demo content, logo tile (since swapped to the pad symbol) |
+| tablet-landscape-library (pinned) | 2.8% | web-match-mobile-tablet-landscape-library.png | same |
 
-Desktop re-match after the mobile shell (1438x1098, note open, same filter): light 0.277 % (was 0.248 %), dark 0.320 % (was 0.396 %). Desktop at 1324 px and wider takes the unchanged Wide paths (no metrics override, same sidebar and margin column).
+Desktop re-match after the mobile shell (1438x1098, note open, same filter): light 0.277 % (was 0.248 %), dark 0.320 % (was 0.396 %). Desktop at 1324 px and wider takes the unchanged Wide paths.
 
-Not yet done: the other 36 frames (Argue-back full-height sheet states, palette and search sheets, slash menu shapes, block drag, settings screens, focus mode and dark per size), the desktop re-match, and the before/after memory and wasm-size measurements the constitution asks for.
+Not done here: block drag frames, per-frame content alignment for the card frames (the demo library has a fifth, own note and other thread text than the mockup), frame-cost measurements. Wasm size, FAST build (unoptimised): 55.47 MB after, about 55 MB before.
+
+### Mobile, part 3 (palette, search, slash, settings, focus, dark)
+
+Pairs: `docs/screenshots/web-match-mobile-*.png` (design, ours, diff), light, status bar and home indicator masked, filtered diff of `scripts/design-diff.py`.
+
+| Frame | Real diff | Note |
+|---|---|---|
+| phone-palette | 2.1% | rows, chips bar and back/clear input match; diff is note order and time labels |
+| tablet-portrait-palette | 1.9% (palette region) | 6.1% whole frame, document behind differs |
+| phone-slash | 3.3% (panel region) | docked 226 px list, no footer |
+| tablet-portrait-slash | not re-measured after the popover height clamp | 340 px popover with footer |
+| phone-settings | 7.9% | single column, 2-column provider grid; content differs (extra providers, web-only rows) |
+| tablet-portrait-settings | 6.1% | |
+| tablet-landscape-settings | 9.8% | nav pane, samples; vertical offsets and web content differ |
+| phone-writing-dark | 11.9% | writing offsets belong to the core frames; dark highlight still yellow, not olive |
+
+Gaps: tablet focus and phone/landscape focus pill built but not measured; dark variants for slash, palette, settings not done; palette `[[` and `/` chips only insert a prefix; slash caret is not scrolled above the phone dock; phone and portrait settings reach pages through a tap on "Settings" (a hub I added); Daily limit sits below the design content; other settings pages on phone still use the desktop layout; web shows "Desktop app only" for earlier-note search and extra providers (Mock, dev proxies). wasm (FAST) before 54,557,317 B, after 55530963 B. Desktop 1438x1098 not re-checked in this pass.
+
+Desktop re-check (1438 x 1098, built from the same tree with and without the mobile files, filtered pixel compare, each on a fresh origin): light 46 px differ (clock text, 0.003%), dark 0 px, palette 0 px, settings 0 px, slash menu: menu pixels identical (only the line being typed differs). Wasm (FAST): main 56,239,367 B, this branch 56,367,413 B (+128,046 B, +0.23%). Note: main's Connections panel was always open on the desktop (the `gx_panel` guard was missing); fixed in `delu_graph/ui/panel.rs`, without it the desktop writing frame measured 15%.
+
+#### Mobile part 3, second pass (dark, focus, caret above the slash dock)
+
+Fixed: the writer's highlight note leaves no line under the text on phones and tablets, and its gutter tile is the `--hl-mark` olive in dark (the mockup's `.dev .kg.k-you`); the phone slash list scrolls the caret line clear of itself once when it opens (`Editor::phone_slash_dock`); a tablet focus pill shows the x when no hardware keyboard is attached.
+
+| Frame | Real diff | Note |
+|---|---|---|
+| phone-writing-dark | 3.1% (was 11.9%) | pear gutter tile and the note underline fixed; the rest is the pack's line wrap |
+| phone-focus | 1.9% | scrolled to the mockup's top block, caret in "Nobody should..." |
+| tablet-portrait-focus | 3.9% | keyboard sketch and pill masked; our column is 13 px lower (mockup has one more text line) |
+| tablet-landscape-focus | 3.1% | our text column is wider and starts further left than the mockup's (tablet writing is the other agent's) |
+| tablet-portrait-slash | 19.5% whole frame | popover size matches (340 px, footer); the document behind it and the popover position differ because the mockup scrolls the caret line to y 237 |
+| tablet-portrait-writing-dark | 14.8% | tablet writing layout, other agent |
+| tablet-landscape-writing-dark | 20.1% | tablet writing layout and sidebar, other agent |
+
+Dark palette, slash and settings have no frame in design/mobile (the mockup draws dark only for writing, card and focus), so they are checked by eye: `web-mobile-dark-palette-settings-slash.png` (the third panel is a loading frame; the slash dock in dark was checked separately). Other settings pages (General, Editor...) still use the desktop rows on a phone: the "On launch" row is squashed. wasm (FAST): 56365585 B (main 56,239,367 B).

@@ -184,6 +184,28 @@ impl Workspace {
     /// The header in 专注模式: an empty strip that drags the window like a title bar and, while
     /// the pointer is on it, shows 退出 where the header's buttons end, as far from the edge.
     pub(crate) fn focus_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        use crate::delu_mobile::{self, Layout};
+        use crate::delu_theme::{color, Token};
+        let env = delu_mobile::env(cx);
+        if env.layout != Layout::Wide {
+            // touch layouts (design/mockup-mobile.html `.fbar`): a pill that leaves focus, with the
+            // pinned note's glyph beside it on tablets
+            let phone = env.layout == Layout::Compact;
+            return div().id("focus-bar").flex_none()
+                .child(
+                    div().h(px(48.)).flex().items_center().justify_end().gap(px(10.)).pr(px(if phone { 7. } else { 10. })).pl(px(16.))
+                        .children(if phone { None } else { self.reader_focus_status() })
+                        .child(
+                            div().id("focus-exit").flex().items_center().gap(px(8.)).h(px(36.)).pl(px(12.)).pr(px(if phone { 6. } else { 12. })).rounded_full()
+                                .border_1().border_color(color(Token::Rule2)).cursor_pointer()
+                                .font_family(crate::theme::UI_FONT).text_size(px(if phone { 14. } else { 13.5 })).font_weight(gpui::FontWeight(600.)).text_color(color(Token::Ink2))
+                                .on_click(cx.listener(|w, _, window, cx| w.leave_focus(window, cx)))
+                                .child("Focus")
+                                .child(if phone || !env.input.shortcut_hints() { crate::design::icon("x", 16., color(Token::Ink2)).into_any_element() } else { crate::design::Kbd::new(if cfg!(target_os = "macos") { "\u{2318}." } else { "\u{2303}\u{21e7}\u{21b5}" }).into_any_element() }),
+                        ),
+                )
+                .into_any_element();
+        }
         div().id("focus-bar").h(px(HEADER_H)).flex_none().flex().items_center().justify_end()
             .pr(px(crate::ui::header_right_inset()))
             .title_bar()

@@ -273,6 +273,49 @@ impl Workspace {
         Some((all, tens, prop))
     }
 
+    /// A key in the Graph view (spec 6.13): 1 to 8 toggle the relation chips, T only tensions, P path, A and D on the
+    /// focused proposal, up and down move between cards, [ and ] the depth, Enter opens the note, Esc backs out.
+    /// True when the key was used.
+    pub(crate) fn gx_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let n = if self.gx.mode == Mode::Tensions { self.graph.read(cx).tensions(None).len() } else { self.graph.read(cx).proposals(None).len() };
+        match key {
+            "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" if matches!(self.gx.mode, Mode::Graph | Mode::Table) => {
+                if let Some(f) = key.parse::<usize>().ok().and_then(|i| Filter::ALL.get(i - 1)) {
+                    self.gx.toggle(*f);
+                }
+            }
+            "t" if matches!(self.gx.mode, Mode::Graph | Mode::Table) => self.gx.mask = if self.gx.only_tensions() { ALL_ON } else { ONLY_TENSIONS },
+            "[" => self.gx.depth = self.gx.depth.saturating_sub(1).max(1),
+            "]" => self.gx.depth = (self.gx.depth + 1).min(3),
+            "p" => {
+                if let Some(me) = self.gx.selected.clone() {
+                    self.gx.path = Some(PathState { from: Some(me), picking: true, ..Default::default() });
+                }
+            }
+            "down" if n > 0 => self.gx.card = (self.gx.card + 1).min(n - 1),
+            "up" => self.gx.card = self.gx.card.saturating_sub(1),
+            "a" | "d" => {
+                let scope = if self.gx.mode == Mode::Proposed { None } else { self.gx.selected.clone().or_else(|| self.reader.path.clone()) };
+                let list = self.graph.read(cx).proposals(scope.as_deref());
+                let Some(card) = list.get(if self.gx.mode == Mode::Proposed { self.gx.card } else { 0 }).cloned() else { return true };
+                if key == "a" {
+                    self.gx_confirm(&card, scope.as_deref(), window, cx);
+                } else {
+                    self.gx_dismiss(&card.edge, cx);
+                }
+            }
+            "enter" => {
+                if let Some(me) = self.gx.selected.clone() {
+                    self.gx_open_note(&me, window, cx);
+                }
+            }
+            "u" if self.gx.toast.is_some() => self.gx_undo(window, cx),
+            _ => return false,
+        }
+        cx.notify();
+        true
+    }
+
     /// Cmd+Shift+C.
     pub(crate) fn gx_toggle_panel(&mut self, cx: &mut Context<Self>) {
         self.gx.panel = !self.gx.panel;

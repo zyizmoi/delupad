@@ -65,7 +65,8 @@ fn tile(item: &GutterItem) -> AnyElement {
             let h = s.hue();
             (h.tint, h.line, Some(s.glyph))
         }
-        GlyphKind::Own => (delu::color(Token::Hl), delu::color(Token::HlInk), None),
+        // design: `.dev .kg.k-you { background: var(--hl-mark) }`
+        GlyphKind::Own => (delu::color(Token::HlMark), delu::color(Token::HlInk), None),
     };
     let mut d = div().size(px(TILE)).rounded(px(6.)).bg(bg).flex().items_center().justify_center();
     if item.selected {
