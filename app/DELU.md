@@ -101,9 +101,23 @@ Highlights are yours, in pear yellow (`Token::HlMark`), drawn as a soft fill, no
 
 Debug API additions: `__delu.select(quote)` selects text in the note; `__delu.own(what, id, body?)` with what one of `delete`, `reattach`, `submit`.
 
+### Phones and tablets (`src/delu_mobile/`)
+
+Platform pieces, not the responsive shell (phase two). `Env` (global, refreshed each frame by `delu_mobile::sync`) holds the size class (compact under 600, medium 600 to 999, expanded 1000 and up, three-pane at 1324; 20 px hysteresis), the input mode (touch or pointer; a physical key press switches to pointer, shows shortcut hints and hides the toolbar), the safe-area insets and the keyboard height (from the visual viewport on web). `layer.rs` draws the touch layer over the document: long press (500 ms) selects a word, 44 px handles, the selection bar (Highlight, Note, Copy, more; Highlight and Note call the reader's own actions, so the sidecar and the margin card are the desktop's); the 48 px keyboard toolbar (`toolbar.rs`) sits at `fully_visible_bounds` and calls existing editor actions. Components in `sheet.rs`, `swipe.rs`, `gutter.rs`, `bottom_bar.rs`, shown in the gallery and at `?demo=mobile`. Hooks into upstream code are marked "delu_mobile". Web: `?input=touch|pointer` forces the input mode; `web/index.html` has viewport-fit=cover, theme-color, the manifest and `window.__deluInput`. `__delu.mobile()` and `__delu.longPress(x, y)` are the debug entries.
+
 ### Web debug API (wasm32 only)
 
 `window.__delu`: `state()` (JSON: note, status, notes with id/kind/state/quote/thread/rect, undo, fewer), `checkMe()`, `open(title)`, `act(id, action, body?)` with action one of `accept`, `dismiss`, `pin`, `undo`, `select`, `reply` (body is the reply), `fewer`, `keep`, `focus` (body `on` or `off`).
+
+## Sync, watcher and earlier-note search (native)
+
+`src/delu_sync/` (see docs/sync-protocol.md, docs/embeddings.md). Pure parts (`model`, `prefs`) build for the web; `engine`, `scan`, `watch`, `embed`, `native`, `ui` are native only, and `stub` gives the web its entry points (Settings shows "Not available in the browser").
+
+- **Watcher.** `LibraryWatch` (`delu_native::VaultWatcher`) follows the open library's top folder, polled every 500 ms. A change to the open note calls `refresh_external` at once (the old 2 s poll stays), the editor reloads in place and the reader re-anchors; other changed notes are pushed into the reader mirror (`Bridge::sync_note` / `remove_note`).
+- **Git sync.** Settings > Vault and files > Sync, saved in its own file `delu-sync.json` (settings folder), off by default. The access token is in the OS keychain (`NativeSecretStore`, key `git-token:<host>`), or in memory for the session if there is no keychain; never in a file. `CommitDebounce` (2 min) is fed by watcher events; the sync runs on a background thread (`engine::sync_once`), once on open and when due; quit commits pending edits without pushing. The sync folder is the library open when the switch is turned on.
+- **Status and conflicts.** Top bar "Sync · synced 3 min ago"; a banner under the header when notes need a look; the merge view (dialog) shows this device and the other device side by side and keeps either or both (`delu_sync::find_conflicts` / `resolve_conflict`; conflict copies: keep this note and delete the copy, use the other version, keep both). A scan of the library finds callouts and conflict copies (also Syncthing and Dropbox names).
+- **Earlier-note search.** Settings switch "Search by meaning". On first use `embed::ensure` fetches `model.safetensors` and `vocab.txt` of potion-base-8M from a URL pinned to one revision through `curl` (the `Fetch` port), checks size and SHA-256, and keeps them in the app cache (`dirs::cache_dir()/delu-pad/models`). The model is never bundled. A `LazyEmbedder` is given to `ReaderSession` and reads the files at the first run that needs related notes; switching off drops it.
+- **Tests.** `cargo test --bin quiet_md delu_sync`: temp bare repo (two devices, a conflict), file watcher on a temp library with annotation re-anchoring, merge-view file operations, download checks with a fake network (`HashingEmbedder` / lazy double for the reader).
 
 ## AI harness
 

@@ -11,11 +11,11 @@ How the diff is made (same viewport, mockup.html rendered in the same Orca brows
 
 | Screen | Raw diff px >24 | Real diff (filtered) |
 |---|---|---|
-| Light, desktop main (1438 x 1098) | 180,019 (11.4%) | 5,968 (0.38%) |
+| Light, desktop main (1438 x 1098) | 179,588 (11.4%) | 5,648 (0.36%) |
 | Dark (design/dark.png state) | 167,682 (10.6%) | 5,345 (0.34%) |
 | Settings, Second reader (1180 x 820) | 96,898 | 44,856 (4.6%), all in the page body owned by the settings screen (extra providers, key state), not the sidebar |
 
-What the 0.38% is (light): the status bar path text and the sidebar footer (web-only, below), the "Check me" key cap glyphs, a few word-spacing shifts in the paragraph text (Newsreader hinting), wikilink chips (below) and the last lines of the contradiction card (its text wraps one word earlier).
+What the 0.38% is (light): the status bar path text and the sidebar footer (web-only, below), the "Check me" key cap glyphs, a few word-spacing shifts in the paragraph text (Newsreader hinting) and the last lines of the contradiction card (its text wraps one word earlier).
 
 | Screen | Element | Status |
 |---|---|---|
@@ -31,8 +31,6 @@ What the 0.38% is (light): the status bar path text and the sidebar footer (web-
 ## Remaining differences and reasons
 
 - Footer: the mockup says `~/Notes · 412 files`. The browser has no folder path, so the web build shows the library's name (`Field Notes · 412 files`). This is the one intended web-only difference of the shell. The same goes for the status bar path (`/Field Notes/Essays/...`, and the file name as stored: `Stop making cities build parking.md` against the mockup's slug).
-- Wikilink chips: painted behind the link text, without the mockup's 5 px inline padding (the editor lays text out without inline boxes), so the text after a chip sits about 10 px left of the mockup's.
-- "edited just now" against "edited 2 min ago", and the word count (263 against 266): the first is the demo note's time (it is seeded when the page loads), the second is the demo text.
 - Window dots show only on web, since native has real traffic lights. The settings frame has no rounded window border for the same reason.
 - Check me key cap: the glyphs inside the key cap differ slightly from the mockup's.
 

@@ -1,0 +1,160 @@
+//! rig errors and replies to the delu-ai vocabulary.
+
+use delu_ai::{CacheTtl, CompletionResponse, LlmError};
+use rig::completion::FinishReason;
+use rig::error::ProviderError;
+use rig_core as rig;
+
+/// Words in an error body that mean "a plan or spending limit", the same list as the JS harness.
+const QUOTA: [&str; 7] = [
+    "subscription_sharing",
+    "insufficient_quota",
+    "usage limit",
+    "usage_limit",
+    "quota",
+    "credit balance",
+    "billing",
+];
+
+fn retry_after_ms(h: Option<&http::HeaderMap>) -> Option<u64> {
+    let h = h?;
+    if let Some(ms) = h
+        .get("retry-after-ms")
+        .and_then(|v| v.to_str().ok()?.trim().parse::<u64>().ok())
+    {
+        return Some(ms);
+    }
+    let s: f64 = h.get("retry-after")?.to_str().ok()?.trim().parse().ok()?;
+    Some((s.max(0.0) * 1000.0).round() as u64)
+}
+
+pub(crate) fn map(e: &ProviderError) -> LlmError {
+    match e {
+        ProviderError::InvalidAuthentication(_) => LlmError::Auth,
+        ProviderError::ProviderResponse(r) => {
+            let status = r.status.map_or(0, |s| s.as_u16());
+            let body = r.body.to_lowercase();
+            if status != 401 && QUOTA.iter().any(|q| body.contains(q)) {
+                return LlmError::QuotaExceeded(r.body.chars().take(300).collect());
+            }
+            match status {
+                401 | 403 => LlmError::Auth,
+                429 => LlmError::RateLimited {
+                    retry_after_ms: retry_after_ms(r.headers.as_ref()),
+                },
+                408 | 500..=599 => LlmError::Unavailable { status },
+                _ => LlmError::InvalidResponse(r.body.chars().take(300).collect()),
+            }
+        }
+        ProviderError::Http(_) | ProviderError::Stalled(_) | ProviderError::Truncated => {
+            LlmError::Network(e.to_string())
+        }
+        ProviderError::UnsupportedOption(o) => LlmError::Unsupported(o.to_string()),
+        ProviderError::Request(_) | ProviderError::Url(_) => LlmError::Unsupported(e.to_string()),
+        _ => LlmError::InvalidResponse(e.to_string()),
+    }
+}
+
+pub(crate) fn finish(
+    reply: &rig::completion::CompletionResponse,
+    breakpoints: &[CacheTtl],
+    reports_cost: bool,
+) -> Result<CompletionResponse, LlmError> {
+    match reply.finish_reason() {
+        Some(FinishReason::Length) => return Err(LlmError::Truncated),
+        Some(FinishReason::ContentFilter) => {
+            return Err(LlmError::InvalidResponse("blocked by the provider".into()));
+        }
+        _ => {}
+    }
+    let text = reply.text();
+    if text.trim().is_empty() {
+        return Err(LlmError::InvalidResponse(
+            "the model returned no text".into(),
+        ));
+    }
+    Ok(CompletionResponse {
+        text,
+        usage: crate::usage_from(&reply.usage, breakpoints, reports_cost),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use http::{HeaderMap, HeaderValue, StatusCode};
+    use rig_core::ProviderResponseError;
+
+    fn resp(status: u16, body: &str, retry: Option<(&'static str, &'static str)>) -> ProviderError {
+        let mut r = ProviderResponseError::new(StatusCode::from_u16(status).unwrap(), body);
+        if let Some((k, v)) = retry {
+            let mut h = HeaderMap::new();
+            h.insert(k, HeaderValue::from_static(v));
+            r.headers = Some(h);
+        }
+        ProviderError::ProviderResponse(r)
+    }
+
+    #[test]
+    fn status_classes_map_like_the_js_harness() {
+        assert_eq!(map(&resp(401, "no", None)), LlmError::Auth);
+        assert_eq!(map(&resp(403, "no", None)), LlmError::Auth);
+        assert_eq!(
+            map(&resp(503, "busy", None)),
+            LlmError::Unavailable { status: 503 }
+        );
+        assert_eq!(
+            map(&resp(529, "busy", None)),
+            LlmError::Unavailable { status: 529 }
+        );
+        assert!(matches!(
+            map(&resp(400, "bad", None)),
+            LlmError::InvalidResponse(_)
+        ));
+    }
+
+    #[test]
+    fn retry_after_is_read_in_ms_or_seconds() {
+        let ms = map(&resp(429, "slow", Some(("retry-after-ms", "1500"))));
+        assert_eq!(
+            ms,
+            LlmError::RateLimited {
+                retry_after_ms: Some(1500)
+            }
+        );
+        let s = map(&resp(429, "slow", Some(("retry-after", "2"))));
+        assert_eq!(
+            s,
+            LlmError::RateLimited {
+                retry_after_ms: Some(2000)
+            }
+        );
+        assert_eq!(
+            map(&resp(429, "slow", None)),
+            LlmError::RateLimited {
+                retry_after_ms: None
+            }
+        );
+    }
+
+    #[test]
+    fn quota_wins_over_rate_limit_but_not_over_a_401() {
+        assert!(matches!(
+            map(&resp(429, "insufficient_quota: check billing", None)),
+            LlmError::QuotaExceeded(_)
+        ));
+        assert_eq!(map(&resp(401, "billing page", None)), LlmError::Auth);
+    }
+
+    #[test]
+    fn transport_and_encode_errors_do_not_panic() {
+        assert!(matches!(
+            map(&ProviderError::Truncated),
+            LlmError::Network(_)
+        ));
+        assert!(matches!(
+            map(&ProviderError::Response("junk".into())),
+            LlmError::InvalidResponse(_)
+        ));
+    }
+}
