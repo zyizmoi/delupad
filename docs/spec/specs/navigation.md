@@ -1,6 +1,6 @@
 # Navigation: history, back and forward, and leaving full-page views
 
-*Written 4 Dec 2026. Status: proposed, waiting on the owner's answers in §14. Builds on [BRIEF.md](../BRIEF.md), [CONSTITUTION.md](../../../CONSTITUTION.md), [DESIGN.md](../../../DESIGN.md) (§5, §9, §10, §12), [design-notes.md](../../../design/design-notes.md) (§7, §11.6), [motion.md](../../../design/motion.md), [idea-visualisation.md](idea-visualisation.md) and [voice-capture.md](voice-capture.md). Generic mechanics follow Zed's navigation history (§4). Mockups to come: §11.*
+*Written 4 Dec 2026. Status: accepted; the owner answered the four open questions on 4 Dec 2026 (§14). Builds on [BRIEF.md](../BRIEF.md), [CONSTITUTION.md](../../../CONSTITUTION.md), [DESIGN.md](../../../DESIGN.md) (§5, §9, §10, §12), [design-notes.md](../../../design/design-notes.md) (§7, §11.6), [motion.md](../../../design/motion.md), [idea-visualisation.md](idea-visualisation.md) and [voice-capture.md](voice-capture.md). Generic mechanics follow Zed's navigation history (§4). Mockups: [mockup-navigation.html](../../../design/mockup-navigation.html), frames in `design/navigation/` (§11).*
 
 Two owner requests:
 
@@ -103,7 +103,7 @@ Where Delu departs from Zed, and why:
 | Voice filing | "Filed in *Weekly review* · Show" jumps there | voice-capture §8. Filing itself is not a move; the jump is |
 | Settings | Open with ⌘, the gear, the palette, or a deep link such as "Set up a key" on a margin banner | One entry for all of Settings (§9.2) |
 | Graph, Trash | Open from the sidebar, palette or ⌘⇧G | |
-| Library places | Sidebar rows: a note, a folder page, Today, Inbox, Unfiled, Pinned | Owner's list leaves these open: see §14 Q1. Recommended: they count, as in every browser and as today |
+| Library places | Sidebar rows: a note, a folder page, Today, Inbox, Unfiled, Pinned | Decided (§14 Q1): they count, as in every browser and as today |
 | New note | ⌘N, "New note here" | You can go back to where you were |
 | Note opened from outside | Finder, a `delu://` link, a share target | A move in the window it lands in |
 
@@ -311,7 +311,7 @@ The pattern: **a settings window closes like a window; a settings page leaves fr
 - Tablet portrait: the top bar's chevron (already in the mockup, before "Settings › Delu") is the exit, labelled by the crumb.
 - Phone: the chevron in the 48 px bar goes from a page to the Settings list, and from the list back to the previous place, labelled with that place ("‹ Parking reform").
 
-**Why the destination's name and not "Back to writing".** You may have come from the Graph, Trash or a folder, so "writing" can be wrong; the name tells you exactly where you will land (principle 2) and matches the phone's "‹ Essays". See §14 Q3 for the alternative.
+**Why the destination's name and not "Back to writing".** You may have come from the Graph, Trash or a folder, so "writing" can be wrong; the name tells you exactly where you will land (principle 2) and matches the phone's "‹ Essays". The owner chose this over a fixed label (§14 Q3).
 
 **Why not a close button (×) at the top left.** × reads as "dismiss a modal" or "discard", and Settings saves every change at once. A back chevron says "go back where you were", which is what it does.
 
@@ -364,7 +364,7 @@ A view that **replaces the library sidebar** puts its exit as the first row of t
 
 ## 11. UI requirements for the designer (Fable)
 
-Mockups belong in `design/mockup-nav.html` with frames in `design/nav/`, light first, dark where listed. Reuse existing tokens and components only: icon buttons, rows, key caps, menus, toasts. No new colours.
+Mockups are in `design/mockup-navigation.html` (built by `design/mockup-navigation.build.mjs`) with frames in `design/navigation/`, light first, dark where listed. The design rules are DESIGN.md §10b; the motion is `design/motion.md` §4, Navigation. Reuse existing tokens and components only: icon buttons, rows, key caps, menus, toasts. No new colours.
 
 ### 11.1 Screens and states
 
@@ -467,18 +467,29 @@ System back through each case of §6.3; from the library the app goes to the bac
 
 ---
 
-## 14. Open questions for the owner
+## 14. Owner decisions
 
-**Q1. Do sidebar clicks count as moves?** Your list names links, search, palette, Graph, Connections, backlinks, voice jumps and Settings, but not plain sidebar clicks (a note, a folder, Today, Inbox).
-*Recommendation: yes.* Every browser, Finder, Obsidian and Zed count them, it is how the app behaves today, and leaving them out makes Back skip places you saw.
+The four questions this spec left open were answered by the owner on 4 Dec 2026. Each recommendation was accepted. All four are final.
 
-**Q2. What goes in the web URL?**
-*Recommendation: the opaque note id (`#/n/7f3a…`), and a fixed tab title "Delu Pad".* Readable paths would be nicer to look at, but browser history is often synced to a browser account, and note titles are private. Deep links still work.
+| # | Question | Decision |
+|---|---|---|
+| Q1 | Do sidebar clicks count as moves? | **Yes.** A click on a note, a folder, Today, Inbox, Unfiled or Pinned in the sidebar is a move like any other (§3). Back never skips a place you saw |
+| Q2 | What goes in the web URL? | **The hidden note id** (`#/n/<id>`), never the title or the path. The tab title is always "Delu Pad" (§8) |
+| Q3 | What does the settings exit say? | **Where you will return**: the destination's name ("‹ Parking reform", "‹ Graph"), and "‹ Notes" when there is nothing before (§9.2) |
+| Q4 | Should ⌘W close Settings, the Graph and Trash before it closes the window? | **Yes.** In Settings, the Graph or Trash, ⌘W closes the view and goes back; a second ⌘W closes the window. In a note it closes the window as now (§9) |
 
-**Q3. What does the settings exit say?**
-*Recommendation: the destination's name ("‹ Parking reform"), with "‹ Notes" when there is none.* It is always true, even when you came from the Graph or Trash, and it matches the phone. The alternative is a fixed "‹ Back to writing", which keeps today's copy but is wrong when you did not come from a note.
+Why each was recommended, for the record:
 
-**Q4. Should ⌘W close Settings, the Graph and Trash before it closes the window?**
-*Recommendation: yes: in a full-page view ⌘W goes back; in a note it closes the window as now.* Zed, System Settings and Bear close settings with ⌘W because their settings are windows, and Obsidian users ask for it. The risk is someone expecting the window to close; a second ⌘W does that.
+- **Q1.** Every browser, Finder, Obsidian and Zed count sidebar clicks, it is how the app behaves today, and leaving them out makes Back skip places you saw.
+- **Q2.** Readable paths would be nicer to look at, but browser history is often synced to a browser account, and note titles are private. Deep links still work.
+- **Q3.** The destination's name is always true, even when you came from the Graph or Trash, and it matches the phone. A fixed "‹ Back to writing" keeps the old copy but is wrong when you did not come from a note.
+- **Q4.** Zed, System Settings and Bear close settings with ⌘W because their settings are windows, and Obsidian users ask for it. The risk is someone expecting the window to close; a second ⌘W does that.
 
-Decided in this spec, unless the owner objects: two-finger trackpad swipe waits for a GPUI patch (§6.2); no forward button on the phone (§6.1); history is not kept across launches on native (§4); Back and Forward have no slide or direction animation (§11.2).
+The four smaller calls this spec made stand, with the owner's agreement:
+
+| Call | Where |
+|---|---|
+| The two-finger trackpad swipe waits for a GPUI patch | §6.2 |
+| No Forward button on the phone; Forward is in the palette and on ⌘] | §6.1 |
+| History is not kept across quits on native | §4 |
+| Back and Forward have no slide or direction animation | §11.2 |
