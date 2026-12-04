@@ -264,16 +264,14 @@ impl Workspace {
             .first_row()
             .leaving(pres.leaving())
             .w(px(MENU_W))
-            .on_mouse_down_out(cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
-                // a press on the arrow itself is its own click's to handle
-                let on_arrow = w.nav_bounds[dir as usize]
-                    .get()
-                    .is_some_and(|b| b.contains(&ev.position));
-                if !on_arrow {
+            // a press on the arrow itself is its own click's to handle
+            .dismiss(
+                &[self.nav_bounds[dir as usize].get()],
+                crate::docmenu::on_ws(cx, |w, cx| {
                     w.nav_menu = None;
                     cx.notify();
-                }
-            }))
+                }),
+            )
             .child(MenuLabel::new(match dir {
                 Dir::Back => "Back",
                 Dir::Forward => "Forward",

@@ -1363,10 +1363,13 @@ impl Workspace {
             let menu = Popover::new("batch-menu")
                 .menu()
                 .w(px(ROW_MENU_W))
-                .on_mouse_down_out(cx.listener(|w, _, _, cx| {
-                    w.row_menu = None;
-                    cx.notify();
-                }))
+                .dismiss(
+                    &[m.from.as_deref().and_then(|k| self.trigger_bounds(k))],
+                    crate::docmenu::on_ws(cx, |w, cx| {
+                        w.row_menu = None;
+                        cx.notify();
+                    }),
+                )
                 .keyboard(crate::docmenu::on_ws(cx, |w, cx| {
                     w.row_menu = None;
                     cx.notify();
@@ -1429,12 +1432,16 @@ impl Workspace {
         let menu = Popover::new("row-menu")
             .menu()
             .w(px(ROW_MENU_W))
-            .on_mouse_down_out(cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
-                if sub_bounds.get().is_none_or(|b| !b.contains(&ev.position)) {
+            .dismiss(
+                &[
+                    sub_bounds.get(),
+                    m.from.as_deref().and_then(|k| self.trigger_bounds(k)),
+                ],
+                crate::docmenu::on_ws(cx, |w, cx| {
                     w.row_menu = None;
                     cx.notify();
-                }
-            }))
+                }),
+            )
             .keyboard(crate::docmenu::on_ws(cx, |w, cx| {
                 w.row_menu = None;
                 cx.notify();

@@ -268,7 +268,7 @@ impl Workspace {
     ) -> Option<AnyElement> {
         use crate::design::{MenuItem, Popover, menu_w};
         let nav = &self.create_nav;
-        let Some((parent, pos, _)) = self.create_menu.clone() else {
+        let Some((parent, pos, slot)) = self.create_menu.clone() else {
             // closed by a click or a key: the keys go back where they were (Radix returns focus)
             if let (Some(f), Some(back)) = (&nav.focus, &nav.back)
                 && f.is_focused(window)
@@ -344,12 +344,13 @@ impl Workspace {
                     cx.stop_propagation();
                 }
             }))
-            .on_mouse_down_out(cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
-                if sub_at.get().is_none_or(|b| !b.contains(&ev.position)) {
+            .dismiss(
+                &[sub_at.get(), self.trigger_bounds(&slot)],
+                crate::docmenu::on_ws(cx, |w, cx| {
                     w.create_menu = None;
                     cx.notify();
-                }
-            }))
+                }),
+            )
             .children(
                 made.into_iter()
                     .enumerate()
@@ -402,6 +403,15 @@ impl Workspace {
             );
         }
         Some(out.into_any_element())
+    }
+
+    /// The button a menu was hung from (`slot`, a row's "…" or "+", the header's), as last drawn.
+    pub(crate) fn trigger_bounds(&self, slot: &str) -> Option<Bounds<Pixels>> {
+        self.more_bounds
+            .borrow()
+            .get(slot)
+            .copied()
+            .or_else(|| self.folder_page.anchor(slot))
     }
 
     /// Opens the 新建 menu `menu` (None shuts it), its keys its own while it is open.
@@ -759,10 +769,13 @@ impl Workspace {
                             .menu()
                             .fit(crate::design::room(pos, m.corner))
                             .w(px(crate::design::menu_w::SM))
-                            .on_mouse_down_out(cx.listener(|w, _, _, cx| {
-                                w.row_menu = None;
-                                cx.notify();
-                            }))
+                            .dismiss(
+                                &[m.from.as_deref().and_then(|k| self.trigger_bounds(k))],
+                                crate::docmenu::on_ws(cx, |w, cx| {
+                                    w.row_menu = None;
+                                    cx.notify();
+                                }),
+                            )
                             .keyboard(crate::docmenu::on_ws(cx, |w, cx| {
                                 w.row_menu = None;
                                 cx.notify();
@@ -915,10 +928,16 @@ impl Workspace {
             .menu()
             .fit(crate::design::room(pos, corner))
             .w(px(crate::design::menu_w::SM))
-            .on_mouse_down_out(cx.listener(|w, _, _, cx| {
-                w.crumb_menu = None;
-                cx.notify();
-            }))
+            .dismiss(
+                &[
+                    self.folder_page.anchor("crumb-more"),
+                    self.folder_page.anchor("folder-crumb-more"),
+                ],
+                crate::docmenu::on_ws(cx, |w, cx| {
+                    w.crumb_menu = None;
+                    cx.notify();
+                }),
+            )
             .keyboard(crate::docmenu::on_ws(cx, |w, cx| {
                 w.crumb_menu = None;
                 cx.notify();

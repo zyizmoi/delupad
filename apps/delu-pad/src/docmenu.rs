@@ -145,6 +145,17 @@ pub(crate) fn on_ws(
     }
 }
 
+/// `on_ws` for a callback that needs the window too (a close that moves the focus).
+pub(crate) fn on_ws_in(
+    cx: &Context<Workspace>,
+    f: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static,
+) -> impl Fn(&mut Window, &mut App) + 'static {
+    let ws = cx.entity().downgrade();
+    move |window, cx| {
+        let _ = ws.update(cx, |w, cx| f(w, window, cx));
+    }
+}
+
 impl Workspace {
     fn close_doc_menu(&mut self, cx: &mut Context<Self>) {
         self.doc_menu_refocus |= self.doc_menu;
@@ -523,12 +534,11 @@ impl Workspace {
             .keyboard(on_ws(cx, |w, cx| w.close_doc_menu(cx)))
             .take_focus()
             .w(px(MENU_W))
-            .on_mouse_down_out(cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
-                // A press on the "…" button is its click's to toggle (it reads the open state at render).
-                if sub_bounds.get().is_none_or(|b| !b.contains(&ev.position)) {
-                    w.close_doc_menu(cx);
-                }
-            }));
+            // a press on the "…" button is its click's to toggle, one in a submenu is the menu's
+            .dismiss(
+                &[self.more_btn_bounds.get(), sub_bounds.get()],
+                on_ws(cx, |w, cx| w.close_doc_menu(cx)),
+            );
         for item in &list {
             let (pin_id, mv_id, del_id, dup_id, print_id, child_id, window_id) = (
                 pin_id.clone(),

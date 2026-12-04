@@ -2183,12 +2183,8 @@ impl Workspace {
             let mut menu = Popover::new("reader-model-menu")
                 .menu()
                 .w(px(at.size.width.into()))
-                // The field toggles the menu itself.
-                .on_mouse_down_out(cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
-                    if face_at.get().is_none_or(|b| !b.contains(&ev.position)) {
-                        close(w, cx);
-                    }
-                }))
+                // the field toggles the menu itself
+                .dismiss(&[face_at.get()], crate::docmenu::on_ws(cx, close))
                 .keyboard(crate::docmenu::on_ws(cx, close));
             for &m in list {
                 let mut item = MenuItem::new(SharedString::from(format!("reader-model-{m}")))

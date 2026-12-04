@@ -918,11 +918,24 @@ impl Workspace {
                                 .absolute()
                                 .inset_0(),
                             )
-                            .on_click(cx.listener(move |w, _, _, cx| {
-                                w.doc_menu = !doc_open;
-                                w.doc_sub = None;
-                                cx.notify();
-                            })),
+                            // opens on the press, as the desktop's does; the menu's outside-press
+                            // dismissal leaves a press on this button to it (`Popover::dismiss`)
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |w, _, _, cx| {
+                                    cx.stop_propagation();
+                                    w.doc_menu = !doc_open;
+                                    w.doc_sub = None;
+                                    cx.notify();
+                                }),
+                            )
+                            .on_click(crate::design::focus::keyboard_click(cx.listener(
+                                move |w, _, _, cx| {
+                                    w.doc_menu = !doc_open;
+                                    w.doc_sub = None;
+                                    cx.notify();
+                                },
+                            ))),
                     ),
             )
     }
