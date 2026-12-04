@@ -6,6 +6,7 @@
 # (scripts/web-build.sh) and app/web/index.html never get it.
 set -e
 root=${0:A:h:h}
+. "$root/scripts/cargo-cache.sh"
 export PATH="$HOME/.cargo/bin:$PATH"
 out="$root/app/target/web-dev"
 port=${PORT:-8791}
