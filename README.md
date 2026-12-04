@@ -100,7 +100,6 @@ scripts/dev-proxy                  # web build: http://127.0.0.1:8830, adds the 
 ## Docs
 
 - [docs/spec/BRIEF.md](docs/spec/BRIEF.md): the product and build brief. It is the spec.
-- [docs/spec/brief.html](docs/spec/brief.html): the same brief as a web page.
 - [docs/README.md](docs/README.md): the docs index (architecture, research, plans, specs).
 - [design/](design/): mockups. Visual tokens are in [design/design-notes.md](design/design-notes.md).
 
