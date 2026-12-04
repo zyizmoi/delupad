@@ -371,6 +371,27 @@ pub fn link_ok(h: &str) -> bool {
         .any(|p| l.starts_with(p))
 }
 
+/// A `![[…]]` note embed read as a link: `delu-wiki:` and a `!` before the target (`!Note#Heading|alias`).
+/// Written back as `![[…]]`. A `[[!x]]` is never made into a link, so the `!` is never a note's own.
+pub const EMBED_LINK: &str = "delu-wiki:!";
+
+/// True when the target of a `![[target]]` names a note, not a picture or another file: no extension of 2 to 5
+/// letters or digits other than `md` (`.png`, `.pdf`, `.m4a`; a name like `v2.0` is still a note).
+fn is_note_embed(target: &str) -> bool {
+    let name = target.split(['#', '|']).next().unwrap_or(target).trim();
+    if name.is_empty() {
+        return false;
+    }
+    match name.rsplit_once('.') {
+        Some((_, ext)) => {
+            !(2..=5).contains(&ext.len())
+                || ext.eq_ignore_ascii_case("md")
+                || !ext.bytes().all(|b| b.is_ascii_alphanumeric())
+        }
+        None => true,
+    }
+}
+
 /// Relative Markdown file references, including fragments on the current page.
 pub fn relative_link(s: &str) -> bool {
     !s.is_empty()
@@ -2078,7 +2099,21 @@ pub fn md_inline(s: &str) -> RichText {
             && !inner.contains(['[', ']', '\n'])
         {
             let end = inner.len() + 5;
-            plain.push_str(&rest[..end]);
+            // A note embed reads as a link to the note (and heading), drawn as a wikilink: Delu Pad does not
+            // expand embeds. Pictures, PDFs and other files stay words (a found picture becomes an image block).
+            let (target, label) = inner.split_once('|').unwrap_or((inner, inner));
+            if is_note_embed(target) && !label.is_empty() {
+                flush(&mut plain, &mut out);
+                out.push(
+                    label,
+                    Marks {
+                        link: Some(format!("{EMBED_LINK}{inner}")),
+                        ..Default::default()
+                    },
+                );
+            } else {
+                plain.push_str(&rest[..end]);
+            }
             i += end;
             continue;
         }
@@ -2108,7 +2143,8 @@ pub fn md_inline(s: &str) -> RichText {
             && !inside.contains(['[', ']', '\n'])
         {
             let (target, label) = inside.split_once('|').unwrap_or((inside, inside));
-            if !target.trim().is_empty() && !label.is_empty() {
+            // (a `[[!x]]` would read back as the embed `![[x]]`: it stays words, as written)
+            if !target.trim().is_empty() && !label.is_empty() && !inside.starts_with('!') {
                 flush(&mut plain, &mut out);
                 out.push(
                     label,
