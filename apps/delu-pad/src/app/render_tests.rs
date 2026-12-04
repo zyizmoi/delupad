@@ -1539,6 +1539,11 @@ fn the_graph_opened_before_any_note_fills_when_the_index_arrives(cx: &mut TestAp
     draw(cx, &ws, (1360., 900.));
     let notes = ws.read_with(cx, |w, cx| w.graph.read(cx).status().notes);
     assert_eq!(notes, 3, "the graph read the library");
+    // the reader's contradictions (the graph's tensions) do not wait for a note to be opened
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.bridge.is_some()),
+        "the reader's bridge covers the library, so the tensions are the same as through a note"
+    );
     let drawn = ws.update(cx, |w, cx| w.gx_scene(cx).map_or(0, |s| s.nodes.len()));
     assert_eq!(drawn, 3, "the Graph has every note to draw");
 }
