@@ -1,7 +1,7 @@
 // Renders dmg-background.svg into dmg-background.tiff (640×400 and its @2x in one file, the way
 // Finder picks a Retina window background). CoreSVG has no system font, so the <text> element is
 // left out of the SVG it draws and set here in the system font (SF Pro) with the same position,
-// size and colour. Run: swift packaging/macos/render-dmg-background.swift (no other tools needed).
+// size and colour. Run: swift platforms/macos/render-dmg-background.swift (no other tools needed).
 import AppKit
 
 let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

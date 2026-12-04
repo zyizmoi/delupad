@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The downloadable fonts' files (packaging/fonts.json, docs/FONTS.md), built
+"""The downloadable fonts' files (apps/delu-pad/packaging/fonts.json, docs/architecture/FONTS.md), built
 from their upstream releases.
 
 usage: python3 tools/fonts/stage.py [--out DIR] [--cache DIR] [--fill] [--only ID,…] [--official] [--serve PORT]
@@ -8,7 +8,7 @@ usage: python3 tools/fonts/stage.py [--out DIR] [--cache DIR] [--fill] [--only I
            each font's license as <id>-LICENSE.txt (default: /tmp/delu-pad-fonts)
   --cache  where upstream downloads are kept between runs (default: $DELU_FONT_SOURCES or
            ~/.cache/delu-pad-font-sources)
-  --fill   write each file's name, sha256 and size into packaging/fonts.json
+  --fill   write each file's name, sha256 and size into apps/delu-pad/packaging/fonts.json
            (after adding or updating a font); without it every file must
            match the catalog, or the run fails. Either way a Chinese font
            (group cjk) must cover 通用规范汉字表's 3500 first-level characters
@@ -25,7 +25,7 @@ import argparse, hashlib, http.server, json, os, shutil, subprocess, sys, zipfil
 from pathlib import Path
 
 repo = Path(__file__).resolve().parents[2]
-catalog_path = repo / "packaging/fonts.json"
+catalog_path = repo / "apps/delu-pad/packaging/fonts.json"
 
 
 def fetch(url, cache):

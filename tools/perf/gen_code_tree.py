@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make a big folder of code repositories for timing 添加文件夹 (docs/PERFORMANCE.md,
+"""Make a big folder of code repositories for timing 添加文件夹 (docs/architecture/PERFORMANCE.md,
 "Adding a code folder").
 
     gen_code_tree.py <out-dir> [--repos 40] [--scale 1.0] [--project-files]

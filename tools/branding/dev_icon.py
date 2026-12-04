@@ -3,7 +3,7 @@
 bottom-right corner, so a hand-test build is never taken for the installed app.
 The turned corner of the Delu Pad logo is at the top right, so the ribbon stays clear of it.
 
-    python3 tools/branding/dev_icon.py   # writes assets/branding/app-icon-dev.png
+    python3 tools/branding/dev_icon.py   # writes apps/delu-pad/assets/branding/app-icon-dev.png
 
 Needs Pillow. The ribbon is clipped to the icon's own rounded square."""
 import math, sys
@@ -11,7 +11,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = Path(__file__).resolve().parents[2]
-SRC, OUT = ROOT / "assets/branding/app-icon.png", ROOT / "assets/branding/app-icon-dev.png"
+SRC, OUT = ROOT / "apps/delu-pad/assets/branding/app-icon.png", ROOT / "apps/delu-pad/assets/branding/app-icon-dev.png"
 BLUE = (10, 132, 255, 255)   # macOS system blue (#0A84FF), the "dev" ribbon
 S = 2                        # drawn at twice the size, then reduced, for smooth edges
 

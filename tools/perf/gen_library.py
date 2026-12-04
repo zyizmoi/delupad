@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sample library for the performance test (docs/PERFORMANCE.md): a handful
+"""Sample library for the performance test (docs/architecture/PERFORMANCE.md): a handful
 of everyday team documents plus a 1,000,000-character knowledge-base
 compilation that the benchmark opens, types into and scrolls.
 
@@ -94,8 +94,8 @@ def vault(out, n):
 def tables(out, n):
     """A folder 数据库 of n 数据库 files (the guides' Reading list: 20 rows of
     tags, people and stars) and n/3 pages, each with one of them as a block in it:
-    a folder page of database cards, the thumbnail test (docs/PERFORMANCE.md)."""
-    src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../shared-mock/guides/src/07a-reading-list.sqlite")
+    a folder page of database cards, the thumbnail test (docs/architecture/PERFORMANCE.md)."""
+    src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../apps/delu-pad/shared-mock/guides/src/07a-reading-list.sqlite")
     d = os.path.join(out, "数据库")
     os.makedirs(d, exist_ok=True)
     data = open(src, "rb").read()

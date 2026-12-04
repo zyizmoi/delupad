@@ -133,7 +133,7 @@ def sidebar_copy():
     assert not (project / "Sub" / "Inner copy.xml").exists(), "a page inside a picked folder was copied twice"
 
 
-# A folder emptied here stays (docs/FORMAT.md, What a folder shows): `hoverrow` and `moveat`
+# A folder emptied here stays (docs/architecture/FORMAT.md, What a folder shows): `hoverrow` and `moveat`
 # end the run with exit code 3 when the row or the list row is not there.
 SEE_OTHER = "row Project\nwait 800\nshowing Project\nanchor page-view\nwait 300\nrow List\nwait 500\nmoveat list:Other\nwait 300\nhoverrow Other\nwait 300\nshot emptied\n"
 

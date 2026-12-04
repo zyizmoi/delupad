@@ -6,11 +6,11 @@ relative to the library and joined with '/'. src/web.rs unpacks it into memory.
 Pictures stay out of the bundle (all of .assets/, and any other picture, e.g. a
 vault's .attachments/ that Markdown links to): they are copied next to it, into
 <out without .qmdb>/, and listed in the bundle's .web/lazy, so the page fetches
-each one when it is first shown (shrink them first: web/README.md). Absolute
+each one when it is first shown (shrink them first: platforms/web/README.md). Absolute
 paths into the library (an import writes them) become library-relative. The
 bundle itself is `QMZ1` + zlib: a static host serves .qmdb uncompressed.
 
-usage: web/bundle.py <library dir> <out.qmdb>
+usage: platforms/web/bundle.py <library dir> <out.qmdb>
 """
 import io, os, shutil, struct, sys, zlib
 

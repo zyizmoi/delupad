@@ -1,4 +1,4 @@
-"""置顶's own order and the top-level folders' order, dragged by hand (crates/core/src/pins.rs, src/pin_drag.rs).
+"""置顶's own order and the top-level folders' order, dragged by hand (crates/delu-doc/src/pins.rs, src/pin_drag.rs).
 
 Build with --release --features devtools, then run this file. Two top-level folders, One
 (Alpha, Beta) and Two (Gamma, Delta), listed in their own folders.json (`DELU_FOLDERS`):

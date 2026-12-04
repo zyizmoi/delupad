@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Stages the demo library with the content the mobile mockup shows and packs it as <out>.qmdb.
 
-Used by the dev build only (web/build.sh with FAST=1) to check design/mobile/*.png: open the page with
+Used by the dev build only (platforms/web/build.sh with FAST=1) to check design/mobile/*.png: open the page with
 ?lib=delu-phone (390 px frames, an abridged essay and only the #cities tag) or ?lib=delu-tablet (the full
 essay). Both carry the mockup's Argue-back thread on the fallacy note, only the three essays the library
 lists, and last-changed times (.web/times) so the rows read "2 min ago", "yesterday" and a date the same way
 on every run. Add ?scroll=<px> to put the document at a fixed scroll position. The release build never
 contains this.
 
-usage: web/parity_variant.py <library dir> <out.qmdb> [phone|tablet]
+usage: platforms/web/parity_variant.py <library dir> <out.qmdb> [phone|tablet]
 """
 import datetime, glob, os, re, shutil, subprocess, sys, tempfile
 

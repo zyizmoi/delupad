@@ -1,7 +1,7 @@
 // `:app` packages the Rust cdylib into the APK.
 //
 // The library (libdelu_pad.so) is built by scripts/android-build.sh with cargo-ndk and copied into
-// app/src/main/jniLibs/<abi>/ first, together with the demo library (assets/delu.qmdb). Gradle never
+// apps/delu-pad/src/main/jniLibs/<abi>/ first, together with the demo library (assets/delu.qmdb). Gradle never
 // runs cargo: the Rust build stays incremental and independent of Gradle.
 
 plugins {
@@ -25,7 +25,7 @@ android {
         // properties that scripts/android-build.sh passes. Nothing is typed here, so nothing drifts.
         versionCode = requiredProperty("deluVersionCode").toInt()
         versionName = requiredProperty("deluVersionName")
-        // Nightly builds are another app, installed beside stable (docs/VERSIONING.md, section 7).
+        // Nightly builds are another app, installed beside stable (docs/spec/VERSIONING.md, section 7).
         if (providers.gradleProperty("deluNightly").isPresent) applicationIdSuffix = ".nightly"
         ndk {
             abiFilters += listOf("arm64-v8a")

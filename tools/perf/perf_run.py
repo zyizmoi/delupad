@@ -129,7 +129,7 @@ def graph(_a):
 
 def web(_a):
     steps = ("Manual: Orca browser needs eval to read frame times and this DAG does not use it. "
-             "Build the release web app (scripts/web-build.sh), serve app/target/web-release, open it in the Orca browser, "
+             "Build the release web app (scripts/web-build.sh), serve target/web-release, open it in the Orca browser, "
              "open a 10k-word note, type 100 characters, read the frame times from the DevTools Performance panel, "
              "and record P95 under web.typing_frame_ms in the PR. Budget: 16 ms per frame (CONSTITUTION Article 4).")
     save("web.json", {"status": "manual", "how": steps})

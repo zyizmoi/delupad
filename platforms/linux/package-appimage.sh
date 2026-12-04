@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Build on Ubuntu 22.04 (glibc 2.35); graphics drivers remain system-provided.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo 'Build on Linux x86_64.' >&2; exit 1; }
-cargo build --profile dist --locked
+cargo build --profile dist --locked -p delu-pad -p delu-cli
 version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)
 out="$PWD/dist/linux"
 mkdir -p "$out"
@@ -23,13 +23,13 @@ cp -a /usr/share/X11/locale "$appdir/usr/share/X11/"
 for package in libxkbcommon0 libxkbcommon-x11-0 libxau6 libxdmcp6 libxcb-xkb1 libbsd0 libmd0 libx11-data; do
   install -Dm644 "/usr/share/doc/$package/copyright" "$appdir/usr/share/doc/$package/copyright"
 done
-convert assets/branding/app-icon.png -resize 512x512 "$stage/app.delu.pad.png"
+convert apps/delu-pad/assets/branding/app-icon.png -resize 512x512 "$stage/app.delu.pad.png"
 export APPIMAGE_EXTRACT_AND_RUN=1
 export OUTPUT="$out/delu-pad-$version-x86_64.AppImage"
 export VERSION="$version"
 "$tool" --appdir "$appdir" --executable "${CARGO_TARGET_DIR:-target}/dist/delu-pad" --executable "${CARGO_TARGET_DIR:-target}/dist/delu" \
-  --desktop-file packaging/linux/app.delu.pad.desktop \
-  --icon-file "$stage/app.delu.pad.png" --custom-apprun packaging/linux/AppRun --output appimage
+  --desktop-file platforms/linux/app.delu.pad.desktop \
+  --icon-file "$stage/app.delu.pad.png" --custom-apprun platforms/linux/AppRun --output appimage
 chmod +x "$OUTPUT"
 # Inspect the packaged payload, not only the original executable.
 (cd "$stage" && "$OUTPUT" --appimage-extract >/dev/null)

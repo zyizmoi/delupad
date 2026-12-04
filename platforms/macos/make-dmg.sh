@@ -1,13 +1,13 @@
 #!/bin/bash
 # make-dmg.sh <Delu Pad.app> <out.dmg>: the disk image people install from (release.sh calls it; it
 # signs and notarizes the result). One window, laid out once by Finder and kept in the image's
-# .DS_Store: a white background with an arrow (packaging/macos/dmg-background.svg, rendered to the
+# .DS_Store: a white background with an arrow (platforms/macos/dmg-background.svg, rendered to the
 # .tiff beside it), Delu Pad on the left, the Applications link on the right, 128 pt icons, no
 # toolbar, sidebar or status bar. LZMA-compressed (ULMO, macOS 10.15+). Finder lays out the window
 # through Apple Events: the first run asks to let the terminal control Finder. DMG_PLAIN=1 skips the
 # layout (an undecorated window), and so does a failed layout on an ad-hoc (CI) package.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 app=$1 dmg=$2
 work=$(mktemp -d "${TMPDIR:-/tmp}/delu-pad-dmg.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -15,7 +15,7 @@ stage="$work/root"
 mkdir -p "$stage/.background"
 ditto --norsrc --noextattr --noqtn "$app" "$stage/Delu Pad.app"
 ln -s /Applications "$stage/Applications"
-cp packaging/macos/dmg-background.tiff "$stage/.background/background.tiff"
+cp platforms/macos/dmg-background.tiff "$stage/.background/background.tiff"
 # Window geometry matches the background: 640×400 pt of content under a 32 pt title bar, icons
 # centred on the arrow's ends.
 layout() {

@@ -5,7 +5,7 @@ of GB 2312 (from Python's gb2312 codec) and common Chinese punctuation.
 
 usage: python3 tools/fonts/coverage.py <font>… (TrueType / OpenType; .zlib inflated)
 Needs fontTools. tools/fonts/stage.py refuses a Chinese font (group cjk) in
-packaging/fonts.json whose first-level coverage is under 100%.
+apps/delu-pad/packaging/fonts.json whose first-level coverage is under 100%.
 """
 import io, sys, zlib
 from pathlib import Path

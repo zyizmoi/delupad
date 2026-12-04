@@ -2,7 +2,7 @@
 """Fill a copy of the demo library with small sample notes so the sidebar matches
 design/mockup.html: Essays 7, Reading notes 38, Life admin 12, Journal 214, Inbox 3, and 412 files in all
 (the mockup's groups add up to 274; the other 138 sit in an Archive folder that .delu/folder-order hides from the tree).
-usage: web/demo_filler.py <library dir>   (run on a staging copy; never committed)
+usage: platforms/web/demo_filler.py <library dir>   (run on a staging copy; never committed)
 """
 import datetime, os, sys
 
