@@ -366,6 +366,9 @@ impl Workspace {
 
     /// The 340 px column beside the note: header, the compass (Graph mode), groups, footer.
     pub(crate) fn gx_panel(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.gx.panel {
+            return None;
+        }
         let me = self.reader.path.clone()?;
         let count = self.gx_chip(cx).map_or(0, |c| c.0);
         let graph = self.gx.panel_graph;
