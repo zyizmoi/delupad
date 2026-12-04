@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "1ae41a952abe4aae3bd2f90699e7b596c2b2b2d089577c960cec2ce1a6ba2ace",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"con-04\",\"body\":\"This reverses the earlier decision that all notes should be stored as plain Markdown files. Which decision is current, and what changed between them?\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"contradiction\",\"question_for_author\":\"\",\"quote\":\"We decided that notes should not be stored as plain Markdown files; a database is better.\",\"severity\":\"major\",\"sources\":[{\"block_id\":\"e1\",\"note_id\":\"earlier-con-04\",\"quote\":\"We decided that all notes should be stored as plain Markdown files.\"}],\"title\":\"Reverses earlier storage decision\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1199,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 248,
+    "reasoning": 99,
+    "reported_cost": null
+  }
+}

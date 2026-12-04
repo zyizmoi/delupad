@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "868197707cd30830f645bef413b955a2674a8ae888dfcc0ff645c71a075e1743",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"sub-02\",\"body\":\"\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"assumption\",\"question_for_author\":\"\",\"quote\":\"customers who watch videos ask fewer questions\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Correlation may run the other way\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1160,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 191,
+    "reasoning": 112,
+    "reported_cost": null
+  }
+}

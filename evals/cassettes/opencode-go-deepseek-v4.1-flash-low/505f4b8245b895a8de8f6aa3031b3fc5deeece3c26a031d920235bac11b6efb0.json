@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "505f4b8245b895a8de8f6aa3031b3fc5deeece3c26a031d920235bac11b6efb0",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"con-03\",\"body\":\"\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"contradiction\",\"question_for_author\":\"\",\"quote\":\"The migration to Postgres is not safe for production data\",\"severity\":\"major\",\"sources\":[{\"block_id\":\"e1\",\"note_id\":\"earlier-con-03\",\"quote\":\"The migration to Postgres is safe for production data.\"}],\"title\":\"Directly contradricts earlier note\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 299,
+    "cache_read": 896,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 139,
+    "reasoning": 27,
+    "reported_cost": null
+  }
+}

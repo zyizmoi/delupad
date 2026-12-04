@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "0e8e74b70aaffed9ecf05d0bf5b99faf0a0735eb6def4fb48fa6cbc8f3ade29b",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\n  \"annotations\": [\n    {\n      \"block_id\": \"fal-11\",\n      \"body\": \"Premises: handbook is by people who know best; handbook says they know best. Conclusion: handbook is correct. The expertise premise depends on the very handbook whose reliability is being justified.\",\n      \"confidence\": \"high\",\n      \"fallacy_name\": \"circular_reasoning\",\n      \"kind\": \"fallacy\",\n      \"question_for_author\": \"\",\n      \"quote\": \"The handbook is correct because it was written by people who know best. We know they know best because the handbook says so.\",\n      \"severity\": \"major\",\n      \"sources\": [],\n      \"title\": \"Circular support\"\n    }\n  ],\n  \"nothing_to_flag\": false\n}",
+  "usage": {
+    "input": 1146,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1222,
+    "reasoning": 1051,
+    "reported_cost": null
+  }
+}

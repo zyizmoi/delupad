@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "b9ea65deab6f00222d5aacc7132c3a3b59f284330e7c3d6aeedc29beb88f1ac8",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\n  \"annotations\": [\n    {\n      \"block_id\": \"fal-25\",\n      \"body\": \"\",\n      \"confidence\": \"high\",\n      \"fallacy_name\": \"burden_of_proof_shift\",\n      \"kind\": \"fallacy\",\n      \"question_for_author\": \"\",\n      \"quote\": \"Nobody has proven that the old process was not causing the delays. Until you can show it was innocent, we should scrap it.\",\n      \"severity\": \"major\",\n      \"sources\": [],\n      \"title\": \"Innocence isn't the thing to prove here\"\n    }\n  ]\n  ,\n  \"nothing_to_flag\": false\n}",
+  "usage": {
+    "input": 1168,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 298,
+    "reasoning": 154,
+    "reported_cost": null
+  }
+}

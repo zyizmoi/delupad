@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "5457df7e3229fe94341adbb39637eba72c0b51ccdcc59dc2515e0084f10fbaa0",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-22\",\"body\":\"The argument moves from \\\"a fine\\\" (a penalty) to \\\"felt fine\\\" (feeling well) as if they were the same term, so the conclusion rests on a shifted meaning rather than on anything about the notice. What work does the wordplay do that a claim about your actual state doesn't?\",\"confidence\":\"high\",\"fallacy_name\":\"equivocation\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"I felt fine afterwards, so the notice was clearly wrong about me.\",\"severity\":\"major\",\"sources\":[],\"title\":\"\\\"Fine\\\" shifts meaning mid-argument\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1167,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 298,
+    "reasoning": 148,
+    "reported_cost": null
+  }
+}

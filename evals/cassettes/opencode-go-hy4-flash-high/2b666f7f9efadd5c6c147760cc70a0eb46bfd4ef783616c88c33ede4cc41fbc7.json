@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "2b666f7f9efadd5c6c147760cc70a0eb46bfd4ef783616c88c33ede4cc41fbc7",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"hard-pair-2\",\"body\":\"What differences between the completed production run and the remaining rollout would most affect whether the same safety carries over?\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"question\",\"question_for_author\": \"What differences between the completed production run and the remaining rollout would most affect whether the same safety carries over?\",\"quote\":\"The Postgres migration has run safely in production for us, so we are continuing with the rollout.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Rollout comparability\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1172,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 2876,
+    "reasoning": 2746,
+    "reported_cost": null
+  }
+}

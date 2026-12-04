@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "3c05629cef0afff661b09e80816b8ab9a168af4d6a9610fef960f3093f067e74",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"con-05\",\"body\":\"The earlier note says you have been a morning person all your life and write best at 6 a.m.; this block says you cannot think before noon. As written, those cannot both hold.\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"contradiction\",\"question_for_author\":\"\",\"quote\":\"I am a night owl and cannot think before noon, so I write at midnight.\",\"severity\":\"major\",\"sources\":[{\"block_id\":\"e1\",\"note_id\":\"earlier-con-05\",\"quote\":\"I have been a morning person all my life and write best at 6 a.m.\"}],\"title\":\"Contradicts earlier note\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 665,
+    "cache_read": 512,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1643,
+    "reasoning": 1483,
+    "reported_cost": null
+  }
+}

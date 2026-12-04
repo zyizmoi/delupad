@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "41f3f84e330ad33a1e134178d080daa0176b9195f6d211426abee7ccb98a96d2",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\n  \"annotations\": [\n    {\n      \"block_id\": \"fal-15\",\n      \"body\": \"Premise: millions use it; conclusion: it is best. The quoted span treats widespread use as proof of comparative quality, which does not follow without evidence about alternatives or user needs.\",\n      \"confidence\": \"high\",\n      \"fallacy_name\": \"appeal_to_popularity\",\n      \"kind\": \"fallacy\",\n      \"question_for_author\": \"\",\n      \"quote\": \"Millions of people use this app, so it must be the best way to take notes.\",\n      \"severity\": \"major\",\n      \"sources\": [],\n      \"title\": \"Popularity isn't quality\"\n    }\n  ],\n  \"nothing_to_flag\": false\n}",
+  "usage": {
+    "input": 1140,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1141,
+    "reasoning": 977,
+    "reported_cost": null
+  }
+}
