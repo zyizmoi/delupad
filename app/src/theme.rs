@@ -239,7 +239,8 @@ pub fn mix(a: u32, b: u32, t: f32) -> Hsla {
 }
 
 /// Delu Pad: the neutrals are the warm paper-and-ink tokens of `delu_theme` (so `N900` is `--ink`,
-/// `N300` `--rule`), the former blue accent ramp `B*` is the pear highlighter (`B500` is `--hl`).
+/// `N300` `--rule`), the former blue accent ramp `B*` is the neutral ink ramp (`B500` is `--ink`, `B100` `--paper-3`):
+/// pear is never chrome, only the logo, Check me, the callout glyph and the writer's highlights (`Token::Hl*`).
 ///
 /// The palette on the ramp names the code was written against
 /// (`N*` neutrals, `B*` accent, `R*` / `O*` reds and oranges), so every
@@ -273,18 +274,18 @@ pub mod craft {
     pub const N900: u32 = 0x1c1712;
     pub const N950: u32 = 0x120e0a;
     pub const N1000: u32 = 0x000000;
-    pub const B50: u32 = 0xf9f7d9;
-    pub const B100: u32 = 0xf6f2a8;
-    pub const B200: u32 = 0xf3ec76;
-    pub const B300: u32 = 0xefe960;
-    pub const B350: u32 = 0xede94e;
-    pub const B400: u32 = 0xede94e;
-    /// The accent: caret, primary button, menu highlight.
-    pub const B500: u32 = 0xede94e;
-    pub const B600: u32 = 0xc9c510;
-    pub const B700: u32 = 0x9a9608;
-    pub const B800: u32 = 0x5e5c05;
-    pub const B900: u32 = 0x292807;
+    pub const B50: u32 = 0xf1eee7;
+    pub const B100: u32 = 0xe7e3da;
+    pub const B200: u32 = 0xdedad2;
+    pub const B300: u32 = 0xc2bdb4;
+    pub const B350: u32 = 0x8c877e;
+    pub const B400: u32 = 0x8c877e;
+    /// The accent: chrome that is "on" (a checked box, a resize handle, a sort arrow): `--ink`.
+    pub const B500: u32 = 0x1c1712;
+    pub const B600: u32 = 0x443f39;
+    pub const B700: u32 = 0x66615a;
+    pub const B800: u32 = 0x443f39;
+    pub const B900: u32 = 0x1c1712;
     pub const R50: u32 = 0xfef2f2;
     pub const R100: u32 = 0xffe2e2;
     pub const R200: u32 = 0xffc9c9;
@@ -377,13 +378,13 @@ impl Theme {
     pub fn fill_hover() -> Hsla { delu::alpha(Token::Paper3, 0.7) }
     pub fn fill_hover_strong() -> Hsla { delu::color(Token::Paper3) }
     pub fn fill_pressed() -> Hsla { delu::color(Token::Rule) }
-    pub fn fill_turninto_active() -> Hsla { c(craft::B100) }
-    /// Text selection: the accent, light.
-    pub fn selection() -> Hsla { if crate::delu_mobile::touch_selection() { crate::delu_mobile::selection_fill() } else { delu::color(Token::HlMark) } }
-    /// A block whose handle menu is open.
-    pub fn block_hover() -> Hsla { ca(craft::B500, 0.08) }
-    /// Selected blocks.
-    pub fn block_selected() -> Hsla { ca(craft::B500, 0.14) }
+    pub fn fill_turninto_active() -> Hsla { delu::color(Token::Paper3) }
+    /// Text selection: the neutral `--sel`, never pear (pear means "already highlighted").
+    pub fn selection() -> Hsla { delu::color(Token::Sel) }
+    /// A block whose handle menu is open: `--paper-3`, the hover wash.
+    pub fn block_hover() -> Hsla { delu::color(Token::Paper3) }
+    /// Selected blocks: `--sel`.
+    pub fn block_selected() -> Hsla { delu::color(Token::Sel) }
     pub fn handle_active() -> Hsla { delu::color(Token::Paper3) }
     pub fn size_cell() -> Hsla { c(craft::N100) }
     pub fn size_cell_border() -> Hsla { c(craft::N300) }
@@ -396,8 +397,8 @@ impl Theme {
     /// Done to-do text: faded to alpha 0.5.
     pub fn todo_done() -> Hsla { ca(craft::N900, 0.5) }
     pub fn shadow() -> Hsla { ca(craft::N1000, 0.08) }
-    /// Ring of a code block / callout whose handle menu is open.
-    pub fn code_hover_ring() -> Hsla { ca(craft::B500, 0.35) }
+    /// Ring of a code block / callout whose handle menu is open: `--rule-3`, the edge that identifies a control.
+    pub fn code_hover_ring() -> Hsla { delu::color(Token::Rule3) }
     /// The focus decoration: a rounded bar in the text colour.
     pub fn quote_bar() -> Hsla { delu::color(Token::Rule2) }
     /// The caret is the accent, 2pt wide.
@@ -412,7 +413,7 @@ impl Theme {
     /// Table grid lines.
     pub fn table_line() -> Hsla { delu::color(Token::Rule) }
     pub fn table_bar_hover() -> Hsla { c(craft::N350) }
-    pub fn table_bar_selected() -> Hsla { c(craft::B200) }
+    pub fn table_bar_selected() -> Hsla { delu::color(Token::Sel) }
     pub fn danger_bar() -> Hsla { c(craft::R350) }
     pub fn danger_cell() -> Hsla { c(craft::R50) }
     pub fn danger() -> Hsla { c(craft::R500) }
@@ -435,8 +436,8 @@ impl Theme {
     pub fn sidebar_drop() -> Hsla { ca(craft::N1000, 0.05) }
     pub fn sidebar_drop_slot() -> Hsla { ca(craft::N1000, 0.08) }
     /// Renaming in the sidebar: the field's thin edge and the soft focus glow around it.
-    pub fn sidebar_field_edge() -> Hsla { ca(craft::B500, 0.6) }
-    pub fn sidebar_field_ring() -> Hsla { ca(craft::B500, 0.16) }
+    pub fn sidebar_field_edge() -> Hsla { delu::color(Token::Rule3) }
+    pub fn sidebar_field_ring() -> Hsla { delu::alpha(Token::Ink, 0.08) }
     pub fn sidebar_landed() -> Hsla { ca(craft::N1000, 0.07) }
     /// The fold chevron beside a top-level folder's heading: a caption in the light; dark:
     /// `sidebar-foreground`, as a 12pt stroke in `muted-foreground` antialiases to about 3:1 on the glass.
@@ -466,7 +467,7 @@ impl Theme {
     #[allow(dead_code)]
     pub fn caption() -> Hsla { delu::color(Token::Ink3) }
     /// The old accent menu highlight; kept as a theme token, menus now hover with `fill_hover`.
-    pub fn menu_highlight() -> Hsla { c(craft::B500) }
+    pub fn menu_highlight() -> Hsla { delu::color(Token::Paper3) }
     /// Menus / popovers body (quick-entry & native menus).
     pub fn popover_bg() -> Hsla { delu::color(Token::Raised) }
     /// Dotted separator: dots at half the text colour.
@@ -626,8 +627,17 @@ pub fn heading_metrics(level: u8) -> BlockMetrics {
 
 /// Body text: 15pt, 1.25 × natural line height ≈ 22pt; single-line
 /// paragraphs repeat every 35pt, so 13pt between blocks.
+///
+/// These are the Quiet fork's constants, not Delu Pad's: the "Delu" document theme (`themes.rs`, the
+/// `feishu` entry) overrides the page to the design's 20 / 31 prose, 24 H2 and a 620 wide column, so
+/// what the screen shows follows the theme, not `BODY_SIZE` or `heading_metrics` (H2 19). Only a theme
+/// that leaves those properties unset falls back to them.
 pub const BODY_SIZE: f32 = 15.0;
 pub const BLOCK_GAP: f32 = 13.0;
+
+/// Prose weight: Newsreader 400, and 370 in the dark look (design-notes section 2: light type on a dark ground
+/// blooms, so the dark page is a touch lighter; mockup `--prose-w`). A face without that instance gets its nearest.
+pub fn prose_weight() -> gpui::FontWeight { gpui::FontWeight(if dark() { 370. } else { 400. }) }
 
 /// Heading weight per level (Title / Subtitle 700, Heading / Strong 600).
 pub fn heading_weight(level: u8) -> gpui::FontWeight {

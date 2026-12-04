@@ -25,15 +25,14 @@ pub(crate) struct Mark {
 }
 
 /// How long a new underline takes to fade in (design-notes motion: 160 ms, once).
-pub(crate) const FADE_MS: i64 = 160;
+pub(crate) const FADE_MS: i64 = crate::design::motion::SHORT_MS;
 
-/// Opacity of an underline made at `at` when it is `now`: 0 at birth, 1 after [`FADE_MS`], ease-out.
+/// Opacity of an underline made at `at` when it is `now`: 0 at birth, 1 after [`FADE_MS`], on `--ease-out`.
 /// An `at` in the future (a clock that moved) counts as old: no animation is started for it.
 pub(crate) fn fade(now: i64, at: i64) -> f32 {
     let age = now - at;
     if !(0..FADE_MS).contains(&age) { return 1. }
-    let t = age as f32 / FADE_MS as f32;
-    1. - (1. - t) * (1. - t)
+    crate::design::motion::ease_out(age as f32 / FADE_MS as f32)
 }
 
 /// Painted rectangles per annotation (window coordinates, last frame), for hover and the debug API.
@@ -117,6 +116,7 @@ pub(crate) fn paint_mark(rects: &[Bounds<Pixels>], kind: Kind, active: bool, fad
         };
         let t = st.thickness;
         match st.underline {
+            Underline::None => {}
             Underline::Solid => seg(x0, x1 - x0, y - t / 2., t),
             Underline::Double => {
                 seg(x0, x1 - x0, y - 2.5, t);

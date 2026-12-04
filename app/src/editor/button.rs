@@ -87,7 +87,7 @@ pub fn shadow_s4() -> Vec<BoxShadow> {
 /// label as tall as the line; in a heading (bold or semibold)
 /// a semibold label scaled with the heading, as tall as its line.
 pub fn metrics(size: f32, weight: FontWeight) -> (f32, f32, FontWeight, bool) {
-    let heading = weight != FontWeight::NORMAL;
+    let heading = weight.0 > 400.;
     if !heading {
         return (13., if size < 15. { 20. } else { 22. }, FontWeight::NORMAL, false);
     }

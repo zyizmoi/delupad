@@ -486,7 +486,7 @@ impl Workspace {
                 // the picked card wears the focus ring (shadcn: a `ring` edge and a 3pt `ring/50`
                 // halo), as a field with the keyboard in it does; not a thin near-black line
                 .border_color(if on { color::ring() } else { color::border() })
-                .when(on, |d| d.shadow(vec![crate::design::shadow::ring(color::focus_ring(), 3.)]))
+                .when(on, |d| d.shadow(vec![crate::design::shadow::ring(color::focus_ring(), crate::design::focus::RING_W)]))
                 .bg(color::popover())
                 .cursor_default()
                 .when(!on, |d| d.hover(|s| s.bg(color::accent())))

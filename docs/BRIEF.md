@@ -231,7 +231,7 @@ CommonMark/GFM with a YAML frontmatter header, limited to what Obsidian also rea
 | Heading, list, quote, code, table, image | Standard Markdown | ✓ |
 | To-do | `- [ ] task` | ✓ |
 | Callout | `> [!note] Title` | ✓ |
-| Toggle | `> [!toggle]- Title` (folded callout) | ✓ (as a callout) |
+| Toggle | `> [!note]- Title` (folded callout) | ✓ (as a callout) |
 | Columns | `> [!columns]` containing `> > [!column]` | as nested callouts |
 | Link, embed | `[[note#heading\|alias]]`, `![[note#^id]]` | ✓ |
 
