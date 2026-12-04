@@ -137,7 +137,7 @@ const GUTTER_TABLET: f32 = 44.;
 const HANDLE_PHONE: f32 = 32.;
 const HANDLE_TABLET: f32 = 48.;
 /// Extra measure for the tablet text column: the mockup's 620 px fits "numbers" on the line the browser
-/// breaks after it; our glyph advances differ by a fraction of a pixel, so give the line a little room (8 px in landscape, 4 px in the portrait gutter composition).
+/// breaks after it; our glyph advances differ by a fraction of a pixel, so give the line a little room (8 px).
 const WRAP_SLACK: f32 = 8.;
 
 /// The columns for `layout` in a pane `pane_w` wide (design-notes 11.2). `None` for Wide, which
@@ -168,7 +168,7 @@ pub(crate) fn columns(layout: Layout, pane_w: f32, shape: MarginShape) -> Option
             let left = ((pane_w - whole) / 2.).max(0.);
             Some(Columns {
                 text_x: left + HANDLE_TABLET,
-                text_w: text_w + WRAP_SLACK / 2.,
+                text_w: text_w + WRAP_SLACK,
                 margin_x: left + HANDLE_TABLET + text_w + 8.,
                 margin_w: GUTTER_TABLET,
             })
@@ -196,6 +196,22 @@ pub(crate) fn columns(layout: Layout, pane_w: f32, shape: MarginShape) -> Option
     }
 }
 
+thread_local! {
+    static SCROLLED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The scroll position the page asked for (`?scroll=<px>`, dev builds) while it has not yet been applied
+/// to the document `key`; `None` once done or when absent.
+pub(crate) fn scroll_pending(key: &str) -> Option<f32> {
+    let y = super::scroll_override()?;
+    SCROLLED.with(|s| (s.borrow().as_deref() != Some(key)).then_some(y))
+}
+
+/// The requested scroll was applied to `key`.
+pub(crate) fn scroll_done(key: &str) {
+    SCROLLED.with(|s| *s.borrow_mut() = Some(key.to_owned()));
+}
+
 static TOUCH_INIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// True once, on the first frame of a touch layout: the library starts closed there (the design's
@@ -213,6 +229,11 @@ thread_local! {
 /// (design-notes 11.4).
 pub(crate) fn set_inflow(v: Option<(u64, f32)>) {
     INFLOW.with(|c| c.set(v));
+}
+
+/// The in-flow note now (block id, room).
+pub(crate) fn inflow() -> Option<(u64, f32)> {
+    INFLOW.with(std::cell::Cell::get)
 }
 
 /// The room the in-flow note takes under block `id` (0 when it is not the anchor).
@@ -284,7 +305,7 @@ mod tests {
         let c = columns(Layout::Medium, 820., MarginShape::Gutter).unwrap();
         assert_eq!(
             (c.text_x, c.text_w, c.margin_x, c.margin_w),
-            (98., 624., 726., 44.)
+            (98., 628., 726., 44.)
         );
         assert_eq!(sum(c, 48.), 720.);
     }
@@ -295,13 +316,13 @@ mod tests {
             columns(Layout::Medium, 600., MarginShape::Gutter)
                 .unwrap()
                 .text_w,
-            472.
+            476.
         );
         assert_eq!(
             columns(Layout::Medium, 999., MarginShape::Gutter)
                 .unwrap()
                 .text_w,
-            624.
+            628.
         );
         assert!(
             columns(Layout::Medium, 500., MarginShape::Gutter)
@@ -323,7 +344,7 @@ mod tests {
     #[test]
     fn landscape_with_the_library_pinned_centres_the_gutter() {
         let c = columns(Layout::Expanded, 900., MarginShape::Gutter).unwrap();
-        assert_eq!((c.text_x, c.text_w, c.margin_w), (138., 624., 44.));
+        assert_eq!((c.text_x, c.text_w, c.margin_w), (138., 628., 44.));
     }
 
     #[test]

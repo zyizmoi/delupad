@@ -44,7 +44,11 @@ cp "$here/icons/favicon.ico" "$out/favicon.ico"
 # the demo library plus filler notes (counts as in design/mockup.html), staged outside the repo
 stage=$(mktemp -d); cp -R "$here/delu-library/." "$stage"; python3 "$here/demo_filler.py" "$stage"
 python3 "$here/bundle.py" "$stage" "$out/libraries/delu.qmdb"
-# dev builds also get the phone mockup's abridged essay, for design/mobile parity checks (?lib=delu-phone)
-if [ -n "$FAST" ]; then python3 "$here/parity_variant.py" "$stage" "$out/libraries/delu-phone.qmdb"; python3 "$here/graph_variant.py" "$stage" "$out/libraries/delu-graph.qmdb"; fi
+# dev builds also get the phone mockup's abridged essay, for design/mobile parity checks (?lib=delu-phone, ?lib=delu-tablet)
+if [ -n "$FAST" ]; then
+  python3 "$here/parity_variant.py" "$stage" "$out/libraries/delu-phone.qmdb" phone
+  python3 "$here/parity_variant.py" "$stage" "$out/libraries/delu-tablet.qmdb" tablet
+  python3 "$here/graph_variant.py" "$stage" "$out/libraries/delu-graph.qmdb"
+fi
 rm -rf "$stage"
 ls -la "$out/quiet_md_bg.wasm"

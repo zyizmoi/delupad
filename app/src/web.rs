@@ -56,6 +56,9 @@ fn unpack(bytes: &[u8], root: &std::path::Path) -> Result<usize, String> {
         None => bytes,
     };
     let (mut at, mut n) = (0usize, 0usize);
+    // `.web/times` (a parity library): "<path>\t<ms ago>" lines give files a last-changed time that is
+    // that long before now, so relative times ("2 min ago", "yesterday") read the same on every run
+    let mut times: Vec<(String, f64)> = vec![];
     let take = |len: usize, at: &mut usize| -> Result<std::ops::Range<usize>, String> {
         let r = *at..*at + len;
         if r.end > bytes.len() { return Err("truncated bundle".into()) }
@@ -70,7 +73,13 @@ fn unpack(bytes: &[u8], root: &std::path::Path) -> Result<usize, String> {
         let data = bytes[take(l, &mut at)?].to_vec();
         if path.split('/').any(|c| c == "..") { continue }
         let data = if path.starts_with(".delu/") { relative_times(data) } else { data };
-        fdl_core::vfs::seed(&root.join(&path), data);
+        if path == ".web/times" {
+            times = String::from_utf8_lossy(&data).lines().filter_map(|l| { let (p, ms) = l.split_once('\t')?; Some((p.to_string(), ms.trim().parse().ok()?)) }).collect();
+        }
+        match times.iter().find(|(p, _)| *p == path) {
+            Some((_, ago)) => fdl_core::vfs::seed_with_time(&root.join(&path), data, fdl_core::time::now_ms() as f64 - ago),
+            None => fdl_core::vfs::seed(&root.join(&path), data),
+        }
         n += 1;
     }
     Ok(n)

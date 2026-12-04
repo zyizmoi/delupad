@@ -73,7 +73,7 @@ impl MarginView {
         let s = kinds::style(c.kind);
         let hue = s.hue();
         let mine = c.is_own();
-        let body_size = 15.5;
+        let body_size = if sheet { 16.5 } else { 15.5 };
         let pad_l = if sheet { 0. } else { 30. };
         let mut col = div().flex().flex_col();
         // head: the in-flow card has the kind row; the sheet's tabs are drawn by the caller
@@ -269,16 +269,18 @@ impl MarginView {
         } else {
             format!("read {} \u{b7} {}", ago(now, c.at), c.model)
         };
-        col = col.child(
-            div()
-                .ml(px(pad_l))
-                .mt(px(6.))
-                .font_family(theme::MONO_FONT)
-                .text_size(px(11.5))
-                .line_height(px(16.))
-                .text_color(ink(Token::Ink3))
-                .child(meta),
-        );
+        if !sheet {
+            col = col.child(
+                div()
+                    .ml(px(pad_l))
+                    .mt(px(6.))
+                    .font_family(theme::MONO_FONT)
+                    .text_size(px(11.5))
+                    .line_height(px(16.))
+                    .text_color(ink(Token::Ink3))
+                    .child(meta),
+            );
+        }
         // the Argue-back thread: the author in the prose face, the reader in sans
         if !c.thread.is_empty() {
             let mut th = div()
@@ -321,7 +323,7 @@ impl MarginView {
             .id(SharedString::from(format!("reply-{}", c.id)))
             .ml(px(pad_l))
             .mt(px(14.))
-            .min_h(px(46.))
+            .min_h(px(if sheet { 42. } else { 46. }))
             .pl(px(16.))
             .pr(px(6.))
             .py(px(5.))
@@ -515,7 +517,7 @@ impl MarginView {
                         heights.borrow_mut().insert(id.clone(), h);
                         let (editor, entity) = (editor.clone(), entity.clone());
                         window.on_next_frame(move |_, cx| {
-                            editor.update(cx, |_, cx| cx.notify());
+                            editor.update(cx, |e, cx| e.relayout(cx));
                             entity.update(cx, |_, cx| cx.notify());
                         });
                     }
@@ -638,7 +640,7 @@ impl MarginView {
                     )
                 })
                 .when(full, |d| d.h(px((vh - env.safe.top - 6. - 48.).max(200.))))
-                .when(!full, |d| d.max_h(px(vh * 0.6)));
+                .when(!full, |d| d.max_h(px(vh * 0.85)));
             let el = deferred(
                 anchored()
                     .position(point(

@@ -1213,7 +1213,9 @@ impl Editor {
         self.info.hidden.hash(&mut h);
         let mut keys = vec![h.finish()];
         // The space below the last block changes with 打字机模式 and the page's height.
-        let links = self.links_key() ^ (self.below_h.to_bits() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let links = self.links_key() ^ (self.below_h.to_bits() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            // a note open in the flow (phones, tablets) changes the room under its block
+            ^ crate::delu_mobile::metrics::inflow().map_or(0, |(b, h)| b.wrapping_mul(31) ^ u64::from(h.to_bits()));
         // Rows whose look depends on editor state, not the document.
         let mut nonces = self.grid_overrides();
         nonces.extend(self.image_nonces(focused).into_iter().chain(self.button_nonce()).chain(self.diagram_nonce(focused)));
