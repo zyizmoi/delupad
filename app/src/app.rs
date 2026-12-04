@@ -213,7 +213,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-shift-b", RevealInSidebar, None),
         KeyBinding::new(crate::copy_path::KEYS[0], crate::copy_path::CopyPath, None),
         KeyBinding::new(crate::copy_path::KEYS[1], crate::copy_path::CopyRelativePath, None),
-        KeyBinding::new("cmd-j", FocusSearch, None),
+        KeyBinding::new("cmd-k", FocusSearch, None),
         KeyBinding::new("cmd-f", FindInDoc, None),
         KeyBinding::new("cmd-shift-h", ReplaceInDoc, None),
         KeyBinding::new("cmd-q", Quit, None),
@@ -944,6 +944,7 @@ impl Workspace {
     /// The first listing came back (`loading`): the rows, and the document
     /// the window starts on unless one was opened meanwhile. The loading
     /// layer fades out over whatever the note area shows then.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn loaded(&mut self, entries: Vec<Entry>, window: &mut Window, cx: &mut Context<Self>) {
         self.entries.set(entries);
         self.sort();
@@ -2379,7 +2380,7 @@ impl Render for Workspace {
         self.sync_focus(window, cx);
         let sidebar = if self.sidebar_open { Some(if matches!(self.view, View::Settings | View::Trash) { self.render_settings_sidebar(window, cx) } else { self.render_sidebar(window, cx) }) } else { None };
         let row_menu = self.render_row_menu(window, cx);
-        let resize = self.sidebar_open.then(|| self.render_resize_handle(window, cx));
+        let resize = (self.sidebar_open && !matches!(self.view, View::Settings | View::Trash)).then(|| self.render_resize_handle(window, cx));
         let resize_overlay = self.render_resize_overlay(cx);
         let folder_drag_overlay = self.render_folder_drag_overlay(cx);
         let card_drag_overlay = self.render_card_drag_overlay(window, cx);
@@ -2435,7 +2436,7 @@ impl Render for Workspace {
             View::Default => self.render_empty(cx),
             View::Folder => self.render_folder(window, cx),
             View::Trash => self.render_trash(cx),
-            View::Settings => self.render_settings(cx),
+            View::Settings => self.render_settings(window, cx),
         };
         let move_dlg = self.render_move_dialog(cx);
         let export_md = self.render_export_md(cx);
@@ -2513,10 +2514,10 @@ impl Render for Workspace {
             .on_action(cx.listener(|w, _: &ImportFolder, window, cx| w.open_import_folder(window, cx)))
             .on_action(cx.listener(|w, _: &ImportFromApps, window, cx| w.open_import_apps(None, window, cx)))
             .on_action(cx.listener(|w, _: &crate::delu_reader::CheckMe, _, cx| w.reader_check_me(cx)))
+            .on_action(cx.listener(|w, _: &crate::delu_reader::Highlight, window, cx| w.reader_highlight(window, cx)))
+            .on_action(cx.listener(|w, _: &crate::delu_reader::MarginNote, window, cx| w.reader_margin_note(window, cx)))
             .on_action(cx.listener(|w, _: &crate::delu_reader::NextNote, window, cx| w.reader_step(true, window, cx)))
             .on_action(cx.listener(|w, _: &crate::delu_reader::PrevNote, window, cx| w.reader_step(false, window, cx)))
-            .on_action(cx.listener(|w, _: &crate::delu_reader::HighlightSelection, window, cx| w.mobile_highlight(false, window, cx)))
-            .on_action(cx.listener(|w, _: &crate::delu_reader::NoteSelection, window, cx| w.mobile_highlight(true, window, cx)))
             .on_action(cx.listener(|w, _: &crate::focus::ToggleFocus, window, cx| w.toggle_focus(window, cx)))
             .on_action(cx.listener(|w, _: &crate::regions::FocusNextPart, window, cx| w.focus_part(true, window, cx)))
             .on_action(cx.listener(|w, _: &crate::regions::FocusPrevPart, window, cx| w.focus_part(false, window, cx)))

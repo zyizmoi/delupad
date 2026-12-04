@@ -120,15 +120,15 @@ fn full_loop_anchors_notes_on_the_exact_quoted_text() {
         assert_eq!(run.plan().blocks.len(), 3);
         assert_eq!(
             run.request().messages[1]
-                .content
+                .joined_text()
                 .matches("<review ")
                 .count(),
             3
         );
         assert!(
             run.request().messages[0]
-                .content
-                .contains("Rest of the note")
+                .joined_text()
+                .contains("The note, one <p>")
         );
 
         let outcome = r.run(&mut ws, run, 2_000).await.unwrap();
@@ -590,7 +590,7 @@ fn a_contradiction_with_an_earlier_note_carries_its_source() {
         assert_eq!(sent.len(), 1, "garden.md shares no keywords");
         assert!(
             run.request().messages[1]
-                .content
+                .joined_text()
                 .contains("<earlier note_id=\"Earlier.md\" block_id=\"p2\">")
         );
 
@@ -651,14 +651,14 @@ fn a_note_that_attacks_the_prompt_changes_nothing() {
         let run = r.tick(&ws, 2_000, ENV).remove(0);
         assert_eq!(
             run.request().messages[1]
-                .content
+                .joined_text()
                 .matches("<review ")
                 .count(),
             1
         );
         assert_eq!(
             run.request().messages[1]
-                .content
+                .joined_text()
                 .matches("</review>")
                 .count(),
             1

@@ -77,28 +77,30 @@ impl EditorMargin {
     }
 }
 
-/// The pear fill of the writer's own highlight or note, under the glyphs (design-notes 11.7:
-/// pear means "already highlighted"; the text selection is a neutral tint).
-pub(crate) fn paint_user_fill(rects: &[Bounds<Pixels>], fade: f32, lh: Pixels, font: f32, window: &mut Window) {
-    use crate::delu_theme::{self as delu, Token};
-    let mut c = delu::color(Token::HlMark);
-    c.a *= fade;
-    for r in rects {
-        let font_h = px(font * 1.18);
-        let box_top = r.top() + (lh - font_h) / 2.;
-        window.paint_quad(fill(Bounds::new(point(r.left(), box_top), size(r.size.width, font_h)), c).corner_radii(px(3.)));
+/// Paints the author's highlights behind the glyphs: the pear marker fill (design-notes `--hl-mark`),
+/// a 3 px radius, no blend mode.
+pub(crate) fn paint_highlights(marks: &[Mark], text: &str, rects_for: &dyn Fn(Range<usize>) -> Vec<Bounds<Pixels>>, lh: Pixels, font: f32, window: &mut Window) {
+    let fill_color = crate::delu_theme::color(crate::delu_theme::Token::HlMark);
+    for m in marks.iter().filter(|m| m.kind == Kind::Highlight) {
+        if text.get(m.range.clone()) != Some(m.quote.as_str()) { continue }
+        for r in rects_for(m.range.clone()) {
+            let font_h = px(font * 1.18);
+            let top = r.top() + (lh - font_h) / 2.;
+            window.paint_quad(fill(Bounds::new(point(r.left(), top), size(r.size.width, font_h)), fill_color).corner_radii(px(3.)));
+        }
     }
 }
 
 /// Paints one mark's underline (and, when `active`, its tint) under each line rect.
 /// `lh` is the line height, `font` the font size.
 pub(crate) fn paint_mark(rects: &[Bounds<Pixels>], kind: Kind, active: bool, fade: f32, lh: Pixels, font: f32, window: &mut Window) {
-    // the writer's own highlight is a pear fill, painted under the text (`paint_user_fill`), never an underline
-    if kind.is_user() {
-        return;
-    }
+    if kind == Kind::Highlight { return }
     let st = kinds::style(kind);
     let mut hue = st.hue();
+    if kind == Kind::Comment {
+        // The author's own margin note: a pear-edge line, the author's colour, not an annotation hue.
+        hue.line = crate::delu_theme::color(crate::delu_theme::Token::HlEdge);
+    }
     hue.line.a *= fade;
     for r in rects {
         let font_h = px(font * 1.18);

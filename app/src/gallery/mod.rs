@@ -68,7 +68,7 @@ const PAGES: [(&str, &str, Page); 15] = [
     ("记录详情", "展开一条记录", pages::record),
     ("单元格编辑器", "日期、关联、编辑选项", pages::editors),
     ("编辑器工具条", "Toggle、ButtonGroup、Toolbar；选中文字工具条、块手柄", pages::toolbars),
-    ("手机与平板", "选择条、键盘工具条（完整 / 精简）、字形边栏、手机底栏（delu_mobile；可交互版本见 Web 版 ?demo=mobile）", pages::mobile),
+    ("Phone and tablet", "Selection bar, keyboard toolbar (full and reduced), glyph gutter, phone bottom bar (delu_mobile; the interactive version is the web build at ?demo=mobile)", pages::mobile),
 ];
 
 /// The text inputs the pages type into.

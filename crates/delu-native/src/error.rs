@@ -23,6 +23,18 @@ pub enum Error {
     /// The vault path exists but is a file, not a folder.
     #[error("vault path is not a folder: {}", .0.display())]
     NotADirectory(PathBuf),
+    /// The OS keychain could not be opened.
+    #[error("cannot open the OS keychain: {0}")]
+    Keychain(#[source] keyring_core::Error),
+    /// This platform has no keychain store.
+    #[error("this platform has no OS keychain store")]
+    NoKeychain,
+    /// The encrypted secrets file is unusable: wrong passphrase, damaged or from a newer version.
+    #[error("encrypted secrets file: {0}")]
+    SecretsFile(String),
+    /// The operating system could not watch the vault folder.
+    #[error("cannot watch the vault folder: {0}")]
+    Watch(#[source] notify::Error),
     /// The operating system could not supply random bytes.
     #[error("cannot read random bytes from the operating system: {0}")]
     Entropy(getrandom::Error),

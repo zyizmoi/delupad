@@ -58,6 +58,17 @@ pub enum Event {
         /// New anchor.
         anchor: Anchor,
     },
+    /// The user rewrote the body of their own annotation (a margin note).
+    Edited {
+        /// Unique event ID.
+        event_id: EventId,
+        /// Time, ms.
+        at: i64,
+        /// Annotation ID.
+        id: AnnotationId,
+        /// The new body.
+        body: String,
+    },
     /// The annotation was deleted (explicitly by the user only).
     Deleted {
         /// Unique event ID.
@@ -78,6 +89,7 @@ impl Event {
             | Event::Replied { event_id, .. }
             | Event::StateChanged { event_id, .. }
             | Event::Reanchored { event_id, .. }
+            | Event::Edited { event_id, .. }
             | Event::Deleted { event_id, .. } => event_id,
         }
     }
@@ -90,6 +102,7 @@ impl Event {
             | Event::Replied { at, .. }
             | Event::StateChanged { at, .. }
             | Event::Reanchored { at, .. }
+            | Event::Edited { at, .. }
             | Event::Deleted { at, .. } => *at,
         }
     }
@@ -203,6 +216,12 @@ pub fn fold(events: &[Event]) -> Vec<Annotation> {
                     a.updated_at = a.updated_at.max(*at);
                 }
             }
+            Event::Edited { at, id, body, .. } => {
+                if let Some(a) = map.get_mut(id) {
+                    a.body.clone_from(body);
+                    a.updated_at = a.updated_at.max(*at);
+                }
+            }
             Event::Deleted { id, .. } => {
                 deleted.insert(id.clone());
             }
@@ -298,6 +317,41 @@ mod tests {
             id: id.into(),
             state: s,
         }
+    }
+
+    #[test]
+    fn edited_replaces_the_body_and_survives_a_round_trip() {
+        let edit = |eid: &str, at: i64, body: &str| Event::Edited {
+            event_id: eid.into(),
+            at,
+            id: "a".into(),
+            body: body.into(),
+        };
+        let evs = vec![
+            created("e1", "a", 1),
+            edit("e3", 3, "second"),
+            edit("e2", 2, "first"),
+        ];
+        let folded = fold(&evs);
+        assert_eq!(folded[0].body, "second");
+        assert_eq!(folded[0].updated_at, 3);
+        let parsed = parse_jsonl(&to_jsonl_t(&evs));
+        assert!(parsed.errors.is_empty());
+        assert_eq!(fold(&parsed.events), folded);
+        // an edit of an unknown annotation is ignored
+        assert_eq!(
+            fold(&[
+                created("e1", "a", 1),
+                Event::Edited {
+                    event_id: "x".into(),
+                    at: 2,
+                    id: "nope".into(),
+                    body: "b".into()
+                }
+            ])
+            .len(),
+            1
+        );
     }
 
     #[test]

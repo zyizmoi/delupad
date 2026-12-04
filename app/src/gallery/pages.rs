@@ -745,7 +745,7 @@ pub fn toolbars(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
     two(live, still)
 }
 
-/// 手机与平板 (src/delu_mobile/): the touch components as stills; the draggable sheet and the swipe card
+/// Phone and tablet (src/delu_mobile/): the touch components as stills; the draggable sheet and the swipe card
 /// are on the web demo (`?demo=mobile`), because they need a finger or a pan.
 pub fn mobile(_g: &mut Gallery, _w: &mut Window, _cx: &mut Cx) -> Div {
     let mut r = row();

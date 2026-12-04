@@ -7,20 +7,21 @@
 pub(crate) mod anchor;
 mod glue;
 pub(crate) mod margin;
+pub(crate) mod own;
 pub(crate) mod state;
 pub(crate) use state::DeluReader;
 
 gpui::actions!(delu, [
     /// ⌘↵ / Ctrl+Enter: the second reader reads the note now.
     CheckMe,
+    /// Cmd/Ctrl+Shift+Y: highlight the selection in pear yellow, or take the highlight off.
+    Highlight,
+    /// Cmd/Ctrl+Shift+K: add your own margin note to the selection (or to the highlight under the caret).
+    MarginNote,
     /// Alt+]: select the next AI note and scroll it into view.
     NextNote,
     /// Alt+[: select the previous AI note and scroll it into view.
-    PrevNote,
-    /// Cmd/Ctrl+Shift+Y: fill the selection in pear (the writer's own highlight).
-    HighlightSelection,
-    /// Cmd/Ctrl+Shift+K: highlight the selection and write a note on it.
-    NoteSelection
+    PrevNote
 ]);
 
 /// Key bindings of the reader (the editor's own context binds the same key, see editor/keymap.rs).
@@ -29,14 +30,14 @@ pub(crate) fn bind_keys(cx: &mut gpui::App) {
         gpui::KeyBinding::new("cmd-enter", CheckMe, None),
         gpui::KeyBinding::new("alt-]", NextNote, None),
         gpui::KeyBinding::new("alt-[", PrevNote, None),
-        gpui::KeyBinding::new("cmd-shift-y", HighlightSelection, None),
-        gpui::KeyBinding::new("cmd-shift-k", NoteSelection, None),
     ]);
 }
 pub(crate) mod bridge;
-mod user;
 #[cfg(target_family = "wasm")]
 pub(crate) mod debug;
+#[cfg(target_family = "wasm")]
+#[allow(dead_code)] // reason: wired in when the settings UI lands; the bridge is built and checked now
+pub(crate) mod web_harness;
 pub(crate) mod clock;
 pub(crate) mod kinds;
 pub(crate) mod layout;

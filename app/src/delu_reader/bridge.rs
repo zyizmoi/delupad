@@ -23,31 +23,6 @@ use delu_reader::{BlockRef, PendingRun, ReaderError, ReaderSession, ReplyOutcome
 use super::clock::{SysClock, UlidIds, now_ms};
 use super::vault::SidecarVault;
 
-/// The char range of `quote` in `text`: the occurrence whose preceding text shares the longest
-/// tail with `prefix`, else the first.
-pub(crate) fn locate_quote(text: &str, quote: &str, prefix: &str) -> Option<(usize, usize)> {
-    if quote.is_empty() {
-        return None;
-    }
-    let mut best: Option<(usize, usize)> = None; // (score, byte index)
-    let mut from = 0;
-    while let Some(i) = text[from..].find(quote) {
-        let at = from + i;
-        let before = &text[..at];
-        let score = before.chars().rev().zip(prefix.chars().rev()).take_while(|(a, b)| a == b).count();
-        if best.is_none_or(|(s, _)| score > s) {
-            best = Some((score, at));
-        }
-        from = at + quote.len().max(1);
-        while !text.is_char_boundary(from) {
-            from += 1;
-        }
-    }
-    let (_, at) = best?;
-    let start = text[..at].chars().count();
-    Some((start, start + quote.chars().count()))
-}
-
 /// Polls a future once. `None` if it is not ready, which the mirror's vault and the mock model
 /// never are (a real network model will need the split-phase `PendingRun::call` path).
 pub(crate) fn drive<F: Future>(f: F) -> Option<F::Output> {
@@ -69,6 +44,8 @@ pub(crate) enum BridgeError {
     Path(String),
     /// A call did not complete at once.
     NotReady,
+    /// The selected text is not in the note's Markdown as written (inline marks inside it).
+    NotFound,
 }
 
 impl fmt::Display for BridgeError {
@@ -78,6 +55,7 @@ impl fmt::Display for BridgeError {
             Self::Core(e) => write!(f, "{e}"),
             Self::Path(p) => write!(f, "not a note path: {p}"),
             Self::NotReady => f.write_str("the reader call did not complete"),
+            Self::NotFound => f.write_str("select plain text: the selection contains formatting"),
         }
     }
 }
@@ -231,19 +209,6 @@ impl Bridge {
         self.ws.note_by_id(id).map(|n| n.path.to_string())
     }
 
-    /// Adds the writer's own highlight (`Kind::Highlight`) or note (`Kind::Comment`, with `body`)
-    /// over `quote`, the text the editor holds in one block; `prefix` is the text before it in that
-    /// block, to pick the right occurrence when the quote repeats. The body is the writer's own
-    /// words; nothing here writes text for them.
-    pub(crate) fn add_user(&mut self, path: &str, quote: &str, prefix: &str, kind: Kind, body: &str) -> Result<AnnotationId, BridgeError> {
-        let vp = Self::path(path)?;
-        let text = self.ws.text(&vp).ok_or_else(|| BridgeError::Path(path.to_owned()))?;
-        let (start, end) = locate_quote(text, quote, prefix).ok_or_else(|| BridgeError::Path(format!("{path}: the selection is not plain text")))?;
-        let mut new = delu_core::NewAnnotation::new(kind, delu_annot::Author::User, start, end);
-        new.body = body.to_owned();
-        Ok(drive(self.ws.add_annotation(&vp, new)).ok_or(BridgeError::NotReady)??)
-    }
-
     /// Fair point, Dismiss or Pin.
     pub(crate) fn act(&mut self, path: &str, id: &AnnotationId, action: Action) -> Result<(), BridgeError> {
         let vp = Self::path(path)?;
@@ -254,6 +219,41 @@ impl Bridge {
             Action::Pin => drive(self.session.pin(&self.ws, &vp, id, now)),
         };
         Ok(r.ok_or(BridgeError::NotReady)??)
+    }
+
+    /// The mirror's text of `path` and where `selected` sits in it (char offsets); see `own::md_range`.
+    fn mirror_range(&self, vp: &VaultPath, selected: &str, before: &str, after: &str) -> Result<(usize, usize), BridgeError> {
+        let text = self.ws.text(vp).ok_or_else(|| BridgeError::Path(vp.to_string()))?;
+        super::own::md_range(text, selected, before, after).ok_or(BridgeError::NotFound)
+    }
+
+    /// The author highlights (`Kind::Highlight`) or notes (`Kind::Comment`) a span. `selected` is
+    /// the span's plain text, `before` and `after` the rest of its block. `body` is the author's own words.
+    pub(crate) fn annotate_user(&mut self, path: &str, kind: Kind, selected: &str, before: &str, after: &str, body: &str) -> Result<AnnotationId, BridgeError> {
+        let vp = Self::path(path)?;
+        let (start, end) = self.mirror_range(&vp, selected, before, after)?;
+        let mut new = delu_core::NewAnnotation::new(kind, delu_annot::Author::User, start, end);
+        new.body = body.to_owned();
+        Ok(drive(self.ws.add_annotation(&vp, new)).ok_or(BridgeError::NotReady)??)
+    }
+
+    /// Deletes an annotation of the author's choosing (a highlight, a note, a detached one).
+    pub(crate) fn remove(&mut self, path: &str, id: &AnnotationId) -> Result<(), BridgeError> {
+        let vp = Self::path(path)?;
+        Ok(drive(self.ws.delete_annotation(&vp, id)).ok_or(BridgeError::NotReady)??)
+    }
+
+    /// Rewrites the body of the author's own note.
+    pub(crate) fn edit(&mut self, path: &str, id: &AnnotationId, body: &str) -> Result<(), BridgeError> {
+        let vp = Self::path(path)?;
+        Ok(drive(self.ws.edit_annotation(&vp, id, body)).ok_or(BridgeError::NotReady)??)
+    }
+
+    /// Moves a (detached) annotation onto a newly selected span.
+    pub(crate) fn reattach(&mut self, path: &str, id: &AnnotationId, selected: &str, before: &str, after: &str) -> Result<(), BridgeError> {
+        let vp = Self::path(path)?;
+        let (start, end) = self.mirror_range(&vp, selected, before, after)?;
+        Ok(drive(self.ws.reattach_annotation(&vp, id, start, end)).ok_or(BridgeError::NotReady)??)
     }
 
     /// Takes a dismissal back (the 8 s undo).
@@ -270,6 +270,11 @@ impl Bridge {
         Ok(drive(self.session.reply(&self.ws, &vp, id, body, now)).ok_or(BridgeError::NotReady)??)
     }
 
+    /// Runs the session with new settings (the Second reader page changed).
+    pub(crate) fn apply_settings(&mut self, settings: ReaderSettings) {
+        self.session.set_settings(settings);
+    }
+
     /// "Fewer like this": turns `kind` off in the reader's settings.
     pub(crate) fn disable_kind(&mut self, kind: Kind) {
         let Some(k) = delu_kind(kind) else { return };
@@ -284,7 +289,7 @@ impl Bridge {
     }
 }
 
-fn delu_kind(k: Kind) -> Option<delu_ai::Kind> {
+pub(crate) fn delu_kind(k: Kind) -> Option<delu_ai::Kind> {
     Some(match k {
         Kind::Counterpoint => delu_ai::Kind::Counterpoint,
         Kind::Steelman => delu_ai::Kind::Steelman,
@@ -386,6 +391,57 @@ mod tests {
         b.reopen("Cars.md", &a.id).unwrap();
         b.act("Cars.md", &a.id, Action::Dismiss).unwrap();
         assert!(b.suggest_fewer(a.kind));
+    }
+
+    #[test]
+    fn highlights_and_notes_go_to_the_sidecar_and_never_the_text() {
+        let mut b = bridge();
+        let before = b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap().to_owned();
+        let h = b.annotate_user("Cars.md", Kind::Highlight, "nobody has ever shown otherwise", "in any town, so the matter ", "", "").unwrap();
+        let n = b.annotate_user("Cars.md", Kind::Comment, "Everyone hates parking", "", " and nobody", "Not me.").unwrap();
+        let anns = b.annotations("Cars.md");
+        assert_eq!(anns.len(), 2);
+        assert!(anns.iter().all(|a| a.author == delu_annot::Author::User));
+        assert_eq!(anns.iter().find(|a| a.id == n).unwrap().body, "Not me.");
+        // the text only gained nothing: the mirror already had its id
+        assert_eq!(b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap(), before);
+        b.edit("Cars.md", &n, "Actually yes.").unwrap();
+        b.remove("Cars.md", &h).unwrap();
+        let anns = b.annotations("Cars.md");
+        assert_eq!((anns.len(), anns[0].body.as_str()), (1, "Actually yes."));
+    }
+
+    #[test]
+    fn a_selection_with_formatting_is_refused_and_a_ai_note_cannot_be_edited() {
+        let mut b = bridge();
+        assert!(matches!(b.annotate_user("Cars.md", Kind::Highlight, "not in the note", "", "", ""), Err(BridgeError::NotFound)));
+        let run = b.check_me("Cars.md").unwrap();
+        let client = b.client();
+        let result = drive(run.call(&*client)).unwrap();
+        let made = b.finish(run, result).unwrap();
+        assert!(matches!(b.edit("Cars.md", &made.created()[0].id, "mine"), Err(BridgeError::Core(delu_core::Error::NotYours(_)))));
+    }
+
+    #[test]
+    fn a_highlight_detaches_when_its_text_goes_and_can_be_reattached() {
+        let mut b = bridge();
+        let h = b.annotate_user("Cars.md", Kind::Highlight, "nobody has ever shown otherwise", "", "", "").unwrap();
+        b.sync_note("Cars.md", &ESSAY.replace("nobody has ever shown otherwise", "it is plain")).unwrap();
+        assert_eq!(b.annotations("Cars.md")[0].state, State::Detached);
+        b.reattach("Cars.md", &h, "it is plain", "", "").unwrap();
+        let a = &b.annotations("Cars.md")[0];
+        assert_eq!((a.state, a.anchor.exact.as_str()), (State::Open, "it is plain"));
+    }
+
+    #[test]
+    fn a_highlight_follows_an_edit_before_it() {
+        let mut b = bridge();
+        b.annotate_user("Cars.md", Kind::Highlight, "nobody has ever shown otherwise", "", "", "").unwrap();
+        let start = b.annotations("Cars.md")[0].anchor.start;
+        b.sync_note("Cars.md", &ESSAY.replace("# Cars", "# Cars and more")).unwrap();
+        let a = &b.annotations("Cars.md")[0];
+        assert_eq!(a.anchor.start, start + 9);
+        assert_eq!(a.anchor.exact, "nobody has ever shown otherwise");
     }
 
     #[test]

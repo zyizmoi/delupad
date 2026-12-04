@@ -4,16 +4,14 @@
 //! shell only has to place it (a single hook in the root render).
 
 use std::cell::Cell;
-use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    AppContext, Focusable, AnyElement, App, Bounds, Context, Entity, EntityId, InteractiveElement, IntoElement, LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
+    AppContext, AnyElement, App, Bounds, Context, Entity, EntityId, InteractiveElement, IntoElement, LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
     Pixels, Point, Render, StatefulInteractiveElement, Styled, Subscription, TouchDragEvent, TouchPhase, WeakEntity, Window, canvas, div, point, px,
 };
 
 use super::selection::{self, BarItem, BarSlot};
-use super::sheet::BottomSheet;
 use super::toolbar::{self, ToolKey, ToolbarMode};
 use super::{Env, InputMode};
 use crate::app::Workspace;
@@ -21,8 +19,6 @@ use crate::delu_theme::{self as delu, Token};
 use crate::editor::keymap as k;
 use crate::editor::touch::TouchGeometry;
 use crate::editor::view::Editor;
-use crate::input::{TextField, TextFieldEvent};
-use crate::model::BlockId;
 
 /// Which selection handle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,12 +31,9 @@ enum Edge {
 pub(crate) struct TouchLayer {
     ws: WeakEntity<Workspace>,
     ed: Entity<Editor>,
-    field: Entity<TextField>,
     /// The phone bar's "more" page is open.
     more: bool,
     drag: Option<Edge>,
-    /// The ranges a note is being written on.
-    compose: Option<Vec<(BlockId, Range<usize>)>>,
     /// "Hide keyboard" was pressed: the toolbar stays away until the next tap in the text.
     dismissed: bool,
     /// The selection's ends as of the last paint: the editor's layout exists only after it paints.
@@ -56,63 +49,27 @@ pub(crate) struct MobileUi {
 
 impl TouchLayer {
     fn new(ws: WeakEntity<Workspace>, ed: Entity<Editor>, cx: &mut Context<Self>) -> Self {
-        let field = cx.new(|cx| TextField::new("Your note", cx));
-        let subs = vec![
-            cx.observe(&ed, |_, _, cx| cx.notify()),
-            cx.subscribe(&field, |t, _, ev: &TextFieldEvent, cx| match ev {
-                TextFieldEvent::Submit => t.finish_note(true, cx),
-                TextFieldEvent::Cancel => t.finish_note(false, cx),
-                _ => {}
-            }),
-        ];
-        Self { ws, ed, field, more: false, drag: None, compose: None, dismissed: false, geo: Rc::default(), _subs: subs }
+        let subs = vec![cx.observe(&ed, |_, _, cx| cx.notify())];
+        Self { ws, ed, more: false, drag: None, dismissed: false, geo: Rc::default(), _subs: subs }
     }
 
-    /// Highlight the selection (`note` false) or highlight it and open a note to write.
+    /// Highlight the selection (`note` false), or highlight it and open a margin note to write.
+    /// Both are the reader's own actions (Cmd/Ctrl+Shift+Y and K), stored in the .delu sidecar.
     pub(crate) fn highlight(&mut self, note: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let ranges = self.ed.read(cx).touch_block_ranges();
-        if ranges.is_empty() {
+        if self.ed.read(cx).touch_block_ranges().is_empty() {
             return;
         }
-        if note {
-            self.compose = Some(ranges);
-            self.field.update(cx, |f, cx| f.set_text("", cx));
-            let h = self.field.read(cx).focus_handle(cx);
-            window.focus(&h, cx);
-            window.request_virtual_keyboard();
-        } else {
-            self.add(&ranges, "", cx);
-            self.ed.update(cx, |e, cx| e.touch_collapse(cx));
-        }
+        let ws = self.ws.clone();
+        // deferred: the workspace may be updating while this runs from its own action handler
+        let h = window.window_handle();
+        cx.defer(move |cx| {
+            let _ = h.update(cx, |_, window, cx| {
+                let _ = ws.update(cx, |w, cx| if note { w.reader_margin_note(window, cx) } else { w.reader_highlight(window, cx) });
+            });
+        });
+        self.ed.update(cx, |e, cx| e.touch_collapse(cx));
         self.more = false;
         cx.notify();
-    }
-
-    fn add(&mut self, ranges: &[(BlockId, Range<usize>)], body: &str, cx: &mut Context<Self>) {
-        let r = ranges.to_vec();
-        let b = body.to_owned();
-        // deferred: the workspace may be updating while this runs from its own action handler
-        let ws = self.ws.clone();
-        cx.defer(move |cx| {
-            let _ = ws.update(cx, |w, cx| w.reader_add_user(&r, &b, cx));
-        });
-    }
-
-    /// Done (`save`) or Esc on the note being written. An empty note is discarded and the
-    /// highlight stays.
-    fn finish_note(&mut self, save: bool, cx: &mut Context<Self>) {
-        let Some(ranges) = self.compose.take() else { return };
-        let body = if save { self.field.read(cx).text.to_string() } else { String::new() };
-        self.add(&ranges, &body, cx);
-        self.ed.update(cx, |e, cx| e.touch_collapse(cx));
-        cx.notify();
-        let ed = self.ed.clone();
-        cx.defer(move |cx| {
-            let f = ed.read(cx).focus.clone();
-            if let Some(h) = cx.windows().first().copied() {
-                let _ = h.update(cx, |_, window, cx| window.focus(&f, cx));
-            }
-        });
     }
 
     fn press(&mut self, key: ToolKey, window: &mut Window, cx: &mut Context<Self>) {
@@ -137,13 +94,7 @@ impl TouchLayer {
                     let _ = ws.update(cx, |w, cx| w.reader_check_me(cx));
                 });
             }
-            ToolKey::Done => {
-                if self.compose.is_some() {
-                    self.finish_note(true, cx);
-                } else {
-                    self.hide_keyboard(window, cx);
-                }
-            }
+            ToolKey::Done => self.hide_keyboard(window, cx),
             ToolKey::HideKeyboard => self.hide_keyboard(window, cx),
         }
         cx.notify();
@@ -238,7 +189,7 @@ impl Render for TouchLayer {
         let touch = env.input.mode() == InputMode::Touch;
         let this = cx.entity();
         let vis: Bounds<Pixels> = window.fully_visible_bounds();
-        let (vw, vh) = env.size;
+        let (vw, _) = env.size;
         let mut root = div().absolute().inset_0().font_family(crate::theme::UI_FONT);
 
         // Listeners: long press, handle drags (finger and mouse). They claim only what is theirs.
@@ -348,36 +299,14 @@ impl Render for TouchLayer {
         }
 
         // The keyboard toolbar, on the bottom of what is visible, and the note being written above it.
-        let composing = self.compose.is_some();
         let editing = self.ed.read(cx).touch_caret_in_text() && self.ed.read(cx).focus.is_focused(window);
-        let show_tb = !self.dismissed && (composing || env.input.keyboard_toolbar(editing));
+        let show_tb = !self.dismissed && env.input.keyboard_toolbar(editing);
         let bottom_y = f32::from(vis.bottom());
         if show_tb {
             let t = this.clone();
-            let mode = if composing { ToolbarMode::Reduced } else { ToolbarMode::Full };
+            let mode = ToolbarMode::Full;
             let press: Rc<dyn Fn(ToolKey, &mut Window, &mut App)> = Rc::new(move |k, window, cx| { t.update(cx, |l, cx| l.press(k, window, cx)); });
             root = root.child(div().absolute().left_0().w_full().top(px(toolbar::top_for(bottom_y))).child(toolbar::toolbar(mode, &[], press)));
-        }
-        if composing {
-            let sheet_bottom = vh - bottom_y + if show_tb { toolbar::HEIGHT } else { 0. };
-            let t = this.clone();
-            root = root.child(
-                div().absolute().left_0().w_full().bottom(px(sheet_bottom)).child(
-                    BottomSheet::new().child(
-                        div().w_full().flex().flex_col().gap(px(10.)).pb(px(10.))
-                            .child(
-                                div().flex().items_center().gap(px(10.)).child(div().size(px(40.)).rounded(px(10.)).bg(delu::color(Token::Hl)))
-                                    .child(div().font_weight(gpui::FontWeight::BOLD).child("You"))
-                                    .child(div().text_color(delu::color(Token::Ink3)).font_weight(gpui::FontWeight::MEDIUM).child("on your highlight"))
-                                    .child(
-                                        div().id("note-done").ml_auto().h(px(44.)).px(px(18.)).rounded(px(12.)).bg(delu::color(Token::Ink)).text_color(delu::color(Token::Paper)).flex().items_center()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD).cursor_pointer().on_click(move |_, _, cx| { t.update(cx, |l, cx| l.finish_note(true, cx)); }).child("Done"),
-                                    ),
-                            )
-                            .child(self.field.clone()),
-                    ),
-                ),
-            );
         }
         root
     }
@@ -394,13 +323,6 @@ impl Workspace {
             self.mobile.layer = Some((id, layer));
         }
         self.mobile.layer.as_ref().map(|(_, l)| l.clone().into_any_element())
-    }
-
-    /// Cmd/Ctrl+Shift+Y (`note` false) and Cmd/Ctrl+Shift+K (`note` true).
-    pub(crate) fn mobile_highlight(&mut self, note: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((_, l)) = self.mobile.layer.clone() {
-            l.update(cx, |l, cx| l.highlight(note, window, cx));
-        }
     }
 
     /// A long press at `p` (debug API and tests).

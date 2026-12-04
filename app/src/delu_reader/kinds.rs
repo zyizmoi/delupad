@@ -72,6 +72,8 @@ pub(crate) fn style(kind: Kind) -> KindStyle {
         Kind::Contradiction => s("Contradicts an earlier note", "kind-contradiction", Underline::Double, 1.5, PLUM),
         Kind::EvidenceGap => s("Evidence gap", "circle-question", Underline::Solid, 1.5, AZURE),
         Kind::Ambiguity => s("Ambiguity", "circle-question", Underline::Solid, 1.5, AZURE),
+        Kind::Highlight => s("Highlight", "pen-line", Underline::Solid, 1.5, AMBER),
+        Kind::Comment => s("Your note", "pen-line", Underline::Solid, 2., AMBER),
         _ => s("Question", "circle-question", Underline::Solid, 1.5, AZURE),
     }
 }
