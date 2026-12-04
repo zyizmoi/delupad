@@ -20,6 +20,7 @@ use super::HoverFade;
 use super::atoms::{c, mono};
 use super::paint::{self, PathCache, View};
 use super::scene::{Camera, Frame, Params, PathMark, Scene, hit_area, hit_edge, hit_node};
+use crate::app::Workspace;
 use crate::delu_theme::Token;
 
 /// What the canvas tells the Workspace.
@@ -33,6 +34,8 @@ pub(crate) enum Out {
         area: Option<u32>,
         edge: Option<u32>,
     },
+    /// The hairball guard changed with the last frame: the status strip says "Showing area links only".
+    Guard,
 }
 
 pub(crate) type Sink = Rc<dyn Fn(Out, &mut App)>;
@@ -60,6 +63,8 @@ pub(crate) struct Input {
     pub(crate) path: Option<PathMark>,
     /// A relation being drawn in: its id and how far along (0 to 1).
     pub(crate) draw: Option<(EdgeId, f32)>,
+    /// Something moves (a path being drawn, a line drawing in): the canvas asks for frames until it is whole.
+    pub(crate) animate: bool,
 }
 
 /// Everything a frame depends on. Equal keys draw the same frame.
@@ -105,6 +110,9 @@ thread_local! {
 
 pub(crate) struct GraphCanvas {
     sink: Sink,
+    /// The Workspace the input is read from when this renders (None in tests, which set `input` themselves).
+    ws: Option<WeakEntity<Workspace>>,
+    _follow: Option<Subscription>,
     pub(crate) input: Option<Input>,
     cells: Cells,
     drag: Option<([f32; 2], Camera, bool)>,
@@ -125,6 +133,8 @@ impl GraphCanvas {
     pub(crate) fn new(sink: Sink, cells: Cells) -> Self {
         Self {
             sink,
+            ws: None,
+            _follow: None,
             input: None,
             cells,
             drag: None,
@@ -139,6 +149,13 @@ impl GraphCanvas {
             #[cfg(test)]
             uncached: false,
         }
+    }
+
+    /// Follows the Workspace: it renders again when the Workspace notifies (a filter, a pick, a zoom button, a Back
+    /// restore), and reads its input from it then. A pan or hover notifies this view alone.
+    pub(crate) fn follow(&mut self, ws: &Entity<Workspace>, cx: &mut Context<Self>) {
+        self.ws = Some(ws.downgrade());
+        self._follow = Some(cx.observe(ws, |_, _, cx| cx.notify()));
     }
 
     #[cfg(test)]
@@ -329,7 +346,12 @@ impl GraphCanvas {
         if self.epoch.as_ref() != Some(&epoch) || self.guard != frame.guard {
             self.paths.clear();
             self.epoch = Some(epoch);
-            self.guard = frame.guard;
+            if self.guard != frame.guard {
+                self.guard = frame.guard;
+                // the strip reads it; told after this paint, not during it
+                let sink = self.sink.clone();
+                cx.defer(move |cx| sink(Out::Guard, cx));
+            }
         }
         #[cfg(test)]
         if self.uncached {
@@ -353,8 +375,16 @@ impl Render for GraphCanvas {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
         COUNTS.with(|k| k.set((k.get().0 + 1, k.get().1, k.get().2)));
-        // frames only while something moves: a layout settling, a hover fading
-        if self.input.as_ref().is_some_and(|i| i.scene.settling()) || self.hover.moving() {
+        if let Some(ws) = self.ws.as_ref().and_then(WeakEntity::upgrade) {
+            self.input = ws.update(cx, |w, wcx| w.gx_input(wcx));
+        }
+        // frames only while something moves: a layout settling, a hover fading, a path or a line drawing in
+        if self
+            .input
+            .as_ref()
+            .is_some_and(|i| i.animate || i.scene.settling())
+            || self.hover.moving()
+        {
             window.request_animation_frame();
         }
         let pct = self
