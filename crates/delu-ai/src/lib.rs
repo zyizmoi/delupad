@@ -47,6 +47,7 @@ mod prompt;
 mod provider;
 mod schema;
 mod text;
+mod tiers;
 mod usage;
 
 pub use client::{
@@ -61,7 +62,11 @@ pub use gate::{
     content_hash,
 };
 pub use ids::{BlockId, ByteRange, NoteId};
-pub use jev::{JevGate, RemoteOutcome};
+pub use jev::{DecisionUsage, JevGate, RemoteOutcome};
+pub use tiers::{
+    AiTask, GO_DECISION_MODEL, GO_HEAVY_MODEL, GO_LIGHT_MODEL, ModelTier, TierModel, TierSettings,
+    thinking_headroom, wire_effort,
+};
 pub use mock::MockLlm;
 pub use postprocess::{ProcessError, ValidatedAnnotation, process_response, try_process_response};
 pub use prompt::{

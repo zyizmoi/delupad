@@ -22,7 +22,7 @@ use crate::schema::Kind;
 /// Where the decision endpoint lives on OpenCode Go.
 pub const GO_DECISION_URL: &str = "https://opencode.ai/inference/go/systemone/v1/systemone";
 /// The default decision model.
-pub const DEFAULT_MODEL: &str = "jev-1.14";
+pub const DEFAULT_MODEL: &str = crate::tiers::GO_DECISION_MODEL;
 /// How long the host should wait before failing open.
 pub const TIMEOUT_MS: u64 = 2_000;
 const MAX_STATE_CHARS: usize = 2_000;
@@ -59,6 +59,43 @@ pub enum RemoteOutcome {
     /// The call failed; the gate must let the block through. The text says why, for the usage
     /// view.
     FailedOpen(String),
+}
+
+/// What one decision call used, from the `usage` block of the reply.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DecisionUsage {
+    /// Input tokens.
+    pub input_tokens: u64,
+    /// Output tokens (the endpoint bills none to the user, but reports them).
+    pub output_tokens: u64,
+    /// The list price of the call in US dollars.
+    pub list_cost_usd: f64,
+}
+
+impl DecisionUsage {
+    /// Reads `usage` from a decision reply.
+    ///
+    /// ```
+    /// use delu_ai::DecisionUsage;
+    /// use delu_ports::HttpResponse;
+    /// let body = br#"{"answers":{},"usage":{"input_tokens":369,"output_tokens":58,"opencode":{"list_cost":0.0000155}}}"#;
+    /// let r = HttpResponse { status: 200, headers: vec![], body: body.to_vec() };
+    /// let u = DecisionUsage::from_response(&r).unwrap();
+    /// assert_eq!((u.input_tokens, u.output_tokens), (369, 58));
+    /// ```
+    pub fn from_response(resp: &HttpResponse) -> Option<Self> {
+        let v: Value = serde_json::from_slice(&resp.body).ok()?;
+        let u = v.get("usage")?;
+        Some(Self {
+            input_tokens: u.get("input_tokens").and_then(Value::as_u64)?,
+            output_tokens: u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0),
+            list_cost_usd: u
+                .get("opencode")
+                .and_then(|o| o.get("list_cost"))
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0),
+        })
+    }
 }
 
 /// Thresholds and options for the decision-model gate.
@@ -183,12 +220,26 @@ impl JevGate {
         text: &str,
         title: &str,
     ) -> RemoteOutcome {
+        self.assess_measured(http, key, text, title).await.0
+    }
+
+    /// Like [`JevGate::assess`], and also returns what the call used when the reply says.
+    pub async fn assess_measured<H: HttpClient>(
+        &self,
+        http: &H,
+        key: &SecretValue,
+        text: &str,
+        title: &str,
+    ) -> (RemoteOutcome, Option<DecisionUsage>) {
         match http.send(self.build_request(text, title, key)).await {
-            Ok(resp) => match Self::parse_response(&resp) {
-                Ok(s) => RemoteOutcome::Signals(s),
-                Err(e) => RemoteOutcome::FailedOpen(e),
-            },
-            Err(e) => RemoteOutcome::FailedOpen(e.to_string()),
+            Ok(resp) => {
+                let usage = DecisionUsage::from_response(&resp);
+                match Self::parse_response(&resp) {
+                    Ok(s) => (RemoteOutcome::Signals(s), usage),
+                    Err(e) => (RemoteOutcome::FailedOpen(e), usage),
+                }
+            }
+            Err(e) => (RemoteOutcome::FailedOpen(e.to_string()), None),
         }
     }
 }
@@ -202,9 +253,13 @@ fn clamp(p: f64) -> f32 {
     }
 }
 
-/// The probability of "yes" in one `noul` answer: `probability`, `probabilities.yes`, or a
+/// The probability of "yes" in one `noul` answer: `noul` (what the live endpoint sends), `probability`, `probabilities.yes`, or a
 /// `choice` of yes/no weighted by `confidence`.
 fn yes_probability(a: &Value) -> Option<f32> {
+    // The live endpoint answers `{"type":"noul","noul":0.93}` (checked 4 Dec 2026).
+    if let Some(p) = a.get("noul").and_then(Value::as_f64) {
+        return Some(clamp(p));
+    }
     if let Some(p) = a.get("probability").and_then(Value::as_f64) {
         return Some(clamp(p));
     }
@@ -342,6 +397,25 @@ mod tests {
             muted_kinds: &[],
             remote: s,
         }
+    }
+
+    #[test]
+    fn the_live_noul_shape_is_read() {
+        let live = json!({
+            "model": "jev-1.14",
+            "answers": {
+                "has_argumentative_claim": { "type": "noul", "noul": 0.93 },
+                "tier": { "type": "choice", "choice": "cheap", "confidence": 0.58,
+                          "probabilities": { "skip": 0.19, "cheap": 0.72, "strong": 0.09 } }
+            },
+            "usage": { "input_tokens": 369, "output_tokens": 58, "cost": 0,
+                       "opencode": { "list_cost": 0.0000155 } }
+        });
+        let s = JevGate::parse_response(&ok(&live)).unwrap();
+        assert!((s.claim - 0.93).abs() < 1e-6);
+        assert!((s.strong - 0.09).abs() < 1e-6);
+        let u = DecisionUsage::from_response(&ok(&live)).unwrap();
+        assert_eq!(u.input_tokens, 369);
     }
 
     #[test]

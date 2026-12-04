@@ -64,6 +64,10 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
     let open = Closure::<dyn Fn(JsValue) -> bool>::new(|title: JsValue| with_ws(|w, cx| w.reader_debug_open(&title.as_string().unwrap_or_default(), cx)).unwrap_or(false));
     set("open", open.as_ref().clone());
     open.forget();
+    // usageLog(): one JSON row per model call (task, model, ms, tokens, cost), for the live-AI measurements.
+    let log = Closure::<dyn Fn() -> String>::new(super::decide::log_json);
+    set("usageLog", log.as_ref().clone());
+    log.forget();
     // delu_mobile: `mobile()` JSON, `longPress(x, y)`, `highlight(note)`
     let mobile = Closure::<dyn Fn() -> String>::new(|| {
         let env = HANDLE.with(|h| h.borrow().clone()).map(|(_, cx)| cx.update(|a| crate::delu_mobile::env(a)));
