@@ -131,18 +131,20 @@ const DEEPSEEK_URL: &str = "https://api.deepseek.com/v1";
 ///
 /// let secrets = Arc::new(MemorySecretStore::new());
 /// let ok = ProviderConfig::new(ProviderKind::OpenRouter, "anthropic/claude-haiku-5-5");
-/// assert!(delu_llm::client_for(&ok, secrets.clone()).is_ok());
+/// assert!(delu_llm::client_for(&ok, secrets.clone(), "delu-pad/0.1.0").is_ok());
 /// let no_model = ProviderConfig::new(ProviderKind::OpenRouter, "");
-/// assert!(matches!(delu_llm::client_for(&no_model, secrets), Err(ConfigError::NoModel)));
+/// assert!(matches!(delu_llm::client_for(&no_model, secrets, "delu-pad/0.1.0"), Err(ConfigError::NoModel)));
 /// ```
 pub fn client_for(
     config: &ProviderConfig,
     secrets: SharedSecrets,
+    user_agent: &str,
 ) -> Result<BoxedClient, ConfigError> {
     config.validate(cfg!(target_family = "wasm"))?;
     Ok(Box::new(Configured {
         config: config.clone(),
         creds: Creds::Store(secrets),
+        user_agent: user_agent.to_owned(),
     }))
 }
 
@@ -155,11 +157,13 @@ pub fn client_for(
 pub fn client_with_bearer(
     config: &ProviderConfig,
     source: SharedBearer,
+    user_agent: &str,
 ) -> Result<BoxedClient, ConfigError> {
     config.validate(cfg!(target_family = "wasm"))?;
     Ok(Box::new(Configured {
         config: config.clone(),
         creds: Creds::Bearer(source),
+        user_agent: user_agent.to_owned(),
     }))
 }
 
@@ -172,16 +176,16 @@ enum Creds {
 struct Configured {
     config: ProviderConfig,
     creds: Creds,
+    /// What the app calls itself, e.g. `delu-pad/0.1.0`; sent where a provider's terms ask for one.
+    user_agent: String,
 }
 
-/// Headers every call to `provider` carries.
-fn default_headers(provider: &ProviderKind) -> Vec<(String, String)> {
+/// Headers every call to `provider` carries. `user_agent` is the caller's, so this crate needs no
+/// idea of the app's version.
+fn default_headers(provider: &ProviderKind, user_agent: &str) -> Vec<(String, String)> {
     match provider {
         // OpenCode's terms ask for a client-specific user agent.
-        ProviderKind::OpenCodeGo => vec![(
-            "user-agent".to_owned(),
-            format!("delu-pad/{}", env!("CARGO_PKG_VERSION")),
-        )],
+        ProviderKind::OpenCodeGo => vec![("user-agent".to_owned(), user_agent.to_owned())],
         _ => Vec::new(),
     }
 }
@@ -235,7 +239,7 @@ impl Configured {
             }
         };
         auth.base_url.clone_from(&self.config.base_url);
-        auth.extra_headers = default_headers(provider);
+        auth.extra_headers = default_headers(provider, &self.user_agent);
         Ok(auth)
     }
 }
@@ -255,6 +259,7 @@ impl LlmClient for Configured {
             let this = Self {
                 config: self.config.clone(),
                 creds: self.creds.clone(),
+                user_agent: self.user_agent.clone(),
             };
             crate::offload(async move {
                 let auth = this.auth().await?;
@@ -300,7 +305,12 @@ mod tests {
     #[test]
     fn a_missing_secret_is_an_auth_error_and_nothing_is_sent() {
         let secrets = Arc::new(MemorySecretStore::new());
-        let c = client_for(&ProviderConfig::new(ProviderKind::Anthropic, "m"), secrets).unwrap();
+        let c = client_for(
+            &ProviderConfig::new(ProviderKind::Anthropic, "m"),
+            secrets,
+            "ua/1",
+        )
+        .unwrap();
         let req = CompletionRequest::new(
             ProviderConfig::new(ProviderKind::Anthropic, "m").model_ref(),
             "s",
@@ -312,7 +322,12 @@ mod tests {
     #[test]
     fn a_request_for_another_provider_is_refused() {
         let secrets = Arc::new(MemorySecretStore::new());
-        let c = client_for(&ProviderConfig::new(ProviderKind::Anthropic, "m"), secrets).unwrap();
+        let c = client_for(
+            &ProviderConfig::new(ProviderKind::Anthropic, "m"),
+            secrets,
+            "ua/1",
+        )
+        .unwrap();
         let other = ProviderConfig::new(ProviderKind::OpenAi, "m").model_ref();
         let req = CompletionRequest::new(other, "s", vec![]);
         assert!(matches!(
@@ -326,17 +341,29 @@ mod tests {
         let secrets = Arc::new(MemorySecretStore::new());
         let mut go = ProviderConfig::new(ProviderKind::OpenCodeGo, "kimi-k3");
         assert!(matches!(
-            client_for(&go, secrets.clone()),
+            client_for(&go, secrets.clone(), "ua/1"),
             Err(ConfigError::OptInRequired(_))
         ));
         go.accepted_warning = true;
-        assert!(client_for(&go, secrets.clone()).is_ok());
+        assert!(client_for(&go, secrets.clone(), "ua/1").is_ok());
         let mut bad = ProviderConfig::new(ProviderKind::Ollama, "llama3");
         bad.base_url = Some("ftp://x".into());
         assert_eq!(
-            client_for(&bad, secrets).err(),
+            client_for(&bad, secrets, "ua/1").err(),
             Some(ConfigError::BadEndpoint)
         );
+    }
+
+    #[test]
+    fn only_opencode_go_gets_the_callers_user_agent() {
+        let ua = "delu-pad/0.1.0-nightly.20261204";
+        assert_eq!(
+            default_headers(&ProviderKind::OpenCodeGo, ua),
+            [("user-agent".to_owned(), ua.to_owned())]
+        );
+        for other in [ProviderKind::Anthropic, ProviderKind::OpenRouter] {
+            assert_eq!(default_headers(&other, ua).len(), 0, "{other}");
+        }
     }
 
     #[test]

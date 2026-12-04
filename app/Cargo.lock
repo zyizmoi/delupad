@@ -2051,7 +2051,7 @@ dependencies = [
 
 [[package]]
 name = "fdl_core"
-version = "0.2.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5493,7 +5493,7 @@ dependencies = [
 
 [[package]]
 name = "quiet_cli"
-version = "0.2.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "fdl_core",
@@ -5505,7 +5505,7 @@ dependencies = [
 
 [[package]]
 name = "quiet_md"
-version = "0.2.1"
+version = "0.1.0"
 dependencies = [
  "android_logger",
  "anyhow",
@@ -5540,13 +5540,16 @@ dependencies = [
  "gpui_wgpu",
  "html5ever",
  "image",
+ "jni 0.22.4",
  "jpeg-decoder",
  "js-sys",
  "katex-rs",
+ "libgit2-sys",
  "log",
  "markup5ever_rcdom",
  "miniz_oxide 0.9.1",
  "objc",
+ "openssl-sys",
  "pele-rs",
  "png 0.18.1",
  "quick-xml 0.37.5",
