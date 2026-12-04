@@ -2791,6 +2791,7 @@ fn a_folder_crumb_opens_the_folders_page(cx: &mut TestAppContext) {
             }
         })
     });
+}
 
 /// The library switcher at the top of the sidebar opens the library menu, on a desktop window and a tablet.
 #[gpui::test]
