@@ -31,7 +31,7 @@ You need Rust 1.100.1. `rust-toolchain.toml` pins it, and rustup installs it on 
 
 ```sh
 cargo test --workspace
-cargo fmt --all -- --check
+cargo xtask fmt --check
 cargo clippy --workspace --all-targets -- -D warnings -W clippy::pedantic
 ```
 

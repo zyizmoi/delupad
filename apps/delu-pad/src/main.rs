@@ -115,6 +115,7 @@ mod selftest {
 mod android;
 mod bundle;
 mod delu;
+mod delu_face;
 mod delu_fonts;
 mod delu_graph;
 mod delu_mobile;
@@ -351,6 +352,7 @@ pub(crate) fn init_app(cx: &mut App) {
     app::bind_keys(cx);
     regions::bind_keys(cx);
     settings::load();
+    design::motion::set_os_reduced(design::motion::os_reduced());
     settings::apply_appearance(&settings::prefs().appearance);
     settings::sync_dark(cx);
     themes::load(&settings::prefs().theme_id(), false, || {

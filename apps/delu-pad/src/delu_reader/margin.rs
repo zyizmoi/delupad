@@ -11,7 +11,12 @@ use gpui::*;
 use super::bridge::Action;
 use super::kinds;
 use super::layout::{Want, stack};
-use super::state::{COLUMN_GAP, Card, MARGIN_W, ago};
+use super::state::{COLUMN_GAP, Card, ago};
+
+/// The margin column's width this frame (340 on the desktop, 280 to 340 when the window is narrower).
+fn margin_w() -> f32 {
+    crate::delu_mobile::metrics::margin_w()
+}
 use crate::app::Workspace;
 use crate::delu_theme::{self as delu, Token};
 use crate::design::{Button, ButtonSize, color, icon};
@@ -31,6 +36,10 @@ const OVER_R: f32 = 28.;
 const NOTE_LH: f32 = 19.17;
 /// Height of the kind row; its middle sits on the middle of the underlined line.
 const HEAD: f32 = 20.;
+/// A note this young (ms) is arriving: it gets its entrance. Older notes, such as every note of a
+/// file that was just opened, are simply there.
+const FRESH_MS: i64 = 2_000;
+
 /// What the open card adds above its first row: border 1 and padding 12.
 const LIFT: f32 = 11.5;
 /// Left of the card column when the margin is a panel over a narrow window.
@@ -276,6 +285,22 @@ impl Render for MarginView {
                     )
                     .into_any_element()
                 };
+                // design/motion.md, "Margin cards": an opening card rises 4 px into place (its words were on
+                // screen, so they start half seen); a note that just arrived comes 4 px out of the margin's
+                // edge, a beat after its underline starts. Neighbours never animate.
+                let body = if open && !dismissed && !c.is_own() {
+                    crate::design::motion::arrive(format!("mn-open-{}", c.id), body)
+                        .from(0., crate::design::motion::SHIFT_S)
+                        .seen(0.5)
+                        .into_any_element()
+                } else if !c.is_own() && !dismissed && (0..FRESH_MS).contains(&(now - c.at)) {
+                    crate::design::motion::arrive(format!("mn-new-{}", c.id), body)
+                        .from(crate::design::motion::SHIFT_S, 0.)
+                        .after(std::time::Duration::from_millis(80))
+                        .into_any_element()
+                } else {
+                    body
+                };
                 div()
                     .absolute()
                     .top(px(top))
@@ -284,7 +309,7 @@ impl Render for MarginView {
                     } else {
                         base
                     }))
-                    .w(px(MARGIN_W + if open { OVER_L + OVER_R } else { 0. }))
+                    .w(px(margin_w() + if open { OVER_L + OVER_R } else { 0. }))
                     .child(
                         div()
                             .relative()
@@ -659,7 +684,7 @@ fn card(
         }
         return base
             .ml(px(INSET))
-            .w(px(MARGIN_W - 2. * INSET))
+            .w(px(margin_w() - 2. * INSET))
             .py(px(2.))
             .opacity(if lit { 1. } else { 0.9 })
             .child(col);
@@ -752,7 +777,7 @@ fn card(
             .pt(px(6.))
             .ml(px(-28.))
             .pl(px(28.))
-            .w(px(MARGIN_W + OVER_R - 14.))
+            .w(px(margin_w() + OVER_R - 14.))
             .child(
                 Button::primary("note-accept")
                     .sized(ButtonSize::Xs)
@@ -794,7 +819,7 @@ fn card(
     base.py(px(12.))
         .pl(px(12.))
         .pr(px(14.))
-        .w(px(MARGIN_W + OVER_L + OVER_R))
+        .w(px(margin_w() + OVER_L + OVER_R))
         .rounded(px(10.))
         .bg(ink(Token::Raised))
         .border_1()
@@ -952,7 +977,7 @@ fn own_card(
         base.py(px(12.))
             .pl(px(14.))
             .pr(px(10.))
-            .w(px(MARGIN_W))
+            .w(px(margin_w()))
             .rounded(px(10.))
             .bg(ink(Token::Raised))
             .border_1()
@@ -960,7 +985,7 @@ fn own_card(
             .shadow(crate::design::shadow::note())
             .child(col)
     } else {
-        base.w(px(MARGIN_W)).child(col)
+        base.w(px(margin_w())).child(col)
     }
 }
 
@@ -1003,7 +1028,7 @@ fn detached_section(
         .absolute()
         .bottom(px(14.))
         .left(px(base))
-        .w(px(MARGIN_W))
+        .w(px(margin_w()))
         .p(px(10.))
         .rounded(px(10.))
         .bg(ink(Token::Well))
@@ -1138,7 +1163,7 @@ fn dismissed_strip(c: &Card, cx: &mut Context<MarginView>) -> impl IntoElement {
     let id = c.id.clone();
     div()
         .ml(px(INSET))
-        .w(px(MARGIN_W - 2. * INSET))
+        .w(px(margin_w() - 2. * INSET))
         .opacity(0.55)
         .flex()
         .items_center()
@@ -1171,7 +1196,7 @@ fn fewer_prompt(
         .absolute()
         .top(px(0.))
         .left(px(base + INSET))
-        .w(px(MARGIN_W - 2. * INSET))
+        .w(px(margin_w() - 2. * INSET))
         .p(px(10.))
         .rounded(px(10.))
         .bg(ink(Token::Well))

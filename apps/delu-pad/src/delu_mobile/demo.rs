@@ -161,6 +161,7 @@ fn bottom_bar_stills() -> AnyElement {
             ],
             None,
             34.,
+            390.,
             n(),
         ))
         .child(phone_bottom_bar(
@@ -168,6 +169,7 @@ fn bottom_bar_stills() -> AnyElement {
             &[Kind::Counterpoint, Kind::Assumption],
             Some(6),
             34.,
+            390.,
             n(),
         ))
         .into_any_element()

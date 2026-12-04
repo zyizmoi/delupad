@@ -203,6 +203,12 @@ impl RenderOnce for Dialog {
                     })
                 })
         });
-        super::base::Raised(d.into_any_element())
+        // it fades in and rises 8 px into place, once (design/motion.md)
+        super::base::Raised(
+            super::motion::arrive("dialog-arrive", d)
+                .from(0., super::motion::SHIFT_M)
+                .over(super::motion::SHORT)
+                .into_any_element(),
+        )
     }
 }

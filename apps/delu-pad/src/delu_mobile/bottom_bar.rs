@@ -27,6 +27,29 @@ pub(crate) fn pill_text(count: usize, reading: Option<usize>) -> String {
     }
 }
 
+/// Width of the Check me pill (18 px padding twice and "Check me" at 15 px semibold).
+const CHECK_W: f32 = 106.;
+/// What the notes pill spends on its own: padding, the glasses glyph and two gaps.
+const PILL_FIXED: f32 = 14. + 18. + 8. + 10. + 8.;
+/// One kind tile and the gap after it.
+const TILE_PITCH: f32 = 25.;
+/// The design's 390 px frame lets the last tile touch the pill's edge; this much overhang is kept.
+const TILE_SLACK: f32 = 15.;
+/// Under this width (a 320 px phone) the pill keeps only its label.
+const NO_TILES_BELOW: f32 = 340.;
+
+/// How many kind tiles the pill can show in a bar `width` px wide: the pill takes what the search
+/// button and Check me leave, and its label comes first. Never more than `tiles`.
+pub(crate) fn visible_tiles(width: f32, label_chars: usize, tiles: usize) -> usize {
+    if width < NO_TILES_BELOW {
+        return 0;
+    }
+    let pill = width - 2. * 14. - 2. * 8. - CONTROL - CHECK_W;
+    let room = pill - PILL_FIXED - label_chars as f32 * 7.;
+    let fit = ((room + TILE_SLACK) / TILE_PITCH).floor().max(0.) as usize;
+    fit.min(tiles)
+}
+
 /// The bar's callbacks.
 pub(crate) struct BottomBarActions {
     /// Search button.
@@ -43,10 +66,13 @@ pub(crate) fn phone_bottom_bar(
     glyphs: &[Kind],
     reading: Option<usize>,
     safe_bottom: f32,
+    width: f32,
     a: BottomBarActions,
 ) -> impl IntoElement + use<> {
     let (s, n, c) = (a.search, a.notes, a.check);
-    let tiles = glyphs.iter().map(|k| {
+    let label = pill_text(count, reading);
+    let shown = visible_tiles(width, label.chars().count(), glyphs.len());
+    let tiles = glyphs.iter().take(shown).map(|k| {
         let st = kinds::style(*k);
         let h = st.hue();
         div()
@@ -92,6 +118,7 @@ pub(crate) fn phone_bottom_bar(
                 .id("bb-notes")
                 .flex_1()
                 .min_w_0()
+                .overflow_hidden()
                 .h(px(CONTROL))
                 .rounded_full()
                 .bg(delu::color(Token::Paper3))
@@ -107,7 +134,14 @@ pub(crate) fn phone_bottom_bar(
                 .cursor_pointer()
                 .on_click(move |_, w, cx| n(w, cx))
                 .child(crate::design::icon("glasses", 18., delu::color(Token::Ink)))
-                .child(pill_text(count, reading))
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(label),
+                )
                 .child(div().flex().gap(px(3.)).ml_auto().children(tiles)),
         )
         .child(
@@ -141,5 +175,30 @@ mod tests {
         assert_eq!(pill_text(1, None), "1 note");
         assert_eq!(pill_text(0, None), "No notes");
         assert_eq!(pill_text(4, Some(6)), "reading \u{b6}6");
+    }
+
+    #[test]
+    fn tiles_fit_the_pill_from_320_up() {
+        // the design frame at 390 shows four tiles
+        assert_eq!(visible_tiles(390., 7, 4), 4);
+        assert_eq!(visible_tiles(320., 7, 4), 0);
+        for w in (320..=1200).step_by(5) {
+            let w = w as f32;
+            for chars in [7, 8, 12] {
+                let n = visible_tiles(w, chars, 5);
+                assert!(n <= 5);
+                let pill = w - 28. - 16. - CONTROL - CHECK_W;
+                assert!(pill > 0., "{w}");
+                // what is drawn never pushes the pill's content past its edge by more than the slack
+                if n > 0 {
+                    assert!(
+                        PILL_FIXED + chars as f32 * 7. + n as f32 * TILE_PITCH - pill
+                            <= TILE_SLACK + 1.,
+                        "{w} {chars} {n}"
+                    );
+                }
+            }
+        }
+        assert!(visible_tiles(360., 7, 4) <= visible_tiles(390., 7, 4));
     }
 }

@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delu Pad — motion prototype</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Motion prototype for design/motion.md. Same tokens and board style as mockup.html.
+ * Every animation here is a one-shot Web Animation or a requestAnimationFrame run that ends by itself:
+ * nothing loops, and at rest the page requests no frames. */
+:root,[data-theme="light"]{
+  --board:oklch(93.2% 0.012 85);
+  --paper:oklch(97.5% 0.008 85);
+  --paper-2:oklch(95% 0.010 85);
+  --paper-3:oklch(91.6% 0.013 85);
+  --well:oklch(95% 0.010 85);
+  --raised:oklch(99% 0.005 85);
+  --rule:oklch(89% 0.012 85);
+  --rule-2:oklch(80% 0.014 85);
+  --rule-3:oklch(62.5% 0.014 82);
+  --ink:oklch(21% 0.012 70);
+  --ink-2:oklch(37% 0.012 70);
+  --ink-3:oklch(49.5% 0.012 75);
+  --ink-4:oklch(68% 0.012 80);
+  --hl:oklch(91% 0.17 108);
+  --hl-edge:oklch(80% 0.17 108);
+  --hl-mark:oklch(92.5% 0.14 106);
+  --hl-ink:oklch(27% 0.05 108);
+  --caret:oklch(21% 0.012 70);
+  --focus:oklch(21% 0.012 70);
+  --scrim:oklch(21% 0.012 70 / 0.28);
+  --shadow-pop:0 16px 40px -16px oklch(21% 0.02 70 / 0.34);
+  --shadow-note:0 1px 2px oklch(21% 0.02 70 / 0.07);
+  --bezel:oklch(24% 0.012 70);
+  --prose-w:400;
+  --k-counter:oklch(56% 0.14 240);  --k-counter-tint:oklch(94.5% 0.028 240); --k-counter-ink:oklch(38% 0.11 240);
+  --k-steel:oklch(56% 0.13 158);    --k-steel-tint:oklch(94.5% 0.034 158);   --k-steel-ink:oklch(36% 0.09 158);
+  --k-fallacy:oklch(60% 0.19 30);   --k-fallacy-tint:oklch(94.5% 0.028 30);  --k-fallacy-ink:oklch(42% 0.15 30);
+  --k-assume:oklch(66% 0.15 62);    --k-assume-tint:oklch(94.5% 0.04 72);    --k-assume-ink:oklch(41% 0.10 58);
+  --k-contra:oklch(54% 0.18 330);   --k-contra-tint:oklch(94.5% 0.03 330);   --k-contra-ink:oklch(39% 0.14 330);
+}
+[data-theme="dark"]{
+  --board:oklch(12% 0.008 80);
+  --paper:oklch(18.5% 0.008 80);
+  --paper-2:oklch(15.5% 0.008 80);
+  --paper-3:oklch(24% 0.010 80);
+  --well:oklch(22.5% 0.010 80);
+  --raised:oklch(22.5% 0.010 80);
+  --rule:oklch(26.5% 0.010 80);
+  --rule-2:oklch(36% 0.012 80);
+  --rule-3:oklch(52% 0.012 80);
+  --ink:oklch(93% 0.008 85);
+  --ink-2:oklch(80% 0.008 85);
+  --ink-3:oklch(66% 0.010 85);
+  --ink-4:oklch(48% 0.010 85);
+  --hl:oklch(88% 0.16 108);
+  --hl-edge:oklch(88% 0.16 108);
+  --hl-mark:oklch(44% 0.095 108);
+  --hl-ink:oklch(24% 0.05 108);
+  --caret:oklch(88% 0.16 108);
+  --focus:oklch(88% 0.16 108);
+  --scrim:oklch(8% 0.008 80 / 0.5);
+  --shadow-pop:0 16px 40px -16px oklch(5% 0.01 80 / 0.7);
+  --shadow-note:0 1px 2px oklch(5% 0.01 80 / 0.4);
+  --bezel:oklch(30% 0.010 80);
+  --prose-w:370;
+  --k-counter:oklch(74% 0.12 240);  --k-counter-tint:oklch(27% 0.045 240); --k-counter-ink:oklch(85% 0.08 240);
+  --k-steel:oklch(74% 0.12 158);    --k-steel-tint:oklch(27% 0.04 158);    --k-steel-ink:oklch(85% 0.09 158);
+  --k-fallacy:oklch(72% 0.16 30);   --k-fallacy-tint:oklch(27% 0.05 30);   --k-fallacy-ink:oklch(85% 0.08 30);
+  --k-assume:oklch(78% 0.13 68);    --k-assume-tint:oklch(28% 0.045 68);   --k-assume-ink:oklch(87% 0.09 72);
+  --k-contra:oklch(73% 0.15 330);   --k-contra-tint:oklch(27% 0.055 330);  --k-contra-ink:oklch(86% 0.08 330);
+}
+:root{
+  --font-ui:"Bricolage Grotesque","Avenir Next","Segoe UI Variable",ui-sans-serif,sans-serif;
+  --font-prose:"Newsreader","Iowan Old Style","Charter",Georgia,serif;
+  --font-mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  --t-micro:11px; --t-ui:13px; --t-note:13.5px; --t-prose:20px; --t-h2:24px; --t-title:38px;
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px; --s7:48px; --s8:72px;
+  --r-xs:4px; --r-sm:6px; --r-md:10px; --r-lg:14px; --r-pill:999px;
+  --ease-out:cubic-bezier(0.16,1,0.3,1); --ease-in:cubic-bezier(0.7,0,0.84,0);
+  --dur-micro:90ms; --dur-short:160ms;
+  --z-pop:100; --z-modal:400;
+}
+
+:root{
+  --dur-exit:120ms; --dur-medium:240ms; --dur-long:400ms; --dur-beat:560ms; --dur-peek:1100ms;
+  --ease-move:cubic-bezier(0.65,0,0.35,1);
+  --nudge:1px; --shift-s:4px; --shift-m:8px; --shift-l:16px; --hop:3px;
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{overflow-x:clip}
+body{margin:0;background:var(--board);color:var(--ink);font-family:var(--font-ui);font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+p,h1,h2,h3,figure,ul{margin:0;padding:0}
+ul{list-style:none}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+
+.board{max-width:1240px;margin:0 auto;padding:var(--s7) var(--s6) var(--s8)}
+.board-head{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:var(--s7);align-items:end;padding-bottom:var(--s6);border-bottom:1px solid var(--rule-2)}
+.wordmark{font-weight:800;font-size:64px;line-height:1;letter-spacing:-0.045em}
+.wordmark mark{background:var(--hl);color:var(--hl-ink);padding:0 .12em;border-radius:var(--r-sm)}
+.lede{font-family:var(--font-prose);font-size:21px;line-height:1.45;color:var(--ink-2);max-width:46ch;margin-top:var(--s4)}
+.tools{display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap}
+.tools label{display:inline-flex;gap:6px;align-items:center;font-size:13px;color:var(--ink-2);margin-right:var(--s3)}
+.shot{margin-top:var(--s8)}
+.shot figcaption{display:grid;grid-template-columns:minmax(0,22ch) minmax(0,62ch);gap:var(--s6);align-items:baseline;margin-bottom:var(--s5)}
+.shot h2{font-size:26px;font-weight:700;letter-spacing:-0.02em;line-height:1.15}
+.shot figcaption p{color:var(--ink-2);font-size:15px}
+.row{display:flex;gap:var(--s5);flex-wrap:wrap;align-items:flex-start}
+.ctl{display:flex;gap:var(--s2);flex-wrap:wrap;margin-bottom:var(--s3);align-items:center}
+.say{font:400 11.5px/1.4 var(--font-mono);color:var(--ink-3);min-height:16px}
+@media (max-width:900px){.board{padding:var(--s5) var(--s4) var(--s7)}.board-head,.shot figcaption{grid-template-columns:minmax(0,1fr);gap:var(--s4)}.wordmark{font-size:44px}}
+
+.kbd{font:500 10.5px/1 var(--font-mono);padding:3px 5px;border:1px solid var(--rule-2);border-radius:var(--r-xs);color:var(--ink-3);background:var(--paper);white-space:nowrap}
+.btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:var(--r-sm);border:1px solid var(--rule-2);background:var(--raised);color:var(--ink);font-weight:600;font-size:12.5px;white-space:nowrap;transition:background-color var(--dur-micro) var(--ease-out),transform var(--dur-micro) var(--ease-out)}
+.btn:hover{background:var(--paper-3)}
+.btn:active{transform:translateY(var(--nudge))}
+.btn--primary{background:var(--ink);border-color:var(--ink);color:var(--paper)}
+.btn--primary:hover{background:var(--ink-2)}
+.btn--hl{background:var(--hl);border-color:var(--hl-edge);color:var(--hl-ink);font-weight:650}
+.btn--hl:hover{background:var(--hl-edge)}
+.btn--hl .kbd{background:transparent;border-color:var(--hl-ink);color:var(--hl-ink)}
+.btn--ghost{background:transparent;border-color:transparent;color:var(--ink-2);font-weight:500}
+.btn--icon{width:28px;padding:0;justify-content:center}
+.kg{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:var(--r-sm);background:var(--k-tint);color:var(--k-ink);flex:none;font:650 12px/1 var(--font-ui)}
+.k-counter{--k:var(--k-counter);--k-tint:var(--k-counter-tint);--k-ink:var(--k-counter-ink)}
+.k-fallacy{--k:var(--k-fallacy);--k-tint:var(--k-fallacy-tint);--k-ink:var(--k-fallacy-ink)}
+.k-assume{--k:var(--k-assume);--k-tint:var(--k-assume-tint);--k-ink:var(--k-assume-ink)}
+
+/* ---------- tokens ---------- */
+.tokens{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:var(--s3)}
+.tok{background:var(--paper);border:1px solid var(--rule);border-radius:var(--r-md);padding:12px 14px;cursor:pointer;text-align:left}
+.tok b{display:block;font:500 12px/1.3 var(--font-mono)}
+.tok small{display:block;color:var(--ink-3);font-size:12px;margin-top:2px}
+.tok .lane{height:14px;margin-top:10px;border-radius:7px;background:var(--paper-3);position:relative}
+.tok .dot{position:absolute;top:2px;left:2px;width:10px;height:10px;border-radius:50%;background:var(--ink)}
+
+/* ---------- Delu ---------- */
+.delu{display:inline-block;flex:none;line-height:0}
+.delu svg{display:block;overflow:visible}
+.delu .pad{fill:var(--hl)} .delu .ear{fill:var(--hl-edge);transform-box:view-box;transform-origin:164px 92px}
+.delu .eyes{fill:var(--hl-ink);transform-box:view-box;transform-origin:128px 150px}
+.delu .open{opacity:0}
+.delu.nap .shut{transform:translateY(12px) scaleY(.5)}
+.delu{position:relative}
+.delu .zz{position:absolute;right:-8%;top:-6%;font:500 1px/1 var(--font-mono);color:var(--ink-3);opacity:0;pointer-events:none}
+.delu-stage{display:flex;gap:var(--s7);align-items:center;background:var(--paper);border:1px solid var(--rule);border-radius:var(--r-lg);padding:var(--s6) var(--s7);flex-wrap:wrap}
+.vault{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:var(--r-sm);font-weight:650;font-size:14px}
+.as-shown{display:grid;gap:6px}
+.as-shown small{font:400 11px/1 var(--font-mono);color:var(--ink-3)}
+
+/* ---------- app frame ---------- */
+.app{width:1040px;height:600px;background:var(--paper);border:1px solid var(--rule-2);border-radius:var(--r-lg);display:grid;grid-template-columns:auto minmax(0,1fr);overflow:hidden;position:relative;box-shadow:var(--shadow-pop)}
+.side{width:208px;background:var(--paper-2);border-right:1px solid var(--rule);padding:10px 8px;display:flex;flex-direction:column;gap:1px;font-size:13px;color:var(--ink-2)}
+.side .r{height:28px;display:flex;align-items:center;gap:8px;padding:0 8px;border-radius:var(--r-sm);transition:background-color var(--dur-micro) var(--ease-out)}
+.side .r:hover{background:color-mix(in oklch,var(--paper-3) 60%,transparent)}
+.side .r.on{background:var(--paper-3);color:var(--ink);font-weight:650}
+.side .lab{font-size:12px;font-weight:600;color:var(--ink-3);padding:14px 8px 6px}
+.main{display:grid;grid-template-rows:44px minmax(0,1fr) 28px;min-width:0}
+.top{display:flex;align-items:center;gap:10px;padding:0 14px 0 20px;border-bottom:1px solid var(--rule);font-size:13px}
+.top .crumb{font-weight:600}
+.top .status{margin-left:auto;font-size:12.5px;color:var(--ink-3)}
+.top .status b{color:var(--ink-2);font-weight:600}
+.statusbar{border-top:1px solid var(--rule);display:flex;align-items:center;gap:16px;padding:0 14px 0 20px;font:400 11px/1 var(--font-mono);color:var(--ink-3)}
+.statusbar .dot{width:6px;height:6px;border-radius:50%;background:var(--ink-4);display:inline-block;margin-right:6px}
+.body{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:28px;padding:28px 28px 0 44px;overflow:hidden}
+.page h1{font-size:30px;font-weight:750;letter-spacing:-0.03em;line-height:1.08;margin-bottom:14px}
+.page p{font-family:var(--font-prose);font-size:17.5px;line-height:1.55;font-weight:var(--prose-w);margin-bottom:14px}
+.an{position:relative;white-space:nowrap;border-radius:3px;transition:background-color var(--dur-micro) var(--ease-out)}
+.an.lit{background:color-mix(in oklch,var(--k) 16%,transparent)}
+.an .ul{position:absolute;left:0;right:0;bottom:-3px;height:5px;pointer-events:none;opacity:0}
+.an.has .ul{opacity:1}
+.k-counter .ul{border-bottom:2px solid var(--k)}
+.k-assume .ul{border-bottom:2px dashed var(--k)}
+.k-fallacy .ul{height:6px;bottom:-4px;background:no-repeat left/auto 100%;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='6'%3E%3Cpath d='M0 3 Q2 0 4 3 T8 3' fill='none' stroke='%23000' stroke-width='1.5'/%3E%3C/svg%3E") repeat-x left/8px 6px;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='6'%3E%3Cpath d='M0 3 Q2 0 4 3 T8 3' fill='none' stroke='%23000' stroke-width='1.5'/%3E%3C/svg%3E") repeat-x left/8px 6px;background-color:var(--k)}
+.mine{position:relative;white-space:nowrap}
+.mine i{position:absolute;inset:.12em -2px .1em;background:var(--hl-mark);border-radius:3px;z-index:-1;opacity:0}
+.mine.has i{opacity:1}
+.page{position:relative;z-index:0}
+.margin{display:flex;flex-direction:column;gap:14px;padding-top:58px}
+.mn{position:relative;border:1px solid transparent;border-radius:var(--r-md);padding:0;font-size:13.5px;line-height:1.42;color:var(--ink-2);cursor:pointer;visibility:hidden}
+.mn.here{visibility:visible}
+.mn .kr{display:flex;align-items:center;gap:8px;height:20px;font-size:12.5px;font-weight:650;color:var(--k-ink)}
+.mn .kr .end{margin-left:auto;color:var(--ink-3);display:flex;gap:6px;align-items:center}
+.mn .tx{padding-left:28px;margin-top:4px}
+.mn .more{display:none;padding-left:28px}
+.mn .meta{font:400 11px/1.4 var(--font-mono);color:var(--ink-3);margin:8px 0}
+.mn .acts{display:flex;gap:6px}
+.mn .acts .btn{height:26px}
+.mn.open{background:var(--raised);border-color:var(--rule-2);box-shadow:var(--shadow-note);padding:12px 14px 12px 12px;margin:-13px -14px -13px -13px;color:var(--ink);cursor:default}
+.mn.open .more{display:block}
+.mn .leader{position:absolute;right:100%;top:22px;width:28px;height:2px;background:var(--k);transform-origin:left;display:none}
+.mn.open .leader{display:block}
+.mn.gone{opacity:.55}
+.mn .tick,.mn .pin{display:none}
+.mn.ok .tick,.mn.pinned .pin{display:inline-block}
+.strip{display:none;font-size:12.5px;color:var(--ink-3)}
+.mn.gone .strip{display:block}.mn.gone .kr,.mn.gone .tx{display:none}
+.strip button{border:0;background:none;padding:0;text-decoration:underline;color:var(--ink)}
+.app.focus .side,.app.focus .margin,.app.focus .top>*,.app.focus .statusbar>:not(:nth-child(3)){visibility:hidden}
+
+/* overlays inside a frame */
+.scrim{position:absolute;inset:0;background:var(--scrim);display:none;z-index:5}
+.palette{position:absolute;left:50%;top:72px;width:560px;margin-left:-280px;background:var(--raised);border:1px solid var(--rule-2);border-radius:var(--r-lg);box-shadow:var(--shadow-pop);z-index:6;display:none;overflow:hidden}
+.palette input{width:100%;height:54px;border:0;border-bottom:1px solid var(--rule);background:none;padding:0 18px;font:500 18px var(--font-ui);color:var(--ink);outline:none}
+.palette input::placeholder{color:var(--ink-4)}
+.palette .sec{font-size:12px;font-weight:600;color:var(--ink-3);padding:10px 18px 4px}
+.palette li{min-height:40px;display:flex;align-items:center;gap:10px;margin:0 8px;padding:0 10px;border-radius:var(--r-sm);font-size:13.5px}
+.palette li.on{background:var(--paper-3)}
+.palette li .kbd{margin-left:auto}
+.palette .foot{background:var(--paper-2);border-top:1px solid var(--rule);margin-top:8px;padding:8px 18px;font-size:12px;color:var(--ink-3);display:flex;gap:16px}
+.slash{position:absolute;left:300px;top:250px;width:280px;background:var(--raised);border:1px solid var(--rule-2);border-radius:var(--r-md);box-shadow:var(--shadow-pop);padding:6px;z-index:6;display:none}
+.slash li{height:32px;display:flex;align-items:center;gap:10px;padding:0 8px;border-radius:var(--r-sm);font-size:13.5px}
+.slash li.on{background:var(--paper-3)}
+.slash li code{margin-left:auto;font:400 11.5px var(--font-mono);color:var(--ink-3)}
+.toast{position:absolute;left:50%;bottom:44px;transform:translateX(-50%);height:44px;display:none;align-items:center;gap:10px;padding:0 8px 0 14px;background:var(--raised);border:1px solid var(--rule-2);border-radius:var(--r-md);box-shadow:var(--shadow-pop);font-size:13px;white-space:nowrap;z-index:7}
+.veil{position:fixed;inset:0;pointer-events:none;opacity:0;z-index:999}
+
+/* phone */
+.phone{width:320px;height:600px;background:var(--paper);border:8px solid var(--bezel);border-radius:38px;position:relative;overflow:hidden;flex:none}
+.phone .pp{padding:22px 22px 0}
+.phone h1{font-size:24px;font-weight:750;letter-spacing:-0.03em;margin:18px 0 10px}
+.phone p{font-family:var(--font-prose);font-size:16.5px;line-height:1.52;margin-bottom:12px}
+.dock{position:absolute;left:0;right:0;bottom:0;height:68px;border-top:1px solid var(--rule);background:var(--paper-2);display:flex;align-items:center;justify-content:space-between;padding:0 16px}
+.dock .btn{height:44px;padding:0 16px;font-size:14.5px;border-radius:var(--r-md)}
+.pill{height:36px;border-radius:999px;background:var(--paper-3);display:inline-flex;align-items:center;padding:0 14px;font-weight:650;font-size:14px;border:0}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--raised);border-top:1px solid var(--rule-2);border-radius:22px 22px 0 0;box-shadow:var(--shadow-pop);padding:0 18px 22px;display:none;z-index:4;touch-action:none}
+.sheet .grab{height:24px;display:flex;justify-content:center;padding-top:8px;cursor:grab}
+.sheet .grab i{width:36px;height:5px;border-radius:3px;background:var(--rule-2)}
+.sheet h3{font-size:15.5px;font-weight:700;color:var(--k-ink);margin:6px 0}
+.sheet p{font-family:var(--font-ui);font-size:15.5px;line-height:1.42;margin-bottom:14px}
+.sheet .acts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.sheet .acts .btn{height:48px;justify-content:center;font-size:14.5px;border-radius:var(--r-md)}
+
+/* bits */
+.bits{display:flex;gap:var(--s6);align-items:center;flex-wrap:wrap;background:var(--paper);border:1px solid var(--rule);border-radius:var(--r-lg);padding:var(--s5) var(--s6)}
+.sw{width:30px;height:18px;border-radius:9px;background:var(--rule-3);border:0;padding:2px;display:inline-flex}
+.sw i{width:14px;height:14px;border-radius:50%;background:var(--raised)}
+.sw.on{background:var(--ink)}.sw.on i{background:var(--paper);transform:translateX(12px)}
+.seg{display:inline-flex;position:relative;background:var(--paper-2);border:1px solid var(--rule-2);border-radius:var(--r-sm);padding:2px}
+.seg button{position:relative;z-index:1;height:30px;padding:0 12px;border:0;background:none;font-size:12.5px;font-weight:550;border-radius:4px}
+.seg button.on{font-weight:650}
+.seg .pill2{position:absolute;top:2px;bottom:2px;left:2px;background:var(--raised);box-shadow:var(--shadow-note);border-radius:4px}
+
+/* graph */
+.graph{position:relative;width:1040px;height:440px;background:var(--paper);border:1px solid var(--rule-2);border-radius:var(--r-lg);overflow:hidden}
+.graph canvas{display:block;width:100%;height:100%}
+.graph .toast{bottom:16px}
+</style>
+</head>
+<body>
+<div class="veil" id="veil"></div>
+<main class="board">
+  <header class="board-head">
+    <div>
+      <h1 class="wordmark">Delu Pad <mark>moves</mark></h1>
+      <p class="lede">The motion system of <a href="motion.md" style="color:inherit">motion.md</a>, to press and feel. Delu is a little delulu and it shows. Every move starts from something you do and ends by itself: at rest nothing on this page runs.</p>
+    </div>
+    <div>
+      <div class="tools">
+        <button class="btn" id="theme">Dark</button>
+        <label><input type="checkbox" id="reduced"> Reduced motion</label>
+        <label><input type="checkbox" id="slow"> Slow, 4×</label>
+      </div>
+      <p class="say" id="idle" style="margin-top:10px">animations running: 0 · idle</p>
+    </div>
+  </header>
+
+  <figure class="shot">
+    <figcaption><h2>Tokens</h2><p>Click a token to run it. Durations: 90, 120, 160, 240, 400 ms. Three springs: <i>soft</i> lands a thing you dragged, <i>pop</i> is for small things arriving, <i>hop</i> belongs to Delu and the pear button. The text you write never springs.</p></figcaption>
+    <div class="tokens" id="tokens"></div>
+  </figure>
+
+  <figure class="shot">
+    <figcaption><h2>Delu</h2><p>At rest Delu is the logo: eyes shut, off in its own head, perfectly still. Each moment answers something you just did, is rate-limited, and ends back at rest. Press quickly to see moments being dropped.</p></figcaption>
+    <div class="ctl">
+      <button class="btn" data-m="peek">A note arrives · peek</button>
+      <button class="btn btn--hl" data-m="hop">Check me · hop</button>
+      <button class="btn" data-m="nod">Fair point · nod</button>
+      <button class="btn" data-m="sheepish">Dismiss · sheepish</button>
+      <button class="btn" data-m="perk">Argue back · perks up</button>
+      <button class="btn" data-m="flick">Pin · ear flick</button>
+      <button class="btn" data-m="wiggle">Confirm · wiggle</button>
+      <button class="btn" data-m="nap">Focus mode · nap</button>
+      <button class="btn" data-m="blink">Theme · blink</button>
+      <label style="font-size:13px;color:var(--ink-2)"><input type="checkbox" id="nolimit"> Ignore rate limits (demo)</label>
+    </div>
+    <div class="delu-stage">
+      <span class="delu" data-size="132"></span>
+      <div class="as-shown"><small>as shown in the sidebar, 22 px</small><div class="vault"><span class="delu" data-size="22"></span>Delu Notes</div></div>
+      <p class="say" id="delu-say" style="flex:1;min-width:220px"></p>
+    </div>
+  </figure>
+
+  <figure class="shot">
+    <figcaption><h2>Writing</h2><p>Press <i>Check me</i>: the status is a text change, underlines are drawn along the words, notes come out of the margin, Delu peeks once. Click a note to open it. Type in the page while things move: nothing waits.</p></figcaption>
+    <div class="ctl">
+      <button class="btn" id="w-reset">Reset</button>
+      <button class="btn" id="w-hl">Highlight a phrase</button>
+      <button class="btn" id="w-pal">Palette <span class="kbd">⌘K</span></button>
+      <button class="btn" id="w-slash">Slash menu</button>
+      <button class="btn" id="w-side">Sidebar <span class="kbd">⌘\\</span></button>
+      <button class="btn" id="w-focus">Focus mode <span class="kbd">⌘.</span></button>
+      <button class="btn" id="w-toast">Toast</button>
+    </div>
+    <div class="app" id="app">
+      <aside class="side" id="side">
+        <div class="vault"><span class="delu" data-size="22"></span>Delu Notes</div>
+        <div class="r">Today</div><div class="r">Inbox</div><div class="r">Pinned</div>
+        <div class="lab">Notes</div>
+        <div class="r on">Parking minimums</div><div class="r">Flat hunt — shortlist</div><div class="r">Reading list</div>
+      </aside>
+      <section class="main">
+        <div class="top"><span class="crumb">Parking minimums</span><span class="status" id="w-status"><b>Delu</b> · idle</span><button class="btn btn--hl" id="w-check">Check me <span class="kbd">⌘↵</span></button></div>
+        <div class="body">
+          <article class="page" contenteditable="true" spellcheck="false">
+            <h1>Parking minimums</h1>
+            <p>Most cities still require a fixed number of parking spaces per flat. <span class="an k-counter" data-n="0">The quotas are folklore<i class="ul"></i></span>, copied from one zoning code to the next.</p>
+            <p><span class="mine" id="mine">Nobody ever measured<i></i></span> what a building needs. If a developer builds too little parking, <span class="an k-assume" data-n="1">the market will punish them<i class="ul"></i></span> and the next one will learn.</p>
+            <p>Planners <span class="an k-fallacy" data-n="2">just want to keep their jobs<i class="ul"></i></span>. Remove the rule and let each building decide.</p>
+          </article>
+          <aside class="margin" id="margin"></aside>
+        </div>
+        <div class="statusbar"><span>~/Notes/Parking minimums.md</span><span>saved</span><span style="margin-left:auto"><i class="dot"></i><span id="w-foot">Delu reads again when you finish a paragraph</span></span><span>96 words</span></div>
+      </section>
+      <div class="scrim" id="scrim"></div>
+      <div class="palette" id="palette">
+        <input placeholder="Search or jump to…" id="pal-in">
+        <div class="sec">Commands</div>
+        <ul id="pal-rows"></ul>
+        <div class="foot"><span>↑ ↓ move</span><span>↵ run</span><span>esc close</span></div>
+      </div>
+      <ul class="slash" id="slash"><li class="on">Heading<code>#</code></li><li>To-do<code>- [ ]</code></li><li>Callout<code>&gt; [!note]</code></li><li>Quote<code>&gt;</code></li></ul>
+      <div class="toast" id="toast"><span>Added <code>supports</code> to this note's frontmatter</span><button class="btn" id="toast-undo">Undo <span class="kbd">⌘Z</span></button></div>
+    </div>
+  </figure>
+
+  <figure class="shot">
+    <figcaption><h2>Phone sheet</h2><p>Tap the note pill. The sheet rises by its own height. Drag the handle: it follows the finger 1:1 and settles on the soft spring, or closes past a quarter of its height.</p></figcaption>
+    <div class="row">
+      <div class="phone" id="phone">
+        <div class="pp"><h1>Parking minimums</h1><p>Most cities still require a fixed number of parking spaces per flat. <span class="an k-counter has">The quotas are folklore<i class="ul"></i></span>, copied from one zoning code to the next.</p><p>Nobody ever measured what a building needs.</p></div>
+        <div class="dock"><button class="btn btn--icon" style="width:44px" aria-label="Search">⌕</button><button class="pill" id="p-open">3 notes</button><button class="btn btn--hl" id="p-check">Check me</button></div>
+        <div class="sheet k-counter" id="sheet"><div class="grab" id="grab"><i></i></div><h3>Counterpoint</h3><p>Many quotas trace back to the ITE <i>Parking Generation</i> surveys. The samples are small and suburban, but they are data.</p><div class="acts"><button class="btn btn--primary" data-close>Fair point</button><button class="btn" data-close>Dismiss</button><button class="btn" data-close>Argue back</button></div></div>
+      </div>
+      <div class="bits" style="flex:1;min-width:300px">
+        <div><div class="say">switch · the thumb pops across</div><button class="sw" id="sw" aria-label="switch"><i></i></button></div>
+        <div><div class="say">segmented · the pill slides</div><div class="seg" id="seg"><span class="pill2"></span><button class="on">After each paragraph</button><button>Every 5 minutes</button><button>Only when I ask</button></div></div>
+      </div>
+    </div>
+  </figure>
+
+  <figure class="shot">
+    <figcaption><h2>Graph</h2><p>The layout runs once until it is still, 1.5 s at most, then stops for good: watch the frame count stop. Hover a note. Reveal a path. Confirm the dashed proposal, then undo it.</p></figcaption>
+    <div class="ctl"><button class="btn" id="g-open">Open graph</button><button class="btn" id="g-path">Reveal path</button><button class="btn btn--primary" id="g-confirm">Confirm</button><span class="say" id="g-say"></span></div>
+    <div class="graph" id="graph"><canvas id="cv" width="2080" height="880"></canvas><div class="toast" id="g-toast"><span>Added <code>supports</code> to this note's frontmatter</span><button class="btn" id="g-undo">Undo</button></div></div>
+  </figure>
+</main>
+
+<script>
+"use strict";
+const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
+/* ---- tokens (design/motion.md §2; app/src/design/motion.rs) ---- */
+const T={micro:90,exit:120,short:160,medium:240,long:400,beat:560,peek:1100,settle:1500,stagger:30};
+const D={nudge:1,s:4,m:8,l:16,hop:3};
+// A damped spring's step response over a fixed time: ends on time, at 1.
+function spring(z){const w=6.9/z,wd=w*Math.sqrt(1-z*z);return t=>t>=1?1:1-Math.exp(-z*w*t)*(Math.cos(wd*t)+z/Math.sqrt(1-z*z)*Math.sin(wd*t))}
+const css=f=>'linear('+Array.from({length:49},(_,i)=>f(i/48).toFixed(4)).join(',')+')';
+const SOFT=spring(0.82),POP=spring(0.6),HOP=spring(0.42);
+const E={out:'cubic-bezier(0.16,1,0.3,1)',in:'cubic-bezier(0.7,0,0.84,0)',move:'cubic-bezier(0.65,0,0.35,1)',soft:css(SOFT),pop:css(POP),hop:css(HOP)};
+let reduced=matchMedia('(prefers-reduced-motion: reduce)').matches, slow=1, running=0;
+$('#reduced').checked=reduced;
+$('#reduced').onchange=e=>reduced=e.target.checked;
+$('#slow').onchange=e=>slow=e.target.checked?4:1;
+const d=ms=>ms*slow;
+// every animation goes through here, so the idle line is honest
+function play(el,frames,o){const a=el.animate(frames,{fill:'backwards',...o,duration:d(o.duration),delay:d(o.delay||0)});running++;tick();const end=()=>{running--;tick()};a.finished.then(end,end);return a}
+function tick(){$('#idle').textContent='animations running: '+running+(running?'':' · idle')}
+const arrive=(el,{x=0,y=0,dur=T.medium,delay=0,ease=E.out}={})=>play(el,[{opacity:0,transform:reduced?'none':`translate(${x}px,${y}px)`},{opacity:1,transform:'none'}],{duration:dur,delay,easing:ease});
+const leave=(el,{x=0,y=0,dur=T.exit}={})=>play(el,[{opacity:1,transform:'none'},{opacity:0,transform:reduced?'none':`translate(${x}px,${y}px)`}],{duration:dur,easing:E.in,fill:'both'}).finished.then(()=>{el.style.display='none';el.getAnimations().forEach(a=>a.cancel())});
+
+/* ---- token cards ---- */
+[['--dur-micro',90,'out','press, hover'],['--dur-exit',120,'in','leaving'],['--dur-short',160,'out','menus, switches'],['--dur-medium',240,'out','cards, sheet, palette'],['--dur-long',400,'out','focus mode, theme'],['--ease-move',160,'move','moving in place'],['--spring-soft',240,'soft','landing after a drag'],['--spring-pop',320,'pop','small things arriving: pin, tick, toast, thumb'],['--spring-hop',560,'hop','Delu, the pear button']].forEach(([n,ms,e,use])=>{
+  const b=document.createElement('button');b.className='tok';b.innerHTML=`<b>${n}</b><small>${ms} ms · ${use}</small><div class="lane"><i class="dot"></i></div>`;
+  b.onclick=()=>{const lane=$('.lane',b),w=lane.clientWidth-14;play($('.dot',b),[{transform:'none'},{transform:`translateX(${w}px)`}],{duration:ms,easing:E[e],fill:'both'})};
+  $('#tokens').append(b)});
+
+/* ---- Delu ---- */
+const DELU=`<svg viewBox="0 0 256 256"><path class="pad" d="M74 28 H164 L228 92 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z"/><path class="ear" d="M164 28 L228 92 H182 A18 18 0 0 1 164 74 Z"/><path class="eyes shut" d="M63 136 A30 30 0 0 0 123 136 A8 8 0 0 0 107 136 A14 14 0 0 1 79 136 A8 8 0 0 0 63 136 Z M133 136 A30 30 0 0 0 193 136 A8 8 0 0 0 177 136 A14 14 0 0 1 149 136 A8 8 0 0 0 133 136 Z"/><g class="eyes open"><ellipse cx="93" cy="150" rx="15" ry="17"/><ellipse cx="163" cy="150" rx="15" ry="17"/></g></svg>`;
+$$('.delu').forEach(el=>{el.innerHTML=DELU;const s=el.dataset.size;$('svg',el).setAttribute('width',s);$('svg',el).setAttribute('height',s);const z=document.createElement('span');z.className='zz';z.textContent='z';z.style.fontSize=Math.max(9,s*.3)+'px';el.append(z)});
+// the rate limiter of motion.md §5 (app: design::motion::Moments)
+const GAP={peek:20e3,hop:1e3,nod:4e3,sheepish:4e3,perk:4e3,flick:4e3,wiggle:4e3,nap:0,blink:4e3};
+const lim={last:{},recent:[],typed:-1e9};
+function allowed(m,now){
+  if(reduced) return 'reduced motion';
+  if($('#nolimit').checked) return '';
+  if(m!=='hop'&&m!=='nap'&&now-lim.typed<1500) return 'you are typing';
+  if(lim.last[m]!==undefined&&now-lim.last[m]<GAP[m]) return 'too soon for another '+m;
+  const any=Math.max(-1e9,...Object.values(lim.last));
+  if(m!=='nap'&&now-any<600) return 'another moment just played';
+  lim.recent=lim.recent.filter(t=>now-t<3e5); if(lim.recent.length>=20) return '20 moments in 5 minutes already';
+  lim.last[m]=now; lim.recent.push(now); return '';
+}
+document.addEventListener('keydown',e=>{if(e.target.closest('[contenteditable],input')) lim.typed=performance.now()});
+function moment(m){
+  const why=allowed(m,performance.now());
+  $('#delu-say').textContent=why?('dropped: '+why):('played: '+m);
+  if(m==='nap'){const on=!$('.delu').classList.contains('nap');if(why&&why!=='reduced motion')return;$('#delu-say').textContent=on?'played: nap (stays asleep until woken)':'played: wake';
+    $$('.delu').forEach(el=>{el.classList.toggle('nap',on);if(reduced)return;const k=$('svg',el).width.baseVal.value/22;
+      if(on){play($('.shut',el),[{transform:'none'},{transform:'translateY(12px) scaleY(.5)'}],{duration:T.long,easing:E.out});
+        play($('.zz',el),[{opacity:0,transform:'none'},{opacity:1,transform:`translate(${2*k}px,${-4*k}px)`,offset:.4},{opacity:0,transform:`translate(${4*k}px,${-9*k}px)`}],{duration:T.peek,easing:'linear'})}
+      else{play($('.shut',el),[{transform:'translateY(12px) scaleY(.5)'},{transform:'none'}],{duration:T.short,easing:E.out});
+        play($('svg',el),[{transform:'none',easing:E.out},{transform:`translateY(${-D.hop*k}px)`,offset:.3,easing:E.hop},{transform:'none'}],{duration:T.beat})}});return}
+  if(why) return;
+  $$('.delu').forEach(el=>{
+    const sv=$('svg',el),shut=$('.shut',el),open=$('.open',el),ear=$('.ear',el);
+    if(m==='peek'){
+      play(shut,[{opacity:1,transform:'none'},{opacity:0,transform:'scaleY(.1)',offset:.09},{opacity:0,transform:'scaleY(.1)',offset:.91},{opacity:1,transform:'none'}],{duration:T.peek,easing:'linear'});
+      play(open,[{opacity:0,transform:'scaleY(.1)'},{opacity:1,transform:'none',offset:.11},{opacity:1,transform:'none',offset:.32},{opacity:1,transform:'translateX(10px)',offset:.46},{opacity:1,transform:'translateX(10px)',offset:.76},{opacity:1,transform:'none',offset:.89},{opacity:0,transform:'scaleY(.1)'}],{duration:T.peek,easing:'linear'});
+    }else if(m==='blink'){
+      play(shut,[{opacity:1},{opacity:0,offset:.3},{opacity:0,offset:.7},{opacity:1}],{duration:T.short*2,easing:'linear'});
+      play(open,[{opacity:0,transform:'scaleY(.1)'},{opacity:1,transform:'none',offset:.35},{opacity:1,transform:'none',offset:.65},{opacity:0,transform:'scaleY(.1)'}],{duration:T.short*2,easing:'linear'});
+    }else if(m==='hop'){
+      const k=sv.width.baseVal.value/22;
+      play(sv,[{transform:`translateY(${D.nudge*k}px)`,easing:E.out},{transform:`translateY(${-D.hop*k}px)`,offset:.3,easing:E.hop},{transform:'none'}],{duration:T.beat});
+    }else if(m==='nod'){
+      const k=sv.width.baseVal.value/22;
+      play(sv,[{transform:'none'},{transform:`translateY(${2*k}px)`,offset:.22},{transform:'none',offset:.5},{transform:`translateY(${1.2*k}px)`,offset:.7},{transform:'none'}],{duration:T.beat,easing:'ease-in-out'});
+    }else if(m==='wiggle'){
+      play(sv,[{transform:'none'},{transform:'rotate(-7deg)',offset:.2},{transform:'rotate(6deg)',offset:.45},{transform:'rotate(-3deg)',offset:.7},{transform:'none'}],{duration:T.beat,easing:'ease-in-out'});
+    }else if(m==='sheepish'||m==='perk'){
+      const to=m==='perk'?'scale(1.18)':'translate(-9px,7px)', earTo=m==='perk'?'scale(1.25)':'scale(.8)';
+      play(shut,[{opacity:1,transform:'none'},{opacity:0,transform:'scaleY(.1)',offset:.12},{opacity:0,transform:'scaleY(.1)',offset:.86},{opacity:1,transform:'none'}],{duration:T.peek*.8,easing:'linear'});
+      play(open,[{opacity:0,transform:'scaleY(.1)'},{opacity:1,transform:'none',offset:.14},{opacity:1,transform:to,offset:.34,easing:m==='perk'?E.hop:E.out},{opacity:1,transform:to,offset:.72},{opacity:1,transform:'none',offset:.85},{opacity:0,transform:'scaleY(.1)'}],{duration:T.peek*.8,easing:'linear'});
+      play(ear,[{transform:'none',easing:E.out},{transform:earTo,offset:.3},{transform:earTo,offset:.7,easing:E.pop},{transform:'none'}],{duration:T.peek*.8});
+    }else if(m==='flick'){
+      play(ear,[{transform:'none',easing:E.out},{transform:'scale(.55)',offset:.25,easing:E.hop},{transform:'none'}],{duration:T.beat});
+    }
+  });
+}
+$$('[data-m]').forEach(b=>b.onclick=()=>moment(b.dataset.m));
+
+/* ---- writing ---- */
+const NOTES=[['k-counter','⇄','Counterpoint','Many quotas trace back to the ITE <i>Parking Generation</i> surveys. They are thin, but they are data.'],['k-assume','◌','Unstated assumption','This holds only if the developer carries the whole cost of building too little.'],['k-fallacy','∿','Fallacy <span style="color:var(--ink-3);font-weight:500">appeal to motive</span>','Their motive does not make the spillover worry false. Answer the claim first.']];
+let undoT=0;
+function resetW(){
+  $('#margin').innerHTML=NOTES.map(([k,g,l,t],i)=>`<div class="mn ${k}" data-n="${i}"><i class="leader"></i><div class="kr"><span class="kg">${g}</span><span>${l}</span><span class="end"><span class="tick">✓</span><span class="pin">⚲</span></span></div><div class="tx">${t}</div><div class="more"><div class="meta">read just now · mock</div><div class="acts"><button class="btn btn--primary" data-a="ok">Fair point <span class="kbd">A</span></button><button class="btn" data-a="no">Dismiss <span class="kbd">D</span></button><button class="btn btn--icon" data-a="pin" aria-label="Pin">⚲</button></div></div><div class="strip">Dismissed · <button data-a="undo">Undo</button></div></div>`).join('');
+  $$('#app .an').forEach(a=>a.classList.remove('has','lit'));$('#mine').classList.remove('has');
+  $('#w-status').innerHTML='<b>Delu</b> · idle';$('#w-check').style.opacity=1;
+}
+resetW();$('#w-reset').onclick=resetW;
+function check(btn){
+  // the read starts on this frame; the motion plays on top
+  if(!reduced) play(btn,[{transform:'translateY(1px)',easing:E.out},{transform:'translateY(-1px)',offset:.25,easing:E.hop},{transform:'none'}],{duration:T.beat});
+  moment('hop');
+}
+$('#w-check').onclick=e=>{
+  check(e.currentTarget);resetW();
+  $('#w-status').innerHTML='<b>Delu</b> · reading ¶2';$('#w-check').style.opacity=.6;
+  // stands in for the model's reply: one scheduled callback, not a poll
+  setTimeout(()=>{
+    $('#w-status').innerHTML='<b>Delu</b> · read to ¶3 · 3 notes';$('#w-check').style.opacity=1;
+    $$('#app .an').forEach((a,i)=>{
+      a.classList.add('has');const ul=$('.ul',a),mn=$(`.mn[data-n="${i}"]`);mn.classList.add('here');
+      if(reduced){play(ul,[{opacity:0},{opacity:1}],{duration:T.short,easing:E.out});arrive(mn,{dur:T.short})}
+      else{play(ul,[{clipPath:'inset(0 100% 0 0)'},{clipPath:'inset(0 0 0 0)'}],{duration:T.medium,delay:i*80,easing:E.out});arrive(mn,{x:D.s,delay:i*80+80})}
+    });
+    moment('peek');
+  },d(700));
+};
+function closeAll(){$$('.mn.open').forEach(m=>{m.classList.remove('open');$(`#app .an[data-n="${m.dataset.n}"]`).classList.remove('lit')})}
+$('#margin').onclick=e=>{
+  const mn=e.target.closest('.mn'); if(!mn) return; const a=e.target.closest('[data-a]')?.dataset.a, an=$(`#app .an[data-n="${mn.dataset.n}"]`);
+  if(a==='ok'){mn.classList.add('ok');closeAll();if(reduced)arrive($('.tick',mn),{dur:T.short});else play($('.tick',mn),[{opacity:0,transform:'scale(.4)'},{opacity:1,transform:'none'}],{duration:320,easing:E.pop});moment('nod');return}
+  if(a==='pin'){mn.classList.toggle('pinned');if(mn.classList.contains('pinned')){if(!reduced)play($('.pin',mn),[{transform:'translateY(-3px)',opacity:0},{transform:'none',opacity:1}],{duration:320,easing:E.pop});moment('flick')}return}
+  if(a==='no'){moment('sheepish');closeAll();mn.classList.add('gone');an.classList.remove('has');clearTimeout(undoT);undoT=setTimeout(()=>{if(mn.classList.contains('gone'))leave(mn).then(()=>{mn.style.display='none'})},d(8000));return}
+  if(a==='undo'){mn.classList.remove('gone');an.classList.add('has');arrive(mn,{dur:T.short});return}
+  if(mn.classList.contains('open')||mn.classList.contains('gone')) return;
+  closeAll();mn.classList.add('open');an.classList.add('lit');   // neighbours give way at once
+  play(mn,[{background:'transparent',borderColor:'transparent',boxShadow:'none'},{}],{duration:T.medium,easing:E.out});
+  arrive($('.more',mn),{y:D.s});
+  if(!reduced) play($('.leader',mn),[{transform:'scaleX(0)'},{transform:'none'}],{duration:T.short,easing:E.out});
+};
+$('#w-hl').onclick=()=>{const m=$('#mine'),on=m.classList.toggle('has');if(on&&!reduced)play($('i',m),[{clipPath:'inset(0 100% 0 0)'},{clipPath:'inset(0 0 0 0)'}],{duration:T.short,easing:E.out})};
+// palette
+const CMDS=[['Check me','⌘↵'],['Toggle focus mode','⌘.'],['Toggle sidebar','⌘\\'],['Open settings','⌘,'],['New note','⌘N']];
+function rows(q,stagger){$('#pal-rows').innerHTML=CMDS.filter(c=>c[0].toLowerCase().includes(q)).map((c,i)=>`<li class="${i?'':'on'}">${c[0]}<span class="kbd">${c[1]}</span></li>`).join('')||'<li style="color:var(--ink-3)">Nothing matches. Try fewer letters.</li>';
+  if(stagger&&!reduced)$$('#pal-rows li').forEach((li,i)=>arrive(li,{y:D.s,dur:T.short,delay:Math.min(i,4)*T.stagger+40}))}
+function pal(open){const p=$('#palette'),s=$('#scrim');
+  if(open){s.style.display=p.style.display='block';$('#pal-in').value='';rows('',true);$('#pal-in').focus({preventScroll:true});   // focus on the first frame
+    play(s,[{opacity:0},{opacity:1}],{duration:T.short,easing:E.out});arrive(p,{y:-D.m,dur:reduced?T.micro:T.short})}
+  else if(p.style.display==='block'){leave(p);leave(s)}}
+$('#w-pal').onclick=()=>pal(true);$('#scrim').onclick=()=>pal(false);
+$('#pal-in').oninput=e=>rows(e.target.value.toLowerCase(),false);   // typing replaces rows at once
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){pal(false);slash(false)}if((e.metaKey||e.ctrlKey)&&e.key==='k'){e.preventDefault();pal(true)}});
+function slash(open){const m=$('#slash');if(open){m.style.display='block';arrive(m,{y:-D.s,dur:reduced?T.micro:T.short})}else if(m.style.display==='block')leave(m)}
+$('#w-slash').onclick=()=>slash($('#slash').style.display!=='block');
+$('#slash').onclick=()=>{$('#slash').style.display='none'};   // choosing: gone at once
+// sidebar: slides its own width; the page takes the room at once
+$('#w-side').onclick=()=>{const s=$('#side'),hide=s.style.display!=='none';
+  if(hide){if(reduced){s.style.display='none';return}play(s,[{transform:'none'},{transform:'translateX(-100%)'}],{duration:T.exit,easing:E.in}).finished.then(()=>s.style.display='none')}
+  else{s.style.display='';if(!reduced)play(s,[{transform:'translateX(-100%)'},{transform:'none'}],{duration:T.medium,easing:E.out});}};
+$('#w-focus').onclick=()=>{const a=$('#app'),on=!a.classList.contains('focus'),parts=$$('.side,.margin,.top>*,.statusbar>:not(:nth-child(3))',a);
+  if($('.delu').classList.contains('nap')!==on)moment('nap');$('#w-foot').textContent=on?'Delu is napping while you focus':'Delu reads again when you finish a paragraph';
+  if(on){parts.forEach(p=>play(p,[{opacity:1,visibility:'visible'},{opacity:0,visibility:'visible'}],{duration:reduced?T.short:T.long,easing:E.out}));a.classList.add('focus')}
+  else{a.classList.remove('focus');parts.forEach(p=>play(p,[{opacity:0},{opacity:1}],{duration:reduced?T.short:T.medium,easing:E.out}))}};
+function toast(el){el.style.display='flex';el.getAnimations().forEach(a=>a.cancel());
+  if(reduced)play(el,[{opacity:0},{opacity:1}],{duration:T.medium,easing:E.out});
+  else{play(el,[{opacity:0},{opacity:1}],{duration:T.short,easing:E.out});play(el,[{transform:`translate(-50%,${D.m}px)`},{transform:'translateX(-50%)'}],{duration:320,easing:E.pop,composite:'replace'})}
+  clearTimeout(el._t);el._t=setTimeout(()=>hideToast(el,T.short),d(8000))}   // one scheduled callback
+function hideToast(el,dur){clearTimeout(el._t);if(el.style.display!=='flex')return;play(el,[{opacity:1,transform:'translateX(-50%)'},{opacity:0,transform:'translateX(-50%)'}],{duration:dur,easing:E.in,fill:'both'}).finished.then(()=>{el.style.display='none';el.getAnimations().forEach(a=>a.cancel())})}
+$('#w-toast').onclick=()=>toast($('#toast'));$('#toast-undo').onclick=()=>{clearTimeout($('#toast')._t);$('#toast').style.display='none'};
+// theme: colours change on one frame; a veil in the old paper fades out, like a blink
+$('#theme').onclick=e=>{const r=document.documentElement,v=$('#veil'),old=getComputedStyle(r).getPropertyValue('--board');
+  r.dataset.theme=r.dataset.theme==='dark'?'light':'dark';e.currentTarget.textContent=r.dataset.theme==='dark'?'Light':'Dark';
+  if(!reduced){v.style.background=old;play(v,[{opacity:.7},{opacity:0}],{duration:T.medium,easing:E.out})}moment('blink');drawG()};
+
+/* ---- phone sheet ---- */
+const sheet=$('#sheet');let sy=0;
+const setY=y=>{sy=y;sheet.style.transform=`translateY(${y}px)`};
+$('#p-open').onclick=()=>{sheet.style.display='block';sheet.getAnimations().forEach(a=>a.cancel());setY(0);
+  if(reduced)play(sheet,[{opacity:0},{opacity:1}],{duration:T.short,easing:E.out});else play(sheet,[{transform:'translateY(100%)'},{transform:'none'}],{duration:T.medium,easing:E.out})};
+function closeSheet(){const h=sheet.offsetHeight;(reduced?play(sheet,[{opacity:1},{opacity:0}],{duration:T.exit,easing:E.in,fill:'both'}):play(sheet,[{transform:`translateY(${sy}px)`},{transform:`translateY(${h}px)`}],{duration:T.exit,easing:E.in,fill:'both'})).finished.then(()=>{sheet.style.display='none';sheet.getAnimations().forEach(a=>a.cancel())})}
+$$('[data-close]',sheet).forEach(b=>b.onclick=closeSheet);
+$('#p-check').onclick=e=>check(e.currentTarget);
+let grab=null;
+$('#grab').onpointerdown=e=>{grab=e.clientY;e.target.setPointerCapture(e.pointerId);sheet.getAnimations().forEach(a=>a.cancel())};
+$('#grab').onpointermove=e=>{if(grab===null)return;const dy=e.clientY-grab;setY(dy<0?dy/3:dy)};   // 1:1, resisting above its height
+$('#grab').onpointerup=$('#grab').onpointercancel=()=>{if(grab===null)return;grab=null;
+  if(sy>sheet.offsetHeight*.25){closeSheet();return}
+  const from=sy;setY(0);play(sheet,[{transform:`translateY(${from}px)`},{transform:'none'}],{duration:T.medium,easing:E.soft})};   // settles from where the finger left it
+
+/* ---- bits ---- */
+$('#sw').onclick=e=>{const b=e.currentTarget,on=b.classList.toggle('on');play($('i',b),[{transform:on?'none':'translateX(12px)'},{transform:on?'translateX(12px)':'none'}],{duration:reduced?0:320,easing:E.pop});play(b,[{background:getComputedStyle(document.documentElement).getPropertyValue(on?'--rule-3':'--ink')},{}],{duration:reduced?T.micro:T.short,easing:E.move})};
+const seg=$('#seg'),pill=$('.pill2',seg);
+function segTo(b,anim){const from=pill.style.transform||'none',to=`translateX(${b.offsetLeft-2}px)`,fw=pill.style.width;pill.style.width=b.offsetWidth+'px';pill.style.transform=to;
+  $$('button',seg).forEach(x=>x.classList.toggle('on',x===b));if(anim&&!reduced)play(pill,[{transform:from,width:fw},{transform:to,width:b.offsetWidth+'px'}],{duration:320,easing:E.pop})}
+$$('button',seg).forEach(b=>b.onclick=()=>segTo(b,true));
+document.fonts.ready.then(()=>segTo($('button.on',seg),false));
+
+/* ---- graph ---- */
+const cv=$('#cv'),g=cv.getContext('2d');let N=[],L=[],frames=0,raf=0,hover=-1,dim=0,path=[],pathK=0,confirmK=0,confirmed=false;
+const tok=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function seedG(){let s=7;const r=()=>(s=(s*16807)%2147483647)/2147483647;N=[];L=[];
+  for(let i=0;i<34;i++){const a=i%3,cx=[300,520,760][a],cy=[230,200,240][a];N.push({x:cx+(r()-.5)*90,y:cy+(r()-.5)*90,vx:0,vy:0,a,r:i%7==0?7:4.5})}
+  for(let i=1;i<34;i++){let j=Math.floor(r()*i);if(N[j].a!==N[i].a&&r()<.8)j=N.findIndex((n,k)=>k<i&&n.a===N[i].a);if(j<0)j=0;L.push([i,j])}
+  L.push([3,13,'p']);   // the proposed relation
+}
+function stepG(){let e=0;
+  for(let i=0;i<N.length;i++){const a=N[i];for(let j=i+1;j<N.length;j++){const b=N[j];let dx=a.x-b.x,dy=a.y-b.y,q=dx*dx+dy*dy+.01,f=900/q;dx*=f/Math.sqrt(q)*8;dy*=f/Math.sqrt(q)*8;a.vx+=dx;a.vy+=dy;b.vx-=dx;b.vy-=dy}
+    a.vx+=(520-a.x)*.01;a.vy+=(220-a.y)*.03}
+  for(const [i,j] of L){const a=N[i],b=N[j],dx=b.x-a.x,dy=b.y-a.y,q=Math.sqrt(dx*dx+dy*dy)||1,f=(q-58)*.03;a.vx+=dx/q*f;a.vy+=dy/q*f;b.vx-=dx/q*f;b.vy-=dy/q*f}
+  for(const n of N){n.vx*=.78;n.vy*=.78;n.x=Math.max(24,Math.min(1016,n.x+n.vx));n.y=Math.max(24,Math.min(416,n.y+n.vy));e+=n.vx*n.vx+n.vy*n.vy}return e}
+function drawG(){frames++;g.setTransform(2,0,0,2,0,0);g.clearRect(0,0,1040,440);if(!N.length)return;
+  const ink3=tok('--ink-3'),ink=tok('--ink'),rule=tok('--rule-3'),hl=tok('--hl'),near=new Set();
+  if(hover>=0){near.add(hover);L.forEach(([i,j])=>{if(i===hover)near.add(j);if(j===hover)near.add(i)})}
+  const al=on=>hover<0?1:on?1:1-.65*dim;
+  L.forEach(([i,j,p],k)=>{const a=N[i],b=N[j];g.globalAlpha=al(i===hover||j===hover);g.lineWidth=1;g.strokeStyle=rule;g.setLineDash([]);
+    if(p){ // proposed: dashed; confirming draws the solid line along it
+      g.strokeStyle=tok('--ink-4');g.setLineDash([4,4]);if(confirmK<1){g.beginPath();g.moveTo(a.x,a.y);g.lineTo(b.x,b.y);g.stroke()}
+      if(confirmK>0){g.setLineDash([]);g.strokeStyle=ink;g.lineWidth=1.5;g.beginPath();g.moveTo(a.x,a.y);g.lineTo(a.x+(b.x-a.x)*confirmK,a.y+(b.y-a.y)*confirmK);g.stroke()}return}
+    g.beginPath();g.moveTo(a.x,a.y);g.lineTo(b.x,b.y);g.stroke()});
+  // path reveal: one edge after another
+  g.globalAlpha=1;g.strokeStyle=ink;g.lineWidth=2;g.setLineDash([]);
+  path.forEach(([i,j],k)=>{const t=Math.max(0,Math.min(1,pathK-k));if(!t)return;const a=N[i],b=N[j];g.beginPath();g.moveTo(a.x,a.y);g.lineTo(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t);g.stroke()});
+  N.forEach((n,i)=>{g.globalAlpha=al(near.has(i));g.fillStyle=i===0?hl:ink3;g.beginPath();g.arc(n.x,n.y,n.r,0,7);g.fill();if(i===0){g.strokeStyle=tok('--hl-edge');g.lineWidth=1;g.stroke()}});
+  g.globalAlpha=1}
+// one finite rAF run: calls f(t 0..1) each frame for ms, then stops
+let live=false;
+function run(ms,f){cancelAnimationFrame(raf);if(!live){live=true;running++;tick()}const t0=performance.now();const loop=now=>{const t=Math.min(1,(now-t0)/d(ms));const stop=f(t)===false||t>=1;drawG();if(stop){live=false;running--;tick();say()}else raf=requestAnimationFrame(loop)};raf=requestAnimationFrame(loop)}
+const say=()=>$('#g-say').textContent='frames drawn: '+frames+(running?'':' · at rest, no frames requested');
+$('#g-open').onclick=()=>{seedG();frames=0;path=[];pathK=0;confirmK=0;confirmed=false;$('#g-toast').style.display='none';
+  if(reduced){for(let i=0;i<400;i++)stepG();drawG();say();return}   // reduced: appears settled
+  run(T.settle,()=>stepG()>.02)};   // until still, 1.5 s at most
+cv.onmousemove=e=>{if(!N.length)return;const r=cv.getBoundingClientRect(),x=(e.clientX-r.left)*1040/r.width,y=(e.clientY-r.top)*440/r.height;let h=N.findIndex(n=>(n.x-x)**2+(n.y-y)**2<144);
+  if(h===hover)return;if(h<0){hover=-1;dim=0;drawG();say();return}hover=h;run(T.micro,t=>{dim=t})};
+cv.onmouseleave=()=>{if(hover>=0){hover=-1;dim=0;drawG();say()}};
+$('#g-path').onclick=()=>{if(!N.length)return;let at=N.length-1;path=[];const seen=new Set;while(at!==0&&!seen.has(at)){seen.add(at);const l=L.find(([i,j,p])=>i===at&&!p);if(!l)break;path.push([l[0],l[1]]);at=l[1]}
+  if(reduced){pathK=path.length;drawG();say();return}const ms=Math.min(600,path.length*60);run(ms,t=>{pathK=t*path.length})};
+$('#g-confirm').onclick=()=>{if(!N.length||confirmed)return;confirmed=true;toast($('#g-toast'));moment('wiggle');if(reduced){confirmK=1;drawG();return}run(T.medium,t=>{confirmK=1-Math.pow(1-t,3)})};
+seedG();for(let i=0;i<400;i++)stepG();drawG();frames=0;
+$('#g-undo').onclick=()=>{confirmed=false;confirmK=0;drawG();say();hideToast($('#g-toast'),T.exit)};
+</script>
+</body>
+</html>

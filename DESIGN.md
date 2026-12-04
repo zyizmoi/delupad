@@ -8,7 +8,7 @@ Sources, in the order to trust them for detail:
 
 1. Code: `apps/delu-pad/src/delu_theme.rs`, `apps/delu-pad/src/design/`, `apps/delu-pad/src/theme.rs`, `apps/delu-pad/src/delu_shell.rs`, `apps/delu-pad/src/delu_reader/`, `apps/delu-pad/src/delu_mobile/`. Per [apps/delu-pad/CLAUDE.md](apps/delu-pad/CLAUDE.md), the code wins when sources disagree.
 2. [design/design-notes.md](design/design-notes.md): rationale and token tables. §11 is responsive and touch, §12 is the graph.
-3. Mockups: [design/mockup.html](design/mockup.html), [design/mockup-mobile.html](design/mockup-mobile.html), [design/mockup-ideas.html](design/mockup-ideas.html), with PNGs in [design/](design/), [design/mobile/](design/mobile/) and [design/ideas/](design/ideas/).
+3. Mockups: [design/mockup.html](design/mockup.html), [design/mockup-mobile.html](design/mockup-mobile.html), [design/mockup-ideas.html](design/mockup-ideas.html), [design/mockup-motion.html](design/mockup-motion.html) (interactive motion prototype, with [design/motion.md](design/motion.md)), with PNGs in [design/](design/), [design/mobile/](design/mobile/) and [design/ideas/](design/ideas/).
 4. [docs/spec/BRIEF.md](docs/spec/BRIEF.md): product principles. [docs/spec/design-parity.md](docs/spec/design-parity.md): what the web build matches today.
 5. [docs/ui/DESIGN_SYSTEM.md](docs/ui/DESIGN_SYSTEM.md) and [COMPONENTS.md](docs/ui/COMPONENTS.md): the component library inherited from the Quiet fork. Its geometry is live. Its colour table is out of date (see [Known discrepancies](#14-known-discrepancies)).
 6. [design/logo/README.md](design/logo/README.md): the logo, its files and its usage rules.
@@ -487,7 +487,7 @@ Dialogs, fields, checkboxes, radios, sliders, tooltips and menus come from `crat
 
 - Offset is about 5 px under the baseline. Underlines do not skip descenders.
 - The active anchor (hovered or open) gets a tint fill behind it, radius 3. Code draws this as the line colour at 16 %.
-- New underlines fade in over 160 ms, once.
+- New underlines are drawn along their words over 240 ms, once (a 160 ms fade with reduced motion).
 - In focus mode all underlines hide except pinned ones.
 
 **The glyph gutter.** Where there is no room for words, each note is one glyph tile at the top of its block.
@@ -515,26 +515,31 @@ The selected tile gets a 1.5 px outline in its line colour. Your own notes show 
 
 ## 9. Motion
 
-Motion is rare, short and never loops.
+Motion is where a lot of the fun lives. It is short, it starts from something that happened, and it never loops. The full system (tokens, every surface, Delu's moments) is [design/motion.md](design/motion.md). Feel it in [design/mockup-motion.html](design/mockup-motion.html). Code: `design::motion` ([app/src/design/motion.rs](app/src/design/motion.rs)).
 
-| What moves | Duration | Easing |
+| Token | Value | Use |
 |---|---|---|
-| Press, hover colour | 90 ms | ease-out |
-| Palette, menus, note open, sheet, drawer, selection bar entering | 160 ms | ease-out `cubic-bezier(0.16, 1, 0.3, 1)` |
-| The same leaving | about 120 ms (75 %) | ease-in `cubic-bezier(0.7, 0, 0.84, 0)` |
-| New underline fading in | 160 ms, once | ease-out |
-| Dragged sheet, card or block | follows the finger 1:1, settles in 160 ms | ease-out, no overshoot |
-| Graph camera move | 160 ms | ease-out |
-| Graph layout settling | at most 1.5 s, only on first open after a large change | then stops for good |
+| `--dur-micro` | 90 ms | Press, hover colour |
+| `--dur-exit` | 120 ms | Anything leaving, on `--ease-in` `cubic-bezier(0.7, 0, 0.84, 0)` |
+| `--dur-short` | 160 ms | Menus, switches, the selection bar, a graph camera move, on `--ease-out` `cubic-bezier(0.16, 1, 0.3, 1)` |
+| `--dur-medium` | 240 ms | A card opening, the palette, a sheet, the drawer, a toast, an underline being drawn |
+| `--dur-long` | 400 ms | Focus mode, the theme blink, first run |
+| `--dur-beat`, `--dur-peek` | 560 ms, 1100 ms | One Delu moment |
+| `--dur-settle` | 1.5 s at most | Graph layout, only on first open after a large change; then it stops for good |
+| `--spring-soft` | 1 % overshoot | Landing after a drag |
+| `--spring-pop` | about 9 % overshoot | Small marks arriving: pin, tick, toast, switch thumb |
+| `--spring-hop` | about 23 % overshoot | Delu and the pear button only |
+| `--shift-s`, `-m`, `-l` | 4, 8, 16 px | How far an arriving thing travels |
 
 Rules:
 
-- Only opacity and a translate of 4 to 8 px. No springs, no overshoot, no scale-in.
-- No layout animation. An opening note pushes neighbours instantly. The in-flow card appears at full height.
-- Focus rings appear instantly.
-- **No idle animation.** In GPUI every running animation requests frames, so a loop keeps the GPU awake and drains the battery. No spinners, shimmer, pulses or progress bars. Working state is a text change: "reading paragraph 6", "Reading notes for meaning · 140 of 412" (updated at most once a second). The only periodic repaint allowed is the caret blink, and it stops after a few seconds idle and when the window is inactive.
-- Timed things (the 8 s undo) are one scheduled callback, not a countdown that repaints.
-- **Reduced motion**: everything is instant, except finger-following. The Graph appears settled.
+- **Input first.** State changes at once and motion plays on top. Typing, the caret, selection and focus rings never animate, and a click on something still arriving works.
+- **Finite and triggered.** Every animation is one shot, started by a user action or an app event. No loops, spinners, shimmer or pulses. In GPUI a running animation requests frames, so when the last one ends the app must be asking for none: idle CPU is 0 %. The only periodic repaint is the caret blink, and it stops after a few idle seconds and when the window is inactive.
+- **Opacity plus one axis.** A surface fades and moves along the axis it came from: a card out of the margin, a sheet from the bottom edge, a menu from its button. An underline is drawn along its words.
+- **Bounce is for small things.** Panels, pages and text never overshoot. No layout animation of the text column: an opening note pushes neighbours at once, and the in-flow card appears at full height.
+- **Delu has character.** The pad in the sidebar peeks at a new note, hops on "Check me", nods at "Fair point", looks sheepish at "Dismiss", perks up at "Argue back" and naps in focus mode. Every moment answers something the writer did, is rate-limited, and is dropped while they type ([motion.md §5](design/motion.md)).
+- Working state is a text change: "reading ¶6", "Reading notes for meaning · 140 of 412" (updated at most once a second). Timed things (the 8 s undo) are one scheduled callback, not a countdown that repaints.
+- **Reduced motion** (Settings › Motion › Gentle, or the OS setting): fades only, no travel, no springs, no Delu moments. Finger-following stays. The Graph appears settled.
 - Haptics: one light tick on block lift and swipe commit where the platform offers it. Never required.
 
 ---
@@ -755,7 +760,7 @@ Layout and components
 
 Behaviour
 
-- [ ] Nothing animates at rest. Motion is 90 or 160 ms, opacity and a small translate. Reduced motion is instant.
+- [ ] Nothing animates at rest. Motion uses the tokens of §9 and is listed in [design/motion.md](design/motion.md). Reduced motion keeps fades and drops travel.
 - [ ] Every action has a key, a palette entry and a visible control. Hover is never the only way in.
 - [ ] Laid out for Compact, Medium, Expanded and Wide. Nothing removed on small screens, only moved.
 - [ ] Touch targets 48 with 8 between. Safe-area insets respected. Works with the keyboard up.

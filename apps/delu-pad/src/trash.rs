@@ -96,7 +96,7 @@ pub(crate) fn page_header_with(
         .flex()
         .items_center()
         // Clear of the traffic lights, like the document header.
-        .pl(if ws.sidebar_open {
+        .pl(if crate::delu_mobile::sidebar_at_left(ws.sidebar_open) {
             px(left)
         } else {
             px(theme::lights_w())
