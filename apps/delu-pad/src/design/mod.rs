@@ -47,7 +47,7 @@ pub use dialog::{Dialog, DialogFocus, scrim};
 pub use field::{Field, FieldSize, Label, Textarea};
 pub use menu::{
     Align, MenuItem, MenuLabel, MenuSeparator, Popover, beside, beside_in, hang, menu_has_focus,
-    room, sub_hover, sub_move, submenu_area,
+    room, set_modal, sub_hover, sub_move, submenu_area,
 };
 #[allow(unused_imports)]
 pub use scroll::ScrollBar;
