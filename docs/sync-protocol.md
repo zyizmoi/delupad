@@ -23,15 +23,29 @@ Paths are UTF-8, use `/` as the separator, and are relative to the vault folder.
 
 ## 2. The annotation log
 
-`.delu/annotations/<note-id>.jsonl` holds one JSON object per line, never edited in place, only appended to. Each line has a `type` (`created`, `replied`, `state_changed`, `reanchored`, `deleted`), a unique `event_id` and a time `at` in Unix milliseconds. The current state of a note's annotations is the fold of its events in order of (`at`, `event_id`). Folding is deterministic, so every device that has the same set of events shows the same notes.
+`.delu/annotations/<note-id>.jsonl` holds one JSON object per line, never edited in place, only appended to. Each line has a `type` (`created`, `replied`, `state_changed`, `reanchored`, `edited`, `deleted`), a unique `event_id` and a time `at` in Unix milliseconds. The current state of a note's annotations is the fold of its events in order of (`at`, `event_id`). Folding is deterministic, so every device that has the same set of events shows the same notes.
 
 Rules a reader must follow:
 
-- A line that does not parse is skipped, not fatal (a half-written last line is expected sometimes).
-- Unknown `type` values and unknown fields are ignored, so newer versions can add events.
+- A line that does not parse is skipped when folding, not fatal (a half-written last line is expected sometimes).
+- Unknown `type` values and unknown fields are ignored when folding, so newer versions can add events.
 - Lines are never deleted, except by the explicit "delete" event.
 
-**Merge: union by `event_id`.** Take every well-formed line of both copies, keep one line per `event_id` (if two lines share an id with different content, the smaller one wins, so all devices pick the same), sort by (`at`, `event_id`), write them back, each ending in `\n`. The operation is commutative and idempotent: merging the same logs in any order, any number of times, gives the same file. It never produces a conflict. Implemented by [`merge_annotation_logs`](../crates/delu-sync/src/lib.rs).
+### Compatibility rule: ignored is not the same as erased
+
+A version that does not understand a line **ignores it when reading and preserves it when writing**. This is the whole rule, and it binds every writer of a log, not only the merge:
+
+1. A merge never decodes a line into a program type and encodes it again. It copies the original bytes of the line, so unknown event types, unknown fields, key order, spacing and number formatting all survive.
+2. A merge reads only two things from a line: the id (`event_id`; `eid` in the graph log) and `at`, an integer. A line that has both is *keyed*.
+3. Keyed lines: one per id. If two lines share an id with different content, the smaller (`at`, then line bytes) wins, so every device picks the same one. They are written in (`at`, id) order.
+4. Every other non-blank line (not JSON, truncated, no id, no integer `at`, a future format that moved the id) is kept as it is, one copy per distinct line, after the keyed lines in byte order.
+5. Only blank lines are dropped. Every output line ends in `\n`.
+6. The result is the same for (a, b) and (b, a), merging it again with either input changes nothing, and merging three logs gives the same result in any grouping. It never produces a conflict.
+7. A writer that rewrites a log (instead of appending) must start from the raw text of the file, never from the parsed events. Appending a new event never touches the lines before it.
+
+Old and new versions therefore converge: an older Delu that merges a newer device's log hands every line it could not read back unchanged, and the newer device still sees its own events after the next sync. The one place two devices can lose information is two lines with the same id and different content, which should not happen because ids are unique; there the rule above picks the same winner everywhere.
+
+**Merge: union by `event_id`**, as above. Implemented by [`merge_jsonl`](../crates/delu-annot/src/raw.rs) in `delu-annot`, used by [`merge_annotation_logs`](../crates/delu-sync/src/lib.rs) and by the graph decision log (`.delu/graph/relations.jsonl`, keyed by `eid`, `merge_logs` in `delu-graph`).
 
 ## 3. Merging two copies of a note
 
@@ -79,7 +93,8 @@ BRIEF §4.4 now uses the same form.
 | File | Rule |
 |---|---|
 | `.md` notes | Three-way merge (section 3). Conflict: callout in the note, plus a conflict copy of the other device's version |
-| `.delu/annotations/*.jsonl` | Union by `event_id` (section 2) |
+| `.delu/annotations/*.jsonl` | Union by `event_id`, lossless (section 2) |
+| `.delu/graph/relations.jsonl` | Union by `eid`, lossless, same rule (section 2) |
 | Anything else | Keep both: this device's file stays at its path, the other device's goes to a conflict copy beside it |
 | One side deleted, the other edited | The edit wins and is kept. The person is told, nothing is deleted |
 | One side changed, the other did not | Take the changed side. A deletion counts as a change |
