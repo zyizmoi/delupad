@@ -297,6 +297,10 @@ impl GraphModel {
             sensed: self.sensed,
             battery_on_ask: self.battery_on_ask,
             gate: self.gate.clone(),
+            // The reader pushes its contradictions when a note opens, before the graph opens its library (which
+            // lands here): they belong to the workspace, not to the library's model, so they stay. Dropped, the
+            // first build had no tensions and the same push later looked unchanged.
+            annotations: self.annotations.clone(),
             ..Self::new()
         };
         cx.notify();
@@ -379,7 +383,10 @@ impl GraphModel {
         if changed {
             // A new or changed contradiction is a tension edge a patch does not make: build again once.
             self.full_next = true;
-            if self.core.as_ref().is_some_and(GraphCore::ready) {
+            // Also while the first build runs: it began with the annotations it was given (none, when the reader
+            // opens after the graph), so it is queued to run again; otherwise the note's tensions would wait
+            // for the next edit or for the Graph to be opened.
+            if self.core.is_some() {
                 self.schedule_build(false, cx);
             }
         }
