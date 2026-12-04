@@ -32,8 +32,9 @@ fn tidy(mut list: Vec<String>) -> Vec<String> {
 /// text system but have no Latin 'm', so it never loads them as a primary
 /// font: choosing one, or only previewing it in the picker, finds no face and
 /// (with no system fallback on the web) panics. They are not text families.
+/// "Delu Symbols" (the key caps and arrows, `delu_fonts`) is the same: no Latin text in it.
 fn math_only(name: &str) -> bool {
-    name.starts_with("KaTeX_")
+    name.starts_with("KaTeX_") || name == "Delu Symbols"
 }
 
 /// A downloaded family was registered (`font_downloads`): it counts as
@@ -238,9 +239,15 @@ mod tests {
     #[test]
     fn tidy_drops_katex_math_faces() {
         let l = tidy(
-            ["Georgia", "KaTeX_AMS", "KaTeX_Size1", "KaTeX_Main"]
-                .map(String::from)
-                .to_vec(),
+            [
+                "Georgia",
+                "KaTeX_AMS",
+                "Delu Symbols",
+                "KaTeX_Size1",
+                "KaTeX_Main",
+            ]
+            .map(String::from)
+            .to_vec(),
         );
         assert_eq!(l, ["Georgia"]);
     }

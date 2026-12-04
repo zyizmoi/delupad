@@ -15,7 +15,7 @@ use gpui::{prelude::FluentBuilder, *};
 use std::time::Duration;
 
 /// Holding an arrow this long opens its list (the touch way to a right-click).
-const HOLD: Duration = Duration::from_millis(500);
+const HOLD: Duration = Duration::from_millis(600);
 const MENU_W: f32 = 320.;
 
 /// Whether a press that was seen after `elapsed` is a hold: on time, not late by a stalled frame.
@@ -136,6 +136,7 @@ impl Workspace {
         };
         let blending = t < 1.;
         let record = self.nav_bounds[dir as usize].clone();
+        let ws = cx.entity().downgrade();
         let held = self.nav_menu == Some(dir);
         let size = if touch { 44. } else { 28. };
         div()
@@ -164,6 +165,13 @@ impl Workspace {
                         if blending {
                             window.request_animation_frame();
                         }
+                        // any release of the left button ends a press that was timing a hold, wherever it lands
+                        let ws = ws.clone();
+                        window.on_mouse_event(move |ev: &MouseUpEvent, phase, _, cx| {
+                            if phase == DispatchPhase::Capture && ev.button == MouseButton::Left {
+                                let _ = ws.update(cx, |w, _| w.nav_press = None);
+                            }
+                        });
                     },
                 )
                 .absolute()
@@ -173,7 +181,8 @@ impl Workspace {
                 MouseButton::Right,
                 cx.listener(move |w, _, _, cx| {
                     if enabled {
-                        w.nav_menu = Some(dir);
+                        // a second right-click on the arrow shuts its list
+                        w.nav_menu = (w.nav_menu != Some(dir)).then_some(dir);
                         cx.notify();
                     }
                 }),
