@@ -1,5 +1,7 @@
 # Delu Pad app: working rules
 
+Read [CONSTITUTION.md](../CONSTITUTION.md) first: memory footprint, power consumption, token efficiency and latency are core values, and every change must respect them.
+
 The root `CLAUDE.md` (one level up) is authoritative; read it and `docs/BRIEF.md` first. This file only adds rules for the GPUI app in `app/`, a fork of Quiet.md (see DELU.md and UPSTREAM.md). Keep AGENTS.md and CLAUDE.md identical whenever you edit either file.
 
 ## Product principles
