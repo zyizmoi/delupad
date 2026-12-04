@@ -2975,6 +2975,10 @@ impl Workspace {
         {
             return true;
         }
+        // A save of the note is on its way (from any window): the disk may be ahead of the library's baseline.
+        if self.store.saving(&id) {
+            return false;
+        }
         match self.store.with(Some(&id), |s| s.refresh_external(&id)) {
             Ok(Some(doc)) => {
                 self.adopt_external(&id, doc, cx);
@@ -3093,6 +3097,8 @@ impl Workspace {
             for peer in Self::other_workspaces(cx) {
                 let w = peer.read(cx);
                 if w.unsaved
+                    // its own save is on its way: it lands, and saves again what it holds
+                    && w.autosave.is_none()
                     && w.current
                         .as_ref()
                         .is_some_and(|c| self.store.same_file(c, id))

@@ -1578,6 +1578,105 @@ fn a_background_save_lands_in_order_with_the_edits_typed_meanwhile(cx: &mut Test
     assert_eq!(std::fs::read_to_string(&path).expect("read"), second);
 }
 
+/// Two windows on one note (#488): the first has a background save on its way holding the text so far, types
+/// more (which the second shows), and the second saves that before the first one's write is made. The older
+/// text must not be written over the newer, neither window may read as saved while the disk is stale, and
+/// quitting then loses nothing.
+#[gpui::test]
+fn a_background_save_never_writes_older_text_over_a_sibling_windows_newer_save(
+    cx: &mut TestAppContext,
+) {
+    use delu_doc::editor::core::{Pos, Selection};
+    let (a, cx) = open_with_note(cx);
+    draw(cx, &a, (1360., 900.));
+    let id = a.read_with(cx, |w, _| w.current.clone().expect("open"));
+    let path = a.read_with(cx, |w, _| w.store.file_path(&id).expect("a file"));
+    // the second window, on the same note
+    let b = cx.update(|_window, app| {
+        app.open_window(gpui::WindowOptions::default(), |window, app| {
+            gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
+        })
+        .expect("a second window")
+    });
+    b.update(cx, |w, window, cx| w.open(&id, window, cx))
+        .expect("opened");
+    cx.run_until_parked();
+    let type_text = |cx: &mut VisualTestContext, text: &str| {
+        a.update_in(cx, |w, window, cx| {
+            let ed = w.editor.clone().expect("editor");
+            ed.update(cx, |e, _| {
+                let mut last = None;
+                e.core.doc.for_each_block(|b| {
+                    if b.kind.has_text() {
+                        last = Some((b.id, b.text.len()));
+                    }
+                });
+                let (id, n) = last.expect("a paragraph");
+                e.core.sel = Selection::caret(Pos::new(id, n));
+                e.core.insert_text(text);
+            });
+            w.schedule_save(window, cx);
+            w.sync_document(window, cx);
+        });
+    };
+    type_text(cx, "AAA");
+    a.update_in(cx, |w, _window, cx| {
+        w.autosave(cx);
+        assert!(w.autosave.is_some(), "the save is on its way");
+    });
+    // typed while it is on its way, and shown in the second window
+    type_text(cx, "BBB");
+    // the second window saves it first
+    b.update(cx, |w, _window, cx| {
+        assert!(w.unsaved, "the second window holds the edit");
+        assert!(w.flush(cx));
+    })
+    .expect("flushed");
+    assert!(
+        std::fs::read_to_string(&path)
+            .expect("read")
+            .contains("AAABBB"),
+        "the second window wrote it"
+    );
+    a.read_with(cx, |w, _| {
+        assert!(
+            w.unsaved,
+            "a window whose own save is on its way is not made clean by a sibling's"
+        );
+    });
+    cx.run_until_parked();
+    let text = std::fs::read_to_string(&path).expect("read");
+    assert!(
+        text.contains("AAABBB"),
+        "the older text was written over the newer: {text}"
+    );
+    for _ in 0..4 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    assert!(
+        std::fs::read_to_string(&path)
+            .expect("read")
+            .contains("AAABBB"),
+        "still the newer text"
+    );
+    a.read_with(cx, |w, _| {
+        assert!(!w.unsaved && w.autosave.is_none(), "settled");
+        assert_eq!(w.status, super::SaveStatus::Saved);
+    });
+    // quitting writes nothing older either
+    a.update(cx, |w, cx| assert!(w.flush(cx)));
+    b.update(cx, |w, _window, cx| assert!(w.flush(cx)))
+        .expect("flushed");
+    assert!(
+        std::fs::read_to_string(&path)
+            .expect("read")
+            .contains("AAABBB"),
+        "after both windows closed their saves"
+    );
+}
+
 /// Typing in a paragraph leaves the outline, the heading numbers and the cursor units as they were; a heading
 /// edit or a new block moves them (`catalogue::structure_key`).
 #[gpui::test]
