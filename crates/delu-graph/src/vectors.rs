@@ -90,6 +90,50 @@ impl Int8Matrix {
         }
     }
 
+    /// Replaces row `i` with `v` normalised, or with zeros if it has the wrong size or no
+    /// direction. Returns whether a real vector was stored (false too when `i` is out of range).
+    pub(crate) fn set(&mut self, i: usize, v: &[f32]) -> bool {
+        if i >= self.scales.len() {
+            return false;
+        }
+        let mut u = v.to_vec();
+        let real = v.len() == self.dim && unit(&mut u);
+        let (row, scale) = if real {
+            quantise(&u)
+        } else {
+            (vec![0; self.dim], 0.0)
+        };
+        let start = i * self.dim;
+        if let Some(dst) = self.rows.get_mut(start..start + self.dim) {
+            dst.copy_from_slice(&row);
+        }
+        if let Some(s) = self.scales.get_mut(i) {
+            *s = scale;
+        }
+        real && scale > 0.0
+    }
+
+    /// The integer dot product of row `i` with every row (0 for rows without a vector), for one
+    /// scan that serves both the row's own neighbours and the lists it may enter.
+    pub(crate) fn dots(&self, i: usize) -> Vec<i32> {
+        let row = self.row(i);
+        (0..self.len())
+            .map(|j| {
+                if j == i || !self.has(j) {
+                    0
+                } else {
+                    dot_i8(row, self.row(j))
+                }
+            })
+            .collect()
+    }
+
+    /// The score `owner` gives `other` from their integer dot, in the same order of operations
+    /// `top_k` uses, so a list patched by hand is bit-identical to one scanned from scratch.
+    pub(crate) fn score_of(&self, owner: usize, other: usize, dot: i32) -> f32 {
+        dot as f32 * self.scale(owner) * self.scale(other)
+    }
+
     pub(crate) fn has(&self, i: usize) -> bool {
         self.scales.get(i).is_some_and(|s| *s > 0.0)
     }
