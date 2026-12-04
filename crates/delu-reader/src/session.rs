@@ -528,6 +528,42 @@ impl<L: LlmClient> ReaderSession<L> {
         Ok(self.prepare(ws, path, plan))
     }
 
+    /// A voice note was filed: reads the inserted blocks as an automatic run (voice-capture spec §9).
+    /// Allowed on battery, counted in the hourly cap, spaced 90 s from the last run.
+    ///
+    /// # Errors
+    /// [`ReaderError::UnknownBlock`] for a block not in the note, [`ReaderError::Engine`] when a gate
+    /// holds the read ([`delu_ai::EngineError::WaitUntil`] says when it may run).
+    pub fn filed<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        blocks: &[BlockRef],
+        now: u64,
+        env: EnvState,
+    ) -> Result<PendingRun, ReaderError> {
+        self.open_note(ws, path)?;
+        self.sync(ws, path, None, now)?;
+        let doc = delu_md::parse(ws.text(path).unwrap_or_default());
+        let st = self
+            .notes
+            .get_mut(path)
+            .ok_or_else(|| ReaderError::NoteNotOpen(path.to_string()))?;
+        let mut ids = Vec::new();
+        for r in blocks {
+            let (i, id) = st
+                .tracker
+                .resolve(r)
+                .ok_or_else(|| ReaderError::UnknownBlock(format!("{r:?}")))?;
+            if let Some(b) = doc.block(i).filter(|b| reviewable(b)) {
+                st.engine.on_block_edited(id, &b.text, now);
+                ids.push(id.clone());
+            }
+        }
+        let plan = st.engine.filed_request(&ids, now, env)?;
+        Ok(self.prepare(ws, path, plan))
+    }
+
     /// Advances every open note's engine. Returns the runs that should start now: none
     /// unless the window is focused, power allows, the cooldown and hourly cap are clear and
     /// a paragraph has settled.
