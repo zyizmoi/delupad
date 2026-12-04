@@ -2,18 +2,18 @@
 
 ## Library directory (FORMAT 6)
 
-The default library is a folder users can browse and back up at `~/Documents/Quiet Notes` (`Store::default_in`; a `~/Documents/Quiet.md` from builds before 2026-11-26 stays the default when it is there, so nobody's library is renamed or doubled). Users can select a different location on first launch. The app stores it in `quiet-md/library.json` in the local application data directory. The `store::Location` record currently has one field, `path`. Add `#[serde(default)]` to future fields. Set `QUIET_MD_HOME` for a temporary override and always use it for tests.
+The default library is a folder users can browse and back up at `~/Documents/Delu Notes` (`Store::default_in`; a `~/Documents/Delu Pad` from builds before 2026-11-26 stays the default when it is there, so nobody's library is renamed or doubled). Users can select a different location on first launch. The app stores it in `delu-pad/library.json` in the local application data directory. The `store::Location` record currently has one field, `path`. Add `#[serde(default)]` to future fields. Set `DELU_HOME` for a temporary override and always use it for tests.
 
 The sidebar mirrors the filesystem. Folders are directories and each document is a file named after its title. See `layout::file_name_for` for escaping. A duplicate gets a suffix such as ` (2)`; ` 2` from older versions is still read as one. The design is described in [Real folders](design/real-folders.md).
 
 ```text
-Quiet.md/
+Delu Pad/
 ├── Work/
 │   ├── Weekly report.xml   DocxXML document
 │   └── Proposal.md         Markdown document
 ├── Notes.xml
 ├── .assets/                Pasted or inserted images and attachments, with previews in .assets/thumbs
-└── .quiet/                 Application data
+└── .delu/library/                 Application data
     ├── format.json         {"format": 6}, the layout version (store::FORMAT)
     ├── meta/<device id>/   Attached metadata, a folder per device (below): device.json and shards 00.json … 3f.json
     ├── meta/<device id>/<nn>.json.bak  That shard's previous version
@@ -34,28 +34,28 @@ Quiet.md/
 
 A document's right-click menu converts it between the two formats (`Store::convert`). The new file takes the old one's name, with a numbered suffix if that name is taken, and keeps the document's ID, so its place, settings and history stay with it. The old body is saved as a version and the old file goes to the trash as a separate page. Mentions, links and `[[…]]` naming the old file follow it to the new one, as for a rename. A folder's own document (`Plan/Plan.xml`) stays DocxXML; its child pages can each be converted on their own. Before converting to Markdown, the app lists what the file can't keep (`markdown::losses`, checked against what the writer and reader actually do). Going the other way, it warns if the file has front matter.
 
-The scanner recursively finds the files a folder shows (below), including files added in Finder. It skips names beginning with a dot, including `.quiet`, `.assets`, `.git` and `.obsidian`. Window dimensions belong to the device and live in local application data. Standalone whiteboards use official Excalidraw JSON and take their title from the filename. Older versions skip this extension. The write lock allows multiple app instances. It is local to the computer, in the application data folder (`quiet-md/locks/<library id>.lock`, the id in `format.json`, so every copy of the app and the CLI opening the folder share it), and is held briefly for each write: a lock inside the library would only sync to other devices and lock nothing there. A FORMAT 4 library also takes `.quiet/.lock`, which older versions use.
+The scanner recursively finds the files a folder shows (below), including files added in Finder. It skips names beginning with a dot, including `.delu/library`, `.assets`, `.git` and `.obsidian`. Window dimensions belong to the device and live in local application data. Standalone whiteboards use official Excalidraw JSON and take their title from the filename. Older versions skip this extension. The write lock allows multiple app instances. It is local to the computer, in the application data folder (`delu-pad/locks/<library id>.lock`, the id in `format.json`, so every copy of the app and the CLI opening the folder share it), and is held briefly for each write: a lock inside the library would only sync to other devices and lock nothing there. A FORMAT 4 library also takes `.delu/library/.lock`, which older versions use.
 
 ### What a folder shows
 
-One list for the whole app, in `crates/core/src/shown.rs`; a folder added from anywhere (a code checkout, a home folder) shows only what Quiet opens, and nothing else about it is read or written down.
+One list for the whole app, in `crates/core/src/shown.rs`; a folder added from anywhere (a code checkout, a home folder) shows only what Delu Pad opens, and nothing else about it is read or written down.
 
 - **Files** (`shown::LIBRARY_FILES`, by extension in any case): `.md` / `.markdown` / `.mdown`, `.xml` that is DocxXML, `.excalidraw`, `.sqlite` that is a 数据库. A `.xml` is DocxXML when, after a byte order mark, an `<?xml?>` declaration and comments, its first element is `<title>`, a block (`<p>`, `<h1>` …) or `<document>` / `<doc>` / `<fragment>`; only the first KB is read, and an empty file counts (a page being written). `pom.xml`, Android layouts, plists and HTML do not. A `.sqlite` is a 数据库 when it holds the `_tables`, `_fields`, `_views` and `_meta` tables; another program's database is not, with the `datatable` feature on or off. A file still only in iCloud is taken by its name, since reading it would download it. What `list` read before (its parse cache) is not looked at again; what was not ours is looked at again once it changes (`Store::checked`, for the session).
 - **Attachments** (`shown::ATTACHMENTS`: png, jpg, jpeg, gif, webp, bmp, pdf) are what a document previews in place. A folder does not list them; the list is there for the day it does.
 - **Folders not gone into** (`shown::skips_dir`): by ecosystem, version control (`.git`, `.hg`, `.svn`); JavaScript (`node_modules`, `bower_components`, `jspm_packages`, `.next`, `.nuxt`, `.svelte-kit`, `.turbo`, `.parcel-cache`, `.vite`, `.angular`, `.nyc_output`, `storybook-static`); C / C++ (`CMakeFiles`, `cmake-build-*`); Python (`__pycache__`, `.venv`, `venv`, `.tox`, `.nox`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.ipynb_checkpoints`, `*.egg-info`, `.eggs`, `site-packages`); JVM and Apple (`.gradle`, `.idea`, `DerivedData`, `Pods`, `Carthage`, `.build`, `xcuserdata`); others (`.dart_tool`, `.pub-cache`, `elm-stuff`, `.terraform`, `.bundle`, `.cache`, `.sass-cache`, `.docusaurus`, `.expo`, `.serverless`); the system's (`.Trash`, `.Trashes`, `.Spotlight-V100`, `.fseventsd`, `$RECYCLE.BIN`, `System Volume Information`, `Library/Caches`). Names a person may give a folder of notes are skipped only beside the project file that makes them build output: `target` (Cargo.toml, pom.xml, build.sbt), `build` (package.json, Gradle, CMakeLists.txt, setup.py, pyproject.toml, pubspec.yaml, Package.swift, `*.xcodeproj`, meson.build), `out` (package.json, tsconfig.json, Gradle, CMakeLists.txt, `*.xcodeproj`, `*.iml`), `dist` (package.json, tsconfig.json, pyproject.toml, setup.py, setup.cfg), `env` (pyproject.toml, setup.py, setup.cfg, requirements.txt, Pipfile), `vendor` (go.mod, composer.json, Gemfile, Cargo.toml), `coverage` (package.json, pyproject.toml, setup.py, Cargo.toml, go.mod). A folder called `build` with no such file beside it shows as usual.
 - **`.gitignore`**: every one at any level, and `.git/info/exclude` beside a `.git`, a deeper file having the last word. Supported: `#` comments, `!` to take a path back, a trailing `/` for folders only, a pattern with a `/` in it relative to its file's folder (else a name at any depth), `*`, `?`, `[a-z]` / `[!a-z]`, `**` and `\` escapes. Not read: git's global excludes file. As in git, nothing inside an ignored folder can be taken back.
-- **Folders** show when something listed is in them, at any depth; when nothing at all is in them (names starting with `.`, a `.DS_Store`, aside), as the Finder shows a folder just made or emptied there (#493); or when the user made them: made in Quiet (its id is not the one its path gives, `meta::path_id`), renamed there or pinned, or emptied there. A folder holding only files that are not listed (a checkout's `src/`, a folder of pictures) does not show, and is not written down.
-- **Emptied in Quiet** (`kept`): a folder that a move (in the sidebar or a folder page, one at a time or many, into another top-level folder too) or a deletion made in Quiet leaves with nothing in it keeps showing, as the Finder shows it; deleting it is the user's call. `Store::keep_emptied` writes `kept: true` on it, from the one place each of those goes through (`relocate`, `trash_many`, `move_across`), so it shows on the next `list`, after reopening and on other devices. Undoing the move puts things back in it; `kept` stays, which shows nothing different while it holds something. A folder left holding only files that are not listed, outside the app, is not written down and stays hidden.
+- **Folders** show when something listed is in them, at any depth; when nothing at all is in them (names starting with `.`, a `.DS_Store`, aside), as the Finder shows a folder just made or emptied there (#493); or when the user made them: made in Delu Pad (its id is not the one its path gives, `meta::path_id`), renamed there or pinned, or emptied there. A folder holding only files that are not listed (a checkout's `src/`, a folder of pictures) does not show, and is not written down.
+- **Emptied in Delu Pad** (`kept`): a folder that a move (in the sidebar or a folder page, one at a time or many, into another top-level folder too) or a deletion made in Delu Pad leaves with nothing in it keeps showing, as the Finder shows it; deleting it is the user's call. `Store::keep_emptied` writes `kept: true` on it, from the one place each of those goes through (`relocate`, `trash_many`, `move_across`), so it shows on the next `list`, after reopening and on other devices. Undoing the move puts things back in it; `kept` stays, which shows nothing different while it holds something. A folder left holding only files that are not listed, outside the app, is not written down and stays hidden.
 - **Entries written before** (by an older build) that these rules now hide stay in `meta/` as they were and in memory, only not listed: nothing is read again for them, and a file that shows again (its project file gone, the `.gitignore` line removed) comes back with its id and settings.
 
-Nothing that is not shown gets an entry, so adding a code checkout writes a few hundred entries, not one per folder of `node_modules`. `.quiet/` itself is still made when a folder is added.
+Nothing that is not shown gets an entry, so adding a code checkout writes a few hundred entries, not one per folder of `node_modules`. `.delu/library/` itself is still made when a folder is added.
 
 ### Child pages: a folder's own document
 
 A document can have child pages without a second kind of tree. **A folder holding a document with the folder's own name is that document, and the rest of the folder are its child pages:**
 
 ```text
-Quiet.md/
+Delu Pad/
 └── Plan/
     ├── Plan.xml        The page "Plan" (the folder's own document)
     ├── Budget.md       A child page of "Plan" (a Markdown file, which has no child pages of its own)
@@ -91,9 +91,9 @@ The same mapping (a page with children ⇄ a folder with its own document) is me
   - `no_writer_keeps_a_platform_path` (store tests) scans what every writer leaves (DocxXML, Markdown imported, in a folder, moved, and outside the library, 思源导入, boards, the library's records) for a `\`, a drive letter or the library's absolute path, and checks each Markdown file's sources from its own folder.
 - Plain links to files, such as `[Report](attachments/Report.pdf)` or `[Weekly report](../Work/Weekly%20report.md)` in Markdown and `<a href>` in DocxXML, are relative to the current file. Moving or renaming a document, the file a link points at or a folder holding either rewrites them like document links; a link that leaves the library still points at the same file. Clicking one opens a library document or a Markdown file in the app, opens another file in its system app, and only reveals a folder or a file that would run a program.
 
-### Metadata by device (.quiet/meta/, FORMAT 5 and 6)
+### Metadata by device (.delu/library/meta/, FORMAT 5 and 6)
 
-What the files cannot say is split by device so a synced library never has two computers writing one file ([sync design](design/sync.md) 3.3, `crates/core/src/meta.rs`). Each device writes only its own files: FORMAT 5 one file, `meta/<device id>.json`; FORMAT 6 a folder of shards, `meta/<device id>/` (below). The device id is made once per computer and kept in the local application data folder (`quiet-md/device.json`), shared by every top-level folder. A FORMAT 5 file:
+What the files cannot say is split by device so a synced library never has two computers writing one file ([sync design](design/sync.md) 3.3, `crates/core/src/meta.rs`). Each device writes only its own files: FORMAT 5 one file, `meta/<device id>.json`; FORMAT 6 a folder of shards, `meta/<device id>/` (below). The device id is made once per computer and kept in the local application data folder (`delu-pad/device.json`), shared by every top-level folder. A FORMAT 5 file:
 
 ```json
 { "v": 1, "device": { "id": "9b2f…", "name": "", "platform": "macos" },
@@ -116,8 +116,8 @@ What the files cannot say is split by device so a synced library never has two c
 A device's metadata is a folder, so a change writes about 1/64 of it instead of the whole (4.5 MB for 15,000 entries).
 
 ```text
-.quiet/meta/9b2f…/device.json   { "id": "9b2f…", "name": "", "platform": "macos" }
-.quiet/meta/9b2f…/2b.json       { "v": 1, "items": { "3e5c…": { "path": ["Work/Weekly report.xml", 1763800000123] } } }
+.delu/library/meta/9b2f…/device.json   { "id": "9b2f…", "name": "", "platform": "macos" }
+.delu/library/meta/9b2f…/2b.json       { "v": 1, "items": { "3e5c…": { "path": ["Work/Weekly report.xml", 1763800000123] } } }
 ```
 
 - **Which shard**: `nn` is the first byte of the SHA-1 of the item id (its UTF-8 bytes), low six bits (`& 0x3f`), as two lowercase hex digits `00` … `3f` (`meta::shard_of`). Every device puts an item in the same shard. `_root` is an item like any other.
@@ -142,12 +142,12 @@ FORMAT 6 moves the last shared files into the device files, so two computers del
 
 - **`trashed`**: `{"from": "Work/Plan.xml", "at": <seconds>, "parent"?: <folder id>, "root"?: <id>, "meta": {…}}`. `from` is where it was (a folder's ends in `/`), `at` when it was deleted, `parent` the folder it goes back into, `root` the page it was deleted with (a folder's contents), `meta` the shared index fields it had (pins, order …; nothing of this computer's own, like 最近打开). Restoring writes `trashed: null`; the later write wins when one device deletes and another restores.
 - **`purged`**: seconds, written by 彻底删除 and 30-day expiry. It hides the item everywhere. It goes by the clean-up rules above (in FORMAT 5's single files: thirty days after its stamp, the device that wrote it drops all its own fields for that item on its next write; the other devices drop theirs as they stop winning them).
-- **The 回收站** lists items with `trashed` set and no `purged`, whose file (or folder) is in `.quiet/trash/`. A record whose file has not synced yet is kept and not shown; a file with no record waits for it (FORMAT 5 adopted such files into the index).
+- **The 回收站** lists items with `trashed` set and no `purged`, whose file (or folder) is in `.delu/library/trash/`. A record whose file has not synced yet is kept and not shown; a file with no record waits for it (FORMAT 5 adopted such files into the index).
 - **`order` and `root_order`** (`Meta::top_order` in code; the name on disk stays) are fractional index strings (`a0`, `a0V`, `a1` …, `board::fractional_index`), compared as bytes, equal keys by id. A move writes a new key for the moved item only, between its new neighbours; siblings are not renumbered. If nothing fits between two equal keys, that folder gets fresh keys throughout. The store works with ranks (1, 2 …) in memory: keys become ranks on reading (`meta::to_ranks`), and on writing the longest run of siblings still in their read order keeps its keys (`meta::to_keys`). FORMAT 5 numbers are read as before.
 - **Moving from FORMAT 5** (`meta::upgrade6`, opened under the write locks, the format checked again inside): order numbers become keys in the same order and `trash/index.json` becomes this device's `trashed` fields, written to this device's file first; then `format.json` says 6; then `trash/index.json` is renamed `index.json.v5`. A crash midway redoes it from the files left and gives the same keys. A FORMAT 4 library moves 4 → 5 → 6 in one opening. As before, a library in a synced folder stays at its format. A store opened as 5 stops writing once another copy moves the library to 6, and builds that know only 5 refuse 6 (`format > FORMAT`). `Store::restore_backup` moves the whole `trash/` folder, `.v5` included.
 - **The 开始指南** (`shared-mock/library`, made by `shared-mock/guides/build.py`) are packed in the current format: `format.json` without an id and the metadata as the shards of a device folder named `guides`. Seeding a new library (`src/guides.rs`) renames that folder to this computer's id, writes its `device.json` and gives the library an id, so the first opening has nothing to move. build.py reads `store::FORMAT` and stops on one it cannot write; a test checks the packed format is `store::FORMAT`.
 
-### Index fields (.quiet/index.json in FORMAT 4)
+### Index fields (.delu/library/index.json in FORMAT 4)
 
 In FORMAT 4 keys are relative paths. Folder keys end in a slash (e.g. `"Work/"`). Each value is an `Attached` record. FORMAT 5 keeps the same fields per item, with the path as `path`.
 
@@ -165,7 +165,7 @@ In FORMAT 4 keys are relative paths. Folder keys end in a slash (e.g. `"Work/"`)
 | `reading` | Reading mode | false |
 | `info` | Document information line, `{hidden, created, modified}` | Show modification time only |
 | `refs_hidden` | Hide references | false |
-| `kept` | A folder emptied in Quiet: shown while empty (see What a folder shows) | false |
+| `kept` | A folder emptied in Delu Pad: shown while empty (see What a folder shows) | false |
 
 The path supplies the parent folder, name and Markdown status. Deleting the index preserves content, structure and links but loses metadata such as pins and manual order. New fields must use `#[serde(default)]` and be omitted when they hold their default value.
 
@@ -179,7 +179,7 @@ The old layout stored documents in a flat `docs/<id>.xml` directory and represen
 
 - A local library migrates silently. The changelog card reports how many documents moved.
 - `Store::migration_state` returns `NeedsConsent` for a library on a sync drive (e.g. iCloud or Dropbox), evidence of use on another computer (missing local paths or sync conflict copies), or a previous restoration of the old layout. The UI asks before proceeding. Choosing Later postpones the prompt for one week.
-- The app moves the complete old layout into `.quiet/before-folders-4/` first. Failure at any step rolls back the migration. `Store::restore_backup` can restore the old layout.
+- The app moves the complete old layout into `.delu/library/before-folders-4/` first. Failure at any step rolls back the migration. `Store::restore_backup` can restore the old layout.
 - The earlier FORMAT 2 migration converted parent documents to folders of the same name and retained `index.before-folders.json` before migration.
 
 The sidebar and folder pages share `Meta::place()` for manual ordering. Unpositioned items come first, newest modification first. Manually positioned items follow by order number (FORMAT 6: by key, read as ranks). The ID breaks ties.
@@ -236,7 +236,7 @@ DocxXML is Feishu/Lark's XML document format. The canonical representation of ev
 These constructs extend DocxXML. Other tools may treat them as unknown elements or attributes.
 
 - `<countdown duration start-time notify color timing/>` stores a countdown. Cloud countdowns are widgets outside DocxXML.
-- A Mermaid diagram is a code block, `<pre lang="mermaid"><code>…</code></pre>`, so its source survives in any tool and Markdown export writes a ```` ```mermaid ```` fence. Quiet draws the diagram; `view="code"` keeps showing the code instead.
+- A Mermaid diagram is a code block, `<pre lang="mermaid"><code>…</code></pre>`, so its source survives in any tool and Markdown export writes a ```` ```mermaid ```` fence. Delu Pad draws the diagram; `view="code"` keeps showing the code instead.
 - `<time … is-whole-day="true">` stores an all-day reminder. The model has `isWholeDay`, but the original XML has no equivalent attribute. Without it, a reminder at 23:59 local time also counts as all-day.
 - Local images and attachments use `path="…"` where the cloud uses `token` / `href`. A video or file is represented by `<figure><source path=… name=…/></figure>`.
 - A table caption is the plain-text line in `<table caption="…">`, shown above the table. The cloud format has no table caption; a table without one writes no attribute, so older files read and write the same bytes.
@@ -250,11 +250,11 @@ These constructs extend DocxXML. Other tools may treat them as unknown elements 
 
 ## Version history
 
-Each file in `.quiet/history/<id>/` contains the on-disk body **before** a save, stored verbatim. Filenames use a 13-digit millisecond timestamp, a hyphen, an eight-digit UUID suffix and the XML or Markdown extension. Fixed-width timestamps sort lexically and UUIDs avoid collisions between devices. A named version has an adjacent `<snapshot-filename>.name` (one plain-text line, up to 40 characters). Clearing the name removes the sidecar. The directory is the index.
+Each file in `.delu/library/history/<id>/` contains the on-disk body **before** a save, stored verbatim. Filenames use a 13-digit millisecond timestamp, a hyphen, an eight-digit UUID suffix and the XML or Markdown extension. Fixed-width timestamps sort lexically and UUIDs avoid collisions between devices. A named version has an adjacent `<snapshot-filename>.name` (one plain-text line, up to 40 characters). Clearing the name removes the sidecar. The directory is the index.
 
 - **Capture.** After writing a new body, `Store::save_now` snapshots the previous on-disk text. Identical content is skipped. The five-minute interval spaces only a library's own saves of one editing session (the text it replaces is one it wrote itself): a text it read — opened, written by another device, program or older build — is always kept. Everything else that rewrites a body keeps what it replaces first, whatever the interval: an external revision an open editor takes in, links rewritten for a move or rename, a title changed from the sidebar or its undo, a page back from the trash, and edits given up after a failed save. Leaving a document (or quitting) keeps what the library wrote last, so the text on disk is in the history too when something outside the app replaces it. Save Current Version bypasses the interval but still deduplicates identical text. Snapshot failures log warnings while the document save succeeds.
-- **Retention.** Keep 20 per document by default, configurable from 1 to 30 in Settings › Library. After each write, also enforce a 200 MiB cap across `.quiet/history/`, evicting oldest first.
-- **Trash.** `delete` moves each file, including name sidecars, to `.quiet/history-trash/<id>/`. `restore` moves them back. Purging or 30-day trash expiry permanently deletes them. Retention and budget eviction remove the matching name file too.
+- **Retention.** Keep 20 per document by default, configurable from 1 to 30 in Settings › Library. After each write, also enforce a 200 MiB cap across `.delu/library/history/`, evicting oldest first.
+- **Trash.** `delete` moves each file, including name sidecars, to `.delu/library/history-trash/<id>/`. `restore` moves them back. Purging or 30-day trash expiry permanently deletes them. Retention and budget eviction remove the matching name file too.
 - **Naming.** Hover a drawer entry to name it. The named-only filter finds milestones among automatic snapshots.
 - **Restore.** Force a snapshot of the current disk content before saving the historical body through the normal editor path, so a restore can itself be reversed. Save a Copy creates a new document ID and puts the version name or time in the title, e.g. “Product notes (First draft)”.
 - **Preview.** Selecting a version opens it read-only in the document area (`Editor::set_preview`). The banner identifies the version and offers change highlighting, restore and return. Returning reinstates the entire original editor state, including caret, selection and undo. During preview, `Store::flush` and `sync_document` skip historical content.
@@ -268,6 +268,6 @@ Each file in `.quiet/history/<id>/` contains the on-disk body **before** a save,
 
 Each write uses a unique temporary file in the destination directory. The app syncs the file before renaming and also syncs the parent directory on Unix. If the library write lock is unavailable, users can still list notes in read-only mode. If another instance has changed the document on disk, the app preserves that version and offers to reload or save a copy.
 
-If a save fails during system shutdown, the app stores the document body in `quiet-md/recovery/<library-id>/` in local application data. When the same library next opens, it creates a recovered copy and removes the recovery file after a successful write. This mechanism handles failed shutdown saves separately from version history.
+If a save fails during system shutdown, the app stores the document body in `delu-pad/recovery/<library-id>/` in local application data. When the same library next opens, it creates a recovered copy and removes the recovery file after a successful write. This mechanism handles failed shutdown saves separately from version history.
 
 Export checks canonical paths and rejects files outside the library, including symlinks that escape it. HTML reads up to 20 MiB per embedded image. Markdown copies assets up to 256 MiB each and counts missing, rejected or oversized assets in the export warnings. Both inline and block attachments export as links with copied files.

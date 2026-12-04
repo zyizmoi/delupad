@@ -149,14 +149,14 @@ pub fn lazy(path: &Path) -> bool {
 }
 
 #[cfg(target_family = "wasm")]
-pub use mem::{add_lazy, has_changes, journal_generation, quietly, requeue_changes, set_fetcher, snapshot, take_changes, Change};
+pub use mem::{add_lazy, has_changes, journal_generation, calmly, requeue_changes, set_fetcher, snapshot, take_changes, Change};
 
 /// Puts a file into the in-memory library (web build), creating its folders. A seeded
 /// file is the library as it was given (the bundle, a lazy picture, a saved file read
 /// back), so it is not a change for the saver to write out.
 #[cfg(target_family = "wasm")]
 pub fn seed(path: &Path, bytes: Vec<u8>) {
-    mem::quietly(|| {
+    mem::calmly(|| {
         if let Some(dir) = path.parent() { let _ = create_dir_all(dir); }
         let _ = write(path, bytes);
     });
@@ -171,7 +171,7 @@ pub fn seed_with_time(path: &Path, bytes: Vec<u8>, modified_ms: f64) {
 
 /// Makes the folder `path` (and its parents) in the in-memory library without it counting as a change.
 #[cfg(target_family = "wasm")]
-pub fn seed_dir(path: &Path) { mem::quietly(|| { let _ = create_dir_all(path); }); }
+pub fn seed_dir(path: &Path) { mem::calmly(|| { let _ = create_dir_all(path); }); }
 
 #[cfg(target_family = "wasm")]
 mod mem {
@@ -191,15 +191,15 @@ mod mem {
     // What changed since the saver last looked (see `take_changes`). Lock order: NODES, then JOURNAL.
     static JOURNAL: LazyLock<Mutex<Journal>> = LazyLock::new(Default::default);
     /// Set while loading saved files in: they are not changes.
-    static QUIET: AtomicBool = AtomicBool::new(false);
+    static CALM: AtomicBool = AtomicBool::new(false);
     fn journal<R>(f: impl FnOnce(&mut Journal) -> R) -> R { f(&mut JOURNAL.lock().unwrap_or_else(PoisonError::into_inner)) }
-    fn touch(p: &Path) { if !QUIET.load(Ordering::Relaxed) { journal(|j| { j.mark(p); }) } }
+    fn touch(p: &Path) { if !CALM.load(Ordering::Relaxed) { journal(|j| { j.mark(p); }) } }
 
     /// Runs `f` with its changes to the library left out of the journal.
-    pub fn quietly<R>(f: impl FnOnce() -> R) -> R {
-        let was = QUIET.swap(true, Ordering::Relaxed);
+    pub fn calmly<R>(f: impl FnOnce() -> R) -> R {
+        let was = CALM.swap(true, Ordering::Relaxed);
         let out = f();
-        QUIET.store(was, Ordering::Relaxed);
+        CALM.store(was, Ordering::Relaxed);
         out
     }
 

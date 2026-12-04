@@ -969,7 +969,7 @@ impl Workspace {
                 match done {
                     Ok(folder) => {
                         w.remember_file_changes(changes, crate::settings::tr("导入开始指南", "Import the guide"));
-                        // 欢迎使用 Quiet: the folder's first page, as a first launch opens it.
+                        // 欢迎使用 Delu Pad: the folder's first page, as a first launch opens it.
                         let first = w.level_entries(Some(&folder)).iter().find(|e| e.meta.folder.is_none()).map(|e| e.id.clone());
                         w.reveal_in_tree(&folder);
                         if let Some(id) = &first { w.reveal_in_tree(id); w.open(id, window, cx); }
@@ -1101,7 +1101,7 @@ impl Workspace {
     pub(crate) fn check_export_safety(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use crate::model::*;
         let root = crate::store::Store::active_dir();
-        assert!(std::env::var_os("FDL_SCRIPT").is_some() && std::env::var_os("QUIET_MD_HOME").is_some());
+        assert!(std::env::var_os("FDL_SCRIPT").is_some() && std::env::var_os("DELU_HOME").is_some());
         fdl_core::vfs::create_dir_all(root.join("assets")).unwrap();
         fdl_core::vfs::write(root.join("assets/report.pdf"), b"attachment-content").unwrap();
         let outside = root.parent().unwrap().join("outside-private.txt");
@@ -1133,7 +1133,7 @@ mod tests {
 
     #[test]
     fn importing_many_small_notes_preserves_the_tree() {
-        let tmp = fdl_core::vfs::temp_dir().join(format!("quiet-many-notes-{}", uuid::Uuid::new_v4()));
+        let tmp = fdl_core::vfs::temp_dir().join(format!("delu-many-notes-{}", uuid::Uuid::new_v4()));
         let source = tmp.join("input");
         for n in 0..600 {
             let dir = source.join(format!("dir-{}", n % 253));
@@ -1162,7 +1162,7 @@ mod tests {
     /// where it came from. The same, imported as part of a folder one level down.
     #[test]
     fn imported_pictures_are_copied_in_and_written_relative() {
-        let tmp = fdl_core::vfs::temp_dir().join(format!("quiet-import-pics-{}", uuid::Uuid::new_v4()));
+        let tmp = fdl_core::vfs::temp_dir().join(format!("delu-import-pics-{}", uuid::Uuid::new_v4()));
         let src = tmp.join("from");
         for d in ["pics/sub", "my pics"] { std::fs::create_dir_all(src.join(d)).unwrap(); }
         let names = ["pics/a.png", "pics/b.png", "pics/c.png", "pics/sub/d.png", "my pics/e f.png", "pics/g.png", "w.png", "pics/h.png", "pics/i.png"];
@@ -1203,7 +1203,7 @@ mod tests {
     /// copied into the library, written as Markdown writes one; `![[Note]]` stays.
     #[test]
     fn imported_vault_embeds_become_library_pictures() {
-        let tmp = fdl_core::vfs::temp_dir().join(format!("quiet-vault-embeds-{}", uuid::Uuid::new_v4()));
+        let tmp = fdl_core::vfs::temp_dir().join(format!("delu-vault-embeds-{}", uuid::Uuid::new_v4()));
         let v = tmp.join("vault");
         for d in [".obsidian", "attachments", "pics", "notes/deep"] { std::fs::create_dir_all(v.join(d)).unwrap(); }
         std::fs::write(v.join(".obsidian/app.json"), r#"{"attachmentFolderPath":"attachments"}"#).unwrap();
@@ -1235,7 +1235,7 @@ mod tests {
 
     #[test]
     fn notes_left_in_icloud_are_counted_not_read() {
-        let tmp = fdl_core::vfs::temp_dir().join(format!("quiet-icloud-{}", uuid::Uuid::new_v4()));
+        let tmp = fdl_core::vfs::temp_dir().join(format!("delu-icloud-{}", uuid::Uuid::new_v4()));
         let source = tmp.join("vault");
         std::fs::create_dir_all(source.join("journals")).unwrap();
         std::fs::write(source.join("here.md"), "here").unwrap();
@@ -1363,7 +1363,7 @@ mod tests {
 
     /// A temporary library and a folder of files to import.
     fn places(name: &str) -> (std::path::PathBuf, std::path::PathBuf, crate::store::Store) {
-        let tmp = fdl_core::vfs::temp_dir().join(format!("quiet-times-{name}-{}", uuid::Uuid::new_v4()));
+        let tmp = fdl_core::vfs::temp_dir().join(format!("delu-times-{name}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(tmp.join("from")).unwrap();
         let store = crate::store::Store::open_at(tmp.join("library")).unwrap();
         (tmp.clone(), tmp.join("from"), store)

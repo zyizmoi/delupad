@@ -18,7 +18,7 @@ import tempfile
 from PIL import Image
 
 here = Path(__file__).resolve().parent
-work = Path(tempfile.mkdtemp(prefix="quiet-slash-ime-"))
+work = Path(tempfile.mkdtemp(prefix="delu-slash-ime-"))
 # Window points at 1100 wide: the first line at y 186; Enter after it gives the empty line "/" goes on.
 OPEN = "resize 1100 800\nwait 1500\nrow Start\nwait 600\nclick 500 186\nkey end\nkey enter\ntype /\nwait 300\n"
 runs = {

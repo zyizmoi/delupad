@@ -223,7 +223,7 @@ impl Workspace {
         let p = prefs::get();
         let mut rows = vec![row(
             "Sync with a remote",
-            "Saves your notes after two quiet minutes and when you quit, then shares them with a server you choose: GitHub, Gitea, Forgejo or your own. Off until you turn it on.",
+            "Saves your notes after two calm minutes and when you quit, then shares them with a server you choose: GitHub, Gitea, Forgejo or your own. Off until you turn it on.",
             crate::settings::switch("sync-enabled", p.enabled).on_click(cx.listener(move |w, _, _, cx| w.sync_set_enabled(!prefs::get().enabled, cx))),
         )];
         if p.enabled {

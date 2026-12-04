@@ -1,5 +1,5 @@
 //! COMPOUND_TEXT en/decoder. Encodes as one UTF-8 segment; decodes any
-//! compound text (quiet.md: the decoder is rewritten, see README.md).
+//! compound text (delu: the decoder is rewritten, see README.md).
 
 #![no_std]
 

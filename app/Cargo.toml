@@ -1,8 +1,8 @@
 [package]
-name = "quiet_md"
+name = "delu-pad"
 version = "0.1.0"
 edition = "2024"
-description = "Delu Pad: a fast, local-first Markdown notes app drawn with GPUI (fork of Quiet.md)"
+description = "Delu Pad: a fast, local-first Markdown notes app drawn with GPUI (fork of Delu Pad)"
 license = "MIT"
 readme = "README.md"
 authors = ["s1dashu"]
@@ -83,7 +83,7 @@ png = "0.18"
 # platform; its frames are shown with GPUI's `Window::paint_pixels`.
 vello_cpu = { version = "=0.3.0", default-features = false, features = ["std", "u8_pipeline", "multithreading"] }
 # Mermaid code blocks drawn as diagrams (src/mermaid.rs), vendored (vendor/pele-rs/README.md):
-# the 13 diagram types Quiet drew before 0.2.0, each a feature of its own.
+# the 13 diagram types Delu Pad drew before 0.2.0, each a feature of its own.
 pele-rs = { path = "vendor/pele-rs", default-features = false, features = ["flowchart", "sequence", "class", "state", "er", "gantt", "pie", "mindmap", "journey", "timeline", "git", "quadrantchart", "xychart"] }
 
 # The second reader: UI-free crates of the root workspace (see src/delu_reader/).
@@ -185,7 +185,7 @@ xim-ctext = { path = "vendor/xim-ctext" }
 # with `--profile dist` into target/dist: whole-program LTO and no symbol table,
 # a third smaller than `release`. `release` stays the quick everyday build that
 # tests, the harness and the preview use. Line tables go to a separate file
-# (quiet_md.dSYM, .pdb, .dwp) that release.sh keeps beside the package, so
+# (delu-pad.dSYM, .pdb, .dwp) that release.sh keeps beside the package, so
 # the raw addresses a panic logs can still be resolved (src/logging.rs).
 [profile.dist]
 inherits = "release"

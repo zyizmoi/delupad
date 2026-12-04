@@ -1583,6 +1583,79 @@ dependencies = [
 ]
 
 [[package]]
+name = "delu-pad"
+version = "0.1.0"
+dependencies = [
+ "android_logger",
+ "anyhow",
+ "async-lock",
+ "base64 0.22.1",
+ "core-foundation 0.10.0",
+ "core-graphics 0.24.0",
+ "delu-ai",
+ "delu-annot",
+ "delu-core",
+ "delu-embed",
+ "delu-git",
+ "delu-graph",
+ "delu-llm",
+ "delu-md",
+ "delu-native",
+ "delu-ports",
+ "delu-reader",
+ "delu-sync",
+ "dioxus-cli-config",
+ "dioxus-devtools-types",
+ "dirs 7.0.0",
+ "fdl_core",
+ "futures",
+ "git2",
+ "gpui",
+ "gpui_android",
+ "gpui_apple",
+ "gpui_linux",
+ "gpui_platform",
+ "gpui_web",
+ "gpui_wgpu",
+ "html5ever",
+ "image",
+ "jni 0.22.4",
+ "jpeg-decoder",
+ "js-sys",
+ "katex-rs",
+ "libgit2-sys",
+ "log",
+ "markup5ever_rcdom",
+ "miniz_oxide 0.9.1",
+ "objc",
+ "openssl-sys",
+ "pele-rs",
+ "png 0.18.1",
+ "quick-xml 0.37.5",
+ "raw-window-handle",
+ "regex",
+ "resvg 0.45.1",
+ "rustc-hash 2.1.3",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "starship-battery",
+ "subsecond",
+ "tokio",
+ "ttf-parser",
+ "unicode-segmentation",
+ "uuid",
+ "vello_cpu",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
+ "webview2-com",
+ "windows 0.61.3",
+ "windows-registry 0.5.3",
+]
+
+[[package]]
 name = "delu-ports"
 version = "0.1.0"
 dependencies = [
@@ -1617,6 +1690,18 @@ dependencies = [
  "delu-md",
  "similar",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "delu_cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "fdl_core",
+ "rquickjs",
+ "serde",
+ "serde_json",
+ "sha1_smol",
 ]
 
 [[package]]
@@ -5489,91 +5574,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "quiet_cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "fdl_core",
- "rquickjs",
- "serde",
- "serde_json",
- "sha1_smol",
-]
-
-[[package]]
-name = "quiet_md"
-version = "0.1.0"
-dependencies = [
- "android_logger",
- "anyhow",
- "async-lock",
- "base64 0.22.1",
- "core-foundation 0.10.0",
- "core-graphics 0.24.0",
- "delu-ai",
- "delu-annot",
- "delu-core",
- "delu-embed",
- "delu-git",
- "delu-graph",
- "delu-llm",
- "delu-md",
- "delu-native",
- "delu-ports",
- "delu-reader",
- "delu-sync",
- "dioxus-cli-config",
- "dioxus-devtools-types",
- "dirs 7.0.0",
- "fdl_core",
- "futures",
- "git2",
- "gpui",
- "gpui_android",
- "gpui_apple",
- "gpui_linux",
- "gpui_platform",
- "gpui_web",
- "gpui_wgpu",
- "html5ever",
- "image",
- "jni 0.22.4",
- "jpeg-decoder",
- "js-sys",
- "katex-rs",
- "libgit2-sys",
- "log",
- "markup5ever_rcdom",
- "miniz_oxide 0.9.1",
- "objc",
- "openssl-sys",
- "pele-rs",
- "png 0.18.1",
- "quick-xml 0.37.5",
- "raw-window-handle",
- "regex",
- "resvg 0.45.1",
- "rustc-hash 2.1.3",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "starship-battery",
- "subsecond",
- "tokio",
- "ttf-parser",
- "unicode-segmentation",
- "uuid",
- "vello_cpu",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
- "web-time",
- "webview2-com",
- "windows 0.61.3",
- "windows-registry 0.5.3",
 ]
 
 [[package]]

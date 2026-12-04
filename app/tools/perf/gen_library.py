@@ -3,10 +3,10 @@
 of everyday team documents plus a 1,000,000-character knowledge-base
 compilation that the benchmark opens, types into and scrolls.
 
-    python3 tools/perf/gen_library.py /tmp/quiet-perf/library
-    python3 tools/perf/gen_library.py --tall-start /tmp/quiet-perf/tall
-    python3 tools/perf/gen_library.py --vault 15000 /tmp/quiet-big/vault   # 15,000 Markdown notes
-    python3 tools/perf/gen_library.py --tables 60 /tmp/quiet-perf/tables    # a folder of 60 数据库 (and 20 pages with one)
+    python3 tools/perf/gen_library.py /tmp/delu-perf/library
+    python3 tools/perf/gen_library.py --tall-start /tmp/delu-perf/tall
+    python3 tools/perf/gen_library.py --vault 15000 /tmp/delu-big/vault   # 15,000 Markdown notes
+    python3 tools/perf/gen_library.py --tables 60 /tmp/delu-perf/tables    # a folder of 60 数据库 (and 20 pages with one)
 
 `--tall-start` opens the compilation with three images, a 60-row table
 and two 120-line code blocks: rows far taller than the rest, which the
@@ -108,11 +108,11 @@ def tables(out, n):
 
 
 if sys.argv[1:2] == ["--tables"]:
-    tables(sys.argv[3] if len(sys.argv) > 3 else "/tmp/quiet-perf/tables", int(sys.argv[2]))
+    tables(sys.argv[3] if len(sys.argv) > 3 else "/tmp/delu-perf/tables", int(sys.argv[2]))
     sys.exit()
 
 if sys.argv[1:2] == ["--vault"]:
-    vault(sys.argv[3] if len(sys.argv) > 3 else "/tmp/quiet-big/vault", int(sys.argv[2]))
+    vault(sys.argv[3] if len(sys.argv) > 3 else "/tmp/delu-big/vault", int(sys.argv[2]))
     sys.exit()
 
 R = random.Random(20261023)

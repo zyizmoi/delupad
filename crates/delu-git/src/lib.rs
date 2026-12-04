@@ -8,7 +8,7 @@
 //!
 //! The person turns sync on and gives a remote address and a token. After that this crate:
 //!
-//! 1. commits edits after a quiet spell and on quit ([`CommitDebounce`], [`SyncBackend::commit_pending`]);
+//! 1. commits edits after a calm spell and on quit ([`CommitDebounce`], [`SyncBackend::commit_pending`]);
 //! 2. fetches the remote, and when both sides changed, merges **path by path with Delu's rules**
 //!    ([`delu_sync`]): notes three-way by block, annotation logs as a union of events, other
 //!    files kept on both sides. Git's own merge and its conflict markers are never used;

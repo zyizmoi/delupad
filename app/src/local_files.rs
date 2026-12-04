@@ -17,7 +17,7 @@ pub fn is_markdown_path(p: &std::path::Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| MARKDOWN_EXTS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
-/// A file Quiet edits where it is, by the one list of what it opens
+/// A file Delu Pad edits where it is, by the one list of what it opens
 /// (`shown::LIBRARY_FILES`): Markdown. `Store::open_local` keeps a 本机文件 as
 /// Markdown only: a DocxXML page's file is named by its title and its links and
 /// pictures are read from the library, a 数据库 is found by its place there, and a
@@ -92,7 +92,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// An attachment Quiet edits (`opens_here`): opened where it is like
+    /// An attachment Delu Pad edits (`opens_here`): opened where it is like
     /// 打开文件…, in a window of its own, or the window already showing it.
     pub(crate) fn open_in_own_window(&mut self, path: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) {
         match self.store.open_local(path) {
@@ -108,7 +108,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// A `delu://` link another program handed over (`quiet open`): what it names is
+    /// A `delu://` link another program handed over (`delu open`): what it names is
     /// shown here, or a toast says why not. Links only navigate (`fdl_core::app_url`).
     pub(crate) fn open_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
         use fdl_core::app_url::Target;
@@ -150,7 +150,7 @@ impl Workspace {
         let Some(source) = self.current.as_deref().and_then(|id| self.store.file_path(id)) else { return };
         // A move may have just rewritten the link on disk.
         let url = &self.follow_moved_links(cx).and_then(|m| m.get(url).cloned()).unwrap_or_else(|| url.to_string());
-        let wiki = url.strip_prefix("quiet-wiki:");
+        let wiki = url.strip_prefix("delu-wiki:");
         let (path, anchor) = match wiki {
             // `[[page]]`, looked up across the vault the way Obsidian does.
             Some(raw) => {
@@ -212,7 +212,7 @@ pub(crate) fn runs_program(p: &std::path::Path) -> bool {
 }
 
 /// Files the system asked us to open (Finder's Open With, a double-click,
-/// the command line), and `delu://` links (`quiet open`), waiting for a main window.
+/// the command line), and `delu://` links (`delu open`), waiting for a main window.
 #[derive(Clone, Default)]
 pub struct Incoming(std::rc::Rc<std::cell::RefCell<(Vec<PathBuf>, Vec<String>)>>);
 

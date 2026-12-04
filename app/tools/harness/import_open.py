@@ -20,13 +20,13 @@ import tempfile
 
 here = Path(__file__).resolve().parent
 repo = here.parent.parent
-work = Path(tempfile.mkdtemp(prefix="quiet-import-open-"))
+work = Path(tempfile.mkdtemp(prefix="delu-import-open-"))
 source = work / "source"
 # A folder to import into: 主页's "+" only opens folders, a folder's "+" brings things in.
 (source / "Inbox").mkdir(parents=True)
 (source / "Inbox" / "Start.md").write_text("# Start\n\nstart\n")
-(source / ".quiet").mkdir()
-(source / ".quiet" / "preferences.json").write_text(json.dumps({
+(source / ".delu/library").mkdir()
+(source / ".delu/library" / "preferences.json").write_text(json.dumps({
     "appearance": "light", "english": True, "language": "en", "seen_version": "9.9.9",
     "auto_update": False, "quick_hotkey": False,
 }))

@@ -1137,7 +1137,7 @@ pub(crate) mod tests {
     }
 
     /// Budget check for CONSTITUTION articles 1 and 2 on a 2,000-note library. Run with:
-    /// `cargo test --release --bin quiet_md delu_bench_2k -- --ignored --nocapture`
+    /// `cargo test --release --bin delu-pad delu_bench_2k -- --ignored --nocapture`
     #[test]
     #[ignore = "benchmark: run by hand"]
     fn delu_bench_2k_notes_idle_budget() {
@@ -1145,7 +1145,7 @@ pub(crate) mod tests {
     }
 
     /// The same at 15,000 notes (the one-edit budget is 500 ms). Run with:
-    /// `cargo test --release --bin quiet_md delu_bench_15k -- --ignored --nocapture`
+    /// `cargo test --release --bin delu-pad delu_bench_15k -- --ignored --nocapture`
     #[test]
     #[ignore = "benchmark: run by hand"]
     fn delu_bench_15k_notes_one_edit_budget() {

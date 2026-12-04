@@ -22,7 +22,7 @@ import sys
 import tempfile
 
 here = Path(__file__).resolve().parent
-work = Path(tempfile.mkdtemp(prefix="quiet-typewriter-"))
+work = Path(tempfile.mkdtemp(prefix="delu-typewriter-"))
 doc_id = "aaaaaaaa-0000-0000-0000-000000000001"
 W, H = 1200, 850
 LINE = 30  # a body line is about 26px; the middle may be off by up to half of one

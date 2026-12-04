@@ -1,4 +1,4 @@
-//! `delu://` links: how another program (the `quiet` CLI's `quiet open`) asks the
+//! `delu://` links: how another program (the `delu` CLI's `delu open`) asks the
 //! app to show something. They only navigate: open a document (at one block) or a
 //! folder's page. Nothing in one writes, runs or reaches outside what is already
 //! open, and anything else in one (another action, an unknown or repeated

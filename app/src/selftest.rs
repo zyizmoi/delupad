@@ -1,11 +1,11 @@
-//! 发版自检: `quiet_md --self-test <empty dir> [report.json]` checks a shipped
+//! 发版自检: `delu-pad --self-test <empty dir> [report.json]` checks a shipped
 //! build end to end. Unlike `devtools` (FDL_SCRIPT, development builds only) it
 //! takes no script: the scenarios are compiled in, so a release can run them
 //! and nothing else. See tools/harness/README.md › Release self-test.
 //!
 //! The command itself opens no window. It makes a library in `<dir>`, then
-//! launches this executable twice with `QUIET_MD_SELF_TEST=1|2` and
-//! `QUIET_MD_HOME` pointing there (the real library is never opened). Each
+//! launches this executable twice with `DELU_SELF_TEST=1|2` and
+//! `DELU_HOME` pointing there (the real library is never opened). Each
 //! launch starts the app as usual (GPU, window, fonts, assets) and runs its
 //! scenarios in-process, waiting on library files and app state, never on a
 //! fixed delay or on pixels. Launch 1 quits through the app's own quit path;
@@ -21,10 +21,10 @@ use std::sync::OnceLock;
 use std::time::Duration;
 use web_time::Instant;
 
-const PHASE_ENV: &str = "QUIET_MD_SELF_TEST";
-const DIR_ENV: &str = "QUIET_MD_SELF_TEST_DIR";
+const PHASE_ENV: &str = "DELU_SELF_TEST";
+const DIR_ENV: &str = "DELU_SELF_TEST_DIR";
 /// Seconds one launch may take before it counts as hung (default 180).
-const TIMEOUT_ENV: &str = "QUIET_MD_SELF_TEST_TIMEOUT";
+const TIMEOUT_ENV: &str = "DELU_SELF_TEST_TIMEOUT";
 
 /// Words the scenarios look for; unique enough not to occur in the guides.
 const TITLE: &str = "Self-test 自检";
@@ -69,7 +69,7 @@ pub fn command() -> Option<i32> {
     let mut args = std::env::args_os().skip(1);
     if args.next()? != "--self-test" { return None }
     let Some(dir) = args.next().map(PathBuf::from) else {
-        eprintln!("usage: quiet_md --self-test <empty directory> [report.json]");
+        eprintln!("usage: delu-pad --self-test <empty directory> [report.json]");
         return Some(2);
     };
     let report = args.next().map(PathBuf::from).unwrap_or_else(|| dir.join("report.json"));
@@ -96,8 +96,8 @@ fn drive(dir: &Path, report: &Path) -> anyhow::Result<bool> {
         let file = dir.join(format!("phase-{phase}.json"));
         let out = std::fs::File::create(dir.join(format!("phase-{phase}.log")))?;
         let mut child = std::process::Command::new(&exe)
-            .env(PHASE_ENV, phase.to_string()).env(DIR_ENV, &dir).env("QUIET_MD_HOME", &library)
-            .env("QUIET_MD_LOG_DIR", dir.join("logs"))
+            .env(PHASE_ENV, phase.to_string()).env(DIR_ENV, &dir).env("DELU_HOME", &library)
+            .env("DELU_LOG_DIR", dir.join("logs"))
             .env_remove("FDL_SCRIPT")
             .stdin(std::process::Stdio::null()).stdout(out.try_clone()?).stderr(out)
             .spawn()?;
@@ -121,7 +121,7 @@ fn drive(dir: &Path, report: &Path) -> anyhow::Result<bool> {
         if !clean { break }
     }
     let json = serde_json::json!({
-        "app": "quiet.md", "version": env!("CARGO_PKG_VERSION"), "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
+        "app": "delu", "version": env!("CARGO_PKG_VERSION"), "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
         "exe": exe, "library": library, "ok": ok, "ms": start.elapsed().as_millis() as u64, "scenarios": all,
     });
     if let Some(p) = report.parent() { std::fs::create_dir_all(p)?; }

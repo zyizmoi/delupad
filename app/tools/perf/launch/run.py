@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Launch, open and input-response timing for Quiet builds (README.md).
+"""Launch, open and input-response timing for Delu Pad builds (README.md).
 
     python3 tools/perf/launch/run.py --fixtures <dir> --out <dir> \
         --app 0.1.14=<bundle.app> --app 0.2.1=<bundle.app> [--runs 5] [--capture 400] scenario ...
 
 Each run starts the app with qperf.dylib injected, its own library copy under $TMPDIR
-(QUIET_MD_HOME) and its own log folder, waits the scenario's seconds and quits it. Builds
+(DELU_HOME) and its own log folder, waits the scenario's seconds and quits it. Builds
 alternate run by run. Output: <out>/runs.jsonl (one line per run) and a summary table.
 Times are ms since the process's exec (the kernel's start time).
 """
@@ -192,7 +192,7 @@ def analyse(ev, work, diff_exe, keep_png):
 
 
 def prefs(lib, version):
-    q = lib / '.quiet'
+    q = lib / '.delu/library'
     q.mkdir(parents=True, exist_ok=True)
     p = q / 'preferences.json'
     d = json.loads(p.read_text()) if p.exists() else {}
@@ -202,10 +202,10 @@ def prefs(lib, version):
 
 def one(args, label, app, name, sc, lib, work, tools, usage, keep_png):
     work.mkdir(parents=True, exist_ok=True)
-    exe = Path(app.rsplit('@', 1)[0]) / 'Contents/MacOS/quiet_md'
-    env = {k: v for k, v in os.environ.items() if not k.startswith(('FDL_', 'QPERF_', 'QUIET_'))}
+    exe = Path(app.rsplit('@', 1)[0]) / 'Contents/MacOS/delu-pad'
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('FDL_', 'QPERF_', 'DELU_'))}
     capture = sc.get('capture', args.capture)
-    env.update(QUIET_MD_HOME=str(lib), QUIET_NO_TELEMETRY='1', DO_NOT_TRACK='1', QUIET_MD_LOG_DIR=str(work / 'logs'),
+    env.update(DELU_HOME=str(lib), DELU_NO_TELEMETRY='1', DO_NOT_TRACK='1', DELU_LOG_DIR=str(work / 'logs'),
                QPERF_LOG=str(work / 'qperf.log'), QPERF_DIR=str(work), QPERF_CAPTURE=str(capture),
                DYLD_INSERT_LIBRARIES=str(tools['dylib']), QPERF_FRONT='1')
     park = app.rsplit('@', 1)[1] if '@' in app else args.park
@@ -272,7 +272,7 @@ def one(args, label, app, name, sc, lib, work, tools, usage, keep_png):
         # Covered when the run ended (the screen locked, most often): nothing was drawn to time.
         res['occluded'] = True
         print(f'warning: {label} {name}: the window was covered (screen locked?): no frame timings', file=sys.stderr)
-    meta = [f.stat().st_mtime for f in (lib / '.quiet' / 'meta').rglob('*') if f.is_file()] if (lib / '.quiet' / 'meta').is_dir() else []
+    meta = [f.stat().st_mtime for f in (lib / '.delu/library' / 'meta').rglob('*') if f.is_file()] if (lib / '.delu/library' / 'meta').is_dir() else []
     if start and meta and max(meta) > start:
         # The last metadata write of the run (a first open ends by writing every note's shard):
         # timed from the files, so it holds behind a lock screen too.
@@ -322,7 +322,7 @@ def main():
                  thumbdiff=tool(args.out, 'thumbdiff', 'thumbdiff.c', []))
     usage = Usage()
     results = args.out / 'runs.jsonl'
-    scratch = Path(tempfile.mkdtemp(prefix='quiet-perf-'))  # under $TMPDIR: the apps keep their local data in it too
+    scratch = Path(tempfile.mkdtemp(prefix='delu-perf-'))  # under $TMPDIR: the apps keep their local data in it too
     try:
         if args.check or not args.scenarios:
             label, app = apps[0]

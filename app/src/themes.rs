@@ -938,7 +938,7 @@ fn base_named(kind: &str, name: &str, feishu: bool) -> Option<Hsla> {
 fn base_css(feishu: bool, name: &str, name_en: &str, description: &str) -> String {
     let st = Style::plain(feishu);
     let mut out = format!("/*\n * Delu Pad document theme: {name_en}\n *\n * Each property shows its current value. Save edits to see them immediately.\n * See docs/THEMES.md for selectors and properties.\n */\n\n:root {{\n");
-    out += &format!("  --theme-name: \"{name}\";\n  --theme-name-en: \"{name_en}\";\n  --theme-author: \"quiet.md\";\n  --theme-description: \"{description}\";\n  /* Block rendering style: craft or feishu */\n  --theme-base: {};\n", if feishu { "feishu" } else { "craft" });
+    out += &format!("  --theme-name: \"{name}\";\n  --theme-name-en: \"{name_en}\";\n  --theme-author: \"delu\";\n  --theme-description: \"{description}\";\n  /* Block rendering style: craft or feishu */\n  --theme-base: {};\n", if feishu { "feishu" } else { "craft" });
     for (kind, title) in [("color", "Text colors"), ("highlight", "Text highlights"), ("background", "Block backgrounds"), ("callout", "Callout fills"), ("border", "Callout borders")] {
         out += &format!("\n  /* {title} */\n");
         for n in palette_names(kind) {
@@ -1183,7 +1183,7 @@ mod tests {
         assert_eq!((st.num("callout.pad-y"), st.num("callout.pad-x")), (16., 12.));
         assert!(st.palette("color", "red").is_some());
         assert!(st.tokens[TOKENS.iter().position(|t| *t == "block_hover").unwrap()].is_some());
-        // a retired token loads quietly; an unknown one is listed
+        // a retired token loads calmly; an unknown one is listed
         assert_eq!(warn.len(), 3, "{warn:?}");
         assert!(warn.iter().any(|w| w.starts_with("--token-no-such")), "{warn:?}");
         assert!(warn.iter().any(|w| w.starts_with("@media")), "{warn:?}");

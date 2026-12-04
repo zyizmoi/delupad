@@ -458,7 +458,7 @@ impl R<'_> {
                             .flex()
                             .items_center()
                             .gap(px(14.))
-                            // The player bar: a quiet fill in the card rim.
+                            // The player bar: a calm fill in the card rim.
                             .rounded(px(RADIUS))
                             .bg(Theme::bg_overlay())
                             .border_1()
@@ -641,7 +641,7 @@ impl Editor {
         .then_some(h)
     }
 
-    /// 打开: a file Quiet edits (`local_files::opens_here`) in a window of
+    /// 打开: a file Delu Pad edits (`local_files::opens_here`) in a window of
     /// its own, where it is; any other as `preview_file`.
     pub(super) fn open_file(&mut self, p: Option<&Path>, cx: &mut Context<Self>) {
         match p.filter(|p| p.fs_is_file()) {

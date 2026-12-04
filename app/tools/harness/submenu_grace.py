@@ -18,7 +18,7 @@ import tempfile
 from PIL import Image
 
 here = Path(__file__).resolve().parent
-work = Path(tempfile.mkdtemp(prefix="quiet-submenu-grace-"))
+work = Path(tempfile.mkdtemp(prefix="delu-submenu-grace-"))
 source = work / "source"
 (source / "Inbox").mkdir(parents=True)
 (source / "Inbox" / "Start.md").write_text("# Start\n\nstart\n")

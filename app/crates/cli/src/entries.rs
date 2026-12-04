@@ -21,7 +21,7 @@ pub(crate) struct Item {
 
 impl Session {
     /// The document or folder `spec` names. A document made in this run is
-    /// `not_yet`; a top-level folder is `top_folder` (`quiet folders` handles those).
+    /// `not_yet`; a top-level folder is `top_folder` (`delu folders` handles those).
     pub(crate) fn item_at(&mut self, spec: &str, rev: Option<&str>) -> R<Item> {
         let s = spec.trim();
         let folder_only = s.len() > 1 && s.ends_with('/');
@@ -40,7 +40,7 @@ impl Session {
             Some(Err(e)) if !matches!(e.code.as_ref(), "not_found" | "not_a_document") => Err(e),
             doc => match self.locate(Some(s.trim_end_matches('/'))) {
                 Ok(Some((_, Some(id)))) => { let e = self.entry_by_id(&id).cloned().ok_or_else(|| fail("not_found", format!("no folder {s:?}")))?; Ok(self.item_of(&e)) }
-                Ok(Some((k, None))) => Err(fail("top_folder", format!("{} is a top-level folder", self.top_name(&k))).hint("`quiet folders rename|remove|order` changes the top-level folders")),
+                Ok(Some((k, None))) => Err(fail("top_folder", format!("{} is a top-level folder", self.top_name(&k))).hint("`delu folders rename|remove|order` changes the top-level folders")),
                 Ok(None) => Err(fail("bad_args", "主页 itself is no document or folder")),
                 Err(f) => Err(match doc { Some(Err(e)) => e, _ => f }),
             },
@@ -87,7 +87,7 @@ impl Session {
         if let Some(t) = to && !matches!(t, "start" | "end") { return Err(fail("bad_args", format!("to: {t:?}; use start or end"))); }
         let (top, folder) = match (arg(a, "folder"), &sib) {
             (Some(f), _) => match self.locate(Some(f))? {
-                None => return Err(fail("bad_args", "a document or folder goes in a top-level folder, not beside them").hint(format!("move it to the top of one: `quiet mv … {}`", self.top_name(&it.top)))),
+                None => return Err(fail("bad_args", "a document or folder goes in a top-level folder, not beside them").hint(format!("move it to the top of one: `delu mv … {}`", self.top_name(&it.top)))),
                 Some(t) => t,
             },
             (None, Some(s)) => (s.top.clone(), self.entry_by_id(&s.id).and_then(|e| e.meta.parent.clone())),
@@ -121,7 +121,7 @@ impl Session {
     pub(crate) fn child_parent(&mut self, spec: &str) -> R<(String, String)> {
         let it = self.item_at(spec, None)?;
         let ok = self.lib(&it.top)?.can_have_children(&it.id);
-        if !ok { return Err(fail("bad_place", format!("{} cannot hold child pages", it.path)).hint("a Quiet document (not a Markdown file, 画板 or 数据库) or a folder with a 正文 can")); }
+        if !ok { return Err(fail("bad_place", format!("{} cannot hold child pages", it.path)).hint("a Delu Pad document (not a Markdown file, 画板 or 数据库) or a folder with a 正文 can")); }
         Ok((it.top, it.id))
     }
 }
@@ -201,7 +201,7 @@ impl Session {
             None => None,
             Some("none" | "") => Some(None),
             Some(p) => {
-                if self.sandbox { return Err(fail("sandbox", "a script cannot bring in a picture").hint("set the cover with `quiet props DOC --cover FILE` from the shell")); }
+                if self.sandbox { return Err(fail("sandbox", "a script cannot bring in a picture").hint("set the cover with `delu props DOC --cover FILE` from the shell")); }
                 let dir = self.top_dir(&it.top);
                 let assets = fdl_core::store::Store::assets_in(&dir);
                 let path = std::path::absolute(p).map_err(|e| fail("bad_args", format!("{p}: {e}")))?;
@@ -213,7 +213,7 @@ impl Session {
         let at = |k: &str| a.get(k).and_then(Value::as_f64).map(|f| (f as f32).clamp(-1., 1.));
         let (cx, cy) = (at("cover_x"), at("cover_y"));
         let kind = self.docs[i].kind;
-        if (icon.is_some() || cover.is_some() || cx.is_some() || cy.is_some()) && kind != "doc" { return Err(fail("bad_args", format!("{} is a {kind}: only a Quiet document has an icon and a cover", it.path))); }
+        if (icon.is_some() || cover.is_some() || cx.is_some() || cy.is_some()) && kind != "doc" { return Err(fail("bad_args", format!("{} is a {kind}: only a Delu Pad document has an icon and a cover", it.path))); }
         let d = &mut self.docs[i];
         if let Some(x) = icon && d.doc.icon != x { d.doc.icon = x; d.dirty = true; }
         if let Some(c) = cover && d.doc.cover != c { d.doc.cover = c; d.dirty = true; }
@@ -236,10 +236,10 @@ impl Session {
             "info_row": if row.hidden { json!("off") } else { json!([row.created.then_some("created"), row.modified.then_some("modified")].into_iter().flatten().collect::<Vec<_>>()) } }))
     }
 
-    /// 转换为 Markdown / 转换为 Quiet 文档: what would be lost is listed first, and `force` goes ahead.
+    /// 转换为 Markdown / 转换为 Delu Pad 文档: what would be lost is listed first, and `force` goes ahead.
     pub(crate) fn convert(&mut self, a: &Value) -> R<Value> {
         let it = self.item(a)?;
-        let markdown = match arg(a, "to") { Some("md" | "markdown") => true, Some("doc" | "quiet" | "xml") => false, x => return Err(fail("usage", format!("to: {x:?}; use md or doc"))) };
+        let markdown = match arg(a, "to") { Some("md" | "markdown") => true, Some("doc" | "delu" | "xml") => false, x => return Err(fail("usage", format!("to: {x:?}; use md or doc"))) };
         if !matches!(it.kind, "doc" | "md") { return Err(fail("bad_args", format!("{} is a {}: only documents convert", it.path, it.kind))); }
         if (it.kind == "md") == markdown { return Ok(json!({ "path": it.path, "to": if markdown { "md" } else { "doc" }, "unchanged": true })); }
         let i = self.doc_arg(&json!({ "doc": it.id }))?;
@@ -262,7 +262,7 @@ impl Session {
     /// 下载为 → Markdown (仅文本, or 所有内容 with `all`: pictures, files and 画板 beside it in
     /// `<name>.assets/`); a 画板 as SVG or `.excalidraw`. Writes outside the library at once.
     pub(crate) fn export(&mut self, a: &Value) -> R<Value> {
-        if self.sandbox { return Err(fail("sandbox", "a script cannot write files outside the library").hint("export from the shell: quiet export DOC --to FILE")); }
+        if self.sandbox { return Err(fail("sandbox", "a script cannot write files outside the library").hint("export from the shell: delu export DOC --to FILE")); }
         let it = self.item(a)?;
         let to = std::path::absolute(need(a, "to")?).map_err(|e| fail("bad_args", e.to_string()))?;
         let ext = to.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
@@ -271,7 +271,7 @@ impl Session {
         if to.parent().is_some_and(|p| !p.is_dir()) { return Err(fail("not_found", format!("no folder {}", to.parent().unwrap_or(&to).display()))); }
         let i = match it.kind {
             "doc" | "md" | "board" => self.doc_arg(&json!({ "doc": it.id }))?,
-            "table" => return Err(fail("bad_args", format!("{} is a table", it.path)).hint("tables export as CSV: quiet table export TABLE --csv FILE")),
+            "table" => return Err(fail("bad_args", format!("{} is a table", it.path)).hint("tables export as CSV: delu table export TABLE --csv FILE")),
             k => return Err(fail("bad_args", format!("{} is a {k}: export a document", it.path))),
         };
         let root = self.top_dir(&it.top);
@@ -298,7 +298,7 @@ impl Session {
                 v["missing"] = json!(missing);
                 if all { v["assets"] = json!(to.with_file_name(format!("{}.assets", to.file_stem().and_then(|s| s.to_str()).unwrap_or("doc"))).display().to_string()); }
             }
-            _ => return Err(fail("bad_args", format!("export to FILE.md: {ext:?} is not one Quiet writes")).hint("PDF and printing need the app (下载为 → PDF)")),
+            _ => return Err(fail("bad_args", format!("export to FILE.md: {ext:?} is not one Delu Pad writes")).hint("PDF and printing need the app (下载为 → PDF)")),
         }
         Ok(v)
     }
