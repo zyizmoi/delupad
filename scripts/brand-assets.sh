@@ -50,7 +50,7 @@ magick -size 64x64 xc:white "$tmp/wiz.png" -gravity center -composite -alpha off
 cp "$logo/icons/favicon.svg" "$logo/icons/favicon.ico" "$logo/icons/favicon-16.png" "$logo/icons/favicon-32.png" "$app/web/icons/"
 cp "$logo/svg/delu-pad-symbol-black.svg" "$app/web/icons/mask-icon.svg"
 png "$logo/svg/delu-pad-horizontal-color.svg" "$tmp/og.png" 900
-magick -size 1200x630 xc:'#f9f6f1' "$tmp/og.png" -gravity center -composite -alpha off -strip "$app/web/icons/og-image.png"
+magick -size 1200x630 xc:'#f9f6f1' "$tmp/og.png" -gravity center -composite -alpha off -strip -colors 32 PNG8:"$app/web/icons/og-image.png"
 
 # 4. Android: adaptive foreground (108 dp) and legacy launcher icon (48 dp) at every density, plus the themed
 #    monochrome icon (Android 13+) as a vector, cut from the one-colour symbol.
