@@ -57,7 +57,8 @@ pub use markdown::{ConflictLocation, ConflictRegion, MergeOutcome, merge_markdow
 pub use resolve::{CalloutConflict, Keep, find_conflicts, resolve_conflict};
 pub use strategy::{MergeStrategy, classify, conflict_copy_name, gitattributes};
 
-/// Merges two annotation event logs (JSONL): the union of events, deduplicated by event id.
+/// Merges two annotation event logs (JSONL): the union of lines, deduplicated by event id.
+/// Lossless: events and fields a newer version wrote are kept byte for byte.
 ///
 /// # Errors
 ///
