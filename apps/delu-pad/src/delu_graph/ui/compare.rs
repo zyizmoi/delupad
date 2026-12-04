@@ -9,6 +9,7 @@ use super::atoms::{btn, c, kbd_s, mono};
 use super::paint::plum;
 use crate::app::Workspace;
 use crate::delu_theme::Token;
+use crate::model::{Block, BlockKind};
 
 /// One note of the pair.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +28,9 @@ pub(crate) struct Compare {
     pub(crate) left: Side,
     pub(crate) right: Side,
     pub(crate) scroll: [ScrollHandle; 2],
+    /// Each note read once into blocks (the frame does not parse), and the block holding the quote.
+    pub(crate) blocks: [std::rc::Rc<Vec<Block>>; 2],
+    pub(crate) hit: [Option<usize>; 2],
 }
 
 impl Compare {
@@ -35,20 +39,9 @@ impl Compare {
             left,
             right,
             scroll: [ScrollHandle::new(), ScrollHandle::new()],
+            blocks: Default::default(),
+            hit: [None, None],
         }
-    }
-}
-
-/// The note's text without its frontmatter block.
-fn body_of(text: &str) -> &str {
-    let Some(rest) = text.strip_prefix("---\n") else {
-        return text;
-    };
-    match rest.find("\n---") {
-        Some(i) => rest
-            .get(i + 4..)
-            .map_or(text, |r| r.trim_start_matches(['\r', '\n'])),
-        None => text,
     }
 }
 
@@ -56,25 +49,231 @@ fn squash(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The paragraphs of a note body, and the index of the one holding `quote` (the first 40 characters are enough
-/// when Markdown marks inside the quote differ from the plain text).
-pub(crate) fn paragraphs(text: &str, quote: &str) -> (Vec<String>, Option<usize>) {
-    let paras: Vec<String> = body_of(text)
-        .split("\n\n")
-        .map(|p| p.trim().to_owned())
-        .filter(|p| !p.is_empty())
-        .collect();
+/// A block's words with its children's, objects dropped.
+fn flat_text(b: &Block, out: &mut String) {
+    out.push_str(&b.text.text.replace('\u{fffc}', ""));
+    out.push(' ');
+    for c in &b.children {
+        flat_text(c, out);
+    }
+}
+
+/// The note read as blocks (front matter dropped, Markdown read the way the editor reads it), and
+/// the index of the top-level block holding `quote` (the first 40 characters are enough when
+/// Markdown marks inside the quote differ from the plain text).
+pub(crate) fn read_blocks(text: &str, quote: &str) -> (Vec<Block>, Option<usize>) {
+    let mut blocks = crate::markdown::parse_file(text, "", None).blocks;
+    if blocks.len() == 1 && blocks[0].text.text.is_empty() && blocks[0].children.is_empty() {
+        blocks.clear();
+    }
     let q = squash(quote);
     let head: String = q.chars().take(40).collect();
+    let flat: Vec<String> = blocks
+        .iter()
+        .map(|b| {
+            let mut s = String::new();
+            flat_text(b, &mut s);
+            squash(&s)
+        })
+        .collect();
     let at = (!q.is_empty())
         .then(|| {
-            paras
-                .iter()
-                .position(|p| squash(p).contains(&q))
-                .or_else(|| paras.iter().position(|p| squash(p).contains(&head)))
+            flat.iter()
+                .position(|p| p.contains(&q))
+                .or_else(|| flat.iter().position(|p| p.contains(&head)))
+                // a quote across a line break starts in the block that opens it
+                .or_else(|| {
+                    flat.iter()
+                        .position(|p| p.chars().count() >= 8 && q.starts_with(p.as_str()))
+                })
         })
         .flatten();
-    (paras, at)
+    (blocks, at)
+}
+
+/// A block's text with its marks (bold, italic, strike, underline, code, links) as highlights.
+fn styled(b: &Block) -> StyledText {
+    let mut text = String::new();
+    let mut marks = Vec::new();
+    let (ink, link) = (c(Token::Ink), plum().ink);
+    for (range, m) in b.text.spans() {
+        let Some(slice) = b.text.text.get(range) else {
+            continue;
+        };
+        let from = text.len();
+        text.push_str(&slice.replace('\u{fffc}', ""));
+        if text.len() == from {
+            continue;
+        }
+        let mut h = HighlightStyle::default();
+        if m.bold {
+            h.font_weight = Some(FontWeight::BOLD);
+        }
+        if m.italic {
+            h.font_style = Some(FontStyle::Italic);
+        }
+        if m.strike {
+            h.strikethrough = Some(StrikethroughStyle {
+                thickness: px(1.),
+                color: Some(ink),
+            });
+        }
+        if m.underline || m.link.is_some() {
+            h.underline = Some(UnderlineStyle {
+                thickness: px(1.),
+                color: Some(if m.link.is_some() { link } else { ink }),
+                wavy: false,
+            });
+        }
+        if m.link.is_some() {
+            h.color = Some(link);
+        }
+        if m.code {
+            h.background_color = Some(c(Token::Paper3));
+        }
+        if h != HighlightStyle::default() {
+            marks.push((from..text.len(), h));
+        }
+    }
+    StyledText::new(text).with_highlights(marks)
+}
+
+/// One block of a read-only column: the text the way the reading view sets it, nothing editable.
+fn block_view(b: &Block, number: Option<usize>) -> AnyElement {
+    let kids = |b: &Block| {
+        let mut n = 0;
+        b.children
+            .iter()
+            .map(|k| {
+                n = if matches!(k.kind, BlockKind::Ordered { .. }) {
+                    n + 1
+                } else {
+                    0
+                };
+                block_view(k, Some(n))
+            })
+            .collect::<Vec<_>>()
+    };
+    let prose = || {
+        div()
+            .font_family("Newsreader")
+            .text_size(px(17.5))
+            .line_height(px(26.))
+            .text_color(c(Token::Ink))
+    };
+    match &b.kind {
+        BlockKind::Heading { level, .. } => {
+            let (size, line) = match level {
+                1 => (24., 30.),
+                2 => (21., 27.),
+                _ => (18.5, 25.),
+            };
+            prose()
+                .text_size(px(size))
+                .line_height(px(line))
+                .font_weight(FontWeight(650.))
+                .child(styled(b))
+                .into_any_element()
+        }
+        BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. } => {
+            let marker = match &b.kind {
+                BlockKind::Ordered { seq } => div()
+                    .w(px(24.))
+                    .flex_none()
+                    .text_color(c(Token::Ink3))
+                    .child(format!("{}.", seq.unwrap_or(number.unwrap_or(1) as u32))),
+                BlockKind::Todo { done } => div()
+                    .w(px(24.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .h(px(26.))
+                    .child(
+                        div()
+                            .size(px(14.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(if *done { plum().line } else { c(Token::Rule3) })
+                            .bg(if *done { plum().tint } else { c(Token::Paper) })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .children(done.then(|| crate::design::icon("check", 11., plum().ink))),
+                    ),
+                _ => div()
+                    .w(px(24.))
+                    .flex_none()
+                    .text_color(c(Token::Ink3))
+                    .child("\u{2022}"),
+            };
+            let done = matches!(b.kind, BlockKind::Todo { done: true });
+            div()
+                .flex()
+                .flex_col()
+                .child(
+                    prose().flex().child(marker).child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .when(done, |d| d.text_color(c(Token::Ink3)))
+                            .child(styled(b)),
+                    ),
+                )
+                .child(div().pl(px(24.)).children(kids(b)))
+                .into_any_element()
+        }
+        BlockKind::Quote => div()
+            .border_l_2()
+            .border_color(c(Token::Rule3))
+            .pl(px(14.))
+            .child(prose().text_color(c(Token::Ink2)).child(styled(b)))
+            .children(kids(b))
+            .into_any_element(),
+        BlockKind::Callout { emoji, .. } => div()
+            .flex()
+            .gap(px(10.))
+            .p(px(12.))
+            .rounded(px(8.))
+            .bg(c(Token::Well))
+            .child(div().flex_none().text_size(px(16.)).child(emoji.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .when(!b.text.text.is_empty(), |d| {
+                        d.child(prose().child(styled(b)))
+                    })
+                    .children(kids(b)),
+            )
+            .into_any_element(),
+        BlockKind::Code { .. } => div()
+            .p(px(10.))
+            .rounded(px(8.))
+            .bg(c(Token::Paper3))
+            .font_family(mono())
+            .text_size(px(13.))
+            .line_height(px(19.))
+            .text_color(c(Token::Ink))
+            .child(b.text.text.clone())
+            .into_any_element(),
+        BlockKind::Divider => div()
+            .h(px(1.))
+            .my(px(6.))
+            .bg(c(Token::Rule))
+            .into_any_element(),
+        _ => div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .when(!b.text.text.is_empty(), |d| {
+                d.child(prose().child(styled(b)))
+            })
+            .children(kids(b))
+            .into_any_element(),
+    }
 }
 
 impl Workspace {
@@ -90,13 +289,18 @@ impl Workspace {
     /// Shows two notes side by side.
     pub(crate) fn gx_compare(&mut self, left: Side, right: Side, cx: &mut Context<Self>) {
         let cmp = Compare::new(left, right);
-        for (i, side) in [&cmp.left, &cmp.right].into_iter().enumerate() {
-            let at = self
+        let mut cmp = cmp;
+        for i in 0..2 {
+            let side = if i == 0 { &cmp.left } else { &cmp.right };
+            let (blocks, at) = self
                 .note_text(&side.rel)
-                .and_then(|t| paragraphs(&t, &side.quote).1);
+                .map(|t| read_blocks(&t, &side.quote))
+                .unwrap_or_default();
             if let Some(ix) = at {
                 cmp.scroll[i].scroll_to_item(ix);
             }
+            cmp.blocks[i] = std::rc::Rc::new(blocks);
+            cmp.hit[i] = at;
         }
         self.gx.compare = Some(cmp);
         cx.notify();
@@ -108,8 +312,7 @@ impl Workspace {
 
     fn compare_column(&self, i: usize, cmp: &Compare, cx: &mut Context<Self>) -> Div {
         let side = if i == 0 { &cmp.left } else { &cmp.right };
-        let text = self.note_text(&side.rel).unwrap_or_default();
-        let (paras, hit) = paragraphs(&text, &side.quote);
+        let (paras, hit) = (cmp.blocks[i].clone(), cmp.hit[i]);
         let date = self.note_date(&side.rel);
         let rel = side.rel.clone();
         let mut body = div()
@@ -122,16 +325,15 @@ impl Workspace {
             .flex_col()
             .gap(px(14.))
             .pb(px(40.));
+        let mut number = 0;
         for (n, p) in paras.iter().enumerate() {
-            let heading = p.starts_with('#');
-            let shown = p.trim_start_matches('#').trim().to_owned();
+            number = if matches!(p.kind, BlockKind::Ordered { .. }) {
+                number + 1
+            } else {
+                0
+            };
             body = body.child(
                 div()
-                    .font_family("Newsreader")
-                    .text_size(px(if heading { 21. } else { 17.5 }))
-                    .line_height(px(if heading { 27. } else { 26. }))
-                    .when(heading, |d| d.font_weight(FontWeight(650.)))
-                    .text_color(c(Token::Ink))
                     .when(Some(n) == hit, |d| {
                         d.bg(c(Token::Well))
                             .rounded(px(8.))
@@ -139,7 +341,7 @@ impl Workspace {
                             .border_l_2()
                             .border_color(plum().ink)
                     })
-                    .child(shown),
+                    .child(block_view(p, Some(number))),
             );
         }
         if paras.is_empty() {
@@ -269,23 +471,37 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::{body_of, paragraphs};
+    use super::read_blocks;
 
     #[test]
-    fn body_drops_frontmatter() {
-        assert_eq!(body_of("---\ncreated: 2026-03-14\n---\nHello"), "Hello");
-        assert_eq!(body_of("No front matter"), "No front matter");
+    fn the_quoted_block_is_found_and_front_matter_dropped() {
+        let (p, at) = read_blocks(
+            "---\ncreated: 2026-03-14\n---\n# T\n\nfirst one\n\nthe  cities\nkeep copying",
+            "the cities keep copying",
+        );
+        assert_eq!(p.len(), 4);
+        assert_eq!(at, Some(2));
+        assert_eq!(read_blocks("a\n\nb", "zzz").1, None);
+        assert_eq!(read_blocks("a\n\nb", "").1, None);
     }
 
     #[test]
-    fn the_quoted_paragraph_is_found() {
-        let (p, at) = paragraphs(
-            "# T\n\nfirst one\n\nthe  cities\nkeep copying",
-            "the cities keep copying",
+    fn markdown_is_read_not_shown_raw() {
+        let (p, _) = read_blocks(
+            "See [[Whyte|Whyte]] and **bold**\n\n> [!NOTE]\n> a callout\n\n- [x] done\n- [ ] open",
+            "",
         );
-        assert_eq!(p.len(), 3);
-        assert_eq!(at, Some(2));
-        assert_eq!(paragraphs("a\n\nb", "zzz").1, None);
-        assert_eq!(paragraphs("a\n\nb", "").1, None);
+        let all: String = p
+            .iter()
+            .map(|b| {
+                let mut s = String::new();
+                super::flat_text(b, &mut s);
+                s
+            })
+            .collect();
+        assert!(!all.contains("[["), "{all}");
+        assert!(!all.contains("[!NOTE]"), "{all}");
+        assert!(!all.contains("**"), "{all}");
+        assert!(!all.contains("[x]"), "{all}");
     }
 }

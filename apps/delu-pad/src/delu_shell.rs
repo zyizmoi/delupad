@@ -72,9 +72,10 @@ fn c(t: Token) -> Hsla {
 }
 
 /// What the top bar can show beside the title when the pane is narrow (DESIGN.md 10b, navigation spec
-/// 11.3 item 5): the title keeps [`TITLE_MIN`] first; then the reader's status words, the crumb's
-/// folder and the Connections chip are granted what room is left, in that order, so the chip leaves
-/// first, then the folder, and last the status folds to its counter. The right-hand controls
+/// 11.3 item 5): the title keeps its whole width first ([`title_need`]); the Connections chip, the
+/// cadence list, the mic, the status words and the crumb's folder are granted what room is left, in
+/// that order, so the folder leaves first and the mic, the mode list and the chip go before the
+/// title is cut. The right-hand controls
 /// never move. Widths are measured in the frames (a headless render of
 /// design/mockup-navigation.html, 4 Dec 2026), see the test below.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,14 +83,37 @@ pub(crate) struct BarPlan {
     pub folder: bool,
     pub chip: bool,
     pub words: bool,
+    /// The cadence list ("After each paragraph").
+    pub cadence: bool,
+    /// The mic button, and whether it keeps its word ("Speak").
+    pub mic: bool,
+    pub mic_label: bool,
+}
+
+/// The widths of the optional right-hand controls, 0 where the bar has none to offer.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Extras {
+    pub cadence: f32,
+    pub mic_icon: f32,
+    pub mic_label: f32,
+}
+
+/// The widest title the bar keeps whole before it takes anything else away.
+const TITLE_MAX: f32 = 420.;
+/// The room a title needs: 6.6 px a character at 13 px semibold (frames: 201 for 32), 7.4 at the
+/// touch size; never under [`TITLE_MIN`], never over [`TITLE_MAX`].
+pub(crate) fn title_need(chars: usize, touch: bool) -> f32 {
+    (chars as f32 * if touch { 7.4 } else { 6.9 }).clamp(TITLE_MIN, TITLE_MAX)
 }
 
 /// The shortest title a bar keeps uncut: the frames' "Stop making cities build parking" is 201 wide.
 const TITLE_MIN: f32 = 200.;
 /// The least gap the bar keeps between the crumb and the right side (the bar's 16 px spacer).
 const BAR_GAP: f32 = 16.;
-/// The status folded to its counter: the mark and a digit or two.
+/// The status folded to its counter: the mark and "12 notes".
 const COUNTER_W: f32 = 48.;
+/// What "12 notes" takes beyond the counter's digit: kept in the bar's fixed side so the title stays whole.
+const COUNTER_TEXT: f32 = 24.;
 /// The width of the crumb's folder and its separator: 6.6 px a character at 13 px, plus the
 /// chevron and two 8 px gaps (frames: "Essays" 76, "Reading notes" 119).
 pub(crate) fn folder_w(name: &str) -> f32 {
@@ -105,9 +129,18 @@ pub(crate) fn chip_w(chars: usize) -> f32 {
     38. + chars as f32 * 7.4
 }
 
-/// `room`: the pane minus everything that never leaves (left side, the right-hand controls with
-/// the counter, the gap) and the title's own minimum.
-pub(crate) fn bar_plan(room: f32, folder: f32, words_extra: f32, chip: f32) -> BarPlan {
+/// `room`: the pane minus everything that never leaves (left side, Check me, More, the counter,
+/// the gap) and the whole title. What is left goes by the design's order
+/// (design/navigation/desktop-medium.png): the chip first, then the cadence list, the mic (its
+/// icon, then its word), the status words and last the folder; they leave in the reverse order, so
+/// Speak, the mode list and the chip are gone before the title is ever cut.
+pub(crate) fn bar_plan(
+    room: f32,
+    folder: f32,
+    words_extra: f32,
+    chip: f32,
+    extras: Extras,
+) -> BarPlan {
     let mut room = room;
     let mut take = |w: f32| {
         let ok = room >= w;
@@ -116,15 +149,19 @@ pub(crate) fn bar_plan(room: f32, folder: f32, words_extra: f32, chip: f32) -> B
         }
         ok
     };
-    // the folder leaves first, then the status words (they fold to the counter); the chip stays
-    // longest: a note's connections and tensions do not vanish while other parts have room
     let chip = chip > 0. && take(chip);
+    let cadence = extras.cadence > 0. && take(extras.cadence);
+    let mic = extras.mic_icon > 0. && take(extras.mic_icon);
+    let mic_label = mic && extras.mic_label > 0. && take(extras.mic_label);
     let words = take(words_extra);
     let folder = words && take(folder);
     BarPlan {
         folder,
         chip,
         words,
+        cadence,
+        mic,
+        mic_label,
     }
 }
 
@@ -1194,24 +1231,32 @@ impl Workspace {
         } else {
             28.
         };
+        // Check me, the counter and More never leave; phones keep the mic and the cadence too
         let right_base = if touch { 10. + 44. } else { 14. + 28. }
             + if reader {
-                // Check me, the mic, the counter, and the gaps between them and the cadence's
-                check_w + mic_icon + COUNTER_W + 3. * gap
+                check_w
+                    + COUNTER_W
+                    + COUNTER_TEXT
+                    + if compact {
+                        mic_icon + cadence_w + 2. * gap
+                    } else {
+                        2. * gap
+                    }
             } else {
                 0.
             };
-        let room0 = pane_w - left - right_base - BAR_GAP - TITLE_MIN;
-        let show_cadence = compact || room0 >= cadence_w;
-        let room1 = room0 - if show_cadence { cadence_w } else { 0. };
-        let mic_label = compact || room1 >= mic_full - mic_icon;
-        let room2 = if compact {
-            room1
+        let room = pane_w - left - right_base - BAR_GAP - title_need(title.chars().count(), touch);
+        let extras = if reader && !compact {
+            Extras {
+                cadence: cadence_w,
+                mic_icon: mic_icon + gap,
+                mic_label: mic_full - mic_icon,
+            }
         } else {
-            room1 - if mic_label { mic_full - mic_icon } else { 0. }
+            Extras::default()
         };
-        let plan = bar_plan(
-            room2,
+        let mut plan = bar_plan(
+            room,
             folder_w(&folder),
             if reader {
                 (words_w(
@@ -1227,7 +1272,12 @@ impl Workspace {
             } else {
                 0.
             },
+            extras,
         );
+        if compact {
+            (plan.cadence, plan.mic, plan.mic_label) = (true, true, true);
+        }
+        let (show_cadence, mic_label) = (plan.cadence, plan.mic_label);
         let (show_folder, show_status) = (plan.folder && !medium, plan.words);
         // folded: the number of notes beside the mark, as the tablet frame draws it
         let counter = (!show_status)
@@ -1378,13 +1428,18 @@ impl Workspace {
                             div()
                                 .font_weight(FontWeight(600.))
                                 .text_color(ink2)
-                                .child(n.to_string())
+                                .child(if n == 1 {
+                                    "1 note".to_string()
+                                } else {
+                                    format!("{n} notes")
+                                })
                         }))
                         .child(
                             div()
                                 .flex()
                                 .gap(px(4.))
-                                .children(long_status.then(|| {
+                                // folded to the counter, the name is left out: "5 notes", not "5  Delu"
+                                .children((long_status && show_status).then(|| {
                                     div()
                                         .font_weight(FontWeight(600.))
                                         .text_color(ink2)
@@ -1421,7 +1476,10 @@ impl Workspace {
                             cx.notify();
                         }))
                 }))
-                .child(self.voice_mic_button_in(touch, mic_label, cx))
+                .children(
+                    plan.mic
+                        .then(|| self.voice_mic_button_in(touch, mic_label, cx)),
+                )
                 .child(
                     div()
                         .id("reader-check")
@@ -1770,13 +1828,17 @@ mod tests {
             folder_w("Essays"),
             status - COUNTER_W,
             0.,
+            Extras::default(),
         );
         assert_eq!(
             p,
             BarPlan {
                 folder: true,
                 chip: false,
-                words: true
+                words: true,
+                cadence: false,
+                mic: false,
+                mic_label: false
             }
         );
         // desktop-note (pane 1190, left 86, "Reading notes", the chip): everything
@@ -1786,13 +1848,17 @@ mod tests {
             folder_w("Reading notes"),
             w,
             chip_w("6 connections".len()),
+            Extras::default(),
         );
         assert_eq!(
             p,
             BarPlan {
                 folder: true,
                 chip: true,
-                words: true
+                words: true,
+                cadence: false,
+                mic: false,
+                mic_label: false
             }
         );
         // the folder leaves first, then the words fold to the counter; the chip stays longest
@@ -1802,13 +1868,17 @@ mod tests {
             folder_w("Reading notes"),
             w,
             chip_w(13),
+            Extras::default(),
         );
         assert_eq!(
             p,
             BarPlan {
                 folder: false,
                 chip: true,
-                words: false
+                words: false,
+                cadence: false,
+                mic: false,
+                mic_label: false
             }
         );
         // a long status ("Delu · read to ¶10 · 5 notes · 1 open point") and the longest chip
@@ -1819,21 +1889,25 @@ mod tests {
             false,
         ) - COUNTER_W;
         let chip = chip_w("24 connections · 1 tension · 1 proposed".len());
-        assert!(bar_plan(long + chip + 1., 0., long, chip).chip);
-        assert!(bar_plan(chip + 1., 0., long, chip).chip);
-        assert!(bar_plan(long + chip + 1., 0., long, chip).words);
+        assert!(bar_plan(long + chip + 1., 0., long, chip, Extras::default()).chip);
+        assert!(bar_plan(chip + 1., 0., long, chip, Extras::default()).chip);
+        assert!(bar_plan(long + chip + 1., 0., long, chip, Extras::default()).words);
         let p = bar_plan(
             room(780., 86., desk_right),
             folder_w("Essays"),
             status - COUNTER_W,
             0.,
+            Extras::default(),
         );
         assert_eq!(
             p,
             BarPlan {
                 folder: false,
                 chip: false,
-                words: false
+                words: false,
+                cadence: false,
+                mic: false,
+                mic_label: false
             }
         );
         // tablet-portrait-note (pane 820, left 160, right 425 with the counter): folded to the counter
@@ -1843,11 +1917,43 @@ mod tests {
             0.,
             words_w("4 notes".len(), true) - COUNTER_W,
             0.,
+            Extras::default(),
         );
         assert!(!p.words);
         // the measured widths of the folder and the chip
         assert!((folder_w("Essays") - 76.).abs() < 6.);
         assert!((folder_w("Reading notes") - 119.).abs() < 6.);
         assert!((chip_w("6 connections".len()) - 135.).abs() < 6.);
+    }
+
+    /// QA 24 item 7: at medium widths the title is whole and Speak, the mode list and the chip go
+    /// before it is cut (design/navigation/desktop-medium.png).
+    #[test]
+    fn the_title_is_kept_whole_before_the_optional_controls() {
+        use super::*;
+        let title = title_need(
+            "A street is a room without a ceiling".chars().count(),
+            false,
+        );
+        assert!(title > TITLE_MIN && title <= TITLE_MAX, "{title}");
+        let extras = Extras {
+            cadence: 181.,
+            mic_icon: 38.,
+            mic_label: 60.,
+        };
+        let chip = chip_w(13);
+        // plenty of room: everything
+        let p = bar_plan(900., 80., 90., chip, extras);
+        assert!(p.chip && p.cadence && p.mic && p.mic_label && p.words && p.folder);
+        // short of room: the folder, the words, the mic's word and then the mic go first, the chip last
+        let p = bar_plan(chip + 181. + 38. + 10., 80., 90., chip, extras);
+        assert!(p.chip && p.cadence && p.mic && !p.mic_label && !p.words);
+        let p = bar_plan(chip + 181. + 10., 80., 90., chip, extras);
+        assert!(p.chip && p.cadence && !p.mic);
+        let p = bar_plan(chip + 10., 80., 90., chip, extras);
+        assert!(p.chip && !p.cadence);
+        // no room left after the whole title: only Check me, the counter and More remain
+        let p = bar_plan(0., 80., 90., chip, extras);
+        assert!(!p.chip && !p.cadence && !p.mic && !p.words && !p.folder);
     }
 }

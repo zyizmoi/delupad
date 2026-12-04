@@ -824,6 +824,73 @@ fn drawer_and_sheet_close(cx: &mut TestAppContext) {
         !ws.read_with(cx, |w, _| w.mobile.drawer),
         "a layout change closes it"
     );
+    // Esc with the caret in the note: the drawer takes it, the paragraph behind is not selected
+    draw(cx, &ws, (768., 1000.));
+    ws.update_in(cx, |w, window, cx| {
+        if let Some(ed) = w.editor.clone() {
+            let f = ed.read(cx).focus.clone();
+            window.focus(&f, cx);
+        }
+        w.mobile.drawer = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (768., 1000.));
+    cx.simulate_keystrokes("escape");
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "Esc in the note closes the drawer"
+    );
+    let selected = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .is_some_and(|e| e.read(cx).core.in_block_mode())
+    });
+    assert!(!selected, "the paragraph behind was not block-selected");
+    // the drawer shuts when the window crosses a width band (900 to 768), though the layout is the same
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (900., 1000.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (768., 1000.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "crossing 900 to 768 closes it"
+    );
+}
+
+/// QA 24 item 7: the top bar keeps the whole title at medium widths, sidebar shown or not.
+#[gpui::test]
+fn the_title_stays_whole_at_medium_widths(cx: &mut TestAppContext) {
+    let name = "A street is a room without a ceiling";
+    let (ws, cx) = open_files(
+        cx,
+        &[(
+            name.to_owned(),
+            format!("# {name}\n\nCities copy the parking quota.\n"),
+        )],
+    );
+    for (w, sidebar) in [(1000., true), (900., false), (1000., false), (768., false)] {
+        ws.update(cx, |v, cx| {
+            v.sidebar_open = sidebar;
+            v.sidebar_auto_hidden = false;
+            cx.notify();
+        });
+        for _ in 0..3 {
+            draw(cx, &ws, (w, 800.));
+        }
+        let title = cx.debug_bounds("top-bar-title").expect("title drawn");
+        let need = 6. * name.chars().count() as f32;
+        assert!(
+            f32::from(title.size.width) >= need,
+            "the title is cut at {w}, sidebar {sidebar}: {} < {need}",
+            f32::from(title.size.width)
+        );
+    }
 }
 
 /// What the regions render on a caret blink and on a Workspace notify (perf-shell-plan.md, batch 2).

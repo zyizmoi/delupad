@@ -798,7 +798,7 @@ Ring 1 is 72 px from the centre (108 on the phone). South folds into a "+n" disc
 
 <a href="design/ideas/desktop-connections-graph.png"><img src="design/ideas/desktop-connections-graph.png" width="460" alt="Connections panel with the compass"></a>
 
-**Areas.** Notes are grouped into areas. A collapsed area is a `--paper-3` disc with a `--rule-2` ring, radius 3.3 × √notes (minimum 15), with the count inside in mono 11. An opened area is a 1 px `--rule` circle around its notes. An area is named after its most connected note (sans 13/650) with up to three keywords from its notes (mono 11). Neither is generated text.
+**Areas.** Notes are grouped into areas. A collapsed area is a `--paper-3` disc with a `--rule-2` ring, radius 3.3 × √notes (minimum 15), with the count inside in mono 11. An opened area is a 1 px `--rule` circle around its notes. An area is named after the folder most of its notes sit in, else its most connected note (sans 13/650) with up to three keywords from its notes (mono 11). Neither is generated text.
 
 **Tension marks.** Always the double plum line with the "≠" tile (20 high, radius 6, plum tint). Between areas the double line stays and gains a count. Tension cards reuse the margin card's wells: two passages in serif, the plum "≠" between them, Delu's question in sans beneath. "Only tensions" dims everything else in place and the strip says what is hidden ("7 types hidden · Show all types").
 
