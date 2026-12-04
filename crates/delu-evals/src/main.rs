@@ -20,9 +20,15 @@ fn main() {}
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> std::process::ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "graph") {
+        return graph_cli::main(args.get(1..).unwrap_or(&[]));
+    }
     cli::main()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+mod graph_cli;
 #[cfg(not(target_arch = "wasm32"))]
 mod live;
 

@@ -8,6 +8,11 @@
 // Delu replaced Quiet's sidebar, header and folder page; the old code stays compiled to keep upstream merges small.
 #![allow(dead_code)]
 
+// Hot-patching is a dev-only feature (docs/research/research-hot-reload.md): GPUI compiles
+// it out without debug assertions, and a build that asked for it must not look shipped.
+#[cfg(all(feature = "hotpatch", not(debug_assertions)))]
+compile_error!("the `hotpatch` feature is for debug builds only (dx serve --hotpatch)");
+
 pub(crate) const APP_ID: &str = "app.delu.pad";
 
 mod app;
@@ -121,6 +126,7 @@ mod delu_theme;
 mod delu_palette;
 mod delu_reader;
 mod delu_shell;
+mod hot;
 mod delu_mobile;
 mod delu_settings;
 mod delu_sync;
