@@ -199,6 +199,8 @@ pub struct Spec {
     delay: Duration,
     travel: Travel,
     curve: Curve,
+    /// The opacity it starts from (0 unless something of it was already on screen).
+    seen: f32,
 }
 
 /// One frame of an arrival: the opacity, how much of the travel is left (1 at the start, 0 at
@@ -217,7 +219,7 @@ pub struct Frame {
 /// "every arrival ends" is a test.
 pub fn frame(spec: Spec, elapsed: Duration, level: Level) -> Frame {
     let Some(run) = elapsed.checked_sub(spec.delay) else {
-        return Frame { opacity: 0., left: if level == Level::Full { 1. } else { 0. }, moving: true };
+        return Frame { opacity: spec.seen, left: if level == Level::Full { 1. } else { 0. }, moving: true };
     };
     let fade = spec.dur.min(SHORT);
     // Reduced: the fade alone, with no travel
@@ -225,7 +227,7 @@ pub fn frame(spec: Spec, elapsed: Duration, level: Level) -> Frame {
     if run >= total {
         return Frame { opacity: 1., left: 0., moving: false };
     }
-    let opacity = ease_out((run.as_secs_f32() / fade.as_secs_f32()).min(1.));
+    let opacity = spec.seen + (1. - spec.seen) * ease_out((run.as_secs_f32() / fade.as_secs_f32()).min(1.));
     let left = if level == Level::Full && spec.travel != Travel::None {
         let t = run.as_secs_f32() / spec.dur.as_secs_f32();
         1. - match spec.curve {
@@ -255,7 +257,7 @@ pub fn arrive(id: impl Into<ElementId>, child: impl IntoElement) -> Arrive {
     Arrive {
         id: id.into(),
         child: Some(child.into_any_element()),
-        spec: Spec { dur: MEDIUM, delay: Duration::ZERO, travel: Travel::None, curve: Curve::Out },
+        spec: Spec { dur: MEDIUM, delay: Duration::ZERO, travel: Travel::None, curve: Curve::Out, seen: 0. },
         now: Frame { opacity: 1., left: 0., moving: false },
     }
 }
@@ -285,6 +287,12 @@ impl Arrive {
     pub fn staggered(self, i: usize) -> Self {
         // at most 4 steps, so the cast cannot truncate
         self.after(STAGGER * i.min(STAGGER_STEPS) as u32)
+    }
+    /// Starts at this opacity instead of 0: for a thing that was already partly on screen (a
+    /// margin note opening into its card), so its words do not blink.
+    pub fn seen(mut self, opacity: f32) -> Self {
+        self.spec.seen = opacity.clamp(0., 1.);
+        self
     }
     /// Travels on `spring_pop` over [`POP`]: for small marks.
     pub fn pop(mut self) -> Self {
@@ -443,7 +451,7 @@ mod tests {
     }
 
     fn spec(travel: Travel, curve: Curve, dur: Duration, delay: Duration) -> Spec {
-        Spec { dur, delay, travel, curve }
+        Spec { dur, delay, travel, curve, seen: 0. }
     }
 
     #[test]
