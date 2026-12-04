@@ -399,6 +399,13 @@ impl Workspace {
                 return;
             }
         }
+        // the fixture's pinned story names its band: it wins over the local ranking
+        if self.voice.fixture
+            && let Some(mut s) = self.voice.session.suggestion().cloned()
+        {
+            super::fixture::force(&mut s, super::fixture::story(self.voice.presses));
+            self.voice.session.set_suggestion(s);
+        }
         if crate::settings::prefs().voice.remove_fillers {
             self.voice.session.remove_fillers();
         }
