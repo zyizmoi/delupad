@@ -16,7 +16,7 @@ use delu_ai::{CompletionResponse, EnvState, LlmError, ReaderSettings};
 use delu_annot::{Annotation, AnnotationId, Kind, State};
 use delu_core::Workspace;
 use delu_ports::{VaultPath, ulid};
-use delu_reader::{BlockRef, PendingRun, ReaderError, ReaderSession, ReplyOutcome, RunOutcome};
+use delu_reader::{BlockRef, PendingRun, ReaderError, ReaderSession, ReplyOutcome, RunOutcome, SharedLlm};
 
 use super::clock::{SysClock, UlidIds, now_ms};
 use super::provider::{Built, Choice, Llm};
@@ -187,7 +187,7 @@ impl Bridge {
 
     /// Runs on the model client of `built` from now on.
     pub(crate) fn set_client(&mut self, built: &Built) {
-        self.session.set_llm(Arc::clone(&built.client), built.model.clone());
+        self.session.set_llm(SharedLlm::clone(&built.client), built.model.clone());
     }
 
     /// The model every run asks.
@@ -196,7 +196,7 @@ impl Bridge {
     }
 
     /// Sends a run to the model and waits for the reply, without borrowing the bridge.
-    pub(crate) fn client(&self) -> Arc<Llm> {
+    pub(crate) fn client(&self) -> SharedLlm<Llm> {
         self.session.client()
     }
 

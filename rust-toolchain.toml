@@ -1,0 +1,7 @@
+# The one Rust toolchain for the repo: the root workspace (crates/), spikes/ and
+# crates/delu-llm/web-test pick it up from here. app/ has its own copy with the same pin.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+targets = ["wasm32-unknown-unknown", "aarch64-linux-android"]
+profile = "minimal"

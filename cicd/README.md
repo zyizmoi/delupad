@@ -55,6 +55,8 @@ Open http://127.0.0.1:8099. Dagu warns that no `auth.mode` is set and falls back
 | `evals` (after clippy) | `cargo run -p delu-evals -- --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02` | evals job |
 | `no-dev-keys` (after clippy) | `scripts/check-no-dev-keys.sh` | no-dev-keys job |
 | `app-build` (after clippy, in `app/`) | `cargo build --locked`: compiles the app, never launches it | app (macOS) |
+| `app-clippy` (after app-build, in `app/`) | `cargo clippy --locked --workspace --all-targets -- -D warnings` | none: app clippy is not in ci.yml yet |
+| `app-clippy-wasm` (after clippy, in `app/`) | `cargo clippy --locked --target wasm32-unknown-unknown --bin quiet_md -- -D warnings` | none |
 | `app-test-fdl` (after app-build, in `app/`) | `cargo test -p fdl_core --locked` | app (Linux) fdl_core tests |
 | `app-test-delu` (after app-build, in `app/`) | `cargo test --bin quiet_md delu --locked` | quiet_md tests with "delu" in their names (app/CLAUDE.md) |
 | `app-web` (after clippy, in `app/`) | `FAST=1 zsh web/build.sh target/web-ci`, which writes `app/target/web-ci` | app (web) |
