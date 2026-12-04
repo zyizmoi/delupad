@@ -32,7 +32,8 @@ gpui::actions!(
 /// Key bindings of the reader (the editor's own context binds the same key, see editor/keymap.rs).
 pub(crate) fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys([
-        gpui::KeyBinding::new("cmd-enter", CheckMe, None),
+        // only with a note open: the Graph's Tensions page must not run it (see the key context in app.rs)
+        gpui::KeyBinding::new("cmd-enter", CheckMe, Some("DocView")),
         gpui::KeyBinding::new("alt-]", NextNote, None),
         gpui::KeyBinding::new("alt-[", PrevNote, None),
     ]);

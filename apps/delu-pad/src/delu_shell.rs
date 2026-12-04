@@ -26,6 +26,8 @@ pub(crate) struct Shell {
     listed: std::collections::HashMap<String, usize>,
     /// The number of entries `listed` was read for (new notes are looked at again, a rename is not).
     listed_for: usize,
+    /// The open folders as last restored or written to the preferences (`sidebar_model::open_key`).
+    pub(crate) open_seen: Option<(usize, u64)>,
     /// The cadence dropdown is open, and where its button is.
     pub(crate) cadence_open: bool,
     cadence_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
@@ -587,6 +589,7 @@ impl Workspace {
             self.shell.order = Some(order);
             self.shell.listed_for = 0;
         }
+        self.sync_open_folders(cx);
         // Notes the order names keep their place under a new name: read again only for new entries.
         if self.shell.listed_for != self.entries.len()
             && let Some(order) = self.shell.order.as_deref()
@@ -600,6 +603,72 @@ impl Workspace {
             }
             self.shell.listed_for = self.entries.len();
         }
+    }
+
+    /// The sidebar's open folders survive a reload (Preferences::open_folders, by path in the library, so
+    /// a move or a rename keeps them). The first call opens the saved ones; after that the list is
+    /// written only when the open folders changed.
+    fn sync_open_folders(&mut self, cx: &mut Context<Self>) {
+        let lib = self
+            .store
+            .shown_tops()
+            .first()
+            .map(|t| t.0.clone())
+            .unwrap_or_default();
+        let Some(seen) = self.shell.open_seen else {
+            if !self.entries.is_empty() {
+                let saved = crate::settings::prefs()
+                    .open_folders
+                    .into_iter()
+                    .find(|(k, _)| *k == lib)
+                    .map(|(_, v)| v)
+                    .unwrap_or_default();
+                let ids: Vec<String> = self
+                    .entries
+                    .iter()
+                    .filter(|e| e.meta.folder.is_some() && saved.contains(&e.meta.rel))
+                    .map(|e| e.id.clone())
+                    .collect();
+                self.expanded.extend(ids);
+                self.shell.open_seen = Some(crate::sidebar_model::open_key(&self.expanded));
+            }
+            return;
+        };
+        let now = crate::sidebar_model::open_key(&self.expanded);
+        if now == seen {
+            return;
+        }
+        self.shell.open_seen = Some(now);
+        let mut open: Vec<String> = self
+            .entries
+            .iter()
+            .filter(|e| e.meta.folder.is_some() && self.expanded.contains(&e.id))
+            .map(|e| e.meta.rel.clone())
+            .collect();
+        open.sort();
+        if crate::settings::prefs()
+            .open_folders
+            .iter()
+            .find(|(k, _)| *k == lib)
+            .is_some_and(|(_, v)| *v == open)
+        {
+            return;
+        }
+        let write = |p: &mut crate::settings::Preferences| {
+            p.open_folders.retain(|(k, _)| *k != lib);
+            p.open_folders.insert(0, (lib, open));
+            p.open_folders.truncate(8);
+        };
+        // a test window keeps it in memory: it must not write the owner's settings
+        #[cfg(test)]
+        {
+            let mut p = crate::settings::prefs();
+            write(&mut p);
+            crate::settings::set_prefs_for_test(p);
+            let _ = &cx;
+        }
+        #[cfg(not(test))]
+        self.set_pref(write, cx);
     }
 
     /// The sidebar of the mockup: library, search, Today / Inbox / Pinned, Notes, Linked here, footer.
@@ -892,7 +961,10 @@ impl Workspace {
                                 }
                             }
                             Item::Label => {
+                                // text 18 px under the row above (the mockup's .sb-label), 6 above the first link
                                 return div()
+                                    .relative()
+                                    .top(px(crate::sidebar_model::LINKED_SHIFT - 1.))
                                     .w_full()
                                     .h(px(crate::sidebar_model::ROW_H))
                                     .px(px(16.))
@@ -906,6 +978,7 @@ impl Workspace {
                                     .child("Linked here")
                                     .into_any_element();
                             }
+                            Item::Pad => return div().into_any_element(),
                             Item::Linked(k) => {
                                 let Some((id, title)) = w.shell.linked.get(k) else {
                                     return div().into_any_element();
@@ -938,7 +1011,15 @@ impl Workspace {
                                     w.gx_show_connections(cx)
                                 })),
                         };
+                        // under "Linked here" the rows sit lower than their slot, as the label does
+                        let shift = if linked_n > 0 && i >= layout.first_linked() {
+                            crate::sidebar_model::LINKED_SHIFT
+                        } else {
+                            0.
+                        };
                         div()
+                            .relative()
+                            .top(px(shift))
                             .w_full()
                             .h(px(crate::sidebar_model::ROW_H))
                             .px(px(8.))
@@ -1040,13 +1121,7 @@ impl Workspace {
         let mut menu = Popover::new("reader-cadence")
             .menu()
             .w(px(220.))
-            .on_mouse_down_out(cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
-                // A press on the trigger: its click toggles (Zed's PopoverMenu closes on that press too).
-                if b.contains(&ev.position) {
-                    return;
-                }
-                close(w, cx);
-            }))
+            .dismiss(&[Some(b)], crate::docmenu::on_ws(cx, close))
             .keyboard(crate::docmenu::on_ws(cx, close));
         for (i, (mode, label)) in [
             (delu_ai::Mode::AfterParagraph, "After each paragraph"),

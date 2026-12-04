@@ -49,6 +49,12 @@ pub(crate) struct MobileUi {
     layer: Option<(EntityId, Entity<TouchLayer>)>,
     /// The Medium layout's library drawer is open.
     pub(crate) drawer: bool,
+    /// The drawer was open at the last frame: it opens onto the current note's row once.
+    pub(crate) drawer_shown: bool,
+    /// Top of the current note's row in the notes list, from the last list built.
+    pub(crate) active_y: Option<f32>,
+    /// A swipe left on the open drawer.
+    pub(crate) drawer_swipe: std::rc::Rc<std::cell::RefCell<super::swipe::SwipeTracker>>,
 }
 
 impl TouchLayer {

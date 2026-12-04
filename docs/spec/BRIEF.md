@@ -525,6 +525,8 @@ The full rationale and colour tokens are in [design/design-notes.md](../../desig
 
 On phones: swipe right for fair point, left to dismiss, and a bottom sheet for the thread. The full phone and tablet design is in [design/mockup-mobile.html](../../design/mockup-mobile.html) and design-notes.md §11.
 
+**Phone navigation (owner's change, 5 Dec 2026):** the top-left control on a phone page is the sidebar icon, which opens the library as a drawer over the page instead of going Back; History Back and Forward stay on the system back, Android back and the history entries.
+
 **Cheap to draw:** opaque surfaces, no blur, no gradients, no looping animation, one shadow style. GPUI draws solid and wavy underlines natively. Dashed, dotted and double underlines need a small custom paint pass.
 
 ---

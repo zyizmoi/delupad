@@ -84,6 +84,7 @@ impl Workspace {
         &self,
         props: usize,
         tens: usize,
+        find_on: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let mode = self.gx.mode;
@@ -96,6 +97,7 @@ impl Workspace {
                      cx: &mut Context<Self>| {
             div()
                 .id(id)
+                .no_drag()
                 .debug_selector(|| format!("gx-pill-{id}"))
                 .h(px(28.))
                 .pl(px(6.))
@@ -143,6 +145,7 @@ impl Workspace {
         if layout_class != crate::delu_mobile::Layout::Wide {
             let back = div()
                 .id("gx-back")
+                .no_drag()
                 .size(px(44.))
                 .flex_none()
                 .flex()
@@ -150,8 +153,23 @@ impl Workspace {
                 .justify_center()
                 .rounded(px(10.))
                 .cursor_pointer()
-                .child(icon("chevron-left", 20., c(Token::Ink2)))
-                .on_click(cx.listener(|w, _, window, cx| w.gx_close(window, cx)));
+                .child(icon(
+                    if layout_class == crate::delu_mobile::Layout::Compact {
+                        "sidebar"
+                    } else {
+                        "chevron-left"
+                    },
+                    20.,
+                    c(Token::Ink2),
+                ))
+                .on_click(cx.listener(|w, _, window, cx| {
+                    // a phone opens the library drawer; a tablet goes back
+                    if w.layout_seen == crate::delu_mobile::Layout::Compact {
+                        w.toggle_drawer(cx)
+                    } else {
+                        w.gx_close(window, cx)
+                    }
+                }));
             let phone = layout_class == crate::delu_mobile::Layout::Compact;
             let tabs = div()
                 .flex()
@@ -193,6 +211,7 @@ impl Workspace {
                 .pr(px(10.))
                 .border_b_1()
                 .border_color(c(Token::Rule))
+                .title_bar()
                 .child(back)
                 .child(crumb_touch(mode))
                 .child(div().flex_1())
@@ -212,6 +231,7 @@ impl Workspace {
                     d.child(
                         div()
                             .id("gx-table-toggle")
+                            .no_drag()
                             .debug_selector(|| "gx-pill-table".into())
                             .h(px(36.))
                             .px(px(12.))
@@ -250,6 +270,7 @@ impl Workspace {
             .child(
                 div()
                     .id("lay-links")
+                    .no_drag()
                     .h(px(22.))
                     .px(px(9.))
                     .flex()
@@ -280,6 +301,7 @@ impl Workspace {
             .child(
                 div()
                     .id("lay-table")
+                    .no_drag()
                     .h(px(22.))
                     .px(px(9.))
                     .flex()
@@ -297,8 +319,10 @@ impl Workspace {
                     .child("Table")
                     .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Table, cx))),
             );
+        let find_field = self.gx.find_field.clone();
         let find = div()
             .id("gx-find")
+            .no_drag()
             .w(px(220.))
             .h(px(28.))
             .pl(px(8.))
@@ -309,15 +333,25 @@ impl Workspace {
             .gap(px(8.))
             .rounded(px(6.))
             .border_1()
-            .border_color(c(Token::Rule3))
+            .border_color(c(if find_on { Token::Focus } else { Token::Rule3 }))
             .bg(c(Token::Paper))
             .text_size(px(12.5))
             .text_color(c(Token::Ink3))
-            .child(icon("dl-search", 16., c(Token::Ink3)))
-            .child("Find a note")
-            .child(div().ml_auto().child(kbd("/")));
+            .child(icon("dl-search", 16., c(Token::Ink3)));
+        let find = match find_field {
+            Some(f) => {
+                // a press anywhere on the pill puts the caret in the field
+                let h = gpui::Focusable::focus_handle(f.read(cx), cx);
+                find.cursor_text()
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&h, cx))
+                    .child(div().flex_1().min_w_0().overflow_hidden().child(f))
+            }
+            None => find.child("Find a note"),
+        }
+        .when(!find_on, |d| d.child(div().ml_auto().child(kbd("/"))));
         let scope = div()
             .id("gx-scope")
+            .no_drag()
             .h(px(28.))
             .px(px(10.))
             .flex()
@@ -336,6 +370,7 @@ impl Workspace {
         let back = |cx: &mut Context<Self>| {
             div()
                 .id("gx-crumb-graph")
+                .no_drag()
                 .px(px(4.))
                 .mx(px(-4.))
                 .rounded(px(4.))

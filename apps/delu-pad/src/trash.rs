@@ -89,6 +89,7 @@ pub(crate) fn page_header_with(
     left: f32,
     cx: &mut Context<Workspace>,
 ) -> Stateful<Div> {
+    let phone = ws.layout_seen == crate::delu_mobile::Layout::Compact;
     div()
         .id("page-header")
         .h(px(crate::app::HEADER_H))
@@ -103,7 +104,7 @@ pub(crate) fn page_header_with(
         .pr(px(crate::ui::header_right_inset()))
         .title_bar()
         // Trash keeps the library sidebar (navigation spec 9.4), so the toggle is the document's.
-        .when(!ws.sidebar_open, |d| {
+        .when(!ws.sidebar_open || phone, |d| {
             d.child(
                 Button::ghost("open-sidebar")
                     .no_drag()
@@ -116,7 +117,14 @@ pub(crate) fn page_header_with(
                             "⌘ + ⌥ + B",
                         )),
                     )
-                    .on_click(cx.listener(|w, _, _, cx| w.set_sidebar(true, cx))),
+                    .on_click(cx.listener(|w, _, _, cx| {
+                        // a phone opens the library as a drawer
+                        if w.layout_seen == crate::delu_mobile::Layout::Compact {
+                            w.toggle_drawer(cx)
+                        } else {
+                            w.set_sidebar(true, cx)
+                        }
+                    })),
             )
             .child(
                 div()
@@ -335,7 +343,9 @@ impl Workspace {
                         return;
                     };
                     let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
-                    w.trash_menu = Some((id.clone(), pos, corner));
+                    // a second press on the same "…" closes its menu
+                    let same = w.trash_menu.as_ref().is_some_and(|(m, _, _)| *m == id);
+                    w.trash_menu = (!same).then(|| (id.clone(), pos, corner));
                     cx.notify();
                 }));
             let key = SharedString::from(format!("trash-row-{}", t.id));
@@ -463,10 +473,17 @@ impl Workspace {
             // At least TRASH_MENU_W, wider when a label needs it (English
             // "Delete permanently" ran into the edge).
             .w(px(TRASH_MENU_W))
-            .on_mouse_down_out(cx.listener(|w, _, _, cx| {
-                w.trash_menu = None;
-                cx.notify();
-            }))
+            .dismiss(
+                &[self
+                    .more_bounds
+                    .borrow()
+                    .get(&format!("trash-more-{a}"))
+                    .copied()],
+                crate::docmenu::on_ws(cx, |w, cx| {
+                    w.trash_menu = None;
+                    cx.notify();
+                }),
+            )
             .keyboard(crate::docmenu::on_ws(cx, |w, cx| {
                 w.trash_menu = None;
                 cx.notify();
@@ -537,10 +554,13 @@ impl Workspace {
         let mut menu = Popover::new("trash-days-menu")
             .menu()
             .w(px(crate::design::menu_w::SM))
-            .on_mouse_down_out(cx.listener(|w, _, _, cx| {
-                w.trash_days_menu = false;
-                cx.notify();
-            }))
+            .dismiss(
+                &[self.folder_page.anchor("trash-days")],
+                crate::docmenu::on_ws(cx, |w, cx| {
+                    w.trash_days_menu = false;
+                    cx.notify();
+                }),
+            )
             .keyboard(crate::docmenu::on_ws(cx, |w, cx| {
                 w.trash_days_menu = false;
                 cx.notify();
