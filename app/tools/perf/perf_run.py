@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""The perf DAG's steps (cicd/perf.yaml), one subcommand each. Results go to $PERF_OUT (default
+perf-results/<stamp> under the repository root); `report` judges them against cicd/budgets.json,
+writes report.json and diff.txt beside them and exits 1 when a budget is over.
+
+  perf_run.py idle  --binary quiet_md              idle CPU and footprint, 2k and 15k notes
+  perf_run.py bench --binary quiet_md-devtools     typing, scroll, open-a-note and search frames
+  perf_run.py graph                                delu-graph benches when the crate exists
+  perf_run.py web                                  records that web typing is a manual check
+  perf_run.py report                               budgets, JSON report, diff against the last run
+
+The native app is launched here and only here: by idle_probe.py and the harness run.py, each with
+a temporary QUIET_MD_HOME (a synthetic library), and each stops only the pid it started.
+macOS only. See CONSTITUTION.md Articles 2 and 4.
+"""
+import argparse
+import datetime
+import json
+import os
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+APP = os.path.dirname(os.path.dirname(HERE))
+ROOT = os.path.dirname(APP)
+BUDGETS = os.path.join(ROOT, "cicd", "budgets.json")
+BENCH = re.compile(
+    r'bench "(?P<label>[^"]+)" x(?P<n>\d+): step \[p50 (?P<sp50>[\d.]+) p95 (?P<sp95>[\d.]+) max (?P<smax>[\d.]+)\]'
+    r' frame \[p50 (?P<fp50>[\d.]+) p95 (?P<fp95>[\d.]+) max (?P<fmax>[\d.]+)\]')
+
+
+def out_dir(create=True):
+    d = os.environ.get("PERF_OUT")
+    if not d:
+        stamp = os.environ.get("PERF_STAMP") or datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        d = os.path.join(ROOT, "perf-results", stamp)
+    if create:
+        os.makedirs(d, exist_ok=True)
+    return d
+
+
+def save(name, data):
+    path = os.path.join(out_dir(), name)
+    with open(path, "w") as fh:
+        json.dump(data, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    print("wrote", path)
+
+
+def idle(a):
+    rows = {}
+    # large = 2,000 notes, stress = 15,000 (idle_probe.py SCENES). Each gets a fresh synthetic
+    # library in a temp folder; the probe sets QUIET_MD_HOME to it and stops only its own app.
+    plan = [("large", a.warmup, a.seconds), ("stress", a.warmup, max(a.seconds, 60))]
+    for scene, warmup, seconds in plan:
+        cmd = [sys.executable, os.path.join(HERE, "idle_probe.py"), os.path.abspath(a.binary), scene,
+               "--warmup", str(warmup), "--seconds", str(seconds), "--hidden-seconds", str(a.hidden_seconds)]
+        print("+", " ".join(cmd), flush=True)
+        text = subprocess.run(cmd, capture_output=True, text=True)
+        if text.returncode:
+            sys.exit(f"idle probe failed for {scene}:\n{text.stdout}\n{text.stderr}")
+        for line in text.stdout.splitlines():
+            row = json.loads(line)
+            row.pop("samples_cpu_mib", None)
+            state = row.get("state")
+            if state:
+                rows.setdefault(scene, {})[state] = row
+            else:
+                rows.setdefault(scene, {}).update(row)
+    save("idle.json", {"scenes": rows, "binary": os.path.abspath(a.binary),
+                       "warmup_s": a.warmup, "note": "large = 2,000 notes, stress = 15,000; CPU 100 % is one core; footprint is the macOS physical footprint"})
+
+
+def run_script(binary, script, lib, work):
+    env = dict(os.environ, FDL_BIN=os.path.abspath(binary))
+    cmd = [sys.executable, os.path.join(APP, "tools", "harness", "run.py"), script, lib, work]
+    print("+", " ".join(cmd), flush=True)
+    r = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    log = os.path.join(work, "log")
+    text = open(log, errors="replace").read() if os.path.exists(log) else ""
+    if r.returncode:
+        sys.exit(f"{script} failed ({r.returncode}): {r.stdout}{r.stderr}\n--- log tail ---\n{text[-1500:]}")
+    return [{k: (v if k == "label" else float(v)) for k, v in m.groupdict().items()} for m in BENCH.finditer(text)]
+
+
+def bench(a):
+    tmp = tempfile.mkdtemp(prefix="delu-perf-")
+    try:
+        gen = os.path.join(APP, "tools", "perf", "gen_library.py")
+        lib = os.path.join(tmp, "library")           # the 1,000,000-character document (typing and scroll)
+        subprocess.run([sys.executable, gen, lib], check=True, capture_output=True)
+        with open(os.path.join(lib, "preferences.json"), "w") as fh:
+            fh.write('{"english":true,"theme":"craft"}\n')
+        vault = os.path.join(tmp, "vault")           # 5,000 notes plus one 10,000-word note (open, search)
+        subprocess.run([sys.executable, gen, "--vault", str(a.notes), vault], check=True, capture_output=True)
+        words = " ".join(["word%d" % (i % 997) for i in range(10000)])
+        with open(os.path.join(vault, "Perf Ten Thousand Words.md"), "w") as fh:
+            fh.write("# Perf Ten Thousand Words\n\n" + "\n\n".join(words[i:i + 600] for i in range(0, len(words), 600)) + "\n")
+        with open(os.path.join(vault, "Perf Short.md"), "w") as fh:
+            fh.write("# Perf Short\n\nA short note to switch to.\n")
+        ex = os.path.join(APP, "tools", "harness", "examples")
+        result = {
+            "typing_scroll": run_script(a.binary, os.path.join(ex, "readme-performance.txt"), lib, os.path.join(tmp, "w1")),
+            "open": run_script(a.binary, os.path.join(ex, "perf-open.txt"), vault, os.path.join(tmp, "w2")),
+            "search": run_script(a.binary, os.path.join(ex, "perf-search.txt"), vault, os.path.join(tmp, "w3")),
+            "notes": a.notes,
+            "note": "frame = synchronous window.draw after the step; open and search are the first frame after Enter or a keystroke, not the time until background work finishes",
+        }
+        save("bench.json", result)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def graph(_a):
+    crate = os.path.join(ROOT, "crates", "delu-graph")
+    if not os.path.isdir(crate):
+        save("graph.json", {"status": "skipped", "reason": "crates/delu-graph is not in the tree yet (spikes/graph holds the spike benches)"})
+        return
+    r = subprocess.run(["cargo", "bench", "-p", "delu-graph"], cwd=ROOT, capture_output=True, text=True)
+    open(os.path.join(out_dir(), "graph.txt"), "w").write(r.stdout + r.stderr)
+    save("graph.json", {"status": "ok" if r.returncode == 0 else "failed", "exit": r.returncode, "log": "graph.txt"})
+    if r.returncode:
+        sys.exit("cargo bench -p delu-graph failed; see graph.txt")
+
+
+def web(_a):
+    steps = ("Manual: Orca browser needs eval to read frame times and this DAG does not use it. "
+             "Build the release web app (scripts/web-build.sh), serve app/target/web-release, open it in the Orca browser, "
+             "open a 10k-word note, type 100 characters, read the frame times from the DevTools Performance panel, "
+             "and record P95 under web.typing_frame_ms in the PR. Budget: 16 ms per frame (CONSTITUTION Article 4).")
+    save("web.json", {"status": "manual", "how": steps})
+
+
+def metrics(idle_j, bench_j):
+    m = {}
+    scenes = (idle_j or {}).get("scenes", {})
+    for scene, tag in (("large", "2k"), ("stress", "15k")):
+        v = scenes.get(scene, {}).get("visible")
+        if v:
+            m["idle.cpu_pct." + tag] = v["cpu"]
+            m["idle.footprint_mib." + tag] = v["footprint_mib"]
+    hidden = [s["hidden"]["cpu"] for s in scenes.values() if "hidden" in s]
+    if hidden:
+        m["idle.cpu_pct.hidden"] = max(hidden)
+    for s in scenes.values():
+        for k in ("added_seconds", "renamed_seconds"):
+            if k in s:
+                m["external_change." + k] = s[k]
+    runs = (bench_j or {}).get("typing_scroll", [])
+    for r in runs:
+        if r["label"].startswith("type"):
+            m["latency.typing_p95_ms"] = r["fp95"]
+        if r["label"].startswith("wheel"):
+            m["latency.scroll_p95_ms"] = r["fp95"]
+    for key, name in (("latency.open_note_ms", "open"), ("latency.search_keystroke_ms", "search")):
+        vals = [r["sp50"] + r["fp50"] for r in (bench_j or {}).get(name, [])]
+        if vals:
+            m[key] = round(statistics.median(vals), 3)
+    return m
+
+
+def load(name):
+    p = os.path.join(out_dir(False), name)
+    return json.load(open(p)) if os.path.exists(p) else None
+
+
+def report(_a):
+    budgets = json.load(open(BUDGETS))
+    m = metrics(load("idle.json"), load("bench.json"))
+    rows, failed = [], False
+    for key, value in sorted(m.items()):
+        b = budgets.get(key)
+        limit = b.get("max") if b else None
+        verdict = "no budget" if limit is None else ("OVER" if value > limit else "ok")
+        failed |= verdict == "OVER"
+        rows.append({"metric": key, "value": value, "max": limit, "status": b["status"] if b else None, "verdict": verdict})
+    missing = [k for k in ("idle.cpu_pct.2k", "idle.cpu_pct.15k", "latency.typing_p95_ms", "latency.open_note_ms", "latency.search_keystroke_ms") if k not in m]
+    failed |= bool(missing)
+    graph_j, web_j = load("graph.json"), load("web.json")
+    # Diff against the last run (perf-results/latest.json), then make this run the latest.
+    latest = os.path.join(ROOT, "perf-results", "latest.json")
+    previous = json.load(open(latest)) if os.path.exists(latest) else None
+    diff = []
+    if previous:
+        for r in rows:
+            old = previous.get("metrics", {}).get(r["metric"])
+            if old is not None:
+                diff.append("%-30s %10.3f -> %10.3f  (%+.3f)" % (r["metric"], old, r["value"], r["value"] - old))
+    body = {"when": datetime.datetime.now().isoformat(timespec="seconds"), "metrics": m, "verdicts": rows,
+            "missing": missing, "graph": graph_j, "web": web_j, "failed": failed, "previous_run": previous.get("when") if previous else None}
+    save("report.json", body)
+    text = "\n".join("%-30s %12s  max %-8s %-9s %s" % (r["metric"], r["value"], r["max"], r["status"], r["verdict"]) for r in rows)
+    print(text)
+    if missing:
+        print("missing metrics:", ", ".join(missing))
+    note = "\n".join(diff) if diff else "no earlier run to diff against"
+    open(os.path.join(out_dir(), "diff.txt"), "w").write(note + "\n")
+    print("\ndiff against the last run:\n" + note)
+    os.makedirs(os.path.dirname(latest), exist_ok=True)
+    shutil.copy(os.path.join(out_dir(), "report.json"), latest)
+    if failed:
+        sys.exit("perf: a budget is over or a metric is missing")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("idle")
+    p.add_argument("--binary", required=True)
+    p.add_argument("--warmup", type=int, default=30)
+    p.add_argument("--seconds", type=int, default=60)
+    p.add_argument("--hidden-seconds", type=int, default=15)
+    p.set_defaults(fn=idle)
+    p = sub.add_parser("bench")
+    p.add_argument("--binary", required=True)
+    p.add_argument("--notes", type=int, default=5000)
+    p.set_defaults(fn=bench)
+    sub.add_parser("graph").set_defaults(fn=graph)
+    sub.add_parser("web").set_defaults(fn=web)
+    sub.add_parser("report").set_defaults(fn=report)
+    a = ap.parse_args()
+    if sys.platform != "darwin" and a.cmd in ("idle", "bench"):
+        ap.error("the probes need macOS")
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()
