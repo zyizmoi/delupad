@@ -297,6 +297,29 @@ fn escape_stops_a_running_check_me_with_the_caret_in_the_note(cx: &mut TestAppCo
     ws.read_with(cx, |w, _| assert!(w.reader.cancel.is_none()));
 }
 
+/// ⌘↵ is Check me with a note open, and nothing on the Graph's pages (the Tensions list once seemed to confirm).
+#[gpui::test]
+fn cmd_enter_is_check_me_only_on_a_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw(cx, &ws, (1360., 900.));
+    cx.simulate_keystrokes("cmd-enter");
+    ws.read_with(cx, |w, _| {
+        assert!(w.shell.check_at.get().is_none(), "no Check me on the Graph")
+    });
+    ws.update_in(cx, |w, window, cx| {
+        w.view = View::Doc;
+        window.focus(&w.focus.clone(), cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (1360., 900.));
+    cx.simulate_keystrokes("cmd-enter");
+    ws.read_with(cx, |w, _| {
+        assert!(w.shell.check_at.get().is_some(), "Check me on a note")
+    });
+}
+
 /// Back from a note opened off the Graph returns to it as it was left: the note in focus, the camera.
 #[gpui::test]
 fn graph_comes_back_with_its_focus_and_camera(cx: &mut TestAppContext) {
