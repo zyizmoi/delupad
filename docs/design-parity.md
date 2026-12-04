@@ -154,3 +154,21 @@ Fixed: the writer's highlight note leaves no line under the text on phones and t
 | tablet-landscape-writing-dark | 20.1% | tablet writing layout and sidebar, other agent |
 
 Dark palette, slash and settings have no frame in design/mobile (the mockup draws dark only for writing, card and focus), so they are checked by eye: `web-mobile-dark-palette-settings-slash.png` (the third panel is a loading frame; the slash dock in dark was checked separately). Other settings pages (General, Editor...) still use the desktop rows on a phone: the "On launch" row is squashed. wasm (FAST): 56365585 B (main 56,239,367 B).
+
+
+## Responsive pass (every width from 320 px)
+
+Matrix: phones 320x568, 360x740, 375x667, 390x844, 414x896, 430x932; tablets 600x960, 768x1024, 820x1180, 1024x768; small desktop 1180x820, 1280x800 (and 1438x1098). Each with and without `?input=touch`, loaded wide and resized down, dark and light. Screenshots: `docs/screenshots/responsive-before-*.png` (the build before the fixes) and `responsive-after-*.png`. Size classes already came from the viewport width (`Layout::for_width`); input type only changes touch-target sizes and hover. The clipping in the owner's 375x667 screenshot (header chevron, search field and "New note" pill past the right edge) did not reproduce in the web build at any width: every library row, field and the footer fill the width with truncation from 320 px up. What did break:
+
+| Where | Before | After | Root cause |
+|---|---|---|---|
+| Phone bottom bar, 320 to 360 px | the last kind tiles run under "Check me" | tiles that fit, label truncates | every tile was drawn whatever the pill's room |
+| Selection bar, 320 px | 323 px wide, 3 px past the screen | tightens (Highlight shows its glyph) | fixed item widths |
+| Tablet top bar, 600 px | title shrinks to "." | status words go under 700 px, title keeps room | status text never yielded; the pane width ignored the pinned 280 px sidebar |
+| Margin cards, 1000 to 1100 px with the library closed | cards 340 px in a 280 px column, text clipped at the right edge | cards fill the column the editor laid out | `MARGIN_W` fixed at 340 |
+| Palette, 600 to 640 px | fixed 640 px dialog past the edge | clamps to the window | fixed width |
+| Reader model menu, under 396 px | fixed 380 px | clamps to the window | fixed width |
+| Settings (Delu page), 600 to 759 px | two columns with 200 px for the fields | one column like the phone | fixed 292 px provider list |
+| macOS native, window under 1324 px | traffic lights over the touch sidebar, drawer, library screen and top bars | the 44 pt row and 92 pt inset are reserved there | no window-controls row outside the Wide sidebar |
+
+Checks after: phone library 3.40% to 3.30% (390x844, `design-diff.py` with my masks; the 1.9% in the table above uses the earlier masks), tablet-portrait-writing 2.27% unchanged, desktop 1438x1098 light 0 px different. The width matrix test (`delu_mobile/responsive_tests.rs`) runs every width from 320 to 2000.
