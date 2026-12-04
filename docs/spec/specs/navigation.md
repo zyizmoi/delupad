@@ -1,6 +1,6 @@
 # Navigation: history, back and forward, and leaving full-page views
 
-*Written 4 Dec 2026. Status: accepted; the owner answered the four open questions on 4 Dec 2026 (§14). Builds on [BRIEF.md](../BRIEF.md), [CONSTITUTION.md](../../../CONSTITUTION.md), [DESIGN.md](../../../DESIGN.md) (§5, §9, §10, §12), [design-notes.md](../../../design/design-notes.md) (§7, §11.6), [motion.md](../../../design/motion.md), [idea-visualisation.md](idea-visualisation.md) and [voice-capture.md](voice-capture.md). Generic mechanics follow Zed's navigation history (§4). Mockups: [mockup-navigation.html](../../../design/mockup-navigation.html), frames in `design/navigation/` (§11).*
+*Written 4 Dec 2026. Status: accepted; the owner answered the four open questions on 4 Dec 2026 (§14). Designed the same day; §11.3 lists where the mockups differ from this text. Builds on [BRIEF.md](../BRIEF.md), [CONSTITUTION.md](../../../CONSTITUTION.md), [DESIGN.md](../../../DESIGN.md) (§5, §9, §10, §12), [design-notes.md](../../../design/design-notes.md) (§7, §11.6), [motion.md](../../../design/motion.md), [idea-visualisation.md](idea-visualisation.md) and [voice-capture.md](voice-capture.md). Generic mechanics follow Zed's navigation history (§4). Mockups: [mockup-navigation.html](../../../design/mockup-navigation.html), frames in `design/navigation/` (§11).*
 
 Two owner requests:
 
@@ -405,6 +405,25 @@ Add to [motion.md](../../../design/motion.md) §4 under a new "Navigation" headi
 | Leave the Graph | Graph fades out; no camera move | `--dur-exit` | Instant |
 
 No Delu moment for navigation: it answers nothing the writer did to Delu.
+
+### 11.3 Where the mockups differ from this text
+
+The designer's pass (4 Dec 2026) departs from the sections above on the points below. On visual details the design wins ([CLAUDE.md](../../../CLAUDE.md)), so build from the mockups and DESIGN.md §10b on these points. The text above is left as first written; items 8 and 9 change behaviour, not only looks, and wait for the owner's nod.
+
+| # | This spec says | The mockups draw | Why |
+|---|---|---|---|
+| 1 | §6.1: the pair is `chevron-left` and `chevron-right` | `arrow-left` and `arrow-right` (Nucleo UI Outline 18, both already in the app's icons) | Beside the crumb's "›", a greyed "›" reads as one more level. Rule: arrows are history; a chevron always has a name next to it ("‹ Parking reform", "Essays › Title") |
+| 2 | §6.1: enabled ink `--ink-3` | `--ink-2`, the ghost icon button, the same as More | Colour is the only sign that an arrow works, and `--ink-3` is too close to the disabled `--ink-4` |
+| 3 | §6.1: a disabled arrow has no tooltip | It has a plain one, "Back ⌘[", with no place | A grey arrow in a fresh window should still say what it is |
+| 4 | §6.1: the history menu is rows only | A one-word label at the top, "Back" or "Forward", and the nearest row selected when it opens | The two lists look alike; Enter on a just-opened list is a plain Back |
+| 5 | §6.1: at medium width and on tablets the bar gains the pair and keeps the rest | When the bar is full the folder leaves the crumb first, then the title is cut; the right side never moves. In tablet portrait the reader status folds to its counter, as on the phone | 96 px of arrows left "Stop making c…" of the title in portrait |
+| 6 | §6.1: the phone says "‹ Library" when the stack is empty | "‹ Notes" | One word for "nothing before" everywhere, the one the owner chose for the exit row (§14 Q3) |
+| 7 | §9.2: "‹ Stop making cities build par… [esc]"; the label 12 px below | About 18 characters fit in the 216 column beside the key cap: "‹ Stop making cities … [esc]". The tooltip carries the whole title. The label sits 14 px below | Measured in the frame. Truncation is the common case, so the tooltip matters |
+| 8 | §9.2: in tablet portrait the top bar's chevron, before "Settings › Delu", is the exit | The bar is the same as in a note: sidebar button, the pair, then "Settings › Delu". The sidebar button opens the settings sections as the 320 drawer, and its first row is the named exit row | The pair never changes slot between views, the exit is named at every size (§14 Q3), and tablet portrait gets a page switcher. With the phone's Settings list (N8) this is a design for DESIGN.md discrepancy 32 |
+| 9 | §9.2: `close_settings` falls back to the default page when the back stack is empty; the arrow's state there is not given | In Settings, the Graph and Trash the Back arrow is never greyed: with nothing before, it goes to the default page, and its tooltip says "Back to *Notes*" | Close is Back (principle 2): the exit row, Esc, ⌘W and the arrow must agree |
+| 10 | §11: `design/mockup-nav.html`, `design/nav/`, and the moments added to `mockup-motion.html` | `design/mockup-navigation.html`, `design/navigation/`; the moments play in that file's "Try it" window, which has a Reduced switch | One file holds the history model and its motion |
+
+Drawn as specified, but worth the owner's eye: on the phone the Graph's bar now says only where Back goes ("‹ Essays"), so nothing in the bar says "Graph" ([phone-graph.png](../../../design/navigation/phone-graph.png)). The canvas makes it plain, and a second label beside the first would read as a crumb.
 
 ---
 
