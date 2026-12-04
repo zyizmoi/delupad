@@ -3,6 +3,60 @@
 use crate::blocks::{BlockKind, parse};
 use crate::frontmatter::frontmatter_get;
 
+/// Puts a backslash before a Markdown marker at the start of a line, so spoken text stays a
+/// paragraph: `1. we need the data` becomes `1\. we need the data`. It changes how the line is
+/// read, not what it says. Lines that start with an ordinary word are returned unchanged, and
+/// each line of a multi-line paragraph is handled alone.
+///
+/// ```
+/// assert_eq!(delu_md::escape_line_start("1. we need the data"), "1\\. we need the data");
+/// assert_eq!(delu_md::escape_line_start("- maybe"), "\\- maybe");
+/// assert_eq!(delu_md::escape_line_start("rent caps"), "rent caps");
+/// ```
+#[must_use]
+pub fn escape_line_start(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    for (i, line) in text.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        match marker_at(line) {
+            Some(pos) => {
+                out.push_str(line.get(..pos).unwrap_or(""));
+                out.push('\\');
+                out.push_str(line.get(pos..).unwrap_or(""));
+            }
+            None => out.push_str(line),
+        }
+    }
+    out
+}
+
+/// The byte offset where a backslash must go to defuse a line start, if any.
+fn marker_at(line: &str) -> Option<usize> {
+    let lead = line.len() - line.trim_start_matches([' ', '\t']).len();
+    let rest = line.get(lead..)?;
+    let first = rest.chars().next()?;
+    let digits = rest.chars().take_while(char::is_ascii_digit).count();
+    let all_of = |c: char| rest.trim_end().chars().all(|x| x == c);
+    let hit = match first {
+        '#' | '-' | '*' | '+' | '>' | '|' | '<' => true,
+        '`' | '~' => rest.starts_with("```") || rest.starts_with("~~~"),
+        '_' | '=' => all_of(first),
+        '$' => rest.starts_with("$$"),
+        '[' => rest.starts_with("[^"),
+        c if c.is_ascii_digit() => rest
+            .get(digits..)
+            .is_some_and(|r| r.starts_with('.') || r.starts_with(')')),
+        _ => false,
+    };
+    if !hit {
+        return None;
+    }
+    // A number: the backslash goes before the dot or bracket (`1\.`); anything else, before it.
+    Some(lead + if first.is_ascii_digit() { digits } else { 0 })
+}
+
 /// The note's title: its first H1, else the frontmatter `title`, else `file_stem`.
 ///
 /// ```
@@ -54,4 +108,37 @@ pub fn word_count(text: &str) -> usize {
         }
     }
     count
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_marker_line_stays_a_paragraph_when_escaped() {
+        for line in [
+            "# heading",
+            "- item",
+            "* item",
+            "+ item",
+            "> quote",
+            "1. one",
+            "12) twelve",
+            "| a | b |",
+            "<div>x</div>",
+            "```code",
+            "~~~",
+            "___",
+            "===",
+            "$$ x",
+            "[^1]: note",
+            "plain words",
+        ] {
+            let esc = super::escape_line_start(line);
+            let doc = crate::parse(&esc);
+            assert_eq!(doc.blocks().len(), 1, "{line:?} -> {esc:?}");
+            assert!(
+                matches!(doc.blocks()[0].kind, crate::BlockKind::Paragraph),
+                "{line:?} -> {esc:?}"
+            );
+        }
+    }
 }

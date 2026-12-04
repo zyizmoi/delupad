@@ -621,6 +621,45 @@ impl Document {
         splice(src, b.range.end..b.range.end, &ins)
     }
 
+    /// Adds a new block after the last block, or into a note that has none yet. Everything
+    /// already in `src` stays byte-identical; a missing final line break is not added to the
+    /// old text, the separator carries it.
+    ///
+    /// # Errors
+    /// [`MdError::StaleDocument`] if `src` is not the text this document was parsed from.
+    ///
+    /// ```
+    /// let src = "one\n";
+    /// let doc = delu_md::parse(src);
+    /// assert_eq!(doc.insert_at_end(src, "two")?, "one\n\ntwo\n");
+    /// assert_eq!(delu_md::parse("").insert_at_end("", "two")?, "two\n");
+    /// # Ok::<(), delu_md::MdError>(())
+    /// ```
+    pub fn insert_at_end(&self, src: &str, new_markdown: &str) -> Result<String, MdError> {
+        let crlf = is_crlf(src);
+        let eol = if crlf { "\r\n" } else { "\n" };
+        let body = normalize_eol(new_markdown, crlf);
+        let Some(last) = self.blocks.last() else {
+            // No blocks: an empty note, or only frontmatter or blank lines.
+            let sep = if src.is_empty() || src.ends_with("\n\n") || src.ends_with("\r\n\r\n") {
+                ""
+            } else if src.ends_with('\n') {
+                eol
+            } else {
+                // Same two line breaks as after a block.
+                return Ok(format!("{src}{eol}{eol}{body}{eol}"));
+            };
+            return Ok(format!("{src}{sep}{body}{eol}"));
+        };
+        let end = last.range.end;
+        let tail = src.get(end..).ok_or(MdError::StaleDocument)?;
+        let head = src.get(..end).ok_or(MdError::StaleDocument)?;
+        // Keep whatever followed the last block (its line break, trailing blank lines) after the
+        // new block, so the file still ends the way it did.
+        let ending = if tail.is_empty() { eol } else { tail };
+        Ok(format!("{head}{eol}{eol}{body}{ending}"))
+    }
+
     /// Removes a block together with one separator, so no stray blank lines remain.
     ///
     /// # Errors
