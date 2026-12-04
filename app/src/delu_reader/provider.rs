@@ -17,6 +17,7 @@ use delu_ai::{
 };
 use delu_llm::Auth as ProviderAuth;
 use delu_ports::{MemorySecretStore, SecretStore, SecretValue};
+use delu_reader::SharedLlm;
 
 use crate::delu_settings::Provider;
 
@@ -27,10 +28,10 @@ const FAKE_KEY: &str = "sk-fake-local";
 
 /// A shared client. Native clients must be `Send` so a run can wait off the UI thread.
 #[cfg(not(target_family = "wasm"))]
-pub(crate) type Shared = Arc<dyn LlmClient + Send + Sync>;
+pub(crate) type Shared = SharedLlm<dyn LlmClient + Send + Sync>;
 /// A shared client (the web build is single-threaded).
 #[cfg(target_family = "wasm")]
-pub(crate) type Shared = Arc<dyn LlmClient>;
+pub(crate) type Shared = SharedLlm<dyn LlmClient>;
 
 /// The session's client type: one concrete wrapper, so the session need not be generic over the
 /// provider and can switch it at run time.
@@ -70,7 +71,7 @@ impl fmt::Debug for Choice {
 
 /// A built client.
 pub(crate) struct Built {
-    pub(crate) client: Arc<Llm>,
+    pub(crate) client: SharedLlm<Llm>,
     pub(crate) model: ModelRef,
     /// True for the mock model (no network; the UI pretends a little latency).
     pub(crate) mock: bool,
@@ -148,7 +149,7 @@ pub(crate) fn build(c: &Choice, bearer: Option<&Bearer>) -> Built {
         model: "mock".into(),
     };
     let mock = |refusal: Option<String>| Built {
-        client: Arc::new(Llm(Arc::new(MockLlm::new()))),
+        client: SharedLlm::new(Llm(SharedLlm::new(MockLlm::new()))),
         model: mock_model.clone(),
         mock: true,
         refusal,
@@ -167,7 +168,7 @@ pub(crate) fn build(c: &Choice, bearer: Option<&Bearer>) -> Built {
             };
             match new_client(&t, &model.model, bearer) {
                 Ok(client) => Built {
-                    client: Arc::new(Llm(client)),
+                    client: SharedLlm::new(Llm(client)),
                     model,
                     mock: false,
                     refusal: None,
@@ -198,7 +199,7 @@ fn new_client(t: &Target, model: &str, bearer: Option<&Bearer>) -> Result<Shared
         }
         delu_llm::client_for(&config, Arc::new(store)).map_err(|e| e.to_string())?
     };
-    Ok(Arc::from(client))
+    Ok(SharedLlm::from(client))
 }
 
 #[cfg(not(target_family = "wasm"))]
