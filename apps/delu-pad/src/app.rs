@@ -280,8 +280,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-o", OpenFile, None),
         KeyBinding::new("cmd-shift-o", OpenFolder, None),
         KeyBinding::new("cmd-w", CloseWindow, None),
-        KeyBinding::new("cmd-alt-b", ToggleSidebar, None),
+        // ⌘\ first: the key the design, the palette and Settings show (⌥⌘B also works).
         KeyBinding::new("cmd-\\", ToggleSidebar, None),
+        KeyBinding::new("cmd-alt-b", ToggleSidebar, None),
         KeyBinding::new("cmd-shift-b", RevealInSidebar, None),
         KeyBinding::new(crate::copy_path::KEYS[0], crate::copy_path::CopyPath, None),
         KeyBinding::new(
@@ -480,6 +481,22 @@ struct ListedDocs {
     trash: Vec<crate::store::TrashEntry>,
     warnings: Vec<String>,
 }
+/// The note to open once the open one is deleted: the one now at its place
+/// in the list (the next), else the one before; a folder row with no note of
+/// its own is skipped, so the page never ends up blank.
+fn neighbour_after_delete(
+    entries: &[crate::store::Entry],
+    was_at: Option<usize>,
+) -> Option<String> {
+    let opens = |e: &&crate::store::Entry| e.meta.folder.is_none() || e.note.is_some();
+    let at = was_at.unwrap_or(0).min(entries.len());
+    entries[at..]
+        .iter()
+        .find(opens)
+        .or_else(|| entries[..at].iter().rev().find(opens))
+        .map(|e| e.id.clone())
+}
+
 struct DeletedDocs {
     deleted: Vec<String>,
     errors: Vec<String>,
@@ -2059,10 +2076,14 @@ impl Workspace {
         self.row_menu = None;
         self.doc_menu = false;
         self.doc_sub = None;
-        // A document with children goes with them, folder and all.
-        self.confirm = Some(Confirm::Delete {
-            ids: vec![self.row_of(id)],
-            batch: false,
+        // The Trash keeps it for 30 days and the toast offers 撤销 (Apple Notes
+        // asks nothing): no dialog. A document with children goes with them, folder and all.
+        let ids = vec![self.row_of(id)];
+        let (window, me) = (self.window, cx.entity());
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                me.update(cx, |w, cx| w.delete_docs(&ids, window, cx))
+            });
         });
         cx.notify();
     }
@@ -2218,6 +2239,11 @@ impl Workspace {
         // The rows go now; the list read back when the files have moved
         // replaces this, bringing back anything that could not go.
         let all: std::collections::HashSet<String> = all.into_iter().collect();
+        // Where the open note sat, so a neighbour opens when it goes.
+        let was_at = self
+            .current
+            .as_ref()
+            .and_then(|c| self.entries.iter().position(|e| e.id == *c));
         self.entries.edit().retain(|e| !all.contains(&e.id));
         self.batch = None;
         self.row_menu = None;
@@ -2259,10 +2285,14 @@ impl Workspace {
                 w.row_menu = None;
                 if w.current.is_none() && w.view != View::Folder {
                     let view = w.view;
-                    match w.entries.first().map(|e| e.id.clone()) {
+                    match neighbour_after_delete(&w.entries, was_at) {
                         Some(next) => {
                             w.open_beside(&next, keys, window, cx);
-                            w.view = view;
+                            // Only a document keeps the view: a folder page opened by
+                            // `open_beside` would be left blank under the doc view.
+                            if w.view != View::Folder {
+                                w.view = view;
+                            }
                         }
                         None => {
                             w.view = if view == View::Doc {
@@ -2295,7 +2325,18 @@ impl Workspace {
                         .map(|s| crate::settings::diagnostic(s)),
                 );
                 if errors.is_empty() {
-                    w.show_toast(crate::settings::text("删除成功"), cx);
+                    // Moved, not gone: say where, and offer to take it back.
+                    let mut t = crate::design::Toast::new(
+                        ToastKind::Success,
+                        crate::settings::tr("已移到回收站", "Moved to Trash"),
+                    );
+                    if token != 0 {
+                        let me = cx.entity();
+                        t = t.action(crate::settings::tr("撤销", "Undo"), move |window, cx| {
+                            me.update(cx, |w, cx| w.undo_file_change(token, window, cx));
+                        });
+                    }
+                    w.show_toast_with(t, cx);
                 } else {
                     let msg = errors.join("；");
                     w.show_toast_kind(ToastKind::Error, &msg, cx);
@@ -4277,9 +4318,14 @@ impl Workspace {
                     cx.stop_propagation();
                     return;
                 }
-                // Esc leaves 设置 (unless its filter field has the caret).
+                // Esc leaves 设置 (unless its filter field has the caret), and 回收站 the same
+                // way: back to where it was opened from, not into 设置 (its own menus and dialogs first).
                 if ev.keystroke.key == "escape"
-                    && w.view == View::Settings
+                    && (w.view == View::Settings
+                        || (w.view == View::Trash
+                            && w.confirm.is_none()
+                            && w.trash_menu.is_none()
+                            && !w.trash_days_menu))
                     && !w.settings_filter.read(cx).is_focused(window)
                 {
                     w.close_settings(cx);
@@ -4695,5 +4741,39 @@ mod menu_tests {
                 .collect::<Vec<_>>(),
             md
         );
+    }
+}
+
+#[cfg(test)]
+mod delete_neighbour_tests {
+    use super::neighbour_after_delete;
+    use crate::store::{Entry, Meta};
+
+    fn entry(id: &str, folder: bool) -> Entry {
+        Entry {
+            id: id.into(),
+            meta: Meta {
+                folder: folder.then(|| id.to_string()),
+                ..Meta::default()
+            },
+            title: id.into(),
+            icon: None,
+            body: "".into(),
+            reminders: vec![],
+            links: vec![],
+            note: None,
+            top: String::new(),
+        }
+    }
+
+    #[test]
+    fn next_note_opens_skipping_bare_folders() {
+        let l = [entry("a", false), entry("f", true), entry("b", false)];
+        assert_eq!(neighbour_after_delete(&l, Some(1)).as_deref(), Some("b"));
+        // nothing after it: the one before
+        assert_eq!(neighbour_after_delete(&l, Some(3)).as_deref(), Some("b"));
+        let only_folder = [entry("f", true)];
+        assert_eq!(neighbour_after_delete(&only_folder, Some(0)), None);
+        assert_eq!(neighbour_after_delete(&[], None), None);
     }
 }

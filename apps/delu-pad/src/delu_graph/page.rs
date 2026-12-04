@@ -34,10 +34,15 @@ impl Workspace {
                         .on_click(cx.listener(move |w, _, _, cx| w.set_pref(plus, cx))),
                 )
         };
+        // Nothing to say, nothing shown: no "0 areas", no "Held: off".
+        let areas = if st.areas > 0 {
+            format!(" \u{b7} {} areas", st.areas)
+        } else {
+            String::new()
+        };
         let status = format!(
-            "{} notes \u{b7} {} areas \u{b7} {} proposed{}",
+            "{} notes{areas} \u{b7} {} proposed{}",
             st.notes,
-            st.areas,
             st.proposed,
             if st.stale {
                 " \u{b7} an update is waiting"
@@ -48,10 +53,17 @@ impl Workspace {
         let held = if st.held.is_empty() {
             "Ready".to_owned()
         } else {
-            format!("Held: {}", st.held)
+            match st.held {
+                "off" => "Automatic checks are off".to_owned(),
+                h => format!("Held: {h}"),
+            }
         };
-        let estimate = format!("About {calls} checks, up to {cost} (never starts on its own)");
-        let col = div().w_full().flex().flex_col().gap(px(crate::design::geo().section_gap))
+        let estimate = if calls == 0 {
+            "No checks to run (it never starts on its own)".to_owned()
+        } else {
+            format!("About {calls} checks, up to {cost} (never starts on its own)")
+        };
+        let col = div().w_full().flex().flex_col().gap(px(crate::settings::SECTION_GAP))
             .child(group("group-graph-status", None, vec![
                 row("The graph", Some(status.into()), div()).into_any_element(),
             ]))

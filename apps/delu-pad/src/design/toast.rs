@@ -38,11 +38,11 @@ const NARROW: f32 = 9.;
 /// The title and the description wrap, each to this many lines, then end in an ellipsis.
 const LINES: usize = 3;
 const LIFE: f32 = 4.;
-const LIFE_ACTION: f32 = 6.;
+const LIFE_ACTION: f32 = 8.;
 /// A toast leaves in about 75 % of `--dur-short` (design-notes section 6), on `--ease-in`.
 const FADE: f32 = 0.12;
-/// Below the window's top edge.
-const TOP: f32 = 32.;
+/// Above the window's bottom edge (DESIGN.md, Toasts: bottom centre).
+const BOTTOM: f32 = 40.;
 
 type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -507,11 +507,11 @@ fn wake(window: AnyWindowHandle, cx: &mut App) {
 /// A toast's card arriving: it fades in and pops down 8 px into place, once (design/motion.md, "Toasts").
 fn arriving(id: u64, card: Stateful<Div>) -> super::motion::Arrive {
     super::motion::arrive(("toast-arrive", id), card)
-        .from(0., -super::motion::SHIFT_M)
+        .from(0., super::motion::SHIFT_M)
         .pop()
 }
 
-/// This window's stack, over everything 32pt below the top; None when it is empty.
+/// This window's stack, over everything, bottom centre, 40pt above the bottom edge; None when it is empty.
 pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let handle = window.window_handle();
     let id = handle.window_id();
@@ -593,7 +593,8 @@ pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         deferred(
             anchored()
                 .position_mode(AnchoredPositionMode::Window)
-                .position(point(px(0.), px(TOP)))
+                .anchor(Anchor::BottomLeft)
+                .position(point(px(0.), window.viewport_size().height - px(BOTTOM)))
                 .child(div().w(vw).flex().justify_center().child(area)),
         )
         .with_priority(20)

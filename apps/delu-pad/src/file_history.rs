@@ -447,6 +447,25 @@ impl Workspace {
         self.run_file_history(window, cx);
     }
 
+    /// 撤销 on a toast: takes back the folders' step `token` made, if it is still the
+    /// latest (the toast is short-lived; anything newer is undone with ⌘Z in order).
+    pub(crate) fn undo_file_change(
+        &mut self,
+        token: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .file_history
+            .undo
+            .last()
+            .is_some_and(|r| r.token == token)
+        {
+            self.file_history.requests.push_back(false);
+            self.run_file_history(window, cx);
+        }
+    }
+
     fn run_file_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.file_history.busy || self.file_history.requests.is_empty() {
             return;
