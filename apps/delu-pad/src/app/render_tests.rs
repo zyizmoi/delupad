@@ -162,7 +162,12 @@ fn open_files_with<'a>(
         std::env::temp_dir().join(format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&dir).expect("temp library");
     for (name, text) in files {
-        let path = dir.join(format!("{name}.md"));
+        // a name that starts with a dot is a library file as it is (`.delu/folder-order`)
+        let path = if name.starts_with('.') {
+            dir.join(name)
+        } else {
+            dir.join(format!("{name}.md"))
+        };
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).expect("folder");
         }
@@ -306,6 +311,131 @@ fn escape_stops_a_running_check_me_with_the_caret_in_the_note(cx: &mut TestAppCo
         "the run was told to stop"
     );
     ws.read_with(cx, |w, _| assert!(w.reader.cancel.is_none()));
+}
+
+/// ⌘↵ is Check me with a note open, and nothing on the Graph's pages (the Tensions list once seemed to confirm).
+#[gpui::test]
+fn cmd_enter_is_check_me_only_on_a_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw(cx, &ws, (1360., 900.));
+    cx.simulate_keystrokes("cmd-enter");
+    ws.read_with(cx, |w, _| {
+        assert!(w.shell.check_at.get().is_none(), "no Check me on the Graph")
+    });
+    ws.update_in(cx, |w, window, cx| {
+        w.view = View::Doc;
+        window.focus(&w.focus.clone(), cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (1360., 900.));
+    cx.simulate_keystrokes("cmd-enter");
+    ws.read_with(cx, |w, _| {
+        assert!(w.shell.check_at.get().is_some(), "Check me on a note")
+    });
+}
+
+/// The Move dialog lists the folders as the sidebar does: the library's folder order, and not the folders it hides.
+#[gpui::test]
+fn the_move_dialog_follows_the_sidebars_folder_order(cx: &mut TestAppContext) {
+    let f = |n: &str, t: &str| (n.to_owned(), t.to_owned());
+    let files = [
+        f("Archive/Old", "# Old\n\nOld.\n"),
+        f("Essays/Parking", "# Parking\n\nCars.\n"),
+        f("Journal/Today", "# Today\n\nHi.\n"),
+        f(".delu/folder-order", "Journal\nEssays\n- Archive\n"),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    // the saved preference may have the sidebar closed
+    ws.update(cx, |w, _| w.sidebar_open = true);
+    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 900.));
+    let (sidebar, moving): (Vec<String>, Vec<String>) = ws.read_with(cx, |w, _| {
+        let sidebar = w
+            .sidebar_model
+            .rows
+            .iter()
+            .filter(|r| r.folder)
+            .map(|r| r.title.to_string())
+            .collect();
+        let tree = crate::tree::Tree::new(&w.entries);
+        // the dialog opens the library's own folder; its sub-folders are the sidebar's
+        let open: std::collections::HashSet<String> = w
+            .entries
+            .iter()
+            .filter(|e| e.meta.folder.is_some())
+            .map(|e| e.id.clone())
+            .collect();
+        let moving = w
+            .move_rows(&tree, &open)
+            .into_iter()
+            .filter(|(e, d)| *d == 1 && e.meta.folder.is_some() && e.note.is_none())
+            .map(|(e, _)| e.title.to_string())
+            .collect();
+        (sidebar, moving)
+    });
+    let dbg = ws.read_with(cx, |w, _| {
+        (
+            w.sidebar_model.rows.len(),
+            w.shell.order().map(|o| o.to_vec()),
+            w.entries
+                .iter()
+                .map(|e| e.meta.rel.clone())
+                .collect::<Vec<_>>(),
+        )
+    });
+    assert_eq!(sidebar, ["Journal", "Essays"], "the sidebar {dbg:?}");
+    assert_eq!(moving, sidebar, "the Move dialog");
+}
+
+/// The sidebar's open folders are kept by path: a reload opens them again.
+#[gpui::test]
+fn the_open_folders_come_back_after_a_reload(cx: &mut TestAppContext) {
+    let f = |n: &str| (n.to_owned(), "# N\n\nText.\n".to_owned());
+    let files = [f("Essays/Parking"), f("Journal/Today"), f("Top")];
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, _| w.sidebar_open = true);
+    draw(cx, &ws, (1360., 900.));
+    let essays = |w: &Workspace| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.rel == "Essays" && e.meta.folder.is_some())
+            .map(|e| e.id.clone())
+            .expect("the Essays folder")
+    };
+    ws.update(cx, |w, cx| {
+        w.expanded.clear();
+        let id = essays(w);
+        w.expanded.insert(id);
+        cx.notify();
+    });
+    draw(cx, &ws, (1360., 900.));
+    let saved = crate::settings::prefs()
+        .open_folders
+        .iter()
+        .any(|(_, v)| v.iter().any(|r| r == "Essays") && !v.iter().any(|r| r == "Journal"));
+    assert!(
+        saved,
+        "written by path: {:?}",
+        crate::settings::prefs().open_folders
+    );
+    // the reload: nothing open, nothing remembered by the window
+    ws.update(cx, |w, cx| {
+        w.expanded.clear();
+        w.shell.open_seen = None;
+        cx.notify();
+    });
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.expanded.contains(&essays(w)), "Essays is open again");
+        assert!(
+            !w.entries
+                .iter()
+                .any(|e| e.meta.rel == "Journal" && w.expanded.contains(&e.id)),
+            "Journal stays shut"
+        );
+    });
 }
 
 /// Back from a note opened off the Graph returns to it as it was left: the note in focus, the camera.
@@ -1148,6 +1278,134 @@ fn regions_fill_their_slots(cx: &mut TestAppContext) {
         cx.debug_bounds("region-top-bar").is_none(),
         "no top bar in focus mode"
     );
+}
+
+/// What a press at `(x, y)` asks of the window: true when the strip starts a window move.
+fn drags_at(cx: &mut VisualTestContext, x: f32, y: f32) -> bool {
+    crate::ui::TITLE_BAR_ACTS.with(|a| a.borrow_mut().clear());
+    let at = gpui::point(px(x), px(y));
+    cx.simulate_mouse_move(at, None, Default::default());
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, Default::default());
+    crate::ui::TITLE_BAR_ACTS.with(|a| !a.borrow().is_empty())
+}
+
+fn open_page(ws: &Entity<Workspace>, cx: &mut VisualTestContext, name: &str, sidebar: bool) {
+    ws.update(cx, |v, cx| {
+        v.sidebar_open = sidebar;
+        match name {
+            "note" => v.show_view(View::Doc, cx),
+            "folder" => v.show_view(View::Folder, cx),
+            "trash" => v.show_view(View::Trash, cx),
+            "settings" => v.open_settings(Page::General, cx),
+            "graph" => v.gx_open(Mode::Graph, cx),
+            "table" => v.gx_open(Mode::Table, cx),
+            _ => v.gx_open(Mode::Tensions, cx),
+        }
+        cx.notify();
+    });
+}
+
+/// The top strip of the window works like a native title bar on every page and at every layout:
+/// a press on its empty space starts a window move (a double press zooms it). QA entry 33.
+#[gpui::test]
+fn the_top_strip_drags_the_window(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for (w, h) in [(1214., 800.), (1440., 900.), (820., 1100.), (390., 844.)] {
+        for sidebar in [true, false] {
+            for page in [
+                "note", "folder", "trash", "settings", "graph", "table", "tens",
+            ] {
+                open_page(&ws, cx, page, sidebar);
+                draw(cx, &ws, (w, h));
+                draw(cx, &ws, (w, h));
+                let at = format!("{w}x{h} {page} sidebar={sidebar}");
+                let mut hits = 0;
+                let mut n = 0;
+                let mut x = 2.;
+                while x < w {
+                    n += 1;
+                    hits += usize::from(drags_at(cx, x, 10.5));
+                    x += 8.;
+                }
+                assert!(
+                    hits * 4 >= n,
+                    "{at}: the strip drags at {hits} of {n} points"
+                );
+                // the strip over the library (the traffic lights' side) drags too
+                if w >= 1000. && sidebar && !matches!(page, "settings") {
+                    assert!(drags_at(cx, 100., 10.5), "{at}: sidebar strip");
+                }
+            }
+        }
+    }
+}
+
+/// Buttons on the strip keep their presses: no move, no zoom.
+#[gpui::test]
+fn buttons_on_the_top_strip_do_not_drag(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for (w, h) in [(1214., 800.), (1440., 900.), (820., 1100.)] {
+        for page in ["graph", "table", "tens"] {
+            open_page(&ws, cx, page, true);
+            draw(cx, &ws, (w, h));
+            draw(cx, &ws, (w, h));
+            let at = format!("{w}x{h} {page}");
+            let mut seen = 0;
+            for sel in ["gx-pill-tb-tens", "gx-pill-table", "gx-pill-tb-props"] {
+                let Some(b) = cx.debug_bounds(sel) else {
+                    continue;
+                };
+                seen += 1;
+                let (cx_, cy) = (f32::from(b.center().x), f32::from(b.center().y));
+                assert!(!drags_at(cx, cx_, cy), "{at}: {sel} starts a window move");
+                // the air just left of the button is the strip's
+                assert!(
+                    drags_at(cx, f32::from(b.left()) - 3., cy),
+                    "{at}: beside {sel} the strip drags"
+                );
+            }
+            assert!(seen > 0, "{at}: no Graph button drawn");
+        }
+    }
+}
+
+/// The Graph's chip row sits under its top bar, never behind it, and no chip is cut at its top
+/// or bottom (the bar's slot and the bar agree at every layout).
+#[gpui::test]
+fn the_graph_chip_row_clears_the_top_bar(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    let mut rows = 0;
+    for (w, h) in [
+        (1214., 800.),
+        (1440., 900.),
+        (1000., 800.),
+        (820., 1100.),
+        (1324., 800.),
+    ] {
+        for page in ["graph", "table"] {
+            open_page(&ws, cx, page, true);
+            draw(cx, &ws, (w, h));
+            draw(cx, &ws, (w, h));
+            let at = format!("{w}x{h} {page}");
+            let top = cx.debug_bounds("gx-top").expect("graph top bar drawn");
+            let Some(row) = cx.debug_bounds("gx-chips-row") else {
+                continue;
+            };
+            rows += 1;
+            assert!(
+                row.top() >= top.bottom(),
+                "{at}: the bar {top:?} covers the chip row {row:?}"
+            );
+            let chip = cx
+                .debug_bounds("gx-chip-only")
+                .expect("only-tensions chip drawn");
+            assert!(
+                chip.top() >= row.top() && chip.bottom() <= row.bottom(),
+                "{at}: the chip {chip:?} leaves its row {row:?}"
+            );
+        }
+    }
+    assert!(rows > 0, "the chip row was never drawn");
 }
 
 /// A drawer opened on a tablet closes on Esc and on a change of layout.

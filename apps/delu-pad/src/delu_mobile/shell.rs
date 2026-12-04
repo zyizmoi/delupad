@@ -14,7 +14,7 @@ use crate::app::{View, Workspace};
 use crate::delu_theme::{self as delu, Token};
 use crate::store::Entry;
 use crate::theme::Theme;
-use crate::ui::icon;
+use crate::ui::{TitleBarExt as _, icon};
 
 fn c(t: Token) -> gpui::Hsla {
     delu::color(t)
@@ -706,8 +706,10 @@ impl Workspace {
             .flex()
             .flex_col()
             .bg(c(Token::Paper2))
-            .pt(px(env.safe.top + crate::design::chrome::top_clear()))
+            .pt(px(env.safe.top))
             .border_r_1()
+            // the strip by the traffic lights drags the window like a native title bar
+            .child(crate::design::chrome::titlebar_row())
             .border_color(c(Token::Rule))
             .child(vault)
             .child(search)
@@ -815,9 +817,11 @@ impl Workspace {
             .pr(px(4.))
             .text_size(px(15.5))
             .text_color(ink2)
+            .title_bar()
             .child(
                 div()
                     .id("phone-back")
+                    .no_drag()
                     .size(px(48.))
                     .flex_none()
                     .flex()
@@ -855,6 +859,7 @@ impl Workspace {
                     .children(self.gx_chip(cx).map(|(n, t, _)| {
                         div()
                             .id("phone-conn")
+                            .no_drag()
                             .h(px(36.))
                             .px(px(12.))
                             .mr(px(6.))
@@ -880,6 +885,7 @@ impl Workspace {
                         (self.reader.path.is_some() && self.reader.bridge.is_some()).then(|| {
                             div()
                                 .id("phone-count")
+                                .no_drag()
                                 .h(px(36.))
                                 .px(px(12.))
                                 .flex()

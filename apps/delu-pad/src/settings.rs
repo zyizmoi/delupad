@@ -167,6 +167,11 @@ pub struct Preferences {
     pub doc_size: String,
     /// When 稍后 put off moving the library to real folders (Unix seconds; 0 never).
     pub migrate_later: u64,
+    /// The sidebar's open folders, by path in the library, for the last few libraries (most recent
+    /// first): a reload opens them again, and a move or rename keeps them (the list is written from the
+    /// folders as they are now).
+    #[serde(default)]
+    pub open_folders: Vec<(String, Vec<String>)>,
     /// 查找 › `.*`: the find box takes regular expressions.
     pub find_regex: bool,
     /// 退格键回到标题: Backspace at the start of the body merges the first
@@ -241,6 +246,7 @@ pub fn migrate_ask_due() -> bool {
 impl Default for Preferences {
     fn default() -> Self {
         Preferences {
+            open_folders: Vec::new(),
             theme: String::new(),
             feishu: true,
             remote_images: false,
