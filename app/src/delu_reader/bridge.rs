@@ -1,4 +1,4 @@
-//! The UI-free half of the second reader: a [`Workspace`] over a mirror of the library's
+//! The UI-free half of Delu: a [`Workspace`] over a mirror of the library's
 //! Markdown and a [`ReaderSession`] with the mock model.
 //!
 //! The editor's document is exported to Markdown and pushed in with [`Bridge::sync_note`];
@@ -336,7 +336,7 @@ impl Bridge {
         self.embedder_set
     }
 
-    /// Runs the session with new settings (the Second reader page changed).
+    /// Runs the session with new settings (the Delu page changed).
     pub(crate) fn apply_settings(&mut self, settings: ReaderSettings) {
         self.session.set_settings(settings);
     }

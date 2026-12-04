@@ -1,4 +1,4 @@
-//! The second reader's margin: one note per annotation, level with the first underlined line
+//! Delu's margin: one note per annotation, level with the first underlined line
 //! of its quote, nudged down only where two would overlap (design/mockup.html, "marginalia, not
 //! cards"). The open note is the one bordered card, with a leader to its text and its actions.
 
@@ -325,7 +325,7 @@ fn card(c: &Card, open: bool, lit: bool, replying: bool, field: Entity<crate::in
             div().text_size(px(13.5)).line_height(px(20.)).text_color(ink(Token::Ink2)).child(line.body.clone())
         });
     }
-    let meta = if c.model.is_empty() { format!("read {}", ago(now, c.at)) } else { format!("read {} \u{b7} {}", ago(now, c.at), c.model) };
+    let meta = if c.model.is_empty() { format!("from Delu \u{b7} {}", ago(now, c.at)) } else { format!("from Delu \u{b7} {} \u{b7} {}", ago(now, c.at), c.model) };
     col = col.child(div().font_family(theme::MONO_FONT).text_size(px(11.)).line_height(px(16.)).text_color(ink(Token::Ink3)).child(meta));
     if replying {
         col = col.child(div().w_full().rounded(px(6.)).border_1().border_color(color::input()).bg(color::field()).px(px(8.)).py(px(4.)).font_family(theme::PROSE_FONT).text_size(px(14.)).child(field));

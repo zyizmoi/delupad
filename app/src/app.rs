@@ -551,7 +551,7 @@ pub struct Workspace {
     /// Held back by a failed save: runs after 重试 succeeds or 放弃修改.
     pub(crate) after_save: Option<AfterSave>,
     pub(crate) editor_sub: Option<Subscription>,
-    /// The second reader (src/delu_reader/).
+    /// Delu (src/delu_reader/).
     pub(crate) reader: crate::delu_reader::DeluReader,
     /// The idea graph of the open library (delu_graph/).
     pub(crate) graph: Entity<crate::delu_graph::GraphModel>,

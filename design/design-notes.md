@@ -6,7 +6,7 @@ Brief as I read it: the audience is people who write to think (essayists, resear
 
 ## 1. Direction
 
-**A paper pad with one highlighter, and a second reader who writes only in the margin.**
+**A paper pad with one highlighter, and Delu, who reads along and writes only in the margin.**
 
 Three rules carry the whole design:
 
@@ -440,7 +440,7 @@ Tension sits east. That keeps "for" and "against" facing each other across the n
 
 - The Graph has two bars: the 44 px top bar (scope, find, the layout switch "Links · Meaning · Table", then "Proposed n" and "Tensions n" at the right) and a 36 px row of relation chips. Each chip carries a sample of its line, so the row is also the legend. Chips are 24 px high on desktop. An off chip is outlined and its sample fades; an unavailable chip (still indexing, empty library) is fainter still. In Tensions and in the Proposed queue a view row (Show, Sorted or Relation, move keys) takes the chip row's place.
 - The side panel is 340 px. It holds the note head, a compass about 250 px high and the grouped list. On tablet portrait it is a drawer over the flat scrim.
-- Tension cards reuse the margin card's wells: two passages in Newsreader, the plum "≠" between them, the second reader's question in sans beneath.
+- Tension cards reuse the margin card's wells: two passages in Newsreader, the plum "≠" between them, Delu's question in sans beneath.
 - Backs up and Expands on rows carry the same mono arrow as Links rows (← into this note, → out of it), so a row says which note backs up which.
 - Loose notes do not float in the graph. A "Loose notes n" pill at the bottom left opens them as a list.
 - In a large library (the 2,014-note frames) the graph shows areas as discs and only the links between areas; the status bar says so and offers "Show all".
@@ -451,7 +451,7 @@ Rows are 48 px, chips 36 px, the zoom control three 48 px buttons (32 px on desk
 
 ### 12.7 Proposed relations and Confirm
 
-When relation checks are on, the second reader may propose a relation between two notes. One mark means "proposed, not yet yours" everywhere: a **dashed outline in `--ink-4`**, on the line's tile, on the card and on the "Proposed" chip glyph. No new colour.
+When relation checks are on, Delu may propose a relation between two notes. One mark means "proposed, not yet yours" everywhere: a **dashed outline in `--ink-4`**, on the line's tile, on the card and on the "Proposed" chip glyph. No new colour.
 
 **The proposal card** (Connections list, peek card on a proposed line at 340 wide, queue card, phone sheet). `--raised`, 1 px dashed `--ink-4`, radius 10, padding 10 12, no shadow in the list (the peek card and the sheet keep the one popover shadow).
 
@@ -461,7 +461,7 @@ When relation checks are on, the second reader may propose a relation between tw
 | The other note's title | Bricolage 13.5/650 | the writer's title, in sans |
 | Two quotes under "This note" and "Theirs" | Newsreader 15, up to 3 lines; labels mono 11 | the writer, word for word |
 | Check line: check icon, "both passages found word for word" | mono 11 `--ink-3` | the app |
-| The reader's reason, one line, above a hairline, with the spectacles icon; under it "second reader · shown here only" | Bricolage 13/1.42 `--ink-2`; mono 11 | the second reader. A question or an observation, at most 140 characters. Never serif, never inserted into a note |
+| The reader's reason, one line, above a hairline, with the spectacles icon; under it "Delu · shown here only" | Bricolage 13/1.42 `--ink-2`; mono 11 | Delu. A question or an observation, at most 140 characters. Never serif, never inserted into a note |
 | Actions: Confirm (primary, A), Not related (D), Open (↵) | buttons 26 high (48 on touch) | |
 | What Confirm will do: "Confirm adds `supports:` to this note's frontmatter" | mono 11 `--ink-3`, the key in `--ink-2` | the file |
 
@@ -470,7 +470,7 @@ When relation checks are on, the second reader may propose a relation between tw
 - **Toast**, the one place this feature uses a toast, because it reports the user's own action and offers undo (§6): `--raised`, 1 px `--rule-2`, radius 10, the popover shadow, 44 high, at least 356 wide, bottom centre of the editor (full width less 16 px margins above the dock on the phone, 52 high). Check icon, "Added `supports` to this note's frontmatter", an "Undo" button with ⌘Z. It stays 8 seconds.
 - **The frontmatter**, when shown as source: mono 12.5/1.65 on `--paper-2` with a `--rule` border; the added lines sit on `--paper-3` with a 2 px `--ink-3` bar at the left. Not pear: pear is the writer's highlighter, and this is a file diff.
 
-**The Proposed queue** is the Tensions layout with the proposed mark: two wells side by side, an arrow between them for a directed relation or the "≠" glyph in `--ink-3` for Pulls against (plum only once it is confirmed), the check line, the reader's line, and on the focused card the actions plus what Confirm will write. The left note gets the key. The status strip shows the two caps: "relation checks: 2 of 6 this hour" and "$0.03 of $1.00 today, shared with the second reader".
+**The Proposed queue** is the Tensions layout with the proposed mark: two wells side by side, an arrow between them for a directed relation or the "≠" glyph in `--ink-3` for Pulls against (plum only once it is confirmed), the check line, the reader's line, and on the focused card the actions plus what Confirm will write. The left note gets the key. The status strip shows the two caps: "relation checks: 2 of 6 this hour" and "$0.03 of $1.00 today, shared with Delu".
 
 Proposals arrive as a count ("12 connections · 1 tension · 2 proposed", "Proposed 3"). No sound, no badge, no toast on arrival.
 

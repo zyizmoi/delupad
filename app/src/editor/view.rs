@@ -20,7 +20,7 @@ use std::time::Duration;
 
 pub enum EditorEvent {
     Changed,
-    /// The pointer moved onto (or off) a second-reader underline.
+    /// The pointer moved onto (or off) a Delu underline.
     MarginHover(Option<String>),
     /// An underline was clicked (`Some`) or Esc asked to leave the selected note (`None`).
     MarginSelect(Option<String>),
@@ -172,7 +172,7 @@ pub struct Editor {
     pub cache: LayoutCache,
     /// Window bounds of every rendered block wrapper (last frame).
     pub block_bounds: BoundsMap,
-    /// The second reader's underlines (src/delu_reader/).
+    /// Delu's underlines (src/delu_reader/).
     pub margin: crate::delu_reader::marks::EditorMargin,
     /// The page is virtualized: one list item per visible top-level block
     /// (plus the title header and the click area below), so only what is on

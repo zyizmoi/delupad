@@ -96,7 +96,7 @@ case "$os" in
     ;;
   *)
     echo "keys.sh: dev keys need the macOS Keychain or Linux secret-tool; $os is not supported." >&2
-    echo "keys.sh: on this system use the app's own key field (Settings > Second reader) instead." >&2
+    echo "keys.sh: on this system use the app's own key field (Settings > Delu) instead." >&2
     exit 2
     ;;
 esac

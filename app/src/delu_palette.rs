@@ -17,7 +17,7 @@ use crate::theme;
 /// What a command does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Act {
-    /// The second reader reads the note now.
+    /// Delu reads the note now.
     CheckMe,
     /// Turn the block under the caret into a to-do.
     TurnTodo,
@@ -48,7 +48,7 @@ pub(crate) struct Cmd {
 pub(crate) const COMMANDS: [Cmd; 8] = [
     Cmd {
         title: "Check me",
-        sub: Some("Second reader reads this note now"),
+        sub: Some("Ask Delu to read now"),
         icon: "glasses",
         keys: &["\u{2318}", "\u{21b5}"],
         act: Act::CheckMe,

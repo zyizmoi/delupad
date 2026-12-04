@@ -1,4 +1,4 @@
-//! Relation checks: the second reader proposing typed relations between notes (spec 11).
+//! Relation checks: Delu proposing typed relations between notes (spec 11).
 //!
 //! Everything here is plain data in, plain data out, so the gates, the prompt layout and the local
 //! checks are tested without a model or a window. The model sees two short passages per pair inside
@@ -551,7 +551,7 @@ mod tests {
         let done = core.confirm(&c.edge.clone(), None, 100).unwrap();
         let after = std::fs::read_to_string(dir.join(done.note.as_str())).unwrap();
         assert!(after.contains(&format!("{}:", done.key)) && after.contains("[["));
-        assert!(!after.contains(&c.reason), "the reader's reason is never written into a note");
+        assert!(!after.contains(&c.reason), "Delu's reason is never written into a note");
         assert_ne!(before, after);
         // The answered pair is remembered and not asked again.
         let mut checked = Checked::default();
