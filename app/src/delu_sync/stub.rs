@@ -28,12 +28,16 @@ impl Workspace {
             )
             .into_any_element()])
             .into_any_element(),
-            crate::settings::group("group-search", Some("Earlier-note search"), vec![row(
-                "Search by meaning",
-                "Needs a model that is downloaded to your computer. The desktop app does this; the browser finds earlier notes by keywords.",
-            )
-            .into_any_element()])
-            .into_any_element(),
         ]
+    }
+
+    /// The "Earlier-note search" row of Settings > Second reader, in its web state.
+    pub(crate) fn sync_search_row(&self, _cx: &mut Context<Self>) -> AnyElement {
+        div().flex().items_center().gap(px(10.)).min_h(px(30.)).text_size(px(13.))
+            .child(div().flex().items_baseline().child("Earlier-note search").child(
+                div().ml(px(8.)).text_size(px(12.)).text_color(color(Token::Ink3)).child("finds contradictions in your vault"),
+            ))
+            .child(div().ml_auto().text_size(px(12.5)).text_color(color(Token::Ink3)).child("Desktop app only"))
+            .into_any_element()
     }
 }
