@@ -8,6 +8,7 @@
 # A watched run sends its app's output to app/target/mac-dev.log.
 set -e
 root=${0:A:h:h}
+. "$root/scripts/cargo-cache.sh"
 export PATH="$HOME/.cargo/bin:$PATH"
 app=$root/app
 built=$app/target/debug/delu-pad

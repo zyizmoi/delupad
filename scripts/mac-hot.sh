@@ -8,6 +8,7 @@
 #   cargo install dioxus-cli --version =0.7.10 --locked --root ~/.local/dx-0.7.10
 set -e
 root=${0:A:h:h}
+. "$root/scripts/cargo-cache.sh"
 export PATH="$HOME/.cargo/bin:$PATH"
 dx=${DX:-$HOME/.local/dx-0.7.10/bin/dx}
 [ -x "$dx" ] || { command -v dx > /dev/null && dx=dx; }
