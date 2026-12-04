@@ -552,14 +552,10 @@ pub fn prefs() -> Preferences {
 }
 
 pub(crate) fn save(p: &Preferences) -> anyhow::Result<()> {
-    use std::io::Write;
     let root = crate::store::Store::settings_dir();
-    delu_doc::vfs::create_dir_all(&root)?;
-    let tmp = root.join("preferences.json.tmp");
-    let mut f = delu_doc::vfs::File::create(&tmp)?;
-    f.write_all(&serde_json::to_vec_pretty(p)?)?;
-    f.sync_all()?;
-    delu_doc::vfs::rename(tmp, path())?;
+    delu_doc::vfs::create_private_dir_all(&root)?;
+    // Owner-only, written beside and renamed in, synced (app data, not a note).
+    delu_doc::vfs::write_private(path(), serde_json::to_vec_pretty(p)?)?;
     // The document theme, font and 正文字号 are the top-level folder in front's (W21).
     if let Some(root) = look_dir() {
         let look = crate::store::FolderLook {

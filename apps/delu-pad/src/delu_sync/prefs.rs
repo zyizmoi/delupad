@@ -80,9 +80,9 @@ pub(crate) fn put(next: &SyncPrefs) -> std::io::Result<()> {
     let bytes = serde_json::to_vec_pretty(next).map_err(std::io::Error::other)?;
     let path = path();
     if let Some(dir) = path.parent() {
-        delu_doc::vfs::create_dir_all(dir)?;
+        delu_doc::vfs::create_private_dir_all(dir)?;
     }
-    delu_doc::vfs::write(&path, bytes)
+    delu_doc::vfs::write_private(&path, bytes)
 }
 
 /// Changes the settings with `f` and saves them.

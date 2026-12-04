@@ -170,12 +170,10 @@ pub fn save(path: &Path, files: &BTreeMap<String, Seen>) -> anyhow::Result<()> {
         return Ok(());
     }
     if let Some(d) = path.parent() {
-        crate::vfs::create_dir_all(d)?;
+        crate::vfs::create_private_dir_all(d)?;
     }
-    let tmp = path.with_extension("json.tmp");
-    crate::vfs::write(&tmp, &bytes)?;
-    crate::vfs::rename(&tmp, path)?;
-    Ok(())
+    // App-internal (file numbers on this disk), so owner-only.
+    Ok(crate::vfs::write_private(path, &bytes)?)
 }
 
 #[cfg(test)]
