@@ -1,7 +1,6 @@
 # Launch, open and input timing (any build)
 
-Measures shipped (release) builds of every version the same way, without devtools: a small library, `qperf.dylib`, is injected into the app with `DYLD_INSERT_LIBRARIES` and timestamps what the app does from inside. Results and the method behind the numbers: [docs/performance/baseline-0.1.14-0.2.1.md](../../../docs/performance/baseline-0.1.14-0.2.1.md).
-
+Measures shipped (release) builds of every version the same way, without devtools: a small library, `qperf.dylib`, is injected into the app with `DYLD_INSERT_LIBRARIES` and timestamps what the app does from inside.
 | File | What it does |
 |---|---|
 | `qperf.m` | The injected library. Logs, in ms since the process's exec (the kernel's start time): the first window ordered in, every frame handed to the GPU, when the GPU finished it, the display link's target time for it and Metal's `presentedTime` when it gives one. Optionally reads each frame back (downscaled 4×) and sends scroll or key events to the window at set times. |
@@ -10,6 +9,7 @@ Measures shipped (release) builds of every version the same way, without devtool
 | `mkbundle.sh` | Makes the test copy of a bundle: its own bundle id (`com.s1dashu.delupad.perf-<tag>`), an ad-hoc signature without the hardened runtime (which would refuse the injected library), optionally another tag's binary in it. The code is unchanged. |
 | `fixtures.py` | Library templates: empty, 1k and 10k notes in nested folders, one folder of 10k notes, a 3,000-word note, a 100 MB Markdown file. |
 | `run.py` | Runs scenarios on one or more builds, writes `runs.jsonl`. |
+| `heap_owners.py` | Live heap by owner from `run.py --malloc-stacks`: `python3 tools/perf/launch/heap_owners.py <run>/malloc_history.txt [depth] [top]`. |
 | `summarize.py` | Tables (median, min–max) from `runs.jsonl`. |
 
 ## Running it

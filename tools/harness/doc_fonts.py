@@ -48,7 +48,7 @@ ARTICLE = """# 阅读字体样张 Reading Sample
 
 ## 二、中英混排
 
-Delu Pad 是一款**安静的本地笔记应用**，*Notes live as plain files* on your disk。它支持 `Markdown`、画板和飞书 DocxXML；“引号”‘单引号’（括号）《书名号》——破折号……省略号。
+Delu Pad 是一款**安静的本地笔记应用**，*Notes live as plain files* on your disk。它支持 `Markdown` 和飞书 DocxXML；“引号”‘单引号’（括号）《书名号》——破折号……省略号。
 
 The quick brown fox jumps over the lazy dog. **Bold text** and *italic text* sit beside 0123456789.
 
@@ -71,7 +71,7 @@ class Host(http.server.SimpleHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        # Paced by the clock (see board_font.py): short sleeps can last several times longer.
+        # Paced by the clock : short sleeps can last several times longer.
         start = time.monotonic()
         for i in range(0, len(data), 1 << 16):
             self.wfile.write(data[i:i + (1 << 16)])

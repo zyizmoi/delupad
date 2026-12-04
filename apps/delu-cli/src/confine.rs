@@ -48,7 +48,6 @@ const COMMANDS: &[(&str, usize)] = &[
     ("duplicate", 1),
     ("cp", 1),
     ("table", 3),
-    ("board", 2),
     ("props", 1),
     ("convert", 1),
     ("tidy-spacing", 1),

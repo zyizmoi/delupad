@@ -406,28 +406,6 @@ pub fn picture(path: &Path, long: f32) -> Img {
     }
 }
 
-/// A board's image file (`board::render`), painted by hand: the pixels
-/// straight from the picture cache, decoded for a long edge of `long`
-/// logical pixels; None until they arrive (the view being painted is
-/// notified then).
-pub fn board_picture(
-    path: &Path,
-    long: f32,
-    window: &mut Window,
-    cx: &mut App,
-) -> Option<Arc<RenderImage>> {
-    let cap = cap(long * window.scale_factor());
-    let uri = SharedUri::from(format!("docpic:{cap}:{}", path.display()));
-    KEYS.with(|k| {
-        k.borrow_mut()
-            .entry(uri.clone())
-            .or_insert_with(|| (Arc::from(path), cap));
-    });
-    let e = PICTURES.with(|p| p.get().cloned())?;
-    e.update(cx, |c, cx| c.load(&Resource::Uri(uri), window, cx))?
-        .ok()
-}
-
 /// Decodes `path` with its long edge at most `cap` pixels (0: as is). The
 /// shrunken image keeps the file's size for layout through its scale factor.
 fn decode(path: &Path, cap: u32) -> Decoded {
@@ -440,12 +418,6 @@ fn decode(path: &Path, cap: u32) -> Decoded {
     Ok(Arc::new(
         RenderImage::new(vec![image::Frame::new(rgba)]).with_scale_factor(scale),
     ))
-}
-
-/// `path`'s pixels as straight RGBA, the long edge at most `cap` (0: as
-/// is), shrunk while decoding as `decode` does (board image sources).
-pub fn decode_rgba(path: &Path, cap: u32) -> Option<image::RgbaImage> {
-    shrunk(path, cap).ok().map(|(im, _, _)| im.into_rgba8())
 }
 
 /// A photo's EXIF orientation (#515): a phone stores a portrait shot landscape and says how to turn

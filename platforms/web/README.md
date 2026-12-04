@@ -1,16 +1,15 @@
 # Delu Pad for the web
 
-The website's [example notebooks](../site/public/notebooks/) run Delu Pad itself, compiled for wasm32. The web and desktop apps share their source. GPUI's single-threaded web backend in `vendor/zed/crates/gpui_web` builds on the stable toolchain.
+The website's example notebooks (`site/public/notebooks/`, not in this repo) run Delu Pad itself, compiled for wasm32. The web and desktop apps share their source. GPUI's single-threaded web backend in `vendor/zed/crates/gpui_web` builds on the stable toolchain.
 
 ## Platform differences
 
 - **Files.** The web library lives in memory (`delu_doc::vfs`). Desktop delegates to `std::fs`. The browser unpacks a library bundle on startup. Edits are journalled (`delu_doc::vfs_journal`) and saved behind the scenes (`src/web/storage.rs`, `src/web/persist.js`) to the browser's private file system (OPFS), or to a real folder opened with "Open folder…" in Chromium; later visits load that instead of the bundle. Query paths through `PathExt` (e.g. `p.fs_exists()`), since native `Path` methods query the real filesystem. Use `fs_is_absolute()` because `Path::is_absolute()` always returns false on wasm32-unknown-unknown. Pictures are fetched on first display, so until then they don't exist: check `vfs::lazy(p)` beside `p.fs_is_file()` where a missing file would be dropped.
 - **Time and processes.** Use `web_time::{Instant, SystemTime}`, which maps to std on desktop. In a browser, `std::time::Instant::now()` panics, and the clock starts at 0 when the page loads, so `Instant::now() - d` panics during the first `d`: keep "long ago" as `None` or use `checked_sub`. Similarly, use `vfs::temp_dir()` and `vfs::process_id()` in place of `std::env::temp_dir()` and `std::process::id()`. Clippy denies those std calls in the wasm32 build (`clippy.toml`), and both `scripts/check.sh` (when the target is installed) and CI on every push to main lint that build, so a std time where core's `vfs` hands out `web_time` fails there too.
-- **Fonts.** The browser cannot enumerate system fonts, and asking for a family it doesn't have panics (so the Chinese punctuation face, `ui::CJK_PUNCT_FONT`, is off). The page downloads Inter and JetBrains Mono (OFL) from `fonts/` and uses browser fallback for Chinese (`CanvasFontFallback::EmojiAndCjk`). Vendor patch 0029 maps `.SystemUIFont` to Inter.
+- **Fonts.** The browser cannot enumerate system fonts, and asking for a family it doesn't have panics (so the Chinese punctuation face, `ui::CJK_PUNCT_FONT`, is off). The page draws with the embedded Delu fonts (`assets/fonts/delu`) and uses browser fallback for Chinese (`CanvasFontFallback::EmojiAndCjk`). Vendor patch 0029 maps `.SystemUIFont` to the app's UI font.
 - **Images.** The bundle excludes `.assets/`. Images sit alongside it and download on first display via `vfs::add_lazy`, with a loading indicator while pending.
 - **Shortcuts.** Mac browsers use macOS bindings (⌘), and other platforms use PC bindings (`shortcuts::mac()`).
 - **Startup.** The web app opens on Home (desktop reopens the last document), so visitors see the whole notebook first.
-- **Boards.** Pictures decode on the main thread once downloaded, with no worker threads. The board fonts leave out the 14 MB Xiaolai (`build.rs`); Chinese uses the browser's font.
 - Global hotkeys, automatic updates, printing, system notifications, Quick Look and Show in Finder are desktop-only. The web entry point is `src/web.rs`.
 
 ## Build
@@ -28,7 +27,7 @@ The generated `site/public/demo/` directory stays outside version control and de
 
 Persona materials live in the private `marketing/mock-users/<name>/` directory. For each library:
 
-1. Build the folder as a user has it with the persona's `build_library.sh`: her vault (Markdown, pictures in `.attachments/` by relative links) is a folder opened in place, and `extras.py` adds the boards. `WEB=1 QMD_REPO=<this checkout>` readies it for the web: no data tables (the web build has no SQLite), pictures as 1400 px JPEGs (the boards' 1200 px) with their links rewritten, and preferences in English without the update check or the quick-note hotkey.
+1. Build the folder as a user has it with the persona's `build_library.sh`: her vault (Markdown, pictures in `.attachments/` by relative links) is a folder opened in place. `WEB=1 QMD_REPO=<this checkout>` readies it for the web: pictures as 1400 px JPEGs with their links rewritten, and preferences in English without the update check or the quick-note hotkey.
 2. Set the top-level order with `platforms/web/curate.py <library> "<top-level-name>" …` before anything opens it: Home and the sidebar list folders newest first, and the script dates the folders in that order. Han Meimei's leads with `Index Blue "Signals & Clocks" "Old Medicine" "Manuscripts & Murals" "Maps & Cities" Seeing "Natural History" Journal`, as in the README's picture.
 3. Open it once with a devtools build (`tools/harness/run.py` with `FDL_LIB_NAME="Delu Notes"`, the web build's folder name), which writes `.delu/library/` (the order kept in `.delu/library/meta`, the hotkey off in `shortcuts.json`). Bundle that copy, without `.delu/library/local/` and the window size in `.delu/library/settings.json`.
 4. Run `platforms/web/bundle.py <library> site/public/demo/libraries/<name>.qmdb`. It copies the pictures (`.assets/` and every other picture) to `libraries/<name>/` and lists them for fetching on first display. Bundles are zlib-compressed (they start with `QMZ1`) because static hosting does not compress `.qmdb`.
