@@ -22,6 +22,64 @@ fn c(t: Token) -> Hsla {
     delu::color(t)
 }
 
+/// An arrow's ink between its enabled and disabled colours (design/motion.md, "Navigation": an arrow
+/// becomes enabled or disabled, `--dur-micro`, at every motion level: it is a colour, not travel).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Ink {
+    /// Set once the first frame has been drawn: a window starts at rest, nothing blends in.
+    seen: bool,
+    enabled: bool,
+    /// When `enabled` last changed, while it is still blending.
+    since: Option<web_time::Instant>,
+}
+
+impl Ink {
+    /// The blend towards `enabled` now, 0 (just changed) to 1 (settled), and whether a frame is due.
+    fn step(self, enabled: bool) -> (Self, f32) {
+        if !self.seen {
+            return (
+                Self {
+                    seen: true,
+                    enabled,
+                    since: None,
+                },
+                1.,
+            );
+        }
+        let since = if self.enabled != enabled {
+            Some(crate::design::motion::now())
+        } else {
+            self.since
+        };
+        let t = since.map_or(1., |at| {
+            (crate::design::motion::since(at).as_secs_f32()
+                / crate::design::motion::MICRO.as_secs_f32())
+            .min(1.)
+        });
+        (
+            Self {
+                seen: true,
+                enabled,
+                since: (t < 1.).then_some(since).flatten(),
+            },
+            t,
+        )
+    }
+}
+
+/// `from` to `to` by `t`, through RGB so the hue never takes the long way round.
+fn mix(from: Hsla, to: Hsla, t: f32) -> Hsla {
+    let (a, b) = (Rgba::from(from), Rgba::from(to));
+    let l = |x: f32, y: f32| x + (y - x) * t;
+    Rgba {
+        r: l(a.r, b.r),
+        g: l(a.g, b.g),
+        b: l(a.b, b.b),
+        a: l(a.a, b.a),
+    }
+    .into()
+}
+
 impl Workspace {
     /// The pair, 28 square (44 on touch), 2 apart.
     pub(crate) fn nav_arrows(&self, touch: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -59,6 +117,16 @@ impl Workspace {
             Some(t) if !t.is_empty() => format!("{word} to {t}"),
             _ => word.to_string(),
         };
+        // the ink blends over --dur-micro when the arrow is enabled or disabled
+        let (ink, t) = self.nav_ink[dir as usize].get().step(enabled);
+        self.nav_ink[dir as usize].set(ink);
+        let (on, off) = (c(Token::Ink2), c(Token::Ink4));
+        let ink_now = if enabled {
+            mix(off, on, t)
+        } else {
+            mix(on, off, t)
+        };
+        let blending = t < 1.;
         let record = self.nav_bounds[dir as usize].clone();
         let held = self.nav_menu == Some(dir);
         let size = if touch { 44. } else { 28. };
@@ -79,15 +147,19 @@ impl Workspace {
                     .active(|s| s.top(px(1.)))
             })
             .when(held, |d| d.bg(c(Token::Paper3)))
-            .child(icon(
-                name,
-                18.,
-                c(if enabled { Token::Ink2 } else { Token::Ink4 }),
-            ))
+            .child(icon(name, 18., ink_now))
             .child(
-                canvas(move |b, _, _| record.set(Some(b)), |_, _, _, _| {})
-                    .absolute()
-                    .inset_0(),
+                canvas(
+                    move |b, _, _| record.set(Some(b)),
+                    move |_, _, window, _| {
+                        // a frame while the ink blends; none at rest
+                        if blending {
+                            window.request_animation_frame();
+                        }
+                    },
+                )
+                .absolute()
+                .inset_0(),
             )
             .on_mouse_down(
                 MouseButton::Right,
@@ -133,8 +205,26 @@ impl Workspace {
     }
 
     /// The history list: up to twelve places, nearest first, the nearest selected.
-    pub(crate) fn render_nav_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let dir = self.nav_menu?;
+    pub(crate) fn render_nav_menu(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        // closing (or a row chosen) fades out over --dur-exit, from the list that was open
+        if let Some(d) = self.nav_menu {
+            self.nav_menu_last.set(Some(d));
+        }
+        let dir = self.nav_menu.or(self.nav_menu_last.get())?;
+        let pres = crate::design::motion::presence(
+            "nav-menu",
+            dir as u64,
+            self.nav_menu.is_some(),
+            window,
+        );
+        if !pres.shown() {
+            self.nav_menu_last.set(None);
+            return None;
+        }
         let b = self.nav_bounds[dir as usize].get()?;
         let mut rows: Vec<Place> = self
             .nav
@@ -152,6 +242,8 @@ impl Workspace {
         let mut menu = Popover::new("nav-menu")
             .menu()
             .keyboard(close)
+            .first_row()
+            .leaving(pres.leaving())
             .w(px(MENU_W))
             .on_mouse_down_out(cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
                 // a press on the arrow itself is its own click's to handle

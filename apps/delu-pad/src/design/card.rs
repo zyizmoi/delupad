@@ -136,7 +136,9 @@ impl RenderOnce for Item {
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
+                    // a row that may wrap (Settings on a phone) moves its control under the text
+                    // before it squeezes the words ("docume / nt")
+                    .min_w(px(140.))
                     .flex()
                     .flex_col()
                     .gap(px(4.))
