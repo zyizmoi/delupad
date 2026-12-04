@@ -1,6 +1,8 @@
 # Delu Pad: product and build brief
 
-*Written 4 Dec 2026. Working name. Owner: Claude (planning and spec).*
+Read [CONSTITUTION.md](../CONSTITUTION.md) first: memory footprint, power consumption, token efficiency and latency are core values, and every change must respect them.
+
+*Written 4 Dec 2026. Working name. Owner: Claude (planning and spec). Updated 4 Dec 2026 with the owner's decisions on the idea graph: storage, the frontmatter write on Confirm, and the reader's reason line (§2 rule 3, §3.2, §4.5, §5.7, §8, §10).*
 
 Delu Pad is a fast native app for notes and long-form writing. It has Notion-style blocks, stores everything as plain Markdown files the way Obsidian does, and adds a **second reader**: an AI that reads your draft and writes in the margin. It points out counterpoints, fallacies, hidden assumptions and contradictions with your earlier notes. It never writes your text.
 
@@ -17,7 +19,7 @@ Delu Pad is a fast native app for notes and long-form writing. It has Notion-sty
 | **The job** | Get the words down, then get challenged on them |
 | **Promise 1** | Starts in under 400 ms, stays light on memory, uses no CPU when idle (targets in §7) |
 | **Promise 2** | Your notes are `.md` files in a folder you own. Quit the app and nothing is lost |
-| **Promise 3** | The AI reads and comments. It has no way to edit your files |
+| **Promise 3** | The AI reads, comments and proposes. It has no way to edit your files, and it never writes your text. When it proposes a relation between two notes, the only thing that can reach a note is what **you** add by confirming it: a frontmatter key and a link (§4.5) |
 | **Promise 4** | Bring your own API key (BYOK) for any provider, including a model running on your own machine |
 | **Promise 5** | Works anywhere: plain, documented file formats, any sync tool, and no Delu account needed for any feature |
 | **Not in v1** | Real-time collaboration, databases, whiteboards, plugins, a chat panel |
@@ -67,6 +69,7 @@ flowchart TB
   V <--> F[("Your folder of .md files")]
   AN <--> S[(".delu/ sidecar files")]
   IX <--> DB[("Cache DB in app data<br/>(rebuildable)")]
+  IX <--> GR[("Idea graph: in memory<br/>+ .delu/graph/relations.jsonl")]
   RD -- "read only" --> V
   SY <--> G[("Any git remote<br/>(or use your own sync tool)")]
   RD --> P["Your model:<br/>Anthropic · OpenAI · Google ·<br/>OpenRouter · Ollama · LM Studio"]
@@ -76,7 +79,7 @@ Five rules shape the design:
 
 1. **Files are the truth.** The cache database can be deleted at any time and rebuilt from the folder.
 2. **Annotations live beside the note,** in separate "sidecar" files. The `.md` file stays clean for Obsidian, git and every other tool.
-3. **The AI has no write path.** The `delu-ai` crate (Rust package) gets read-only text and returns annotations. Its output format has no field for replacement text.
+3. **The AI has no write path, and it never writes your text.** The `delu-ai` crate (Rust package) gets read-only text and returns annotations and relation proposals. Its output formats have no field for replacement text, and no API returns text for a note. The AI's own words (a margin note, a question, the one-line reason on a proposed relation) are shown in the app and kept in `.delu/`; nothing inserts them into a note. One feature does write to a note on the AI's prompting, and it is **your** action: confirming a relation writes a frontmatter key made of the relation type and a wikilink to a note (§4.5). Neither part is text the AI wrote, the function that writes it takes no string from the model, and it can be undone.
 4. **Nothing runs when nothing changes.** No timers redraw the screen, no background indexing loops run, and no AI call goes out unless a trigger fires and the budget allows it.
 5. **Platform-agnostic, no account.** Everything the app writes is Markdown or JSONL in a documented layout, so any device, tool or sync method can read it. All logic lives once in `delu-core`, which also compiles to WebAssembly; each platform only adds UI and storage adapters.
 
@@ -131,10 +134,11 @@ Versions as of Dec 2026. Pin exact versions (`=x.y.z`) on everything before 1.0.
 | UI framework | GPUI: Quiet's patched copy (option A) or `gpui-pre` 0.3.15 (option B) | Drawing, layout, input | The API breaks weekly. Pin exactly |
 | Widgets | `gpui-component` 0.12.0 (Apache-2.0) | Settings, lists, dialogs, palette, where Quiet lacks them | Must match the GPUI snapshot |
 | Markdown parsing | `pulldown-cmark` 0.13.6 (MIT) | Parse, keeping each block's byte offsets | Never rewrite a whole file: replace only the edited block |
-| Frontmatter (YAML header) | `saphyr` 0.4.1 | Read YAML | `serde_yaml` is deprecated. Edit our own key by string splice so user comments survive |
+| Frontmatter (YAML header) | `saphyr` 0.4.1 | Read YAML | `serde_yaml` is deprecated. Edit our own key by string splice so user comments survive. The relation keys written on Confirm (§4.5) use the same splice: one key touched, every other byte kept |
 | Text buffer | `ropey` 1.6.1 (MIT) | Per-block text, if the editor needs it | 2.0 is still beta |
 | File watching | `notify` 9.0.0 + `notify-debouncer-full` 0.8.0 | See edits made in other apps | Two weeks old, needs Rust 1.91. Rescan on startup anyway |
-| Cache, search | `rusqlite` 0.43.0, bundled SQLite with FTS5 (full-text search) | File index, links, backlinks, tags, full-text search, vectors | Keep it in the app-data folder, never in the synced folder |
+| Cache, search | `rusqlite` 0.43.0, bundled SQLite with FTS5 (full-text search) | File index, links, backlinks, tags, full-text search, vectors | Keep it in the app-data folder, never in the synced folder. Not used for the idea graph (next row) |
+| Idea graph | `petgraph` 0.8 (MIT/Apache-2.0) behind our own `GraphEngine` trait, in the new `delu-graph` crate. Optional: `relate` 1.5 (Neo4j's embedded graph database, Apache-2.0) as a Cypher adapter on the same trait, in `delu-graph-relate`, off by default | Typed relations between notes, neighbourhoods, paths, tensions, decision history; typed read-only graph tools for the second reader, plus Cypher where relate is present | **This replaces the SQLite plan for the idea store** (owner decision, 4 Dec 2026). The graph is held in memory and rebuilt from the notes and `.delu/graph/` files (§4.5). petgraph is the default core on every platform; relate stays optional and native-only for now (it needs Rust 1.99, adds 2.9 MB gzip of wasm and a thread). See [research-graph-engine-spike.md](research/research-graph-engine-spike.md) and [specs/idea-visualisation.md](specs/idea-visualisation.md) §8.5 |
 | Quick switcher | `nucleo` 0.5.0 (MPL-2.0) | Fuzzy match on titles | |
 | Anchoring | `similar` 3.2.1, `diff-match-patch-rs` 0.5.1, `strsim` 0.11.1 | Re-find annotated text after edits | `diff-match-patch-rs` fuzzy-match API unverified; a hand-written one is about 80 lines |
 | Hashing | `blake3` 1.8.9 | Detect which blocks changed | |
@@ -150,7 +154,7 @@ Versions as of Dec 2026. Pin exact versions (`=x.y.z`) on everything before 1.0.
 | Packaging | `cargo-bundle` or Quiet's scripts for a signed, notarised macOS `.dmg`; a signed MSIX or installer on Windows (winget too); AppImage and Flatpak (Flathub) on Linux; Android APK on F-Droid and Google Play | Install and update | Flatpak sandboxing needs portal access to the notes folder |
 
 **Left out on purpose:**
-- **relate** (Neo4j's embedded graph database): one month old on GitHub, holds the whole graph in RAM, needs Rust 1.99. SQLite with recursive queries covers v1's links and claims, behind an `IdeaStore` trait so we can revisit in phase 6.
+- **relate as the core graph store**: one month old on GitHub, 440 MB above the dataset at 20,000 notes, needs Rust 1.99. It is in the table above only as an optional Cypher adapter behind `GraphEngine`, so the app never depends on it. The earlier plan here (SQLite with recursive queries behind an `IdeaStore` trait) is dropped: the web build has no SQLite and the graph fits in memory.
 - **tantivy** (search engine): only if FTS5 proves too slow or can't split Chinese or Japanese text into words.
 - **sqlite-vec**: still alpha.
 - **rig**: an agent framework, larger than we need.
@@ -208,6 +212,8 @@ delu-pad/
 │   ├── delu-annot/      annotation model, sidecar files, re-anchoring
 │   ├── delu-ai/         LlmClient, providers, critique engine, prompts
 │   ├── delu-embed/      model2vec, vector table
+│   ├── delu-graph/      idea graph: GraphEngine trait, petgraph engine, relations log, areas, layout
+│   ├── delu-graph-relate/  optional Cypher adapter on the same trait (feature `relate`, native)
 │   ├── delu-sync/       built-in git sync, conflict handling
 │   ├── delu-ports/      traits for vault, secrets, http, clock, spawner
 │   └── delu-ffi/        UniFFI bindings (phase 5)
@@ -231,7 +237,7 @@ CommonMark/GFM with a YAML frontmatter header, limited to what Obsidian also rea
 | Heading, list, quote, code, table, image | Standard Markdown | ✓ |
 | To-do | `- [ ] task` | ✓ |
 | Callout | `> [!note] Title` | ✓ |
-| Toggle | `> [!toggle]- Title` (folded callout) | ✓ (as a callout) |
+| Toggle | `> [!note]- Title` (folded callout) | ✓ (as a callout) |
 | Columns | `> [!columns]` containing `> > [!column]` | as nested callouts |
 | Link, embed | `[[note#heading\|alias]]`, `![[note#^id]]` | ✓ |
 
@@ -245,11 +251,12 @@ CommonMark/GFM with a YAML frontmatter header, limited to what Obsidian also rea
 ~/Notes/
 ├── Essays/stop-making-cities-build-parking.md   ← your text, untouched
 └── .delu/
-    └── annotations/01JF3K….jsonl                ← highlights, margin notes, AI notes, replies
+    ├── annotations/01JF3K….jsonl                ← highlights, margin notes, AI notes, replies
+    └── graph/relations.jsonl                    ← relation proposals and your decisions, append-only
 ```
 
 - **One append-only JSONL file per note** (JSON Lines: one record per line). Each line is one event: created, replied, dismissed, pinned. Because lines are only ever added, copies merge cleanly under git, Syncthing or Dropbox.
-- **Linking the file to the note.** When a note gets its first annotation, its frontmatter gets an `id:` (a ULID, a sortable unique ID), so the link survives renames. Notes without annotations are never touched.
+- **Linking the file to the note.** When a note gets its first annotation, its frontmatter gets an `id:` (a ULID, a sortable unique ID), so the link survives renames. Notes without annotations are never touched by the annotation system. (The one other thing that edits frontmatter is your own Confirm of a relation, §4.5.)
 - **Anchor format:** the W3C Web Annotation quote selector, as used by the Hypothesis annotation tool. It stores the exact quote, 32 characters of context on each side, and a position hint.
 
 ```json
@@ -321,6 +328,38 @@ flowchart LR
 - **Merging** happens on the devices, using the rules above.
 - **Don't double up:** the app warns if it detects another sync tool on a folder that uses Delu Sync.
 
+### 4.5 Relations between notes: graph files and frontmatter
+
+The idea graph (typed relations between notes: links, similar, same question, backs up, expands on, pulls against) is specified in [specs/idea-visualisation.md](specs/idea-visualisation.md). Its storage follows the same rules as everything else here.
+
+**Storage: in memory, plus files.** There is no graph database on disk and no SQLite store (this replaces the earlier plan).
+
+| What | Where | Synced? |
+|---|---|:-:|
+| The graph itself | In memory, rebuilt on load from the notes and the files below | |
+| Relations you wrote | In the notes: links, tags, and frontmatter keys | ✓ (they are the notes) |
+| Proposals and your decisions | `.delu/graph/relations.jsonl`: **append-only** JSONL, one event per line (proposed, confirmed, dismissed, removed), merged by union like annotations | ✓ |
+| Derived data (vectors, neighbour lists, areas, layout) | A cache in the app-data folder (OPFS on the web). It can be deleted at any time | ✗ |
+
+**Confirming a relation writes to the note, as your action.** When the second reader proposes a relation and you confirm it, Delu always writes it into that note's frontmatter, so Obsidian and every other tool see it:
+
+```yaml
+---
+status: draft
+tags: [cities, housing]
+supports:
+  - "[[Minimum lot sizes are the same trick]]"
+---
+```
+
+- **The key is the relation type** in snake_case: `supports`, `expands_on`, `pulls_against`, `same_question`.
+- **The value is a YAML list of `"[[Note]]"` wikilinks.** Obsidian shows that as a linked list property, and relate's Markdown codec reads it as a relationship of that type.
+- **Only that key is touched.** The edit is a string splice: comments, key order, quoting, line endings and the body stay byte for byte as they were. If the frontmatter does not parse, nothing is written and the relation stays proposed.
+- **It can be undone:** a toast for 8 seconds, Cmd+Z in the note, or "Remove relation" later. Undo removes exactly what was added.
+- **It is not the AI writing.** The write runs only when you press Confirm. What goes into the file is a fixed relation name and a link to one of your own notes. The reader's reason line stays in `.delu/`. Dismissing a proposal writes nothing to any note.
+
+Delu also reads these keys back (and the aliases `related`, `up`, `contradicts`, `elaborates`, read-only), so a relation typed by hand in Obsidian shows up in the graph.
+
 ---
 
 ## 5. The second reader (AI)
@@ -328,6 +367,8 @@ flowchart LR
 ![Settings screen: bring your own key](../design/settings.png)
 
 **v1 rule: the AI never suggests wording.** An opt-in "how could I say this better?" on a selection is undecided, to be settled after real use. The annotation format reserves a disabled `wording` kind, so adding it later won't change the file format, and its text would still only appear in the margin.
+
+**The AI never writes the user's text.** This holds for every AI feature, the relation proposals of §5.7 included. No API returns replacement text for a note. What the AI writes is shown in the margin, the Connections panel or the Graph, in sans, and stored in `.delu/`. A note changes only by the user's own action.
 
 ### 5.1 One critique run
 
@@ -430,11 +471,33 @@ Small local models name fallacies close to chance (RuozhiBench, arXiv 2502.13125
 
 **Before choosing any default model,** build `evals/`: 50 to 100 paragraphs with planted fallacies and cross-note contradictions. Per kind and model, score precision, how often the quote is found in the text, and dismissal rate.
 
+### 5.7 Relation proposals (built with the idea graph)
+
+Opt-in, separate from the margin notes ("Find relations with your model"). The reader checks pairs of notes that the local graph already finds similar and may propose a typed relation: backs up, expands on, pulls against, or asks the same question. Full detail: [specs/idea-visualisation.md](specs/idea-visualisation.md) §11.
+
+**What a proposal shows:**
+
+| Part | Rule |
+|---|---|
+| The relation label | One of the four, from a fixed list |
+| Two quotes | One from each note, **checked word for word** on the device. If either is not found, the proposal is dropped |
+| A reason | **One line the AI writes, at most 140 characters, in the second reader's margin voice: a question or an observation.** Shown in sans under the quotes. It is never inserted into a note and has no copy-to-note action |
+| Actions | Confirm (A), Not related (D), Open |
+
+**Confirm is the user's action.** It writes the relation to the note's frontmatter (§4.5) and nothing else: the key and the wikilink, never the reason. "Not related" writes nothing, and the pair is not proposed again unless a passage changes.
+
+**Caps.** Relation checks pass the same gates as automatic reader runs (§5.2). They have **their own hourly cap, 6 checks by default**, so they never use up the reader's 12 runs. Both spend from **the one daily dollar cap**.
+
+**Tools.** During a check the model may call typed, read-only graph tools: neighbours, path, similar, tensions, history, and Cypher where the optional relate adapter is present. No tool writes anything, and tool results are treated as untrusted data like any note text.
+
+**Mocked for now.** Like the reader, relation checks run on `MockLlm` until live AI ships.
+
 ---
 
 ## 6. Design
 
-The full rationale and colour tokens are in [design/design-notes.md](../design/design-notes.md). Every screen is in [design/mockup.html](../design/mockup.html).
+
+The full rationale and colour tokens are in [design/design-notes.md](../design/design-notes.md). Every screen is in [design/mockup.html](../design/mockup.html). The idea graph (Connections, Graph, Tensions, proposed relations) is in [design/mockup-ideas.html](../design/mockup-ideas.html).
 
 | Desktop, dark | Mobile |
 |---|---|
@@ -500,7 +563,7 @@ gantt
   4 · Earlier-note contradictions        :p4, after p3, 4w
   section Reach
   5 · Built-in git sync + Android         :p5, after p4, 8w
-  6 · Idea graph, belief history          :p6, after p5, 6w
+  6 · Idea graph + AI relations (v1 and v2 together) :p6, after p5, 9w
 ```
 
 | Phase | Ships | Done when |
@@ -511,7 +574,8 @@ gantt
 | **3. Second reader** | Keys in the OS keychain, provider picker, triggers, gates, budget, the five non-contradiction kinds from §5.3, Fair point / Dismiss / Argue back / Pin, eval set | Eval precision ≥ 70 %, dismissal rate < 50 % in your own use |
 | **4. Contradictions** | Local embeddings, "contradicts your note from 14 March", meaning-based dedupe, weekly "what changed in my thinking" view | Finds planted contradictions in the eval set |
 | **5. Git sync + Android** | Built-in git sync on desktop and Android. The full app on phones and tablets: responsive layouts and touch first in the web build, then the same GPUI app natively on Android, keys in Android Keystore | Your real vault syncs between your desktop and your Android phone |
-| **6. Later** | Delu Sync (§4.4), idea graph (maybe relate), "I used to think X, now Y" chains, "what rests on this premise?", argument maps, a CLI and an MCP server (Model Context Protocol) for AI agents | |
+| **6. Idea graph and AI relations** | Near-term, and built as one delivery: Connections, the Graph, Tensions, the reader's relation proposals with Confirm writing to frontmatter, the `GraphEngine` trait with petgraph as the core and relate as an optional Cypher adapter, typed graph tools for the AI. Plan: [specs/idea-visualisation.md](specs/idea-visualisation.md) §12 | A proposal can be confirmed, seen in Obsidian as a linked property, and undone to the original bytes; the Graph of 2,000 notes opens in under 1 s |
+| **7. Later** | Delu Sync (§4.4), "I used to think X, now Y" chains, "what rests on this premise?", argument maps, a CLI and an MCP server (Model Context Protocol) for AI agents, exposing the same read-only graph tools | |
 
 **Parity.** All logic lives in `delu-core`, and every platform runs the same GPUI UI with responsive layouts. `docs/parity.md` lists every feature with its status on macOS, Windows, Linux, web and Android. A feature isn't done until each platform either has it or has an issue filed for it.
 
@@ -530,7 +594,9 @@ gantt
 | Saves change bytes the user didn't touch | Medium | High | Splice-only saves, plus a byte-identical round-trip test on 1,000 real notes in CI |
 | AI notes are wrong or annoying | High | High | Eval set, strict quote checks, caps, dismissal learning, quiet UI |
 | AI quotes text that isn't there | Medium | Medium | Every quote is matched locally. Misses are dropped |
-| Prompt injection from note text | Medium | Medium | Untrusted-data tags; the AI has no write path and no tools in v1 |
+| Prompt injection from note text | Medium | Medium | Untrusted-data tags; the AI has no write path. Its only tools are the read-only graph tools of §5.7, and their results are untrusted data too |
+| A confirmed relation damages a note's frontmatter | Low | High | One string splice on one key, byte-exact tests over real frontmatter, no write when the YAML does not parse, undo three ways (§4.5) |
+| Users take an AI-proposed relation as fact | Medium | High | Shown as proposed (dashed) until confirmed, two quotes checked word for word, the reason phrased as a question or observation, nothing kept without Confirm |
 | An opinionated AI shifts the writer's views (Jakesch et al., CHI 2023) | Medium | Medium | Label steelmen "not a verdict", ask questions, let the user pick the side |
 | Linux keyring missing | Medium | Low | Encrypted-file fallback |
 | Quiet's Linux build is experimental (tested on one Wayland setup) and GPUI on Linux needs Vulkan with current Mesa drivers | High | High | Linux is a pass/fail spike test; CI builds and smoke-tests on GNOME and KDE, under both Wayland and X11 |
@@ -554,6 +620,15 @@ gantt
 | Sync | Works with any external tool, plus optional built-in git. A cloud option (Delu Sync) is specced for later, with no account required |
 | Languages at launch | English only |
 | AI suggesting wording | Undecided. v1 ships with "never" |
+| Idea graph timing | The AI relations (v2) are near-term: v1 and v2 of the idea graph are planned and built together |
+| Graph engine | Maximum function without lock-in: a `GraphEngine` trait in front of everything, petgraph as the default core, relate as an optional Cypher adapter on the same trait. The AI gets typed graph tools (neighbours, path, similar, tensions, history, and Cypher where relate is present) |
+| Graph storage | In memory plus `.delu/graph` files, with an append-only `relations.jsonl`. This replaces the SQLite plan |
+| AI relation proposals | Show the relation label, two quotes checked word for word, and a one-line AI-written reason in the second reader's margin voice. The reason is never inserted into a note |
+| Confirming a relation | Always writes it to the note's frontmatter, as the user's own action: key = relation type in snake_case, value = a YAML list of `"[[Note]]"` wikilinks. Only that key is touched, byte for byte, and it can be undone |
+| Naming | "Map" is "Graph" everywhere (view, sidebar row "Graph ⇧⌘G", shortcuts, copy). Connections, Area, Tensions and "Pulls against" stay |
+| Pinch-to-zoom | Allowed on the Graph and the local graph only |
+| Provider status | "Connected" is neutral (ink and a check icon), not green |
+| AI budget | Relation checks have their own hourly cap (default 6) and share the one daily dollar cap with the reader |
 
 **Still assumed:**
 

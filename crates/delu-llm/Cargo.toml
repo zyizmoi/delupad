@@ -7,6 +7,11 @@ license.workspace = true
 rust-version.workspace = true
 publish = false
 
+[features]
+# `cargo test -p delu-llm --features live`: a tiny real call per provider whose dev key exists
+# (scripts/keys.sh), with a spend cap. Skips the providers without a key.
+live = []
+
 [dependencies]
 delu-ai = { path = "../delu-ai" }
 delu-ports = { path = "../delu-ports" }
@@ -28,6 +33,10 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 
 [target.'cfg(target_os = "android")'.dependencies]
 webpki-roots = "1"
+
+# The live test reads dev keys (debug builds only; see delu-native's dev_keys.rs).
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+delu-native = { path = "../delu-native", features = ["dev-keys"] }
 
 [dev-dependencies]
 futures = { workspace = true, features = ["executor"] }

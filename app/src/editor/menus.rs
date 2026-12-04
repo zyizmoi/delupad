@@ -393,40 +393,6 @@ pub fn filter_languages(q: &str) -> Vec<&'static str> {
     prefix
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Every label reads in 拼音 (a new label's characters are in `PINYIN`), and a prefix of it finds
-    /// the item as the input method composes it: `biao`, `biaog` → 表格, `fenl` → 分栏, `daoji` → 倒计时.
-    #[test]
-    fn slash_pinyin_prefix() {
-        for it in SLASH_ITEMS {
-            assert!(pinyin(it.label).is_some(), "{} has a character PINYIN lacks", it.label);
-        }
-        assert_eq!(pinyin("表格").as_deref(), Some("biaoge"));
-        for (q, want) in [("biao", "表格"), ("biaog", "表格"), ("fenl", "分栏"), ("daoji", "倒计时"), ("gaoliang", "高亮块"), ("shujuk", "数据库")] {
-            let r = filter_slash(q);
-            assert!(r.iter().any(|i| SLASH_ITEMS[*i].label == want), "{q} should find {want}");
-        }
-        assert_eq!(SLASH_ITEMS[filter_slash("biaog")[0]].label, "表格");
-    }
-
-    #[test]
-    fn slash_ranking() {
-        let r = filter_slash("bg");
-        assert_eq!(SLASH_ITEMS[r[0]].label, "表格");
-        let r = filter_slash("cy");
-        assert!(r.iter().all(|i| SLASH_ITEMS[*i].group == 1));
-        // 子页面列表 left the menu with folders (pages no longer hold pages).
-        assert_eq!(r.len(), 10);
-        assert!(filter_slash("zzz").is_empty());
-        assert_eq!(SLASH_ITEMS[filter_slash("djs")[0]].label, "倒计时");
-        let r = filter_slash("list");
-        assert_eq!(SLASH_ITEMS[r[0]].label, "有序列表");
-    }
-}
-
 /// One row of Delu Pad's slash menu (design/mockup.html, "Slash menu and block drag"): the block,
 /// the tile's glyph, its name, and the Markdown it writes to the file.
 pub struct DeluSlash {
@@ -471,4 +437,38 @@ pub fn delu_filter(query: &str, available: &[usize]) -> Vec<usize> {
         .filter(|r| q.is_empty() || r.label.to_lowercase().contains(&q) || r.keywords.iter().any(|k| k.starts_with(q.as_str())) || r.md == q)
         .filter_map(|r| available.iter().copied().find(|i| SLASH_ITEMS[*i].kind == r.kind))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every label reads in 拼音 (a new label's characters are in `PINYIN`), and a prefix of it finds
+    /// the item as the input method composes it: `biao`, `biaog` → 表格, `fenl` → 分栏, `daoji` → 倒计时.
+    #[test]
+    fn slash_pinyin_prefix() {
+        for it in SLASH_ITEMS {
+            assert!(pinyin(it.label).is_some(), "{} has a character PINYIN lacks", it.label);
+        }
+        assert_eq!(pinyin("表格").as_deref(), Some("biaoge"));
+        for (q, want) in [("biao", "表格"), ("biaog", "表格"), ("fenl", "分栏"), ("daoji", "倒计时"), ("gaoliang", "高亮块"), ("shujuk", "数据库")] {
+            let r = filter_slash(q);
+            assert!(r.iter().any(|i| SLASH_ITEMS[*i].label == want), "{q} should find {want}");
+        }
+        assert_eq!(SLASH_ITEMS[filter_slash("biaog")[0]].label, "表格");
+    }
+
+    #[test]
+    fn slash_ranking() {
+        let r = filter_slash("bg");
+        assert_eq!(SLASH_ITEMS[r[0]].label, "表格");
+        let r = filter_slash("cy");
+        assert!(r.iter().all(|i| SLASH_ITEMS[*i].group == 1));
+        // 子页面列表 left the menu with folders (pages no longer hold pages).
+        assert_eq!(r.len(), 10);
+        assert!(filter_slash("zzz").is_empty());
+        assert_eq!(SLASH_ITEMS[filter_slash("djs")[0]].label, "倒计时");
+        let r = filter_slash("list");
+        assert_eq!(SLASH_ITEMS[r[0]].label, "有序列表");
+    }
 }

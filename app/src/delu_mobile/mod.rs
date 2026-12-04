@@ -79,8 +79,7 @@ pub(crate) fn touch_selection() -> bool {
 
 /// `--sel`: light `oklch(86% 0.022 85)`, dark `oklch(35% 0.018 80)` (design-notes 11.7).
 pub(crate) fn selection_fill() -> gpui::Hsla {
-    use crate::delu_theme::Oklch;
-    if crate::theme::dark() { Oklch::pct(35., 0.018, 80.).to_hsla() } else { Oklch::pct(86., 0.022, 85.).to_hsla() }
+    crate::delu_theme::color(crate::delu_theme::Token::Sel)
 }
 
 /// Registers the global and the keystroke observer. Call once at start-up.
@@ -163,7 +162,7 @@ mod web {
     pub(super) fn coarse(_cx: &App) -> bool {
         #[cfg(target_family = "wasm")]
         {
-            return state().and_then(|s| js_sys::Reflect::get(&s, &"coarse".into()).ok()).and_then(|v| v.as_bool()).unwrap_or(false);
+            state().and_then(|s| js_sys::Reflect::get(&s, &"coarse".into()).ok()).and_then(|v| v.as_bool()).unwrap_or(false)
         }
         #[cfg(not(target_family = "wasm"))]
         false
@@ -174,7 +173,7 @@ mod web {
         #[cfg(target_family = "wasm")]
         {
             let t = state().and_then(|s| js_sys::Reflect::get(&s, &"pointer".into()).ok()).and_then(|v| v.as_string())?;
-            return PointerKind::from_dom(&t);
+            PointerKind::from_dom(&t)
         }
         #[cfg(not(target_family = "wasm"))]
         None
@@ -187,7 +186,7 @@ mod web {
             let Some(s) = state() else { return false };
             let hw = js_sys::Reflect::get(&s, &"hardwareKey".into()).ok().and_then(|v| v.as_bool()).unwrap_or(false);
             let _ = js_sys::Reflect::set(&s, &"hardwareKey".into(), &false.into());
-            return hw;
+            hw
         }
         #[cfg(not(target_family = "wasm"))]
         false

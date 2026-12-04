@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Development only: the localhost proxy that lets a debug web build call real providers with the
+# dev keychain key, without the key ever reaching the page. Listens on 127.0.0.1:8830.
+#
+#   scripts/dev-proxy                  # forwards /anthropic /openai /openrouter ... to the real APIs
+#   scripts/dev-proxy --allow-port 8080  # only pages on localhost:8080 may call it
+#
+# Keys come from the same place as everything else: scripts/keys.sh set <name>. It runs a debug
+# build only (release builds never read dev keys). Open the web build with ?debug and pick
+# "<Provider> via dev proxy" in Settings. Details: README, "API keys for development".
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="$HOME/.cargo/bin:$PATH"
+exec cargo run -q -p delu-dev-proxy -- "$@"

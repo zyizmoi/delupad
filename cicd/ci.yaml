@@ -43,6 +43,17 @@ steps:
     depends: clippy
     run: 'PATH=$HOME/.cargo/bin:$PATH cargo run -p delu-evals -- --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02'
 
+  - name: no-dev-keys
+    description: a release build carries no dev-key reader (scripts/check-no-dev-keys.sh)
+    depends: clippy
+    run: 'scripts/check-no-dev-keys.sh'
+
+  - name: no-dev-proxy-web
+    description: the release web wasm has no "via dev proxy" providers (scripts/check-no-dev-keys.sh --web)
+    depends: app-web
+    timeout_sec: 5400
+    run: 'scripts/check-no-dev-keys.sh --web'
+
   # app/ is its own Cargo workspace with a pinned toolchain. It is compiled, never launched.
   - name: app-build
     description: app native build, cargo build --locked in app/ (ci.yml app-macos job)
@@ -50,6 +61,19 @@ steps:
     working_dir: app
     timeout_sec: 5400
     run: 'PATH=$HOME/.cargo/bin:$PATH cargo build --locked'
+
+  # The app's clippy gates: the native lint over every app target, and the wasm32 build of quiet_md (web).
+  - name: app-clippy
+    description: app native clippy over the workspace, all targets, -D warnings (not in ci.yml yet)
+    depends: app-build
+    working_dir: app
+    run: 'PATH=$HOME/.cargo/bin:$PATH cargo clippy --locked --workspace --all-targets -- -D warnings'
+
+  - name: app-clippy-wasm
+    description: app wasm32 clippy of quiet_md, -D warnings (not in ci.yml yet)
+    depends: clippy
+    working_dir: app
+    run: 'PATH=$HOME/.cargo/bin:$PATH cargo clippy --locked --target wasm32-unknown-unknown --bin quiet_md -- -D warnings'
 
   - name: app-test-fdl
     description: fdl_core tests in app/ (ci.yml app-linux job)

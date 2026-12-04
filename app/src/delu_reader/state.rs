@@ -11,6 +11,7 @@ use gpui::{AppContext, Context, Entity, FocusHandle, Point, Pixels, Subscription
 use super::bridge::Bridge;
 use super::kinds;
 use crate::app::Workspace;
+use crate::delu_mobile::{Layout, SizeClass};
 use crate::input::TextField;
 
 /// Width of the card column, px (design/mockup.html: 340 less what the open card overhangs).
@@ -19,12 +20,8 @@ pub(crate) const MARGIN_W: f32 = 340.;
 pub(crate) const COLUMN_GAP: f32 = 52.;
 /// What the margin takes beside the text column when shown: the gap and the cards.
 pub(crate) const RESERVE: f32 = COLUMN_GAP + MARGIN_W;
-/// Focus mode: the glyph gutter's gap and width beside the text column (design: 28 and 40 px).
+/// Focus mode: the glyph gutter's gap beside the text column (design: 28 px; the gutter itself is 40 px wide).
 pub(crate) const QUIET_GAP: f32 = 28.;
-/// Width of the glyph gutter in focus mode.
-pub(crate) const QUIET_W: f32 = 40.;
-/// The window is wide enough to show the margin without asking (the design's 1100 px less the sidebar).
-pub(crate) const WIDE: f32 = 1000.;
 /// How long a dismissed note stays as an undo strip.
 pub(crate) const UNDO_SECS: u64 = 8;
 
@@ -40,9 +37,12 @@ pub(crate) enum MarginMode {
     Hidden,
 }
 
-/// The margin's mode for a pane `w` px wide ([`WIDE`] and up is wide) and the toggle state.
-pub(crate) fn margin_mode(w: f32, open: bool) -> MarginMode {
-    if w >= WIDE { MarginMode::Beside } else if open { MarginMode::Panel } else { MarginMode::Hidden }
+/// The margin's mode for a window in `layout` (`delu_mobile::Layout`, the one size-class source; design-notes
+/// 11.1), whether the library is pinned, and the toggle state. Wide has room for library, text and margin;
+/// Expanded has it only while the library is closed.
+pub(crate) fn margin_mode(layout: Layout, sidebar_open: bool, open: bool) -> MarginMode {
+    let beside = layout.three_pane() || (layout.size_class() == SizeClass::Expanded && !sidebar_open);
+    if beside { MarginMode::Beside } else if open { MarginMode::Panel } else { MarginMode::Hidden }
 }
 
 /// What the reader is doing.
@@ -215,6 +215,9 @@ pub(crate) struct DeluReader {
     pub(crate) margin_open: bool,
     /// Width the margin takes beside the text this frame (0 when hidden); shared with the editor.
     pub(crate) reserve: Rc<Cell<f32>>,
+    /// The margin is drawn beside the text this frame (also true in focus mode, which reserves nothing:
+    /// the text stays centred and the glyph gutter hangs into the free space, as in the mockup).
+    pub(crate) beside: Cell<bool>,
     /// The number of the last paragraph that has a note ("read to ¶N").
     pub(crate) read_to: Option<usize>,
     /// Keys A / D / P / R go here.
@@ -281,6 +284,7 @@ impl DeluReader {
             jump_to: None,
             margin_open: false,
             reserve: Rc::default(),
+            beside: Cell::new(false),
             read_to: None,
             focus: cx.focus_handle(),
             margin: None,
@@ -366,11 +370,17 @@ mod tests {
     }
 
     #[test]
-    fn the_margin_hides_behind_the_toggle_below_the_threshold() {
-        assert_eq!(margin_mode(WIDE, false), MarginMode::Beside);
-        assert_eq!(margin_mode(WIDE - 1., false), MarginMode::Hidden);
-        assert_eq!(margin_mode(WIDE - 1., true), MarginMode::Panel);
-        assert_eq!(margin_mode(1600., true), MarginMode::Beside);
+    fn the_margin_follows_the_layout() {
+        // Wide: beside the text, library pinned or not
+        assert_eq!(margin_mode(Layout::Wide, true, false), MarginMode::Beside);
+        assert_eq!(margin_mode(Layout::Wide, false, true), MarginMode::Beside);
+        // Expanded: beside only while the library is closed
+        assert_eq!(margin_mode(Layout::Expanded, false, false), MarginMode::Beside);
+        assert_eq!(margin_mode(Layout::Expanded, true, false), MarginMode::Hidden);
+        assert_eq!(margin_mode(Layout::Expanded, true, true), MarginMode::Panel);
+        // Medium and Compact: behind the toggle
+        assert_eq!(margin_mode(Layout::Medium, false, false), MarginMode::Hidden);
+        assert_eq!(margin_mode(Layout::Compact, false, true), MarginMode::Panel);
     }
 
     #[test]

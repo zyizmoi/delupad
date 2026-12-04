@@ -1,5 +1,7 @@
 # Delu Pad design language
 
+Read [CONSTITUTION.md](CONSTITUTION.md) first: memory footprint, power consumption, token efficiency and latency are core values, and every change must respect them.
+
 This is the design language of Delu Pad as designed and built so far. Read it before you draw or code a new screen. It tells you what the rules are and where the exact values live.
 
 Sources, in the order to trust them for detail:
@@ -20,7 +22,7 @@ Sources, in the order to trust them for detail:
 
 **The page is the user's.** The text column is the product. The measure (620 px) never shrinks to make room for chrome. Notes are plain `.md` files in a folder the user owns. Annotations live in sidecar files and never touch the Markdown. Serif belongs to the writer and to nothing else.
 
-**The AI is a reader in the margin, never an author.** The second reader underlines, asks and objects. It has no write path: the annotation schema has no field for replacement text ([BRIEF §2, §5](docs/BRIEF.md)). Accepting a note inserts nothing. There is no chat panel, because a chat panel invites the AI to write. Every AI word is set in the sans face so it cannot be mistaken for prose, even in a screenshot.
+**The AI is a reader in the margin, never an author.** The second reader underlines, asks and objects. It has no write path: the annotation schema has no field for replacement text ([BRIEF §2, §5](docs/BRIEF.md)). Accepting a note inserts nothing. One action does edit a note on the reader's prompting, and it is the writer's: confirming a proposed relation writes a frontmatter key (the relation type and a wikilink), never a word the reader wrote (§11). There is no chat panel, because a chat panel invites the AI to write. Every AI word is set in the sans face so it cannot be mistaken for prose, even in a screenshot.
 
 **Earns its pixels.** Every element must be cheap to draw and worth its space. Surfaces are opaque. No blur, translucency, gradients or glows. Shadows only on transient layers. Idle frames are flat quads and text, and idle CPU is 0 %. If a mark does not carry meaning, remove it.
 
@@ -80,10 +82,11 @@ Real examples from the mockups:
 | The writer in the margin | You, "on your highlight", "on your note" |
 | Notes that lost their text | Detached |
 | Graph relations | Links, Similar, Same question, Cites, Tags, Backs up, Expands on, Pulls against |
-| Graph views | Connections, Map, Tensions |
+| Graph views | Connections, Graph, Tensions, Proposed. The whole-library view is "Graph" everywhere (sidebar row "Graph ⇧⌘G"); never "Map" |
+| On a proposed relation | Confirm, Not related, Open |
 | On-device work | "On this device, no network" |
 
-Other copy to reuse as a pattern: "Search or jump to…", "Nothing here yet", "Nothing matches. Try fewer letters.", "Nothing to map yet", "The grey text is what lands in the file. Type it instead and skip the menu.", "Swipe right for fair point, left to dismiss. Undo for 8 seconds.", "You dismissed two fallacy notes. Fewer like this?"
+Other copy to reuse as a pattern: "Search or jump to…", "Nothing here yet", "Nothing matches. Try fewer letters.", "Nothing to draw yet", "Added `supports` to this note's frontmatter · Undo", "The grey text is what lands in the file. Type it instead and skip the menu.", "Swipe right for fair point, left to dismiss. Undo for 8 seconds.", "You dismissed two fallacy notes. Fewer like this?"
 
 Don't: say "AI" where "second reader" fits, write "Oops" or "Great job", use "issues" or "errors" for reader notes, or let the reader produce a sentence the writer could paste.
 
@@ -136,7 +139,7 @@ A unit test in `delu_theme.rs` checks every OKLCH value against its hex.
 
 Never use pear for selection, hover, success, links in chrome, or anything the AI says.
 
-**Plum** (hue 330) is the contradiction hue. It is the only annotation hue that leaves the margin: it also marks tensions on the map and in the Tensions view. It appears as a double line, the "≠" glyph on a plum tint tile, and a label. Never as a fill behind prose and never as a button colour.
+**Plum** (hue 330) is the contradiction hue. It is the only annotation hue that leaves the margin: it also marks tensions on the Graph and in the Tensions view. It appears as a double line, the "≠" glyph on a plum tint tile, and a label. Never as a fill behind prose and never as a button colour.
 
 ### 3.3 Annotation hues
 
@@ -157,8 +160,8 @@ Colour is never the only signal. Every kind also differs by underline style, gly
 There is no separate success, warning or info palette. Use ink, rules and words.
 
 - **Neutral state**: a 6 px dot in `--ink-4` plus text ("reader idle").
-- **Connected / OK**: the mockup uses the green annotation step (`--k-steel` dot, `--k-steel-ink` text) for "Connected" and "Key works". This is the one place a kind hue is reused outside annotations.
-- **Destructive**: `design::color::destructive()`, `#e7000b` light and `#ff6467` dark. This comes from the inherited component library and has no token in the design notes. Use it only on delete actions.
+- **Connected / OK**: ink text with the check icon ("Connected", "Key works"). Neutral, not green (owner decision, 4 Dec 2026). A local or idle state that is not a confirmation ("3 models") uses the neutral dot above. No kind hue is used outside annotations.
+- **Destructive**: `design::color::destructive()`, `#e7000b` light and `#ff6467` dark. It is listed in the design notes token table. Use it only on delete actions.
 - **Links in prose**: `delu_theme::link()`, an olive on the pear hue (`oklch(42% 0.11 108)`) in light, pear in dark. Wikilinks are a `--paper-3` chip in ink, not coloured text.
 
 ### 3.5 Dark mode
@@ -175,8 +178,8 @@ Code picks the value with `theme::dark()`. Old code that still passes a light he
 
 | Role | Face | Used for | Code |
 |---|---|---|---|
-| The page | **Newsreader** 400, 400 italic, 600 | Body text, to-dos, callouts, quoted notes, the writer's replies. Italic for the writer's own margin notes. | `theme::PROSE_FONT` |
-| The UI | **Bricolage Grotesque** 400, 500, 650, 750 | Titles, headings, chrome, menus, every AI word | `theme::UI_FONT` |
+| The page | **Newsreader** 370 (dark prose), 400, 400 italic, 600 | Body text, to-dos, callouts, quoted notes, the writer's replies. Italic for the writer's own margin notes. | `theme::PROSE_FONT` |
+| The UI | **Bricolage Grotesque** 400, 500, 550, 600, 650, 700, 750, 800 | Titles, headings, chrome, menus, every AI word | `theme::UI_FONT` |
 | Meta | **Geist Mono** 400, 500 | Paths, key caps, Markdown hints, model ids, frontmatter chips, counts, dates | `theme::MONO_FONT` |
 
 All three are SIL OFL and bundled as static Latin instances ([app/src/delu_fonts.rs](app/src/delu_fonts.rs)). Other scripts fall back to system fonts. The editor face is a user setting, but the rule "the AI never uses the prose face" must survive that choice.
@@ -401,7 +404,7 @@ Anatomy: 312 wide, `--raised`, 1 px `--rule-2`, radius 10, pop shadow, padding 6
 - Page: sidebar becomes a 216 wide section list with 28 px rows. Page heading 28/750. Intro 14.5 `--ink-2`, max 64 characters. Two columns (300 + rest, gap 48).
 - Section label: 12.5/650 `--ink-3`, 8 below.
 - Option row: min 30 high (48 on touch). Label 13 ink. Hint 12 `--ink-3` beside it (below it on touch). Control at the right. Rows in a group are separated by a `--rule` hairline.
-- Provider row: 28 tile with a letter, name 13.5/650, status 12 `--ink-3`, state on the right. Selected: `--paper-3` row and an ink tile.
+- Provider row: 28 tile with a letter, name 13.5/650, status 12 `--ink-3`, state on the right ("Connected" is a 13 px check icon and ink text; "Add key" is `--ink-3`). Selected: `--paper-3` row and an ink tile.
 - Input: 34 high, `--rule-3` border, `--raised`, mono 12.5 for keys and paths. Help line 12.5 `--ink-3` under it.
 - Segmented control: `--paper-2` track, 1 px `--rule-2`, radius 6, padding 2. Segments 30 high, 12.5/550. Selected: `--raised`, 650, note shadow.
 - Stepper: bordered `--rule-3`, mono 12.5, 28 × 26 keys.
@@ -435,7 +438,7 @@ Do: keep the sentence visible above the sheet. Don't: use a sheet on tablets; it
 
 ### Banners
 
-A banner is a single strip at the top of the surface it concerns, not a floating box. Anatomy (map notice): 36 high, `--paper-2`, bottom hairline, 12.5 `--ink-2` text, one 24 px button, a close "×" at the right. Example: "Similar notes and same questions need earlier-note search (30 MB, on this device). [Turn on]".
+A banner is a single strip at the top of the surface it concerns, not a floating box. Anatomy (Graph notice): 36 high, `--paper-2`, bottom hairline, 12.5 `--ink-2` text, one 24 px button, a close "×" at the right. Example: "Similar notes and same questions need earlier-note search (30 MB, on this device). [Turn on]".
 
 - States: shown once, dismissible, never returns after dismissal unless the state changes.
 - Use for: a missing capability, a sync conflict ("Notes to look at"), layout paused on battery.
@@ -445,12 +448,14 @@ A banner is a single strip at the top of the surface it concerns, not a floating
 
 Toasts are for the result of the user's own action, and mostly for undo: "Moved · Undo", "Dismissed · Undo" (8 s). The `design::Toast` component (356 wide, icon + title + optional description and action) is available.
 
+The Confirm toast is the reference: `--raised`, 1 px `--rule-2`, radius 10, pop shadow, 44 high, bottom centre of the editor (above the dock on phones). Check icon, "Added `supports` to this note's frontmatter", an "Undo" button with its key cap. 8 seconds.
+
 - Do: one line, one action, plain words.
 - Don't: toast when the reader finishes, when a note arrives, or on save. The status bar already says "saved".
 
 ### Empty states
 
-Anatomy: centred block 360 wide at about 44 % height. A 44 px `--paper-3` tile (radius 10) with a 22 px icon, heading 19/700 with -0.02 em, body 14/1.5 `--ink-2`, at most one default button. Example: "Nothing to map yet. Write a few notes and link them with [[ ]]. The map fills in as you go."
+Anatomy: centred block 360 wide at about 44 % height. A 44 px `--paper-3` tile (radius 10) with a 22 px icon, heading 19/700 with -0.02 em, body 14/1.5 `--ink-2`, at most one default button. Example: "Nothing to draw yet. Write a few notes and link them with [[ ]]. The graph fills in as you go."
 
 Small empties are a single line in 12 `--ink-3`: "Nothing here yet".
 
@@ -528,7 +533,7 @@ Rules:
 - Focus rings appear instantly.
 - **No idle animation.** In GPUI every running animation requests frames, so a loop keeps the GPU awake and drains the battery. No spinners, shimmer, pulses or progress bars. Working state is a text change: "reading paragraph 6", "Reading notes for meaning · 140 of 412" (updated at most once a second). The only periodic repaint allowed is the caret blink, and it stops after a few seconds idle and when the window is inactive.
 - Timed things (the 8 s undo) are one scheduled callback, not a countdown that repaints.
-- **Reduced motion**: everything is instant, except finger-following. The map appears settled.
+- **Reduced motion**: everything is instant, except finger-following. The Graph appears settled.
 - Haptics: one light tick on block lift and swipe commit where the platform offers it. Never required.
 
 ---
@@ -576,7 +581,7 @@ The full mapping of every desktop element is in [design-notes §11.3](design/des
 - Touch density applies whenever the primary pointer is coarse, at every width.
 - Hover is never the only way in.
 
-**Gestures.** Every gesture has a visible control that does the same thing. No edge swipes. Swipe right on an open note is Fair point, left is Dismiss with undo; it commits past 96 px or 35 % of the width. Long press is 500 ms with 8 px slop. Pinch is not used, except on the map canvas. Full table: [design-notes §11.6](design/design-notes.md).
+**Gestures.** Every gesture has a visible control that does the same thing. No edge swipes. Swipe right on an open note is Fair point, left is Dismiss with undo; it commits past 96 px or 35 % of the width. Long press is 500 ms with 8 px slop. Pinch is used only on the Graph canvas and the local graph. Full table: [design-notes §11.6](design/design-notes.md).
 
 **Selection by touch.** The app draws its own selection (neutral `--sel`), two handles in the caret colour, and a selection bar (48 high, radius 14, pop shadow) 22 px above the selection. Order: **Highlight**, **Note**, Copy, then the rest.
 
@@ -602,9 +607,9 @@ The full mapping of every desktop element is in [design-notes §11.3](design/des
 
 ## 11. Graph and idea visualisation
 
-Source: [design-notes §12](design/design-notes.md), [docs/specs/idea-visualisation.md](docs/specs/idea-visualisation.md), frames in [design/ideas/](design/ideas/). This is designed and mocked up; it is not built yet.
+Source: [design-notes §12](design/design-notes.md), [docs/specs/idea-visualisation.md](docs/specs/idea-visualisation.md), frames in [design/ideas/](design/ideas/). This is designed and mocked up; it is not built yet. The whole-library view is the **Graph**. The small one around a note is the local graph, or compass.
 
-**No new colour.** The `--g-*` names are aliases of existing tokens. Notes are `--ink-3` dots on `--paper`. Pear marks the note you are in. Plum marks tensions. Everything else is ink on paper. The map must read in greyscale.
+**No new colour.** The `--g-*` names are aliases of existing tokens. Notes are `--ink-3` dots on `--paper`. Pear marks the note you are in. Plum marks tensions. Everything else is ink on paper. The Graph must read in greyscale.
 
 **Relation line styles.** A relation is told apart by shape first.
 
@@ -618,13 +623,13 @@ Source: [design-notes §12](design/design-notes.md), [docs/specs/idea-visualisat
 | Backs up | 1.5 px solid | filled arrowhead | `--ink-2` |
 | Expands on | 1.5 px, dash 4 3 | filled arrowhead | `--ink-3` |
 | Pulls against | two parallel 1.5 px lines, 3.5 apart | "≠" on a plum tint tile | `--k-contra` |
-| Proposed, not confirmed | the relation's line in `--ink-4` | its tile with a dashed outline | `--ink-4` |
+| Proposed, not confirmed | the relation's line in `--ink-4` | its tile with a dashed outline; a dashed "+" tile where the relation has none | `--ink-4` |
 | Path | 2 px solid | arrowhead per step | `--ink` |
 | Between collapsed areas | 1 to 3 px by count | none | `--rule-2` |
 
-Tiles are 16 px squares, radius 5, filled with the canvas colour so the line seems to pass behind. Two notes with several relations share one line in the strongest style, tension first, with a count pill. The relation chips above the map carry a sample of each line, so the filter row is also the legend.
+Tiles are 16 px squares, radius 5, filled with the canvas colour so the line seems to pass behind. Two notes with several relations share one line in the strongest style, tension first, with a count pill. The relation chips above the Graph carry a sample of each line, so the filter row is also the legend.
 
-**Notes and labels.** Note radius 3 to 9 px by connection count. The current note is 12 px, pear with a 1.5 px ring. Loose notes are rings with no fill, and they sit in a "Loose notes n" list, not on the map. Labels are sans 12/500 `--ink-2` with a 4 px canvas-coloured stroke, so a line never runs through a letter.
+**Notes and labels.** Note radius 3 to 9 px by connection count. The current note is 12 px, pear with a 1.5 px ring. Loose notes are rings with no fill, and they sit in a "Loose notes n" list, not on the canvas. Labels are sans 12/500 `--ink-2` with a 4 px canvas-coloured stroke, so a line never runs through a letter.
 
 **The compass.** The small graph around one note is placed, not simulated. It never moves on its own.
 
@@ -635,7 +640,7 @@ Tiles are 16 px squares, radius 5, filled with the canvas colour so the line see
 | North | asks | Same question |
 | South | context | Links, Similar, Cites |
 
-Ring 1 is 72 px from the centre (108 on the phone). South folds into a "+n" disc after five notes. Sector names are mono 10 in `--ink-4` and show only where there is room. "For" and "against" face each other across the note.
+Ring 1 is 72 px from the centre (108 on the phone). South folds into a "+n" disc after five notes, the other sectors after seven. Tension east is settled. Sector names are mono 10 in `--ink-4` and show only where there is room. "For" and "against" face each other across the note.
 
 <a href="design/ideas/desktop-connections-graph.png"><img src="design/ideas/desktop-connections-graph.png" width="460" alt="Connections panel with the compass"></a>
 
@@ -653,11 +658,23 @@ Ring 1 is 72 px from the centre (108 on the phone). South folds into a "+n" disc
 | Mid | Note dots; labels for large or well-connected notes, one per 120 × 32 px cell; the focused neighbourhood always labelled |
 | Near | All labels that fit, edge tiles, arrowheads |
 
-At most 80 labels a frame. If drawn edges would exceed 4 × the drawn notes, or 3,000, the map shows area links only and the status strip says so: "Showing area links only · Show all". Similar lines are drawn only around a focused note.
+At most 80 labels a frame. If drawn edges would exceed 4 × the drawn notes, or 3,000, the Graph shows area links only and the status strip says so: "Showing area links only · Show all". Similar lines are drawn only around a focused note.
 
-**Chrome.** Top bar 44 plus a 36 px chip row. Side panel 340. Zoom control: three stacked 32 px buttons (48 on touch). The Table layout shows the same graph as rows; it is the keyboard and screen-reader path.
+**Chrome.** Top bar 44 (scope, find, the layout switch "Links · Meaning · Table", then "Proposed n" and "Tensions n") plus a 36 px chip row. Side panel 340. Zoom control: three stacked 32 px buttons (48 on touch). The Table layout shows the same graph as rows; it is the keyboard and screen-reader path. Pinch zooms the Graph and the local graph, and nothing else in the app.
 
-**Calm.** The layout settles once and stays put. The map requests frames only during a drag, pan, zoom or a 160 ms camera move. At rest it uses no CPU. On battery there is no re-layout until the user presses Tidy.
+**Proposed relations.** With relation checks on, the second reader may propose a relation. Everything proposed wears one mark, a dashed `--ink-4` outline: the line's tile, the card, the chip glyph. The **proposal card** reads top to bottom: the relation label ("This note backs up"), the other note's title, two quotes in serif, a mono check line ("both passages found word for word"), then one line from the reader in sans with the spectacles icon (a question or an observation, at most 140 characters, "second reader · shown here only"), then Confirm (A), Not related (D), Open, and in mono what Confirm will write.
+
+- Do: keep the reader's line in sans and in the app. It has no insert or copy-to-note action.
+- Do: say what Confirm will do before it does it ("Confirm adds `supports:` to this note's frontmatter").
+- Don't: draw a proposed relation in plum or in full ink. Plum arrives when a tension is confirmed.
+- Don't: announce proposals. They arrive as a count ("2 proposed").
+
+**Confirm.** Confirming writes the relation to the note's frontmatter as the writer's own edit: the key is the relation type in snake_case, the value a list of `"[[Note]]"` wikilinks, and only that key changes. The Confirm toast (§7, Toasts) offers Undo for 8 seconds. In source view the added lines sit on `--paper-3` with a 2 px `--ink-3` bar, not pear. The Proposed queue reuses the Tensions layout, with the two spending caps in the status strip.
+
+<a href="design/ideas/desktop-connections-proposed.png"><img src="design/ideas/desktop-connections-proposed.png" width="460" alt="A proposed relation in the Connections panel"></a>
+<a href="design/ideas/desktop-connections-confirmed.png"><img src="design/ideas/desktop-connections-confirmed.png" width="460" alt="After Confirm: the frontmatter and the undo toast"></a>
+
+**Calm.** The layout settles once and stays put. The Graph requests frames only during a drag, pan, zoom or a 160 ms camera move. At rest it uses no CPU. On battery there is no re-layout until the user presses Tidy.
 
 ---
 
@@ -757,34 +774,39 @@ Where mockups, design notes and code disagree. "Wins" is what is true in the pro
 
 | # | Topic | Mockups and design notes | Code | Wins |
 |---|---|---|---|---|
-| 1 | Component library colours | Paper-and-ink tokens | `design::color` is filled with Delu tokens, but [DESIGN_SYSTEM.md](app/docs/design/DESIGN_SYSTEM.md) still documents shadcn Neutral greys (`#0a0a0a`, `#f5f5f5` …) | Code. The doc's colour table is stale. |
-| 2 | Radii | 4 / 6 / 10 / 14 / 22 | Library hangs off `R = 12`: rows 8, buttons, fields and menus 10, dialogs and cards 16, toasts 20. Hand-drawn Delu parts (shell rows, margin card, wells) use 6 and 10. | Code. Two radius systems coexist. |
-| 3 | Control heights | Buttons 28, inputs 34 | `Button` default 36, small 32, tool 28, xs 24; fields 36 / 32. Margin actions force 26. | Code |
-| 4 | Switch | 30 × 18, 14 px thumb | `design::Switch` 32 × 18.4, 16 px thumb, slides in 150 ms | Code |
-| 5 | Shadows | Two levels, one pop recipe (`0 16 40 -16`) | Five-level ladder in `design::shadow` with a 0.5 px ring. The palette uses the mockup recipe (`delu_palette::pop_shadow`). The reader's open card uses the mockup note shadow; the writer's own open card uses `shadow::frame()`. | Code. Inconsistent between surfaces. |
-| 6 | Focus ring | 2 px solid `--focus`, 2 px offset | 3 pt hollow ring in `--focus` at 50 % (`design::focus::ring`) | Code |
-| 7 | Scrim | `--scrim`: ink at 28 %, dark 50 % | Palette uses `delu_palette::scrim_color()`; `Dialog` uses `color::overlay()`, black at 10 % | Code. Two scrims. |
-| 8 | Key caps | Outlined, mono 10.5 | Shell and margin draw outlined caps. `design::Kbd` is a filled `--paper-3` chip, 20 high, 12 px. Check me glyphs differ slightly. | Code (noted in design-parity) |
 | 9 | Icon grid | Notes §9: "one monochrome 16 px set at 1.5 px stroke" | app/CLAUDE.md: Nucleo UI Outline 18 first. Delu shell icons are drawn on a 16 grid, kind glyphs on an 18 grid. | Code: Nucleo 18 is the rule; both grids ship. |
-| 10 | Text selection colour | §11.7: neutral `--sel`, never pear | `Theme::selection()` is `--hl-mark` (pear) with a pointer, `--sel` only in touch mode. `--sel` is not in the §3 table or the `Token` enum. | Code |
-| 11 | Pear in chrome states | Pear only for logo, Check me, callout glyph, highlights | `theme::craft::B*` (the fork's old blue accent) is now pear, so block hover / selected tints, `menu_highlight`, sidebar rename field edge and some table states are pear | Code. Likely unintended. |
-| 12 | Question, evidence gap, ambiguity | BRIEF §5.3: no underline, shown as a question | 1.5 px solid azure underline and a circled question mark | Code |
-| 13 | Font weights | Mockup CSS uses 550, 600, 700, 800; notes §9 ship Bricolage 500 / 650 / 750 | Bundled: Bricolage 400 / 500 / 650 / 750. Code asks for 600 and 700 in places and gets the nearest instance. Library labels mostly draw at 400. | Code |
-| 14 | Dark prose weight | Newsreader 370 in dark | Only the 400 instance is bundled; no 370 | Code |
-| 15 | Base type in `theme.rs` | Prose 20 / 1.55, H2 24 | `theme::BODY_SIZE` is 15 and `heading_metrics` are the fork's (H2 19). The "Delu" document theme overrides the page to 20 / 31 and 620 wide. | Code via the theme; the constants mislead. |
-| 16 | Easing and durations | 90 / 160 ms with named cubic-beziers | Underline fade is 160 ms with a quadratic ease-out. Switch 150 ms. Toast fade 300 ms. | Code |
 | 17 | Toasts | Notes arrive with no toast; undo is 8 s | `design::Toast` follows Sonner: 4 s (6 s with an action), stacks of three. Dismiss undo is an inline "Dismissed · Undo" strip, not a toast. | Code |
-| 18 | Margin stacking | Note at the top of its block; later ones pushed down | The open card stays level and earlier notes move up (`stack_around`). Gap is 19. | Code |
-| 19 | Expanded threshold | Layout enum everywhere | The reader margin uses its own `state::WIDE = 1000` on the pane width, beside `delu_mobile::Layout` | Code |
-| 20 | Focus mode column | Text padded 186 px in a 1120 frame | Text and gutter centred as one composition (text starts at 216) | Code (design-parity) |
 | 21 | Lifted block | Tilted -0.6° | No tilt; GPUI cannot rotate elements | Code |
-| 22 | Toggle hint in the slash menu | Desktop mockup `<details>`; mobile mockup `> [!toggle]-`; BRIEF `> [!toggle]- Title` | `> [!note]-`, which is what the Markdown crate writes | Code |
 | 23 | Palette footer | "⌘↵ open beside" | Not shown; no split view in v1 | Code |
 | 24 | Settings copy | "Test key", "Key works. Model list refreshed just now." | "Test connection", "Key works (mock check: no network call was made)." Extra providers listed. | Code |
-| 25 | Contradiction wording | Notes §3 table: "Contradiction with an earlier note". Margin: "Contradicts an earlier note". Graph: "Pulls against", "Tensions". | Margin label is "Contradicts an earlier note" | Code for the margin; the graph wording is a design choice still open in the mockup notes. |
-| 26 | Green outside annotations | Kind hues only as underline, glyph and label | Mockup settings use `--k-steel` for "Connected" and "Key works" | Mockup contradicts the notes; unresolved. |
-| 27 | Destructive and link colours | No token | `#e7000b` / `#ff6467` destructive; olive `oklch(42% 0.11 108)` link | Code. Missing from the token table. |
+| 26 | Green outside annotations | Decided 4 Dec 2026: "Connected" and "Key works" are neutral, ink with a check icon. The mockups and notes now agree | `app/src/delu_settings.rs` still draws "Connected" in `steel.ink` | Mockup and notes. Code to follow. |
 | 28 | Old phone frame | `mockup.html` still holds a "Mobile, writing" frame with 44 px dock controls | Superseded by `mockup-mobile.html` (48 px) and `delu_mobile` | Mobile mockup and code |
 | 29 | Web-only shell differences | `~/Notes · 412 files`, real traffic lights | Library name instead of a path; three grey dots drawn by the page | Code (intended; design-parity) |
 | 30 | Graph | Fully mocked up | Not implemented | Mockup and spec are the reference until code exists. |
-| 31 | Pinch | §11.6: not used anywhere | §12.6 allows it on the map canvas | Documented exception, not a conflict. |
+| 31 | Pinch | §11.6: not on text or lists. §12.6: allowed on the Graph and the local graph only (decided 4 Dec 2026) | Not built | Documented exception, not a conflict. |
+
+### Resolved
+
+Fixed in code and docs in the design discrepancy pass (commit 7ad6aeb4). Measured diffs are in [docs/design-parity.md](docs/design-parity.md).
+
+- 1: DESIGN_SYSTEM.md documents the Delu tokens.
+- 2: library radii are the 4 / 6 / 10 / 14 / 22 scale (`design::radius`).
+- 3: buttons 28, inputs 34.
+- 4: switch 30 × 18 with a 14 px thumb, 160 ms.
+- 5: two shadow levels (note, pop); both open margin cards use the note shadow.
+- 6: focus ring 2 px solid, 2 px offset.
+- 7: `Dialog` uses the `--scrim` tint.
+- 8: `Kbd` is outlined, mono 10.5.
+- 10: selection is neutral `--sel` everywhere; `Token::Sel` added.
+- 11: the `craft::B*` ramp is neutral ink; no pear in hover, selection or menu states.
+- 12: question, evidence-gap and ambiguity notes have no underline, only the gutter glyph.
+- 13, 14: Bricolage 550 / 600 / 700 / 800 and Newsreader 370 are bundled (about 355 KB of TTF); dark prose uses 370.
+- 15: the `BODY_SIZE` override is commented in `theme.rs`.
+- 16: `design::motion` holds 90 / 160 ms and the two named beziers.
+- 18: a note sits at the top of its block; later notes are pushed down (`stack`).
+- 19: one size-class source, `delu_mobile::Layout`; `WIDE` and `QUIET_W` removed.
+- 20: focus mode centres the text column as the mockup does.
+- 22: the Toggle hint is `> [!note]-` in the mockups and the brief too.
+- 25: the notes table says "Contradicts an earlier note".
+- 27: destructive and link colours are in the design notes token table.
+
