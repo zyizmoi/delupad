@@ -10,7 +10,7 @@ use gpui::*;
 
 use super::bridge::Action;
 use super::kinds;
-use super::layout::{Want, stack};
+use super::layout::{Want, stack_around};
 use super::state::{COLUMN_GAP, Card, ago};
 
 /// The margin column's width this frame (340 on the desktop, 280 to 340 when the window is narrower).
@@ -156,7 +156,9 @@ impl Render for MarginView {
                 height: heights.borrow().get(&c.id).copied().unwrap_or(GUESS),
             })
             .collect();
-        let tops = stack(&wants, GAP);
+        // the open card keeps its paragraph's level; the others make room (DESIGN.md)
+        let open_at = placed.iter().position(|(_, _, open)| *open);
+        let tops = stack_around(&wants, GAP, open_at);
         let entity = cx.entity();
         // the card column: just right of the text column, or at the panel's left edge
         let calm = ws.read(cx).reader.calm;
