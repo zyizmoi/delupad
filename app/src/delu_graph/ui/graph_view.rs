@@ -54,7 +54,7 @@ impl Workspace {
             Mode::Tensions => div().flex().gap(px(8.)).items_center().text_size(px(13.)).child(div().text_color(c(Token::Ink3)).child("Graph")).child(icon("dl-chev-r", 16., c(Token::Ink3))).child(div().font_weight(FontWeight(650.)).child("Tensions")),
             Mode::Proposed => div().flex().gap(px(8.)).items_center().text_size(px(13.)).child(div().text_color(c(Token::Ink3)).child("Graph")).child(icon("dl-chev-r", 16., c(Token::Ink3))).child(div().font_weight(FontWeight(650.)).child("Proposed")),
         };
-        div().id("gx-top").h(px(44.)).flex_none().flex().items_center().gap(px(10.)).pl(if self.sidebar_open { px(20.) } else { px(crate::theme::TRAFFIC_LIGHTS_W) }).pr(px(14.)).border_b_1().border_color(c(Token::Rule)).title_bar()
+        div().id("gx-top").h(px(44.)).flex_none().flex().items_center().gap(px(10.)).pl(if self.sidebar_open { px(20.) } else { px(crate::theme::lights_w()) }).pr(px(14.)).border_b_1().border_color(c(Token::Rule)).title_bar()
             .child(crumb).child(scope).child(find).child(layout)
             .child(div().flex_1())
             .when(props > 0, |d| d.child(tchip("tb-props", "Proposed", props, mode == Mode::Proposed, false, Mode::Proposed, cx)))
