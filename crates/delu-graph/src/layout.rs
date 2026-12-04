@@ -152,8 +152,8 @@ impl Tree {
         }
         let half = ((hi[0] - lo[0]).max(hi[1] - lo[1]) / 2.0).max(1.0) + 1.0;
         self.cells.push(Cell::new(
-            (lo[0] + hi[0]) / 2.0,
-            (lo[1] + hi[1]) / 2.0,
+            f32::midpoint(lo[0], hi[0]),
+            f32::midpoint(lo[1], hi[1]),
             half,
         ));
         for (i, p) in pos.iter().enumerate() {
@@ -757,11 +757,10 @@ pub fn plan_layout(
             max_ticks: Some(cfg.battery_tidy_ticks),
         },
         (Power::Battery, false) => LayoutPlan::Keep,
-        (Power::Normal, true) => LayoutPlan::Fresh { max_ticks: None },
         (Power::Normal, false) if saved_fraction >= 0.5 => LayoutPlan::Warm {
             alpha: cfg.warm_alpha,
         },
-        (Power::Normal, false) => LayoutPlan::Fresh { max_ticks: None },
+        (Power::Normal, _) => LayoutPlan::Fresh { max_ticks: None },
     }
 }
 
@@ -787,14 +786,16 @@ pub fn encode_positions(pos: &[Point]) -> Vec<u8> {
 /// ```
 #[must_use]
 pub fn decode_positions(bytes: &[u8]) -> Option<Vec<Point>> {
-    if bytes.len() % 8 != 0 {
+    if !bytes.len().is_multiple_of(8) {
         return None;
     }
     Some(
         bytes
-            .chunks_exact(8)
+            .as_chunks::<8>()
+            .0
+            .iter()
             .map(|c| {
-                let f = |s: &[u8]| s.try_into().map(f32::from_le_bytes).unwrap_or(0.0);
+                let f = |s: &[u8]| s.try_into().map_or(0.0, f32::from_le_bytes);
                 [f(c.get(0..4).unwrap_or(&[])), f(c.get(4..8).unwrap_or(&[]))]
             })
             .collect(),

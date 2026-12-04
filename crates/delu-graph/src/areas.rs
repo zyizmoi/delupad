@@ -52,7 +52,7 @@ impl Default for AreaConfig {
 pub struct Area {
     /// Its number: 0 is the largest.
     pub id: AreaId,
-    /// The most central note (highest PageRank among the area's notes).
+    /// The most central note (highest `PageRank` among the area's notes).
     pub hub: NodeId,
     /// The hub note's title: the area's name.
     pub label: String,

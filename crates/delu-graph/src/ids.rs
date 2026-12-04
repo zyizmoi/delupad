@@ -4,7 +4,7 @@ use crate::GraphError;
 use delu_ports::VaultPath;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
-use std::fmt;
+use std::fmt::{self, Write as _};
 
 /// A note, named by its vault path.
 ///
@@ -117,7 +117,7 @@ impl EdgeId {
         let digest = h.finalize();
         let mut out = String::with_capacity(26);
         for byte in digest.iter().take(13) {
-            out.push_str(&format!("{byte:02x}"));
+            let _ = write!(out, "{byte:02x}");
         }
         Self(out)
     }

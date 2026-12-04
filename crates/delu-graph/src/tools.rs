@@ -185,7 +185,9 @@ impl<'a> ToolBox<'a> {
                 q.depth = depth.unwrap_or(1).clamp(1, 2);
                 q.limit = limit.unwrap_or(20).clamp(1, 20);
                 let mut hops = self.engine.neighbours(&q)?;
-                hops.iter_mut().for_each(|h| cut_edge(&mut h.edge));
+                for h in &mut hops {
+                    cut_edge(&mut h.edge);
+                }
                 ToolResponse::GraphNeighbours { hops }
             }
             ToolRequest::GraphPath {
@@ -199,7 +201,9 @@ impl<'a> ToolBox<'a> {
                 q.max_hops = max_hops.unwrap_or(6).clamp(1, 6);
                 let mut path = self.engine.path(&q)?;
                 if let Some(p) = &mut path {
-                    p.steps.iter_mut().for_each(|s| cut_edge(&mut s.edge));
+                    for s in &mut p.steps {
+                        cut_edge(&mut s.edge);
+                    }
                 }
                 ToolResponse::GraphPath { path }
             }
@@ -218,7 +222,9 @@ impl<'a> ToolBox<'a> {
                     include_dismissed: false,
                     limit: limit.unwrap_or(10).clamp(1, 10),
                 })?;
-                tensions.iter_mut().for_each(|t| cut_edge(&mut t.edge));
+                for t in &mut tensions {
+                    cut_edge(&mut t.edge);
+                }
                 ToolResponse::GraphTensions { tensions }
             }
             ToolRequest::GraphHistory { note, as_of } => ToolResponse::GraphHistory {
@@ -353,7 +359,10 @@ pub enum CheckOutcome {
 ///
 /// let (a, b) = (NoteKey::new("a.md")?, NoteKey::new("b.md")?);
 /// let texts = HashMap::from([(a.clone(), "A rule is a tax.".to_owned()), (b.clone(), "Lots are the same trick.".to_owned())]);
-/// let engine = PetGraphEngine::new(GraphData::default());
+/// let mut data = GraphData::default();
+/// data.add_note(a.clone(), "A", 4, 1, false);
+/// data.add_note(b.clone(), "B", 4, 2, false);
+/// let engine = PetGraphEngine::new(data);
 /// let raw = RawRelation { relation: "supports".into(), from: Some("a".into()),
 ///     quote_a: "A rule is a tax.".into(), quote_b: "not in the note".into(),
 ///     reason: "Is this the evidence?".into(), confidence: "high".into() };
@@ -427,15 +436,14 @@ pub fn check_relation(
             note: None,
             as_of: None,
         })
-        .map(|h| {
+        .is_ok_and(|h| {
             h.last().is_some_and(|e| {
                 matches!(
                     e.status_after,
                     Status::Dismissed | Status::Removed | Status::Confirmed | Status::Proposed
                 )
             })
-        })
-        .unwrap_or(false);
+        });
     let related = engine.edge(&id).is_some_and(|e| e.status != Status::Stale);
     if decided || related {
         return Drop(Dropped::AlreadyDecided);

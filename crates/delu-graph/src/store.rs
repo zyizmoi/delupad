@@ -439,8 +439,8 @@ pub fn to_log(events: &[RelationEvent]) -> Result<String, GraphError> {
 ///
 /// ```
 /// use delu_graph::merge_logs;
-/// let a = r#"{"ev":"restored","eid":"e2","edge":"x","type":"similar_to","a":"a.md","b":"b.md","at":2}"#;
-/// let b = r#"{"ev":"restored","eid":"e1","edge":"x","type":"similar_to","a":"a.md","b":"b.md","at":1}"#;
+/// let a = r#"{"ev":"removed","eid":"e2","edge":"x","type":"supports","a":"a.md","b":"b.md","by":"user","undo":true,"at":2}"#;
+/// let b = r#"{"ev":"removed","eid":"e1","edge":"x","type":"supports","a":"a.md","b":"b.md","by":"user","at":1}"#;
 /// let merged = merge_logs(a, b)?;
 /// assert_eq!(merged, merge_logs(b, a)?);
 /// assert_eq!(merged.lines().count(), 2);
@@ -558,7 +558,7 @@ impl<'v, V: Vault> GraphStore<'v, V> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
+    #![allow(clippy::unwrap_used, clippy::assert_is_empty)]
     use super::*;
 
     fn ev(kind: &str, eid: &str, at: i64) -> RelationEvent {

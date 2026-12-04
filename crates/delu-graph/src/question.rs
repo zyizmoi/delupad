@@ -91,7 +91,8 @@ pub fn add_same_question_edges(
             let key = (oi.0.min(oj.0), oi.0.max(oj.0));
             let pair = if oi.0 <= oj.0 { (i, j) } else { (j, i) };
             let entry = best.entry(key).or_insert((pair.0, pair.1, *c));
-            if *c > entry.2 || (*c == entry.2 && pair < (entry.0, entry.1)) {
+            let order = c.total_cmp(&entry.2);
+            if order.is_gt() || (order.is_eq() && pair < (entry.0, entry.1)) {
                 *entry = (pair.0, pair.1, *c);
             }
         }

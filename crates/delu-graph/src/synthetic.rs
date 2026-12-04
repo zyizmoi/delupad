@@ -213,7 +213,6 @@ pub fn synthetic_vault(n: usize, seed: u64) -> SyntheticVault {
 }
 
 /// Maps the generator's note ids back to keys.
-#[must_use]
 pub fn synthetic_key_of(vault: &SyntheticVault) -> impl Fn(&NoteId) -> Option<NoteKey> + '_ {
     move |id: &NoteId| {
         let i: usize = id.as_str().strip_prefix('n')?.parse().ok()?;

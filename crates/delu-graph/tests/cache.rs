@@ -1,5 +1,14 @@
 //! The cache is a hint: reuse when it matches, ignore when it does not.
-#![allow(clippy::unwrap_used)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    clippy::float_cmp,
+    clippy::assert_is_empty,
+    clippy::items_after_statements
+)]
 
 use delu_embed::HashingEmbedder;
 use delu_graph::{

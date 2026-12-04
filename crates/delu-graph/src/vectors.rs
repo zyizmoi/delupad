@@ -112,15 +112,6 @@ impl Int8Matrix {
         dot_i8(a, b) as f32 * self.scale(i) * self.scale(j)
     }
 
-    /// Cosine of an outside row (with its scale) to row `j`.
-    pub(crate) fn cos_with(&self, row: &[i8], scale: f32, j: usize) -> f32 {
-        let b = self.row(j);
-        if row.len() != b.len() {
-            return 0.0;
-        }
-        dot_i8(row, b) as f32 * scale * self.scale(j)
-    }
-
     /// The `k` best rows for row `i`, best first, skipping `i` and rows without a vector.
     pub(crate) fn top_k(&self, i: usize, k: usize) -> Vec<(u32, f32)> {
         let mut best: Vec<(u32, f32)> = Vec::with_capacity(k + 1);
@@ -170,11 +161,6 @@ impl Int8Matrix {
             }
         }
         best
-    }
-
-    pub(crate) fn dequantise(&self, i: usize) -> Vec<f32> {
-        let s = self.scale(i);
-        self.row(i).iter().map(|x| f32::from(*x) * s).collect()
     }
 }
 

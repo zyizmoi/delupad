@@ -5,7 +5,7 @@ use delu_annot::Anchor;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// What kind of relation an edge is. The data names are the snake_case names of the variants.
+/// What kind of relation an edge is. The data names are the `snake_case` names of the variants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -47,7 +47,7 @@ impl EdgeType {
         Self::ExpandsOn,
     ];
 
-    /// The snake_case name used in logs and tool calls.
+    /// The `snake_case` name used in logs and tool calls.
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
@@ -64,7 +64,7 @@ impl EdgeType {
         }
     }
 
-    /// Parses a snake_case name.
+    /// Parses a `snake_case` name.
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|t| t.as_str() == name)
@@ -106,7 +106,7 @@ impl EdgeType {
     }
 
     /// The frontmatter key a confirmed relation of this type is written under: the relation
-    /// type in snake_case: only `supports`, `expands_on`, `pulls_against` and `same_question`.
+    /// type in `snake_case`: only `supports`, `expands_on`, `pulls_against` and `same_question`.
     /// Legacy keys (`contradicts`, `elaborates`, `related`, `up`) are read, never written.
     /// `None` for types derived from the text and never written.
     #[must_use]
@@ -384,7 +384,7 @@ impl Node {
 }
 
 /// Which frontmatter keys mean which relation. The defaults read the keys from the spec's
-/// settings table plus the canonical snake_case names.
+/// settings table plus the canonical `snake_case` names.
 ///
 /// ```
 /// use delu_graph::{EdgeType, RelationKeys};

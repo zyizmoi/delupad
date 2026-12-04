@@ -301,8 +301,7 @@ fn one_pass(graph: &WeightedGraph, start: &[u32], cfg: &LeidenConfig, rng: &mut 
         members_of: Vec::new(),
     }];
     let mut part: Vec<u32> = start.to_vec();
-    loop {
-        let Some(level) = levels.last() else { break };
+    while let Some(level) = levels.last() {
         let g = &level.graph;
         move_nodes(g, &mut part, cfg.resolution, rng);
         let communities = part.iter().map(|c| *c as usize + 1).max().unwrap_or(0);

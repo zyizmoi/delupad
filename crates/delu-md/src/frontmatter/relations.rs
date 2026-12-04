@@ -552,7 +552,7 @@ fn flow_remove(
 }
 
 /// A relation type that Confirm can write into a note's frontmatter. The key is the type in
-/// snake_case. These four are the only keys Delu ever writes.
+/// `snake_case`. These four are the only keys Delu ever writes.
 ///
 /// ```
 /// use delu_md::RelationKey;
@@ -583,7 +583,7 @@ impl RelationKey {
         Self::SameQuestion,
     ];
 
-    /// The frontmatter key: the type in snake_case.
+    /// The frontmatter key: the type in `snake_case`.
     #[must_use]
     pub fn as_key(self) -> &'static str {
         match self {
