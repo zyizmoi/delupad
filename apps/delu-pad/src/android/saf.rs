@@ -1,7 +1,7 @@
 //! The shared-folder vault mode (BRIEF section 4, "Android files"): a folder the user picked with
 //! the Storage Access Framework, mirrored into the app's storage and rescanned whenever the app
 //! opens, because SAF trees cannot be watched. Java does the content-resolver work
-//! (app/android/.../Saf.java, called through MainActivity); `delu_sync::shared::plan` decides what
+//! (platforms/android/.../Saf.java, called through MainActivity); `delu_sync::shared::plan` decides what
 //! to copy; this file walks the mirror and carries the plan out. Nothing is overwritten when both
 //! sides changed: the shared version lands beside the note as a conflict copy.
 

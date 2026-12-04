@@ -3,7 +3,7 @@
 //! Width decides the layout; this decides target sizes, hover behaviour and shortcut hints, and
 //! the two are independent (a landscape tablet is wide and touch at once). The pure state is
 //! [`InputState`]; the web build feeds it from a few lines of page script
-//! (`window.__deluInput`, see app/web/index.html) and from GPUI's own last-input tracking.
+//! (`window.__deluInput`, see platforms/web/index.html) and from GPUI's own last-input tracking.
 
 /// What kind of pointer produced the last pointer event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]

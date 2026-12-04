@@ -1,7 +1,7 @@
-//! Fonts that are not in the binary (docs/FONTS.md). Delu Pad fetches nothing: the catalog
+//! Fonts that are not in the binary (docs/architecture/FONTS.md). Delu Pad fetches nothing: the catalog
 //! `packaging/fonts.json` is empty, so no document font is offered for download and no
 //! board font is fetched. The fork's download site (delu) and its curl fetch were removed
-//! (docs/network.md); the Xiaolai board face is used only when a build embeds it
+//! (docs/architecture/network.md); the Xiaolai board face is used only when a build embeds it
 //! (`embed-xiaolai`, build.rs), otherwise CJK board text falls back to a system font.
 //!
 //! A font that is in the catalog and already verified in the app's data folder is still
@@ -10,7 +10,7 @@
 //! the trial fonts.
 //!
 //! TODO(fonts): to offer fonts again, bundle them with the app (assets/fonts) rather than
-//! adding a download host; the network check (scripts/check-network.sh) would reject one.
+//! adding a download host; the network check (cargo xtask guard network) would reject one.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Deserialize;
@@ -86,7 +86,7 @@ pub fn by_family(family: &str) -> Option<&'static Entry> {
 }
 
 /// Whether the trial fonts are listed: `TRIAL_FONTS`, `DELU_TRIAL_FONTS=1`,
-/// or a preview build (scripts/preview.sh's `Delu Pad Preview….app`).
+/// or a preview build (platforms/macos/preview.sh's `Delu Pad Preview….app`).
 pub fn trials_shown() -> bool {
     static T: OnceLock<bool> = OnceLock::new();
     *T.get_or_init(|| TRIAL_FONTS || std::env::var("DELU_TRIAL_FONTS").is_ok_and(|v| v == "1")

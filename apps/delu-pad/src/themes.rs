@@ -1,7 +1,7 @@
 //! Document themes are CSS. Each theme is one stylesheet: `:root` holds the
 //! name, the base style (`--theme-base: craft | feishu`, which decides how
 //! blocks are drawn) and the named colours; rules on `.page`, `h1`, `code`,
-//! `blockquote` … set the rest (docs/THEMES.md). Built-in themes ship as
+//! `blockquote` … set the rest (docs/architecture/THEMES.md). Built-in themes ship as
 //! complete files (`assets/themes/*.css`); the user's own live in
 //! `<library>/themes/*.css`, and one named after a built-in replaces it.
 #![allow(unsafe_code, reason = "a pointer to a leaked static theme read back as a reference")]

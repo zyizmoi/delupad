@@ -1,4 +1,4 @@
-//! The Android build: the same GPUI app in an Android activity (app/android, scripts/android-build.sh).
+//! The Android build: the same GPUI app in an Android activity (platforms/android, scripts/android-build.sh).
 //!
 //! `android_main` is the entry point GameActivity's glue calls on a thread of its own. There is
 //! no desktop, so the library lives in the app's private storage (`files/Delu Notes`), seeded on

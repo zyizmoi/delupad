@@ -29,7 +29,7 @@ pub fn body_font() -> &'static str { crate::themes::doc_font("page.font") }
 /// The page title's family.
 pub fn title_font() -> &'static str { crate::themes::doc_font("title.font") }
 /// Document colour tokens: a theme file may override any of them by name
-/// (docs/THEMES.md); otherwise they come from the base style.
+/// (docs/architecture/THEMES.md); otherwise they come from the base style.
 macro_rules! tokens {
     ($($n:ident),* $(,)?) => {
         #[allow(non_camel_case_types)]

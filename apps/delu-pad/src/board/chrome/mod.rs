@@ -4,7 +4,7 @@
 //! `SelectedShapeActions`), the footer (zoom, undo / redo, help), the context
 //! menu and the help dialog. Upstream decides what each piece contains, when
 //! it shows and in what order; the looks are the app's design system
-//! (`crate::design`, docs/design/DESIGN_SYSTEM.md): every floating piece is a
+//! (`crate::design`, docs/ui/DESIGN_SYSTEM.md): every floating piece is a
 //! `Toolbar` or a `Popover` (the popover's face and edge), tools and options
 //! `Toggle`s, actions ghost or outline `Button`s, the icons Nucleo's
 //! (`assets/icons/`), but for the style options' pictures of what they draw

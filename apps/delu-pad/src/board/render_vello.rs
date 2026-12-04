@@ -1,4 +1,4 @@
-//! The vello_cpu backend of the board's display list (docs/design/whiteboard-
+//! The vello_cpu backend of the board's display list (docs/ui/whiteboard-
 //! excalidraw.md, 渲染方案 2; every platform alike): the visible elements are
 //! drawn by vello_cpu (multithreaded) straight into a BGRA buffer and shown
 //! as a new GPUI image each time the picture changes; the buffer comes back

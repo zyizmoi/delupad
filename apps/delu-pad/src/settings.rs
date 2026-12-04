@@ -84,7 +84,7 @@ pub struct Preferences {
     /// The old two-way switch, still written so older builds keep the base style.
     pub feishu: bool,
     /// Fetch `http(s)` images referenced by documents. Off by default: the one place a note's own
-    /// content can make the app call a host (docs/network.md).
+    /// content can make the app call a host (docs/architecture/network.md).
     pub remote_images: bool,
     /// Older builds' 快速新建笔记 switch. Read once: off clears that shortcut's key instead
     /// (`shortcuts::init`), and it is written back on; a cleared key is off now.
