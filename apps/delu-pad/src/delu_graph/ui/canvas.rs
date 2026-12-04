@@ -375,8 +375,8 @@ impl GraphCanvas {
                         }
                     }
                 });
-                // a scope dims the rest as a selected note does; a selected note keeps its own neighbourhood
-                let focus = focus.or_else(|| inp.scope.as_ref().map(|s| s.1.clone()));
+                // a scope dims the rest as a selected note does, and takes the place of that note's neighbourhood
+                let focus = inp.scope.as_ref().map(|s| s.1.clone()).or(focus);
                 let near = hover_node.map(|h| {
                     let nk = (sid, h, inp.mask);
                     match &self.near {
