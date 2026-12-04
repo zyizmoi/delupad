@@ -3926,7 +3926,10 @@ impl Workspace {
             layout,
             self.sidebar_open,
         ));
-        let drawer = if layout == crate::delu_mobile::Layout::Medium && !settings_view {
+        // phone pages other than the library screen open it as a drawer too (owner's change, 5 Dec 2026)
+        let drawer = if (layout == crate::delu_mobile::Layout::Medium && !settings_view)
+            || (compact && self.view != View::Default)
+        {
             self.mobile_drawer(window, cx)
         } else {
             None

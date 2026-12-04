@@ -1903,3 +1903,88 @@ fn a_long_title_beside_an_authors_title_key_keeps_every_character_and_undoes_exa
         "Undo restores the exact bytes"
     );
 }
+
+/// The phone's top-left control opens the library as a drawer over the note (owner's change, 5 Dec
+/// 2026): the note stays open, the scrim, Esc and the control shut it, and a picked note opens.
+#[gpui::test]
+fn the_phone_sidebar_control_opens_the_library_drawer(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, point};
+    let files: Vec<(String, String)> = (0..6)
+        .map(|i| (format!("Note {i}"), format!("# Note {i}\n\nWords {i}.\n")))
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (390., 844.));
+    let here = ws.read_with(cx, |w, _| (w.view, w.current.clone()));
+    assert_eq!(here.0, View::Doc);
+    let center = |cx: &mut VisualTestContext, name: &'static str| {
+        let b = cx
+            .debug_bounds(name)
+            .unwrap_or_else(|| panic!("{name} drawn"));
+        point(
+            b.origin.x + b.size.width / 2.,
+            b.origin.y + b.size.height / 2.,
+        )
+    };
+    let open = |cx: &mut VisualTestContext| ws.read_with(cx, |w, _| w.mobile.drawer);
+    // no Back chevron any more: the sidebar control is there
+    assert!(cx.debug_bounds("phone-sidebar").is_some());
+    assert!(cx.debug_bounds("phone-back").is_none());
+    assert!(!open(cx));
+
+    // the control opens it, and the note stays open underneath
+    let at = center(cx, "phone-sidebar");
+    cx.simulate_click(at, Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(open(cx));
+    assert_eq!(ws.read_with(cx, |w, _| (w.view, w.current.clone())), here);
+    // the current note's row is drawn in the drawer, highlighted by its place
+    let cur = here.1.clone().expect("a note is open");
+    assert!(
+        cx.debug_bounds(Box::leak(format!("tr-doc-{cur}").into_boxed_str()))
+            .is_some()
+    );
+
+    // Esc shuts it
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (390., 844.));
+    assert!(!open(cx));
+    assert_eq!(ws.read_with(cx, |w, _| (w.view, w.current.clone())), here);
+
+    // the scrim shuts it: a tap right of the drawer
+    ws.update(cx, |w, cx| w.toggle_drawer(cx));
+    draw(cx, &ws, (390., 844.));
+    assert!(open(cx));
+    cx.simulate_click(point(px(380.), px(400.)), Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(!open(cx));
+    assert_eq!(ws.read_with(cx, |w, _| (w.view, w.current.clone())), here);
+
+    // the control toggles
+    ws.update(cx, |w, cx| w.toggle_drawer(cx));
+    assert!(open(cx));
+    ws.update(cx, |w, cx| w.toggle_drawer(cx));
+    assert!(!open(cx));
+
+    // picking another note opens it and shuts the drawer
+    ws.update(cx, |w, cx| w.toggle_drawer(cx));
+    draw(cx, &ws, (390., 844.));
+    let other = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| {
+                !(e.meta.folder.is_some() && e.note.is_none()) && Some(&e.id) != w.current.as_ref()
+            })
+            .map(|e| e.id.clone())
+            .expect("another note")
+    });
+    let name: &'static str = Box::leak(format!("tr-doc-{other}").into_boxed_str());
+    // let the drawer finish sliding in (the motion clock is real time)
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    draw(cx, &ws, (390., 844.));
+    let at = center(cx, name);
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert!(!open(cx));
+    assert_eq!(ws.read_with(cx, |w, _| w.current.clone()), Some(other));
+}
