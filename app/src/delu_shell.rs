@@ -378,7 +378,7 @@ impl Workspace {
             .or_else(|| self.store.shown_tops().first().map(|t| t.1.clone())).unwrap_or_default();
         let (ink, ink2, ink3) = (c(Token::Ink), c(Token::Ink2), c(Token::Ink3));
         let ghost = |id: &'static str| div().id(id).h(px(if crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Wide { 28. } else { 44. })).px(px(10.)).flex().items_center().gap(px(6.)).rounded(px(6.)).cursor_default()
-            .text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(ink2).whitespace_nowrap().hover(|s| s.bg(c(Token::Paper3)));
+            .text_size(px(if crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Wide { 12.5 } else { 14.5 })).font_weight(FontWeight::MEDIUM).text_color(ink2).whitespace_nowrap().hover(|s| s.bg(c(Token::Paper3)));
         let reader = self.reader.path.is_some() && self.reader.bridge.is_some();
         let env = crate::delu_mobile::env(cx);
         let touch = env.layout != crate::delu_mobile::Layout::Wide;
@@ -401,13 +401,13 @@ impl Workspace {
             .when(toggle_touch, |d| d.child(div().id("tb-sidebar").size(px(48.)).flex_none().flex().items_center().justify_center().rounded(px(10.)).cursor_pointer().child(glyph("sidebar", ink2).size(px(20.)))
                 .on_click(cx.listener(move |w, _, _, cx| { if medium { w.mobile.drawer = !w.mobile.drawer; cx.notify() } else { w.set_sidebar(true, cx) } }))))
             .when(!touch && !self.sidebar_open, |d| d.child(crate::design::Button::ghost("open-sidebar").no_drag().icon("sidebar").tip("Show sidebar", Some(crate::shortcuts::hint("workspace::ToggleSidebar", "\u{2318} + \u{2325} + B"))).on_click(cx.listener(|w, _, _, cx| w.set_sidebar(true, cx))).mr(px(8.))))
-            .child(div().min_w_0().flex().items_center().gap(px(8.)).overflow_hidden().whitespace_nowrap().text_size(px(UI)).line_height(px(18.))
+            .child(div().min_w_0().flex().items_center().gap(px(8.)).overflow_hidden().whitespace_nowrap().text_size(px(if touch { 14.5 } else { UI })).line_height(px(18.))
                 .children((!medium).then(|| div().text_color(ink3).child(folder)))
                 .children((!medium).then(|| glyph("dl-chev-r", ink3)))
                 .child(div().min_w_0().overflow_hidden().text_ellipsis().font_weight(FontWeight(600.)).text_color(ink).child(title)))
             .child(div().flex_1().min_w(px(8.)))
             .when(reader, |d| d
-                .child(div().id("reader-status").flex().items_center().gap(px(8.)).text_size(px(12.5)).text_color(ink3).whitespace_nowrap()
+                .child(div().id("reader-status").flex().items_center().gap(px(8.)).text_size(px(if touch { 13.5 } else { 12.5 })).text_color(ink3).whitespace_nowrap()
                     .child(glyph("glasses", ink2))
                     .child(div().flex().gap(px(4.))
                         .children(long_status.then(|| div().font_weight(FontWeight(600.)).text_color(ink2).child("Second reader")))
@@ -417,10 +417,10 @@ impl Workspace {
                     .child(canvas(move |b, _, _| record_mode.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
                     .on_click(cx.listener(|w, _, _, cx| { w.shell.cadence_open = !w.shell.cadence_open; cx.notify(); })))
                 .child(div().id("reader-check").no_drag().h(px(bh)).px(px(if touch { 14. } else { 10. })).flex().items_center().gap(px(6.)).rounded(px(6.)).border_1().border_color(c(Token::HlEdge)).bg(c(Token::Hl)).text_color(c(Token::HlInk))
-                    .text_size(px(12.5)).font_weight(FontWeight(650.)).cursor_pointer().opacity(if reading { 0.6 } else { 1. }).hover(|s| s.bg(c(Token::HlEdge)))
+                    .text_size(px(if touch { 14.5 } else { 12.5 })).font_weight(FontWeight(650.)).cursor_pointer().opacity(if reading { 0.6 } else { 1. }).hover(|s| s.bg(c(Token::HlEdge)))
                     .on_click(cx.listener(|w, _, _, cx| w.reader_check_me(cx)))
                     .child("Check me")
-                    .children((!touch || env.input.hardware_keyboard()).then(|| kbd(c(Token::HlInk)).child(crate::shortcuts::keys("\u{2318}\u{21b5}").to_string())))))
+                    .children((!touch || env.layout == crate::delu_mobile::Layout::Expanded || env.input.hardware_keyboard()).then(|| kbd(c(Token::HlInk)).child(crate::shortcuts::keys("\u{2318}\u{21b5}").to_string())))))
             .when(self.current.is_some(), |d| d.child(
                 crate::ui::header_icon("doc-more", "dots").size(px(if touch { 44. } else { 28. })).relative().has_popup().selected(self.doc_menu)
                     .child(canvas(move |b, _, _| record_more.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
