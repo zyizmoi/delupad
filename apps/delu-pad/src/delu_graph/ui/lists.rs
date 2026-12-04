@@ -211,10 +211,10 @@ impl Workspace {
         }
         self.gx.pairs.clear();
         let scope = self.gx_scope();
-        let list = self.graph.read(cx).tensions(scope.as_deref());
+        let list = self.gx_tensions_of(scope.as_deref(), cx);
         #[allow(clippy::type_complexity, reason = "a local grouping tuple, used once")]
         let mut groups: Vec<(String, Vec<String>, Option<String>, Vec<Tension>)> = Vec::new();
-        for t in list {
+        for t in list.iter().cloned() {
             let title = |e: &delu_graph::Endpoint| match e {
                 delu_graph::Endpoint::Note { title, .. } => title.clone(),
                 _ => String::new(),
@@ -705,7 +705,9 @@ impl Workspace {
     /// The strip of Tensions, Proposed and the Table (28 px, mono).
     pub(crate) fn gx_list_strip(&self, scene: Option<&Scene>, cx: &mut Context<Self>) -> Div {
         let st = self.graph.read(cx).status();
-        let tens = self.graph.read(cx).tensions(self.gx_scope().as_deref());
+        let scope = self.gx_scope();
+        let tens = self.gx_tensions_of(scope.as_deref(), cx);
+        let all = self.gx_tensions_of(None, cx).len();
         let pairs = {
             let mut s: Vec<_> = tens.iter().map(|t| t.areas).collect();
             s.dedup();
@@ -714,7 +716,7 @@ impl Workspace {
         let usd = |m: u64| format!("\u{24}{:.2}", m as f64 / 1e6);
         let parts: Vec<String> = match self.gx.mode {
             Mode::Tensions => vec![
-                format!("{} tensions in {} pairs of areas", tens.len(), pairs),
+                tension_line(tens.len(), pairs, all),
                 "from Delu\u{2019}s contradiction notes".into(),
                 "area names and \u{201c}on:\u{201d} words are taken from your notes".into(),
             ],
@@ -1004,5 +1006,32 @@ impl Workspace {
             .overflow_y_scroll()
             .child(table)
             .into_any_element()
+    }
+}
+
+/// The strip's count of tensions: "7 tensions in 3 pairs of areas", and when the list is cut to one note, how many
+/// the library has, so the page never seems to disagree with the chip in the top bar.
+fn tension_line(shown: usize, pairs: usize, all: usize) -> String {
+    let noun = if shown == 1 { "tension" } else { "tensions" };
+    let of = if shown == all {
+        String::new()
+    } else {
+        format!(" (of {all} in all notes)")
+    };
+    format!("{shown} {noun}{of} in {pairs} pairs of areas")
+}
+
+#[cfg(test)]
+mod tension_line_tests {
+    use super::tension_line;
+
+    /// QA 31: the Tensions page said 1 while the Table header said 7.
+    #[test]
+    fn a_page_cut_to_one_note_says_how_many_the_library_has() {
+        assert_eq!(tension_line(7, 3, 7), "7 tensions in 3 pairs of areas");
+        assert_eq!(
+            tension_line(1, 1, 7),
+            "1 tension (of 7 in all notes) in 1 pairs of areas"
+        );
     }
 }
