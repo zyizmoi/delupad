@@ -481,6 +481,12 @@ impl Bridge {
         Some((n.title.clone(), self.created_short(n.path.as_str())))
     }
 
+    /// The text of a note by its library path (the mirror's copy).
+    pub(crate) fn note_text(&self, path: &str) -> Option<String> {
+        let vp = Self::path(path).ok()?;
+        self.ws.text(&vp).map(str::to_owned)
+    }
+
     /// A note's date ("14 Mar", from the frontmatter `created`), from its library path. The one source of a
     /// note's date: the margin cards and the Tensions and Proposed wells all ask here.
     pub(crate) fn created_short(&self, path: &str) -> Option<String> {
