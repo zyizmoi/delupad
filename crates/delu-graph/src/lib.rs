@@ -56,6 +56,7 @@ mod layout;
 mod leiden;
 mod model;
 mod petgraph_engine;
+mod places;
 mod question;
 #[cfg(feature = "relate")]
 mod relate_engine;
@@ -88,7 +89,7 @@ pub use ids::{AreaId, EdgeId, MAX_REASON_CHARS, NodeId, NoteKey, Reason, Weight}
 pub use label::{c_tf_idf, hub_note, hub_of, shared_keywords, term_counts, words_grounded_in};
 pub use layout::{
     Layout, LayoutConfig, LayoutInput, LayoutPlan, Point, Power, Progress as LayoutProgress,
-    compass_layout, decode_positions, encode_positions, plan_layout,
+    compass_layout, decode_positions, encode_positions, pack_areas, plan_layout,
 };
 pub use leiden::{LeidenConfig, Partition, WeightedGraph, leiden};
 pub use model::{
@@ -96,6 +97,7 @@ pub use model::{
     SourceKind, SourceRef, Status,
 };
 pub use petgraph_engine::{EngineParts, PetGraphEngine};
+pub use places::{PLACES_PATH, PlaceNote, Places};
 pub use question::{QuestionConfig, add_same_question_edges, question_pair};
 #[cfg(feature = "relate")]
 pub use relate_engine::{MAX_CYPHER_HOPS, RelateEngine, check_hops};

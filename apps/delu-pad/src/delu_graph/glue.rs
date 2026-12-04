@@ -45,6 +45,7 @@ impl Workspace {
             g.set_spend(spend, cx);
             g.open_library(root, cx);
         });
+        self.reader_open_library(cx);
     }
 
     fn graph_event(&mut self, ev: &GraphEvent, cx: &mut Context<Self>) {
@@ -108,6 +109,11 @@ impl Workspace {
         if let Some(p) = self.reader.path.clone() {
             self.graph.update(cx, |g, cx| g.note_saved(p, cx));
         }
+    }
+
+    /// A rename or a move of notes landed: the graph checks which notes there are.
+    pub(crate) fn graph_paths_changed(&mut self, cx: &mut Context<Self>) {
+        self.graph.update(cx, |g, cx| g.paths_changed(cx));
     }
 
     /// The watcher saw these notes change (paths relative to the library).
