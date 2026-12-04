@@ -11,6 +11,15 @@ categories = ["text-editors"]
 
 # `devtools`: the FDL_SCRIPT driver for tools/harness (`cargo build --release
 # --features devtools`). Off in release builds: shipped apps cannot be scripted.
+# The Android build: GameActivity loads this cdylib (src/android_lib.rs includes the binary's
+# body; it is empty on every other target). scripts/android-build.sh builds it.
+[lib]
+name = "delu_pad"
+path = "src/android_lib.rs"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
 [features]
 devtools = ["embed-xiaolai"]
 # `embed-xiaolai`: the board's CJK font (14 MB) compiled in instead of fetched
@@ -91,6 +100,11 @@ web-sys = { version = "0.3", features = ["Window", "Navigator", "Location", "Doc
 js-sys = "0.3"
 wasm-bindgen-futures = "0.4"
 
+# Android (app/android, scripts/android-build.sh): the platform backend and its logger.
+[target.'cfg(target_os = "android")'.dependencies]
+gpui_android = { path = "vendor/zed/crates/gpui_android" }
+android_logger = "0.14"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics = "0.24"
 core-foundation = "=0.10.0"
@@ -134,6 +148,16 @@ codegen-units = 1
 strip = "symbols"
 debug = "line-tables-only"
 split-debuginfo = "packed"
+
+# The Android build (scripts/android-build.sh): optimized enough to scroll smoothly on an
+# emulator, no debug info, parallel codegen so it links in about a minute.
+[profile.android]
+inherits = "release"
+opt-level = 2
+lto = "off"
+codegen-units = 16
+strip = "symbols"
+debug = false
 
 # The web demo (web/build.sh): smallest code (opt-level z: 11% smaller wasm than s, see
 # DELU.md), then wasm-opt -Oz.

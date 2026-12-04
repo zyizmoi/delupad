@@ -2,7 +2,8 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 // std calls that panic in a browser (clippy.toml); natively web_time is std, so only here.
 #![cfg_attr(target_family = "wasm", deny(clippy::disallowed_methods))]
-
+// The Android build is the cdylib built from this file (build.rs strips these attributes into
+// the lib's copy, src/android_lib.rs): its entry point is `android::android_main`.
 pub(crate) const APP_ID: &str = "com.s1dashu.quietmd";
 
 mod app;
@@ -121,6 +122,9 @@ mod update;
 mod usage;
 #[cfg(target_family = "wasm")]
 mod web;
+mod bundle;
+#[cfg(target_os = "android")]
+mod android;
 
 use fdl_core::{docxml, lang, markdown, model, palette, paste, store, time, whiteboard};
 
@@ -267,7 +271,11 @@ pub(crate) fn init_app(cx: &mut App) {
 #[cfg(target_family = "wasm")]
 fn main() { web::main() }
 
-#[cfg(not(target_family = "wasm"))]
+/// Android starts in `android::android_main`; the binary target only has to link.
+#[cfg(target_os = "android")]
+fn main() {}
+
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 fn main() {
     // `--self-test`: runs the built-in release checks in launches of its own.
     if let Some(code) = selftest::command() { std::process::exit(code) }
