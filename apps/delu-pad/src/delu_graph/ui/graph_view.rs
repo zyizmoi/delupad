@@ -264,11 +264,10 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(10.))
-            .pl(if crate::delu_mobile::sidebar_at_left(self.sidebar_open) {
-                px(20.)
-            } else {
-                px(crate::theme::lights_w())
-            })
+            .pl(crate::design::chrome::bar_lead(
+                crate::delu_mobile::sidebar_at_left(self.sidebar_open),
+                20.,
+            ))
             .pr(px(14.))
             .border_b_1()
             .border_color(c(Token::Rule))

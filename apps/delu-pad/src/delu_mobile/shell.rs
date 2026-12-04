@@ -434,10 +434,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .bg(c(Token::Paper2))
-            .children((super::pane_top() > 0.).then(|| {
-                use crate::ui::TitleBarExt;
-                div().h(px(super::pane_top())).flex_none().title_bar()
-            }))
+            .child(crate::design::chrome::titlebar_row())
             .child(head)
             .child(search)
             .child(
@@ -632,7 +629,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .bg(c(Token::Paper2))
-            .pt(px(env.safe.top + super::pane_top()))
+            .pt(px(env.safe.top + crate::design::chrome::top_clear()))
             .border_r_1()
             .border_color(c(Token::Rule))
             .child(vault)
@@ -728,7 +725,9 @@ impl Workspace {
             .flex_none()
             .flex()
             .items_center()
-            .pl(px(4. + super::bar_left()))
+            .pl(px(
+                4. + crate::design::chrome::bar_clear(super::metrics::beside())
+            ))
             .pr(px(4.))
             .text_size(px(15.5))
             .text_color(ink2)
