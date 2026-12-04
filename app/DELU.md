@@ -79,7 +79,7 @@ Method for a fresh check: `zsh scripts/web-build.sh`, then for each file in `app
 ## Known gaps
 
 - Port 8787 can be taken by another dev server (wrangler), so `scripts/web-dev.sh` defaults to 8791; override with `PORT=<n>`.
-- The translated READMEs (`README.zh-CN.md`, `docs/readme/`) still read as Quiet.md and are not updated. `skills/` and `packaging/` keep Quiet's names. The README is rewritten and English-only.
+- The translated READMEs were removed: Delu Pad launches English-only. `skills/` and `packaging/` keep Quiet's names. The README is rewritten and English-only.
 - The first native build needs Xcode's Metal toolchain (about 840 MB download).
 
 ## Palette, slash menu, Bring your own key settings
