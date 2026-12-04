@@ -706,6 +706,7 @@ impl Workspace {
             path,
             draw,
             animate,
+            hold: self.mobile.drawer,
         })
     }
 

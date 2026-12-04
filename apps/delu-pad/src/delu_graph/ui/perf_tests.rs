@@ -169,6 +169,7 @@ fn rig(cx: &mut TestAppContext, notes: usize) -> (Rig, &mut gpui::VisualTestCont
             path: None,
             draw: None,
             animate: false,
+            hold: false,
         });
     });
     let host = canvas.clone();
@@ -436,6 +437,7 @@ fn a_pan_renders_no_cached_sibling(cx: &mut TestAppContext) {
             path: None,
             draw: None,
             animate: false,
+            hold: false,
         });
     });
     let side = cx.new(|_| Side);
