@@ -542,6 +542,7 @@ impl Workspace {
     pub(crate) fn reader_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((path, md)) = self.reader_note(cx) else {
             self.reader.path = None;
+            self.reader.doc = None;
             self.reader.cards.clear();
             self.reader.margin = None;
             return;
@@ -581,6 +582,7 @@ impl Workspace {
             self.reader.error = Some(e.friendly());
         }
         self.reader.path = Some(path);
+        self.reader.doc = self.current.clone();
         self.reader.selected = None;
         self.reader.hover = None;
         self.reader.replying = None;
@@ -833,7 +835,7 @@ impl Workspace {
         let Some((path, md)) = self.reader_note(cx) else {
             return;
         };
-        if self.reader.path.as_deref() != Some(path.as_str()) {
+        if !self.reader_follow_rename(&path) {
             return;
         }
         let changed = self.reader.bridge.as_mut().map(|b| b.sync_note(&path, &md));
@@ -857,6 +859,29 @@ impl Workspace {
         }
     }
 
+    /// The open note is the one the reader has, under `path` now. The file is named after the
+    /// title, so a title edit (a paragraph merged into the title, and its undo) moves the file when
+    /// it is saved, between two edits: the mirror's copy moves with it, keeping its anchors.
+    /// False when `path` is another note's.
+    fn reader_follow_rename(&mut self, path: &str) -> bool {
+        let Some(old) = self.reader.path.clone() else {
+            return false;
+        };
+        if old == path {
+            return true;
+        }
+        if self.reader.doc.is_none() || self.reader.doc != self.current {
+            return false;
+        }
+        if let Some(b) = self.reader.bridge.as_mut()
+            && b.rename(&old, path).is_ok()
+        {
+            self.reader.path = Some(path.to_owned());
+            return true;
+        }
+        false
+    }
+
     fn reader_caret_text(&self, cx: &gpui::App) -> Option<String> {
         let ed = self.editor.as_ref()?.read(cx);
         let id = ed.core.sel.head.block;
@@ -869,14 +894,24 @@ impl Workspace {
         out
     }
 
+    /// Esc while a Check me run is out: stops it, as the button does. False when none is running.
+    pub(crate) fn reader_stop_run(&mut self) -> bool {
+        match self.reader.cancel.take() {
+            Some(stop) => {
+                let _ = stop.send(());
+                true
+            }
+            None => false,
+        }
+    }
+
     /// ⌘↵ and the Check me button.
     pub(crate) fn reader_check_me(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.reader.path.clone() else {
+        if self.reader.path.is_none() {
             return;
-        };
+        }
         // A run is out: the button again stops it (long work is cancellable, Article 4).
-        if let Some(stop) = self.reader.cancel.take() {
-            let _ = stop.send(());
+        if self.reader_stop_run() {
             return;
         }
         // the press is answered on this frame: the pear button and Delu hop (design/motion.md, "Check me")
@@ -888,11 +923,10 @@ impl Workspace {
             return;
         }
         // Make sure the mirror holds what is on screen right now.
-        if let Some((_, md)) = self.reader_note(cx)
-            && let Some(b) = &mut self.reader.bridge
-        {
-            let _ = b.sync_note(&path, &md);
-        }
+        self.reader_sync_now(cx);
+        let Some(path) = self.reader.path.clone() else {
+            return;
+        };
         self.reader_sync_client(cx);
         if let Some(why) = self.reader.refusal.clone() {
             self.reader.error = Some(why);
@@ -1752,10 +1786,8 @@ impl Workspace {
 
     /// Makes the mirror hold what is on screen now.
     fn reader_sync_now(&mut self, cx: &gpui::App) {
-        let Some(path) = self.reader.path.clone() else {
-            return;
-        };
-        if let Some((_, md)) = self.reader_note(cx)
+        if let Some((path, md)) = self.reader_note(cx)
+            && self.reader_follow_rename(&path)
             && let Some(b) = &mut self.reader.bridge
         {
             let _ = b.sync_note(&path, &md);
