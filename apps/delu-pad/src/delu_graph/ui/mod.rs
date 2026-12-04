@@ -55,7 +55,8 @@ impl HoverFade {
             return if self.on.is_some() { 1. } else { 0. };
         };
         let e = crate::design::motion::ease_out(
-            at.elapsed().as_secs_f32() / crate::design::motion::MICRO.as_secs_f32(),
+            crate::design::motion::since(at).as_secs_f32()
+                / crate::design::motion::MICRO.as_secs_f32(),
         );
         let to = if self.on.is_some() { 1. } else { 0. };
         self.from + (to - self.from) * e
@@ -64,7 +65,7 @@ impl HoverFade {
     /// Mid-fade: another frame is due.
     pub(crate) fn moving(&self) -> bool {
         self.at
-            .is_some_and(|at| at.elapsed() < crate::design::motion::MICRO)
+            .is_some_and(|at| crate::design::motion::since(at) < crate::design::motion::MICRO)
     }
 
     /// The note the fade is about, while there is a fade to show.
@@ -141,6 +142,8 @@ pub(crate) struct GraphUi {
     /// A path is being drawn: the canvas asks for frames until it is whole.
     pub(crate) revealing: std::cell::Cell<bool>,
     pub(crate) toast: Option<UndoToast>,
+    /// The relation just confirmed and when: its line is drawn in over `--dur-medium`.
+    pub(crate) drawn: Option<(delu_graph::EdgeId, web_time::Instant)>,
     pub(crate) local_opened: u8,
     pub(crate) find: String,
     // canvas plumbing
@@ -159,6 +162,8 @@ pub(crate) struct GraphUi {
     pub(crate) touched: bool,
     /// A note was picked on the canvas: a phone shows its sheet only then.
     pub(crate) picked: bool,
+    /// The phone's filter sheet is open (design/ideas/phone-graph-filters.png).
+    pub(crate) filters: bool,
 }
 
 impl Default for GraphUi {
@@ -182,6 +187,7 @@ impl Default for GraphUi {
             hover: HoverFade::default(),
             revealing: std::cell::Cell::new(false),
             toast: None,
+            drawn: None,
             local_opened: 0,
             find: String::new(),
             scene: None,
@@ -196,6 +202,7 @@ impl Default for GraphUi {
             dirty: false,
             touched: false,
             picked: false,
+            filters: false,
         }
     }
 }

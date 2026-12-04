@@ -251,7 +251,7 @@ impl<L: LlmClient> ReaderSession<L> {
         if tier == delu_ai::ModelTier::Decision {
             tier = delu_ai::ModelTier::Light;
         }
-        match self.model.provider.tier_model(tier) {
+        match self.model.provider.tier_model_for(tier, &self.model.model) {
             Some(m) => (
                 ModelRef {
                     provider: self.model.provider.clone(),
@@ -272,7 +272,7 @@ impl<L: LlmClient> ReaderSession<L> {
         }
         self.model
             .provider
-            .tier_model(tier)
+            .tier_model_for(tier, &self.model.model)
             .map_or(delu_ai::Severity::Minor, |m| m.min_severity_auto)
     }
 
