@@ -14,6 +14,15 @@ fn main() {
     let xiaolai = std::env::var_os("CARGO_FEATURE_EMBED_XIAOLAI").is_some() && !web;
     let skip: Vec<&str> = SKIP.iter().copied().chain((!linux).then_some("fonts/emoji/")).chain((!xiaolai).then_some("fonts/excalidraw/Xiaolai-Regular.ttf.zlib")).collect();
     embed("assets", "assets.rs", &skip);
+    // The Android cdylib (src/android_lib.rs) is main.rs minus its crate attributes.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        let main = std::fs::read_to_string("src/main.rs").expect("src/main.rs");
+        let body: String = main.lines().filter(|l| !l.starts_with("#![")).map(|l| format!("{l}\n")).collect();
+        // Written beside the sources (git-ignored): `mod x;` paths resolve from the including file.
+        let out = Path::new("src/main_android.rs");
+        std::fs::write(out, body).expect("main_android.rs");
+        println!("cargo:rerun-if-changed=src/main.rs");
+    }
     // rc.exe comes with the MSVC toolchain; the windows-gnu target is only type-checked (CI's quick job), never shipped.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") { windows_resources(); }
 }
