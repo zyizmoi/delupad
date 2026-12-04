@@ -21,8 +21,7 @@ pub enum FieldSize {
 }
 
 /// A one-line field: `input` hairline with shadow-xs, `rounded-md`, px-2.5 (white in the light look,
-/// `input/30` in the dark). With the keyboard in it (`focused`), a `ring` edge and a 3pt `ring/50`
-/// halo; `invalid`, a `destructive` edge and halo; disabled, the whole box at 50%. A select
+/// `input/30` in the dark). With the keyboard in it (`focused`), a `--focus` edge and a 2 px solid `--focus` ring; `invalid`, a `destructive` edge and halo; disabled, the whole box at 50%. A select
 /// (`SelectTrigger`, `Field::select`: pl-2.5 pr-2, gap-1.5) adds a 16pt `muted-foreground` chevron and,
 /// in the dark, the pointer's fill (`input/50`); open, it looks as it does shut (the list takes the
 /// keyboard, so the trigger has no ring).
@@ -78,7 +77,7 @@ fn edge(d: Stateful<Div>, focused: bool, bad: bool) -> Stateful<Div> {
         let halo = super::alpha(color::destructive(), if dark { 0.4 } else { 0.2 });
         let d = d.border_color(if dark { super::alpha(color::destructive(), 0.5) } else { color::destructive() });
         d.shadow(vec![shadow::ring(halo, 3.)])
-    } else if focused { d.border_color(color::ring()).shadow(vec![shadow::ring(color::focus_ring(), 3.)]) } else { d.border_color(color::input()).shadow(shadow::xs()) }
+    } else if focused { d.border_color(color::ring()).shadow(vec![shadow::ring(color::focus_ring(), super::focus::RING_W)]) } else { d.border_color(color::input()).shadow(shadow::xs()) }
 }
 
 /// A box that holds more than a line (`Textarea`: `rounded-md`, px-2.5 py-2, at least 64 tall).

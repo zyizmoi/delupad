@@ -26,7 +26,7 @@ pub const MIN: f32 = 24.;
 /// How long the thumb stays after the pointer leaves or the scrolling stops (Radix `scrollHideDelay`).
 pub const HIDE: Duration = Duration::from_millis(600);
 /// Fade in and out.
-pub const FADE: Duration = Duration::from_millis(150);
+pub const FADE: Duration = super::motion::SHORT;
 
 /// How far the thumb keeps from the box's top and bottom inside a surface rounded `r`: the whole
 /// corner, then the same `PAD` it keeps from the side, so it runs only along the straight part of the

@@ -22,6 +22,7 @@ pub mod dialog;
 pub mod field;
 pub mod focus;
 pub mod menu;
+pub mod motion;
 pub mod scroll;
 pub mod toast;
 pub mod toolbar;
@@ -143,14 +144,14 @@ pub mod color {
     pub fn primary_hover() -> Hsla { alpha(primary(), 0.8) }
     /// The secondary button under the pointer: `secondary` mixed 5% toward `foreground`.
     pub fn secondary_hover() -> Hsla { let mut h = secondary(); h.l = h.l * 0.95 + foreground().l * 0.05; h }
-    /// `ring/50`: the focus halo round a field with the keyboard in it.
-    pub fn focus_ring() -> Hsla { alpha(ring(), 0.5) }
+    /// `--focus`: the ring round a control with the keyboard on it (2 px, solid, no fade).
+    pub fn focus_ring() -> Hsla { ring() }
     /// An off switch's track: `input`, `input/80` in the dark.
     pub fn switch_off() -> Hsla { input() }
     /// A disabled control's text.
     pub fn disabled() -> Hsla { alpha(muted_foreground(), 0.5) }
-    /// shadcn's overlay under a dialog: `black/10`.
-    pub fn overlay() -> Hsla { crate::theme::rgbaf(0, 0, 0, 0.1) }
+    /// `--scrim` under a dialog (ink at 28%, 50% in the dark).
+    pub fn overlay() -> Hsla { crate::delu_palette::scrim_color() }
 }
 
 /// The option colours of 单选 / 多选 (shadcn has none; ours): Tailwind's 200 fill under its 800
@@ -195,8 +196,19 @@ pub mod menu_w {
     pub const LG: f32 = 288.;
 }
 
-/// Corner radii past the `R` steps.
+/// Corner radii: the mockups' scale (`--r-xs` to `--r-lg`, the phone sheet's 22, and the pill). Every
+/// library corner is one of these steps (the old `R` ladder of 8 / 10 / 12 / 16 / 20 is gone).
 pub mod radius {
+    /// Key caps, anchors, checkboxes.
+    pub const XS: f32 = 4.;
+    /// Buttons, fields, rows, glyph tiles.
+    pub const SM: f32 = 6.;
+    /// Callouts, menus, the open note.
+    pub const MD: f32 = 10.;
+    /// The palette, dialogs, cards, toasts.
+    pub const LG: f32 = 14.;
+    /// The phone sheet's top corners.
+    pub const XL: f32 = 22.;
     /// Badges and switches (`rounded-4xl` / `rounded-full`).
     pub const PILL: f32 = 999.;
 }
@@ -296,25 +308,25 @@ pub struct Geo {
 /// component up a step, as Maia does (`R - 2.` → `R + 2.`), keeping inner = outer − padding; raising
 /// `R` only scales every corner alike.
 // Experiment 2026-11-23 (maintainer): R 12 with continuous corners (GPUI patch 0047); 14 tried first.
-pub const R: f32 = 12.;
+pub const R: f32 = radius::MD;
 
 /// Vega's sizes (style-vega.css, measured on ui.shadcn.com/create): 36pt controls at `rounded-md`,
 /// px-2.5; menus `rounded-md` p-1 over `rounded-sm` rows of px-2 py-1.5; popovers p-4 gap-4; dialogs
 /// `rounded-xl` p-6 gap-6; tables h-10 heads over p-2 cells; cards `rounded-xl`.
 pub const G: Geo = Geo {
     text: text::SM, text_xs: text::XS,
-    button_h: 36., button_r: R - 2., button_px: 10., button_sm_h: 32.,
-    field_h: 36., field_r: R - 2., field_sm_h: 32., field_sm_r: R - 2., field_px: 10.,
-    area_r: R - 2., area_pad: 10.,
-    menu_r: R - 2., menu_pad: 4., menu_row_h: 32., menu_row_r: R - 4., menu_row_px: 8., menu_gap: 8., rule_inset: 12., sidebar_gap: 1.,
+    button_h: 28., button_r: radius::SM, button_px: 10., button_sm_h: 28.,
+    field_h: 34., field_r: radius::SM, field_sm_h: 28., field_sm_r: radius::SM, field_px: 10.,
+    area_r: radius::SM, area_pad: 10.,
+    menu_r: radius::MD, menu_pad: 4., menu_row_h: 32., menu_row_r: radius::SM, menu_row_px: 8., menu_gap: 8., rule_inset: 12., sidebar_gap: 1.,
     popover_pad: 16., popover_gap: 16., panel_gap: 8., label_gap: 8., section_gap: 32.,
-    dialog_r: R + 4., dialog_pad: 24., dialog_gap: 24.,
+    dialog_r: radius::LG, dialog_pad: 24., dialog_gap: 24.,
     badge_h: 20., badge_r: radius::PILL, badge_px: 8.,
-    checkbox: 16., checkbox_r: 4., switch_w: 32., switch_h: 18.4, thumb: 16.,
-    tool_h: 28., tool_r: R - 2.,
-    seg_h: 36., seg_pad: 3., seg_r: R,
-    table_head: 40., row_short: 36., row_medium: 44., cell_px: 8., frame_r: R + 4., card_r: R + 4., item_h: 48., item_px: 16., item_py: 14.,
-    toast_r: R + 8., toast_px: 16., toast_py: 16., tip_r: R - 2., tip_px: 12., tip_py: 6.,
+    checkbox: 16., checkbox_r: radius::XS, switch_w: 30., switch_h: 18., thumb: 14.,
+    tool_h: 28., tool_r: radius::SM,
+    seg_h: 36., seg_pad: 3., seg_r: radius::MD,
+    table_head: 40., row_short: 36., row_medium: 44., cell_px: 8., frame_r: radius::LG, card_r: radius::LG, item_h: 48., item_px: 16., item_py: 14.,
+    toast_r: radius::LG, toast_px: 16., toast_py: 16., tip_r: radius::SM, tip_px: 12., tip_py: 6.,
     add_row_h: 36., footer_h: 40., group_h: 36.,
 };
 
@@ -327,67 +339,50 @@ pub const PAGE_INSET: f32 = (crate::app::HEADER_H - crate::app::HEADER_ACTIONS_H
 /// The geometry (a function, so a later density or step-up can choose).
 pub fn geo() -> &'static Geo { &G }
 
-/// Shadows (Tailwind's, and affectUI's for floating things), each heavier in the dark look so it
-/// still reads. One ladder of elevation (docs/design/DESIGN_SYSTEM.md, 阴影层级): 0 flat (`plane`'s
-/// edge only), 1 resting (`xs`, `sm`, `rest`, `frame`, `sheet`), 2 lifted for a moment (`toast`),
-/// 3 floating (`popover`), 4 modal (`dialog`); `sticky` apart.
+/// Shadows: the notes' two levels and nothing else (design-notes section 4). `note` is the whisper under the open
+/// note, a segment that is on and a card at rest (`--shadow-note`); `pop` is the one soft shadow of every transient
+/// layer (`--shadow-pop`: the palette, menus, popovers, dialogs, a sheet, a toast, a dragged block). A floating
+/// surface also gets its 1 px `--rule-2` edge (`popover`, `frame`), as the mockups' `border`. The one
+/// exception is `sticky`, a frozen column's edge, which is function and not elevation.
 pub mod shadow {
     use super::*;
 
-    fn drop(a: f32, y: f32, blur: f32, spread: f32) -> BoxShadow {
-        let a = if dark() { (a * 3.).min(0.6) } else { a };
-        BoxShadow { color: rgbaf(0, 0, 0, a), offset: point(px(0.), px(y)), blur_radius: px(blur), spread_radius: px(spread), inset: false }
-    }
     fn s(c: Hsla, y: f32, blur: f32, spread: f32) -> BoxShadow { BoxShadow { color: c, offset: point(px(0.), px(y)), blur_radius: px(blur), spread_radius: px(spread), inset: false } }
-    /// affectUI's edge: a ring of `c`, `w` wide, drawn by the shadow.
+    fn ink(l: f32, c: f32, h: f32, a: f32) -> Hsla { let mut x = delu::Oklch::pct(l, c, h).to_hsla(); x.a = a; x }
+    /// A ring of `c`, `w` wide, drawn by the shadow.
     pub fn ring(c: Hsla, w: f32) -> BoxShadow { s(c, 0., 0., w) }
-    /// shadow-xs: fields and outline buttons. None in the dark look, where those are translucent
-    /// (`input/30`) and GPUI would paint the shadow through them.
-    pub fn xs() -> Vec<BoxShadow> { if dark() { vec![] } else { rest() } }
-    /// Level 1 on an opaque face, so kept in the dark look: shadow-xs (file cards, the inline
-    /// button at rest, the app's icon).
-    pub fn rest() -> Vec<BoxShadow> { vec![drop(0.05, 1., 2., 0.)] }
-    /// Level 1, a loose sheet on a page (a folder page's document cards, a table's full pane): the
-    /// faintest lift, cast from a box inset as the folder card's shadow is; the sheet draws its own
-    /// squircle hairline, so no ring.
-    pub fn sheet() -> Vec<BoxShadow> { vec![drop(0.035, 8., 22., -2.)] }
-    /// Level 0: the note plane's left edge over the sidebar, a faint shade cast leftward so the two
-    /// read as layers (the plane meets the window's other edges, where nothing shows).
-    pub fn plane() -> Vec<BoxShadow> {
-        let mut v = vec![drop(0.012, 0., 1., 0.), drop(0.014, 0., 6., 0.)];
-        v[1].offset.x = px(-1.);
-        v
+    /// The 1 px edge of a floating surface (`border: 1px solid var(--rule-2)`).
+    fn edge() -> BoxShadow { ring(delu::color(Token::Rule2), 1.) }
+    /// `--shadow-note`: `0 1px 2px` on ink at 7% (40% on black in the dark).
+    pub fn note() -> Vec<BoxShadow> {
+        vec![if dark() { s(ink(5., 0.01, 80., 0.4), 1., 2., 0.) } else { s(ink(21., 0.02, 70., 0.07), 1., 2., 0.) }]
     }
-    /// shadow-sm: the picked segment of a segmented control.
-    pub fn sm() -> Vec<BoxShadow> { if dark() { vec![] } else { vec![drop(0.1, 1., 3., 0.), drop(0.1, 1., 2., -1.)] } }
-    /// A card's edge (a table in a page): a 10% hairline 0.5pt wide (Vega's card ring,
-    /// `ring-foreground/10`, drawn like affectUI's) and a 1–2pt drop. GPUI paints the shadow under the
-    /// card, so the card needs its own opaque ground.
-    pub fn frame() -> Vec<BoxShadow> {
-        if dark() { return vec![ring(rgbaf(255, 255, 255, 0.12), 0.5), s(rgbaf(0, 0, 0, 0.4), 1., 2., 0.)]; }
-        vec![ring(rgbaf(0, 0, 0, 0.10), 0.5), s(rgbaf(0, 0, 0, 0.1), 1., 1., -1.), s(rgbaf(0, 0, 0, 0.05), 1., 2., 0.)]
+    /// `--shadow-pop`: `0 16px 40px -16px` on ink at 34% (70% in the dark). No edge: for a surface that draws its own border.
+    pub fn pop() -> Vec<BoxShadow> {
+        vec![if dark() { s(ink(5., 0.01, 80., 0.7), 16., 40., -16.) } else { s(ink(21., 0.02, 70., 0.34), 16., 40., -16.) }]
     }
-    /// Level 2, lifted for a moment (a toast, a card or row being dragged, the inline button under
-    /// the pointer): the popover's ring over a drop about half as deep and wide.
-    pub fn toast() -> Vec<BoxShadow> {
-        if dark() { return vec![ring(rgbaf(255, 255, 255, 0.14), 0.5), s(rgbaf(0, 0, 0, 0.42), 4., 12., -2.), s(rgbaf(0, 0, 0, 0.25), 1., 3., 0.)]; }
-        vec![ring(rgbaf(0, 0, 0, 0.08), 0.5), s(rgbaf(0, 0, 0, 0.10), 4., 12., -2.), s(rgbaf(0, 0, 0, 0.06), 1., 3., 0.)]
-    }
-    /// Level 3, affectUI's `--aui-shadow-popover` (menus, popovers, floating panels): a 0.5pt ring and a soft drop
-    /// read as one crisp edge, where Nova's `ring-foreground/10` border over shadow-md read as two.
-    pub fn popover() -> Vec<BoxShadow> {
-        if dark() { return vec![ring(rgbaf(255, 255, 255, 0.14), 0.5), s(rgbaf(0, 0, 0, 0.6), 12., 32., -8.)]; }
-        vec![ring(rgbaf(0, 0, 0, 0.08), 0.5), s(rgbaf(0, 0, 0, 0.14), 8., 24., -6.), s(rgbaf(0, 0, 0, 0.06), 2., 6., -2.)]
-    }
-    /// A frozen column's edge over the columns scrolled under it (飞书's): shadow-sm turned to the
-    /// right (`0 1px 3px / 0 1px 2px -1px`, black 10%), on an element at that edge.
+    /// Fields and outline buttons have no shadow in the mockups.
+    pub fn xs() -> Vec<BoxShadow> { vec![] }
+    /// A surface at rest on its own face (file cards, the inline button, the app's icon): the note shadow.
+    pub fn rest() -> Vec<BoxShadow> { note() }
+    /// A loose sheet on a page (a folder page's document cards): the note shadow.
+    pub fn sheet() -> Vec<BoxShadow> { note() }
+    /// The note plane's left edge over the sidebar: nothing casts a shadow there.
+    pub fn plane() -> Vec<BoxShadow> { vec![] }
+    /// The picked segment of a segmented control (`.seg .is-on`): the note shadow.
+    pub fn sm() -> Vec<BoxShadow> { note() }
+    /// A card on a page and a table in one: the 1 px edge and the note shadow.
+    pub fn frame() -> Vec<BoxShadow> { let mut v = vec![edge()]; v.extend(note()); v }
+    /// Lifted for a moment (a toast, a card or row being dragged, the inline button under the pointer): the pop recipe.
+    pub fn toast() -> Vec<BoxShadow> { popover() }
+    /// Menus, popovers and floating panels: the 1 px edge and the pop shadow.
+    pub fn popover() -> Vec<BoxShadow> { let mut v = vec![edge()]; v.extend(pop()); v }
+    /// A frozen column's edge over the columns scrolled under it (飞书's): a hairline cast to the right, on an element at that edge.
     pub fn sticky() -> Vec<BoxShadow> {
-        let side = |a: f32, x: f32, blur: f32, spread: f32| { let mut d = drop(a, 0., blur, spread); d.offset.x = px(x); d };
-        vec![side(0.1, 1., 3., 0.), side(0.1, 1., 2., -1.)]
+        let a = if dark() { 0.3 } else { 0.1 };
+        let side = |x: f32, blur: f32, spread: f32| { let mut d = s(rgbaf(0, 0, 0, a), 0., blur, spread); d.offset.x = px(x); d };
+        vec![side(1., 3., 0.), side(1., 2., -1.)]
     }
-    /// Level 4, a dialog: the popover's edge over a deeper drop (it sits over a dimmed window).
-    pub fn dialog() -> Vec<BoxShadow> {
-        if dark() { return vec![ring(rgbaf(255, 255, 255, 0.14), 0.5), s(rgbaf(0, 0, 0, 0.6), 24., 48., -12.)]; }
-        vec![ring(rgbaf(0, 0, 0, 0.08), 0.5), s(rgbaf(0, 0, 0, 0.18), 24., 48., -12.), s(rgbaf(0, 0, 0, 0.06), 4., 12., -4.)]
-    }
+    /// A dialog: the popover's edge and the same pop shadow.
+    pub fn dialog() -> Vec<BoxShadow> { popover() }
 }

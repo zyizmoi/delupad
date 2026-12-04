@@ -44,19 +44,22 @@ impl Workspace {
     /// the editor centres the text and the margin as one composition (the margin's width is
     /// reserved in the editor). Narrow window: hidden until the status is clicked, then a panel
     /// over the right edge.
-    pub(crate) fn render_margin(&self, window: &Window) -> Option<gpui::AnyElement> {
+    pub(crate) fn render_margin(&self, _window: &Window, layout: crate::delu_mobile::Layout) -> Option<gpui::AnyElement> {
         use gpui::{IntoElement, ParentElement, Styled, div, px};
         use crate::delu_theme::{self as delu, Token};
         self.reader.reserve.set(0.);
+        self.reader.beside.set(false);
         let m = self.reader.margin.clone()?;
         self.reader.path.as_ref()?;
-        let w = f32::from(window.viewport_size().width) - if self.sidebar_open { self.sidebar_w(window) } else { 0. };
         // focus mode with nothing pinned: no margin at all
         if self.reader.quiet && self.reader.cards.is_empty() { return None }
         use super::state::{MarginMode, margin_mode};
-        match margin_mode(w, self.reader.margin_open) {
+        match margin_mode(layout, self.sidebar_open, self.reader.margin_open) {
             MarginMode::Beside => {
-                self.reader.reserve.set(if self.reader.quiet { super::state::QUIET_GAP + super::state::QUIET_W } else { super::state::RESERVE });
+                // focus mode reserves nothing: the text column stays centred (design/mockup.html `.is-focus`) and the
+                // 28 px gap and 40 px glyph gutter hang into the free space beside it
+                self.reader.reserve.set(if self.reader.quiet { 0. } else { super::state::RESERVE });
+                self.reader.beside.set(true);
                 return Some(div().absolute().inset_0().child(m).into_any_element());
             }
             MarginMode::Hidden => return None,
@@ -86,7 +89,7 @@ impl Workspace {
             (Some(i), false) => (i + n - 1) % n,
         };
         let (id, block) = ids[next].clone();
-        if self.reader.margin_open || self.reader.reserve.get() == 0. { self.reader.margin_open = true; }
+        if self.reader.margin_open || !self.reader.beside.get() { self.reader.margin_open = true; }
         self.reader_select(Some(id), window, cx);
         if let (Some(b), Some(ed)) = (block, self.editor.clone()) {
             ed.update(cx, |e, cx| e.scroll_to_block(crate::model::BlockId(b), cx));
@@ -136,12 +139,12 @@ impl Workspace {
     }
 
     /// The top bar's part: "Second reader \u{b7} status" and the Check me button.
-    pub(crate) fn reader_top_bar(&self, pane_w: f32, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+    pub(crate) fn reader_top_bar(&self, _pane_w: f32, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         use gpui::prelude::FluentBuilder;
         use gpui::{InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px};
         use crate::delu_theme::{self as delu, Token};
         if self.reader.path.is_none() || self.reader.bridge.is_none() { return vec![] }
-        let wide = pane_w >= super::state::WIDE;
+        let wide = super::state::margin_mode(crate::delu_mobile::env(cx).layout, self.sidebar_open, false) == super::state::MarginMode::Beside;
         let status = format!("\u{b7} {}", self.reader.status_text());
         let reading = self.reader.status == Status::Reading;
         let ink3 = delu::color(Token::Ink3);
