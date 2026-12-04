@@ -218,6 +218,23 @@ impl Bridge {
         Self::path(path).ok().and_then(|vp| drive(self.ws.annotations(&vp))).and_then(Result::ok).unwrap_or_default()
     }
 
+    /// The contradiction annotations of the notes that have any, with the note ids they name, for the
+    /// graph's tensions. Only notes with an id (annotated ones) are read.
+    pub(crate) fn contradictions(&self) -> (Vec<Annotation>, std::collections::HashMap<String, delu_graph::NoteKey>) {
+        let mut keys = std::collections::HashMap::new();
+        let mut out = Vec::new();
+        for n in self.ws.notes() {
+            let Some(id) = &n.id else { continue };
+            if let Ok(k) = delu_graph::NoteKey::new(n.path.as_str()) {
+                keys.insert(id.as_str().to_owned(), k);
+            }
+            if let Some(Ok(list)) = drive(self.ws.annotations(&n.path)) {
+                out.extend(list.into_iter().filter(|a| a.kind == delu_annot::Kind::Contradiction));
+            }
+        }
+        (out, keys)
+    }
+
     /// The title of a note and its date ("14 Mar", from the frontmatter `created`), from its id.
     pub(crate) fn note_title(&self, id: &delu_annot::NoteId) -> Option<(String, Option<String>)> {
         let n = self.ws.note_by_id(id)?;

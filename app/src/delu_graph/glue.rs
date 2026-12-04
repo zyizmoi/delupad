@@ -50,6 +50,13 @@ impl Workspace {
         }
     }
 
+    /// The reader's contradiction annotations go to the graph, for tensions.
+    pub(crate) fn graph_push_annotations(&mut self, cx: &mut Context<Self>) {
+        let Some(b) = self.reader.bridge.as_ref() else { return };
+        let (anns, keys) = b.contradictions();
+        self.graph.update(cx, |g, cx| g.set_annotations(anns, keys, cx));
+    }
+
     /// The reader's provider changed (or was built): relation checks use the same one.
     pub(crate) fn graph_push_llm(&mut self, handle: LlmHandle, cx: &mut Context<Self>) {
         let spend = self.reader.spend.clone();
