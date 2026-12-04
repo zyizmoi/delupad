@@ -97,7 +97,7 @@ impl Workspace {
                     .into_any_element(),
                     row(
                         "Unfiled",
-                        Some(format!("{n} voice notes not in any note yet").into()),
+                        Some(format!("{} not in any note yet", crate::plural::counted(n, "voice note")).into()),
                         button("voice-open-unfiled", "Open").on_click(cx.listener(|w, _, _, cx| {
                             w.voice_show_unfiled(cx);
                         })),
