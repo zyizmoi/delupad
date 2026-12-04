@@ -118,6 +118,16 @@ def run_script(binary, script, lib, work):
     return out
 
 
+def need_canvas(rows):
+    """The graph scene is only a measure if it reached the Graph page: GraphCanvas must render in its drag steps.
+    A devtools build prints the counts; a build without them has nothing to check."""
+    counted = [r for r in rows if "renders" in r and r["label"].startswith(("dragto", "wheel", "pinch"))]
+    if counted and not any("GraphCanvas" in r["renders"] for r in counted):
+        sys.exit("the graph scene never reached the Graph page: GraphCanvas is not in any step's render counts "
+                 "(did the palette's Enter open something else, or does the vault have no connected notes?)")
+    return rows
+
+
 def graph_vault(tmp, gen):
     """A 500-note vault, linked, for the Graph canvas bench."""
     vault = os.path.join(tmp, "graph-vault")
@@ -148,7 +158,7 @@ def bench(a):
             "open": run_script(a.binary, os.path.join(ex, "perf-open.txt"), vault, os.path.join(tmp, "w2")),
             "search": run_script(a.binary, os.path.join(ex, "perf-search.txt"), vault, os.path.join(tmp, "w3")),
             # the Graph canvas on a 500-note vault: wheel and pinch zoom, drag pan (the canvas is its own view)
-            "graph_canvas": run_script(a.binary, os.path.join(ex, "perf-graph.txt"), graph_vault(tmp, gen), os.path.join(tmp, "w4")),
+            "graph_canvas": need_canvas(run_script(a.binary, os.path.join(ex, "perf-graph.txt"), graph_vault(tmp, gen), os.path.join(tmp, "w4"))),
             # the app shell: hover, sidebar scroll and toggle, folder toggle, palette, blink window, settled window
             "shell": run_script(a.binary, os.path.join(ex, "perf-shell.txt"), vault, os.path.join(tmp, "w5")),
             "notes": a.notes,
