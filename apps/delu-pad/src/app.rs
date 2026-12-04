@@ -4048,6 +4048,7 @@ impl Workspace {
         let trash_menu = self.render_trash_menu(cx);
         let mut page_menus = self.render_page_menus(cx);
         page_menus.extend(self.shell_menus(cx));
+        page_menus.extend(self.gx_scope_menu(cx));
         page_menus.extend(self.voice_layer(window, cx));
         let theme_menu = self.render_theme_menu(cx);
         let pref_menu = self.render_pref_menu(cx);

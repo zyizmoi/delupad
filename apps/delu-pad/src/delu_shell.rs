@@ -31,6 +31,9 @@ pub(crate) struct Shell {
     /// The cadence dropdown is open, and where its button is.
     pub(crate) cadence_open: bool,
     cadence_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    /// The library switcher's menu is open, and where its button is (the sidebar's name, the drawer's, the phone's).
+    pub(crate) lib_open: bool,
+    lib_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// When "Check me" was last pressed: the pear button hops from then (design/motion.md).
     pub(crate) check_at: std::cell::Cell<Option<web_time::Instant>>,
 }
@@ -684,8 +687,11 @@ impl Workspace {
             None
         };
         let tops = self.store.shown_tops();
+        let active = self.store.active_top();
         let (lib_name, lib_path) = tops
-            .first()
+            .iter()
+            .find(|t| Some(&t.0) == active.as_ref())
+            .or(tops.first())
             .map(|t| (t.1.clone(), t.2.clone()))
             .unwrap_or_default();
         let single = tops.len() <= 1;
@@ -695,8 +701,6 @@ impl Workspace {
         let header = self.shell_sidebar_head(cx);
 
         // library switcher
-        let slot = "dl-vault";
-        let (rec, look) = (self.more_bounds.clone(), self.more_bounds.clone());
         let vault = div()
             .id("dl-vault")
             .flex_none()
@@ -728,27 +732,11 @@ impl Workspace {
                         lib_name.clone()
                     }),
             )
-            .child(glyph("dl-chev-d", ink3).size(px(16.)))
-            .child(
-                canvas(
-                    move |b, _, _| {
-                        rec.borrow_mut().insert(slot.to_string(), b);
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            )
-            .on_click(cx.listener(move |w, _: &ClickEvent, window, cx| {
-                let Some(b) = look.borrow().get(slot).copied() else {
-                    return;
-                };
-                let pos = crate::design::hang(b, crate::design::Align::Start, None).0;
-                // a second press closes it (the outside-press dismissal leaves this button alone)
-                let open = w.create_menu.as_ref().is_some_and(|m| m.2 == slot);
-                w.set_create_menu((!open).then(|| (None, pos, slot.into())), window, cx);
-            }));
-        let vault = div().relative().flex_none().child(vault);
+            .child(glyph("dl-chev-d", ink3).size(px(16.)));
+        let vault = div()
+            .relative()
+            .flex_none()
+            .child(self.library_trigger(vault, cx));
 
         // search
         let search = div()
@@ -1113,8 +1101,9 @@ impl Workspace {
     /// The cadence dropdown under the top bar's "After each paragraph".
     pub(crate) fn shell_menus(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         use crate::design::{MenuItem, Popover};
+        let mut out: Vec<AnyElement> = self.library_menu(cx).into_iter().collect();
         let (true, Some(b)) = (self.shell.cadence_open, self.shell.cadence_bounds.get()) else {
-            return vec![];
+            return out;
         };
         let now = self.reader.bridge.as_ref().map(|b| b.mode());
         let close = |w: &mut Self, cx: &mut Context<Self>| {
@@ -1148,7 +1137,7 @@ impl Workspace {
             );
         }
         let (pos, corner) = crate::design::hang(b, crate::design::Align::Start, None);
-        vec![
+        out.push(
             deferred(
                 anchored()
                     .anchor(corner)
@@ -1158,7 +1147,111 @@ impl Workspace {
             )
             .with_priority(2)
             .into_any_element(),
-        ]
+        );
+        out
+    }
+
+    /// Where the library switcher's button was drawn last.
+    pub(crate) fn library_trigger_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.shell.lib_bounds.get()
+    }
+
+    /// The library name with its chevron as a menu trigger: the button's bounds are kept for the menu, and a
+    /// press toggles it (a second press closes: the outside-press dismissal leaves the button alone).
+    pub(crate) fn library_trigger(
+        &self,
+        el: Stateful<Div>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let rec = self.shell.lib_bounds.clone();
+        el.relative()
+            .cursor_pointer()
+            .child(
+                canvas(move |b, _, _| rec.set(Some(b)), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
+            .on_click(cx.listener(|w, _: &ClickEvent, _, cx| {
+                w.shell.lib_open = !w.shell.lib_open;
+                cx.notify();
+            }))
+    }
+
+    /// The library menu under the library name: the libraries (top-level folders) with the one in front
+    /// checked, then Add folder and Settings.
+    fn library_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use crate::design::{MenuItem, MenuLabel, MenuSeparator, Popover, menu_w};
+        let (true, Some(b)) = (self.shell.lib_open, self.shell.lib_bounds.get()) else {
+            return None;
+        };
+        let close = |w: &mut Self, cx: &mut Context<Self>| {
+            w.shell.lib_open = false;
+            cx.notify();
+        };
+        let mut menu = Popover::new("library-menu")
+            .menu()
+            .w(px(menu_w::SM))
+            .dismiss(&[Some(b)], crate::docmenu::on_ws(cx, close))
+            .keyboard(crate::docmenu::on_ws(cx, close))
+            .child(MenuLabel::new("Libraries"));
+        let front = self.store.active_top();
+        for (key, name, _, _) in self.store.shown_tops() {
+            let label = if name.is_empty() {
+                "Delu Notes".to_owned()
+            } else {
+                name
+            };
+            let on = front.as_deref() == Some(key.as_str());
+            menu = menu.child(
+                MenuItem::new(SharedString::from(format!("library-{key}")))
+                    .label(label)
+                    .checked(on)
+                    .on_click(cx.listener(move |w, _, _, cx| {
+                        w.shell.lib_open = false;
+                        if w.store.set_active_top(&key) {
+                            cx.defer(crate::settings::top_switched);
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        menu = menu
+            .child(MenuSeparator::new())
+            .child(
+                MenuItem::new("library-add")
+                    .icon("folder-plus")
+                    .label("Add folder\u{2026}")
+                    .shortcut(crate::shortcuts::hint(
+                        "workspace::OpenFolder",
+                        "\u{21e7}\u{2318}O",
+                    ))
+                    .on_click(cx.listener(|w, _, window, cx| {
+                        w.shell.lib_open = false;
+                        w.open_folder_dialog(window, cx);
+                    })),
+            )
+            .child(
+                MenuItem::new("library-settings")
+                    .icon("sliders")
+                    .label("Settings")
+                    .shortcut("\u{2318},")
+                    .on_click(cx.listener(|w, _, _, cx| {
+                        w.shell.lib_open = false;
+                        w.show_view(View::Settings, cx);
+                    })),
+            );
+        let (pos, corner) = crate::design::hang(b, crate::design::Align::Start, None);
+        Some(
+            deferred(
+                anchored()
+                    .anchor(corner)
+                    .position(pos)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(menu.fit(crate::design::room(pos, corner))),
+            )
+            .with_priority(2)
+            .into_any_element(),
+        )
     }
 
     /// The window has no home page: with no note picked it opens the most recently edited one.
