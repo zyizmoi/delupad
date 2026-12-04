@@ -454,7 +454,17 @@ The old binary printed no bench line: it never got past opening the library in 2
 
 The typing click (`click 700 248`) lands in a paragraph: the screenshot `typed` shows the caret in the first chapter's paragraph and the typed `x` run inside it.
 
-**Typing regression, not caused by the window change.** The `step` time of `type x` is 261 ms P50 in release (284 ms in dev) and `key backspace` 130 ms, against 0.03 and 0.02 ms in the table above (3 Nov). Each keystroke does work proportional to the whole note before the frame is drawn. Running with the app as a regular (not accessory) app gave the same step time, so it is not the probe window. It needs its own investigation (the step is the key event handling: suspect something per edit on the whole document, such as a save, word count or index update).
+**Typing regression, not caused by the window change.** The `step` time of `type x` is 261 ms P50 in release (284 ms in dev) and `key backspace` 130 ms, against 0.03 and 0.02 ms in the table above (3 Nov). Each keystroke does work proportional to the whole note before the frame is drawn. Running with the app as a regular (not accessory) app gave the same step time, so it is not the probe window. 
+
+**Cause and fix (4 Dec 2026, Time Profiler on a release `--features devtools` build, headless, `xctrace record --attach` to the harness's pid).** Of about 28,800 main-thread samples, 43 % were under `Workspace::reader_changed` (writing the whole note out as Markdown for the reader's mirror, `Bridge::sync_note`: re-parse, `BlockTracker::sync` matching every block, the vault write) and the autosave's `write_file` took another 300 ms each time. `reader_changed` ran on every edit. Now it only refreshes the remembered text of the caret's block and (re)arms a 350 ms timer; the mirror syncs once typing pauses, or at once when the reader needs it (`reader_sync_due`: a paragraph left, focus change, `reader_evaluate`, Check me). A second cost: `schedule_save` called `entries.edit()` on every key to keep the list title live, which bumps the entries' generation and so recounted the whole body's words for the status bar every frame; it now touches the entries only when the title changed.
+
+| Release, 1,000,000-character note, one run each (machine busy with other builds) | Before | After |
+|---|---:|---:|
+| type x: step P50 / P95 | 181.7 / 390.6 ms | 0.27 / 0.34 ms |
+| type x: frame P50 / P95 | 29.2 / 49.2 ms | 6.1 / 8.4 ms |
+| key backspace: step P50 | 216.9 ms | 6.6 ms (a frame is drawn inside the step on the off-screen bench window) |
+
+Still O(blocks) per frame and not touched here: the editor's render walks the block tree (`for_each_block`, `sync_items`, `visible_with_gaps`, `catalogue::entries`) and the autosave serialises the whole note on the main thread (about 300 ms on this note, every 2 s of continuous typing at most). Both are worth their own fix.
 
 ### Release note scrolling profile (Instruments Time Profiler, `xctrace`, headless, release build)
 

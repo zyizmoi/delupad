@@ -1819,7 +1819,7 @@ fn walk_names(vault: &Path, hidden: bool) -> Names {
 /// against.
 pub fn parse_file(text: &str, title: &str, base: Option<&Path>) -> Document {
     let text = text.trim_start_matches('\u{feff}');
-    let (_, body) = front_matter(text);
+    let (front, body) = front_matter(text);
     let mut blocks = crate::paste::markdown_to_blocks(
         body,
         crate::paste::Off {
@@ -1835,11 +1835,75 @@ pub fn parse_file(text: &str, title: &str, base: Option<&Path>) -> Document {
         blocks.push(Block::text(""));
     }
     Document {
-        title: RichText::plain(title),
+        title: RichText::plain(full_title(front, title)),
         icon: None,
         cover: None,
         blocks,
     }
+}
+
+/// The title of a Markdown file named `stem`: the `title` of its front matter when that is a
+/// title the name could have come from (`name_holds`: a file name is a shortened, cleaned-up
+/// form of a title, and the front matter keeps all of it), else the name itself. A `title`
+/// that has nothing to do with the name (a blog post's own) is left alone.
+pub fn full_title(front: &str, stem: &str) -> String {
+    if !front.is_empty()
+        && let Some(t) = delu_md::frontmatter_get(front, "title")
+        && crate::store::name_holds(stem, &t)
+    {
+        return t.trim().to_string();
+    }
+    stem.to_string()
+}
+
+/// `front` (a file's front matter, `front_matter`'s first part) with the page's whole `title`
+/// kept in it when the file name cannot hold it: `:` and `/` swapped, spaces folded, or the
+/// name cut at 120 bytes. `stem` is the name now; `local`, a 本机文件 (named by another
+/// rule). A title the name says whole needs no key, and a key that says otherwise is brought up
+/// to date. The text of a title is never lost to its file name (a reload would otherwise read
+/// the shortened name back as the title).
+pub fn front_with_title<'a>(
+    front: &'a str,
+    title: &str,
+    stem: &str,
+    local: bool,
+) -> std::borrow::Cow<'a, str> {
+    use std::borrow::Cow;
+    let title = title.trim();
+    if title.is_empty() {
+        return Cow::Borrowed(front);
+    }
+    let have = delu_md::frontmatter_get(front, "title");
+    let have = have.as_deref().map(str::trim);
+    if title == stem || crate::store::layout_name_is_title(title, local) {
+        // The name says the title whole. A key that was this file's title under its name (the
+        // title was long, then went back to one that fits) goes; one that names the same file
+        // in other words is brought up to date; the author's own is left alone.
+        let Some(h) = have.filter(|h| *h != title) else {
+            return Cow::Borrowed(front);
+        };
+        if crate::store::name_holds(stem, h) && !crate::store::name_holds(stem, title) {
+            let out = delu_md::frontmatter_remove(front, "title");
+            let empty = out
+                .lines()
+                .all(|l| l.trim().is_empty() || matches!(l.trim(), "---" | "..."));
+            return Cow::Owned(if empty { String::new() } else { out });
+        }
+        if crate::store::file_name_for(h) == crate::store::file_name_for(title)
+            || crate::store::local_name_for(h) == crate::store::local_name_for(title)
+        {
+            return Cow::Owned(delu_md::frontmatter_set(front, "title", title));
+        }
+        return Cow::Borrowed(front);
+    }
+    if have == Some(title) {
+        return Cow::Borrowed(front);
+    }
+    let mut out = delu_md::frontmatter_set(front, "title", title);
+    if front.is_empty() {
+        out.push('\n');
+    }
+    Cow::Owned(out)
 }
 
 /// `doc` written back as a Markdown file, after the file's `front` matter.

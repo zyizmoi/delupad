@@ -21,7 +21,8 @@ mod file_history;
 pub use file_history::{FileChanges, FileDelta, FileState};
 #[path = "layout.rs"]
 mod layout;
-pub use layout::{file_link, file_name_for, relative, resolve};
+pub(crate) use layout::name_is_title as layout_name_is_title;
+pub use layout::{file_link, file_name_for, local_name_for, name_holds, relative, resolve};
 #[path = "shape.rs"]
 mod shape;
 use layout::{base_name, join_rel, parent_rel, stem_of};
@@ -3493,6 +3494,18 @@ impl Store {
         let front = disk
             .map(|d| crate::markdown::front_matter(d.trim_start_matches('\u{feff}')).0)
             .unwrap_or_default();
+        // The title is the file's name, shortened and cleaned up to be one (120 bytes, no `:`):
+        // what the name cannot hold stays in the front matter, so a reload loses none of it.
+        let front = match self.index.get(id) {
+            Some(m) if !self.flat && !m.attachment() => crate::markdown::front_with_title(
+                front,
+                &doc.title.text,
+                &self.markdown_title(id),
+                m.local(),
+            ),
+            _ => std::borrow::Cow::Borrowed(front),
+        };
+        let front = front.as_ref();
         let base = self.base(id);
         let name = base.is_some().then(|| self.markdown_title(id));
         let copied = self.copied.borrow();
@@ -4436,8 +4449,8 @@ impl Store {
             return Ok(());
         }
         if let Some(old) = m.path.clone().map(PathBuf::from) {
-            let name = title.replace(['/', '\\', ':'], "_");
-            let name = name.trim().trim_start_matches('.');
+            let name = layout::local_name_for(title);
+            let name = name.as_str();
             if name.is_empty() {
                 return Ok(());
             }
@@ -5788,6 +5801,12 @@ impl Store {
         }
         // Its pictures relative to its folder, as a save writes them: the library can move.
         let file = self.path(&id);
+        // The name is the title cut to a file name; the front matter holds what it could not.
+        let front = if self.flat {
+            std::borrow::Cow::Borrowed(front)
+        } else {
+            crate::markdown::front_with_title(front, &doc.title.text, "", false)
+        };
         let text = format!(
             "{front}{}",
             crate::markdown::write_file_with(
@@ -6946,6 +6965,19 @@ impl Store {
         }
         let _lock = self.begin_write()?;
         let before = self.file_state(id);
+        // A Markdown page keeps the whole title in its front matter when its file name cannot hold
+        // it (`front_with_title`): the save writes that, and renames the file after it.
+        if !self.flat
+            && self.index.get(id).is_some_and(|m| {
+                m.folder.is_none() && m.kind.is_doc() && m.markdown && !m.attachment()
+            })
+            && let Ok(mut doc) = self.load(id)
+        {
+            doc.title = crate::model::RichText::plain(title);
+            let meta = self.save_now(id, &doc)?;
+            self.record_file_change(id, before);
+            return Ok(meta);
+        }
         if self
             .index
             .get(id)
@@ -7706,6 +7738,251 @@ mod tests {
         assert_eq!(image_path_in(&lib.0, &url), Some(pic.clone()));
         assert_eq!(export_path_in(&lib.0, &url), pic.fs_canonicalize().ok());
         drop(s);
+    }
+
+    const NAME_BYTES_FOR_TEST: usize = 120;
+
+    /// A title's text, `n` characters of every script a title can hold: Latin, CJK, emoji (also
+    /// joined ones), combining marks, the characters no file name may have, dots and spaces.
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "an index into a short list"
+    )]
+    fn wild_title(seed: &mut u64, n: usize) -> String {
+        const PARTS: [&str; 30] = [
+            "a",
+            "Parking",
+            " ",
+            "  ",
+            ".",
+            "/",
+            "\\",
+            ":",
+            "*",
+            "?",
+            "\"",
+            "<",
+            ">",
+            "|",
+            "你",
+            "好",
+            "世界",
+            "日本語",
+            "한국어",
+            "🙂",
+            "👩\u{200d}👩\u{200d}👧",
+            "🇨🇳",
+            "e\u{301}",
+            "\u{1f3fd}",
+            "ä",
+            "\t",
+            "\n",
+            "CON",
+            "#",
+            "- ",
+        ];
+        let mut out = String::new();
+        while out.chars().count() < n {
+            *seed ^= *seed << 13;
+            *seed ^= *seed >> 7;
+            *seed ^= *seed << 17;
+            out.push_str(PARTS[(*seed % PARTS.len() as u64) as usize]);
+        }
+        out
+    }
+
+    /// The file name is shortened, the title is not: a title of any length, in any script,
+    /// comes back from the disk whole after a save, however the note got its title (a title
+    /// edit, an import, a new note), and the body is untouched. A loss here is the P0 of the web
+    /// QA log (entry 21): a paragraph joined into the title, cut to the file name on a reload.
+    #[test]
+    fn a_title_of_any_text_survives_a_save_and_a_reload() {
+        let mut seed = 0x2545_F491_4F6C_DD1D_u64;
+        for round in 0..48usize {
+            let lib = Lib::new("wild-title");
+            let want = {
+                let n = [3, 40, 119, 120, 121, 200, 380, 700][round % 8];
+                let t = wild_title(&mut seed, n);
+                t.trim().to_string()
+            };
+            if want.is_empty() {
+                continue;
+            }
+            let front = ["", "---\nid: 01JET5W3CQ8M2K4N6P7R9S0TVX\ntags: [a]\n---\n"][round % 2];
+            let mut s = lib.open();
+            let id = s
+                .create_markdown(
+                    &crate::markdown::parse_file("The body.\n\nSecond.\n", "Note", None),
+                    front,
+                )
+                .unwrap();
+            // a title edit: Backspace at the start of the first paragraph does this
+            let mut d = s.load_for_edit(&id, false).unwrap();
+            d.title = crate::model::RichText::plain(&want);
+            s.save_editor_naming_later(&id, &d).unwrap();
+            s.follow_name(&id, &want).unwrap();
+            drop(s);
+            let s = lib.open();
+            let d = s.load(&id).unwrap();
+            assert_eq!(
+                d.title.text, want,
+                "round {round}: the title after a reload"
+            );
+            assert_eq!(
+                d.plain_text(),
+                "The body.\nSecond.",
+                "round {round}: the body"
+            );
+            let name = std::fs::read_dir(&lib.0)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .find(|e| e.path().extension().is_some_and(|x| x == "md"))
+                .expect("the note's file")
+                .file_name()
+                .to_string_lossy()
+                .into_owned();
+            assert!(
+                name.len() <= NAME_BYTES_FOR_TEST + 3,
+                "round {round}: {name:?}"
+            );
+            if front.starts_with("---") {
+                let text = crate::vfs::read_to_string(s.file_path(&id).unwrap()).unwrap();
+                assert!(
+                    text.contains("tags: [a]"),
+                    "the other properties stay: {text}"
+                );
+            }
+            // saved again unchanged: still whole, and the file is not rewritten
+            let mut s = lib.open();
+            let before = crate::vfs::read_to_string(s.file_path(&id).unwrap()).unwrap();
+            let d = s.load_for_edit(&id, false).unwrap();
+            s.save_editor_naming_later(&id, &d).unwrap();
+            assert_eq!(
+                crate::vfs::read_to_string(s.file_path(&id).unwrap()).unwrap(),
+                before,
+                "round {round}: a save of the same page changes nothing"
+            );
+            drop(s);
+            // an import or a new note with that title: named at once
+            let lib = Lib::new("wild-title-import");
+            let mut s = lib.open();
+            let b = s
+                .create_markdown(&crate::markdown::parse_file("Imported.\n", &want, None), "")
+                .unwrap();
+            drop(s);
+            let s = lib.open();
+            assert_eq!(
+                s.load(&b).unwrap().title.text,
+                want,
+                "round {round}: a note made with that title"
+            );
+        }
+    }
+
+    /// The same for a file opened where it is (本机文件): its name is cut and cleaned, its title is not.
+    #[test]
+    fn a_local_files_long_title_survives_its_rename() {
+        let lib = Lib::new("local-title");
+        let mut s = lib.open();
+        let dir = crate::vfs::temp_dir().join(format!("fdl-local-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Draft.md");
+        std::fs::write(&file, "---\nauthor: me\n---\nBody.\n").unwrap();
+        let id = s.open_local(&file).unwrap();
+        let want = format!("Why: a/b {} — 你好 🙂", "long ".repeat(60));
+        let want = want.trim().to_string();
+        let mut d = s.load_for_edit(&id, false).unwrap();
+        d.title = crate::model::RichText::plain(&want);
+        s.save(&id, &d).unwrap();
+        let path = s.file_path(&id).unwrap();
+        let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+        assert!(stem.len() <= 120 && stem != "Draft", "{stem}");
+        let text = crate::vfs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("author: me") && text.contains("Body."),
+            "{text}"
+        );
+        assert_eq!(
+            crate::markdown::parse_file(&text, &stem, None).title.text,
+            want
+        );
+    }
+
+    /// A rename from the sidebar (the page is not open) keeps a long or colon-ed name whole too.
+    #[test]
+    fn renaming_a_markdown_page_to_a_long_name_keeps_the_whole_name() {
+        let lib = Lib::new("rename-long");
+        let mut s = lib.open();
+        let id = s
+            .create_markdown(&crate::markdown::parse_file("Body.\n", "Note", None), "")
+            .unwrap();
+        let want = format!("Why: {}", "long and winding ".repeat(20));
+        let want = want.trim();
+        s.rename(&id, want).unwrap();
+        drop(s);
+        let s = lib.open();
+        assert_eq!(s.load(&id).unwrap().title.text, want);
+        assert_eq!(s.load(&id).unwrap().plain_text(), "Body.");
+    }
+
+    /// A long title that goes back to a short one leaves the file as it was: the key goes too.
+    #[test]
+    fn a_title_key_goes_when_the_title_fits_its_name_again() {
+        for front in ["", "---\nstatus: draft\n---\n\n"] {
+            let lib = Lib::new("key-goes");
+            let mut s = lib.open();
+            let id = s
+                .create_markdown(&crate::markdown::parse_file("Body.\n", "Note", None), front)
+                .unwrap();
+            let file = s.file_path(&id).unwrap();
+            let before = crate::vfs::read_to_string(&file).unwrap();
+            let mut d = s.load_for_edit(&id, false).unwrap();
+            d.title = crate::model::RichText::plain("Note".repeat(60));
+            s.save(&id, &d).unwrap();
+            let file = s.file_path(&id).unwrap();
+            assert!(
+                crate::vfs::read_to_string(&file)
+                    .unwrap()
+                    .contains("title: ")
+            );
+            let mut d = s.load_for_edit(&id, false).unwrap();
+            assert_eq!(d.title.text, "Note".repeat(60));
+            d.title = crate::model::RichText::plain("Note");
+            s.save(&id, &d).unwrap();
+            let file = s.file_path(&id).unwrap();
+            assert_eq!(
+                crate::vfs::read_to_string(&file).unwrap(),
+                before,
+                "front {front:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_title_key_that_is_not_the_files_name_is_not_its_title() {
+        // a blog post's own `title:` has nothing to do with the name it was saved under
+        let d = crate::markdown::parse_file("---\ntitle: My Post\n---\nText\n", "draft-3", None);
+        assert_eq!(d.title.text, "draft-3");
+        // and a title the name was cut from is kept whole, also after a rename of the file
+        let long = "x".repeat(300);
+        let text = format!("---\ntitle: {long}\n---\nText\n");
+        let stem = file_name_for(&long);
+        assert_eq!(
+            crate::markdown::parse_file(&text, &stem, None).title.text,
+            long
+        );
+        assert_eq!(
+            crate::markdown::parse_file(&text, &format!("{stem} (2)"), None)
+                .title
+                .text,
+            long
+        );
+        assert_eq!(
+            crate::markdown::parse_file(&text, "Renamed by hand", None)
+                .title
+                .text,
+            "Renamed by hand"
+        );
     }
 
     #[test]
