@@ -47,8 +47,18 @@ fn reorder<'a>(rows: Vec<(&'a Entry, usize)>, order: &[String]) -> Vec<(&'a Entr
         if let Some(g) = groups.last_mut() { g.push(row); }
     }
     let rank = |e: &Entry| order.iter().position(|n| name_is(n.strip_suffix(" +").unwrap_or(n), e)).unwrap_or(usize::MAX);
+    // a "- Name" line hides that folder from the tree (its notes still count in the footer)
+    groups.retain(|g| g.first().is_none_or(|(e, _)| !order.iter().any(|n| n.strip_prefix("- ").is_some_and(|n| name_is(n, e)))));
+    // a "Folder/*" line shows only the children listed by name
+    let only = |e: &Entry| e.meta.rel.rsplit_once('/').is_some_and(|(dir, _)| order.iter().any(|n| n.strip_suffix("/*").is_some_and(|d| d.eq_ignore_ascii_case(dir)))) && rank(e) == usize::MAX;
+    groups.retain(|g| g.first().is_none_or(|(e, _)| !only(e)));
     groups.sort_by_key(|g| g.first().map_or(usize::MAX, |(e, _)| rank(e)));
     groups.into_iter().flat_map(|mut g| { let head = g.remove(0); let mut out = vec![head]; out.extend(reorder(g, order)); out }).collect()
+}
+
+/// The three grey window dots the web build draws where native has traffic lights (the page is the window).
+pub(crate) fn web_dots() -> Div {
+    div().flex().gap(px(8.)).children((0..3).map(|_| div().size(px(12.)).rounded_full().bg(c(Token::Rule2))))
 }
 
 fn glyph(name: &'static str, color: Hsla) -> Svg {
@@ -165,7 +175,7 @@ impl Workspace {
         let toggle = crate::ui::header_icon("collapse-sidebar", "panel-left").size(px(28.))
             .tip("Hide sidebar", Some(crate::shortcuts::hint("workspace::ToggleSidebar", "\u{2318} + \u{2325} + B")))
             .on_click(cx.listener(|w, _, _, cx| w.set_sidebar(false, cx)));
-        let dots = div().flex().gap(px(8.)).children((0..3).map(|_| div().size(px(12.)).rounded_full().bg(c(Token::Rule2))));
+        let dots = web_dots();
         div().h(px(crate::app::HEADER_H)).flex_none().flex().items_center().pr(px(6.)).title_bar()
             .when(cfg!(target_family = "wasm"), |d| d.pl(px(16.)).child(dots))
             .when(!cfg!(target_family = "wasm"), |d| d.pl(px(crate::theme::TRAFFIC_LIGHTS_W)))
@@ -280,6 +290,10 @@ impl Workspace {
             linked_rows = linked_rows.child(self.shell_row("link", id, title.clone(), 8., Some(glyph("link-chain", ink3).into_any_element()), None, false, false, cx));
         }
 
+        // the browser has no folder to show: the library's name stands in for the path
+        #[cfg(target_family = "wasm")]
+        let path = if lib_name.is_empty() { "Delu Notes".to_string() } else { lib_name.clone() };
+        #[cfg(not(target_family = "wasm"))]
         let path = if lib_path.as_os_str().is_empty() { format!("~/{lib_name}") } else { crate::ui::tilde(&lib_path) };
         let footer = div().flex_none().flex().items_center().gap(px(8.)).pt(px(10.)).pb(px(10.)).pl(px(16.)).pr(px(12.)).border_t_1().border_color(c(Token::Rule))
             .font_family(crate::theme::MONO_FONT).text_size(px(11.)).text_color(ink3)

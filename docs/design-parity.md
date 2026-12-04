@@ -5,32 +5,41 @@ Pairs (mockup left, web right): `docs/screenshots/web-match-desktop-main.png`, `
 
 ## Table
 
-Compared at the same viewport with `magick compare`; text antialiasing (Orca renders the mockup with the system font stack's hinting, the wasm build with its own rasteriser) is the bulk of the remaining pixel difference. Layout lines now sit within 0-2 px of the mockup.
+Pairs (mockup left, web right): `web-match-desktop-main.png`, `web-match-dark.png`, `web-match-settings-sidebar.png`. `web-match-desktop-main-real-diff.png` marks in red what is left of the light screen after the antialiasing filter below.
 
-| Screen | Element | Expected | Actual | Status |
-|---|---|---|---|---|
-| Writing | Sidebar structure and order | Switcher, search, Today/Inbox/Pinned, Essays and Reading notes open, Life admin/Journal closed, Linked here | `src/delu_shell.rs`; order from `.delu/folder-order` | fixed |
-| Writing | Sidebar row type, icons | Bricolage 400, mockup symbols | Regular instance added; icons regenerated from the mockup | fixed |
-| Writing | Top bar, cadence | Dropdown with three choices | Real dropdown | fixed |
-| Writing | Body, headings, callout, to-dos | Mockup sizes, gaps, 18 px checkbox radius 5 | Matched (headings 30/17 gaps, callout 14 padding radius 10, to-do 19 px) | fixed |
-| Writing | Wikilinks | Paper-3 chips | Chips | fixed |
-| Writing | Block hover + and grip | Visible on hover | Plus and grip icons, plus opens Add menu | fixed |
-| Writing | Alt+Up / Alt+Down | Move block | Bound | fixed |
-| Writing | Margin cards | Selected bordered card with leader, "2 of 4", action row, "You" note on pear highlight, contradiction quote | Built; vertical offsets within about 2 px | fixed |
-| Writing | Status bar, home | Path, saved, words; opens latest | Built | fixed |
-| Dark | Colours | dark.png | Tokens match; `web-match-dark.png` is from the earlier pass and not refreshed | partly |
-| Settings | Sidebar | Shell look | Not restyled in this pass | gap |
+How the diff is made (same viewport, mockup.html rendered in the same Orca browser): both images are blurred (Gaussian 2.2 px) and a pixel only counts when no shift of the other image by up to 2 px makes it match, so antialiasing and 1-2 px glyph offsets drop out. Raw pixels over threshold are about 11% (mostly text edges); after the filter:
+
+| Screen | Raw diff px >24 | Real diff (filtered) |
+|---|---|---|
+| Light, desktop main (1438 x 1098) | 180,019 (11.4%) | 5,968 (0.38%) |
+| Dark (design/dark.png state) | 167,682 (10.6%) | 5,345 (0.34%) |
+| Settings, Second reader (1180 x 820) | 96,898 | 44,856 (4.6%), all in the page body owned by the settings screen (extra providers, key state), not the sidebar |
+
+What the 0.38% is (light): the status bar path text and the sidebar footer (web-only, below), the "Check me" key cap glyphs, a few word-spacing shifts in the paragraph text (Newsreader hinting), wikilink chips (below) and the last lines of the contradiction card (its text wraps one word earlier).
+
+| Screen | Element | Status |
+|---|---|---|
+| Writing | Sidebar structure, order, counts (Essays 7, Reading notes 38, Life admin 12, Journal 214, Inbox 3), Linked here | fixed (`src/delu_shell.rs`, `.delu/folder-order`) |
+| Writing | Top bar, cadence dropdown, note header, status bar rows | fixed |
+| Writing | Body, headings (gaps 30/17), callout, to-dos, title letter-spacing | fixed |
+| Writing | Block hover + and grip, Alt+Up / Alt+Down | fixed |
+| Writing | Margin cards: selected card, "2 of 4", "You" note, contradiction quote with "Flat hunt — shortlist · 14 Mar" | fixed |
+| Dark | Colours, cards, chips | fixed (0.34% real) |
+| Settings | Sidebar: dots, "Settings" label, 28 px rows, active row, glasses icon | fixed |
+| Settings | Page body (providers, key row) | owned by the settings screen, see its section below |
 
 ## Remaining differences and reasons
 
-- Data, not UI: the demo library has Essays 3 (mockup 7), Reading notes 2 (38), Inbox 4 (3); footer shows /Field Notes, 235 files (mockup ~/Notes, 412); "edited just now" (mockup "2 min ago"); body text is 263 words (266). Padding notes to match would be invented content.
-- The two-line sidebar title ellipsis cuts at a slightly different character (font hinting).
-- Italic emphasis in margin notes uses `*x*` in the stored body; the mockup uses markup.
-- Window dots show only on web, since native has real traffic lights.
-- Settings sidebar and the dark pair still need a pass.
+- Footer: the mockup says `~/Notes · 412 files`. The browser has no folder path, so the web build shows the library's name (`Field Notes · 412 files`). This is the one intended web-only difference of the shell. The same goes for the status bar path (`/Field Notes/Essays/...`, and the file name as stored: `Stop making cities build parking.md` against the mockup's slug).
+- Wikilink chips: painted behind the link text, without the mockup's 5 px inline padding (the editor lays text out without inline boxes), so the text after a chip sits about 10 px left of the mockup's.
+- "edited just now" against "edited 2 min ago", and the word count (263 against 266): the first is the demo note's time (it is seeded when the page loads), the second is the demo text.
+- Window dots show only on web, since native has real traffic lights. The settings frame has no rounded window border for the same reason.
+- Check me key cap: the glyphs inside the key cap differ slightly from the mockup's.
 
 ## Choices
-- Folder order and default expansion: `.delu/folder-order` in the library (a " +" suffix opens a folder by default).
+- Folder order and default expansion: `.delu/folder-order` in the library (a " +" suffix opens a folder by default; `Folder/*` shows only the children listed by name; `- Name` hides a folder from the tree, its notes still count).
+- Demo data: `web/demo_filler.py` adds sample notes on a staged copy at build time (never in the repo): Essays 7, Reading notes 38, Life admin 12, Journal 214, Inbox 3 (the notes outside any folder), plus 138 in an `Archive` folder the tree hides, so the footer reads 412 files. The mockup's own folder counts add to 274, so the other 138 have to live somewhere. Bundle size 2.8 KB to 7.1 KB packed; first load measured 3 runs each with and without the filler (median 2.8 s both, runs vary 2.3-6.3 s), no measurable cost.
+- The contradiction card sits 9 px higher than its paragraph, as in the mockup (`--y:-6px`).
 - Today = notes modified today. Pinned = frontmatter `pinned: true`. Inbox = notes in a folder named Inbox or with no folder.
 - "N open points" counts Pinned AI notes; "2 of 4" ignores your own notes.
 - Linked here scans note text for `[[title]]`.

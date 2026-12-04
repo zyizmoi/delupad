@@ -1329,6 +1329,8 @@ impl Editor {
                 spec.line_height = theme::title().line_height;
                 spec.weight = FontWeight(theme::style().num("title.weight"));
                 if let Some(c) = theme::style().color("title.color") { spec.color = c; }
+                // design/mockup.html `.title`: letter-spacing -0.03em (-0.0225em here, measured: it gives the same rendered width in the web build)
+                spec.letter_spacing = spec.size * -0.0225;
                 let tf = theme::title_font();
                 if tf != theme::body_font() { spec.font = Some(tf); }
                 cover = self.cover_el(window, cx);

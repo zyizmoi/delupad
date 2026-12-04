@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Fill a copy of the demo library with small notes so the sidebar's counts match
-design/mockup.html (Life admin 12, Journal 214; Essays and Reading notes stay as written, the mockup lists three and two notes under them).
+"""Fill a copy of the demo library with small sample notes so the sidebar matches
+design/mockup.html: Essays 7, Reading notes 38, Life admin 12, Journal 214, Inbox 3, and 412 files in all
+(the mockup's groups add up to 274; the other 138 sit in an Archive folder that .delu/folder-order hides from the tree).
 usage: web/demo_filler.py <library dir>   (run on a staging copy; never committed)
 """
 import datetime, os, sys
@@ -17,6 +18,33 @@ def count(folder):
     d = os.path.join(root, folder)
     return len(os.listdir(d)) if os.path.isdir(d) else 0
 
+
+# Inbox is the notes outside any folder: three, as in the mockup ("Cities and cars" moves into Essays)
+car = os.path.join(root, 'Cities and cars.md')
+if os.path.exists(car):
+    os.makedirs(os.path.join(root, 'Essays'), exist_ok=True)
+    os.replace(car, os.path.join(root, 'Essays', 'Cities and cars.md'))
+
+essays = ['Notes on slow software', 'The case for small teams', 'What a good manual feels like']
+for t in essays:
+    if count('Essays') < 7: put('Essays', t, f'# {t}\n\nA draft to come back to. The argument is still three bullet points.\n\n- the claim\n- the strongest objection\n- what I would change my mind for')
+
+authors = ['Jane Jacobs', 'Donald Shoup', 'Christopher Alexander', 'Italo Calvino', 'Annie Dillard', 'Rebecca Solnit', 'Oliver Burkeman', 'Cal Newport', 'Ursula Le Guin', 'Edward Tufte', 'Kevin Kelly', 'James Scott']
+works = ['The Edge of the City', 'A Pattern Language', 'Invisible Cities', 'Pilgrim at Tinker Creek', 'Wanderlust', 'Four Thousand Weeks', 'Deep Work', 'The Dispossessed', 'The Visual Display of Quantitative Information', 'Out of Control', 'Seeing Like a State', 'The Death of Distance', 'Streets for People', 'How Buildings Learn', 'The Timeless Way of Building', 'Walkable City', 'Happy City', 'The Option of Urbanism', 'Suburban Nation']
+i = 0
+while count('Reading notes') < 38:
+    a, w = authors[i % len(authors)], works[(i * 7) % len(works)]
+    t = f'{a} \u2014 {w}' if i < len(works) else f'{a} \u2014 {w}, chapter {i // len(works) + 1}'
+    put('Reading notes', t, f'# {t}\n\nA few lines kept while reading.\n\n> One passage worth copying out.')
+    i += 1
+
+# 138 more files, kept in a folder the tree does not list
+topics = ['Roadmap', 'Retro', 'Standup', 'Interview', 'Planning', 'Offsite', 'Budget', 'Release', 'Hiring', 'Reading group', 'Design review', 'Customer call', 'Workshop', 'Demo day']
+i = 0
+while count('Archive') < 138:
+    t = f'{topics[i % len(topics)]} notes, week {i // len(topics) + 1}'
+    put('Archive', t, f'# {t}\n\nShort notes from the meeting. Nothing to follow up.')
+    i += 1
 
 chores = ['Passport renewal', 'Dentist, March', 'Tax return', 'Car insurance', 'Boiler service', 'Library card', 'Gym membership', 'Phone plan', 'Bike repair', 'Council tax', 'Dry cleaning']
 for t in chores:
