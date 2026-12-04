@@ -57,6 +57,9 @@ mod devtools {
         None
     }
     pub fn frame_begin() {}
+    pub fn root_timer() -> Option<()> {
+        None
+    }
     pub fn frame_probe() -> Option<gpui::AnyElement> {
         None
     }
@@ -71,6 +74,7 @@ mod devtools {
     }
     pub fn before_windows() {}
 }
+mod cli_install;
 mod copy_path;
 mod design;
 mod docinfo;
