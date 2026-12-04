@@ -894,14 +894,24 @@ impl Workspace {
         out
     }
 
+    /// Esc while a Check me run is out: stops it, as the button does. False when none is running.
+    pub(crate) fn reader_stop_run(&mut self) -> bool {
+        match self.reader.cancel.take() {
+            Some(stop) => {
+                let _ = stop.send(());
+                true
+            }
+            None => false,
+        }
+    }
+
     /// ⌘↵ and the Check me button.
     pub(crate) fn reader_check_me(&mut self, cx: &mut Context<Self>) {
         if self.reader.path.is_none() {
             return;
         }
         // A run is out: the button again stops it (long work is cancellable, Article 4).
-        if let Some(stop) = self.reader.cancel.take() {
-            let _ = stop.send(());
+        if self.reader_stop_run() {
             return;
         }
         // the press is answered on this frame: the pear button and Delu hop (design/motion.md, "Check me")

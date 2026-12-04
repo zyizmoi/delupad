@@ -380,3 +380,46 @@ grep -a 'frame-time\|busy' $TMPDIR/perf/hover/log
 # memory by scenario
 python3 tools/perf/mem_probe.py tools/perf/mem/library.txt $TMPDIR/perf/vault $TMPDIR/perf/mem after
 ```
+
+## Shell baseline: render counts per view (4 Dec 2026)
+
+Taken on main before any batch of [perf-shell-plan.md](perf-shell-plan.md), by `perf_run.py bench` on a release build with `--features devtools` (batch 1 of that plan), 1280 x 800 pt window, Craft theme, 5,000-note vault (graph: 500 notes), mocked AI. `renders` is how many times each view type rendered per step and its frame (counted by the `render-counts` GPUI patch, `vendor/zed/patches/0099-render-counts.patch`, reachable only through `devtools`); `reused` is how many times a cached view replayed instead. Counts are deterministic; times are one run on one machine. `root` is the Workspace's own render time (its children not included). Later batches are judged against this table.
+
+Nothing in the app is embedded with `.cached()` yet, so `reused` is empty everywhere, and every notify renders the Workspace and, because the Editor is a plain child, the Editor with it.
+
+| Scene and step | Frame p50 | Frame p95 | Root p95 | Renders per step |
+|---|---:|---:|---:|---|
+| graph: wheel zoom (60 steps) | 0.81 ms | 0.99 ms | 0.36 ms | Workspace 1 |
+| graph: pinch zoom (40 steps) | 0.77 ms | 0.82 ms | 0.27 ms | Workspace 1 |
+| graph: drag pan (12 steps, one each) | 0.77 ms | 0.79 ms (p95 of the 12) | 0.25 ms | Workspace 1 |
+| shell: hover over 20 sidebar rows | 14.9 ms | 17.79 ms (p95 of the 20) | 5.04 ms | Workspace 1 |
+| shell: sidebar wheel scroll (10 + 10) | 5.4 and 12.0 ms | 5.65 and 15.39 ms | 4.14 ms | Workspace 1 |
+| shell: folder chevron click (6) | 5.68 ms | 7.04 ms | 1.22 ms | Workspace 1 |
+| shell: palette open (cmd-k) | 6.74 ms | | 1.35 ms | Workspace 3, TextField 2 |
+| shell: palette keystroke (4) | 6.5 to 8.3 ms | | 1.3 to 1.6 ms | Workspace 1, TextField 1 |
+| shell: sidebar toggle (6) | 4.88 ms | 5.06 ms | 1.23 ms | Workspace 2 |
+| search: keystroke (12) | 6.1 to 15.5 ms | | 1.3 to 2.9 ms | Workspace 1, TextField 1 |
+| open: Enter on a 10k-word note (5) | 103.6 to 127.5 ms | | 94 to 118 ms | Workspace 1, Editor 1, MarginView 1, TextField 1, TouchLayer 1 |
+| typing_scroll: type, backspace, wheel | 0.59, 0.34, 0.68 ms | 0.79, 0.42, 1.58 ms | 0.04 to 0.09 ms | Workspace, Editor, TouchLayer 1 (backspace 2.02) |
+
+Idle (`idle <ms>`, draws counted in `Window::draw`):
+
+| Scene | Window | Draws | Renders |
+|---|---|---:|---|
+| graph, 2 s after the last drag | `idle 5000` | 0 | none |
+| shell, a note open and focused, never typed in | `idle 11000` (the caret blinking) | 18 | Workspace, Editor, MarginView, TouchLayer 18 each |
+| shell, same, after the blink | `idle 5000` | **0** | none |
+| shell, after typing one character and 15 s | `idle 4000` | 5 | Workspace, Editor, MarginView, TouchLayer 5 each |
+
+Findings, for the batches to act on:
+
+- **Idle is 0 draws on main** for the Graph and for a note that was opened and not typed in (budgets `graph.idle_draws`, `shell.idle_draws`).
+- **After a keystroke the window never settles** (the last row): about 1.2 draws a second keep coming 25 s after the last key, long past the 10 s blink window. Every draw renders the Workspace, Editor and margin. Something notifies after a typed edit, probably the reader's mock run or its wake timer (`delu_reader/glue.rs`); it needs finding before batch 2 can claim idle at 0 after typing.
+- **A graph pan does not render GraphCanvas** in any step: only the Workspace renders. The canvas paints through its own cached lines, so batch 4's "canvas render 1 per drag step" has to be restated against what a notify of the canvas really renders.
+- **Sidebar hover costs 15 to 18 ms**, over both the 16.7 and the 8.3 ms line, with the Workspace's own render at 2.6 to 5 ms: the sidebar is rebuilt for each hover step (plan section 2.1). `shell.hover_frame_p95_ms` is guarded at 20 ms until batch 3 brings it to 8.3.
+- **Opening a 10k-word note is 104 to 128 ms**, over the 100 ms budget (`latency.open_note_ms`), nearly all of it in the root's render.
+- **The typing_scroll scene is stale.** Typing and backspace frames of 0.3 to 0.8 ms, against 5.06 to 5.78 ms recorded in November, mean the scene no longer opens the 1,000,000-character document (it finds it by the Chinese title in `readme-performance.txt`); the Editor renders 1 time per keystroke on whatever is open. `latency.typing_p95_ms` is therefore not a measure of the large document until the scene is repaired.
+- **`row` finds no Delu sidebar row.** The tree rows of `delu_shell.rs` carry no `devtools::row_probe`, so `row`, `hoverrow` and `clickrow` fail on them (`no sidebar row ... shown: []`); `perf-shell.txt` clicks by point. The harness scripts that name sidebar rows (`sort_stable.py`, `pins_order.py`, `manual_order.py`) need the probe added before batch 3 can promise they pass unchanged.
+- `perf_run.py`'s bench pattern no longer matched the `frame mean ... drops` part of the bench line, so every latency metric came out `missing`. It matches again, and `report` now shows the real values.
+
+Reproduce: `python3 tools/perf/perf_run.py bench --binary target/release/delu-pad`, then `perf_run.py counts` prints this table's rows for every step. The shell scene is [perf-shell.txt](../../tools/harness/examples/perf-shell.txt).
