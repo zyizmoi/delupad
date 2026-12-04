@@ -20,6 +20,8 @@ One-time tools: `rustup target add wasm32-unknown-unknown` (run inside app/, the
 cd app && web/build.sh target/web-out        # web profile + wasm-opt -Oz
 ```
 
+`cargo check --target wasm32-unknown-unknown` and `cargo clippy --target wasm32-unknown-unknown` at app/ both pass with zero warnings. `quiet_cli` compiles to an empty binary there (its body is in `crates/cli/src/lib.rs` behind `cfg(not(target_family = "wasm"))`).
+
 Time: about 4 m 30 s when the web profile changes; wasm is 24.1 MB (24,095,105 bytes) after wasm-opt. See Download size below. The page loads `libraries/<name>.qmdb`; Delu Pad bundles `web/delu-library/` (plain Markdown) as `libraries/delu.qmdb` and opens it by default. Serve the folder with any static server, for example `python3 -m http.server 8791 --bind 127.0.0.1` (port 8787 may be taken by wrangler on a dev machine).
 
 ## Download size (web release)
@@ -77,7 +79,7 @@ Method for a fresh check: `zsh scripts/web-build.sh`, then for each file in `app
 ## Known gaps
 
 - Port 8787 can be taken by another dev server (wrangler), so `scripts/web-dev.sh` defaults to 8791; override with `PORT=<n>`.
-- Other docs under app/ (README, docs/, skills/, packaging for Windows and Linux) still describe Quiet.
+- The translated READMEs (`README.zh-CN.md`, `docs/readme/`) still read as Quiet.md and are not updated. `skills/` and `packaging/` keep Quiet's names. The README is rewritten and English-only.
 - The first native build needs Xcode's Metal toolchain (about 840 MB download).
 
 ## Second reader (margin)
