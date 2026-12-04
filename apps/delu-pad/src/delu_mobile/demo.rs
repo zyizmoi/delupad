@@ -146,6 +146,8 @@ fn bottom_bar_stills() -> AnyElement {
         search: Rc::new(|_, _| {}),
         notes: Rc::new(|_, _| {}),
         check: Rc::new(|_, _| {}),
+        speak: Rc::new(|_, _| {}),
+        listening: false,
     };
     div()
         .flex()

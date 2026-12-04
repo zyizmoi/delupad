@@ -225,6 +225,20 @@ impl Bridge {
         Ok(self.session.check_me(&self.ws, &vp, &refs, now_ms())?)
     }
 
+    /// Voice filing: reads blocks first..first + count of the note (spec §9). Allowed on battery,
+    /// counted in the hourly cap, spaced 90 s from the last run.
+    pub(crate) fn filed(
+        &mut self,
+        path: &str,
+        first: usize,
+        count: usize,
+        env: EnvState,
+    ) -> Result<PendingRun, BridgeError> {
+        let vp = Self::path(path)?;
+        let refs: Vec<BlockRef> = (first..first + count).map(BlockRef::Index).collect();
+        Ok(self.session.filed(&self.ws, &vp, &refs, now_ms(), env)?)
+    }
+
     /// Runs that should start at `now`: settled paragraphs, when every gate is open.
     pub(crate) fn tick_at(&mut self, now: u64, env: EnvState) -> Vec<PendingRun> {
         self.session.tick(&self.ws, now, env)
