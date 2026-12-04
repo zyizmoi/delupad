@@ -529,3 +529,90 @@ fn the_graph_on_screen_is_the_fresh_layout_and_its_rings_do_not_touch(cx: &mut T
     assert_eq!(a, b, "the window shows the layout a fresh load makes");
     let _ = std::fs::remove_dir_all(lib);
 }
+
+/// Everything the window shows of the graph that is not a person's choice: the figures, the lines, the rings round
+/// the areas (what is open as a disc follows from their size) and where every note sits.
+#[derive(Debug, Clone, PartialEq)]
+struct Shown {
+    /// Every visible line of the graph: relation, ends, weight.
+    edges: Vec<String>,
+    totals: Totals,
+    lines: usize,
+    rings: Vec<(String, [f32; 2], f32)>,
+    places: Vec<(String, [f32; 2])>,
+}
+
+fn shown(cx: &mut VisualTestContext, ws: &Entity<Workspace>, watch: &str) -> Shown {
+    let totals = live(cx, ws, watch).expect("a built graph");
+    ws.update(cx, |w, cx| {
+        let mut places: Vec<(String, [f32; 2])> = w
+            .graph
+            .read(cx)
+            .positions()
+            .iter()
+            .map(|(k, p)| (k.as_str().to_owned(), *p))
+            .collect();
+        places.sort_by(|a, b| a.0.cmp(&b.0));
+        let scene = w.gx_scene(cx).expect("a scene");
+        let mut rings: Vec<(String, [f32; 2], f32)> = scene
+            .areas
+            .iter()
+            .map(|a| (a.label.clone(), a.c, a.r))
+            .collect();
+        rings.sort_by(|a, b| a.0.cmp(&b.0));
+        let g = w.graph.read(cx);
+        let data = g.data().expect("data");
+        let name: std::collections::HashMap<usize, String> = data
+            .note_nodes()
+            .map(|(id, n)| (id.index(), n.key.as_str().to_owned()))
+            .collect();
+        let mut dbg: Vec<String> = data
+            .edges()
+            .iter()
+            .filter(|e| e.status.is_visible())
+            .map(|e| {
+                format!(
+                    "{:?} {} -> {} {:.4}",
+                    e.ty,
+                    name.get(&e.from.index()).cloned().unwrap_or_default(),
+                    name.get(&e.to.index()).cloned().unwrap_or_default(),
+                    e.weight.get()
+                )
+            })
+            .collect();
+        dbg.sort();
+        Shown {
+            edges: dbg,
+            totals,
+            lines: scene.edges.len(),
+            rings,
+            places,
+        }
+    })
+}
+
+/// A library read for the first time and the same library read again from what the first read saved (the vectors,
+/// the places, the layout) are the same graph: the same figures, lines, areas and places.
+#[gpui::test]
+fn a_graph_loaded_again_from_its_saved_state_is_the_graph_the_first_load_made(
+    cx: &mut TestAppContext,
+) {
+    let lib = demo_copy();
+    let first = {
+        let (ws, vcx) = graph_open(cx, &lib);
+        // the cache is written a minute after a build, as in the app
+        run(vcx, &ws, 70_000, |_| {});
+        shown(vcx, &ws, TALENT)
+    };
+    let again = {
+        let (ws, vcx) = graph_open(cx, &lib);
+        run(vcx, &ws, 70_000, |_| {});
+        shown(vcx, &ws, TALENT)
+    };
+    assert_eq!(first.edges, again.edges, "the relations and their weights");
+    assert_eq!(first.totals, again.totals, "the figures");
+    assert_eq!(first.lines, again.lines, "the lines drawn");
+    assert_eq!(first.rings, again.rings, "the areas, as rings");
+    assert_eq!(first.places, again.places, "where the notes sit");
+    let _ = std::fs::remove_dir_all(lib);
+}
