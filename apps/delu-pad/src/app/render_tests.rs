@@ -978,6 +978,69 @@ fn the_graph_find_field_takes_the_caret_and_its_keys(cx: &mut TestAppContext) {
     );
 }
 
+/// A second press on a menu's trigger closes the menu, and the click that follows does not open it
+/// again: the outside-press dismissal leaves the trigger's own press alone (`Popover::dismiss`).
+fn second_press_closes(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    size: (f32, f32),
+    trigger: impl Fn(&Workspace) -> Option<gpui::Bounds<gpui::Pixels>>,
+    open: impl Fn(&Workspace) -> bool,
+) {
+    draw(cx, ws, size);
+    let at = ws
+        .read_with(cx, |w, _| trigger(w))
+        .expect("the trigger was drawn")
+        .center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    draw(cx, ws, size);
+    assert!(ws.read_with(cx, |w, _| open(w)), "the first press opens it");
+    cx.simulate_click(at, gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, ws, size);
+    assert!(
+        !ws.read_with(cx, |w, _| open(w)),
+        "the second press closes it and the click does not reopen it"
+    );
+}
+
+#[gpui::test]
+fn a_second_press_on_the_doc_menu_trigger_closes_it_on_desktop(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    second_press_closes(
+        &ws,
+        cx,
+        (1360., 900.),
+        |w| w.more_btn_bounds.get(),
+        |w| w.doc_menu,
+    );
+}
+
+#[gpui::test]
+fn a_second_press_on_the_doc_menu_trigger_closes_it_on_a_phone(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    second_press_closes(
+        &ws,
+        cx,
+        (390., 800.),
+        |w| w.more_btn_bounds.get(),
+        |w| w.doc_menu,
+    );
+}
+
+#[gpui::test]
+fn a_second_press_on_the_trash_days_trigger_closes_it(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.show_view(View::Trash, cx));
+    second_press_closes(
+        &ws,
+        cx,
+        (1360., 900.),
+        |w| w.folder_page.anchor("trash-days"),
+        |w| w.trash_days_menu,
+    );
+}
+
 /// Check me with a provider that has no key opens Settings at the key field (QA 29).
 #[gpui::test]
 fn the_key_prompt_opens_settings_on_the_delu_page(cx: &mut TestAppContext) {
