@@ -90,6 +90,8 @@ pub(crate) struct Card {
 pub(crate) struct Hl {
     pub(crate) id: String,
     pub(crate) quote: String,
+    /// When it was made, ms since the epoch (a new one is swept across its words once).
+    pub(crate) at: i64,
 }
 
 /// An annotation whose text could not be found again: listed in the margin, never dropped.

@@ -114,11 +114,23 @@ impl EditorMargin {
 
 /// Paints the author's highlights behind the glyphs: the pear marker fill (design-notes `--hl-mark`),
 /// a 3 px radius, no blend mode.
+///
+/// A highlight that was just made is swept across its words once, like the marker it is (a fade
+/// with reduced motion); the window is asked for frames only while one is arriving.
 pub(crate) fn paint_highlights(marks: &[Mark], text: &str, rects_for: &dyn Fn(Range<usize>) -> Vec<Bounds<Pixels>>, lh: Pixels, font: f32, window: &mut Window) {
-    let fill_color = crate::delu_theme::color(crate::delu_theme::Token::HlMark);
+    let base = crate::delu_theme::color(crate::delu_theme::Token::HlMark);
+    let (now, full) = (super::clock::now_ms() as i64, crate::design::motion::full());
     for m in marks.iter().filter(|m| m.kind == Kind::Highlight) {
         if text.get(m.range.clone()) != Some(m.quote.as_str()) { continue }
-        for r in rects_for(m.range.clone()) {
+        let (fade, drawn) = arrival(now, m.at, full);
+        let mut rects = rects_for(m.range.clone());
+        let mut fill_color = base;
+        if fade < 1. || drawn < 1. {
+            window.request_animation_frame();
+            fill_color.a *= fade;
+            rects = drawn_part(&rects, drawn);
+        }
+        for r in rects {
             let font_h = px(font * 1.18);
             let top = r.top() + (lh - font_h) / 2.;
             window.paint_quad(fill(Bounds::new(point(r.left(), top), size(r.size.width, font_h)), fill_color).corner_radii(px(3.)));
