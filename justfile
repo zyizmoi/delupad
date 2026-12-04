@@ -16,14 +16,18 @@ default:
 setup:
     scripts/install-hooks.sh
 
-# Debug run of the mac app on a scratch library, rebuilt and relaunched on change (scripts/mac-dev.sh).
+# Dev run of the mac app on a scratch library, rebuilt and relaunched on change (scripts/mac-dev.sh).
 dev *args:
     scripts/install-hooks.sh
     env WATCH=1 "$@" scripts/mac-dev.sh
 
-# Debug run of the mac app on a scratch library, once (scripts/mac-dev.sh).
+# Dev run of the mac app on a scratch library, once (scripts/mac-dev.sh).
 mac *args:
     env "$@" scripts/mac-dev.sh
+
+# The mac app on a scratch library from a release build with dev-keys, once (RELEASE=1 scripts/mac-dev.sh): true release smoothness. 'just dev-release WATCH=1' rebuilds on change.
+dev-release *args:
+    env RELEASE=1 "$@" scripts/mac-dev.sh
 
 # Debug run of the mac app on the show-off library, copied into target/demo-home (scripts/mac-demo.sh; RESET=1 copies it again, WATCH=1 rebuilds on change).
 dev-demo *args:

@@ -12,7 +12,7 @@ and two 120-line code blocks: rows far taller than the rest, which the
 scrollbar's length estimate starts from (the scrollbar-drag benchmark).
 
 All content is synthetic. Deterministic (fixed seed)."""
-import json, os, random, sys, time
+import json, os, random, shutil, sys, time
 from xml.sax.saxutils import escape as esc
 
 def vault(out, n):
@@ -96,10 +96,12 @@ if sys.argv[1:2] == ["--vault"]:
 
 R = random.Random(20261023)
 tall = "--tall-start" in sys.argv
-args = [a for a in sys.argv[1:] if a != "--tall-start"]
+md = "--md" in sys.argv
+args = [a for a in sys.argv[1:] if a not in ("--tall-start", "--md")]
 out = args[0] if args else "/tmp/fdl-promo/lib"
-os.makedirs(f"{out}/docs", exist_ok=True)
-os.makedirs(f"{out}/assets", exist_ok=True)
+if not md:
+    os.makedirs(f"{out}/docs", exist_ok=True)
+    os.makedirs(f"{out}/assets", exist_ok=True)
 
 # ---------------------------------------------------------------- prose
 SUBJ = ["我们", "团队", "产品组", "设计侧", "研发同学", "这一版", "新方案", "用户", "核心链路", "编辑器", "数据层", "增长小组", "客服团队", "运营同学"]
@@ -190,6 +192,85 @@ def grid():
     return ('<grid><column width-ratio="0.5">' + f"<h3>{esc(R.choice(['优势', '目标', '现状']))}</h3>" + ul(3) +
             '</column><column width-ratio="0.5">' + f"<h3>{esc(R.choice(['风险', '下一步', '待讨论']))}</h3>" + ul(3) + "</column></grid>")
 
+# ---------------------------------------------------------------- Markdown notes (--md)
+# The current app reads Markdown notes, not the XML documents below. `--md OUT` writes two:
+#   "Perf Million"     the 1,000,000-character compilation (typing and scroll, tools/harness/examples/readme-performance.txt)
+#   "Perf Scroll Note" a realistic long note: headings, lists, tasks, code, tables, quotes and photos
+#                      (perf-note-scroll.txt: fast wheel and trackpad scrolling)
+TOPICS = ["编辑器", "表格", "搜索", "导出", "协作", "模板", "移动端", "性能", "数据", "设计系统", "增长", "客服"]
+
+def md_para():
+    return para()
+
+def md_list():
+    return "\n".join(f"- {sentence()}" for _ in range(R.randint(3, 5)))
+
+def md_olist():
+    return "\n".join(f"{i + 1}. {sentence()}" for i in range(R.randint(3, 5)))
+
+def md_tasks():
+    return "\n".join(f"- [{'x' if R.random() < .45 else ' '}] {R.choice(NAMES)}：{R.choice(VERB)[:-1]}{R.choice(OBJ)}" for _ in range(R.randint(3, 5)))
+
+def md_quote():
+    return f"> {R.choice(CLAUSE)}。—— {R.choice(NAMES)}"
+
+def md_callout():
+    return f"> [!note]\n> {R.choice(CLAUSE)}。{sentence()}"
+
+def md_code():
+    lang, src = R.choice(CODE)
+    return f"```{lang}\n{src}\n```"
+
+def md_table(rows=None):
+    heads = R.choice([["模块", "负责人", "进度", "备注"], ["指标", "上周", "本周", "变化"], ["需求", "优先级", "状态", "预计上线"]])
+    lines = ["| " + " | ".join(heads) + " |", "|" + "---|" * len(heads)]
+    for _ in range(rows or R.randint(3, 5)):
+        if heads[0] == "指标":
+            a, b = R.randint(1200, 9800), R.randint(1200, 9800)
+            cells = [R.choice(["日活", "新建文档", "平均停留", "分享次数", "搜索次数"]), f"{a:,}", f"{b:,}", f"{(b - a) / a:+.1%}"]
+        elif heads[0] == "模块":
+            cells = [R.choice(["编辑器", "表格", "搜索", "导出", "模板"]), R.choice(NAMES), f"{R.randint(20, 100)}%", R.choice(["按计划", "需要支援", "已提测", "待评审"])]
+        else:
+            cells = [R.choice(OBJ), R.choice(["P0", "P1", "P2"]), R.choice(["开发中", "设计中", "已完成", "排期中"]), f"{R.randint(11, 12)} 月 {R.randint(1, 28)} 日"]
+        lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+def md_library(out):
+    os.makedirs(f"{out}/attachments", exist_ok=True)
+    photo = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sample-photo.jpg")
+    for i in range(6):
+        shutil.copy(photo, f"{out}/attachments/photo-{i}.jpg")
+    # The million-character compilation: chapters of mixed blocks.
+    blocks = [md_list, md_olist, md_callout, md_quote, md_tasks, md_code, md_table, md_para, md_para, md_para]
+    parts, n, ch = ["# Perf Million", "", md_para(), ""], 0, 0
+    while n < 1_000_000:
+        ch += 1
+        sec = [f"## 第 {ch} 章 · {R.choice(TOPICS)}{R.choice(['复盘', '方案', '纪要', '调研', '规范', '手册'])}", md_para()]
+        for s in range(1, R.randint(3, 5)):
+            sec.append(f"### {ch}.{s} {R.choice(OBJ)}")
+            for _ in range(R.randint(2, 4)):
+                sec += [md_para(), R.choice(blocks)()]
+        x = "\n\n".join(sec) + "\n\n"
+        parts.append(x)
+        n += len(x)
+    with open(f"{out}/Perf Million.md", "w") as fh:
+        fh.write("\n".join(parts))
+    # The realistic scrolling note: about 40 sections of every block kind, a photo every third section.
+    s = ["# Perf Scroll Note", "", md_para(), ""]
+    for i in range(40):
+        s += [f"## {i + 1}. {R.choice(OBJ)}", "", md_para(), "", md_list(), "", md_para(), "", md_code(), ""]
+        s += [f"### {i + 1}.1 {R.choice(NAMES)}的笔记", "", md_table(), "", md_quote(), ""]
+        if i % 3 == 0:
+            s += [f"![[photo-{i // 3 % 6}.jpg]]", ""]
+        s += [md_tasks(), "", md_callout(), "", md_olist(), "", md_para(), ""]
+    with open(f"{out}/Perf Scroll Note.md", "w") as fh:
+        fh.write("\n".join(s))
+    print(f"Perf Million {n:,} chars in {ch} chapters; Perf Scroll Note {len(s)} lines")
+
+if md:
+    md_library(out)
+    sys.exit()
+
 # ---------------------------------------------------------------- chart image
 def chart(path):
     from PIL import Image, ImageDraw, ImageFont
@@ -240,7 +321,6 @@ doc("用户访谈汇总", "".join(["<h1>访谈概况</h1>", table(4)] + [f"<h2>�
 doc("读书笔记：《设计心理学》", "".join(["<h1>核心观点</h1>", ol(5), p(), quote(), "<h1>摘录</h1>", p(), p(), callout()]))
 
 # The million-character compilation: chapters of mixed blocks.
-TOPICS = ["编辑器", "表格", "搜索", "导出", "协作", "模板", "移动端", "性能", "数据", "设计系统", "增长", "客服"]
 def text_len(xml):
     import re
     return len(re.sub(r"<[^>]+>", "", xml).replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">"))
