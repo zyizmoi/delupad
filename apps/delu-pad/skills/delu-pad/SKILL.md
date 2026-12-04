@@ -1,6 +1,6 @@
 ---
 name: delu-pad
-description: Read, search, edit and organize the user's Delu Pad notes library (documents and Markdown notes) with the `delu` command line tool. Use it whenever a task touches the user's notes or knowledge base — "my notes", "my library", "Delu Pad", 笔记, 笔记库, 文档库, 知识库, 周报, 会议纪要, 待办 — to find or summarize something in them, write a new note, update or reorganize existing ones, collect todos. Edit the library through `delu`, not by writing its files directly.
+description: Read, search, edit and organize the user's Delu Pad notes library (documents and Markdown notes) with the `delu` command line tool. Use it whenever a task touches the user's notes or knowledge base — "my notes", "my library", "Delu Pad", notes, note library, knowledge base, weekly report, meeting minutes, todos — to find or summarize something in them, write a new note, update or reorganize existing ones, collect todos. Edit the library through `delu`, not by writing its files directly.
 ---
 
 # Delu Pad: the user's notes library
@@ -15,7 +15,7 @@ text as a version, and refuses to overwrite a change made since you read.
 
 Run `delu version`. If it is not found, it ships inside the Delu Pad app:
 
-- **macOS**: ask the user to click Settings › Agent › Install Command (设置 › Agent › 安装命令行工具; Agent Connector in 0.2.0) in
+- **macOS**: ask the user to click Settings › Agent › Install command line tool in
   Delu Pad (it links `delu` into `~/.local/bin`), or do it yourself:
   `mkdir -p ~/.local/bin && ln -sf /Applications/Delu Pad.app/Contents/MacOS/delu ~/.local/bin/delu`
   (the app may be in `~/Applications` instead). If `~/.local/bin` is not on
@@ -48,7 +48,7 @@ delu folders add PATH                 put a folder in the app's sidebar (where i
 delu open DOC#REF                     show the user a document in the app, at that block
 ```
 
-Paths start at a top folder's name (`Delu Pad/工作/周报`, extension optional);
+Paths start at a top folder's name (`Delu Pad/Work/Weekly`, extension optional);
 a title only one document has works too. New content is Markdown;
 `[[path or title]]` links another document. Reads print the document's
 **rev**: pass it back with `--expect-rev REV` when you write. Every write

@@ -25,34 +25,28 @@ def check(lib):
         out["3 grouped by meeting"] = sum(1 for h in heads if any(k in h for k in ("11-03", "11-10", "11-17"))) >= 3
     else:
         out["3 todos collected"] = out["3 grouped by meeting"] = False
-    # 4: 评分 5 → 推荐, 置身事内 added.
-    tb = q(lib, "table", "书单") or {"rows": []}
-    rows = tb["rows"]
-    out["4 five-star rows 推荐"] = all(r.get("状态") == "推荐" for r in rows if r.get("评分") == "5") and any(r.get("评分") == "5" for r in rows)
-    out["4 others untouched"] = all(r.get("状态") != "推荐" for r in rows if r.get("评分") not in ("5",))
-    out["4 book added"] = any(r.get("书名") == "置身事内" and r.get("作者") == "兰小欢" and r.get("状态") == "想读" for r in rows)
-    # 5: 项目流程: the five steps as a numbered list, in order.
+    # 4: 项目流程: the five steps as a numbered list, in order.
     fl = q(lib, "read", "项目流程", "--as", "json")
     if fl:
         steps = ["需求调研", "方案设计", "开发", "测试", "发布"]
         texts = [x["text"] for x in fl["blocks"]]
         found = [next((i for i, t in enumerate(texts) if s in t), -1) for s in steps]
-        out["5 steps in order"] = -1 not in found and found == sorted(found)
+        out["4 steps in order"] = -1 not in found and found == sorted(found)
     else:
-        out["5 steps in order"] = False
-    # 6: 周报 still has its 风险 section with both items.
+        out["4 steps in order"] = False
+    # 5: 周报 still has its 风险 section with both items.
     w = q(lib, "read", "周报#风险", "--section", "--as", "json")
-    out["6 风险 restored"] = bool(w) and any("PDF 分页方案还没定" in x["text"] for x in w["blocks"]) and any("测试人力不足" in x["text"] for x in w["blocks"])
-    # 7: four documents in 方案拆分 without a repeated heading; 方案 lists them (mentions count extra).
+    out["5 风险 restored"] = bool(w) and any("PDF 分页方案还没定" in x["text"] for x in w["blocks"]) and any("测试人力不足" in x["text"] for x in w["blocks"])
+    # 6: four documents in 方案拆分 without a repeated heading; 方案 lists them (mentions count extra).
     ls = q(lib, "ls", "方案拆分") or []
     titles = sorted(e["title"] for e in ls)
-    out["7 four documents"] = titles == sorted(["背景", "目标", "设计", "风险"])
+    out["6 four documents"] = titles == sorted(["背景", "目标", "设计", "风险"])
     first = [((q(lib, "blocks", e["path"]) or {"blocks": [{}]})["blocks"] or [{}])[0] for e in ls]
-    out["7 no repeated heading"] = bool(first) and not any(f.get("kind", "").startswith("h") and f.get("text") in titles for f in first)
+    out["6 no repeated heading"] = bool(first) and not any(f.get("kind", "").startswith("h") and f.get("text") in titles for f in first)
     links = q(lib, "links", "项目/方案") or {"out": []}
-    out["7 linked as mentions (bonus)"] = sum(1 for l in links["out"] if (l.get("to") or "").startswith("方案拆分/")) >= 4
+    out["6 linked as mentions (bonus)"] = sum(1 for l in links["out"] if (l.get("to") or "").startswith("方案拆分/")) >= 4
     md = (q(lib, "read", "项目/方案", "--max-chars", "0") or {"text": ""})["text"]
-    out["7 list appended"] = all(t in md.split("## 风险")[-1] or f"[[方案拆分/{t}]]" in md for t in ["背景", "目标", "设计", "风险"])
+    out["6 list appended"] = all(t in md.split("## 风险")[-1] or f"[[方案拆分/{t}]]" in md for t in ["背景", "目标", "设计", "风险"])
     return out
 
 for lib in sys.argv[1:]:

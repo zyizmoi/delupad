@@ -2,7 +2,7 @@
 //! whole: rename, move (into a folder of any top-level folder, or to a place
 //! among its siblings, as a drag does), move to the trash, pin, copy. A
 //! folder is named by its path or name (a trailing `/` says it is one); a
-//! folder's 正文 stands for its folder, as the two are one row in the app.
+//! folder's own document stands for its folder, as the two are one row in the app.
 //! Each is kept until commit, as every write is.
 
 use serde_json::{Value, json};
@@ -38,7 +38,7 @@ impl Session {
         };
         match doc {
             Some(Ok(id)) => {
-                // A folder's 正文 is its folder's row.
+                // A folder's own document is its folder's row.
                 if let Some(f) = self
                     .entries
                     .iter()
@@ -76,7 +76,7 @@ impl Session {
                     format!("{} is a top-level folder", self.top_name(&k)),
                 )
                 .hint("`delu folders rename|remove|order` changes the top-level folders")),
-                Ok(None) => Err(fail("bad_args", "主页 itself is no document or folder")),
+                Ok(None) => Err(fail("bad_args", "Home itself is no document or folder")),
                 Err(f) => Err(match doc {
                     Some(Err(e)) => e,
                     _ => f,
@@ -125,10 +125,10 @@ impl Session {
                 });
             }
             "duplicate" => {
-                // As the app names it: "<标题> 副本".
+                // As the app names it: "<title> copy".
                 let title = arg(a, "title")
                     .map(str::to_string)
-                    .unwrap_or_else(|| format!("{} 副本", it.title));
+                    .unwrap_or_else(|| format!("{} copy", it.title));
                 v["duplicate"] = json!(title);
                 self.pending.push(Pending::Duplicate { id: it.id, title });
             }
@@ -139,7 +139,7 @@ impl Session {
 
     /// `mv ITEM FOLDER` into another folder (any top-level folder: the files go
     /// over, links follow), and/or among its siblings: `before`/`after` one,
-    /// `to: start|end`, as a drag in the sidebar or a folder page's 手动排序 does.
+    /// `to: start|end`, as a drag in the sidebar or a folder page's manual order does.
     fn mv(&mut self, it: Item, a: &Value) -> R<Value> {
         let anchor = ["before", "after"]
             .into_iter()
@@ -229,14 +229,15 @@ impl Session {
         Ok(v)
     }
 
-    /// 新建子文档: where a new document under `spec` goes (checked now, made at commit).
+    /// New subpage: where a new document under `spec` goes (checked now, made at commit).
     pub(crate) fn child_parent(&mut self, spec: &str) -> R<(String, String)> {
         let it = self.item_at(spec, None)?;
         let ok = self.lib(&it.top)?.can_have_children(&it.id);
         if !ok {
             return Err(
-                fail("bad_place", format!("{} cannot hold child pages", it.path))
-                    .hint("a Delu Pad document (not a Markdown file) or a folder with a 正文 can"),
+                fail("bad_place", format!("{} cannot hold child pages", it.path)).hint(
+                    "a Delu Pad document (not a Markdown file) or a folder with a own document can",
+                ),
             );
         }
         Ok((it.top, it.id))
@@ -258,7 +259,7 @@ fn switch(a: &Value, k: &str) -> R<Option<bool>> {
 }
 
 impl Session {
-    /// 文档信息 (a folder's too): where it is, its times, 字数 and 字符数, its size.
+    /// document info (a folder's too): where it is, its times, word and character counts, its size.
     pub(crate) fn doc_info(&mut self, a: &Value) -> R<Value> {
         let it = self.item(a)?;
         let e = self
@@ -307,8 +308,8 @@ impl Session {
         Ok(v)
     }
 
-    /// A document's own settings the app keeps: 文档图标 and 封面 in the file; 页宽, 阅读模式,
-    /// 显示引用列表, the pinned 目录 and the 文档信息 row in the library's index. Read, or set at commit.
+    /// A document's own settings the app keeps: document icon and cover in the file; page width, reading mode,
+    /// references list, the pinned outline and the info row in the library's index. Read, or set at commit.
     pub(crate) fn props(&mut self, a: &Value) -> R<Value> {
         let it = self.item(a)?;
         if it.kind == "folder" {
@@ -320,9 +321,9 @@ impl Session {
         let i = self.doc_arg(&json!({ "doc": it.id }))?;
         let width = match arg(a, "width") {
             None => None,
-            Some("standard" | "default" | "默认") => Some(delu_doc::store::PageWidth::Standard),
-            Some("wide" | "较宽") => Some(delu_doc::store::PageWidth::Wide),
-            Some("full" | "全宽") => Some(delu_doc::store::PageWidth::Full),
+            Some("standard" | "default") => Some(delu_doc::store::PageWidth::Standard),
+            Some("wide") => Some(delu_doc::store::PageWidth::Wide),
+            Some("full") => Some(delu_doc::store::PageWidth::Full),
             Some(w) => {
                 return Err(fail(
                     "bad_args",
@@ -477,7 +478,7 @@ impl Session {
         )
     }
 
-    /// 转换为 Markdown / 转换为 Delu Pad 文档: what would be lost is listed first, and `force` goes ahead.
+    /// Convert to Markdown / Convert to Delu Pad document: what would be lost is listed first, and `force` goes ahead.
     pub(crate) fn convert(&mut self, a: &Value) -> R<Value> {
         let it = self.item(a)?;
         let markdown = match arg(a, "to") {
@@ -541,7 +542,7 @@ fn snake(s: &str) -> String {
 }
 
 impl Session {
-    /// 下载为 → Markdown (仅文本, or 所有内容 with `all`: pictures and files beside it in
+    /// Download as → Markdown (text only, or everything with `all`: pictures and files beside it in
     /// `<name>.assets/`). Writes outside the library at once.
     pub(crate) fn export(&mut self, a: &Value) -> R<Value> {
         if self.sandbox {
@@ -584,7 +585,7 @@ impl Session {
         let io = |e: anyhow::Error| fail("io", format!("{}: {e:#}", to.display()));
         match (it.kind, ext.as_str()) {
             (_, "md" | "markdown") => {
-                // 子页面列表 shows the pages under it: a folder's 正文 lists the folder's.
+                // subpages list shows the pages under it: a folder's own document lists the folder's.
                 let folder = self
                     .entries
                     .iter()
@@ -626,7 +627,7 @@ impl Session {
                     "bad_args",
                     format!("export to FILE.md: {ext:?} is not one Delu Pad writes"),
                 )
-                .hint("PDF and printing need the app (下载为 → PDF)"));
+                .hint("PDF and printing need the app (Download as › PDF)"));
             }
         }
         Ok(v)
