@@ -28,7 +28,7 @@ NAMES = ["Alpha", "Beta", "Gamma", "Delta"]
 PROBE = "hoverrow __rows__"
 # A folder row in the sidebar only unfolds it (the Delu sidebar); the folder's page opens from its card on the
 # library's page, the page the window starts on.
-OPEN = "row Project\nwait 500\nanchor card:Project\nwait 800\n"
+OPEN = "key cmd-k\nwait 300\ntype Project\nwait 600\nkey enter\nwait 800\nanchor card:Alpha\nwait 800\n"
 # back from the note to the page (the top bar's Back, \u2318[): the folder is shown again
 AGAIN = "key cmd-[\nwait 800\n"
 VISITED = "anchor page-view\nwait 300\nrow Last visited\nwait 500\nkey escape\nwait 300\n"

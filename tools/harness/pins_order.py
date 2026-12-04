@@ -83,7 +83,7 @@ def look(names): return "".join(f"moveat {n}\nwait 50\n" for n in names) + "move
 
 
 # a top-level folder's row unfolds in the sidebar; its pages are rows under it, and their menu pins them
-PIN = "row One\nwait 500\nrow Two\nwait 500\n" + "".join(f"rrow {t}\nwait 400\nrow Pin\nwait 600\n" for t in ["Alpha", "Gamma", "Beta"])
+PIN = "row One\nwait 500\nrow Two\nwait 500\n" + "".join(f"row {t}\nwait 500\nclick 1268 27\nwait 500\nrow Pin\nwait 600\n" for t in ["Alpha", "Gamma", "Beta"])
 
 
 def drag(src, to, fy, shot):
