@@ -372,6 +372,10 @@ pub fn bind_keys(cx: &mut App) {
 /// (重试 / 放弃修改) and quits afterwards. Call it outside any window update
 /// (`cx.defer`): a window on the update stack cannot be asked to save.
 pub fn quit(cx: &mut App) {
+    // the web page cannot quit: `WebPlatform::quit` would blank it
+    if cfg!(target_family = "wasm") {
+        return;
+    }
     let ready = cx
         .windows()
         .into_iter()
@@ -614,9 +618,21 @@ pub struct Workspace {
     /// A press on an arrow that becomes the list at 500 ms; once it has, the release is not a step.
     pub(crate) nav_press: Option<Task<()>>,
     pub(crate) nav_swallow: bool,
+    /// The list that was open last, kept while it fades out; and the arrows' ink blends.
+    pub(crate) nav_menu_last: Cell<Option<crate::nav_history::Dir>>,
+    pub(crate) nav_ink: [Cell<crate::nav_ui::Ink>; 2],
     /// The next move of the history replaces the browser's entry instead of adding one (web).
     #[cfg(target_family = "wasm")]
     pub(crate) web_replace: bool,
+    /// A layer (the phone's sheet, palette or drawer) has its own browser entry on top (spec 8.6),
+    /// and the step that removes it again, which the app asked for itself.
+    #[cfg(target_family = "wasm")]
+    pub(crate) web_layer: bool,
+    #[cfg(target_family = "wasm")]
+    pub(crate) web_unwinding: bool,
+    /// `web_install` has read what a reload left; before it the history writes nothing.
+    #[cfg(target_family = "wasm")]
+    pub(crate) web_ready: bool,
     pub(crate) nav_bounds: [Rc<Cell<Option<Bounds<Pixels>>>>; 2],
     /// Last-frame bounds of each row's "…" button, to hang its menu from.
     pub more_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
@@ -1229,8 +1245,16 @@ impl Workspace {
             nav_menu: None,
             nav_press: None,
             nav_swallow: false,
+            nav_menu_last: Cell::new(None),
+            nav_ink: Default::default(),
             #[cfg(target_family = "wasm")]
             web_replace: false,
+            #[cfg(target_family = "wasm")]
+            web_layer: false,
+            #[cfg(target_family = "wasm")]
+            web_unwinding: false,
+            #[cfg(target_family = "wasm")]
+            web_ready: false,
             nav_bounds: Default::default(),
             more_bounds: Default::default(),
             doc_menu: false,
@@ -1733,6 +1757,7 @@ impl Workspace {
             return self.open_folder(id, window, cx);
         }
         if self.view != View::Doc {
+            self.nav_capture(cx);
             self.view = View::Doc;
             cx.notify();
         }
@@ -2003,6 +2028,11 @@ impl Workspace {
         // ⌘W in 设置, the Graph or 回收站 closes the view and goes back; a second one closes the window
         if matches!(self.view, View::Settings | View::Graph | View::Trash) {
             self.go(crate::nav_history::Dir::Back, window, cx);
+            return;
+        }
+        // A browser tab is the window and the page is the app: removing the window quits the web
+        // platform, which blanks the page (and panics on a borrowed app). ⌘W does nothing here.
+        if cfg!(target_family = "wasm") {
             return;
         }
         crate::quick_note::persist(cx);
@@ -2353,6 +2383,18 @@ impl Workspace {
     pub fn show_view(&mut self, view: View, cx: &mut Context<Self>) {
         self.cancel_shortcut_recording(cx);
         self.close_history(cx);
+        // the place being left keeps its position on its history entry (a note's scroll and
+        // caret, the Graph's focus and camera)
+        if view != self.view {
+            self.nav_capture(cx);
+            // Settings opens on the phone as its list of pages
+            if view == View::Settings {
+                crate::delu_settings::set_phone_list(
+                    crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact,
+                    cx,
+                );
+            }
+        }
         // 阅读位置: leaving the document with ⌘H or 回收站 also counts.
         if view != View::Doc {
             self.remember_scroll(cx)
@@ -3540,6 +3582,11 @@ impl Workspace {
         // delu_mobile: size class, input mode, safe areas and keyboard height for this frame
         let layout = crate::delu_mobile::sync(window, cx).layout;
         let compact = layout == crate::delu_mobile::Layout::Compact;
+        // layers on a phone-sized page get a browser entry; Android's back stays the app's
+        #[cfg(target_family = "wasm")]
+        self.web_sync_layer();
+        #[cfg(target_os = "android")]
+        self.android_sync_back(window, cx);
         self.shell_home(window, cx);
         // No page picked: the default folder's page; with no folder open, the empty state. (The phone's home is its library.)
         if self.view == View::Default
@@ -3728,7 +3775,7 @@ impl Workspace {
         let crumb_menu = self.render_crumb_menu(cx);
         let search = self.render_search(window, cx);
         let doc_menu = self.render_doc_menu(window, cx);
-        let nav_menu = self.render_nav_menu(cx);
+        let nav_menu = self.render_nav_menu(window, cx);
         let doc_info = self.render_doc_info(cx);
         let history = self.render_history(cx);
         // a dialog holds the keyboard while open (Esc and ↩ go to it, not to the editor behind)
@@ -3753,6 +3800,19 @@ impl Workspace {
             None
         };
         let mode_menu = self.render_mode_menu(window, cx);
+        // Leaving Settings: it fades out over the place already drawn underneath (design/motion.md,
+        // "Navigation"); instant at the Reduced level. Nothing is kept once it is gone.
+        let settings_leave = if crate::design::motion::full() {
+            crate::design::motion::presence(
+                "settings-leave",
+                0,
+                self.view == View::Settings,
+                window,
+            )
+            .leaving()
+        } else {
+            None
+        };
         let main = match self.view {
             View::Doc => div()
                 .flex_1()
@@ -3928,7 +3988,21 @@ impl Workspace {
             })
             .children(file_drop)
             .children(load_layer)
-            .children(history);
+            .children(history)
+            .children(settings_leave.map(|p| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(page)
+                    .child(
+                        crate::design::motion::arrive(
+                            "settings-leave",
+                            self.render_settings(window, cx),
+                        )
+                        .leave(p),
+                    )
+                    .into_any_element()
+            }));
         // Tab / ⇧Tab walk the window's controls; a key shows the focused one's ring, a click hides it
         crate::design::focus::root(div().id("workspace").key_context("Workspace"))
             .capture_action(

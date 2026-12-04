@@ -61,10 +61,61 @@ fn c(t: Token) -> Hsla {
     delu::color(t)
 }
 
-/// The crumb's folder leaves first when the bar is full: below this pane width, without and with
-/// the reader's status and buttons on the right (DESIGN.md 10b).
-const FOLDER_MIN_PANE: f32 = 560.;
-const FOLDER_MIN_PANE_READER: f32 = 900.;
+/// What the top bar can show beside the title when the pane is narrow (DESIGN.md 10b, navigation spec
+/// 11.3 item 5): the title keeps [`TITLE_MIN`] first; then the reader's status words, the crumb's
+/// folder and the Connections chip are granted what room is left, in that order, so the chip leaves
+/// first, then the folder, and last the status folds to its counter. The right-hand controls
+/// never move. Widths are measured in the frames (a headless render of
+/// design/mockup-navigation.html, 4 Dec 2026), see the test below.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BarPlan {
+    pub folder: bool,
+    pub chip: bool,
+    pub words: bool,
+}
+
+/// The shortest title a bar keeps uncut: the frames' "Stop making cities build parking" is 201 wide.
+const TITLE_MIN: f32 = 200.;
+/// The least gap the bar keeps between the crumb and the right side (the bar's 16 px spacer).
+const BAR_GAP: f32 = 16.;
+/// The status folded to its counter: the mark and a digit or two.
+const COUNTER_W: f32 = 48.;
+/// The width of the crumb's folder and its separator: 6.6 px a character at 13 px, plus the
+/// chevron and two 8 px gaps (frames: "Essays" 76, "Reading notes" 119).
+pub(crate) fn folder_w(name: &str) -> f32 {
+    6.6 * name.chars().count() as f32 + 32.
+}
+/// The status words: the mark, its gap and 5.6 px a character at 12.5 px (frames: 147 for
+/// "4 notes · 1 open point", 162 for "Delu · read to ¶3 · 1 note"); touch text is 14.5 px.
+pub(crate) fn words_w(chars: usize, touch: bool) -> f32 {
+    26. + chars as f32 * if touch { 6.5 } else { 5.6 }
+}
+/// The Connections chip with its gap (frames: "6 connections" 125 + 10).
+pub(crate) fn chip_w(chars: usize) -> f32 {
+    38. + chars as f32 * 7.4
+}
+
+/// `room`: the pane minus everything that never leaves (left side, the right-hand controls with
+/// the counter, the gap) and the title's own minimum.
+pub(crate) fn bar_plan(room: f32, folder: f32, words_extra: f32, chip: f32) -> BarPlan {
+    let mut room = room;
+    let mut take = |w: f32| {
+        let ok = room >= w;
+        if ok {
+            room -= w;
+        }
+        ok
+    };
+    // each needs the ones before it: the chip leaves first, then the folder, the words last
+    let words = take(words_extra);
+    let folder = words && take(folder);
+    let chip = folder && chip > 0. && take(chip);
+    BarPlan {
+        folder,
+        chip,
+        words,
+    }
+}
 
 /// Sidebar and top-bar rows share the mockup's 13 px UI size.
 const UI: f32 = 13.;
@@ -1023,8 +1074,6 @@ impl Workspace {
             == crate::delu_mobile::metrics::MarginShape::Column;
         let bh = if touch { 44. } else { 28. };
         let long_status = !touch || (!medium && !self.sidebar_open);
-        // a pane too narrow for the title, the status and the cadence: the status words go, the glyph stays
-        let show_status = pane_w >= crate::delu_mobile::STATUS_MIN_PANE;
         let reading = self.reader.status == crate::delu_reader::state::Status::Reading;
         let status = self.reader.status_text();
         let status = if touch && !long_status {
@@ -1055,14 +1104,75 @@ impl Workspace {
                 .text_color(color)
         };
         let toggle_touch = touch && (medium || !self.sidebar_open);
-        // a full bar gives the folder up first, then the title is cut (navigation spec 11.3, 5)
-        let show_folder = !medium
-            && pane_w
-                >= if reader {
-                    FOLDER_MIN_PANE_READER
-                } else {
-                    FOLDER_MIN_PANE
-                };
+        // what room the bar has beside the title: the left side as it is laid out below, the
+        // right-hand controls (More, Check me with its key cap, the cadence, the mic) and the gap
+        let arrows_on = !self.focus_mode.on();
+        let pair_w = if touch { 2. * 44. + 2. } else { 2. * 28. + 2. };
+        let lead = if touch {
+            (if toggle_touch { 4. + 48. + 6. } else { 20. })
+                + crate::design::chrome::bar_clear(crate::delu_mobile::metrics::beside())
+        } else {
+            f32::from(crate::design::chrome::bar_lead(
+                crate::delu_mobile::sidebar_at_left(self.sidebar_open),
+                20.,
+            ))
+        };
+        let left =
+            lead + if !touch && !self.sidebar_open {
+                36.
+            } else {
+                0.
+            } + if arrows_on { pair_w } else { 0. }
+                + if touch { 6. } else { 12. };
+        let gx_chip = self.gx_chip(cx).filter(|_| !touch);
+        let chip_chars = gx_chip.map_or(0, |(n, t, p)| {
+            let mut s = if n + p == 0 {
+                11
+            } else {
+                format!("{n} connections").len()
+            };
+            if t > 0 {
+                s += format!(" · {t} tension").len();
+            }
+            if p > 0 {
+                s += format!(" · {p} proposed").len();
+            }
+            s
+        });
+        let right_never = if touch { 10. + 44. } else { 14. + 28. }
+            + if reader {
+                // Check me (key cap on the desktop), the cadence, the mic, the counter, their gaps
+                (if touch { 99. } else { 112. })
+                    + (if touch { 203. } else { 171. })
+                    + (if touch { 44. } else { 28. })
+                    + COUNTER_W
+                    + 4. * if touch { 6. } else { 10. }
+            } else {
+                0.
+            };
+        let plan = bar_plan(
+            pane_w - left - right_never - BAR_GAP - TITLE_MIN,
+            folder_w(&folder),
+            if reader {
+                (words_w(
+                    status.chars().count() + if long_status { 7 } else { 0 },
+                    touch,
+                ) - COUNTER_W)
+                    .max(0.)
+            } else {
+                0.
+            },
+            if chip_chars > 0 {
+                chip_w(chip_chars)
+            } else {
+                0.
+            },
+        );
+        let (show_folder, show_status) = (plan.folder && !medium, plan.words);
+        // folded: the number of notes beside the mark, as the tablet frame draws it
+        let counter = (!show_status)
+            .then(|| self.reader.live().count())
+            .filter(|n| *n > 0);
         let arrows = (!self.focus_mode.on()).then(|| self.nav_arrows(touch, cx));
         div()
             .id("top-bar")
@@ -1127,6 +1237,9 @@ impl Workspace {
             .child(div().flex_none().w(px(if touch { 0. } else { 2. })))
             .child(
                 div()
+                    // takes what the right side leaves, so the title is cut only when it really
+                    // does not fit (not by a content measure of the flex row)
+                    .flex_1()
                     .min_w_0()
                     .flex()
                     .items_center()
@@ -1148,7 +1261,7 @@ impl Workspace {
                     ),
             )
             // 16 px stay between the title and the reader status
-            .child(div().flex_1().min_w(px(16.)))
+            .child(div().flex_none().w(px(BAR_GAP)))
             .when(reader, |d| {
                 d.child(
                     div()
@@ -1160,6 +1273,12 @@ impl Workspace {
                         .text_color(ink3)
                         .whitespace_nowrap()
                         .child(glyph("delu-mark", ink2))
+                        .children(counter.map(|n| {
+                            div()
+                                .font_weight(FontWeight(600.))
+                                .text_color(ink2)
+                                .child(n.to_string())
+                        }))
                         .child(
                             div()
                                 .flex()
@@ -1234,7 +1353,7 @@ impl Workspace {
                         ),
                 )
             })
-            .children(self.gx_chip(cx).filter(|_| !touch).map(|(n, t, p)| {
+            .children(gx_chip.filter(|_| plan.chip).map(|(n, t, p)| {
                 let on = self.gx.panel;
                 // a new note says so too: the chip is how the Connections are reached (spec 5)
                 let mut parts = vec![if n + p == 0 {
@@ -1508,5 +1627,90 @@ mod tests {
         );
         assert_eq!(chips("tags:\n  - a\n  - \"#b\"\nother: x\n"), ["#a", "#b"]);
         assert!(chips("title: x\n").is_empty());
+    }
+
+    /// The plan against the widths measured in design/navigation (a headless render of
+    /// mockup-navigation.html, 4 Dec 2026): each frame's content at its pane width.
+    #[test]
+    fn top_bar_plan_matches_the_frames() {
+        use super::*;
+        // the frames have no mic button: More, Check me, the cadence, the counter, three gaps
+        let desk_right = 14. + 28. + 112. + 171. + COUNTER_W + 30.;
+        let room = |pane: f32, left: f32, right: f32| pane - left - right - BAR_GAP - TITLE_MIN;
+        // desktop-expanded (pane 898, left 86): the status words and the folder, no chip
+        let status = words_w("4 notes · 1 open point".chars().count(), false);
+        assert!((status - 147.).abs() < 12., "{status}");
+        let p = bar_plan(
+            room(898., 86., desk_right),
+            folder_w("Essays"),
+            status - COUNTER_W,
+            0.,
+        );
+        assert_eq!(
+            p,
+            BarPlan {
+                folder: true,
+                chip: false,
+                words: true
+            }
+        );
+        // desktop-note (pane 1190, left 86, "Reading notes", the chip): everything
+        let w = words_w("Delu · read to ¶3 · 1 note".chars().count(), false) - COUNTER_W;
+        let p = bar_plan(
+            room(1190., 86., desk_right),
+            folder_w("Reading notes"),
+            w,
+            chip_w("6 connections".len()),
+        );
+        assert_eq!(
+            p,
+            BarPlan {
+                folder: true,
+                chip: true,
+                words: true
+            }
+        );
+        // the folder leaves first, then the chip; the words last
+        let p = bar_plan(
+            room(910., 86., desk_right),
+            folder_w("Reading notes"),
+            w,
+            chip_w(13),
+        );
+        assert_eq!(
+            p,
+            BarPlan {
+                folder: false,
+                chip: false,
+                words: true
+            }
+        );
+        let p = bar_plan(
+            room(780., 86., desk_right),
+            folder_w("Essays"),
+            status - COUNTER_W,
+            0.,
+        );
+        assert_eq!(
+            p,
+            BarPlan {
+                folder: false,
+                chip: false,
+                words: false
+            }
+        );
+        // tablet-portrait-note (pane 820, left 160, right 425 with the counter): folded to the counter
+        let touch_right = 10. + 44. + 99. + 203. + 44. + COUNTER_W + 24.;
+        let p = bar_plan(
+            room(820., 160., touch_right),
+            0.,
+            words_w("4 notes".len(), true) - COUNTER_W,
+            0.,
+        );
+        assert!(!p.words);
+        // the measured widths of the folder and the chip
+        assert!((folder_w("Essays") - 76.).abs() < 6.);
+        assert!((folder_w("Reading notes") - 119.).abs() < 6.);
+        assert!((chip_w("6 connections".len()) - 135.).abs() < 6.);
     }
 }

@@ -160,6 +160,8 @@ pub struct Popover {
     inset: Option<f32>,
     sub: bool,
     keys: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    /// The first row is lit when it opens, whatever opened it (a list whose nearest entry Enter takes).
+    first_row: bool,
     /// How far through its exit it is (`motion::presence`), while the caller still draws it after closing.
     leaving: Option<f32>,
 }
@@ -192,6 +194,7 @@ impl Popover {
             inset: None,
             sub: false,
             keys: None,
+            first_row: false,
             leaving: EXITING.get(),
         }
     }
@@ -244,6 +247,12 @@ impl Popover {
         self.keys = Some(Rc::new(close));
         self
     }
+    /// Opened from the pointer too, its first row is lit and has the focus (the history list: the
+    /// nearest place is the one Enter takes).
+    pub fn first_row(mut self) -> Self {
+        self.first_row = true;
+        self
+    }
 }
 
 impl RenderOnce for Popover {
@@ -284,7 +293,7 @@ impl RenderOnce for Popover {
                 };
                 rows.borrow_mut().keys = true;
                 if first {
-                    open_keys(&k, self.sub, window, cx);
+                    open_keys(&k, self.sub, self.first_row, window, cx);
                 }
                 // → on its row asked for it: the submenu takes the focus, though it was open already
                 if self.sub && FOCUS_SUB.with(|f| f.take()) {
@@ -376,8 +385,8 @@ struct Keys {
 
 /// The menu just opened: it takes the focus (a submenu only for the keyboard; a menu from the pointer
 /// leaves it in a page or a field that has the caret), and gives it back once gone (`focus::restore`).
-fn open_keys(k: &Entity<Keys>, sub: bool, window: &mut Window, cx: &mut App) {
-    let keyboard = super::focus::visible() || FOCUS_SUB.with(|f| f.get());
+fn open_keys(k: &Entity<Keys>, sub: bool, first_row: bool, window: &mut Window, cx: &mut App) {
+    let keyboard = first_row || super::focus::visible() || FOCUS_SUB.with(|f| f.get());
     let typing = window
         .context_stack()
         .iter()

@@ -33,6 +33,28 @@ pub(crate) enum Mode {
     Table,
 }
 
+impl Mode {
+    /// A number for the navigation history, which keeps where the Graph was left.
+    pub(crate) fn code(self) -> u8 {
+        match self {
+            Self::Graph => 0,
+            Self::Tensions => 1,
+            Self::Proposed => 2,
+            Self::Table => 3,
+        }
+    }
+
+    /// The view of a [`Mode::code`]; the Graph for anything else.
+    pub(crate) fn from_code(code: u8) -> Self {
+        match code {
+            1 => Self::Tensions,
+            2 => Self::Proposed,
+            3 => Self::Table,
+            _ => Self::Graph,
+        }
+    }
+}
+
 /// One line of a path appears this often, and the whole path takes no longer than the total.
 const REVEAL_STEP: std::time::Duration = std::time::Duration::from_millis(60);
 const REVEAL_TOTAL: std::time::Duration = std::time::Duration::from_millis(600);
@@ -147,6 +169,9 @@ pub(crate) struct GraphUi {
     /// Relation chips on (bit per [Filter]).
     pub(crate) mask: u16,
     pub(crate) selected: Option<String>,
+    /// The focus is the open note, put there by opening the Graph, not something picked: one Esc
+    /// leaves, it does not first clear it.
+    pub(crate) focus_auto: bool,
     pub(crate) depth: u8,
     pub(crate) path: Option<PathState>,
     pub(crate) show_all: bool,
@@ -201,6 +226,7 @@ impl Default for GraphUi {
             panel_graph: false,
             mask: ALL_ON,
             selected: None,
+            focus_auto: false,
             depth: 1,
             path: None,
             show_all: false,
@@ -272,6 +298,7 @@ impl Workspace {
         self.gx.mode = mode;
         if self.gx.selected.is_none() {
             self.gx.selected = self.reader.path.clone();
+            self.gx.focus_auto = self.gx.selected.is_some();
         }
         self.gx.cam.set(None);
         self.gx.touched = false;
@@ -299,7 +326,12 @@ impl Workspace {
             self.gx.mode = Mode::Graph;
             cleared = true;
         }
-        cleared = cleared || self.gx.selected.take().is_some();
+        if self.gx.focus_auto {
+            // the open note that the Graph centred on, not a pick: leaving is one Esc
+            self.gx.focus_auto = false;
+        } else {
+            cleared = cleared || self.gx.selected.take().is_some();
+        }
         if cleared {
             cx.notify();
         } else {
@@ -353,6 +385,7 @@ impl Workspace {
             ps.picking = false;
         }
         self.gx.picked = path.is_some();
+        self.gx.focus_auto = false;
         self.gx.selected = path;
         self.gx.peek = None;
         cx.notify();
