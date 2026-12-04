@@ -36,6 +36,9 @@ fn main() {}
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "voice") {
+        return voice_cli::main(args.get(1..).unwrap_or(&[]));
+    }
     if args.first().is_some_and(|a| a == "graph") {
         return graph_cli::main(args.get(1..).unwrap_or(&[]));
     }
@@ -46,6 +49,8 @@ fn main() -> std::process::ExitCode {
 mod graph_cli;
 #[cfg(not(target_arch = "wasm32"))]
 mod live;
+#[cfg(not(target_arch = "wasm32"))]
+mod voice_cli;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod cli {
@@ -772,7 +777,14 @@ mod cli {
                 model: Some("m".into()),
                 ..Args::default()
             };
-            assert!(matches!(execute(&a), Err(CliError::Setup(m)) if m.contains("nope")));
+            // With the `live` feature the message names the provider; without it, it says the build
+            // has no live providers. Either way it is a setup error, before any key is read.
+            let want = if cfg!(feature = "live") {
+                "nope"
+            } else {
+                "no live providers"
+            };
+            assert!(matches!(execute(&a), Err(CliError::Setup(m)) if m.contains(want)));
         }
 
         #[test]

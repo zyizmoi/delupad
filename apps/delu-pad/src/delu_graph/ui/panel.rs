@@ -1032,18 +1032,34 @@ impl Workspace {
                 .border_color(c(Token::Rule))
         });
         let seg_el = self.gx_list_graph(cx);
+        // on a phone the column is a sheet over the foot of the note (design/ideas/phone-connections.png)
+        let sheet = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         Some(
             div()
                 .id("gx-panel")
                 .flex()
                 .flex_col()
                 .flex_none()
-                .w(px(PANEL_W))
-                .h_full()
+                .when(!sheet, |d| {
+                    d.w(px(PANEL_W))
+                        .h_full()
+                        .border_l_1()
+                        .border_color(c(Token::Rule))
+                })
+                .when(sheet, |d| {
+                    d.absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(gpui::relative(0.62))
+                        .rounded_t(px(16.))
+                        .border_t_1()
+                        .border_color(c(Token::Rule2))
+                        .shadow(crate::design::shadow::popover())
+                        .occlude()
+                })
                 .min_h_0()
                 .bg(c(Token::Paper))
-                .border_l_1()
-                .border_color(c(Token::Rule))
                 .child(
                     div()
                         .h(px(44.))

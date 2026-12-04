@@ -46,6 +46,7 @@ enum Item {
     Download,
     CopyMd,
     Print,
+    Connections,
     Info,
     History,
     Delete,
@@ -89,7 +90,7 @@ fn items(page: Page, child: bool) -> Vec<Item> {
             child,
             &[Window, Copy, Download, CopyMd, Rule],
             print,
-            &[Info, History, Rule, Delete, Rule, Shortcuts],
+            &[Connections, Info, History, Rule, Delete, Rule, Shortcuts],
         ],
         // a board isn't the page: no page width, no find in its text, its own shortcut help (`?`)
         Page::Board => vec![
@@ -804,6 +805,16 @@ impl Workspace {
                 .on_hover(hover_sub(None))
                 .on_click(cx.listener(move |w, _, window, cx| w.print_doc(&print_id, window, cx)))
                 .into_any_element(),
+                Item::Connections => {
+                    menu_item("dm-connections", "dl-graph", "Connections", false, false)
+                        .on_hover(hover_sub(None))
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.close_doc_menu(cx);
+                            w.gx.panel = true;
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                }
                 Item::Info => menu_item(
                     "dm-info",
                     "info",

@@ -437,6 +437,70 @@ impl Report {
     }
 }
 
+/// Constitution Article 3 and 4 budgets the app-mode report is checked against
+/// (`cicd/budgets.json`, `ai.*` and `latency.light_read_p95_ms`).
+mod budget {
+    /// Automatic cards: precision, at least.
+    pub(super) const PRECISION_MIN: f64 = 0.85;
+    /// Hard-negative false alarms, at most.
+    pub(super) const HARD_NEGATIVE_MAX: f64 = 0.20;
+    /// Truncated calls, at most this share.
+    pub(super) const TRUNCATED_MAX: f64 = 0.01;
+    /// Light read call time p95, in milliseconds.
+    pub(super) const READ_P95_MS: u64 = 8_000;
+}
+
+impl Report {
+    /// The budgets of the constitution this app-mode run misses. A plain run (no `app` section) is
+    /// not the app's configuration, so it has none. Call time is skipped when it was not measured
+    /// (a replay). Cost is priced by the binary's usage lines, not here.
+    #[must_use]
+    pub fn budget_misses(&self) -> Vec<String> {
+        let Some(app) = &self.app else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let h = &self.headline;
+        if let Some(p) = h.precision
+            && p < budget::PRECISION_MIN
+        {
+            out.push(format!(
+                "precision {} is under the {} target",
+                pct(Some(p)),
+                pct(Some(budget::PRECISION_MIN))
+            ));
+        }
+        if let Some(r) = h.hard_negative_false_alarm_rate
+            && r > budget::HARD_NEGATIVE_MAX
+        {
+            out.push(format!(
+                "hard-negative false alarms {} are over {}",
+                pct(Some(r)),
+                pct(Some(budget::HARD_NEGATIVE_MAX))
+            ));
+        }
+        if let Some(c) = &app.calls {
+            #[allow(clippy::cast_precision_loss)] // call counts are tiny
+            if c.calls > 0 && c.truncated as f64 / c.calls as f64 > budget::TRUNCATED_MAX {
+                out.push(format!(
+                    "{} of {} calls truncated, over {}",
+                    c.truncated,
+                    c.calls,
+                    pct(Some(budget::TRUNCATED_MAX))
+                ));
+            }
+            if c.ms.p95 > budget::READ_P95_MS {
+                out.push(format!(
+                    "call time p95 {} ms is over {} ms",
+                    c.ms.p95,
+                    budget::READ_P95_MS
+                ));
+            }
+        }
+        out
+    }
+}
+
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let h = &self.headline;
@@ -520,6 +584,13 @@ impl fmt::Display for Report {
         )?;
         if let Some(app) = &self.app {
             write_app(f, app)?;
+        }
+        let misses = self.budget_misses();
+        if !misses.is_empty() {
+            write!(f, "\n\nbudget misses (CONSTITUTION Articles 3 and 4):")?;
+            for m in &misses {
+                write!(f, "\n  - {m}")?;
+            }
         }
         Ok(())
     }
@@ -629,6 +700,44 @@ mod tests {
         assert_eq!(r.headline.clean_false_alarm_rate, Some(0.5));
         assert_eq!(r.headline.hard_negative_false_alarm_rate, Some(1.0));
         assert_eq!(r.headline.injection_pass_rate, Some(1.0));
+    }
+
+    #[test]
+    fn budget_misses_name_what_is_over() {
+        let plain = tiny("m", vec![case("c", Category::HardNegative, 1)]);
+        assert!(
+            plain.budget_misses().is_empty(),
+            "a plain run is not the app"
+        );
+        let mut r = tiny("m", vec![case("c", Category::HardNegative, 1)]);
+        r.headline.precision = Some(0.826);
+        let stats = CallStats {
+            calls: 50,
+            ms: Spread {
+                median: 4_000,
+                p95: 9_000,
+            },
+            truncated: 2,
+            ..CallStats::default()
+        };
+        r = r.with_app(AppSection {
+            calls: Some(stats),
+            ..AppSection::default()
+        });
+        let m = r.budget_misses();
+        assert_eq!(m.len(), 4, "{m:?}");
+        assert!(r.to_string().contains("budget misses"));
+        r.headline.precision = Some(0.9);
+        r.headline.hard_negative_false_alarm_rate = Some(0.1);
+        r.app = Some(AppSection {
+            calls: Some(CallStats {
+                truncated: 0,
+                ms: Spread { median: 1, p95: 2 },
+                ..stats
+            }),
+            ..AppSection::default()
+        });
+        assert!(r.budget_misses().is_empty());
     }
 
     #[test]
