@@ -2480,3 +2480,168 @@ fn the_phone_sidebar_control_opens_the_library_drawer(cx: &mut TestAppContext) {
     assert!(!open(cx));
     assert_eq!(ws.read_with(cx, |w, _| w.current.clone()), Some(other));
 }
+
+/// Opening the phone drawer and closing it again leaves the caret and the focus where they were, on
+/// every way of closing it (QA 35: the caret jumped to the end of the note).
+#[gpui::test]
+fn the_drawer_keeps_the_caret_and_focus_on_every_close(cx: &mut TestAppContext) {
+    use crate::editor::core::{Pos, Selection, TITLE};
+    use gpui::{Modifiers, point};
+    let files = vec![(
+        "Note".to_string(),
+        "# Note\n\nAlmost every new building is overblown. And then some more words.\n".to_string(),
+    )];
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (390., 844.));
+    let place = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            ws.update(cx, |w, cx| {
+                let ed = w.editor.clone().expect("an editor");
+                ed.update(cx, |e, cx| {
+                    let id = e
+                        .core
+                        .units()
+                        .into_iter()
+                        .find(|u| u.text && u.id != TITLE)
+                        .expect("a paragraph")
+                        .id;
+                    e.core.sel = Selection::caret(Pos::new(id, 5));
+                    window.focus(&e.focus, cx);
+                });
+            })
+        });
+        draw(cx, &ws, (390., 844.));
+    };
+    let state = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let ed = ws.read(cx).editor.clone().expect("an editor");
+            let e = ed.read(cx);
+            (e.core.sel, e.focus.is_focused(window))
+        })
+    };
+    let paths: [(&str, fn(&mut VisualTestContext, &Entity<Workspace>)); 4] = [
+        ("button", |cx, ws| {
+            ws.update(cx, |w, cx| w.toggle_drawer(cx));
+        }),
+        ("esc", |cx, _| cx.simulate_keystrokes("escape")),
+        ("scrim", |cx, _| {
+            cx.simulate_click(point(px(380.), px(400.)), Modifiers::none())
+        }),
+        ("layer", |cx, ws| {
+            ws.update(cx, |w, cx| {
+                w.mobile.drawer = false;
+                cx.notify()
+            });
+        }),
+    ];
+    for (name, close) in paths {
+        place(cx);
+        let before = state(cx);
+        assert!(before.1, "{name}: the editor has the focus to begin with");
+        ws.update(cx, |w, cx| w.toggle_drawer(cx));
+        draw(cx, &ws, (390., 844.));
+        assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
+        close(cx, &ws);
+        draw(cx, &ws, (390., 844.));
+        assert!(!ws.read_with(cx, |w, _| w.mobile.drawer), "{name}: closed");
+        assert_eq!(
+            state(cx),
+            before,
+            "{name}: caret and focus come back exactly"
+        );
+    }
+}
+
+/// The Graph's zoom is the same with the drawer open over it: the drawer overlays, it never refits.
+#[gpui::test]
+fn the_drawer_over_the_graph_keeps_its_zoom(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..8)
+        .map(|i| {
+            (
+                format!("Note {i}"),
+                format!(
+                    "# Note {i}\n\nSee [[Note {}]] and [[Note {}]].\n",
+                    (i + 1) % 8,
+                    (i + 3) % 8
+                ),
+            )
+        })
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    for _ in 0..3 {
+        draw(cx, &ws, (390., 844.));
+        cx.run_until_parked();
+    }
+    let zoom = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| {
+            (w.gx.cam.get().map(|c| (c.x, c.y, c.zoom)), w.gx.size.get())
+        })
+    };
+    let before = zoom(cx);
+    assert!(before.0.is_some(), "a camera");
+    ws.update(cx, |w, cx| w.toggle_drawer(cx));
+    for _ in 0..3 {
+        draw(cx, &ws, (390., 844.));
+        cx.run_until_parked();
+    }
+    assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
+    assert_eq!(
+        zoom(cx),
+        before,
+        "the drawer open: same camera, same canvas"
+    );
+    // the canvas changes size under the open drawer (a keyboard, a rotation within the phone class): no refit
+    draw(cx, &ws, (400., 844.));
+    draw(cx, &ws, (400., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.gx.cam.get().map(|c| (c.x, c.y, c.zoom))),
+        before.0,
+        "no refit while the drawer is open"
+    );
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.toggle_drawer(cx));
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        zoom(cx),
+        before,
+        "the drawer shut: same camera, same canvas"
+    );
+}
+
+/// Trash at 390: its header ends inside the window, and its sidebar control opens the same drawer.
+#[gpui::test]
+fn the_trash_header_fits_a_phone_and_opens_the_drawer(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, point};
+    let (ws, cx) = open(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.show_view(View::Trash, cx));
+    draw(cx, &ws, (390., 844.));
+    let head = cx.debug_bounds("page-header").expect("the header is drawn");
+    assert!(
+        head.origin.x + head.size.width <= px(390.) + px(0.5),
+        "header {head:?}"
+    );
+    for id in ["trash-days-box", "trash-tools", "trash-search-box"] {
+        if let Some(b) = cx.debug_bounds(id) {
+            assert!(
+                b.origin.x + b.size.width <= px(390.) + px(0.5),
+                "{id} {b:?} runs off the right edge"
+            );
+        }
+    }
+    let b = cx
+        .debug_bounds("open-sidebar")
+        .expect("the sidebar control");
+    cx.simulate_click(
+        point(
+            b.origin.x + b.size.width / 2.,
+            b.origin.y + b.size.height / 2.,
+        ),
+        Modifiers::none(),
+    );
+    draw(cx, &ws, (390., 844.));
+    assert!(ws.read_with(cx, |w, _| w.mobile.drawer && w.view == View::Trash));
+}

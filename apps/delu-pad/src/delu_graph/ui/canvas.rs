@@ -73,6 +73,8 @@ pub(crate) struct Input {
     pub(crate) draw: Option<(EdgeId, f32)>,
     /// Something moves (a path being drawn, a line drawing in): the canvas asks for frames until it is whole.
     pub(crate) animate: bool,
+    /// An overlay (the phone's library drawer) is open: the canvas keeps its camera, whatever its size does.
+    pub(crate) hold: bool,
 }
 
 /// Everything a frame depends on. Equal keys draw the same frame.
@@ -323,6 +325,7 @@ impl GraphCanvas {
         if let (Some(cur), Some((fitted, at))) = (self.cells.cam.get(), self.fitted)
             && cur == fitted
             && at != size
+            && !inp.hold
         {
             self.cells.cam.set(None);
         }
