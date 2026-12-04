@@ -76,7 +76,9 @@ impl Render for MarginView {
             let b = bounds.get(&BlockId(c.block?))?;
             let open = selected.as_deref() == Some(c.id.as_str()) || replying.as_deref() == Some(c.id.as_str());
             // level with its paragraph (mockup `.mn`: 3 px below the row's top), not with the underlined line
-            let want = f32::from(b.top()) - f32::from(oy) - 1. - if open { LIFT } else { 0. };
+            // the mockup sets the contradiction 9 px higher than the others (`--y:-6px` against 3px)
+            let nudge = if c.kind == delu_annot::Kind::Contradiction { 9. } else { 0. };
+            let want = f32::from(b.top()) - f32::from(oy) - 1. - nudge - if open { LIFT } else { 0. };
             Some((c, want, open))
         }).collect();
         let used: Vec<(String, f32)> = placed.iter().map(|(c, ..)| (c.id.clone(), lines.get(&c.id).map_or(0., |l| l.0))).collect();

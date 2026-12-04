@@ -1,5 +1,6 @@
 ---
 id: 01JET5W3CQ8M2K4N6P7R9S0TVY
+created: 2026-03-14
 ---
 
 Viewing the three flats this week.

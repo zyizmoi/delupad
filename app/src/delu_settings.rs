@@ -600,7 +600,7 @@ impl Workspace {
             .border_color(ink(Token::Rule))
             .px(px(8.))
             .font_family(theme::UI_FONT)
-            .child(div().h(px(44.)).flex_none().title_bar())
+            .child(div().h(px(44.)).flex_none().flex().items_center().pl(px(8.)).title_bar().when(cfg!(target_family = "wasm"), |d| d.child(crate::delu_shell::web_dots())))
             .child(
                 div()
                     .pt(px(8.))
@@ -608,7 +608,7 @@ impl Workspace {
                     .pl(px(8.))
                     .text_size(px(12.))
                     .line_height(px(16.8))
-                    .font_weight(FontWeight(650.))
+                    .font_weight(FontWeight(600.))
                     .text_color(ink(Token::Ink3))
                     .child("Settings"),
             )
