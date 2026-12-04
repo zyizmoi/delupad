@@ -734,6 +734,98 @@ fn the_sidebar_rows_carry_row_probes(cx: &mut TestAppContext) {
     }
 }
 
+/// The cached regions fill their slots: the status bar and the top bar span the content (to the
+/// window's right edge, from the sidebar's), at every window size, with the sidebar shown or
+/// hidden; focus mode shows neither (QA entry 20, items 1 to 3).
+#[gpui::test]
+fn regions_fill_their_slots(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for (w, h) in [(1440., 900.), (1000., 800.), (768., 1000.), (1152., 800.)] {
+        for sidebar in [true, false] {
+            ws.update(cx, |v, cx| {
+                v.sidebar_open = sidebar;
+                v.sidebar_auto_hidden = false;
+                cx.notify();
+            });
+            for _ in 0..3 {
+                draw(cx, &ws, (w, h));
+            }
+            let top = cx.debug_bounds("region-top-bar").expect("top bar drawn");
+            let status = cx
+                .debug_bounds("region-status-bar")
+                .expect("status bar drawn");
+            let at = format!("{w}x{h}, sidebar {sidebar}");
+            for (name, b) in [("top bar", top), ("status bar", status)] {
+                assert_eq!(f32::from(b.right()), w, "{name} right edge, {at}");
+                assert!(
+                    f32::from(b.left()) >= 0. && f32::from(b.size.width) > 0.,
+                    "{name}, {at}"
+                );
+            }
+            let title = cx.debug_bounds("top-bar-title").expect("title drawn");
+            assert!(
+                f32::from(title.size.width) >= 50.,
+                "the title is not cut, {at}: {title:?}"
+            );
+            assert_eq!(top.left(), status.left(), "same left edge, {at}");
+            let wide = ws.read_with(cx, |v, _| v.layout_seen) == crate::delu_mobile::Layout::Wide;
+            let bar_h = if wide { super::HEADER_H } else { 56. };
+            assert_eq!(f32::from(top.size.height), bar_h, "top bar height, {at}");
+            assert_eq!(
+                f32::from(status.bottom()),
+                h,
+                "status bar at the bottom, {at}"
+            );
+            let beside = ws.read_with(cx, |v, _| v.sidebar_open);
+            if beside && w >= 1000. {
+                assert!(
+                    f32::from(top.left()) > 0.,
+                    "the bars start after the sidebar, {at}"
+                );
+            }
+        }
+    }
+    // focus mode hides the status bar (the focus strip replaces the top bar)
+    ws.update(cx, |v, cx| v.enter_focus(cx));
+    for _ in 0..3 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    assert!(
+        ws.read_with(cx, |v, _| v.focus_mode.on()),
+        "focus mode is on"
+    );
+    assert!(
+        cx.debug_bounds("region-status-bar").is_none(),
+        "no status bar in focus mode"
+    );
+    assert!(
+        cx.debug_bounds("region-top-bar").is_none(),
+        "no top bar in focus mode"
+    );
+}
+
+/// A drawer opened on a tablet closes on Esc and on a change of layout.
+#[gpui::test]
+fn drawer_and_sheet_close(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (768., 1000.));
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the key opens the drawer at 768"
+    );
+    draw(cx, &ws, (768., 1000.));
+    ws.update_in(cx, |w, window, cx| window.focus(&w.focus, cx));
+    cx.simulate_keystrokes("escape");
+    assert!(!ws.read_with(cx, |w, _| w.mobile.drawer), "Esc closes it");
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "a layout change closes it"
+    );
+}
+
 /// What the regions render on a caret blink and on a Workspace notify (perf-shell-plan.md, batch 2).
 /// The counters exist in builds with the `devtools` feature only: `cargo test -p delu-pad --bin
 /// delu-pad --features devtools regions_follow`.
@@ -751,7 +843,7 @@ mod region_counts {
     #[gpui::test]
     fn regions_follow_the_workspace_and_not_the_editor(cx: &mut TestAppContext) {
         let (ws, cx) = open_with_note(cx);
-        // the saved preference may have the sidebar closed
+        // the sidebar is shown whatever the machine's saved preference says
         ws.update(cx, |w, _| w.sidebar_open = true);
         draw(cx, &ws, (1360., 900.));
         // the note's arrival fade is over, and so is the first-draw settling
