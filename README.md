@@ -41,7 +41,7 @@ The core crates must also build for the web:
 cargo build --workspace --target wasm32-unknown-unknown
 ```
 
-CI runs these checks on every push and pull request.
+`scripts/ci-local.sh` runs these checks: the CI DAG, `cicd/ci.yaml`, on Dagu.
 
 ## Dev builds
 
@@ -58,7 +58,7 @@ Run these from the repo root. [just](https://just.systems) runs them (`brew inst
 | `just apk` | Debug APK only, into `app/target/android/delu-pad-debug.apk` | `scripts/android-build.sh` |
 | `just fake-llm` | Fake LLM server on `http://127.0.0.1:8819` (`just fake-llm --port 8820` to change it) | `scripts/fake-llm-server.py` |
 | `just keys` | Dev API keys in the Keychain: `just keys set anthropic`, `list`, `rm` (see [API keys](#api-keys-for-development)) | `scripts/keys.sh` |
-| `just ci` | The local CI DAG, which mirrors `.github/workflows/ci.yml` | `scripts/ci-local.sh` |
+| `just ci` | The CI: the DAG in `cicd/ci.yaml`, run with Dagu | `scripts/ci-local.sh` |
 | `just ci-ui` | Dagu's web UI for the DAGs, on `http://127.0.0.1:8099` | `dagu server` ([cicd/README.md](cicd/README.md)) |
 | `?debug` | Web URL flag: development options, the local fake provider and, with `scripts/dev-proxy`, the dev-key providers | web page |
 | `?input=touch` | Web URL flag: forces touch input (`?input=pointer` forces the mouse), for testing | web page |

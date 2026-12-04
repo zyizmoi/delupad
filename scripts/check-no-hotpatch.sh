@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fails if the dev-only `hotpatch` feature (subsecond, dx serve --hot-patch) can reach a release or CI build.
 # It is allowed in scripts/mac-hot.sh, scripts/web-hot.sh, the justfile's hot recipes and docs only.
-# Run by scripts/ci-local.sh (cicd/ci.yaml) and .github/workflows/ci.yml. See docs/research/research-hot-reload.md.
+# Run by cicd/ci.yaml (scripts/ci-local.sh). See docs/research/research-hot-reload.md.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
@@ -24,7 +24,7 @@ while IFS= read -r f; do
   if grep -n -e 'hotpatch' -e 'hot-patch' -e 'hot-reload' -e 'subsecond' "$f" | grep -v 'check-no-hotpatch' | grep -q .; then
     bad "$f mentions the hotpatch feature"
   fi
-done < <(find .github cicd app/scripts app/packaging app/web/build.sh scripts -type f \
+done < <(find cicd app/scripts app/packaging app/web/build.sh scripts -type f \
   \( -name '*.yml' -o -name '*.yaml' -o -name '*.sh' -o -name '*.ps1' -o -name '*.py' \) -not -path 'cicd/.dagu/*' 2>/dev/null)
 
 # 3. The default dependency graph has no subsecond; the feature graph does (so the check is not vacuous).
