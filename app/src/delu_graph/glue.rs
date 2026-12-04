@@ -45,7 +45,8 @@ impl Workspace {
                 let (day, micro) = (*day, *micro);
                 self.set_pref(|p| { p.reader.spent_day = day; p.reader.spent_micro = micro; }, cx);
             }
-            GraphEvent::Changed | GraphEvent::NoteWritten(_) => {}
+            GraphEvent::Changed => self.gx_changed(cx),
+            GraphEvent::NoteWritten(_) => {}
         }
     }
 
