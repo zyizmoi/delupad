@@ -3,7 +3,12 @@
 //! Prints one line per stage at 2,000 and 20,000 synthetic notes, with the native budget next to
 //! the measurement. Not a test: timings depend on the machine. The embedder is a hashing
 //! stand-in with 384 dimensions, so vector work costs what a real model's vectors cost.
-#![allow(clippy::print_stdout, clippy::cast_precision_loss, clippy::unwrap_used)]
+#![allow(
+    clippy::too_many_lines,
+    clippy::print_stdout,
+    clippy::cast_precision_loss,
+    clippy::unwrap_used
+)]
 #![expect(
     clippy::disallowed_methods,
     reason = "a bench measures time; core code never does"
@@ -109,8 +114,7 @@ fn main() {
                     .area_of(
                         &v.notes
                             .get(i)
-                            .map(|x| x.key.clone())
-                            .unwrap_or_else(|| v.notes[0].key.clone()),
+                            .map_or_else(|| v.notes[0].key.clone(), |x| x.key.clone()),
                     )
                     .map(|a| a.0)
             })
@@ -168,7 +172,7 @@ fn main() {
             found
         });
         row("path (mean of 50)", n, ms / 50.0, 10.0);
-        let (_, ms) = timed(|| {
+        let ((), ms) = timed(|| {
             for i in 0..200 {
                 let mut q = NeighbourQuery::new(keys[i * 37 % n].clone());
                 q.depth = 2;

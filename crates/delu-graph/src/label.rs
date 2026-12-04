@@ -1,6 +1,6 @@
 //! Names for areas, taken from the user's own words.
 //!
-//! An area is named by the title of its hub note (the note with the highest PageRank inside the
+//! An area is named by the title of its hub note (the note with the highest `PageRank` inside the
 //! area) plus up to three keywords picked by c-TF-IDF from the area's own text. Every word of a
 //! label occurs in the area's notes, because nothing else is ever offered as a candidate.
 
@@ -170,7 +170,7 @@ pub fn shared_keywords(a: &str, b: &str, limit: usize) -> Vec<String> {
     shared
 }
 
-/// PageRank on an undirected weighted graph, by power iteration over arrays (damping 0.85, at most
+/// `PageRank` on an undirected weighted graph, by power iteration over arrays (damping 0.85, at most
 /// 30 rounds, stopping early when the change is below 1e-7). petgraph's `page_rank` does the same
 /// sum but was about ten times slower here (about 1 s for 167 areas at 20,000 notes).
 fn weighted_page_rank(n: usize, edges: &[(usize, usize, f64)], degree: &[f64]) -> Vec<f64> {
@@ -178,7 +178,7 @@ fn weighted_page_rank(n: usize, edges: &[(usize, usize, f64)], degree: &[f64]) -
     let mut rank = vec![base; n];
     let mut next = vec![0.0_f64; n];
     for _ in 0..30 {
-        next.iter_mut().for_each(|x| *x = 0.15 * base);
+        next.fill(0.15 * base);
         let mut dangling = 0.0;
         for (i, d) in degree.iter().enumerate() {
             if *d <= 0.0 {
@@ -218,7 +218,7 @@ fn weighted_page_rank(n: usize, edges: &[(usize, usize, f64)], degree: &[f64]) -
 }
 
 /// The hub of `n` nodes joined by weighted undirected edges (indices into the group): the node with
-/// the highest PageRank. Ties go to the lower weighted degree last, then to the smaller `tiebreak` string.
+/// the highest `PageRank`. Ties go to the lower weighted degree last, then to the smaller `tiebreak` string.
 #[must_use]
 pub fn hub_of(
     n: usize,
@@ -252,7 +252,7 @@ pub fn hub_of(
     })
 }
 
-/// The hub of a group of notes in a graph: the one with the highest PageRank over the visible
+/// The hub of a group of notes in a graph: the one with the highest `PageRank` over the visible
 /// edges among them. `None` for an empty group.
 ///
 /// ```

@@ -1,5 +1,18 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+// Reason: layout, similarity and clustering are numeric code over indexes, counts and unit vectors.
+// Every count is far below 2^23 where it becomes a float, and every index fits u32 by construction
+// (node ids are u32). Splitting the long algorithm functions would scatter their shared state.
+#![allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    clippy::too_many_lines,
+    clippy::items_after_statements,
+    clippy::implicit_hasher
+)]
 //! The idea graph: a typed graph of your notes, built on your device, with no UI.
 //!
 //! Every note is a node; every relation has a type, a direction, an origin and evidence taken

@@ -130,9 +130,7 @@ pub async fn confirm_relation<V: Vault>(
     req: &ConfirmRequest,
 ) -> Result<Confirmed, GraphError> {
     let key = relation_key(req.ty)?;
-    let (note, other) = if req.ty.is_directed() {
-        (&req.a, &req.b)
-    } else if req.from_note == req.a {
+    let (note, other) = if req.ty.is_directed() || req.from_note == req.a {
         (&req.a, &req.b)
     } else if req.from_note == req.b {
         (&req.b, &req.a)

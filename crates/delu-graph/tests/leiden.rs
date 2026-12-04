@@ -1,4 +1,9 @@
 //! Leiden against known graphs: Zachary's karate club and planted partitions.
+#![allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::unwrap_used
+)]
 
 use delu_graph::{LeidenConfig, WeightedGraph, leiden};
 
@@ -175,7 +180,7 @@ fn adjusted_rand(a: &[u32], b: &[u32]) -> f64 {
     let sa: f64 = ra.values().map(|v| c2(*v)).sum();
     let sb: f64 = rb.values().map(|v| c2(*v)).sum();
     let expected = sa * sb / c2(n);
-    let max = (sa + sb) / 2.0;
+    let max = f64::midpoint(sa, sb);
     if (max - expected).abs() < f64::EPSILON {
         1.0
     } else {

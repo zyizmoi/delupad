@@ -1,13 +1,21 @@
 //! The reader's tools and the proposal check, over a built synthetic vault.
-#![allow(clippy::unwrap_used)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    clippy::float_cmp,
+    clippy::assert_is_empty,
+    clippy::items_after_statements
+)]
 
 use delu_ai::{DailyBudget, MicroUsd};
 use delu_embed::HashingEmbedder;
 use delu_graph::{
-    BuildConfig, BuildInput, CheckOutcome, Decisions, Denied, Dropped, EdgeType, GraphEngine,
-    NoteKey, RawRelation, RelationEvent, RelationGate, StemResolver, TextIndex, ToolBox,
-    ToolRequest, ToolResponse, build_graph, check_read_only, check_relation, synthetic_key_of,
-    synthetic_vault,
+    BuildConfig, BuildInput, CheckOutcome, Decisions, Denied, Dropped, EdgeType, NoteKey,
+    RawRelation, RelationEvent, RelationGate, StemResolver, TextIndex, ToolBox, ToolRequest,
+    ToolResponse, build_graph, check_read_only, check_relation, synthetic_key_of, synthetic_vault,
 };
 
 fn built() -> (delu_graph::SyntheticVault, delu_graph::PetGraphEngine) {

@@ -1,5 +1,14 @@
 //! Layout: it settles, it is stable, and areas stay apart.
-#![allow(clippy::unwrap_used)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    clippy::float_cmp,
+    clippy::assert_is_empty,
+    clippy::items_after_statements
+)]
 
 use delu_graph::{
     Compass, Layout, LayoutConfig, LayoutInput, LayoutProgress, Point, decode_positions,
@@ -7,7 +16,9 @@ use delu_graph::{
 };
 
 /// Clusters of `size` notes in a ring, each a dense blob with a few links to the next.
-fn clusters(k: usize, size: usize) -> (usize, Vec<(u32, u32, f32)>, Vec<Option<u32>>) {
+type Cluster = (usize, Vec<(u32, u32, f32)>, Vec<Option<u32>>);
+
+fn clusters(k: usize, size: usize) -> Cluster {
     let n = k * size;
     let mut e = Vec::new();
     for c in 0..k {
@@ -133,8 +144,8 @@ fn adding_a_note_moves_the_others_very_little_and_starts_it_near_its_neighbours(
     );
     let start = warm.positions()[n];
     let mid = [
-        (before[3][0] + before[7][0]) / 2.0,
-        (before[3][1] + before[7][1]) / 2.0,
+        f32::midpoint(before[3][0], before[7][0]),
+        f32::midpoint(before[3][1], before[7][1]),
     ];
     assert!(
         dist(start, mid) < 40.0,

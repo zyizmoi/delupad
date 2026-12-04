@@ -475,7 +475,6 @@ impl SimilarityBuilder {
             .map(|(i, n)| (*n, i))
             .collect();
         SimilarityIndex {
-            cfg: self.cfg,
             nodes: self.nodes,
             keys: self.keys,
             node_row,
@@ -496,7 +495,6 @@ impl SimilarityBuilder {
 /// re-query them.
 #[derive(Debug, Clone)]
 pub struct SimilarityIndex {
-    cfg: SimilarConfig,
     nodes: Vec<NodeId>,
     keys: Vec<NoteKey>,
     node_row: HashMap<NodeId, usize>,
