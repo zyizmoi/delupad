@@ -720,6 +720,158 @@ fn the_sidebar_builds_the_rows_in_view_and_rebuilds_on_change(cx: &mut TestAppCo
     );
 }
 
+/// The Delu sidebar's Rename opens an inline field in the row: typing and Enter rename the note,
+/// Esc leaves the name as it was (QA 25, 29: the row menu's Rename did nothing).
+#[gpui::test]
+fn the_sidebar_rename_edits_the_row_in_place(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_two_notes(cx);
+    ws.update(cx, |w, _| w.sidebar_open = true);
+    draw(cx, &ws, (1360., 900.));
+    let id = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Newsletter")
+            .map(|e| e.id.clone())
+            .expect("the note")
+    });
+    let title = |ws: &Entity<Workspace>, cx: &mut VisualTestContext, id: &str| {
+        ws.read_with(cx, |w, _| {
+            w.entries
+                .iter()
+                .find(|e| e.id == id)
+                .map(|e| e.title.clone())
+        })
+    };
+    // Esc: the field closes and the name stays
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.start_rename(&id, window, cx)));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.rename.is_some()),
+        "the field opens"
+    );
+    cx.simulate_input("Scratch");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(ws.read_with(cx, |w, _| w.rename.is_none()), "Esc closes it");
+    assert_eq!(title(&ws, cx, &id).as_deref(), Some("Newsletter"));
+    // Enter: the note takes the new name
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.start_rename(&id, window, cx)));
+    draw(cx, &ws, (1360., 900.));
+    cx.simulate_input("Gamma");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.rename.is_none()),
+        "Enter closes it"
+    );
+    assert_eq!(title(&ws, cx, &id).as_deref(), Some("Gamma"));
+}
+
+/// The ⋯ menu's Properties shows the note's front matter, read-only, and Esc closes it (QA 29).
+#[gpui::test]
+fn the_properties_sheet_lists_the_front_matter(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "---\ntitle: Parking\nstatus: draft\ntags: [cities]\n---\n\n# Parking\n\nBody.\n",
+    );
+    draw(cx, &ws, (1360., 900.));
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open_doc_props(window, cx)));
+    draw(cx, &ws, (1360., 900.));
+    let rows = ws
+        .read_with(cx, |w, _| w.doc_props.clone())
+        .expect("the sheet is open");
+    assert!(
+        rows.contains(&("status".to_owned(), "draft".to_owned())),
+        "{rows:?}"
+    );
+    assert!(
+        rows.contains(&("tags".to_owned(), "cities".to_owned())),
+        "{rows:?}"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(
+        ws.read_with(cx, |w, _| w.doc_props.is_none()),
+        "Esc closes it"
+    );
+}
+
+/// "#" in the palette lists the library's tags with counts, not one note (QA 29).
+#[gpui::test]
+fn a_hash_in_the_palette_lists_the_tags(cx: &mut TestAppContext) {
+    use crate::delu_palette::Row;
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            (
+                "One".to_owned(),
+                "---\ntags: [cities, housing]\n---\n# One\n\nx\n".to_owned(),
+            ),
+            (
+                "Two".to_owned(),
+                "# Two\n\nAbout #cities and more.\n".to_owned(),
+            ),
+            ("Three".to_owned(), "# Three\n\nNo tags.\n".to_owned()),
+        ],
+    );
+    let (tags, rows) = cx.update(|_, cx| {
+        ws.update(cx, |w, cx| {
+            w.search.update(cx, |f, cx| f.set_text("#", cx));
+            (w.palette_tags(), w.palette_rows(cx))
+        })
+    });
+    assert_eq!(
+        tags.counts,
+        [("cities".to_owned(), 2), ("housing".to_owned(), 1)]
+    );
+    assert!(
+        rows.iter().all(|r| matches!(r, Row::Tag(_))),
+        "{} rows",
+        rows.len()
+    );
+    assert_eq!(rows.len(), 2);
+    // "#hou" narrows the tags and lists the notes under them
+    let rows = cx.update(|_, cx| {
+        ws.update(cx, |w, cx| {
+            w.search.update(cx, |f, cx| f.set_text("#hou", cx));
+            w.palette_rows(cx)
+        })
+    });
+    assert!(matches!(rows[0], Row::Tag(1)));
+    assert!(rows.iter().skip(1).all(|r| matches!(r, Row::Note(_))) && rows.len() == 2);
+}
+
+/// The note's ⋯ menu, opened with the caret in the note, takes the keys: ↑ ↓ move its highlight, as
+/// the sidebar's right-click menu does (QA 29).
+#[gpui::test]
+fn the_doc_menu_takes_the_arrow_keys_from_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.doc_menu = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1360., 900.));
+    cx.run_until_parked();
+    assert!(
+        cx.update(|window, _| crate::design::menu_has_focus(window)),
+        "the menu has the focus"
+    );
+}
+
+/// Check me with a provider that has no key opens Settings at the key field (QA 29).
+#[gpui::test]
+fn the_key_prompt_opens_settings_on_the_delu_page(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open_reader_settings(true, window, cx)));
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Settings);
+        assert_eq!(w.settings_page, Page::Reader);
+    });
+}
+
 /// The harness's `row`, `hoverrow` and `clickrow` find the Delu sidebar's rows by their title.
 #[cfg(feature = "devtools")]
 #[gpui::test]

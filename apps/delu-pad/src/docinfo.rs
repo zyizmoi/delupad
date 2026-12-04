@@ -37,7 +37,160 @@ pub fn format_size(n: u64) -> String {
     }
 }
 
+/// The key and value of every top-level line of a note's front matter, in order, for the Properties
+/// sheet. A list's items (a block list under its key) join as "a, b". Nothing is changed or guessed:
+/// a value is the text as written, minus its quotes. Comments and blank lines are left out.
+pub(crate) fn properties(front: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for line in front.lines() {
+        let t = line.trim();
+        if t.is_empty() || t == "---" || t == "..." || t.starts_with('#') {
+            continue;
+        }
+        let indented = line.starts_with([' ', '\t']) || t.starts_with("- ");
+        if indented {
+            let item = t.trim_start_matches('-').trim().trim_matches(['"', '\'']);
+            if let Some(last) = out.last_mut()
+                && !item.is_empty()
+            {
+                if !last.1.is_empty() {
+                    last.1.push_str(", ");
+                }
+                last.1.push_str(item);
+            }
+        } else if let Some((k, v)) = t.split_once(':') {
+            let v = v.trim().trim_start_matches('[').trim_end_matches(']');
+            out.push((
+                k.trim().trim_matches(['"', '\'']).to_owned(),
+                v.trim().trim_matches(['"', '\'']).to_owned(),
+            ));
+        }
+    }
+    out
+}
+
 impl Workspace {
+    /// 属性: the open note's front matter, read-only, from the file as it is on disk.
+    pub fn open_doc_props(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.flush(cx);
+        let Some(id) = self.current.clone() else {
+            return;
+        };
+        self.doc_props = Some(properties(&self.store.front_matter_of(&id)));
+        self.doc_menu = false;
+        self.doc_sub = None;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// The Properties sheet: a key and its value per row, in a dialog the size of its content.
+    pub(crate) fn render_doc_props(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let rows = self.doc_props.clone()?;
+        let close = cx.listener(|w, _, _, cx| {
+            w.doc_props = None;
+            cx.notify();
+        });
+        let ws = cx.entity().downgrade();
+        let row = |(k, v): (String, String)| {
+            div()
+                .flex()
+                .gap(px(16.))
+                .px(px(16.))
+                .py(px(8.))
+                .rounded(px(crate::design::R))
+                .bg(crate::design::color::muted())
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(140.))
+                        .text_size(px(13.))
+                        .line_height(px(20.))
+                        .text_color(crate::design::color::muted_foreground())
+                        .child(k),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(13.))
+                        .line_height(px(20.))
+                        .text_color(crate::design::color::foreground())
+                        .child(v),
+                )
+        };
+        let empty = rows.is_empty();
+        let modal = crate::design::Dialog::new("doc-props")
+            .keys(
+                &self.dialog_focus,
+                move |_, cx| {
+                    let _ = ws.update(cx, |w, cx| {
+                        w.doc_props = None;
+                        cx.notify();
+                    });
+                },
+                None::<fn(&mut Window, &mut App)>,
+            )
+            .w(px(560.))
+            .h(px(if empty { 200. } else { 420. }))
+            .p_0()
+            .gap_0()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .closable(close)
+            .child(
+                div()
+                    .flex_none()
+                    .h(px(72.))
+                    .px(px(24.))
+                    .flex()
+                    .items_center()
+                    .border_b_1()
+                    .border_color(crate::design::color::border())
+                    .child(
+                        div()
+                            .text_size(px(16.))
+                            .line_height(px(20.))
+                            .child("Properties"),
+                    ),
+            )
+            .child(
+                div()
+                    .id("doc-props-list")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p(px(24.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .when(empty, |d| {
+                        d.child(
+                            div()
+                                .text_size(px(13.))
+                                .line_height(px(20.))
+                                .text_color(crate::design::color::muted_foreground())
+                                .child("This note has no front matter."),
+                        )
+                    })
+                    .children(rows.into_iter().map(row)),
+            );
+        Some(
+            deferred(
+                crate::design::scrim()
+                    .id("doc-props-mask")
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|w, _, _, cx| {
+                            w.doc_props = None;
+                            cx.notify();
+                        }),
+                    )
+                    .child(modal),
+            )
+            .with_priority(3)
+            .into_any_element(),
+        )
+    }
+
     pub fn open_doc_info(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.flush(cx);
         let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) else {
@@ -211,7 +364,22 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::format_size;
+    use super::{format_size, properties};
+
+    #[test]
+    fn properties_list_keys_and_values_as_written() {
+        let front = "---\ntitle: \"My Post\"\nstatus: draft\ntags:\n  - cities\n  - housing\nlinks: [a, b]\n# note\n---\n";
+        assert_eq!(
+            properties(front),
+            [
+                ("title".to_owned(), "My Post".to_owned()),
+                ("status".to_owned(), "draft".to_owned()),
+                ("tags".to_owned(), "cities, housing".to_owned()),
+                ("links".to_owned(), "a, b".to_owned()),
+            ]
+        );
+        assert!(properties("").is_empty());
+    }
 
     #[test]
     fn sizes_read_as_the_finder_says() {
