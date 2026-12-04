@@ -4,6 +4,8 @@
 // apps/delu-pad/src/main/jniLibs/<abi>/ first, together with the demo library (assets/delu.qmdb). Gradle never
 // runs cargo: the Rust build stays incremental and independent of Gradle.
 
+import java.util.Properties
+
 plugins {
     id("com.android.application")
 }
@@ -11,6 +13,26 @@ plugins {
 fun requiredProperty(name: String): String =
     providers.gradleProperty(name).orNull
         ?: throw GradleException("Missing -P$name. Build through scripts/android-build.sh: it takes the version from scripts/version.sh.")
+
+// The release key comes from the macOS keychain through scripts/android-build.sh, which writes a
+// signing.properties file to a private temp dir and passes its path as -PdeluSigningProps. Nothing about
+// the key is in the repo. A release task with neither that nor -PdeluAllowUnsigned (an unsigned file for
+// size checks) fails: a release build is never signed with the debug key (privacy audit F10).
+val signingPropsPath: String? = providers.gradleProperty("deluSigningProps").orNull
+val allowUnsigned: Boolean = providers.gradleProperty("deluAllowUnsigned").isPresent
+
+gradle.taskGraph.whenReady {
+    val releaseTask = allTasks.any { task ->
+        task.project == project && task.name.contains("Release") &&
+            (task.name.startsWith("assemble") || task.name.startsWith("bundle") || task.name.startsWith("package") || task.name.startsWith("sign"))
+    }
+    if (releaseTask && signingPropsPath == null && !allowUnsigned) {
+        throw GradleException(
+            "A release build needs the release key. Build through scripts/android-build.sh (VARIANT=release), " +
+                "which reads it from the macOS keychain (scripts/android-keystore.sh setup). It is never signed with the debug key."
+        )
+    }
+}
 
 android {
     namespace = "app.delu.pad"
@@ -37,11 +59,25 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    signingConfigs {
+        if (signingPropsPath != null) {
+            create("deluRelease") {
+                val props = Properties()
+                file(signingPropsPath).inputStream().use { props.load(it) }
+                storeFile = file(requireNotNull(props.getProperty("storeFile")) { "signing.properties has no storeFile" })
+                storeType = "pkcs12"
+                storePassword = props.getProperty("storePassword")
+                keyAlias = props.getProperty("keyAlias")
+                keyPassword = props.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Debug signing only: this is not a store build.
-            signingConfig = signingConfigs.getByName("debug")
+            // The keychain release key, or no signature at all (-PdeluAllowUnsigned). Never the debug key.
+            signingConfig = if (signingPropsPath != null) signingConfigs.getByName("deluRelease") else null
         }
     }
 
