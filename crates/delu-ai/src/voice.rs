@@ -161,6 +161,11 @@ impl JevChoice {
     /// The request. The voice note is data inside the question's state; the options are the
     /// choices.
     pub fn build_request(q: &ChoiceQuestion, key: &SecretValue) -> HttpRequest {
+        Self::build_request_at(GO_DECISION_URL, q, key)
+    }
+
+    /// Like [`build_request`](Self::build_request) for another address (the developer proxy).
+    pub fn build_request_at(url: &str, q: &ChoiceQuestion, key: &SecretValue) -> HttpRequest {
         let choices: serde_json::Map<String, Value> = q
             .options
             .iter()
@@ -176,7 +181,7 @@ impl JevChoice {
             "state": format!("Voice note:\n{}", esc(&q.state)),
             "questions": { "route": { "type": "choice", "instructions": q.question, "choices": choices } },
         });
-        HttpRequest::new(HttpMethod::Post, GO_DECISION_URL)
+        HttpRequest::new(HttpMethod::Post, url)
             .header("authorization", format!("Bearer {}", key.expose()))
             .header("content-type", "application/json")
             .body(body.to_string().into_bytes())
@@ -228,7 +233,17 @@ impl JevChoice {
         key: &SecretValue,
         q: &ChoiceQuestion,
     ) -> (Result<ChoiceAnswer, String>, Option<DecisionUsage>) {
-        match http.send(Self::build_request(q, key)).await {
+        Self::ask_at(http, GO_DECISION_URL, key, q).await
+    }
+
+    /// Like [`ask`](Self::ask) for another address.
+    pub async fn ask_at<H: HttpClient>(
+        http: &H,
+        url: &str,
+        key: &SecretValue,
+        q: &ChoiceQuestion,
+    ) -> (Result<ChoiceAnswer, String>, Option<DecisionUsage>) {
+        match http.send(Self::build_request_at(url, q, key)).await {
             Ok(resp) => (
                 Self::parse_response(&resp, q),
                 DecisionUsage::from_response(&resp),

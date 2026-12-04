@@ -556,6 +556,20 @@ pub(crate) fn held(s: f32, h: Held, entered: Option<Instant>, window: &mut Windo
     draw(s, h.pose(t))
 }
 
+/// Delu glad in the filed toast at `s` px: the shut eyes turned over and, once, 120 ms after the toast
+/// started, the Hop ("Got it", design/motion.md). At the Reduced level the pose swaps and nothing moves.
+pub(crate) fn glad_hop(s: f32, born: Instant) -> Div {
+    let k = (born.elapsed().as_secs_f32() - 0.12) / BEAT.as_secs_f32();
+    let mut p = Held::Glad.pose(1.);
+    if motion::full() && (0.0..1.0).contains(&k) {
+        p = Pose {
+            glad: true,
+            ..pose(Moment::Hop, k, false)
+        };
+    }
+    draw(s, p)
+}
+
 /// `pose` drawn at `s` px.
 fn draw(s: f32, pose: Pose) -> Div {
     let u = s / 22.;
