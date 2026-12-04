@@ -58,6 +58,7 @@ pub(super) fn params(cam: Camera) -> Params<'static> {
         mask: ALL_ON,
         selected: None,
         focus: None,
+        scope: None,
         path: None,
         show_all: false,
         touch: false,
@@ -317,11 +318,7 @@ fn a_click_reports_what_is_under_it(cx: &mut TestAppContext) {
         .borrow()
         .clone()
         .expect("a frame was painted");
-    let n = f
-        .nodes
-        .iter()
-        .find(|n| n.style != super::scene::NodeStyle::Fold)
-        .unwrap();
+    let n = f.nodes.iter().find(|n| !n.style.is_fold()).unwrap();
     let at = point(px(n.p[0]), px(n.p[1]));
     vcx.simulate_click(at, Modifiers::none());
     assert!(
