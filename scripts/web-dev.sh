@@ -51,15 +51,33 @@ html = open(path, encoding="utf-8").read()
 # A file of its own, not an inline script: the page's CSP allows only hashed inline scripts.
 js = """/* dev reload: scripts/web-dev.sh WATCH=1 */
 (() => { let seen = null;
-  const banner = document.createElement("pre");
-  banner.style.cssText = "display:none;position:fixed;z-index:99999;left:0;right:0;top:0;margin:0;padding:8px 12px;" +
-    "max-height:40vh;overflow:auto;background:#b00020;color:#fff;font:12px/1.4 monospace;white-space:pre-wrap";
-  document.documentElement.appendChild(banner);
+  const bar = document.createElement("div");
+  bar.style.cssText = "display:none;position:fixed;z-index:99999;left:0;right:0;top:0;margin:0;padding:0;" +
+    "background:#b00020;color:#fff;font:12px/20px monospace";
+  const strip = document.createElement("div");
+  strip.style.cssText = "display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;box-sizing:border-box";
+  const msg = document.createElement("span");
+  msg.style.cssText = "flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis";
+  const mk = (t, title) => { const b = document.createElement("button"); b.textContent = t; b.title = title;
+    b.style.cssText = "flex:none;height:20px;padding:0 6px;border:1px solid #fff8;border-radius:3px;" +
+      "background:transparent;color:#fff;font:inherit;cursor:pointer"; return b; };
+  const tog = mk("log", "show or hide the build log"), x = mk("\u00d7", "dismiss until the next failed build");
+  const log = document.createElement("pre");
+  log.style.cssText = "display:none;margin:0;padding:6px 12px;max-height:40vh;overflow:auto;" +
+    "background:#8a0019;white-space:pre-wrap";
+  strip.append(msg, tog, x); bar.append(strip, log);
+  document.documentElement.appendChild(bar);
+  let text = "", dismissed = "";
+  const paint = () => { bar.style.display = text && text !== dismissed ? "block" : "none"; };
+  tog.onclick = () => { log.style.display = log.style.display === "none" ? "block" : "none"; };
+  x.onclick = () => { dismissed = text; paint(); };
   setInterval(async () => {
     try {
       const st = await fetch("build-status.txt", { cache: "no-store" });
-      banner.textContent = st.ok ? await st.text() : "";
-      banner.style.display = st.ok ? "block" : "none";
+      text = st.ok ? await st.text() : "";
+      msg.textContent = text.split(String.fromCharCode(10))[0];
+      log.textContent = text;
+      paint();
     } catch (e) { /* ignore */ }
     try {
       const now = await (await fetch("build-stamp.txt", { cache: "no-store" })).text();
