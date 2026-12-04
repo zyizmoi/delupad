@@ -1070,7 +1070,8 @@ fn write_cache(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(format!(".{}.tmp", uuid::Uuid::new_v4()));
     let tmp = PathBuf::from(tmp);
-    let r = crate::vfs::write(&tmp, bytes).and_then(|_| replace(&tmp, path));
+    // The parsed cache holds note text: owner-only, like the other app-internal files.
+    let r = crate::vfs::write_private(&tmp, bytes).and_then(|_| replace(&tmp, path));
     if r.is_err() {
         let _ = crate::vfs::remove_file(&tmp);
     }
