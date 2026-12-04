@@ -390,26 +390,6 @@ fn the_sandbox_has_no_files_or_network() {
 }
 
 #[test]
-fn reads_a_data_table() {
-    let lib = library(&[]);
-    let mut store = Store::open_at(lib.clone()).unwrap();
-    store
-        .create_table_in(
-            "Books",
-            &delu_doc::table::Base::blank_named(0, "Shelf", "Column"),
-            None,
-        )
-        .unwrap();
-    drop(store);
-    let t = json(&lib, &["table", "Books"]);
-    assert_eq!(t["table"], "Shelf");
-    assert_eq!(t["fields"][0], "Column 1");
-    assert_eq!(t["rows"].as_array().unwrap().len(), 5);
-    let edit = delu(&lib, &["insert", "Books", "--md", "x"]);
-    assert!(String::from_utf8_lossy(&edit.stderr).starts_with("error[read_only]"));
-}
-
-#[test]
 fn not_a_library() {
     let dir = std::env::temp_dir().join(format!("delu-cli-test-empty-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -492,104 +472,6 @@ fn long_reads_are_cut_with_a_hint() {
 }
 
 #[test]
-fn data_table_rows_are_written_in_one_commit() {
-    let lib = library(&[]);
-    ok(
-        &lib,
-        &[
-            "new",
-            "Books",
-            "--kind",
-            "table",
-            "--csv",
-            "Title,Pages,Read\nDune,412,false\n",
-        ],
-    );
-    let t = json(&lib, &["table", "Books"]);
-    assert_eq!(t["schema"][1]["type"], "number");
-    let added = json(
-        &lib,
-        &[
-            "table",
-            "add",
-            "Books",
-            "--set",
-            "Title=Emma",
-            "--set",
-            "Pages=320",
-        ],
-    );
-    let id = added["added"][0].as_str().unwrap().to_string();
-    ok(
-        &lib,
-        &["table", "update", "Books", &id, "--set", "Read=true"],
-    );
-    let rows = json(&lib, &["table", "Books"])["rows"].clone();
-    assert_eq!(
-        (rows[1]["Title"].as_str(), rows[1]["Pages"].as_str()),
-        (Some("Emma"), Some("320"))
-    );
-    assert_ne!(rows[1]["Read"], "", "the checkbox is set");
-    // A script that fails after adding rows leaves the file alone.
-    let o = script(
-        &lib,
-        "const b = lib.doc('Books'); b.addRows([{ Title: 'Lost' }]); throw new Error('no')",
-        &[],
-    );
-    assert_eq!(o.status.code(), Some(1));
-    assert_eq!(json(&lib, &["table", "Books"])["total"], 2);
-    let bad = delu(&lib, &["table", "add", "Books", "--set", "Nope=1"]);
-    assert!(String::from_utf8_lossy(&bad.stderr).contains("no field \"Nope\""));
-    ok(&lib, &["table", "delete", "Books", &id]);
-    assert_eq!(json(&lib, &["table", "Books"])["total"], 1);
-}
-
-#[test]
-fn boards_take_element_skeletons() {
-    let lib = library(&[]);
-    ok(&lib, &["new", "Flow", "--kind", "board"]);
-    let els = r#"[{"type":"rectangle","id":"a","x":0,"y":0,"label":{"text":"Start"}},{"type":"ellipse","id":"b","x":300,"y":0,"label":{"text":"End"}},{"type":"arrow","start":{"id":"a"},"end":{"id":"b"}}]"#;
-    let added = json(&lib, &["board", "add", "Flow", "--elements", els]);
-    assert_eq!(
-        added["added"].as_array().unwrap().len(),
-        3,
-        "labels are not named back: {added}"
-    );
-    let b = json(&lib, &["board", "Flow"]);
-    let arrow = b["elements"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["type"] == "arrow")
-        .unwrap()
-        .clone();
-    assert_eq!(
-        (arrow["from"].as_str(), arrow["to"].as_str()),
-        (Some("a"), Some("b"))
-    );
-    assert!(
-        b["elements"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|e| e["label"] == "Start")
-    );
-    ok(&lib, &["board", "rm", "Flow", "b"]);
-    let left = json(&lib, &["board", "Flow"])["elements"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|e| e.get("in").is_none())
-        .count();
-    assert_eq!(left, 2);
-    assert!(
-        std::fs::read_to_string(lib.join("Flow.excalidraw"))
-            .unwrap()
-            .contains("\"type\": \"excalidraw\"")
-    );
-}
-
-#[test]
 fn history_undoes_a_save() {
     let lib = library(&[("Plan", PLAN)]);
     ok(&lib, &["set", "Plan#2", "--text", "Ship it all"]);
@@ -619,27 +501,21 @@ fn imports_files_but_not_from_scripts() {
     let src = lib.with_extension("src");
     std::fs::create_dir_all(&src).unwrap();
     std::fs::write(src.join("note.md"), "# Note\n\n- [ ] from outside\n").unwrap();
-    std::fs::write(src.join("data.csv"), "Name,Count\nA,1\nB,2\n").unwrap();
     ok(&lib, &["mkdir", "In"]);
     let out = ok(
         &lib,
         &[
             "import",
             src.join("note.md").to_str().unwrap(),
-            src.join("data.csv").to_str().unwrap(),
             "--in",
             "In",
         ],
     );
-    assert!(
-        out.contains("imported In/note.md") && out.contains("imported In/data.sqlite"),
-        "{out}"
-    );
+    assert!(out.contains("imported In/note.md"), "{out}");
     assert_eq!(
         json(&lib, &["blocks", "In/note.md", "--kind", "todo"])["blocks"][0]["text"],
         "from outside"
     );
-    assert_eq!(json(&lib, &["table", "In/data.sqlite"])["total"], 2);
     let o = script(
         &lib,
         &format!(
@@ -698,8 +574,6 @@ fn every_command_has_help() {
         "rename",
         "mv",
         "rm",
-        "table",
-        "board",
         "history",
         "restore",
         "trash",
@@ -860,28 +734,6 @@ fn history_says_what_each_save_changed() {
     ok(&lib, &["set", "Plan#2", "--text", "Ship it all"]);
     let v = json(&lib, &["history", "Plan"]);
     assert_eq!(v["versions"][0]["then"], "+1 -1", "{v}");
-}
-
-#[test]
-fn a_board_made_in_a_script_can_be_drawn_on_at_once() {
-    let lib = library(&[]);
-    ok(
-        &lib,
-        &[
-            "run",
-            "-e",
-            "const b = lib.create('Map', { kind: 'board' }); b.addToBoard([{ type: 'rectangle', id: 'x', x: 0, y: 0, label: { text: 'here' } }])",
-        ],
-    );
-    assert_eq!(
-        json(&lib, &["board", "Map"])["elements"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|e| e.get("in").is_none())
-            .count(),
-        1
-    );
 }
 
 #[test]
@@ -1679,7 +1531,7 @@ fn pins_and_duplicates() {
     assert_ne!(entry(&lib, "Plan")["pinned"], true);
     assert!(ok(&lib, &["duplicate", "Plan"]).contains("duplicated"));
     assert!(
-        ok(&lib, &["read", "Plan 副本"]).contains("Ship the CLI."),
+        ok(&lib, &["read", "Plan copy"]).contains("Ship the CLI."),
         "the copy holds the same text"
     );
     ok(&lib, &["duplicate", "Plan", "Template"]);
@@ -1694,32 +1546,30 @@ fn pins_and_duplicates() {
     assert!(entry(&lib, "Copy 2").is_object());
 }
 
-/// `delu guide import` (设置 › 关于 › 导入最新的开始指南): a dry run writes nothing; then the
-/// guide in each language as a folder of its own, beside what is there, numbered the second
-/// time; its links all reach a page inside (`delu check`); `delu guide` still prints the guide.
+/// `delu guide import` (设置 › 关于 › 导入欢迎笔记): a dry run writes nothing; then the
+/// welcome notes as a folder of their own, beside what is there, numbered the second
+/// time; its links all reach a note inside (`delu check`); `delu guide` still prints the guide.
 #[test]
 fn guide_import_makes_a_folder_of_its_own() {
     let lib = library(&[("Plan", PLAN)]);
-    let dry = json(&lib, &["guide", "import", "--lang", "en", "--dry-run"]);
+    let dry = json(&lib, &["guide", "import", "--dry-run"]);
     assert_eq!(dry["committed"], false);
-    assert!(!lib.join("Delu Guide").exists());
-    for (lang, name) in [("en", "Delu Guide"), ("en", "Delu Guide (2)")] {
-        let v = json(&lib, &["guide", "import", "--lang", lang]);
+    assert!(!lib.join("Delu Pad Welcome").exists());
+    for name in ["Delu Pad Welcome", "Delu Pad Welcome (2)"] {
+        let v = json(&lib, &["guide", "import"]);
         assert_eq!(v["changes"][0]["path"], name, "{v}");
         assert!(lib.join(name).is_dir());
     }
     let ls = ok(&lib, &["ls"]);
-    assert!(ls.contains("Plan") && ls.contains("Delu Guide/"), "{ls}");
-    assert!(ok(&lib, &["ls", "Delu Guide (2)"]).contains("Welcome to Delu Pad"));
+    assert!(
+        ls.contains("Plan") && ls.contains("Delu Pad Welcome/"),
+        "{ls}"
+    );
+    assert!(ok(&lib, &["ls", "Delu Pad Welcome (2)"]).contains("Welcome to Delu Pad"));
     let check = json(&lib, &["check"]);
     assert_eq!(check["issues"].as_array().map_or(0, Vec::len), 0, "{check}");
     assert!(
-        !delu(&lib, &["guide", "import", "--lang", "fr"])
-            .status
-            .success()
-    );
-    assert!(
-        !delu(&lib, &["guide", "import", "--in", "Delu Guide"])
+        !delu(&lib, &["guide", "import", "--in", "Delu Pad Welcome"])
             .status
             .success()
     );

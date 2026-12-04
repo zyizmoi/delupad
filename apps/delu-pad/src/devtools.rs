@@ -10,7 +10,7 @@
 //!   pick <path>[|<path>...] (answers the next file dialog instead of showing it)
 //!   row <title> | rrow <title> | hoverrow <title> (click, right-click or hover the sidebar row
 //!   with that title: 我的文档, a document or folder, 设置, a page in 设置's list…, or
-//!   the menu item (`design::MenuItem`: the + menu's 画板, a board's right-click menu); the
+//!   the menu item (`design::MenuItem`); the
 //!   topmost if several; no row shown by that title ends the run with exit code 3) |
 //!   anchor <name> (click the middle of a tracked control, e.g. `create-sidebar`: 我的文档's "+",
 //!   `doc-font-picker` / `ui-font-picker`: 外观's font lists, `font-del-<id>`: a downloaded font's delete) |
@@ -21,8 +21,7 @@
 //!   showing <title> (the document or folder page in front has that title; else the run ends with exit code 3) |
 //!   frame (logs `frame <w> <h> sidebar <open> <width>`: the window's size and its sidebar) |
 //!   url <delu://…> | url @<file> (a link handed over as `delu open` hands one, or the one in that file; logs the block selected after it) |
-//!   origin board | origin window (the points of the mouse and file steps after it count from the open
-//!   画板's top-left corner, or again from the window's; no board open ends the run with exit code 3)
+//!   origin window (the points of the mouse and file steps after it count from the window's)
 //!   filedrag x y <path>[|<path>...] / filedrop x y / fileleave (files dragged in from the Finder) |
 //!   downat / dragat / upat / moveat <name> [fx fy] (down, dragto, up or move at `fx fy` of a tracked
 //!   control's or sidebar row's size from its top-left; default its middle)
@@ -41,7 +40,6 @@
     reason = "the scripting driver for the UI harness: AppKit and CoreGraphics through Objective-C messages (feature devtools, never shipped)"
 )]
 
-mod board_reload;
 mod priority;
 
 use gpui::*;
@@ -96,7 +94,7 @@ static PICK: Mutex<Option<Vec<std::path::PathBuf>>> = Mutex::new(None);
 static BENCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Where the scripted drag is (`down`, `dragto`, `dragby`).
 static DRAG_AT: Mutex<(f32, f32)> = Mutex::new((0., 0.));
-/// Where the points of later steps count from (`origin board`), in window coordinates.
+/// Where the points of later steps count from (`origin`), in window coordinates.
 static ORIGIN: Mutex<(f32, f32)> = Mutex::new((0., 0.));
 /// Modifier keys held for the mouse steps that follow (`mods shift cmd` / `mods none`), as NSEvent flags.
 static MODS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -334,12 +332,6 @@ pub fn start(window: &mut Window, cx: &mut App) {
                 "origin" => {
                     let at = match rest.trim() {
                         "window" => Ok((0., 0.)),
-                        "board" => handle.update(cx, |root, window, cx| {
-                            if window.needs_draw() { window.draw(cx).clear(cx); }
-                            let ws = root.downcast::<crate::app::Workspace>().map_err(|_| "no workspace window".to_string())?;
-                            let b = ws.read(cx).editor.as_ref().and_then(|e| e.read(cx).board_view()).ok_or("no board open")?.read(cx).bounds.get();
-                            Ok((f32::from(b.origin.x).round(), f32::from(b.origin.y).round()))
-                        }).unwrap_or_else(|e| Err(e.to_string())),
                         o => Err(format!("unknown origin {o:?}")),
                     };
                     match at {
@@ -596,9 +588,8 @@ pub fn start(window: &mut Window, cx: &mut App) {
             #[cfg(target_os = "macos")]
             if cmd == "mark" || cmd == "commit" {
                 // A frame first, as one always comes between a click and a
-                // person's typing: a click that opens a text field (the
-                // board's text tool) gets its input handler when that paints,
-                // and text sent before it went nowhere.
+                // person's typing: a click that opens a text field gets its
+                // input handler when that paints, and text sent before it went nowhere.
                 let _ = handle.update(cx, |_, window, cx| {
                     if window.needs_draw() {
                         window.draw(cx).clear(cx);
@@ -629,14 +620,6 @@ pub fn start(window: &mut Window, cx: &mut App) {
                 let drop = cmd == "filedrop";
                 cx.update(|cx| {
                     let handle = cx.windows().into_iter().find_map(|w| w.downcast::<crate::app::Workspace>()).unwrap();
-                    // an open 画板 takes the drop itself (its canvas `on_drop`)
-                    let board = handle.update(cx, |ws, _, cx| ws.editor.as_ref().and_then(|e| e.read(cx).board_view())).ok().flatten();
-                    if let (Some(b), Some(p), true) = (board.as_ref(), paths.as_ref(), drop) {
-                        FILE_DRAG.lock().unwrap().take();
-                        let p = p.clone();
-                        handle.update(cx, |_, window, cx| b.update(cx, |me, cx| { me.pointer = at; crate::board::tools::image::drop_files(me, p, window, cx) })).unwrap();
-                        return;
-                    }
                     handle.update(cx, |ws, window, cx| match paths {
                         // Over the sidebar the tree takes it; otherwise the page.
                         Some(p) if drop => { FILE_DRAG.lock().unwrap().take(); if ws.sidebar_drop_at(at, cx) { ws.sidebar_files_dropped(p, cx); } else { ws.file_drag_at(at, p.clone(), cx); ws.file_drop_paths(p, window, cx); } }
@@ -654,11 +637,6 @@ pub fn start(window: &mut Window, cx: &mut App) {
             if cmd == "check-priority" {
                 let ws = handle.downcast::<crate::app::Workspace>().unwrap();
                 ws.update(cx, |ws, window, cx| priority::step(rest, ws, window, cx)).unwrap();
-                continue;
-            }
-            if cmd == "check-board-reload" {
-                let ws = handle.downcast::<crate::app::Workspace>().unwrap();
-                ws.update(cx, |ws, window, cx| board_reload::step(rest, ws, window, cx)).unwrap();
                 continue;
             }
             if cmd == "check-save-safety" {

@@ -25,8 +25,7 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-APP = os.path.dirname(os.path.dirname(HERE))
-ROOT = os.path.dirname(APP)
+ROOT = os.path.dirname(os.path.dirname(HERE))
 BUDGETS = os.path.join(ROOT, "cicd", "budgets.json")
 BENCH = re.compile(
     r'bench "(?P<label>[^"]+)" x(?P<n>\d+): step \[p50 (?P<sp50>[\d.]+) p95 (?P<sp95>[\d.]+) max (?P<smax>[\d.]+)\]'
@@ -82,7 +81,7 @@ def idle(a):
 
 def run_script(binary, script, lib, work):
     env = dict(os.environ, FDL_BIN=os.path.abspath(binary))
-    cmd = [sys.executable, os.path.join(APP, "tools", "harness", "run.py"), script, lib, work]
+    cmd = [sys.executable, os.path.join(ROOT, "tools", "harness", "run.py"), script, lib, work]
     print("+", " ".join(cmd), flush=True)
     r = subprocess.run(cmd, env=env)   # its output goes to the step log, not into a pipe
     log = os.path.join(work, "log")
@@ -96,7 +95,7 @@ def run_script(binary, script, lib, work):
 def bench(a):
     tmp = tempfile.mkdtemp(prefix="delu-perf-")
     try:
-        gen = os.path.join(APP, "tools", "perf", "gen_library.py")
+        gen = os.path.join(ROOT, "tools", "perf", "gen_library.py")
         lib = os.path.join(tmp, "library")           # the 1,000,000-character document (typing and scroll)
         subprocess.run([sys.executable, gen, lib], check=True)
         with open(os.path.join(lib, "preferences.json"), "w") as fh:
@@ -108,7 +107,7 @@ def bench(a):
             fh.write("# Perf Ten Thousand Words\n\n" + "\n\n".join(words[i:i + 600] for i in range(0, len(words), 600)) + "\n")
         with open(os.path.join(vault, "Perf Short.md"), "w") as fh:
             fh.write("# Perf Short\n\nA short note to switch to.\n")
-        ex = os.path.join(APP, "tools", "harness", "examples")
+        ex = os.path.join(ROOT, "tools", "harness", "examples")
         result = {
             "typing_scroll": run_script(a.binary, os.path.join(ex, "readme-performance.txt"), lib, os.path.join(tmp, "w1")),
             "open": run_script(a.binary, os.path.join(ex, "perf-open.txt"), vault, os.path.join(tmp, "w2")),
@@ -124,7 +123,7 @@ def bench(a):
 def graph(_a):
     crate = os.path.join(ROOT, "crates", "delu-graph")
     if not os.path.isdir(crate):
-        save("graph.json", {"status": "skipped", "reason": "crates/delu-graph is not in the tree yet (spikes/graph holds the spike benches)"})
+        save("graph.json", {"status": "skipped", "reason": "crates/delu-graph is not in the tree yet"})
         return
     r = subprocess.run(["cargo", "bench", "-p", "delu-graph"], cwd=ROOT, capture_output=True, text=True)
     open(os.path.join(out_dir(), "graph.txt"), "w").write(r.stdout + r.stderr)

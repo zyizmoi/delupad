@@ -515,7 +515,7 @@ The selected tile gets a 1.5 px outline in its line colour. Your own notes show 
 
 ## 9. Motion
 
-Motion is where a lot of the fun lives. It is short, it starts from something that happened, and it never loops. The full system (tokens, every surface, Delu's moments) is [design/motion.md](design/motion.md). Feel it in [design/mockup-motion.html](design/mockup-motion.html). Code: `design::motion` ([app/src/design/motion.rs](app/src/design/motion.rs)).
+Motion is where a lot of the fun lives. It is short, it starts from something that happened, and it never loops. The full system (tokens, every surface, Delu's moments) is [design/motion.md](design/motion.md). Feel it in [design/mockup-motion.html](design/mockup-motion.html). Code: `design::motion` ([apps/delu-pad/src/design/motion.rs](apps/delu-pad/src/design/motion.rs)).
 
 | Token | Value | Use |
 |---|---|---|
@@ -924,8 +924,7 @@ All frames are in [design/voice/](design/voice/): desktop 1440 × 1100, phone 39
 
 - Every control is reachable by keyboard and shows a visible ring in `--focus` (ink in light, pear in dark).
 - The ring shows only when the last input was a key, and it appears instantly. A mouse click on a button does not steal focus from the text.
-- Popovers and dialogs take focus when opened and give it back when closed. Tab stays inside a dialog. Rules: [docs/ui/FOCUS.md](docs/ui/FOCUS.md).
-- Keyboard focus on graph nodes, list rows and tension cards is a 2 px `--focus` outline.
+- Popovers and dialogs take focus when opened and give it back when closed. Tab stays inside a dialog.- Keyboard focus on graph nodes, list rows and tension cards is a 2 px `--focus` outline.
 
 **Keyboard paths.** Everything is reachable without a pointer, and every palette row shows its shortcut. The full table is in [design-notes §7](design/design-notes.md).
 

@@ -109,9 +109,6 @@ pub fn block_json(it: &Item) -> Value {
         BlockKind::Image { src, .. } => {
             v["src"] = json!(src);
         }
-        BlockKind::DataTable(t) => {
-            v["src"] = json!(t.src);
-        }
         _ => {}
     }
     if !b.children.is_empty() {
