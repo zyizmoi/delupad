@@ -163,7 +163,8 @@ Nothing here animates. A typed letter appears on its frame. The caret moves at o
 | Moment | What moves | Tokens | Reduced |
 |---|---|---|---|
 | Press | The pear button goes down 1 px and comes back with the hop spring. Delu hops once (§5). The read starts on the same frame | `--dur-micro` down, `--spring-hop` back | Colour only |
-| Reading | The status text changes to "reading ¶6". The button dims to 60 %. No spinner | `--dur-micro` for the dim | Same |
+| Reading | The button dims to 60 %. No spinner. The status text names the real phase and changes at most once a second: "Reading the whole note…", then "Turning it over · 23 s" while the model thinks, then "Writing in the margin · 2 so far" as notes arrive. No percentage: how long it thinks is unknown. The button, pressed again (or ⌘↵), stops the read; notes already shown stay. Delu looks up and aside while the model thinks (Ponder, §5) | `--dur-micro` for the dim | Same |
+| Notes arrive | One at a time, each as above, after its quote is checked; the first one makes Delu peek (§5) | | Same |
 | Done | Status text changes. Notes arrive as above. "Nothing to add" shows nothing | | Same |
 
 ### Gates and status changes
@@ -313,6 +314,8 @@ Delu is the pad in the sidebar's library row (and in the phone's library header)
 | **Nap** | Focus mode on; the reader held by a gate (on battery, low power, a cap) | The eyes sink and flatten, and one small "z" drifts up and fades. Delu then stays asleep, still, for as long as the state lasts | `--dur-long`, the z `--dur-peek` | every change of state |
 | **Wake** | Focus mode off; the gate lifts | The eyes come back up and the pad gives one small hop | `--dur-beat` | every change of state |
 | **Blink** | Theme switch | Eyes open and shut once, with the veil | 320 ms | 4 s |
+| **Ponder** | Check me is out and the model has started to think | The eyes open and slide up and to the left, then Delu stays that way, still, until the answer is in (a held pose like the nap, no loop) | `--dur-short` | every change of state |
+| **Settle** | The read is done or stopped | The eyes close again | `--dur-short` | every change of state |
 
 Rules for every moment:
 
