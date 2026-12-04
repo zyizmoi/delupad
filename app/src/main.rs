@@ -122,6 +122,7 @@ mod entries;
 mod tree_writes;
 mod ui;
 mod delu;
+mod delu_face;
 mod delu_fonts;
 mod delu_theme;
 mod delu_palette;
@@ -273,6 +274,7 @@ pub(crate) fn init_app(cx: &mut App) {
     app::bind_keys(cx);
     regions::bind_keys(cx);
     settings::load();
+    design::motion::set_os_reduced(design::motion::os_reduced());
     settings::apply_appearance(&settings::prefs().appearance);
     settings::sync_dark(cx);
     themes::load(&settings::prefs().theme_id(), false, || cx.text_system().all_font_names());
