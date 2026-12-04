@@ -185,7 +185,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 | Metric | Budget | Status | Source or baseline |
 |---|---|---|---|
 | Cold start to typing, 5k notes | < 400 ms on an M-series Mac | stated | BRIEF §3.1 and §7. The fork measured a first visible window in 0.43 to 0.59 s on a 15k-note library: over, needs work. Startup cost is not yet measured to the typing point |
-| Typing latency, 10k-word note | < 8 ms per frame | stated, measured | BRIEF §7. Measured on 1M characters: P50 5.06 ms, P95 5.78 ms, max 6.94 ms (`docs/architecture/PERFORMANCE.md`). Gate: `bench` step of `cicd/perf.yaml` (`latency.typing_p95_ms`) |
+| Typing latency, 10k-word note | < 8 ms per frame | stated, measured | BRIEF §7. Measured on 1M characters: P50 5.06 ms, P95 5.78 ms, max 6.94 ms (`docs/architecture/PERFORMANCE.md`). Gate: `bench` step of `cicd/perf.yaml` (`latency.typing_p95_ms`, and `latency.typing_step_p95_ms` < 8 ms for the key event itself, so the work behind a keystroke stays O(edit)) |
 | Scrolling | no frame over 16 ms at P95 | proposed | Measured P50 2.08 ms, P95 4.14 ms, max 9.23 ms. Gate: `bench` step of `cicd/perf.yaml` (`latency.scroll_p95_ms`) |
 | Scrollbar drag, million-character note | no dropped frames at 60 Hz | proposed | The `scrollbar-drag` script records drops per quarter of the drag |
 | Typing on the web build | < 16 ms per frame | proposed | Not measured. `opt-level = "z"` favours size over speed and typing was not timed. Manual only: the Orca browser gives no frame times without `orca eval`, so the perf DAG records "manual" (`web-typing` step) |
