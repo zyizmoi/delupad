@@ -1326,11 +1326,8 @@ impl Workspace {
                                 // "‹ place": the chevron has a name beside it (DESIGN.md 10b). On a
                                 // page it goes to the list ("‹ Settings"); on the list, to the place
                                 // before (navigation spec 9.2)
-                                let name = if list {
-                                    self.back_name()
-                                } else {
-                                    "Settings".to_string()
-                                };
+                                // (owner's change, 5 Dec 2026: the list's control opens the library drawer)
+                                let name = "Settings".to_string();
                                 d.child(
                                     div()
                                         .id("settings-back")
@@ -1348,7 +1345,11 @@ impl Workspace {
                                                 .flex()
                                                 .items_center()
                                                 .justify_center()
-                                                .child(glyph("chevron-left", 20., ink(Token::Ink))),
+                                                .child(glyph(
+                                                    if list { "sidebar" } else { "chevron-left" },
+                                                    20.,
+                                                    ink(Token::Ink),
+                                                )),
                                         )
                                         .child(
                                             div()
@@ -1361,9 +1362,9 @@ impl Workspace {
                                                 .text_color(ink(Token::Ink))
                                                 .child(name),
                                         )
-                                        .on_click(cx.listener(move |w, _, window, cx| {
+                                        .on_click(cx.listener(move |w, _, _window, cx| {
                                             if list {
-                                                w.close_settings(window, cx)
+                                                w.toggle_drawer(cx)
                                             } else {
                                                 set_phone_list(true, cx);
                                                 cx.notify();
