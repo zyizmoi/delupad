@@ -1,6 +1,9 @@
 //! Bundled first-launch library; existing libraries are never reseeded.
+#[cfg(not(target_family = "wasm"))]
 use fdl_core::vfs::PathExt as _;
+#[cfg(not(target_family = "wasm"))]
 use std::path::Path;
+#[cfg(not(target_family = "wasm"))]
 use fdl_core::vfs as fs;
 
 // The bundle is core's (`quiet guide import` brings it too).
@@ -11,6 +14,7 @@ use fdl_core::guides::{FILES, zh};
 /// Any entry but the lock file means an existing library, even if all
 /// documents were deleted (`.quiet/` keeps its index); a pending directory is
 /// a first launch to finish. Other hidden files (`.DS_Store`) are not a library.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn seeded(root: &Path) -> std::io::Result<bool> {
     if root.join(".guides-pending").fs_exists() { return Ok(false); }
     let quiet = root.join(crate::store::INTERNAL);
@@ -20,6 +24,7 @@ pub(crate) fn seeded(root: &Path) -> std::io::Result<bool> {
 
 /// The device folder build.py writes the guides' metadata under (its
 /// `DEVICE`); seeding makes it this computer's.
+#[cfg(not(target_family = "wasm"))]
 const BUNDLED_DEVICE: &str = "guides";
 
 /// A guide document (not an asset or the index).
@@ -110,8 +115,10 @@ pub fn import_files(chinese: bool) -> Vec<(&'static str, std::borrow::Cow<'stati
 }
 
 /// The guides into a new library at `root`, in Chinese or else English.
+#[cfg(not(target_family = "wasm"))]
 pub fn initialize(root: &Path, chinese: bool) -> anyhow::Result<()> { seed(root, chinese) }
 
+#[cfg(not(target_family = "wasm"))]
 fn seed(root: &Path, chinese: bool) -> anyhow::Result<()> {
     fs::create_dir_all(root)?;
     if seeded(root)? { return Ok(()); }

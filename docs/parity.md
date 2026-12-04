@@ -12,6 +12,8 @@ During development only the web build is viewed; the macOS app is compiled, neve
 
 Phases are from [BRIEF §8](BRIEF.md#8-roadmap). Last updated 4 Dec 2026.
 
+Web download of the release build: 28.5 MB for the whole folder (9.3 MB brotli), 24.1 MB of it wasm. Method and history: [app/DELU.md](../app/DELU.md#download-size-web-release).
+
 | Feature | Phase | macOS | Windows | Linux | Web | Android |
 |---|:-:|---|---|---|---|---|
 | Open folder | 1 | built | inherited | inherited | verified (OPFS); folder picker built, Chromium only | planned |
