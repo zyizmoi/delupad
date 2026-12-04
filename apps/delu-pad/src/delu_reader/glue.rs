@@ -1628,6 +1628,21 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The "N notes" pill and the count chip. Beside, in a panel or behind the toggle, they show or
+    /// hide the margin; on a phone the margin is the glyph gutter, so they open the first note's
+    /// sheet (or shut the open one).
+    pub(crate) fn reader_toggle_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.layout_seen != crate::delu_mobile::Layout::Compact {
+            return self.reader_toggle_margin(cx);
+        }
+        let first = self.reader.live().next().map(|c| c.id.clone());
+        if self.reader.selected.is_some() {
+            self.reader_select(None, window, cx);
+        } else if first.is_some() {
+            self.reader_select(first, window, cx);
+        }
+    }
+
     fn reader_notify_margin(&self, cx: &mut Context<Self>) {
         // Deferred: this runs from the margin's own key and click handlers, which hold it mutably.
         if let Some(m) = self.reader.margin.clone() {
