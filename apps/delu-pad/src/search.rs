@@ -648,11 +648,15 @@ impl Workspace {
             return;
         }
         self.search_open = false;
-        if let Some(ed) = &self.editor {
-            {
+        // Focus goes back to the note's editor only while the note is the page. Elsewhere (Trash, Graph,
+        // Settings, a folder) the editor is hidden and a key or action dispatched from it would reach no
+        // handler, so the workspace root takes the focus.
+        match &self.editor {
+            Some(ed) if self.view == crate::app::View::Doc => {
                 let f = ed.read(cx).focus.clone();
                 window.focus(&f, cx);
             }
+            _ => window.focus(&self.focus, cx),
         }
         cx.notify();
     }
