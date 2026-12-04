@@ -4,6 +4,9 @@
 # Library: the bench vault (5,000 notes plus "Perf Short" and "Perf Ten Thousand Words").
 resize 1280 800
 wait 4000
+# the sidebar must be on screen: `hoverrow` stops the run (exit 3) when the Delu sidebar's row is not drawn
+hoverrow Pinned
+wait 300
 # hover sweep over 20 sidebar rows, one step each
 move 120 150
 wait 300
@@ -52,9 +55,8 @@ bench 10 wheel 120 400 40
 wait 300
 bench 10 wheel 120 400 -40
 wait 300
-# folder toggle: the chevron of the Areas row (even count: ends as it began). By point, not `clickrow`: the
-# Delu sidebar's tree rows carry no `row_probe`, so `row` finds nothing there (a finding of batch 1).
-bench 6 click 27 434
+# folder toggle: the Areas row (even count: ends as it began); the rows carry `row_probe` since batch 3
+bench 6 clickrow Areas
 wait 500
 # palette open, four keystrokes, close
 bench 1 key cmd-k

@@ -65,6 +65,7 @@ pub fn before_windows() {
     #[cfg(target_os = "macos")]
     if std::env::var_os("FDL_SCRIPT").is_some() && std::env::var_os("FDL_NOPARK").is_none() {
         native::keep_windows_off_screen();
+        native::accessory();
     }
 }
 
@@ -234,23 +235,26 @@ async fn park(ns_view: usize, cx: &mut AsyncApp) {
     if std::env::var_os("FDL_NOPARK").is_none() {
         // Opened parked already (`parked`): kept where it is when it renders there. Moving it
         // again had AppKit pull it onto the screen's edge, over the user's windows, for a moment.
-        native::float(ns_view);
+        native::behind(ns_view);
         cx.background_executor()
             .timer(Duration::from_millis(250))
             .await;
-        if native::is_visible(ns_view) && native::off_screen(ns_view) {
+        if native::off_screen(ns_view) {
             return;
         }
-        for origin in native::park_candidates(ns_view) {
+        if let Some(origin) = native::park_candidates(ns_view).into_iter().next() {
             native::place(ns_view, origin);
             cx.background_executor()
                 .timer(Duration::from_millis(250))
                 .await;
-            if native::is_visible(ns_view) {
-                return;
-            }
         }
-        eprintln!("devtools: no visible off-screen spot; window may stop rendering");
+        if !native::off_screen(ns_view) {
+            eprintln!("devtools: no off-screen spot found; the window stays where AppKit put it");
+        }
+        eprintln!(
+            "devtools: parked, occlusion visible: {}",
+            native::is_visible(ns_view)
+        );
     }
 }
 
@@ -1117,7 +1121,9 @@ mod native {
     /// `park_candidates` for a window of `ww` × `wh`, each with the index of its screen.
     fn spots(ww: f64, wh: f64) -> Vec<(usize, CGPoint)> {
         use core_graphics::geometry::CGSize;
-        const SLIVER: f64 = 24.;
+        // Wholly past the edge: no sliver shows. The bench draws each frame synchronously
+        // (`window.draw`), so it needs no display-link callback, which an occluded window loses.
+        const SLIVER: f64 = 0.;
         fn intersects(a: &CGRect, b: &CGRect) -> bool {
             a.origin.x < b.origin.x + b.size.width
                 && b.origin.x < a.origin.x + a.size.width
@@ -1178,21 +1184,39 @@ mod native {
     }
 
     pub fn place(ns_view: usize, origin: CGPoint) {
-        float(ns_view);
+        behind(ns_view);
         unsafe {
             let win: *mut Object = msg_send![ns_view as *mut Object, window];
             let _: () = msg_send![win, setFrameOrigin: origin];
         }
     }
 
-    /// Floating, on every Space, out of the window cycle: a parked window keeps rendering when the
-    /// user is in another Space or a full-screen app.
-    pub fn float(ns_view: usize) {
+    /// A parked window stays out of the user's way: an ordinary level (it never floats over
+    /// anything), only the Space it opened on (NSWindowCollectionBehaviorDefault, so it neither
+    /// joins every desktop nor full-screen Spaces: that showed it over the owner's work), out of the
+    /// window cycle, kept when the app deactivates, and ordered to the back. Nothing here makes the
+    /// window key or activates the app. Zed's pattern for a window that must not take over: gpui_macos
+    /// `window.rs` opens with `orderFront` (no `makeKey`) when `focus` is false and keeps the
+    /// normal level for ordinary windows (only popups and floating panels get another level).
+    pub fn behind(ns_view: usize) {
         unsafe {
             let win: *mut Object = msg_send![ns_view as *mut Object, window];
-            let _: () = msg_send![win, setLevel: 3isize]; // NSFloatingWindowLevel
-            // canJoinAllSpaces | stationary | ignoresCycle | fullScreenAuxiliary
-            let _: () = msg_send![win, setCollectionBehavior: (1usize | 1 << 4 | 1 << 6 | 1 << 8)];
+            let _: () = msg_send![win, setLevel: 0isize]; // NSNormalWindowLevel
+            // NSWindowCollectionBehaviorDefault | ignoresCycle
+            let _: () = msg_send![win, setCollectionBehavior: (1usize << 6)];
+            let _: () = msg_send![win, setHidesOnDeactivate: false];
+            let nil: *mut Object = std::ptr::null_mut();
+            let _: () = msg_send![win, orderBack: nil];
+        }
+    }
+
+    /// The scripted app is an accessory: no Dock icon or menu bar, and nothing a script does
+    /// (a click, a key) makes it the active app. Windows still draw and take scripted input,
+    /// which reaches the view directly, not through the window server.
+    pub fn accessory() {
+        unsafe {
+            let app: *mut Object = msg_send![class!(NSApplication), sharedApplication];
+            let _: bool = msg_send![app, setActivationPolicy: 1isize]; // NSApplicationActivationPolicyAccessory
         }
     }
 
@@ -1286,6 +1310,7 @@ mod native {
         unsafe {
             let win: *mut Object = msg_send![ns_view as *mut Object, window];
             let app: *mut Object = msg_send![class!(NSApplication), sharedApplication];
+            let _: bool = msg_send![app, setActivationPolicy: 0isize]; // NSApplicationActivationPolicyRegular
             let _: () = msg_send![app, activateIgnoringOtherApps: true];
             let nil: *mut Object = std::ptr::null_mut();
             let _: () = msg_send![win, makeKeyAndOrderFront: nil];
