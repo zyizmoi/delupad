@@ -25,5 +25,5 @@ port=$(scripts/port-check.sh "$port" dev-proxy) || exit 1
 final=()
 # ${out[@]+"${out[@]}"}: an empty array is "unbound" under set -u in macOS bash 3.2.
 for a in ${out[@]+"${out[@]}"}; do [ "$a" = PORT_SLOT ] && a=$port; final+=("$a"); done
-case " ${final[*]} " in (*" --port "*) ;; (*) final+=(--port "$port") ;; esac
+case " ${final[*]+"${final[*]}"} " in (*" --port "*) ;; (*) final+=(--port "$port") ;; esac
 exec cargo run -q -p delu-dev-proxy -- ${final[@]+"${final[@]}"}
