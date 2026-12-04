@@ -50,7 +50,7 @@ fn mono(text: impl Into<gpui::SharedString>) -> gpui::Div {
 }
 
 /// The level strokes (design/motion.md M2): ink from the left as far as the voice is loud, flat
-/// `--rule-2` in a silent room.
+/// `--rule-2` in a still room.
 fn strokes(level: f32, heard: bool) -> gpui::Div {
     const N: usize = 36;
     const H: [f32; 8] = [5., 9., 13., 8., 15., 10., 6., 12.];
@@ -384,7 +384,7 @@ impl Workspace {
     fn voice_listening(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let v = &self.voice;
         let heard = v.heard();
-        let pose = if heard { Held::Listening } else { Held::Silent };
+        let pose = if heard { Held::Listening } else { Held::Hush };
         let words = v.session.settled_text();
         let partial = v.session.partial().to_owned();
         let head = self.voice_header("Listening", None, pose, window);

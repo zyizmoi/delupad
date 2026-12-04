@@ -111,6 +111,10 @@ Live tests (`cargo test -p delu-llm --features live`) and live evals (`--client 
 
 `.githooks/pre-commit` runs `rustfmt --check --edition 2024` on the staged `.rs` files (vendored `vendor/` trees and merge commits are skipped) and blocks the commit with the list of unformatted files, because `cargo fmt --check` is the first CI step. `scripts/install-hooks.sh` sets `core.hooksPath` to `.githooks` when it is unset; `just setup`, `just dev`, `scripts/ci-local.sh` and every script that sources `scripts/cargo-cache.sh` call it, and the setting is shared by all worktrees. Fix with `cargo xtask fmt`; `git commit --no-verify` bypasses it.
 
+## Pre-push hook
+
+`.githooks/pre-push` runs the same `rustfmt --check --edition 2024` (with `rustfmt.toml`, as `xtask/src/fmt.rs` does) on the `.rs` files outside `vendor/` that the pushed commits changed, so merge commits, which pre-commit skips, are covered. The range comes from the refs git sends on stdin (a new branch is compared with all remote refs), else `@{u}..HEAD`, else every tracked `.rs` file. On failure it prints the file list and `run scripts/xtask.sh fmt`. `git push --no-verify` bypasses it.
+
 ## Logs
 
 Every step's output is viewable live in the dashboard (`just ci-ui`, http://127.0.0.1:8099). Open a run, then a step: the Log pane follows the file as the step writes it (LIVE badge). A direct link to a step's log is `/dags/<dag>?run=<run id>&def=run&step=<step>&dock=log`.
