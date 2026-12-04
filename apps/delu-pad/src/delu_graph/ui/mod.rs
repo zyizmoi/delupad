@@ -403,7 +403,10 @@ impl Workspace {
         if !self.gx.touched.get() {
             self.gx.cam.set(None);
         }
-        if self.view == View::Graph || self.gx.panel {
+        // The title bar's Connections chip (counts, tensions, proposals) is drawn over a note too: a build that
+        // finishes after the note's first paint (the first build, once the reader's contradictions arrive) must
+        // redraw it, or it shows the old counts until something else repaints. One redraw per change of the graph.
+        if matches!(self.view, View::Graph | View::Doc) || self.gx.panel {
             cx.notify();
         }
     }

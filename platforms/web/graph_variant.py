@@ -22,6 +22,12 @@ NOTES = {
     "Journal/Weekly review, 30 Nov.md": "# Weekly review, 30 Nov\n\nFinish the parking draft before Friday. [[Stop making cities build parking]]\n",
     "Journal/Weekly review, 2 Nov.md": "# Weekly review, 2 Nov\n\nWhat was the streak actually for?\n",
 }
+def check_anchor(text, a):
+    """The offsets name the quote in the whole text, as the app counts them (a span that names other words is a bug)."""
+    assert text[a["start"]:a["end"]] == a["exact"], "anchor offsets do not hold the quote: " + a["exact"]
+    assert text[max(0, a["start"] - 32):a["start"]] == a["prefix"] and text[a["end"]:a["end"] + 32] == a["suffix"]
+
+
 try:
     shutil.copytree(src, stage + "/lib", dirs_exist_ok=True)
     for rel, text in NOTES.items():
@@ -40,12 +46,18 @@ try:
     append("Life admin/Newsletter ideas, winter.md", "\nWho actually pays for street parking?\n")
     # two more tensions, as contradiction notes of Delu (design/mockup-ideas.html, Tensions)
     import json, re
+    def anchor_of(text, quote):
+        """The anchor as the app writes it (delu_annot::Anchor): offsets in chars of the whole file, frontmatter
+        included, and up to 32 chars of context each side. The quote must be in the note exactly once."""
+        assert text.count(quote) == 1, "the quote must appear once: " + quote
+        i = text.index(quote)
+        a = {"exact": quote, "prefix": text[max(0, i - 32):i], "suffix": text[i + len(quote):i + len(quote) + 32], "start": i, "end": i + len(quote)}
+        check_anchor(text, a)
+        return a
     def tension(n, note_id, note_rel, quote, other_id, other_quote, body):
         text = open(os.path.join(stage, "lib", note_rel), encoding="utf-8").read()
-        body_text = text.split("---\n", 2)[2] if text.startswith("---") else text
-        i = body_text.index(quote)
         a = {"id": "01JET5W3CQ8M2K4N6P7R9S0TZ" + "ABCDEFGH"[n], "note_id": note_id, "kind": "contradiction", "by": "ai",
-             "anchor": {"exact": quote, "prefix": body_text[max(0, i - 32):i], "suffix": body_text[i + len(quote):i + len(quote) + 32], "start": i, "end": i + len(quote)},
+             "anchor": anchor_of(text, quote),
              "title": "Contradicts an earlier note", "body": body, "severity": "medium", "state": "open", "replies": [],
              "at": "@NOW-%d@" % (n * 60000 + 120000), "updated_at": "@NOW-%d@" % (n * 60000 + 120000), "model": "claude-sonnet-4-5",
              "sources": [{"note_id": other_id, "block_id": "b1", "quote": other_quote}]}
