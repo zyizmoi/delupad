@@ -22,7 +22,7 @@ rig-reqwest = { version = "=0.47.2", default-features = false }
 # Android). reqwest verifies with the platform's trust store; on Android, which has no JNI handle
 # here, a bundled set of Mozilla roots is used instead (see transport.rs).
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-tokio = { version = "1", default-features = false, features = ["time"] }
+tokio = { version = "1", default-features = false, features = ["time", "rt-multi-thread"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "charset", "http2", "system-proxy"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 

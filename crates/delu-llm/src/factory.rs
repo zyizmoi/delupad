@@ -19,6 +19,31 @@ pub type SharedSecrets = Arc<dyn SecretStore + Send + Sync>;
 #[cfg(target_family = "wasm")]
 pub type SharedSecrets = Arc<dyn SecretStore>;
 
+/// Supplies the current bearer token of a signed-in account (the ChatGPT plan). The implementor
+/// owns the sign-in: it reads the stored tokens, refreshes an expired one (it has the clock and
+/// the network) and saves the rotated refresh token. It is asked once per call.
+pub trait BearerSource {
+    /// The access token to send now.
+    ///
+    /// # Errors
+    /// [`LlmError::Auth`] when nobody is signed in or the refresh was refused.
+    fn bearer(&self) -> LlmFuture<'_, Result<SecretValue, LlmError>>;
+}
+
+/// A client as [`client_for`] returns it: `Send + Sync` on native, so it can be shared across threads.
+#[cfg(not(target_family = "wasm"))]
+pub type BoxedClient = Box<dyn LlmClient + Send + Sync>;
+/// A client as [`client_for`] returns it (single-threaded in the browser).
+#[cfg(target_family = "wasm")]
+pub type BoxedClient = Box<dyn LlmClient>;
+
+/// A shared [`BearerSource`].
+#[cfg(not(target_family = "wasm"))]
+pub type SharedBearer = Arc<dyn BearerSource + Send + Sync>;
+/// A shared [`BearerSource`] (single-threaded in the browser).
+#[cfg(target_family = "wasm")]
+pub type SharedBearer = Arc<dyn BearerSource>;
+
 /// The id a provider's credential is saved under: the secret is `provider/<id>`, as
 /// [`ProviderCredentials`] writes it.
 ///
@@ -64,17 +89,40 @@ pub fn credential_id(provider: &ProviderKind) -> String {
 pub fn client_for(
     config: &ProviderConfig,
     secrets: SharedSecrets,
-) -> Result<Box<dyn LlmClient>, ConfigError> {
+) -> Result<BoxedClient, ConfigError> {
     config.validate(cfg!(target_family = "wasm"))?;
     Ok(Box::new(Configured {
         config: config.clone(),
-        secrets,
+        creds: Creds::Store(secrets),
     }))
+}
+
+/// Like [`client_for`], for a provider whose credential is an account sign-in that must be kept
+/// fresh ("Sign in with ChatGPT"): every call asks `source` for the bearer token, which is sent on
+/// rig's plain OpenAI Responses provider (`store: false`), never on rig's own ChatGPT module.
+///
+/// # Errors
+/// As [`client_for`].
+pub fn client_with_bearer(
+    config: &ProviderConfig,
+    source: SharedBearer,
+) -> Result<BoxedClient, ConfigError> {
+    config.validate(cfg!(target_family = "wasm"))?;
+    Ok(Box::new(Configured {
+        config: config.clone(),
+        creds: Creds::Bearer(source),
+    }))
+}
+
+#[derive(Clone)]
+enum Creds {
+    Store(SharedSecrets),
+    Bearer(SharedBearer),
 }
 
 struct Configured {
     config: ProviderConfig,
-    secrets: SharedSecrets,
+    creds: Creds,
 }
 
 /// Headers every call to `provider` carries.
@@ -124,11 +172,19 @@ fn parse_secret(secret: &SecretValue, provider: &ProviderKind) -> Auth {
 impl Configured {
     async fn auth(&self) -> Result<Auth, LlmError> {
         let provider = &self.config.provider;
-        let id = credential_id(provider);
-        let key = ProviderCredentials::<delu_ports::MemorySecretStore>::key(&id)
-            .map_err(|_| LlmError::Auth)?;
-        let stored = self.secrets.get(&key).await.map_err(|_| LlmError::Auth)?;
-        let mut auth = stored.map_or_else(Auth::default, |s| parse_secret(&s, provider));
+        let mut auth = match &self.creds {
+            Creds::Bearer(source) => Auth {
+                bearer: Some(source.bearer().await?),
+                ..Auth::default()
+            },
+            Creds::Store(secrets) => {
+                let id = credential_id(provider);
+                let key = ProviderCredentials::<delu_ports::MemorySecretStore>::key(&id)
+                    .map_err(|_| LlmError::Auth)?;
+                let stored = secrets.get(&key).await.map_err(|_| LlmError::Auth)?;
+                stored.map_or_else(Auth::default, |s| parse_secret(&s, provider))
+            }
+        };
         auth.base_url.clone_from(&self.config.base_url);
         auth.extra_headers = default_headers(provider);
         Ok(auth)
@@ -147,8 +203,15 @@ impl LlmClient for Configured {
                     self.config.provider, req.model.provider
                 )));
             }
-            let auth = self.auth().await?;
-            RigClient::new(auth).complete(req).await
+            let this = Self {
+                config: self.config.clone(),
+                creds: self.creds.clone(),
+            };
+            crate::offload(async move {
+                let auth = this.auth().await?;
+                RigClient::new(auth).complete(req).await
+            })
+            .await?
         })
     }
 }

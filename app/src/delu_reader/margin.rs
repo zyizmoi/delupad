@@ -20,15 +20,19 @@ use crate::model::BlockId;
 use crate::theme;
 
 /// Vertical space kept between two notes.
-const GAP: f32 = 14.;
+const GAP: f32 = 19.;
 /// Height assumed for a note not measured yet.
 const GUESS: f32 = 90.;
-/// Compact notes are inset this far from the open card's edge.
-const INSET: f32 = 14.;
+/// Compact notes sit flush with the column (mockup `.mn`); the open card overhangs it by these (left, right).
+const INSET: f32 = 0.;
+const OVER_L: f32 = 13.;
+const OVER_R: f32 = 28.;
+/// `.mn`: 13.5 px on 1.42.
+const NOTE_LH: f32 = 19.17;
 /// Height of the kind row; its middle sits on the middle of the underlined line.
 const HEAD: f32 = 20.;
 /// What the open card adds above its first row: border 1 and padding 12.
-const LIFT: f32 = 13.;
+const LIFT: f32 = 11.5;
 /// Left of the card column when the margin is a panel over a narrow window.
 const PANEL_LEFT: f32 = 10.;
 
@@ -57,6 +61,7 @@ impl Render for MarginView {
         let (fewer, focus, field, heights) = (r.fewer, r.focus.clone(), r.reply_field.clone(), r.heights.clone());
         let (detached, detached_open, editing, note_field) = (r.detached.clone(), r.detached_open, r.editing.clone(), r.note_field.clone());
         let composed = r.reserve.get() > 0.;
+        let hls = r.highlights.clone();
         let now = super::clock::now_ms() as i64;
         let ed = self.editor.read(cx);
         let oy = ed.content_origin.get().y;
@@ -70,8 +75,10 @@ impl Render for MarginView {
         let placed: Vec<(&Card, f32, bool)> = cards.iter().filter_map(|c| {
             let b = bounds.get(&BlockId(c.block?))?;
             let open = selected.as_deref() == Some(c.id.as_str()) || replying.as_deref() == Some(c.id.as_str());
-            let (line_top, lh) = lines.get(&c.id).map_or((f32::from(b.top()), 31.), |(off, h)| (f32::from(b.top()) + off, *h));
-            let want = line_top - f32::from(oy) + (lh - HEAD) / 2. - if open { LIFT } else { 0. };
+            // level with its paragraph (mockup `.mn`: 3 px below the row's top), not with the underlined line
+            // the mockup sets the contradiction 9 px higher than the others (`--y:-6px` against 3px)
+            let nudge = if c.kind == delu_annot::Kind::Contradiction { 9. } else { 0. };
+            let want = f32::from(b.top()) - f32::from(oy) - 1. - nudge - if open { LIFT } else { 0. };
             Some((c, want, open))
         }).collect();
         let used: Vec<(String, f32)> = placed.iter().map(|(c, ..)| (c.id.clone(), lines.get(&c.id).map_or(0., |l| l.0))).collect();
@@ -82,7 +89,7 @@ impl Render for MarginView {
         // the card column: just right of the text column, or at the panel's left edge
         let quiet = ws.read(cx).reader.quiet;
         let base = if composed { ml + content + if quiet { super::state::QUIET_GAP } else { COLUMN_GAP } } else { PANEL_LEFT };
-        let live = cards.iter().filter(|c| c.state != State::Dismissed).count();
+        let live = cards.iter().filter(|c| c.state != State::Dismissed && !c.is_own()).count();
         let col = div()
             .id("reader-margin")
             .relative()
@@ -127,7 +134,7 @@ impl Render for MarginView {
             let open = *open;
             let lit = open || hover.as_deref() == Some(c.id.as_str());
             let dismissed = undo.contains(&c.id) && c.state == State::Dismissed;
-            if c.state != State::Dismissed { seen_live += 1; }
+            if c.state != State::Dismissed && !c.is_own() { seen_live += 1; }
             let measure = {
                 let (heights, id, entity) = (heights.clone(), c.id.clone(), entity.clone());
                 canvas(move |b, window, _| {
@@ -143,8 +150,8 @@ impl Render for MarginView {
                 // focus mode: a pinned note keeps only its glyph, level with its line
                 return div().absolute().top(px(top)).left(px(base)).child(glyph(c)).into_any_element();
             }
-            let body = if c.is_own() { own_card(c, open, editing.as_deref() == Some(c.id.as_str()), note_field.clone(), now, cx).into_any_element() } else if dismissed { dismissed_strip(c, cx).into_any_element() } else { card(c, open, lit, replying.as_deref() == Some(c.id.as_str()), field.clone(), (seen_live, n_live), now, cx).into_any_element() };
-            div().absolute().top(px(top)).left(px(base)).w(px(MARGIN_W)).child(
+            let body = if c.is_own() { own_card(c, open, editing.as_deref() == Some(c.id.as_str()), hls.iter().any(|h| h.quote == c.quote), note_field.clone(), now, cx).into_any_element() } else if dismissed { dismissed_strip(c, cx).into_any_element() } else { card(c, open, lit, replying.as_deref() == Some(c.id.as_str()), field.clone(), (seen_live, n_live), now, cx).into_any_element() };
+            div().absolute().top(px(top)).left(px(if open && !c.is_own() { base - OVER_L } else { base })).w(px(MARGIN_W + if open { OVER_L + OVER_R } else { 0. })).child(
                 div().relative().child(body).child(measure)
                     .when(open && !dismissed && composed, |d| d.child(leader(c, lh_mid())))
             ).into_any_element()
@@ -185,10 +192,22 @@ impl Render for MarginView {
     }
 }
 
+/// A note's words with `*emphasis*` set in italics (the mockup's "ITE *Parking Generation* surveys").
+fn italics(s: &str) -> StyledText {
+    let (mut plain, mut marks) = (String::new(), Vec::new());
+    for (i, part) in s.split('*').enumerate() {
+        if i % 2 == 1 && !part.is_empty() {
+            marks.push((plain.len()..plain.len() + part.len(), HighlightStyle { font_style: Some(FontStyle::Italic), ..Default::default() }));
+        }
+        plain.push_str(part);
+    }
+    StyledText::new(plain).with_highlights(marks)
+}
+
 /// Where the leader meets the open card, from its top: the middle of the kind row, which the
 /// lift put on the middle of the underlined line.
 fn lh_mid() -> f32 {
-    LIFT + HEAD / 2. - 1.
+    23.
 }
 
 /// The 2 px leader from the text to the open note.
@@ -199,34 +218,34 @@ fn leader(c: &Card, y: f32) -> Div {
 
 fn glyph(c: &Card) -> Div {
     let hue = kinds::style(c.kind).hue();
-    div().flex_none().size(px(HEAD)).rounded(px(6.)).bg(hue.tint).flex().items_center().justify_center().child(icon(kinds::style(c.kind).glyph, 14., hue.line))
+    div().flex_none().size(px(HEAD)).rounded(px(6.)).bg(hue.tint).flex().items_center().justify_center().child(icon(kinds::style(c.kind).glyph, 14., hue.ink))
 }
 
 /// Kind tile, kind label (kind hue), fallacy name (ink-3), and at the end the position, the
 /// number of replies, or the pin.
 fn label_row(c: &Card, open: bool, pos: (usize, usize)) -> Div {
     let hue = kinds::style(c.kind).hue();
-    let small = |t: Token| div().text_size(px(13.)).line_height(px(HEAD)).text_color(ink(t));
+    let small = |t: Token| div().text_size(px(12.5)).line_height(px(HEAD)).text_color(ink(t));
     div().flex().items_center().gap(px(8.)).h(px(HEAD))
         .child(glyph(c))
-        .child(small(Token::Ink).font_weight(FontWeight::SEMIBOLD).text_color(hue.ink).child(c.label))
-        .when_some(c.fallacy.clone(), |d, f| d.child(small(Token::Ink3).child(f)))
+        .child(small(Token::Ink).font_weight(FontWeight(650.)).text_color(hue.ink).child(c.label))
+        .when_some(c.fallacy.clone(), |d, f| d.child(small(Token::Ink3).font_weight(FontWeight::MEDIUM).child(f.to_lowercase())))
         .child(div().flex_1())
         .when(open && pos.1 > 1, |d| d.child(small(Token::Ink3).child(format!("{} of {}", pos.0, pos.1))))
-        .when(!open && !c.thread.is_empty(), |d| d.child(div().flex().items_center().gap(px(4.)).text_size(px(13.)).text_color(ink(Token::Ink3)).child(icon("arrow-undo", 14., ink(Token::Ink3))).child(c.thread.len().to_string())))
+        .when(!open && !c.thread.is_empty(), |d| d.child(div().flex().items_center().gap(px(4.)).text_size(px(13.)).text_color(ink(Token::Ink3)).child(icon("dl-reply", 14., ink(Token::Ink3))).child(c.thread.len().to_string())))
         .when(c.state == State::Accepted, |d| d.child(icon("check", 14., hue.ink)))
-        .when(c.state == State::Pinned, |d| d.child(icon("pin-filled", 14., ink(Token::Ink3))))
+        .when(c.state == State::Pinned, |d| d.child(icon("pin-tack", 14., ink(Token::Ink3))))
 }
 
 fn card(c: &Card, open: bool, lit: bool, replying: bool, field: Entity<crate::input::TextField>, pos: (usize, usize), now: i64, cx: &mut Context<MarginView>) -> impl IntoElement {
     let id = c.id.clone();
     let id_hover = c.id.clone();
-    let text = |s: String, t: Token| div().text_size(px(13.5)).line_height(px(20.)).text_color(ink(t)).child(s);
-    let title = |s: String| div().text_size(px(13.5)).line_height(px(20.)).font_weight(FontWeight::BOLD).text_color(ink(Token::Ink)).child(s);
+    let text = |s: String, t: Token| div().text_size(px(13.5)).line_height(px(NOTE_LH)).text_color(ink(t)).child(italics(&s));
     let base = div()
         .id(SharedString::from(format!("note-{}", c.id)))
         .flex().flex_col().gap(px(5.))
         .cursor_default()
+        .text_size(px(13.5)).line_height(px(NOTE_LH))
         .on_hover(cx.listener(move |this, over: &bool, _, cx| {
             let id = id_hover.clone();
             let _ = this.ws.update(cx, |w, cx| w.reader_hover_card(over.then_some(id), cx));
@@ -251,7 +270,6 @@ fn card(c: &Card, open: bool, lit: bool, replying: bool, field: Entity<crate::in
     // a contradiction reads: the earlier claim in its block, then the question (the label is its title)
     let contra = c.kind == delu_annot::Kind::Contradiction;
     if contra { for (i, src) in c.sources.iter().enumerate() { col = col.child(source_block(c, i, src, false, cx)); } }
-    if !c.title.is_empty() && !contra { col = col.child(title(c.title.clone())); }
     if !c.body.is_empty() { col = col.child(text(c.body.clone(), Token::Ink)); }
     if !contra { for (i, src) in c.sources.iter().enumerate() { col = col.child(source_block(c, i, src, false, cx)); } }
     if let Some(q) = &c.question { col = col.child(div().text_size(px(13.5)).line_height(px(20.)).font_weight(FontWeight::MEDIUM).text_color(ink(Token::Ink)).child(q.clone())); }
@@ -270,35 +288,38 @@ fn card(c: &Card, open: bool, lit: bool, replying: bool, field: Entity<crate::in
     let (a, d, p, rpl) = (c.id.clone(), c.id.clone(), c.id.clone(), c.id.clone());
     let act = |action: Action, id: String| cx.listener(move |this, _, _, cx| { let id = id.clone(); let _ = this.ws.update(cx, |w, cx| w.reader_act(&id, action, cx)); });
     let pinned = c.state == State::Pinned;
-    col = col.child(div().flex().flex_wrap().items_center().gap(px(3.)).pt(px(6.)).ml(px(-28.)).w(px(MARGIN_W - 22.))
-        .child(Button::primary("note-accept").sized(ButtonSize::Xs).label("Fair point").kbd("A").on_click(act(Action::Accept, a)))
-        .child(Button::outline("note-dismiss").sized(ButtonSize::Xs).label("Dismiss").kbd("D").on_click(act(Action::Dismiss, d)))
-        .child(Button::outline("note-argue").sized(ButtonSize::Xs).label("Argue back").kbd("R").on_click(cx.listener(move |this, _, window, cx| {
+    col = col.child(div().flex().flex_wrap().items_center().gap(px(6.)).pt(px(6.)).ml(px(-28.)).pl(px(28.)).w(px(MARGIN_W + OVER_R - 14.))
+        .child(Button::primary("note-accept").sized(ButtonSize::Xs).h(px(26.)).label("Fair point").kbd("A").on_click(act(Action::Accept, a)))
+        .child(Button::outline("note-dismiss").sized(ButtonSize::Xs).h(px(26.)).label("Dismiss").kbd("D").on_click(act(Action::Dismiss, d)))
+        .child(Button::outline("note-argue").sized(ButtonSize::Xs).h(px(26.)).label("Argue back").kbd("R").on_click(cx.listener(move |this, _, window, cx| {
             let id = rpl.clone();
             let _ = this.ws.update(cx, |w, cx| w.reader_begin_reply(&id, window, cx));
         })))
-        .child(Button::outline("note-pin").sized(ButtonSize::Xs).icon(if pinned { "pin-filled" } else { "pin" }).selected(pinned).on_click(act(Action::Pin, p))));
-    base.py(px(12.)).pl(px(14.)).pr(px(10.)).w(px(MARGIN_W)).rounded(px(10.)).bg(ink(Token::Raised)).border_1().border_color(ink(Token::Rule2))
-        .shadow(crate::design::shadow::frame()).child(col)
+        .child(Button::outline("note-pin").sized(ButtonSize::Xs).h(px(26.)).icon("pin-tack").selected(pinned).on_click(act(Action::Pin, p))));
+    base.py(px(12.)).pl(px(12.)).pr(px(14.)).w(px(MARGIN_W + OVER_L + OVER_R)).rounded(px(10.)).bg(ink(Token::Raised)).border_1().border_color(ink(Token::Rule2))
+        .shadow(vec![BoxShadow { color: Hsla { h: 0.1, s: 0.15, l: 0.1, a: 0.07 }, offset: point(px(0.), px(1.)), blur_radius: px(2.), spread_radius: px(0.), inset: false }]).child(col)
 }
 
-/// A note of the author's, in the author's own serif (Newsreader) beside a pear rule: the margin's
-/// other voice, against the reader's sans notes. Open: Edit and Delete. Editing: the field.
-fn own_card(c: &Card, open: bool, editing: bool, field: Entity<crate::input::TextField>, now: i64, cx: &mut Context<MarginView>) -> impl IntoElement {
+/// A note of the author's (mockup `.mn.k-you`): a pear swatch, "You", what it is on, then the words in
+/// the author's own serif, italic. Open: when it was made, and Edit and Delete. Editing: the field.
+fn own_card(c: &Card, open: bool, editing: bool, on_highlight: bool, field: Entity<crate::input::TextField>, now: i64, cx: &mut Context<MarginView>) -> impl IntoElement {
     let (id, id_hover) = (c.id.clone(), c.id.clone());
-    let rule = ink(Token::HlEdge);
-    let words = |s: String| div().font_family(theme::PROSE_FONT).text_size(px(15.)).line_height(px(21.)).text_color(ink(Token::Ink)).child(s);
-    let meta = div().font_family(theme::MONO_FONT).text_size(px(11.)).line_height(px(16.)).text_color(ink(Token::Ink3)).child(format!("you \u{b7} {}", ago(now, c.at)));
-    let mut col = div().flex().flex_col().gap(px(4.));
+    let head = div().flex().items_center().gap(px(8.)).h(px(HEAD))
+        .child(div().flex_none().size(px(HEAD)).rounded(px(6.)).bg(ink(Token::HlMark)))
+        .child(div().text_size(px(12.5)).line_height(px(HEAD)).font_weight(FontWeight(650.)).text_color(ink(Token::Ink)).child("You"))
+        .child(div().text_size(px(12.5)).line_height(px(HEAD)).font_weight(FontWeight::MEDIUM).text_color(ink(Token::Ink3)).child(if on_highlight { "on your highlight" } else { "on your note" }));
+    let words = |s: String| div().pl(px(28.)).font_family(theme::PROSE_FONT).italic().text_size(px(16.)).line_height(px(21.6)).text_color(ink(Token::Ink2)).child(s);
+    let mut col = div().flex().flex_col().gap(px(5.)).child(head);
     if editing {
-        col = col.child(div().w_full().rounded(px(6.)).border_1().border_color(color::input()).bg(color::field()).px(px(8.)).py(px(4.)).child(field))
-            .child(div().font_family(theme::MONO_FONT).text_size(px(11.)).line_height(px(16.)).text_color(ink(Token::Ink3)).child("Enter saves \u{b7} Esc cancels"));
+        col = col.child(div().ml(px(28.)).rounded(px(6.)).border_1().border_color(color::input()).bg(color::field()).px(px(8.)).py(px(4.)).child(field))
+            .child(div().pl(px(28.)).font_family(theme::MONO_FONT).text_size(px(11.)).line_height(px(16.)).text_color(ink(Token::Ink3)).child("Enter saves \u{b7} Esc cancels"));
     } else {
-        col = col.child(words(c.body.clone())).child(meta);
+        col = col.child(words(c.body.clone()));
+        if open { col = col.child(div().pl(px(28.)).font_family(theme::MONO_FONT).text_size(px(11.)).line_height(px(16.)).text_color(ink(Token::Ink3)).child(format!("you \u{b7} {}", ago(now, c.at)))); }
     }
     if open && !editing {
         let (e, d) = (c.id.clone(), c.id.clone());
-        col = col.child(div().flex().gap(px(3.)).pt(px(6.))
+        col = col.child(div().flex().gap(px(6.)).pt(px(6.)).pl(px(28.))
             .child(Button::outline("own-edit").sized(ButtonSize::Xs).label("Edit").kbd("E").on_click(cx.listener(move |this, _, window, cx| { cx.stop_propagation(); let id = e.clone(); let _ = this.ws.update(cx, |w, cx| w.reader_edit_note(&id, window, cx)); })))
             .child(Button::outline("own-delete").sized(ButtonSize::Xs).label("Delete").kbd("D").on_click(cx.listener(move |this, _, _, cx| { cx.stop_propagation(); let id = d.clone(); let _ = this.ws.update(cx, |w, cx| w.reader_delete(&id, cx)); }))));
     }
@@ -317,10 +338,10 @@ fn own_card(c: &Card, open: bool, editing: bool, field: Entity<crate::input::Tex
             });
         }));
     if open {
-        base.py(px(10.)).pl(px(14.)).pr(px(10.)).w(px(MARGIN_W)).rounded(px(10.)).bg(ink(Token::Raised)).border_1().border_color(ink(Token::Rule2))
-            .shadow(crate::design::shadow::frame()).child(div().border_l_2().border_color(rule).pl(px(10.)).child(col))
+        base.py(px(12.)).pl(px(14.)).pr(px(10.)).w(px(MARGIN_W)).rounded(px(10.)).bg(ink(Token::Raised)).border_1().border_color(ink(Token::Rule2))
+            .shadow(crate::design::shadow::frame()).child(col)
     } else {
-        base.ml(px(INSET)).w(px(MARGIN_W - 2. * INSET)).py(px(2.)).child(div().border_l_2().border_color(rule).pl(px(10.)).child(col))
+        base.w(px(MARGIN_W)).child(col)
     }
 }
 

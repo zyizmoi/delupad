@@ -1,0 +1,197 @@
+//! What the machine says about itself, for the gates of BRIEF 5.2: the zone, the battery and
+//! low-power mode. Window focus is read where the window is (glue.rs).
+//!
+//! Native: `starship-battery` for the battery (macOS, Windows, Linux), and the system's own switch
+//! for low-power mode where there is one (`pmset` on macOS, power-profiles-daemon on Linux). Web:
+//! the Battery API where the browser has it. Anything that cannot be read is `None`, which the
+//! gates count as allowed (see `Sensed::env_state`), and the settings page says so.
+
+use std::cell::Cell;
+
+/// Minutes east of UTC, in milliseconds (the user's day for the daily cap).
+#[cfg(target_family = "wasm")]
+pub(crate) fn tz_offset_ms() -> i64 {
+    // JS gives minutes *west* of UTC.
+    -(js_sys::Date::new_0().get_timezone_offset() * 60_000.0) as i64
+}
+
+/// Minutes east of UTC, in milliseconds. Native builds use UTC days for the cap (no zone database).
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn tz_offset_ms() -> i64 {
+    0
+}
+
+/// True when the page has focus and is visible.
+#[cfg(target_family = "wasm")]
+pub(crate) fn page_active() -> bool {
+    let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
+        return true;
+    };
+    let get = |name: &str| js_sys::Reflect::get(&doc, &name.into()).ok();
+    let hidden = get("hidden").and_then(|v| v.as_bool()).unwrap_or(false);
+    let has_focus = js_sys::Reflect::get(&doc, &"hasFocus".into())
+        .ok()
+        .and_then(|f| f.dyn_into::<js_sys::Function>().ok())
+        .and_then(|f| f.call0(&doc).ok())
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    !hidden && has_focus
+}
+
+/// Native windows report their own activation.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn page_active() -> bool {
+    true
+}
+
+#[cfg(target_family = "wasm")]
+use wasm_bindgen::JsCast;
+
+/// `(on_battery, low_power)`; `None` where this platform cannot say.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn power() -> (Option<bool>, Option<bool>) {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static CACHE: Mutex<Option<(Instant, (Option<bool>, Option<bool>))>> = Mutex::new(None);
+    let Ok(mut c) = CACHE.lock() else {
+        return (None, None);
+    };
+    if let Some((at, v)) = *c
+        && at.elapsed() < Duration::from_secs(20)
+    {
+        return v;
+    }
+    let v = (native_on_battery(), native_low_power());
+    *c = Some((Instant::now(), v));
+    v
+}
+
+/// On battery: a battery exists and is discharging. No battery at all (a desktop) is "not on battery".
+#[cfg(not(target_family = "wasm"))]
+fn native_on_battery() -> Option<bool> {
+    use starship_battery::State;
+    let manager = starship_battery::Manager::new().ok()?;
+    let mut any = false;
+    let mut discharging = false;
+    for b in manager.batteries().ok()?.flatten() {
+        any = true;
+        discharging |= matches!(b.state(), State::Discharging | State::Empty);
+    }
+    Some(any && discharging)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn native_low_power() -> Option<bool> {
+    use std::process::Command;
+    if cfg!(target_os = "macos") {
+        let out = Command::new("pmset").arg("-g").output().ok()?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        return Some(text.lines().any(|l| {
+            let mut it = l.split_whitespace();
+            it.next()
+                .is_some_and(|k| k.eq_ignore_ascii_case("lowpowermode"))
+                && it.next() == Some("1")
+        }));
+    }
+    if cfg!(target_os = "linux") {
+        let out = Command::new("powerprofilesctl").arg("get").output().ok()?;
+        return out
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim() == "power-saver");
+    }
+    None
+}
+
+thread_local! {
+    /// The Battery API's answer, once it has come: `Some(on_battery)`.
+    static WEB_BATTERY: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+/// `(on_battery, low_power)` on the web: the Battery API's last answer; low power cannot be seen.
+#[cfg(target_family = "wasm")]
+pub(crate) fn power() -> (Option<bool>, Option<bool>) {
+    (WEB_BATTERY.with(Cell::get), None)
+}
+
+/// True when the battery state can be read here (the settings page notes it when not).
+pub(crate) fn battery_known() -> bool {
+    #[cfg(target_family = "wasm")]
+    {
+        WEB_BATTERY.with(Cell::get).is_some()
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        power().0.is_some()
+    }
+}
+
+/// Web: listens for focus, blur, visibility and charging changes and reads the Battery API once.
+/// `on_event` runs after each; the page's state is read again then.
+#[cfg(target_family = "wasm")]
+pub(crate) fn install_web(on_event: impl Fn() + Clone + 'static) {
+    use wasm_bindgen::prelude::Closure;
+    let Some(win) = web_sys::window() else { return };
+    let listen = |target: &web_sys::EventTarget, name: &str, f: Closure<dyn FnMut()>| {
+        let _ = target.add_event_listener_with_callback(name, f.as_ref().unchecked_ref());
+        f.forget();
+    };
+    for name in ["focus", "blur"] {
+        let cb = on_event.clone();
+        listen(
+            win.as_ref(),
+            name,
+            Closure::<dyn FnMut()>::new(move || cb()),
+        );
+    }
+    if let Some(doc) = win.document() {
+        let cb = on_event.clone();
+        listen(
+            doc.as_ref(),
+            "visibilitychange",
+            Closure::<dyn FnMut()>::new(move || cb()),
+        );
+    }
+    // navigator.getBattery(): Chromium only. Anywhere else the state stays unknown.
+    let nav = js_sys::Reflect::get(&win, &"navigator".into()).unwrap_or_default();
+    let Some(get) = js_sys::Reflect::get(&nav, &"getBattery".into())
+        .ok()
+        .and_then(|f| f.dyn_into::<js_sys::Function>().ok())
+    else {
+        return;
+    };
+    let Some(promise) = get
+        .call0(&nav)
+        .ok()
+        .and_then(|p| p.dyn_into::<js_sys::Promise>().ok())
+    else {
+        return;
+    };
+    wasm_bindgen_futures::spawn_local(async move {
+        let Ok(bm) = wasm_bindgen_futures::JsFuture::from(promise).await else {
+            return;
+        };
+        let read = {
+            let bm = bm.clone();
+            move || {
+                let charging = js_sys::Reflect::get(&bm, &"charging".into())
+                    .ok()
+                    .and_then(|v| v.as_bool());
+                WEB_BATTERY.with(|c| c.set(charging.map(|c| !c)));
+            }
+        };
+        read();
+        let (r, cb) = (read.clone(), on_event.clone());
+        if let Some(t) = bm.dyn_ref::<web_sys::EventTarget>() {
+            listen(
+                t,
+                "chargingchange",
+                Closure::<dyn FnMut()>::new(move || {
+                    r();
+                    cb();
+                }),
+            );
+        }
+        on_event();
+    });
+}

@@ -216,6 +216,10 @@ impl Editor {
         let reserve = self.margin.reserve.get().min((o - 480.).max(0.));
         self.layout = page_layout(o - reserve, self.column_max(), shown.then_some(self.cat_width.1), self.cat_pinned);
         self.layout.mr += reserve;
+        // design/mockup.html `.doc`: the text starts 98 px in (34 padding, 64 for the handles), the margin 52 px after it
+        if let Some(w) = self.column_max().filter(|w| reserve > 0. && o >= 98. + w + reserve + 24.) {
+            (self.layout.ml, self.layout.content, self.layout.mr) = (98., w, o - 98. - w);
+        }
         self.margin.column.set((self.layout.ml, self.layout.content));
     }
 
