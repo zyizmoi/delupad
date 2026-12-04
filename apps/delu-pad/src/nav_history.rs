@@ -611,7 +611,12 @@ impl Workspace {
         use crate::delu_graph::ui::{Mode, scene::Camera};
         self.gx.mode = Mode::from_code(mode);
         self.gx.mask = mask;
-        self.gx.selected = focus.filter(|id| self.nav_exists(&Place::Note(id.clone())));
+        // the focus is a note's path in the library (`meta.rel`), not its id
+        self.gx.selected = focus.filter(|rel| {
+            self.entries
+                .iter()
+                .any(|e| e.meta.folder.is_none() && e.meta.rel.eq_ignore_ascii_case(rel))
+        });
         self.gx.focus_auto = self.gx.selected.is_some() && self.gx.selected == self.reader.path;
         self.gx
             .cam

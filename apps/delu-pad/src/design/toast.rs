@@ -342,7 +342,10 @@ impl Stack {
 
 fn give_back(to: Option<Option<FocusHandle>>, window: &mut Window, cx: &mut App) {
     match to {
-        Some(Some(p)) => window.focus(&p, cx),
+        // the one that had the keys may be gone (a note reloaded under Undo): then nobody has them
+        // and the window takes them back (`on_focus_lost`)
+        Some(Some(p)) if p.is_rendered(window) => window.focus(&p, cx),
+        Some(Some(_)) => window.blur(cx),
         Some(None) => window.blur(cx),
         None => {}
     }
