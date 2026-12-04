@@ -166,6 +166,12 @@ steps:
     depends: clippy
     run: 'cargo clippy --locked --target wasm32-unknown-unknown -p delu-pad --bin delu-pad -- -D warnings'
 
+  # The quick web build (platforms/web/build.sh FAST=1) turns on dev features that the plain lint never compiles.
+  - name: app-clippy-wasm-dev
+    description: app wasm32 clippy with the quick web build's features (dev-proxy, dev-seed, debug-api), -D warnings
+    depends: app-clippy-wasm
+    run: 'cargo clippy --locked --target wasm32-unknown-unknown -p delu-pad --bin delu-pad --features dev-proxy,dev-seed,debug-api -- -D warnings'
+
   - name: app-test
     description: the whole delu-pad suite, every test not only the "delu" ones
     depends: app-build
