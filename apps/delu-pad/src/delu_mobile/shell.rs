@@ -805,7 +805,11 @@ impl Workspace {
     }
 
     /// The phone's dock: search, the notes pill, Check me.
-    pub(crate) fn phone_dock(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn phone_dock(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let safe = super::env(cx).safe.bottom;
         let ws = cx.entity().downgrade();
         let kinds: Vec<delu_annot::Kind> = {
@@ -834,6 +838,13 @@ impl Workspace {
                 let _ = w3.update(cx, |w, cx| w.reader_check_me(cx));
             }),
         };
-        phone_bottom_bar(count, &kinds, reading, safe, self.shell.check_hop(window), actions)
+        phone_bottom_bar(
+            count,
+            &kinds,
+            reading,
+            safe,
+            self.shell.check_hop(window),
+            actions,
+        )
     }
 }
