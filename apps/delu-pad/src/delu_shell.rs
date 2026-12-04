@@ -22,7 +22,7 @@ pub(crate) struct Shell {
     /// Folder order the library asks for (`.delu/folder-order`, one name a line); read once.
     order: Option<Vec<String>>,
     /// The cadence dropdown is open, and where its button is.
-    cadence_open: bool,
+    pub(crate) cadence_open: bool,
     cadence_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// When "Check me" was last pressed: the pear button hops from then (design/motion.md).
     pub(crate) check_at: std::cell::Cell<Option<web_time::Instant>>,

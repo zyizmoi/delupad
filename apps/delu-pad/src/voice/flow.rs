@@ -976,3 +976,20 @@ pub(super) fn local_minute() -> delu_voice::LocalMinute {
         }
     }
 }
+
+#[cfg(test)]
+impl Workspace {
+    /// Opens the routing card for `words`, as if a mock engine had heard them and stopped.
+    pub(crate) fn voice_test_card(&mut self, words: &str, cx: &mut Context<Self>) {
+        let mut e = delu_ports::MockSpeechEngine::speaking(words, 5);
+        self.voice
+            .session
+            .begin(&mut e, &super::options())
+            .expect("the mock starts");
+        e.advance(120_000);
+        self.voice.session.stop(&mut e);
+        self.voice.engine = Some(Box::new(e));
+        self.voice.surface = Surface::Transcribing;
+        self.voice_pump(cx);
+    }
+}
