@@ -42,24 +42,39 @@ const icons = `
 <symbol id="i-download" viewBox="0 0 16 16"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></symbol>
 <symbol id="k-question" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M6.35 6.5a1.7 1.7 0 1 1 2.55 1.45c-.6.35-.9.75-.9 1.3"/><path d="M8 11.4h.01"/></symbol>`;
 
-// ---------- Delu's face. The three layers of design/motion.md §5 (pad, ear, eyes; app: delu_face.rs), with the logo's paths.
+// ---------- Delu's face. The four layers of design/motion.md §5 (pad, corner, eyes, mouth; app: delu_face.rs), cut from the kit's
+// small symbol the way scripts/brand-assets.sh cuts the app's, so a change to the kit redraws every face here on the next build.
+// In a voice surface Delu is a character, not the app's logo, so it is one colour: the ink of the text beside it (currentColor),
+// with the eyes and the mouth showing the surface through (a mask here; the app paints them in the surface's colour).
 // Every voice state is a pose of those layers: a scale or a shift, no new drawing. The logo files never change (design/logo/README.md §6). ----------
+const KIT = n => [...fs.readFileSync(`${REPO}/design/logo/svg/${n}.svg`, 'utf8').matchAll(/<path[^>]* d="([^"]+)"/g)].map(m => m[1]);
+const [K_SOLID, K_EAR] = KIT('delu-pad-symbol-small-black');
+const [K_PAD, K_EYE_L, K_EYE_R, K_MOUTH] = K_SOLID.split('Z').map(s => s.trim()).filter(Boolean).map(s => s + ' Z');
+const K_WAVE = KIT('delu-pad-symbol-small-worried-black')[0].split('Z').map(s => s.trim()).filter(Boolean)[3] + ' Z';   // the worried mouth (logo README §7)
+const U22 = 256 / 22;   // the app's poses are in 22nds of the pad (delu_face.rs)
 const around = (ox, oy, sx, sy, dx = 0, dy = 0) => ` transform="translate(${ox + dx} ${oy + dy}) scale(${sx} ${sy}) translate(${-ox} ${-oy})"`;
 const posed = (el, t) => t ? `<g${t}>${el}</g>` : el;   // the pose sits on a wrapper, so CSS transform-origin on the layer itself never meets a transform attribute
 const FACE = {
-  pad: '<path class="pad" fill="#ede94e" d="M74 28 H164 L228 92 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z"/>',
-  ear: (s = 1) => posed('<path class="ear" fill="#c9c510" d="M164 28 L228 92 H182 A18 18 0 0 1 164 74 Z"/>', s === 1 ? '' : around(164, 92, s, s)),
-  shut: (flip) => posed('<path class="eyes shut" fill="#292807" d="M63 136 A30 30 0 0 0 123 136 A8 8 0 0 0 107 136 A14 14 0 0 1 79 136 A8 8 0 0 0 63 136 Z M133 136 A30 30 0 0 0 193 136 A8 8 0 0 0 177 136 A14 14 0 0 1 149 136 A8 8 0 0 0 133 136 Z"/>', flip ? around(128, 150, 1, -1) : ''),
-  open: (s = 1, dx = 0, dy = 0) => posed('<g class="eyes open" fill="#292807"><ellipse cx="93" cy="150" rx="15" ry="17"/><ellipse cx="163" cy="150" rx="15" ry="17"/></g>', s === 1 && !dx && !dy ? '' : around(128, 150, s, s, dx, dy)),
+  pad: `<path class="pad" d="${K_PAD}"/>`,
+  ear: (s = 1) => posed(`<path class="ear" d="${K_EAR}"/>`, s === 1 ? '' : around(192, 64, s, s)),
+  shut: (flip) => posed(`<path class="eyes shut" d="${K_EYE_L} ${K_EYE_R}"/>`, flip ? around(128, 136, 1, -1) : ''),
+  open: (s = 1, dx = 0, dy = 0) => posed('<g class="eyes open"><ellipse cx="88" cy="138" rx="17" ry="19"/><ellipse cx="168" cy="138" rx="17" ry="19"/></g>', s === 1 && !dx && !dy ? '' : around(128, 138, s, s, dx * U22, dy * U22)),
+  mouth: (s = 1, dx = 0) => posed(`<path class="mouth" d="${K_MOUTH}"/>`, s === 1 && !dx ? '' : around(128, 190, s, s, dx * U22, 0)),
+  wave: () => `<path class="mouth wave" d="${K_WAVE}"/>`,
 };
-// dream: the logo, at rest. listen: "perk up", held (eyes wide, corner standing). hear: still listening, eyes level.
-// write and look: eyes down on the words. hmm: "sheepish", held (eyes down and away, corner drooped). gotit: glad eyes, for the hop.
+// Each pose is [corner, eyes, mouth], with the numbers of Held::pose in delu_face.rs. The mouth closes up when Delu attends and opens when it is moved.
+// dream: the logo, at rest. listen: "perk up", held (eyes wide, corner standing, mouth shut small). hear: still listening, eyes level, the mouth let go.
+// write and look: eyes down on the words, lips together. hmm: "sheepish", held (eyes down and away, corner drooped, mouth pursed aside). gotit: glad eyes and an open "o", for the hop.
 const POSE = {
-  dream: () => FACE.ear() + FACE.shut(), listen: () => FACE.ear(1.25) + FACE.open(1.18), hear: () => FACE.ear(1.25) + FACE.open(),
-  write: () => FACE.ear() + FACE.open(1, 0, 9), look: () => FACE.ear() + FACE.open(1, 0, 9), hmm: () => FACE.ear(0.8) + FACE.open(1, -9, 7),
-  gotit: () => FACE.ear() + FACE.shut(true),
+  dream: () => [FACE.ear(), FACE.shut(), FACE.mouth()], listen: () => [FACE.ear(1.25), FACE.open(1.18), FACE.mouth(0.6)], hear: () => [FACE.ear(1.25), FACE.open(), FACE.mouth()],
+  write: () => [FACE.ear(), FACE.open(1, 0, 1.1), FACE.mouth(0.7)], look: () => [FACE.ear(), FACE.open(1, 0, 1.1), FACE.mouth(0.7)], hmm: () => [FACE.ear(0.7), FACE.open(1, -1.2, 1.1), FACE.mouth(0.6, 0.6)],
+  gotit: () => [FACE.ear(), FACE.shut(true), FACE.mouth(1.2)],
+  // worry: something Delu tried went wrong. The kit's worried face: the logo with a soft wave for a mouth (Held::Worried).
+  worry: () => [FACE.ear(), FACE.shut(), FACE.wave()],
 };
-const pad = (state = 'dream', size = 28, cls = '') => `<svg class="vn-pad ${cls}" data-pad="${state}" width="${size}" height="${size}" viewBox="14 6 232 232" aria-hidden="true">${FACE.pad}${POSE[state]()}</svg>`;
+let padN = 0;
+const pad = (state = 'dream', size = 28, cls = '') => { const id = 'vn-pad-' + (++padN), [ear, eyes, mouth] = POSE[state]();
+  return `<svg class="vn-pad ${cls}" data-pad="${state}" width="${size}" height="${size}" viewBox="14 6 232 232" aria-hidden="true"><mask id="${id}" maskUnits="userSpaceOnUse" x="-40" y="-40" width="336" height="336"><g fill="#fff">${FACE.pad}${ear}</g><g fill="#000">${eyes}${mouth}</g></mask><rect x="-40" y="-40" width="336" height="336" fill="currentColor" mask="url(#${id})"/></svg>`; };
 // The springs of design/motion.md §2, as CSS linear() curves: a damped step response over a fixed time, ending at exactly 1.
 const spring = z => { const w = 6.9 / z, wd = w * Math.sqrt(1 - z * z); return t => t >= 1 ? 1 : 1 - Math.exp(-z * w * t) * (Math.cos(wd * t) + z / Math.sqrt(1 - z * z) * Math.sin(wd * t)); };
 const linear = f => 'linear(' + Array.from({ length: 49 }, (_, i) => f(i / 48).toFixed(4)).join(',') + ')';
@@ -112,7 +127,7 @@ const css = `
 .vn-tip small{color:var(--ink-4);font-size:12px}
 
 /* --- the pad --- */
-.vn-pad{display:block;flex:none}
+.vn-pad{display:block;flex:none;color:var(--ink)}
 .vn-padtile{width:44px;height:44px;border-radius:var(--r-md);background:var(--paper-3);display:grid;place-items:center}
 
 /* --- level: a line of pencil strokes that ink in with the voice. Still when the room is quiet --- */
@@ -437,8 +452,10 @@ const css = `
 @keyframes vn-tuck{0%{outline-color:var(--rule-3)}100%{outline-color:transparent}}
 @keyframes vn-perk{from{transform:scale(.8)}to{transform:none}}
 @keyframes vn-wide{from{transform:scaleY(.1)}to{transform:none}}
-.vn-pad .ear{transform-box:view-box;transform-origin:164px 92px}
-.vn-pad .eyes{transform-box:view-box;transform-origin:128px 150px}
+@keyframes vn-lips{from{transform:scale(1.667)}to{transform:none}}
+.vn-pad .ear{transform-box:view-box;transform-origin:192px 64px}
+.vn-pad .eyes{transform-box:view-box;transform-origin:128px 138px}
+.vn-pad .mouth{transform-box:view-box;transform-origin:128px 190px}
 .play .a-drop{animation:vn-drop var(--dur-short) var(--ease-out) backwards}
 .play .a-rise{animation:vn-rise var(--dur-medium) var(--ease-out) backwards}
 .play .a-sheet{animation:vn-sheet var(--dur-medium) var(--ease-out) backwards}
@@ -449,10 +466,11 @@ const css = `
 .play .a-tuck .prose{outline:1px solid transparent;outline-offset:7px;border-radius:2px;animation:vn-tuck var(--dur-short) var(--ease-out) backwards}
 .play .a-perk .ear{animation:vn-perk var(--dur-beat) var(--spring-hop) backwards}
 .play .a-perk .eyes{animation:vn-wide var(--dur-short) var(--ease-out) backwards}
+.play .a-perk .mouth{animation:vn-lips var(--dur-beat) var(--ease-out) backwards}
 /* the Reduced level: fades of the same length, no travel, no spring, and Delu holds still */
 .play.is-still .a-drop,.play.is-still .a-rise,.play.is-still .a-sheet{animation-name:vn-fade}
 .play.is-still .a-toast,.play.is-still .a-toast-c{animation:vn-fade var(--dur-medium) var(--ease-out) backwards}
-.play.is-still .a-hop,.play.is-still .a-perk .ear,.play.is-still .a-perk .eyes{animation:none}
+.play.is-still .a-hop,.play.is-still .a-perk .ear,.play.is-still .a-perk .eyes,.play.is-still .a-perk .mouth{animation:none}
 .play [data-go],.play [data-act]{cursor:pointer}
 .playbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 var(--s4)}
 .playbar .seg{display:inline-grid;grid-auto-flow:column;grid-template-columns:none;grid-auto-columns:auto}
@@ -776,9 +794,9 @@ const ERR = {
   pack: ['i-download', 'Getting English speech ready · 40 %', 'A one-time download through macOS. Speak works when it’s done.', ''],
 };
 const errPop = (k, o = {}) => { const [icon, h, p, act] = ERR[k];
-  return `<div class="vn-pop is-narrow ${o.cls || ''}" role="alert" style="${o.style || ''}"><div class="vn-h">${k === 'nothing' ? pad('hear', 28) : `<span class="kg" style="background:var(--paper-3);color:var(--ink-2);width:28px;height:28px">${ic(icon)}</span>`}<b>${h}</b></div><div class="vn-b" style="padding-top:4px"><p style="color:var(--ink-2);padding-left:38px">${p}</p>${act ? `<div class="vn-acts" style="padding-left:38px"><button class="btn">${act}</button></div>` : ''}</div></div>`; };
+  return `<div class="vn-pop is-narrow ${o.cls || ''}" role="alert" style="${o.style || ''}"><div class="vn-h">${k === 'nothing' ? pad('worry', 28) : `<span class="kg" style="background:var(--paper-3);color:var(--ink-2);width:28px;height:28px">${ic(icon)}</span>`}<b>${h}</b></div><div class="vn-b" style="padding-top:4px"><p style="color:var(--ink-2);padding-left:38px">${p}</p>${act ? `<div class="vn-acts" style="padding-left:38px"><button class="btn">${act}</button></div>` : ''}</div></div>`; };
 const errSheet = (k) => { const [icon, h, p, act] = ERR[k];
-  return `<div class="sheet vn-sh" role="alert"><div class="grab"></div>${k === 'nothing' ? `<div class="vn-padtile">${pad('hear', 30)}</div>` : `<div class="vn-padtile">${ic(icon)}</div>`}<h4>${h}</h4><p>${p}</p>${act ? `<div class="vn-acts"><button class="btn${k === 'nothing' ? ' btn--primary' : ''}">${act}</button></div>` : ''}</div>`; };
+  return `<div class="sheet vn-sh" role="alert"><div class="grab"></div>${k === 'nothing' ? `<div class="vn-padtile">${pad('worry', 30)}</div>` : `<div class="vn-padtile">${ic(icon)}</div>`}<h4>${h}</h4><p>${p}</p>${act ? `<div class="vn-acts"><button class="btn${k === 'nothing' ? ' btn--primary' : ''}">${act}</button></div>` : ''}</div>`; };
 
 
 // ---------- unfiled ----------
@@ -922,7 +940,7 @@ fig('listening', 'Listening', 'Wide screens: a popover under the top-bar mic, ov
   Ph('phone-paused', 'light', { mic: 'live', over: listenSheet('pausedQuiet') }),
   Ph('phone-listening-cloud', 'light', { mic: 'live', over: listenSheet('cloud') }),
   Tb('tablet-listening', 'light', { top: { mic: 'live' }, over: listenPop('live', { where: 'tablet' }) }),
-], '<b>Delu:</b> at rest it is the logo, eyes shut. When listening starts it perks up, once: the eyes open wide and the turned corner stands up like an ear, and it holds that pose. Paused, it shuts its eyes again. It never moves while you talk.');
+], '<b>Delu:</b> at rest it is the logo in one colour, eyes shut over a small round mouth. When listening starts it perks up, once: the eyes open wide, the mouth closes up and the turned corner stands up like an ear, and it holds that pose. Paused, it shuts its eyes again. It never moves while you talk, and its mouth never mimes speech.');
 fig('listening-states', 'Listening, every state', 'Starting shows the surface at once and the word “Listening” only when the engine is ready. Quiet: the strokes are flat and nothing repaints. The last 30 seconds replace the elapsed time with what is left. Paused keeps every word. A cloud engine says where the audio is going, every time, in mono.', [
   board('listening-states', 'light', 3, [['starting · under 300 ms', listenPop('starting')], ['listening · first words', listenPop('live', { words: 'short', t: '0:04' })], ['quiet room · nothing moves', listenPop('quiet')],
     ['0:30 left · older words scroll off', listenPop('left')], ['paused by you', listenPop('paused')], ['paused after 30 s of quiet', listenPop('pausedQuiet')],
@@ -1031,7 +1049,7 @@ fig('read', 'Delu reads what you said', 'Filing triggers one read of the new par
   Tb('tablet-read', 'light', { top: { reader: '5 notes · 1 open point' }, doc: { voice: 'read', card: readIcard }, st: { words: '330 words' } }),
 ]);
 
-fig('errors', 'When it can’t listen', 'Said at the mic, in one sentence, with one way forward. No “Oops”, no red, no retry loop. “Didn’t hear anything” is the only one with Delu, corner still up.', [
+fig('errors', 'When it can’t listen', 'Said at the mic, in one sentence, with one way forward. No “Oops”, no red, no retry loop. “Didn’t hear anything” is the only one with Delu, and Delu is worried: the logo’s shut eyes over a soft wave (design/motion.md §5, “Worried”).', [
   board('errors', 'light', 3, Object.keys(ERR).map(k => [({ nomic: 'no microphone', denied: 'permission denied · macOS', deniedAndroid: 'permission denied · Android', deniedWeb: 'permission denied · web', inuse: 'mic in use', key: 'speech key failed', busy: 'service busy · one retry, at a stated time', nothing: 'silence', full: 'device full', pack: 'language pack downloading' })[k], errPop(k)])),
   D('desktop-error-denied', 'light', { top: { mic: 'blocked' }, over: errPop('denied') }),
   Ph('phone-error-denied', 'light', { mic: 'blocked', over: errSheet('deniedAndroid') }),
@@ -1182,7 +1200,7 @@ const playScript = `
 `;
 
 // ================= the page =================
-const CAST = [['dream', 'At rest', 'the logo, eyes shut'], ['listen', 'Listening', 'perked up: eyes wide, corner standing'], ['hear', 'Quiet', 'still listening, nothing to hear'], ['look', 'Finishing, and the card', 'eyes down on your words'], ['hmm', 'Unsure', 'sheepish: eyes down and away'], ['gotit', 'Got it', 'glad eyes, and one hop']];
+const CAST = [['dream', 'At rest', 'the logo in one colour: eyes shut, a small round mouth'], ['listen', 'Listening', 'perked up: eyes wide, corner standing, mouth shut small'], ['hear', 'Quiet', 'still listening, nothing to hear: the mouth lets go'], ['look', 'Finishing, and the card', 'eyes down on your words, lips together'], ['hmm', 'Unsure', 'sheepish: eyes down and away, mouth pursed aside'], ['gotit', 'Got it', 'glad eyes, an open “o”, and one hop'], ['worry', 'Worried', 'it could not hear or file: the logo’s shut eyes over a soft wave']];
 const figHtml = f => `
 <figure class="shot" id="fig-${f.id}">
   <figcaption><h2>${f.title}</h2><p>${f.desc}${f.alt ? `<span class="alt">${f.alt}</span>` : ''}</p></figcaption>

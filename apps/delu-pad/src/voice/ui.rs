@@ -350,10 +350,15 @@ impl Workspace {
             .flex()
             .items_start()
             .gap(px(12.))
+            // Delu the character, not the app's logo: one colour, the ink of the title beside it
             .child(crate::delu_face::held(
                 28.,
                 pose,
                 self.voice.entered,
+                crate::delu_face::Coat::Mono {
+                    ink: c(Token::Ink),
+                    through: c(Token::Raised),
+                },
                 window,
             ))
             .child(
@@ -427,7 +432,33 @@ impl Workspace {
                     .into_any_element()
             }
             Surface::Failed(why) => pad(div())
-                .child(div().text_size(px(14.)).line_height(px(20.)).child(why))
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(12.))
+                        // something Delu tried went wrong: its worried face, one colour like the
+                        // other voice surfaces, beside the sentence that says what
+                        .child(crate::delu_face::held(
+                            28.,
+                            Held::Worried,
+                            self.voice.entered,
+                            crate::delu_face::Coat::Mono {
+                                ink: c(Token::Ink),
+                                through: c(Token::Raised),
+                            },
+                            window,
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .pt(px(4.))
+                                .text_size(px(14.))
+                                .line_height(px(20.))
+                                .child(why),
+                        ),
+                )
                 .child(
                     div().flex().gap(px(8.)).child(
                         crate::design::Button::outline("voice-failed-close")
