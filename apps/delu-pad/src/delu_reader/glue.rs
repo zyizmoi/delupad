@@ -20,7 +20,9 @@ use crate::app::Workspace;
 use crate::model::BlockKind;
 
 /// The most notes mirrored for retrieval of earlier notes, and the largest one.
-const MIRROR_NOTES: usize = 300;
+/// 300 left out the notes after the 300th path in a 419-file library, and with them the sources of its
+/// tensions (QA 42); the web demo has 59 notes, far under either number.
+const MIRROR_NOTES: usize = 500;
 
 /// The first `n` of `items` by path: the same notes whatever order they came in (a sample that follows the
 /// sidebar's order gives the graph different notes, and so different counts, from one load to the next).
@@ -621,6 +623,7 @@ impl Workspace {
     /// and start the margin and the timer.
     pub(crate) fn reader_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reader.sync_due = None;
+        *self.reader.lib_ids.borrow_mut() = None;
         let Some((path, md)) = self.reader_note(cx) else {
             self.reader.path = None;
             self.reader.doc = None;
@@ -1759,6 +1762,37 @@ impl Workspace {
         }
     }
 
+    /// The title and date of the note with frontmatter `id`, from the library itself, for a source the mirror's
+    /// sample does not hold. Every note of the open library is read once (only the ones with an id are kept).
+    fn library_title_of(&self, id: &str) -> Option<(String, Option<String>)> {
+        let mut cache = self.reader.lib_ids.borrow_mut();
+        let ids = cache.get_or_insert_with(|| {
+            let top = self.reader.top.as_deref();
+            super::state::titles_by_id(
+                self.entries
+                    .iter()
+                    .filter(|e| {
+                        Some(e.top.as_str()) == top
+                            && e.meta.markdown
+                            && !e.meta.local()
+                            && e.meta.folder.is_none()
+                            && e.meta.kind.is_doc()
+                    })
+                    .filter_map(|e| {
+                        let p = self.store.file_path(&e.id)?;
+                        if delu_doc::vfs::metadata(&p).ok()?.len() > MIRROR_BYTES {
+                            return None;
+                        }
+                        Some((
+                            crate::settings::display_title(&e.title),
+                            delu_doc::vfs::read_to_string(&p).ok()?,
+                        ))
+                    }),
+            )
+        });
+        ids.get(id).cloned()
+    }
+
     /// Rebuilds the cards from the stored annotations and puts the marks into the editor.
     pub(crate) fn reader_refresh(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
@@ -1812,7 +1846,12 @@ impl Workspace {
         let mut cards: Vec<Card> = anns
             .iter()
             .filter(|a| shown(a) && !self.reader.detached.iter().any(|d| d.id == a.id.as_str()))
-            .map(|a| Card::from_annotation(a, &|id| b.note_title(id)))
+            .map(|a| {
+                Card::from_annotation(a, &|id| {
+                    b.note_title(id)
+                        .or_else(|| self.library_title_of(id.as_str()))
+                })
+            })
             .collect();
         // focus mode keeps pinned notes only
         if self.reader.calm {

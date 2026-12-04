@@ -54,7 +54,7 @@ const SURFACES: &[Surface] = &[
         name: "main sidebar header",
         arrows: Arrows::NotABar,
         bar: false,
-        file: "sidebar.rs",
+        file: "delu_shell.rs",
         start: |h, l, open| sidebar_beside(l, open).then(|| (h.row_lead(), 0.)),
     },
     Surface {
@@ -313,13 +313,11 @@ fn only_chrome_knows_the_lights() {
 /// `.title_bar()` calls per file (a drag region: a top bar or a header strip). A new one fails the
 /// test below until it is listed here, and listed as a surface with its arrows decided.
 const DRAG_REGIONS: &[(&str, usize)] = &[
-    ("app.rs", 1),
     ("delu_graph/ui/graph_view.rs", 2),
     ("delu_mobile/shell.rs", 1),
     ("delu_settings.rs", 3),
     ("delu_shell.rs", 2),
     ("focus.rs", 1),
-    ("sidebar.rs", 1),
     ("trash.rs", 1),
     ("ui.rs", 1),
 ];
