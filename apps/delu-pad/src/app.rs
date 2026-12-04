@@ -264,6 +264,29 @@ fn menu_bar(markdown: bool) -> Vec<Menu> {
     ]
 }
 
+/// An app-level fallback for a window action: it runs last, when no listener on the focused path took
+/// the action, and acts on the active window's workspace after taking the keys back if what had them
+/// is no longer drawn (Zed's global `cx.on_action` handlers work the same way).
+fn fallback<A: Action>(
+    cx: &mut App,
+    run: fn(&mut Workspace, &mut Window, &mut Context<Workspace>),
+) {
+    cx.on_action(move |_: &A, cx| {
+        let Some(handle) = cx.active_window().and_then(|w| w.downcast::<Workspace>()) else {
+            return;
+        };
+        // key dispatch still borrows the window
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |ws, window, cx| {
+                if window.focused(cx).is_none_or(|f| !f.is_rendered(window)) {
+                    window.focus(&ws.focus, cx);
+                }
+                run(ws, window, cx);
+            });
+        });
+    });
+}
+
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("cmd-z", crate::editor::keymap::Undo, Some("Workspace")),
@@ -336,6 +359,24 @@ pub fn bind_keys(cx: &mut App) {
         }
     });
     cx.on_action(|_: &Quit, cx| cx.defer(quit));
+    // The window's own listeners sit on the workspace's node: with the keys on nothing drawn (the
+    // path ends at the window's root) they are not reached. These run last, as Zed's app-level
+    // actions do, so ⌘K, ⇧⌘G and ⌘\ work wherever the keys are; the window takes the keys back first.
+    fallback::<FocusSearch>(cx, |w, window, cx| {
+        if w.search_open {
+            w.close_search(window, cx);
+        } else {
+            w.open_search(window, cx);
+        }
+    });
+    fallback::<ShowGraph>(cx, |w, _, cx| {
+        if w.view == View::Graph {
+            w.show_view(View::Default, cx)
+        } else {
+            w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)
+        }
+    });
+    fallback::<ToggleSidebar>(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
     // 切换深色 / 浅色: the other of the two, kept as the 外观 preference; under 跟随系统
     // the look is the system's, so this is the opposite of the system's. After the
     // key's dispatch, which borrows the window.
@@ -1611,6 +1652,17 @@ impl Workspace {
         if sidebar_keys {
             window.focus(&self.focus, cx);
         }
+    }
+
+    /// ⌘\: the sidebar in or out. 专注模式 has no sidebar: asking for it leaves, with the sidebar shown.
+    pub(crate) fn toggle_sidebar_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus_mode.on() {
+            self.leave_focus(window, cx);
+            self.set_sidebar(true, cx);
+            return;
+        }
+        let open = !self.sidebar_open;
+        self.set_sidebar(open, cx);
     }
 
     /// The keys are on the sidebar or a folder's page (the window itself), not in a page or a field.
@@ -4157,16 +4209,9 @@ impl Workspace {
                     w.focus_part(false, window, cx)
                 }),
             )
-            .on_action(cx.listener(|w, _: &ToggleSidebar, window, cx| {
-                // 专注模式 has no sidebar: asking for it leaves, with the sidebar shown
-                if w.focus_mode.on() {
-                    w.leave_focus(window, cx);
-                    w.set_sidebar(true, cx);
-                    return;
-                }
-                let open = !w.sidebar_open;
-                w.set_sidebar(open, cx);
-            }))
+            .on_action(
+                cx.listener(|w, _: &ToggleSidebar, window, cx| w.toggle_sidebar_key(window, cx)),
+            )
             .on_action(
                 cx.listener(|w, _: &RevealInSidebar, window, cx| w.reveal_current(window, cx)),
             )
@@ -4224,7 +4269,11 @@ impl Workspace {
                     return;
                 }
                 // the keys on the sidebar: its tree's cursor (`tree_keys`)
+                // ↩ in the Graph opens the note in focus there, not the sidebar cursor's row
+                let graph_enter =
+                    w.view == View::Graph && ev.keystroke.key == "enter" && w.gx.selected.is_some();
                 if w.view != View::Settings
+                    && !graph_enter
                     && w.focus.is_focused(window)
                     && w.tree_key(&ev.keystroke, window, cx)
                 {
@@ -4249,6 +4298,12 @@ impl Workspace {
                 // Esc shuts the open cadence list first (the model list closes itself: Popover::keyboard).
                 if ev.keystroke.key == "escape" && w.close_cadence_menu(cx) {
                     cx.stop_propagation();
+                    return;
+                }
+                // the caret is elsewhere (sidebar, header): Esc still stops a running Check me
+                if ev.keystroke.key == "escape" && w.reader_stop_run() {
+                    cx.stop_propagation();
+                    cx.notify();
                     return;
                 }
                 // Esc shuts the history list first
@@ -4307,6 +4362,12 @@ impl Workspace {
                     // action of the focused context runs before any key listener)
                     if w.voice_key("escape", window, cx) || w.close_cadence_menu(cx) {
                         cx.stop_propagation();
+                        return;
+                    }
+                    // a running Check me stops before the editor takes Esc (it is billed while it runs)
+                    if w.reader_stop_run() {
+                        cx.stop_propagation();
+                        cx.notify();
                         return;
                     }
                     // a row's menu (sidebar, folder page, right-click) or the 新建 menu: Esc shuts it first

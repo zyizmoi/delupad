@@ -8,7 +8,8 @@
 # crates at opt-level 1, so scrolling is smooth without a release build.
 # A missing or empty library is seeded from platforms/web/delu-library, the demo with the filler counts
 # (platforms/web/demo_filler.py). A library that already has files is never changed by seeding.
-# A watched run sends its app's output to target/mac-dev.log.
+# A watched run sends its app's output to target/mac-dev.log. RUN_NAME=<name> gives a run its own pid file and log
+# (target/<name>.pid, target/<name>.log), so two watched runs on two libraries do not stop each other (scripts/mac-demo.sh).
 set -e
 root=${0:A:h:h}
 . "$root/scripts/cargo-cache.sh"
@@ -24,8 +25,10 @@ fi
 # The binary runs from inside a minimal "Delu Pad Dev.app" (scripts/dev-bundle.sh) so macOS names the app
 # "Delu Pad Dev" in the menu bar, Dock and Cmd-Tab. It is launched directly, not with open: the pid and logs stay ours.
 bin=$root/target/dev/"Delu Pad Dev.app"/Contents/MacOS/delu-pad
-pidfile=$root/target/mac-dev.pid
-log=$root/target/mac-dev.log
+run=${RUN_NAME:-mac-dev}
+case "$run" in (*[!A-Za-z0-9_-]*|'') echo "RUN_NAME must be letters, digits, - or _" >&2; exit 2;; esac
+pidfile=$root/target/$run.pid
+log=$root/target/$run.log
 lib=${LIB:-$root/target/dev-library}
 lib=${lib/#\~/$HOME}
 # Only a scratch library: under target, this checkout, or the temp folder. Never a real library.

@@ -345,6 +345,9 @@ pub(crate) struct DeluReader {
     pub(crate) top: Option<String>,
     /// The open note's path in the mirror.
     pub(crate) path: Option<String>,
+    /// The id of the document `path` is the mirror's copy of. The path follows the title (a
+    /// renamed note is the same note); the id does not.
+    pub(crate) doc: Option<String>,
     pub(crate) cards: Vec<Card>,
     /// The author's highlights in the open note.
     pub(crate) highlights: Vec<Hl>,
@@ -428,6 +431,7 @@ impl DeluReader {
             bridge: None,
             top: None,
             path: None,
+            doc: None,
             cards: Vec::new(),
             highlights: Vec::new(),
             detached: Vec::new(),

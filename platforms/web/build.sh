@@ -60,11 +60,15 @@ PY
 # the demo library plus filler notes (counts as in design/mockup.html), staged outside the repo
 stage=$(mktemp -d); cp -R "$here/delu-library/." "$stage"; python3 "$here/demo_filler.py" "$stage"
 python3 "$here/bundle.py" "$stage" "$out/libraries/delu.qmdb"
-# dev builds also get the phone mockup's abridged essay, for design/mobile parity checks (?lib=delu-phone, ?lib=delu-tablet)
+# dev builds also get the phone mockup's abridged essay, for design/mobile parity checks (?lib=delu-phone, ?lib=delu-tablet),
+# the idea graph's notes (?lib=delu-graph) and the show-off library (?lib=delu-demo)
 if [ -n "$FAST" ]; then
   python3 "$here/parity_variant.py" "$stage" "$out/libraries/delu-phone.qmdb" phone
   python3 "$here/parity_variant.py" "$stage" "$out/libraries/delu-tablet.qmdb" tablet
   python3 "$here/graph_variant.py" "$stage" "$out/libraries/delu-graph.qmdb"
+  # the show-off library with its margin notes, tensions, proposals and pins (?lib=delu-demo, or 'just web-demo')
+  demo=$(mktemp -d); python3 "$here/demo_library.py" "$demo/lib"
+  python3 "$here/bundle.py" "$demo/lib" "$out/libraries/delu-demo.qmdb"; rm -rf "$demo"
 fi
 rm -rf "$stage"
 ls -la "$out/delu_pad_bg.wasm"
