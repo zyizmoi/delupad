@@ -1117,19 +1117,44 @@ fn second_press_closes(
     trigger: impl Fn(&Workspace) -> Option<gpui::Bounds<gpui::Pixels>>,
     open: impl Fn(&Workspace) -> bool,
 ) {
+    second_press_closes_by(ws, cx, size, |w, _| trigger(w), |w, _| open(w))
+}
+
+/// [`second_press_closes`] for a trigger whose state lives outside the Workspace (a global).
+fn second_press_closes_by(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    size: (f32, f32),
+    trigger: impl Fn(&Workspace, &gpui::App) -> Option<gpui::Bounds<gpui::Pixels>>,
+    open: impl Fn(&Workspace, &gpui::App) -> bool,
+) {
+    // one resize, then frames at that size: a resize closes the model list (`close_model_menu`)
     draw(cx, ws, size);
+    let frame = |cx: &mut VisualTestContext, ws: &Entity<Workspace>| {
+        ws.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    };
     let at = ws
-        .read_with(cx, |w, _| trigger(w))
+        .read_with(cx, |w, cx| trigger(w, cx))
         .expect("the trigger was drawn")
         .center();
-    cx.simulate_click(at, gpui::Modifiers::none());
-    draw(cx, ws, size);
-    assert!(ws.read_with(cx, |w, _| open(w)), "the first press opens it");
-    cx.simulate_click(at, gpui::Modifiers::none());
-    cx.run_until_parked();
-    draw(cx, ws, size);
+    // a frame between the press and the release, as a browser draws one
+    let click = |cx: &mut VisualTestContext| {
+        let m = gpui::Modifiers::none();
+        cx.simulate_mouse_move(at, None, m);
+        cx.simulate_mouse_down(at, gpui::MouseButton::Left, m);
+        frame(cx, ws);
+        cx.simulate_mouse_up(at, gpui::MouseButton::Left, m);
+        frame(cx, ws);
+    };
+    click(cx);
     assert!(
-        !ws.read_with(cx, |w, _| open(w)),
+        ws.read_with(cx, |w, cx| open(w, cx)),
+        "one press opens it, and it is still open once the click is done"
+    );
+    click(cx);
+    assert!(
+        !ws.read_with(cx, |w, cx| open(w, cx)),
         "the second press closes it and the click does not reopen it"
     );
 }
@@ -1155,6 +1180,95 @@ fn a_second_press_on_the_doc_menu_trigger_closes_it_on_a_phone(cx: &mut TestAppC
         (390., 800.),
         |w| w.more_btn_bounds.get(),
         |w| w.doc_menu,
+    );
+}
+
+#[gpui::test]
+fn a_second_press_on_the_appearance_triggers_closes_them(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::Appearance, cx));
+    second_press_closes(
+        &ws,
+        cx,
+        (1360., 900.),
+        |w| w.theme_anchor.get(),
+        |w| w.theme_menu.is_some(),
+    );
+    second_press_closes(
+        &ws,
+        cx,
+        (1360., 900.),
+        |w| w.font_anchors.borrow().get("ui").copied(),
+        |w| w.font_menu.is_some(),
+    );
+    second_press_closes(
+        &ws,
+        cx,
+        (1360., 900.),
+        |w| w.font_anchors.borrow().get("doc").copied(),
+        |w| w.font_menu.is_some(),
+    );
+}
+
+/// Settings › Delu: the model field opens its list, a second press closes it.
+#[gpui::test]
+fn a_second_press_on_the_model_field_closes_its_list(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| p.reader.provider = crate::delu_settings::Provider::Anthropic,
+            cx,
+        );
+        w.open_settings(Page::Reader, cx)
+    });
+    second_press_closes_by(
+        &ws,
+        cx,
+        (1360., 900.),
+        |_, cx| crate::delu_settings::model_trigger(cx).0,
+        |_, cx| crate::delu_settings::model_trigger(cx).1,
+    );
+}
+
+/// The folder page's header buttons: "+", the view switch and "…".
+#[gpui::test]
+fn a_second_press_on_the_folder_header_triggers_closes_them(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Project/Alpha".to_owned(), "# Alpha\n\nx\n".to_owned()),
+            ("Project/Beta".to_owned(), "# Beta\n\nx\n".to_owned()),
+        ],
+    );
+    let folder = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.folder.is_some())
+            .map(|e| e.id.clone())
+            .expect("the folder")
+    });
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&folder, window, cx)));
+    let size = (1360., 900.);
+    second_press_closes(
+        &ws,
+        cx,
+        size,
+        |w| w.folder_page.anchor("create-folder"),
+        |w| w.create_menu.is_some(),
+    );
+    second_press_closes(
+        &ws,
+        cx,
+        size,
+        |w| w.folder_page.anchor("page-view"),
+        |w| w.folder_page.view_menu,
+    );
+    second_press_closes(
+        &ws,
+        cx,
+        size,
+        |w| w.trigger_bounds(crate::folder_page::header::TB_MORE),
+        |w| w.row_menu.is_some(),
     );
 }
 

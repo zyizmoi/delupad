@@ -891,6 +891,13 @@ fn put_key<S: SecretStore>(secrets: &S, p: Provider, key: &str) {
     }
 }
 
+/// The model field's bounds and whether its list is open (the render tests' view of that trigger).
+#[cfg(test)]
+pub(crate) fn model_trigger(cx: &App) -> (Option<Bounds<Pixels>>, bool) {
+    cx.try_global::<ReaderUi>()
+        .map_or((None, false), |ui| (ui.model_bounds.get(), ui.model_open))
+}
+
 /// Makes the session state on first use.
 fn ensure_ui(cx: &mut Context<Workspace>) {
     if cx.has_global::<ReaderUi>() {
