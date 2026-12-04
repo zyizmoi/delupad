@@ -265,33 +265,9 @@ impl Workspace {
                     if k.modifiers.platform || k.modifiers.control || k.modifiers.alt {
                         return;
                     }
-                    // typing in the title or search field: its own keys (Enter and Esc arrive as
-                    // the field's events)
-                    if w.voice_typing(window, cx) {
-                        return;
+                    if w.voice_key(k.key.as_str(), window, cx) {
+                        cx.stop_propagation();
                     }
-                    match k.key.as_str() {
-                        "a" if w.voice.surface == Surface::Card
-                            && w.voice.card.title_state == super::TitleState::Proposed =>
-                        {
-                            w.voice_use_title(cx)
-                        }
-                        "escape" => w.voice_dismiss(cx),
-                        "enter" => match w.voice.surface {
-                            Surface::Card if w.voice.card.selected.is_some() => {
-                                w.voice_put_here(window, cx)
-                            }
-                            Surface::Listening => w.voice_stop(cx),
-                            Surface::Consent => w.voice_consent(true, window, cx),
-                            _ => return,
-                        },
-                        d @ ("1" | "2" | "3") if w.voice.surface == Surface::Card => {
-                            let n: usize = d.parse().unwrap_or(1);
-                            w.voice_pick_row(n - 1, cx);
-                        }
-                        _ => return,
-                    }
-                    cx.stop_propagation();
                 }))
                 .child(card);
         let layer = if touch {
@@ -410,7 +386,7 @@ impl Workspace {
                 let words = self.voice.session.settled_text();
                 pad(div())
                     .child(self.voice_header("Finishing\u{2026}", None, Held::Reading, window))
-                    .child(live_words(&words, ""))
+                    .child(live_words(&words, "", &self.voice.live_scroll))
                     .into_any_element()
             }
             Surface::Card => self.voice_card(window, cx),
@@ -482,7 +458,7 @@ impl Workspace {
             .gap(px(12.))
             .child(head)
             .child(strokes(v.session.level(), heard))
-            .child(live_words(&words, &partial))
+            .child(live_words(&words, &partial, &self.voice.live_scroll))
             .children(rail)
             .child(
                 div()
@@ -749,10 +725,12 @@ impl Workspace {
             ),
             _ => ("Inbox".to_owned(), "Inbox.md, sort it later".to_owned()),
         };
-        let reason = o
-            .evidence
-            .as_ref()
-            .map(|p| p.text.chars().take(110).collect::<String>());
+        let reason = o.evidence.as_ref().map(|p| {
+            crate::delu_reader::own::plain(&p.text)
+                .chars()
+                .take(110)
+                .collect::<String>()
+        });
         Some(
             div()
                 .id(("voice-row", i))
@@ -1163,13 +1141,22 @@ fn preview_box(said: &str) -> gpui::Div {
 }
 
 /// The live words: settled ink, unsettled grey (design/motion.md M3).
-fn live_words(settled: &str, partial: &str) -> gpui::Div {
+fn live_words(
+    settled: &str,
+    partial: &str,
+    scroll: &gpui::ScrollHandle,
+) -> gpui::Stateful<gpui::Div> {
+    // a box of five lines whatever has been said (design/mockup-voice.html, `.vn-live.is-clip`): the
+    // words scroll inside it, newest at the bottom, so Stop, Pause and Cancel stay where they are
+    scroll.scroll_to_bottom();
     let mut d = div()
+        .id("voice-live")
         .font_family(crate::theme::PROSE_FONT)
         .text_size(px(16.5))
         .line_height(px(24.))
-        .max_h(px(160.))
-        .overflow_hidden();
+        .h(px(120.))
+        .overflow_y_scroll()
+        .track_scroll(scroll);
     if settled.is_empty() && partial.is_empty() {
         return d
             .text_color(c(Token::Ink3))
@@ -1183,6 +1170,56 @@ fn live_words(settled: &str, partial: &str) -> gpui::Div {
 }
 
 impl Workspace {
+    /// A key the voice surface answers: Esc, ↩, 1 to 3 and "a". The window's root asks first (also
+    /// when the caret is in the note, where the editor would take Esc, ↩ and digits), so an open
+    /// voice surface always has them. False: not ours.
+    pub(crate) fn voice_key(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.voice.open() || self.voice_typing(window, cx) {
+            return false;
+        }
+        // another text field (the sidebar search, a settings filter) keeps its own keys
+        let ours = window.focused(cx).is_none()
+            || self
+                .voice
+                .scope
+                .as_ref()
+                .is_some_and(|s| s.handle.contains_focused(window, cx))
+            || self
+                .editor
+                .as_ref()
+                .is_some_and(|e| e.read(cx).focus.is_focused(window));
+        if !ours {
+            return false;
+        }
+        match key {
+            "a" if self.voice.surface == Surface::Card
+                && self.voice.card.title_state == super::TitleState::Proposed =>
+            {
+                self.voice_use_title(cx)
+            }
+            "escape" => self.voice_dismiss(cx),
+            "enter" => match self.voice.surface {
+                Surface::Card if self.voice.card.selected.is_some() => {
+                    self.voice_put_here(window, cx)
+                }
+                Surface::Listening => self.voice_stop(cx),
+                Surface::Consent => self.voice_consent(true, window, cx),
+                _ => return false,
+            },
+            d @ ("1" | "2" | "3") if self.voice.surface == Surface::Card => {
+                let n: usize = d.parse().unwrap_or(1);
+                self.voice_pick_row(n - 1, cx);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// The consent sheet's answer.
     pub(crate) fn voice_consent(&mut self, yes: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !yes {
