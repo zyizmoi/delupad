@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -153,6 +154,9 @@ def main():
     parser.add_argument('--seconds', type=int, default=30)
     parser.add_argument('--hidden-seconds', type=int, default=15)
     args = parser.parse_args()
+    # SIGTERM / SIGHUP unwind through run()'s finally, which stops the app this probe started.
+    for s in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, lambda n, _f: sys.exit(128 + n))
     if sys.platform != 'darwin' or min(args.seconds, args.hidden_seconds) < 1 or args.warmup < 0:
         parser.error('Requires macOS and positive sampling intervals')
     args.binary = args.binary.resolve(strict=True)
