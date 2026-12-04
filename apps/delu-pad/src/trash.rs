@@ -1195,7 +1195,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::{RowIcon, TrashEntry, row_icon};
-    use crate::store::{DocKind, Meta};
+    use crate::store::Meta;
 
     fn entry(meta: Meta, icon: Option<&str>) -> TrashEntry {
         TrashEntry {
@@ -1232,26 +1232,6 @@ mod tests {
                 None
             )),
             RowIcon::Glyph("doc-md")
-        );
-        assert_eq!(
-            row_icon(&entry(
-                Meta {
-                    kind: DocKind::Board,
-                    ..Default::default()
-                },
-                None
-            )),
-            RowIcon::Glyph("board")
-        );
-        assert_eq!(
-            row_icon(&entry(
-                Meta {
-                    kind: DocKind::Table,
-                    ..Default::default()
-                },
-                None
-            )),
-            RowIcon::Glyph("doc-table")
         );
     }
 }

@@ -3,12 +3,11 @@
 //!
 //! 1. No tracked file under the asset folders has the hash of a retired icon.
 //! 2. The retired brand art paths do not exist.
-//! 3. The "d" letter tile is not drawn in the app shell, the mockups or docs/spec/brief.html.
+//! 3. The "d" letter tile is not drawn in the app shell or the mockups.
 //! 4. The files every platform needs are present.
 //! 5. The old name does not come back: no tracked file outside the exempt ones contains it in any
 //!    case. Exempt: our own docs (*.md, docs/, design/), which explain what changed from the fork,
-//!    the upstream licence notice, this guard, unmodified upstream Zed source, and one allowlisted
-//!    code line: LEGACY_STORE_DIR in crates/delu-doc/src/store.rs.
+//!    the upstream licence notice, this guard and unmodified upstream Zed source.
 
 use crate::util::{self, Report, git_files, output, root};
 use anyhow::Result;
@@ -134,7 +133,6 @@ pub fn run() -> Result<()> {
         "design/mockup-mobile.html",
         "design/mockup-ideas.build.mjs",
         "design/mockup-ideas.html",
-        "docs/spec/brief.html",
     ] {
         if util::read(m).is_ok_and(|t| t.contains("<span class=\"logo\">d</span>")) {
             report.bad(format!("{m} draws the \"d\" tile again"));
@@ -171,10 +169,8 @@ pub fn run() -> Result<()> {
         ":!vendor/zed/crates/gpui/src/profiler/journal.rs",
     ]);
     let out = grep.output()?;
-    let legacy = format!("const LEGACY_STORE_DIR: &str = \".{needle}\";");
     let hits: Vec<String> = String::from_utf8_lossy(&out.stdout)
         .lines()
-        .filter(|l| !l.contains(&legacy))
         .map(String::from)
         .collect();
     if !hits.is_empty() {

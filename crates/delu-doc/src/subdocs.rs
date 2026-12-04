@@ -2,10 +2,7 @@
 //! document of its own name (`方案/方案.xml`) is that document with the
 //! rest of the folder as its child pages. Only documents take child pages: a
 //! Markdown file is a file of its own, so `方案/方案.md` is a plain file in a
-//! plain folder. One more file is its folder's own: a 数据表 with 笔记 columns
-//! lives with its notes (`书单/书单.sqlite`, `Store::table_folder`), and shows
-//! as the table with the notes under it; where a folder holds both, the
-//! document is the one. The rule is read
+//! plain folder. The rule is read
 //! from the disk only, nothing about it is kept in the index, so a library
 //! moved there by v0.1.11 (`migrate::pages_to_folders`), copied in from
 //! elsewhere or made by hand reads the same way. 新建子文档 under a document
@@ -14,13 +11,9 @@
 use super::*;
 
 /// Whether `m` sits in a folder named like itself: a document (not a
-/// Markdown file or a 画板) in the library, `X/X.xml`, or a 数据表, `X/X.sqlite`.
+/// Markdown file or a 画板) in the library, `X/X.xml`.
 pub(super) fn note_shape(m: &Meta) -> bool {
-    if m.folder.is_some()
-        || m.local()
-        || m.markdown
-        || !(m.kind.is_doc() || m.kind == DocKind::Table)
-    {
+    if m.folder.is_some() || m.local() || m.markdown || !m.kind.is_doc() {
         return false;
     }
     let dir = parent_rel(&m.rel);
@@ -80,19 +73,11 @@ impl Store {
             let Some(f) = dirs.get(parent_rel(&m.rel)) else {
                 continue;
             };
-            if out
-                .get(*f)
-                .is_none_or(|other| self.note_rank(k) < self.note_rank(other))
-            {
+            if out.get(*f).is_none_or(|other| k < other) {
                 out.insert(f.to_string(), k.clone());
             }
         }
         out
-    }
-
-    /// Which of a folder's candidates is its 正文: the document before the 数据表, then by id.
-    fn note_rank<'a>(&self, id: &'a str) -> (bool, &'a str) {
-        (self.index.get(id).is_some_and(|m| !m.kind.is_doc()), id)
     }
 
     /// Folder `id`'s 正文, if it has one.
@@ -107,27 +92,8 @@ impl Store {
                 m.parent.as_deref() == Some(id) && note_shape(m) && parent_rel(&m.rel) == f.rel
             })
             .map(|(k, _)| k)
-            .min_by_key(|k| self.note_rank(k))
+            .min()
             .cloned()
-    }
-
-    /// The folder 数据表 `id` keeps its notes in, the table itself moved into
-    /// one of its name first (`书单.sqlite` → `书单/书单.sqlite`) when it has
-    /// none yet: its first 笔记 column asks for this. The folder takes the
-    /// table's place and shows as the table; the move is recorded for 撤销.
-    pub fn table_folder(&mut self, id: &str) -> Result<String> {
-        anyhow::ensure!(
-            !self.flat
-                && self
-                    .index
-                    .get(id)
-                    .is_some_and(|m| m.folder.is_none() && !m.local() && m.kind == DocKind::Table),
-            "不是文档库里的数据库"
-        );
-        match self.folder_of_note(id) {
-            Some(f) => Ok(f),
-            None => self.wrap_in_folder(id),
-        }
     }
 
     /// The folder document `id` is the 正文 of.
@@ -142,7 +108,7 @@ impl Store {
     }
 
     /// Whether 新建子文档 can be offered under `id`: a document in the library
-    /// (not a Markdown file, a 画板, a 数据表 or a 本机文件), or a folder with a 正文.
+    /// (not a Markdown file, a 画板 or a 本机文件), or a folder with a 正文.
     pub fn can_have_children(&self, id: &str) -> bool {
         if self.flat {
             return false;
@@ -177,12 +143,7 @@ impl Store {
         let m = self
             .index
             .get(id)
-            .filter(|m| {
-                m.folder.is_none()
-                    && !m.local()
-                    && !m.markdown
-                    && (m.kind.is_doc() || m.kind == DocKind::Table)
-            })
+            .filter(|m| m.folder.is_none() && !m.local() && !m.markdown && m.kind.is_doc())
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("文档不存在"))?;
         let previous = self.index.clone();

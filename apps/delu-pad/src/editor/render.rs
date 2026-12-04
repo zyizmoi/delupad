@@ -140,8 +140,6 @@ fn hash_block(b: &Block, orders: &rustc_hash::FxHashMap<BlockId, String>, h: &mu
             .hash(h),
         BlockKind::Column { ratio } => ratio.to_bits().hash(h),
         BlockKind::File(f) => (&f.src, &f.name, f.view).hash(h),
-        BlockKind::Board(bd) => bd.height.to_bits().hash(h),
-        BlockKind::DataTable(t) => (&t.src, t.height.to_bits()).hash(h),
         BlockKind::Table(t) => {
             t.col_widths.iter().for_each(|w| w.to_bits().hash(h));
             (
@@ -664,8 +662,6 @@ impl R<'_> {
             BlockKind::Image { .. } => self.image(b, env, cx),
             BlockKind::SubPageList => self.sub_page_list(b, cx),
             BlockKind::Countdown(c) => self.countdown(b, c, cx),
-            BlockKind::Board(bd) => self.board_block(b, bd, cx),
-            BlockKind::DataTable(t) => self.datatable_block(b, t, cx),
             BlockKind::File(f) => self.file(b, f, env, cx),
             BlockKind::Table(t) if self.ghost => self.ghost_table(b, t, env.width, cx),
             BlockKind::Table(t) => self.table(b, t, env.root, env.width, cx),
@@ -1626,7 +1622,7 @@ impl Editor {
     /// Rebuilds the list items from the document and tells the list which of
     /// them changed (only those are re-measured; off-screen ones keep their
     /// heights).
-    fn sync_items(&mut self, focused: bool, cover_h: f32) {
+    fn sync_items(&mut self, focused: bool) {
         let mut items = vec![Item::Header];
         let mut h = FxHasher::default();
         // Every row re-measures when the text column changes width.
@@ -1644,12 +1640,6 @@ impl Editor {
         let seed = h.finish();
         self.core.doc.title.text.len().hash(&mut h);
         self.core.doc.icon.is_some().hash(&mut h);
-        self.core
-            .doc
-            .cover
-            .as_ref()
-            .map(|_| cover_h.to_bits())
-            .hash(&mut h);
         self.info.hidden.hash(&mut h);
         let mut keys = vec![h.finish()];
         // The space below the last block changes with 打字机模式 and the page's height.
@@ -1815,7 +1805,6 @@ impl Editor {
             bounds: self.block_bounds.clone(),
             ghost: false,
         };
-        let mut cover = None;
         let content = match item {
             Item::Header => {
                 // The page title above the document body.
@@ -1832,7 +1821,6 @@ impl Editor {
                 if tf != theme::body_font() {
                     spec.font = Some(tf);
                 }
-                cover = self.cover_el(window, cx);
                 div()
                     .relative()
                     .when(self.focus_mode && self.core.sel.head.block != TITLE, |d| {
@@ -1983,11 +1971,7 @@ impl Editor {
             .pr(px(self.layout.mr))
             .when(a < 1., |d| d.opacity(a))
             .child(content);
-        match cover {
-            // The cover spans the whole pane, above the padded header.
-            Some(c) => div().w_full().child(c).child(padded).into_any_element(),
-            None => padded.into_any_element(),
-        }
+        padded.into_any_element()
     }
 
     /// 打字机模式 applies: the caret is a caret in an editable page, not a
@@ -2335,8 +2319,6 @@ impl Editor {
         // before the caches are reset for this frame.
         let overlays = self.render_overlays(window, cx);
         let lightbox = self.lightbox_el(window, cx);
-        let board = self.board_el();
-        self.sync_tables(window, cx);
         let probes = std::mem::take(&mut *self.probes.borrow_mut());
         let origin0 = self.content_origin.get();
         let zoom_badge = self.zoom_badge_el(window);
@@ -2424,7 +2406,7 @@ impl Editor {
         }
         self.which_key.2 = active;
         self.below_h = self.below_height();
-        self.sync_items(focused, super::cover::cover_height(window));
+        self.sync_items(focused);
         self.sync_lit(window);
         let generation = self.core.generation;
         let (units, eqnos) = match self.frame.generation == Some(generation) {
@@ -2470,7 +2452,6 @@ impl Editor {
         let block_dragging = self.block_drag.is_some();
         let block_overlay = self.block_drag_overlay(cx);
         let image_dragging = self.resizing_image() || self.crop_dragging();
-        let cover_grab = self.cover_grabbed();
         let image_layer = self.image_drag_layer();
         let file_line = self.file_drop_line();
         let pointer_hidden = self.pointer_hidden;
@@ -2513,7 +2494,7 @@ impl Editor {
                 window.set_ime_active(!(ime_off && window.is_window_active()));
                 // ⌘-wheel (Ctrl off the Mac) and a pinch over the note zoom its text, as ⌘+ / ⌘−
                 // do, and never scroll it: a notch or `WHEEL_STEP` points of a trackpad, `PINCH_STEP`
-                // of a pinch is one step (a board or a 数据库 in front keeps its own).
+                // of a pinch is one step (a 数据库 in front keeps its own).
                 const WHEEL_STEP: f32 = 48.;
                 const PINCH_STEP: f32 = 0.08;
                 let e = entity.clone();
@@ -2660,24 +2641,6 @@ impl Editor {
                         }
                     });
                 }
-                if cover_grab {
-                    // 调整图片位置 follows the pointer outside the cover.
-                    let e = entity.clone();
-                    window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
-                        if phase == DispatchPhase::Bubble {
-                            e.update(cx, |ed, cx| match ev.pressed_button {
-                                Some(MouseButton::Left) => ed.cover_drag_to(ev.position, cx),
-                                _ => ed.end_cover_grab(cx),
-                            });
-                        }
-                    });
-                    let e = entity.clone();
-                    window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-                        if phase == DispatchPhase::Bubble {
-                            e.update(cx, |ed, cx| ed.end_cover_grab(cx));
-                        }
-                    });
-                }
                 if image_dragging {
                     // The handle or crop box keeps following the pointer
                     // outside the page.
@@ -2797,7 +2760,6 @@ impl Editor {
             .children(marquee)
             .children(find_box)
             .children(lightbox)
-            .children(board)
             .child(root_canvas)
     }
 }
@@ -2814,21 +2776,6 @@ fn code_rows(cache: &HashMap<BlockId, super::text::TextLayout>) -> HashMap<Block
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t0 = web_time::Instant::now();
-        // A board open over the whole window covers the note: only the board
-        // renders (the note would otherwise be laid out again on every frame
-        // the board draws, and its keys and pointer handlers sit under it).
-        if self.board_open() {
-            return div()
-                .size_full()
-                .children(self.board_el())
-                .into_any_element();
-        }
-        if self.table_open() {
-            return div()
-                .size_full()
-                .children(self.table_el())
-                .into_any_element();
-        }
         // Which caption (if any) is being typed in this frame. Captions that
         // are not focused render their inline formulas instead of the source.
         let editing = self
@@ -3160,8 +3107,6 @@ impl R<'_> {
             BlockKind::Image { .. } => self.image(b, env, cx),
             BlockKind::SubPageList => self.sub_page_list(b, cx),
             BlockKind::Countdown(c) => self.countdown(b, c, cx),
-            BlockKind::Board(bd) => self.board_block(b, bd, cx),
-            BlockKind::DataTable(t) => self.datatable_block(b, t, cx),
             BlockKind::File(f) => self.file(b, f, env, cx),
             BlockKind::Table(t) if self.ghost => self.ghost_table(b, t, env.width, cx),
             BlockKind::Table(t) => self.table(b, t, env.root, env.width, cx),
