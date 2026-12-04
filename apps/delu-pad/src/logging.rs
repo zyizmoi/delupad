@@ -52,6 +52,7 @@ pub fn dir() -> Option<PathBuf> {
 /// directory, the `target/` folder the running binary was built into, or `home` (the active
 /// `DELU_HOME`). The same rule the scripts apply to library paths. A path with `..` is
 /// refused, and links are resolved on the part that exists, so a link cannot lead out.
+#[cfg(not(target_family = "wasm"))]
 #[cfg_attr(
     debug_assertions,
     allow(dead_code, reason = "debug builds honour DELU_LOG_DIR as is")
