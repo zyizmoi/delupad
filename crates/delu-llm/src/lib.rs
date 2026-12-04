@@ -108,6 +108,89 @@ impl LlmClient for RigClient {
             .await?
         })
     }
+
+    fn complete_stream<'a>(
+        &'a self,
+        req: CompletionRequest,
+        sink: &'a mut delu_ai::StreamSink<'a>,
+    ) -> LlmFuture<'a, Result<CompletionResponse, LlmError>> {
+        self.stream(&req, sink)
+    }
+}
+
+impl RigClient {
+    /// Streams the reply: reads it event by event and reports progress to `sink`, then folds it
+    /// into the same result [`LlmClient::complete`] gives (usage included).
+    fn stream<'a>(
+        &'a self,
+        req: &CompletionRequest,
+        sink: &'a mut delu_ai::StreamSink<'a>,
+    ) -> LlmFuture<'a, Result<CompletionResponse, LlmError>> {
+        let built = plan::build(req, &self.auth);
+        Box::pin(async move {
+            let built = built?;
+            #[cfg(not(target_family = "wasm"))]
+            {
+                use futures::StreamExt;
+                // The read runs on the network runtime; its events cross a channel to the caller's
+                // executor, where the sink is called.
+                let (tx, mut rx) = futures::channel::mpsc::unbounded::<delu_ai::StreamEvent>();
+                let task = offload(async move {
+                    drive(built, move |e| {
+                        let _ = tx.unbounded_send(e);
+                    })
+                    .await
+                });
+                let forward = async {
+                    while let Some(e) = rx.next().await {
+                        sink(e);
+                    }
+                };
+                let (done, ()) = futures::join!(task, forward);
+                done?
+            }
+            #[cfg(target_family = "wasm")]
+            {
+                drive(built, |e| sink(e)).await
+            }
+        })
+    }
+}
+
+/// Reads one streamed reply, calling `emit` for each fragment. On native a stalled stream (no
+/// event for [`TIMEOUT`]) is an error; reasoning arrives as events too, so a long think is not a stall.
+async fn drive(
+    built: plan::Built,
+    mut emit: impl FnMut(delu_ai::StreamEvent),
+) -> Result<CompletionResponse, LlmError> {
+    use futures::StreamExt;
+    use rig_core::streaming::{Item, StreamEvent as Rig};
+
+    let mut stream = built
+        .model
+        .stream(built.request)
+        .map_err(|e| errors::map(&e))?;
+    loop {
+        #[cfg(not(target_family = "wasm"))]
+        let next = tokio::time::timeout(TIMEOUT, stream.next())
+            .await
+            .map_err(|_| LlmError::Network("the reply stopped arriving".into()))?;
+        #[cfg(target_family = "wasm")]
+        let next = stream.next().await;
+        match next {
+            None => break,
+            Some(Err(e)) => return Err(errors::map(&e)),
+            Some(Ok(Item::Event(Rig::Text { text, .. }))) => emit(delu_ai::StreamEvent::Text(text)),
+            Some(Ok(Item::Event(Rig::Reasoning { text, .. }))) => {
+                emit(delu_ai::StreamEvent::Reasoning {
+                    chars: text.chars().count(),
+                });
+            }
+            Some(Ok(_)) => {}
+        }
+    }
+    let reply = stream.finish().await.map_err(|e| errors::map(&e))?;
+    errors::finish(&reply, &built.usage)
 }
 
 /// The runtime every call runs on, so a caller's executor needs no tokio context of its own (the
