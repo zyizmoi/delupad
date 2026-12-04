@@ -98,6 +98,8 @@ fn handle(mut conn: TcpStream, seen: &Mutex<Vec<Seen>>) {
             "application/json",
             r#"{"error":{"message":"slow down"}}"#.to_string(),
         )
+    } else if path.ends_with("/responses") {
+        responses(is_object)
     } else if path.ends_with("/messages") {
         anthropic(wants_stream, is_object)
     } else {
@@ -151,6 +153,18 @@ fn anthropic(stream: bool, object: bool) -> (u16, &'static str, String) {
     }
     let body = format!(
         r#"{{"id":"msg_1","type":"message","role":"assistant","model":"claude-test","content":[{{"type":"text","text":"{text}"}}],"stop_reason":"end_turn","stop_sequence":null,"usage":{{"input_tokens":11,"output_tokens":7}}}}"#
+    );
+    (200, "application/json", body)
+}
+
+fn responses(object: bool) -> (u16, &'static str, String) {
+    let text = if object {
+        r#"{\"mood\":\"calm\",\"score\":3}"#
+    } else {
+        "Hello from GPT"
+    };
+    let body = format!(
+        r#"{{"id":"resp_1","object":"response","created_at":1,"status":"completed","model":"gpt-test","output":[{{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{{"type":"output_text","text":"{text}","annotations":[]}}]}}],"usage":{{"input_tokens":50,"output_tokens":3,"total_tokens":53,"input_tokens_details":{{"cached_tokens":40}},"output_tokens_details":{{"reasoning_tokens":0}}}}}}"#
     );
     (200, "application/json", body)
 }

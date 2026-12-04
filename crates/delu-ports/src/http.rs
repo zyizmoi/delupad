@@ -39,6 +39,8 @@ pub struct HttpRequest {
     pub headers: Vec<(String, String)>,
     /// Request body.
     pub body: Vec<u8>,
+    /// Give up after this many milliseconds, if set. Adapters map it to the platform's timeout.
+    pub timeout_ms: Option<u64>,
 }
 
 impl HttpRequest {
@@ -50,7 +52,21 @@ impl HttpRequest {
             url: url.into(),
             headers: Vec::new(),
             body: Vec::new(),
+            timeout_ms: None,
         }
+    }
+
+    /// Sets a timeout in milliseconds.
+    #[must_use]
+    pub fn timeout_ms(mut self, ms: u64) -> Self {
+        self.timeout_ms = Some(ms);
+        self
+    }
+
+    /// The first header called `name` (case-insensitive).
+    #[must_use]
+    pub fn header_value(&self, name: &str) -> Option<&str> {
+        find_header(&self.headers, name)
     }
 
     /// Adds a header.
@@ -68,7 +84,14 @@ impl HttpRequest {
     }
 }
 
-fn is_credential(name: &str) -> bool {
+fn find_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.as_str())
+}
+
+pub(crate) fn is_credential(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     n.contains("authorization") || n.contains("api-key") || n.contains("token")
 }
@@ -85,6 +108,7 @@ impl fmt::Debug for HttpRequest {
             .field("url", &self.url)
             .field("headers", &headers)
             .field("body_len", &self.body.len())
+            .field("timeout_ms", &self.timeout_ms)
             .finish()
     }
 }
@@ -105,6 +129,25 @@ impl HttpResponse {
     #[must_use]
     pub fn is_success(&self) -> bool {
         (200..300).contains(&self.status)
+    }
+
+    /// The first header called `name` (case-insensitive).
+    ///
+    /// ```
+    /// use delu_ports::HttpResponse;
+    /// let r = HttpResponse { status: 429, headers: vec![("Retry-After".into(), "3".into())], body: vec![] };
+    /// assert_eq!(r.header("retry-after"), Some("3"));
+    /// assert_eq!(r.header("x-missing"), None);
+    /// ```
+    #[must_use]
+    pub fn header(&self, name: &str) -> Option<&str> {
+        find_header(&self.headers, name)
+    }
+
+    /// The body as text, replacing invalid UTF-8.
+    #[must_use]
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
     }
 }
 
@@ -127,6 +170,28 @@ mod tests {
         let d = format!("{r:?}");
         assert!(!d.contains("abc"));
         assert!(d.contains("application/json"));
+    }
+
+    #[test]
+    fn header_lookup_ignores_case_and_timeout_builds() {
+        let r = HttpRequest::new(HttpMethod::Post, "https://x.test")
+            .header("X-Api-Key", "k")
+            .timeout_ms(500);
+        assert_eq!(r.header_value("x-api-key"), Some("k"));
+        assert_eq!(r.header_value("nope"), None);
+        assert_eq!(r.timeout_ms, Some(500));
+        let resp = HttpResponse {
+            status: 200,
+            headers: vec![],
+            body: "h\u{e9}".as_bytes().to_vec(),
+        };
+        assert_eq!(resp.text(), "h\u{e9}");
+        let bad = HttpResponse {
+            status: 200,
+            headers: vec![],
+            body: vec![0xff, b'a'],
+        };
+        assert!(bad.text().ends_with('a'));
     }
 
     #[test]
