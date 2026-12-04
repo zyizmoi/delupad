@@ -44,7 +44,8 @@ pub(crate) fn visible_tiles(width: f32, label_chars: usize, tiles: usize) -> usi
     if width < NO_TILES_BELOW {
         return 0;
     }
-    let pill = width - 2. * 14. - 2. * 8. - CONTROL - CHECK_W;
+    // search, the pill, the mic, Check me: three gaps and two round controls
+    let pill = width - 2. * 14. - 3. * 8. - 2. * CONTROL - CHECK_W;
     let room = pill - PILL_FIXED - label_chars as f32 * 7.;
     let fit = ((room + TILE_SLACK) / TILE_PITCH).floor().max(0.) as usize;
     fit.min(tiles)
@@ -56,8 +57,12 @@ pub(crate) struct BottomBarActions {
     pub(crate) search: Rc<dyn Fn(&mut Window, &mut App)>,
     /// The notes pill: opens the reader sheet.
     pub(crate) notes: Rc<dyn Fn(&mut Window, &mut App)>,
+    /// The mic: Speak a note (voice capture).
+    pub(crate) speak: Rc<dyn Fn(&mut Window, &mut App)>,
     /// Check me.
     pub(crate) check: Rc<dyn Fn(&mut Window, &mut App)>,
+    /// A voice note is being recorded: the mic is filled and shows the stop square.
+    pub(crate) listening: bool,
 }
 
 /// The bar. `kinds` are the glyphs in the pill (one per distinct kind); `safe_bottom` the bottom inset.
@@ -70,7 +75,7 @@ pub(crate) fn phone_bottom_bar(
     check_dy: f32,
     a: BottomBarActions,
 ) -> impl IntoElement + use<> {
-    let (s, n, c) = (a.search, a.notes, a.check);
+    let (s, n, c, sp, listening) = (a.search, a.notes, a.check, a.speak, a.listening);
     let label = pill_text(count, reading);
     let shown = visible_tiles(width, label.chars().count(), glyphs.len());
     let tiles = glyphs.iter().take(shown).map(|k| {
@@ -147,6 +152,38 @@ pub(crate) fn phone_bottom_bar(
         )
         .child(
             div()
+                .id("bb-speak")
+                .flex_none()
+                .size(px(CONTROL))
+                .rounded_full()
+                .border_1()
+                .border_color(if listening {
+                    delu::color(Token::Ink)
+                } else {
+                    delu::color(Token::Rule2)
+                })
+                .bg(if listening {
+                    delu::color(Token::Ink)
+                } else {
+                    delu::color(Token::Raised)
+                })
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .on_click(move |_, w, cx| sp(w, cx))
+                .child(if listening {
+                    div()
+                        .size(px(14.))
+                        .rounded(px(2.))
+                        .bg(delu::color(Token::Paper))
+                        .into_any_element()
+                } else {
+                    crate::design::icon("dl-mic", 20., delu::color(Token::Ink)).into_any_element()
+                }),
+        )
+        .child(
+            div()
                 .id("bb-check")
                 .relative()
                 // the pear button's press and hop (`Shell::check_hop`; 0 at rest)
@@ -183,15 +220,15 @@ mod tests {
 
     #[test]
     fn tiles_fit_the_pill_from_320_up() {
-        // the design frame at 390 shows four tiles
-        assert_eq!(visible_tiles(390., 7, 4), 4);
+        // with the mic in the dock (design/voice/phone-entry-dock.png) the pill keeps what is left
+        assert_eq!(visible_tiles(390., 7, 4), 1);
         assert_eq!(visible_tiles(320., 7, 4), 0);
         for w in (320..=1200).step_by(5) {
             let w = w as f32;
             for chars in [7, 8, 12] {
                 let n = visible_tiles(w, chars, 5);
                 assert!(n <= 5);
-                let pill = w - 28. - 16. - CONTROL - CHECK_W;
+                let pill = w - 28. - 24. - 2. * CONTROL - CHECK_W;
                 assert!(pill > 0., "{w}");
                 // what is drawn never pushes the pill's content past its edge by more than the slack
                 if n > 0 {
