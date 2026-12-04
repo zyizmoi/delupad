@@ -1608,6 +1608,8 @@ impl Editor {
             return;
         };
         let margin = px(40.);
+        // phone: the slash menu is a list docked above the keyboard; the caret line stays above it
+        let dock = px(self.phone_slash_dock());
         // 打字机模式: a caret (not a selection, nor a word being composed) keeps
         // its line in the middle; a line taller than the page reveals as usual.
         let tw = matches!(req, Reveal::Caret) && self.typewriter_on() && t.size.height <= view.size.height - margin * 2.;
@@ -1617,8 +1619,8 @@ impl Editor {
                 if d.abs() < px(1.) { px(0.) } else { d }
             }
             Reveal::Caret if t.top() < view.top() + margin => t.top() - (view.top() + margin),
-            Reveal::Caret if t.bottom() > view.bottom() - margin => {
-                (t.bottom() - (view.bottom() - margin)).min(t.top() - view.top() - margin)
+            Reveal::Caret if t.bottom() > view.bottom() - margin - dock => {
+                (t.bottom() - (view.bottom() - margin - dock)).min(t.top() - view.top() - margin)
             }
             Reveal::Caret => px(0.),
             Reveal::At(y) => t.top() - (view.top() + px(y)),
@@ -1690,6 +1692,10 @@ impl Editor {
             div().absolute().left(o.x).top(o.y).w(b.size.width).h(b.size.height).rounded(px(2.)).bg(Theme::block_selected().opacity(0.5)).border_1().border_color(Theme::block_selected())
         });
         let find_box = self.find_box(window, cx);
+        let slash_on = self.slash.is_some();
+        if std::mem::replace(&mut self.slash_seen, slash_on) != slash_on && slash_on && self.phone_slash_dock() > 0. {
+            self.autoscroll = true;
+        }
         if std::mem::take(&mut self.autoscroll) && self.reveal.is_none() {
             self.reveal = Some((Reveal::Caret, 0));
         }

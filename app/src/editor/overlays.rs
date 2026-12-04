@@ -19,6 +19,18 @@ const SLASH_W: f32 = 312.;
 const SLASH_MAX_H: f32 = 470.;
 /// The phone's docked list (design/mockup-mobile.html, phone-slash).
 const PHONE_SLASH_H: f32 = 226.;
+
+impl Editor {
+    /// Height (px) of the phone slash list and the toolbar under it while the menu is open, else 0:
+    /// the page keeps the caret line above it.
+    pub(super) fn phone_slash_dock(&self) -> f32 {
+        if self.slash.is_some() && crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact {
+            PHONE_SLASH_H + 1. + crate::delu_mobile::toolbar::HEIGHT
+        } else {
+            0.
+        }
+    }
+}
 pub(super) const MENU_W: f32 = crate::design::menu_w::MD;
 /// Table handle: 44.5 left of the grid, centred on the column-dot row 16.5 above it.
 const TABLE_HANDLE_DX: f32 = 44.5;

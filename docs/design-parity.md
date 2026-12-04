@@ -138,3 +138,19 @@ Pairs: `docs/screenshots/web-match-mobile-*.png` (design, ours, diff), light, st
 Gaps: tablet focus and phone/landscape focus pill built but not measured; dark variants for slash, palette, settings not done; palette `[[` and `/` chips only insert a prefix; slash caret is not scrolled above the phone dock; phone and portrait settings reach pages through a tap on "Settings" (a hub I added); Daily limit sits below the design content; other settings pages on phone still use the desktop layout; web shows "Desktop app only" for earlier-note search and extra providers (Mock, dev proxies). wasm (FAST) before 54,557,317 B, after 55530963 B. Desktop 1438x1098 not re-checked in this pass.
 
 Desktop re-check (1438 x 1098, built from the same tree with and without the mobile files, filtered pixel compare, each on a fresh origin): light 46 px differ (clock text, 0.003%), dark 0 px, palette 0 px, settings 0 px, slash menu: menu pixels identical (only the line being typed differs). Wasm (FAST): main 56,239,367 B, this branch 56,367,413 B (+128,046 B, +0.23%). Note: main's Connections panel was always open on the desktop (the `gx_panel` guard was missing); fixed in `delu_graph/ui/panel.rs`, without it the desktop writing frame measured 15%.
+
+#### Mobile part 3, second pass (dark, focus, caret above the slash dock)
+
+Fixed: the writer's highlight note leaves no line under the text on phones and tablets, and its gutter tile is the `--hl-mark` olive in dark (the mockup's `.dev .kg.k-you`); the phone slash list scrolls the caret line clear of itself once when it opens (`Editor::phone_slash_dock`); a tablet focus pill shows the x when no hardware keyboard is attached.
+
+| Frame | Real diff | Note |
+|---|---|---|
+| phone-writing-dark | 3.1% (was 11.9%) | pear gutter tile and the note underline fixed; the rest is the pack's line wrap |
+| phone-focus | 1.9% | scrolled to the mockup's top block, caret in "Nobody should..." |
+| tablet-portrait-focus | 3.9% | keyboard sketch and pill masked; our column is 13 px lower (mockup has one more text line) |
+| tablet-landscape-focus | 3.1% | our text column is wider and starts further left than the mockup's (tablet writing is the other agent's) |
+| tablet-portrait-slash | 19.5% whole frame | popover size matches (340 px, footer); the document behind it and the popover position differ because the mockup scrolls the caret line to y 237 |
+| tablet-portrait-writing-dark | 14.8% | tablet writing layout, other agent |
+| tablet-landscape-writing-dark | 20.1% | tablet writing layout and sidebar, other agent |
+
+Dark palette, slash and settings have no frame in design/mobile (the mockup draws dark only for writing, card and focus), so they are checked by eye: `web-mobile-dark-palette-settings-slash.png` (the third panel is a loading frame; the slash dock in dark was checked separately). Other settings pages (General, Editor...) still use the desktop rows on a phone: the "On launch" row is squashed. wasm (FAST): 56365585 B (main 56,239,367 B).
