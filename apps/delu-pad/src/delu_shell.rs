@@ -1468,7 +1468,10 @@ impl Workspace {
                             cx.notify();
                         }))
                 }))
-                .children(plan.mic.then(|| self.voice_mic_button_in(touch, mic_label, cx)))
+                .children(
+                    plan.mic
+                        .then(|| self.voice_mic_button_in(touch, mic_label, cx)),
+                )
                 .child(
                     div()
                         .id("reader-check")
@@ -1920,7 +1923,10 @@ mod tests {
     #[test]
     fn the_title_is_kept_whole_before_the_optional_controls() {
         use super::*;
-        let title = title_need("A street is a room without a ceiling".chars().count(), false);
+        let title = title_need(
+            "A street is a room without a ceiling".chars().count(),
+            false,
+        );
         assert!(title > TITLE_MIN && title <= TITLE_MAX, "{title}");
         let extras = Extras {
             cadence: 181.,
