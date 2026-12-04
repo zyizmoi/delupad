@@ -16,7 +16,7 @@ Early development. Feature status on each platform is in [docs/parity.md](../doc
 
 ### Native: macOS, Windows, Linux
 
-You need the Rust toolchain. `rust-toolchain.toml` pins 1.99.1, and rustup installs it on first use.
+You need the Rust toolchain. `rust-toolchain.toml` pins 1.100.1, and rustup installs it on first use.
 
 - macOS: the Xcode Command Line Tools, and the Metal toolchain once: `xcodebuild -downloadComponent MetalToolchain`.
 - Windows: Visual Studio 2022 C++ Build Tools and the Windows SDK.
