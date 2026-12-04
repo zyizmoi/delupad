@@ -175,6 +175,49 @@ fn fresh(lib: &Path, watch: &str) -> Totals {
     t
 }
 
+/// The chip counts the connections the panel lists and no others (QA 42): a tag or a citation has no row
+/// there, and a proposal is listed under "Proposed".
+#[test]
+fn every_connection_the_chip_counts_has_a_row() {
+    let lib = demo_copy();
+    let cache = delu_doc::vfs::temp_dir().join(format!("delu-listed-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&cache).unwrap();
+    let mut core = GraphCore::new(lib.clone(), cache.clone(), "listed", Seq::boxed());
+    let spec = core.spec(
+        &GraphPrefs::default(),
+        Some((embedder(), "static-model-v1")),
+        (Vec::new(), std::collections::HashMap::new()),
+        1,
+    );
+    core.install(BuildJob::new(spec).run());
+    let keys: Vec<String> = core
+        .petgraph()
+        .unwrap()
+        .data()
+        .note_nodes()
+        .map(|(_, n)| n.key.as_str().to_owned())
+        .collect();
+    assert!(keys.len() > 20);
+    for k in keys {
+        for (ty, hops) in core.connections(&k) {
+            assert!(super::core::LISTED.contains(&ty), "{k}: {ty:?} has no row");
+            for h in hops {
+                assert_ne!(
+                    h.edge.status,
+                    delu_graph::Status::Proposed,
+                    "{k}: a proposal is not a connection"
+                );
+                assert!(
+                    h.other.note().is_some(),
+                    "{k}: a {ty:?} hop to something that is not a note"
+                );
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(cache);
+    let _ = std::fs::remove_dir_all(lib);
+}
+
 /// The window on the demo library with the Graph open and built.
 fn graph_open<'a>(
     cx: &'a mut TestAppContext,

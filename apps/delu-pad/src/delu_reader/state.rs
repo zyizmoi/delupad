@@ -205,6 +205,19 @@ pub(crate) struct Source {
 /// The source line of a card whose earlier note the reader cannot find. An id is for machines.
 pub(crate) const UNKNOWN_SOURCE: &str = "An earlier note";
 
+/// The notes' titles and dates by frontmatter id: `notes` are (title, text) pairs.
+pub(crate) fn titles_by_id(
+    notes: impl Iterator<Item = (String, String)>,
+) -> std::collections::HashMap<String, (String, Option<String>)> {
+    notes
+        .filter_map(|(title, text)| {
+            let id = delu_md::frontmatter_get(&text, "id").filter(|i| !i.is_empty())?;
+            let date = delu_md::frontmatter_get(&text, "created").and_then(|d| short_date(&d));
+            Some((id, (title, date)))
+        })
+        .collect()
+}
+
 /// "2026-03-14" as "14 Mar" (the date of an earlier note on a contradiction card).
 pub(crate) fn short_date(iso: &str) -> Option<String> {
     const MONTHS: [&str; 12] = [
@@ -344,6 +357,10 @@ impl Card {
 /// Everything Delu keeps for one window.
 pub(crate) struct DeluReader {
     pub(crate) bridge: Option<Bridge>,
+    /// Titles of the library's notes by their frontmatter id, read once on the first card whose source note is
+    /// not in the mirror (a library bigger than the mirror's sample) and dropped when a note is opened.
+    pub(crate) lib_ids:
+        std::cell::RefCell<Option<std::collections::HashMap<String, (String, Option<String>)>>>,
     /// Top-level library folder the bridge was built for.
     pub(crate) top: Option<String>,
     /// The open note's path in the mirror.
@@ -438,6 +455,7 @@ impl DeluReader {
         super::debug::register(cx.entity().downgrade(), cx.to_async());
         Self {
             bridge: None,
+            lib_ids: std::cell::RefCell::new(None),
             top: None,
             path: None,
             doc: None,
@@ -808,5 +826,28 @@ mod tests {
         assert_eq!(ago(3 * 3_600_000, 0), "3 h ago");
         assert_eq!(ago(5 * 86_400_000, 0), "5 d ago");
         assert_eq!(ago(0, 5_000), "just now");
+    }
+
+    #[test]
+    fn a_source_outside_the_mirror_is_found_by_its_id() {
+        let ids = titles_by_id(
+            [
+                (
+                    "Why I quit tracking habits".to_owned(),
+                    "---\nid: 01JET5W3CQ8M2K4N6P7R9S0TW5\ncreated: 2026-03-14\n---\n# Why\n"
+                        .to_owned(),
+                ),
+                ("No id".to_owned(), "# No id\n".to_owned()),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(ids.len(), 1);
+        assert_eq!(
+            ids["01JET5W3CQ8M2K4N6P7R9S0TW5"],
+            (
+                "Why I quit tracking habits".to_owned(),
+                Some("14 Mar".to_owned())
+            )
+        );
     }
 }

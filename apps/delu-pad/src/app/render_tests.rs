@@ -983,6 +983,94 @@ fn a_hash_in_the_palette_lists_the_tags(cx: &mut TestAppContext) {
     assert!(rows.iter().skip(1).all(|r| matches!(r, Row::Note(_))) && rows.len() == 2);
 }
 
+/// A library row shows "+" (folders) and "…" on hover, and each opens its menu (QA 42).
+#[gpui::test]
+fn a_sidebar_folder_row_has_a_plus_and_a_more_button(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 900.));
+    let essays = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.folder.as_deref() == Some("Essays"))
+            .map(|e| e.id.clone())
+            .expect("the Essays folder")
+    });
+    let at = |cx: &mut VisualTestContext, slot: String| {
+        ws.read_with(cx, |w, _| w.more_bounds.borrow().get(&slot).copied())
+            .unwrap_or_else(|| panic!("{slot} was not drawn"))
+            .center()
+    };
+    let click = |cx: &mut VisualTestContext, p| {
+        let m = gpui::Modifiers::none();
+        cx.simulate_mouse_move(p, None, m);
+        cx.simulate_mouse_down(p, gpui::MouseButton::Left, m);
+        cx.simulate_mouse_up(p, gpui::MouseButton::Left, m);
+        cx.run_until_parked();
+    };
+    let p = at(cx, format!("add-doc-{essays}"));
+    click(cx, p);
+    assert!(
+        ws.read_with(cx, |w, _| w.create_menu.is_some()),
+        "the + opens the New menu"
+    );
+    draw(cx, &ws, (1360., 900.));
+    let p = at(cx, format!("doc-{essays}"));
+    click(cx, p);
+    assert!(
+        ws.read_with(cx, |w, _| w
+            .row_menu
+            .as_ref()
+            .is_some_and(|m| m.id == essays)),
+        "the … opens the row's menu"
+    );
+}
+
+/// A deleted note leaves no chip or status words in the empty pane (QA 42).
+#[gpui::test]
+fn an_empty_pane_keeps_no_chip_of_the_deleted_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    cx.run_until_parked();
+    assert!(ws.read_with(cx, |w, cx| w.reader.path.is_some()
+        && w.gx_chip(cx).is_some()));
+    ws.update(cx, |w, cx| {
+        w.current = None;
+        w.editor = None;
+        cx.notify();
+    });
+    draw(cx, &ws, (1360., 900.));
+    assert!(ws.read_with(cx, |w, cx| w.gx_chip(cx).is_none()), "no chip");
+}
+
+/// The palette's "New note" makes a note from any page, the Trash included (QA 42).
+#[gpui::test]
+fn the_palettes_new_note_works_on_the_trash_page(cx: &mut TestAppContext) {
+    use crate::delu_palette::Row;
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    open_page(&ws, cx, "trash", true);
+    draw(cx, &ws, (1360., 900.));
+    let before = ws.read_with(cx, |w, _| w.entries.len());
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.open_search(window, cx);
+            w.search.update(cx, |f, cx| f.set_text("New note", cx));
+            let ix = w
+                .palette_rows(cx)
+                .iter()
+                .position(|r| matches!(r, Row::Command(c) if crate::delu_palette::COMMANDS[*c].title == "New note"))
+                .expect("the command is listed");
+            w.run_palette_row(ix, window, cx);
+        })
+    });
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.entries.len(), before + 1, "a note was made");
+        assert!(w.current.is_some(), "and it is open");
+    });
+}
+
 /// The note's ⋯ menu, opened with the caret in the note, takes the keys: ↑ ↓ move its highlight, as
 /// the sidebar's right-click menu does (QA 29).
 #[gpui::test]
@@ -2790,6 +2878,34 @@ fn a_folder_crumb_opens_the_folders_page(cx: &mut TestAppContext) {
                 assert_eq!(w.folder_current.as_deref(), Some(id.as_str()));
             }
         })
+    });
+}
+
+/// The top bar's folder crumb is a button: a press opens that folder's page (QA 42).
+#[gpui::test]
+fn clicking_the_top_bars_folder_crumb_opens_the_folder(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 900.));
+    let essays = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.folder.as_deref() == Some("Essays"))
+            .map(|e| e.id.clone())
+            .expect("the Essays folder")
+    });
+    let at = cx
+        .debug_bounds("top-bar-crumb")
+        .expect("the folder crumb is drawn")
+        .center();
+    let m = gpui::Modifiers::none();
+    cx.simulate_mouse_move(at, None, m);
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, m);
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, m);
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert!(w.current.is_none(), "a folder page, not a note");
+        assert_eq!(w.folder_current.as_deref(), Some(essays.as_str()));
     });
 }
 
