@@ -32,7 +32,7 @@
 - affectUI：[flohoeller/affectui](https://github.com/flohoeller/affectui) @ `e627e5b` 的 clean 风格（`components/*-clean.tsx`），MIT。只取了弹窗和卡片的阴影。
 - 两者都只搬数值和样式配方，不搬代码，登记在 THIRD_PARTY.md。组件是给 GPUI 写的，用到哪个组件再迁哪个。
 - 不参考 BoardUI（Pro 授权，不适合开源仓库）。GPUI Kit（longbridge/gpui-component，Apache-2.0）可作实现参考（在 GPUI 里怎么做菜单的键盘导航、焦点、对话框），不整段搬代码；真有改写过来的，登记在 THIRD_PARTY.md。
-- **2026-11-23 起，细节完全照 shadcn 还原**（维护者要求）。逐个组件、逐个属性的对照在 [SHADCN_AUDIT.md](SHADCN_AUDIT.md)；允许保留的偏差只有下面「和 shadcn 的偏差」一节列的三类。
+- **2026-11-23 起，细节完全照 shadcn 还原**（维护者要求）。允许保留的偏差只有下面「和 shadcn 的偏差」一节列的三类。
 
 ## 二、Token（`src/design/mod.rs`）
 
@@ -62,7 +62,7 @@
 
 ### 和 shadcn 的偏差
 
-只有这三类，其余一律照 shadcn（逐项见 [SHADCN_AUDIT.md](SHADCN_AUDIT.md)）。
+只有这三类，其余一律照 shadcn。
 
 **A. 边缘。** 弹层、卡片、对话框的边是 1px 的 `--rule-2` 环（`shadow::ring`）加设计稿的阴影（见「阴影：层级」），代替 shadcn 的 `ring-1 ring-foreground/10` 加 `shadow-*`。控件（输入框、描边按钮、复选框）是 1px 实线。
 
@@ -75,7 +75,7 @@
 - **菜单快捷键的字距**（`tracking-widest`）：GPUI 没有 letter-spacing，把字符拆开、每个后面空 0.1em 来模拟。
 - **对话框遮罩的模糊**（`backdrop-blur-xs`）：GPUI 画不了背景模糊，设计稿本来也没有模糊，只有 `--scrim` 的平色。
 - **提示气泡不自动换行**（`max-w-xs`）：气泡按行量宽来定位，调用方用 `\n` 分行。
-- **焦点环画成空心的一圈**：设计稿是 `outline: 2px solid var(--focus); outline-offset: 2px`。GPUI 没有 outline，所以画成叠在控件上的一个空心圆角框（`focus::ring`，宽 2、离盒子 2、不透明）。输入框输入中是 `--focus` 的边加 2px 的环。什么时候显示照 Radix 的 `:focus-visible`，见 [FOCUS.md](FOCUS.md)。
+- **焦点环画成空心的一圈**：设计稿是 `outline: 2px solid var(--focus); outline-offset: 2px`。GPUI 没有 outline，所以画成叠在控件上的一个空心圆角框（`focus::ring`，宽 2、离盒子 2、不透明）。输入框输入中是 `--focus` 的边加 2px 的环。什么时候显示照 Radix 的 `:focus-visible`。
 - **只有图标的 xs 按钮，图标 16。** shadcn 的 icon-xs 是 `size-3`（12）。侧栏行上的 …、新建、关闭 × 这些地方原来都是 15–16，缩到 12 又小又细（维护者 2026-11-24）。带文字的 xs 仍是 12。
 
 ### 选项颜色 `chip`

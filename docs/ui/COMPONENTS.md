@@ -33,13 +33,13 @@
 | `button.rs` | `Button` + `ButtonVariant`（Primary / Outline / Secondary / Ghost / Destructive / Link）+ `ButtonSize`（Lg 40 / Default 36 / Sm 32 / Tool 28 / Xs 24）；`icon`、`icon_end`、`label`、`selected`、`disabled`、`variant` | Button |
 | `card.rs` | `Card`、`Item`、`Separator` | Card、Item、Separator |
 | `toast.rs` | `Toast` + `ToastTone`，`toast::{show, toaster, dismiss_front, dismiss_where}` | Sonner（Radix Toast 的结构） |
-| `menu.rs` | `Popover`（`.menu()`、`.padded()`）、`MenuItem`、`MenuLabel`、`MenuSeparator`；常量 `menu::PAD`、`ROW_H`、`SEP_H`、`LABEL_H` 给算子菜单位置用 ；`MenuItem::switch(on)`（带开关的行：点了只切换，菜单留着，Esc 和点外面才关）；`hang`（按钮菜单挂在量到的按钮下 4、`Align::Start / End`、放不下翻上去）、`room` + `Popover::fit`（放不下时限高、滚动）；`Popover::keyboard(close)` + `MenuItem::opens(f)`（键盘菜单，见 [FOCUS.md](FOCUS.md)） | DropdownMenu、Popover |
+| `menu.rs` | `Popover`（`.menu()`、`.padded()`）、`MenuItem`、`MenuLabel`、`MenuSeparator`；常量 `menu::PAD`、`ROW_H`、`SEP_H`、`LABEL_H` 给算子菜单位置用 ；`MenuItem::switch(on)`（带开关的行：点了只切换，菜单留着，Esc 和点外面才关）；`hang`（按钮菜单挂在量到的按钮下 4、`Align::Start / End`、放不下翻上去）、`room` + `Popover::fit`（放不下时限高、滚动）；`Popover::keyboard(close)` + `MenuItem::opens(f)`（键盘菜单） | DropdownMenu、Popover |
 | `scroll.rs` | `ScrollBar`（`render(&handle)`；`rounded(r)` / `corners(top, bottom)`：上下各让出整个圆角加 1，`ends_for`，贴窗口角的用 `WINDOW_R`；`make_room(el, inset)` / `room(inset)`：框溢出时右边让出滚动条通道，`inset` 是内容本来离右边的距离，定宽的框加宽）、`scroll::bar(key, &handle, r)` / `bar_corners`（给任何 `overflow_y_scroll` 框挂上，放在框的最后一个子元素）和 `scroll::make_room(el, key, inset)`（同一个框，放在它样式的最后）、`Fade`、`THUMB` / `PAD` / `thumb_color`（页面和宽表格自己的滚动条也用）。`Popover::fit` 自己做好这些，内容不是菜单行时用 `.inset(x)` 说明 | ScrollArea、ScrollBar |
 | `field.rs` | `Field`（`Field::select`、`Field::select_value`，`FieldSize`）、`Textarea`、`Label` | Input、SelectTrigger、Textarea、Label |
 | `control.rs` | `Checkbox`（含半选）、`Radio`、`Switch`（`.keyed(id)`：切换时滑过去）、`Segmented` + `Segment`（可带图标） | Checkbox、RadioGroupItem、Switch、Tabs |
 | `badge.rs` | `Badge`（`new` / `primary` / `outline` / `destructive`、`chip(i)`、`colored`、`closable`）、`Kbd`、`KbdGroup` | Badge、Kbd、KbdGroup |
 | `dialog.rs` | `Dialog`（`title`、`description`、`footer`、`closable`、`keys`；`Dialog::alert`）、`DialogFocus`（即 `focus::Scope`）、`scrim()` | Dialog、AlertDialog |
-| `focus.rs` | 键盘焦点：`root`（窗口根：Tab / ⇧Tab、焦点环何时显示）、`control`（控件进 Tab 顺序、焦点环、鼠标点击不抢焦点）、`ring`、`Scope`（打开时接焦点、关上还回去）、`trap`（Tab 不出框）、`autofocus`、`on_button`、`keyboard_click`、`restore`、`focusable`（给只负责画的开关、复选框、单选接焦点）、`Roving`（一组一个停靠点、方向键在组内走）、`member`、`eat_key_up`；`Field::select` 的触发框自带焦点；见 [FOCUS.md](FOCUS.md) | Radix 的 FocusScope、RovingFocusGroup、`:focus-visible` |
+| `focus.rs` | 键盘焦点：`root`（窗口根：Tab / ⇧Tab、焦点环何时显示）、`control`（控件进 Tab 顺序、焦点环、鼠标点击不抢焦点）、`ring`、`Scope`（打开时接焦点、关上还回去）、`trap`（Tab 不出框）、`autofocus`、`on_button`、`keyboard_click`、`restore`、`focusable`（给只负责画的开关、复选框、单选接焦点）、`Roving`（一组一个停靠点、方向键在组内走）、`member`、`eat_key_up`；`Field::select` 的触发框自带焦点 | Radix 的 FocusScope、RovingFocusGroup、`:focus-visible` |
 | `toolbar.rs` | `Toggle`（`ToggleSize`）、`ButtonGroup`、`ButtonGroupSeparator`、`Toolbar`、`block_handle()`；常量 `TOOLBAR_H`、`TOOLBAR_PAD`、`TOOLBAR_GAP`、`toolbar::w::*` 和 `toolbar_layout()` 给算下拉位置用 | Toggle、ToggleGroup、ButtonGroup（Toolbar 是这几样拼的） |
 
 ### 公开 API
@@ -140,7 +140,7 @@ shadcn 没有 Toolbar，这里按它已有的零件拼（2026-11-23，维护者�
 ### 和设计系统文档的出入
 
 - 删掉了对比用的 affectUI 风格（`Look::Affect`、`DELU_LOOK`）：每个 token 和组件不再按风格分支。组件库面板的「浅深对照」用 `theme::with_dark` 把同一页按浅色、深色并排画。
-- 2026-11-23 逐项照 shadcn 还原（[SHADCN_AUDIT.md](SHADCN_AUDIT.md)）：ghost 按钮悬停和在用改回 `muted`（深色弹层上提一档）；按钮图标和文字同色，新增 `Link` 变体和 `Lg` 尺寸，Xs 改成 12 号字和 12 的图标；菜单项亮起时文字变 `accent-foreground`、不可用整行 50%、新增 `.open()`；Dialog 的 × 改成 32、距边 16，新增 `Dialog::alert`；分段控件 36 高；Toast 照 Sonner；Item 照 shadcn 的间距；提示气泡立即出现；遮罩深色也是黑 10%；斜杠菜单不再给滚动条常驻留空。
+- 2026-11-23 逐项照 shadcn 还原：ghost 按钮悬停和在用改回 `muted`（深色弹层上提一档）；按钮图标和文字同色，新增 `Link` 变体和 `Lg` 尺寸，Xs 改成 12 号字和 12 的图标；菜单项亮起时文字变 `accent-foreground`、不可用整行 50%、新增 `.open()`；Dialog 的 × 改成 32、距边 16，新增 `Dialog::alert`；分段控件 36 高；Toast 照 Sonner；Item 照 shadcn 的间距；提示气泡立即出现；遮罩深色也是黑 10%；斜杠菜单不再给滚动条常驻留空。
 - 2026-11-23 打磨：新增 token `color::accent_hover`（ghost 按钮悬停，深色白 6%）；`Dialog::closable`、`Dialog::keys`、`DialogFocus`；组件库面板自己的外壳（左侧导航、顶部浅色 / 深色 / 浅深对照、点击提示）换成 `Button::ghost`、`Segmented`、`Toast`。
 - 新增 token：`button_sm_h`、`dialog_r`（R+4）、`dialog_pad` / `dialog_gap`（24，Vega 的 `p-6 gap-6`）、`shadow::sm()`（选中的分段）、`shadow::dialog()`、`color::secondary_hover`、`destructive_hover`、`disabled`、`overlay`、`background`；2026-11-22 全应用替换时又加了 `card_r`（R+4）、`toast_r` / `toast_px` / `toast_py`（Sonner：`rounded-lg`、p-4 左右、上下 12）、`tip_r` / `tip_px` / `tip_py`（tooltip：`rounded-md`、px-3 py-1.5）。
 - `MenuItem` 的文字统一用 `foreground`、图标 `muted-foreground`；危险项文字和图标都是 `destructive`，悬停 `destructive/10`。
