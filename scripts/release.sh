@@ -16,15 +16,15 @@ case "$target" in
   x86_64-apple-darwin) arch=x86_64 ;;
   *) echo "Unsupported macOS target: $target" >&2; exit 1 ;;
 esac
-# The dist profile (Cargo.toml): LTO, no symbols, line tables in a dSYM.
+# The dist profile (root Cargo.toml): LTO, no symbols, line tables in a dSYM.
 binary="${CARGO_TARGET_DIR:-target}/dist/delu-pad"
 if [ -n "${MACOS_TARGET:-}" ]; then
-  cargo build --profile dist --locked --target "$target"
+  cargo build --profile dist --locked --target "$target" -p delu-pad -p delu-cli
   binary="${CARGO_TARGET_DIR:-target}/$target/dist/delu-pad"
 else
-  cargo build --profile dist --locked
+  cargo build --profile dist --locked -p delu-pad -p delu-cli
 fi
-# The `delu` command line tool (crates/cli), shipped inside the app.
+# The `delu` command line tool (apps/delu-cli), shipped inside the app.
 cli="$(dirname "$binary")/delu"
 lipo "$binary" -verify_arch "$arch"
 lipo "$cli" -verify_arch "$arch"
@@ -40,9 +40,9 @@ cp LICENSE THIRD_PARTY.md "$app/Contents/Resources/"
 icons="$out/AppIcon.iconset"
 mkdir -p "$icons"
 for size in 16 32 128 256 512; do
-  sips -z "$size" "$size" assets/branding/app-icon.png --out "$icons/icon_${size}x${size}.png" >/dev/null
+  sips -z "$size" "$size" apps/delu-pad/assets/branding/app-icon.png --out "$icons/icon_${size}x${size}.png" >/dev/null
   double=$((size * 2))
-  sips -z "$double" "$double" assets/branding/app-icon.png --out "$icons/icon_${size}x${size}@2x.png" >/dev/null
+  sips -z "$double" "$double" apps/delu-pad/assets/branding/app-icon.png --out "$icons/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns "$icons" -o "$app/Contents/Resources/AppIcon.icns"
 cat > "$app/Contents/Info.plist" <<PLIST
@@ -121,7 +121,7 @@ if unzip -l "$archive" | grep '/\._' >/dev/null; then echo "AppleDouble entries 
 # in a laid-out window (make-dmg.sh), about a fifth smaller than the zip.
 # The zip above stays the in-app updater's package (latest/update-*.json); both hold the same bundle.
 dmg="$out/delu-pad-$version-macos-$arch$suffix.dmg"
-SIGNING_IDENTITY="$SIGNING_IDENTITY" scripts/make-dmg.sh "$app" "$dmg"
+SIGNING_IDENTITY="$SIGNING_IDENTITY" platforms/macos/make-dmg.sh "$app" "$dmg"
 if [ "$SIGNING_IDENTITY" = - ]; then
   codesign --force --sign - "$dmg"
 else

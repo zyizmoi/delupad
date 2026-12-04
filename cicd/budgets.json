@@ -1,5 +1,5 @@
 {
-  "_about": "Machine-readable budgets for the gates (scripts/size-gate.py, app/tools/perf/perf_run.py report, scripts/token-report.py). CONSTITUTION.md is the source of the numbers: change both together. status is stated, measured or proposed (see the constitution). Sizes are bytes, decimal (1 MB = 1,000,000), as BRIEF §7 counts them. A gate fails when a value is over max (under min).",
+  "_about": "Machine-readable budgets for the gates (scripts/size-gate.py, tools/perf/perf_run.py report, scripts/token-report.py). CONSTITUTION.md is the source of the numbers: change both together. status is stated, measured or proposed (see the constitution). Sizes are bytes, decimal (1 MB = 1,000,000), as BRIEF §7 counts them. A gate fails when a value is over max (under min).",
   "web.folder_raw": {
     "max": 35000000,
     "status": "measured",
@@ -107,5 +107,15 @@
     "status": "proposed",
     "source": "scripts/token-report.py default: a regression of tokens or cost per run past 5 %",
     "measured": null
+  },
+  "large_files": {
+    "max": 1000000,
+    "status": "stated",
+    "source": "cargo xtask guard size: no tracked file over 1 MB unless it is listed here, so growth is reviewed by name. No Git LFS: a clone without git-lfs would embed pointer text in include_bytes! fonts, and CI is local. Convert new screenshots to WebP.",
+    "measured": null,
+    "allow": [
+      "apps/delu-pad/assets/fonts/emoji/NotoColorEmoji.ttf",
+      "apps/delu-pad/assets/fonts/excalidraw/Xiaolai-Regular.ttf.zlib"
+    ]
   }
 }

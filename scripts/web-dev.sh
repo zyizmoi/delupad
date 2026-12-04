@@ -2,13 +2,13 @@
 # Quick web build of the Delu Pad app (release profile, no wasm-opt), served on 127.0.0.1:${PORT:-8791}.
 # Ctrl-C stops the server. SKIP_BUILD=1 only serves what is already built.
 #   WATCH=1 scripts/web-dev.sh   rebuild on changes (needs watchexec); an open page reloads when a build lands
-# The reload poll goes into the dev copy of index.html only (app/target/web-dev). The release build
-# (scripts/web-build.sh) and app/web/index.html never get it.
+# The reload poll goes into the dev copy of index.html only (target/web-dev). The release build
+# (scripts/web-build.sh) and platforms/web/index.html never get it.
 set -e
 root=${0:A:h:h}
 . "$root/scripts/cargo-cache.sh"
 export PATH="$HOME/.cargo/bin:$PATH"
-out="$root/app/target/web-dev"
+out="$root/target/web-dev"
 port=${PORT:-8791}
 
 # Adds the poll to the dev index.html and writes the build stamp it watches.
@@ -37,7 +37,7 @@ PY
 }
 
 build() {
-  FAST=1 "$root/app/web/build.sh" "$out"
+  FAST=1 "$root/platforms/web/build.sh" "$out"
   if [ "${WATCH:-0}" = 1 ]; then inject_reload; fi
 }
 
@@ -67,8 +67,7 @@ if [ "${WATCH:-0}" = 1 ]; then
   echo "watching for changes (Ctrl-C stops)"
   # --no-vcs-ignore: in a worktree under internal-worktrees/ the VCS ignore rules dropped every change, so they are off here.
   watchexec --postpone --on-busy-update=queue --debounce 500ms --no-vcs-ignore \
-    -w "$root/app/src" -w "$root/app/crates" -w "$root/app/assets" -w "$root/app/vendor" -w "$root/app/web" \
-    -w "$root/app/build.rs" -w "$root/crates" -w "$root/app/Cargo.toml" -w "$root/app/Cargo.lock" \
+    -w "$root/apps" -w "$root/crates" -w "$root/vendor" -w "$root/platforms/web" \
     -w "$root/Cargo.toml" -w "$root/Cargo.lock" \
     -- "$root/scripts/web-dev.sh" --cycle &
   wexec=$!

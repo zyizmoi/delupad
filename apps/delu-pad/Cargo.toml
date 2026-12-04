@@ -37,7 +37,7 @@ dev-keys = ["delu-native/dev-keys"]
 # (FAST=1: scripts/web-dev.sh and CI's check build) turn it on; the release web build
 # (scripts/web-build.sh, cicd/release-web.yaml) has none of its code or text.
 dev-proxy = []
-# The quick web builds only (FAST=1): the idea graph demo library `?lib=delu-graph` (web/graph_variant.py) gets a
+# The quick web builds only (FAST=1): the idea graph demo library `?lib=delu-graph` (platforms/web/graph_variant.py) gets a
 # hashing embedder and Delu's proposals from the mockup, so Similar, Same question and Proposed
 # have something to show. The release web build has none of it.
 dev-seed = []
@@ -50,7 +50,7 @@ embed-xiaolai = []
 # (just hot, scripts/mac-hot.sh, docs/research/research-hot-reload.md). GPUI's own
 # `hot-reload` feature wraps every view render in subsecond and joins the dx dev server.
 # Dev only: GPUI compiles it out without debug assertions and src/main.rs refuses
-# a release build; scripts/check-no-hotpatch.sh keeps it out of CI and release scripts.
+# a release build; cargo xtask guard no-hotpatch keeps it out of CI and release scripts.
 hotpatch = ["gpui/hot-reload", "dep:subsecond", "dep:dioxus-devtools-types", "dep:dioxus-cli-config", "web-sys/WebSocket", "web-sys/MessageEvent"]
 
 [dependencies]
@@ -137,7 +137,7 @@ web-sys = { version = "0.3", features = ["Window", "Navigator", "Location", "Doc
 js-sys = "0.3"
 wasm-bindgen-futures = "0.4"
 
-# Android (app/android, scripts/android-build.sh): the platform backend and its logger.
+# Android (platforms/android, scripts/android-build.sh): the platform backend and its logger.
 [target.'cfg(target_os = "android")'.dependencies]
 gpui_android = { path = "../../vendor/zed/crates/gpui_android" }
 # libgit2's TLS: OpenSSL built from source for the NDK (there is no system OpenSSL to link).
