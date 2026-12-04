@@ -33,7 +33,7 @@ cargo("clippy", "--release", "--workspace", "--locked", "--all-targets", "--feat
 try: targets = subprocess.run(["rustup", "target", "list", "--installed"], capture_output=True, text=True).stdout.split()
 except OSError: targets = []
 if "wasm32-unknown-unknown" in targets:
-    cargo("clippy", "--locked", "--target", "wasm32-unknown-unknown", "--bin", "quiet_md", "--", "-D", "warnings")
+    cargo("clippy", "--locked", "--target", "wasm32-unknown-unknown", "--bin", "delu-pad", "--", "-D", "warnings")
 else:
     print("Skipping the web (wasm32) check: rustup target add wasm32-unknown-unknown", file=sys.stderr)
 

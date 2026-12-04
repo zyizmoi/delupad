@@ -17,20 +17,20 @@ case "$target" in
   *) echo "Unsupported macOS target: $target" >&2; exit 1 ;;
 esac
 # The dist profile (Cargo.toml): LTO, no symbols, line tables in a dSYM.
-binary="${CARGO_TARGET_DIR:-target}/dist/quiet_md"
+binary="${CARGO_TARGET_DIR:-target}/dist/delu-pad"
 if [ -n "${MACOS_TARGET:-}" ]; then
   cargo build --profile dist --locked --target "$target"
-  binary="${CARGO_TARGET_DIR:-target}/$target/dist/quiet_md"
+  binary="${CARGO_TARGET_DIR:-target}/$target/dist/delu-pad"
 else
   cargo build --profile dist --locked
 fi
-# The `quiet` command line tool (crates/cli), shipped inside the app.
-cli="$(dirname "$binary")/quiet"
+# The `delu` command line tool (crates/cli), shipped inside the app.
+cli="$(dirname "$binary")/delu"
 lipo "$binary" -verify_arch "$arch"
 lipo "$cli" -verify_arch "$arch"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 out=$(mktemp -d "$PWD/dist-release.XXXXXX")
-app="$out/Quiet.app"
+app="$out/Delu Pad.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$cli" "$app/Contents/MacOS/"
 # Kept beside the package, not in it: resolves the addresses a panic logs
@@ -52,7 +52,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleName</key><string>Delu Pad</string>
 <key>CFBundleDisplayName</key><string>Delu Pad</string>
 <key>CFBundleIdentifier</key><string>app.delu.pad</string>
-<key>CFBundleExecutable</key><string>quiet_md</string>
+<key>CFBundleExecutable</key><string>delu-pad</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
@@ -81,10 +81,10 @@ PLIST
 plutil -lint "$app/Contents/Info.plist"
 # The nested tool first: notarization wants every executable signed.
 if [ "$SIGNING_IDENTITY" = - ]; then
-  codesign --force --sign - "$app/Contents/MacOS/quiet"
+  codesign --force --sign - "$app/Contents/MacOS/delu"
   codesign --force --sign - "$app"
 else
-  codesign --force --options runtime --timestamp --sign "$SIGNING_IDENTITY" "$app/Contents/MacOS/quiet"
+  codesign --force --options runtime --timestamp --sign "$SIGNING_IDENTITY" "$app/Contents/MacOS/delu"
   codesign --force --options runtime --timestamp --sign "$SIGNING_IDENTITY" "$app"
 fi
 codesign --verify --deep --strict --verbose=2 "$app"
@@ -109,10 +109,8 @@ fi
 archive="$out/delu-pad-$version-macos-$arch$suffix.zip"
 # No extended attributes: ditto stores them as `._*` entries, which unzip and
 # other tools unpack as real files inside the bundle, breaking its signature
-# ("damaged and can't be opened", #407). The bundle goes in as quiet.md.app, its name
-# before 0.2.1: the updater of 0.2.0 and earlier looks for it (the signature does not
-# cover the folder's name); later updaters take either and install Quiet.app.
-legacy="$out/zip-root/quiet.md.app"
+# ("damaged and can't be opened", #407). The bundle goes in under its own name.
+legacy="$out/zip-root/Delu Pad.app"
 mkdir "$out/zip-root"
 ditto --norsrc --noextattr --noqtn "$app" "$legacy"
 ditto -c -k --norsrc --noextattr --noqtn --keepParent "$legacy" "$archive"
@@ -141,13 +139,13 @@ PYTHON
   spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
 fi
 codesign --verify --strict --verbose=2 "$dmg"
-hdiutil verify -quiet "$dmg"
+hdiutil verify "$dmg"
 # Mounted read-only, the copy inside must still pass the strict signature check.
 mount=$(mktemp -d)
-hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$mount" "$dmg"
+hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "$dmg"
 check=0
-codesign --verify --deep --strict "$mount/Quiet.app" && [ -L "$mount/Applications" ] || check=1
-hdiutil detach -quiet "$mount"; rmdir "$mount"
+codesign --verify --deep --strict "$mount/Delu Pad.app" && [ -L "$mount/Applications" ] || check=1
+hdiutil detach "$mount"; rmdir "$mount"
 [ $check = 0 ] || { echo "$dmg: the app inside does not verify" >&2; exit 1; }
 (cd "$out" && shasum -a 256 "$(basename "$dmg")" > "$(basename "$dmg").sha256")
 printf 'Release artifacts: %s (download), %s (in-app update)\nDebug symbols (keep, do not publish): %s\n' "$dmg" "$archive" "$out/dSYM-delu-pad-$version-macos-$arch.zip"

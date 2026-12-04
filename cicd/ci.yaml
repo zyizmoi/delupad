@@ -102,7 +102,7 @@ steps:
     timeout_sec: 5400
     run: 'PATH=$HOME/.cargo/bin:$PATH cargo build --locked'
 
-  # The app's clippy gates: the native lint over every app target, and the wasm32 build of quiet_md (web).
+  # The app's clippy gates: the native lint over every app target, and the wasm32 build of delu-pad (web).
   - name: app-clippy
     description: app native clippy over the workspace, all targets, -D warnings
     depends: app-build
@@ -110,10 +110,10 @@ steps:
     run: 'PATH=$HOME/.cargo/bin:$PATH cargo clippy --locked --workspace --all-targets -- -D warnings'
 
   - name: app-clippy-wasm
-    description: app wasm32 clippy of quiet_md, -D warnings
+    description: app wasm32 clippy of delu-pad, -D warnings
     depends: clippy
     working_dir: app
-    run: 'PATH=$HOME/.cargo/bin:$PATH cargo clippy --locked --target wasm32-unknown-unknown --bin quiet_md -- -D warnings'
+    run: 'PATH=$HOME/.cargo/bin:$PATH cargo clippy --locked --target wasm32-unknown-unknown --bin delu-pad -- -D warnings'
 
   - name: app-test-fdl
     description: fdl_core tests in app/
@@ -122,10 +122,10 @@ steps:
     run: 'PATH=$HOME/.cargo/bin:$PATH cargo test -p fdl_core --locked'
 
   - name: app-test
-    description: the whole quiet_md suite, every test not only the "delu" ones
+    description: the whole delu-pad suite, every test not only the "delu" ones
     depends: app-build
     working_dir: app
-    run: 'PATH=$HOME/.cargo/bin:$PATH cargo test -p quiet_md --locked'
+    run: 'PATH=$HOME/.cargo/bin:$PATH cargo test -p delu-pad --locked'
 
   - name: app-web
     description: FAST web build into app/target/web-ci, no wasm-opt

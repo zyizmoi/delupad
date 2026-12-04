@@ -5,7 +5,7 @@
 # diff.txt) and perf-results/latest.json, which the next run diffs against. See cicd/README.md.
 #
 # This DAG launches the native app, and only through the probes (app/tools/perf/idle_probe.py and the
-# harness run.py): each uses a synthetic library in a temp folder as QUIET_MD_HOME and stops only the
+# harness run.py): each uses a synthetic library in a temp folder as DELU_HOME and stops only the
 # pid it started. Run it on an idle M-series Mac: the budgets assume the reference setup.
 description: Idle CPU and memory (2k and 15k notes), open, search, typing and scroll frames, graph benches, token report, then the budgets in cicd/budgets.json.
 schedule: "0 3 * * *"
@@ -21,9 +21,9 @@ steps:
     timeout_sec: 5400
     run: |
       export PATH=$HOME/.cargo/bin:$PATH
-      (cd app && cargo build --release --locked --bin quiet_md)
+      (cd app && cargo build --release --locked --bin delu-pad)
       mkdir -p app/target/perf
-      cp app/target/release/quiet_md app/target/perf/quiet_md-release
+      cp app/target/release/delu-pad app/target/perf/delu-pad-release
 
   - name: build-devtools
     description: app release binary with the script driver (--features devtools) for the harness benches
@@ -31,8 +31,8 @@ steps:
     timeout_sec: 5400
     run: |
       export PATH=$HOME/.cargo/bin:$PATH
-      (cd app && cargo build --release --locked --bin quiet_md --features devtools)
-      cp app/target/release/quiet_md app/target/perf/quiet_md-devtools
+      (cd app && cargo build --release --locked --bin delu-pad --features devtools)
+      cp app/target/release/delu-pad app/target/perf/delu-pad-devtools
 
   # The probes run one after another: a bench running beside the idle probe would be its CPU.
   - name: idle
@@ -41,7 +41,7 @@ steps:
     timeout_sec: 1800
     run: |
       export PERF_OUT="$PWD/perf-results/$DAG_RUN_ID"
-      python3 app/tools/perf/perf_run.py idle --binary app/target/perf/quiet_md-release
+      python3 app/tools/perf/perf_run.py idle --binary app/target/perf/delu-pad-release
 
   - name: bench
     description: harness benches on a scratch 5,000-note vault and a 1,000,000-character document - typing, scroll, open a note, search
@@ -49,7 +49,7 @@ steps:
     timeout_sec: 1800
     run: |
       export PERF_OUT="$PWD/perf-results/$DAG_RUN_ID"
-      python3 app/tools/perf/perf_run.py bench --binary app/target/perf/quiet_md-devtools
+      python3 app/tools/perf/perf_run.py bench --binary app/target/perf/delu-pad-devtools
 
   - name: graph
     description: delu-graph benches when crates/delu-graph exists, else recorded as skipped

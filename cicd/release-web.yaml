@@ -21,7 +21,7 @@ steps:
     depends: build
     run: |
       dir=dist/delu-web
-      test -s "$dir/quiet_md_bg.wasm"
+      test -s "$dir/delu_pad_bg.wasm"
       find "$dir" -type f | LC_ALL=C sort | while IFS= read -r f; do
         printf '%s\t%s\t%s\n' "${f#$dir/}" "$(wc -c < "$f" | tr -d ' ')" "$(gzip -9 -c "$f" | wc -c | tr -d ' ')"
       done | awk -F '\t' '
