@@ -566,6 +566,13 @@ pub struct Store {
     /// until the first `list` is done, so it is not on the way to the first
     /// frame; `Some(true)` then, and the next `list` does it.
     clean_due: Option<bool>,
+    /// The save queues of this library's files, shared with its writers (`save_order`).
+    gates: save_order::Gates,
+    /// A writer made by `save_writer`: the save it was made for and its place in the file's queue.
+    save_job: Option<save_order::Job>,
+    /// A writer that holds only what saving one page reads (`save_writer`): it never writes the
+    /// maps it left out (the files of `inodes`).
+    slim: bool,
     /// 收藏时间 by id from the FORMAT 4 index it was upgraded from (`index.json.v4`), read once (`date_pins`).
     v4_stars: std::cell::OnceCell<HashMap<String, u64>>,
 }
@@ -803,6 +810,9 @@ pub const ASSETS: &str = ".assets";
 mod across;
 #[path = "folders.rs"]
 mod folders;
+#[path = "save_order.rs"]
+mod save_order;
+pub use save_order::Superseded;
 #[path = "subdocs.rs"]
 mod subdocs;
 #[path = "welcome_import.rs"]
@@ -2338,6 +2348,9 @@ impl Store {
             name_later: Default::default(),
             here: Default::default(),
             clean_due: None,
+            gates: Default::default(),
+            save_job: None,
+            slim: false,
             v4_stars: Default::default(),
         };
         if flat {
@@ -4568,7 +4581,7 @@ impl Store {
     /// `inodes` written, when it changed (`.delu/library/local/`: this computer's alone, no lock).
     fn save_inodes(&self) {
         // A library whose folder is gone is never made anew by this.
-        if self.flat || !self.inodes_due.get() || !self.internal().fs_is_dir() {
+        if self.slim || self.flat || !self.inodes_due.get() || !self.internal().fs_is_dir() {
             return;
         }
         // Best effort: not written, it is tried again after the next listing (what it costs is a rename not followed).
@@ -5064,13 +5077,17 @@ impl Store {
         self.inodes.extend(std::mem::take(&mut from.inodes));
         from.inodes_due.set(false);
         self.inodes_due.set(true);
-        let old_meta = (
+        let mut old_meta = (
             replace(&mut self.seen, take(&mut from.seen)),
             replace(&mut self.merged, take(&mut from.merged)),
             replace(&mut self.synced, take(&mut from.synced)),
             replace(&mut self.seen_trash, take(&mut from.seen_trash)),
             replace(&mut self.here, take(&mut from.here)),
         );
+        // A copy for saving one page (`save_writer`) never read which files were seen: this library keeps its own.
+        if from.slim {
+            std::mem::swap(&mut self.here, &mut old_meta.4);
+        }
         self.clock.set(self.clock.get().max(from.clock.get()));
         // A writer that began before this one (a listing, another window's move) read an older
         // library: taking it over afterwards would put the old paths back.
@@ -5499,7 +5516,34 @@ impl Store {
     }
 
     /// A live Markdown editor writes its current body even after an external save.
+    ///
+    /// Saves of one file go one at a time and in the order their text was taken (`save_order`): one
+    /// overtaken by a newer save, written by another window meanwhile, writes nothing and returns
+    /// [`Superseded`].
     pub fn save_editor(&mut self, id: &str, doc: &Document) -> Result<Meta> {
+        let gate = self.gates.of(id);
+        let ticket = match &self.save_job {
+            Some(job) if job.id == id => job.ticket,
+            _ => gate.issue(),
+        };
+        let _turn = gate.turn();
+        if ticket < gate.written() {
+            return Err(Superseded.into());
+        }
+        let saved = self.save_editor_unqueued(id, doc);
+        if saved.is_ok() {
+            gate.wrote(ticket);
+        }
+        saved
+    }
+
+    /// Whether a background save of `id` (`save_writer`) is on its way: the disk may hold text this
+    /// library has not taken over yet (`adopt_saved`).
+    pub fn saving(&self, id: &str) -> bool {
+        self.gates.flying(id)
+    }
+
+    fn save_editor_unqueued(&mut self, id: &str, doc: &Document) -> Result<Meta> {
         let _lock = self.begin_write()?;
         if !self.is_markdown(id) {
             return self.save_now(id, doc);
@@ -12260,6 +12304,9 @@ mod tests {
             name_later: Default::default(),
             here: Default::default(),
             clean_due: None,
+            gates: Default::default(),
+            save_job: None,
+            slim: false,
             v4_stars: Default::default(),
         };
         assert_eq!(s.list_trash().len(), 1);
