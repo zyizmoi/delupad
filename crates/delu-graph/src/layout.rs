@@ -270,6 +270,9 @@ pub struct Layout {
     tree: Tree,
 }
 
+/// The smallest ring round an area, in world units.
+const MIN_RING: f32 = 10.0;
+
 /// The room left between two areas after packing, in world units.
 const AREA_GAP: f32 = 24.0;
 
@@ -316,6 +319,12 @@ pub fn pack_areas(pos: &mut [Point], area_of: &[Option<u32>]) -> u32 {
             r[a] = r[a].max(((p[0] - c[a][0]).powi(2) + (p[1] - c[a][1]).powi(2)).sqrt());
         }
     }
+    // The ring drawn round an area is never smaller than this (the Graph's scene says the same).
+    for (r, n) in r.iter_mut().zip(&n) {
+        if *n > 0.0 {
+            *r = r.max(MIN_RING);
+        }
+    }
     let start = c.clone();
     let mut rounds = 0;
     for round in 1..=200 {
@@ -351,6 +360,34 @@ pub fn pack_areas(pos: &mut [Point], area_of: &[Option<u32>]) -> u32 {
     if rounds == 0 {
         return 0;
     }
+    // Rounds ran out with rings still touching (a crowd of big areas): the areas go in rows, largest first, side
+    // by side with the gap between them: no two can touch, whatever the layout was.
+    let touching = (0..k).any(|a| {
+        (a + 1..k).any(|b| {
+            n[a] > 0.0
+                && n[b] > 0.0
+                && (c[b][0] - c[a][0]).hypot(c[b][1] - c[a][1]) < r[a] + r[b] + AREA_GAP - 0.01
+        })
+    });
+    if touching {
+        let mut order: Vec<usize> = (0..k).filter(|a| n[*a] > 0.0).collect();
+        order.sort_by(|a, b| r[*b].total_cmp(&r[*a]).then(a.cmp(b)));
+        let total: f32 = order.iter().map(|a| 2.0 * r[*a] + AREA_GAP).sum();
+        let row_w = total.sqrt() * 1.6 + 2.0 * r[order[0]];
+        let (mut x, mut y, mut row_h) = (0.0_f32, 0.0_f32, 0.0_f32);
+        for a in order {
+            let d = 2.0 * r[a] + AREA_GAP;
+            if x > 0.0 && x + d > row_w {
+                x = 0.0;
+                y += row_h;
+                row_h = 0.0;
+            }
+            c[a] = [x + r[a], y + r[a]];
+            x += d;
+            row_h = row_h.max(d);
+        }
+        rounds = rounds.max(201);
+    }
     for (p, a) in pos.iter_mut().zip(area_of) {
         if let Some(a) = a.map(|a| a as usize) {
             p[0] += c[a][0] - start[a][0];
@@ -358,6 +395,51 @@ pub fn pack_areas(pos: &mut [Point], area_of: &[Option<u32>]) -> u32 {
         }
     }
     rounds
+}
+
+/// Whether saved positions still make sense for these areas: each area's saved notes sit together (their spread is
+/// about what an area of that size takes). Positions saved for other areas (the graph was built again with other
+/// ties, so notes moved between areas) scatter an area's notes across the map; a layout started from them keeps the
+/// mess, so the caller lays the graph out afresh instead.
+///
+/// ```
+/// use delu_graph::{LayoutConfig, saved_fit_areas};
+/// let cfg = LayoutConfig::default();
+/// let area_of = [Some(0), Some(0), Some(0)];
+/// assert!(saved_fit_areas(&[Some([0.0, 0.0]), Some([10.0, 0.0]), None], &area_of, &cfg));
+/// assert!(!saved_fit_areas(&[Some([0.0, 0.0]), Some([900.0, 0.0]), Some([-900.0, 0.0])], &area_of, &cfg));
+/// ```
+#[must_use]
+pub fn saved_fit_areas(
+    saved: &[Option<Point>],
+    area_of: &[Option<u32>],
+    cfg: &LayoutConfig,
+) -> bool {
+    let k = area_of
+        .iter()
+        .flatten()
+        .max()
+        .map_or(0, |m| *m as usize + 1);
+    if k == 0 || k > 4096 {
+        return true;
+    }
+    let mut sum = vec![[0.0_f32; 2]; k];
+    let mut n = vec![0.0_f32; k];
+    for (p, a) in saved.iter().zip(area_of) {
+        if let (Some(p), Some(a)) = (p, a.map(|a| a as usize)) {
+            sum[a][0] += p[0];
+            sum[a][1] += p[1];
+            n[a] += 1.0;
+        }
+    }
+    let mut far = vec![0.0_f32; k];
+    for (p, a) in saved.iter().zip(area_of) {
+        if let (Some(p), Some(a)) = (p, a.map(|a| a as usize)) {
+            let c = [sum[a][0] / n[a], sum[a][1] / n[a]];
+            far[a] = far[a].max((p[0] - c[0]).hypot(p[1] - c[1]));
+        }
+    }
+    (0..k).all(|a| far[a] <= 4.0 * cfg.link_distance * n[a].max(1.0).sqrt() + 2.0 * AREA_GAP)
 }
 
 fn degree(n: usize, edges: &[(u32, u32, f32)]) -> Vec<u32> {
@@ -961,7 +1043,7 @@ pub fn compass_layout<T: Copy>(items: &[(Compass, T)], ring: f32) -> Vec<Point> 
 
 #[cfg(test)]
 mod tests {
-    use super::{Layout, LayoutConfig, LayoutInput, Point};
+    use super::{Layout, LayoutConfig, LayoutInput, Point, pack_areas, saved_fit_areas};
 
     /// Six dense areas of ten notes, a few weaker links between neighbouring areas.
     #[allow(clippy::type_complexity, reason = "a test fixture")]
@@ -1077,6 +1159,71 @@ mod tests {
     }
 
     /// QA 31: the demo's big areas sat in one tangle at fit. Whatever the simulation leaves, no two areas' circles touch.
+    /// However crowded, after packing no two rings (the mean of an area's notes, and the farthest note) touch.
+    #[test]
+    fn packing_leaves_no_two_rings_touching_even_for_a_crowd() {
+        for areas in [3_u32, 9, 40] {
+            let mut pos = Vec::new();
+            let mut area_of = Vec::new();
+            for a in 0..areas {
+                for i in 0..(5 + a % 7) {
+                    let t = (a * 31 + i) as f32;
+                    pos.push([
+                        t.cos() * (30.0 + (i * 9) as f32),
+                        t.sin() * (30.0 + (i * 9) as f32),
+                    ]);
+                    area_of.push(Some(a));
+                }
+            }
+            let _ = pack_areas(&mut pos, &area_of);
+            let mut c = vec![[0.0_f32; 2]; areas as usize];
+            let mut n = vec![0.0_f32; areas as usize];
+            for (p, a) in pos.iter().zip(&area_of) {
+                let a = a.unwrap() as usize;
+                c[a] = [c[a][0] + p[0], c[a][1] + p[1]];
+                n[a] += 1.0;
+            }
+            let mut r = vec![10.0_f32; areas as usize];
+            for (a, c) in c.iter_mut().enumerate() {
+                *c = [c[0] / n[a], c[1] / n[a]];
+            }
+            for (p, a) in pos.iter().zip(&area_of) {
+                let a = a.unwrap() as usize;
+                r[a] = r[a].max((p[0] - c[a][0]).hypot(p[1] - c[a][1]));
+            }
+            for a in 0..areas as usize {
+                for b in a + 1..areas as usize {
+                    let d = (c[a][0] - c[b][0]).hypot(c[a][1] - c[b][1]);
+                    assert!(
+                        d >= r[a] + r[b],
+                        "areas {a} and {b} touch after packing ({areas} areas)"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn places_saved_for_other_areas_are_not_started_from() {
+        let cfg = LayoutConfig::default();
+        let area_of = [Some(0), Some(0), Some(1), Some(1)];
+        let tidy = [
+            Some([0.0, 0.0]),
+            Some([20.0, 0.0]),
+            Some([400.0, 0.0]),
+            Some([420.0, 0.0]),
+        ];
+        assert!(saved_fit_areas(&tidy, &area_of, &cfg));
+        // the second area's notes were saved at the far ends of the map
+        let scattered = [
+            Some([0.0, 0.0]),
+            Some([20.0, 0.0]),
+            Some([-900.0, 0.0]),
+            Some([900.0, 0.0]),
+        ];
+        assert!(!saved_fit_areas(&scattered, &area_of, &cfg));
+    }
+
     #[test]
     fn packing_moves_touching_areas_apart_and_keeps_their_shapes() {
         use super::pack_areas;

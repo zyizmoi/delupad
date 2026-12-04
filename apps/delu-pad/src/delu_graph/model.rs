@@ -178,6 +178,8 @@ pub(crate) struct GraphModel {
     /// The shape (notes and visible lines) the last finished layout was made for: the same shape needs no
     /// new layout, so the notes stay where they are between visits.
     layout_shape: Option<u64>,
+    /// A layout runs that the screen waits for: the scene on screen stays until it is done (a tidy shows its way).
+    layout_holds_scene: bool,
     error: Option<String>,
 }
 
@@ -216,6 +218,28 @@ pub(crate) fn shared_for(
     shared.0.retain(|_, w| w.upgrade().is_some());
     shared.0.insert(root.to_path_buf(), model.downgrade());
     model
+}
+
+/// The layout's seed: the notes' own paths (they are in node order, which is sorted), so one library gives one layout.
+fn layout_seed(notes: &[(usize, NoteKey)]) -> u64 {
+    let mut text = String::new();
+    for (_, k) in notes {
+        text.push_str(k.as_str());
+        text.push('\n');
+    }
+    delu_graph::content_hash(&text)
+}
+
+/// What a layout was made for: the notes, their lines and their areas. The same shape needs no new layout.
+fn layout_shape(n: usize, edges: &[(u32, u32, f32)], area_of: &[Option<u32>]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    n.hash(&mut h);
+    for (a, b, w) in edges {
+        (a, b, w.to_bits()).hash(&mut h);
+    }
+    area_of.hash(&mut h);
+    h.finish()
 }
 
 fn now_i64() -> i64 {
@@ -269,6 +293,7 @@ impl GraphModel {
             layout_hot: false,
             layout_pending: false,
             layout_shape: None,
+            layout_holds_scene: false,
             error: None,
         }
     }
@@ -290,6 +315,8 @@ impl GraphModel {
         let cache_root = crate::store::Store::settings_dir();
         let core = GraphCore::new(root, cache_root, &id, Box::new(UlidIds));
         self.saved = core.load().positions;
+        // the shape the saved places were made for: the same shape on the next load keeps them as they are
+        self.layout_shape = core.read_state("layout-shape.txt").trim().parse().ok();
         self.checked = Checked::parse(&core.read_state("checked.txt"));
         self.usage = UsageLedger::parse(&core.read_state("usage.jsonl"));
         self.core = Some(core);
@@ -461,6 +488,39 @@ impl GraphModel {
         self.arm(DEBOUNCE, false, cx);
     }
 
+    /// The sidebar renamed or moved notes (old path, new path, relative to the library). The graph on screen takes the
+    /// new paths at once, keeping its scene, areas, layout and vectors: nothing is half-built and nothing dips. The
+    /// graph is then built again after the debounce, because other notes' links to these may have been rewritten, and
+    /// it follows the old names so a link written with one still finds its note.
+    pub(crate) fn paths_moved(&mut self, moves: Vec<(String, String)>, cx: &mut Context<Self>) {
+        let Some(core) = self.core.as_mut() else {
+            return;
+        };
+        let known: HashMap<NoteKey, NoteKey> = core.moved(&moves).into_iter().collect();
+        if !known.is_empty() {
+            let to = |k: &NoteKey| known.get(k).cloned();
+            for (k, _) in &mut self.positions {
+                if let Some(n) = to(k) {
+                    *k = n;
+                }
+            }
+            self.saved = std::mem::take(&mut self.saved)
+                .into_iter()
+                .map(|(k, p)| (to(&k).unwrap_or(k), p))
+                .collect();
+            self.check_scope = std::mem::take(&mut self.check_scope)
+                .into_iter()
+                .map(|k| to(&k).unwrap_or(k))
+                .collect();
+        }
+        self.full_next = true;
+        self.arm(DEBOUNCE, false, cx);
+        if !known.is_empty() {
+            cx.emit(GraphEvent::Changed);
+            cx.notify();
+        }
+    }
+
     /// A rename or a move of notes landed (the sidebar, a title edit): which notes there are may have changed. The
     /// graph looks once, after the debounce, and builds in full only if they differ, so renaming a note and renaming
     /// it back leave its connections as they were.
@@ -509,6 +569,7 @@ impl GraphModel {
         self.full_next = true;
         self.saved.clear();
         self.positions.clear();
+        self.layout_shape = None;
         self.checked = Checked::default();
         self.schedule_build(true, cx);
     }
@@ -651,7 +712,11 @@ impl GraphModel {
     fn after_install(&mut self, cx: &mut Context<Self>) {
         self.phase = Phase::Ready;
         self.error = None;
-        if self.layout_pending {
+        // A graph that was laid out is laid out again for what the build made (a note renamed or added, ties found
+        // with the embedder): the same shape keeps its places, another is started afresh or from places that still
+        // fit. Laying out is what draws the notes, so the scene on screen waits for it.
+        let relayout = self.layout_pending || !self.positions.is_empty();
+        if relayout {
             self.request_layout(false, cx);
         }
         self.flush = Some(cx.spawn(async move |this, cx| {
@@ -661,7 +726,9 @@ impl GraphModel {
                 m.flush_cache();
             });
         }));
-        cx.emit(GraphEvent::Changed);
+        if !relayout {
+            cx.emit(GraphEvent::Changed);
+        }
         cx.notify();
         if std::mem::take(&mut self.rebuild_again) {
             let force = std::mem::take(&mut self.force_next);
@@ -714,6 +781,12 @@ impl GraphModel {
                 *a = pg.area_of(k).map(|a| a.0);
             }
         }
+        // Places saved for other areas (the graph was built with other ties since) are not started from: the same
+        // library gives the same layout whatever came before.
+        if !delu_graph::saved_fit_areas(&saved, &area_of, &LayoutConfig::default()) {
+            saved = vec![None; n];
+            self.layout_shape = None;
+        }
         let edges: Vec<(u32, u32, f32)> = data
             .edges()
             .iter()
@@ -746,17 +819,10 @@ impl GraphModel {
             edges: &edges,
             area_of: &area_of,
             saved: &saved,
-            seed: delu_graph::content_hash(core.vault_id()),
+            // from the notes themselves, not from where the library lives: a copy of it lays out the same
+            seed: layout_seed(&notes),
         };
-        let shape = {
-            use std::hash::{Hash, Hasher};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            n.hash(&mut h);
-            for (a, b, w) in &edges {
-                (a, b, w.to_bits()).hash(&mut h);
-            }
-            h.finish()
-        };
+        let shape = layout_shape(n, &edges, &area_of);
         // every note has its place and the lines are the ones it was made for: nothing to settle
         let plan = if !tidy && fraction >= 1.0 && self.layout_shape == Some(shape) {
             LayoutPlan::Keep
@@ -782,6 +848,7 @@ impl GraphModel {
             _ => return,
         };
         self.layout_hot = true;
+        self.layout_holds_scene = !tidy;
         cx.notify();
         #[cfg(not(target_family = "wasm"))]
         {
@@ -836,9 +903,13 @@ impl GraphModel {
         self.positions = Self::collect(notes, pos);
         self.saved = self.positions.iter().cloned().collect();
         self.layout_hot = false;
+        self.layout_holds_scene = false;
         self.layout_task = None;
         if let Some(c) = &self.core {
             c.save_layout(&self.positions);
+            if let Some(shape) = self.layout_shape {
+                c.write_state("layout-shape.txt", &shape.to_string());
+            }
         }
         cx.emit(GraphEvent::Changed);
         cx.notify();
@@ -1178,6 +1249,11 @@ impl GraphModel {
     /// The areas with their labels, largest first.
     pub(crate) fn areas(&self) -> Vec<AreaView> {
         self.core.as_ref().map(GraphCore::areas).unwrap_or_default()
+    }
+
+    /// A layout is running for a graph that is already on screen: the scene shown now is kept until it is done.
+    pub(crate) fn layout_holds_scene(&self) -> bool {
+        self.layout_hot && self.layout_holds_scene
     }
 
     /// Where each note is drawn, once a layout has run.

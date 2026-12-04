@@ -215,7 +215,7 @@ impl BuildJob {
             .iter()
             .filter_map(|p| NoteKey::new(p).ok())
             .collect();
-        let resolver = StemResolver::new(keys.iter());
+        let resolver = StemResolver::following(keys.iter(), &spec.places);
         let decisions = spec.decisions.clone();
         Self {
             spec,
@@ -286,6 +286,11 @@ impl BuildJob {
                     );
                 }
                 self.cursor = end;
+                if end >= self.keys.len() {
+                    // Notes that were renamed or moved are found before their links are read, so a link written
+                    // with the old name still finds its note.
+                    self.follow_places();
+                }
                 self.advance_if(end >= self.keys.len(), Stage::Edges);
                 self.more(self.cursor, self.keys.len())
             }
@@ -391,6 +396,29 @@ impl BuildJob {
         }
     }
 
+    /// Where the notes are now: the notes renamed or moved since the last build (told by the sidebar, or found by their
+    /// `id` or text), and the links' resolver that follows them.
+    fn follow_places(&mut self) {
+        let notes: Vec<PlaceNote<'_>> = self
+            .seen
+            .iter()
+            .map(|(path, id, hash)| PlaceNote {
+                path,
+                id: id.as_deref(),
+                hash: *hash,
+            })
+            .collect();
+        let mut involved: Vec<&str> = Vec::new();
+        for d in self.spec.decisions.iter() {
+            involved.extend([d.a.as_str(), d.b.as_str()]);
+            involved.extend(d.written.iter().map(|w| w.note.as_str()));
+        }
+        involved.extend(self.spec.annotation_keys.values().map(NoteKey::as_str));
+        let places = self.spec.places.reconcile(&notes, involved);
+        self.resolver = StemResolver::following(self.keys.iter(), &places);
+        self.places = places;
+    }
+
     fn advance_if(&mut self, cond: bool, next: Stage) {
         if cond {
             self.stage = next;
@@ -416,33 +444,15 @@ impl BuildJob {
                 now,
             );
         }
-        // Notes renamed or moved since the decisions were made are followed (by id, else by text), so a
-        // rename keeps every relation, confirmed, dismissed or proposed, and the reader's tensions.
-        let places = {
-            let notes: Vec<PlaceNote<'_>> = self
-                .seen
-                .iter()
-                .map(|(path, id, hash)| PlaceNote {
-                    path,
-                    id: id.as_deref(),
-                    hash: *hash,
-                })
-                .collect();
-            let mut involved: Vec<&str> = Vec::new();
-            for d in self.spec.decisions.iter() {
-                involved.extend([d.a.as_str(), d.b.as_str()]);
-                involved.extend(d.written.iter().map(|w| w.note.as_str()));
-            }
-            involved.extend(self.spec.annotation_keys.values().map(NoteKey::as_str));
-            self.spec.places.reconcile(&notes, involved)
-        };
-        self.spec.decisions = std::mem::take(&mut self.spec.decisions).follow(&places);
+        // Notes renamed or moved since the decisions were made were followed (by id, else by text) when the notes
+        // were read, so a rename keeps every relation, confirmed, dismissed or proposed, and the reader's tensions.
+        let places = &self.places;
+        self.spec.decisions = std::mem::take(&mut self.spec.decisions).follow(places);
         for k in self.spec.annotation_keys.values_mut() {
             if let Ok(now) = NoteKey::new(places.resolve(k.as_str())) {
                 *k = now;
             }
         }
-        self.places = places;
         // Tensions come from the reader's contradiction annotations; only those notes' text is read.
         if !self.spec.annotations.is_empty() {
             let wanted: HashSet<&NoteKey> = self.spec.annotation_keys.values().collect();
@@ -546,6 +556,8 @@ pub(crate) struct UpdateSpec {
     pub(crate) decisions: Decisions,
     /// The notes the reader's contradiction annotations are about.
     pub(crate) annotation_notes: HashSet<NoteKey>,
+    /// Where notes have moved: the names their links may still use.
+    pub(crate) places: Places,
     /// Edge changes since the areas were last found.
     pub(crate) churn: usize,
     /// Now, Unix ms, for new edges.
@@ -659,7 +671,7 @@ impl UpdateJob {
             .note_nodes()
             .map(|(_, n)| n.key.clone())
             .collect();
-        let resolver = StemResolver::new(keys.iter());
+        let resolver = StemResolver::following(keys.iter(), &spec.places);
         let emb = if spec.similar || spec.same_question {
             spec.embedder.clone().filter(|e| e.available())
         } else {
@@ -898,6 +910,7 @@ pub(crate) mod tests {
     ) -> UpdateSpec {
         let s = spec_for(root, emb.clone());
         UpdateSpec {
+            places: Places::default(),
             root: root.to_path_buf(),
             paths: paths.iter().map(|p| (*p).to_owned()).collect(),
             cfg: s.cfg,
