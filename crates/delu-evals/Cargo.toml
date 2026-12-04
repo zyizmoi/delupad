@@ -24,7 +24,7 @@ delu-annot = { path = "../delu-annot" }
 delu-embed = { path = "../delu-embed" }
 delu-graph = { path = "../delu-graph" }
 delu-md = { path = "../delu-md" }
-delu-voice = { path = "../delu-voice" }
+delu-voice.workspace = true
 delu-ports = { path = "../delu-ports" }
 sha2.workspace = true
 serde.workspace = true

@@ -151,7 +151,7 @@ impl RigClient {
             }
             #[cfg(target_family = "wasm")]
             {
-                drive(built, |e| sink(e)).await
+                drive(built, sink).await
             }
         })
     }
