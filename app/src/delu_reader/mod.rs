@@ -7,6 +7,7 @@
 pub(crate) mod anchor;
 mod glue;
 pub(crate) mod margin;
+mod touch_card;
 pub(crate) mod own;
 pub(crate) mod state;
 pub(crate) use state::DeluReader;

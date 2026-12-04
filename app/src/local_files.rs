@@ -108,7 +108,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// A `quietmd://` link another program handed over (`quiet open`): what it names is
+    /// A `delu://` link another program handed over (`quiet open`): what it names is
     /// shown here, or a toast says why not. Links only navigate (`fdl_core::app_url`).
     pub(crate) fn open_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
         use fdl_core::app_url::Target;
@@ -192,7 +192,7 @@ impl Workspace {
 
 }
 
-/// A `quietmd://` link (`fdl_core::app_url`), as the system hands it over.
+/// A `delu://` link (`fdl_core::app_url`), as the system hands it over.
 #[cfg(not(target_family = "wasm"))]
 fn is_link(s: &str) -> bool { s.get(..fdl_core::app_url::SCHEME.len() + 3).is_some_and(|p| p.eq_ignore_ascii_case(&format!("{}://", fdl_core::app_url::SCHEME))) }
 
@@ -212,7 +212,7 @@ pub(crate) fn runs_program(p: &std::path::Path) -> bool {
 }
 
 /// Files the system asked us to open (Finder's Open With, a double-click,
-/// the command line), and `quietmd://` links (`quiet open`), waiting for a main window.
+/// the command line), and `delu://` links (`quiet open`), waiting for a main window.
 #[derive(Clone, Default)]
 pub struct Incoming(std::rc::Rc<std::cell::RefCell<(Vec<PathBuf>, Vec<String>)>>);
 
@@ -292,7 +292,7 @@ mod tests {
         assert!(q(&["/notes/a.md", "/notes/b.markdown"], &[]));
         assert!(!q(&[], &[]));
         assert!(!q(&["/notes/a.md", ""], &[]), "a folder goes to the main window");
-        assert!(!q(&["/notes/a.md"], &["quietmd://open?path=x"]));
+        assert!(!q(&["/notes/a.md"], &["delu://open?path=x"]));
         assert!(!q(&["/notes/a.pdf"], &[]));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -301,15 +301,6 @@ mod tests {
     fn programs_only_show() {
         for p in ["a/报告.pdf", "幻灯片.PPTX", "页.html", "表.xlsx"] { assert!(!super::runs_program(std::path::Path::new(p)), "{p}"); }
         for p in ["安装.pkg", "x.command", "run.SH", "a.app", "setup.exe", "无扩展名"] { assert!(super::runs_program(std::path::Path::new(p)), "{p}"); }
-    }
-
-    /// What `open_link` says, by its Chinese key.
-    #[test]
-    fn every_language_says_why_a_link_did_not_open() {
-        const TEXTS: [&str; 5] = ["无法打开链接：{}", "找不到这篇文档：它可能已被移走或删除，或者所在的文件夹不在侧栏里", "已打开文档，但找不到那个块：文档可能已经改过", "找不到这个文件夹：它不在侧栏里", "找不到这个文件夹：它可能已被移走或删除"];
-        for l in crate::settings::Lang::ALL.into_iter().filter(|l| !matches!(l, crate::settings::Lang::Zh | crate::settings::Lang::En)) {
-            for k in TEXTS { assert!(crate::l10n::get(l, k).is_some(), "{l:?}: {k}"); }
-        }
     }
 
     /// Only Markdown is edited where it is; the list is `shown::LIBRARY_FILES`.

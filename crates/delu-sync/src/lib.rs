@@ -9,6 +9,7 @@
 //!
 //! * [`merge_markdown`]: block-aware three-way merge of a note.
 //! * [`merge_annotation_logs`]: union of two annotation event logs.
+//! * [`merge_format_files`]: the larger data format epoch of two `.delu/format.json` files.
 //! * [`detect_conflict_copy`] recognises copies made by Syncthing, Dropbox or Delu itself.
 //! * [`find_conflicts`] and [`resolve_conflict`] read and clear the callouts for a merge view.
 //! * [`classify`] picks the [`MergeStrategy`] for a path; [`conflict_copy_name`] names the
@@ -58,7 +59,22 @@ pub use markdown::{ConflictLocation, ConflictRegion, MergeOutcome, merge_markdow
 pub use resolve::{CalloutConflict, Keep, find_conflicts, resolve_conflict};
 pub use strategy::{MergeStrategy, classify, conflict_copy_name, gitattributes};
 
-/// Merges two annotation event logs (JSONL): the union of events, deduplicated by event id.
+/// Merges two copies of `.delu/format.json`: the larger epoch wins.
+///
+/// # Errors
+///
+/// Returns [`Error::Format`] if either copy cannot be read; keep both files then.
+///
+/// ```
+/// assert_eq!(delu_sync::merge_format_files(r#"{"epoch":2}"#, r#"{"epoch":1}"#)?, "{\"epoch\":2}\n");
+/// # Ok::<(), delu_sync::Error>(())
+/// ```
+pub fn merge_format_files(ours: &str, theirs: &str) -> Result<String, Error> {
+    Ok(delu_annot::merge_format(ours, theirs)?)
+}
+
+/// Merges two annotation event logs (JSONL): the union of lines, deduplicated by event id.
+/// Lossless: events and fields a newer version wrote are kept byte for byte.
 ///
 /// # Errors
 ///

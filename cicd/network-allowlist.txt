@@ -1,0 +1,41 @@
+# Hosts that may appear in the shipped sources (scripts/check-network.sh). One per line;
+# "*.example.com" matches subdomains. docs/network.md says what is sent to each, and when.
+# Adding a host here needs an entry in docs/network.md and the owner's sign-off.
+
+# Local machine
+localhost
+127.0.0.1
+[::1]
+0.0.0.0
+
+# AI provider endpoints (only when the user adds a key and turns a provider on)
+api.openai.com
+api.anthropic.com
+openrouter.ai
+opencode.ai
+ai-gateway.vercel.sh
+generativelanguage.googleapis.com
+api.deepseek.com
+
+# ChatGPT sign-in (only when the user signs in)
+auth.openai.com
+
+# Pinned embedding model (only when the user turns on "Search by meaning")
+huggingface.co
+
+# Not a network call by the app: the user's own browser opens these on a click
+# (link search box in the editor) or the host is placeholder text in a field.
+www.google.com
+www.bing.com
+www.baidu.com
+duckduckgo.com
+github.com
+
+# XML / plist namespace identifiers, never fetched
+www.w3.org
+www.apple.com
+schemas.android.com
+
+# Example addresses in sample data, never fetched
+example.com
+*.example.com

@@ -1,4 +1,4 @@
-//! `quietmd://` links: how another program (the `quiet` CLI's `quiet open`) asks the
+//! `delu://` links: how another program (the `quiet` CLI's `quiet open`) asks the
 //! app to show something. They only navigate: open a document (at one block) or a
 //! folder's page. Nothing in one writes, runs or reaches outside what is already
 //! open, and anything else in one (another action, an unknown or repeated
@@ -6,7 +6,7 @@
 
 use crate::block_ref;
 
-pub const SCHEME: &str = "quietmd";
+pub const SCHEME: &str = "delu";
 
 /// What a link shows.
 #[derive(Clone, Debug, PartialEq)]
@@ -108,19 +108,19 @@ mod tests {
             Target::Trash,
         ] {
             let url = t.to_url();
-            assert!(url.starts_with("quietmd://open?"), "{url}");
+            assert!(url.starts_with("delu://open?"), "{url}");
             assert_eq!(Target::parse(&url), Ok(t), "{url}");
         }
-        assert_eq!(Target::parse("QuietMD://open/?doc=d&block=%232"), Ok(Target::Doc { top: None, doc: "d".into(), block: Some("#2".into()) }));
+        assert_eq!(Target::parse("Delu://open/?doc=d&block=%232"), Ok(Target::Doc { top: None, doc: "d".into(), block: Some("#2".into()) }));
     }
 
     #[test]
     fn anything_but_opening_is_refused() {
         for bad in [
-            "quietmd://delete?doc=d", "quietmd://open?doc=d&run=x", "quietmd://open?doc=d&doc=e", "quietmd://open?doc=..%2F..%2Fetc", "quietmd://open?doc=a%20b",
-            "quietmd://open?doc=d&block=rm%20-rf", "quietmd://open?doc=d&block=%230", "quietmd://open?doc=d&block=%231~toolong", "quietmd://open?block=%231",
-            "quietmd://open?doc=d&folder=f", "quietmd://open?", "quietmd://open?doc=%ZZ", "quietmd://open?view=settings", "quietmd://open?view=trash&doc=d", "quietmd://open?doc=%E4", "http://open?doc=d", "file:///tmp/a.md", "quietmd:open?doc=d",
+            "delu://delete?doc=d", "delu://open?doc=d&run=x", "delu://open?doc=d&doc=e", "delu://open?doc=..%2F..%2Fetc", "delu://open?doc=a%20b",
+            "delu://open?doc=d&block=rm%20-rf", "delu://open?doc=d&block=%230", "delu://open?doc=d&block=%231~toolong", "delu://open?block=%231",
+            "delu://open?doc=d&folder=f", "delu://open?", "delu://open?doc=%ZZ", "delu://open?view=settings", "delu://open?view=trash&doc=d", "delu://open?doc=%E4", "http://open?doc=d", "file:///tmp/a.md", "delu:open?doc=d",
         ] { assert!(Target::parse(bad).is_err(), "{bad}"); }
-        assert!(Target::parse(&format!("quietmd://open?doc={}", "a".repeat(3000))).is_err());
+        assert!(Target::parse(&format!("delu://open?doc={}", "a".repeat(3000))).is_err());
     }
 }

@@ -130,7 +130,6 @@ fn look() -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = rustc_hash::FxHasher::default();
     for c in [Theme::text(), Theme::bg_body(), header_bg(), line(), tag_colors(0).0, Theme::link()] { for v in [c.h, c.s, c.l, c.a] { v.to_bits().hash(&mut h); } }
-    crate::settings::english().hash(&mut h);
     h.finish()
 }
 

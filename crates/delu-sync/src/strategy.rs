@@ -9,6 +9,8 @@ pub enum MergeStrategy {
     /// An annotation log: union of lines by event id
     /// ([`merge_annotation_logs`](crate::merge_annotation_logs)).
     JsonlUnion,
+    /// `.delu/format.json`: keep the larger epoch ([`merge_format_files`](crate::merge_format_files)).
+    EpochMax,
     /// Anything else: keep both, the other side as a conflict copy.
     ConflictCopy,
 }
@@ -19,24 +21,30 @@ fn file_name(path: &str) -> &str {
 
 /// Picks the merge strategy for a vault-relative path.
 ///
-/// `.md` files merge three-way, `.jsonl` files under `.delu/annotations/` are unioned, and
-/// everything else keeps both copies.
+/// `.md` files merge three-way, `.jsonl` files under `.delu/annotations/` are unioned,
+/// `.delu/format.json` keeps the larger epoch, and everything else keeps both copies.
 ///
 /// ```
 /// use delu_sync::{MergeStrategy, classify};
 /// assert_eq!(classify("Ideas/Plan.md"), MergeStrategy::Markdown3Way);
 /// assert_eq!(classify(".delu/annotations/n1.jsonl"), MergeStrategy::JsonlUnion);
+/// assert_eq!(classify(".delu/format.json"), MergeStrategy::EpochMax);
 /// assert_eq!(classify("img/cat.png"), MergeStrategy::ConflictCopy);
 /// ```
 pub fn classify(path: &str) -> MergeStrategy {
     let lower = path.replace('\\', "/").to_ascii_lowercase();
     let name = file_name(&lower);
+    if lower == delu_annot::FORMAT_PATH || lower.ends_with("/.delu/format.json") {
+        return MergeStrategy::EpochMax;
+    }
     let ext = std::path::Path::new(name)
         .extension()
         .and_then(|e| e.to_str());
     match ext {
         Some("md") if !name.starts_with('.') => MergeStrategy::Markdown3Way,
-        Some("jsonl") if lower.contains(".delu/annotations/") => MergeStrategy::JsonlUnion,
+        Some("jsonl") if lower.contains(".delu/annotations/") || lower.contains(".delu/graph/") => {
+            MergeStrategy::JsonlUnion
+        }
         _ => MergeStrategy::ConflictCopy,
     }
 }
@@ -101,8 +109,9 @@ pub fn conflict_copy_name(path: &str, device: &str, date: &str) -> String {
 /// assert!(delu_sync::gitattributes().contains(".delu/annotations/*.jsonl merge=union"));
 /// ```
 pub fn gitattributes() -> &'static str {
-    "# Written by Delu Pad. Annotation logs are append-only: keep every line from both sides.\n\
-     .delu/annotations/*.jsonl merge=union\n"
+    "# Written by Delu Pad. Annotation and relation logs are append-only: keep every line from both sides.\n\
+     .delu/annotations/*.jsonl merge=union\n\
+     .delu/graph/*.jsonl merge=union\n"
 }
 
 #[cfg(test)]
@@ -118,9 +127,16 @@ mod tests {
             classify(".delu\\annotations\\x.jsonl"),
             MergeStrategy::JsonlUnion
         );
+        assert_eq!(
+            classify(".delu/graph/relations.jsonl"),
+            MergeStrategy::JsonlUnion
+        );
         assert_eq!(classify("other/x.jsonl"), MergeStrategy::ConflictCopy);
         assert_eq!(classify("a.markdown"), MergeStrategy::ConflictCopy);
         assert_eq!(classify(""), MergeStrategy::ConflictCopy);
+        assert_eq!(classify(".delu/format.json"), MergeStrategy::EpochMax);
+        assert_eq!(classify("v/.delu\\format.json"), MergeStrategy::EpochMax);
+        assert_eq!(classify("format.json"), MergeStrategy::ConflictCopy);
     }
 
     #[test]

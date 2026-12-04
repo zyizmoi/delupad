@@ -15,3 +15,6 @@ thiserror.workspace = true
 [dev-dependencies]
 delu-ports = { path = "../delu-ports", features = ["testing"] }
 futures = { workspace = true, features = ["executor"] }
+
+[lints]
+workspace = true

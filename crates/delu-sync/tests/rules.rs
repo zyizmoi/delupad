@@ -23,6 +23,23 @@ fn ann(id: &str, at: i64) -> String {
 }
 
 #[test]
+fn annotation_merge_keeps_events_a_newer_device_wrote() {
+    let future = r#"{"type":"highlighted","event_id":"e9","at":9,"colour":{"h":210},"tags":["x"]}"#;
+    let newer = format!("{}\n{future}\n", ann("a", 1).trim_end());
+    let older = ann("b", 2);
+    let merged = merge_annotation_logs(&older, &newer).expect("merge");
+    assert!(merged.lines().any(|l| l == future));
+    assert_eq!(
+        merge_annotation_logs(&newer, &older).expect("merge"),
+        merged
+    );
+    assert_eq!(
+        merge_annotation_logs(&merged, &newer).expect("merge"),
+        merged
+    );
+}
+
+#[test]
 fn log_union_dedupes_by_event_id() {
     let a = format!("{}{}", ann("a1", 1), ann("a2", 2));
     let b = format!("{}{}", ann("a2", 2), ann("a3", 3));
@@ -44,8 +61,24 @@ fn classify_by_path() {
         classify("vault/.delu/annotations/abc.jsonl"),
         MergeStrategy::JsonlUnion
     );
+    assert_eq!(classify(".delu/format.json"), MergeStrategy::EpochMax);
     assert_eq!(classify("assets/pic.png"), MergeStrategy::ConflictCopy);
     assert_eq!(classify(".delu/config.toml"), MergeStrategy::ConflictCopy);
+}
+
+#[test]
+fn format_files_keep_the_larger_epoch_both_ways() {
+    let (one, two) = (r#"{"epoch":1}"#, r#"{"epoch":2}"#);
+    let merged = delu_sync::merge_format_files(one, two).expect("merge");
+    assert_eq!(
+        merged,
+        delu_sync::merge_format_files(two, one).expect("merge")
+    );
+    assert_eq!(
+        delu_annot::parse_format(&merged).map(delu_annot::Epoch::get),
+        Ok(2)
+    );
+    assert!(delu_sync::merge_format_files("not json", one).is_err());
 }
 
 #[test]

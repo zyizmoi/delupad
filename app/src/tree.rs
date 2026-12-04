@@ -578,15 +578,10 @@ mod tests {
     }
 
     #[test]
-    fn move_title_names_the_folder_in_every_language() {
-        use crate::settings::{localized, Lang};
-        for l in Lang::ALL {
-            let t = localized(l, "从「{}」移动到", || format!("从「{}」移动到", "Obsidian Vault"), || format!("Move from {} to", "Obsidian Vault"));
-            assert!(t.contains("Obsidian Vault") && !t.contains("{}"), "{l:?}: {t}");
-            if l != Lang::En { assert_ne!(t, "Move from Obsidian Vault to", "{l:?} falls back to English"); }
-            assert!(!crate::settings::translate("移动到…", l).is_empty());
-        }
-        assert_eq!(crate::settings::translate("移动到…", Lang::En), "Move to…");
+    fn move_title_names_the_folder() {
+        let t = crate::localized_format!("从「{}」移动到", "Move from {} to", "Obsidian Vault");
+        assert_eq!(t, "Move from Obsidian Vault to");
+        assert_eq!(crate::settings::text("移动到…"), "Move to…");
     }
     use std::collections::{HashMap, HashSet};
     use crate::store::Entry;

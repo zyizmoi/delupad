@@ -154,3 +154,43 @@ fn a_file_removed_before_it_is_read_leaves_the_index() {
     assert_eq!(block_on(apply(&mut ws, &stale)).unwrap(), 1);
     assert_eq!(ws.note_count(), 0);
 }
+
+/// The watcher wakes its owner only when a file changes: a quiet folder costs no wake-ups, so an
+/// app that waits on the wake-up (instead of looking every half second) sleeps while idle.
+#[test]
+fn a_quiet_folder_never_wakes_the_owner_and_an_edit_does() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, mpsc};
+
+    let dir = tempfile::tempdir().unwrap();
+    let woken = Arc::new(AtomicUsize::new(0));
+    let (tx, rx) = mpsc::channel();
+    let count = Arc::clone(&woken);
+    let watcher = VaultWatcher::start_notifying(dir.path(), DEBOUNCE, move || {
+        count.fetch_add(1, Ordering::SeqCst);
+        let _ = tx.send(());
+    })
+    .unwrap();
+
+    // Let any start-up noise from creating the folder settle, then drain it.
+    std::thread::sleep(Duration::from_millis(600));
+    while rx.try_recv().is_ok() {}
+    while watcher.try_next().is_some() {}
+    let before = woken.load(Ordering::SeqCst);
+
+    // Idle for 2 s, 4 polling ticks' worth at the old 500 ms rate (here: zero wake-ups).
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(
+        woken.load(Ordering::SeqCst),
+        before,
+        "an idle folder woke the owner"
+    );
+
+    fs::write(dir.path().join("a.md"), "# A\n").unwrap();
+    rx.recv_timeout(WAIT).expect("an edit wakes the owner");
+    assert!(woken.load(Ordering::SeqCst) > before);
+    assert!(
+        watcher.try_next().is_some(),
+        "the batch is there when the owner wakes"
+    );
+}
