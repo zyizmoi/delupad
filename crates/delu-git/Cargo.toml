@@ -22,3 +22,6 @@ delu-annot = { path = "../delu-annot" }
 delu-ports = { path = "../delu-ports", features = ["testing"] }
 futures = { workspace = true, features = ["executor"] }
 tempfile.workspace = true
+
+[lints]
+workspace = true

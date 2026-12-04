@@ -1,6 +1,6 @@
 # cicd: local CI and release with Dagu
 
-Two [Dagu](https://dagu.sh) DAGs run on this machine: `ci.yaml` runs the checks of `.github/workflows/ci.yml`, and `release-web.yaml` builds the release web app. Dagu is one binary. It runs each step as a local shell command, keeps its state in files, and needs no server or account. These DAGs were written and run with Dagu 2.28.1 (`dagu version`).
+Four [Dagu](https://dagu.sh) DAGs run on this machine: `ci.yaml` runs the checks of `.github/workflows/ci.yml`, `release-web.yaml` builds the release web app, `release-native.yaml` builds the Android release APK and the macOS app and checks their sizes, and `perf.yaml` measures idle CPU, memory and frame times. The budgets they enforce are in `budgets.json` (see CONSTITUTION.md). Dagu is one binary. It runs each step as a local shell command, keeps its state in files, and needs no server or account. These DAGs were written and run with Dagu 2.28.1 (`dagu version`).
 
 ## Files
 
@@ -8,6 +8,10 @@ Two [Dagu](https://dagu.sh) DAGs run on this machine: `ci.yaml` runs the checks 
 | --- | --- |
 | `cicd/ci.yaml` | Local mirror of `.github/workflows/ci.yml`: gates first (fmt, clippy), then root tests, the wasm32 build, and the app's native build, tests and FAST web build. |
 | `cicd/release-web.yaml` | Release web build through `scripts/web-build.sh` into `dist/delu-web`, then a size report (raw and gzip -9 bytes per file). |
+| `cicd/release-native.yaml` | Android release APK (`VARIANT=release scripts/android-build.sh`) and macOS .app and .dmg (`app/scripts/release.sh`, ad-hoc signed, never launched), each checked by `scripts/size-gate.py`. On demand. |
+| `cicd/perf.yaml` | Not in the default CI. Release and devtools builds, then `app/tools/perf/perf_run.py`: idle CPU and footprint on scratch libraries of 2,000 and 15,000 notes, typing, scroll, open-a-note and search frames, delu-graph benches when the crate exists, the token report, and web typing recorded as manual. Writes `perf-results/<run>/report.json` and `diff.txt` and fails when a budget is over. On demand, and nightly at 03:00 when `dagu scheduler` runs. |
+| `cicd/budgets.json` | The numbers the gates read, each with its status (stated, measured, proposed). |
+| `scripts/size-gate.py`, `scripts/token-report.py` | The size gate (web, apk, macos) and the token report (cache hit rate, tokens and cost per run, median and p95, regression check). |
 | `scripts/ci-local.sh` | Runs `ci.yaml` with `DAGU_HOME` set to `cicd/.dagu` and exits non-zero when a step fails. |
 | `cicd/.dagu/` | Dagu's home for these DAGs: run history, logs, base config. Created on the first run, gitignored. |
 
@@ -54,12 +58,14 @@ Open http://127.0.0.1:8099. Dagu warns that no `auth.mode` is set and falls back
 | `wasm32-clippy` (after clippy) | `cargo clippy --workspace --target wasm32-unknown-unknown -- -D warnings` | wasm32 job (clippy step) |
 | `evals` (after clippy) | `cargo run -p delu-evals -- --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02` | evals job |
 | `no-dev-keys` (after clippy) | `scripts/check-no-dev-keys.sh` | no-dev-keys job |
-| `no-dev-proxy-web` (after app-web, in the root) | `scripts/check-no-dev-keys.sh --web` | app (web) job: no dev proxy in the release wasm |
+| `no-dev-proxy-web` (after app-web, in the root) | `scripts/check-no-dev-keys.sh --web` | no-dev-proxy-web job (and the app (web) job's grep) |
 | `app-build` (after clippy, in `app/`) | `cargo build --locked`: compiles the app, never launches it | app (macOS) |
-| `app-clippy` (after app-build, in `app/`) | `cargo clippy --locked --workspace --all-targets -- -D warnings` | none: app clippy is not in ci.yml yet |
-| `app-clippy-wasm` (after clippy, in `app/`) | `cargo clippy --locked --target wasm32-unknown-unknown --bin quiet_md -- -D warnings` | none |
+| `app-clippy` (after app-build, in `app/`) | `cargo clippy --locked --workspace --all-targets -- -D warnings` | app (Linux) job, clippy step |
+| `app-clippy-wasm` (after clippy, in `app/`) | `cargo clippy --locked --target wasm32-unknown-unknown --bin quiet_md -- -D warnings` | app-clippy-wasm job |
 | `app-test-fdl` (after app-build, in `app/`) | `cargo test -p fdl_core --locked` | app (Linux) fdl_core tests |
-| `app-test-delu` (after app-build, in `app/`) | `cargo test --bin quiet_md delu --locked` | quiet_md tests with "delu" in their names (app/CLAUDE.md) |
+| `app-test` (after app-build, in `app/`) | `cargo test -p quiet_md --locked`: the whole suite | app (Linux) job, Test quiet_md step |
+| `token-report` (after evals) | `delu-evals --usage-out`, then `scripts/token-report.py` against `evals/results/token-baseline.json`: fails when tokens or cost per run (median or p95) rise by more than 5 % or the cache hit rate falls | the evals job in ci.yml (an added step) |
+| `web-release` and `size-gate-web` (after clippy) | The release web build into `app/target/web-size`, then `scripts/size-gate.py web`: fails over the web download budgets. Slow (a profile-changing build is about 4.5 minutes of compile and more cold) | none: the GitHub web job builds FAST |
 | `app-web` (after clippy, in `app/`) | `FAST=1 zsh web/build.sh target/web-ci`, which writes `app/target/web-ci` | app (web) |
 
 Every step runs under `bash -eo pipefail` (GitHub's default for `run:`), with `PATH=$HOME/.cargo/bin:$PATH` in front of its command. `CARGO_TERM_COLOR=never` keeps the logs free of colour codes; CI sets `always`.
@@ -73,6 +79,19 @@ Not mirrored: the Linux and Windows jobs and the macOS and Windows test matrix (
 1. `wasm-opt-check` fails unless `wasm-opt` (binaryen) is on PATH. The release build runs `wasm-opt -Oz`, and `app/web/build.sh` skips that step silently when the tool is missing, so the check fails here instead. app/DELU.md describes the tools.
 2. `build` runs `scripts/web-build.sh "$PWD/dist/delu-web"` (the web profile, not FAST).
 3. `size-report` prints the raw and `gzip -9` size of every file in `dist/delu-web`, with totals. `dist/` is gitignored.
+4. `size-gate` runs `scripts/size-gate.py web dist/delu-web` and fails the run when the folder or the first load is over 30 MB, the wasm is over its measured size plus 3 %, or the compressed folder is over 16 MB.
+
+## What perf.yaml runs
+
+Run it on an idle M-series Mac, on demand with `DAGU_HOME="$PWD/cicd/.dagu" dagu start cicd/perf.yaml`; the nightly run needs `dagu scheduler` (or `dagu start-all`) running with the same `DAGU_HOME`. Steps run one after another so no probe measures another's CPU.
+
+1. `build-release` and `build-devtools`: the app release binary, and the same with `--features devtools` (the harness script driver). Both are copied to `app/target/perf/`.
+2. `idle`: `perf_run.py idle` runs `idle_probe.py` on the `large` (2,000 notes) and `stress` (15,000 notes) scenes: 30 s warm-up, then 60 s of visible CPU and footprint, then hidden. The native app is launched only here and in `bench`, against a synthetic library in a temporary folder used as `QUIET_MD_HOME`, and each probe stops only the pid it started.
+3. `bench`: `perf_run.py bench` generates a 1,000,000-character document and a 5,000-note vault with a 10,000-word note, then runs the harness scripts `readme-performance.txt` (typing, backspace, scroll), `perf-open.txt` and `perf-search.txt`. Open and search are the step plus the first frame, not the end of background work.
+4. `graph`: `cargo bench -p delu-graph` when `crates/delu-graph` exists; otherwise recorded as skipped.
+5. `tokens`: the token report over a mock eval run.
+6. `web-typing`: recorded as manual; the Orca browser gives no frame times without `orca eval`.
+7. `report`: judges every metric against `budgets.json`, writes `report.json` and `diff.txt` (against `perf-results/latest.json`, the previous run) and exits 1 when a budget is over or a metric is missing. `perf-results/` is gitignored.
 
 ## API keys for development
 

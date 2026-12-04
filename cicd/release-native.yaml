@@ -1,0 +1,41 @@
+# Release size gates for the native apps: the Android release APK and the macOS .app and .dmg.
+# On demand, not in the default CI (both are long builds): `dagu start cicd/release-native.yaml`.
+# Budgets: cicd/budgets.json (CONSTITUTION.md Article 1). A budget over its max fails the step.
+# The macOS build is ad-hoc signed and never launched; the APK is signed with the debug key.
+description: Android release APK and macOS .app/.dmg builds, each checked against its size budget.
+working_dir: ..
+shell: /bin/bash -eo pipefail
+env:
+  - CARGO_TERM_COLOR=never
+
+steps:
+  - name: android-release
+    description: stripped, fat-LTO, opt-level s release APK (VARIANT=release scripts/android-build.sh)
+    timeout_sec: 5400
+    run: 'VARIANT=release zsh scripts/android-build.sh'
+
+  - name: size-gate-apk
+    description: the APK against the Android budget
+    depends: android-release
+    run: 'python3 scripts/size-gate.py apk app/target/android/delu-pad-release.apk --json dist/size-apk.json'
+
+  - name: macos-app
+    description: dist-profile build, ad-hoc signed Quiet.app and .dmg (app/scripts/release.sh, SIGNING_IDENTITY=-)
+    depends: android-release
+    timeout_sec: 7200
+    run: |
+      export PATH=$HOME/.cargo/bin:$PATH
+      rm -rf app/dist-release.*
+      (cd app && SIGNING_IDENTITY=- scripts/release.sh)
+
+  - name: size-gate-macos
+    description: the .app folder and the .dmg against the desktop budgets
+    depends: macos-app
+    run: |
+      out=$(ls -d app/dist-release.* | tail -1)
+      mkdir -p dist
+      python3 scripts/size-gate.py macos --app "$out/Quiet.app" --dmg "$(ls "$out"/*.dmg | head -1)" --json dist/size-macos.json
+
+handler_on:
+  failure:
+    run: 'echo "release-native: a step failed or a size budget is over. dagu status release-native"'

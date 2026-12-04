@@ -26,6 +26,18 @@ pub(crate) struct Shell {
     cadence_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
 }
 
+impl Shell {
+    /// The library's folder order, once read.
+    pub(crate) fn order(&self) -> Option<&[String]> {
+        self.order.as_deref()
+    }
+
+    /// Notes that link to the open one: (id, title).
+    pub(crate) fn linked_notes(&self) -> &[(String, String)] {
+        &self.linked
+    }
+}
+
 fn c(t: Token) -> Hsla {
     delu::color(t)
 }
@@ -39,7 +51,7 @@ fn name_is(name: &str, e: &Entry) -> bool {
 }
 
 /// The tree's rows with every folder's children in the order the library lists (unlisted ones after, as they were).
-fn reorder<'a>(rows: Vec<(&'a Entry, usize)>, order: &[String]) -> Vec<(&'a Entry, usize)> {
+pub(crate) fn reorder<'a>(rows: Vec<(&'a Entry, usize)>, order: &[String]) -> Vec<(&'a Entry, usize)> {
     let Some(base) = rows.iter().map(|r| r.1).min() else { return rows };
     let mut groups: Vec<Vec<(&Entry, usize)>> = vec![];
     for row in rows {
@@ -77,12 +89,12 @@ impl Workspace {
     }
 
     /// A note, not a folder, a top-level folder row or a local file.
-    fn shell_is_note(&self, e: &Entry) -> bool {
+    pub(crate) fn shell_is_note(&self, e: &Entry) -> bool {
         e.meta.folder.is_none() && !e.meta.local() && crate::shared_store::top_of_row(&e.id).is_none()
     }
 
     /// Inbox: notes in a folder called Inbox, or in no folder at all.
-    fn shell_inbox(&self) -> Vec<&Entry> {
+    pub(crate) fn shell_inbox(&self) -> Vec<&Entry> {
         let inbox: Vec<&str> = self.entries.iter().filter(|e| e.meta.folder.is_some() && e.title.eq_ignore_ascii_case("inbox")).map(|e| e.id.as_str()).collect();
         self.entries.iter().filter(|e| self.shell_is_note(e) && match e.meta.parent.as_deref() {
             None => true,
@@ -90,7 +102,7 @@ impl Workspace {
         }).collect()
     }
 
-    fn shell_pinned(&self) -> Vec<&Entry> {
+    pub(crate) fn shell_pinned(&self) -> Vec<&Entry> {
         self.entries.iter().filter(|e| self.shell_is_note(e) && e.meta.pinned).collect()
     }
 
@@ -120,7 +132,7 @@ impl Workspace {
     }
 
     /// Docs under each folder, counted through the parent chain in one pass.
-    fn shell_counts(&self) -> HashMap<String, usize> {
+    pub(crate) fn shell_counts(&self) -> HashMap<String, usize> {
         let parent: HashMap<&str, &str> = self.entries.iter().filter_map(|e| Some((e.id.as_str(), e.meta.parent.as_deref()?))).collect();
         let mut out: HashMap<String, usize> = HashMap::new();
         for e in self.entries.iter().filter(|e| self.shell_is_note(e)) {
@@ -182,8 +194,10 @@ impl Workspace {
             .child(div().flex_1()).child(toggle)
     }
 
-    /// The sidebar of the mockup: library, search, Today / Inbox / Pinned, Notes, Linked here, footer.
-    pub(crate) fn render_delu_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// What the sidebar needs before it draws: the folders above the open note unfolded, its backlinks, and
+    /// the library's folder order, each read once.
+    pub(crate) fn sync_sidebar_state(&mut self, cx: &mut Context<Self>) {
+        let _ = &cx;
         self.tree_lit = None;
         self.more_bounds.borrow_mut().clear();
         // open the folders above the note that was just opened
@@ -204,6 +218,11 @@ impl Workspace {
             self.expanded.extend(open);
             self.shell.order = Some(order);
         }
+    }
+
+    /// The sidebar of the mockup: library, search, Today / Inbox / Pinned, Notes, Linked here, footer.
+    pub(crate) fn render_delu_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.sync_sidebar_state(cx);
         let current = if self.view == View::Doc { self.current.clone() } else { None };
         let tops = self.store.shown_tops();
         let (lib_name, lib_path) = tops.first().map(|t| (t.1.clone(), t.2.clone())).unwrap_or_default();
@@ -218,7 +237,7 @@ impl Workspace {
         let (rec, look) = (self.more_bounds.clone(), self.more_bounds.clone());
         let vault = div().id("dl-vault").flex_none().mx(px(8.)).mt(px(4.)).mb(px(8.)).px(px(8.)).py(px(6.)).flex().items_center().gap(px(8.)).rounded(px(6.)).cursor_default()
             .hover(|s| s.bg(c(Token::Paper3).opacity(0.6)))
-            .child(div().size(px(22.)).flex_none().rounded(px(6.)).bg(c(Token::Hl)).text_color(c(Token::HlInk)).flex().items_center().justify_center().font_weight(FontWeight(750.)).text_size(px(15.)).line_height(px(15.)).child("d"))
+            .child(img("branding/delu-pad-symbol-small.svg").size(px(22.)).flex_none())
             .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().font_weight(FontWeight(650.)).text_size(px(14.)).text_color(c(Token::Ink)).child(if lib_name.is_empty() { "Delu Notes".to_string() } else { lib_name.clone() }))
             .child(glyph("dl-chev-d", ink3).size(px(16.)))
             .child(canvas(move |b, _, _| { rec.borrow_mut().insert(slot.to_string(), b); }, |_, _, _, _| {}).absolute().inset_0())
@@ -338,7 +357,8 @@ impl Workspace {
 
     /// The window has no home page: with no note picked it opens the most recently edited one.
     pub(crate) fn shell_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.view != View::Default || self.entries.is_empty() || self.shell.home_tries >= 3 { return }
+        // the phone's home is its library screen
+        if self.view != View::Default || self.entries.is_empty() || self.shell.home_tries >= 3 || crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact { return }
         self.shell.home_tries += 1;
         if let Some(id) = self.shell_latest() { self.open(&id, window, cx); }
     }
@@ -357,50 +377,59 @@ impl Workspace {
         let folder = self.current.as_deref().and_then(|id| self.ancestors(id).into_iter().find(|e| crate::shared_store::top_of_row(&e.id).is_none()).map(|e| crate::settings::display_title(&e.title)))
             .or_else(|| self.store.shown_tops().first().map(|t| t.1.clone())).unwrap_or_default();
         let (ink, ink2, ink3) = (c(Token::Ink), c(Token::Ink2), c(Token::Ink3));
-        let ghost = |id: &'static str| div().id(id).h(px(28.)).px(px(10.)).flex().items_center().gap(px(6.)).rounded(px(6.)).cursor_default()
+        let ghost = |id: &'static str| div().id(id).h(px(if crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Wide { 28. } else { 44. })).px(px(10.)).flex().items_center().gap(px(6.)).rounded(px(6.)).cursor_default()
             .text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(ink2).whitespace_nowrap().hover(|s| s.bg(c(Token::Paper3)));
         let reader = self.reader.path.is_some() && self.reader.bridge.is_some();
-        let wide = crate::delu_reader::state::margin_mode(crate::delu_mobile::env(cx).layout, self.sidebar_open, false) == crate::delu_reader::state::MarginMode::Beside;
+        let env = crate::delu_mobile::env(cx);
+        let touch = env.layout != crate::delu_mobile::Layout::Wide;
+        let medium = env.layout == crate::delu_mobile::Layout::Medium;
+        let wide = crate::delu_mobile::metrics::margin_shape(env.layout, self.sidebar_open) == crate::delu_mobile::metrics::MarginShape::Column;
+        let bh = if touch { 44. } else { 28. };
+        let long_status = !touch || (!medium && !self.sidebar_open);
         let reading = self.reader.status == crate::delu_reader::state::Status::Reading;
         let status = self.reader.status_text();
+        let status = if touch && !long_status { status.split_once(" \u{b7} ").filter(|(a, _)| a.starts_with("read to")).map_or(status.clone(), |(_, b)| b.to_string()) } else { status };
         let mode = self.shell_mode_label();
         let record_more = self.more_btn_bounds.clone();
         let record_mode = self.shell.cadence_bounds.clone();
         let doc_open = self.doc_menu;
         let kbd = |color: Hsla| div().px(px(5.)).py(px(3.)).rounded(px(4.)).border_1().border_color(color).font_family(crate::theme::MONO_FONT).font_weight(FontWeight::MEDIUM).text_size(px(10.5)).line_height(px(10.5)).text_color(color);
-        div().id("top-bar").h(px(crate::app::HEADER_H)).flex_none().flex().items_center().gap(px(10.)).pr(px(14.)).border_b_1().border_color(c(Token::Rule))
-            .pl(if self.sidebar_open { px(20.) } else { px(crate::theme::TRAFFIC_LIGHTS_W) })
+        let toggle_touch = touch && (medium || !self.sidebar_open);
+        div().id("top-bar").h(px(if touch { 56. } else { crate::app::HEADER_H })).flex_none().flex().items_center().gap(px(if touch { 6. } else { 10. })).pr(px(if touch { 10. } else { 14. })).border_b_1().border_color(c(Token::Rule))
+            .pl(if touch { px(if toggle_touch { 4. } else { 20. }) } else if self.sidebar_open { px(20.) } else { px(crate::theme::TRAFFIC_LIGHTS_W) })
             .title_bar()
-            .when(!self.sidebar_open, |d| d.child(crate::design::Button::ghost("open-sidebar").no_drag().icon("sidebar").tip("Show sidebar", Some(crate::shortcuts::hint("workspace::ToggleSidebar", "\u{2318} + \u{2325} + B"))).on_click(cx.listener(|w, _, _, cx| w.set_sidebar(true, cx))).mr(px(8.))))
+            .when(toggle_touch, |d| d.child(div().id("tb-sidebar").size(px(48.)).flex_none().flex().items_center().justify_center().rounded(px(10.)).cursor_pointer().child(glyph("sidebar", ink2).size(px(20.)))
+                .on_click(cx.listener(move |w, _, _, cx| { if medium { w.mobile.drawer = !w.mobile.drawer; cx.notify() } else { w.set_sidebar(true, cx) } }))))
+            .when(!touch && !self.sidebar_open, |d| d.child(crate::design::Button::ghost("open-sidebar").no_drag().icon("sidebar").tip("Show sidebar", Some(crate::shortcuts::hint("workspace::ToggleSidebar", "\u{2318} + \u{2325} + B"))).on_click(cx.listener(|w, _, _, cx| w.set_sidebar(true, cx))).mr(px(8.))))
             .child(div().min_w_0().flex().items_center().gap(px(8.)).overflow_hidden().whitespace_nowrap().text_size(px(UI)).line_height(px(18.))
-                .child(div().text_color(ink3).child(folder))
-                .child(glyph("dl-chev-r", ink3))
+                .children((!medium).then(|| div().text_color(ink3).child(folder)))
+                .children((!medium).then(|| glyph("dl-chev-r", ink3)))
                 .child(div().min_w_0().overflow_hidden().text_ellipsis().font_weight(FontWeight(600.)).text_color(ink).child(title)))
             .child(div().flex_1().min_w(px(8.)))
             .when(reader, |d| d
                 .child(div().id("reader-status").flex().items_center().gap(px(8.)).text_size(px(12.5)).text_color(ink3).whitespace_nowrap()
                     .child(glyph("glasses", ink2))
                     .child(div().flex().gap(px(4.))
-                        .child(div().font_weight(FontWeight(600.)).text_color(ink2).child("Second reader"))
-                        .child(div().child(format!("\u{b7} {status}"))))
+                        .children(long_status.then(|| div().font_weight(FontWeight(600.)).text_color(ink2).child("Second reader")))
+                        .child(div().child(if long_status { format!("\u{b7} {status}") } else { status.clone() })))
                     .when(!wide, |d| d.cursor_pointer().on_click(cx.listener(|w, _, _, cx| w.reader_toggle_margin(cx)))))
                 .child(ghost("reader-mode").no_drag().relative().child(mode).child(glyph("dl-chev-d", ink3))
                     .child(canvas(move |b, _, _| record_mode.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
                     .on_click(cx.listener(|w, _, _, cx| { w.shell.cadence_open = !w.shell.cadence_open; cx.notify(); })))
-                .child(div().id("reader-check").no_drag().h(px(28.)).px(px(10.)).flex().items_center().gap(px(6.)).rounded(px(6.)).border_1().border_color(c(Token::HlEdge)).bg(c(Token::Hl)).text_color(c(Token::HlInk))
+                .child(div().id("reader-check").no_drag().h(px(bh)).px(px(if touch { 14. } else { 10. })).flex().items_center().gap(px(6.)).rounded(px(6.)).border_1().border_color(c(Token::HlEdge)).bg(c(Token::Hl)).text_color(c(Token::HlInk))
                     .text_size(px(12.5)).font_weight(FontWeight(650.)).cursor_pointer().opacity(if reading { 0.6 } else { 1. }).hover(|s| s.bg(c(Token::HlEdge)))
                     .on_click(cx.listener(|w, _, _, cx| w.reader_check_me(cx)))
                     .child("Check me")
-                    .child(kbd(c(Token::HlInk)).child(crate::shortcuts::keys("\u{2318}\u{21b5}").to_string()))))
+                    .children((!touch || env.input.hardware_keyboard()).then(|| kbd(c(Token::HlInk)).child(crate::shortcuts::keys("\u{2318}\u{21b5}").to_string())))))
             .when(self.current.is_some(), |d| d.child(
-                crate::ui::header_icon("doc-more", "dots").size(px(28.)).relative().has_popup().selected(self.doc_menu)
+                crate::ui::header_icon("doc-more", "dots").size(px(if touch { 44. } else { 28. })).relative().has_popup().selected(self.doc_menu)
                     .child(canvas(move |b, _, _| record_more.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
                     .on_mouse_down(MouseButton::Left, cx.listener(move |w, _, _, cx| { cx.stop_propagation(); w.doc_menu = !doc_open; w.doc_sub = None; cx.notify(); }))
                     .on_click(crate::design::focus::keyboard_click(cx.listener(move |w, _, _, cx| { w.doc_menu = !doc_open; w.doc_sub = None; cx.notify(); })))))
     }
 
     /// The status bar of the mockup: path and saved state on the left; reader, words and format on the right.
-    pub(crate) fn delu_status_bar(&self) -> impl IntoElement {
+    pub(crate) fn delu_status_bar(&self, safe_bottom: f32) -> impl IntoElement {
         let ink3 = c(Token::Ink3);
         let entry = self.current.as_ref().and_then(|id| self.entries.iter().find(|e| &e.id == id));
         let top = self.current.as_deref().and_then(|id| self.store.top_of(id)).and_then(|k| self.store.top_path(&k));
@@ -423,8 +452,8 @@ impl Workspace {
             _ => "reads again when you finish a paragraph",
         };
         let state = if self.reader.status == crate::delu_reader::state::Status::Reading { "reader reading".to_string() } else { format!("reader idle \u{b7} {when}") };
-        div().h(px(28.)).flex_none().flex().items_center().gap(px(16.)).pl(px(20.)).pr(px(14.)).border_t_1().border_color(c(Token::Rule))
-            .font_family(crate::theme::MONO_FONT).text_size(px(11.)).text_color(ink3).whitespace_nowrap().overflow_hidden()
+        div().h(px(28. + safe_bottom)).pb(px(safe_bottom)).flex_none().flex().items_center().gap(px(16.)).pl(px(20.)).pr(px(14.)).border_t_1().border_color(c(Token::Rule))
+            .font_family(crate::theme::MONO_FONT).text_size(px(if safe_bottom > 0. { 11.5 } else { 11. })).text_color(ink3).whitespace_nowrap().overflow_hidden()
             .child(div().min_w_0().overflow_hidden().text_ellipsis().child(path))
             .child(div().child(saved))
             .child(div().flex_1())
@@ -485,9 +514,10 @@ impl crate::editor::view::Editor {
     /// Under the title: mono chips for status and tags, then "edited 2 min ago" (design/mockup.html).
     pub(crate) fn props_row(&self) -> Option<AnyElement> {
         let p = &self.delu_props;
-        let edited = p.edited.map(|s| format!("edited {}", crate::delu_reader::state::ago((fdl_core::time::now() * 1000) as i64, (s * 1000) as i64)));
+        let phone = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
+        let edited = p.edited.map(|s| format!("{}{}", if phone { "" } else { "edited " }, crate::delu_reader::state::ago((fdl_core::time::now() * 1000) as i64, (s * 1000) as i64)));
         if p.chips.is_empty() && edited.is_none() { return None }
-        Some(div().flex().flex_wrap().items_center().gap(px(8.)).pt(px(10.)).font_family(crate::theme::MONO_FONT).text_size(px(11.5)).line_height(px(16.)).text_color(c(Token::Ink3))
+        Some(div().flex().flex_wrap().items_center().gap(px(8.)).pt(px(crate::delu_mobile::metrics::header_pad().map_or(10., |p| p.2))).font_family(crate::theme::MONO_FONT).text_size(px(11.5)).line_height(px(16.)).text_color(c(Token::Ink3))
             .children(p.chips.iter().map(|t| div().px(px(7.)).py(px(2.)).rounded_full().border_1().border_color(c(Token::Rule)).text_color(c(Token::Ink2)).child(t.clone())))
             .children(edited.map(|e| div().child(e)))
             .into_any_element())

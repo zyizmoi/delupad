@@ -32,8 +32,9 @@ pub(crate) struct Digest {
 
 impl LibraryWatch {
     /// Starts watching `root`.
-    pub(crate) fn start(root: &Path) -> Result<Self, delu_native::Error> {
-        Ok(Self { root: root.to_path_buf(), watcher: VaultWatcher::start(root, DEBOUNCE)? })
+    /// `wake` runs on the watcher's thread when a batch is ready; it must only signal.
+    pub(crate) fn start(root: &Path, wake: impl Fn() + Send + 'static) -> Result<Self, delu_native::Error> {
+        Ok(Self { root: root.to_path_buf(), watcher: VaultWatcher::start_notifying(root, DEBOUNCE, wake)? })
     }
 
     /// Everything that arrived since the last call.
@@ -79,17 +80,17 @@ mod tests {
         d
     }
 
-    /// Polls until a note shows up (the sidecar writes arrive too), or about six seconds pass.
-    fn wait(w: &LibraryWatch) -> Digest {
+    /// Blocks on the watcher's wake-up (no sleeping and hoping) until a note shows up; the
+    /// deadline only bounds a failure.
+    fn wait(w: &LibraryWatch, woken: &std::sync::mpsc::Receiver<()>) -> Digest {
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
         let mut all = Digest::default();
-        for _ in 0..60 {
-            std::thread::sleep(Duration::from_millis(100));
+        while all.notes.is_empty() {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            woken.recv_timeout(left).expect("the watcher woke us for the edit");
             let d = w.poll();
             all.any |= d.any;
             all.notes.extend(d.notes);
-            if !all.notes.is_empty() {
-                break;
-            }
         }
         all
     }
@@ -102,17 +103,20 @@ mod tests {
         let dir = temp();
         let note = "# Cities\n\nParking mandates raise the price of housing a lot.\n";
         std::fs::write(dir.join("Cities.md"), note).unwrap();
-        let w = LibraryWatch::start(&dir).unwrap();
+        let (tx, woken) = std::sync::mpsc::channel();
+        let w = LibraryWatch::start(&dir, move || {
+            let _ = tx.send(());
+        })
+        .unwrap();
         let mut bridge = Bridge::open(&[("Cities.md".into(), note.into())], Some(dir.clone()), delu_ai::ReaderSettings::default()).unwrap();
         bridge.sync_note("Cities.md", note).unwrap();
         let id = bridge.annotate_user("Cities.md", Kind::Highlight, "raise the price", "Parking mandates ", " of housing a lot.", "").unwrap();
         assert_eq!(bridge.annotations("Cities.md").len(), 1);
 
         // Another program (Obsidian, say) puts a new paragraph above and edits the line.
-        std::thread::sleep(Duration::from_millis(300));
         let edited = "# Cities\n\nA new first paragraph.\n\nParking mandates raise the price of housing a lot, by far.\n";
         std::fs::write(dir.join("Cities.md"), edited).unwrap();
-        let digest = wait(&w);
+        let digest = wait(&w, &woken);
         assert!(digest.notes.contains(&"Cities.md".to_owned()), "{digest:?}");
 
         // What the app does with the digest: read the file and hand it to the reader.
