@@ -29,13 +29,15 @@ Pairs: `web-match-palette.png`, `web-match-blocks.png`, `web-match-settings.png`
 |---|---|
 | Palette notes group lists one note, the mockup three ("Checklist before publishing", "Cheap talk...", "Flat hunt"). | Content: the demo library does not hold those notes yet. The rows, highlights, times and footer are the same. |
 | Palette sits over a dimmed home grid, not the mockup's essay with sidebar and margin. | Shell and demo content, owned by other screens. |
-| Text is heavier than the mockup in all three screens. | The embedded fonts have 500, 650 and 750 weights only; the mockup uses 400 for body text. A 400 cut needs fontTools, which is not installed here. Not a web limit; open. |
-| Palette: Cmd+Enter "open beside" and the `#` tag prefix show in the footer but do nothing. | Not built yet (split view and tag index missing). |
 | Slash menu: the mockup's "/" sits in a chip with the menu under it in a two-pane frame; the web build shows the menu under the caret in the live page. | The mockup frame is a static composition. The menu itself matches in size (311 x 440), rows (32 px), tiles (24 px), group labels, grey Markdown hints and footer. |
 | Slash menu: Toggle hint reads `> [!note]-`, the mockup `<details>`. | The file format writes a folding callout, so the hint says what lands in the file. |
 | Slash menu: the To-do tile shows a small glyph rendered from the font; the mockup draws a hollow square. | Tile glyph is text; a drawn square needs an icon. |
-| Block drag: the dragged block is not left as a 32 % ghost; Quiet's slot model opens a gap with the 2 px ink drop line and ring in it. The lifted card has the pop shadow but no tilt, and "nest under to-do" has no label. | Quiet's drag model is kept to keep merges small; GPUI has no element rotation here. Open. |
+| Block drag: the lifted card has no tilt (-0.6 deg in the mockup). | GPUI cannot rotate elements (only SVG paths). Source dimming (32 %), the 2 px drop line with ring and the "nest under ..." label match. |
+| Settings: provider list has extra rows (OpenCode Go opt-in, Vercel AI Gateway, OpenRouter, Google); ChatGPT subscription is hidden on web (desktop and Android only). | Owner requirement. The capability list is `Provider::caps()` in `app/src/delu_settings.rs`, to be swapped for `delu-ai` once it lands. |
+| Settings: after Test key the line reads "Key works (mock check: no network call was made)." and the privacy note says the key is held in memory for this session. | Honest wording: this build calls a mock and never writes keys to disk. |
+| Slash menu: the Toggle hint is `> [!note]-`, not `<details>`. | That is the syntax the Markdown crate writes. |
+| Palette: "open beside" is not in the footer. | No split view in v1; the brief does not spec it. The `#` tag prefix works. |
+| Palette folder sub-label, row text weight and fonts (Bricolage 400/500/650/750, Newsreader 400/600, Geist Mono 400/500) now match; remaining diffs are antialiasing and the demo notes ordering ("min ago" times vs "3 days ago"). | Demo library timestamps are load-time. |
 | Settings: window chrome (traffic lights, rounded frame) is absent. | The browser has no window controls. |
-| Settings: the key field holds a seeded sample key, so "Connected" shows on first load. | Keys live in an in-memory store only; real keys are never stored. Test key and Connect call the mock and say so. |
 
 Not wired: the saved Second reader choices (provider, model, cadence, kinds) are stored in preferences but do not yet drive the reader session.
