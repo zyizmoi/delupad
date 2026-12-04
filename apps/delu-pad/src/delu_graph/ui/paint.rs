@@ -236,9 +236,10 @@ pub(crate) fn paint_frame(f: &Frame, o: Point<Pixels>, window: &mut Window, cx: 
             size(px(2. * n.r), px(2. * n.r)),
         );
         let q = match n.style {
-            NodeStyle::Normal if f.dim_t > 0. && !f.dim_keep.contains(&n.ix) => {
-                fill(b, tok(Token::Ink3).blend(tok(Token::Rule2).opacity(f.dim_t)))
-            }
+            NodeStyle::Normal if f.dim_t > 0. && !f.dim_keep.contains(&n.ix) => fill(
+                b,
+                tok(Token::Ink3).blend(tok(Token::Rule2).opacity(f.dim_t)),
+            ),
             NodeStyle::Normal => fill(b, tok(Token::Ink3)),
             NodeStyle::Dim => fill(b, tok(Token::Rule2)),
             NodeStyle::OnPath => fill(b, tok(Token::Ink)),
