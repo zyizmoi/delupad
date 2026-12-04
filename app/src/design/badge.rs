@@ -39,15 +39,16 @@ impl RenderOnce for Badge {
     }
 }
 
-/// A key cap in a shortcut hint (`Kbd`: h-5, min-w-5, `rounded-sm`, `muted` under `muted-foreground`).
+/// A key cap in a shortcut hint, outlined as the mockups' `.kbd`: Geist Mono 500 at 10.5, padding 3 / 5, a 1 px
+/// `--rule-2` edge, radius 4, `--ink-3` on `--paper`.
 #[derive(IntoElement)]
 pub struct Kbd { key: SharedString }
 impl Kbd { pub fn new(key: impl Into<SharedString>) -> Self { Kbd { key: key.into() } } }
 impl RenderOnce for Kbd {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let g = geo();
-        div().flex_none().h(px(20.)).min_w(px(20.)).px(px(4.)).rounded(px(g.menu_row_r)).bg(color::muted()).flex().items_center().justify_center()
-            .text_size(px(g.text_xs)).text_color(color::muted_foreground()).child(self.key)
+        div().flex_none().px(px(5.)).py(px(3.)).rounded(px(super::radius::XS)).border_1().border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2)).bg(color::background())
+            .flex().items_center().justify_center().font_family(crate::theme::MONO_FONT).font_weight(FontWeight::MEDIUM).text_size(px(10.5)).line_height(px(10.5))
+            .text_color(color::muted_foreground()).whitespace_nowrap().child(self.key)
     }
 }
 

@@ -37,9 +37,8 @@ impl RenderOnce for Checkbox {
     }
 }
 
-/// A switch, 32×18.4 (a 1.2pt clear border round a 16pt thumb, in whole device pixels) with shadow-xs: `primary` on, `input`
-/// off (`input/80` in the dark); the thumb `background`, in the dark `foreground` off and
-/// `primary-foreground` on.
+/// A switch, 30×18 with a 14pt thumb 2pt in from each edge (mockup `.sw`), no shadow: `--ink` on, `--rule-3` off;
+/// the thumb `--raised` off and `--paper` on.
 #[derive(IntoElement)]
 pub struct Switch { base: Div, on: bool, disabled: bool, key: Option<ElementId> }
 impl Styled for Switch { fn style(&mut self) -> &mut StyleRefinement { self.base.style() } }
@@ -51,8 +50,8 @@ impl Switch {
     pub fn keyed(mut self, key: impl Into<ElementId>) -> Self { self.key = Some(key.into()); self }
 }
 
-/// How long a keyed switch takes to slide (Radix's thumb `transition-transform`, about 150ms).
-const SLIDE: std::time::Duration = std::time::Duration::from_millis(150);
+/// How long a keyed switch takes to slide (`--dur-short`, 160 ms).
+const SLIDE: std::time::Duration = super::motion::SHORT;
 
 fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
     let (a, b): (Rgba, Rgba) = (a.into(), b.into());
@@ -60,8 +59,8 @@ fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
 }
 impl RenderOnce for Switch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (g, dark, on) = (geo(), crate::theme::dark(), self.on);
-        let thumb_of = |on: bool| if !dark { color::popover() } else if on { color::primary_foreground() } else { color::foreground() };
+        let (g, on) = (geo(), self.on);
+        let thumb_of = |on: bool| if on { color::primary_foreground() } else { color::popover() };
         let track_of = |on: bool| if on { color::primary() } else { color::switch_off() };
         // 0 off, 1 on; a keyed switch that just flipped is part way there
         let t = match self.key {
@@ -72,18 +71,18 @@ impl RenderOnce for Switch {
                 let at = if was != on { let now = web_time::Instant::now(); st.update(cx, |s, _| *s = (on, Some(now))); Some(now) } else { at };
                 let k = at.map_or(1., |at| (at.elapsed().as_secs_f32() / SLIDE.as_secs_f32()).min(1.));
                 if k < 1. { window.request_animation_frame(); }
-                // ease-out, as Radix's default easing reads
-                let e = 1. - (1. - k) * (1. - k);
+                // `--ease-out`, the notes' named curve
+                let e = super::motion::ease_out(k);
                 if on { e } else { 1. - e }
             }
             None => if on { 1. } else { 0. },
         };
-        let travel = g.switch_w - 2. - g.thumb;
+        let travel = g.switch_w - 4. - g.thumb;
         let h = track_h(g.switch_h, g.thumb, window.scale_factor());
         let mut d = self.base;
         let caller = std::mem::take(d.style());
-        let mut d = d.flex_none().w(px(g.switch_w)).h(px(h)).px(px(1.)).rounded_full().flex().items_center()
-            .bg(mix(track_of(false), track_of(true), t)).shadow(shadow::xs()).when(self.disabled, |d| d.opacity(0.5))
+        let mut d = d.flex_none().w(px(g.switch_w)).h(px(h)).px(px(2.)).rounded_full().flex().items_center()
+            .bg(mix(track_of(false), track_of(true), t)).when(self.disabled, |d| d.opacity(0.5))
             .child(div().ml(px(travel * t)).size(px(g.thumb)).rounded_full().bg(mix(thumb_of(false), thumb_of(true), t)));
         d.style().refine(&caller);
         d
@@ -252,7 +251,7 @@ impl RenderOnce for Slider {
                 });
         }
         let t = SLIDER_THUMB;
-        let halo = BoxShadow { color: color::focus_ring(), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(4.), inset: false };
+        let halo = BoxShadow { color: super::alpha(color::ring(), 0.5), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(4.), inset: false };
         let mut thumb_sh = shadow::sm();
         let mut hover_sh = vec![halo];
         hover_sh.append(&mut thumb_sh.clone());

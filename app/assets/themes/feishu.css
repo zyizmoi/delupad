@@ -88,26 +88,26 @@
   --token-block-placeholder: #1c171247;
   --token-text-disabled: #9c9890;
   --token-text-code: #443f39;
-  --token-primary-500: #ede94e;
-  --token-primary-fill-1: #f9f7d9;
+  --token-primary-500: #1c1712;
+  --token-primary-fill-1: #f1eee7;
   --token-bg-overlay: #f1eee7;
   --token-line-divider: #dedad2;
   --token-line-border: #dedad2;
   --token-fill-hover: #e7e3dab3;
   --token-fill-hover-strong: #e7e3da;
   --token-fill-pressed: #dedad2;
-  --token-fill-turninto-active: #f6f2a8;
+  --token-fill-turninto-active: #e7e3da;
   --token-block-hover: #1456f01a;
   --token-block-selected: #1456f02e;
   --token-handle-active: #e7e3da;
   --token-size-cell: #f1eee7;
   --token-size-cell-border: #f1eee7;
-  --token-size-cell-active: #efe960;
-  --token-size-cell-disabled: #f6f2a8;
+  --token-size-cell-active: #c2bdb4;
+  --token-size-cell-disabled: #e7e3da;
   --token-swatch-border: #1f232914;
   --token-block-bg-area: #646a730d;
   --token-shadow: #1f23291a;
-  --token-code-hover-ring: #f3ec76;
+  --token-code-hover-ring: #dedad2;
   --token-pinned: #c9c510;
   --token-table-bar-hover: #dedad2;
   --token-table-bar-selected: #c5d3fb;
@@ -121,7 +121,7 @@
   --token-button-border: #c2bdb4;
   --token-code-gutter-line: #dedad2;
   --token-caption: #66615a;
-  --token-menu-highlight: #ede94e;
+  --token-menu-highlight: #1c1712;
   --token-popover-bg: #fdfcf8;
 }
 
@@ -136,7 +136,7 @@
 }
 
 ::selection {
-  background-color: #f3ec76;
+  background-color: #d8d0c1;
 }
 
 p {
@@ -311,7 +311,7 @@ ol li::marker {
 }
 
 .task:checked {
-  color: #ede94e;
+  color: #1c1712;
 }
 
 .task-done {
