@@ -140,7 +140,7 @@ pub fn client_for(
     secrets: SharedSecrets,
     user_agent: &str,
 ) -> Result<BoxedClient, ConfigError> {
-    config.validate(cfg!(target_family = "wasm"))?;
+    validate(config, cfg!(target_family = "wasm"))?;
     Ok(Box::new(Configured {
         config: config.clone(),
         creds: Creds::Store(secrets),
@@ -160,7 +160,7 @@ pub fn client_for_dev_proxy(
     secrets: SharedSecrets,
     user_agent: &str,
 ) -> Result<BoxedClient, ConfigError> {
-    config.validate(false)?;
+    validate(config, false)?;
     Ok(Box::new(Configured {
         config: config.clone(),
         creds: Creds::Store(secrets),
@@ -179,12 +179,27 @@ pub fn client_with_bearer(
     source: SharedBearer,
     user_agent: &str,
 ) -> Result<BoxedClient, ConfigError> {
-    config.validate(cfg!(target_family = "wasm"))?;
+    validate(config, cfg!(target_family = "wasm"))?;
     Ok(Box::new(Configured {
         config: config.clone(),
         creds: Creds::Bearer(source),
         user_agent: user_agent.to_owned(),
     }))
+}
+
+/// The settings checks of delu-ai plus the endpoint rules (https, or plain http only on this
+/// machine or the local network).
+fn validate(config: &ProviderConfig, web: bool) -> Result<(), ConfigError> {
+    config.validate(web)?;
+    let url = match (&config.provider, &config.base_url) {
+        (_, Some(over)) => Some(over.as_str()),
+        (ProviderKind::OpenAiCompatible { base_url }, None) => Some(base_url.as_str()),
+        _ => None,
+    };
+    match url.map(crate::endpoint::check_endpoint) {
+        Some(Err(_)) => Err(ConfigError::BadEndpoint),
+        _ => Ok(()),
+    }
 }
 
 #[derive(Clone)]
@@ -391,9 +406,17 @@ mod tests {
         let mut bad = ProviderConfig::new(ProviderKind::Ollama, "llama3");
         bad.base_url = Some("ftp://x".into());
         assert_eq!(
-            client_for(&bad, secrets, "ua/1").err(),
+            client_for(&bad, secrets.clone(), "ua/1").err(),
             Some(ConfigError::BadEndpoint)
         );
+        // Plain http is for this machine and the local network only.
+        bad.base_url = Some("http://my-server.example/v1".into());
+        assert_eq!(
+            client_for(&bad, secrets.clone(), "ua/1").err(),
+            Some(ConfigError::BadEndpoint)
+        );
+        bad.base_url = Some("http://192.168.1.9:11434/v1".into());
+        assert!(client_for(&bad, secrets, "ua/1").is_ok());
     }
 
     #[test]

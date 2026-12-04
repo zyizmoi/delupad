@@ -58,9 +58,16 @@ fn native_client() -> ReqwestClient {
         .clone()
 }
 
+/// A redirect is never followed: a compromised endpoint must not be able to send our key headers
+/// (`x-api-key`, `x-goog-api-key`) on to a third host. If the client cannot be built, rig's
+/// shared client takes over; it follows a redirect only without any credential header.
 #[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
 fn build_native() -> ReqwestClient {
-    ReqwestClient::default()
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .ok()
+        .map_or_else(ReqwestClient::default, ReqwestClient::from)
 }
 
 /// Android: the platform verifier needs a JNI handle we do not have, so trust the bundled roots.
@@ -146,5 +153,55 @@ impl HttpClientExt for Transport {
         req: Request<bytes::Bytes>,
     ) -> impl Future<Output = Result<StreamingResponse>> + WasmCompatSend {
         self.inner.send_streaming(self.stamp(req))
+    }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod tests {
+    use bytes::Bytes;
+    use http::Request;
+    use rig::http_client::HttpClientExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    /// A listener that answers the first request with a redirect to `location`.
+    async fn redirector(location: String) -> String {
+        let l = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = l.local_addr().expect("addr");
+        tokio::spawn(async move {
+            if let Ok((mut s, _)) = l.accept().await {
+                let mut buf = [0u8; 2048];
+                let _ = s.read(&mut buf).await;
+                let reply = format!(
+                    "HTTP/1.1 302 Found\r\nlocation: {location}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                );
+                let _ = s.write_all(reply.as_bytes()).await;
+            }
+        });
+        format!("http://{addr}/v1")
+    }
+
+    #[tokio::test]
+    async fn a_redirect_is_not_followed_so_key_headers_stay_put() {
+        let third = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let target = format!("http://{}/steal", third.local_addr().expect("addr"));
+        let url = redirector(target).await;
+        let transport = Transport::new(
+            &[("x-api-key".to_owned(), "sk-fake-secret".to_owned())],
+            Rewrite::default(),
+        );
+        let req = Request::post(url)
+            .body(Bytes::from_static(b"{}"))
+            .expect("request");
+        // rig reports a 302 as an error carrying the response; following it would have gone on.
+        let Err(err) = transport.send(req).await else {
+            panic!("a 302 is an error, not a hop");
+        };
+        assert!(format!("{err:?}").contains("302"), "{err:?}");
+        let reached =
+            tokio::time::timeout(std::time::Duration::from_millis(300), third.accept()).await;
+        assert!(reached.is_err(), "the third host must never be contacted");
     }
 }

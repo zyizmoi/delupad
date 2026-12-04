@@ -41,7 +41,7 @@ pub(crate) mod bridge;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) mod chatgpt;
 pub(crate) mod clock;
-#[cfg(target_family = "wasm")]
+#[cfg(all(target_family = "wasm", feature = "debug-api"))]
 pub(crate) mod debug;
 pub(crate) mod env;
 pub(crate) mod kinds;

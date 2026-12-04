@@ -92,6 +92,7 @@ mod native_header;
 #[path = "native_header_fallback.rs"]
 mod native_header;
 mod nav_history;
+mod nav_ui;
 mod on_top;
 mod page_keys;
 mod printing;

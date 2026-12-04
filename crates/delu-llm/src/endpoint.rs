@@ -1,0 +1,441 @@
+//! Which endpoints a provider may be pointed at.
+//!
+//! A key and the user's words travel to the endpoint, so it must be `https`. Plain `http` is
+//! allowed only where the traffic stays on the machine or the home network: loopback
+//! (`127.0.0.0/8`, `::1`, `localhost`), private LAN addresses (`10/8`, `172.16/12`, `192.168/16`,
+//! `fc00::/7`) and `*.local` names. That keeps Ollama and LM Studio working. The address is parsed
+//! here, not matched by prefix: `http://127.0.0.1@evil.example` and `http://127.0.0.1.evil.example`
+//! are public hosts, and are refused.
+
+use std::fmt;
+use std::net::{Ipv4Addr, Ipv6Addr};
+
+/// How far an accepted endpoint is trusted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum EndpointTrust {
+    /// `https`: encrypted in transit.
+    Secure,
+    /// Plain `http` to this machine or the local network. Settings shows a warning next to it.
+    LocalPlain,
+}
+
+/// Why an endpoint was refused. `Display` is the sentence settings shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum EndpointError {
+    /// Nothing was typed.
+    Empty,
+    /// Not a `http://` or `https://` address, or it has stray spaces or control characters.
+    NotHttp,
+    /// The host is missing or malformed.
+    BadHost,
+    /// The port is not a number from 0 to 65535.
+    BadPort,
+    /// A name or password is written in the address. Keys go in the key field.
+    Userinfo,
+    /// Plain `http` to a host that is not this machine or the local network.
+    PlainHttpPublic(String),
+}
+
+impl fmt::Display for EndpointError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty => f.write_str("Enter the address of the server."),
+            Self::NotHttp => f.write_str("The address must start with https:// (or http:// for a server on this computer or your network), with no spaces."),
+            Self::BadHost => f.write_str("The address has no valid host name."),
+            Self::BadPort => f.write_str("The port in the address is not valid."),
+            Self::Userinfo => f.write_str("Do not put a name or password in the address; add the key in its own field."),
+            Self::PlainHttpPublic(host) => write!(
+                f,
+                "{host} is not on this computer or your network, so the address must use https:// (plain http would send your key and notes in the clear)."
+            ),
+        }
+    }
+}
+
+impl std::error::Error for EndpointError {}
+
+/// Checks an endpoint address (surrounding spaces are ignored).
+///
+/// # Errors
+/// [`EndpointError`] says which rule the address breaks.
+///
+/// ```
+/// use delu_llm::{EndpointTrust, check_endpoint};
+/// assert_eq!(check_endpoint("https://api.example.com/v1"), Ok(EndpointTrust::Secure));
+/// assert_eq!(check_endpoint("http://localhost:11434/v1"), Ok(EndpointTrust::LocalPlain));
+/// assert!(check_endpoint("http://api.example.com/v1").is_err());
+/// ```
+pub fn check_endpoint(url: &str) -> Result<EndpointTrust, EndpointError> {
+    let url = url.trim();
+    if url.is_empty() {
+        return Err(EndpointError::Empty);
+    }
+    // Whitespace, control characters and backslashes are stripped or rewritten by URL parsers
+    // elsewhere (a tab inside the host, `\` as `/`), so they are never accepted.
+    if url
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+    {
+        return Err(EndpointError::NotHttp);
+    }
+    let (secure, rest) = split_scheme(url).ok_or(EndpointError::NotHttp)?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') {
+        return Err(EndpointError::Userinfo);
+    }
+    let (host, port, bracketed) = split_host_port(authority)?;
+    if let Some(p) = port
+        && (p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) || p.parse::<u16>().is_err())
+    {
+        return Err(EndpointError::BadPort);
+    }
+    let host = Host::parse(host, bracketed)?;
+    if secure {
+        Ok(EndpointTrust::Secure)
+    } else if host.is_local() {
+        Ok(EndpointTrust::LocalPlain)
+    } else {
+        Err(EndpointError::PlainHttpPublic(host.shown()))
+    }
+}
+
+/// `(is_https, after "://")`, scheme matched case-insensitively.
+fn split_scheme(url: &str) -> Option<(bool, &str)> {
+    let (scheme, rest) = url.split_once("://")?;
+    if scheme.eq_ignore_ascii_case("https") {
+        Some((true, rest))
+    } else if scheme.eq_ignore_ascii_case("http") {
+        Some((false, rest))
+    } else {
+        None
+    }
+}
+
+/// Splits `host[:port]`, with `[v6]` literals in brackets; the flag says whether there were any.
+fn split_host_port(authority: &str) -> Result<(&str, Option<&str>, bool), EndpointError> {
+    if let Some(rest) = authority.strip_prefix('[') {
+        let (inner, after) = rest.split_once(']').ok_or(EndpointError::BadHost)?;
+        return match after {
+            "" => Ok((inner, None, true)),
+            _ => after
+                .strip_prefix(':')
+                .map(|p| (inner, Some(p), true))
+                .ok_or(EndpointError::BadHost),
+        };
+    }
+    match authority.rsplit_once(':') {
+        // An IPv6 address without brackets is ambiguous with a port: never accepted.
+        Some((h, _)) if h.contains(':') => Err(EndpointError::BadHost),
+        Some((h, p)) => Ok((h, Some(p), false)),
+        None => Ok((authority, None, false)),
+    }
+}
+
+enum Host<'a> {
+    V4(Ipv4Addr),
+    V6(Ipv6Addr),
+    Name(&'a str),
+}
+
+impl<'a> Host<'a> {
+    fn parse(host: &'a str, bracketed: bool) -> Result<Self, EndpointError> {
+        if host.is_empty() {
+            return Err(EndpointError::BadHost);
+        }
+        if bracketed {
+            // Brackets hold an IPv6 address and nothing else.
+            return host
+                .parse::<Ipv6Addr>()
+                .map(Self::V6)
+                .map_err(|_| EndpointError::BadHost);
+        }
+        if let Ok(v4) = host.parse::<Ipv4Addr>() {
+            return Ok(Self::V4(v4));
+        }
+        let name = host.strip_suffix('.').unwrap_or(host);
+        let valid = !name.is_empty()
+            && name.len() <= 253
+            && name.split('.').all(|label| {
+                !label.is_empty()
+                    && label.len() <= 63
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+                    && label
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            });
+        if valid {
+            Ok(Self::Name(name))
+        } else {
+            Err(EndpointError::BadHost)
+        }
+    }
+
+    fn is_local(&self) -> bool {
+        match self {
+            Self::V4(a) => a.is_loopback() || a.is_private(),
+            Self::V6(a) => {
+                let first = a.segments()[0];
+                // ::1, fc00::/7, and an IPv4 address written inside an IPv6 one.
+                a.is_loopback()
+                    || first & 0xfe00 == 0xfc00
+                    || a.to_ipv4_mapped()
+                        .is_some_and(|v4| v4.is_loopback() || v4.is_private())
+            }
+            Self::Name(n) => {
+                let n = n.to_ascii_lowercase();
+                // A name that merely starts like an address (`127.0.0.1.evil.example`) is a DNS
+                // name and lands here too; it is local only by its last label.
+                n == "localhost"
+                    || n.rsplit_once('.')
+                        .is_some_and(|(_, tld)| tld == "localhost" || tld == "local")
+            }
+        }
+    }
+
+    fn shown(&self) -> String {
+        match self {
+            Self::V4(a) => a.to_string(),
+            Self::V6(a) => format!("[{a}]"),
+            Self::Name(n) => (*n).to_owned(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ok(url: &str) -> EndpointTrust {
+        check_endpoint(url).unwrap_or_else(|e| panic!("{url}: {e}"))
+    }
+
+    fn err(url: &str) -> EndpointError {
+        check_endpoint(url).expect_err(url)
+    }
+
+    #[test]
+    fn https_is_secure_anywhere() {
+        for u in [
+            "https://api.openai.com/v1",
+            "HTTPS://API.EXAMPLE.COM",
+            "https://8.8.8.8/v1",
+            "https://[2001:db8::1]:8443/v1",
+            "https://my-server.example:8443/v1?x=1#f",
+            "  https://example.com/v1  ",
+            "https://localhost:1234/v1",
+        ] {
+            assert_eq!(ok(u), EndpointTrust::Secure, "{u}");
+        }
+    }
+
+    #[test]
+    fn plain_http_is_allowed_on_this_machine_and_the_lan() {
+        for u in [
+            "http://localhost:11434/v1",
+            "http://LOCALHOST/v1",
+            "http://localhost./v1",
+            "http://ollama.localhost:11434",
+            "http://127.0.0.1:1234/v1",
+            "http://127.255.255.254/v1",
+            "http://[::1]:8080/v1",
+            "http://10.0.0.5:8000",
+            "http://10.255.255.255",
+            "http://172.16.0.1",
+            "http://172.31.255.254",
+            "http://192.168.1.20:1234/v1",
+            "http://[fc00::1]/v1",
+            "http://[fd12:3456:789a::1]:11434/v1",
+            "http://studio.local:1234/v1",
+            "http://My-Mac.LOCAL/v1",
+            "http://studio.local./v1",
+            "http://[::ffff:127.0.0.1]/v1",
+            "http://[::ffff:192.168.0.2]/v1",
+            "HTTP://127.0.0.1",
+        ] {
+            assert_eq!(ok(u), EndpointTrust::LocalPlain, "{u}");
+        }
+    }
+
+    #[test]
+    fn plain_http_to_public_hosts_is_refused() {
+        for u in [
+            "http://api.example.com/v1",
+            "http://8.8.8.8/v1",
+            "http://172.15.0.1",
+            "http://172.32.0.1",
+            "http://11.0.0.1",
+            "http://192.169.0.1",
+            "http://169.254.169.254/latest",
+            "http://0.0.0.0:8080",
+            "http://[2001:db8::1]/v1",
+            "http://[fe80::1]/v1",
+            "http://[fbff::1]/v1",
+            "http://[fe00::1]/v1",
+            "http://[::ffff:8.8.8.8]/v1",
+            "http://[::]/v1",
+            "http://local/v1",
+            "http://locally.example.com",
+            "http://notlocalhost",
+            "http://localhost.example.com",
+            "http://example.local.com",
+        ] {
+            assert!(matches!(err(u), EndpointError::PlainHttpPublic(_)), "{u}");
+        }
+    }
+
+    #[test]
+    fn dns_names_that_look_like_ips_are_names() {
+        for u in [
+            "http://127.0.0.1.evil.example/v1",
+            "http://10.0.0.1.nip.io/v1",
+            "http://192.168.1.1.example.com",
+            "http://localhost.evil.example",
+            "http://127.1/v1",
+            "http://0x7f.0.0.1/v1",
+            "http://2130706433/v1",
+            "http://017700000001/v1",
+            "http://127.0.0.1./v1",
+        ] {
+            // Not valid dotted quads, so none counts as loopback: refused (the safe side).
+            assert!(matches!(err(u), EndpointError::PlainHttpPublic(_)), "{u}");
+        }
+        // Over https they are only names.
+        assert_eq!(
+            ok("https://127.0.0.1.evil.example/v1"),
+            EndpointTrust::Secure
+        );
+    }
+
+    #[test]
+    fn userinfo_is_refused_and_never_taken_for_the_host() {
+        for u in [
+            "http://127.0.0.1@evil.example/v1",
+            "http://localhost:80@evil.example/v1",
+            "http://user:fake@localhost/v1",
+            "https://user:fake@example.com/v1",
+            "https://@example.com",
+            "http://evil.example#@127.0.0.1",
+        ] {
+            let e = check_endpoint(u);
+            assert!(
+                matches!(
+                    e,
+                    Err(EndpointError::Userinfo | EndpointError::PlainHttpPublic(_))
+                ),
+                "{u}: {e:?}"
+            );
+        }
+        assert_eq!(
+            err("http://127.0.0.1@evil.example/v1"),
+            EndpointError::Userinfo
+        );
+        // An @ after the path is not userinfo.
+        assert_eq!(ok("http://127.0.0.1/v1/@x"), EndpointTrust::LocalPlain);
+        // And the host is what precedes the path, not what follows a fragment.
+        assert!(matches!(
+            err("http://evil.example#@127.0.0.1"),
+            EndpointError::PlainHttpPublic(_)
+        ));
+    }
+
+    #[test]
+    fn the_host_ends_at_the_path_query_or_fragment() {
+        assert!(matches!(
+            err("http://evil.example/127.0.0.1"),
+            EndpointError::PlainHttpPublic(_)
+        ));
+        assert!(matches!(
+            err("http://evil.example?h=localhost"),
+            EndpointError::PlainHttpPublic(_)
+        ));
+        assert!(matches!(
+            err("http://evil.example#localhost"),
+            EndpointError::PlainHttpPublic(_)
+        ));
+        assert_eq!(
+            ok("http://localhost?x=evil.example"),
+            EndpointTrust::LocalPlain
+        );
+    }
+
+    #[test]
+    fn not_http_at_all() {
+        for u in [
+            "ftp://localhost",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "localhost:11434/v1",
+            "//localhost/v1",
+            "http:/localhost",
+            "http//localhost",
+            "httpx://localhost",
+            "ws://localhost",
+            "http://local host/v1",
+            "http://local\thost/v1",
+            "http://localhost\n.evil.example",
+            "http:\\\\localhost",
+            "http://localhost\\@evil.example",
+            "http://loc\u{0}alhost",
+        ] {
+            assert_eq!(err(u), EndpointError::NotHttp, "{u}");
+        }
+        assert_eq!(err(""), EndpointError::Empty);
+        assert_eq!(err("   "), EndpointError::Empty);
+        // A bare IPv6 address is ambiguous with a port.
+        assert_eq!(err("http://::1/v1"), EndpointError::BadHost);
+        assert_eq!(err("http://::/v1"), EndpointError::BadHost);
+    }
+
+    #[test]
+    fn bad_hosts_and_ports() {
+        for u in [
+            "http://",
+            "http:///v1",
+            "http://:8080",
+            "https://",
+            "http://exa mple",
+            "http://a..b",
+            "http://-a.com",
+            "http://a_b%41.com",
+            "http://[::1",
+            "http://[::1]x",
+            "http://[zz]/v1",
+            "http://[::1%25eth0]/v1",
+            "http://[]",
+            "https://exa%6Dple.com",
+        ] {
+            assert!(
+                matches!(err(u), EndpointError::BadHost | EndpointError::NotHttp),
+                "{u}: {:?}",
+                err(u)
+            );
+        }
+        for u in [
+            "http://localhost:",
+            "http://localhost:99999",
+            "http://localhost:80a",
+            "http://localhost:-1",
+            "https://example.com:",
+            "http://[::1]:abc",
+            "http://[::1]:65536",
+        ] {
+            assert_eq!(err(u), EndpointError::BadPort, "{u}");
+        }
+        assert_eq!(ok("http://localhost:65535"), EndpointTrust::LocalPlain);
+        assert_eq!(ok("http://localhost:0"), EndpointTrust::LocalPlain);
+    }
+
+    #[test]
+    fn the_message_names_the_host_and_the_fix() {
+        let m = err("http://my-server.example/v1").to_string();
+        assert!(
+            m.contains("my-server.example") && m.contains("https://"),
+            "{m}"
+        );
+        let m = err("http://[2001:db8::1]/v1").to_string();
+        assert!(m.contains("[2001:db8::1]"), "{m}");
+    }
+}

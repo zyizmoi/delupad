@@ -327,3 +327,19 @@ mod links {
         assert_eq!(entries(dir.path()).len(), 4, "links are left in place");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn internal_files_are_owner_only_and_notes_keep_the_default_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |p: &Path| fs::metadata(p).expect("meta").permissions().mode() & 0o777;
+    let (dir, vault) = setup();
+    block_on(vault.write(&path(".delu/voice/notes/a.json"), b"{}")).expect("write");
+    block_on(vault.append(&path(".delu/log.jsonl"), b"x\n")).expect("append");
+    block_on(vault.write(&path("Essays/a.md"), b"note")).expect("write note");
+    assert_eq!(mode(&dir.path().join(".delu/voice/notes/a.json")), 0o600);
+    assert_eq!(mode(&dir.path().join(".delu/log.jsonl")), 0o600);
+    assert_eq!(mode(&dir.path().join(".delu/voice")), 0o700);
+    // The note follows the umask (0644 under the usual 022), not 0600.
+    assert_ne!(mode(&dir.path().join("Essays/a.md")), 0o600);
+}

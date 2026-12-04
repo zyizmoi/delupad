@@ -102,7 +102,13 @@ pub(crate) fn build(req: &Ours, auth: &Auth) -> Result<Built, LlmError> {
         ));
     }
     let http = Transport::new(&extra, planned.rewrite);
-    let base = auth.base_url.clone().filter(|b| !b.trim().is_empty());
+    let base = auth
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .map(str::to_owned);
+    check_endpoint(provider, base.as_deref())?;
     let model_id = req.model.model.clone();
 
     let model: DynModel<Completion> = match provider {
@@ -173,6 +179,20 @@ pub(crate) fn build(req: &Ours, auth: &Auth) -> Result<Built, LlmError> {
             breakpoints: planned.breakpoints,
         },
     })
+}
+
+/// Refuses an endpoint that is not https or a local plain-http server. The endpoint that will really
+/// be called is the override, else a custom provider's own URL; every other default is a fixed
+/// https address (or a local server's loopback address).
+fn check_endpoint(provider: &ProviderKind, base: Option<&str>) -> Result<(), LlmError> {
+    let url = base.or(match provider {
+        ProviderKind::OpenAiCompatible { base_url } => Some(base_url.as_str()),
+        _ => None,
+    });
+    match url.map(crate::endpoint::check_endpoint) {
+        Some(Err(e)) => Err(LlmError::Unsupported(e.to_string())),
+        _ => Ok(()),
+    }
 }
 
 struct Planned {
@@ -335,6 +355,65 @@ mod tests {
         );
         r.system_cache = Some(CacheTtl::OneHour);
         r
+    }
+
+    #[test]
+    fn plain_http_endpoints_are_refused_unless_local() {
+        let with = |provider: ProviderKind, url: &str| {
+            let auth = Auth {
+                base_url: Some(url.to_owned()),
+                ..Auth::api_key("k")
+            };
+            build(&req(provider), &auth)
+        };
+        for (p, url) in [
+            (ProviderKind::Anthropic, "http://api.example.com/v1"),
+            (ProviderKind::OpenAi, "http://127.0.0.1@evil.example/v1"),
+            (ProviderKind::OpenRouter, "http://10.0.0.1.nip.io"),
+            (ProviderKind::Ollama, "http://my-server.example:11434/v1"),
+            (ProviderKind::LmStudio, "ftp://localhost:1234"),
+            (
+                ProviderKind::OpenAiCompatible {
+                    base_url: "https://x.example/v1".into(),
+                },
+                "http://8.8.8.8/v1",
+            ),
+        ] {
+            assert!(
+                matches!(with(p, url), Err(LlmError::Unsupported(_))),
+                "{url}"
+            );
+        }
+        // A custom provider's own URL is checked when there is no override.
+        let custom = ProviderKind::OpenAiCompatible {
+            base_url: "http://api.example.com/v1".into(),
+        };
+        assert!(matches!(
+            build(&req(custom), &Auth::api_key("k")),
+            Err(LlmError::Unsupported(m)) if m.contains("https://")
+        ));
+        for (p, url) in [
+            (ProviderKind::Ollama, "http://localhost:11434/v1"),
+            (ProviderKind::LmStudio, " http://192.168.1.5:1234/v1 "),
+            (
+                ProviderKind::OpenAiCompatible {
+                    base_url: "https://x.example/v1".into(),
+                },
+                "http://[::1]:8080/v1",
+            ),
+            (
+                ProviderKind::OpenAiCompatible {
+                    base_url: "https://x.example/v1".into(),
+                },
+                "http://studio.local/v1",
+            ),
+            (ProviderKind::Anthropic, "https://proxy.example/v1"),
+        ] {
+            assert!(with(p, url).is_ok(), "{url}");
+        }
+        // The defaults stand, and a blank override is no override.
+        assert!(build(&req(ProviderKind::Ollama), &Auth::default()).is_ok());
+        assert!(with(ProviderKind::Anthropic, "  ").is_ok());
     }
 
     #[test]
