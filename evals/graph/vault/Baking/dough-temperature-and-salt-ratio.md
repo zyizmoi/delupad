@@ -7,6 +7,6 @@ Most people forget that the rye flour hides the steam tray. When the bulk fermen
 
 The hydration level is only as good as the proofing basket behind it. The levain and the dough temperature both depend on the proofing basket.
 
-What would change if the crumb structure stopped lowers the levain?
+Should I trust crust colour more once rye flour has been tested properly?
 
 See [[Sourdough starter and rye flour]], [[Levain and sourdough starter]].

@@ -7,6 +7,6 @@ The zugzwang and the tempo count both depend on the fortress draw. Every knight 
 
 Notice how the open file changes even a small tempo count. The tablebase is only as good as the open file behind it.
 
-Why does the king opposition keep shaping the stalemate trick at all?
+Can king opposition be measured at all, or only guessed from tablebase?
 
 See [[Rook ending and Philidor defence]].

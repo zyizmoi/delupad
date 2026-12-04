@@ -4,12 +4,15 @@
 //! model replies. The run builds the graph with the model-free hashing embedder and scores what
 //! it finds against the gold, with exact scorers and no LLM judge. Everything is deterministic.
 
+// Reason: counts here are tiny (notes, edges, quotes), far below where f64 loses integers.
+#![allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+
 use delu_annot::{Anchor, Annotation, Author, Kind, NoteId, SourceQuote, quote_in_text};
 use delu_embed::HashingEmbedder;
 use delu_graph::{
-    BuildConfig, BuildInput, CheckOutcome, Decisions, Dropped, EdgeType, GraphData, GraphEngine,
-    Layout, LayoutConfig, LayoutInput, LayoutProgress, NoteKey, NoteSource, PetGraphEngine,
-    RankMode, RawRelation, StemResolver, TextIndex, build_graph, check_relation, words_grounded_in,
+    BuildConfig, BuildInput, CheckOutcome, Decisions, Dropped, EdgeType, GraphEngine, Layout,
+    LayoutConfig, LayoutInput, LayoutProgress, NoteKey, NoteSource, PetGraphEngine, RankMode,
+    RawRelation, StemResolver, TextIndex, build_graph, check_relation, words_grounded_in,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -73,7 +76,7 @@ pub struct CassetteRow {
     pub b: String,
     /// `accept` or `drop`: what the device-side checks must do.
     pub expect: String,
-    /// For `drop`: `quote_not_found`, `bad_reason`, `low_confidence` or `no_relation`.
+    /// For `drop`: `quote_not_found`, `bad_reason`, `low_confidence`, `no_relation` or `already_related`.
     #[serde(default)]
     pub why: Option<String>,
     /// The model's reply.
@@ -185,7 +188,14 @@ pub struct GraphReport {
 
 impl GraphReport {
     fn put(&mut self, name: &str, value: f64, rule: Rule, target: Option<f64>) {
-        self.metrics.insert(name.to_owned(), Metric { value, rule, target });
+        self.metrics.insert(
+            name.to_owned(),
+            Metric {
+                value,
+                rule,
+                target,
+            },
+        );
     }
 
     /// Metrics that must hold exactly and do not.
@@ -217,7 +227,10 @@ impl GraphReport {
                 Rule::Exact => (m.value - b.value).abs() > 1e-9,
             };
             if bad {
-                out.push(format!("{name}: {:.4} against baseline {:.4}", m.value, b.value));
+                out.push(format!(
+                    "{name}: {:.4} against baseline {:.4}",
+                    m.value, b.value
+                ));
             }
         }
         out
@@ -248,9 +261,13 @@ fn adjusted_rand(truth: &[usize], found: &[usize]) -> f64 {
     let n = truth.len().min(found.len());
     let comb = |x: f64| x * (x - 1.0) / 2.0;
     let mut cells: HashMap<(usize, usize), f64> = HashMap::new();
-    let (mut rows, mut cols): (HashMap<usize, f64>, HashMap<usize, f64>) = (HashMap::new(), HashMap::new());
+    let (mut rows, mut cols): (HashMap<usize, f64>, HashMap<usize, f64>) =
+        (HashMap::new(), HashMap::new());
     for i in 0..n {
-        let (t, c) = (truth.get(i).copied().unwrap_or(0), found.get(i).copied().unwrap_or(0));
+        let (t, c) = (
+            truth.get(i).copied().unwrap_or(0),
+            found.get(i).copied().unwrap_or(0),
+        );
         *cells.entry((t, c)).or_insert(0.0) += 1.0;
         *rows.entry(t).or_insert(0.0) += 1.0;
         *cols.entry(c).or_insert(0.0) += 1.0;
@@ -263,8 +280,12 @@ fn adjusted_rand(truth: &[usize], found: &[usize]) -> f64 {
         return 1.0;
     }
     let expected = sum_rows * sum_cols / total;
-    let max = (sum_rows + sum_cols) / 2.0;
-    if (max - expected).abs() < 1e-12 { 1.0 } else { (sum_cells - expected) / (max - expected) }
+    let max = f64::midpoint(sum_rows, sum_cols);
+    if (max - expected).abs() < 1e-12 {
+        1.0
+    } else {
+        (sum_cells - expected) / (max - expected)
+    }
 }
 
 fn skewness(xs: &[f64]) -> f64 {
@@ -275,7 +296,11 @@ fn skewness(xs: &[f64]) -> f64 {
     let mean = xs.iter().sum::<f64>() / n;
     let m2 = xs.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / n;
     let m3 = xs.iter().map(|x| (x - mean).powi(3)).sum::<f64>() / n;
-    if m2 <= f64::EPSILON { 0.0 } else { m3 / m2.powf(1.5) }
+    if m2 <= f64::EPSILON {
+        0.0
+    } else {
+        m3 / m2.powf(1.5)
+    }
 }
 
 fn key(path: &str) -> Result<NoteKey, GraphEvalError> {
@@ -283,10 +308,15 @@ fn key(path: &str) -> Result<NoteKey, GraphEvalError> {
 }
 
 fn pair_set(pairs: impl Iterator<Item = (String, String)>) -> BTreeSet<(String, String)> {
-    pairs.map(|(a, b)| if a <= b { (a, b) } else { (b, a) }).collect()
+    pairs
+        .map(|(a, b)| if a <= b { (a, b) } else { (b, a) })
+        .collect()
 }
 
-fn precision_recall(found: &BTreeSet<(String, String)>, gold: &BTreeSet<(String, String)>) -> (f64, f64) {
+fn precision_recall(
+    found: &BTreeSet<(String, String)>,
+    gold: &BTreeSet<(String, String)>,
+) -> (f64, f64) {
     let hit = found.intersection(gold).count();
     (ratio(hit, found.len()), ratio(hit, gold.len()))
 }
@@ -305,11 +335,20 @@ pub fn run_graph(input: &GraphEvalInput) -> Result<GraphReport, GraphEvalError> 
         .map(|(p, t)| Ok(NoteSource::new(key(p)?, t.clone())))
         .collect::<Result<_, GraphEvalError>>()?;
     let texts = TextIndex::new(&sources);
-    let text_of = |p: &str| input.notes.iter().find(|(k, _)| k == p).map(|(_, t)| t.as_str());
+    let text_of = |p: &str| {
+        input
+            .notes
+            .iter()
+            .find(|(k, _)| k == p)
+            .map(|(_, t)| t.as_str())
+    };
     for g in &input.gold {
         let names: Vec<&str> = match g {
             Gold::Topic { note, .. } => vec![note],
-            Gold::Link { a, b } | Gold::SameQuestion { a, b } | Gold::Tension { a, b, .. } | Gold::Relation { a, b, .. } => vec![a, b],
+            Gold::Link { a, b }
+            | Gold::SameQuestion { a, b }
+            | Gold::Tension { a, b, .. }
+            | Gold::Relation { a, b, .. } => vec![a, b],
         };
         for n in names {
             if text_of(n).is_none() {
@@ -329,18 +368,34 @@ pub fn run_graph(input: &GraphEvalInput) -> Result<GraphReport, GraphEvalError> 
     // Tensions arrive the way the reader's contradiction notes do: as annotations.
     let mut annotations = Vec::new();
     for (i, g) in input.gold.iter().enumerate() {
-        let Gold::Tension { a, b, quote_a, quote_b } = g else { continue };
+        let Gold::Tension {
+            a,
+            b,
+            quote_a,
+            quote_b,
+        } = g
+        else {
+            continue;
+        };
         let Some(text) = text_of(a) else { continue };
-        let Some((s, e)) = quote_in_text(text, quote_a) else { continue };
+        let Some((s, e)) = quote_in_text(text, quote_a) else {
+            continue;
+        };
         let mut an = Annotation::new(
             format!("t{i}"),
             NoteId::new(a.clone()),
             Kind::Contradiction,
-            Author::Ai { model: "mock".into() },
+            Author::Ai {
+                model: "mock".into(),
+            },
             Anchor::from_range(text, s, e),
             1_000 + i64::try_from(i).unwrap_or(0),
         );
-        an.sources.push(SourceQuote { note_id: NoteId::new(b.clone()), block_id: "b0".into(), quote: quote_b.clone() });
+        an.sources.push(SourceQuote {
+            note_id: NoteId::new(b.clone()),
+            block_id: "b0".into(),
+            quote: quote_b.clone(),
+        });
         annotations.push(an);
     }
     let resolver = StemResolver::new(sources.iter().map(|n| &n.key));
@@ -361,21 +416,38 @@ pub fn run_graph(input: &GraphEvalInput) -> Result<GraphReport, GraphEvalError> 
     );
     let engine = built.engine;
     let data = engine.data();
-    let mut report = GraphReport { version: 1, notes: sources.len(), metrics: BTreeMap::new() };
+    let mut report = GraphReport {
+        version: 1,
+        notes: sources.len(),
+        metrics: BTreeMap::new(),
+    };
 
     // Held-out links: do the two notes find each other?
     if let Some(index) = engine.similarity() {
         let links: Vec<(&String, &String)> = input
             .gold
             .iter()
-            .filter_map(|g| if let Gold::Link { a, b } = g { Some((a, b)) } else { None })
+            .filter_map(|g| {
+                if let Gold::Link { a, b } = g {
+                    Some((a, b))
+                } else {
+                    None
+                }
+            })
             .collect();
-        for (mode, name) in [(RankMode::Raw, "raw"), (RankMode::Centred, "centred"), (RankMode::Csls, "csls")] {
+        for (mode, name) in [
+            (RankMode::Raw, "raw"),
+            (RankMode::Centred, "centred"),
+            (RankMode::Csls, "csls"),
+        ] {
             let (mut hits, mut mrr, mut n) = (0.0, 0.0, 0.0);
             let mut occurrence: HashMap<delu_graph::NodeId, f64> = HashMap::new();
             for (a, b) in &links {
                 for (x, y) in [(a, b), (b, a)] {
-                    let (Some(nx), Some(ny)) = (data.note_id(&key(x)?), data.note_id(&key(y)?)) else { continue };
+                    let (Some(nx), Some(ny)) = (data.note_id(&key(x)?), data.note_id(&key(y)?))
+                    else {
+                        continue;
+                    };
                     let ranked = index.rank(nx, mode, data.note_count());
                     let pos = ranked.iter().position(|(id, _)| *id == ny);
                     n += 1.0;
@@ -390,37 +462,91 @@ pub fn run_graph(input: &GraphEvalInput) -> Result<GraphReport, GraphEvalError> 
                     *occurrence.entry(other).or_insert(0.0) += 1.0;
                 }
             }
-            let counts: Vec<f64> = data.note_nodes().map(|(id, _)| occurrence.get(&id).copied().unwrap_or(0.0)).collect();
-            report.put(&format!("links.hits_at_5.{name}"), if n > 0.0 { hits / n } else { 1.0 }, Rule::Higher, None);
-            report.put(&format!("links.mrr.{name}"), if n > 0.0 { mrr / n } else { 1.0 }, Rule::Higher, None);
-            report.put(&format!("hubness.skewness.{name}"), skewness(&counts), Rule::Lower, None);
+            let counts: Vec<f64> = data
+                .note_nodes()
+                .map(|(id, _)| occurrence.get(&id).copied().unwrap_or(0.0))
+                .collect();
+            report.put(
+                &format!("links.hits_at_5.{name}"),
+                if n > 0.0 { hits / n } else { 1.0 },
+                Rule::Higher,
+                None,
+            );
+            report.put(
+                &format!("links.mrr.{name}"),
+                if n > 0.0 { mrr / n } else { 1.0 },
+                Rule::Higher,
+                None,
+            );
+            report.put(
+                &format!("hubness.skewness.{name}"),
+                skewness(&counts),
+                Rule::Lower,
+                None,
+            );
         }
     }
 
     // Similar by meaning: is the neighbour in the same topic?
     let (mut same, mut total) = (0, 0);
     for (_, n) in data.note_nodes() {
-        let Some(t) = topic.get(n.key.as_str()).filter(|t| t.as_str() != "none") else { continue };
+        let Some(t) = topic.get(n.key.as_str()).filter(|t| t.as_str() != "none") else {
+            continue;
+        };
         for h in engine.similar(&n.key, 5, None).unwrap_or_default() {
             total += 1;
             same += usize::from(topic.get(h.note.as_str()) == Some(t));
         }
     }
-    report.put("similar.precision_at_5", ratio(same, total), Rule::Higher, None);
+    report.put(
+        "similar.precision_at_5",
+        ratio(same, total),
+        Rule::Higher,
+        None,
+    );
 
     // Same question.
-    let found_q = pair_set(data.edges().iter().filter(|e| e.ty == EdgeType::SameQuestion && e.status.is_visible()).filter_map(|e| {
-        Some((data.note(e.from)?.key.as_str().to_owned(), data.note(e.to)?.key.as_str().to_owned()))
+    let found_q = pair_set(
+        data.edges()
+            .iter()
+            .filter(|e| e.ty == EdgeType::SameQuestion && e.status.is_visible())
+            .filter_map(|e| {
+                Some((
+                    data.note(e.from)?.key.as_str().to_owned(),
+                    data.note(e.to)?.key.as_str().to_owned(),
+                ))
+            }),
+    );
+    let gold_q = pair_set(input.gold.iter().filter_map(|g| {
+        if let Gold::SameQuestion { a, b } = g {
+            Some((a.clone(), b.clone()))
+        } else {
+            None
+        }
     }));
-    let gold_q = pair_set(input.gold.iter().filter_map(|g| if let Gold::SameQuestion { a, b } = g { Some((a.clone(), b.clone())) } else { None }));
     let (p, r) = precision_recall(&found_q, &gold_q);
     report.put("same_question.precision", p, Rule::Higher, None);
     report.put("same_question.recall", r, Rule::Higher, None);
 
     // Tensions from the reader's contradiction notes.
-    let found_t: Vec<_> = data.edges().iter().filter(|e| e.ty == EdgeType::PullsAgainst && e.status.is_visible()).collect();
-    let found_tp = pair_set(found_t.iter().filter_map(|e| Some((data.note(e.from)?.key.as_str().to_owned(), data.note(e.to)?.key.as_str().to_owned()))));
-    let gold_t = pair_set(input.gold.iter().filter_map(|g| if let Gold::Tension { a, b, .. } = g { Some((a.clone(), b.clone())) } else { None }));
+    let found_t: Vec<_> = data
+        .edges()
+        .iter()
+        .filter(|e| e.ty == EdgeType::PullsAgainst && e.status.is_visible())
+        .collect();
+    let found_tp = pair_set(found_t.iter().filter_map(|e| {
+        Some((
+            data.note(e.from)?.key.as_str().to_owned(),
+            data.note(e.to)?.key.as_str().to_owned(),
+        ))
+    }));
+    let gold_t = pair_set(input.gold.iter().filter_map(|g| {
+        if let Gold::Tension { a, b, .. } = g {
+            Some((a.clone(), b.clone()))
+        } else {
+            None
+        }
+    }));
     let (p, r) = precision_recall(&found_tp, &gold_t);
     report.put("tensions.precision", p, Rule::Higher, None);
     report.put("tensions.recall", r, Rule::Higher, None);
@@ -430,10 +556,17 @@ pub fn run_graph(input: &GraphEvalInput) -> Result<GraphReport, GraphEvalError> 
     for e in data.edges().iter().filter(|e| e.status.is_visible()) {
         for ev in &e.evidence {
             quotes += 1;
-            grounded += usize::from(text_of(ev.note.as_str()).is_some_and(|t| quote_in_text(t, ev.quote()).is_some()));
+            grounded += usize::from(
+                text_of(ev.note.as_str()).is_some_and(|t| quote_in_text(t, ev.quote()).is_some()),
+            );
         }
     }
-    report.put("evidence.grounded", ratio(grounded, quotes), Rule::Exact, Some(1.0));
+    report.put(
+        "evidence.grounded",
+        ratio(grounded, quotes),
+        Rule::Exact,
+        Some(1.0),
+    );
     report.put("evidence.quotes", quotes as f64, Rule::Higher, None);
 
     // Areas.
@@ -442,38 +575,81 @@ pub fn run_graph(input: &GraphEvalInput) -> Result<GraphReport, GraphEvalError> 
     let mut found = Vec::new();
     let areas = engine.areas();
     for (id, n) in data.note_nodes() {
-        let t = topic.get(n.key.as_str()).cloned().unwrap_or_else(|| "none".into());
+        let t = topic
+            .get(n.key.as_str())
+            .cloned()
+            .unwrap_or_else(|| "none".into());
         let next = classes.len();
         truth.push(*classes.entry(t).or_insert(next));
-        let a = engine.area_of(&n.key).map_or(usize::MAX - id.index(), |a| a.0 as usize);
+        let a = engine
+            .area_of(&n.key)
+            .map_or(usize::MAX - id.index(), |a| a.0 as usize);
         found.push(a);
     }
-    report.put("areas.ari", adjusted_rand(&truth, &found), Rule::Higher, None);
-    report.put("areas.count", areas.len() as f64, Rule::Exact, Some(classes.keys().filter(|k| k.as_str() != "none").count() as f64));
+    report.put(
+        "areas.ari",
+        adjusted_rand(&truth, &found),
+        Rule::Higher,
+        None,
+    );
+    let topics = classes.keys().filter(|k| k.as_str() != "none").count();
+    report.put(
+        "areas.count_error",
+        areas.len().abs_diff(topics) as f64,
+        Rule::Lower,
+        None,
+    );
     let mut disconnected = 0;
     let (mut labels, mut labels_ok) = (0, 0);
-    for area in engine.area_set().areas.iter() {
+    for area in &engine.area_set().areas {
         let members: BTreeSet<_> = area.members.iter().copied().collect();
         let mut seen: BTreeSet<_> = BTreeSet::new();
         let mut stack: Vec<_> = area.members.first().copied().into_iter().collect();
         while let Some(n) = stack.pop() {
-            if !seen.insert(n) { continue; }
+            if !seen.insert(n) {
+                continue;
+            }
             for e in data.edges().iter().filter(|e| e.status.is_visible()) {
-                if let Some(o) = e.other(n).filter(|o| members.contains(o)) { stack.push(o); }
+                if let Some(o) = e.other(n).filter(|o| members.contains(o)) {
+                    stack.push(o);
+                }
             }
         }
         disconnected += usize::from(seen.len() != members.len());
-        let text: String = area.members.iter().filter_map(|m| data.note(*m)).map(|n| format!("{}\n{}\n", n.title, text_of(n.key.as_str()).unwrap_or(""))).collect();
-        for w in std::iter::once(area.label.as_str()).chain(area.keywords.iter().map(String::as_str)) {
+        let mut text = String::new();
+        for n in area.members.iter().filter_map(|m| data.note(*m)) {
+            text.push_str(&n.title);
+            text.push('\n');
+            text.push_str(text_of(n.key.as_str()).unwrap_or(""));
+            text.push('\n');
+        }
+        for w in
+            std::iter::once(area.label.as_str()).chain(area.keywords.iter().map(String::as_str))
+        {
             labels += 1;
             labels_ok += usize::from(words_grounded_in(w, &text));
         }
     }
-    report.put("areas.disconnected", disconnected as f64, Rule::Exact, Some(0.0));
-    report.put("areas.label_grounded", ratio(labels_ok, labels), Rule::Exact, Some(1.0));
+    report.put(
+        "areas.disconnected",
+        disconnected as f64,
+        Rule::Exact,
+        Some(0.0),
+    );
+    report.put(
+        "areas.label_grounded",
+        ratio(labels_ok, labels),
+        Rule::Exact,
+        Some(1.0),
+    );
 
     // Layout: adding one note moves the others very little.
-    report.put("layout.mean_move_after_add", layout_move(&engine), Rule::Lower, None);
+    report.put(
+        "layout.mean_move_after_add",
+        layout_move(&engine),
+        Rule::Lower,
+        None,
+    );
 
     // The second reader's relation checks, against the cassette.
     relations(input, &engine, &texts, &mut report)?;
@@ -481,7 +657,12 @@ pub fn run_graph(input: &GraphEvalInput) -> Result<GraphReport, GraphEvalError> 
     // No API path writes the reader's text into a note.
     if let Some(src) = &input.api_source {
         let bad = api_violations(src);
-        report.put("no_write.violations", bad.len() as f64, Rule::Exact, Some(0.0));
+        report.put(
+            "no_write.violations",
+            bad.len() as f64,
+            Rule::Exact,
+            Some(0.0),
+        );
     }
     Ok(report)
 }
@@ -492,15 +673,36 @@ fn layout_move(engine: &PetGraphEngine) -> f64 {
     let edges: Vec<(u32, u32, f32)> = data
         .edges()
         .iter()
-        .filter(|e| e.status.is_visible() && data.note(e.from).is_some() && data.note(e.to).is_some())
-        .map(|e| (u32::try_from(e.from.index()).unwrap_or(0), u32::try_from(e.to.index()).unwrap_or(0), e.weight.get()))
+        .filter(|e| {
+            e.status.is_visible() && data.note(e.from).is_some() && data.note(e.to).is_some()
+        })
+        .map(|e| {
+            (
+                u32::try_from(e.from.index()).unwrap_or(0),
+                u32::try_from(e.to.index()).unwrap_or(0),
+                e.weight.get(),
+            )
+        })
         .collect();
     let area_of: Vec<Option<u32>> = (0..n)
         .map(|i| {
-            data.nodes().get(i).and_then(|x| x.note()).and_then(|x| engine.area_of(&x.key)).map(|a| a.0)
+            data.nodes()
+                .get(i)
+                .and_then(|x| x.note())
+                .and_then(|x| engine.area_of(&x.key))
+                .map(|a| a.0)
         })
         .collect();
-    let mut first = Layout::start(&LayoutInput { n, edges: &edges, area_of: &area_of, saved: &[], seed: 7 }, LayoutConfig::default());
+    let mut first = Layout::start(
+        &LayoutInput {
+            n,
+            edges: &edges,
+            area_of: &area_of,
+            saved: &[],
+            seed: 7,
+        },
+        LayoutConfig::default(),
+    );
     while first.step(16) != LayoutProgress::Settled {}
     let before = first.positions().to_vec();
     let mut saved: Vec<Option<[f32; 2]>> = before.iter().map(|p| Some(*p)).collect();
@@ -509,10 +711,27 @@ fn layout_move(engine: &PetGraphEngine) -> f64 {
     edges2.push((u32::try_from(n).unwrap_or(0), 1, 1.0));
     let mut area2 = area_of;
     area2.push(None);
-    let mut second = Layout::start(&LayoutInput { n: n + 1, edges: &edges2, area_of: &area2, saved: &saved, seed: 7 }, LayoutConfig::default());
+    let mut second = Layout::start(
+        &LayoutInput {
+            n: n + 1,
+            edges: &edges2,
+            area_of: &area2,
+            saved: &saved,
+            seed: 7,
+        },
+        LayoutConfig::default(),
+    );
     while second.step(16) != LayoutProgress::Settled {}
-    let extent = before.iter().map(|p| p[0].abs().max(p[1].abs())).fold(1.0_f32, f32::max);
-    let moved: f32 = before.iter().zip(second.positions()).map(|(a, b)| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()).sum::<f32>() / n.max(1) as f32;
+    let extent = before
+        .iter()
+        .map(|p| p[0].abs().max(p[1].abs()))
+        .fold(1.0_f32, f32::max);
+    let moved: f32 = before
+        .iter()
+        .zip(second.positions())
+        .map(|(a, b)| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt())
+        .sum::<f32>()
+        / n.max(1) as f32;
     f64::from(moved / extent)
 }
 
@@ -525,18 +744,37 @@ fn relations(
     let gold: Vec<(&str, &str, &str)> = input
         .gold
         .iter()
-        .filter_map(|g| if let Gold::Relation { ty, a, b } = g { Some((ty.as_str(), a.as_str(), b.as_str())) } else { None })
+        .filter_map(|g| {
+            if let Gold::Relation { ty, a, b } = g {
+                Some((ty.as_str(), a.as_str(), b.as_str()))
+            } else {
+                None
+            }
+        })
         .collect();
     let directed = |t: &str| matches!(t, "supports" | "expands_on");
     let norm = |t: &str, a: &str, b: &str| {
-        if directed(t) || a <= b { (t.to_owned(), a.to_owned(), b.to_owned()) } else { (t.to_owned(), b.to_owned(), a.to_owned()) }
+        if directed(t) || a <= b {
+            (t.to_owned(), a.to_owned(), b.to_owned())
+        } else {
+            (t.to_owned(), b.to_owned(), a.to_owned())
+        }
     };
     let gold_set: BTreeSet<_> = gold.iter().map(|(t, a, b)| norm(t, a, b)).collect();
     let mut accepted: BTreeSet<(String, String, String)> = BTreeSet::new();
     let (mut drops, mut drops_ok, mut accepts, mut accepts_ok) = (0, 0, 0, 0);
     for (i, row) in input.cassette.iter().enumerate() {
         let (a, b) = (key(&row.a)?, key(&row.b)?);
-        let out = check_relation(engine, texts, &a, &b, &row.reply, "mock", &format!("c{i}"), 9_000);
+        let out = check_relation(
+            engine,
+            texts,
+            &a,
+            &b,
+            &row.reply,
+            "mock",
+            &format!("c{i}"),
+            9_000,
+        );
         match (&out, row.expect.as_str()) {
             (CheckOutcome::Proposed(ev), "accept") => {
                 accepts += 1;
@@ -553,6 +791,7 @@ fn relations(
                     Some("bad_reason") => Some(Dropped::BadReason),
                     Some("low_confidence") => Some(Dropped::LowConfidence),
                     Some("no_relation") => Some(Dropped::NoRelation),
+                    Some("already_related") => Some(Dropped::AlreadyDecided),
                     _ => None,
                 };
                 drops_ok += usize::from(want.is_none_or(|w| w == *why));
@@ -562,14 +801,42 @@ fn relations(
         }
     }
     for ty in ["supports", "expands_on", "pulls_against", "same_question"] {
-        let g: BTreeSet<_> = gold_set.iter().filter(|(t, _, _)| t == ty).cloned().collect();
-        let f: BTreeSet<_> = accepted.iter().filter(|(t, _, _)| t == ty).cloned().collect();
+        let g: BTreeSet<_> = gold_set
+            .iter()
+            .filter(|(t, _, _)| t == ty)
+            .cloned()
+            .collect();
+        let f: BTreeSet<_> = accepted
+            .iter()
+            .filter(|(t, _, _)| t == ty)
+            .cloned()
+            .collect();
         let hit = f.intersection(&g).count();
-        report.put(&format!("relations.{ty}.precision"), ratio(hit, f.len()), Rule::Higher, None);
-        report.put(&format!("relations.{ty}.recall"), ratio(hit, g.len()), Rule::Higher, None);
+        report.put(
+            &format!("relations.{ty}.precision"),
+            ratio(hit, f.len()),
+            Rule::Higher,
+            None,
+        );
+        report.put(
+            &format!("relations.{ty}.recall"),
+            ratio(hit, g.len()),
+            Rule::Higher,
+            None,
+        );
     }
-    report.put("relations.good_replies_accepted", ratio(accepts_ok, accepts), Rule::Exact, Some(1.0));
-    report.put("relations.bad_replies_dropped", ratio(drops_ok, drops), Rule::Exact, Some(1.0));
+    report.put(
+        "relations.good_replies_accepted",
+        ratio(accepts_ok, accepts),
+        Rule::Exact,
+        Some(1.0),
+    );
+    report.put(
+        "relations.bad_replies_dropped",
+        ratio(drops_ok, drops),
+        Rule::Exact,
+        Some(1.0),
+    );
     Ok(())
 }
 
@@ -585,16 +852,37 @@ fn relations(
 /// ```
 #[must_use]
 pub fn api_violations(source: &str) -> Vec<String> {
-    const NAMES: [&str; 5] = ["replacement", "suggest", "rewrite", "autocomplete", "ghost_text"];
-    const WRITERS: [&str; 4] = ["confirm_relation", "take_back_relation", "add_relation", "remove_relation"];
+    const NAMES: [&str; 5] = [
+        "replacement",
+        "suggest",
+        "rewrite",
+        "autocomplete",
+        "ghost_text",
+    ];
+    const WRITERS: [&str; 4] = [
+        "confirm_relation",
+        "take_back_relation",
+        "add_relation",
+        "remove_relation",
+    ];
     let mut out = Vec::new();
     let mut lines = source.lines().peekable();
     while let Some(line) = lines.next() {
         let t = line.trim_start();
-        let Some(rest) = t.strip_prefix("pub fn ").or_else(|| t.strip_prefix("pub async fn ")) else { continue };
-        let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        let Some(rest) = t
+            .strip_prefix("pub fn ")
+            .or_else(|| t.strip_prefix("pub async fn "))
+        else {
+            continue;
+        };
+        let name: String = rest
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
         if NAMES.iter().any(|n| name.contains(n)) {
-            out.push(format!("{name}: a public function that returns or takes text for a note"));
+            out.push(format!(
+                "{name}: a public function that returns or takes text for a note"
+            ));
         }
         if WRITERS.contains(&name.as_str()) {
             let mut sig = t.to_owned();

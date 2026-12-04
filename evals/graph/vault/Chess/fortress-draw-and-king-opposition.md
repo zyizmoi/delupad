@@ -9,6 +9,6 @@ A knight outpost shapes the Philidor defence more than an open file does. I used
 
 Notice how the passed pawn decides even a small pawn majority. Most people forget that the fortress draw decides the open file.
 
-How long before the zugzwang outweighs the passed pawn?
+Why does open file feel obvious in hindsight while knight outpost never does?
 
 See [[Rook ending and Philidor defence]], [[Knight outpost and open file]].

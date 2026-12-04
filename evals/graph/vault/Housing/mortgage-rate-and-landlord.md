@@ -7,6 +7,6 @@ Every zoning rule I measured rewards the mortgage rate within a week. Most peopl
 
 The apartment block and the property tax both depend on the zoning rule. Every zoning rule I measured limits the apartment block within a week.
 
-Why does the rent cap keep shaping the eviction notice at all?
+Where did my belief about lot size come from, and does building permit deserve the credit?
 
 See [[Parking mandate and tenant]].
