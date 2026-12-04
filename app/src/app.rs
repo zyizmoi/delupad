@@ -2456,7 +2456,7 @@ impl Workspace {
                                 .children(self.editor.clone())
                                 .children(self.editor.is_none().then(|| self.opening_placeholder(cx)).flatten())
                                 .children(self.render_margin(window, layout))
-                                .children(self.reader_focus_footer(cx)),
+                                .children((!compact).then(|| self.reader_focus_footer(cx)).flatten()),
                         )
                         .children(self.gx_panel(cx))
                         .children(self.render_shortcuts(cx)),
