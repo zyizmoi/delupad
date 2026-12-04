@@ -8,7 +8,7 @@ Sources, in the order to trust them for detail:
 
 1. Code: `apps/delu-pad/src/delu_theme.rs`, `apps/delu-pad/src/design/`, `apps/delu-pad/src/theme.rs`, `apps/delu-pad/src/delu_shell.rs`, `apps/delu-pad/src/delu_reader/`, `apps/delu-pad/src/delu_mobile/`. Per [apps/delu-pad/CLAUDE.md](apps/delu-pad/CLAUDE.md), the code wins when sources disagree.
 2. [design/design-notes.md](design/design-notes.md): rationale and token tables. §11 is responsive and touch, §12 is the graph.
-3. Mockups: [design/mockup.html](design/mockup.html), [design/mockup-mobile.html](design/mockup-mobile.html), [design/mockup-ideas.html](design/mockup-ideas.html), [design/mockup-motion.html](design/mockup-motion.html) (interactive motion prototype, with [design/motion.md](design/motion.md)), with PNGs in [design/](design/), [design/mobile/](design/mobile/) and [design/ideas/](design/ideas/).
+3. Mockups: [design/mockup.html](design/mockup.html), [design/mockup-mobile.html](design/mockup-mobile.html), [design/mockup-ideas.html](design/mockup-ideas.html), [design/mockup-motion.html](design/mockup-motion.html) (interactive motion prototype, with [design/motion.md](design/motion.md)), [design/mockup-voice.html](design/mockup-voice.html) (voice capture, §11b), with PNGs in [design/](design/), [design/mobile/](design/mobile/), [design/ideas/](design/ideas/) and [design/voice/](design/voice/).
 4. [docs/spec/BRIEF.md](docs/spec/BRIEF.md): product principles. [docs/spec/design-parity.md](docs/spec/design-parity.md): what the web build matches today.
 5. [docs/ui/DESIGN_SYSTEM.md](docs/ui/DESIGN_SYSTEM.md) and [COMPONENTS.md](docs/ui/COMPONENTS.md): the component library inherited from the Quiet fork. Its geometry is live. Its colour table is out of date (see [Known discrepancies](#14-known-discrepancies)).
 6. [design/logo/README.md](design/logo/README.md): the logo, its files and its usage rules.
@@ -537,7 +537,7 @@ Rules:
 - **Finite and triggered.** Every animation is one shot, started by a user action or an app event. No loops, spinners, shimmer or pulses. In GPUI a running animation requests frames, so when the last one ends the app must be asking for none: idle CPU is 0 %. The only periodic repaint is the caret blink, and it stops after a few idle seconds and when the window is inactive.
 - **Opacity plus one axis.** A surface fades and moves along the axis it came from: a card out of the margin, a sheet from the bottom edge, a menu from its button. An underline is drawn along its words.
 - **Bounce is for small things.** Panels, pages and text never overshoot. No layout animation of the text column: an opening note pushes neighbours at once, and the in-flow card appears at full height.
-- **Delu has character.** The pad in the sidebar peeks at a new note, hops on "Check me", nods at "Fair point", looks sheepish at "Dismiss", perks up at "Argue back" and naps in focus mode. Every moment answers something the writer did, is rate-limited, and is dropped while they type ([motion.md §5](design/motion.md)).
+- **Delu has character.** The pad in the sidebar peeks at a new note, hops on "Check me", nods at "Fair point", looks sheepish at "Dismiss", perks up at "Argue back" and naps in focus mode. Every moment answers something the writer did, is rate-limited, and is dropped while they type ([motion.md §5](design/motion.md)). In the voice surfaces it listens: perked up while you speak, one hop when you file (§11b).
 - Working state is a text change: "reading ¶6", "Reading notes for meaning · 140 of 412" (updated at most once a second). Timed things (the 8 s undo) are one scheduled callback, not a countdown that repaints.
 - **Reduced motion** (Settings › Motion › Gentle, or the OS setting): fades only, no travel, no springs, no Delu moments. Finger-following stays. The Graph appears settled.
 - Haptics: one light tick on block lift and swipe commit where the platform offers it. Never required.
@@ -684,6 +684,120 @@ At most 80 labels a frame. If drawn edges would exceed 4 × the drawn notes, or 
 
 ---
 
+## 11b. Voice capture
+
+Source: [docs/spec/specs/voice-capture.md](docs/spec/specs/voice-capture.md) (§16 lists the screens V1 to V14 and the moments M1 to M9), the mockup [design/mockup-voice.html](design/mockup-voice.html) with its "Try it" figure, frames in [design/voice/](design/voice/), motion in [design/motion.md](design/motion.md) (§4 "Voice capture", §5 "Delu while you speak"). This is designed and mocked up; it is not built yet. The mockup and its frames are made by [design/mockup-voice.build.mjs](design/mockup-voice.build.mjs): `node design/mockup-voice.build.mjs --shots`.
+
+You press Speak, say a thought, and Delu asks where it should go. Nothing is filed without your tap, and what lands in the note is what you said.
+
+<a href="design/voice/desktop-card-sure.png"><img src="design/voice/desktop-card-sure.png" width="560" alt="Desktop: the filing card under the mic, over the margin column"></a>
+
+**No new colour, no new face.** The `--vn-*` names are aliases of existing tokens. What you said is yours from the first word, so it is set in the prose serif everywhere: the live words, the card's preview, the proposed block in the note. Everything Delu says about it is sans. Engine and privacy lines are mono, lower case: "on this mac", "→ openai".
+
+**The mic is an ordinary button.** It sits beside "Check me" in the top bar, in the phone dock and in the phone library header, and as the palette row "Speak a note". It is never pear: "Check me" keeps the only pear button. Open, it is filled with `--ink` and shows the time, like a switch that is on. It is never red and it never pulses.
+
+| State | Look |
+|---|---|
+| Rest, hover, pressed | An ordinary button: "Speak" with the mic icon in the top bar, the icon alone on touch. 1 px down when pressed |
+| Listening | `--ink` fill, a stop square and the time in mono. The square alone in the phone dock and the library header |
+| Holding, locked | `--ink` fill, the mic (holding) or a lock (locked), and the time |
+| Blocked (permission denied) | The mic with a stroke through it, on `--paper-3`. Pressing it says why and how to allow it |
+| Unavailable (no microphone or engine) | The disabled button |
+
+**Where the surface sits.** It never covers the line being written.
+
+| Size | Listening | The card |
+|---|---|---|
+| Desktop | A 404 px popover hanging from the mic, over the margin column | The same popover |
+| Tablet | The same popover | Docked at the bottom, 620 wide |
+| Phone | A bottom sheet with a large Stop | The same sheet |
+
+**Listening.** Header, level and controls stay put; only your words scroll, newest at the bottom. Words the engine has not settled are `--ink-3`. The level is a row of 3 px pencil strokes that turn from `--rule-2` to ink with the voice; in a quiet room it is flat and still. Hold to talk on the phone keeps the words at the top of the screen, clear of the hand: slide up to lock, slide to cancel.
+
+<a href="design/voice/phone-listening.png"><img src="design/voice/phone-listening.png" width="220" alt="Phone: the listening sheet"></a> <a href="design/voice/phone-hold-lock.png"><img src="design/voice/phone-hold-lock.png" width="220" alt="Phone: hold to talk, sliding up to lock"></a>
+
+**The card asks one question: "Where should this go?"** It shows how sure Delu is by what it offers, never by a number.
+
+| Level | The card shows | Primary button |
+|---|---|---|
+| Sure | One note, the reason in its own words ("matches *…*"), and the spot | Put it here |
+| Likely | Up to three notes as rows, the first chosen. Rows, not chips: three titles do not fit side by side at 390 | Put it here |
+| Unsure | "Not sure where this goes." New note and Inbox first, then "or maybe" rows | None chosen for you |
+| New topic | The title block below, and a folder | Create note |
+| Two or three things | The voice note split into parts, each with its own row; "Keep together" | Put them there |
+
+"Somewhere else" (the picker) and "Later" (Unfiled) are always there. A word the speech engine was unsure of is `--ink-3` with a 1 px dotted underline, in the card only. It is unlike the reader's five underlines on purpose, and it is gone once the text is filed.
+
+<a href="design/voice/card-states.png"><img src="design/voice/card-states.png" width="520" alt="The card in its other states"></a>
+
+**Two dashed outlines, two meanings.**
+
+| Outline | Means | Where |
+|---|---|---|
+| 1 px dashed `--rule-2`, serif inside | Your words, not placed yet | The preview in the card, the proposed block in the note |
+| 1 px dashed `--ink-4`, sans inside, spectacles | Delu's suggestion, not yours yet (the mark of a proposed relation, §11) | The suggested title |
+
+**The title Delu suggests.** A new note needs a title, and Delu may propose one. The Title field holds your own first words in sans 14/650, and that is what "Create note" writes if you do nothing. Under it sits "Delu suggests", in the AI's sans with the dashed `--ink-4` outline and the spectacles. "Use it" (A) moves the suggestion into the field, where it is yours and can be edited; the row then says so and offers Undo. It is never applied by itself, and the body of the note is always what you said. This is the same contract as confirming a relation: Delu proposes, your tap adopts.
+
+- Do: show the suggestion as a second row, so there is always a title that is yours.
+- Do: keep the row's height while Delu is thinking, and when it has nothing to offer.
+- Don't: pre-fill the field with Delu's words, or select the suggestion by default.
+- Don't: suggest anything for the body. There is no rewrite, tidy-up or summary of what was said.
+
+<a href="design/voice/title-states.png"><img src="design/voice/title-states.png" width="520" alt="The suggested title: thinking, shown, taken, none"></a>
+
+**The spot.** "Show in note" draws the voice note in the page as a dashed block where it would land, with a floating bar "Put it here · Cancel" (44 high, as a toast). The file has not changed. The block can be dragged between paragraphs; it will not land inside a list, a table, a callout or a code block: it snaps to after it and says so.
+
+<a href="design/voice/desktop-placement.png"><img src="design/voice/desktop-placement.png" width="460" alt="Desktop: the proposed block in the note"></a>
+
+**Filed.** The paragraph is ordinary text on the same frame: no outline, no mark in the gutter, nothing in the Markdown. One toast (§7) reports your action and offers Undo for 8 seconds. Delu sits in it in place of the check icon and gives one hop. "Spoken 4 Dec 14.32 · on this Mac" lives in the block menu, with "Show what I said" and "Take it back out".
+
+**Unfiled.** A sidebar row under Pinned, shown only when something waits there, and a section in the phone library. Rows show your first line in serif, then time, length and engine in mono.
+
+**Delu listens.** Delu's face (the pad with the eyes, §9) shows in the header of the listening surface and the card, and in the filed toast. Its poses are ones it already has: perked up while it listens, eyes down on your words, sheepish when unsure, glad for the hop. It moves twice in a voice note and never while you talk ([motion.md §5](design/motion.md)). It is not on the consent sheets or the errors, except the first-time microphone sheet and "Didn't hear anything."
+
+<a href="design/voice/phone-filed.png"><img src="design/voice/phone-filed.png" width="220" alt="Phone: filed, with the undo toast"></a> <a href="design/voice/phone-card-new.png"><img src="design/voice/phone-card-new.png" width="220" alt="Phone: a new topic with a suggested title"></a>
+
+**Consent and errors.** A sheet that decides where audio goes is plain: a cloud icon, one sentence on where your voice is sent, and the choices as buttons of equal weight. An error is one sentence at the mic with one way forward. No "Oops", no red, no retry loop.
+
+**Delu reads it afterwards.** Filing starts one read of the new paragraph: the same reader, the same cards, closed and silent. It never comments on how speech is worded.
+
+- Do: keep "Put it here" as the only primary button on the card.
+- Do: say what was heard, where it will go and why, before the tap.
+- Don't: file automatically, at any confidence.
+- Don't: show a waveform, a spinner, a percentage or a red dot.
+- Don't: leave a mark on a filed paragraph. It is the writer's text like any other.
+
+### Frames
+
+All frames are in [design/voice/](design/voice/): desktop 1440 × 1100, phone 390 × 844, tablet 820 × 1180, each in light, with dark where the name says so. Boards (`mic-states`, `listening-states`, `title-states`, `card-states`, `toasts`, `errors`) lay the small states side by side.
+
+| Spec | Screen | Frames |
+|---|---|---|
+| V1 | Speak: where it starts | [desktop-entry](design/voice/desktop-entry.png), [phone-entry-dock](design/voice/phone-entry-dock.png), [phone-entry-library](design/voice/phone-entry-library.png), [tablet-entry](design/voice/tablet-entry.png), [desktop-palette-speak](design/voice/desktop-palette-speak.png) |
+| V1 | The mic control, every state | [mic-states](design/voice/mic-states.png), [mic-states-dark](design/voice/mic-states-dark.png) |
+| V2 | First time: why the mic, and where your voice goes | [desktop-explainer](design/voice/desktop-explainer.png), [phone-explainer](design/voice/phone-explainer.png), [phone-no-engine](design/voice/phone-no-engine.png), [phone-consent-cloud](design/voice/phone-consent-cloud.png), [phone-consent-android](design/voice/phone-consent-android.png), [desktop-consent-cloud](design/voice/desktop-consent-cloud.png) |
+| V3 | Listening | [desktop-listening](design/voice/desktop-listening.png), [desktop-listening-dark](design/voice/desktop-listening-dark.png), [phone-listening](design/voice/phone-listening.png), [phone-listening-dark](design/voice/phone-listening-dark.png), [phone-paused](design/voice/phone-paused.png), [phone-listening-cloud](design/voice/phone-listening-cloud.png), [tablet-listening](design/voice/tablet-listening.png), [listening-states](design/voice/listening-states.png) |
+| V3 | Hold to talk, slide to lock or cancel | [phone-hold](design/voice/phone-hold.png), [phone-hold-lock](design/voice/phone-hold-lock.png), [phone-hold-cancel](design/voice/phone-hold-cancel.png) |
+| V3 | Finishing: speech becomes text | [desktop-transcribing](design/voice/desktop-transcribing.png), [phone-transcribing](design/voice/phone-transcribing.png), [phone-waiting-network](design/voice/phone-waiting-network.png) |
+| V4 | The card: Sure | [desktop-card-sure](design/voice/desktop-card-sure.png), [desktop-card-sure-dark](design/voice/desktop-card-sure-dark.png), [phone-card-sure](design/voice/phone-card-sure.png), [phone-card-sure-dark](design/voice/phone-card-sure-dark.png), [tablet-card-sure](design/voice/tablet-card-sure.png) |
+| V4 | The card: Likely | [desktop-card-likely](design/voice/desktop-card-likely.png), [phone-card-likely](design/voice/phone-card-likely.png), [tablet-card-likely](design/voice/tablet-card-likely.png) |
+| V4 | The card: Unsure | [desktop-card-unsure](design/voice/desktop-card-unsure.png), [phone-card-unsure](design/voice/phone-card-unsure.png) |
+| V4 | The card: New topic, and the title Delu suggests | [desktop-card-new](design/voice/desktop-card-new.png), [desktop-card-new-taken](design/voice/desktop-card-new-taken.png), [phone-card-new](design/voice/phone-card-new.png), [phone-card-new-taken](design/voice/phone-card-new-taken.png), [phone-card-new-dark](design/voice/phone-card-new-dark.png), [tablet-card-new](design/voice/tablet-card-new.png), [title-states](design/voice/title-states.png) |
+| V4, V14 | The card: other states, and the empty library | [card-states](design/voice/card-states.png), [desktop-card-empty](design/voice/desktop-card-empty.png), [phone-card-empty](design/voice/phone-card-empty.png) |
+| V6 | Somewhere else: the picker | [desktop-picker](design/voice/desktop-picker.png), [desktop-picker-search](design/voice/desktop-picker-search.png), [phone-picker](design/voice/phone-picker.png) |
+| V5 | The spot, shown in the note | [desktop-placement](design/voice/desktop-placement.png), [desktop-placement-drag](design/voice/desktop-placement-drag.png), [phone-placement](design/voice/phone-placement.png), [phone-placement-drag](design/voice/phone-placement-drag.png), [tablet-placement](design/voice/tablet-placement.png) |
+| V4 | Two or three things in one voice note | [desktop-split](design/voice/desktop-split.png), [desktop-split-3](design/voice/desktop-split-3.png), [phone-split](design/voice/phone-split.png), [tablet-split](design/voice/tablet-split.png) |
+| V7 | Filed, with undo | [desktop-filed](design/voice/desktop-filed.png), [phone-filed](design/voice/phone-filed.png), [phone-filed-dark](design/voice/phone-filed-dark.png), [tablet-filed](design/voice/tablet-filed.png), [toasts](design/voice/toasts.png) |
+| V8 | Unfiled | [desktop-unfiled](design/voice/desktop-unfiled.png), [phone-unfiled](design/voice/phone-unfiled.png), [phone-unfiled-dark](design/voice/phone-unfiled-dark.png), [tablet-unfiled](design/voice/tablet-unfiled.png) |
+| V9 | Spoken: the block menu | [desktop-provenance](design/voice/desktop-provenance.png), [phone-provenance](design/voice/phone-provenance.png) |
+| Spec §9 | Delu reads what you said | [desktop-read](design/voice/desktop-read.png), [desktop-read-dark](design/voice/desktop-read-dark.png), [phone-read](design/voice/phone-read.png), [tablet-read](design/voice/tablet-read.png) |
+| V11 | When it can't listen | [errors](design/voice/errors.png), [desktop-error-denied](design/voice/desktop-error-denied.png), [phone-error-denied](design/voice/phone-error-denied.png), [phone-error-nothing](design/voice/phone-error-nothing.png) |
+| V10 | Settings, Voice | [desktop-settings-voice](design/voice/desktop-settings-voice.png), [phone-settings-voice](design/voice/phone-settings-voice.png), [phone-settings-voice-filing](design/voice/phone-settings-voice-filing.png), [tablet-settings-voice](design/voice/tablet-settings-voice.png) |
+| V12, V13 | Outside the app (v1.1) | [phone-outside-app](design/voice/phone-outside-app.png), [phone-lock-capture](design/voice/phone-lock-capture.png), [global-panel](design/voice/global-panel.png) |
+
+---
+
 ## 12. Accessibility
 
 **Contrast targets** (measured, [design-notes §3](design/design-notes.md))
@@ -790,6 +904,8 @@ Where mockups, design notes and code disagree. "Wins" is what is true in the pro
 | 29 | Web-only shell differences | `~/Notes · 412 files`, real traffic lights | Library name instead of a path; three grey dots drawn by the page | Code (intended; design-parity) |
 | 30 | Graph | Fully mocked up | Not implemented | Mockup and spec are the reference until code exists. |
 | 32 | Settings page switcher on phone and tablet portrait | `mockup-mobile.html` shows only a back chevron (and the "Settings > page" crumb on tablet portrait); there is no control for moving between pages, and the landscape tablet has the nav pane | A tap on "Settings" in the bar opens a list of the pages (`delu_settings.rs`, `PagesOpen`) | Code, until the owner decides. Needs a design. |
+| 33 | Voice capture | Fully mocked up (§11b, `mockup-voice.html`, `design/voice/`) | Not implemented | Mockup and spec are the reference until code exists. |
+| 34 | Delu's face outside the sidebar | §11b and motion.md §5 put it in the voice surfaces and the filed toast, with held poses and glad eyes | `delu_face.rs` draws it in the sidebar and the phone library header only, and every moment ends at rest | Design, when voice is built. The logo files still never change. |
 | 31 | Pinch | §11.6: not on text or lists. §12.6: allowed on the Graph and the local graph only (decided 4 Dec 2026) | Not built | Documented exception, not a conflict. |
 
 ### Resolved
