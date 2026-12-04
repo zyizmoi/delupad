@@ -9,7 +9,7 @@
 //! | Tier | OpenCode Go model | Effort | Used for |
 //! |---|---|---|---|
 //! | [`ModelTier::Decision`] | `jev-1.14` (decision endpoint) | none, no tokens generated | "speak now?" gate, labels |
-//! | [`ModelTier::Heavy`] | `deepseek-v4.1-flash` | `xhigh` (sent as `max`, see [`wire_effort`]) | Check me, the whole note on request |
+//! | [`ModelTier::Heavy`] | `deepseek-v4.1-flash` | `high` | Check me, the whole note on request |
 //! | [`ModelTier::Light`] | `deepseek-v4.1-flash` | `low` | the automatic paragraph critique, Argue back, relation checks |
 //!
 //! The light tier moved from `hy4-flash` at `high` to `deepseek-v4.1-flash` at `low` on 4 Dec
@@ -165,7 +165,7 @@ impl ProviderKind {
     /// ```
     /// use delu_ai::{ModelTier, ProviderKind, Thinking};
     /// let heavy = ProviderKind::OpenCodeGo.tier_model(ModelTier::Heavy).unwrap();
-    /// assert_eq!((heavy.model, heavy.thinking), ("deepseek-v4.1-flash", Thinking::XHigh));
+    /// assert_eq!((heavy.model, heavy.thinking), ("deepseek-v4.1-flash", Thinking::High));
     /// let light = ProviderKind::OpenCodeGo.tier_model(ModelTier::Light).unwrap();
     /// assert_eq!((light.model, light.thinking), ("deepseek-v4.1-flash", Thinking::Low));
     /// assert!(ProviderKind::Anthropic.tier_model(ModelTier::Heavy).is_none());
@@ -182,7 +182,7 @@ impl ProviderKind {
             },
             ModelTier::Heavy => TierModel {
                 model: GO_HEAVY_MODEL,
-                thinking: Thinking::XHigh,
+                thinking: Thinking::High,
                 min_severity_auto: Severity::Minor,
             },
             ModelTier::Light => TierModel {
@@ -191,6 +191,31 @@ impl ProviderKind {
                 min_severity_auto: LIGHT_MIN_SEVERITY,
             },
         })
+    }
+}
+
+impl ProviderKind {
+    /// Like [`ProviderKind::tier_model`], but honouring the model the user picked in Settings.
+    /// The only choice that matters today is the light tier on OpenCode Go: `hy4-flash` (at `high`,
+    /// as before 4 Dec 2026) instead of the default `deepseek-v4.1-flash`. The decision and heavy
+    /// tiers never move, and every other provider has no tier map.
+    ///
+    /// ```
+    /// use delu_ai::{ModelTier, ProviderKind, Thinking};
+    /// let k = ProviderKind::OpenCodeGo;
+    /// let light = k.tier_model_for(ModelTier::Light, "hy4-flash").unwrap();
+    /// assert_eq!((light.model, light.thinking), ("hy4-flash", Thinking::High));
+    /// let heavy = k.tier_model_for(ModelTier::Heavy, "hy4-flash").unwrap();
+    /// assert_eq!(heavy.model, "deepseek-v4.1-flash");
+    /// assert_eq!(k.tier_model_for(ModelTier::Light, "").unwrap().model, "deepseek-v4.1-flash");
+    /// ```
+    pub fn tier_model_for(&self, tier: ModelTier, chosen: &str) -> Option<TierModel> {
+        let mut m = self.tier_model(tier)?;
+        if tier == ModelTier::Light && chosen == GO_HY4_MODEL {
+            m.model = GO_HY4_MODEL;
+            m.thinking = Thinking::High;
+        }
+        Some(m)
     }
 }
 

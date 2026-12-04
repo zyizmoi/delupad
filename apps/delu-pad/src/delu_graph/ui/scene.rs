@@ -183,7 +183,8 @@ impl Scene {
     /// How far through the settle it is, 0 to 1, or None when there is none (or it is over).
     fn settle_t(&self) -> Option<f32> {
         let s = self.settle.as_ref()?;
-        let t = s.at.elapsed().as_secs_f32() / crate::design::motion::SETTLE.as_secs_f32();
+        let t = crate::design::motion::since(s.at).as_secs_f32()
+            / crate::design::motion::SETTLE.as_secs_f32();
         (t < 1.).then_some(t)
     }
 
@@ -485,6 +486,10 @@ pub(crate) struct Frame {
     /// While a note is hovered: how far the others have faded (0 to 1) and the notes that do not fade.
     pub(crate) dim_t: f32,
     pub(crate) dim_keep: HashSet<u32>,
+    /// Indexes into `edges`, ascending, of the lines that fade while a note is hovered (neither end kept).
+    pub(crate) faded: Vec<usize>,
+    /// Indexes into `edges` of a confirmed relation being drawn in, with how far along it is (0 to 1).
+    pub(crate) drawn: Vec<(usize, f32)>,
     pub(crate) edges: Vec<DrawEdge>,
     pub(crate) nodes: Vec<DrawNode>,
     pub(crate) labels: Vec<DrawLabel>,
@@ -515,6 +520,8 @@ pub(crate) struct Params<'a> {
     pub(crate) touch: bool,
     /// A note the pointer is on: its neighbours stay at full ink, the rest fade by this share (0 to 1).
     pub(crate) hover: Option<(&'a HashSet<u32>, f32)>,
+    /// A relation just confirmed and how far its line is drawn in (0 to 1): dashed becomes solid along the line.
+    pub(crate) draw: Option<(&'a EdgeId, f32)>,
 }
 
 const AREA_OPEN_PX: f32 = 160.;
@@ -753,6 +760,18 @@ impl Scene {
             } else {
                 None
             };
+            let at = f.edges.len();
+            let (ea, eb) = (self.edges[ei as usize].a, self.edges[ei as usize].b);
+            if p.hover
+                .is_some_and(|(keep, t)| t > 0. && !(keep.contains(&ea) && keep.contains(&eb)))
+            {
+                f.faded.push(at);
+            }
+            if let Some((id, t)) = p.draw
+                && self.edges[ei as usize].rels.iter().any(|(_, r, _)| r == id)
+            {
+                f.drawn.push((at, t));
+            }
             f.edges.push(DrawEdge {
                 a: pa,
                 b: pb,
@@ -937,6 +956,7 @@ mod tests {
             show_all: false,
             touch: false,
             hover: None,
+            draw: None,
         }
     }
 

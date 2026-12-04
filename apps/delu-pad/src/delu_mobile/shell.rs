@@ -343,6 +343,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ink3 = c(Token::Ink3);
+        let was_open = self.create_menu.is_some();
         let tops = self.store.shown_tops();
         let lib_name = tops
             .first()
@@ -451,9 +452,11 @@ impl Workspace {
                     .justify_center()
                     .cursor_pointer()
                     .child(icon("folder-plus", 20., c(Token::Ink)))
-                    .on_click(cx.listener(|w, _, window, cx| {
+                    .on_click(cx.listener(move |w, _, window, cx| {
+                        // A second press closes it (render-time state, as the outside press shuts it first).
                         w.set_create_menu(
-                            Some((None, gpui::point(px(0.), px(0.)), "dl-vault".into())),
+                            (!was_open)
+                                .then(|| (None, gpui::point(px(0.), px(0.)), "dl-vault".into())),
                             window,
                             cx,
                         )
