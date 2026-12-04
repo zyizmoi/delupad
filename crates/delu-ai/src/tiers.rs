@@ -183,6 +183,31 @@ impl ProviderKind {
     }
 }
 
+impl ProviderKind {
+    /// Like [`ProviderKind::tier_model`], but honouring the model the user picked in Settings.
+    /// The only choice that matters today is the light tier on OpenCode Go: `hy4-flash` (at `high`,
+    /// as before 4 Dec 2026) instead of the default `deepseek-v4.1-flash`. The decision and heavy
+    /// tiers never move, and every other provider has no tier map.
+    ///
+    /// ```
+    /// use delu_ai::{ModelTier, ProviderKind, Thinking};
+    /// let k = ProviderKind::OpenCodeGo;
+    /// let light = k.tier_model_for(ModelTier::Light, "hy4-flash").unwrap();
+    /// assert_eq!((light.model, light.thinking), ("hy4-flash", Thinking::High));
+    /// let heavy = k.tier_model_for(ModelTier::Heavy, "hy4-flash").unwrap();
+    /// assert_eq!(heavy.model, "deepseek-v4.1-flash");
+    /// assert_eq!(k.tier_model_for(ModelTier::Light, "").unwrap().model, "deepseek-v4.1-flash");
+    /// ```
+    pub fn tier_model_for(&self, tier: ModelTier, chosen: &str) -> Option<TierModel> {
+        let mut m = self.tier_model(tier)?;
+        if tier == ModelTier::Light && chosen == GO_HY4_MODEL {
+            m.model = GO_HY4_MODEL;
+            m.thinking = Thinking::High;
+        }
+        Some(m)
+    }
+}
+
 /// Extra output tokens a reasoning request needs on top of its visible answer: thinking counts
 /// against the output cap, and a reply cut off before the answer is dropped (`LlmError::Truncated`).
 ///
