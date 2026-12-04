@@ -3650,6 +3650,9 @@ pub(crate) const HEADER_INSET_L: f32 = 18.;
 /// (添加文件夹, the toggle). 2, the folder header's spacing since #421.
 pub(crate) const HEADER_ACTIONS_GAP: f32 = 2.;
 
+#[cfg(test)]
+mod render_tests;
+
 impl Render for Workspace {
     /// The window root. Goes through `hot::call` so a hot patch reaches the whole frame.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

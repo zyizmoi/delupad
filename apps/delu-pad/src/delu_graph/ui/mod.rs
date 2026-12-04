@@ -19,6 +19,8 @@ use std::rc::Rc;
 use gpui::{Context, ScrollHandle, Window};
 
 use crate::app::{View, Workspace};
+#[cfg(test)]
+mod render_tests;
 use scene::{ALL_ON, Camera, Filter, Frame, ONLY_TENSIONS, PathMark, Scene};
 
 /// What the Graph view shows.
