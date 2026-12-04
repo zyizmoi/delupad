@@ -52,6 +52,28 @@ fn must_hold_metrics_hold() {
     assert_eq!(r.metrics["evidence.grounded"].value, 1.0);
 }
 
+/// The areas of the shipped vault stay as the relations make them: connected, each named from its own
+/// words, as many as the vault has topics (a folder never joins or splits one).
+#[test]
+fn the_areas_stay_connected_and_named() {
+    let r = run_graph(&input()).unwrap();
+    assert_eq!(r.metrics["areas.disconnected"].value, 0.0);
+    assert_eq!(r.metrics["areas.label_grounded"].value, 1.0);
+    let base: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/results/baseline-graph.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let want = |k: &str| base["metrics"][k]["value"].as_f64().unwrap();
+    assert_eq!(
+        r.metrics["areas.count_error"].value,
+        want("areas.count_error")
+    );
+    assert!(r.metrics["areas.ari"].value >= want("areas.ari") - 0.02);
+}
+
 #[test]
 fn a_worse_report_is_a_regression_and_a_missing_metric_too() {
     let base = run_graph(&input()).unwrap();

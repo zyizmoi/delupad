@@ -30,8 +30,6 @@ pub struct AreaConfig {
     pub label_chars: usize,
     /// When at least this share of an area's notes sit in one folder, the folder's name is the area's name.
     pub folder_share: f32,
-    /// Weight of two notes sharing a folder: a library that keeps its notes in folders gets areas that follow them.
-    pub folder_weight: f64,
 }
 
 impl Default for AreaConfig {
@@ -47,7 +45,6 @@ impl Default for AreaConfig {
             label_notes: 20,
             label_chars: 1_000,
             folder_share: 0.4,
-            folder_weight: 0.3,
         }
     }
 }
@@ -204,33 +201,6 @@ pub fn detect_areas(data: &GraphData, texts: &dyn NoteTexts, cfg: &AreaConfig) -
         for (i, a) in members.iter().enumerate() {
             for b in members.iter().skip(i + 1).take(reach) {
                 weighted.push((*a, *b, cfg.tag_weight));
-            }
-        }
-    }
-    // notes kept in one folder lean together, as tagged notes do
-    let mut by_folder: BTreeMap<&str, Vec<u32>> = BTreeMap::new();
-    for (i, n) in notes.iter().enumerate() {
-        if let Some(note) = data.note(*n)
-            && let Some((dir, _)) = note.key.as_str().rsplit_once('/')
-            && !dir.split('/').any(|d| d.starts_with('.'))
-        {
-            by_folder
-                .entry(dir)
-                .or_default()
-                .push(u32::try_from(i).unwrap_or(u32::MAX));
-        }
-    }
-    if cfg.folder_weight > 0.0 {
-        for members in by_folder.values().filter(|m| m.len() >= 2) {
-            let reach = if members.len() <= 30 {
-                members.len()
-            } else {
-                4
-            };
-            for (i, a) in members.iter().enumerate() {
-                for b in members.iter().skip(i + 1).take(reach) {
-                    weighted.push((*a, *b, cfg.folder_weight));
-                }
             }
         }
     }

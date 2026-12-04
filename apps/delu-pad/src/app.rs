@@ -3903,7 +3903,11 @@ impl Workspace {
             // phones have the library screen, tablets the drawer (below)
             crate::delu_mobile::Layout::Compact | crate::delu_mobile::Layout::Medium => None,
             crate::delu_mobile::Layout::Expanded if sb_on && !settings_view => {
-                Some(self.render_touch_sidebar(280., window, cx))
+                Some(if crate::devtools::baseline() {
+                    self.render_touch_sidebar(280., window, cx)
+                } else {
+                    self.cached_touch_sidebar(crate::shell::TOUCH_SIDEBAR_W, cx)
+                })
             }
             _ if sb_on => Some(if settings_view {
                 self.render_settings_sidebar(window, cx)

@@ -115,11 +115,11 @@
     "measured": 0
   },
   "graph.pan_frame_p95_ms": {
-    "max": 12,
+    "max": 6,
     "status": "proposed",
-    "source": "regression guard at the real Graph page (4 Dec 2026; the 0.78 ms recorded before measured the empty page, perf-graph.txt never opened a note so the graph was never built). Target 8.3 ms, the 120 Hz line (CONSTITUTION Article 4). p95 of the 11 settled drag-step frames in perf-graph.txt, release",
-    "target": 8.3,
-    "measured": 9.61
+    "source": "batch 5 (4 Dec 2026): the touch sidebar is a cached view and a moving Graph draws lighter frames. Release drag frames 4.84 / 7.55 ms p50 / p95 before, 2.20 / 3.17 after (same binary, FDL_BASELINE A/B); dev profile 7.6 / 11.4 before, 3.2 / 4.3 after. Target and guard 6 ms for a 1280 x 800, 500-note graph; the 8.3 ms 120 Hz line (CONSTITUTION Article 4) leaves room for a loaded desktop. p95 of the 11 settled drag-step frames in perf-graph.txt, release",
+    "target": 6,
+    "measured": 3.6
   },
   "shell.hover_frame_p95_ms": {
     "max": 8.3,
