@@ -171,6 +171,40 @@ fn full_loop_anchors_notes_on_the_exact_quoted_text() {
     });
 }
 
+/// A mock note from before the quote fix ("Everyone in a") is replaced by the corrected one on the next read;
+/// your own notes stay, and a note you answered stays.
+#[test]
+fn a_stale_open_mock_note_is_replaced_on_the_next_read() {
+    block_on(async {
+        let (mut ws, _llm, mut r, path) = essay().await;
+        let text = ws.text(&path).unwrap().to_owned();
+        let at = text[..text.find(P1).unwrap()].chars().count();
+        let mock = Author::Ai {
+            model: "ollama/mock".into(),
+        };
+        let stale = ws
+            .add_annotation(
+                &path,
+                NewAnnotation::new(StoredKind::Fallacy, mock, at, at + 14),
+            )
+            .await
+            .unwrap();
+        let mine = ws
+            .add_annotation(
+                &path,
+                NewAnnotation::new(StoredKind::Comment, Author::User, at, at + 14),
+            )
+            .await
+            .unwrap();
+        let out = first_run(&mut ws, &mut r, 2_000).await;
+        assert_eq!(out.created().len(), 3, "the corrected notes arrive");
+        let stored = ws.annotations(&path).await.unwrap();
+        assert!(stored.iter().all(|a| a.id != stale), "the stale note went");
+        assert!(stored.iter().any(|a| a.id == mine), "your note stayed");
+        assert_eq!(stored.len(), 4);
+    });
+}
+
 #[test]
 fn anchors_stay_exact_with_frontmatter_accents_emoji_and_markup() {
     block_on(async {
