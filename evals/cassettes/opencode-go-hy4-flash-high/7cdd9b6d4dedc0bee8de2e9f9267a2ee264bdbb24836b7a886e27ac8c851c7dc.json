@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "7cdd9b6d4dedc0bee8de2e9f9267a2ee264bdbb24836b7a886e27ac8c851c7dc",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"hard-05\",\"body\":\"Strongest opposing case: the cracks may reflect storm loading or maintenance, not steel age; replacement rules should rest on comparative failure rates. The exposed premise is that this post-storm sample isolates old steel as the cause. What comparison would separate steel age from storm exposure?\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"steelman\",\"question_for_author\":\"\",\"quote\":\"Of the 3,000 bridges inspected after the storm, every one built with the old steel showed cracks. That is enough to put the old steel on the replacement list.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Strongest opposing case\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1053,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 2966,
+    "reasoning": 2811,
+    "reported_cost": null
+  }
+}

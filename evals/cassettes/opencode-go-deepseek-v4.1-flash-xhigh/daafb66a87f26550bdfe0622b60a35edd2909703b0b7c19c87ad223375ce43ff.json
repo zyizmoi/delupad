@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "daafb66a87f26550bdfe0622b60a35edd2909703b0b7c19c87ad223375ce43ff",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\n  \"annotations\": [\n    {\n      \"block_id\": \"fal-01\",\n      \"body\": \"Premises: the study's author has been wrong on transit before and drives a luxury SUV; conclusion: his congestion figures mean nothing. This attacks the source's record and personal consistency rather than the data, which is circumstantial ad hominem. What in the study itself would you test the numbers against?\",\n      \"confidence\": \"high\",\n      \"fallacy_name\": \"ad_hominem\",\n      \"kind\": \"fallacy\",\n      \"question_for_author\": \"\",\n      \"quote\": \"he drives a luxury SUV himself, so his numbers on congestion mean nothing\",\n      \"severity\": \"major\",\n      \"sources\": [],\n      \"title\": \"Dismisses data via author's SUV and record\"\n    },\n    {\n      \"block_id\": \"fal-01\",\n      \"body\": \"You grant the proposal deserves a hearing, then say the study's congestion numbers mean nothing. What is left for the hearing to weigh?\",\n      \"confidence\": \"low\",\n      \"fallacy_name\": \"\",\n      \"kind\": \"question\",\n      \"question_for_author\": \"What evidence would the hearing actually be able to weigh if the study's congestion numbers are set aside?\",\n      \"quote\": \"The council's parking proposal deserves a hearing. But the author of the study has been wrong about transit before\",\n      \"severity\": \"minor\",\n      \"sources\": [],\n      \"title\": \"Hearing granted while its evidence is voided\"\n    }\n  ],\n  \"nothing_to_flag\": false\n}",
+  "usage": {
+    "input": 1074,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1063,
+    "reasoning": 719,
+    "reported_cost": null
+  }
+}

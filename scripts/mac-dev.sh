@@ -2,39 +2,39 @@
 # Debug build of the native macOS app, run on a scratch library (never your own notes).
 #   scripts/mac-dev.sh                   build, then run in the foreground (quit the window to stop)
 #   WATCH=1 scripts/mac-dev.sh           rebuild and relaunch on changes (needs watchexec)
-#   LIB=~/somewhere scripts/mac-dev.sh   another scratch library (default app/target/dev-library)
-# A missing or empty library is seeded from app/web/delu-library, the demo with the filler counts
-# (app/web/demo_filler.py). A library that already has files is never changed by seeding.
-# A watched run sends its app's output to app/target/mac-dev.log.
+#   LIB=~/somewhere scripts/mac-dev.sh   another scratch library (default target/dev-library)
+# A missing or empty library is seeded from platforms/web/delu-library, the demo with the filler counts
+# (platforms/web/demo_filler.py). A library that already has files is never changed by seeding.
+# A watched run sends its app's output to target/mac-dev.log.
 set -e
 root=${0:A:h:h}
 . "$root/scripts/cargo-cache.sh"
 export PATH="$HOME/.cargo/bin:$PATH"
-app=$root/app
-built=$app/target/debug/delu-pad
+app=$root/apps/delu-pad
+built=$root/target/debug/delu-pad
 # The binary runs from inside a minimal "Delu Pad Dev.app" (scripts/dev-bundle.sh) so macOS names the app
 # "Delu Pad Dev" in the menu bar, Dock and Cmd-Tab. It is launched directly, not with open: the pid and logs stay ours.
-bin=$app/target/dev/"Delu Pad Dev.app"/Contents/MacOS/delu-pad
-pidfile=$app/target/mac-dev.pid
-log=$app/target/mac-dev.log
-lib=${LIB:-$app/target/dev-library}
+bin=$root/target/dev/"Delu Pad Dev.app"/Contents/MacOS/delu-pad
+pidfile=$root/target/mac-dev.pid
+log=$root/target/mac-dev.log
+lib=${LIB:-$root/target/dev-library}
 lib=${lib/#\~/$HOME}
-# Only a scratch library: under app/target, this checkout, or the temp folder. Never a real library.
+# Only a scratch library: under target, this checkout, or the temp folder. Never a real library.
 case "$lib" in
-  "$app"/target/*|"$root"/*|"${TMPDIR:-/tmp}"/*|/tmp/*|/private/tmp/*|/private/var/folders/*) ;;
-  *) echo "refusing: $lib is outside app/target, the repo and \$TMPDIR (it may be a real library)" >&2; exit 2 ;;
+  "$root"/target/*|"$root"/*|"${TMPDIR:-/tmp}"/*|/tmp/*|/private/tmp/*|/private/var/folders/*) ;;
+  *) echo "refusing: $lib is outside target, the repo and \$TMPDIR (it may be a real library)" >&2; exit 2 ;;
 esac
 
 seed() {
   if [ -d "$lib" ] && [ -n "$(ls -A "$lib")" ]; then return 0; fi
-  echo "seeding $lib from app/web/delu-library"
+  echo "seeding $lib from platforms/web/delu-library"
   mkdir -p "$lib"
-  cp -R "$app/web/delu-library/." "$lib"
-  python3 "$app/web/demo_filler.py" "$lib"
+  cp -R "$root/platforms/web/delu-library/." "$lib"
+  python3 "$root/platforms/web/demo_filler.py" "$lib"
 }
 
 build() {
-  (cd "$app" && cargo build --bin delu-pad)
+  (cd "$root" && cargo build -p delu-pad --bin delu-pad --features dev-keys)
 }
 
 # Quits the process this script started, and only while it still runs this checkout's binary.
@@ -91,11 +91,11 @@ if [ "${WATCH:-0}" = 1 ]; then
   trap 'exit 130' INT
   trap 'exit 143' TERM
   cycle
-  echo "watching app/src, app/crates, app/assets, app/vendor, app/build.rs, crates/ and the Cargo files (Ctrl-C stops)"
+  echo "watching apps/, crates/, vendor/ and the Cargo files (Ctrl-C stops)"
   # --no-vcs-ignore: in a worktree under internal-worktrees/ the VCS ignore rules dropped every change, so they are off here.
   watchexec --postpone --on-busy-update=queue --debounce 500ms --no-vcs-ignore \
-    -w "$app/src" -w "$app/crates" -w "$app/assets" -w "$app/vendor" -w "$app/build.rs" -w "$root/crates" \
-    -w "$app/Cargo.toml" -w "$app/Cargo.lock" -w "$root/Cargo.toml" -w "$root/Cargo.lock" \
+    -w "$root/apps" -w "$root/crates" -w "$root/vendor" \
+    -w "$root/Cargo.toml" -w "$root/Cargo.lock" \
     -- "$root/scripts/mac-dev.sh" --cycle &
   wexec=$!
   wait "$wexec"

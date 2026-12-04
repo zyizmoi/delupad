@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "48f722cd70016d2fac8743d2593c28e56374c5b9e7e6a873f6b5d380c9b9d390",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"hard-02\",\"body\":\"What confidence interval or uncertainty estimate supports the two-point lift and its consistency across regions?\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"evidence_gap\",\"question_for_author\":\"\",\"quote\":\"Conversion rose by two points in the new group, and the gap held across every region we measured.\",\"severity\":\"minor\",\"sources\":[],\"title\":\"Unreported uncertainty\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1056,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1783,
+    "reasoning": 1680,
+    "reported_cost": null
+  }
+}

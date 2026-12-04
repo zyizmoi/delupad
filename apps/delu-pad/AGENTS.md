@@ -1,0 +1,20 @@
+# Delu Pad app: working rules
+
+The root [AGENTS.md](../../AGENTS.md) is authoritative (product rules, mocked AI, visual checks, user data, commits); read it and [CONSTITUTION.md](../../CONSTITUTION.md) first. This file only adds what is specific to the GPUI app in `apps/delu-pad/`, which began as a fork of Quiet.md (docs/architecture/DELU.md, UPSTREAM.md); we own it now and depart from upstream conventions freely.
+
+## Code
+- The document engine is `crates/delu-doc` (`delu_doc`), independent of GPUI: model, format, editing engine, library, import and Markdown export. Its modules reference only each other. UI code belongs here. See docs/architecture/ARCHITECTURE.md.
+- Change document structure through `editor::Core`: `checkpoint`, the Core method, then `Editor::changed()`. Add each new structural operation to the random choices in `step` in `fuzz_tests.rs`. Only blocks for which `BlockKind::nests()` is true and containers can have children; code blocks have neither styles nor inline objects.
+- Keep DocxXML output stable: `crates/delu-doc/tests/fixtures/all-blocks.xml` must round-trip byte for byte.
+- Colours: `Theme::*` tokens first, then `theme::craft`. A hex value only for a measured colour, citing its source (the OKLCH value from design-notes.md). Shadows: `design::shadow`.
+- The design system is `crate::design` (`src/design/`, docs/ui/DESIGN_SYSTEM.md, docs/ui/COMPONENTS.md). New UI uses its components and tokens (`design::{color, chip, geo, shadow}`) and states (`selected`, `disabled`, `destructive`). Add components to the gallery (`src/gallery/`, `scripts/components.sh`).
+- `unsafe` is denied crate-wide. A module that needs it (AppKit, Win32, the allocator, JNI) carries `#![allow(unsafe_code, reason = "...")]` and a `SAFETY:` comment at each block.
+- `clippy.toml` denies std calls that panic in a browser (wasm32); keep shared code wasm-safe.
+- Icons: Nucleo UI Outline 18 first; otherwise draw one and mark it as project artwork in a comment at the top of the SVG. Update THIRD_PARTY.md.
+- The vendored Zed tree (`vendor/zed`) is a pinned snapshot plus patches. After editing it run `cargo xtask vendor save <slug>`; a failing `cargo xtask vendor check` means unrecorded changes.
+- Increment `store::FORMAT` if older versions would misread a library layout change. Add `#[serde(default)]` to every new Meta field.
+
+## Checks
+- Scoped: `cargo check -p delu-pad`, `cargo clippy -p delu-pad --all-targets -- -D warnings`, `cargo test -p delu-pad <filter>`. More fuzz seeds: `FDL_FUZZ_SEEDS=2000 cargo test --release random_edits`. `scripts/check.sh` is the owner's full pass.
+- Features are all off by default: `dev-keys` (`just dev`, `scripts/mac-dev.sh` turn it on), `devtools`, `dev-proxy`, `dev-seed`, `hotpatch`. `cargo xtask guard no-hotpatch` keeps them out of release graphs.
+- The shell is zsh. Quote glob arguments such as `'--include=*.rs'`. `grep` resolves to ugrep. On macOS use `sed -i ''`.

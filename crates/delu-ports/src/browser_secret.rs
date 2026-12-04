@@ -16,7 +16,7 @@
 //! - **What it holds.** API keys only (`OpenRouter`, Anthropic, `OpenAI`). ChatGPT-plan OAuth tokens
 //!   are never stored in a browser (their terms say to keep tokens out of browser storage), so
 //!   that provider is desktop only.
-//! - **Wiring.** The implementation lives in the web app (`app/web/secrets.js` plus a thin
+//! - **Wiring.** The implementation lives in the web app (`platforms/web/secrets.js` plus a thin
 //!   wasm-bindgen adapter), because `WebCrypto` and `IndexedDB` are only reachable from JS.
 //!   Until it lands, [`EncryptedBrowserStore`] reports [`PortError::Unsupported`] on every call
 //!   and the app falls back to the session store.

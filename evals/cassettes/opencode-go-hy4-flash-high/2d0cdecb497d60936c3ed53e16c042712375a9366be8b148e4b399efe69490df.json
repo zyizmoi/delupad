@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "2d0cdecb497d60936c3ed53e16c042712375a9366be8b148e4b399efe69490df",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\n  \"annotations\": [\n    {\n      \"block_id\": \"fal-29\",\n      \"body\": \"Premise -> conclusion: each player is excellent, so the team is excellent. The gap is assuming excellence of parts transfers to the whole; coordination and role fit may matter. That is composition.\",\n      \"confidence\": \"high\",\n      \"fallacy_name\": \"composition_division\",\n      \"kind\": \"fallacy\",\n      \"question_for_author\": \"\",\n      \"quote\": \"Every player on the team is excellent, so the team must be excellent.\",\n      \"severity\": \"major\",\n      \"sources\": [],\n      \"title\": \"Parts-to-whole assumption\"\n    }\n  ],\n  \"nothing_to_flag\": false\n}",
+  "usage": {
+    "input": 1033,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1468,
+    "reasoning": 1307,
+    "reported_cost": null
+  }
+}

@@ -4,7 +4,7 @@ Every place the Delu Pad logo is used, its source and how to regenerate it. One 
 
 ```sh
 scripts/brand-assets.sh     # needs ImageMagick and python3 with Pillow; no network
-scripts/check-brand.sh      # CI step "brand": no retired icon hash, no "d" tile, every file present
+cargo xtask guard brand      # CI step "brand": no retired icon hash, no "d" tile, every file present
 ```
 
 After a logo change: edit the master SVG, re-export `design/logo/icons/app-icon-1024.png` (the kit's own PNG master), run the script, re-render the mockup frames that show the sidebar tile (`design/design-notes.md`), commit.

@@ -1,0 +1,199 @@
+[package]
+name = "delu-pad"
+description.workspace = true
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+readme = "README.md"
+keywords = ["writing", "markdown", "editor", "gpui", "local-first"]
+categories = ["text-editors"]
+
+# The Android build: GameActivity loads this cdylib (src/android_lib.rs includes the binary's
+# body; it is empty on every other target). scripts/android-build.sh builds it.
+[lib]
+name = "delu_pad"
+path = "src/android_lib.rs"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[[bin]]
+name = "delu-pad"
+path = "src/main.rs"
+
+# Feature table. None of these is on by default, so the default graph is the shipped graph.
+# cargo xtask guard asserts that dev-keys, dev-proxy, dev-seed, hotpatch and devtools never reach a
+# release or web graph, and that hotpatch is never default. The dev recipes (just dev, scripts/mac-dev.sh)
+# pass --features dev-keys.
+[features]
+default = []
+# Debug native builds read API keys added with scripts/keys.sh from the OS keychain when the app's
+# own store has none. Compiled out of every release build (it needs debug_assertions).
+dev-keys = ["delu-native/dev-keys"]
+# The web build's "<Provider> via dev proxy" entries (scripts/dev-proxy). Only the quick web builds
+# (FAST=1: scripts/web-dev.sh and CI's check build) turn it on; the release web build
+# (scripts/web-build.sh, cicd/release-web.yaml) has none of its code or text.
+dev-proxy = []
+# The quick web builds only (FAST=1): the idea graph demo library `?lib=delu-graph` (platforms/web/graph_variant.py) gets a
+# hashing embedder and Delu's proposals from the mockup, so Similar, Same question and Proposed
+# have something to show. The release web build has none of it.
+dev-seed = []
+devtools = ["embed-xiaolai"]
+# `embed-xiaolai`: the board's CJK font (14 MB) compiled in instead of fetched
+# when first needed (src/font_downloads.rs). On with `devtools`, so harness
+# screenshots never depend on the network; off in shipped builds.
+embed-xiaolai = []
+# `hotpatch`: Rust hot-patching with Dioxus's subsecond, driven by `dx serve --hotpatch`
+# (just hot, scripts/mac-hot.sh, docs/research/research-hot-reload.md). GPUI's own
+# `hot-reload` feature wraps every view render in subsecond and joins the dx dev server.
+# Dev only: GPUI compiles it out without debug assertions and src/main.rs refuses
+# a release build; cargo xtask guard no-hotpatch keeps it out of CI and release scripts.
+hotpatch = ["gpui/hot-reload", "dep:subsecond", "dep:dioxus-devtools-types", "dep:dioxus-cli-config", "web-sys/WebSocket", "web-sys/MessageEvent"]
+
+[dependencies]
+delu-doc.workspace = true
+anyhow.workspace = true
+async-lock = "3.4"
+dirs.workspace = true
+gpui = { path = "../../vendor/zed/crates/gpui" }
+quick-xml.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+unicode-segmentation.workspace = true
+uuid.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "tiff"] }
+raw-window-handle = "0.6"
+rustc-hash.workspace = true
+web-time.workspace = true
+katex-rs = { version = "0.3", default-features = false }
+regex.workspace = true
+html5ever.workspace = true
+markup5ever_rcdom.workspace = true
+base64 = { workspace = true, features = ["std"] }
+# the board's 复制为 PNG rasterizes its SVG (the same resvg GPUI draws SVGs with)
+resvg = { version = "0.45", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
+# the board's Xiaolai font is stored deflated (src/board/fonts.rs)
+miniz_oxide.workspace = true
+# 设置's font lists read what each installed family is (src/font_classes.rs)
+ttf-parser = "0.25"
+sha2 = { workspace = true, features = ["std"] }
+log = "0.4"
+jpeg-decoder = { version = "0.3", default-features = false }
+png = "0.18"
+# 画板's CPU renderer above a scene size (src/board/render_vello.rs), on every
+# platform; its frames are shown with GPUI's `Window::paint_pixels`.
+vello_cpu = { version = "=0.3.0", default-features = false, features = ["std", "u8_pipeline", "multithreading"] }
+# Mermaid code blocks drawn as diagrams (src/mermaid.rs), vendored (vendor/pele-rs/README.md):
+# the 13 diagram types Delu Pad drew before 0.2.0, each a feature of its own.
+pele-rs = { path = "../../vendor/pele-rs", default-features = false, features = ["flowchart", "sequence", "class", "state", "er", "gantt", "pie", "mindmap", "journey", "timeline", "git", "quadrantchart", "xychart"] }
+
+# Delu: UI-free crates of the root workspace (see src/delu_reader/).
+delu-reader.workspace = true
+delu-ai.workspace = true
+# The provider layer (rig-core) on every platform; over the browser's fetch on wasm32.
+delu-llm.workspace = true
+delu-annot.workspace = true
+# The idea graph (src/delu_graph/): typed relations between notes, areas, layout, no UI.
+delu-graph.workspace = true
+delu-core.workspace = true
+delu-md.workspace = true
+# `testing` brings MemoryVault, the in-memory mirror of the library's Markdown.
+delu-ports = { workspace = true, features = ["testing"] }
+futures.workspace = true
+# Sync and earlier-note search (src/delu_sync/): the pure parts build for the web too.
+delu-embed.workspace = true
+delu-sync.workspace = true
+
+# Hot-patching (feature `hotpatch`): the same pinned version as GPUI's hot-reload feature and dx 0.7.10.
+subsecond = { version = "=0.7.10", optional = true }
+
+# The web build (wasm32, a live demo for the site) runs single-threaded on stable.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+gpui_platform = { path = "../../vendor/zed/crates/gpui_platform", features = ["font-kit", "wayland", "x11"] }
+# Delu's providers on desktop: the OS keychain for keys, rig (delu-llm) for the
+# providers, and the battery state for the "not on battery" gate. Also built-in git sync, the
+# folder watcher and the local embedding model.
+delu-git.workspace = true
+delu-native.workspace = true
+# Runs the ChatGPT sign-in's token request (reqwest needs a tokio runtime).
+tokio = { version = "1", default-features = false, features = ["rt"] }
+
+# No Android backend in starship-battery: the "not on battery" gate reads unknown there.
+[target.'cfg(not(any(target_family = "wasm", target_os = "android")))'.dependencies]
+starship-battery = { version = "0.12", default-features = false }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+gpui_platform = { path = "../../vendor/zed/crates/gpui_platform", default-features = false }
+gpui_web = { path = "../../vendor/zed/crates/gpui_web", default-features = false }
+uuid = { workspace = true, features = ["js"] }
+wasm-bindgen = "0.2"
+# `hotpatch` on the web: joins the dx dev server's websocket, as dioxus-web does (GPUI's own hot reload is desktop only).
+dioxus-devtools-types = { version = "=0.7.10", optional = true }
+dioxus-cli-config = { version = "=0.7.10", optional = true }
+web-sys = { version = "0.3", features = ["Window", "Navigator", "Location", "Document", "Element", "Request", "Response", "Url", "UrlSearchParams"] }
+js-sys = "0.3"
+wasm-bindgen-futures = "0.4"
+
+# Android (platforms/android, scripts/android-build.sh): the platform backend and its logger.
+[target.'cfg(target_os = "android")'.dependencies]
+gpui_android = { path = "../../vendor/zed/crates/gpui_android" }
+# libgit2's TLS: OpenSSL built from source for the NDK (there is no system OpenSSL to link).
+delu-git = { workspace = true, features = ["vendored-openssl"] }
+android_logger = "0.14"
+# The JNI bridges (power state, shared folders); the same version gpui_android builds with.
+jni = "0.22"
+# The on-device git probe (src/android/probe.rs) makes its own bare remote.
+git2 = { version = "0.21", default-features = false }
+# Loading the system's CA certificates into libgit2 from memory (its OpenSSL has no file BIO).
+libgit2-sys = "0.18"
+openssl-sys = "0.9"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-graphics = "0.24"
+core-foundation = "=0.10.0"
+objc = "0.2"
+
+# editor::text::tests drives the macOS text system directly.
+# A bare repository stands in for the remote in the sync tests.
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+git2 = { version = "0.21", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_apple = { path = "../../vendor/zed/crates/gpui_apple", features = ["font-kit"] }
+
+# A window-less text system for the bundled emoji font test (src/editor/emoji.rs)
+# and the system font test (src/theme.rs).
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui_wgpu = { path = "../../vendor/zed/crates/gpui_wgpu" }
+gpui_linux = { path = "../../vendor/zed/crates/gpui_linux" }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-registry = "0.5"
+# PDF and printing (printing.rs): WebView2, on the same `windows` as GPUI.
+webview2-com = "0.38"
+windows = { version = "0.61", features = ["Networking_Connectivity", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Memory", "Win32_UI_Controls_Dialogs", "Win32_UI_WindowsAndMessaging"] }
+
+# The app tier: Delu Pad's own relaxed table (cargo cannot merge a member table with
+# [workspace.lints]). unsafe is denied crate-wide; each module that needs it (windowing, printing,
+# the allocator, JNI, the devtools driver) opts in with a scoped allow and a reason.
+[lints.rust]
+unsafe_code = "deny"
+# `objc`'s msg_send! checks `feature = "cargo-clippy"`, which rustc no longer knows about.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cargo-clippy"))'] }
+
+[lints.clippy]
+# Style lints that fight the code's deliberate shape (GPUI closures with long types, pixel tables
+# indexed by column, enums of laid-out lines).
+type_complexity = "allow"
+too_many_arguments = "allow"
+needless_range_loop = "allow"
+large_enum_variant = "allow"
+field_reassign_with_default = "allow"
+wrong_self_convention = "allow"
+unusual_byte_groupings = "allow"
+# clippy.toml lists std calls that panic in a browser; only the wasm32 build denies them
+# (lib.rs and main.rs), since natively web_time is std.
+disallowed_methods = "allow"
