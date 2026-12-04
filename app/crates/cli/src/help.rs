@@ -4,7 +4,8 @@
 
 use crate::fail::{R, fail};
 
-pub const HELP: &str = "delu — read, search, edit and script a Delu Pad library
+pub const HELP: &str = "delu — A writing app with an AI that questions your drafts but never writes a word.
+  The Delu Pad library from the command line: read, search, edit and script it.
 
   delu ls [FOLDER] [-r] [--kind doc|md|board|table|folder] [--sort path|place|modified|created|title]
   delu find WORDS… [--in FOLDER] [--limit N]
