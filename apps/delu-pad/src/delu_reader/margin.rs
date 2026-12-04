@@ -419,6 +419,15 @@ impl Render for MarginView {
                     .into_any_element()
             })
             .collect::<Vec<_>>();
+        // Where each note's block stood when this frame was built: the editor may scroll or lay out again
+        // after it (a reload puts the note back where it was left), which would leave the notes behind.
+        let stood: Vec<(BlockId, f32)> = placed
+            .iter()
+            .filter_map(|(c, ..)| {
+                let id = BlockId(c.block?);
+                Some((id, f32::from(bounds.get(&id)?.top())))
+            })
+            .collect();
         // Once this frame is painted, a note whose line moved asks for another frame; the first
         // line of each quote is only known after the editor has painted it.
         let watch = {
@@ -467,8 +476,14 @@ impl Render for MarginView {
                             (f32::from(r.top() - b.top()), f32::from(r.size.height)),
                         );
                     }
+                    let shifted = stood.iter().any(|(id, top)| {
+                        blocks
+                            .get(id)
+                            .is_some_and(|b| (f32::from(b.top()) - top).abs() > 0.5)
+                    });
                     drop((painted, blocks));
-                    let moved = next.len() != used.len()
+                    let moved = shifted
+                        || next.len() != used.len()
                         || used
                             .iter()
                             .any(|(id, off)| next.get(id).is_none_or(|n| (n.0 - off).abs() > 0.5));
@@ -1263,6 +1278,10 @@ fn source_block(
         .child(
             div()
                 .mt(px(4.))
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
                 .font_family(theme::MONO_FONT)
                 .text_size(px(11.))
                 .line_height(px(16.))

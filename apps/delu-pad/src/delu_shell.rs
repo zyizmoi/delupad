@@ -21,6 +21,11 @@ pub(crate) struct Shell {
     pub(crate) linked: Vec<(String, String)>,
     /// Folder order the library asks for (`.delu/folder-order`, one name a line); read once.
     order: Option<Vec<String>>,
+    /// The notes `order` names, by id, with the place of their line: a note renamed since keeps its
+    /// place and is not hidden by a "Folder/*" line that no longer finds its name.
+    listed: std::collections::HashMap<String, usize>,
+    /// The number of entries `listed` was read for (new notes are looked at again, a rename is not).
+    listed_for: usize,
     /// The cadence dropdown is open, and where its button is.
     pub(crate) cadence_open: bool,
     cadence_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
@@ -32,6 +37,11 @@ impl Shell {
     /// The library's folder order, once read.
     pub(crate) fn order(&self) -> Option<&[String]> {
         self.order.as_deref()
+    }
+
+    /// The notes the folder order names, by id (see `reorder`).
+    pub(crate) fn listed(&self) -> &std::collections::HashMap<String, usize> {
+        &self.listed
     }
 
     /// Notes that link to the open one: (id, title).
@@ -127,10 +137,18 @@ pub(crate) fn name_is(name: &str, e: &Entry) -> bool {
         || name.eq_ignore_ascii_case(&e.title)
 }
 
+/// The place of the line of the folder order that names `e`.
+fn order_rank(order: &[String], e: &Entry) -> Option<usize> {
+    order
+        .iter()
+        .position(|n| name_is(n.strip_suffix(" +").unwrap_or(n), e))
+}
+
 /// The tree's rows with every folder's children in the order the library lists (unlisted ones after, as they were).
 pub(crate) fn reorder<'a>(
     rows: Vec<(&'a Entry, usize)>,
     order: &[String],
+    listed: &std::collections::HashMap<String, usize>,
 ) -> Vec<(&'a Entry, usize)> {
     let Some(base) = rows.iter().map(|r| r.1).min() else {
         return rows;
@@ -145,9 +163,8 @@ pub(crate) fn reorder<'a>(
         }
     }
     let rank = |e: &Entry| {
-        order
-            .iter()
-            .position(|n| name_is(n.strip_suffix(" +").unwrap_or(n), e))
+        order_rank(order, e)
+            .or_else(|| listed.get(&e.id).copied())
             .unwrap_or(usize::MAX)
     };
     // a "- Name" line hides that folder from the tree (its notes still count in the footer)
@@ -174,7 +191,7 @@ pub(crate) fn reorder<'a>(
         .flat_map(|mut g| {
             let head = g.remove(0);
             let mut out = vec![head];
-            out.extend(reorder(g, order));
+            out.extend(reorder(g, order, listed));
             out
         })
         .collect()
@@ -517,6 +534,20 @@ impl Workspace {
                 .collect();
             self.expanded.extend(open);
             self.shell.order = Some(order);
+            self.shell.listed_for = 0;
+        }
+        // Notes the order names keep their place under a new name: read again only for new entries.
+        if self.shell.listed_for != self.entries.len()
+            && let Some(order) = self.shell.order.as_deref()
+        {
+            if !order.is_empty() {
+                for e in self.entries.iter() {
+                    if let Some(r) = order_rank(order, e) {
+                        self.shell.listed.entry(e.id.clone()).or_insert(r);
+                    }
+                }
+            }
+            self.shell.listed_for = self.entries.len();
         }
     }
 

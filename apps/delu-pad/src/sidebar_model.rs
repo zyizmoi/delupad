@@ -170,7 +170,10 @@ impl Workspace {
         let key = RowsKey {
             generation: stats.generation,
             open: open_key(&self.expanded),
-            order: self.shell.order().map(<[String]>::len),
+            order: self
+                .shell
+                .order()
+                .map(|o| o.len() + self.shell.listed().len()),
             single,
         };
         if self.sidebar_model.rows_key == Some(key) && counts.is_none() {
@@ -197,7 +200,9 @@ impl Workspace {
             .map(|(e, d)| (e, if single { d.saturating_sub(1) } else { d }))
             .collect();
         let rows = match self.shell.order() {
-            Some(order) if !order.is_empty() => crate::delu_shell::reorder(rows, order),
+            Some(order) if !order.is_empty() => {
+                crate::delu_shell::reorder(rows, order, self.shell.listed())
+            }
             _ => rows,
         };
         rows.into_iter()
