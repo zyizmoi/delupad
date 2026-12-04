@@ -1151,6 +1151,18 @@ impl Workspace {
         out
     }
 
+    /// Esc on an open library or Graph scope menu shuts it: whether one was open. These are the top layer
+    /// over a drawer, so they go before the drawer does.
+    pub(crate) fn close_shell_menus(&mut self, cx: &mut Context<Self>) -> bool {
+        let was = self.shell.lib_open || self.gx.scope.open;
+        self.shell.lib_open = false;
+        self.gx.scope.open = false;
+        if was {
+            cx.notify();
+        }
+        was
+    }
+
     /// Where the library switcher's button was drawn last.
     pub(crate) fn library_trigger_bounds(&self) -> Option<Bounds<Pixels>> {
         self.shell.lib_bounds.get()
