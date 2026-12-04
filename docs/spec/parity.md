@@ -12,7 +12,7 @@ During development only the web build is viewed; the macOS app is compiled, neve
 
 Phases are from [BRIEF §8](BRIEF.md#8-roadmap). Last updated 4 Dec 2026. The Android column was checked on the `delu_phone` and `delu_tablet` emulators; see [research-android-port.md](../research/research-android-port.md).
 
-Web download of the release build: 28.5 MB for the whole folder (9.3 MB brotli), 24.1 MB of it wasm. Method and history: [docs/architecture/DELU.md](../architecture/DELU.md#download-size-web-release).
+Web download of the release build: 28.5 MB for the whole folder (9.3 MB brotli), 24.1 MB of it wasm. Method and history: [docs/architecture/APP.md](../architecture/APP.md#download-size-web-release).
 
 | Feature | Phase | macOS | Windows | Linux | Web | Android |
 |---|:-:|---|---|---|---|---|

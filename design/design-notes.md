@@ -157,6 +157,7 @@ Superseded by §11, "Responsive and touch". The earlier plan was a phone compani
 
 - `mockup.html`: all frames, light and dark, one file, no scripts needed to read it (a small script flips themes). Web fonts load from Google Fonts; without network it falls back to system faces.
 - `desktop-main.png`, `desktop-palette.png`, `desktop-blocks.png` (slash menu and block drag), `settings.png`, `dark.png`, `focus.png`: rendered at 2x with headless Chromium. To re-render one frame: `chrome-headless-shell --headless --force-device-scale-factor=2 --window-size=1488,1148 --screenshot=desktop-main.png "mockup.html?shot=desktop-main"` (window size is the frame plus 48).
+- `settings-general.png`, `settings-editor.png`, `settings-appearance.png`: the settings page pane on its own, 964 × 776 (the 1180 × 820 window less the 216 section column and the 44 top bar), so they show rows and not chrome. Same command with `--window-size=1012,824` and `?shot=settings-general`. Rules in DESIGN.md §7, Settings rows.
 - `mockup-mobile.html` and `mobile/*.png`: the same app on a phone and a tablet in both orientations, with the same essay and library. See §11.14.
 - Sample content is illustrative. Model ids, note counts and dates are placeholders. The essay is a draft with deliberate flaws for the reader to catch.
 - Hallmark was used for the rules (OKLCH tokens, tinted neutrals, three faces, roman headings, restrained motion, no fabricated marketing claims). Two deliberate departures: window and phone frames are drawn because the brief asks for realistic frames, kept neutral (grey window controls, no notch); and the five annotation hues exceed "one accent" because they encode data, each confined to an underline, a glyph and a label. No `.hallmark/log.json` or root `tokens.css` was written, because the brief limits output to this folder; the token tables above stand in for it.
@@ -367,7 +368,7 @@ Window size is the frame plus its bezel plus 48: 458 × 912 for the phone, 896 �
 
 ## 12. Idea visualisation
 
-Mockup: `mockup-ideas.html`, 32 frames listed in `docs/specs/idea-visualisation.md` §16 (one is a crop), rendered to `ideas/<frame id>.png`. The graphs are computed, so the HTML is generated: `node design/mockup-ideas.build.mjs` rewrites it, copying the CSS and icons of `mockup-mobile.html` so the tokens cannot drift. The layout is seeded and gives the same picture every run. Names are settled: the whole-library view is the **Graph** (sidebar row "Graph ⇧⌘G"); Connections, Area, Tensions and "Pulls against" stay.
+Mockup: `mockup-ideas.html`, 36 frames, rendered to `ideas/<frame id>.png`: the 32 listed in `docs/specs/idea-visualisation.md` §16 (one is a crop) and the four `desktop-graph-loose*` frames of §12.5, added on 4 Dec 2026. The graphs are computed, so the HTML is generated: `node design/mockup-ideas.build.mjs` rewrites it, copying the CSS and icons of `mockup-mobile.html` so the tokens cannot drift. The layout is seeded and gives the same picture every run. Names are settled: the whole-library view is the **Graph** (sidebar row "Graph ⇧⌘G"); Connections, Area, Tensions and "Pulls against" stay.
 
 ### 12.1 Colour: no new values
 
@@ -443,7 +444,9 @@ Tension sits east. That keeps "for" and "against" facing each other across the n
 - The side panel is 340 px. It holds the note head, a compass about 250 px high and the grouped list. On tablet portrait it is a drawer over the flat scrim.
 - Tension cards reuse the margin card's wells: two passages in Newsreader, the plum "≠" between them, Delu's question in sans beneath.
 - Backs up and Expands on rows carry the same mono arrow as Links rows (← into this note, → out of it), so a row says which note backs up which.
-- Loose notes do not float in the graph. A "Loose notes n" pill at the bottom left opens them as a list.
+- Loose notes do not float in the graph, at any library size. The canvas draws connected notes only and "fit" fits those (72 px margins, never past 100 %). A library with areas keeps them in the "Loose notes n" pill at the bottom left. A library with no areas keeps them in one row along the bottom (title "Loose notes · n" in mono 11, 250 px a note, most recently edited first) that ends in "+n more" when they do not all fit; compact and medium windows use the pill. With no connections at all there is only the empty state.
+- The pill, the row's title, "+n more" (24 high, radius 6, `--raised`, 1 px `--rule-2`, 12/600 `--ink-2`) and the palette command "Loose notes" open one list in the 340 side panel: the ring, "Loose notes" and the count in the 44 px head; one line of help in 12.5 `--ink-2` over a hairline; rows 36 high (ring, title 13/500, folder in mono 11) grouped by when they were last edited, newest first; a 28 px mono foot. Frames: `desktop-graph-loose`, `-dark`, `-first` (the first-open card for a library with no areas) and `-list`.
+- Why a row and not dots: 400 dots with no lines say nothing, cost a draw each, and hide the seven notes that do connect. A row of real titles says what "loose" means, and a count says how many. Nothing in it asks the writer to do anything.
 - In a large library (the 2,014-note frames) the graph shows areas as discs and only the links between areas; the status bar says so and offers "Show all".
 
 ### 12.6 Touch

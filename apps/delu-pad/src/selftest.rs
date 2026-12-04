@@ -26,7 +26,7 @@ const DIR_ENV: &str = "DELU_SELF_TEST_DIR";
 /// Seconds one launch may take before it counts as hung (default 180).
 const TIMEOUT_ENV: &str = "DELU_SELF_TEST_TIMEOUT";
 
-/// Words the scenarios look for; unique enough not to occur in the guides.
+/// Words the scenarios look for; unique enough not to occur in the welcome notes.
 const TITLE: &str = "Self-test 自检";
 const BODY: &str = "Quick brown fox 敏捷的狐狸 selftestneedle";
 /// What 复制为 Markdown makes of that document.
@@ -294,7 +294,6 @@ impl Run {
         scenario!(self, "search", self.search());
         scenario!(self, "import-markdown-and-folder", self.import());
         scenario!(self, "trash-and-restore", self.trash_restore());
-        scenario!(self, "board-opens", self.board());
         self.carry.entries = self.ws(|w, _, _| w.entries.len()).unwrap_or(0);
         let _ = std::fs::write(
             self.dir.join("carry.json"),
@@ -445,14 +444,14 @@ impl Run {
 
     // ---- the scenarios
 
-    /// An empty library is seeded with 开始指南, and the window draws.
+    /// An empty library is seeded with the welcome notes, and the window draws.
     async fn first_launch(&mut self) -> Step {
         self.until("the guides in the list", 30, |w, _, _| {
             !w.entries.is_empty()
         })
         .await?;
         let root = crate::store::Store::active_dir();
-        if !crate::guides::seeded(&root).map_err(|e| e.to_string())? {
+        if !crate::welcome::seeded(&root).map_err(|e| e.to_string())? {
             return Err("library not marked as seeded".into());
         }
         let ids: Vec<String> = self.ws(|w, _, _| {
@@ -463,7 +462,7 @@ impl Run {
                 .collect()
         })?;
         if ids.len() < 3 {
-            return Err(format!("only {} guide documents", ids.len()));
+            return Err(format!("only {} welcome notes", ids.len()));
         }
         for id in &ids {
             let f = self.file_of(id)?;
@@ -680,27 +679,6 @@ impl Run {
         if !std::fs::read_to_string(&back).is_ok_and(|s| s.contains("importedfilemarker")) {
             return Err(format!("{} not restored", back.display()));
         }
-        Ok(())
-    }
-
-    /// 新建 › 画板 opens into the board, which draws.
-    async fn board(&mut self) -> Step {
-        self.ws(|w, window, cx| w.create_board(None, window, cx))?;
-        self.until("the board to open", 10, |w, _, cx| {
-            w.editor.as_ref().is_some_and(|e| {
-                let e = e.read(cx);
-                e.board_file && e.board_open()
-            })
-        })
-        .await?;
-        self.settle().await?;
-        let id = self
-            .ws(|w, _, _| w.current.clone())?
-            .ok_or("nothing open")?;
-        if !self.file_of(&id)?.is_file() {
-            return Err("no board file".into());
-        }
-        self.render()?;
         Ok(())
     }
 

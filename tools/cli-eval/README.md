@@ -1,9 +1,9 @@
 # Evaluating `delu` with agents
 
 Measures whether agents can use the CLI from its guide alone: each agent
-gets `delu skill`, the seven tasks in `tasks.md` and a library of its own,
+gets `delu skill`, the six tasks in `tasks.md` and a library of its own,
 and `check.py` then reads what it left behind. Results and what changed
-because of them are in [the retired design notes](../../the retired design notes#评估).
+because of them are in the retired design notes.
 
 ```sh
 cargo build --release -p delu_cli
@@ -24,4 +24,4 @@ folder as WORKDIR. Ask for the final report the file describes. Then:
 python3 tools/cli-eval/check.py /tmp/delu-eval/*/lib
 ```
 
-The last check, mentions in task 7, is a bonus: the task asks only for a list of the new documents.
+The last check, mentions in task 6, is a bonus: the task asks only for a list of the new documents.

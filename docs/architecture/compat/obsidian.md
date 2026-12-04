@@ -1,145 +1,145 @@
 # Obsidian
 
-> 2026-12-02。依据：总控的只读代码审计（基于 caf4d00e）、兼容线探针、合成库语料测试（`compat_obsidian`，见「语料测试」）。标「探针」的行还没有固定成测试，不能对外引用。
+> 2026-12-02. Sources: the lead's read-only code audit (based on caf4d00e), compat-line probes, and the synthetic vault corpus test (`compat_obsidian`, see "Corpus test"). Rows marked "probe" are not yet pinned as tests and must not be cited externally.
 
-## 结论
+## Summary
 
-- **现在能如实说**：直接打开 Obsidian 库原地编辑；没改的文件不写，没改的块逐字节保留；wikilink、图片嵌入、标注、脚注、公式、front matter 保存后都还在；改名会更新 `[[…]]`。
-- **还不能说**「Obsidian compatible」：改过的块里，若干常用写法会被转义或改写（下表「⚠ 改义」）；合并校验失败时整篇按标准形式重写；属性、标签、笔记嵌入、Canvas、Bases 都不支持。
+- **What we can truthfully say now**: open an Obsidian vault directly and edit in place. Files that were not changed are not written. Blocks that were not changed keep their exact bytes. Wikilinks, image embeds, callouts, footnotes, math and front matter are still there after saving. Renaming updates `[[…]]`.
+- **What we cannot yet say**: "Obsidian compatible". In a block that was edited, several common syntaxes are escaped or rewritten (the "⚠ changes meaning" rows below). When the merge check fails, the whole file is rewritten in standard form. Properties, tags, note embeds, Canvas and Bases are not supported.
 
-## 风险排序（修复顺序）
+## Risk order (fix order)
 
-1. **改过的块丢语法**（会改写用户内容）。修法原则：认不出的语法原样保留，不转义、不改写。2026-12-02 已修：改过的块只保留读回必需的转义（`least_escaped`，以 Delu Pad 自己的读法为准，作者原有的转义保留）、行首块标记转义、未知代码块标签原样、`~x~` 在文件里是原文、裸网址不变。同日又修：嵌套标注、`*`/`+`/`1)`/`[X]`/Tab 缩进/`~~~`/`js` 按文件原写法、待办与 `[/]` 同列表、`#######`。剩：惰性续行、列表项带缩进子段落的写法。
-2. **整篇回退**（`write_file_with`）：拼接结果读回不一致时整篇按标准形式重写。2026-12-02 已改：先试完整转义；标准形式本身也读不回时保留没动的行（随机 3000 个文件里，回退的 2 例都属于这种）。剩：标准形式能读回、拼接却读不回时仍整篇重写，随机测试里没出现，待改成逐块回退。
-3. ~~粘贴图片进隐藏的 `.assets/`~~：2026-12-02 已修（#513）。库里的 Obsidian 库保存 Markdown 时，用到的库内图片和附件复制到 `attachmentFolderPath`，粘贴的图片命名为 `Pasted image <时间>`，链接按 `useMarkdownLinks`、`newLinkFormat` 写。剩：「导入 Markdown」新建的文件第一次写入时仍链到 `.assets/`，下次改到图片那一块才搬。
-4. ~~新建默认 `.xml`~~：2026-12-02 已修。Obsidian 库和 `.md` 占多数的文件夹里，⌘N 和快速笔记默认建 `.md`（设置里把快捷新建固定为「文档」时除外）。新库在 `.delu/library/` 里写一份 `.gitignore`（只写一次），排除本机文件。`.delu/library/` 本身仍然会出现在同步盘里。
-5. 笔记 / PDF 嵌入不渲染、块 ID 链接不跳转（用户定：不做新功能）；改名更新 `![[…]]` 已修。
-6. 没有属性界面，不认 `aliases` / `tags`，没有标签索引。
-7. `.canvas`、`.base` 被忽略；`==高亮==`、`%%注释%%` 显示成原文。
+1. **Edited blocks lose syntax** (this rewrites user content). Fix principle: syntax we do not recognise is kept as written, never escaped or rewritten. Fixed on 2026-12-02: an edited block keeps only the escapes needed to read it back (`least_escaped`, judged by Delu Pad's own reader, and escapes the author already wrote are kept), block-marker escapes at line start, unknown code fence labels as written, `~x~` as literal text in files, and bare URLs unchanged. Fixed the same day: nested callouts, `*`/`+`/`1)`/`[X]`, tab indentation, `~~~`/`js` as the file wrote them, to-dos and `[/]` in the same list, and `#######`. Left: lazy continuation lines, and list items with indented child paragraphs.
+2. **Whole-file fallback** (`write_file_with`): when the spliced result does not read back the same, the whole file is rewritten in standard form. Changed on 2026-12-02: first try full escaping. If the standard form itself cannot be read back, keep the lines that were not touched (2 of the random 3000 files fell back, both of this kind). Left: when the standard form reads back but the splice does not, the whole file is still rewritten. This did not appear in the random test. To do: fall back block by block.
+3. ~~Pasted images go into the hidden `.assets/`~~: fixed on 2026-12-02 (#513). When a Markdown file in a library Obsidian vault is saved, the in-vault images and attachments it uses are copied to `attachmentFolderPath`. A pasted image is named `Pasted image <time>`, and links are written according to `useMarkdownLinks` and `newLinkFormat`. Left: a file created by "Import Markdown" still links to `.assets/` on its first write, and moves only when the image block is next edited.
+4. ~~New files default to `.xml`~~: fixed on 2026-12-02. In an Obsidian vault, and in a folder where `.md` is the majority, ⌘N and quick note create `.md` by default (except when the setting pins quick new to "Document"). A new library writes a `.gitignore` into `.delu/library/` (once only) that excludes machine-local files. `.delu/library/` itself still shows up in synced drives.
+5. Note and PDF embeds do not render, and block-ID links do not jump (owner decision: no new features). Updating `![[…]]` on rename is fixed.
+6. No properties UI, `aliases` and `tags` are not recognised, and there is no tag index.
+7. `.canvas` and `.base` are ignored. `==highlight==` and `%%comment%%` show as raw text.
 
-## 使用方式
+## How to use
 
-| 方式 | 入口 | 说明 |
+| Way | Entry | Notes |
 |---|---|---|
-| 直接打开库 | 添加顶层文件夹（`top_folders.rs`） | 原地编辑 `.md`；库里新增 `.delu/library/`（自带 `.gitignore`）。插图先放进 `.assets/`，保存时复制到 Obsidian 的附件文件夹，文件里链接的是那份副本 |
-| 复制导入 | 从其他应用导入 → Obsidian（`src/import_sources.rs`，`ImportKind::Folder`） | 复制进 Delu Pad 的库，原库不动 |
+| Open the vault directly | Add a top-level folder (`top_folders.rs`) | Edits `.md` in place. The vault gains `.delu/library/` (with its own `.gitignore`). Inserted images go into `.assets/` first. On save they are copied to Obsidian's attachment folder, and the file links to that copy |
+| Copy import | Import from other apps → Obsidian (`src/import_sources.rs`, `ImportKind::Folder`) | Copies into the Delu Pad library. The original vault is untouched |
 
-库里能看到的文件：`.md` / `.markdown` / `.mdown`、图片、PDF 等白名单类型（`shown::LIBRARY_FILES`）。`.canvas`、`.base` 不显示（缺失，见下）。
+Files visible in the library: `.md` / `.markdown` / `.mdown`, images, PDF and other allow-listed types (`shown::LIBRARY_FILES`). `.canvas` and `.base` are not shown (missing, see below).
 
-## 语法矩阵
+## Syntax matrix
 
-列含义见 [README](README.md#记号)。「不碰时」= 文件里有这种语法、但用户只改了别的块。探针下全部为「不变」，表里不再重复，只列显示和「改这一块时」。
+For the meaning of the columns see the [README](README.md#notation). "Untouched" means the file has this syntax but the user only edited other blocks. Under the probe, every such case is "unchanged", so the tables do not repeat it. They list only the display and "When this block is edited".
 
-### 文件级
+### File level
 
-| 特性 | 状态 | 显示 | 改这一块时 | 代码 | 测试 |
+| Feature | Status | Display | When this block is edited | Code | Test |
 |---|---|---|---|---|---|
-| YAML front matter | 保留 | 不显示，不能编辑（属性面板由同步线做，见共享笔记 properties-api.md） | 不变（永远原样写回） | `markdown::front_matter`、`store.rs serialize_with_copies` | `front_matter_needs_a_closing_line`、`saving_keeps_untouched_lines` |
-| front matter 里的 `created` / `updated` 等 | 只读 | 作为文档创建/修改时间 | — | `markdown::front_matter_times` | `front_matter_says_when_a_page_was_made_and_changed` |
-| `tags:` / `aliases:` | 缺失 | 不参与标签、不参与 `[[别名]]` 解析 | — | — | — |
-| CRLF、BOM | 往返 | — | 不变 | `preserve`、`serialize_with_copies` | `saving_keeps_untouched_lines`（CRLF） |
-| 整篇回退 | 部分修复 | — | 拼接结果读不回时，先换严格空行、再换完整转义；只有标准形式本身读得回才整篇重写，否则保留没动的行 | `markdown::write_file_with` | `markdown::tests::untouched_lines_outlive_what_the_writer_cannot_say` |
-| 末尾没有换行 | 往返 | — | 不变（改了最后一块也不补换行） | `preserve` | `compat_obsidian` |
-| 新建笔记的格式 | 有 | ⌘N、快速笔记在 Obsidian 库和 `.md` 占多数的文件夹里建 `.md`；快捷新建固定为「文档」时照设置；「新建」菜单不变 | — | `markdown::markdown_by_default`、`folders.rs` `quick_markdown`、`settings::quick_new_markdown_in` | `markdown::tests::new_documents_are_markdown_where_markdown_lives` |
-| Delu Pad 写进库的东西 | — | `.delu/library/`（每设备元数据、`history/` 最多 200 MiB、`trash/`、`local/`）；第一次插图建 `.assets/`；删除进 `.delu/library/trash/` 而不是 Obsidian 的 `.trash/`；改标题即改文件名 | — | workspaces.md:126 | 待补（Store 级） |
-| 内嵌 base64 图片 | 等价改写 | 抽到 `.assets/b64-*` | 下次保存时那一块改写为文件引用 | `data_images::absorb` | — |
-| `.obsidian/` | 不碰 | 扫描跳过 | — | `markdown::INTERNAL_FOLDERS`、扫描跳过点开头 | 待补（Store 级） |
-| `.canvas` / `.base` | 缺失 | 不显示；`[[Board.canvas]]` 读成链接，`![[Tasks.base]]` 显示为原文 | 不变 | — | `compat_obsidian` |
+| YAML front matter | Kept | Not shown, cannot be edited (the properties panel belongs to the sync line, see properties-api.md in shared notes) | Unchanged (always written back as is) | `markdown::front_matter`, `store.rs serialize_with_copies` | `front_matter_needs_a_closing_line`, `saving_keeps_untouched_lines` |
+| `created` / `updated` etc. in front matter | Read-only | Used as the document's created/modified time | n/a | `markdown::front_matter_times` | `front_matter_says_when_a_page_was_made_and_changed` |
+| `tags:` / `aliases:` | Missing | Not used for tags, not used to resolve `[[alias]]` | n/a | n/a | n/a |
+| CRLF, BOM | Round trip | n/a | Unchanged | `preserve`, `serialize_with_copies` | `saving_keeps_untouched_lines` (CRLF) |
+| Whole-file fallback | Partly fixed | n/a | When the splice does not read back, first switch to strict blank lines, then to full escaping. Rewrite the whole file only if the standard form itself reads back. Otherwise keep the untouched lines | `markdown::write_file_with` | `markdown::tests::untouched_lines_outlive_what_the_writer_cannot_say` |
+| No newline at end of file | Round trip | n/a | Unchanged (editing the last block does not add a newline) | `preserve` | `compat_obsidian` |
+| Format of new notes | Yes | ⌘N and quick note create `.md` in Obsidian vaults and in folders where `.md` is the majority. When quick new is pinned to "Document", the setting wins. The "New" menu is unchanged | n/a | `markdown::markdown_by_default`, `folders.rs` `quick_markdown`, `settings::quick_new_markdown_in` | `markdown::tests::new_documents_are_markdown_where_markdown_lives` |
+| What Delu Pad writes into the vault | n/a | `.delu/library/` (per-device metadata, `history/` up to 200 MiB, `trash/`, `local/`). The first image insert creates `.assets/`. Deletes go to `.delu/library/trash/` instead of Obsidian's `.trash/`. Changing the title changes the file name | n/a | workspaces.md:126 | To do (Store level) |
+| Inline base64 images | Equivalent rewrite | Extracted to `.assets/b64-*` | On the next save that block is rewritten as a file reference | `data_images::absorb` | n/a |
+| `.obsidian/` | Not touched | Skipped by the scan | n/a | `markdown::INTERNAL_FOLDERS`, the scan skips dot-prefixed names | To do (Store level) |
+| `.canvas` / `.base` | Missing | Not shown. `[[Board.canvas]]` reads as a link, `![[Tasks.base]]` shows as raw text | Unchanged | n/a | `compat_obsidian` |
 
-### 链接与嵌入
+### Links and embeds
 
-| 特性 | 状态 | 显示 | 改这一块时 | 代码 | 测试 |
+| Feature | Status | Display | When this block is edited | Code | Test |
 |---|---|---|---|---|---|
-| `[[Note]]` | 往返 | 链接，点击打开；解析规则同 Obsidian（最短路径、跨根） | 不变 | `markdown::wiki_parts`、`resolve_wiki` | `wiki_links_read_as_links_and_write_back`、`wiki_links_resolve_like_obsidian` |
-| `[[Note\|别名]]` | 往返 | 显示别名 | 不变 | 同上 | 同上、`wiki_parts_split_page_heading_and_alias` |
-| `[[Note#标题]]`、`[[#标题]]` | 往返 | 链接；跳到标题 | 不变 | `heading_anchors`、`find_heading` | `heading_anchors_and_links` |
-| `[[Note#^块ID]]` | 往返（不跳转） | 链接，显示原文 `Note#^abc`，点击只打开笔记 | 不变 | `wiki_parts` | `compat_obsidian` |
-| `[[别名]]`（front matter `aliases`） | 缺失 | 解析不到 | — | `resolve_wiki` | — |
-| 改名/移动后更新 `[[…]]` 和 `![[…]]` | 往返 | 改名时重写引用它的文件；Obsidian 库 `alwaysUpdateLinks: false` 时不重写（同 Obsidian） | — | `store.rs` 移动段、`markdown::retarget_wiki`、`retarget_embeds` | `store::tests::moves_rewrite_wiki_links`、`store::tests::moves_rewrite_wiki_embeds_unless_the_vault_says_not_to` |
-| 表格里的 `[[N\|别名]]` | 往返 | 链接 | 不变 | `pipe_table` | `compat_obsidian` |
-| `[x](<My Note.md>)` | 往返 | 链接 | 等价改写为 `My%20Note.md` | `link_at` | `compat_obsidian` |
-| `![[pic.png]]`、`![[pic.png\|300]]` | 往返 | 图片（含宽度）；按 `attachmentFolderPath` 和隐藏目录都能找到 | 不变；**在 Delu Pad 里改图片宽度**：库里的 Obsidian 库写成 `![[名字\|宽度]]`，库外的本机文件写成 `![](路径)` 或 `<img width>`（等价改写） | `markdown::wiki_images` | `wiki_embeds_become_pictures_when_the_file_is_there`、`wiki_embeds_round_trip_in_place`、`wiki_embeds_reach_pictures_in_a_hidden_attachment_folder`、`obsidian_picture_queries_and_widths`、`store::tests::wiki_embeds_show_as_pictures_and_stay_written`、`transfer::tests::imported_vault_embeds_become_library_pictures` |
-| 粘贴/插入图片和附件的位置 | 往返 | 保存时复制到 `attachmentFolderPath`（`/` 或不设＝库根，`./`＝同目录，`./x`＝同目录下的 x，其他＝库内文件夹）。粘贴的图片命名为 `Pasted image YYYYMMDDHHMMSS`，带原名的保留原名，重名时加 ` 1`；`useMarkdownLinks` 为假时写 `![[…]]`，否则写 `![](…)`；路径按 `newLinkFormat`（默认 shortest） | 复制出的副本不再搬动，`.assets/` 里的原件由未用资源清理处理 | `markdown::Attach`、`Writer::attached`、`store.rs` `write_doc_against` | `markdown::tests::attachments_follow_the_vaults_settings`、`store::tests::pictures_in_an_obsidian_vault_go_where_the_vault_keeps_attachments`、`store::tests::wiki_embeds_show_as_pictures_and_stay_written` |
-| `![[Note]]`、`![[Note#标题]]`、`![[Note#^id]]` 笔记嵌入 | 保留 | **显示为原文**，不展开（用户定：不做嵌入渲染） | 不变；改名时跟着更新 | `markdown::wiki_embeds` | `store::tests::moves_rewrite_wiki_embeds_unless_the_vault_says_not_to` |
-| `![[doc.pdf#page=3]]` | 保留 | 原文 | 不变 | — | `compat_obsidian` |
+| `[[Note]]` | Round trip | Link, opens on click. Resolution rules match Obsidian (shortest path, across roots) | Unchanged | `markdown::wiki_parts`, `resolve_wiki` | `wiki_links_read_as_links_and_write_back`, `wiki_links_resolve_like_obsidian` |
+| `[[Note\|alias]]` | Round trip | Shows the alias | Unchanged | Same as above | Same as above, `wiki_parts_split_page_heading_and_alias` |
+| `[[Note#Heading]]`, `[[#Heading]]` | Round trip | Link, jumps to the heading | Unchanged | `heading_anchors`, `find_heading` | `heading_anchors_and_links` |
+| `[[Note#^blockID]]` | Round trip (no jump) | Link showing the raw text `Note#^abc`. Click only opens the note | Unchanged | `wiki_parts` | `compat_obsidian` |
+| `[[alias]]` (front matter `aliases`) | Missing | Does not resolve | n/a | `resolve_wiki` | n/a |
+| Update `[[…]]` and `![[…]]` after rename/move | Round trip | On rename, files that reference it are rewritten. When the Obsidian vault has `alwaysUpdateLinks: false`, they are not rewritten (same as Obsidian) | n/a | `store.rs` move section, `markdown::retarget_wiki`, `retarget_embeds` | `store::tests::moves_rewrite_wiki_links`, `store::tests::moves_rewrite_wiki_embeds_unless_the_vault_says_not_to` |
+| `[[N\|alias]]` in a table | Round trip | Link | Unchanged | `pipe_table` | `compat_obsidian` |
+| `[x](<My Note.md>)` | Round trip | Link | Equivalent rewrite to `My%20Note.md` | `link_at` | `compat_obsidian` |
+| `![[pic.png]]`, `![[pic.png\|300]]` | Round trip | Image (with width). Found through `attachmentFolderPath` and through the hidden folder | Unchanged. **Changing image width in Delu Pad**: for an Obsidian vault in the library it is written as `![[name\|width]]`. For a local file outside the library it is written as `![](path)` or `<img width>` (equivalent rewrite) | `markdown::wiki_images` | `wiki_embeds_become_pictures_when_the_file_is_there`, `wiki_embeds_round_trip_in_place`, `wiki_embeds_reach_pictures_in_a_hidden_attachment_folder`, `obsidian_picture_queries_and_widths`, `store::tests::wiki_embeds_show_as_pictures_and_stay_written`, `transfer::tests::imported_vault_embeds_become_library_pictures` |
+| Where pasted/inserted images and attachments go | Round trip | Copied to `attachmentFolderPath` on save (`/` or unset = vault root, `./` = same folder, `./x` = x under the same folder, anything else = a folder in the vault). A pasted image is named `Pasted image YYYYMMDDHHMMSS`. An image with an original name keeps it. On a name clash, add ` 1`. When `useMarkdownLinks` is false, write `![[…]]`, otherwise `![](…)`. Paths follow `newLinkFormat` (default shortest) | The copy is not moved again. The original in `.assets/` is handled by the unused-asset cleanup | `markdown::Attach`, `Writer::attached`, `store.rs` `write_doc_against` | `markdown::tests::attachments_follow_the_vaults_settings`, `store::tests::pictures_in_an_obsidian_vault_go_where_the_vault_keeps_attachments`, `store::tests::wiki_embeds_show_as_pictures_and_stay_written` |
+| `![[Note]]`, `![[Note#Heading]]`, `![[Note#^id]]` note embeds | Kept | **Shown as raw text**, not expanded (owner decision: no embed rendering) | Unchanged. Updated on rename | `markdown::wiki_embeds` | `store::tests::moves_rewrite_wiki_embeds_unless_the_vault_says_not_to` |
+| `![[doc.pdf#page=3]]` | Kept | Raw text | Unchanged | n/a | `compat_obsidian` |
 
-### 块
+### Blocks
 
-| 特性 | 状态 | 显示 | 改这一块时 | 代码 | 测试 |
+| Feature | Status | Display | When this block is edited | Code | Test |
 |---|---|---|---|---|---|
-| 标注 `> [!note] 标题` | 往返 | 标注块，类型/图标/颜色，未知类型保留 | 不变（标题是整行加粗的第一段；把标题部分取消加粗，它会变成正文） | `paste::md_callout`、`markdown::callout_title` | `callouts_in_a_markdown_file_round_trip`、`markdown::tests::edited_blocks_keep_how_the_file_wrote_them` |
-| 折叠 `[!tip]-` / `[!tip]+` | 往返 | 折叠符号保留在 `md-type` | 同上 | 同上 | 同上 |
-| 嵌套标注 `> > [!tip]` | 保留 | 外层是标注，内层显示成 `> [!tip] …` 文字 | 不变 | `Writer::callout_body` | `markdown::tests::edited_blocks_keep_how_the_file_wrote_them` |
-| 任务 `- [ ]` / `- [x]` / `- [X]` | 往返 | 勾选框 | 不变 | `paste::todo_prefix`、`as_written` | `random_edits_keep_files_readable`、`markdown::tests::edited_blocks_keep_how_the_file_wrote_them` |
-| 自定义任务状态 `[/]` `[-]` `[>]` `[?]` | 保留 | 普通列表项，文字带 `[/]` | 不变（和普通待办算同一个列表，不插空行） | `todo_prefix`、`least_escaped`、`Writer::pieces` | `markdown::tests::edited_blocks_keep_what_the_reader_takes_as_words`、`markdown::tests::edited_blocks_keep_how_the_file_wrote_them` |
-| 列表嵌套（Tab 缩进，Obsidian 默认）、`*` `+` 列表符号 | 往返 | — | 不变 | `as_written` | `markdown::tests::edited_blocks_keep_how_the_file_wrote_them` |
-| `1)` 有序列表 | 往返 | — | 不变 | `as_written` | `markdown::tests::edited_blocks_keep_how_the_file_wrote_them` |
-| 空行隔开的两个列表（`1)` 后接 `1.`、`*` 后接 `+`） | 往返 | 第二个从 1 重新编号 | 不变（不合并、不续号） | `paste::md_blocks`、`preserve` | `compat_obsidian` |
-| 列表项下缩进的子段落 | 往返 | 子段落 | 不变 | `paste::md_blocks`（按最小缩进退回） | `compat_obsidian` |
-| 引用 `>`（多段、连续行） | 往返 | — | 不变（行间不插 `>` 空行） | `as_written` | `compat_obsidian` |
-| 引用惰性续行 `> a⏎lazy` | 往返 | 两行都在引用内（同 CommonMark） | 等价改写：续行补上 `> ` | `paste::md_blocks` | `compat_obsidian` |
-| 代码块（反引号、波浪线） | 往返 | 高亮 | 不变：`~~~` 和语言的原写法（`js`）保留 | `lang::from_token`、`as_written` | `markdown::tests::edited_blocks_keep_how_the_file_wrote_them` |
-| **未知语言代码块**：`dataview`、`dataviewjs`、`query`、`tasks`、插件代码块 | 保留 | 纯文本代码块，标签原样 | 不变（文件里的围栏标签只认精确别名，认不出就原样留着） | `paste::md_blocks`（`lang::from_token`）、`Writer::block` | `markdown::tests::edited_blocks_keep_what_the_reader_takes_as_words` |
-| mermaid | 往返 | 渲染图（pele-rs） | 不变 | `pre lang="mermaid"` | `mermaid_fences_round_trip` |
-| 数学块 `$$…$$` | 往返 | 居中公式 | 不变：单行公式也写回 `$$` 块 | `paste::display_math`、`Writer::block` | `display_math_round_trips`、`edited_blocks_keep_how_the_file_wrote_them`、`compat_obsidian` |
-| 表格 | 往返 | 对齐保留，列宽存在 `.delu/library` | 不变（对齐行按原写法） | `pipe_table`、`as_written` | `exports_tables`、`compat_obsidian` |
-| 分隔线 `***` / `---` | 往返 | — | 不变 | `divider` | `compat_obsidian` |
-| Setext 标题 `Title⏎===` | 缺失 | **显示成段落 + `=====`** | 不变 | `md_blocks` | `compat_obsidian` |
-| `## 标题 ##` | 往返 | — | 等价改写：去掉尾部 `##` | — | 探针 |
-| `####### 七级` | 保留 | 普通段落（文件里标题最多六级） | 不变 | `paste::md_blocks` | `markdown::tests::edited_blocks_keep_how_the_file_wrote_them` |
-| 缩进代码块（4 空格） | 缺失 | 显示成带前导空格的段落 | 不变 | — | `compat_obsidian` |
-| 脚注 `[^1]` + `[^1]: …` | 往返 | 引用是上标，定义是普通段落 | 不变 | `paste::footnote_ref` / `footnote_def` | `footnotes_are_written_back_as_they_are` |
-| 行内脚注 `^[…]` | 保留 | 原文 | 不变 | `least_escaped` | `markdown::tests::edited_blocks_keep_what_the_reader_takes_as_words` |
-| 注释块 `%%⏎…⏎%%` | 保留 | **显示为可见文字** | 不变 | — | `compat_obsidian` |
-| HTML 块 `<div>`、`<details>`、`<!-- -->` | 保留 | 每行显示成一个原文段落 | 不变 | `least_escaped` | `markdown::tests::edited_blocks_keep_what_the_reader_takes_as_words` |
-| 块 ID 独占一行 `^list-id` | 保留 | 原文段落 | 不变 | — | `compat_obsidian` |
+| Callout `> [!note] Title` | Round trip | Callout block with type, icon and color. Unknown types are kept | Unchanged (the title is the first paragraph, bold on the whole line. If you remove the bold from the title, it becomes body text) | `paste::md_callout`, `markdown::callout_title` | `callouts_in_a_markdown_file_round_trip`, `markdown::tests::edited_blocks_keep_how_the_file_wrote_them` |
+| Fold `[!tip]-` / `[!tip]+` | Round trip | The fold sign is kept in `md-type` | Same as above | Same | Same |
+| Nested callout `> > [!tip]` | Kept | The outer one is a callout. The inner one shows as the text `> [!tip] …` | Unchanged | `Writer::callout_body` | `markdown::tests::edited_blocks_keep_how_the_file_wrote_them` |
+| Task `- [ ]` / `- [x]` / `- [X]` | Round trip | Checkbox | Unchanged | `paste::todo_prefix`, `as_written` | `random_edits_keep_files_readable`, `markdown::tests::edited_blocks_keep_how_the_file_wrote_them` |
+| Custom task states `[/]` `[-]` `[>]` `[?]` | Kept | Plain list item, the text carries `[/]` | Unchanged (counted as the same list as normal to-dos, no blank line inserted) | `todo_prefix`, `least_escaped`, `Writer::pieces` | `markdown::tests::edited_blocks_keep_what_the_reader_takes_as_words`, `markdown::tests::edited_blocks_keep_how_the_file_wrote_them` |
+| Nested lists (tab indent, Obsidian default), `*` `+` list markers | Round trip | n/a | Unchanged | `as_written` | `markdown::tests::edited_blocks_keep_how_the_file_wrote_them` |
+| `1)` ordered list | Round trip | n/a | Unchanged | `as_written` | `markdown::tests::edited_blocks_keep_how_the_file_wrote_them` |
+| Two lists split by a blank line (`1)` then `1.`, `*` then `+`) | Round trip | The second one restarts at 1 | Unchanged (not merged, numbering not continued) | `paste::md_blocks`, `preserve` | `compat_obsidian` |
+| Indented child paragraph under a list item | Round trip | Child paragraph | Unchanged | `paste::md_blocks` (outdent by the minimum indent) | `compat_obsidian` |
+| Quote `>` (multi-paragraph, consecutive lines) | Round trip | n/a | Unchanged (no empty `>` line inserted between lines) | `as_written` | `compat_obsidian` |
+| Quote lazy continuation `> a⏎lazy` | Round trip | Both lines are inside the quote (same as CommonMark) | Equivalent rewrite: the continuation line gets `> ` added | `paste::md_blocks` | `compat_obsidian` |
+| Code block (backticks, tildes) | Round trip | Highlighted | Unchanged: `~~~` and the language as written (`js`) are kept | `lang::from_token`, `as_written` | `markdown::tests::edited_blocks_keep_how_the_file_wrote_them` |
+| **Unknown-language code blocks**: `dataview`, `dataviewjs`, `query`, `tasks`, plugin code blocks | Kept | Plain-text code block, label as written | Unchanged (a fence label in a file is accepted only as an exact alias. If it is not recognised, it is left as written) | `paste::md_blocks` (`lang::from_token`), `Writer::block` | `markdown::tests::edited_blocks_keep_what_the_reader_takes_as_words` |
+| mermaid | Round trip | Rendered diagram (pele-rs) | Unchanged | `pre lang="mermaid"` | `mermaid_fences_round_trip` |
+| Math block `$$…$$` | Round trip | Centered formula | Unchanged: a one-line formula is also written back as a `$$` block | `paste::display_math`, `Writer::block` | `display_math_round_trips`, `edited_blocks_keep_how_the_file_wrote_them`, `compat_obsidian` |
+| Table | Round trip | Alignment kept, column widths stored in `.delu/library` | Unchanged (the alignment row is kept as written) | `pipe_table`, `as_written` | `exports_tables`, `compat_obsidian` |
+| Divider `***` / `---` | Round trip | n/a | Unchanged | `divider` | `compat_obsidian` |
+| Setext heading `Title⏎===` | Missing | **Shown as a paragraph plus `=====`** | Unchanged | `md_blocks` | `compat_obsidian` |
+| `## Heading ##` | Round trip | n/a | Equivalent rewrite: the trailing `##` is removed | n/a | Probe |
+| `####### seven` | Kept | Plain paragraph (a heading in a file has at most six levels) | Unchanged | `paste::md_blocks` | `markdown::tests::edited_blocks_keep_how_the_file_wrote_them` |
+| Indented code block (4 spaces) | Missing | Shown as a paragraph with leading spaces | Unchanged | n/a | `compat_obsidian` |
+| Footnote `[^1]` + `[^1]: …` | Round trip | The reference is superscript, the definition is a plain paragraph | Unchanged | `paste::footnote_ref` / `footnote_def` | `footnotes_are_written_back_as_they_are` |
+| Inline footnote `^[…]` | Kept | Raw text | Unchanged | `least_escaped` | `markdown::tests::edited_blocks_keep_what_the_reader_takes_as_words` |
+| Comment block `%%⏎…⏎%%` | Kept | **Shown as visible text** | Unchanged | n/a | `compat_obsidian` |
+| HTML block `<div>`, `<details>`, `<!-- -->` | Kept | Each line shows as one raw-text paragraph | Unchanged | `least_escaped` | `markdown::tests::edited_blocks_keep_what_the_reader_takes_as_words` |
+| Block ID on its own line `^list-id` | Kept | Raw-text paragraph | Unchanged | n/a | `compat_obsidian` |
 
-### 行内
+### Inline
 
-| 特性 | 状态 | 显示 | 改这一块时 | 代码 | 测试 |
+| Feature | Status | Display | When this block is edited | Code | Test |
 |---|---|---|---|---|---|
-| `**粗**` `*斜*` `~~删~~` `***粗斜***` | 往返 | — | 等价改写：`_斜_` → `*斜*`、`__粗__` → `**粗**`；列表符号 `*` `+` → `-` | `paste::md_inline`、`markdown::inline` | `exports_common_blocks` |
-| `<u>下划线</u>` | 往返 | 下划线 | 不变 | 同上 | `underline_round_trips` |
-| 行内公式 `$…$` | 往返 | 公式 | 不变 | `has_math` | `inline_equations_are_not_escaped` |
-| 单波浪线 `~x~` | 保留 | 原文（文件里不再读成下划线；粘贴飞书 Markdown 时仍是下划线） | 不变 | `paste::FileRules` | `markdown::tests::edited_blocks_keep_what_the_reader_takes_as_words` |
-| 需转义的字符 `my_var`、`2*3` | 往返 | — | 不变；只有读回会变的才转义（`2*3*4` → `2*3\*4`） | `least_escaped` | `markdown::tests::edited_blocks_keep_what_the_reader_takes_as_words` |
-| 高亮 `==…==` | 保留 | **原文，不高亮** | 不变 | — | `compat_obsidian` |
-| 标签 `#tag`、`#a/b` | 保留 | **原文，无标签功能** | 不变 | — | `compat_obsidian` |
-| 带下划线的标签 `#my_tag` | 保留 | 原文 | 不变 | `least_escaped` | `markdown::tests::edited_blocks_keep_what_the_reader_takes_as_words` |
-| 块 ID `段落 ^abc123` | 保留 | 原文 | 不变 | — | `compat_obsidian` |
-| 行内注释 `%%…%%` | 保留 | 显示为可见文字 | 不变 | — | `compat_obsidian` |
-| Dataview 行内字段 `Key:: 值`、`` `= 表达式` `` | 保留 | 原文 / 行内代码 | 不变 | — | `compat_obsidian` |
-| 行内 HTML `<mark>` `<sup>` `<sub>` `<span style>` | 保留 | 原文标签 | 不变；作者自己写的 `\<b>` 转义也保留 | `least_escaped` | `markdown::tests::edited_blocks_keep_what_the_reader_takes_as_words` |
-| 自动链接 `<https://…>` | 保留 | 原文 | 不变 | `least_escaped` | `markdown::tests::edited_blocks_keep_what_the_reader_takes_as_words` |
-| 裸网址 `https://…`、`www.…` | 往返 | 链接 | 不变 | `paste::md_inline`、`markdown::inline` | `markdown::tests::edited_blocks_keep_what_the_reader_takes_as_words` |
-| 引用式链接 `[a][r]` | 保留 | 原文 | 不变 | `least_escaped` | `markdown::tests::edited_blocks_keep_what_the_reader_takes_as_words` |
-| 反斜杠转义 `\*`、行首 `1\.`、`\#` | 往返 | 显示去掉反斜杠 | 不变：行首像块标记的文字（`# ` `> ` `- ` `+ ` `1. ` `1) ` `---`）写出时转义，文件里原有的转义保留 | `markdown::hold_start`、`least_escaped` | `markdown::tests::words_that_open_like_a_block_stay_words` |
-| 硬换行：行尾两空格 / `\` | 部分 | 两行读成两段（与 Obsidian 默认显示一致） | 行尾 `\`：不变；行尾两空格：被去掉（Obsidian 默认显示相同） | `least_escaped` | `markdown::tests::edited_blocks_keep_what_the_reader_takes_as_words` |
-| `:smile:` | 保留 | 原文（Obsidian 本身也不渲染） | 不变 | — | `compat_obsidian` |
+| `**bold**` `*italic*` `~~strike~~` `***bold italic***` | Round trip | n/a | Equivalent rewrite: `_i_` → `*i*`, `__b__` → `**b**`. List markers `*` `+` → `-` | `paste::md_inline`, `markdown::inline` | `exports_common_blocks` |
+| `<u>underline</u>` | Round trip | Underline | Unchanged | Same as above | `underline_round_trips` |
+| Inline math `$…$` | Round trip | Formula | Unchanged | `has_math` | `inline_equations_are_not_escaped` |
+| Single tilde `~x~` | Kept | Raw text (no longer read as underline in files. Still underline when pasting Feishu Markdown) | Unchanged | `paste::FileRules` | `markdown::tests::edited_blocks_keep_what_the_reader_takes_as_words` |
+| Characters that need escaping `my_var`, `2*3` | Round trip | n/a | Unchanged. Only what would read back differently is escaped (`2*3*4` → `2*3\*4`) | `least_escaped` | `markdown::tests::edited_blocks_keep_what_the_reader_takes_as_words` |
+| Highlight `==…==` | Kept | **Raw text, not highlighted** | Unchanged | n/a | `compat_obsidian` |
+| Tag `#tag`, `#a/b` | Kept | **Raw text, no tag feature** | Unchanged | n/a | `compat_obsidian` |
+| Tag with underscore `#my_tag` | Kept | Raw text | Unchanged | `least_escaped` | `markdown::tests::edited_blocks_keep_what_the_reader_takes_as_words` |
+| Block ID `paragraph ^abc123` | Kept | Raw text | Unchanged | n/a | `compat_obsidian` |
+| Inline comment `%%…%%` | Kept | Shown as visible text | Unchanged | n/a | `compat_obsidian` |
+| Dataview inline fields `Key:: value`, `` `= expression` `` | Kept | Raw text / inline code | Unchanged | n/a | `compat_obsidian` |
+| Inline HTML `<mark>` `<sup>` `<sub>` `<span style>` | Kept | Raw tag text | Unchanged. An escape the author wrote, such as `\<b>`, is also kept | `least_escaped` | `markdown::tests::edited_blocks_keep_what_the_reader_takes_as_words` |
+| Autolink `<https://…>` | Kept | Raw text | Unchanged | `least_escaped` | `markdown::tests::edited_blocks_keep_what_the_reader_takes_as_words` |
+| Bare URL `https://…`, `www.…` | Round trip | Link | Unchanged | `paste::md_inline`, `markdown::inline` | `markdown::tests::edited_blocks_keep_what_the_reader_takes_as_words` |
+| Reference link `[a][r]` | Kept | Raw text | Unchanged | `least_escaped` | `markdown::tests::edited_blocks_keep_what_the_reader_takes_as_words` |
+| Backslash escapes `\*`, line-start `1\.`, `\#` | Round trip | Shown without the backslash | Unchanged: text at line start that looks like a block marker (`# ` `> ` `- ` `+ ` `1. ` `1) ` `---`) is escaped on write, and escapes already in the file are kept | `markdown::hold_start`, `least_escaped` | `markdown::tests::words_that_open_like_a_block_stay_words` |
+| Hard break: two trailing spaces / `\` | Partial | Two lines read as two paragraphs (same as Obsidian's default display) | Trailing `\`: unchanged. Two trailing spaces: removed (Obsidian's default display is the same) | `least_escaped` | `markdown::tests::edited_blocks_keep_what_the_reader_takes_as_words` |
+| `:smile:` | Kept | Raw text (Obsidian does not render it either) | Unchanged | n/a | `compat_obsidian` |
 
-## 语料测试
+## Corpus test
 
-`crates/delu-doc/tests/compat_obsidian.rs`，语料 `crates/delu-doc/tests/fixtures/compat/obsidian/vault/`（合成内容，含 `.obsidian/`、附件文件夹、CRLF 和 BOM 文件、`.canvas`、`.base`）。测试通过 `Store` 打开临时副本：
-- `opening_and_saving_unchanged_pages_changes_no_byte`：打开、不改就保存每一页，库里每个字节不变，只多出 `.delu/library/`。
-- `an_edit_to_every_block_changes_only_what_the_matrix_lists`：在每一页的每一块末尾打字，结果和 `expected/` 逐字节一致。`expected/` 和原文除了打的字只差两处等价改写：惰性续行补 `> `，`[x](<My Note.md>)` 写成 `My%20Note.md`。`FDL_BLESS=1` 重新生成后要逐行审阅。
+`crates/delu-doc/tests/compat_obsidian.rs`, corpus `crates/delu-doc/tests/fixtures/compat/obsidian/vault/` (synthetic content, including `.obsidian/`, an attachment folder, CRLF and BOM files, `.canvas`, `.base`). The tests open a temporary copy through `Store`:
+- `opening_and_saving_unchanged_pages_changes_no_byte`: open and save every page without editing. Every byte in the vault is unchanged. Only `.delu/library/` is added.
+- `an_edit_to_every_block_changes_only_what_the_matrix_lists`: type at the end of every block on every page. The result matches `expected/` byte for byte. Apart from the typed text, `expected/` differs from the originals in only two equivalent rewrites: the lazy continuation gets `> `, and `[x](<My Note.md>)` becomes `My%20Note.md`. After regenerating with `FDL_BLESS=1`, review it line by line.
 
-表里写 `compat_obsidian` 的行由这两项覆盖。
+Rows in the tables that cite `compat_obsidian` are covered by these two tests.
 
-已知限制：删掉「列表」和「缩进 4 格的段落」之间的块后，两者挨在一起，缩进段落会被读成列表项的子段落。原有的行保持不变，随机测试 3000 个文件里出现 3 例。
+Known limit: after a block between a "list" and a "4-space-indented paragraph" is deleted, the two sit next to each other, and the indented paragraph is read as a child paragraph of the list item. The existing lines stay unchanged. This appeared 3 times in the random test of 3000 files.
 
-## 「改这一块时」问题的根因
+## Root cause of the "When this block is edited" problems
 
-只改动过的块会用 Delu Pad 的标准写法重新生成（`Writer::block` → `inline` → `escape`）。Delu Pad 不建模的语法在解析时被当成普通文字，重新生成时其中的 `[` `<` `\` 被转义，或者行首标记没有被转义。修法分两层（见施工计划）：
-1. **行内原文保留**：解析时记下每段普通文字的源码；写回时文字没变就原样输出源码，只有用户真正改过的文字段才转义。这一层一次堵住 HTML、`^[…]`、`[/]`、`[a][r]`、`<url>`、`\` 换行等所有「不认识就被转义」的情况。
-2. **常用语法建模**：高亮、标签、嵌套标注、自定义任务状态、未知语言代码块、笔记嵌入、`%%` 注释、Setext 标题等逐个变成「往返」。
+Only blocks that were changed are regenerated in Delu Pad's standard form (`Writer::block` → `inline` → `escape`). Syntax that Delu Pad does not model is parsed as plain text. On regeneration, the `[`, `<`, `\` in it are escaped, or the line-start marker is not escaped. The fix has two layers (see the work plan):
+1. **Keep inline source text**: when parsing, record the source of each run of plain text. On write-back, if the text did not change, output the source as is. Only text runs the user really edited are escaped. This layer closes all the "not recognised, so escaped" cases at once: HTML, `^[…]`, `[/]`, `[a][r]`, `<url>`, `\` line breaks and so on.
+2. **Model common syntax**: highlight, tags, nested callouts, custom task states, unknown-language code blocks, note embeds, `%%` comments, Setext headings and so on each become "round trip" one by one.
 
-## 反馈
+## Feedback
 
-（2026-12-02 总控 Obsidian 审计已并入本页。待归档：GitHub issues、`Delu Pad Maintenance/` 里 X 上的反馈。已知相关：#463 Obsidian 单换行、#464 绝对路径图片、#469 Windows 分隔符、#471 @ 提及、#513 附件位置。）
+(The 2026-12-02 lead Obsidian audit is merged into this page. To archive: GitHub issues, and feedback on X in `Delu Pad Maintenance/`. Known related: #463 Obsidian single newline, #464 absolute-path images, #469 Windows separators, #471 @ mentions, #513 attachment location.)
 
-## 格式跟踪
+## Format tracking
 
-| 日期 | 变化 | 影响 |
+| Date | Change | Impact |
 |---|---|---|
-| — | Obsidian Bases（`.base`，YAML 定义的数据库视图） | 不显示；`![[x.base]]` 原文保留。和数据表的关系待评估；#498「Import Obsidian bases」 |
-| — | JSON Canvas（`.canvas`，开放格式） | 不显示。可评估映射到画板（Excalidraw）只读预览或导入 |
+| n/a | Obsidian Bases (`.base`, database views defined in YAML) | Not shown. `![[x.base]]` is kept as raw text. Relation to data tables to be evaluated. #498 "Import Obsidian bases" |
+| n/a | JSON Canvas (`.canvas`, open format) | Not shown. Evaluate mapping to a whiteboard (Excalidraw) read-only preview or import |

@@ -1,9 +1,0 @@
-[package]
-name = "graph-b-petgraph"
-version.workspace = true
-edition.workspace = true
-publish.workspace = true
-
-[dependencies]
-graph-common = { path = "../common" }
-petgraph = { version = "0.8", default-features = false, features = ["stable_graph"] }

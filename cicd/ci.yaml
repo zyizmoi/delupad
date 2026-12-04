@@ -62,6 +62,18 @@ steps:
     description: no provider key or PEM private key in a tracked file (cargo xtask guard secrets)
     run: 'scripts/xtask.sh guard secrets'
 
+  - name: check-screenshots
+    description: every file in docs/screenshots is named by a tracked doc (cargo xtask guard screenshots)
+    run: 'cargo xtask guard screenshots'
+
+  - name: check-links
+    description: every relative link in a tracked Markdown file resolves (cargo xtask links)
+    run: 'cargo xtask links'
+
+  - name: check-shell
+    description: shellcheck over the sh and bash scripts, warnings and errors (scripts/check-shell.sh)
+    run: 'scripts/check-shell.sh'
+
   - name: deny
     description: licences, bans and sources of every dependency (cargo deny check bans licenses sources; deny.toml)
     run: 'cargo deny check bans licenses sources'
