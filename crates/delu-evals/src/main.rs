@@ -61,7 +61,8 @@ mod cli {
     };
     use delu_evals::{
         AppPolicy, Budget, CallStats, Cassette, Dataset, JevCassette, JevRecorder, JevReplay,
-        JevSignals, Recorder, Replay, Report, RunConfig, SignalSource, Split, run_with_related,
+        JevSignals, Recorder, Replay, Report, Run, RunConfig, SignalSource, Split, run_notes,
+        run_with_related,
     };
     use delu_ports::{HttpClient, HttpRequest, HttpResponse, PortError, PortFuture};
 
@@ -75,6 +76,7 @@ mod cli {
                   [--thinking low|medium|high|xhigh]
                   [--app] [--gate jev] [--jev-record DIR | --jev-replay DIR]
                   [--max-per-block N] [--min-severity minor|moderate|major]
+                  [--notes N [--per-note M]]  (whole-note eval: Check me)
                   [--related-model DIR]  (potion-base-8M files: retrieval before the gate)
   live needs --provider (anthropic, openai, openrouter, opencode-go, vercel-ai-gateway, google,
   deepseek) and --model; its key comes from scripts/keys.sh (debug builds only).";
@@ -127,6 +129,10 @@ mod cli {
         min_severity: delu_ai::Severity,
         /// A folder with the embedding model files: local retrieval runs before the gate.
         related_model: Option<PathBuf>,
+        /// Whole-note mode (Check me): this many notes, each sent as one request.
+        notes: usize,
+        /// Paragraphs per note in whole-note mode.
+        per_note: usize,
     }
 
     impl Default for Args {
@@ -153,6 +159,8 @@ mod cli {
                 max_per_block: None,
                 min_severity: delu_ai::Severity::Minor,
                 related_model: None,
+                notes: 0,
+                per_note: 8,
             }
         }
     }
@@ -184,6 +192,19 @@ mod cli {
                     "jev" => a.gate_jev = true,
                     other => return Err(CliError::Usage(format!("unknown gate {other:?}"))),
                 },
+                "--notes" | "--per-note" => {
+                    let v = value()?;
+                    let n = v
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|n| (1..=64).contains(n))
+                        .ok_or_else(|| CliError::Usage(format!("bad {flag} {v:?}")))?;
+                    if flag == "--notes" {
+                        a.notes = n;
+                    } else {
+                        a.per_note = n;
+                    }
+                }
                 "--related-model" => a.related_model = Some(value()?.into()),
                 "--jev-record" => a.jev_record = Some(value()?.into()),
                 "--jev-replay" => a.jev_replay = Some(value()?.into()),
@@ -551,14 +572,34 @@ mod cli {
             None
         };
         let embedder = a.related_model.as_deref().map(load_embedder).transpose()?;
-        let run = futures::executor::block_on(run_with_related(
-            client,
-            &data,
-            &config,
-            budget.as_ref(),
-            signals.as_ref().map(|s| s as &dyn SignalSource),
-            embedder.as_ref().map(|e| e as &dyn delu_embed::Embedder),
-        ));
+        let run = if a.notes > 0 {
+            let n = futures::executor::block_on(run_notes(
+                client,
+                &data,
+                &config,
+                a.notes,
+                a.per_note,
+                budget.as_ref(),
+            ));
+            notes.push(format!(
+                "whole-note eval: {} notes sent, up to {} paragraphs each, one request per note",
+                n.notes, a.per_note
+            ));
+            Run {
+                report: n.report,
+                spent: n.spent,
+                skipped: 0,
+            }
+        } else {
+            futures::executor::block_on(run_with_related(
+                client,
+                &data,
+                &config,
+                budget.as_ref(),
+                signals.as_ref().map(|s| s as &dyn SignalSource),
+                embedder.as_ref().map(|e| e as &dyn delu_embed::Embedder),
+            ))
+        };
         if let Some(s) = &signals {
             let (calls, cost) = s.spent();
             notes.push(format!(
