@@ -54,6 +54,12 @@ fn pooled<T>(f: impl FnOnce() -> T) -> T {
 }
 
 impl FolderAccess for Bookmarks {
+    /// The system sets `APP_SANDBOX_CONTAINER_ID` in every sandboxed process (a read of the
+    /// environment, not a setting of ours); `cargo run` and the unsandboxed test copy lack it.
+    fn sandboxed(&self) -> bool {
+        std::env::var_os("APP_SANDBOX_CONTAINER_ID").is_some()
+    }
+
     fn create(&self, dir: &Path) -> Option<Vec<u8>> {
         let path = dir.to_str()?;
         // SAFETY: Foundation messages to objects made here, inside `pooled`'s autorelease pool; every

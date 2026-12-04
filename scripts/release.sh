@@ -47,6 +47,9 @@ cp "$binary" "$cli" "$app/Contents/MacOS/"
 # (`atos -o <dSYM> -l <base> <addresses>`) and crash reports, matched by UUID.
 ditto -c -k --norsrc --noextattr --noqtn --keepParent "$binary.dSYM/" "$out/dSYM-delu-pad-$version-macos-$arch.zip"
 cp LICENSE THIRD_PARTY.md "$app/Contents/Resources/"
+# Apple's container migration: the old folders.json and settings move into the sandbox container once.
+cp platforms/macos/container-migration.plist "$app/Contents/Resources/container-migration.plist"
+plutil -lint "$app/Contents/Resources/container-migration.plist"
 icons="$out/AppIcon.iconset"
 mkdir -p "$icons"
 for size in 16 32 128 256 512; do
@@ -91,13 +94,20 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 plutil -lint "$app/Contents/Info.plist"
 # The nested tool first: notarization wants every executable signed.
-# The App Sandbox entitlements go on both (platforms/macos/*.entitlements, docs/architecture/SANDBOX.md).
+# The app gets the App Sandbox entitlements (platforms/macos/delu-pad.entitlements). The `delu` tool
+# gets none: unsandboxed, so it runs from Terminal and reads the folders as the user (a sandboxed or
+# `inherit` tool is killed outside the app). A Mac App Store build must drop it
+# (docs/architecture/SANDBOX.md, "Command-line tool").
 if [ "$SIGNING_IDENTITY" = - ]; then
-  codesign --force --sign - --entitlements platforms/macos/delu-cli.entitlements "$app/Contents/MacOS/delu"
+  codesign --force --sign - "$app/Contents/MacOS/delu"
   codesign --force --sign - --entitlements platforms/macos/delu-pad.entitlements "$app"
 else
-  codesign --force --options runtime --timestamp --entitlements platforms/macos/delu-cli.entitlements --sign "$SIGNING_IDENTITY" "$app/Contents/MacOS/delu"
+  codesign --force --options runtime --timestamp --sign "$SIGNING_IDENTITY" "$app/Contents/MacOS/delu"
   codesign --force --options runtime --timestamp --entitlements platforms/macos/delu-pad.entitlements --sign "$SIGNING_IDENTITY" "$app"
+fi
+# The tool must not: it would not start from Terminal.
+if codesign -d --entitlements - "$app/Contents/MacOS/delu" 2>/dev/null | grep -q 'com.apple.security.app-sandbox'; then
+  echo "the delu tool must be signed without the App Sandbox" >&2; exit 1
 fi
 # The seal must carry the sandbox: a package without it would pass every other check.
 codesign -d --entitlements - "$app" 2>/dev/null | grep -q 'com.apple.security.app-sandbox' \
