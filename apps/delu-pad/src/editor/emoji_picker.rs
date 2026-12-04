@@ -238,7 +238,7 @@ impl Editor {
                     size(px(24.), px(h)),
                 ))
             }
-            EmojiTarget::DocIcon => self.cover_ui.icon_bounds.get(),
+            EmojiTarget::DocIcon => self.icon_ui.icon_bounds.get(),
         }
     }
 

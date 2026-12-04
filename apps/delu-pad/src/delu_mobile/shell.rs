@@ -875,7 +875,7 @@ impl Workspace {
                                 .text_size(px(14.))
                                 .text_color(ink)
                                 .cursor_pointer()
-                                .child(icon("glasses", 18., ink))
+                                .child(icon("delu-mark", 18., ink))
                                 .child(count.to_string())
                                 .on_click(cx.listener(|w, _, _, cx| w.reader_toggle_margin(cx)))
                         }),

@@ -1,12 +1,12 @@
 # Architecture
 
-Delu Pad is a single-process GPUI application with roughly 90,000 lines of Rust, including roughly 26,000 for whiteboards. A document is a tree of blocks in memory (`model.rs`) and a DocxXML file on disk (`docxml.rs`). The editor renders the tree as a virtualized list.
+Delu Pad is a single-process GPUI application. A document is a tree of blocks in memory (`model.rs`) and a DocxXML file on disk (`docxml.rs`). The editor renders the tree as a virtualized list.
 
 The Cargo workspace contains three crates:
 
-- **`crates/delu-doc` (`delu-doc`, about 36,000 lines, including 20,000 for whiteboards)** contains the document model, DocxXML, editing and undo, the on-disk library, Markdown and HTML import, Markdown export, and whiteboard models and algorithms. It builds and tests independently of GPUI with `cargo test -p delu-doc`. The fuzzer lives here too.
+- **`crates/delu-doc` (`delu-doc`)** contains the document model, DocxXML, editing and undo, the on-disk library, Markdown and HTML import and Markdown export. It builds and tests independently of GPUI with `cargo test -p delu-doc`. The fuzzer lives here too.
 - **The root crate (`delu-pad`)** owns windows, views, rendering, menus and overlays. `main.rs` re-exports the core modules at the crate root, and `editor/mod.rs` re-exports `editor::core` and `editor::table_ops`. The application can therefore use paths such as `crate::model` and `super::core`.
-- **`apps/delu-cli` (`delu_cli`, the `delu` binary)** is the library from the command line, for people and agents. Each command is one operation of `Session` (`session.rs`) with JSON in and out: documents and blocks there, 数据库 rows in `tables.rs`, boards in `boards.rs`, versions, the trash and import in `library.rs`. `delu run` gives the same operations to a JavaScript script in an embedded QuickJS (`js.rs`, `prelude.js`) with no files or network; `delu mcp` (`mcp.rs`) serves them as two MCP tools. Changes stay in memory until the command or script ends, then are written in one commit through `Store` (its write lock, versions and link rewriting); a file changed on disk in the meantime stops the commit. Edits go through `editor::Core`, as in the app. Block refs carry a fingerprint of the block (`#3~k7f2`) so a ref from an earlier read finds its block or fails. The agent skill lives at the top of the repository in `skills/delu-pad/` ; its `references/guide.md` is compiled in and printed by `delu guide`; `help.rs` holds each command's help.
+- **`apps/delu-cli` (`delu_cli`, the `delu` binary)** is the library from the command line, for people and agents. Each command is one operation of `Session` (`session.rs`) with JSON in and out: documents and blocks there, versions, the trash and import in `library.rs`. `delu run` gives the same operations to a JavaScript script in an embedded QuickJS (`js.rs`, `prelude.js`) with no files or network; `delu mcp` (`mcp.rs`) serves them as two MCP tools. Changes stay in memory until the command or script ends, then are written in one commit through `Store` (its write lock, versions and link rewriting); a file changed on disk in the meantime stops the commit. Edits go through `editor::Core`, as in the app. Block refs carry a fingerprint of the block (`#3~k7f2`) so a ref from an earlier read finds its block or fails. The agent skill lives in `apps/delu-pad/skills/delu-pad/`; its `references/guide.md` is compiled in and printed by `delu guide`; `help.rs` holds each command's help. BRIEF phase 7 (§8 Roadmap, "Later": a CLI and an MCP server exposing the same read-only graph tools) plans a read-only graph-tools MCP; the MCP server's write behaviour is unchanged for now.
 
 Dependencies flow from the application and the CLI to core. Within the workspace, core may reference only core modules.
 
@@ -66,7 +66,7 @@ Core owns all structural edits, including adding, removing and moving blocks and
 - Image size, crop and description (`image.rs`)
 - Countdown settings (`countdown.rs`)
 - Code block name (`caption.rs`)
-- Icon and cover (`cover.rs`)
+- Document icon (`doc_icon.rs`)
 - Title changes (`view.rs`)
 - Some checkbox and fold toggles (`view.rs`, `render.rs`)
 
@@ -92,7 +92,6 @@ This approach copies the entire document at each history step. A historical benc
 
 - A shared cache protects document images visible in any window. Above 64 MiB of offscreen decoded images it evicts the least recently used first. Other offscreen entries expire after 30 seconds. A sweep every two seconds also cleans the GPU atlas. Up to two decodes run concurrently and stale queued requests are skipped. Original images retain full resolution and animated images keep their decoding and playback behavior.
 - Images with explicit dimensions start loading when actually painted in the visible region. Images clipped out of folder page cards avoid early decoding. Folder pages cache up to 128 recently used document previews.
-- A 数据库 on a folder page's card (a table file, or a block in a page) is the top-left of its grid in miniature (`table/still.rs`): `table::Still` holds only the rows and columns a card can show (the linked tables cut to the records named), read on the background executor and kept until the file changes (`folder_page::card_grid`, the 128 last asked for, as many as the previews); its grid is laid out once into fills, lines and shaped text in the grid's tokens and measures, and each frame paints that list where the card is, so scrolling a page of database cards costs no more than one of documents.
 - The parse cache, window lists and file history share full-text search strings via `Arc<str>`. After a successful save when switching documents, the app releases the old document's full XML conflict-detection baseline if no other window uses it. Reopening reestablishes the baseline.
 - Metal and DirectX allocate intermediate path textures on demand and reclaim them on subsequent frames without paths. Apple GPUs use on-chip memory for multisampling at the same antialiasing sample count.
 
@@ -105,8 +104,8 @@ This approach copies the entire document at each history step. A historical benc
 | `model.rs` | Document model, inline object types and `display_title` |
 | `docxml.rs` | DocxXML parsing and serialization, including `to_inline` for inline objects |
 | `store.rs` | Library I/O, index recovery, trash, settings and `image_path` |
-| `shown.rs` | What a folder shows: the files it lists (`LIBRARY_FILES`, checked by content for `.xml` and `.sqlite`), the folders the scan does not go into (`skips_dir`), the `.gitignore` subset (`Ignore`) and the look before 添加文件夹 (`survey`). See FORMAT.md, "What a folder shows" |
-| `guides.rs` / `guide_import.rs` | The 开始指南 built into the binaries (`build.rs` embeds `shared-mock/library`), and `Store::import_guides`: 设置 › 关于 › 导入最新的开始指南 and `delu guide import`, the guides as a new folder at a library's top with ids of their own, their pictures beside the ones there (`.assets/guides-2/` and what names them rewritten when a file of the same name differs) |
+| `shown.rs` | What a folder shows: the files it lists (`LIBRARY_FILES`, checked by content for `.xml`), the folders the scan does not go into (`skips_dir`), the `.gitignore` subset (`Ignore`) and the look before 添加文件夹 (`survey`). See FORMAT.md, "What a folder shows" |
+| `welcome.rs` / `welcome_import.rs` | The Markdown welcome notes built into the binaries (`build.rs` embeds `apps/delu-pad/welcome`), and `Store::import_welcome` / `Store::seed_welcome`: 设置 › 关于 › 导入欢迎笔记 and `delu guide import` write them as a new folder at a library's top with ids of their own; a new library gets them at its root |
 | `across.rs` | A page or folder moved into another top-level folder (`Store::move_across`): files renamed or copied over, ids and index fields kept, pictures copied into the target's `.assets/`, mentions across the edge written by id; see the last section |
 | `pins.rs` | 置顶's own order across every top-level folder: each pin's `pin_order` key, new pins on top, keys for a drag that move only the moved pin. See docs/architecture/FORMAT.md |
 | `top_folders.rs` | `TopFolders`: the top-level folders the sidebar lists (`TopFolder`, each its own `Store` and `.delu/library/`), this computer's list of them (`folders.json`), nesting checks and ids unique across them. See the retired design notes |
@@ -122,17 +121,10 @@ This approach copies the entire document at each history step. A historical benc
 | `editor/vim.rs` | Vim 编辑模式's state machine: modes, motions, operators, text objects, counts, register, `.` repeat and Flash targets, editing only through `Core` |
 | `editor/fuzz_tests.rs` | Random edit fuzzer |
 
-Whiteboard and history modules in core:
+History and sync modules in core:
 
 | Module | Contents |
 |---|---|
-| `whiteboard.rs` | Board blocks (`BlockKind::Board`), standalone `.excalidraw` I/O, SVG and searchable text |
-| `board/` model | Excalidraw ports: `types`, `new_element`, `mutate`, `scene`, `fractional_index`, `app_state`, `consts`, `random`, `color`, `utils`. I/O: `restore`, `json`, `encode`, `clipboard`, `transform`. See [Whiteboard design](design/whiteboard-excalidraw.md). |
-| Geometry | `math`, `bounds`, `collision`, `deconstruct`, `shape`, `hachure`, `freehand`, `handles`, `size_helpers`, `viewport` |
-| Editing | `drag`, `resize`, `selection`, `groups`, `zindex`, `duplicate`, `align`, `snapping`, `lasso`, `eraser`, `frame`, `crop`, `image`, `sticky`, `flowchart` |
-| Lines and text | `linear`, `binding`, `elbow`, `heading`, `arrow_text`, `text`, `text_wrapping`, `text_measure`, `text_edit`, `list_marker` |
-| Undo and actions | `history` (store, delta, history), `actions.rs` and `actions/` (one function per upstream action) |
-| Output | `display` (shared backend display list), `export_svg` |
 | `remote/` | Git sync without git (the retired design notes §2.1): `SyncRemote` and its GitHub REST client (`github.rs`, HTTP through curl in `curl.rs`, tarballs in `tar.rs`), an in-memory `FakeRemote`, and `engine.rs`, one pull → merge → push of a folder; not wired into the app yet |
 | `versions.rs` | Directory-indexed document snapshots, throttling, quotas and trash integration |
 | `diff.rs` / `changes.rs` | Dependency-free line LCS and block-level LCS for snapshot highlighting |
@@ -143,7 +135,7 @@ Whiteboard and history modules in core:
 | Module | Contents |
 |---|---|
 | `main.rs` | Entry point, `FDL_SCRIPT` mode (devtools builds only), `--self-test` and core module re-exports |
-| `guides.rs` | Seeds an empty library with the bundled Getting Started guides once (core's `guides`), and gives 导入最新的开始指南 (`transfer.rs`) the documents as this system reads them |
+| `welcome.rs` | Seeds an empty library with the bundled Markdown welcome notes once (core's `welcome`), and 导入欢迎笔记 (`transfer.rs`) writes them as a new folder |
 | `app.rs` | `Workspace`, the two-pane window, open/create/save/delete actions, save state and reminder scheduling |
 | `entries.rs` | `Entries`, the window's pages and folders: read as a slice, changed only through `set` / `edit` / `take`, which move its `generation`; the sidebar's rows and the folder page's cards are rebuilt when it moves |
 | `shared_store.rs` | The `TopFolders` the windows share: each call goes to the top-level folder a document is in; each folder, one or many, shows as a row of the sidebar tree and a card on a folder page (`top_row`) |
@@ -155,22 +147,18 @@ Whiteboard and history modules in core:
 | `search.rs` | Search dialog and advanced search |
 | `docmenu.rs` / `docinfo.rs` / `modes.rs` | More menu, document information, edit/read mode switch and shortcut panel |
 | `theme.rs` | `craft` scale, semantic `Theme::*` colors, named display colors, type scale and note panel dimensions |
-| `design/` | Delu Pad's design system (shadcn/ui: Nova's colours, Vega's geometry). `mod.rs` holds the tokens (neutral ramp, semantic colours with light and dark values, option colours, radii, sizes, type, the shadows' elevation ladder); `button`, `menu`, `field`, `control`, `badge`, `dialog`, `card`, `toast` (each window's stack of toasts) the components, all shown live in the 组件库 panel (`gallery/`, `delu-pad --components`). Used across the app's controls, menus and dialogs (`table/style.rs` forwards to it for the 数据库); `focus` the keyboard's focus (rings, Tab order, dialogs' and menus' traps, focus given back) |
+| `design/` | Delu Pad's design system (shadcn/ui: Nova's colours, Vega's geometry). `mod.rs` holds the tokens (neutral ramp, semantic colours with light and dark values, option colours, radii, sizes, type, the shadows' elevation ladder); `button`, `menu`, `field`, `control`, `badge`, `dialog`, `card`, `toast` (each window's stack of toasts) the components, all shown live in the 组件库 panel (`gallery/`, `delu-pad --components`). Used across the app's controls, menus and dialogs; `focus` the keyboard's focus (rings, Tab order, dialogs' and menus' traps, focus given back) |
 | `regions.rs` | The window's parts for the keyboard: F6 / ⇧F6 between the sidebar, the header and the page, Esc back to the document |
 | `page_keys.rs` | A folder page's cards or rows from the keyboard: one tab stop, a cursor item, arrows by the grid's rows and columns, ↩ / Space to open, F2, ⇧F10 |
 | `tree_keys.rs` | The sidebar's tree from the keyboard: a cursor row, ↑ ↓ Home End, → ← to open, shut and climb, ↩ / Space to open, F2 to rename, ⇧F10 for the row's menu |
 | `ui.rs` / `input.rs` | Shared menu shells and rows, white pill buttons, hints and single-line input |
 | `highlight.rs` | Code highlighting |
 | `mermaid.rs` | Mermaid code blocks drawn as diagrams: pele-rs (`vendor/pele-rs`, pure Rust, no dependencies) writes the SVG on a background thread, coloured from the Theme tokens, text measured by GPUI's resvg, laid out for the text column's width; cached in memory by source, theme and width |
-| `assets.rs` | Embedded icons, fonts and cover gallery |
-| `fonts.rs` / `font_classes.rs` / `font_downloads.rs` | Installed families for the font settings and what each is (黑体, 宋体 …, scripts covered: read from the font files); fonts fetched on demand (the board's Xiaolai, downloadable document fonts). See [Downloadable fonts](FONTS.md). |
+| `assets.rs` | Embedded icons and fonts |
+| `fonts.rs` / `font_classes.rs` / `font_downloads.rs` | Installed families for the font settings and what each is (黑体, 宋体 …, scripts covered: read from the font files); downloadable document fonts (the catalog is empty). See [Downloadable fonts](FONTS.md). |
 | `devtools.rs` | Script driver compiled with `--features devtools`. See tools/harness/README.md. |
 | `selftest.rs` | Release self-test: fixed end-to-end scenarios that shipped builds run with `--self-test`. See tools/harness/README.md. |
 | `history.rs` | Version drawer grouped by day, in-place read-only preview, change highlighting, naming, restore, save a copy and delete |
-| `board/` view | `BoardView` replaces the document in the note area. `mod.rs` owns the scene, store and commit loop, `canvas.rs` dispatches pointers, `keys.rs` handles shortcuts, `run.rs` / `action.rs` implement actions and clipboard, `text_editor.rs` edits text and `frame_name.rs` renames frames. `fonts.rs` registers Excalidraw's fonts; `font_hint.rs` shows the CJK one downloading (`font_downloads.rs`, docs/architecture/FONTS.md). `editor/board.rs` handles thumbnails and entering/leaving the board. |
-| `board/tools/` | Tool state machines: `selection` (drag, handles and marquee), `shape`, `linear`, `freedraw`, `text`, `eraser`, `lasso`, `image`, `crop`, `flowchart` |
-| `board/` rendering | GPUI backend in `render.rs` and `render_geom.rs` (CPU clipping and image resampling), vello_cpu in `render_vello.rs`, overlays for selection bounds, handles and snap lines in `overlay.rs` |
-| `board/chrome/` | Toolbar, properties, palettes, context menu, zoom controls and shortcut help |
 
 ### Editor (`src/editor/`)
 
@@ -182,7 +170,7 @@ Whiteboard and history modules in core:
 | `overlays.rs` | Handles, slash and + menus, block menu and floating toolbar |
 | `drag.rs` / `gap.rs` | Block dragging and clicks between blocks |
 | `table.rs` / `grid.rs` | Table UI (operations live in core's `table_ops.rs`) and columns |
-| `image.rs` / `file.rs` / `cover.rs` | Images, video and files, icons and covers |
+| `image.rs` / `file.rs` / `doc_icon.rs` | Images, video and files, document icons |
 | `math.rs` | Formula layout from katex-rs HTML |
 | `link.rs` / `links.rs` | Link panels and cards, document mentions and references |
 | `button.rs` / `countdown.rs` / `reminder.rs` / `subpages.rs` | Buttons, countdowns, date reminders and subpage lists |

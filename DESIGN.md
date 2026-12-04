@@ -8,7 +8,7 @@ Sources, in the order to trust them for detail:
 
 1. Code: `apps/delu-pad/src/delu_theme.rs`, `apps/delu-pad/src/design/`, `apps/delu-pad/src/theme.rs`, `apps/delu-pad/src/delu_shell.rs`, `apps/delu-pad/src/delu_reader/`, `apps/delu-pad/src/delu_mobile/`. Per [apps/delu-pad/CLAUDE.md](apps/delu-pad/CLAUDE.md), the code wins when sources disagree.
 2. [design/design-notes.md](design/design-notes.md): rationale and token tables. §11 is responsive and touch, §12 is the graph.
-3. Mockups: [design/mockup.html](design/mockup.html), [design/mockup-mobile.html](design/mockup-mobile.html), [design/mockup-ideas.html](design/mockup-ideas.html), [design/mockup-motion.html](design/mockup-motion.html) (interactive motion prototype, with [design/motion.md](design/motion.md)), [design/mockup-voice.html](design/mockup-voice.html) (voice capture, §11b), with PNGs in [design/](design/), [design/mobile/](design/mobile/), [design/ideas/](design/ideas/) and [design/voice/](design/voice/).
+3. Mockups: [design/mockup.html](design/mockup.html), [design/mockup-mobile.html](design/mockup-mobile.html), [design/mockup-ideas.html](design/mockup-ideas.html), [design/mockup-motion.html](design/mockup-motion.html) (interactive motion prototype, with [design/motion.md](design/motion.md)), [design/mockup-voice.html](design/mockup-voice.html) (voice capture, §11b), [design/mockup-navigation.html](design/mockup-navigation.html) (back and forward, leaving full-page views, §10b), with PNGs in [design/](design/), [design/mobile/](design/mobile/), [design/ideas/](design/ideas/), [design/voice/](design/voice/) and [design/navigation/](design/navigation/).
 4. [docs/spec/BRIEF.md](docs/spec/BRIEF.md): product principles. [docs/spec/design-parity.md](docs/spec/design-parity.md): what the web build matches today.
 5. [docs/ui/DESIGN_SYSTEM.md](docs/ui/DESIGN_SYSTEM.md) and [COMPONENTS.md](docs/ui/COMPONENTS.md): the component library inherited from the Quiet fork. Its geometry is live. Its colour table is out of date (see [Known discrepancies](#14-known-discrepancies)).
 6. [design/logo/README.md](design/logo/README.md): the logo, its files and its usage rules.
@@ -227,7 +227,7 @@ Phone and tablet sizes are in §10. The page type itself is set by the "Delu" do
 | Part | Size | Surface | Notes |
 |---|---|---|---|
 | Sidebar | 248 wide (`theme::SIDEBAR_WIDTH`) | `--paper-2`, right hairline `--rule` | Library name, search field, Today / Inbox / Pinned, Notes tree, Linked here, footer in mono 11. Rows 28 high, radius 6, 1 px apart. |
-| Top bar | 44 high (`app::HEADER_H`) | `--paper`, bottom hairline | Left: folder › title. Right: reader status, cadence, *Check me*, more. |
+| Top bar | 44 high (`app::HEADER_H`) | `--paper`, bottom hairline | Left: Back and Forward (§10b), then folder › title. Right: reader status, cadence, *Check me*, more. |
 | Block handle gutter | 64 | `--paper` | "+" and grip show on hover or on the caret's block. |
 | Page measure | 620 | `--paper` | Never shrinks for chrome. |
 | Gap | 52 (`COLUMN_GAP`) | | The leader crosses it. |
@@ -276,8 +276,8 @@ Only transient layers cast the pop shadow. The scrim is a flat tint. The inherit
 - **Sizes.** 16 in chrome and menus. 14 inside a 20 px glyph tile. 18 for the block handle and palette search. 12 in the smallest tiles. On touch: 18 to 20, and 16 inside a 26 px tile.
 - **Project-drawn icons** (in `apps/delu-pad/assets/icons/`):
   - Kind glyphs: `kind-counterpoint` (opposing arrows), `diamond` (steelman), `kind-fallacy` (wave), `kind-assumption` (dashed circle), `kind-contradiction` (not-equal). `circle-question` serves questions, evidence gaps and ambiguity.
-  - Shell: `glasses` (Delu), `pin-tack`, `today`, `inbox`, `dl-search`, `dl-chev-d`, `dl-chev-r`, `dl-plus`, `dl-check`, `dl-reply`, `delu-grip`, `delu-key`, `marker`, `note-bubble`, `link-chain`, `sliders`, `panel-left`, `dots`.
-- The spectacles are the reader's only mark. Do not use sparkles, wands, robots or chat bubbles for the AI.
+  - Shell: `delu-mark` (Delu, the one-colour dog-ear pad with eyes), `pin-tack`, `today`, `inbox`, `dl-search`, `dl-chev-d`, `dl-chev-r`, `dl-plus`, `dl-check`, `dl-reply`, `delu-grip`, `delu-key`, `marker`, `note-bubble`, `link-chain`, `sliders`, `panel-left`, `dots`.
+- The Delu mark (the one-colour dog-ear pad with eyes) is the reader's only mark. Do not use sparkles, wands, robots or chat bubbles for the AI.
 - Slash-menu tiles show letters and symbols ("T", "H1", "•", "!", "{ }") in sans 11/700 inside a 24 × 22 bordered tile, not icons.
 - An icon never stands alone as the only way to reach an action. Give it a tooltip with its shortcut, and a palette entry.
 
@@ -329,7 +329,7 @@ Anatomy: mono 500 10.5/1, padding 3 5, radius 4, 1 px `--rule-2` border, `--ink-
 | Frontmatter ("draft", "#cities") | Mono 11.5, `--ink-2`, pill, 1 px `--rule`, padding 2 7 | Static |
 | Wikilink | In the prose face and size, `--paper-3` fill, radius 4, padding 1 5 | Hover as a link; long press on touch |
 | Relation filter (graph) | 24 high pill, `--paper-3`, 12/550, carries a sample of its line | Off: `--paper` with `--rule-2` outline, `--ink-3`, sample faded. Unavailable: `--rule` outline, `--ink-4`. |
-| Count pill (phone) | 36 high pill, `--paper-3`, spectacles + number, 14/650 | Text changes to "reading ¶6" while working |
+| Count pill (phone) | 36 high pill, `--paper-3`, Delu mark + number, 14/650 | Text changes to "reading ¶6" while working |
 | Focus chip | 36 high pill, 1 px `--rule-2`, "Focus ×" | Exit by tap |
 
 Don't: colour chips by category. The option-colour `Badge` in the component library (Tailwind hues) belongs to the fork's tables and is not part of the Delu language.
@@ -402,7 +402,7 @@ Anatomy: 312 wide, `--raised`, 1 px `--rule-2`, radius 10, pop shadow, padding 6
 
 ### Settings rows
 
-- Page: sidebar becomes a 216 wide section list with 28 px rows. Page heading 28/750. Intro 14.5 `--ink-2`, max 64 characters. Two columns (300 + rest, gap 48).
+- Page: sidebar becomes a 216 wide section list with 28 px rows. Its first row is the way out, named after the place you came from (§10b). Page heading 28/750. Intro 14.5 `--ink-2`, max 64 characters. Two columns (300 + rest, gap 48).
 - Section label: 12.5/650 `--ink-3`, 8 below.
 - Option row: min 30 high (48 on touch). Label 13 ink. Hint 12 `--ink-3` beside it (below it on touch). Control at the right. Rows in a group are separated by a `--rule` hairline.
 - Provider row: 28 tile with a letter, name 13.5/650, status 12 `--ink-3`, state on the right ("Connected" is a 13 px check icon and ink text; "Add key" is `--ink-3`). Selected: `--paper-3` row and an ink tile.
@@ -515,7 +515,7 @@ The selected tile gets a 1.5 px outline in its line colour. Your own notes show 
 
 ## 9. Motion
 
-Motion is where a lot of the fun lives. It is short, it starts from something that happened, and it never loops. The full system (tokens, every surface, Delu's moments) is [design/motion.md](design/motion.md). Feel it in [design/mockup-motion.html](design/mockup-motion.html). Code: `design::motion` ([app/src/design/motion.rs](app/src/design/motion.rs)).
+Motion is where a lot of the fun lives. It is short, it starts from something that happened, and it never loops. The full system (tokens, every surface, Delu's moments) is [design/motion.md](design/motion.md). Feel it in [design/mockup-motion.html](design/mockup-motion.html). Code: `design::motion` ([apps/delu-pad/src/design/motion.rs](apps/delu-pad/src/design/motion.rs)).
 
 | Token | Value | Use |
 |---|---|---|
@@ -565,7 +565,7 @@ A window shorter than 500 px keeps its width class but hides the dock and status
 | | Phone 390 | Tablet portrait 820 | Tablet landscape 1180 |
 |---|---|---|---|
 | Columns | handle 32, text 326, glyphs 32 | text 620 centred, glyphs 44 | text 620, gap 44, margin 340 |
-| Top bar | 48: back, folder, reader pill, more | 56: sidebar, title, reader status, cadence, Check me, more | Same, plus folder crumb |
+| Top bar | 48: a chevron with the name of the place it goes back to (§10b), reader pill, more | 56: sidebar, Back and Forward, title, reader status (its counter alone in portrait), cadence, Check me, more | Same, plus folder crumb |
 | Bottom | Dock: search, notes pill, Check me (48 controls) | Status strip 28 | Status strip 28 |
 | Prose | 17.5 / 1.52 | 19 / 1.55 | 19 / 1.55 |
 | H2, title | 21, 29 | 23, 34 | 23, 34 |
@@ -608,6 +608,110 @@ The full mapping of every desktop element is in [design-notes §11.3](design/des
 - With a hardware keyboard there is no toolbar. The first physical key press turns key-cap hints on.
 - The caret stays at least 72 px above the toolbar. The dock and status strip hide while the keyboard is up.
 - The slash menu takes the shape the space allows: popover at the caret (320 px free), list docked on the toolbar (226 high, 44 px rows), or one row of tiles (56 high).
+
+---
+
+## 10b. Navigation
+
+Source: [docs/spec/specs/navigation.md](docs/spec/specs/navigation.md) (§11 lists the screens N1 to N15; §14 holds the owner's decisions), the mockup [design/mockup-navigation.html](design/mockup-navigation.html) with its "Try it" window, frames in [design/navigation/](design/navigation/), motion in [design/motion.md](design/motion.md) (§4 "Navigation"). This is designed and mocked up; it is not built yet. The mockup and its frames are made by [design/mockup-navigation.build.mjs](design/mockup-navigation.build.mjs): `node design/mockup-navigation.build.mjs --shots`.
+
+Every window remembers where you have been. Two arrows step back and forward through it, and every way out of a page says where it goes.
+
+<a href="design/navigation/desktop-note.png"><img src="design/navigation/desktop-note.png" width="560" alt="Desktop: Back and Forward at the left of the top bar, the tooltip naming the note Back returns to"></a>
+
+**Three rules.**
+
+- **Arrows are history.** The bare pair, ← and →, steps through the places you have been. It never names a level.
+- **A chevron has a name.** "‹ Parking reform", "‹ Settings", "Essays › Title". A chevron always sits beside the word it leads to. That is why the pair is not drawn as chevrons: beside the crumb's › they read as one more level.
+- **Close is Back.** The exit row, Esc, ⌘W, the Back arrow, the mouse's back button and the system back are one step, to one place. There is no second idea of "closing" a page.
+
+**No new colour and no new component.** An icon button, a sidebar row, a key cap, a menu, a tooltip, a toast. The icons are Nucleo UI Outline 18 ArrowLeft and ArrowRight for the pair and ChevronLeft for a named exit; all three are already in `apps/delu-pad/assets/icons/`. This is chrome. It has no pear, no badge and no Delu moment.
+
+**The pair.** Two ghost icon buttons, 28 × 28 (radius 6), 2 px apart, with an 18 px icon. The crumb starts 12 px after them.
+
+| State | Look |
+|---|---|
+| Somewhere to go | `--ink-2`, no fill: the ghost icon button, the same as More |
+| Hover | `--paper-3` fill, `--ink`. After 500 ms a tooltip names the place and the key: "Back to *Parking reform* ⌘[", "Forward to *Flat hunt — shortlist* ⌘]" |
+| Pressed | 1 px down |
+| Keyboard focus | The 2 px focus ring, offset 2. Back, then Forward, are the first two stops in the top bar |
+| Nowhere to go | `--ink-4`, no fill, no press. The tooltip still says what the button is: "Back ⌘[" |
+| Its list is open | The hover fill holds |
+
+Both arrows are always drawn. A greyed arrow is not hidden, so the bar never shifts when you take a step. A fresh window has both greyed.
+
+| Where | Placement |
+|---|---|
+| Sidebar shown | First in the top bar, 16 px from the sidebar's hairline |
+| Sidebar hidden | After the window controls and the sidebar button |
+| The Graph, Trash | Before the title. Both keep the library sidebar |
+| Settings | Before "Settings › page" |
+| Medium window, pointer | The 56 bar: after the drawer button, as 44 targets. The title alone |
+| Tablet, touch | After the sidebar button, as 48 targets, with no hover and no tooltip. Portrait shows the title alone and folds the reader status to its counter; landscape keeps the folder |
+| Phone | No pair. See "Phone" below |
+| Focus mode | Hidden with the rest of the bar. The keys still work |
+
+**When the bar runs out of room** the folder leaves the crumb first, then the title is cut with an ellipsis. The pair and the right side never move and never shrink. Keep 16 px between the title and the reader status. At 1440 wide with the longest status line the bar is exactly full.
+
+**The history list.** Right-click an arrow, or press and hold for 500 ms (the touch way). It is the ordinary menu: 320 wide (372 on touch), rows 32 high (44 on touch), hanging 8 px under its arrow. A label says which way it goes, "Back" or "Forward" (12/600 `--ink-3`). Up to twelve places, the nearest first. A row is the kind's icon in `--ink-3` (note, folder, Graph, Settings, Trash, Today, Inbox), the title (13.5, cut with an ellipsis), and for a note its folder at the right in `--ink-3`. The nearest row is selected when the list opens, so Enter is the same as a plain Back.
+
+<a href="design/navigation/desktop-history-menu.png"><img src="design/navigation/desktop-history-menu.png" width="420" alt="The history list under the Back arrow: eight places, the nearest first"></a>
+
+**The settings exit.** Settings replaces the library sidebar with its own column, so the way out is the first row of that column, where the eye already is. "esc back to writing" no longer sits at the top right; the right side of the settings top bar is empty.
+
+<a href="design/navigation/exit-states.png"><img src="design/navigation/exit-states.png" width="560" alt="The settings exit row in every state"></a>
+
+- Anatomy: a 28 px row (radius 6), ChevronLeft 16 in `--ink-3`, the name in 13/600 `--ink`, an `esc` key cap at the right. The "Settings" label follows 14 px below, then the pages as before.
+- The name is the place you go back to. A note is named by its title. A view is named as the sidebar names it: "Graph", "Trash", "Today", "Inbox", a folder's name. With nothing before, it says "Notes" and goes to the default page.
+- About 18 characters fit beside the key cap. A longer title is cut with an ellipsis, and the tooltip carries all of it: "Back to *Stop making cities build parking* esc".
+- States: hover is the row fill at 60 %, pressed is `--paper-3` and 1 px down, focus is the 2 px ring. It is the first stop in the column's tab order.
+- On touch the row is 44 high and the key cap waits for a hardware key (§7 Key caps).
+
+**One rule for every full-page view.** A view that replaces the sidebar puts its exit in the first row of the column that replaced it. A view that keeps the sidebar (the Graph, Trash) needs no exit row: the pair, Esc, ⌘W and a click on any note all leave it. In a full-page view Back is never greyed: with nothing before, it goes to the default page, as the exit row says.
+
+**Settings on a tablet and a phone.** Landscape has the column, so it has the row. In portrait the sidebar button and the pair stay where they are in a note; the button opens the section list as the 320 drawer, with the same exit row first. On a phone Settings is a list of pages with "‹ *place*" above it, and each page says "‹ Settings". This is the design for discrepancy 32.
+
+**Phone.** One chevron, and the name of the place it goes to, in the 48 bar: "‹ Essays" when you opened the note from its folder, "‹ Parking reform" after following a link, "‹ Notes" when there is nothing before. The name gives way first when it is long; the right side never moves. There is no Forward button: Forward is the palette command "Go forward" and ⌘] on a keyboard. The Graph and Trash are full screens with the same chevron.
+
+**The web.** The address is the place, never its name: `#/n/<id>` for a note, `#/f/<key>` for a folder, `#/today`, `#/graph`, `#/trash`, `#/settings/<page>`. The tab says "Delu Pad" on every page, because browser history is often synced and titles are private. A link to a note that is not in this library opens the default page with one toast: "That note isn't in this library."
+
+**Keys.** ⌘[ and ⌘] step back and forward. Esc leaves Settings, the Graph or Trash when nothing is open on top. ⌘W in one of those three closes the view and goes back; a second ⌘W, or ⌘W in a note, closes the window. The palette has "Go back" and "Go forward", each with the place's name under it.
+
+Do:
+
+- Keep both arrows in the bar when they are greyed.
+- Name the place on every exit.
+- Put Back in the same slot in every view at a given size.
+
+Don't:
+
+- Write "Back", "Close", "Done" or "Back to writing" on an exit. Say where it goes.
+- Use × to leave a page. × closes a layer: a dialog, a sheet, the palette.
+- Draw the history pair as chevrons, or give a chevron no name.
+- Slide a page on Back or Forward, or show which way it "came from". See motion.md §4.
+- Put a count, a dot or the pear on the arrows, or give Delu a reaction to a step.
+
+### Frames
+
+All frames are in [design/navigation/](design/navigation/): desktop 1440 × 1100, tablet 820 × 1180 and 1180 × 820, phone 390 × 844, each in light, with dark where the name says so. Boards (`arrow-states`, `exit-states`, `phone-back-states`, `web-address`, `commands`) lay the small states side by side.
+
+| Spec | Screen | Frames |
+|---|---|---|
+| N1 | The pair in the top bar, every state | [desktop-fresh](design/navigation/desktop-fresh.png), [arrow-states](design/navigation/arrow-states.png), [arrow-states-dark](design/navigation/arrow-states-dark.png), [desktop-note](design/navigation/desktop-note.png), [desktop-note-dark](design/navigation/desktop-note-dark.png) |
+| N5 | Follow a link, come back to the exact place | [desktop-link-follow](design/navigation/desktop-link-follow.png), [desktop-note](design/navigation/desktop-note.png), [desktop-link-back](design/navigation/desktop-link-back.png) |
+| N4 | The history list | [desktop-history-menu](design/navigation/desktop-history-menu.png), [desktop-history-menu-dark](design/navigation/desktop-history-menu-dark.png), [desktop-history-forward](design/navigation/desktop-history-forward.png), [tablet-portrait-history](design/navigation/tablet-portrait-history.png) |
+| N2, N3 | Sidebar hidden, and narrower windows | [desktop-sidebar-hidden](design/navigation/desktop-sidebar-hidden.png), [desktop-expanded](design/navigation/desktop-expanded.png), [desktop-medium](design/navigation/desktop-medium.png) |
+| N6 | Settings: the exit row | [desktop-settings](design/navigation/desktop-settings.png), [desktop-settings-dark](design/navigation/desktop-settings-dark.png), [desktop-settings-notes](design/navigation/desktop-settings-notes.png), [exit-states](design/navigation/exit-states.png), [exit-states-dark](design/navigation/exit-states-dark.png), and [settings.png](design/settings.png) |
+| N7 | Settings on a tablet | [tablet-landscape-settings](design/navigation/tablet-landscape-settings.png), [tablet-portrait-settings](design/navigation/tablet-portrait-settings.png), [tablet-portrait-settings-dark](design/navigation/tablet-portrait-settings-dark.png), [tablet-portrait-settings-sections](design/navigation/tablet-portrait-settings-sections.png) |
+| N8 | Settings on a phone | [phone-settings](design/navigation/phone-settings.png), [phone-settings-page](design/navigation/phone-settings-page.png) |
+| N9, N13 | The Graph | [desktop-graph](design/navigation/desktop-graph.png), [desktop-graph-dark](design/navigation/desktop-graph-dark.png), [tablet-portrait-graph](design/navigation/tablet-portrait-graph.png), [phone-graph](design/navigation/phone-graph.png), [phone-graph-dark](design/navigation/phone-graph-dark.png) |
+| N10 | Trash, with the library sidebar | [desktop-trash](design/navigation/desktop-trash.png), [desktop-trash-dark](design/navigation/desktop-trash-dark.png), [tablet-portrait-trash](design/navigation/tablet-portrait-trash.png), [phone-trash](design/navigation/phone-trash.png) |
+| N11 | A note on a tablet | [tablet-portrait-note](design/navigation/tablet-portrait-note.png), [tablet-portrait-note-dark](design/navigation/tablet-portrait-note-dark.png), [tablet-landscape-note](design/navigation/tablet-landscape-note.png) |
+| N12 | A note on a phone, and where Forward lives | [phone-note](design/navigation/phone-note.png), [phone-note-dark](design/navigation/phone-note-dark.png), [phone-note-link](design/navigation/phone-note-link.png), [phone-note-root](design/navigation/phone-note-root.png), [phone-back-states](design/navigation/phone-back-states.png), [phone-forward](design/navigation/phone-forward.png) |
+| N14 | A link to a note that is not here | [desktop-toast-missing](design/navigation/desktop-toast-missing.png) |
+| N15 | Focus mode: nothing remains | [desktop-focus](design/navigation/desktop-focus.png) |
+| Spec §8 | The web address and the tab title | [web-address](design/navigation/web-address.png) |
+| Spec §6.2 | The palette commands and the keys | [commands](design/navigation/commands.png) |
 
 ---
 
@@ -668,7 +772,7 @@ At most 80 labels a frame. If drawn edges would exceed 4 × the drawn notes, or 
 
 **Chrome.** Top bar 44 (scope, find, the layout switch "Links · Meaning · Table", then "Proposed n" and "Tensions n") plus a 36 px chip row. Side panel 340. Zoom control: three stacked 32 px buttons (48 on touch). The Table layout shows the same graph as rows; it is the keyboard and screen-reader path. Pinch zooms the Graph and the local graph, and nothing else in the app.
 
-**Proposed relations.** With relation checks on, Delu may propose a relation. Everything proposed wears one mark, a dashed `--ink-4` outline: the line's tile, the card, the chip glyph. The **proposal card** reads top to bottom: the relation label ("This note backs up"), the other note's title, two quotes in serif, a mono check line ("both passages found word for word"), then one line from the reader in sans with the spectacles icon (a question or an observation, at most 140 characters, "Delu · shown here only"), then Confirm (A), Not related (D), Open, and in mono what Confirm will write.
+**Proposed relations.** With relation checks on, Delu may propose a relation. Everything proposed wears one mark, a dashed `--ink-4` outline: the line's tile, the card, the chip glyph. The **proposal card** reads top to bottom: the relation label ("This note backs up"), the other note's title, two quotes in serif, a mono check line ("both passages found word for word"), then one line from the reader in sans with the Delu mark icon (a question or an observation, at most 140 characters, "Delu · shown here only"), then Confirm (A), Not related (D), Open, and in mono what Confirm will write.
 
 - Do: keep the reader's line in sans and in the app. It has no insert or copy-to-note action.
 - Do: say what Confirm will do before it does it ("Confirm adds `supports:` to this note's frontmatter").
@@ -735,9 +839,9 @@ You press Speak, say a thought, and Delu asks where it should go. Nothing is fil
 | Outline | Means | Where |
 |---|---|---|
 | 1 px dashed `--rule-2`, serif inside | Your words, not placed yet | The preview in the card, the proposed block in the note |
-| 1 px dashed `--ink-4`, sans inside, spectacles | Delu's suggestion, not yours yet (the mark of a proposed relation, §11) | The suggested title |
+| 1 px dashed `--ink-4`, sans inside, Delu mark | Delu's suggestion, not yours yet (the mark of a proposed relation, §11) | The suggested title |
 
-**The title Delu suggests.** A new note needs a title, and Delu may propose one. The Title field holds your own first words in sans 14/650, and that is what "Create note" writes if you do nothing. Under it sits "Delu suggests", in the AI's sans with the dashed `--ink-4` outline and the spectacles. "Use it" (A) moves the suggestion into the field, where it is yours and can be edited; the row then says so and offers Undo. It is never applied by itself, and the body of the note is always what you said. This is the same contract as confirming a relation: Delu proposes, your tap adopts.
+**The title Delu suggests.** A new note needs a title, and Delu may propose one. The Title field holds your own first words in sans 14/650, and that is what "Create note" writes if you do nothing. Under it sits "Delu suggests", in the AI's sans with the dashed `--ink-4` outline and the Delu mark. "Use it" (A) moves the suggestion into the field, where it is yours and can be edited; the row then says so and offers Undo. It is never applied by itself, and the body of the note is always what you said. This is the same contract as confirming a relation: Delu proposes, your tap adopts.
 
 - Do: show the suggestion as a second row, so there is always a title that is yours.
 - Do: keep the row's height while Delu is thinking, and when it has nothing to offer.
@@ -820,8 +924,7 @@ All frames are in [design/voice/](design/voice/): desktop 1440 × 1100, phone 39
 
 - Every control is reachable by keyboard and shows a visible ring in `--focus` (ink in light, pear in dark).
 - The ring shows only when the last input was a key, and it appears instantly. A mouse click on a button does not steal focus from the text.
-- Popovers and dialogs take focus when opened and give it back when closed. Tab stays inside a dialog. Rules: [docs/ui/FOCUS.md](docs/ui/FOCUS.md).
-- Keyboard focus on graph nodes, list rows and tension cards is a 2 px `--focus` outline.
+- Popovers and dialogs take focus when opened and give it back when closed. Tab stays inside a dialog.- Keyboard focus on graph nodes, list rows and tension cards is a 2 px `--focus` outline.
 
 **Keyboard paths.** Everything is reachable without a pointer, and every palette row shows its shortcut. The full table is in [design-notes §7](design/design-notes.md).
 
@@ -832,7 +935,9 @@ All frames are in [design/voice/](design/voice/): desktop 1440 × 1100, phone 39
 | ⌥] / ⌥[ | Next / previous margin note; the caret stays put |
 | A, D, R, P | Fair point, Dismiss, Argue back, pin (while a note is open) |
 | E, D | Edit, delete your own note |
-| Esc | Close the top layer, then return to the caret. System back does the same. |
+| Esc | Close the top layer, then return to the caret. In Settings, the Graph or Trash with nothing open on top: go back (§10b). System back does the same. |
+| ⌘[ / ⌘] | Back and Forward through the window's history |
+| ⌘W | In Settings, the Graph or Trash: close the view and go back. Again, or in a note: close the window |
 | ⌘. , ⌘\ , ⌘, | Focus mode, sidebar, settings |
 | ⌥↑ / ⌥↓, ⇥ / ⇧⇥ | Move block, nest and un-nest |
 
@@ -903,9 +1008,11 @@ Where mockups, design notes and code disagree. "Wins" is what is true in the pro
 | 28 | Old phone frame | `mockup.html` still holds a "Mobile, writing" frame with 44 px dock controls | Superseded by `mockup-mobile.html` (48 px) and `delu_mobile` | Mobile mockup and code |
 | 29 | Web-only shell differences | `~/Notes · 412 files`, real traffic lights | Library name instead of a path; three grey dots drawn by the page | Code (intended; design-parity) |
 | 30 | Graph | Fully mocked up | Not implemented | Mockup and spec are the reference until code exists. |
-| 32 | Settings page switcher on phone and tablet portrait | `mockup-mobile.html` shows only a back chevron (and the "Settings > page" crumb on tablet portrait); there is no control for moving between pages, and the landscape tablet has the nav pane | A tap on "Settings" in the bar opens a list of the pages (`delu_settings.rs`, `PagesOpen`) | Code, until the owner decides. Needs a design. |
+| 32 | Settings page switcher on phone and tablet portrait | Designed in §10b (4 Dec 2026): on a phone Settings is a list of pages and each page goes back to it; in tablet portrait the sidebar button opens the section list as the drawer; the landscape tablet has the nav pane | A tap on "Settings" in the bar opens a list of the pages (`delu_settings.rs`, `PagesOpen`) | Code, until §10b is built. The design is waiting for the owner's nod. |
 | 33 | Voice capture | Fully mocked up (§11b, `mockup-voice.html`, `design/voice/`) | Not implemented | Mockup and spec are the reference until code exists. |
 | 34 | Delu's face outside the sidebar | §11b and motion.md §5 put it in the voice surfaces and the filed toast, with held poses and glad eyes | `delu_face.rs` draws it in the sidebar and the phone library header only, and every moment ends at rest | Design, when voice is built. The logo files still never change. |
+| 35 | Navigation: Back and Forward, the history list, the settings exit row | Fully mocked up (§10b, `mockup-navigation.html`, `design/navigation/`). `settings.png` and the settings frames of the mobile and ideas mockups show the exit row | The top bar has no arrows; Settings shows "esc back to writing" at the top right (`delu_settings.rs`, `settings-esc`); ⌘[ and ⌘] exist | Mockup and spec are the reference until code exists. |
+| 36 | Top bars drawn before navigation | Every frame outside `design/navigation/` and the settings frames was drawn before §10b and shows the top bar without the pair | | §10b: the pair is in every top bar except in focus mode. The older frames are right about everything else. |
 | 31 | Pinch | §11.6: not on text or lists. §12.6: allowed on the Graph and the local graph only (decided 4 Dec 2026) | Not built | Documented exception, not a conflict. |
 
 ### Resolved

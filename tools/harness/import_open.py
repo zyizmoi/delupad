@@ -1,9 +1,9 @@
 """What an import brings in is in front as soon as it finishes: a Markdown
 file opens, an imported folder (Markdown, an Obsidian vault) shows its page,
-a 思源笔记 workspace its 导入报告.
+an Obsidian vault its folder.
 
 Build with --release --features devtools, then run this file. Each import
-goes through a folder's "+" menu (思源笔记 and Obsidian through its
+goes through a folder's "+" menu (Obsidian through its
 从其他应用导入… panel) and a `pick` instead of the system panel, into a
 temporary library; `showing` checks what is in front. `found_vault` imports a
 vault the panel found in a stand-in home folder (an Obsidian iCloud vault), so
@@ -13,13 +13,11 @@ accessed. Pass case names to run only those.
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
 
 here = Path(__file__).resolve().parent
-repo = here.parent.parent
 work = Path(tempfile.mkdtemp(prefix="delu-import-open-"))
 source = work / "source"
 # A folder to import into: 主页's "+" only opens folders, a folder's "+" brings things in.
@@ -40,7 +38,6 @@ files = work / "files"
 (files / "Vault" / ".obsidian" / "app.json").write_text("{}")
 (files / "Vault" / "Daily.md").write_text("# Daily\n\nSee [[Other]].\n")
 (files / "Vault" / "Other.md").write_text("# Other\n\nlinked\n")
-shutil.copytree(repo / "crates/delu-doc/tests/fixtures/siyuan", files / "siyuan")
 
 # A stand-in home: what the panel finds on "this computer".
 home = work / "home"
@@ -57,7 +54,6 @@ CASES = {
     "markdown_folder": ([IMP, "pick", "Import Folder…"], files / "notes", "notes"),
     "obsidian_vault": ([IMP, "pick", "Import Folder…", COPY], files / "Vault", "Vault"),
     "obsidian_app": ([IMP, APPS, "Obsidian", "pick", COPY], files / "Vault", "Vault"),
-    "siyuan": ([IMP, APPS, "pick", "SiYuan"], files / "siyuan", "SiYuan Import Report"),
     "found_vault": ([IMP, APPS, "Obsidian · Thesis", COPY], None, "Thesis"),
 }
 

@@ -59,7 +59,7 @@ pub(crate) const COMMANDS: [Cmd; 13] = [
     Cmd {
         title: "Check me",
         sub: Some("Ask Delu to read now"),
-        icon: "glasses",
+        icon: "delu-mark",
         keys: &["\u{2318}", "\u{21b5}"],
         act: Act::CheckMe,
     },
@@ -73,7 +73,7 @@ pub(crate) const COMMANDS: [Cmd; 13] = [
     Cmd {
         title: "Check from cursor to end",
         sub: None,
-        icon: "glasses",
+        icon: "delu-mark",
         keys: &[],
         act: Act::CheckMe,
     },

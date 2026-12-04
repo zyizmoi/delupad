@@ -107,7 +107,7 @@ Decision (4 Dec 2026): the desktop app uses GPUI, with no web engine. GPUI ships
 
 - All Delu code lives in separate `delu-*` crates. The fork only gets thin hooks: an underline style per text range, a margin column, and editor events.
 - Turn off what we don't need: databases, boards, Feishu `.xml` notes, telemetry. That keeps the binary small and leaves less code to maintain.
-- Track upstream as a git remote and merge every two weeks.
+- We own the fork. It was imported once (see [fork-history](../architecture/APP.md)) and is not merged from upstream; we take a specific upstream fix by hand only when it matters.
 - During the spike, also build one block type on B to size the fallback. If the fork can't keep untouched Markdown byte-identical, or its code is too tangled to cut down, switch to B.
 
 **Spike acceptance tests.** A must pass every test with a pass mark. Tests marked "Recorded" are measured but don't decide the pick.
@@ -208,19 +208,23 @@ The web build is the "try it in a browser" version and the development preview. 
 
 ```
 delu-pad/
-├── app/                 GPUI desktop app (the Quiet fork, cut down)
+├── apps/
+│   ├── delu-pad/        GPUI app for desktop, web and Android (began as a fork, cut down)
+│   └── delu-cli/        the `delu` command line for scripts and agents
 ├── crates/
 │   ├── delu-core/       vault, Markdown splicing, watcher, SQLite index
 │   ├── delu-annot/      annotation model, sidecar files, re-anchoring
 │   ├── delu-ai/         LlmClient, providers, critique engine, prompts
 │   ├── delu-embed/      model2vec, vector table
 │   ├── delu-graph/      idea graph: GraphEngine trait, petgraph engine, relations log, areas, layout
-│   ├── delu-graph-relate/  optional Cypher adapter on the same trait (feature `relate`, native)
-│   ├── delu-sync/       built-in git sync, conflict handling
-│   ├── delu-ports/      traits for vault, secrets, http, clock, spawner
-│   └── delu-ffi/        UniFFI bindings (phase 5)
-├── android/             Android packaging for the GPUI app (phase 5)
-├── scripts/             web-dev.sh, web-build.sh, check-native.sh
+│   ├── delu-sync/       sync conflict rules: block-aware merge, annotation log union
+│   ├── delu-git/        built-in git sync (native only)
+│   ├── delu-ports/      traits for vault, secrets, http, clock, ids
+│   └── (also delu-md, delu-doc, delu-llm, delu-reader, delu-native, delu-evals, delu-dev-proxy)
+├── platforms/           android, linux, macos, web, windows packaging
+├── vendor/              pinned GPUI snapshot with our patches
+├── cicd/                local CI on Dagu
+├── scripts/             dev, build and release scripts (web-dev.sh, web-build.sh, ci-local.sh)
 ├── evals/               test set of paragraphs for scoring critiques
 ├── design/              mockups and design notes
 └── docs/                this brief, research

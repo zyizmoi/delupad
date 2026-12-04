@@ -11,28 +11,19 @@ use crate::transfer::ImportKind;
 use delu_doc::vfs::{KindExt as _, PathExt as _};
 use std::path::{Path, PathBuf};
 
-/// An app the panel offers, in its order. Notion is not one yet: its export's
-/// names, nesting, links and databases need their own import (see the report of
-/// feat/import-from-apps).
+/// An app the panel offers, in its order.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Source {
     Obsidian,
-    SiYuan,
     Typora,
     Markdown,
 }
 
 impl Source {
-    pub(crate) const ALL: [Source; 4] = [
-        Source::Obsidian,
-        Source::SiYuan,
-        Source::Typora,
-        Source::Markdown,
-    ];
+    pub(crate) const ALL: [Source; 3] = [Source::Obsidian, Source::Typora, Source::Markdown];
     pub(crate) fn name(self) -> &'static str {
         match self {
             Source::Obsidian => "Obsidian",
-            Source::SiYuan => tr("思源笔记", "SiYuan"),
             Source::Typora => "Typora",
             Source::Markdown => tr("其他 Markdown 文件夹", "Other Markdown Folder"),
         }
@@ -41,10 +32,6 @@ impl Source {
     pub(crate) fn hint(self) -> &'static str {
         match self {
             Source::Obsidian => tr("选择库文件夹", "Choose the vault folder"),
-            Source::SiYuan => tr(
-                "选择工作空间、笔记本文件夹或 .sy.zip",
-                "Choose a workspace, a notebook folder or a .sy.zip",
-            ),
             Source::Typora => tr(
                 "选择放 Markdown 的文件夹",
                 "Choose the folder of your Markdown files",
@@ -56,19 +43,14 @@ impl Source {
     pub(crate) fn icon(self) -> &'static str {
         "folder"
     }
-    /// The import that brings it in: 思源笔记 its own, the rest a folder of Markdown.
+    /// The import that brings it in: a folder of Markdown.
     pub(crate) fn kind(self) -> ImportKind {
-        if self == Source::SiYuan {
-            ImportKind::SiYuan
-        } else {
-            ImportKind::Folder
-        }
+        ImportKind::Folder
     }
     /// Short: a stable name for ids and scripts.
     pub(crate) fn key(self) -> &'static str {
         match self {
             Source::Obsidian => "obsidian",
-            Source::SiYuan => "siyuan",
             Source::Typora => "typora",
             Source::Markdown => "markdown",
         }
@@ -78,56 +60,38 @@ impl Source {
 /// Notes another app keeps on this computer (`discover`).
 #[derive(Clone)]
 pub(crate) struct Found {
-    /// The app, by its own name (`SIYUAN` for 思源笔记).
+    /// The app, by its own name.
     pub(crate) app: &'static str,
     /// The name it is imported under.
     pub(crate) name: String,
     pub(crate) path: PathBuf,
-    /// Markdown files inside (思源: its documents).
+    /// Markdown files inside.
     pub(crate) count: usize,
 }
 
 impl Found {
-    /// 思源笔记 · 我的工作空间, Obsidian · Thesis; just the app when the folder goes by its name.
+    /// Obsidian · Thesis; just the app when the folder goes by its name.
     pub(crate) fn title(&self) -> String {
-        let app = if self.app == SIYUAN {
-            tr("思源笔记", "SiYuan")
-        } else {
-            self.app
-        };
         if self.app == "Markdown" || self.name == self.app {
-            app.to_string()
+            self.app.to_string()
         } else {
-            format!("{} · {}", app, self.name)
+            format!("{} · {}", self.app, self.name)
         }
     }
     /// Where it is and how much is in it: iCloud 云盘 · 42 篇 Markdown.
     pub(crate) fn desc(&self) -> String {
-        if self.app == SIYUAN {
-            crate::localized_count!(
-                self.count,
-                "{} · {} 篇思源笔记文档",
-                "{} · {} SiYuan document",
-                "{} · {} SiYuan documents",
-                where_short(&self.path),
-                self.count
-            )
-        } else {
-            crate::localized_count!(
-                self.count,
-                "{} · {} 篇 Markdown",
-                "{} · {} Markdown file",
-                "{} · {} Markdown files",
-                where_short(&self.path),
-                self.count
-            )
-        }
+        crate::localized_count!(
+            self.count,
+            "{} · {} 篇 Markdown",
+            "{} · {} Markdown file",
+            "{} · {} Markdown files",
+            where_short(&self.path),
+            self.count
+        )
     }
-    /// How it comes in: a 思源笔记 workspace by its own import, anything else as a folder.
+    /// How it comes in: always as a folder of Markdown.
     pub(crate) fn source(&self) -> Source {
-        if self.app == SIYUAN {
-            Source::SiYuan
-        } else if self.app == "Obsidian" {
+        if self.app == "Obsidian" {
             Source::Obsidian
         } else if self.app == "Typora" {
             Source::Typora
@@ -222,15 +186,6 @@ pub(crate) fn discover(skip: &[PathBuf]) -> Vec<Found> {
     }
     candidates.push(("iA Writer", mobile.join("27N4MQEA55~pro~writer/Documents")));
     candidates.push(("Typora", mobile.join("iCloud~abnerworks~Typora/Documents")));
-    // 思源笔记's workspaces: the default one, and those its workspace.json lists. Not Markdown: always imported as copies.
-    candidates.push((SIYUAN, home.join("SiYuan")));
-    if let Ok(list) = delu_doc::vfs::read(home.join(".config/siyuan/workspace.json"))
-        && let Ok(v) = serde_json::from_slice::<Vec<String>>(&list)
-    {
-        for p in v {
-            candidates.push((SIYUAN, PathBuf::from(p)));
-        }
-    }
     let mut out: Vec<Found> = vec![];
     for (app, path) in candidates {
         if !path.fs_is_dir()
@@ -248,15 +203,7 @@ pub(crate) fn discover(skip: &[PathBuf]) -> Vec<Found> {
             continue;
         }
         let mut budget = 20_000;
-        let count = if app == SIYUAN {
-            if delu_doc::siyuan::recognizes(&path) {
-                delu_doc::siyuan::count_docs(&path, budget)
-            } else {
-                0
-            }
-        } else {
-            count_md(&path, 6, &mut budget)
-        };
+        let count = count_md(&path, 6, &mut budget);
         if count == 0 {
             continue;
         }
@@ -271,9 +218,6 @@ pub(crate) fn discover(skip: &[PathBuf]) -> Vec<Found> {
     out.sort_by_key(|a| std::cmp::Reverse(a.count));
     out
 }
-
-/// `Found::app` for a 思源笔记 workspace, shown as 思源笔记.
-pub(crate) const SIYUAN: &str = "SiYuan";
 
 /// The name a found folder shows and is imported under: its own, except an
 /// app's iCloud folder, which is just "Documents" and goes by the app's name.
@@ -406,7 +350,7 @@ pub(crate) fn short_path(p: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Found, SIYUAN, Source, found_name};
+    use super::{Found, Source, found_name};
     use std::path::{Path, PathBuf};
 
     #[test]
@@ -434,17 +378,14 @@ mod tests {
         );
     }
 
-    /// 思源笔记 comes in by its own import, everything else as a folder of Markdown;
-    /// a found folder by the import of its app.
+    /// Every source comes in as a folder of Markdown; a found folder by the source of its app.
     #[test]
     fn each_source_names_its_import() {
         use crate::transfer::ImportKind;
-        assert_eq!(
+        assert!(
             Source::ALL
                 .iter()
-                .filter(|s| matches!(s.kind(), ImportKind::SiYuan))
-                .collect::<Vec<_>>(),
-            [&Source::SiYuan]
+                .all(|s| matches!(s.kind(), ImportKind::Folder))
         );
         let found = |app| Found {
             app,
@@ -452,7 +393,6 @@ mod tests {
             path: PathBuf::from("/x"),
             count: 1,
         };
-        assert_eq!(found(SIYUAN).source(), Source::SiYuan);
         assert_eq!(found("Obsidian").source(), Source::Obsidian);
         assert_eq!(found("Logseq").source(), Source::Markdown);
         assert_eq!(found("Obsidian").title(), "Obsidian · x");
