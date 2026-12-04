@@ -8,6 +8,11 @@
 //! status) is applied when it lands (`Workspace::saved_ok`), and the library takes over the writer's view
 //! (`Store::adopt_saved`).
 //!
+//! Two windows on one note: every save of a file, from any window and either way, goes through the file's
+//! queue (`delu_doc::store::Store::save_editor`): one write at a time, and one whose text a newer save has
+//! overtaken writes nothing. A window with its own save on its way is never made clean by a sibling's
+//! (`Workspace::saved_ok`): when its save lands (or is dropped) it saves again what it still holds.
+//!
 //! A save that cannot wait (⌘S, leaving the document, quitting: `Workspace::flush`) lands the one on its
 //! way first, then makes its own on the window's thread, so nothing is ever written out of order. Not
 //! Markdown, or also open through a nested top-level folder, or on the web (no threads): the save is made
@@ -169,6 +174,15 @@ impl Workspace {
                 self.dirty_since = (self.unsaved && here).then(Instant::now);
                 cx.notify();
                 here && !clean
+            }
+            // Another window saved a newer text of the file before this one wrote (`Superseded`): nothing was
+            // written and nothing is taken over. What this window holds is not known to be on disk, so it is
+            // saved again (a no-op when the sibling's text is the same) and only then clean.
+            Err(e) if e.downcast_ref::<crate::store::Superseded>().is_some() => {
+                let here = self.current.as_deref() == Some(job.id.as_str());
+                self.dirty_since = (self.unsaved && here).then(Instant::now);
+                cx.notify();
+                here && self.unsaved
             }
             Err(e) => {
                 self.status = SaveStatus::Failed(crate::localized_format!(

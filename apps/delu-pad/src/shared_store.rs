@@ -1003,6 +1003,18 @@ impl SharedStore {
         s.is_markdown(id)
             .then(|| (key, s.writes(), s.save_writer(id)))
     }
+    /// Whether a background save of `id` is on its way (from any window): the disk may hold text the library
+    /// has not taken over yet, so it is not read for outside edits meanwhile.
+    pub fn saving(&self, id: &str) -> bool {
+        let Some(key) = self.top_of(id) else {
+            return false;
+        };
+        self.0
+            .borrow_mut()
+            .tops
+            .store(&key)
+            .is_some_and(|s| s.saving(id))
+    }
     /// What `save_writer`'s copy left of saving `id`, taken over by its library.
     pub fn adopt_saved(&self, key: &str, n: u64, id: &str, writer: Store) {
         if let Some(s) = self.0.borrow_mut().tops.store(key) {
