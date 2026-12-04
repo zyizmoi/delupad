@@ -314,7 +314,8 @@ impl Provider {
             Provider::OpenAi | Provider::ChatGpt => &["gpt-6.1-terra"],
             Provider::Google => &["gemini-3.8-flash"],
             Provider::OpenRouter => &["anthropic/claude-haiku-5.5", "openai/gpt-6.1-terra"],
-            Provider::OpenCodeGo => &[],
+            // Both answer the light tier; the heavy and decision tiers are fixed (`delu_ai::tiers`).
+            Provider::OpenCodeGo => &[delu_ai::GO_LIGHT_MODEL, delu_ai::GO_HY4_MODEL],
             Provider::VercelGateway => &["anthropic/claude-haiku-5.5", "openai/gpt-6.1-terra"],
             Provider::Ollama => &["llama3.1:8b", "qwen2.5:7b", "mistral:7b"],
             Provider::LmStudio => &[],
@@ -331,6 +332,35 @@ impl Provider {
             // shows in the model field and is the light tier's.
             #[cfg(feature = "dev-proxy")]
             Provider::ProxyOpenCodeGo => &[delu_ai::GO_LIGHT_MODEL],
+        }
+    }
+
+    /// A model's name for people (the menu and the field); other ids show as they are.
+    #[must_use]
+    pub fn model_label(id: &str) -> &str {
+        match id {
+            delu_ai::GO_HEAVY_MODEL => "DeepSeek V4.1 Flash",
+            delu_ai::GO_HY4_MODEL => "Hy4 Flash",
+            delu_ai::GO_DECISION_MODEL => "Jev 1.14",
+            _ => id,
+        }
+    }
+
+    /// OpenCode Go, direct or through the dev proxy: the providers with a tier map.
+    fn is_go(self) -> bool {
+        self.models().contains(&delu_ai::GO_LIGHT_MODEL)
+    }
+
+    /// A short line under a model in the menu: which jobs it answers.
+    #[must_use]
+    pub fn model_note(self, id: &str) -> Option<&'static str> {
+        if !self.is_go() {
+            return None;
+        }
+        match id {
+            delu_ai::GO_LIGHT_MODEL => Some("Default. Light reads at low effort, Check me at max"),
+            delu_ai::GO_HY4_MODEL => Some("Light reads at high effort. Check me stays on DeepSeek"),
+            _ => None,
         }
     }
 
@@ -763,6 +793,8 @@ pub(crate) struct ReaderUi {
     /// Why the last sign-in failed.
     signin_error: Option<String>,
     model_open: bool,
+    /// Where the model field was drawn last, for the menu under it.
+    model_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     _sub: Subscription,
 }
 
@@ -779,12 +811,6 @@ impl Global for PagesOpen {}
 /// header is as tall as the title bar, `design::chrome`).
 pub(crate) fn nav_top_h(touch: bool, safe_top: f32, host: crate::design::chrome::Host) -> f32 {
     (if touch { safe_top + 14. } else { 44. }).max(host.top_clear())
-}
-
-/// Esc on the open model list shuts it: whether one was open.
-pub(crate) fn close_model_menu(cx: &mut gpui::App) -> bool {
-    let ui = cx.global_mut::<ReaderUi>();
-    std::mem::take(&mut ui.model_open)
 }
 
 /// Touch density (design/mockup-mobile.html `.dev`): bigger controls on phones and tablets.
@@ -881,6 +907,7 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         waiting: false,
         signin_error: None,
         model_open: false,
+        model_bounds: Default::default(),
         _sub: sub,
     });
 }
@@ -1925,71 +1952,72 @@ impl Workspace {
     }
 
     fn model_field(&self, prefs: &ReaderPrefs, open: bool, cx: &mut Context<Self>) -> AnyElement {
-        let list = prefs.provider.models();
+        use crate::design::{MenuItem, MenuLabel, MenuSeparator, Popover};
+        let provider = prefs.provider;
+        let list = provider.models();
         let current = prefs.model();
-        let anchor = std::rc::Rc::new(std::cell::Cell::new(None::<Bounds<Pixels>>));
-        let seen = anchor.clone();
+        let bounds = cx.global::<ReaderUi>().model_bounds.clone();
+        let record = bounds.clone();
         let face = input_face("reader-model")
-            .cursor_pointer()
+            .relative()
+            .when(!list.is_empty(), |d| d.cursor_pointer())
             .child(div().flex_1().min_w_0().child(if current.is_empty() {
                 "No models yet".to_owned()
             } else {
-                current.to_owned()
+                Provider::model_label(current).to_owned()
             }))
             .child(glyph("chevron-down", 16., ink(Token::Ink3)))
             .child(
-                canvas(move |b, _, _| anchor.set(Some(b)), |_, _, _, _| {})
+                canvas(move |b, _, _| record.set(Some(b)), |_, _, _, _| {})
                     .absolute()
                     .inset_0(),
             )
-            .relative()
-            // From render time: the list's outside press has already shut it when the click arrives.
-            .on_click(cx.listener(move |_, _, _, cx| {
-                cx.global_mut::<ReaderUi>().model_open = !open;
+            .on_click(cx.listener(|_, _, _, cx| {
+                let ui = cx.global_mut::<ReaderUi>();
+                ui.model_open = !ui.model_open;
                 cx.notify();
             }));
-        let menu = (open && !list.is_empty()).then(|| {
+        let menu = bounds.get().filter(|_| open && !list.is_empty()).map(|at| {
+            let close = |_: &mut Self, cx: &mut Context<Self>| {
+                cx.global_mut::<ReaderUi>().model_open = false;
+                cx.notify();
+            };
+            let face_at = bounds.clone();
+            let mut menu = Popover::new("reader-model-menu")
+                .menu()
+                .w(px(at.size.width.into()))
+                // The field toggles the menu itself.
+                .on_mouse_down_out(cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
+                    if face_at.get().is_none_or(|b| !b.contains(&ev.position)) {
+                        close(w, cx);
+                    }
+                }))
+                .keyboard(crate::docmenu::on_ws(cx, close));
+            for &m in list {
+                let mut item = MenuItem::new(SharedString::from(format!("reader-model-{m}")))
+                    .label(Provider::model_label(m).to_owned())
+                    .checked(m == current)
+                    .on_click(cx.listener(move |w, _, _, cx| {
+                        cx.global_mut::<ReaderUi>().model_open = false;
+                        w.set_pref(|p| p.reader.model = m.to_owned(), cx);
+                    }));
+                if let Some(n) = provider.model_note(m) {
+                    item = item.description(n);
+                }
+                menu = menu.child(item);
+            }
+            if provider.is_go() {
+                menu = menu
+                    .child(MenuSeparator::new())
+                    .child(MenuLabel::new("Jev 1.14 decides when Delu speaks"));
+            }
+            let (pos, corner) = crate::design::hang(at, crate::design::Align::Start, None);
             deferred(
-                anchored().snap_to_window_with_margin(px(8.)).child(
-                    div()
-                        .id("reader-model-list")
-                        .occlude()
-                        // A press elsewhere closes it; one on the face is that click's to toggle.
-                        .on_mouse_down_out(cx.listener(move |_, ev: &MouseDownEvent, _, cx| {
-                            if seen.get().is_none_or(|b| !b.contains(&ev.position)) {
-                                cx.global_mut::<ReaderUi>().model_open = false;
-                                cx.notify();
-                            }
-                        }))
-                        .mt(px(2.))
-                        .w(px(380.))
-                        .max_w(px((delu_mobile::env(cx).size.0 - 16.).max(200.)))
-                        .p(px(4.))
-                        .bg(ink(Token::Raised))
-                        .border_1()
-                        .border_color(ink(Token::Rule2))
-                        .rounded(px(6.))
-                        .shadow(crate::design::shadow::popover())
-                        .font_family(theme::MONO_FONT)
-                        .text_size(px(12.5))
-                        .children(list.iter().map(|&m| {
-                            div()
-                                .id(SharedString::from(format!("reader-model-{m}")))
-                                .h(px(30.))
-                                .px(px(8.))
-                                .flex()
-                                .items_center()
-                                .rounded(px(4.))
-                                .cursor_pointer()
-                                .when(m == current, |d| d.bg(ink(Token::Paper3)))
-                                .hover(|s| s.bg(ink(Token::Paper3)))
-                                .child(m)
-                                .on_click(cx.listener(move |w, _, _, cx| {
-                                    cx.global_mut::<ReaderUi>().model_open = false;
-                                    w.set_pref(|p| p.reader.model = m.to_owned(), cx);
-                                }))
-                        })),
-                ),
+                anchored()
+                    .anchor(corner)
+                    .position(pos)
+                    .snap_to_window_with_margin(px(crate::design::menu::EDGE))
+                    .child(menu.fit(crate::design::room(pos, corner))),
             )
             .with_priority(2)
         });
@@ -2548,11 +2576,31 @@ mod tests {
     }
 
     #[test]
+    fn opencode_go_lists_readable_models_and_a_pick_persists() {
+        let p = Provider::OpenCodeGo;
+        assert_eq!(p.models(), &["deepseek-v4.1-flash", "hy4-flash"]);
+        assert_eq!(Provider::model_label("hy4-flash"), "Hy4 Flash");
+        assert_eq!(
+            Provider::model_label("claude-haiku-5-5"),
+            "claude-haiku-5-5"
+        );
+        assert!(p.models().iter().all(|m| p.model_note(m).is_some()));
+        let mut r = ReaderPrefs::default();
+        r.pick_provider(p);
+        assert_eq!(r.model(), "deepseek-v4.1-flash");
+        r.model = "hy4-flash".into();
+        let back: ReaderPrefs = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+        assert_eq!(back.model(), "hy4-flash");
+        r.model = "gone".into();
+        assert_eq!(r.model(), "deepseek-v4.1-flash");
+    }
+
+    #[test]
     fn every_key_provider_lists_models() {
         for p in Provider::ALL {
             assert_eq!(
                 p.models().is_empty(),
-                matches!(p, Provider::LmStudio | Provider::OpenCodeGo),
+                matches!(p, Provider::LmStudio),
                 "{p:?}"
             );
         }

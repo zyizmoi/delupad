@@ -3,7 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::client::{CompletionRequest, CompletionResponse, LlmClient, LlmError, LlmFuture, Usage};
+use crate::client::{
+    CompletionRequest, CompletionResponse, LlmClient, LlmError, LlmFuture, StreamEvent, StreamSink,
+    Usage,
+};
 use crate::ids::{BlockId, NoteId};
 use crate::prompt::parse_tagged;
 use crate::schema::{
@@ -97,6 +100,65 @@ impl LlmClient for MockLlm {
             CompletionResponse { text, usage }
         });
         Box::pin(futures::future::ready(out))
+    }
+
+    /// Streams the same reply in pieces: a stretch of "reasoning", then the text in chunks of
+    /// about 160 characters, all at once (a test or the web check spaces them out itself).
+    fn complete_stream<'a>(
+        &'a self,
+        req: CompletionRequest,
+        sink: &'a mut StreamSink<'a>,
+    ) -> LlmFuture<'a, Result<CompletionResponse, LlmError>> {
+        // The mock's reply is ready at once.
+        let done = futures::FutureExt::now_or_never(self.complete(req))
+            .unwrap_or_else(|| Err(LlmError::InvalidResponse("the mock was not ready".into())));
+        if let Ok(r) = &done {
+            sink(StreamEvent::Reasoning { chars: 600 });
+            let mut rest = r.text.as_str();
+            while !rest.is_empty() {
+                let mut cut = rest.len().min(160);
+                while !rest.is_char_boundary(cut) {
+                    cut += 1;
+                }
+                let (head, tail) = rest.split_at(cut);
+                sink(StreamEvent::Text(head.to_owned()));
+                rest = tail;
+            }
+        }
+        Box::pin(futures::future::ready(done))
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use futures::executor::block_on;
+
+    use super::*;
+
+    #[test]
+    fn the_mock_streams_the_same_text_it_returns() {
+        let m = MockLlm::with_responses([r#"{"annotations":[],"nothing_to_flag":true}"#]);
+        let req = CompletionRequest::new(
+            crate::client::ModelRef {
+                provider: crate::client::ProviderKind::Ollama,
+                model: "mock".into(),
+            },
+            "s",
+            vec![],
+        );
+        let mut seen = Vec::new();
+        let mut sink = |e: StreamEvent| seen.push(e);
+        let r = block_on(m.complete_stream(req, &mut sink)).unwrap();
+        let text: String = seen
+            .iter()
+            .filter_map(|e| match e {
+                StreamEvent::Text(t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(text, r.text);
+        assert!(matches!(seen.first(), Some(StreamEvent::Reasoning { .. })));
+        assert_eq!(m.calls(), 1);
     }
 }
 

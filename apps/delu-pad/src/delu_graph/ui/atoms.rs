@@ -52,6 +52,26 @@ pub(crate) fn kbd_s(s: impl Into<SharedString>, color: Hsla) -> Div {
 
 /// A button (.btn): 28 high, hairline, raised.
 pub(crate) fn btn(id: impl Into<ElementId>, label: &str) -> Stateful<Div> {
+    btn_with(
+        id,
+        label,
+        Token::Raised,
+        Token::Rule2,
+        Token::Ink,
+        Token::Paper3,
+    )
+}
+
+/// Shared button body. GPUI debug-asserts that `.hover()` is set once per
+/// element, so the hover fill is chosen here and callers must not add another.
+fn btn_with(
+    id: impl Into<ElementId>,
+    label: &str,
+    bg: Token,
+    border: Token,
+    fg: Token,
+    hover: Token,
+) -> Stateful<Div> {
     div()
         .id(id)
         .h(px(28.))
@@ -61,24 +81,20 @@ pub(crate) fn btn(id: impl Into<ElementId>, label: &str) -> Stateful<Div> {
         .gap(px(6.))
         .rounded(px(6.))
         .border_1()
-        .border_color(c(Token::Rule2))
-        .bg(c(Token::Raised))
-        .text_color(c(Token::Ink))
+        .border_color(c(border))
+        .bg(c(bg))
+        .text_color(c(fg))
         .font_weight(FontWeight(600.))
         .text_size(px(12.5))
         .whitespace_nowrap()
         .cursor_pointer()
-        .hover(|s| s.bg(c(Token::Paper3)))
+        .hover(move |s| s.bg(c(hover)))
         .child(label.to_owned())
 }
 
 /// The primary button: ink fill.
 pub(crate) fn btn_primary(id: impl Into<ElementId>, label: &str) -> Stateful<Div> {
-    btn(id, label)
-        .bg(c(Token::Ink))
-        .border_color(c(Token::Ink))
-        .text_color(c(Token::Paper))
-        .hover(|s| s.bg(c(Token::Ink2)))
+    btn_with(id, label, Token::Ink, Token::Ink, Token::Paper, Token::Ink2)
 }
 
 /// A 28 px icon button.

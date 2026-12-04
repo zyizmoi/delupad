@@ -288,6 +288,28 @@ impl LlmClient for Configured {
             .await?
         })
     }
+
+    fn complete_stream<'a>(
+        &'a self,
+        req: CompletionRequest,
+        sink: &'a mut delu_ai::StreamSink<'a>,
+    ) -> LlmFuture<'a, Result<CompletionResponse, LlmError>> {
+        Box::pin(async move {
+            if req.model.provider != self.config.provider {
+                return Err(LlmError::Unsupported(format!(
+                    "this client is for {}, not {}",
+                    self.config.provider, req.model.provider
+                )));
+            }
+            let this = Self {
+                config: self.config.clone(),
+                creds: self.creds.clone(),
+                user_agent: self.user_agent.clone(),
+            };
+            let auth = crate::offload(async move { this.auth().await }).await??;
+            RigClient::new(auth).complete_stream(req, sink).await
+        })
+    }
 }
 
 #[cfg(test)]

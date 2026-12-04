@@ -140,6 +140,10 @@ pub struct GateStats {
     pub failed_open: usize,
     /// Contradiction paragraphs whose run asked for `contradiction`.
     pub contradiction_requested: usize,
+    /// Paragraphs the gate stopped that a strongly related earlier note sent on for
+    /// `contradiction` (local retrieval before the gate).
+    #[serde(default)]
+    pub related_rescued: usize,
     /// Decision calls made.
     pub calls: usize,
     /// List price of the decision calls, in US dollars.
@@ -610,8 +614,8 @@ fn write_app(f: &mut fmt::Formatter<'_>, app: &AppSection) -> fmt::Result {
         }
         write!(
             f,
-            "\n  contradiction cases asking for contradiction: {}; failed open: {}; {} calls, ${:.5} list price",
-            g.contradiction_requested, g.failed_open, g.calls, g.list_cost_usd
+            "\n  contradiction cases asking for contradiction: {}; sent on by a related earlier note: {}; failed open: {}; {} calls, ${:.5} list price",
+            g.contradiction_requested, g.related_rescued, g.failed_open, g.calls, g.list_cost_usd
         )?;
     }
     for (title, rows) in [
