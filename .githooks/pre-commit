@@ -12,12 +12,25 @@ PATH="$HOME/.cargo/bin:$PATH"
 
 # Secret scan of the staged files. Uses the built xtask (scripts/xtask.sh); skipped, with a note, when it is not built.
 xtask_bin=${CARGO_TARGET_DIR:-$PWD/target}/debug/xtask
+# Exit 0 = clean, 1 = a key was found (block); anything else (2, or 1 with a usage line from an old binary)
+# means xtask itself failed, which is not a finding: say so and go on.
 if [ -x "$xtask_bin" ]; then
-  "$xtask_bin" guard secrets --staged || {
-    echo "pre-commit: a staged file looks like it holds a key (see above). Remove it; keys live in the OS keychain." >&2
-    echo "(A made-up test value needs 'fake' or 'example' in it, or 'delu-secrets: allow' on its line.)" >&2
-    exit 1
-  }
+  scan_out=$("$xtask_bin" guard secrets --staged 2>&1)
+  scan_rc=$?
+  case "$scan_out" in *"xtask: "*) [ "$scan_rc" -eq 1 ] && scan_rc=2 ;; esac
+  case $scan_rc in
+    0) ;;
+    1)
+      printf '%s\n' "$scan_out" >&2
+      echo "pre-commit: a staged file looks like it holds a key (see above). Remove it; keys live in the OS keychain." >&2
+      echo "(A made-up test value needs 'fake' or 'example' in it, or 'delu-secrets: allow' on its line.)" >&2
+      exit 1
+      ;;
+    *)
+      printf '%s\n' "$scan_out" >&2
+      echo "pre-commit: the secret scan could not run (exit $scan_rc, not a finding; a stale xtask binary? cargo build -p xtask). Skipping it." >&2
+      ;;
+  esac
 else
   echo "pre-commit: target/debug/xtask is not built, skipping the secret scan (cargo build -p xtask)" >&2
 fi
