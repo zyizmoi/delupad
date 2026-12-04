@@ -142,8 +142,6 @@ pub fn kind_icon(k: &BlockKind) -> &'static str {
         BlockKind::Raw { .. } => "file-text",
         BlockKind::SubPageList => "list-tree",
         BlockKind::Countdown(_) => "timer",
-        BlockKind::Board(_) => "board",
-        BlockKind::DataTable(_) => "doc-table",
         BlockKind::File(_) => "paperclip",
     }
 }
@@ -159,10 +157,9 @@ pub fn kind_color(k: &BlockKind) -> Hsla {
         BlockKind::Code { .. } => menus::GREEN,
         BlockKind::Divider | BlockKind::Callout { .. } => menus::ORANGE,
         BlockKind::Image { .. } => menus::YELLOW,
-        BlockKind::Table(_) | BlockKind::DataTable(_) => menus::TEAL,
+        BlockKind::Table(_) => menus::TEAL,
         BlockKind::Raw { .. } => menus::NEUTRAL,
         BlockKind::Countdown(_) => menus::ORANGE,
-        BlockKind::Board(_) => menus::GREEN,
         BlockKind::File(_) => menus::WATHET,
         _ => menus::BLUE,
     })
@@ -474,8 +471,6 @@ impl Editor {
                 Some(Menu::Emoji { target, selected }) => {
                     self.emoji_picker(target, selected, window, cx)
                 }
-                Some(Menu::CoverEdit) => self.cover_menu(cx),
-                Some(Menu::CoverPick { upload }) => self.cover_panel(upload, window, cx),
                 Some(Menu::Button { block, offset }) => {
                     self.button_panel(block, offset, window, cx)
                 }

@@ -2,16 +2,18 @@
 //!
 //! | Command | What it does |
 //! | --- | --- |
-//! | `guard <name>` | a repo gate: `brand`, `network`, `no-dev-keys [--web] [files]`, `no-hotpatch`, `version`, `size` |
+//! | `guard <name>` | a repo gate: `brand`, `network`, `no-dev-keys [--web] [files]`, `no-hotpatch`, `version`, `size`, `screenshots` |
 //! | `fmt [--check]` | rustfmt over the tracked .rs files outside vendor/ (works in nested worktrees, unlike cargo fmt --all) |
 //! | `core-wasm <build\|clippy>` | the core crates for wasm32-unknown-unknown |
 //! | `vendor <sync\|check\|save\|refresh>` | the vendored GPUI tree (vendor/PATCHES.md) |
+//! | `links` | every relative link in a tracked Markdown file resolves |
 //!
 //! Dagu (cicd/*.yaml) calls these directly; the justfile is only a menu over them.
 
 mod core_wasm;
 mod fmt;
 mod guard;
+mod links;
 mod util;
 mod vendor;
 
@@ -32,8 +34,9 @@ fn run(args: &[String]) -> Result<()> {
         Some("fmt") => fmt::run_fmt(rest),
         Some("core-wasm") => core_wasm::run(rest),
         Some("vendor") => vendor::run(rest),
+        Some("links") => links::run(),
         _ => bail!(
-            "usage: cargo xtask <guard <brand|network|no-dev-keys|no-hotpatch|version|size> | fmt [--check] | core-wasm <build|clippy> | vendor <sync|check|save|refresh>>"
+            "usage: cargo xtask <guard <brand|network|no-dev-keys|no-hotpatch|version|size> | fmt [--check] | core-wasm <build|clippy> | vendor <sync|check|save|refresh> | links>"
         ),
     }
 }

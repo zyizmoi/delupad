@@ -1,6 +1,6 @@
 # Delu Pad app: working rules
 
-The root [AGENTS.md](../../AGENTS.md) is authoritative (product rules, mocked AI, visual checks, user data, commits); read it and [CONSTITUTION.md](../../CONSTITUTION.md) first. This file only adds what is specific to the GPUI app in `apps/delu-pad/`, which began as a fork of Quiet.md (docs/architecture/DELU.md, UPSTREAM.md); we own it now and depart from upstream conventions freely.
+The root [AGENTS.md](../../AGENTS.md) is authoritative (product rules, mocked AI, visual checks, user data, commits); read it and [CONSTITUTION.md](../../CONSTITUTION.md) first. This file only adds what is specific to the GPUI app in `apps/delu-pad/`, which began as a fork of Quiet.md (docs/architecture/fork-history.md); we own it now and depart from upstream conventions freely.
 
 ## Code
 - The document engine is `crates/delu-doc` (`delu_doc`), independent of GPUI: model, format, editing engine, library, import and Markdown export. Its modules reference only each other. UI code belongs here. See docs/architecture/ARCHITECTURE.md.
@@ -15,6 +15,6 @@ The root [AGENTS.md](../../AGENTS.md) is authoritative (product rules, mocked AI
 - Increment `store::FORMAT` if older versions would misread a library layout change. Add `#[serde(default)]` to every new Meta field.
 
 ## Checks
-- Scoped: `cargo check -p delu-pad`, `cargo clippy -p delu-pad --all-targets -- -D warnings`, `cargo test -p delu-pad <filter>`. More fuzz seeds: `FDL_FUZZ_SEEDS=2000 cargo test --release random_edits`. `scripts/check.sh` is the owner's full pass.
+- Scoped: `cargo check -p delu-pad`, `cargo clippy -p delu-pad --all-targets -- -D warnings`, `cargo test -p delu-pad <filter>`. More fuzz seeds: `FDL_FUZZ_SEEDS=2000 cargo test --release random_edits`. The full pass is `scripts/ci-local.sh` (cicd/).
 - Features are all off by default: `dev-keys` (`just dev`, `scripts/mac-dev.sh` turn it on), `devtools`, `dev-proxy`, `dev-seed`, `hotpatch`. `cargo xtask guard no-hotpatch` keeps them out of release graphs.
 - The shell is zsh. Quote glob arguments such as `'--include=*.rs'`. `grep` resolves to ugrep. On macOS use `sed -i ''`.

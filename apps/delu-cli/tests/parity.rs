@@ -151,10 +151,10 @@ fn folders_take_what_documents_take() {
     let v = json(&lib, &["duplicate", "Projects/"]);
     assert_eq!(
         (v["kind"].as_str(), v["duplicate"].as_str()),
-        (Some("folder"), Some("Projects 副本"))
+        (Some("folder"), Some("Projects copy"))
     );
     assert!(
-        lib.join("Projects 副本/Plan.xml").is_file(),
+        lib.join("Projects copy/Plan.xml").is_file(),
         "the copy holds what the folder holds"
     );
     ok(&lib, &["pin", "Projects/"]);
@@ -168,7 +168,7 @@ fn folders_take_what_documents_take() {
         true
     );
     // Several in one go: one commit, a line each.
-    let out = ok(&lib, &["rm", "Projects/Old/", "Projects 副本/"]);
+    let out = ok(&lib, &["rm", "Projects/Old/", "Projects copy/"]);
     assert_eq!(
         out.lines()
             .filter(|l| l.starts_with("moved to trash"))
@@ -177,8 +177,8 @@ fn folders_take_what_documents_take() {
         "{out}"
     );
     assert_eq!(json(&lib, &["trash"])["items"].as_array().unwrap().len(), 2);
-    ok(&lib, &["untrash", "Old", "Projects 副本"]);
-    assert!(lib.join("Projects/Old").is_dir() && lib.join("Projects 副本").is_dir());
+    ok(&lib, &["untrash", "Old", "Projects copy"]);
+    assert!(lib.join("Projects/Old").is_dir() && lib.join("Projects copy").is_dir());
     // A top-level folder is `delu folders`' to change.
     assert_eq!(fails(&lib, &["rm", "/"]).0, "bad_args");
     let _ = std::fs::remove_dir_all(&lib);
@@ -260,7 +260,7 @@ fn child_pages() {
         "bad_place"
     );
     assert_eq!(
-        fails(&lib, &["new", "X", "--child-of", "Plan", "--kind", "board"]).0,
+        fails(&lib, &["new", "X", "--child-of", "Plan", "--kind", "nope"]).0,
         "bad_args"
     );
     let _ = std::fs::remove_dir_all(&lib);
@@ -368,7 +368,7 @@ fn versions_are_saved_named_deleted_and_copied() {
     let _ = std::fs::remove_dir_all(&lib);
 }
 
-/// 文档信息, a document's own settings (图标, 封面, 页宽, 阅读模式 …) and 转换为 Markdown.
+/// 文档信息, a document's own settings (图标, 页宽, 阅读模式 …) and 转换为 Markdown.
 #[test]
 fn info_props_and_convert() {
     let lib = library(&[("Plan", "你好 world 2025")]);
@@ -379,15 +379,6 @@ fn info_props_and_convert() {
         "{i}"
     );
     assert!(i["disk"].as_str().unwrap().ends_with("Plan.xml"));
-    let pic = lib.with_extension("png");
-    std::fs::write(
-        &pic,
-        [
-            0x89, b'P', b'N', b'G', 13, 10, 26, 10, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0, 0,
-            1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89,
-        ],
-    )
-    .unwrap();
     ok(
         &lib,
         &[
@@ -395,8 +386,6 @@ fn info_props_and_convert() {
             "Plan",
             "--icon",
             "📝",
-            "--cover",
-            pic.to_str().unwrap(),
             "--width",
             "wide",
             "--reading",
@@ -416,12 +405,8 @@ fn info_props_and_convert() {
         (Some("📝"), Some("wide"), Some(true), Some(false)),
         "{p}"
     );
-    assert!(p["cover"]["src"].as_str().unwrap().contains(".assets/"));
     let xml = std::fs::read_to_string(lib.join("Plan.xml")).unwrap();
-    assert!(
-        xml.contains("icon=\"📝\"") && xml.contains("cover=\".assets/"),
-        "{xml}"
-    );
+    assert!(xml.contains("icon=\"📝\""), "{xml}");
     assert_eq!(
         fails(&lib, &["props", "Plan", "--icon", "word"]).0,
         "bad_args"
@@ -452,9 +437,9 @@ fn format_json_is_json() {
     let _ = std::fs::remove_dir_all(&lib);
 }
 
-/// 下载为 → Markdown (仅文本 / 所有内容), a 画板 as SVG; never over a file without --force.
+/// Download as › Markdown (text only / everything); never over a file without --force.
 #[test]
-fn export_markdown_and_svg() {
+fn export_markdown() {
     let lib = library(&[("Plan", "Ship it.")]);
     let pic = lib.with_extension("png");
     std::fs::write(
@@ -500,20 +485,6 @@ fn export_markdown_and_svg() {
             .contains("Plan.assets/"),
         "仅文本 leaves the pictures out"
     );
-    ok(&lib, &["new", "Sketch", "--kind", "board"]);
-    ok(
-        &lib,
-        &[
-            "board",
-            "add",
-            "Sketch",
-            "--elements",
-            r#"[{"type":"rectangle","x":0,"y":0,"width":40,"height":30}]"#,
-        ],
-    );
-    let svg = out.join("s.svg");
-    ok(&lib, &["export", "Sketch", "--to", svg.to_str().unwrap()]);
-    assert!(std::fs::read_to_string(&svg).unwrap().contains("<svg"));
     assert_eq!(
         fails(
             &lib,
@@ -531,9 +502,9 @@ fn export_markdown_and_svg() {
     let _ = std::fs::remove_dir_all(&out);
 }
 
-/// 导入: a folder of notes keeps its folders and its files' times; 思源笔记 reports what changed form.
+/// 导入: a folder of notes keeps its folders and its files' times.
 #[test]
-fn imports_folders_and_siyuan() {
+fn imports_folders() {
     let lib = library(&[]);
     let src = temp("vault");
     std::fs::create_dir_all(src.join("sub/.obsidian")).unwrap();
@@ -564,22 +535,6 @@ fn imports_folders_and_siyuan() {
             .as_str()
             .unwrap()
             .starts_with("2020-01-02")
-    );
-    let siyuan = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../crates/delu-doc/tests/fixtures/siyuan/data");
-    let v = json(&lib, &["import", siyuan.to_str().unwrap()]);
-    let r = &v["changes"][0]["siyuan"];
-    assert_eq!(
-        (
-            v["import"].as_str(),
-            r["notebooks"].as_u64(),
-            r["documents"].as_u64()
-        ),
-        (Some("siyuan"), Some(2), Some(4)),
-        "{v}"
-    );
-    assert!(
-        r["databases"].as_array().unwrap().len() == 1 && r["failed"].as_array().unwrap().is_empty()
     );
     let _ = std::fs::remove_dir_all(&lib);
     let _ = std::fs::remove_dir_all(&src);
@@ -641,125 +596,6 @@ fn replace_text_spacing_and_block_looks() {
     assert_eq!(
         fails(&lib, &["set", "Notes", "1", "--color", "red"]).0,
         "bad_kind"
-    );
-    let _ = std::fs::remove_dir_all(&lib);
-}
-
-/// A 数据表's 创建副本 on rows, rows dragged into place, 复制字段.
-#[test]
-fn table_rows_copied_moved_and_fields_copied() {
-    let lib = library(&[]);
-    let csv = lib.with_extension("csv");
-    std::fs::write(&csv, "Name,N\na,1\nb,2\nc,3\n").unwrap();
-    let name = csv.file_stem().unwrap().to_str().unwrap().to_string();
-    ok(&lib, &["import", csv.to_str().unwrap()]);
-    let rows = |lib: &Path| -> Vec<(String, String)> {
-        json(lib, &["table", &name])["rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|r| {
-                (
-                    r["_id"].as_str().unwrap().to_string(),
-                    r["Name"].as_str().unwrap().to_string(),
-                )
-            })
-            .collect()
-    };
-    let r = rows(&lib);
-    let v = json(&lib, &["table", "duplicate", &name, &r[0].0]);
-    assert_eq!(v["changes"].as_array().map(Vec::len), Some(1), "{v}");
-    assert_eq!(
-        rows(&lib).iter().map(|x| x.1.as_str()).collect::<Vec<_>>(),
-        ["a", "a", "b", "c"],
-        "the copy right below its row"
-    );
-    ok(&lib, &["table", "move", &name, &r[2].0, "--to", "start"]);
-    ok(
-        &lib,
-        &["table", "move", &name, &r[1].0, "--before", &r[2].0],
-    );
-    assert_eq!(
-        rows(&lib).iter().map(|x| x.1.as_str()).collect::<Vec<_>>(),
-        ["b", "c", "a", "a"]
-    );
-    ok(&lib, &["table", "field", "duplicate", &name, "N"]);
-    let t = json(&lib, &["table", &name]);
-    assert_eq!(t["rows"][0]["N 副本"], t["rows"][0]["N"], "{t}");
-    let _ = std::fs::remove_dir_all(&lib);
-}
-
-/// The 画板 selection menu: 对齐, 分布, 组合, 复制, 锁定 and an element's place and colors.
-#[test]
-fn board_elements_arranged() {
-    let lib = library(&[]);
-    ok(&lib, &["new", "Sketch", "--kind", "board"]);
-    ok(
-        &lib,
-        &[
-            "board",
-            "add",
-            "Sketch",
-            "--elements",
-            r#"[{"type":"rectangle","id":"a","x":0,"y":0,"width":100,"height":50},{"type":"ellipse","id":"b","x":200,"y":40,"width":80,"height":80},{"type":"diamond","id":"c","x":400,"y":90,"width":60,"height":60}]"#,
-        ],
-    );
-    let el = |lib: &Path, id: &str| {
-        json(lib, &["board", "Sketch"])["elements"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|e| e["id"] == id)
-            .cloned()
-            .unwrap()
-    };
-    ok(&lib, &["board", "align", "Sketch", "top", "a", "b", "c"]);
-    assert_eq!(
-        (el(&lib, "b")["y"].as_i64(), el(&lib, "c")["y"].as_i64()),
-        (Some(0), Some(0))
-    );
-    assert_eq!(
-        fails(&lib, &["board", "distribute", "Sketch", "x", "a", "b"]).0,
-        "bad_args"
-    );
-    ok(&lib, &["board", "group", "Sketch", "a", "b"]);
-    let v = json(&lib, &["board", "duplicate", "Sketch", "c"]);
-    assert_eq!(v["changes"].as_array().map(Vec::len), Some(1));
-    assert_eq!(
-        json(&lib, &["board", "Sketch"])["elements"]
-            .as_array()
-            .unwrap()
-            .len(),
-        4
-    );
-    ok(
-        &lib,
-        &[
-            "board", "set", "Sketch", "a", "--x", "10", "--y", "500", "--fill", "#ffc9c9",
-        ],
-    );
-    let a = el(&lib, "a");
-    assert_eq!(
-        (a["x"].as_i64(), a["y"].as_i64(), a["fill"].as_str()),
-        (Some(10), Some(500), Some("#ffc9c9")),
-        "{a}"
-    );
-    assert!(
-        el(&lib, "b").get("fill").is_none(),
-        "only the element named, not the rest of its group"
-    );
-    ok(&lib, &["board", "lock", "Sketch", "b"]);
-    let scene = json(&lib, &["board", "Sketch", "--full"]);
-    assert!(
-        scene["scene"]["elements"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|e| e["id"] == "b" && e["locked"] == true)
-    );
-    assert_eq!(
-        fails(&lib, &["board", "front", "Sketch", "nope"]).0,
-        "not_found"
     );
     let _ = std::fs::remove_dir_all(&lib);
 }

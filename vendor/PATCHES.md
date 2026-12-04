@@ -92,7 +92,7 @@ Snapshot: Zed `e2f00a41ac67` (2026-11-15). Legacy numbers refer to the GPUI 0.2.
 | 0026 linux-appearance-reborrow | 18 | `gpui_linux/wayland/client.rs`, `x11/client.rs` | Copy window handles and release the client borrow before appearance callbacks reenter the platform to update menus, avoiding a borrow panic. |
 | 0027 wgpu-30-crates-io | New | `gpui_wgpu/wgpu_context.rs`, `wgpu_renderer.rs` | Replace Zed's Git wgpu with crates.io 30.0.2 via `[git-to-crates-io]` in upstream.toml. Its DeviceDescriptor lacks default_queue and its has_srgb_suffix is named is_srgb. Linux only. |
 | 0028 keybinding-load-unmapped | New | `gpui/keymap/binding.rs` | `KeyBinding::load_unmapped` parses keys for the specified OS without an App or keyboard layout mapping, like 0.2 load plus DummyKeyboardMapper. Upstream load requires &App and rewrites keys on Windows. Preserve Windows/Linux bindings and custom shortcuts. |
-| 0029 web-system-font | New | `gpui_web/platform.rs` | `WebPlatform::new_with_system_font` selects the .SystemUIFont family (hardcoded upstream to IBM Plex Sans). The web app loads Inter in src/web.rs. |
+| 0029 web-system-font | New | `gpui_web/platform.rs` | `WebPlatform::new_with_system_font` selects the .SystemUIFont family (hardcoded upstream to IBM Plex Sans). The web app draws with the embedded Delu fonts. |
 | 0030 web-diagonal-cursors | New | `gpui_web/platform.rs` | Correct swapped diagonal resize cursors: ResizeUpLeftDownRight maps to CSS nwse-resize. Image corner cursors previously pointed the wrong way on web. |
 | 0031 board-paths | 34, 35 | `gpui/path_builder.rs`, `window.rs` | Add `Path::transformed` (exact uniform scale and translation for monotonic quadratics), empty, is_empty, from_polygons and PathBuilder::build_polygons (flatten contours to tolerance, retaining each contour). Expose Window::with_element_opacity. Boards reuse per-element paths while panning/zooming. Frame clips and arrow label cutouts use flattened contours in src/board/render_geom.rs since upstream paths retain neither contour order nor triangles. |
 | 0032 cosmic-bundled-fonts | 43, 38 | `gpui_wgpu/cosmic_text_system.rs` | Make add_fonts replace existing faces with the same family and style (bundled CBDT Noto Color Emoji overrides Fedora's COLRv1). Load Xiaolai without an m glyph. Linux and web. |
@@ -161,7 +161,7 @@ cargo build --release --features devtools  # Build the reference binary separate
 FDL_BIN=target/release/delu-pad FDL_REF_BIN=<old-binary> python3 tools/harness/gpui_patches.py
 for f in table_paste table_resize clipboard_images checkbox_toggle scroll_intent pointer_properties; do
   FDL_BIN=target/release/delu-pad python3 tools/harness/$f.py; done
-scripts/check.sh
+cargo test --workspace
 ```
 
 - `gpui_patches.py` runs scenarios for patch behavior on each binary. Each document text row's four edges must match within three device pixels and ink coverage (sum of darkness) within 4%. These tolerances allow subpixel changes while detecting wrapping, alignment, line-height and scroll changes. Absolute checks include slanted italics, 85/300/150 column widths, a draggable scrollbar, visible images, working custom shortcuts, saving text typed before ⌘Q and a deferred popup opened inside another (the board's canvas background picker in its main menu, #327: GPUI 0.2 aborted on nested deferred draws). RSS is sampled every 0.1 s.
@@ -178,7 +178,7 @@ Of 40 checks, 28 passed on macOS (including the macOS portion of 0028), two were
 |---|---|---|---|
 | 0001 glyph-bounds-at-size | Clipped left edge on large headings | title with overhanging Wj, fjord in title/H1/H2 at widths 1280/1000/760 | Passed at all three widths |
 | 0002 katex-fonts | Incorrect fallback for script, blackboard bold and large brackets | katex with mathcal, mathscr, mathbb, mathfrak, left/right brackets and Bigg braces at three widths | Passed |
-| 0003 fallback-font-identity | Wrong Chinese glyphs | cjk at three widths and editor::text::tests::cjk_fallback_glyphs in check.sh | Passed |
+| 0003 fallback-font-identity | Wrong Chinese glyphs | cjk at three widths and editor::text::tests::cjk_fallback_glyphs in cargo test | Passed |
 | 0004 synthetic-italic | Upright Chinese italics | italic compares upper ink shifted right against upright text at three widths | Both slanted and matched layout |
 | 0005 grid-col-widths | Saved widths ignored | table measures rules at 85/300/150 and three widths | Within ±2 pt and matched reference |
 | 0006 paint-rows | Inline math overlaps other lines | rows with fractions and radicals in a long paragraph at three widths | Passed |

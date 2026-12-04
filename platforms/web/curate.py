@@ -3,7 +3,7 @@
 opened: Home and the sidebar list folders newest first, so the named ones get
 modification times an hour apart from a day ago, the rest follow by name. The
 first open (platforms/web/README.md) keeps these times in .delu/library/meta, which the bundle
-carries; shared-mock/guides/shots/shots.sh orders the README's shot the same way.
+carries.
 
 usage: platforms/web/curate.py <library dir> "<top name>" "<top name>" ...
 """
