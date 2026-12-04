@@ -770,7 +770,7 @@ Where mockups, design notes and code disagree. "Wins" is what is true in the pro
 
 ### Resolved
 
-Fixed in code and docs in the design discrepancy pass (commit COMMIT). Measured diffs are in [docs/design-parity.md](docs/design-parity.md).
+Fixed in code and docs in the design discrepancy pass (commit 7ad6aeb4). Measured diffs are in [docs/design-parity.md](docs/design-parity.md).
 
 - 1: DESIGN_SYSTEM.md documents the Delu tokens.
 - 2: library radii are the 4 / 6 / 10 / 14 / 22 scale (`design::radius`).
