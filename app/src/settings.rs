@@ -548,7 +548,7 @@ impl Page {
         match self {
             Page::General => "view-settings",
             Page::Editor => "pen-line",
-            Page::Reader => "delu-glasses",
+            Page::Reader => "glasses",
             Page::Appearance => "palette",
             Page::Shortcuts => "keyboard",
             Page::Library => "folder",
@@ -1811,6 +1811,7 @@ impl Workspace {
         div().w_full().flex().flex_col().gap(px(crate::design::geo().section_gap))
             .child(group("group-folders", Some(tr("文件夹", "Folders")), folders))
             .child(group("group-quick-notes", Some(tr("快速笔记", "Quick notes")), quick))
+            .children(self.sync_groups(cx))
             .child(group("group-library", None, vec![
                 row(tr("回收站", "Trash"), Some(crate::localized_format!("删除的文档保留 {} 天后自动清除。", "Deleted documents are kept for {} days.", self.store.trash_days()).into()),
                     button("open-trash", tr("打开", "Open")).on_click(cx.listener(|w, _, _, cx| w.show_view(View::Trash, cx)))).into_any_element(),

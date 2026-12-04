@@ -148,7 +148,13 @@ fn run(fonts: Vec<Cow<'static, [u8]>>) {
     app.run(move |cx: &mut App| {
         if let Err(e) = cx.text_system().add_fonts(fonts) { log::warn!("fonts: {e}") }
         init_app(cx);
-        start(true, false, fdl_core::top_folders::TopFolders::load, local_files::Incoming::default(), cx);
+        // delu_mobile: `?demo=mobile` shows the phone and tablet components instead of the app
+        let demo = web_sys::window().and_then(|w| w.location().search().ok()).and_then(|q| web_sys::UrlSearchParams::new_with_str(&q).ok()).and_then(|p| p.get("demo"));
+        if demo.as_deref() == Some("mobile") {
+            delu_mobile::demo::open(cx);
+        } else {
+            start(true, false, fdl_core::top_folders::TopFolders::load, local_files::Incoming::default(), cx);
+        }
         cx.spawn(async |cx| loop {
             cx.background_executor().timer(std::time::Duration::from_millis(150)).await;
             if ARRIVED.swap(false, std::sync::atomic::Ordering::Relaxed) { cx.update(|cx| cx.refresh_windows()) }

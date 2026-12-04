@@ -584,7 +584,7 @@ impl Workspace {
                 })
                 .when(!on, |d| d.hover(|s| s.bg(ink(Token::Paper3))))
                 .when(reader, |d| {
-                    d.child(glyph("delu-glasses", 16., ink(Token::Ink3)))
+                    d.child(glyph("glasses", 16., ink(Token::Ink3)))
                 })
                 .child(page.title_en())
                 .on_click(cx.listener(move |w, _, _, cx| w.open_settings(page, cx)))

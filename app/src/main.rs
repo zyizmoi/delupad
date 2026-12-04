@@ -120,7 +120,9 @@ mod delu_theme;
 mod delu_palette;
 mod delu_reader;
 mod delu_shell;
+mod delu_mobile;
 mod delu_settings;
+mod delu_sync;
 mod update;
 mod usage;
 #[cfg(target_family = "wasm")]
@@ -254,6 +256,7 @@ pub(crate) fn init_app(cx: &mut App) {
     font_downloads::init(cx);
     board::fonts::load(cx);
     editor::image::init_pictures(cx);
+    delu_mobile::init(cx);
     input::bind_keys(cx);
     editor::keymap::bind_keys(cx);
     editor::image::bind_keys(cx);

@@ -35,3 +35,4 @@ pub mod table;
 pub use fdl_core::editor::table_ops;
 pub mod text;
 pub mod view;
+pub(crate) mod touch;
