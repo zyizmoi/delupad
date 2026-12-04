@@ -50,12 +50,16 @@ pub enum Provider {
     LocalFake,
     /// Development only, web build: Anthropic through `scripts/dev-proxy`, which adds the key from
     /// the developer's keychain so the page never holds it. Listed only with `?debug`.
+    #[cfg(feature = "dev-proxy")]
     ProxyAnthropic,
     /// Development only, web build: OpenAI through `scripts/dev-proxy`.
+    #[cfg(feature = "dev-proxy")]
     ProxyOpenAi,
     /// Development only, web build: OpenRouter through `scripts/dev-proxy`.
+    #[cfg(feature = "dev-proxy")]
     ProxyOpenRouter,
     /// Development only, web build: the Vercel AI Gateway through `scripts/dev-proxy`.
+    #[cfg(feature = "dev-proxy")]
     ProxyVercelGateway,
 }
 
@@ -96,6 +100,21 @@ pub struct Caps {
 
 impl Provider {
     /// Every provider, in list order.
+    #[cfg(not(feature = "dev-proxy"))]
+    pub const ALL: [Provider; 11] = [
+        Provider::Mock,
+        Provider::Anthropic,
+        Provider::OpenAi,
+        Provider::ChatGpt,
+        Provider::Google,
+        Provider::OpenRouter,
+        Provider::OpenCodeGo,
+        Provider::VercelGateway,
+        Provider::Ollama,
+        Provider::LmStudio,
+        Provider::LocalFake,
+    ];
+    #[cfg(feature = "dev-proxy")]
     pub const ALL: [Provider; 15] = [
         Provider::Mock,
         Provider::Anthropic,
@@ -129,9 +148,13 @@ impl Provider {
             Provider::Ollama => "Ollama",
             Provider::LmStudio => "LM Studio",
             Provider::LocalFake => "Local fake server (dev)",
+            #[cfg(feature = "dev-proxy")]
             Provider::ProxyAnthropic => "Anthropic via dev proxy",
+            #[cfg(feature = "dev-proxy")]
             Provider::ProxyOpenAi => "OpenAI via dev proxy",
+            #[cfg(feature = "dev-proxy")]
             Provider::ProxyOpenRouter => "OpenRouter via dev proxy",
+            #[cfg(feature = "dev-proxy")]
             Provider::ProxyVercelGateway => "Vercel AI Gateway via dev proxy",
         }
     }
@@ -151,9 +174,13 @@ impl Provider {
             Provider::Ollama => "L",
             Provider::LmStudio => "S",
             Provider::LocalFake => "F",
+            #[cfg(feature = "dev-proxy")]
             Provider::ProxyAnthropic => "A",
+            #[cfg(feature = "dev-proxy")]
             Provider::ProxyOpenAi => "O",
+            #[cfg(feature = "dev-proxy")]
             Provider::ProxyOpenRouter => "R",
+            #[cfg(feature = "dev-proxy")]
             Provider::ProxyVercelGateway => "V",
         }
     }
@@ -168,9 +195,13 @@ impl Provider {
     #[must_use]
     pub fn proxy_for(self) -> Option<Provider> {
         match self {
+            #[cfg(feature = "dev-proxy")]
             Provider::ProxyAnthropic => Some(Provider::Anthropic),
+            #[cfg(feature = "dev-proxy")]
             Provider::ProxyOpenAi => Some(Provider::OpenAi),
+            #[cfg(feature = "dev-proxy")]
             Provider::ProxyOpenRouter => Some(Provider::OpenRouter),
+            #[cfg(feature = "dev-proxy")]
             Provider::ProxyVercelGateway => Some(Provider::VercelGateway),
             _ => None,
         }
@@ -183,6 +214,7 @@ impl Provider {
         use delu_ai::ProviderKind as K;
         Some(match self {
             Provider::Mock | Provider::LocalFake => return None,
+            #[cfg(feature = "dev-proxy")]
             Provider::ProxyAnthropic
             | Provider::ProxyOpenAi
             | Provider::ProxyOpenRouter
@@ -267,9 +299,13 @@ impl Provider {
             Provider::Ollama => &["llama3.1:8b", "qwen2.5:7b", "mistral:7b"],
             Provider::LmStudio => &[],
             Provider::LocalFake => &["fake-anthropic", "fake-openai-compatible"],
+            #[cfg(feature = "dev-proxy")]
             Provider::ProxyAnthropic => Provider::Anthropic.models(),
+            #[cfg(feature = "dev-proxy")]
             Provider::ProxyOpenAi => Provider::OpenAi.models(),
+            #[cfg(feature = "dev-proxy")]
             Provider::ProxyOpenRouter => Provider::OpenRouter.models(),
+            #[cfg(feature = "dev-proxy")]
             Provider::ProxyVercelGateway => Provider::VercelGateway.models(),
         }
     }
@@ -594,6 +630,17 @@ pub(crate) mod dev {
 /// The key to run `p` with: the app's own store first, then (debug builds) the dev keychain.
 fn resolve_key<S: SecretStore>(secrets: &S, p: Provider) -> Option<String> {
     key_of(secrets, p).or_else(|| dev::key(p))
+}
+
+/// The note on a "via dev proxy" entry (only that build lists one).
+#[cfg(feature = "dev-proxy")]
+fn proxy_note() -> &'static str {
+    "Development only. Run scripts/dev-proxy (port 8830) after adding the key with scripts/keys.sh. The proxy adds the key; this page never holds it."
+}
+
+#[cfg(not(feature = "dev-proxy"))]
+fn proxy_note() -> &'static str {
+    ""
 }
 
 /// What the reader should run on now: the saved provider and model, and its key from the store.
@@ -1110,6 +1157,7 @@ impl Workspace {
         let sub: String = match q {
             Provider::Mock => "Canned notes, no network".into(),
             Provider::LocalFake => "Fake server on 127.0.0.1:8819".into(),
+            #[cfg(feature = "dev-proxy")]
             p if p.is_dev_proxy() => "Real API through scripts/dev-proxy".into(),
             Provider::Ollama => format!("Local \u{b7} {}", q.address()),
             Provider::LmStudio if checked => "Local \u{b7} not running".into(),
@@ -1150,6 +1198,7 @@ impl Workspace {
         let state: AnyElement = match q {
             Provider::Mock => div().child("Default").into_any_element(),
             Provider::LocalFake => div().child("Dev").into_any_element(),
+            #[cfg(feature = "dev-proxy")]
             p if p.is_dev_proxy() => div().child("Dev").into_any_element(),
             Provider::Ollama if checked => div()
                 .flex()
@@ -1366,7 +1415,7 @@ impl Workspace {
             let note = if p == Provider::Mock {
                 "The mock reads with canned rules and makes no network call. Pick a provider and add its key to use a real model."
             } else if p.is_dev_proxy() {
-                "Development only. Run scripts/dev-proxy (port 8830) after adding the key with scripts/keys.sh. The proxy adds the key; this page never holds it."
+                proxy_note()
             } else {
                 "Development only. Run scripts/fake-llm-server.py (port 8819); requests go through the real provider client to it. The model picks the dialect: Anthropic or OpenAI-compatible."
             };
@@ -1962,7 +2011,7 @@ mod tests {
             if cfg!(target_family = "wasm") { 7 } else { 10 }
         );
         // The proxy entries are for the web build only.
-        let proxies = if cfg!(target_family = "wasm") { 4 } else { 0 };
+        let proxies = if cfg!(all(target_family = "wasm", feature = "dev-proxy")) { 4 } else { 0 };
         assert_eq!(Provider::listed(true).count(), Provider::listed(false).count() + 1 + proxies);
         assert!(!Provider::listed(false).any(Provider::is_dev_proxy));
         for p in Provider::ALL.into_iter().filter(|p| p.is_dev_proxy()) {
