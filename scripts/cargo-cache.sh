@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Sourced by this repo's scripts (and exported by the justfile): a shared compile cache for every checkout.
 # sccache caches compiled dependencies on disk, so a fresh git worktree reuses what another already built.
 # Repo-scoped on purpose: nothing changes in ~/.cargo. Missing sccache means plain cargo, no error.
