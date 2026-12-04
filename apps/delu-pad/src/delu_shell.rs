@@ -892,7 +892,10 @@ impl Workspace {
                                 }
                             }
                             Item::Label => {
+                                // text 18 px under the row above (the mockup's .sb-label), 6 above the first link
                                 return div()
+                                    .relative()
+                                    .top(px(crate::sidebar_model::LINKED_SHIFT - 1.))
                                     .w_full()
                                     .h(px(crate::sidebar_model::ROW_H))
                                     .px(px(16.))
@@ -906,6 +909,7 @@ impl Workspace {
                                     .child("Linked here")
                                     .into_any_element();
                             }
+                            Item::Pad => return div().into_any_element(),
                             Item::Linked(k) => {
                                 let Some((id, title)) = w.shell.linked.get(k) else {
                                     return div().into_any_element();
@@ -938,7 +942,15 @@ impl Workspace {
                                     w.gx_show_connections(cx)
                                 })),
                         };
+                        // under "Linked here" the rows sit lower than their slot, as the label does
+                        let shift = if linked_n > 0 && i >= layout.first_linked() {
+                            crate::sidebar_model::LINKED_SHIFT
+                        } else {
+                            0.
+                        };
                         div()
+                            .relative()
+                            .top(px(shift))
                             .w_full()
                             .h(px(crate::sidebar_model::ROW_H))
                             .px(px(8.))
