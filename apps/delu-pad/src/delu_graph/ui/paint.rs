@@ -290,14 +290,6 @@ pub(crate) fn paint_frame(f: &Frame, o: Point<Pixels>, window: &mut Window, cx: 
                 tok(Token::HlEdge),
                 BorderStyle::Solid,
             ),
-            NodeStyle::Loose => quad(
-                b,
-                px(n.r),
-                tok(Token::Paper),
-                px(1.),
-                tok(Token::Rule3),
-                BorderStyle::Solid,
-            ),
             NodeStyle::Fold => quad(
                 b,
                 px(n.r),

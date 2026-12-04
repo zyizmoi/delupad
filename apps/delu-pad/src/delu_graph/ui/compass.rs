@@ -5,7 +5,7 @@ use delu_graph::{Compass, EdgeType, Hop, compass_layout};
 use gpui::*;
 
 use super::paint;
-use super::scene::{DrawEdge, DrawNode, EdgeStyle, Frame, NodeStyle, Tile, short};
+use super::scene::{DrawEdge, DrawNode, EdgeStyle, Frame, NodeStyle, Tile, fit_block, short};
 use crate::delu_theme::Token;
 
 /// One neighbour on the compass.
@@ -185,6 +185,44 @@ fn cut_to(s: &str, n: usize) -> String {
     }
 }
 
+/// A faint axis word turned by `degrees` about `at` (relative to `o`): -90 reads bottom to top, 90 top to bottom.
+/// Glyphs cannot be turned, so the word is drawn as a one-line SVG and turned as a sprite, like the board's text.
+fn side_word(
+    window: &mut Window,
+    cx: &mut App,
+    o: Point<Pixels>,
+    word: &str,
+    at: [f32; 2],
+    degrees: f32,
+    color: Hsla,
+) {
+    let wd = f32::from(paint::shape(word, 10., 500., true, color, window).width);
+    let (bw, bh) = (wd + 6., 14.);
+    let svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {bw} {bh}" width="{bw}" height="{bh}"><text x="{}" y="10.5" text-anchor="middle" font-family="{}" font-size="10" font-weight="500" fill="#000">{word}</text></svg>"##,
+        bw / 2.,
+        crate::theme::MONO_FONT,
+    );
+    let centre = point(o.x + px(at[0]), o.y + px(at[1]));
+    let bounds = Bounds::new(
+        point(centre.x - px(bw / 2.), centre.y - px(bh / 2.)),
+        size(px(bw), px(bh)),
+    );
+    let c = centre.scale(window.scale_factor());
+    let turn = TransformationMatrix::unit()
+        .translate(c)
+        .rotate(radians(degrees.to_radians()))
+        .translate(point(-c.x, -c.y));
+    let _ = window.paint_svg(
+        bounds,
+        SharedString::from(format!("delu-compass-{word}.svg")),
+        Some(svg.as_bytes()),
+        turn,
+        color,
+        cx,
+    );
+}
+
 /// The canvas of the compass, w by h. axis: the four faint labels.
 pub(crate) fn element(
     nodes: Vec<CNode>,
@@ -240,13 +278,22 @@ pub(crate) fn element(
             });
             paint::paint_frame(&f, o, window, cx);
             let ink2 = crate::delu_theme::color(Token::Ink2);
+            // labels keep inside the canvas and never run into each other (nearest neighbours first)
+            let bounds = [-cxp + 2., -cyp, w - cxp - 2., h - cyp];
+            let mut kept: Vec<[f32; 4]> = Vec::new();
             for (t, p, side, fold, _) in labels {
                 if fold {
+                    let wd = f32::from(paint::shape(&t, 11., 500., true, ink2, window).width);
+                    let r = [p[0] - wd / 2., p[1] - 8., p[0] + wd / 2., p[1] + 8.];
+                    let Some(dx) = fit_block(r, bounds, &kept) else {
+                        continue;
+                    };
+                    kept.push([r[0] + dx, r[1], r[2] + dx, r[3]]);
                     paint::text(
                         window,
                         cx,
                         o,
-                        p,
+                        [p[0] + dx, p[1]],
                         &t,
                         11.,
                         500.,
@@ -268,19 +315,38 @@ pub(crate) fn element(
                     Compass::South => p[1] + 12.,
                     _ => p[1] - lines.len() as f32 * lh / 2.,
                 };
-                for (i, l) in lines.iter().enumerate() {
-                    let y = y0 + i as f32 * lh;
-                    let wd = f32::from(paint::shape(l, 12., 500., false, ink2, window).width);
-                    let x = match side {
-                        Compass::West => p[0] - 12. - wd,
-                        Compass::East | Compass::North => p[0] + 12.,
-                        _ => p[0] - wd / 2.,
-                    };
+                let placed: Vec<(f32, f32, f32)> = lines
+                    .iter()
+                    .enumerate()
+                    .map(|(i, l)| {
+                        let wd = f32::from(paint::shape(l, 12., 500., false, ink2, window).width);
+                        let x = match side {
+                            Compass::West => p[0] - 12. - wd,
+                            Compass::East | Compass::North => p[0] + 12.,
+                            _ => p[0] - wd / 2.,
+                        };
+                        (x, y0 + i as f32 * lh, wd)
+                    })
+                    .collect();
+                let r = placed.iter().fold(
+                    [
+                        f32::MAX,
+                        y0 - lh / 2.,
+                        f32::MIN,
+                        y0 + lines.len() as f32 * lh - lh / 2.,
+                    ],
+                    |r, (x, _, wd)| [r[0].min(*x), r[1], r[2].max(x + wd), r[3]],
+                );
+                let Some(dx) = fit_block(r, bounds, &kept) else {
+                    continue;
+                };
+                kept.push([r[0] + dx, r[1], r[2] + dx, r[3]]);
+                for (l, (x, y, _)) in lines.iter().zip(placed) {
                     paint::text(
                         window,
                         cx,
                         o,
-                        [x, y],
+                        [x + dx, y],
                         l,
                         12.,
                         500.,
@@ -292,28 +358,9 @@ pub(crate) fn element(
                 }
             }
             if axis {
-                // the four faint axis words; the two on the sides stand upright, one letter above the next
+                // the four faint axis words; the two on the sides are turned a quarter, as the design has them
                 let ink4 = crate::delu_theme::color(Token::Ink4);
                 let (hw, top, bottom) = (cxp - 8., -cyp + 14., h - cyp - 12.);
-                let stack = |window: &mut Window, cx: &mut App, word: &str, x: f32, mid: f32| {
-                    let n = word.chars().count() as f32;
-                    for (i, ch) in word.chars().enumerate() {
-                        let y = mid - n * 5.5 + i as f32 * 11.;
-                        paint::text(
-                            window,
-                            cx,
-                            o,
-                            [x, y],
-                            &ch.to_string(),
-                            9.,
-                            500.,
-                            true,
-                            ink4,
-                            true,
-                            false,
-                        );
-                    }
-                };
                 paint::text(
                     window,
                     cx,
@@ -340,8 +387,8 @@ pub(crate) fn element(
                     true,
                     false,
                 );
-                stack(window, cx, "agrees", -hw, 0.);
-                stack(window, cx, "pulls against", hw, 0.);
+                side_word(window, cx, o, "agrees", [-hw, 0.], -90., ink4);
+                side_word(window, cx, o, "pulls against", [hw, 0.], 90., ink4);
             }
         },
     )

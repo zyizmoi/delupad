@@ -70,6 +70,14 @@
     addEventListener("pointermove", e => { if (e.pointerType !== "touch") s.pointer = e.pointerType; }, true);
     // IME and soft keyboards report code "" or keyCode 229; real keys carry a code.
     addEventListener("keydown", e => { if (e.code && !e.isComposing && e.keyCode !== 229) s.hardwareKey = true; }, true);
+    // Zoom chords (Cmd/Ctrl with + = - 0, numpad too) are the app's text size, never the browser's page
+    // zoom: cancel the default here, and leave the event to the app (docs/spec/spec-checklist.md KB-07).
+    // The phone keeps the OS's own zoom.
+    const mac = /^Mac/.test(navigator.platform) || (/Mac OS X/.test(navigator.userAgent) && !/Mobile/.test(navigator.userAgent));
+    addEventListener("keydown", e => {
+      if (s.coarse || e.altKey || !(mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) return;
+      if (["=", "+", "-", "_", "0"].includes(e.key) || ["Equal", "Minus", "Digit0", "NumpadAdd", "NumpadSubtract", "Numpad0"].includes(e.code)) e.preventDefault();
+    }, { capture: true, passive: false });
     return s;
   })();
 </script>
