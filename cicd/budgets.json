@@ -117,5 +117,14 @@
       "apps/delu-pad/assets/fonts/emoji/NotoColorEmoji.ttf",
       "apps/delu-pad/assets/fonts/excalidraw/Xiaolai-Regular.ttf.zlib"
     ]
+  },
+  "screenshots": {
+    "status": "stated",
+    "source": "cargo xtask guard screenshots: every file in docs/screenshots is named by a tracked doc, so evidence screenshots do not pile up. A series that a doc describes with a pattern is listed here (one * each).",
+    "allow_globs": [
+      "responsive-before-*.png",
+      "responsive-after-*.png",
+      "responsive-android-*.png"
+    ]
   }
 }
