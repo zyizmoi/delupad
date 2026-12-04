@@ -8,7 +8,7 @@
 #  5. The old name does not come back: no tracked file outside the exempt ones contains "quiet" in any
 #     case (code, scripts, config, assets, plists, manifest, index.html, strings.xml, shared-mock guides).
 #     Exempt: our own docs (*.md, docs/, design/), which explain what changed from the fork, the upstream
-#     licence notice, THIRD_PARTY.md, and this script. One allowlisted code line: LEGACY_STORE_DIR in
+#     licence notice, THIRD_PARTY.md, and this script, and unmodified upstream Zed source (a local variable in gpui profiler/journal.rs) One allowlisted code line: LEGACY_STORE_DIR in
 #     app/crates/core/src/store.rs, the old store folder name that an old library is moved out of once.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -62,7 +62,7 @@ grep -q 'favicon.svg' app/web/index.html || bad "app/web/index.html does not lin
 grep -q 'monochrome' app/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml || bad "the Android adaptive icon has no monochrome layer"
 
 # 5. The old name. -I skips binary files.
-hits=$(git grep -nIi 'quiet' -- . ':!*.md' ':!docs' ':!design' ':!app/LICENSE-UPSTREAM' ':!scripts/check-brand.sh' \
+hits=$(git grep -nIi 'quiet' -- . ':!*.md' ':!docs' ':!design' ':!app/LICENSE-UPSTREAM' ':!scripts/check-brand.sh' ':!app/vendor/zed/crates/gpui/src/profiler/journal.rs' \
   | grep -vF 'const LEGACY_STORE_DIR: &str = ".quiet";' || true)
 if [ -n "$hits" ]; then bad "the old name is back (outside the allowlist):"; printf '%s\n' "$hits" | head -20 >&2; fi
 # The dev bundle says Delu Pad Dev.

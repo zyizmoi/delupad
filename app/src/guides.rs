@@ -156,15 +156,17 @@ fn seed(root: &Path, chinese: bool) -> anyhow::Result<()> {
     fs::write(&format, serde_json::to_vec_pretty(&marker)?)?;
     // Published top level first, `.delu/library/` (the metadata, then the format)
     // last: an interrupted launch is still pending, never a library missing its notes.
+    // INTERNAL is `.delu/library`: its first part is the one top-level name that is not published as a note.
+    let hidden = crate::store::INTERNAL.split('/').next().unwrap_or(crate::store::INTERNAL);
     let mut names: Vec<_> = fs::read_dir(&pending)?.collect::<Result<Vec<_>, _>>()?.into_iter().map(|e| e.file_name()).collect();
-    names.sort_by_key(|n| *n == *crate::store::INTERNAL);
+    names.sort_by_key(|n| *n == *hidden);
     for name in names {
-        if name == *crate::store::INTERNAL {
-            let mut inner: Vec<_> = fs::read_dir(pending.join(&name))?.collect::<Result<Vec<_>, _>>()?.into_iter().map(|e| e.file_name()).collect();
+        if name == *hidden {
+            let mut inner: Vec<_> = fs::read_dir(pending.join(crate::store::INTERNAL))?.collect::<Result<Vec<_>, _>>()?.into_iter().map(|e| e.file_name()).collect();
             inner.sort_by_key(|n| n == "format.json");
             for n in inner {
                 let dest = calm.join(&n);
-                if !dest.fs_exists() { fs::rename(pending.join(&name).join(&n), dest)?; }
+                if !dest.fs_exists() { fs::rename(pending.join(crate::store::INTERNAL).join(&n), dest)?; }
             }
             continue;
         }
