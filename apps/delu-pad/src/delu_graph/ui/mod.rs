@@ -216,6 +216,9 @@ pub(crate) struct GraphUi {
     pub(crate) picked: bool,
     /// The phone's filter sheet is open (design/ideas/phone-graph-filters.png).
     pub(crate) filters: bool,
+    /// The camera Back restored, as kept in the history, and what it came to: while the camera is
+    /// still that, a layout that comes out differently draws the same picture.
+    pub(crate) restored: Option<([f32; 3], Camera)>,
 }
 
 impl Default for GraphUi {
@@ -258,6 +261,7 @@ impl Default for GraphUi {
             touched: Rc::default(),
             picked: false,
             filters: false,
+            restored: None,
         }
     }
 }
@@ -301,6 +305,7 @@ impl Workspace {
         }
         self.gx.cam.set(None);
         self.gx.touched.set(false);
+        self.gx.restored = None;
         self.gx.picked = false;
         self.gx.fit_next = false;
         self.gx.card = 0;
@@ -345,6 +350,14 @@ impl Workspace {
         self.go(crate::nav_history::Dir::Back, window, cx);
     }
 
+    /// The world bounds of the drawn layout (nothing before the first scene).
+    pub(crate) fn gx_bounds(&self) -> [f32; 4] {
+        self.gx
+            .scene
+            .as_ref()
+            .map_or([0., 0., 1., 1.], |s| s.bounds)
+    }
+
     /// The scene of the current build, made once per change.
     pub(crate) fn gx_scene(&mut self, cx: &mut Context<Self>) -> Option<Rc<Scene>> {
         if self.gx.scene.is_none() || self.gx.dirty {
@@ -357,6 +370,14 @@ impl Workspace {
             // a layout that moved the notes settles them from where they were (design/motion.md, "Graph")
             let s = Scene::build(data, g.positions(), &areas, |k| g.area_of(k))
                 .settle_from(self.gx.scene.as_deref());
+            // a camera Back restored follows a layout that came out at another scale or place
+            if let Some((rel, cam)) = self.gx.restored
+                && self.gx.cam.get() == Some(cam)
+            {
+                let cam = Camera::from_rel(rel, s.bounds);
+                self.gx.cam.set(Some(cam));
+                self.gx.restored = Some((rel, cam));
+            }
             self.gx.scene = Some(Rc::new(s));
             self.gx.dirty = false;
         }
