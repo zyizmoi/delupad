@@ -62,6 +62,16 @@ jobs:
           name: evals-report
           path: evals-report.json
 
+  # A release build must carry no dev-key reader (scripts/check-no-dev-keys.sh).
+  no-dev-keys:
+    name: release has no dev keys
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: scripts/check-no-dev-keys.sh
+
   wasm:
     name: wasm32 build and clippy
     runs-on: ubuntu-latest
