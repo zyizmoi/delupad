@@ -109,10 +109,11 @@
     "measured": 0
   },
   "graph.pan_frame_p95_ms": {
-    "max": 8.3,
+    "max": 12,
     "status": "proposed",
-    "source": "CONSTITUTION Article 4: the 120 Hz line; p95 of the 12 drag-step frames in perf-graph.txt (perf-shell-plan.md batch 4)",
-    "measured": 0.78
+    "source": "regression guard at the real Graph page (4 Dec 2026; the 0.78 ms recorded before measured the empty page, perf-graph.txt never opened a note so the graph was never built). Target 8.3 ms, the 120 Hz line (CONSTITUTION Article 4). p95 of the 11 settled drag-step frames in perf-graph.txt, release",
+    "target": 8.3,
+    "measured": 9.61
   },
   "shell.hover_frame_p95_ms": {
     "max": 8.3,

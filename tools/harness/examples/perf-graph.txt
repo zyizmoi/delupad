@@ -1,8 +1,15 @@
-# The Graph canvas on a 500-note vault: open it, then zoom by wheel and pinch and pan by drag, each step with the
+# The Graph canvas on a 500-note vault (bench fails when GraphCanvas is missing from the counts): open it, then zoom by wheel and pinch and pan by drag, each step with the
 # frame after it (cicd/perf.yaml, tools/perf/perf_run.py bench). The canvas is its own view
 # (apps/delu-pad/src/delu_graph/ui/canvas.rs), so a step is a canvas paint plus the window's own redraw.
 resize 1280 800
 wait 4000
+# The graph is built when a note is opened (graph_open): open one first, or the Graph page says "Nothing to draw yet"
+# and the canvas never exists (batch 2's runs measured that empty page).
+key cmd-k
+type Render 410
+wait 600
+key enter
+wait 2500
 key cmd-k
 type Open graph
 wait 400

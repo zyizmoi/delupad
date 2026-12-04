@@ -2,11 +2,15 @@
 """Fill a copy of the demo library with small sample notes so the sidebar matches
 design/mockup.html: Essays 7, Reading notes 38, Life admin 12, Journal 214, Inbox 3, and 412 files in all
 (the mockup's groups add up to 274; the other 138 sit in an Archive folder that .delu/folder-order hides from the tree).
-usage: platforms/web/demo_filler.py <library dir>   (run on a staging copy; never committed)
+usage: platforms/web/demo_filler.py <library dir> [--native]   (run on a staging copy; never committed)
+--native: for a real disk (scripts/mac-dev.sh). The sidecars' "@NOW-<ms>@" times, which the web build fills in when it
+unpacks the bundle (src/web.rs), become real times here, as demo_library.py --native does.
 """
-import datetime, os, sys
+import datetime, os, sys, time
 
-root = sys.argv[1]
+args = [a for a in sys.argv[1:] if not a.startswith('--')]
+native = '--native' in sys.argv
+root = args[0]
 
 def put(folder, name, text):
     os.makedirs(os.path.join(root, folder), exist_ok=True)
@@ -92,4 +96,8 @@ if os.path.exists(essay_path):
     ]
     out = os.path.join(root, '.delu', 'annotations')
     os.makedirs(out, exist_ok=True)
-    open(os.path.join(out, ESSAY_ID + '.jsonl'), 'w').write(''.join(re.sub(r'"(@NOW-\d+@)"', r'\1', json.dumps(e, ensure_ascii=False)) + '\n' for e in events))
+    sidecar = ''.join(re.sub(r'"(@NOW-\d+@)"', r'\1', json.dumps(e, ensure_ascii=False)) + '\n' for e in events)
+    if native:  # nothing fills the times in on a real disk
+        now_ms = int(time.time() * 1000)
+        sidecar = re.sub(r'@NOW-(\d+)@', lambda m: str(now_ms - int(m.group(1))), sidecar)
+    open(os.path.join(out, ESSAY_ID + '.jsonl'), 'w').write(sidecar)

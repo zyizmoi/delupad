@@ -171,14 +171,30 @@ impl MarginView {
                 .child(
                     div()
                         .mt(px(4.))
+                        .min_w_0()
+                        .overflow_hidden()
                         .flex()
                         .gap(px(6.))
                         .font_family(theme::MONO_FONT)
                         .text_size(px(11.5))
                         .line_height(px(16.))
                         .text_color(ink(Token::Ink3))
-                        .child(cite)
-                        .child("\u{b7} open note \u{203a}"),
+                        // a long title ends in an ellipsis; the way in stays in view
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_shrink(1.)
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(cite),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .whitespace_nowrap()
+                                .child("\u{b7} open note \u{203a}"),
+                        ),
                 )
         };
         if contra && !c.sources.is_empty() {
