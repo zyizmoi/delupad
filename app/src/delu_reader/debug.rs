@@ -60,14 +60,14 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
     open.forget();
     // delu_mobile: `mobile()` JSON, `longPress(x, y)`, `highlight(note)`
     let mobile = Closure::<dyn Fn() -> String>::new(|| {
-        let env = HANDLE.with(|h| h.borrow().clone()).map(|(_, mut cx)| cx.update(|a| crate::delu_mobile::env(a)));
+        let env = HANDLE.with(|h| h.borrow().clone()).map(|(_, cx)| cx.update(|a| crate::delu_mobile::env(a)));
         let e = env.map(|e| serde_json::json!({"layout": format!("{:?}", e.layout), "class": format!("{:?}", e.size_class()), "input": format!("{:?}", e.input.mode()), "hardwareKeyboard": e.input.hardware_keyboard(), "hints": e.input.shortcut_hints(), "size": [e.size.0, e.size.1], "safe": [e.safe.top, e.safe.right, e.safe.bottom, e.safe.left], "keyboard": e.keyboard}));
         serde_json::json!({"env": e}).to_string()
     });
     set("mobile", mobile.as_ref().clone());
     mobile.forget();
     let lp = Closure::<dyn Fn(f64, f64) -> bool>::new(|x: f64, y: f64| {
-        let Some((_, mut cx)) = HANDLE.with(|h| h.borrow().clone()) else { return false };
+        let Some((_, cx)) = HANDLE.with(|h| h.borrow().clone()) else { return false };
         cx.update(|a| {
             let Some(h) = a.windows().into_iter().find_map(|w| w.downcast::<Workspace>()) else { return false };
             h.update(a, |w, window, cx| w.mobile_long_press(gpui::point(gpui::px(x as f32), gpui::px(y as f32)), window, cx)).unwrap_or(false)

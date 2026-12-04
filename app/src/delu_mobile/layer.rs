@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AppContext, AnyElement, App, Bounds, Context, Entity, EntityId, InteractiveElement, IntoElement, LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
+    AppContext, Focusable, AnyElement, App, Bounds, Context, Entity, EntityId, InteractiveElement, IntoElement, LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
     Pixels, Point, Render, StatefulInteractiveElement, Styled, Subscription, TouchDragEvent, TouchPhase, WeakEntity, Window, canvas, div, point, px,
 };
 
@@ -61,13 +61,21 @@ impl TouchLayer {
         }
         let ws = self.ws.clone();
         // deferred: the workspace may be updating while this runs from its own action handler
-        let h = window.window_handle();
+        let (h, ed) = (window.window_handle(), self.ed.clone());
+        // the action reads the selection, so it is collapsed only after the action has run
         cx.defer(move |cx| {
             let _ = h.update(cx, |_, window, cx| {
                 let _ = ws.update(cx, |w, cx| if note { w.reader_margin_note(window, cx) } else { w.reader_highlight(window, cx) });
+                ed.update(cx, |e, cx| e.touch_collapse(cx));
+                if note {
+                    // collapsing the selection hands focus back to the editor: the note field takes it again
+                    let _ = ws.update(cx, |w, cx| {
+                        let f = w.reader.note_field.focus_handle(cx);
+                        window.focus(&f, cx);
+                    });
+                }
             });
         });
-        self.ed.update(cx, |e, cx| e.touch_collapse(cx));
         self.more = false;
         cx.notify();
     }
