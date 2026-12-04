@@ -38,21 +38,25 @@ pub(crate) fn query_flag(name: &str) -> bool {
         .is_some_and(|q| q.trim_start_matches('?').split('&').any(|p| p == name))
 }
 
+/// A library name is one path segment of letters, digits, `-` and `_`; the query and the global get the same filter.
+fn is_library_name(n: &str) -> bool {
+    !n.is_empty()
+        && n.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 pub(crate) fn library_name() -> String {
     let window = web_sys::window();
     let from_global = window
         .as_ref()
         .and_then(|w| js_sys::Reflect::get(w, &"DELU_LIBRARY".into()).ok())
-        .and_then(|v| v.as_string());
+        .and_then(|v| v.as_string())
+        .filter(|n| is_library_name(n));
     let from_query = window
         .and_then(|w| w.location().search().ok())
         .and_then(|q| web_sys::UrlSearchParams::new_with_str(&q).ok())
         .and_then(|p| p.get("lib"))
-        .filter(|n| {
-            !n.is_empty()
-                && n.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        });
+        .filter(|n| is_library_name(n));
     from_query.or(from_global).unwrap_or_else(|| "delu".into())
 }
 
