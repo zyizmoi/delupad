@@ -15,9 +15,8 @@ android {
     defaultConfig {
         applicationId = "app.delu.pad"
         minSdk = 26
-        // 34, not 35 or later: from 35 on Android forces edge-to-edge windows, and this first build
-        // lays out inside the system bars (the app has no inset handling yet).
-        targetSdk = 34
+        // Edge to edge is forced from 35; the app reads the insets from gpui_android (WindowInsets).
+        targetSdk = 36
         versionCode = 1
         versionName = "0.2.1"
         ndk {

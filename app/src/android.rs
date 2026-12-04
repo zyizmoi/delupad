@@ -53,6 +53,21 @@ fn set_environment(files: &Path, cache: &Path, library: &Path) {
     }
 }
 
+/// Writes, reads and deletes one secret through the Android Keystore store, and logs what happened:
+/// the same `delu_native::NativeSecretStore` the git token and (later) the model keys use.
+fn probe_keystore() {
+    use delu_ports::{SecretStore as _, SecretValue};
+    let store = match delu_native::NativeSecretStore::open("app.delu.pad", None) {
+        Ok(store) => store,
+        Err(e) => return log::warn!("android: keystore unavailable: {e}"),
+    };
+    let key = "probe";
+    let set = crate::delu_reader::bridge::drive(store.set(key, SecretValue::new("ok")));
+    let got = crate::delu_reader::bridge::drive(store.get(key)).and_then(|r| r.ok()).flatten();
+    let _ = crate::delu_reader::bridge::drive(store.delete(key));
+    log::info!("android: keystore round trip: set {:?}, read back {}", set.map(|r| r.is_ok()), got.is_some_and(|v| v.expose() == "ok"));
+}
+
 #[unsafe(no_mangle)]
 fn android_main(app: AndroidApp) {
     android_logger::init_once(android_logger::Config::default().with_tag("delu").with_max_level(log::LevelFilter::Info));
@@ -65,6 +80,8 @@ fn android_main(app: AndroidApp) {
     set_environment(&files, &cache, &library);
     seed_library(&app, &library);
     log::info!("android: library {}", library.display());
+    // Off the start-up path: the first Keystore use generates a key.
+    std::thread::spawn(probe_keystore);
 
     let application = gpui_platform::application().with_assets(assets::Assets);
     application.run(move |cx: &mut App| {
