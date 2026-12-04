@@ -11,6 +11,7 @@
 //! through the [`delu_ports`] traits. It builds for `wasm32-unknown-unknown`.
 
 mod areas;
+mod build;
 mod engine;
 mod error;
 mod extract;
@@ -24,11 +25,13 @@ mod question;
 mod rng;
 mod similar;
 mod store;
+mod synthetic;
 mod tension;
 mod texts;
 mod vectors;
 
 pub use areas::{Area, AreaConfig, Areas, detect_areas};
+pub use build::{BuildConfig, BuildInput, Built, build_graph, build_graph_reusing};
 pub use engine::{
     AreaView, Capabilities, CypherResult, CypherValue, Direction, EdgeView, Endpoint, GraphEngine,
     GraphStats, HistoryEntry, HistoryQuery, Hop, NeighbourQuery, NoteView, Path, PathQuery,
@@ -36,6 +39,7 @@ pub use engine::{
 };
 pub use error::GraphError;
 pub use petgraph_engine::PetGraphEngine;
+pub(crate) use extract::extract_find;
 pub use extract::{
     ExtractConfig, LinkResolver, NoteSource, ParsedNote, Passage, Question, StemResolver,
     content_hash, ingest,
@@ -49,6 +53,7 @@ pub use model::{
     SourceKind, SourceRef, Status,
 };
 pub use tension::add_tensions;
+pub use synthetic::{SyntheticVault, synthetic_key, synthetic_key_of, synthetic_note_id, synthetic_vault};
 pub use texts::{NoteTexts, TextIndex};
 pub use similar::{
     Centring, EmbeddedBlock, EmbeddedNote, HubStats, PassagePair, Progress, RankMode, SimilarConfig,
