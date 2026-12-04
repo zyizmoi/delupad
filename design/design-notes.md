@@ -14,7 +14,7 @@ Three rules carry the whole design:
 2. **Fill is yours, underline is the reader's.** The writer highlights with a filled marker. The AI may only underline. Accepting a note never inserts text.
 3. **Paper and ink do the work; colour is a signal.** Warm neutrals everywhere. One brand colour (pear highlighter). Five annotation hues that appear only as an underline, a 20 px glyph tile and a label.
 
-Why this and not a chat sidebar: a chat panel invites the AI to write. Marginalia invites it to object. The fun comes from stationery (the highlighter, the spectacles icon for the reader, a wavy "spellcheck for logic" underline, labels like *Fair point* and *Argue back*), not from gradients or motion, which keeps it cheap to render.
+Why this and not a chat sidebar: a chat panel invites the AI to write. Marginalia invites it to object. The fun comes from stationery (the highlighter, the Delu mark, a one-colour dog-ear pad with eyes, for the reader, a wavy "spellcheck for logic" underline, labels like *Fair point* and *Argue back*), not from gradients or motion, which keeps it cheap to render.
 
 ## 2. Type
 
@@ -462,7 +462,7 @@ When relation checks are on, Delu may propose a relation between two notes. One 
 | The other note's title | Bricolage 13.5/650 | the writer's title, in sans |
 | Two quotes under "This note" and "Theirs" | Newsreader 15, up to 3 lines; labels mono 11 | the writer, word for word |
 | Check line: check icon, "both passages found word for word" | mono 11 `--ink-3` | the app |
-| The reader's reason, one line, above a hairline, with the spectacles icon; under it "Delu · shown here only" | Bricolage 13/1.42 `--ink-2`; mono 11 | Delu. A question or an observation, at most 140 characters. Never serif, never inserted into a note |
+| The reader's reason, one line, above a hairline, with the Delu mark icon; under it "Delu · shown here only" | Bricolage 13/1.42 `--ink-2`; mono 11 | Delu. A question or an observation, at most 140 characters. Never serif, never inserted into a note |
 | Actions: Confirm (primary, A), Not related (D), Open (↵) | buttons 26 high (48 on touch) | |
 | What Confirm will do: "Confirm adds `supports:` to this note's frontmatter" | mono 11 `--ink-3`, the key in `--ink-2` | the file |
 
