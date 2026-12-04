@@ -82,18 +82,12 @@ pub struct Preferences {
     pub theme: String,
     /// The old two-way switch, still written so older builds keep the base style.
     pub feishu: bool,
-    /// Fetch `http(s)` images referenced by documents.
+    /// Fetch `http(s)` images referenced by documents. Off by default: the one place a note's own
+    /// content can make the app call a host (docs/network.md).
     pub remote_images: bool,
     /// Older builds' 快速新建笔记 switch. Read once: off clears that shortcut's key instead
     /// (`shortcuts::init`), and it is written back on; a cleared key is off now.
     pub quick_hotkey: bool,
-    /// Look for a new version now and then (update.rs).
-    pub auto_update: bool,
-    /// 匿名使用统计: the `quiet` command line tool's daily counts of which
-    /// commands ran (crates/cli/src/usage.rs reads it). None until the switch
-    /// is touched: it then follows 自动检查更新, as before there was a switch.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub usage_stats: Option<bool>,
     /// Light or dark look: "light", "dark", or empty to follow the system.
     pub appearance: String,
     /// The last version that opened this library (changelog.rs).
@@ -175,6 +169,9 @@ pub struct Preferences {
     /// Second reader settings that are not secret (delu_settings.rs).
     #[serde(default)]
     pub reader: crate::delu_settings::ReaderPrefs,
+    /// Connections and graph settings (delu_graph/prefs.rs).
+    #[serde(default)]
+    pub graph: crate::delu_graph::prefs::GraphPrefs,
 }
 
 /// A week between asks to move the library to real folders.
@@ -193,7 +190,7 @@ pub fn migrate_ask_due() -> bool { unix_now().saturating_sub(prefs().migrate_lat
 
 impl Default for Preferences {
     fn default() -> Self {
-        Preferences { theme: String::new(), feishu: true, remote_images: true, quick_hotkey: true, auto_update: true, usage_stats: None, appearance: String::new(), seen_version: String::new(), motion: String::new(), new_default: String::new(), last_new: String::new(), search_engine: String::new(), start_folder: false, browser: String::new(), hide_outline: true, sidebar_closed: false, ui_font: String::new(), ui_family: String::new(), doc_family: String::new(), doc_size: String::new(), migrate_later: 0, find_regex: false, backspace_to_title: true, cjk_spacing: false, font_favorites: vec![], recent_doc_fonts: vec![], recent_ui_fonts: vec![], quick_note_folder: String::new(), quick_note_path: String::new(), quick_note_name: String::new(), quick_note_drop_empty: false, typewriter: false, paragraph_focus: false, vim: false, vim_ime: true, reader: Default::default() }
+        Preferences { theme: String::new(), feishu: true, remote_images: false, quick_hotkey: true, appearance: String::new(), seen_version: String::new(), motion: String::new(), new_default: String::new(), last_new: String::new(), search_engine: String::new(), start_folder: false, browser: String::new(), hide_outline: true, sidebar_closed: false, ui_font: String::new(), ui_family: String::new(), doc_family: String::new(), doc_size: String::new(), migrate_later: 0, find_regex: false, backspace_to_title: true, cjk_spacing: false, font_favorites: vec![], recent_doc_fonts: vec![], recent_ui_fonts: vec![], quick_note_folder: String::new(), quick_note_path: String::new(), quick_note_name: String::new(), quick_note_drop_empty: false, typewriter: false, paragraph_focus: false, vim: false, vim_ime: true, reader: Default::default(), graph: Default::default() }
     }
 }
 
@@ -449,7 +446,7 @@ pub(crate) fn watch_themes(cx: &mut Context<Workspace>) {
 // ---- the view
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Page { #[default] General, Editor, Appearance, Reader, Shortcuts, Library, About }
+pub enum Page { #[default] General, Editor, Appearance, Reader, Graph, Shortcuts, Library, About }
 
 impl Page {
     /// The name in the settings list and the bar's crumb (Delu Pad's settings are English-only).
@@ -459,6 +456,7 @@ impl Page {
             Page::Editor => "Editor",
             Page::Appearance => "Appearance",
             Page::Reader => "Second reader",
+            Page::Graph => "Connections and graph",
             Page::Library => "Vault and files",
             Page::Shortcuts => "Shortcuts",
             Page::About => "About",
@@ -470,6 +468,7 @@ impl Page {
             Page::General => tr("通用", "General"),
             Page::Editor => tr("编辑", "Editor"),
             Page::Reader => "Second reader",
+            Page::Graph => "Connections and graph",
             Page::Appearance => tr("外观", "Appearance"),
             Page::Shortcuts => tr("快捷键", "Shortcuts"),
             Page::Library => tr("文档库", "Documents"),
@@ -482,6 +481,7 @@ impl Page {
             Page::General => "view-settings",
             Page::Editor => "pen-line",
             Page::Reader => "glasses",
+            Page::Graph => "graph",
             Page::Appearance => "palette",
             Page::Shortcuts => "keyboard",
             Page::Library => "folder",
@@ -492,7 +492,7 @@ impl Page {
 
 /// The sidebar list, one evenly spaced run (seven rows need no unlabelled
 /// groups); `None` is 回收站 (its own view, shown with this sidebar).
-pub(crate) const NAV: [Option<Page>; 7] = [Some(Page::General), Some(Page::Editor), Some(Page::Appearance), Some(Page::Reader), Some(Page::Library), Some(Page::Shortcuts), Some(Page::About)];
+pub(crate) const NAV: [Option<Page>; 8] = [Some(Page::General), Some(Page::Editor), Some(Page::Appearance), Some(Page::Reader), Some(Page::Graph), Some(Page::Library), Some(Page::Shortcuts), Some(Page::About)];
 
 // ---- controls (switch on the accent, 30pt buttons, grouped rows)
 
@@ -516,11 +516,11 @@ pub(crate) fn caption(t: &'static str) -> Div {
 }
 
 /// One setting: `design::Item`, its control on the right.
-fn row(title: impl Into<SharedString>, desc: Option<SharedString>, control: impl IntoElement) -> Div {
+pub(crate) fn row(title: impl Into<SharedString>, desc: Option<SharedString>, control: impl IntoElement) -> Div {
     div().w_full().child(crate::design::Item::new(title).description(desc).child(control))
 }
 
-fn desc(s: &'static str) -> Option<SharedString> { Some(s.into()) }
+pub(crate) fn desc(s: &'static str) -> Option<SharedString> { Some(s.into()) }
 
 /// A `Switch` that takes the click (the switch itself only draws).
 pub(crate) fn switch(id: impl Into<ElementId>, on: bool) -> crate::design::focus::Focusable {
@@ -1303,9 +1303,8 @@ impl Workspace {
             self.show_toast_kind(ui::ToastKind::Error, &format!("{}: {e}", tr("设置保存失败", "Saving settings failed")), cx);
             return;
         }
-        // 匿名使用统计 off: forget the app's id and waiting days.
-        if old.usage_stats.unwrap_or(old.auto_update) && !p.usage_stats.unwrap_or(p.auto_update) { crate::usage::forget(); }
         if p.reader != old.reader { self.reader_apply_prefs(cx); }
+        if p.graph != old.graph { let g = p.graph.clone(); self.graph.update(cx, |m, cx| m.set_prefs(g, cx)); }
         if p.appearance != old.appearance { apply_appearance(&p.appearance); }
         if p.doc_family != old.doc_family { crate::fonts::probe(&p.doc_family, cx); }
         if p.ui_family != old.ui_family { crate::fonts::probe(&p.ui_family, cx); }
@@ -1402,6 +1401,7 @@ impl Workspace {
                 Page::Shortcuts => self.shortcut_settings(cx),
                 Page::Library => self.library_page(cx),
                 Page::About => self.about_page(cx),
+                Page::Graph => self.graph_page(cx),
                 Page::Reader => div().into_any_element(),
             };
             div().id("settings-content").size_full().overflow_y_scroll().track_scroll(&self.settings_scroll).child(crate::design::scroll::bar_corners("settings-content", &self.settings_scroll, 0., crate::design::scroll::WINDOW_R))
@@ -1718,56 +1718,6 @@ impl Workspace {
 
 /// 关于 › 项目主页: the source repository, opened in the 打开链接 browser.
 const REPO: &str = "https://github.com/delu-pad/delu-pad";
-
-/// The 更新 pill in the window's header, only once a new version has
-/// downloaded and verified in the background (update.rs): one click restarts
-/// into it. Over the sidebar, beside its buttons; with the sidebar hidden, by
-/// the button that shows it again. Labels stay short: the bar keeps 72pt for
-/// it at the narrowest sidebar, and a longer one ellipsizes rather than clips.
-pub(crate) fn update_pill(cx: &mut Context<Workspace>) -> Option<AnyElement> {
-    use crate::update::State;
-    let state = crate::update::state(cx);
-    let (label, tip) = match &state {
-        State::Ready(m, _) => (tr("更新", "Update").to_string(), crate::localized_format!("重启后更新到 {}，打开的文档会先保存", "Restart into {}; open documents are saved first", m.version)),
-        State::Installing(m) => (tr("即将更新", "Updating").to_string(), crate::localized_format!("Delu Pad 退出后安装 {}", "{} installs when Delu Pad quits", m.version)),
-        _ => return None,
-    };
-    let busy = matches!(state, State::Installing(_));
-    Some(div().id("update-pill").no_drag().flex_shrink_1().min_w_0().h(px(24.)).px(px(10.)).relative().overflow_hidden().flex().items_center().justify_center().rounded_full()
-        .text_size(px(theme::ui_font_small())).line_height(px(theme::ui_font_small() + 4.)).font_weight(FontWeight::MEDIUM)
-        .when(!busy, |d| d.cursor_default().bg(crate::design::color::primary()).text_color(crate::design::color::primary_foreground()).hover(|s| s.opacity(0.9)))
-        .when(busy, |d| d.bg(Theme::sidebar_hover()).text_color(Theme::text_caption()))
-        .child(div().relative().min_w_0().truncate().child(label))
-        .children(crate::devtools::anchor_probe("update-pill"))
-        .tip(&tip, None)
-        .on_click(move |_, _, cx| if let State::Ready(..) = &state { crate::update::install(cx) })
-        .into_any_element())
-}
-
-/// 软件更新: where the updater stands and the one next step.
-#[allow(dead_code)] // the update UI is removed in Delu Pad (crate::update::NETWORK_ENABLED)
-fn update_row(cx: &mut Context<Workspace>) -> Div {
-    use crate::update::State;
-    let state = crate::update::state(cx);
-    let (title, detail): (SharedString, Option<SharedString>) = match &state {
-        State::Idle => (tr("软件更新", "Software update").into(), None),
-        State::Unsupported => (tr("软件更新", "Software update").into(), desc(tr("这个版本不能自动更新，请从网站下载新版本。", "This copy cannot update itself. Download new versions from the website."))),
-        State::Checking => (tr("正在检查更新…", "Checking for updates…").into(), None),
-        State::Current => (tr("已是最新版本", "Delu Pad is up to date").into(), None),
-        State::Available(m) => (crate::localized_format!("新版本 {} 可用", "Version {} is available", m.version).into(), None),
-        State::Downloading(m) => (crate::localized_format!("正在下载 {}… {:.0}%", "Downloading {}… {:.0}%", m.version, crate::update::progress(m) * 100.).into(), None),
-        State::Ready(m, _) => (crate::localized_format!("{} 已准备好", "{} is ready to install", m.version).into(), desc(tr("重启后完成更新，打开的文档会先保存。", "Delu Pad restarts to finish; open documents are saved first."))),
-        State::Installing(m) => (crate::localized_format!("{} 将在退出后安装", "{} installs when Delu Pad quits", m.version).into(), None),
-        State::Failed(e) => (tr("更新失败", "Update failed").into(), Some(e.clone().into())),
-    };
-    let control = match &state {
-        State::Checking | State::Downloading(_) | State::Installing(_) => None,
-        State::Available(_) => Some(button("update-download", tr("下载更新", "Download")).on_click(|_, _, cx| crate::update::download(cx))),
-        State::Ready(..) => Some(button("update-install", tr("重启以更新", "Restart to Update")).on_click(|_, _, cx| crate::update::install(cx))),
-        _ => Some(button("update-check", tr("检查更新", "Check Now")).on_click(|_, _, cx| crate::update::check(true, cx))),
-    };
-    row(title, detail, div().children(control))
-}
 
 /// The app icon resampled once to 176px, its size at 88pt on a 2x screen.
 /// GPUI samples images bilinearly without mipmaps, so the 1024px file shrunk
@@ -2668,7 +2618,11 @@ mod tests {
     #[test]
     fn font_list_is_grouped_and_searched() {
         let all: Vec<String> = ["Georgia", "Helvetica", "Menlo", "PingFang SC", "Songti SC", "Kaiti SC", "Webdings", "LXGW WenKai"].map(String::from).to_vec();
-        let dl: Vec<_> = ["lxgw-wenkai", "zhuque-fangsong"].iter().filter_map(|id| crate::font_downloads::entry(id)).collect();
+        // The shipped catalog is empty (nothing is downloaded); the grouping is tested on a made-up one.
+        let catalog: &'static [crate::font_downloads::Entry] = Box::leak(crate::font_downloads::parse(r#"{"fonts":[
+            {"id":"lxgw-wenkai","family":"LXGW WenKai","zh":"霞鹜文楷","en":"LXGW WenKai","class":"kai","files":[]},
+            {"id":"zhuque-fangsong","family":"Zhuque Fangsong","zh":"朱雀仿宋","en":"Zhuque Fangsong","class":"song","files":[]}]}"#).unwrap().into_boxed_slice());
+        let dl: Vec<_> = ["lxgw-wenkai", "zhuque-fangsong"].iter().filter_map(|id| catalog.iter().find(|e| e.id == *id)).collect();
         let list = arrange("", false, &all, &dl, &[], &[]);
         assert_eq!(list[0], Choice::Reset);
         assert_eq!(headers(&list), ["Sans serif", "Serif", "Monospace", "Chinese sans", "Chinese serif", "Kai & handwriting"]);

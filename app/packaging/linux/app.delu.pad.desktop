@@ -6,5 +6,5 @@ Exec=quiet_md %U
 Icon=app.delu.pad
 Terminal=false
 Categories=Office;TextEditor;
-MimeType=text/markdown;text/x-markdown;inode/directory;x-scheme-handler/quietmd;
+MimeType=text/markdown;text/x-markdown;inode/directory;x-scheme-handler/delu;
 StartupWMClass=app.delu.pad

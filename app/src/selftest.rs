@@ -98,7 +98,7 @@ fn drive(dir: &Path, report: &Path) -> anyhow::Result<bool> {
         let mut child = std::process::Command::new(&exe)
             .env(PHASE_ENV, phase.to_string()).env(DIR_ENV, &dir).env("QUIET_MD_HOME", &library)
             .env("QUIET_MD_LOG_DIR", dir.join("logs"))
-            .env_remove("FDL_SCRIPT").env_remove("QUIET_MD_UPDATE_URL")
+            .env_remove("FDL_SCRIPT")
             .stdin(std::process::Stdio::null()).stdout(out.try_clone()?).stderr(out)
             .spawn()?;
         let t0 = Instant::now();
@@ -196,7 +196,6 @@ impl Run {
         scenario!(self, "import-markdown-and-folder", self.import());
         scenario!(self, "trash-and-restore", self.trash_restore());
         scenario!(self, "board-opens", self.board());
-        scenario!(self, "update-check-and-signature", self.update());
         self.carry.entries = self.ws(|w, _, _| w.entries.len()).unwrap_or(0);
         let _ = std::fs::write(self.dir.join("carry.json"), serde_json::to_vec(&self.carry).unwrap_or_default());
     }
@@ -412,32 +411,6 @@ impl Run {
         }
     }
 
-    /// 检查更新 against a local server: the manifest is read and validated,
-    /// the package downloads at once, and the release key turns down its
-    /// signature (made with a throwaway key, which does verify it), so nothing
-    /// is staged.
-    async fn update(&mut self) -> Step {
-        let platform = crate::update::platform().ok_or("no update platform")?;
-        let name = crate::update::package_name(UPDATE_VERSION, platform);
-        let signature = update_signature(&name).ok_or("no test signature for this platform")?;
-        let url = serve_update(&name, &signature).map_err(|e| format!("local server: {e}"))?;
-        let dir = self.dir.join("updates");
-        crate::update::redirect(url, dir.clone());
-        self.cx.update(|cx| crate::update::check(true, cx));
-        let mut state = crate::update::State::Idle;
-        self.until("the download", 50, |_, _, cx| { state = crate::update::state(cx); !matches!(state, crate::update::State::Checking | crate::update::State::Idle | crate::update::State::Downloading(_)) }).await?;
-        match &state {
-            // Turned down twice (the second download goes past caches), at the full size.
-            crate::update::State::Failed(e) if e.ends_with("(signature)") => {}
-            s => return Err(format!("a package signed by another key ended in {s:?}")),
-        }
-        let staged = dir.join(UPDATE_VERSION);
-        if std::fs::read_dir(&staged).is_ok_and(|mut d| d.next().is_some()) { return Err(format!("the rejected package was kept in {}", staged.display())) }
-        let key = minisign_verify::PublicKey::from_base64(UPDATE_KEY).map_err(|e| e.to_string())?;
-        if !crate::update::signed(UPDATE_PACKAGE, &signature, &name, &key) { return Err("the test key does not verify the package".into()) }
-        Ok(())
-    }
-
     /// Launch 2: the document typed in launch 1 opens with its text, and the
     /// library was not seeded again.
     async fn reopen(&mut self) -> Step {
@@ -459,51 +432,3 @@ impl Run {
     }
 }
 
-// ---- the update server
-
-const UPDATE_VERSION: &str = "99.0.0";
-const UPDATE_PACKAGE: &[u8] = b"quiet.md self-test package\n";
-/// A throwaway minisign key (not the release key) and its signatures of
-/// `UPDATE_PACKAGE` under each platform's package name for `UPDATE_VERSION`.
-const UPDATE_KEY: &str = "RWSAXatwncDz4nQwcTTXRM1RbeEkn/+LQLg5kPbhNrWytmawPGQTB7ha";
-const UPDATE_SIG: &str = "RUSAXatwncDz4j6nKamMtjGoHaCy11n2Iv+Ny4fuFOFJDVqup2A7n8yKuJ6ZWJKR3hU/sTtSUyC9G3PqntbEdU3nIpsmkajAsQc=";
-const UPDATE_GLOBAL: &[(&str, &str)] = &[
-    ("quiet-md-99.0.0-macos-arm64.zip", "RTMt7kbuSwZqUNc9Aqh3hasvD8vHz6kLEzykSVnF4UVRAStTBZB8weX87n+yzsLCNLOtPJTwgwXyBdYDJZ4KAw=="),
-    ("quiet-md-99.0.0-macos-x86_64.zip", "GjUIl9SPa5CJmv6cvRiXilWjKyTGcuAnZYAXWa8MfH9bqWxESYu4/wa2f1qOSWZsKNNtrtsQ2r9VjL8PNk/LDg=="),
-    ("quiet-md-99.0.0-windows-x64-setup.exe", "eufYxDk9CukTSPEeaoeMcgVauDpJis4/2ef0MLOBi87Xm3sRvwu7GcaXTxR5p3yosrrcmwKSb/frX7ew37EPDg=="),
-    ("quiet-md-99.0.0-x86_64.AppImage", "bR7dVffRIGbO0y0RBIpHtFqnhlADJcZF8fBkpYc0atxmO3ZIkbTXxITZJhHa+im0vx9rq7z9IcEftZXzGAe+Bg=="),
-];
-
-fn update_signature(name: &str) -> Option<String> {
-    let (_, global) = UPDATE_GLOBAL.iter().find(|(n, _)| *n == name)?;
-    Some(format!("untrusted comment: signature from minisign secret key\n{UPDATE_SIG}\ntrusted comment: {name}\n{global}\n"))
-}
-
-/// Serves the manifest and the package on 127.0.0.1 for the rest of the run;
-/// the update URL to use.
-fn serve_update(name: &str, signature: &str) -> std::io::Result<String> {
-    use std::io::{Read, Write};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
-    let base = format!("http://{}", listener.local_addr()?);
-    let platform = crate::update::platform().unwrap_or_default();
-    let manifest = serde_json::json!({ "version": UPDATE_VERSION, "url": format!("{base}/v{UPDATE_VERSION}/{name}"), "size": UPDATE_PACKAGE.len(), "signature": signature }).to_string();
-    let files = [(format!("/update-{platform}.json"), manifest.into_bytes()), (format!("/v{UPDATE_VERSION}/{name}"), UPDATE_PACKAGE.to_vec())];
-    std::thread::spawn(move || {
-        for mut stream in listener.incoming().flatten() {
-            let mut buf = vec![0u8; 4096];
-            let mut got = 0;
-            while got < buf.len() && !buf[..got].windows(4).any(|w| w == b"\r\n\r\n") {
-                match stream.read(&mut buf[got..]) { Ok(0) | Err(_) => break, Ok(n) => got += n }
-            }
-            let req = String::from_utf8_lossy(&buf[..got]);
-            // As a CDN does: the query (the updater's `nocache=` retry) is not part of the file.
-            let path = req.split_whitespace().nth(1).unwrap_or("").split('?').next().unwrap_or("");
-            let reply = match files.iter().find(|(p, _)| p == path) {
-                Some((_, body)) => [format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).into_bytes(), body.clone()].concat(),
-                None => b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
-            };
-            let _ = stream.write_all(&reply);
-        }
-    });
-    Ok(base)
-}
