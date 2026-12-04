@@ -4,19 +4,25 @@ pub use crate::themes::doc_len;
 /// The active theme's resolved style (themes.rs).
 pub fn style() -> &'static crate::themes::Style { crate::themes::active() }
 /// Body text at 外观 › 正文字号 (`themes::doc_len`), like every type metric below.
-pub fn body_size() -> f32 { doc_len(style().num("page.size")) }
-pub fn body_line() -> f32 { doc_len(style().num("page.line")) }
-pub fn block_gap() -> f32 { style().num("p.gap") }
+pub fn body_size() -> f32 { crate::delu_mobile::metrics::current_scale().map_or_else(|| doc_len(style().num("page.size")), |t| doc_len(t.prose)) }
+pub fn body_line() -> f32 { crate::delu_mobile::metrics::current_scale().map_or_else(|| doc_len(style().num("page.line")), |t| doc_len(t.prose_line)) }
+pub fn block_gap() -> f32 { crate::delu_mobile::metrics::current_scale().map_or_else(|| style().num("p.gap"), |t| t.spacing.para) }
 fn h(level: u8) -> u8 { level.clamp(1, 9) }
 pub fn heading_metrics(level: u8) -> BlockMetrics {
     let (s, l) = (style(), h(level));
+    // phones and tablets: the 11.2 sizes for H2 and the spacing above it
+    if let (2, Some(t)) = (l, crate::delu_mobile::metrics::current_scale()) {
+        return BlockMetrics { size: doc_len(t.h2), line_height: doc_len(t.h2_line), mt: t.spacing.h2, mb: t.spacing.para };
+    }
     BlockMetrics { size: doc_len(s.num(&format!("h{l}.size"))), line_height: doc_len(s.num(&format!("h{l}.line"))), mt: s.num(&format!("h{l}.mt")), mb: s.num(&format!("h{l}.mb")) }
 }
 pub fn heading_weight(level: u8) -> gpui::FontWeight { gpui::FontWeight(style().num(&format!("h{}.weight", h(level)))) }
 pub fn heading_font(level: u8) -> &'static str { crate::themes::doc_font(&format!("h{}.font", h(level))) }
 pub fn heading_color(level: u8) -> Option<gpui::Hsla> { style().color(&format!("h{}.color", h(level))) }
 /// The page title.
-pub fn title() -> BlockMetrics { BlockMetrics { size: doc_len(style().num("title.size")), line_height: doc_len(style().num("title.line")), mt: 0., mb: 0. } }
+pub fn title() -> BlockMetrics {
+    if let Some(t) = crate::delu_mobile::metrics::current_scale() { return BlockMetrics { size: doc_len(t.title), line_height: doc_len(t.title_line), mt: 0., mb: 0. }; }
+    BlockMetrics { size: doc_len(style().num("title.size")), line_height: doc_len(style().num("title.line")), mt: 0., mb: 0. } }
 /// Document text's family: 外观 › 文档字体 when the reader picked one, else the
 /// theme's. UI fonts stay the system's.
 pub fn body_font() -> &'static str { crate::themes::doc_font("page.font") }

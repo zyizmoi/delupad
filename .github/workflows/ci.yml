@@ -21,6 +21,13 @@ jobs:
           components: rustfmt
       - run: cargo fmt --all -- --check
 
+  brand:
+    name: brand assets (no old logo or "d" tile)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: scripts/check-brand.sh
+
   dev-feature-guard:
     name: dev-only hot patching stays out
     runs-on: ubuntu-latest

@@ -100,7 +100,7 @@ kbd{font:500 11px/1 var(--font-mono);padding:3px 5px;border:1px solid currentCol
 .layout{display:grid;grid-template-columns:248px minmax(0,1fr);min-height:calc(100vh - 48px - 28px)}
 .side{position:sticky;top:48px;align-self:start;height:calc(100vh - 48px - 28px);overflow:auto;background:var(--paper-2);border-right:1px solid var(--rule);padding:var(--s5) var(--s3)}
 .side .vault{display:flex;align-items:center;gap:10px;padding:0 var(--s2) var(--s4);font-weight:650;font-size:15px}
-.side .logo{width:26px;height:26px;border-radius:var(--r-sm);background:var(--hl);color:var(--hl-ink);display:grid;place-items:center;font-weight:750;font-size:15px}
+.side .logo{width:26px;height:26px;flex:none;display:block}
 .side h2{font:500 12px/1 var(--font-ui);color:var(--ink-3);margin:var(--s3) var(--s2) var(--s2)}
 .side ol{list-style:none;margin:0;padding:0}
 .side li a{display:flex;gap:10px;align-items:baseline;padding:6px var(--s2);border-radius:var(--r-sm);text-decoration:none;font-size:14px;color:var(--ink-2)}
@@ -216,7 +216,7 @@ figcaption{margin-top:var(--s2);font:400 12.5px/1.4 var(--font-mono);color:var(-
 </div>
 <div class="layout">
   <nav class="side" aria-label="Contents">
-    <div class="vault"><span class="logo">d</span>Delu Pad</div>
+    <div class="vault"><svg class="logo" viewBox="28 28 200 200" aria-hidden="true"><path fill="#ede94e" d="M74 28 H164 L228 92 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z"/><path fill="#c9c510" d="M164 28 L228 92 H182 A18 18 0 0 1 164 74 Z"/><path fill="#292807" d="M63 136 A30 30 0 0 0 123 136 A8 8 0 0 0 107 136 A14 14 0 0 1 79 136 A8 8 0 0 0 63 136 Z M133 136 A30 30 0 0 0 193 136 A8 8 0 0 0 177 136 A14 14 0 0 1 149 136 A8 8 0 0 0 133 136 Z"/></svg>Delu Pad</div>
     <h2>Brief</h2>
     <ol><li><a href="#1-the-product-in-one-page"><span class="n">1</span>The product in one page</a></li><li><a href="#2-how-it-fits-together"><span class="n">2</span>How it fits together</a></li><li><a href="#3-the-stack"><span class="n">3</span>The stack</a></li><li><a href="#4-files-and-formats"><span class="n">4</span>Files and formats</a></li><li><a href="#5-the-second-reader-ai"><span class="n">5</span>The second reader (AI)</a></li><li><a href="#6-design"><span class="n">6</span>Design</a></li><li><a href="#7-performance-budget"><span class="n">7</span>Performance budget</a></li><li><a href="#8-roadmap"><span class="n">8</span>Roadmap</a></li><li><a href="#9-risks"><span class="n">9</span>Risks</a></li><li><a href="#10-decisions-and-assumptions"><span class="n">10</span>Decisions and assumptions</a></li></ol>
     <div class="files">

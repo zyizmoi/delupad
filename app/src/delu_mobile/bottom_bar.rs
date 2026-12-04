@@ -35,7 +35,7 @@ pub(crate) struct BottomBarActions {
 }
 
 /// The bar. `kinds` are the glyphs in the pill (one per distinct kind); `safe_bottom` the bottom inset.
-pub(crate) fn phone_bottom_bar(count: usize, glyphs: &[Kind], reading: Option<usize>, safe_bottom: f32, a: BottomBarActions) -> impl IntoElement {
+pub(crate) fn phone_bottom_bar(count: usize, glyphs: &[Kind], reading: Option<usize>, safe_bottom: f32, a: BottomBarActions) -> impl IntoElement + use<> {
     let (s, n, c) = (a.search, a.notes, a.check);
     let tiles = glyphs.iter().map(|k| {
         let st = kinds::style(*k);
