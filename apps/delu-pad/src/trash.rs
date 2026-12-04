@@ -170,12 +170,9 @@ pub(crate) fn empty_state(illus: &'static str, text: &'static str) -> Div {
         .pb(px(64.))
         // the illustration pops in and the line fades in under it (design/motion.md, "Onboarding and empty states")
         .child(
-            crate::design::motion::arrive(
-                "empty-illus",
-                img(illus_for(illus)).size(px(120.)),
-            )
-            .from(0., crate::design::motion::SHIFT_M)
-            .pop(),
+            crate::design::motion::arrive("empty-illus", img(illus_for(illus)).size(px(120.)))
+                .from(0., crate::design::motion::SHIFT_M)
+                .pop(),
         )
         .child(crate::design::motion::arrive(
             "empty-text",

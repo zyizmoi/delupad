@@ -642,7 +642,9 @@ impl Workspace {
                     div().mt(px(20.)).flex().gap(px(8.)).child(
                         crate::design::Button::primary("empty-main-open")
                             .label(tr("添加文件夹…", "Add folder…"))
-                            .on_click(cx.listener(|w, _, window, cx| w.open_folder_dialog(window, cx))),
+                            .on_click(
+                                cx.listener(|w, _, window, cx| w.open_folder_dialog(window, cx)),
+                            ),
                     ),
                 )
                 .from(0., crate::design::motion::SHIFT_L)
