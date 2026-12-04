@@ -27,6 +27,8 @@ pub enum GateReason {
     Muted,
     /// The decision model saw nothing to critique.
     RemoteSkip,
+    /// Held when the provider changed: read when its text next changes, or on Check me.
+    Held,
 }
 
 impl fmt::Display for GateReason {
@@ -37,6 +39,7 @@ impl fmt::Display for GateReason {
             Self::Unchanged => "unchanged",
             Self::Muted => "all kinds muted",
             Self::RemoteSkip => "nothing to critique",
+            Self::Held => "held since the provider changed",
         })
     }
 }

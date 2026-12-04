@@ -248,6 +248,14 @@ impl<L: LlmClient> ReaderSession<L> {
         &self.model
     }
 
+    /// Holds every open note's blocks as they are: nothing is read on its own until its text
+    /// changes (see [`delu_ai::ReaderEngine::hold_unread`]).
+    pub fn hold_unread(&mut self) {
+        for st in self.notes.values_mut() {
+            st.engine.hold_unread();
+        }
+    }
+
     /// Uses `gate` in front of every note's runs from now on (a decision model's gate, see
     /// `delu_ai::JevGate`). Notes already open switch at once; skips remembered so far are forgotten.
     pub fn set_gate(&mut self, gate: Option<Arc<dyn delu_ai::Gate>>) {
@@ -557,10 +565,15 @@ impl<L: LlmClient> ReaderSession<L> {
             .ok_or_else(|| ReaderError::NoteNotOpen(path.to_string()))?;
         let mut ids = Vec::new();
         for r in blocks {
-            let (i, id) = st
-                .tracker
-                .resolve(r)
-                .ok_or_else(|| ReaderError::UnknownBlock(format!("{r:?}")))?;
+            let Some((i, id)) = st.tracker.resolve(r) else {
+                // A block that exists but carries no text (an empty paragraph the editor
+                // keeps, an id line) has nothing to read: skip it. Only a block that is not
+                // in the note at all is an error.
+                if matches!(r, BlockRef::Index(i) if doc.block(*i).is_some()) {
+                    continue;
+                }
+                return Err(ReaderError::UnknownBlock(format!("{r:?}")));
+            };
             if let Some(b) = doc.block(i).filter(|b| reviewable(b)) {
                 st.engine.on_block_edited(id, &b.text, now);
                 ids.push(id.clone());
@@ -593,10 +606,15 @@ impl<L: LlmClient> ReaderSession<L> {
             .ok_or_else(|| ReaderError::NoteNotOpen(path.to_string()))?;
         let mut ids = Vec::new();
         for r in blocks {
-            let (i, id) = st
-                .tracker
-                .resolve(r)
-                .ok_or_else(|| ReaderError::UnknownBlock(format!("{r:?}")))?;
+            let Some((i, id)) = st.tracker.resolve(r) else {
+                // A block that exists but carries no text (an empty paragraph the editor
+                // keeps, an id line) has nothing to read: skip it. Only a block that is not
+                // in the note at all is an error.
+                if matches!(r, BlockRef::Index(i) if doc.block(*i).is_some()) {
+                    continue;
+                }
+                return Err(ReaderError::UnknownBlock(format!("{r:?}")));
+            };
             if let Some(b) = doc.block(i).filter(|b| reviewable(b)) {
                 st.engine.on_block_edited(id, &b.text, now);
                 ids.push(id.clone());
