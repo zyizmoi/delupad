@@ -25,6 +25,11 @@ Web download of the release build: 28.5 MB for the whole folder (9.3 MB brotli),
 | Themes (paper and ink, dark) | 1 | built | inherited | inherited | verified | planned |
 | Byte-identical saves | 1 | verified (tests) | verified (core tests) | verified (core tests) | built | planned |
 | Highlights | 2 | built | inherited | inherited | verified | planned |
+| Size classes and input mode (touch vs pointer, hardware-key switch) | 7 | built (tests) | built (tests) | built (tests) | verified | planned |
+| Touch selection: long press, 44 px handles, selection bar | 7 | built | built | built | verified (mouse events, not a real touch) | planned |
+| Keyboard accessory toolbar (48 px, full and reduced) | 7 | built | built | built | verified (on-screen keyboard height not tested) | planned |
+| Bottom sheet, swipe cards, glyph gutter, phone bottom bar (gallery and `?demo=mobile`) | 7 | built | built | built | verified (demo) | planned |
+| Installable web app (manifest, icons, safe areas, theme colour) | 7 | n/a | n/a | n/a | built (no service worker) | planned |
 | Margin notes | 2 | built | inherited | inherited | verified | planned |
 | Sidecar files (`.delu/`) | 2 | built | inherited | inherited | verified (persist in OPFS) | planned |
 | Re-anchoring | 2 | verified (core tests) | verified (core tests) | verified (core tests) | verified (core tests) | planned |
