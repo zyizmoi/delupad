@@ -2,7 +2,7 @@
 
 Delu Pad makes no network call except the ones the user turns on: AI provider calls, git sync remotes, the pinned embedding-model download, and ChatGPT sign-in. There is no telemetry, no crash reporting, no update check, no font download and no analytics. This file lists every path that can reach a network, audited 4 Dec 2026 across `app/`, `crates/` and the packaging files.
 
-The check `scripts/check-network.sh` (job `network` in `.github/workflows/ci.yml`, step `check-network` in `cicd/ci.yaml`) fails if a shipped source names a host that is not in `cicd/network-allowlist.txt`. Adding a host needs a row here and the owner's sign-off.
+The check `scripts/check-network.sh` (step `check-network` in `cicd/ci.yaml`) fails if a shipped source names a host that is not in `cicd/network-allowlist.txt`. Adding a host needs a row here and the owner's sign-off.
 
 ## What can reach a network
 

@@ -12,7 +12,7 @@
 #                                       print the nightly version, e.g. 0.1.0-nightly.20261204+3f2a1bc
 #   scripts/version.sh nightly-env [same options]
 #                                       print DELU_PRERELEASE=, DELU_BUILD_ID=, DELU_ANDROID_CODE= and
-#                                       DELU_NIGHTLY_VERSION= lines (append them to $GITHUB_ENV, or eval them)
+#                                       DELU_NIGHTLY_VERSION= lines (eval them, as cicd/nightly.yaml does)
 #   scripts/version.sh gradle-args [V]  the -P arguments scripts/android-build.sh gives Gradle
 #
 # Android versionCode (monotonic, equal to SemVer order, under Google Play's 2,100,000,000 cap):
