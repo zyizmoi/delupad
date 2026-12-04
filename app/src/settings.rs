@@ -1435,6 +1435,7 @@ impl Workspace {
         }
         // 匿名使用统计 off: forget the app's id and waiting days.
         if old.usage_stats.unwrap_or(old.auto_update) && !p.usage_stats.unwrap_or(p.auto_update) { crate::usage::forget(); }
+        if p.reader != old.reader { self.reader_apply_prefs(); }
         if p.appearance != old.appearance { apply_appearance(&p.appearance); }
         if p.doc_family != old.doc_family { crate::fonts::probe(&p.doc_family, cx); }
         if p.ui_family != old.ui_family { crate::fonts::probe(&p.ui_family, cx); }
