@@ -12,15 +12,15 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 
-use delu_ai::{
-    CompletionResponse, EnvState, LlmError, MockLlm, ModelRef, ProviderKind, ReaderSettings,
-};
+use delu_ai::{CompletionResponse, EnvState, LlmError, ReaderSettings};
 use delu_annot::{Annotation, AnnotationId, Kind, State};
 use delu_core::Workspace;
 use delu_ports::{VaultPath, ulid};
 use delu_reader::{BlockRef, PendingRun, ReaderError, ReaderSession, ReplyOutcome, RunOutcome};
 
 use super::clock::{SysClock, UlidIds, now_ms};
+use super::provider::{Built, Choice, Llm};
+use crate::delu_settings::Provider;
 use super::vault::SidecarVault;
 
 /// Polls a future once. `None` if it is not ready, which the mirror's vault and the mock model
@@ -97,7 +97,7 @@ pub(crate) fn with_id(md: &str, path: &str) -> String {
 /// The reader for one library: workspace, session, and the text last mirrored per note.
 pub(crate) struct Bridge {
     ws: Ws,
-    session: ReaderSession<MockLlm>,
+    session: ReaderSession<Llm>,
     vault: SidecarVault,
 }
 
@@ -119,8 +119,9 @@ impl Bridge {
             vault.put_note(p, &with_id(md, p)).map_err(|_| BridgeError::Path(p.clone()))?;
         }
         let ws = drive(Workspace::open(vault.clone(), SysClock, UlidIds)).ok_or(BridgeError::NotReady)??;
-        let model = ModelRef { provider: ProviderKind::Ollama, model: "mock".into() };
-        let session = ReaderSession::new(Arc::new(MockLlm::new()), model, settings);
+        // The mock until the app picks the provider the settings name (`set_client`).
+        let mock = super::provider::build(&Choice { provider: Provider::Mock, model: "mock".into(), key: None });
+        let session = ReaderSession::new(mock.client, mock.model, settings);
         Ok(Self { ws, session, vault })
     }
 
@@ -172,13 +173,28 @@ impl Bridge {
         Ok(self.session.check_me(&self.ws, &vp, &refs, now_ms())?)
     }
 
-    /// Runs that should start now (settled paragraphs), when the window is focused.
-    pub(crate) fn tick(&mut self, env: EnvState) -> Vec<PendingRun> {
-        self.session.tick(&self.ws, now_ms(), env)
+    /// Runs that should start at `now`: settled paragraphs, when every gate is open.
+    pub(crate) fn tick_at(&mut self, now: u64, env: EnvState) -> Vec<PendingRun> {
+        self.session.tick(&self.ws, now, env)
+    }
+
+    /// When an automatic run could next start (see `ReaderEngine::next_wake`).
+    pub(crate) fn next_wake(&self, now: u64) -> Option<u64> {
+        self.session.next_wake(now)
+    }
+
+    /// Runs on the model client of `built` from now on.
+    pub(crate) fn set_client(&mut self, built: &Built) {
+        self.session.set_llm(Arc::clone(&built.client), built.model.clone());
+    }
+
+    /// The model every run asks.
+    pub(crate) fn model_name(&self) -> String {
+        self.session.model().model.clone()
     }
 
     /// Sends a run to the model and waits for the reply, without borrowing the bridge.
-    pub(crate) fn client(&self) -> Arc<MockLlm> {
+    pub(crate) fn client(&self) -> Arc<Llm> {
         self.session.client()
     }
 
@@ -448,7 +464,7 @@ mod tests {
     fn the_seed_library_has_a_contradiction_that_names_the_march_note() {
         let cars = include_str!("../../web/delu-library/Cities and cars.md");
         let march = include_str!("../../web/delu-library/Parking, March notes.md");
-        let mut b = Bridge::open(&[("Cities and cars.md".into(), cars.into()), ("Parking, March notes.md".into(), march.into())], None, ReaderSettings { max_per_run: 6, ..ReaderSettings::default() }).unwrap();
+        let mut b = Bridge::open(&[("Cities and cars.md".into(), cars.into()), ("Parking, March notes.md".into(), march.into())], None, ReaderSettings::default()).unwrap();
         let run = b.check_me("Cities and cars.md").unwrap();
         assert!(run.earlier().count() >= 1, "the March note is passed as an earlier block");
         let client = b.client();
