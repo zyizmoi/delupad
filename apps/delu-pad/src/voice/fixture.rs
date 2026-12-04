@@ -63,6 +63,32 @@ impl Say {
     }
 }
 
+/// Makes the ranking land in the band the story is named for: the fixture's pinned band wins over
+/// whatever the local ranking made of the demo library. Only the order and the band change, never a
+/// word of the transcript.
+pub(crate) fn force(sug: &mut delu_voice::Suggestion, say: Say) {
+    use delu_voice::{Band, Target};
+    let rank = |t: &Target, say: Say| -> u8 {
+        match (say, t) {
+            (Say::New, Target::NewNote) => 0,
+            (Say::New, Target::Note(_)) => 1,
+            (Say::New, _) => 2,
+            (_, Target::Note(_)) => 0,
+            _ => 1,
+        }
+    };
+    let band = match say {
+        Say::Sure => Band::Sure,
+        Say::Likely => Band::Likely,
+        Say::Unsure => Band::Unsure,
+        Say::New => Band::NewTopic,
+        Say::Silent => return,
+    };
+    // stable: best first within each group
+    sug.options.sort_by_key(|o| rank(&o.target, say));
+    sug.band = band;
+}
+
 /// A page-address parameter, in dev web builds.
 #[cfg(all(feature = "dev-seed", target_family = "wasm"))]
 fn param(name: &str) -> Option<String> {
