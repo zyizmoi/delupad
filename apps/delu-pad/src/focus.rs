@@ -213,10 +213,23 @@ impl Workspace {
         .detach();
     }
 
+    /// The bars that change with 专注模式 fade in when it starts or ends (design/motion.md, "Focus mode").
+    /// Not at the first frame, and not at the Reduced level beyond a short fade.
+    pub(crate) fn chrome_fade(&self, id: &'static str, el: AnyElement) -> AnyElement {
+        let a = crate::design::motion::arrive((id, self.chrome_epoch), el);
+        if self.chrome_epoch == 0 {
+            a.over(Duration::ZERO).into_any_element()
+        } else {
+            a.over(crate::design::motion::SHORT).into_any_element()
+        }
+    }
+
     pub fn enter_focus(&mut self, cx: &mut Context<Self>) {
         if self.focus_mode.on() || !self.can_focus(cx) {
             return;
         }
+        self.chrome_epoch = self.chrome_epoch.wrapping_add(1).max(1);
+        self.sidebar_user = true;
         self.doc_menu = false;
         self.doc_sub = None;
         self.focus_mode.saved = Some(Saved {
@@ -241,6 +254,11 @@ impl Workspace {
         let Some(saved) = self.focus_mode.saved.take() else {
             return;
         };
+        self.chrome_epoch = self.chrome_epoch.wrapping_add(1).max(1);
+        self.sidebar_user = true;
+        if saved.sidebar_open && !self.sidebar_open {
+            self.sidebar_epoch = self.sidebar_epoch.wrapping_add(1);
+        }
         self.sidebar_open = saved.sidebar_open;
         self.sidebar_auto_hidden = saved.sidebar_auto_hidden;
         self.focus_mode.reveal = false;

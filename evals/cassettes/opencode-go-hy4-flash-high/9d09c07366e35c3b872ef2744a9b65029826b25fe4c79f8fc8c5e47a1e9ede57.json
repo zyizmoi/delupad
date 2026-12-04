@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "9d09c07366e35c3b872ef2744a9b65029826b25fe4c79f8fc8c5e47a1e9ede57",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-28\",\"body\":\"Premise: tenants need heat; conclusion: abolish landlords and seize housing. The modest claim cannot support the sweeping one, and the retreat avoids defending it. This matches motte_and_bailey.\",\"confidence\":\"high\",\"fallacy_name\":\"motte_and_bailey\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Landlords should be abolished entirely and all housing seized. When pressed, I only mean that tenants deserve a working heater.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Motte-and-bailey\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1141,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1935,
+    "reasoning": 1798,
+    "reported_cost": null
+  }
+}

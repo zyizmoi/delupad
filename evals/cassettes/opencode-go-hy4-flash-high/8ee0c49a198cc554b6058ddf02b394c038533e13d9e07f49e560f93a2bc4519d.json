@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "8ee0c49a198cc554b6058ddf02b394c038533e13d9e07f49e560f93a2bc4519d",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-32\",\"body\":\"The premise makes leaving early a disqualifying trait of 'true fan,' then concludes the leavers were not real fans. That immunizes the claim from counterexamples.\",\"confidence\":\"high\",\"fallacy_name\":\"no_true_scotsman\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"No true fan would leave before the final whistle. Those who left early were simply never real fans of the club.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"No true fan fallacy\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1144,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 2062,
+    "reasoning": 1933,
+    "reported_cost": null
+  }
+}

@@ -324,8 +324,18 @@ impl Workspace {
 
     /// The mode menu: a native menu with two-line rows (name over a
     /// description); hovering paints the accent, the current mode carries a check.
-    pub(crate) fn render_mode_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.mode_menu || self.current.is_none() {
+    pub(crate) fn render_mode_menu(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let pres = crate::design::motion::presence(
+            "mode-menu",
+            0,
+            self.mode_menu && self.current.is_some(),
+            window,
+        );
+        if !pres.shown() {
             return None;
         }
         let at = self.mode_btn_bounds.get()?;
@@ -345,6 +355,7 @@ impl Workspace {
         };
         let btn = self.mode_btn_bounds.clone();
         let menu = Popover::new("doc-mode-menu")
+            .leaving(pres.leaving())
             .menu()
             .w(px(crate::design::menu_w::MD))
             .on_mouse_down_out(cx.listener(move |w, ev: &MouseDownEvent, _, cx| {

@@ -54,9 +54,18 @@ fn assert_no_secrets(dir: &Path) {
         let v: serde_json::Value = serde_json::from_str(&text).unwrap();
         let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
         keys.sort_unstable();
+        // A decision cassette (jev-*) holds the request key and the reply body, never a header.
+        let expected: &[&str] = if path
+            .components()
+            .any(|c| c.as_os_str().to_string_lossy().starts_with("jev-"))
+        {
+            &["body", "key", "status", "version"]
+        } else {
+            &["key", "model", "text", "usage", "version"]
+        };
         assert_eq!(
             keys,
-            ["key", "model", "text", "usage", "version"],
+            expected,
             "{}: a cassette holds the reply and nothing else",
             path.display()
         );
@@ -159,6 +168,11 @@ fn a_live_spec_replays_offline_from_recorded_cassettes() {
     );
     let replayed: Report =
         serde_json::from_str(&std::fs::read_to_string(&out_path).unwrap()).unwrap();
+    // The per-annotation verdicts are kept in memory only, so they are not in the JSON.
+    let mut live_report = live_report;
+    for c in &mut live_report.cases {
+        c.verdicts.clear();
+    }
     assert_eq!(replayed, live_report);
     assert_eq!(replayed.model, "anthropic/claude-haiku-5-5");
 }

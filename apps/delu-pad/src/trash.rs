@@ -167,15 +167,21 @@ pub(crate) fn empty_state(illus: &'static str, text: &'static str) -> Div {
         .items_center()
         .justify_center()
         .pb(px(64.))
-        .child(img(illus_for(illus)).size(px(120.)))
+        // the illustration pops in and the line fades in under it (design/motion.md, "Onboarding and empty states")
         .child(
+            crate::design::motion::arrive("empty-illus", img(illus_for(illus)).size(px(120.)))
+                .from(0., crate::design::motion::SHIFT_M)
+                .pop(),
+        )
+        .child(crate::design::motion::arrive(
+            "empty-text",
             div()
                 .mt(px(16.))
                 .text_size(px(13.))
                 .line_height(px(20.))
                 .text_color(Theme::text_caption())
                 .child(text),
-        )
+        ))
 }
 
 impl Workspace {

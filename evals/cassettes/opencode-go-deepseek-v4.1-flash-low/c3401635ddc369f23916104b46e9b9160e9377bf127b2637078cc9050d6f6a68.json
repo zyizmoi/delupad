@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "c3401635ddc369f23916104b46e9b9160e9377bf127b2637078cc9050d6f6a68",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-08\",\"body\":\"Premise: allowing one resubmission cues students to demand unlimited resubmissions. Conclusion: grades and the degree lose all value. The chain presupposes both an inevitable escalation and no institutional check on it (policy caps, instructor discretion, assessment standards) — what keeps one permitted resubmission from staying a bounded accommodation?\",\"confidence\":\"high\",\"fallacy_name\":\"slippery_slope\",\"kind\":\"fallacy\",\"question_for_author\":\"What mechanism makes the step from one permitted resubmission to resubmitting every essay inevitable rather than optional?\",\"quote\":\"Letting students resubmit one essay will lead to resubmitting every essay.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Escalation asserted, not shown\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1173,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 283,
+    "reasoning": 102,
+    "reported_cost": null
+  }
+}

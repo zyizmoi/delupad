@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "c16d6ddcbe3f20f75ac276bbed7738d69115e07b14c94e4b393c556360ce13c7",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-07\",\"body\":\"One permit is treated as guaranteeing fifty trucks, clogged sidewalks, closed restaurants and an emptied downtown with no step-by-step mechanism or threshold given. What stops the chain at, say, a handful of trucks?\",\"confidence\":\"high\",\"fallacy_name\":\"slippery_slope\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"If the city allows one food truck on this street, soon there will be fifty. Then the sidewalks will clog, restaurants will close, and the whole downtown will empty out.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Unargued chain from one truck to fifty\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1177,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 226,
+    "reasoning": 68,
+    "reported_cost": null
+  }
+}

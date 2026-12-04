@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "393a5345f2fecc79188dafd00249fa8edc044d33c4d5f99271aacbb4f77b599f",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-06\",\"body\":\"The argument treats two options as exhaustive: support the community or oppose it. Positions like qualified support, neutrality, or abstaining are excluded without argument. What becomes of someone who backs most open source work but opposes specific licensing terms?\",\"confidence\":\"high\",\"fallacy_name\":\"false_dilemma\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"You are either with the open source community or you are against it.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Excluded middle on community stance\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1159,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 225,
+    "reasoning": 92,
+    "reported_cost": null
+  }
+}

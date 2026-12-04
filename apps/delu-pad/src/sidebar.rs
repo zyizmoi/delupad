@@ -121,6 +121,12 @@ impl Workspace {
     /// The sidebar shown or hidden by hand: new main windows open as it was left (#510). A window
     /// too narrow for it, 专注模式 and a rename revealing a row change it for the moment only.
     pub(crate) fn set_sidebar(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.sidebar_open != open {
+            self.sidebar_user = true;
+            if open {
+                self.sidebar_epoch = self.sidebar_epoch.wrapping_add(1);
+            }
+        }
         self.sidebar_open = open;
         if crate::settings::prefs().sidebar_closed == open {
             self.set_pref(|p| p.sidebar_closed = !open, cx)

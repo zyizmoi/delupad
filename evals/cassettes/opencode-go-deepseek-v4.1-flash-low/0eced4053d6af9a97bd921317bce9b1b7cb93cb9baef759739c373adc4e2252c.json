@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "0eced4053d6af9a97bd921317bce9b1b7cb93cb9baef759739c373adc4e2252c",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"sub-06\",\"body\":\"\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"assumption\",\"question_for_author\":\"\",\"quote\":\"so students should drop their laptops\",\"severity\":\"major\",\"sources\":[],\"title\":\"Memory gain alone doesn't settle policy\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1156,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 271,
+    "reasoning": 195,
+    "reported_cost": null
+  }
+}

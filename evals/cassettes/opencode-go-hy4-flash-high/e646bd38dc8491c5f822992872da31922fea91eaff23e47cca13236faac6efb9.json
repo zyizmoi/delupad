@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "e646bd38dc8491c5f822992872da31922fea91eaff23e47cca13236faac6efb9",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"con-07\",\"body\":\"What is the basis for treating next year's budget as open-ended?\",\"confidence\":\"low\",\"fallacy_name\":\"\",\"kind\":\"question\",\"question_for_author\":\"\",\"quote\":\"Next year the budget is open-ended, so we can spend whatever the project needs.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Budget basis\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1166,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 4863,
+    "reasoning": 4770,
+    "reported_cost": null
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "9694cec586155d1d9ec0cb27b22bcb345eccdddc24be61127ad13ce8e70eb547",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"sub-04\",\"body\":\"\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"assumption\",\"question_for_author\":\"\",\"quote\":\"Subscribers are loyal and they open every issue.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Loyalty may select subscribers, not cause it\"}] ,\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1163,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 320,
+    "reasoning": 233,
+    "reported_cost": null
+  }
+}
