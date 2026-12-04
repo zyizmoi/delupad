@@ -567,7 +567,7 @@ impl Workspace {
     fn web_mirror(&mut self, place: &Place) {
         let Some(seq) = self.nav.seq() else { return };
         let hash = hash_for(place, settings_slug(self.settings_page));
-        if std::mem::take(&mut self.web_quiet) || seq == 1 {
+        if std::mem::take(&mut self.web_replace) || seq == 1 {
             crate::web::nav::replace(seq, &hash);
         } else if self.nav.moved() {
             crate::web::nav::push(seq, &hash);
@@ -576,7 +576,7 @@ impl Workspace {
 
     /// The address names a place the library does not have: the default page and one toast.
     fn web_missing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.web_quiet = true;
+        self.web_replace = true;
         self.open_place(Place::Default, window, cx);
         self.show_toast_kind(
             crate::ui::ToastKind::Info,
@@ -602,7 +602,7 @@ impl Workspace {
         let route = route_from_hash(hash, |id| entries.iter().any(|e| e.id == id));
         match route {
             Route::Open(p) => {
-                self.web_quiet = true;
+                self.web_replace = true;
                 self.open_place(p, window, cx);
             }
             Route::Missing => self.web_missing(window, cx),

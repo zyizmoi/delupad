@@ -616,7 +616,7 @@ pub struct Workspace {
     pub(crate) nav_swallow: bool,
     /// The next move of the history replaces the browser's entry instead of adding one (web).
     #[cfg(target_family = "wasm")]
-    pub(crate) web_quiet: bool,
+    pub(crate) web_replace: bool,
     pub(crate) nav_bounds: [Rc<Cell<Option<Bounds<Pixels>>>>; 2],
     /// Last-frame bounds of each row's "…" button, to hang its menu from.
     pub more_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
@@ -1230,7 +1230,7 @@ impl Workspace {
             nav_press: None,
             nav_swallow: false,
             #[cfg(target_family = "wasm")]
-            web_quiet: false,
+            web_replace: false,
             nav_bounds: Default::default(),
             more_bounds: Default::default(),
             doc_menu: false,
