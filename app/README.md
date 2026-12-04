@@ -1,6 +1,8 @@
 # Delu Pad (app)
 
-Delu Pad is a notes app for your own computer. Notes are plain Markdown files in folders you choose, and a second reader can comment in the margin. This directory holds the desktop and web app, written in Rust on [GPUI](https://www.gpui.rs/). It is a fork of [Quiet.md](https://github.com/s1dashu/quiet-md); see [Credits and licence](#credits-and-licence).
+Delu Pad is a writing app for people who think by writing. As you draft, an AI reads along like a sharp friend and leaves notes in the margin: a counterpoint, an assumption you didn't state, a line that contradicts something you wrote last month. It helps you find the gaps and the links between your ideas, but it never writes a word for you. Your notes stay plain Markdown files in a folder you own.
+
+This directory holds the desktop and web app, written in Rust on [GPUI](https://www.gpui.rs/). It is a fork of [Quiet.md](https://github.com/s1dashu/quiet-md); see [Credits and licence](#credits-and-licence).
 
 Early development. Feature status on each platform is in [docs/parity.md](../docs/parity.md), and the product spec is [docs/BRIEF.md](../docs/BRIEF.md).
 
