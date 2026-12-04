@@ -99,6 +99,8 @@ pub(crate) struct Bridge {
     ws: Ws,
     session: ReaderSession<MockLlm>,
     vault: SidecarVault,
+    /// An embedder is set (asking the session would load a lazy model).
+    embedder_set: bool,
 }
 
 impl fmt::Debug for Bridge {
@@ -121,7 +123,7 @@ impl Bridge {
         let ws = drive(Workspace::open(vault.clone(), SysClock, UlidIds)).ok_or(BridgeError::NotReady)??;
         let model = ModelRef { provider: ProviderKind::Ollama, model: "mock".into() };
         let session = ReaderSession::new(Arc::new(MockLlm::new()), model, settings);
-        Ok(Self { ws, session, vault })
+        Ok(Self { ws, session, vault, embedder_set: false })
     }
 
     fn path(p: &str) -> Result<VaultPath, BridgeError> {
@@ -268,6 +270,24 @@ impl Bridge {
         let vp = Self::path(path)?;
         let now = now_ms();
         Ok(drive(self.session.reply(&self.ws, &vp, id, body, now)).ok_or(BridgeError::NotReady)??)
+    }
+
+    /// A note another program deleted leaves the reader's index (its annotation log stays).
+    pub(crate) fn remove_note(&mut self, path: &str) -> Result<(), BridgeError> {
+        let vp = Self::path(path)?;
+        self.ws.external_remove(&vp);
+        Ok(())
+    }
+
+    /// Earlier-note search by meaning (`Some`) or by keywords (`None`).
+    pub(crate) fn set_embedder(&mut self, embedder: Option<Arc<dyn delu_embed::Embedder>>) {
+        self.embedder_set = embedder.is_some();
+        self.session.set_embedder(embedder);
+    }
+
+    /// True while an embedder is set. Does not load a lazy model.
+    pub(crate) fn uses_embeddings(&self) -> bool {
+        self.embedder_set
     }
 
     /// Runs the session with new settings (the Second reader page changed).
