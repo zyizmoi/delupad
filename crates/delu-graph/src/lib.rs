@@ -12,6 +12,7 @@
 
 mod areas;
 mod build;
+mod cache;
 mod confirm;
 mod engine;
 mod error;
@@ -35,6 +36,7 @@ mod vectors;
 
 pub use areas::{Area, AreaConfig, Areas, detect_areas};
 pub use confirm::{ConfirmRequest, Confirmed, confirm_relation, link_text, take_back_relation};
+pub use cache::{CACHE_FORMAT, GraphCache, Manifest};
 pub use build::{BuildConfig, BuildInput, Built, build_graph, build_graph_reusing};
 pub use engine::{
     AreaView, Capabilities, CypherResult, CypherValue, Direction, EdgeView, Endpoint, GraphEngine,
