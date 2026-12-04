@@ -1,7 +1,6 @@
 //! The pure part of sync: status text, dates and the list of things that need a look.
 //! No GPUI and no file system, so it is unit-tested on its own and compiles for the web.
 
-use delu_git::ConflictKind;
 
 /// Where the built-in sync is, as the status line tells it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -104,11 +103,12 @@ impl Item {
 
 /// The report's conflicts that have no file of their own to find again (the rest come from
 /// the scan of the library, so they survive a restart).
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn notices_from(report: &delu_git::SyncReport) -> Vec<Item> {
     report
         .conflicts
         .iter()
-        .filter(|c| c.kind == ConflictKind::EditedAndDeleted)
+        .filter(|c| c.kind == delu_git::ConflictKind::EditedAndDeleted)
         .map(|c| Item { path: c.path.clone(), kind: ItemKind::Kept })
         .collect()
 }
@@ -152,9 +152,10 @@ mod tests {
         assert!(banner_text(3).starts_with("3 notes were"));
     }
 
+    #[cfg(not(target_family = "wasm"))]
     #[test]
     fn only_edited_and_deleted_become_notices() {
-        use delu_git::{ConflictNotice, SyncReport};
+        use delu_git::{ConflictKind, ConflictNotice, SyncReport};
         let report = SyncReport {
             conflicts: vec![
                 ConflictNotice { path: "a.md".into(), kind: ConflictKind::SameTextEdited, copy: Some("a (conflict).md".into()) },
