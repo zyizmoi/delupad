@@ -169,7 +169,8 @@ mark.hl{background:var(--hl-mark);color:inherit;border-radius:3px;padding:3px 1p
 .wc{display:flex;gap:8px;margin-right:auto}
 .wc i{width:12px;height:12px;border-radius:50%;background:var(--rule-2)}
 .vault{display:flex;align-items:center;gap:8px;margin:4px 8px 8px;padding:6px 8px;border-radius:var(--r-sm);font-weight:700;font-size:14px;letter-spacing:-0.01em}
-.vault .logo{width:22px;height:22px;border-radius:var(--r-sm);background:var(--hl);color:var(--hl-ink);display:grid;place-items:center;font-weight:800;font-size:15px;line-height:1}
+.vault .logo{width:22px;height:22px;flex:none;display:block}
+.vault .logo .mk,.lib-head .logo .mk{display:block;width:100%;height:100%;margin:0}
 .vault svg{margin-left:auto;color:var(--ink-3)}
 .sb-search{display:flex;align-items:center;gap:8px;margin:0 12px 8px;height:30px;padding:0 6px 0 8px;border:1px solid var(--rule-3);border-radius:var(--r-sm);background:var(--paper);color:var(--ink-3)}
 .sb-search .kbd{margin-left:auto}
@@ -394,6 +395,8 @@ body.shot-mode .pair{padding:0}
 <body>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-logo" viewBox="28 28 200 200"><path fill="#ede94e" d="M74 28 H164 L228 92 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z"/><path fill="#c9c510" d="M164 28 L228 92 H182 A18 18 0 0 1 164 74 Z"/><path fill="#292807" d="M63 136 A30 30 0 0 0 123 136 A8 8 0 0 0 107 136 A14 14 0 0 1 79 136 A8 8 0 0 0 63 136 Z M133 136 A30 30 0 0 0 193 136 A8 8 0 0 0 177 136 A14 14 0 0 1 149 136 A8 8 0 0 0 133 136 Z"/></symbol>
+<symbol id="i-logo-s" viewBox="28 28 200 200"><path fill="#ede94e" d="M74 28 H156 L228 100 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z"/><path fill="#c9c510" d="M156 28 L228 100 H174 A18 18 0 0 1 156 82 Z"/><path fill="#292807" d="M58 140 A30 30 0 0 0 118 140 A10 10 0 0 0 98 140 A10 10 0 0 1 78 140 A10 10 0 0 0 58 140 Z M138 140 A30 30 0 0 0 198 140 A10 10 0 0 0 178 140 A10 10 0 0 1 158 140 A10 10 0 0 0 138 140 Z"/></symbol>
 <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25"/><path d="M10.2 10.2 13.5 13.5"/></symbol>
 <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></symbol>
 <symbol id="i-sidebar" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6 3v10"/></symbol>
@@ -454,7 +457,7 @@ body.shot-mode .pair{padding:0}
   
 <nav class="sb" aria-label="Notes">
   <div class="sb-top"><span class="wc"><i></i><i></i><i></i></span><svg class="i " aria-hidden="true"><use href="#i-sidebar"/></svg></div>
-  <div class="vault"><span class="logo">d</span>Field Notes<svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg></div>
+  <div class="vault"><span class="logo"><svg class="mk" aria-hidden="true"><use href="#i-logo-s"/></svg></span>Field Notes<svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg></div>
   <div class="sb-search"><svg class="i " aria-hidden="true"><use href="#i-search"/></svg><span>Search or jump to…</span><span class="kbd">⌘K</span></div>
   <ul class="sb-list">
     <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-today"/></svg><span class="t">Today</span></li>
@@ -563,7 +566,7 @@ body.shot-mode .pair{padding:0}
   
 <nav class="sb" aria-label="Notes">
   <div class="sb-top"><span class="wc"><i></i><i></i><i></i></span><svg class="i " aria-hidden="true"><use href="#i-sidebar"/></svg></div>
-  <div class="vault"><span class="logo">d</span>Field Notes<svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg></div>
+  <div class="vault"><span class="logo"><svg class="mk" aria-hidden="true"><use href="#i-logo-s"/></svg></span>Field Notes<svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg></div>
   <div class="sb-search"><svg class="i " aria-hidden="true"><use href="#i-search"/></svg><span>Search or jump to…</span><span class="kbd">⌘K</span></div>
   <ul class="sb-list">
     <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-today"/></svg><span class="t">Today</span></li>
@@ -837,7 +840,7 @@ body.shot-mode .pair{padding:0}
   
 <nav class="sb" aria-label="Notes">
   <div class="sb-top"><span class="wc"><i></i><i></i><i></i></span><svg class="i " aria-hidden="true"><use href="#i-sidebar"/></svg></div>
-  <div class="vault"><span class="logo">d</span>Field Notes<svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg></div>
+  <div class="vault"><span class="logo"><svg class="mk" aria-hidden="true"><use href="#i-logo-s"/></svg></span>Field Notes<svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg></div>
   <div class="sb-search"><svg class="i " aria-hidden="true"><use href="#i-search"/></svg><span>Search or jump to…</span><span class="kbd">⌘K</span></div>
   <ul class="sb-list">
     <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-today"/></svg><span class="t">Today</span></li>
