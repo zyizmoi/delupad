@@ -295,6 +295,29 @@ impl Default for GraphUi {
 }
 
 impl GraphUi {
+    /// Notes moved or renamed (old path, new path): the paths the view holds follow them at once,
+    /// the selected note (the side panel's path), a path being made, and a pair on screen.
+    pub(crate) fn follow_paths(&mut self, moved: &[(String, String)]) {
+        let now = |p: &String| moved.iter().find(|(old, _)| old == p).map(|m| m.1.clone());
+        if let Some(n) = self.selected.as_ref().and_then(now) {
+            self.selected = Some(n);
+        }
+        if let Some(ps) = self.path.as_mut() {
+            for p in [&mut ps.from, &mut ps.to] {
+                if let Some(n) = p.as_ref().and_then(now) {
+                    *p = Some(n);
+                }
+            }
+            for p in &mut ps.avoid {
+                if let Some(n) = now(p) {
+                    *p = n;
+                }
+            }
+        }
+        *self.memo.borrow_mut() = Memo::default();
+        self.dirty = true;
+    }
+
     pub(crate) fn toggle(&mut self, f: Filter) {
         self.mask ^= f.bit();
     }
@@ -841,6 +864,36 @@ fn pick_title<'a>(notes: impl Iterator<Item = (&'a str, &'a str)>, q: &str) -> O
         }
     }
     inside
+}
+
+#[cfg(test)]
+mod follow_tests {
+    use super::*;
+
+    /// QA 34: after a folder rename the side panel names the note at its new path at once.
+    #[test]
+    fn the_panel_follows_a_renamed_folder() {
+        let mut g = GraphUi {
+            selected: Some("Essays/Boring.md".into()),
+            path: Some(PathState {
+                from: Some("Essays/Boring.md".into()),
+                to: Some("Journal/J.md".into()),
+                avoid: vec!["Essays/Other.md".into(), "Inbox/I.md".into()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        g.follow_paths(&[
+            ("Essays/Boring.md".into(), "Essays QA/Boring.md".into()),
+            ("Essays/Other.md".into(), "Essays QA/Other.md".into()),
+        ]);
+        assert_eq!(g.selected.as_deref(), Some("Essays QA/Boring.md"));
+        let p = g.path.as_ref().unwrap();
+        assert_eq!(p.from.as_deref(), Some("Essays QA/Boring.md"));
+        assert_eq!(p.to.as_deref(), Some("Journal/J.md"));
+        assert_eq!(p.avoid, ["Essays QA/Other.md", "Inbox/I.md"]);
+        assert!(g.dirty);
+    }
 }
 
 #[cfg(test)]

@@ -128,6 +128,44 @@ impl Workspace {
             .update(cx, |g, cx| g.notes_changed(changed, removed, rescan, cx));
     }
 
+    /// The Markdown notes of the window's list as (id, path), taken before a tree write lands.
+    pub(crate) fn graph_paths(&self) -> Vec<(String, String)> {
+        self.entries
+            .iter()
+            .filter(|e| e.meta.folder.is_none() && e.meta.rel.to_lowercase().ends_with(".md"))
+            .map(|e| (e.id.clone(), e.meta.rel.clone()))
+            .collect()
+    }
+
+    /// A rename or move landed (QA 34): the notes whose path changed since `was` are told to the graph
+    /// at once (its notes, the side panel's selected path), with no reload.
+    pub(crate) fn graph_follow_moves(
+        &mut self,
+        was: Vec<(String, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        let now: std::collections::HashMap<&str, &str> = self
+            .entries
+            .iter()
+            .map(|e| (e.id.as_str(), e.meta.rel.as_str()))
+            .collect();
+        let moved: Vec<(String, String)> = was
+            .into_iter()
+            .filter_map(|(id, old)| {
+                let new = now.get(id.as_str())?;
+                (*new != old).then(|| (old, (*new).to_string()))
+            })
+            .collect();
+        if moved.is_empty() {
+            return;
+        }
+        self.gx.follow_paths(&moved);
+        let (removed, changed) = moved.into_iter().unzip();
+        self.graph
+            .update(cx, |g, cx| g.notes_changed(changed, removed, false, cx));
+        cx.notify();
+    }
+
     // ---- actions for the UI
 
     /// The open note goes to disk first, so the write below never lands on older text than the editor holds.
