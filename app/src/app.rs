@@ -23,7 +23,7 @@ use web_time::Instant;
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 const SAVE_MAX_DELAY: Duration = Duration::from_secs(2);
 
-actions!(workspace, [NewDoc, OpenFile, OpenFolder, ImportDoc, ImportFolder, ImportFromApps, ToggleSidebar, RevealInSidebar, FocusSearch, FindInDoc, ReplaceInDoc, OpenSettings, OpenAbout, CloseWindow, Quit,
+actions!(workspace, [NewDoc, OpenFile, OpenFolder, ImportDoc, ImportFolder, ImportFromApps, ToggleSidebar, RevealInSidebar, ShowGraph, ToggleConnections, FocusSearch, FindInDoc, ReplaceInDoc, OpenSettings, OpenAbout, CloseWindow, Quit,
     HideApp, HideOthers, ShowAll, Minimize, Zoom, ToggleFullScreen, ToggleDarkMode]);
 // A confirmation dialog's keys, in its own key context: ↩ is the action button, Esc 取消.
 actions!(confirm, [ConfirmOk, ConfirmCancel]);
@@ -209,6 +209,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(crate::copy_path::KEYS[0], crate::copy_path::CopyPath, None),
         KeyBinding::new(crate::copy_path::KEYS[1], crate::copy_path::CopyRelativePath, None),
         KeyBinding::new("cmd-k", FocusSearch, None),
+        KeyBinding::new("cmd-shift-g", ShowGraph, None),
+        KeyBinding::new("cmd-shift-c", ToggleConnections, Some("Workspace")),
         KeyBinding::new("cmd-f", FindInDoc, None),
         KeyBinding::new("cmd-shift-h", ReplaceInDoc, None),
         KeyBinding::new("cmd-q", Quit, None),
@@ -314,6 +316,8 @@ pub enum View {
     Folder,
     Trash,
     Settings,
+    /// The idea graph and its lists (delu_graph/ui/).
+    Graph,
 }
 
 /// A confirmation dialog and the pages it is about.
@@ -552,6 +556,7 @@ pub struct Workspace {
     /// The idea graph of the open library (delu_graph/).
     pub(crate) graph: Entity<crate::delu_graph::GraphModel>,
     pub(crate) graph_sub: Option<gpui::Subscription>,
+    pub(crate) gx: crate::delu_graph::ui::GraphUi,
     pub(crate) shell: crate::delu_shell::Shell,
     /// Phone and tablet touch layer (src/delu_mobile/).
     pub(crate) mobile: crate::delu_mobile::MobileUi,
@@ -889,6 +894,7 @@ impl Workspace {
             editor_sub: None,
             reader: crate::delu_reader::DeluReader::new(cx),
             graph: cx.new(|_| crate::delu_graph::GraphModel::new()),
+            gx: Default::default(),
             graph_sub: None,
             shell: Default::default(),
             mobile: Default::default(),
@@ -2451,6 +2457,7 @@ impl Workspace {
                                 .children(self.render_margin(window, layout))
                                 .children((!compact).then(|| self.reader_focus_footer(cx)).flatten()),
                         )
+                        .children(self.gx_panel(cx))
                         .children(self.render_shortcuts(cx)),
                 )
                 .child(if compact { if !self.focus_mode.on() && keyboard < 100. && !mobile_env.short() { self.phone_dock(cx).into_any_element() } else { div().into_any_element() } } else { self.delu_status_bar(if touch { mobile_env.safe.bottom } else { 0. }).into_any_element() })
@@ -2460,6 +2467,7 @@ impl Workspace {
             View::Folder => self.render_folder(window, cx),
             View::Trash => self.render_trash(cx),
             View::Settings => self.render_settings(window, cx),
+            View::Graph => self.gx_view(window, cx),
         };
         let move_dlg = self.render_move_dialog(cx);
         let sync_dlg = self.sync_merge_dialog(cx);
@@ -2584,6 +2592,11 @@ impl Workspace {
                     cx.stop_propagation();
                     return;
                 }
+                if ev.keystroke.key == "escape" && w.view == View::Graph {
+                    w.gx_escape(window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 // Esc leaves 设置 (unless its filter field has the caret).
                 if ev.keystroke.key == "escape" && w.view == View::Settings && !w.settings_filter.read(cx).is_focused(window) {
                     w.close_settings(cx);
@@ -2665,6 +2678,8 @@ impl Workspace {
                 cx.stop_propagation();
                 cx.notify();
             }))
+            .on_action(cx.listener(|w, _: &ShowGraph, _, cx| { if w.view == View::Graph { w.show_view(View::Default, cx) } else { w.gx_open(crate::delu_graph::ui::Mode::Graph, cx) } cx.stop_propagation(); }))
+            .on_action(cx.listener(|w, _: &ToggleConnections, _, cx| { w.gx_toggle_panel(cx); cx.stop_propagation(); }))
             .on_action(cx.listener(|w, _: &FocusSearch, window, cx| {
                 if w.search_open { w.close_search(window, cx); } else { w.open_search(window, cx); }
                 cx.stop_propagation();

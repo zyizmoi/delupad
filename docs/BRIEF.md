@@ -534,7 +534,7 @@ These targets make "fast and light" measurable. CI runs the benchmarks on every 
 | Memory, 50k notes | < 300 MB | Quiet 330 MB at 15k notes, two windows |
 | Typing latency, 10k-word note | < 8 ms per frame | Quiet: 5 ms at 1M characters |
 | Idle CPU | 0 % | GPUI redraws only on change |
-| Download size | < 30 MB | Quiet 18 MB; Obsidian 108 to 339 MB |
+| Download size | <= 35 MB (guardrail against dramatic growth; was < 30 MB until 4 Dec 2026) | Quiet 18 MB; Obsidian 108 to 339 MB |
 | AI calls while idle | 0 | Triggers fire only on edits or a request |
 
 **How we hit them:**

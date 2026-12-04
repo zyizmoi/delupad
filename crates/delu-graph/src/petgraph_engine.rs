@@ -18,6 +18,19 @@ use std::collections::{BTreeMap, HashSet};
 /// Longest quote taken from a passage, in characters.
 const PASSAGE_CHARS: usize = 240;
 
+/// The parts of a [`PetGraphEngine`], for changing a graph in place.
+#[derive(Debug, Clone, Default)]
+pub struct EngineParts {
+    /// The nodes and edges.
+    pub data: GraphData,
+    /// The decision log, folded.
+    pub decisions: Decisions,
+    /// The areas.
+    pub areas: Areas,
+    /// The similarity index, if there is one.
+    pub similarity: Option<SimilarityIndex>,
+}
+
 /// The typed idea graph held in memory, with petgraph for traversal and ranking.
 ///
 /// ```
@@ -56,6 +69,40 @@ impl PetGraphEngine {
             similarity: None,
             degree: Vec::new(),
         };
+        engine.reindex();
+        engine
+    }
+
+    /// Takes the engine apart, to change the graph in place and put it back with
+    /// [`from_parts`](Self::from_parts) (one re-index, no copy of the data).
+    #[must_use]
+    pub fn into_parts(self) -> EngineParts {
+        EngineParts {
+            data: self.data,
+            decisions: self.decisions,
+            areas: self.areas,
+            similarity: self.similarity,
+        }
+    }
+
+    /// Indexes the parts of an engine that was taken apart. The decisions are applied to the data.
+    #[must_use]
+    pub fn from_parts(parts: EngineParts) -> Self {
+        let EngineParts {
+            data,
+            decisions,
+            areas,
+            similarity,
+        } = parts;
+        let mut engine = Self {
+            data,
+            graph: StableUnGraph::default(),
+            decisions,
+            areas,
+            similarity,
+            degree: Vec::new(),
+        };
+        engine.decisions.apply(&mut engine.data);
         engine.reindex();
         engine
     }
@@ -396,7 +443,8 @@ impl GraphEngine for PetGraphEngine {
             } else {
                 q.types.contains(&e.ty)
             };
-            type_ok && self.passes(e, q.as_of, false)
+            let direct = q.skip_direct && ((e.from == from && e.to == to) || (e.from == to && e.to == from));
+            type_ok && !direct && self.passes(e, q.as_of, false)
         };
         let cost = |e: &Edge| 1.0 / e.weight.get().max(0.05);
         let filtered = EdgeFiltered::from_fn(&self.graph, |er| {

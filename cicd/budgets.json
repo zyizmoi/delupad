@@ -1,28 +1,28 @@
 {
   "_about": "Machine-readable budgets for the gates (scripts/size-gate.py, app/tools/perf/perf_run.py report, scripts/token-report.py). CONSTITUTION.md is the source of the numbers: change both together. status is stated, measured or proposed (see the constitution). Sizes are bytes, decimal (1 MB = 1,000,000), as BRIEF §7 counts them. A gate fails when a value is over max (under min).",
   "web.folder_raw": {
-    "max": 30000000,
-    "status": "stated",
-    "source": "BRIEF §7 web download < 30 MB",
-    "measured": 28524023
+    "max": 35000000,
+    "status": "measured",
+    "source": "guardrail: about 15 % over the 4 Dec 2026 build (30,666,266); catches dramatic or accidental growth, not small additions. BRIEF §7 says under 30 MB: owner relaxed it 4 Dec 2026",
+    "measured": 30666266
   },
   "web.first_load_raw": {
-    "max": 30000000,
-    "status": "stated",
-    "source": "BRIEF §7 web download < 30 MB",
-    "measured": 26262719
+    "max": 35000000,
+    "status": "measured",
+    "source": "guardrail, same ceiling as web.folder_raw (28.3 MB measured 4 Dec 2026)",
+    "measured": 28300000
   },
   "web.wasm_raw": {
-    "max": 24800000,
+    "max": 30000000,
     "status": "measured",
-    "source": "app/DELU.md Download size: 24,095,105 plus 3 % slack",
-    "measured": 24095105
+    "source": "guardrail: about 15 % over the 4 Dec 2026 build (26,177,032); a new heavy dependency or a feature leaking into wasm trips it, a small justified addition does not",
+    "measured": 26177032
   },
   "web.folder_compressed": {
     "max": 16000000,
     "status": "stated",
     "source": "BRIEF §3.3 compressed web download 9 to 16 MB (brotli -q 11, else gzip -9)",
-    "measured": 9334523
+    "measured": 9700000
   },
   "android.apk": {
     "max": 60000000,

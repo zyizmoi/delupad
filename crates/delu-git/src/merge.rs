@@ -6,7 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use delu_sync::{
-    MergeStrategy, classify, conflict_copy_name, merge_annotation_logs, merge_markdown,
+    MergeStrategy, classify, conflict_copy_name, merge_annotation_logs, merge_format_files,
+    merge_markdown,
 };
 use git2::build::TreeUpdateBuilder;
 use git2::{FileMode, ObjectType, Oid, Repository, Tree, TreeWalkMode, TreeWalkResult};
@@ -141,6 +142,19 @@ pub(crate) fn merge_trees(
         let strategy = classify(path);
         let (ours_text, theirs_text) = (text(repo, oid)?, text(repo, tid)?);
         let texts = ours_text.zip(theirs_text);
+        // The data format epoch: the larger one wins. A file that cannot be read falls through to a
+        // conflict copy, like any other file edited on both sides.
+        if strategy == MergeStrategy::EpochMax
+            && let Some(Ok(epoch)) = texts.as_ref().map(|(o, t)| merge_format_files(o, t))
+        {
+            edits.push(Edit::Put(
+                (*path).to_owned(),
+                repo.blob(epoch.as_bytes())?,
+                omode,
+            ));
+            merged.push((*path).to_owned());
+            continue;
+        }
         match (strategy, texts) {
             (MergeStrategy::Markdown3Way, Some((ours_s, theirs_s))) => {
                 let base_s = match pb {

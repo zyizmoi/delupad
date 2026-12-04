@@ -15,6 +15,12 @@ impl Workspace {
     /// A document was opened: make sure the graph is built for its library. Cheap when it is.
     pub(crate) fn graph_open(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.reader.top.as_deref().and_then(|t| self.store.top_path(t)) else { return };
+        // Peer windows on one library share one model: the graph is built and held once.
+        let shared = super::model::shared_for(&root, &self.graph, cx);
+        if shared != self.graph {
+            self.graph = shared;
+            self.graph_sub = None;
+        }
         if self.graph_sub.is_none() {
             self.graph_sub = Some(cx.subscribe(&self.graph, |w, _, ev: &GraphEvent, cx| w.graph_event(ev, cx)));
         }
@@ -39,7 +45,8 @@ impl Workspace {
                 let (day, micro) = (*day, *micro);
                 self.set_pref(|p| { p.reader.spent_day = day; p.reader.spent_micro = micro; }, cx);
             }
-            GraphEvent::Changed | GraphEvent::NoteWritten(_) => {}
+            GraphEvent::Changed => self.gx_changed(cx),
+            GraphEvent::NoteWritten(_) => {}
         }
     }
 

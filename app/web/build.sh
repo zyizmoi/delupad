@@ -23,11 +23,23 @@ if [ -z "$FAST" ] && command -v wasm-opt > /dev/null; then
   wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types \
     "$out/quiet_md_bg.wasm" -o "$out/quiet_md_bg.wasm.opt" && mv "$out/quiet_md_bg.wasm.opt" "$out/quiet_md_bg.wasm"
 fi
+# The build stamp (docs/VERSIONING.md, section 3): version.json and a <meta name="delu-version"> so a bug
+# report from a browser can say which build it is. About 150 bytes. The commit date, not the build time,
+# keeps the output reproducible. The wasm itself learns its commit only from DELU_BUILD_ID (set by the
+# nightly), so a local commit never forces a rebuild; __delu.version() in the page reports it.
+root=${repo:h}
+ver=$("$root/scripts/version.sh" print)
+if [ -n "${DELU_PRERELEASE:-}" ]; then ver="${ver%%-*}-$DELU_PRERELEASE"; fi
+case "$ver" in *-nightly*) channel=nightly ;; *-*) channel=beta ;; *) channel=stable ;; esac
+commit=${DELU_BUILD_ID:-$(git -C "$root" rev-parse --short=7 HEAD 2>/dev/null || echo dev)}
+commit_date=$(git -C "$root" log -1 --format=%cs 2>/dev/null || echo unknown)
+printf '{"version":"%s","channel":"%s","commit":"%s","commit_date":"%s"}\n' "$ver" "$channel" "$commit" "$commit_date" > "$out/version.json"
 mkdir -p "$out/fonts" "$out/libraries"
 cp "$here"/fonts/* "$out/fonts/"
 mkdir -p "$out/icons"
 cp "$here"/icons/* "$out/icons/"
 cp "$here/index.html" "$here/manifest.webmanifest" "$out/"
+sed "s|name=\"delu-version\" content=\"[^\"]*\"|name=\"delu-version\" content=\"$ver+$commit\"|" "$out/index.html" > "$out/index.html.tmp" && mv "$out/index.html.tmp" "$out/index.html"
 cp "$here/icons/favicon.ico" "$out/favicon.ico"
 # the demo library plus filler notes (counts as in design/mockup.html), staged outside the repo
 stage=$(mktemp -d); cp -R "$here/delu-library/." "$stage"; python3 "$here/demo_filler.py" "$stage"
