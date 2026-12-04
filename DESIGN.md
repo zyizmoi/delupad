@@ -784,6 +784,7 @@ Where mockups, design notes and code disagree. "Wins" is what is true in the pro
 | 28 | Old phone frame | `mockup.html` still holds a "Mobile, writing" frame with 44 px dock controls | Superseded by `mockup-mobile.html` (48 px) and `delu_mobile` | Mobile mockup and code |
 | 29 | Web-only shell differences | `~/Notes · 412 files`, real traffic lights | Library name instead of a path; three grey dots drawn by the page | Code (intended; design-parity) |
 | 30 | Graph | Fully mocked up | Not implemented | Mockup and spec are the reference until code exists. |
+| 32 | Settings page switcher on phone and tablet portrait | `mockup-mobile.html` shows only a back chevron (and the "Settings > page" crumb on tablet portrait); there is no control for moving between pages, and the landscape tablet has the nav pane | A tap on "Settings" in the bar opens a list of the pages (`delu_settings.rs`, `PagesOpen`) | Code, until the owner decides. Needs a design. |
 | 31 | Pinch | §11.6: not on text or lists. §12.6: allowed on the Graph and the local graph only (decided 4 Dec 2026) | Not built | Documented exception, not a conflict. |
 
 ### Resolved
