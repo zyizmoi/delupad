@@ -478,3 +478,8 @@ fn read_note(
     }
 }
 
+
+/// Char range of `quote` in `text` (exact or loosely matched), for building anchors.
+pub(crate) fn extract_find(text: &str, quote: &str) -> Option<(usize, usize)> {
+    quote_in_text(text, quote)
+}

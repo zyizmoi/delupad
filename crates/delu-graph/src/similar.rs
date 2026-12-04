@@ -384,14 +384,29 @@ impl SimilarityBuilder {
     }
 
     /// Runs every remaining step.
+    #[must_use]
     pub fn run(mut self) -> SimilarityIndex {
         while self.step(256) != Progress::Done {}
         self.finish()
     }
 
+    /// Runs every remaining step, then picks edges that are not in `skip`.
+    #[must_use]
+    pub fn run_skipping(mut self, skip: &dyn Fn(NodeId, NodeId) -> bool) -> SimilarityIndex {
+        while self.step(256) != Progress::Done {}
+        self.finish_skipping(skip)
+    }
+
     /// Picks the edges from the neighbour lists found so far.
     #[must_use]
     pub fn finish(self) -> SimilarityIndex {
+        self.finish_skipping(&|_, _| false)
+    }
+
+    /// Like [`finish`](Self::finish), but pairs for which `skip` is true (dismissed ones) never
+    /// take one of a note's edge slots.
+    #[must_use]
+    pub fn finish_skipping(self, skip: &dyn Fn(NodeId, NodeId) -> bool) -> SimilarityIndex {
         let n = self.nodes.len();
         let r: Vec<f32> = self
             .knn
@@ -414,7 +429,11 @@ impl SimilarityBuilder {
                 let mutual = self.knn.get(j).is_some_and(|l| l.iter().any(|(x, _)| *x as usize == i));
                 let csls = 2.0 * c - r.get(i).copied().unwrap_or(0.0) - r.get(j).copied().unwrap_or(0.0);
                 let cosine = self.raw.cos(i, j);
-                if mutual && csls > 0.0 && cosine >= self.cfg.min_cosine {
+                let hidden = match (self.nodes.get(i), self.nodes.get(j)) {
+                    (Some(a), Some(b)) => skip(*a, *b),
+                    _ => true,
+                };
+                if mutual && csls > 0.0 && cosine >= self.cfg.min_cosine && !hidden {
                     candidates.push((i, j, cosine, csls));
                 }
             }
