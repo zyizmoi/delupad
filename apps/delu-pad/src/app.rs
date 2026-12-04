@@ -785,6 +785,8 @@ pub struct Workspace {
     pub(crate) graph_sub: Option<gpui::Subscription>,
     pub(crate) gx: crate::delu_graph::ui::GraphUi,
     pub(crate) shell: crate::delu_shell::Shell,
+    /// The sidebar's flattened lists (`sidebar_model.rs`).
+    pub(crate) sidebar_model: crate::sidebar_model::SidebarModel,
     /// Voice capture (src/voice/): nothing is held at rest.
     pub(crate) voice: crate::voice::Voice,
     /// Phone and tablet touch layer (src/delu_mobile/).
@@ -1354,6 +1356,7 @@ impl Workspace {
             gx: Default::default(),
             graph_sub: None,
             shell: Default::default(),
+            sidebar_model: Default::default(),
             voice: Default::default(),
             mobile: Default::default(),
             sync: Default::default(),

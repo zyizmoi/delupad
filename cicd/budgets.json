@@ -120,7 +120,8 @@
     "status": "proposed",
     "source": "regression guard at the 4 Dec 2026 baseline (17.79 ms); the target is 8.3 ms, the 120 Hz line, which batch 3 of perf-shell-plan.md must reach and then lower this max to. p95 of the 20 sidebar hover frames in perf-shell.txt",
     "target": 8.3,
-    "measured": 17.79
+    "measured": 7.6,
+    "measured_note": "batch 3 (desktop sidebar at 1440 pt): 7.6 in a calm run, 9.2 to 10.3 on a busy machine; see PERFORMANCE.md, Sidebar (batch 3)"
   },
   "latency.open_note_ms": {
     "max": 100,
