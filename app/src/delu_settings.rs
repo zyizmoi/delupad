@@ -1576,34 +1576,7 @@ impl Workspace {
                     .child(face)
                     .children(menu),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .min_h(px(30.))
-                    .text_size(px(13.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .child("Earlier-note search")
-                            .child(
-                                div()
-                                    .ml(px(8.))
-                                    .text_size(px(12.))
-                                    .text_color(ink(Token::Ink3))
-                                    .child("finds contradictions in your vault"),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .ml_auto()
-                            .text_size(px(12.5))
-                            .text_color(ink(Token::Ink3))
-                            .child("On this device, no network"),
-                    ),
-            )
+            .child(self.sync_search_row(cx))
             .into_any_element()
     }
 

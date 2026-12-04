@@ -1,0 +1,35 @@
+[package]
+name = "delu-graph"
+description = "The idea graph engine: typed relations between notes, similarity, areas, layout and AI tools, with no UI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+# The optional Cypher adapter on the same GraphEngine trait (Neo4j's embedded relate engine).
+# Off by default: it adds about 110 crates, a thread, and needs Rust 1.99.
+relate = ["dep:relate"]
+
+[[bench]]
+name = "budgets"
+harness = false
+
+[dependencies]
+delu-ai = { path = "../delu-ai" }
+delu-annot = { path = "../delu-annot" }
+delu-core = { path = "../delu-core" }
+delu-embed = { path = "../delu-embed" }
+delu-md = { path = "../delu-md" }
+delu-ports = { path = "../delu-ports" }
+petgraph = { version = "0.8", default-features = false, features = ["stable_graph"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+relate = { version = "=1.5.0", default-features = false, optional = true }
+
+[dev-dependencies]
+delu-ports = { path = "../delu-ports", features = ["testing"] }
+futures = { workspace = true, features = ["executor"] }
