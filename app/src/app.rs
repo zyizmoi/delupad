@@ -2592,6 +2592,10 @@ impl Workspace {
                     cx.stop_propagation();
                     return;
                 }
+                if w.view == View::Graph && !ev.keystroke.modifiers.platform && !ev.keystroke.modifiers.control && !ev.keystroke.modifiers.alt && ev.keystroke.key != "escape" && w.gx_key(&ev.keystroke.key, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if ev.keystroke.key == "escape" && w.view == View::Graph {
                     w.gx_escape(window, cx);
                     cx.stop_propagation();

@@ -148,7 +148,7 @@ impl Workspace {
                         .child(div().flex().items_center().gap(px(6.)).font_family(mono()).text_size(px(12.)).text_color(c(Token::Ink3)).child(icon("dl-check", 12., c(Token::Ink3))).child(rel_line))
                         .child(div().flex().items_baseline().gap(px(10.)).text_size(px(16.)).text_color(c(Token::Ink2)).child(icon("dl-glasses", 16., c(Token::Ink3))).child(p.reason.clone()).child(div().font_family(mono()).text_size(px(12.)).text_color(c(Token::Ink3)).child("second reader \u{b7} shown here only")))
                         .child(div().flex().items_center().gap(px(8.))
-                            .child(btn_primary(SharedString::from(format!("pq-ok-{idx}")), "Confirm").child(kbd_s("A", c(Token::Paper3))).on_click(cx.listener(move |w, _, _, cx| w.gx_confirm(&e1, None, cx))))
+                            .child(btn_primary(SharedString::from(format!("pq-ok-{idx}")), "Confirm").child(kbd_s("A", c(Token::Paper3))).on_click(cx.listener(move |w, _, window, cx| w.gx_confirm(&e1, None, window, cx))))
                             .child(btn(SharedString::from(format!("pq-no-{idx}")), "Not related").child(kbd_s("D", c(Token::Ink3))).on_click(cx.listener(move |w, _, _, cx| w.gx_dismiss(&e2, cx))))
                             .child(btn(SharedString::from(format!("pq-open-{idx}")), "Open both side by side").child(kbd_s("\u{21b5}", c(Token::Ink3))))
                             .child(div().ml(px(8.)).font_family(mono()).text_size(px(12.)).text_color(c(Token::Ink3)).child(format!("adds {key}: to {whose} frontmatter")))),
