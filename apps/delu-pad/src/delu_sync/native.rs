@@ -278,16 +278,23 @@ impl Workspace {
             // already following it
         } else {
             let wake = n.wake.clone();
-            match LibraryWatch::start(&root, move || {
-                if let Some(mut tx) = wake.clone() {
-                    let _ = tx.try_send(());
-                }
-            }) {
-                Ok(w) => {
+            // Tests run on GPUI's TestScheduler, which panics when a real watcher thread wakes
+            // a task it spawned. Like Zed's tests (FakeFs, no real watcher), the app's own tests
+            // never start one; `watch.rs` tests drive `LibraryWatch` without GPUI.
+            let started = (!cfg!(test)).then(|| {
+                LibraryWatch::start(&root, move || {
+                    if let Some(mut tx) = wake.clone() {
+                        let _ = tx.try_send(());
+                    }
+                })
+            });
+            match started {
+                None => n.watch_failed = Some(root.clone()),
+                Some(Ok(w)) => {
                     n.watch = Some(w);
                     n.watch_failed = None;
                 }
-                Err(e) => {
+                Some(Err(e)) => {
                     crate::logging::write(&format!("Could not watch the library: {e}"));
                     n.watch = None;
                     n.watch_failed = Some(root.clone());
