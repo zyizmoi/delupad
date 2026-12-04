@@ -28,7 +28,7 @@ Put a bench outside every third doorway and the street would look after itself. 
 
 Every city I have loved had benches, so benches are what make a city lovable. I know how that sounds. But I cannot think of a counterexample, and I have tried.
 
-Give me the loud street. A quiet street is a street with no one looking after it. I would rather be kept awake by a street than be alone on one.
+Give me the loud street. A still street is a street with no one looking after it. I would rather be kept awake by a street than be alone on one.
 
 What is a street for, if not for cars?
 

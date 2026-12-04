@@ -8,7 +8,7 @@ A note from the other side, written at one in the morning with the window shut.
 
 Everything I admire about a lively street I admire as a visitor. I like the bar with its doors open when I am the one walking past. When I am the one lying above it, I would like it to close.
 
-The quiet street is the one I trust. On the quiet street I sleep. There is a kind of urbanist who has never lived over a kebab shop. He likes the noise in the photographs.
+The still street is the one I trust. On the still street I sleep. There is a kind of urbanist who has never lived over a kebab shop. He likes the noise in the photographs.
 
 And lively for whom? The people on the benches at midnight are not, mostly, the people who have to be up at five. A street can be full of life and still be taking something from the people who live on it. Their sleep, to begin with.
 
