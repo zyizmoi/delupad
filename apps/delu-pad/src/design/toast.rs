@@ -56,6 +56,8 @@ pub struct Toast {
     close: bool,
     /// Delu's glad face in place of the mark, with its one hop (voice capture's "Got it").
     glad: bool,
+    /// Delu's worried face in place of the mark: something Delu tried went wrong.
+    worried: bool,
     born: Instant,
 }
 
@@ -68,12 +70,20 @@ impl Toast {
             action: None,
             close: false,
             glad: false,
+            worried: false,
             born: Instant::now(),
         }
     }
     /// Delu's glad face (22 px) in place of the mark; it hops once, just after the toast starts.
     pub fn glad(mut self) -> Self {
         self.glad = true;
+        self
+    }
+
+    /// Delu's worried face (22 px) in place of the mark, for a toast that says something Delu
+    /// tried went wrong; its mouth turns to the wave once, just after the toast starts.
+    pub fn worried(mut self) -> Self {
+        self.worried = true;
         self
     }
     /// A second line in `muted-foreground`: what the title leaves out.
@@ -144,7 +154,26 @@ impl Toast {
             .line_height(px(super::text::SM_LINE))
             .text_color(color::foreground())
             .child(if self.glad {
-                crate::delu_face::glad_hop(22., self.born).into_any_element()
+                // Delu the character: one colour, the toast's own ink on its own surface
+                crate::delu_face::glad_hop(
+                    22.,
+                    self.born,
+                    crate::delu_face::Coat::Mono {
+                        ink: color::foreground(),
+                        through: color::popover(),
+                    },
+                )
+                .into_any_element()
+            } else if self.worried {
+                crate::delu_face::worried_at(
+                    22.,
+                    self.born,
+                    crate::delu_face::Coat::Mono {
+                        ink: color::foreground(),
+                        through: color::popover(),
+                    },
+                )
+                .into_any_element()
             } else {
                 icon(mark, 16., color::foreground())
                     .flex_none()
@@ -567,11 +596,16 @@ pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     }
     let s = cx.default_global::<Toaster>().stacks.get_mut(&id)?;
     let (over, focus) = (s.over, s.focus.clone()?);
-    // Delu's hop in a glad toast: frames only while it plays (120 ms wait, then one beat)
+    // Delu's hop in a glad toast: frames only while it plays (120 ms wait, then one beat); the
+    // worried mouth turning, the same (its wait, then --dur-medium)
+    let worry = crate::delu_face::WORRY_WAIT + super::motion::MEDIUM;
     if s.live.iter().any(|l| l.clock.fading())
         || s.live
             .iter()
             .any(|l| l.toast.glad && l.toast.born.elapsed() < Duration::from_millis(600))
+        || s.live
+            .iter()
+            .any(|l| l.toast.worried && l.toast.born.elapsed() < worry)
     {
         window.request_animation_frame();
     }
