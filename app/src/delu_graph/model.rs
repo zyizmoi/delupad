@@ -10,7 +10,7 @@
 //!   an event, and when nothing is pending the model holds no task.
 //! * On battery or in low-power mode the first build is links-only, later updates wait until the
 //!   Graph is opened (`ensure_fresh`) or a decision is made, and the layout runs only for Tidy, capped.
-//! * Relation checks (the second reader proposing relations) have their own hourly cap and spend
+//! * Relation checks (Delu proposing relations) have their own hourly cap and spend
 //!   from the shared daily dollar cap; they start only after a note changed, never while idle.
 //!
 //! The UI reads the API below; it never reaches into the engine's data.
@@ -108,7 +108,7 @@ pub(crate) struct GraphStatus {
     pub(crate) held: &'static str,
     pub(crate) checks_used: u32,
     pub(crate) checks_cap: u32,
-    /// Spent today, shared with the second reader, and its cap, micro-dollars.
+    /// Spent today, shared with Delu, and its cap, micro-dollars.
     pub(crate) spent_micro: u64,
     pub(crate) cap_micro: u64,
     pub(crate) layout_hot: bool,
@@ -336,7 +336,7 @@ impl GraphModel {
         }
     }
 
-    /// The ledger of the one daily cap, shared with the second reader.
+    /// The ledger of the one daily cap, shared with Delu.
     pub(crate) fn set_spend(&mut self, spend: SharedSpend, _cx: &mut Context<Self>) {
         self.spend = Some(spend);
     }

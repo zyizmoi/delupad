@@ -235,7 +235,7 @@ impl Workspace {
         let src = match view.origin {
             delu_graph::Origin::Authored => "from your link".to_owned(),
             delu_graph::Origin::Computed => format!("found by meaning \u{b7} {:.2}", view.weight),
-            _ => format!("from the second reader, {}", super::day_month(view.at)),
+            _ => format!("from Delu, {}", super::day_month(view.at)),
         };
         let derived = !matches!(view.origin, delu_graph::Origin::Authored);
         let id = view.id.clone();
@@ -431,7 +431,7 @@ impl Workspace {
             return None;
         }
         Some(div().absolute().left(px(20.)).top(px(if self.gx.notice_dismissed || self.graph_embedder_on() { 16. } else { 52. })).w(px(320.)).p(px(16.)).rounded(px(10.)).border_1().border_color(c(Token::Rule2)).bg(c(Token::Raised)).shadow(crate::design::shadow::popover()).flex().flex_col().gap(px(12.))
-            .child(div().text_size(px(13.)).line_height(px(19.)).text_color(c(Token::Ink2)).child("Your notes, grouped by how they connect. Areas are named after their most connected note, in your words. A dashed line is a relation the second reader proposes; it counts only if you confirm it."))
+            .child(div().text_size(px(13.)).line_height(px(19.)).text_color(c(Token::Ink2)).child("Your notes, grouped by how they connect. Areas are named after their most connected note, in your words. A dashed line is a relation Delu proposes; it counts only if you confirm it."))
             .child(div().flex().gap(px(6.))
                 .child(btn("ob-tens", "Show tensions").h(px(26.)).on_click(cx.listener(|w, _, _, cx| { w.gx.onboarding_dismissed = true; w.gx.mode = Mode::Tensions; cx.notify(); })))
                 .child(btn_primary("ob-ok", "Got it").h(px(26.)).on_click(cx.listener(|w, _, _, cx| { w.gx.onboarding_dismissed = true; cx.notify(); }))))

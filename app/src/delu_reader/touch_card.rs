@@ -265,9 +265,9 @@ impl MarginView {
             }
         }
         let meta = if c.model.is_empty() {
-            format!("read {}", ago(now, c.at))
+            format!("from Delu \u{b7} {}", ago(now, c.at))
         } else {
-            format!("read {} \u{b7} {}", ago(now, c.at), c.model)
+            format!("from Delu \u{b7} {} \u{b7} {}", ago(now, c.at), c.model)
         };
         if !sheet {
             col = col.child(
@@ -295,7 +295,7 @@ impl MarginView {
             for line in &c.thread {
                 th = th.child(
                     div()
-                        .child(who(if line.mine { "You" } else { "Second reader" }, false))
+                        .child(who(if line.mine { "You" } else { "Delu" }, false))
                         .child(if line.mine {
                             div()
                                 .font_family(theme::PROSE_FONT)

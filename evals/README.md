@@ -1,6 +1,6 @@
 # Evals
 
-Scores the Second reader against planted labels (BRIEF 5.6). Code: `crates/delu-evals`.
+Scores the Delu against planted labels (BRIEF 5.6). Code: `crates/delu-evals`.
 
 - `data/paragraphs.jsonl`: what the model sees. One paragraph per line: `id`, `category`
   (`planted`, `clean`, `hard_negative`, `subtle`, `contradiction`, `injection`), `split`

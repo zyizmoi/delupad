@@ -24,7 +24,7 @@ pub(crate) const WIDTH_MEDIUM: f32 = 44.;
 /// What a glyph stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GlyphKind {
-    /// A note from the second reader.
+    /// A note from Delu.
     Reader(Kind),
     /// Your own note or highlight: the pear tile.
     Own,

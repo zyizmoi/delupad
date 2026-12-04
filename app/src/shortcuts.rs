@@ -381,7 +381,7 @@ fn info(name: &str) -> Option<(usize, &'static str, &'static str)> {
         "InsertReminder" => (2, "插入提醒", "Insert reminder"),
         "MoveBlockUp" => (2, "上移当前块", "Move block up"),
         "MoveBlockDown" => (2, "下移当前块", "Move block down"),
-        "CheckMe" => (2, "检查（第二读者）", "Check me (second reader)"),
+        "CheckMe" => (2, "让 Delu 现在读", "Ask Delu to read now"),
         "Highlight" => (3, "高亮", "Highlight"),
         "MarginNote" => (3, "旁注", "Add margin note"),
         "ToggleTodo" => (2, "切换任务完成状态", "Check / uncheck to-do"),

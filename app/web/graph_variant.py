@@ -3,7 +3,7 @@
 as <out>.qmdb, for checking design/ideas/*.png in the web build: open the page with ?lib=delu-graph.
 
 Used by the dev build only (web/build.sh with FAST=1, which also turns on the dev-seed feature: a hashing
-embedder for Similar and Same question, and the second reader's proposals). The release build never has it.
+embedder for Similar and Same question, and Delu's proposals). The release build never has it.
 
 usage: web/graph_variant.py <library dir> <out.qmdb>
 """
@@ -38,7 +38,7 @@ try:
     t = open(os.path.join(stage, "lib", shoup), encoding="utf-8").read()
     open(os.path.join(stage, "lib", shoup), "w", encoding="utf-8").write("---\nsupports: [\"[[Stop making cities build parking]]\"]\n---\n" + t + "\nFree parking is a subsidy paid by everyone.\n")
     append("Life admin/Newsletter ideas, winter.md", "\nWho actually pays for street parking?\n")
-    # two more tensions, as contradiction notes of the second reader (design/mockup-ideas.html, Tensions)
+    # two more tensions, as contradiction notes of Delu (design/mockup-ideas.html, Tensions)
     import json, re
     def tension(n, note_id, note_rel, quote, other_id, other_quote, body):
         text = open(os.path.join(stage, "lib", note_rel), encoding="utf-8").read()
