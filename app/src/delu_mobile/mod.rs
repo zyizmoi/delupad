@@ -32,6 +32,50 @@ pub(crate) use size_class::{Layout, LayoutTracker, SizeClass};
 /// Below this much of the window taken by something at the bottom, the on-screen keyboard is up.
 const KEYBOARD_MIN: f32 = 100.;
 
+/// Height of the window-controls row (the desktop header, `HEADER_H`).
+pub(crate) const LIGHTS_ROW: f32 = 44.;
+/// Width the macOS traffic lights take at the top left.
+pub(crate) const LIGHTS_W: f32 = 92.;
+
+/// Whether a sidebar occupies the window's left edge at this layout: only the two desktop-sized
+/// layouts have one beside the page; on Compact and Medium the library is a screen or a drawer.
+pub(crate) fn sidebar_beside(layout: Layout, sidebar_open: bool) -> bool {
+    sidebar_open && matches!(layout, Layout::Expanded | Layout::Wide)
+}
+
+/// Native macOS outside full screen is the only place the system draws window controls over the app.
+pub(crate) fn lights_drawn(mac: bool, fullscreen: bool) -> bool {
+    mac && !fullscreen
+}
+
+/// Height a pane that starts at the window's top-left (the pinned sidebar, the drawer, the phone's
+/// library screen) leaves above its content for the window controls.
+pub(crate) fn pane_top_clear(mac: bool, fullscreen: bool) -> f32 {
+    if lights_drawn(mac, fullscreen) { LIGHTS_ROW } else { 0. }
+}
+
+/// Left padding a top bar adds to stay clear of the window controls: only a bar that starts at the
+/// window's left edge needs it (no sidebar beside the page).
+pub(crate) fn bar_left_clear(mac: bool, fullscreen: bool, beside: bool) -> f32 {
+    if lights_drawn(mac, fullscreen) && !beside { LIGHTS_W } else { 0. }
+}
+
+/// [`pane_top_clear`] for this build and window.
+pub(crate) fn pane_top() -> f32 {
+    pane_top_clear(cfg!(target_os = "macos"), crate::theme::fullscreen())
+}
+
+/// [`bar_left_clear`] for this build, window and frame.
+pub(crate) fn bar_left() -> f32 {
+    bar_left_clear(cfg!(target_os = "macos"), crate::theme::fullscreen(), metrics::beside())
+}
+
+/// Whether the page's headers see a sidebar at the left. On native macOS that is what is on screen
+/// this frame; elsewhere the sidebar's own open flag, as before.
+pub(crate) fn sidebar_at_left(open: bool) -> bool {
+    if cfg!(target_os = "macos") { metrics::beside() } else { open }
+}
+
 /// Safe-area insets in logical px.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct Insets {
@@ -236,5 +280,57 @@ mod web {
         }
         #[cfg(not(target_family = "wasm"))]
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LAYOUTS: [Layout; 4] = [Layout::Compact, Layout::Medium, Layout::Expanded, Layout::Wide];
+
+    #[test]
+    fn macos_window_controls_stay_clear_in_every_size_class() {
+        for layout in LAYOUTS {
+            for open in [false, true] {
+                let beside = sidebar_beside(layout, open);
+                // a pane at the left edge (drawer, library screen, pinned sidebar) leaves the row
+                assert!(pane_top_clear(true, false) >= LIGHTS_ROW, "{layout:?}");
+                // a bar at the left edge starts right of the lights; beside a sidebar it need not
+                let left = bar_left_clear(true, false, beside);
+                if beside {
+                    assert_eq!(left, 0., "{layout:?} open={open}");
+                } else {
+                    assert!(left >= LIGHTS_W, "{layout:?} open={open}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn compact_and_medium_never_count_a_sidebar_beside_the_page() {
+        assert!(!sidebar_beside(Layout::Compact, true));
+        assert!(!sidebar_beside(Layout::Medium, true));
+        assert!(sidebar_beside(Layout::Expanded, true));
+        assert!(sidebar_beside(Layout::Wide, true));
+        assert!(!sidebar_beside(Layout::Wide, false));
+    }
+
+    #[test]
+    fn fullscreen_web_and_android_reserve_nothing() {
+        for layout in LAYOUTS {
+            let beside = sidebar_beside(layout, false);
+            assert_eq!(pane_top_clear(true, true), 0.);
+            assert_eq!(bar_left_clear(true, true, beside), 0.);
+            assert_eq!(pane_top_clear(false, false), 0.);
+            assert_eq!(bar_left_clear(false, false, beside), 0.);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn lights_width_matches_the_theme() {
+        assert_eq!(LIGHTS_W, crate::theme::TRAFFIC_LIGHTS_W);
+        assert_eq!(LIGHTS_ROW, crate::app::HEADER_H);
     }
 }

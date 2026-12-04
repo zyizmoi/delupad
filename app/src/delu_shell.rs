@@ -402,7 +402,7 @@ impl Workspace {
         let kbd = |color: Hsla| div().px(px(5.)).py(px(3.)).rounded(px(4.)).border_1().border_color(color).font_family(crate::theme::MONO_FONT).font_weight(FontWeight::MEDIUM).text_size(px(10.5)).line_height(px(10.5)).text_color(color);
         let toggle_touch = touch && (medium || !self.sidebar_open);
         div().id("top-bar").h(px(if touch { 56. } else { crate::app::HEADER_H })).flex_none().flex().items_center().gap(px(if touch { 6. } else { 10. })).pr(px(if touch { 10. } else { 14. })).border_b_1().border_color(c(Token::Rule))
-            .pl(if touch { px(if toggle_touch { 4. } else { 20. }) } else if self.sidebar_open { px(20.) } else { px(crate::theme::TRAFFIC_LIGHTS_W) })
+            .pl(if touch { px(if toggle_touch { 4. } else { 20. } + crate::delu_mobile::bar_left()) } else if crate::delu_mobile::sidebar_at_left(self.sidebar_open) { px(20.) } else { px(crate::theme::TRAFFIC_LIGHTS_W) })
             .title_bar()
             .when(toggle_touch, |d| d.child(div().id("tb-sidebar").size(px(48.)).flex_none().flex().items_center().justify_center().rounded(px(10.)).cursor_pointer().child(glyph("sidebar", ink2).size(px(20.)))
                 .on_click(cx.listener(move |w, _, _, cx| { if medium { w.mobile.drawer = !w.mobile.drawer; cx.notify() } else { w.set_sidebar(true, cx) } }))))

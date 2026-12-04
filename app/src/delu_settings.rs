@@ -1074,7 +1074,7 @@ impl Workspace {
                 .when(phone, |d| d.border_color(gpui::transparent_black()))
                 .font_family(theme::UI_FONT)
                 .child(
-                    div().h(px(if phone { 48. } else { 55. })).pl(px(4.)).pr(px(14.)).flex().items_center().gap(px(4.))
+                    div().h(px(if phone { 48. } else { 55. })).pl(px(4. + delu_mobile::bar_left())).pr(px(14.)).flex().items_center().gap(px(4.))
                         .child(
                             div().id("settings-back").flex_none().size(px(48.)).flex().items_center().justify_center().cursor_pointer()
                                 .child(glyph("chevron-left", 20., ink(Token::Ink)))
