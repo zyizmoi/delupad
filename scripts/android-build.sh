@@ -2,9 +2,9 @@
 # Build the Android debug APK: the Rust cdylib (cargo-ndk), the demo library, then Gradle.
 # usage: scripts/android-build.sh            -> app/target/android/delu-pad-debug.apk
 #        ABI=x86_64 scripts/android-build.sh  (an x86_64 emulator; the default is arm64-v8a)
-# Needs: cargo-ndk, rustup target aarch64-linux-android installed in app/ (the pinned toolchain
-# needs its own copy: `cd app && rustup target add aarch64-linux-android`), the Android SDK with an
-# NDK and a platform, a JDK 17+, and (first run) network access for Gradle and its dependencies.
+# Needs: cargo-ndk, the Android SDK with an NDK and a platform, a JDK 17+, and (first run) network
+# access for Gradle and its dependencies. The pinned app toolchain (app/rust-toolchain.toml) installs
+# the aarch64-linux-android target; ABI=x86_64 also needs `rustup target add x86_64-linux-android` in app/.
 set -e
 here=${0:A:h}; root=${here:h}; app=$root/app
 export PATH="$HOME/.cargo/bin:$PATH"

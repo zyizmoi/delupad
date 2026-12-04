@@ -21,6 +21,10 @@ test = false
 doctest = false
 
 [features]
+# Debug native builds read API keys added with scripts/keys.sh from the OS keychain when the app's
+# own store has none. On by default; compiled out of every release build (it needs debug_assertions).
+default = ["dev-keys"]
+dev-keys = ["delu-native/dev-keys"]
 devtools = ["embed-xiaolai"]
 # `embed-xiaolai`: the board's CJK font (14 MB) compiled in instead of fetched
 # when first needed (src/font_downloads.rs). On with `devtools`, so harness

@@ -119,8 +119,7 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
     /// A note's outgoing links with their targets (`None` if unresolved).
     pub fn outgoing(&self, path: &VaultPath) -> Vec<(&WikiLink, Option<&VaultPath>)> {
         self.note(path)
-            .map(|n| n.links.iter().map(|l| (l, self.resolve(path, l))).collect())
-            .unwrap_or_default()
+            .map_or_default(|n| n.links.iter().map(|l| (l, self.resolve(path, l))).collect())
     }
 
     /// Links from other notes to `path`.

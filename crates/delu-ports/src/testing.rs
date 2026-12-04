@@ -85,8 +85,7 @@ impl MemoryVault {
     #[must_use]
     pub fn paths(&self) -> Vec<VaultPath> {
         self.lock()
-            .map(|st| st.files.keys().cloned().collect())
-            .unwrap_or_default()
+            .map_or_default(|st| st.files.keys().cloned().collect())
     }
 
     fn do_list(&self, prefix: &str) -> Result<Vec<VaultPath>, PortError> {
