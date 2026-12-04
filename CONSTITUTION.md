@@ -1,6 +1,6 @@
 # Delu Pad constitution
 
-The non-negotiable engineering principles of Delu Pad. Last amended 4 Dec 2026.
+The non-negotiable engineering principles of Delu Pad. Last amended 4 Dec 2026. Machine-readable budgets for the gates: [cicd/budgets.json](cicd/budgets.json). Change both together.
 
 ## Preamble
 
@@ -40,21 +40,23 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 | Idle memory, 5k notes, one window | < 150 MB | stated | BRIEF §3.1 and §7. The fork measured 148.9 MB with 2,001 notes (physical footprint, `app/docs/performance/idle-497.md`): at the limit, no headroom |
 | Memory, 50k notes | < 300 MB | stated | BRIEF §7. Graph at 20k notes: petgraph +32 MB native, +22.6 MB wasm; relate +440 MB, rejected for this reason |
 | Vector table, 50k chunks | about 13 MB | stated | BRIEF §3 stack table, flat int8 table |
-| Web download | < 30 MB | stated | BRIEF §7. Measured: 28.5 MB folder, 24.1 MB wasm, 9.3 MB brotli (`app/DELU.md`). 1.5 MB of headroom |
-| Compressed web download | 9 to 16 MB | stated | BRIEF §3.3 |
-| Desktop installer | < 30 MB | proposed | Same ceiling as web; Quiet ships 18 MB |
-| Android APK | < 60 MB | proposed | Measured about 110 MB today (unstripped fonts and library): over any sane budget, needs a size pass |
+| Web download (folder and first load) | < 30 MB | stated, measured | BRIEF §7. Measured: 28.5 MB folder, 26.3 MB first load (`app/DELU.md`). Gate: `size-gate-web` in `cicd/ci.yaml` and `size-gate` in `cicd/release-web.yaml` (`scripts/size-gate.py web`) fail the build over the budget |
+| Web wasm | at most 24.8 MB (24.1 MB measured, 3 % slack) | measured | `app/DELU.md`: 24,095,105 bytes after `wasm-opt -Oz`. Same gate |
+| Compressed web download | 9 to 16 MB | stated | BRIEF §3.3. Measured 9.3 MB brotli for the folder. Same gate checks the 16 MB ceiling |
+| Desktop installer (.dmg) | < 30 MB | proposed | Same ceiling as web; Quiet ships 18 MB. Not measured on this tree yet (needs the dist build). Gate: `size-gate-macos` in `cicd/release-native.yaml` (`scripts/size-gate.py macos`), on the .dmg |
+| macOS .app folder | no number yet | proposed | The same gate prints it. Set a budget in `cicd/budgets.json` (`macos.app`) from the first measurement; it holds the `quiet` command line tool too |
+| Android APK | < 60 MB | measured | 4 Dec 2026, arm64-v8a: debug variant 74.9 MB (`libdelu_pad.so` 71.2 MB stored); release variant 23.5 MB (`VARIANT=release scripts/android-build.sh`: opt-level s, fat LTO, symbols stripped, library deflated; the .so is 45.7 MB, so about 52 MB if stored, still under). The 110 MB in older notes predates this tree. Gate: `size-gate-apk` in `cicd/release-native.yaml` |
 | Idle memory on Android, one note open | < 200 MB | proposed | Not measured yet |
-| Memory growth, open and close a note with images, three cycles | within +10 % of the first cycle | proposed | The `app/docs/MEMORY.md` experiments took Home from 1,160 MB to 207 MB; keep it there |
+| Memory growth, open and close a note with images, three cycles | within +10 % of the first cycle | proposed | The `app/docs/MEMORY.md` experiments took Home from 1,160 MB to 207 MB; keep it there. Manual: `app/tools/perf/mem_probe.py`; not in the perf DAG |
 | Embedding model in memory | 0 MB unless "Search by meaning" is on | stated | BRIEF §7; `LazyEmbedder` drops on switch-off. The model file is about 30 MB and is downloaded once, never bundled |
-| AI client footprint | no resident JS engine at idle | proposed | The harness spike measured QuickJS at +29.5 MB peak RSS and a 56 ms start; rig at +10.8 MB. Start any engine lazily on first AI use |
+| AI client footprint | no JS engine in the app process; the rig-core client adds at most about 11 MB peak RSS at first AI use | measured | `delu-llm` runs on rig-core (pinned) and replaced the QuickJS path. The harness spike measured QuickJS at +29.5 MB peak RSS and a 56 ms start, rig at +10.8 MB (`docs/research/research-harness-spike.md`). QuickJS now lives only in the `quiet` command line tool (`app/crates/cli`, native), a separate process. Build the client on first AI use |
 
 **How to measure.**
 
-- Desktop idle and growth: `app/tools/perf/idle_probe.py` (macOS physical footprint, per scene; run commands in `app/docs/performance/idle-497.md`) and `app/tools/perf/mem_probe.py`. Manual; not in CI.
-- Web size: `scripts/web-build.sh`, then the `size-report` step of `cicd/release-web.yaml` prints raw and `gzip -9` bytes per file. It prints; it does not fail the build. Not yet automated as a gate.
+- Desktop idle footprint: `cicd/perf.yaml` (`idle` step: `app/tools/perf/idle_probe.py` on scratch libraries of 2,000 and 15,000 notes, macOS physical footprint) judged against `cicd/budgets.json`. Run on demand and nightly by Dagu's schedule; not in the default CI. Growth over cycles: `app/tools/perf/mem_probe.py`, manual.
+- Sizes: `scripts/size-gate.py` fails the build over a size budget. Web: `size-gate-web` in `cicd/ci.yaml` and `size-gate` in `cicd/release-web.yaml` (after the `size-report` table). Android and macOS: `size-gate-apk` and `size-gate-macos` in `cicd/release-native.yaml`, on demand.
 - Binary and RSS cost of a dependency: build it in a probe and compare, as the harness spike (`docs/research/research-harness-spike.md`) and the graph spike (`docs/research/research-graph-engine-spike.md`) did. Manual.
-- Graph memory: `spikes/graph` bench.
+- Graph memory: `spikes/graph` bench; the perf DAG runs `cargo bench -p delu-graph` once that crate exists and records "skipped" until then.
 
 **Rules.**
 
@@ -79,10 +81,10 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 
 | Metric | Budget | Status | Source or baseline |
 |---|---|---|---|
-| Idle CPU after 30 s, note open | 0 % (no redraw loop) | stated | BRIEF §3.1 and §7. The fork measured 0.1 to 0.3 % on short and 2,001-note libraries (`idle-497.md`): close, not zero |
-| Idle CPU, 15k-note library, one window | < 0.5 % over 60 s | proposed | Fork measured elevated multi-window CPU (up to 20 % in some runs, unexplained): investigate before shipping |
-| Idle CPU, window hidden or minimised | < 0.1 % | proposed | Fork measured 0.1 to 0.2 % |
-| Timers and wake-ups while idle | 0 recurring | proposed | Known exception: the library watcher polls every 500 ms and the open note every 2 s (`app/DELU.md`). Replace with the OS file-event watcher (`delu-native` `VaultWatcher`, debounced) |
+| Idle CPU after 30 s, note open | 0 % (no redraw loop); the gate allows 0.3 % at 2,000 notes | stated, measured | BRIEF §3.1 and §7. The fork measured 0.1 to 0.3 % on short and 2,001-note libraries (`idle-497.md`): close, not zero. Gate: `idle` and `report` steps of `cicd/perf.yaml` (`idle.cpu_pct.2k`) |
+| Idle CPU, 15k-note library, one window | < 0.5 % over 60 s | proposed | Fork measured elevated multi-window CPU (up to 20 % in some runs, unexplained): investigate before shipping. Gate: `cicd/perf.yaml` (`idle.cpu_pct.15k`) |
+| Idle CPU, window hidden or minimised | < 0.1 % | proposed | Fork measured 0.1 to 0.2 % (0.20 % on 2,001 notes hidden, so this is over today). Gate: `cicd/perf.yaml` (`idle.cpu_pct.hidden`) |
+| Timers and wake-ups while idle | 0 recurring | proposed | The reader no longer polls: one wake-up is scheduled at `ReaderSession::next_wake` (`delu_reader/glue.rs`). Still recurring today, from the code: the library watcher timer, 500 ms (`delu_sync/native.rs` `TICK`; the sync agent is moving it to file events, see `app/DELU.md` "Watcher"); the app loop in `app.rs`, every 2 s (top-folder check, open-file stat, folder shape poll); the reader's 60 s recheck while a gate holds it (`HELD_RECHECK`); the caret blink, 500 ms, only while the editor is focused. Upstream 2 s timers remain in `table/mod.rs`, `local_folders.rs` and `editor/image.rs`. Target: the OS file-event watcher (`delu-native` `VaultWatcher`, debounced) and no loop |
 | Battery drain, 30 min idle with a note open | recorded, then proposed: no worse than a minimised GPUI window plus 1 % | stated / proposed | BRIEF §3.1 marks it "Recorded". No number exists |
 | AI calls while idle | 0 | stated | BRIEF §7 |
 | Automatic AI runs on battery or in low-power mode | off by default | stated | BRIEF §5.2 gates |
@@ -92,7 +94,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 
 **How to measure.**
 
-- Idle CPU and hidden-window CPU: `app/tools/perf/idle_probe.py`. macOS only, manual. Needs a CI job on a Mac runner to be a gate (not yet automated).
+- Idle CPU and hidden-window CPU: `cicd/perf.yaml`, which runs `app/tools/perf/idle_probe.py` (macOS only) and writes `perf-results/<run>/report.json` plus a diff against the last run. A GitHub Actions job on a Mac runner is not set up; the gate is the local DAG.
 - Wake-ups: macOS `sample` or Instruments (Energy Log, Timer Profiler) for 60 s at idle. Manual. Proposed: a scripted check that counts wake-ups per second.
 - Polling cost: the `add_folder_bench` example, as in `idle-497.md`. Manual.
 - Battery drain: 30 min idle with a note open, reading the system's battery or `pmset` data. Not yet recorded. Web and Android: not yet measured.
@@ -132,15 +134,16 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 | Output cap per run | 800 to 1,000 tokens, thinking off | stated | `research-tokens-evals.md` A3.9. Max 3 annotations per run |
 | Paragraphs per run | at most 8 | stated | `MAX_BLOCKS_PER_RUN` in `delu-ai` |
 | Context sent per run | 20k tokens default, 60k hard cap | stated | `research-tokens-evals.md`; Haiku 5.5 price jumps 5x above 100k prompt tokens |
-| Prompt cache hit rate in a sustained writing session | at least 80 % of prefix tokens read from cache | proposed | Hit rate = read / (read + write + uncached) |
+| Prompt cache hit rate in a sustained writing session | at least 80 % of prefix tokens read from cache | proposed | Hit rate = read / (read + write + uncached). `scripts/token-report.py` prints it and fails on a drop past the tolerance; the mock has no cache, so it is n/a until cassettes of a live run (or the app's per-run records) exist |
 | Gate (skip a paragraph without a full run) recall | at least 95 % on planted items, held-out split | stated | `research-tokens-evals.md` gate section |
 | Evals spend per live run | at most $0.50 by default | stated | `--max-usd` in `delu-evals` |
-| Cost per reader run, p95 | at most 2x the median | proposed | Catches runaway context |
+| Cost per reader run, p95 | at most 2x the median | proposed | Catches runaway context. Mock run priced as Haiku 5.5 on 4 Dec 2026: median 116 micro-dollars, p95 196 (1.69x); tokens per run median 1,113, p95 1,274. Gate: `token-report` in `cicd/ci.yaml` and `cicd/perf.yaml`, against `evals/results/token-baseline.json` |
+| Tokens per run and cost per run, versus the baseline | median and p95 up by at most 5 % | proposed | `scripts/token-report.py --baseline` exits 1 past the tolerance (`tokens.tolerance` in `cicd/budgets.json`) |
 
 **How to measure.**
 
 - Quality and cost together: `cargo run -p delu-evals` (mock, deterministic, diffs are real changes) and `--client live --provider <id> --model <name>` with `--max-usd`. Cost is priced by `delu-ai`'s `cost.rs`; a model with no price is refused. `--compare evals/results/baseline-mock.json` exits 1 on regression and runs in CI. Live runs are manual.
-- Per-run usage: input, output, cache read, cache write, reasoning tokens, TTL, ms and cost, stored locally, never sent anywhere (`research-tokens-evals.md` A3.12). The hit-rate figure comes from this record. A CI report of it is not yet automated.
+- Per-run usage: input, output, cache read, cache write, reasoning tokens, TTL, ms and cost, stored locally, never sent anywhere (`research-tokens-evals.md` A3.12). The hit-rate figure comes from this record. The app does not write the record yet; until it does, `delu-evals --usage-out runs.jsonl` writes one line per call with the same fields (add `--replay DIR` to read cassettes, `--price-as MODEL` to price the mock), and `scripts/token-report.py` reports cache hit rate, tokens per run and cost per run with median and p95. No cassettes are committed yet; record some with `--client live --record DIR` when the owner runs a live eval, then commit them and refresh the baseline with `--write-baseline`.
 - Debug call: `__delu.ai(provider, baseUrl, key)` in the web build makes one call and returns the reply and usage.
 
 **Rules.**
@@ -172,12 +175,12 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 | Metric | Budget | Status | Source or baseline |
 |---|---|---|---|
 | Cold start to typing, 5k notes | < 400 ms on an M-series Mac | stated | BRIEF §3.1 and §7. The fork measured a first visible window in 0.43 to 0.59 s on a 15k-note library: over, needs work. Startup cost is not yet measured to the typing point |
-| Typing latency, 10k-word note | < 8 ms per frame | stated | BRIEF §7. Measured on 1M characters: P50 5.06 ms, P95 5.78 ms, max 6.94 ms (`app/docs/PERFORMANCE.md`) |
-| Scrolling | no frame over 16 ms at P95 | proposed | Measured P50 2.08 ms, P95 4.14 ms, max 9.23 ms |
+| Typing latency, 10k-word note | < 8 ms per frame | stated, measured | BRIEF §7. Measured on 1M characters: P50 5.06 ms, P95 5.78 ms, max 6.94 ms (`app/docs/PERFORMANCE.md`). Gate: `bench` step of `cicd/perf.yaml` (`latency.typing_p95_ms`) |
+| Scrolling | no frame over 16 ms at P95 | proposed | Measured P50 2.08 ms, P95 4.14 ms, max 9.23 ms. Gate: `bench` step of `cicd/perf.yaml` (`latency.scroll_p95_ms`) |
 | Scrollbar drag, million-character note | no dropped frames at 60 Hz | proposed | The `scrollbar-drag` script records drops per quarter of the drag |
-| Typing on the web build | < 16 ms per frame | proposed | Not measured. `opt-level = "z"` favours size over speed and typing was not timed |
-| Open a note | < 100 ms for a 10k-word note | proposed | Not measured |
-| Search, 5k notes | first results < 50 ms | proposed | Plain scan of 20k notes took 11 ms native and wasm |
+| Typing on the web build | < 16 ms per frame | proposed | Not measured. `opt-level = "z"` favours size over speed and typing was not timed. Manual only: the Orca browser gives no frame times without `orca eval`, so the perf DAG records "manual" (`web-typing` step) |
+| Open a note | < 100 ms for a 10k-word note | proposed | Not measured yet. Gate: `bench` step of `cicd/perf.yaml` (`latency.open_note_ms`, `tools/harness/examples/perf-open.txt`); it times the step plus the first frame after Enter, not background work |
+| Search, 5k notes | first results < 50 ms | proposed | Plain scan of 20k notes took 11 ms native and wasm. Gate: `cicd/perf.yaml` (`latency.search_keystroke_ms`, `perf-search.txt`), same caveat |
 | Graph draw, 3,000 edges and 2,000 nodes | ≤ 4 ms per frame native, ≤ 8 ms web | stated | idea-visualisation spec §9 |
 | Graph work on the web | 6 ms time slice per frame | stated | same |
 | Graph links, embeds, tags for 5k notes | < 20 ms native, < 80 ms web | stated | same |
@@ -186,10 +189,10 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 
 **How to measure.**
 
-- Frame times: the `devtools` build and the harness in `app/tools/harness`, replaying `readme-performance.txt`. It calls `window.draw` after each step and prints P50, P95 and max. Documented in `app/docs/PERFORMANCE.md`. Manual; not in CI.
+- Frame times: the `devtools` build and the harness in `app/tools/harness`, replaying `readme-performance.txt`, `perf-open.txt` and `perf-search.txt`. It calls `window.draw` after each step and prints P50, P95 and max. Documented in `app/docs/PERFORMANCE.md`. Run by `cicd/perf.yaml` (`bench` step), not in the default CI.
 - Launch and open: `app/tools/perf/launch` (`run.py`, `summarize.py`). Manual.
 - Graph timings: `spikes/graph` and the budget table in the graph spec.
-- Web frame timing: Chrome DevTools Performance panel in the Orca browser, on the web build. Not yet scripted.
+- Web frame timing: Chrome DevTools Performance panel in the Orca browser, on the web build. Not scriptable without `orca eval`; manual, and the perf DAG records it as manual.
 - Android: emulator and a real mid-range phone, with `adb shell dumpsys gfxinfo`. Not yet measured.
 
 **Rules.**
@@ -232,7 +235,7 @@ Run this list on every change, and again in review. Write the answers in the PR 
 5. **AI rule.** Can any new path carry model output into a note? If yes, stop.
 6. **Measured.** Did you measure before and after with the scripts named above, on the same machine? Are the numbers in the PR? A claim without a number does not count.
 7. **Regression.** If any of the four got worse, is there a written justification and the owner's sign-off?
-8. **Docs.** If you added or measured a budget, did you update the table in the relevant article and in BRIEF §7?
+8. **Docs.** If you added or measured a budget, did you update the table in the relevant article, `cicd/budgets.json` and BRIEF §7?
 
 The usual gates still apply: `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, and the wasm32 build of every core crate.
 

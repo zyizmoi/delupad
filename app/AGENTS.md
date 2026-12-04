@@ -6,9 +6,9 @@ The root `CLAUDE.md` (one level up) is authoritative; read it and `docs/BRIEF.md
 
 ## Product principles
 
-- AI responses are mocked, there are no API keys or env secrets, and the AI never writes the user's text (root rules).
-- Visual tokens come from `design/design-notes.md`. The implementation and its `Theme` tokens are the reference for details; resolve discrepancies in favour of the code.
-- Visual checks: only the web build, viewed through the Orca CLI built-in browser. On macOS only check that the native build compiles (`cd app && cargo build`); never launch the native app.
+- AI is mocked by default. Live calls go only through the dev keychain (`scripts/keys.sh`), with spend caps, and only when the owner runs them or asks. There are no env variables and no key files, and the AI never writes the user's text (root rules).
+- Visual tokens come from `design/design-notes.md`. On visual details the design wins over the code: `design/mockup*.html`, `design/design-notes.md` and `DESIGN.md` are the reference, and a mismatch in the implementation or its `Theme` tokens is a bug in the code.
+- Visual checks: only the web build, viewed through the Orca CLI built-in browser. On macOS only check that the native build compiles (`cd app && cargo build`). The native app may be launched only by the perf probes (`cicd/perf.yaml`, `tools/perf/idle_probe.py`), against a temporary `QUIET_MD_HOME`, killing only their own pid.
 
 ## Code
 
@@ -29,7 +29,7 @@ The root `CLAUDE.md` (one level up) is authoritative; read it and `docs/BRIEF.md
 - Never touch `~/Documents/Quiet.md`, `~/Documents/Quiet Notes` or any other real library: do not commit, delete or modify its files, and do not run the app against it.
 - Tests always use a temporary library with `QUIET_MD_HOME` set to its path.
 - Leave other applications' processes and data alone. When terminating a process, match only one you started from this repository.
-- Do not launch the native app, and do not use the `open` command.
+- Do not launch the native app except through the perf probes (temporary `QUIET_MD_HOME`, kill only their own pid), and do not use the `open` command.
 
 ## Before committing
 

@@ -39,7 +39,10 @@ android {
 
     packaging {
         jniLibs {
-            useLegacyPackaging = false
+            // -PcompressLibs=true (VARIANT=release in scripts/android-build.sh) deflates the .so in the
+            // APK: a smaller download, but the system unpacks it on install. The default keeps it
+            // stored and page-aligned so it maps straight from the APK.
+            useLegacyPackaging = project.findProperty("compressLibs") == "true"
         }
     }
 }
