@@ -1,0 +1,50 @@
+<!doctype html><meta charset="utf-8"><title>rig vs AI SDK in the browser</title>
+<pre id="out">running...</pre>
+<script src="ai-harness.js"></script>
+<script type="module">
+import init, { rig_call } from "./delu_llm_rig_wasm_probe.js";
+const out = document.getElementById("out");
+const log = (s) => { out.textContent += "\n" + s; console.log(s); };
+const mock = new URLSearchParams(location.search).get("mock");
+const N = 30;
+const mem = () => (performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) + " MB js heap" : "n/a");
+out.textContent = "mock=" + mock;
+try {
+  const t0 = performance.now();
+  const wasm = await init();
+  log("rig wasm instantiate_ms=" + (performance.now() - t0).toFixed(1) + " wasm_memory_mb=" + (wasm.memory.buffer.byteLength / 1048576).toFixed(1));
+  let t = performance.now();
+  const r1 = await rig_call(mock + "/web_anthropic_cache", "test-key");
+  log("rig first_call_ms=" + (performance.now() - t).toFixed(1) + " result=" + r1);
+  t = performance.now();
+  for (let i = 0; i < N; i++) await rig_call(mock + "/web_anthropic_cache", "test-key");
+  log("rig avg_ms=" + ((performance.now() - t) / N).toFixed(2) + " " + mem());
+  const rbad = await rig_call(mock + "/web_anthropic_401", "wrong");
+  log("rig 401 result=" + rbad);
+  const r429 = await rig_call(mock + "/web_anthropic_429", "test-key");
+  log("rig 429 result=" + r429);
+
+  const req = (extra = {}) => JSON.stringify({
+    request: {
+      model: { provider: { type: "anthropic" }, model: "claude-haiku-5-5" },
+      system: "You critique notes.", system_cache: "one_hour",
+      messages: [{ role: "user", content: [{ text: "<p id=\"b1\">the note</p>", cache: "one_hour" }, { text: "Return the JSON critique now.", cache: null }] }],
+      json_schema: { type: "object", properties: { mood: { type: "string" } }, required: ["mood"], additionalProperties: false },
+      max_output_tokens: 64, temperature: null, thinking: "off", session_key: "delu-wasm", ...extra,
+    },
+    auth: { api_key: "test-key", bearer: null, base_url: mock + "/web_anthropic_cache", extra_headers: {} },
+  });
+  const host = { fetch: (...a) => fetch(...a), web: true };
+  t = performance.now();
+  const s1 = await window.deluAiHarness.run(req(), host);
+  log("aisdk first_call_ms=" + (performance.now() - t).toFixed(1) + " result=" + s1);
+  t = performance.now();
+  for (let i = 0; i < N; i++) await window.deluAiHarness.run(req(), host);
+  log("aisdk avg_ms=" + ((performance.now() - t) / N).toFixed(2) + " " + mem());
+  const bad = JSON.parse(req()); bad.auth.api_key = "wrong"; bad.auth.base_url = mock + "/web_anthropic_401";
+  log("aisdk 401 result=" + await window.deluAiHarness.run(JSON.stringify(bad), host));
+  const b429 = JSON.parse(req()); b429.auth.base_url = mock + "/web_anthropic_429";
+  log("aisdk 429 result=" + await window.deluAiHarness.run(JSON.stringify(b429), host));
+  log("DONE");
+} catch (e) { log("EXC " + e + " " + (e && e.stack)); }
+</script>
