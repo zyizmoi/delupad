@@ -2464,7 +2464,8 @@ impl Workspace {
                                 .flex_1()
                                 .min_w_0()
                                 .h_full()
-                                .children(self.editor.clone())
+                                // a note that was just opened fades up from a third seen over 160 ms; it takes keys at once
+                                .children(self.editor.clone().map(|e| crate::design::motion::arrive(("note-arrive", e.entity_id()), e).over(crate::design::motion::SHORT).seen(0.35)))
                                 .children(self.editor.is_none().then(|| self.opening_placeholder(cx)).flatten())
                                 .children(self.render_margin(window, layout, cx))
                                 .children((!compact).then(|| self.reader_focus_footer(cx)).flatten()),
@@ -2478,7 +2479,8 @@ impl Workspace {
             View::Default => self.render_empty(cx),
             View::Folder => self.render_folder(window, cx),
             View::Trash => self.render_trash(cx),
-            View::Settings => self.render_settings(window, cx),
+            // the settings page fades in 16 px up (design/motion.md, "Settings")
+            View::Settings => crate::design::motion::arrive("settings-arrive", self.render_settings(window, cx)).from(0., crate::design::motion::SHIFT_L).into_any_element(),
             View::Graph => self.gx_view(window, cx),
         };
         let move_dlg = self.render_move_dialog(cx);
