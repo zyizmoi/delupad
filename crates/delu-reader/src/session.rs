@@ -45,6 +45,8 @@ struct NoteState {
 struct AnnotationMeta {
     kind: Kind,
     fingerprint: String,
+    /// The run that made it.
+    run_id: u64,
 }
 
 /// The key a note's feedback is filed under: its frontmatter id once it has one, else its
@@ -908,7 +910,9 @@ impl<L: LlmClient> ReaderSession<L> {
         let located = self.locate_all(ws, path, validated);
         let mut made: Vec<AnnotationId> = Vec::new();
         // No two notes on the same quote: a second read of the same text adds nothing.
-        let all = ws.annotations(path).await?;
+        let mut all = ws.annotations(path).await?;
+        self.retire_stale_mock(ws, path, run, validated, &located, &mut all)
+            .await?;
         let existing: Vec<String> = all
             .iter()
             .filter(|a| a.kind.is_ai())
@@ -962,6 +966,7 @@ impl<L: LlmClient> ReaderSession<L> {
                 AnnotationMeta {
                     kind: va.kind,
                     fingerprint: va.fingerprint.clone(),
+                    run_id: run.plan.run_id,
                 },
             );
             made.push(id);
@@ -973,6 +978,65 @@ impl<L: LlmClient> ReaderSession<L> {
             .filter_map(|id| stored.iter().find(|a| &a.id == id).cloned())
             .collect();
         Ok(RunOutcome::Created(created))
+    }
+
+    /// The mock's own stale notes go first: one made by an earlier version of the mock, still open and
+    /// untouched, whose quote is not what the mock says about that paragraph now. Without this the stale
+    /// note would hold its paragraph's place for good. Only the mock's open notes: never a note of yours,
+    /// a reply, or one you answered; a real model's notes are not replaced.
+    async fn retire_stale_mock<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &mut Workspace<V, C, I>,
+        path: &VaultPath,
+        run: &PendingRun,
+        validated: &[delu_ai::ValidatedAnnotation],
+        located: &[Option<(usize, usize)>],
+        all: &mut Vec<Annotation>,
+    ) -> Result<(), ReaderError> {
+        if run.request.model.model != "mock" {
+            return Ok(());
+        }
+        let text = ws.text(path).unwrap_or_default().to_owned();
+        let blocks: Vec<std::ops::Range<usize>> = delu_md::parse(&text)
+            .blocks()
+            .iter()
+            .map(|b| b.range.clone())
+            .collect();
+        let fresh: Vec<(delu_annot::Kind, usize, String)> = validated
+            .iter()
+            .zip(located)
+            .filter_map(|(va, r)| {
+                let b = block_at(&text, &blocks, r.as_ref()?.0)?;
+                Some((to_kind(va.kind), b, va.quote.trim().to_owned()))
+            })
+            .collect();
+        let mut stale = Vec::new();
+        for a in all.iter() {
+            let mock = matches!(&a.author, Author::Ai { model } if model.ends_with("/mock"));
+            let own_run = self
+                .meta
+                .get(&a.id)
+                .is_some_and(|m| m.run_id == run.plan.run_id);
+            if !mock || own_run || a.state != State::Open {
+                continue;
+            }
+            let Some(b) = block_at(&text, &blocks, a.anchor.start) else {
+                continue;
+            };
+            let exact = a.anchor.exact.trim();
+            if fresh
+                .iter()
+                .any(|(k, fb, q)| *k == a.kind && *fb == b && q != exact)
+            {
+                stale.push(a.id.clone());
+            }
+        }
+        for id in &stale {
+            ws.delete_annotation(path, id).await?;
+            self.meta.remove(id);
+        }
+        all.retain(|a| !stale.contains(&a.id));
+        Ok(())
     }
 
     /// Char ranges of each annotation's quote in the whole note, `None` if it cannot be placed.

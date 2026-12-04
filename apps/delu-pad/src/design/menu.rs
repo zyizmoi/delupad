@@ -250,6 +250,25 @@ impl Popover {
         self.keys = Some(Rc::new(close));
         self
     }
+    /// A press outside the menu dismisses it (`close`), except one on its `trigger` (the button that
+    /// opened it, as measured last frame): the trigger's own click toggles, so a second press closes the
+    /// menu once, and the same click cannot reopen it (Zed's `PopoverMenu`, ui/src/components/popover_menu.rs,
+    /// toggles on the trigger's press and clicks outside only dismiss). Every menu from a button goes through here.
+    ///
+    /// `inside` are the regions that count as the menu's though they are drawn elsewhere: the trigger,
+    /// and a submenu drawn apart from it.
+    pub fn dismiss(
+        self,
+        inside: &[Option<Bounds<Pixels>>],
+        close: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        let inside: Vec<Bounds<Pixels>> = inside.iter().flatten().copied().collect();
+        self.on_mouse_down_out(move |ev, window, cx| {
+            if dismisses(&inside, ev.position) {
+                close(window, cx)
+            }
+        })
+    }
     /// The menu takes the focus from the note's caret when opened by the pointer, so ↑ ↓ work at once
     /// (the ⋯ menu); the caret comes back when it shuts (`focus::restore`).
     pub fn take_focus(mut self) -> Self {
@@ -382,6 +401,11 @@ thread_local! {
     static FOCUS_SUB: Cell<bool> = const { Cell::new(false) };
     /// What was typed for a row's first letters, and when (Radix's typeahead, reset after 1 s).
     static TYPED: RefCell<(String, Option<web_time::Instant>)> = const { RefCell::new((String::new(), None)) };
+}
+
+/// Whether a press at `at`, outside a menu, dismisses it: not when it is on the menu's trigger.
+pub(crate) fn dismisses(inside: &[Bounds<Pixels>], at: Point<Pixels>) -> bool {
+    !inside.iter().any(|b| b.contains(&at))
 }
 
 /// A keyboard menu's state, kept while it is drawn.
@@ -566,9 +590,8 @@ fn menu_key(
             close(window, cx);
         }
         "escape" => {
-            if sub {
-                back(window, cx);
-            }
+            // the focus goes back to where the menu took it from (the note's caret), at once
+            back(window, cx);
             close(window, cx);
         }
         // a row focused clicks on the key's release (GPUI); the key goes no further

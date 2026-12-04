@@ -20,7 +20,7 @@ pub(crate) use graph_view::fmt_n;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use gpui::{Context, ScrollHandle, Window};
+use gpui::{AppContext as _, Context, ScrollHandle, Window};
 
 use crate::app::{View, Workspace};
 #[cfg(test)]
@@ -203,6 +203,9 @@ pub(crate) struct GraphUi {
     pub(crate) drawn: Option<(delu_graph::EdgeId, web_time::Instant)>,
     pub(crate) local_opened: u8,
     pub(crate) find: String,
+    /// The "Find a note" field in the top bar, made on first draw, and its subscription and focus marks.
+    pub(crate) find_field: Option<gpui::Entity<crate::input::TextField>>,
+    pub(crate) find_subs: Vec<gpui::Subscription>,
     // canvas plumbing
     pub(crate) scene: Option<Rc<Scene>>,
     pub(crate) cam: Rc<Cell<Option<Camera>>>,
@@ -264,6 +267,8 @@ impl Default for GraphUi {
             drawn: None,
             local_opened: 0,
             find: String::new(),
+            find_field: None,
+            find_subs: Vec::new(),
             scene: None,
             cam: Rc::default(),
             frame: Rc::default(),
@@ -366,6 +371,9 @@ impl Workspace {
 
     /// Esc: clear the path, then the focus, then leave the Graph.
     pub(crate) fn gx_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.gx_find_cancel(window, cx) {
+            return;
+        }
         if self.gx.compare.take().is_some() {
             cx.notify();
             return;
@@ -597,6 +605,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        // a text input has the caret: its keys are not commands (one rule for every page)
+        if crate::design::focus::typing(window) {
+            return false;
+        }
         if self.gx.loose_open
             && matches!(self.gx.mode, Mode::Graph | Mode::Table)
             && self.gx_loose_key(key, window, cx)
@@ -626,6 +638,10 @@ impl Workspace {
                 } else {
                     ONLY_TENSIONS
                 }
+            }
+            "/" if matches!(self.gx.mode, Mode::Graph | Mode::Table) => {
+                self.gx_find_ensure(window, cx);
+                self.gx_focus_find(window, cx);
             }
             "[" => self.gx.depth = self.gx.depth.saturating_sub(1).max(1),
             "]" => self.gx.depth = (self.gx.depth + 1).min(3),
@@ -683,6 +699,81 @@ impl Workspace {
         true
     }
 
+    /// The Find field, made on first use (it takes events from the window's focus, so it needs one).
+    pub(crate) fn gx_find_ensure(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Entity<crate::input::TextField> {
+        if let Some(f) = &self.gx.find_field {
+            return f.clone();
+        }
+        let f = cx.new(|cx| {
+            let mut f = crate::input::TextField::new("Find a note", cx);
+            f.size = 12.5;
+            f.placeholder_color = crate::design::color::placeholder();
+            f
+        });
+        let h = gpui::Focusable::focus_handle(f.read(cx), cx);
+        self.gx.find_subs = vec![
+            cx.subscribe_in(
+                &f,
+                window,
+                |w, _, ev: &crate::input::TextFieldEvent, window, cx| {
+                    match ev {
+                        crate::input::TextFieldEvent::Submit => w.gx_find_go(window, cx),
+                        // Esc: the keys go back to the page (the field's own Cancel action takes the key first)
+                        crate::input::TextFieldEvent::Cancel => {
+                            w.gx_find_cancel(window, cx);
+                        }
+                        _ => {}
+                    }
+                },
+            ),
+            // the pill's ring follows the focus (the top bar is a cached view of the Workspace)
+            cx.on_focus_in(&h, window, |_, _, cx| cx.notify()),
+            cx.on_focus_out(&h, window, |_, _, _, cx| cx.notify()),
+        ];
+        self.gx.find_field = Some(f.clone());
+        f
+    }
+
+    /// The Find field has the caret: Esc empties it and gives the keys back to the page. False when it hasn't.
+    fn gx_find_cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(f) = self.gx.find_field.clone() else {
+            return false;
+        };
+        if !f.read(cx).is_focused(window) {
+            return false;
+        }
+        f.update(cx, |f, cx| f.set_text("", cx));
+        window.focus(&self.focus, cx);
+        cx.notify();
+        true
+    }
+
+    /// "/": the caret goes to the Find field.
+    pub(crate) fn gx_focus_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(f) = self.gx.find_field.clone() {
+            let h = gpui::Focusable::focus_handle(f.read(cx), cx);
+            window.focus(&h, cx);
+        }
+    }
+
+    /// Enter in the Find field: the first note whose title starts with the text (else holds it) is picked.
+    fn gx_find_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(f), Some(scene)) = (self.gx.find_field.clone(), self.gx.scene.clone()) else {
+            return;
+        };
+        let q = f.read(cx).text.trim().to_lowercase();
+        let Some(path) = find_note(&scene, &q) else {
+            return;
+        };
+        f.update(cx, |f, cx| f.set_text("", cx));
+        window.focus(&self.focus, cx);
+        self.gx_select(Some(path), cx);
+    }
+
     /// Cmd+Shift+C.
     /// Shows the Connections of the open note: the panel beside it, or the Graph centred on it when no note is open.
     pub(crate) fn gx_show_connections(&mut self, cx: &mut Context<Self>) {
@@ -697,5 +788,53 @@ impl Workspace {
     pub(crate) fn gx_toggle_panel(&mut self, cx: &mut Context<Self>) {
         self.gx.panel = !self.gx.panel;
         cx.notify();
+    }
+}
+
+/// The note the Find field's text names: the first title that starts with it, else the first that has it.
+fn find_note(scene: &Scene, q: &str) -> Option<String> {
+    pick_title(
+        scene
+            .nodes
+            .iter()
+            .map(|n| (n.key.as_str(), n.title.as_str())),
+        q,
+    )
+}
+
+/// `q` is lower case; an empty one names nothing.
+fn pick_title<'a>(notes: impl Iterator<Item = (&'a str, &'a str)>, q: &str) -> Option<String> {
+    if q.is_empty() {
+        return None;
+    }
+    let mut inside = None;
+    for (path, title) in notes {
+        let t = title.to_lowercase();
+        if t.starts_with(q) {
+            return Some(path.to_owned());
+        }
+        if inside.is_none() && t.contains(q) {
+            inside = Some(path.to_owned());
+        }
+    }
+    inside
+}
+
+#[cfg(test)]
+mod find_tests {
+    use super::pick_title;
+
+    #[test]
+    fn find_prefers_a_title_that_starts_with_the_text() {
+        let n = [
+            ("a.md", "On Sleep"),
+            ("b.md", "Sleep log"),
+            ("c.md", "Ines"),
+        ];
+        assert_eq!(pick_title(n.into_iter(), "sleep").as_deref(), Some("b.md"));
+        assert_eq!(pick_title(n.into_iter(), "ine").as_deref(), Some("c.md"));
+        assert_eq!(pick_title(n.into_iter(), "n sl").as_deref(), Some("a.md"));
+        assert_eq!(pick_title(n.into_iter(), "zzz"), None);
+        assert_eq!(pick_title(n.into_iter(), ""), None);
     }
 }
