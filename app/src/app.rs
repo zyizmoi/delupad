@@ -556,6 +556,9 @@ pub struct Workspace {
     pub(crate) editor_sub: Option<Subscription>,
     /// The second reader (src/delu_reader/).
     pub(crate) reader: crate::delu_reader::DeluReader,
+    /// The idea graph of the open library (delu_graph/).
+    pub(crate) graph: Entity<crate::delu_graph::GraphModel>,
+    pub(crate) graph_sub: Option<gpui::Subscription>,
     pub(crate) shell: crate::delu_shell::Shell,
     /// Phone and tablet touch layer (src/delu_mobile/).
     pub(crate) mobile: crate::delu_mobile::MobileUi,
@@ -894,6 +897,8 @@ impl Workspace {
             after_save: None,
             editor_sub: None,
             reader: crate::delu_reader::DeluReader::new(cx),
+            graph: cx.new(|_| crate::delu_graph::GraphModel::new()),
+            graph_sub: None,
             shell: Default::default(),
             mobile: Default::default(),
             sync: Default::default(),
@@ -1304,6 +1309,7 @@ impl Workspace {
         self.editor = Some(editor);
         self.current = Some(id.to_string());
         self.reader_open(window, cx);
+        self.graph_open(cx);
         // Pasted images, 数据库 and 画板 belong to this document's top-level folder, and it has its own look.
         if self.store.set_active(id) { cx.defer(crate::settings::top_switched); }
         // Web images pasted earlier whose download landed after it closed (#220).
@@ -1859,6 +1865,7 @@ impl Workspace {
         let (title, icon, body, reminders, links) = (doc.title.text.clone(), doc.icon.clone(), doc.plain_text(), doc.reminders(), doc.doc_links());
         match self.store.with(Some(&id), |s| s.save_editor_naming_later(&id, doc)) {
             Ok((meta, name_due)) => {
+                self.graph_saved(cx);
                 // The file's name follows the new title off this thread (links to it are rewritten, a 正文's folder moves).
                 if name_due { self.queue_tree_write(crate::tree_writes::TreeWrite::Rename(crate::tree_writes::PendingRename { id: id.clone(), title: title.trim().to_string(), gesture: None }), cx); }
                 if let Some(e) = self.entries.edit().iter_mut().find(|e| e.id == id) {
