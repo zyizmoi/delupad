@@ -2,7 +2,7 @@
 //!
 //! | Command | What it does |
 //! | --- | --- |
-//! | `guard <name>` | a repo gate: `brand`, `network`, `no-dev-keys [--web] [files]`, `no-hotpatch`, `secrets [--staged] [files]`, `version`, `size`, `screenshots` |
+//! | `guard <name>` | a repo gate: `brand`, `network`, `no-dev-keys [--web [--web-built]] [files]`, `no-hotpatch`, `secrets [--staged] [files]`, `version`, `size`, `screenshots` |
 //! | `fmt [--check]` | rustfmt over the tracked .rs files outside vendor/ (works in nested worktrees, unlike cargo fmt --all) |
 //! | `core-wasm <build\|clippy>` | the core crates for wasm32-unknown-unknown |
 //! | `vendor <sync\|check\|save\|refresh>` | the vendored GPUI tree (vendor/PATCHES.md) |
