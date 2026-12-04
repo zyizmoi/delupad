@@ -399,6 +399,13 @@ impl Workspace {
                 return;
             }
         }
+        // the fixture's pinned story names its band: it wins over the local ranking
+        if self.voice.fixture
+            && let Some(mut s) = self.voice.session.suggestion().cloned()
+        {
+            super::fixture::force(&mut s, super::fixture::story(self.voice.presses));
+            self.voice.session.set_suggestion(s);
+        }
         if crate::settings::prefs().voice.remove_fillers {
             self.voice.session.remove_fillers();
         }
@@ -967,5 +974,22 @@ pub(super) fn local_minute() -> delu_voice::LocalMinute {
             hour: (rem / 3600) as u8,
             minute: ((rem % 3600) / 60) as u8,
         }
+    }
+}
+
+#[cfg(test)]
+impl Workspace {
+    /// Opens the routing card for `words`, as if a mock engine had heard them and stopped.
+    pub(crate) fn voice_test_card(&mut self, words: &str, cx: &mut Context<Self>) {
+        let mut e = delu_ports::MockSpeechEngine::speaking(words, 5);
+        self.voice
+            .session
+            .begin(&mut e, &super::options())
+            .expect("the mock starts");
+        e.advance(120_000);
+        self.voice.session.stop(&mut e);
+        self.voice.engine = Some(Box::new(e));
+        self.voice.surface = Surface::Transcribing;
+        self.voice_pump(cx);
     }
 }

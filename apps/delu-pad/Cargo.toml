@@ -41,6 +41,10 @@ dev-proxy = []
 # hashing embedder and Delu's proposals from the mockup, so Similar, Same question and Proposed
 # have something to show. The release web build has none of it.
 dev-seed = []
+# The web page's `window.__delu` debug API (src/delu_reader/debug.rs): it reads note text and edits
+# annotations for any script on the page, so only the quick web builds (FAST=1, QA and agents) turn it
+# on. The release web build has none of its code or text (cargo xtask guard no-dev-keys --debug-api).
+debug-api = []
 devtools = []
 # `hotpatch`: Rust hot-patching with Dioxus's subsecond, driven by `dx serve --hotpatch`
 # (just hot, scripts/mac-hot.sh, docs/research/research-hot-reload.md). GPUI's own

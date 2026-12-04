@@ -21,10 +21,26 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// temporary file is removed and the target is left as it was. The folder of `target` must
 /// already exist.
 pub(crate) fn write_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_atomic_as(target, bytes, Access::Default)
+}
+
+/// Who may read a file this module creates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Access {
+    /// The process umask decides (0644 under the usual 022), so other tools can read the
+    /// file. For the user's own notes.
+    Default,
+    /// The owner only (0600 on Unix). For app-internal files under `.delu/`: transcripts,
+    /// caches, sidecars. The per-user profile is already private on Windows.
+    Private,
+}
+
+/// [`write_atomic`] with an explicit [`Access`]; a replaced file takes the new access.
+pub(crate) fn write_atomic_as(target: &Path, bytes: &[u8], access: Access) -> io::Result<()> {
     let dir = target
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no folder"))?;
-    let (temp, file) = create_temp(dir)?;
+    let (temp, file) = create_temp(dir, access)?;
     let outcome = finish(file, bytes, &temp, target, dir);
     if outcome.is_err() {
         // Best effort: the error from the failed step is the one worth reporting.
@@ -44,12 +60,21 @@ fn finish(mut file: File, bytes: &[u8], temp: &Path, target: &Path, dir: &Path) 
 }
 
 /// Creates a new, uniquely named temporary file in `dir`.
-fn create_temp(dir: &Path) -> io::Result<(PathBuf, File)> {
+fn create_temp(dir: &Path, access: Access) -> io::Result<(PathBuf, File)> {
     let pid = std::process::id();
     for _ in 0..NAME_ATTEMPTS {
         let n = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let temp = dir.join(format!("{TEMP_PREFIX}{pid}-{n}"));
-        match OpenOptions::new().write(true).create_new(true).open(&temp) {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        if access == Access::Private {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        #[cfg(not(unix))]
+        let _ = access;
+        match options.open(&temp) {
             Ok(file) => return Ok((temp, file)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),
@@ -103,7 +128,7 @@ fn sync_dir(_dir: &Path) -> io::Result<()> {
 mod tests {
     use std::fs;
 
-    use super::{TEMP_PREFIX, create_temp, write_atomic};
+    use super::{Access, TEMP_PREFIX, create_temp, write_atomic, write_atomic_as};
 
     fn names(dir: &std::path::Path) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(dir)
@@ -143,11 +168,32 @@ mod tests {
         assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn private_files_are_owner_only_and_default_files_follow_the_umask() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode =
+            |p: &std::path::Path| fs::metadata(p).expect("meta").permissions().mode() & 0o777;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let private = dir.path().join("t.json");
+        write_atomic_as(&private, b"x", Access::Private).expect("write");
+        assert_eq!(mode(&private), 0o600);
+        // Rewriting an older, looser file tightens it.
+        fs::set_permissions(&private, fs::Permissions::from_mode(0o644)).expect("chmod");
+        write_atomic_as(&private, b"y", Access::Private).expect("rewrite");
+        assert_eq!(mode(&private), 0o600);
+        // A note keeps the default: group/other read bits survive a normal umask.
+        let note = dir.path().join("n.md");
+        write_atomic(&note, b"x").expect("write");
+        assert_ne!(mode(&note) & 0o600, 0);
+        assert_ne!(mode(&note), 0o600, "umask 022 gives 0644 for notes");
+    }
+
     #[test]
     fn temporary_names_are_unique_and_prefixed() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let (a, _fa) = create_temp(dir.path()).expect("first temp");
-        let (b, _fb) = create_temp(dir.path()).expect("second temp");
+        let (a, _fa) = create_temp(dir.path(), Access::Default).expect("first temp");
+        let (b, _fb) = create_temp(dir.path(), Access::Default).expect("second temp");
         assert_ne!(a, b);
         let name = a.file_name().expect("name").to_string_lossy().into_owned();
         assert!(name.starts_with(TEMP_PREFIX));
