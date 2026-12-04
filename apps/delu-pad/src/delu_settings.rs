@@ -2429,12 +2429,18 @@ impl Workspace {
                     .min_h(px(if t { 48. } else { 30. }))
                     .text_size(px(if t { 15. } else { 13. }))
                     .child(
-                        div().flex_1().min_w_0().flex().flex_col().child("Daily limit").child(
-                            div()
-                                .text_size(px(12.5))
-                                .text_color(ink(Token::Ink3))
-                                .child("automatic reads stop here; Check me never does"),
-                        ),
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child("Daily limit")
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .text_color(ink(Token::Ink3))
+                                    .child("automatic reads stop here; Check me never does"),
+                            ),
                     )
                     .child(
                         div()
