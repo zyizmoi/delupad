@@ -34,6 +34,12 @@ devtools = ["embed-xiaolai"]
 # when first needed (src/font_downloads.rs). On with `devtools`, so harness
 # screenshots never depend on the network; off in shipped builds.
 embed-xiaolai = []
+# `hotpatch`: Rust hot-patching with Dioxus's subsecond, driven by `dx serve --hotpatch`
+# (just hot, scripts/mac-hot.sh, docs/research/research-hot-reload.md). GPUI's own
+# `hot-reload` feature wraps every view render in subsecond and joins the dx dev server.
+# Dev only: GPUI compiles it out without debug assertions and src/main.rs refuses
+# a release build; scripts/check-no-hotpatch.sh keeps it out of CI and release scripts.
+hotpatch = ["gpui/hot-reload", "dep:subsecond", "dep:dioxus-devtools-types", "dep:dioxus-cli-config", "web-sys/WebSocket", "web-sys/MessageEvent"]
 
 # `fdl_core` is the GPUI-free document engine; plain `cargo test` covers both.
 [workspace]
@@ -99,6 +105,9 @@ futures = { version = "0.3", default-features = false, features = ["std", "alloc
 delu-embed = { path = "../crates/delu-embed" }
 delu-sync = { path = "../crates/delu-sync" }
 
+# Hot-patching (feature `hotpatch`): the same pinned version as GPUI's hot-reload feature and dx 0.7.10.
+subsecond = { version = "=0.7.10", optional = true }
+
 # The web build (wasm32, a live demo for the site) runs single-threaded on stable.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 gpui_platform = { path = "vendor/zed/crates/gpui_platform", features = ["font-kit", "wayland", "x11"] }
@@ -120,6 +129,9 @@ gpui_web = { path = "vendor/zed/crates/gpui_web", default-features = false }
 uuid = { version = "1.28.0", features = ["v4", "js"] }
 sys-locale = { version = "0.3.2", features = ["js"] }
 wasm-bindgen = "0.2"
+# `hotpatch` on the web: joins the dx dev server's websocket, as dioxus-web does (GPUI's own hot reload is desktop only).
+dioxus-devtools-types = { version = "=0.7.10", optional = true }
+dioxus-cli-config = { version = "=0.7.10", optional = true }
 web-sys = { version = "0.3", features = ["Window", "Navigator", "Location", "Document", "Element", "Request", "Response", "Url", "UrlSearchParams"] }
 js-sys = "0.3"
 wasm-bindgen-futures = "0.4"

@@ -2328,7 +2328,14 @@ pub(crate) const HEADER_INSET_L: f32 = 18.;
 pub(crate) const HEADER_ACTIONS_GAP: f32 = 2.;
 
 impl Render for Workspace {
+    /// The window root. Goes through `hot::call` so a hot patch reaches the whole frame.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::hot::call(|| self.render_root(window, cx).into_any_element())
+    }
+}
+
+impl Workspace {
+    fn render_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::devtools::frame_begin();
         self.shell_home(window, cx);
         // delu_mobile hook: size class, input mode, safe areas and keyboard height for this frame
@@ -2388,7 +2395,7 @@ impl Render for Workspace {
         }
         self.sidebar_was_open = self.sidebar_open;
         self.sync_focus(window, cx);
-        let sidebar = if self.sidebar_open { Some(if matches!(self.view, View::Settings | View::Trash) { self.render_settings_sidebar(window, cx) } else { self.render_delu_sidebar(window, cx) }) } else { None };
+        let sidebar = if self.sidebar_open { Some(if matches!(self.view, View::Settings | View::Trash) { self.render_settings_sidebar(window, cx) } else { crate::hot::call(|| self.render_delu_sidebar(window, cx)) }) } else { None };
         let row_menu = self.render_row_menu(window, cx);
         let resize = (self.sidebar_open && !matches!(self.view, View::Settings | View::Trash)).then(|| self.render_resize_handle(window, cx));
         let resize_overlay = self.render_resize_overlay(cx);
