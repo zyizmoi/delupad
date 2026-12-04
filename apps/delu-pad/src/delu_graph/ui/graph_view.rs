@@ -79,7 +79,12 @@ impl Workspace {
             })
     }
 
-    fn gx_top_bar(&self, props: usize, tens: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn gx_top_bar(
+        &self,
+        props: usize,
+        tens: usize,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let mode = self.gx.mode;
         let tchip = |id: &'static str,
                      label: &str,
@@ -411,7 +416,7 @@ impl Workspace {
             .child(icon_btn("gx-more", "dots"))
     }
 
-    fn gx_filter_row(&self, ready: bool, cx: &mut Context<Self>) -> Div {
+    pub(super) fn gx_filter_row(&self, ready: bool, cx: &mut Context<Self>) -> Div {
         let keys = !self.gx_touch();
         let only = self.gx.only_tensions();
         div()
@@ -622,14 +627,10 @@ impl Workspace {
         crate::delu_mobile::metrics::current() != crate::delu_mobile::Layout::Wide
     }
 
-    /// The canvas: its own view ([super::canvas::GraphCanvas]) in a host that clips it. The Workspace hands it the
-    /// scene and what the frame depends on on every draw; pan, zoom and hover never come back here.
-    fn gx_canvas(
-        &mut self,
-        scene: std::rc::Rc<super::scene::Scene>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    /// What the canvas draws: the scene and what a frame depends on. The canvas pulls it from here when it renders
+    /// (it observes the Workspace), instead of being handed it on every draw, so it can be a cached view.
+    pub(crate) fn gx_input(&mut self, cx: &mut Context<Self>) -> Option<Input> {
+        let scene = self.gx_scene(cx)?;
         let selected = self
             .gx
             .selected
@@ -648,10 +649,8 @@ impl Workspace {
         if draw.is_none() && self.gx.drawn.is_some() {
             self.gx.drawn = None;
         }
-        if self.gx.revealing.get() || draw.is_some() {
-            window.request_animation_frame();
-        }
-        let input = Input {
+        let animate = self.gx.revealing.get() || draw.is_some();
+        Some(Input {
             scene,
             selected,
             depth: self.gx.depth,
@@ -660,13 +659,20 @@ impl Workspace {
             touch: self.gx_touch(),
             path,
             draw,
-        };
+            animate,
+        })
+    }
+
+    /// The canvas: its own cached view ([super::canvas::GraphCanvas]) and the overlays over it, in a host that clips
+    /// them. Pan, zoom and hover notify the canvas only; neither it nor the overlays are built here.
+    pub(super) fn gx_canvas(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         let canvas = match self.gx.canvas.clone() {
             Some(e) => e,
             None => {
-                let ws = cx.entity().downgrade();
+                let ws = cx.entity();
+                let weak = ws.downgrade();
                 let sink: Sink = std::rc::Rc::new(move |out, app| {
-                    if let Some(w) = ws.upgrade() {
+                    if let Some(w) = weak.upgrade() {
                         w.update(app, |w, cx| w.gx_canvas_out(out, cx));
                     }
                 });
@@ -677,12 +683,18 @@ impl Workspace {
                     size: self.gx.size.clone(),
                     touched: self.gx.touched.clone(),
                 };
-                let e = cx.new(|_| GraphCanvas::new(sink, cells));
+                let e = cx.new(|cx| {
+                    let mut c = GraphCanvas::new(sink, cells);
+                    c.follow(&ws, cx);
+                    c
+                });
                 self.gx.canvas = Some(e.clone());
                 e
             }
         };
-        canvas.update(cx, |c, _| c.input = Some(input));
+        let canvas = AnyView::from(canvas)
+            .cached(StyleRefinement::default().absolute().inset_0())
+            .into_any_element();
         div()
             .id("gx-host")
             .relative()
@@ -692,14 +704,26 @@ impl Workspace {
             .overflow_hidden()
             .bg(c(Token::Paper))
             .child(canvas)
+            .child(self.gx_cached_overlay(cx))
     }
 
     /// What the canvas reports: a line to peek at, or a click.
     pub(crate) fn gx_canvas_out(&mut self, out: Out, cx: &mut Context<Self>) {
         match out {
+            // the peek card is drawn by the overlay: the Workspace and the other regions stay as they are
             Out::Peek(hit) => {
-                self.gx.peek = hit;
-                cx.notify();
+                if self.gx.peek != hit {
+                    self.gx.peek = hit;
+                    if !self.gx.page.notify_overlay(cx) {
+                        cx.notify();
+                    }
+                }
+            }
+            // the hairball guard flipped: only the strip shows it
+            Out::Guard => {
+                if !self.gx.page.notify_strip(cx) {
+                    cx.notify();
+                }
             }
             Out::Click { node, area, edge } => self.gx_click(node, area, edge, cx),
         }
@@ -747,7 +771,11 @@ impl Workspace {
     }
 
     /// The overlays on the canvas: zoom buttons, the loose notes pill.
-    fn gx_overlays(&self, scene: &super::scene::Scene, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn gx_overlays(
+        &self,
+        scene: &super::scene::Scene,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         // a library with no areas keeps its loose notes in a row along the bottom (expanded and wide windows);
         // otherwise they wait in the pill
         let loose = scene.loose.len();
@@ -825,7 +853,11 @@ impl Workspace {
     }
 
     /// The peek card on a line (spec 6.9): the relation, the two quotes, where it comes from.
-    fn gx_peek(&self, scene: &super::scene::Scene, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn gx_peek(
+        &self,
+        scene: &super::scene::Scene,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let e = &scene.edges[self.gx.peek? as usize];
         let (a, b) = (&scene.nodes[e.a as usize], &scene.nodes[e.b as usize]);
         let g = self.graph.read(cx);
@@ -927,7 +959,12 @@ impl Workspace {
     }
 
     /// The side panel of a selected note (spec 6.4): title, actions, the compass, the connections.
-    fn gx_side(&mut self, me: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn gx_side(
+        &mut self,
+        me: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let _ = window;
         let phone_sheet =
             crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
@@ -1353,7 +1390,11 @@ impl Workspace {
     }
 
     /// The status strip (28 px, mono): counts, focus, what a filter hides.
-    fn gx_status(&self, scene: Option<&super::scene::Scene>, cx: &mut Context<Self>) -> Div {
+    pub(super) fn gx_status(
+        &self,
+        scene: Option<&super::scene::Scene>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let st = self.graph.read(cx).status();
         let mut left: Vec<String> = Vec::new();
         let frame = self.gx.frame.borrow();
@@ -1483,18 +1524,17 @@ impl Workspace {
 
     /// The whole Graph screen, in place of the editor.
     pub(crate) fn gx_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let me = self.reader.path.clone();
-        let (props, tens) = self.gx_counts(cx);
         let st = self.graph.read(cx).status();
         let notes = st.notes;
         let ready = notes >= 2;
         let scene = self.gx_scene(cx);
-        let top = self.gx_top_bar(props, tens, cx);
+        // the bars and the strip are cached views; the canvas and the overlays too (page.rs)
+        let top = self.gx_cached_top(cx);
         let mode = self.gx.mode;
         let second = match mode {
             // the phone has no chip row: the same chips sit in the filters sheet
             Mode::Graph | Mode::Table if self.gx_touch_phone() => div().into_any_element(),
-            Mode::Graph | Mode::Table => self.gx_filter_row(ready, cx).into_any_element(),
+            Mode::Graph | Mode::Table => self.gx_cached_chips(cx),
             Mode::Tensions | Mode::Proposed => self.gx_view_row(cx).into_any_element(),
         };
         let body: AnyElement = match (mode, scene.clone()) {
@@ -1505,29 +1545,20 @@ impl Workspace {
             // nothing connects: only the empty state, the notes are not drawn as dots
             (_, Some(s)) if s.connected() == 0 => self.gx_empty(notes, cx),
             (_, Some(s)) => {
-                let canvas = self.gx_canvas(s.clone(), window, cx);
-                let mut host = canvas
-                    .children(self.gx_overlays(&s, cx))
-                    .children(self.gx_peek(&s, cx));
-                if let Some(n) = self.gx_notice(cx) {
-                    host = host.child(n);
-                }
-                if let Some(o) = self.gx_onboarding(st.notes, cx) {
-                    host = host.child(o);
-                }
-                let side = self
-                    .gx
-                    .selected
-                    .clone()
-                    .filter(|p| s.by_path.contains_key(p))
-                    // a phone (sheet) and a portrait tablet (drawer) show it only after a pick
-                    .filter(|_| !(self.gx_touch_phone() || self.gx_drawer()) || self.gx.picked)
-                    .map(|p| self.gx_side(&p, window, cx));
-                // the list of loose notes takes the side panel's place
-                let side = if self.gx.loose_open {
+                let host = self.gx_canvas(cx);
+                // wide layouts: the side panel (or the loose list in its place) is a cached view; a phone's sheet and
+                // a tablet's drawer are drawn here, over the scrim
+                let side = if !(self.gx_touch_phone() || self.gx_drawer()) {
+                    self.gx_has_side(&s).then(|| self.gx_cached_side(cx))
+                } else if self.gx.loose_open {
                     Some(self.gx_loose_panel(&s, cx))
                 } else {
-                    side
+                    self.gx
+                        .selected
+                        .clone()
+                        .filter(|p| s.by_path.contains_key(p))
+                        .filter(|_| self.gx.picked)
+                        .map(|p| self.gx_side(&p, window, cx))
                 };
                 // the drawer's flat scrim (design/ideas/tablet-portrait-graph.png): one tap closes it
                 let scrim = (side.is_some() && self.gx_drawer()).then(|| {
@@ -1558,8 +1589,7 @@ impl Workspace {
             }
             _ => div().flex_1().into_any_element(),
         };
-        let _ = me;
-        let strip = self.gx_status(scene.as_deref(), cx);
+        let strip = self.gx_cached_strip(cx);
         let toast = self.gx_toast(cx);
         div()
             .relative()
@@ -1578,7 +1608,7 @@ impl Workspace {
     }
 
     /// The notice strip when earlier-note search is off (spec 6.5).
-    fn gx_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn gx_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.gx.notice_dismissed || self.graph_embedder_on() {
             return None;
         }

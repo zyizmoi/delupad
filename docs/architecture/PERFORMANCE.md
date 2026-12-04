@@ -536,3 +536,28 @@ Before and after, same machine, back to back (hover: 20 steps, frame ms):
 The unmodified code's figures in the table above (17.79 ms P95 on 4 Dec) were taken on a loaded machine. The target of 8.3 ms P95 is met in the calm run and missed (9.2 to 10.3) when the machine is busy: what is left is the frame's floor, not the sidebar. The whole window is repainted on every hover frame, and behind the sidebar in this scene is the folder page's grid of cards (the page paint is the 5 ms of a `type x` frame, which renders nothing but is repainted). With the sidebar's own work gone, the remaining lever is a page that replays its paint (batch 4/5) or a cheaper page. Not done here: building the model on a background thread for libraries over 5,000 notes (the 5,000-note rebuild after a folder toggle is within the frame), and a cached/virtualised touch sidebar for the Expanded layout (it still builds every row of the tree).
 
 Findings: the three harness scripts now find their sidebar rows (`row Project` resolves at once), but still stop on controls that no longer exist in the Delu UI: `anchor page-view` (sort_stable, manual_order), the "Pin" context-menu item (pins_order), and a row for the library's own name when one library is open (manual_order). They are out of this batch's files.
+
+## Graph page (batch 4 of perf-shell-plan.md, 4 Dec 2026)
+
+**The scene was measuring the empty page.** The graph is built when a note is opened (`graph_open`); `perf-graph.txt` went straight to the palette's "Open graph", so the page said "Nothing to draw yet" and the canvas never existed (the 0.78 ms and "Workspace 1" rows above and in batch 2 are that page). The script now opens a note first, and `perf_run.py bench` exits with an error when no `GraphCanvas` is in the drag, wheel and pinch counts of a devtools build.
+
+**What moved.** `gx_view` is now a thin composer. The top bar, chips row, overlays (zoom buttons, loose pill, peek card, notice, first-open card), side panel (wide layouts) and status strip are cached views (`delu_graph/ui/page.rs`: GxTop, GxChips, GxOverlay, GxSide, GxStrip, which observe the Workspace like the shell regions). The canvas is cached too and pulls its input from the Workspace when it renders (`gx_input`), instead of being handed it on every draw; it observes the Workspace, so a filter, a pick, a zoom button or a Back restore still reach it. The edge peek notifies the overlay only; a flip of the hairball guard (the strip's "Showing area links only") notifies the strip only (`Out::Guard`). Phone sheets and tablet drawers stay inline.
+
+Release, 1280 x 800, 500-note graph, mocked AI, release with `--features devtools`, loaded desktop (times noisy; counts exact). Frame = synchronous `window.draw`.
+
+| Step | Before: frame p50 / p95, root p95 | After: frame p50 / p95, root p95 | Renders per step, after |
+|---|---|---|---|
+| wheel zoom (60) | 9.71 / 11.49 ms, 0.91 ms | 9.24 / 11.05 ms, 0.69 ms | GraphCanvas 1, Workspace 1; the five Gx views reused |
+| pinch zoom (40) | 8.47 / 9.73 ms, 0.90 ms | 9.65 / 10.53 ms, 0.68 ms | same, GxStrip 0.05 (the guard flips) |
+| drag pan (11 settled steps) | 10.05 / 11.62 ms, 0.89 ms | 8.79 / 9.61 ms, 0.52 ms | same |
+| idle 5000 after the drag | 0 draws | 0 draws | none |
+
+Before, each step rendered GraphCanvas 1 and Workspace 1 and built the whole page inline. The first drag step after a click renders every Gx view once (18.5 ms; a Workspace notify at the press, not a pan).
+
+New dev profile (deps at opt 3, `cargo build --features devtools`), same scene: wheel 15.5 / 21.9 ms, pinch 13.6 / 19.1 ms, drag 13.0 / 15.6 ms (root p95 1.8 to 4.2 ms).
+
+**Not met: the 8.3 ms drag line.** The Workspace now costs 0.5 ms of a 9 ms frame, so the rest is the canvas's paint and the synchronous draw. In the dev profile the canvas paint is 3.2 ms for 500 nodes, 1,100 lines and 80 labels (lines 0.6, notes 1.0, labels 1.2 ms), and the real window adds the scene's encoding. Gathering the lines' arrowheads into one cached path (tried) made no measurable difference. Next candidates: skip dashed and tile styles while a pan is in flight, draw notes as one instanced batch, fewer labels while moving. `graph.pan_frame_p95_ms` is guarded at 12 ms until then.
+
+Tests: `delu_graph::ui::perf_tests::a_pan_renders_no_cached_sibling` (a cached sibling renders 0 times over a pan), `an_idle_canvas_draws_no_frames` still passes.
+
+Reproduce: `python3 tools/perf/perf_run.py bench`, then `perf_run.py counts`.

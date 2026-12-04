@@ -5,10 +5,12 @@
 
 pub(crate) mod atoms;
 pub(crate) mod canvas;
+pub(crate) mod compare;
 pub(crate) mod compass;
 pub(crate) mod graph_view;
 pub(crate) mod lists;
 pub(crate) mod loose;
+pub(crate) mod page;
 pub(crate) mod paint;
 pub(crate) mod panel;
 pub(crate) mod scene;
@@ -207,6 +209,10 @@ pub(crate) struct GraphUi {
     pub(crate) size: Rc<Cell<[f32; 2]>>,
     pub(crate) scroll: ScrollHandle,
     pub(crate) list_scroll: ScrollHandle,
+    /// "Open both side by side": the pair on screen, if any.
+    pub(crate) compare: Option<compare::Compare>,
+    /// The (left, right) pair of each card as the list last drew them, in focus order (Enter opens the focused one).
+    pub(crate) pairs: Vec<(compare::Side, compare::Side)>,
     pub(crate) fit_next: bool,
     /// The model changed; the scene is rebuilt as soon as the engine answers (the last one stays on screen meanwhile).
     pub(crate) dirty: bool,
@@ -216,6 +222,8 @@ pub(crate) struct GraphUi {
     pub(crate) picked: bool,
     /// The phone's filter sheet is open (design/ideas/phone-graph-filters.png).
     pub(crate) filters: bool,
+    /// The page's cached views (top bar, chips, overlay, side panel, strip).
+    pub(crate) page: page::PageViews,
     /// The camera Back restored, as kept in the history, and what it came to: while the camera is
     /// still that, a layout that comes out differently draws the same picture.
     pub(crate) restored: Option<([f32; 3], Camera)>,
@@ -256,11 +264,14 @@ impl Default for GraphUi {
             canvas: None,
             scroll: ScrollHandle::new(),
             list_scroll: ScrollHandle::new(),
+            compare: None,
+            pairs: Vec::new(),
             fit_next: false,
             dirty: false,
             touched: Rc::default(),
             picked: false,
             filters: false,
+            page: page::PageViews::default(),
             restored: None,
         }
     }
@@ -299,6 +310,7 @@ impl Workspace {
     /// Opens the Graph (or one of its views), centred on the open note.
     pub(crate) fn gx_open(&mut self, mode: Mode, cx: &mut Context<Self>) {
         self.gx.mode = mode;
+        self.gx.compare = None;
         if self.gx.selected.is_none() {
             self.gx.selected = self.reader.path.clone();
             self.gx.focus_auto = self.gx.selected.is_some();
@@ -320,6 +332,10 @@ impl Workspace {
 
     /// Esc: clear the path, then the focus, then leave the Graph.
     pub(crate) fn gx_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.gx.compare.take().is_some() {
+            cx.notify();
+            return;
+        }
         if self.gx.loose_open {
             self.gx.loose_open = false;
             cx.notify();
@@ -391,7 +407,10 @@ impl Workspace {
         if !self.gx.touched.get() {
             self.gx.cam.set(None);
         }
-        if self.view == View::Graph || self.gx.panel {
+        // The title bar's Connections chip (counts, tensions, proposals) is drawn over a note too: a build that
+        // finishes after the note's first paint (the first build, once the reader's contradictions arrive) must
+        // redraw it, or it shows the old counts until something else repaints. One redraw per change of the graph.
+        if matches!(self.view, View::Graph | View::Doc) || self.gx.panel {
             cx.notify();
         }
     }
@@ -611,6 +630,11 @@ impl Workspace {
                     self.gx_confirm(&card, scope.as_deref(), window, cx);
                 } else {
                     self.gx_dismiss(&card.edge, cx);
+                }
+            }
+            "enter" if matches!(self.gx.mode, Mode::Tensions | Mode::Proposed) => {
+                if !self.gx_compare_focused(cx) {
+                    return true;
                 }
             }
             "enter" => {
