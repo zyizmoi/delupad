@@ -513,6 +513,7 @@ pub(crate) fn package_name(version: &str, platform: &str) -> String {
 
 /// The release self-test's local server and download folder (`selftest.rs`).
 static REDIRECT: std::sync::OnceLock<(String, PathBuf)> = std::sync::OnceLock::new();
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn redirect(url: String, dir: PathBuf) { let _ = REDIRECT.set((url, dir)); }
 
 fn override_url() -> Option<String> { REDIRECT.get().map(|r| r.0.clone()).or_else(|| std::env::var("QUIET_MD_UPDATE_URL").ok().filter(|u| !u.is_empty())) }
@@ -881,7 +882,13 @@ fn noproxy_host(e: &str) -> Option<String> {
 /// When the system cannot tell, the connection counts as free.
 mod network {
     #[derive(Clone, Copy, Debug, PartialEq)]
-    pub enum Net { Free, Metered, Offline }
+    pub enum Net {
+        Free,
+        Metered,
+        // Only the platform monitors below report Offline; the fallback never does.
+        #[cfg_attr(not(any(target_os = "macos", target_os = "windows", target_os = "linux")), allow(dead_code))]
+        Offline,
+    }
 
     /// Network.framework's path monitor, started on first use; its handler keeps
     /// the latest answer (0: unknown yet, else a `Net` + 1).

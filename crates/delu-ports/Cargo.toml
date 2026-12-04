@@ -18,6 +18,10 @@ required-features = ["testing"]
 [dependencies]
 futures.workspace = true
 thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+secrecy.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 futures = { workspace = true, features = ["executor"] }

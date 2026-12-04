@@ -14,7 +14,7 @@ use crate::error::JsHostError;
 #[derive(Clone)]
 pub struct HostConfig {
     /// The bundled harness (one JS file, e.g. from `bun build`). It must define a global
-    /// `run(requestJson) -> Promise<string>`, either directly or as `DeluHarness.run`.
+    /// `run(requestJson) -> Promise<string>`, as a global, `deluAiHarness.run` (the real bundle) or `DeluHarness.run`.
     pub harness_js: Arc<str>,
     /// Transport behind the injected `fetch`.
     pub http: Arc<dyn delu_ports::HttpClient + Send + Sync>,
@@ -202,7 +202,13 @@ fn entry<'js>(ctx: &Ctx<'js>) -> Result<Function<'js>, String> {
     if let Ok(f) = g.get::<_, Function>("run") {
         return Ok(f);
     }
-    g.get::<_, Object>("DeluHarness")
-        .and_then(|o| o.get::<_, Function>("run"))
-        .map_err(|_| "harness defines no global run() or DeluHarness.run()".to_string())
+    for ns in ["deluAiHarness", "DeluHarness"] {
+        if let Ok(f) = g
+            .get::<_, Object>(ns)
+            .and_then(|o| o.get::<_, Function>("run"))
+        {
+            return Ok(f);
+        }
+    }
+    Err("harness defines no global run(), deluAiHarness.run() or DeluHarness.run()".to_string())
 }

@@ -482,6 +482,7 @@ pub struct FolderPage {
     grid_scrollbar: Rc<crate::design::ScrollBar>,
     list_scrollbar: Rc<crate::design::ScrollBar>,
     /// The 搜索 dialog's results (`search.rs`).
+    #[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
     pub(crate) search_scrollbar: Rc<crate::design::ScrollBar>,
     sort: PageSort,
     sort_dir: SortDir,
@@ -913,6 +914,7 @@ impl Workspace {
 
     /// The folder pages' view and sort order are remembered (`settings.json`).
     /// Whether folder pages list by hand (手动排序) under these settings, as `load_page_view` reads them.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn sorts_by_hand(s: &crate::store::Settings) -> bool { s.page_sort.as_deref().map(PageSort::of).unwrap_or(PageSort::Manual) == PageSort::Manual }
 
     pub(crate) fn load_page_view(&mut self) {

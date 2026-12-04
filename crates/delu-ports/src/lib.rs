@@ -16,23 +16,33 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod browser_secret;
 mod clock;
+mod credential;
 mod error;
 mod future;
 mod http;
+mod oauth;
 mod path;
 mod secret;
 mod vault;
 
 #[cfg(any(test, feature = "testing"))]
+mod http_testing;
+#[cfg(any(test, feature = "testing"))]
 mod testing;
 
+pub use browser_secret::EncryptedBrowserStore;
 pub use clock::{Clock, IdGen, ulid};
+pub use credential::{Credential, CredentialError, OAuthTokens, ProviderCredentials};
 pub use error::PortError;
 pub use future::PortFuture;
 pub use http::{HttpClient, HttpMethod, HttpRequest, HttpResponse};
+#[cfg(any(test, feature = "testing"))]
+pub use http_testing::{Recorded, RecordingHttp, ReplayHttp, RequestHash};
+pub use oauth::{CallbackParams, OAuthRedirect};
 pub use path::{PathError, VaultPath};
-pub use secret::{SecretStore, SecretValue};
+pub use secret::{MemorySecretStore, SecretStore, SecretValue};
 #[cfg(any(test, feature = "testing"))]
 pub use testing::{FixedClock, MemoryVault, SeqIdGen};
 pub use vault::{Meta, Vault};

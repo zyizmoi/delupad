@@ -856,41 +856,21 @@ impl Editor {
     /// Matching items in display order: grouped under their group title,
     /// groups ordered by their best hit (design-spec §4).
     pub fn slash_results(&self) -> Vec<usize> {
-        let ranked = if self.slash.is_some() {
-            menus::filter_slash(&self.slash_query())
-        } else {
-            (0..menus::SLASH_ITEMS.len()).collect()
-        };
-        let (grid, with_text) = (self.slash_grid(), self.slash_grid_text());
-        let ranked: Vec<usize> =
-            ranked.into_iter().filter(|i| menus::SLASH_ITEMS[*i].group != 0 || menus::basic_visible(menus::SLASH_ITEMS[*i].kind, grid, with_text))
-                .filter(|i| !self.markdown || menus::markdown_ok(menus::SLASH_ITEMS[*i].kind))
-                .filter(|i| crate::delu::BOARDS || menus::SLASH_ITEMS[*i].kind != menus::SlashKind::Board)
-                .collect();
-        let mut groups: Vec<usize> = vec![];
-        for i in &ranked {
-            let g = menus::SLASH_ITEMS[*i].group;
-            if !groups.contains(&g) {
-                groups.push(g);
-            }
-        }
-        groups
-            .iter()
-            .flat_map(|g| ranked.iter().copied().filter(move |i| menus::SLASH_ITEMS[*i].group == *g))
-            .collect()
+        // Delu Pad's menu: ten Markdown blocks in two sections, matched on name, keyword or the Markdown itself.
+        let q = if self.slash.is_some() { self.slash_query() } else { String::new() };
+        let all: Vec<usize> = (0..menus::SLASH_ITEMS.len()).collect();
+        menus::delu_filter(&q, &all)
     }
 
     /// The "+" panel, and the slash menu before anything is typed after "/",
     /// pack the basic group into one icon grid; a filtered list stays flat.
     pub fn slash_grid(&self) -> bool {
-        match &self.slash {
-            Some(_) => self.slash_query().is_empty(),
-            None => matches!(self.menu, Some(Menu::Add { .. }) | Some(Menu::Block { sub: Some(BlockSub::Add(_)), .. })),
-        }
+        false
     }
 
     /// Whether the grid offers 文本: not on an empty line, where the block
     /// already is one.
+    #[allow(dead_code)] // Quiet UI that Delu Pad no longer reaches; kept to keep upstream merges small
     pub fn slash_grid_text(&self) -> bool {
         match &self.slash {
             Some(s) => self.core.text_of(s.block).is_some_and(|t| t.text.len() > s.start - s.trigger),
@@ -1113,6 +1093,11 @@ impl Editor {
             SlashKind::Code => Some(menus::code_block(&self.last_lang)),
             SlashKind::Quote => Some(BlockKind::Quote),
             SlashKind::Callout => Some(self.new_callout_kind()),
+            SlashKind::Toggle => {
+                let mut k = self.new_callout_kind();
+                if let BlockKind::Callout { md, .. } = &mut k { *md = Some("note-".into()) }
+                Some(k)
+            }
             _ => None,
         };
         if let Some(k) = turn {
@@ -2460,6 +2445,15 @@ impl Editor {
     fn on_turn_todo(&mut self, _: &k::TurnTodo, w: &mut Window, cx: &mut Context<Self>) {
         self.turn_key(BlockKind::Todo { done: false }, w, cx)
     }
+    /// Cmd+/: select the block's text and open the turn-into list over it.
+    fn on_turn_into(&mut self, _: &k::TurnInto, _w: &mut Window, cx: &mut Context<Self>) {
+        let b = self.core.sel.head.block;
+        let len = self.core.text_of(b).map_or(0, |t| t.text.len());
+        if len == 0 { return }
+        self.core.sel = Selection { anchor: Pos::new(b, 0), head: Pos::new(b, len) };
+        self.menu = Some(Menu::TurnInto);
+        cx.notify();
+    }
     fn on_turn_code(&mut self, _: &k::TurnCode, w: &mut Window, cx: &mut Context<Self>) {
         self.turn_key(menus::code_block("Plain Text"), w, cx)
     }
@@ -2603,6 +2597,7 @@ impl Editor {
             .on_action(guard(cx, Self::on_turn_ordered))
             .on_action(guard(cx, Self::on_turn_bullet))
             .on_action(guard(cx, Self::on_turn_todo))
+            .on_action(guard(cx, Self::on_turn_into))
             .on_action(guard(cx, Self::on_turn_code))
             .on_action(guard(cx, Self::on_turn_quote))
             .on_action(guard(cx, Self::on_insert_divider))

@@ -20,14 +20,45 @@ One-time tools: `rustup target add wasm32-unknown-unknown` (run inside app/, the
 cd app && web/build.sh target/web-out        # web profile + wasm-opt -Oz
 ```
 
-Time: 2 m 50 s from a cold target dir; wasm is 26.6 MB (26,640,927 bytes) after wasm-opt. The page loads `libraries/<name>.qmdb`; Delu Pad bundles `web/delu-library/` (plain Markdown) as `libraries/delu.qmdb` and opens it by default. Serve the folder with any static server, for example `python3 -m http.server 8791 --bind 127.0.0.1` (port 8787 may be taken by wrangler on a dev machine).
+`cargo check --target wasm32-unknown-unknown` and `cargo clippy --target wasm32-unknown-unknown` at app/ both pass with zero warnings. `quiet_cli` compiles to an empty binary there (its body is in `crates/cli/src/lib.rs` behind `cfg(not(target_family = "wasm"))`).
+
+Time: about 4 m 30 s when the web profile changes; wasm is 24.1 MB (24,095,105 bytes) after wasm-opt. See Download size below. The page loads `libraries/<name>.qmdb`; Delu Pad bundles `web/delu-library/` (plain Markdown) as `libraries/delu.qmdb` and opens it by default. Serve the folder with any static server, for example `python3 -m http.server 8791 --bind 127.0.0.1` (port 8787 may be taken by wrangler on a dev machine).
+
+## Download size (web release)
+
+Measured on the output of `scripts/web-build.sh` (web profile, wasm-opt -Oz), this tree after the wasm32 cleanup. Every file is compressed on its own, as a static server would send it: `gzip -9 -c` and `brotli -q 11 -c` (Homebrew brotli 1.2.1), counted with `wc -c`. "Folder" is every file in the output folder. "First load" is what the page fetches at start: `quiet_md.js`, `quiet_md_bg.wasm`, `icon.png`, `libraries/delu.qmdb` and the five fonts `index.html` preloads.
+
+| Bytes | raw | gzip -9 | brotli -q 11 |
+|---|--:|--:|--:|
+| wasm, opt-level s (before) | 27,199,020 | 11,637,923 | 8,354,510 |
+| wasm, opt-level z (now) | 24,095,105 | 10,341,842 | 7,621,114 |
+| folder, before | 31,627,938 | 13,748,297 | 10,067,952 |
+| folder, now | 28,524,023 | 12,452,219 | 9,334,523 |
+| first load, before | 29,366,634 | 12,638,491 | 9,167,874 |
+| first load, now | 26,262,719 | 11,342,413 | 8,434,445 |
+
+The 25.9 MB wasm figure quoted earlier in this file predates the current Cargo.lock. The before row is the current tree at opt-level s, which I did not compare against the commit before the cleanup.
+
+The wasm before the change had a code section of 18.7 MB and data segments of 8.2 MB: embedded assets such as the Delu fonts, the 官方图库 cover JPEGs in `assets/covers` (about 0.8 MB at full size) and others. It has no name section (`strip = "symbols"`). The 10.7 MB emoji font is native only and is not in the web build.
+
+**Applied:** `opt-level = "z"` in the `web` profile (was `s`). It removes 3.1 MB of wasm and takes the folder under the 30 MB budget in BRIEF §7. It favours size over speed; I did not measure typing speed in the web build.
+
+**Measured, not applied:**
+- `wasm-opt --converge`: 34 KB smaller (0.1%) for about three times the wasm-opt time.
+- `--remove-unused-module-elements` and `--strip-producers`: under 50 bytes each.
+- `--remap-path-prefix` for panic paths: about 106 KB of path text in total, not worth changing RUSTFLAGS for the whole build.
+- wgpu on wasm: its default features include no naga GLSL or SPIR-V front ends, so there is nothing to trim.
+- Fonts: the Delu fonts are already Latin subsets. Inter and JetBrains Mono are fetched on start (about 1.9 MB raw). A Latin-only subset would drop the Greek and Cyrillic glyphs that board text can use, so that is a visual decision for the owner.
+- Covers: serving `assets/covers` from the web folder would save about 0.8 MB but changes how the web build loads them.
+
+Method for a fresh check: `zsh scripts/web-build.sh`, then for each file in `app/target/web-release` run `stat -f%z`, `gzip -9 -c` and `brotli -q 11 -c`.
 
 ## Scripts (repo root)
 
 | Script | What it does | Time (M-series Mac) |
 |---|---|---|
 | `scripts/web-dev.sh` | `FAST=1` web build (release profile, no wasm-opt, ~48 MB wasm) into `app/target/web-dev`, then serves it on `127.0.0.1:${PORT:-8791}`. `SKIP_BUILD=1` only serves. | about 1 min incremental |
-| `scripts/web-build.sh [out]` | Release web build (web profile + wasm-opt -Oz) into `app/target/web-release`. | 2 m 40 s to 2 m 50 s; wasm 25.9 MB (25,916,385 bytes) |
+| `scripts/web-build.sh [out]` | Release web build (web profile + wasm-opt -Oz) into `app/target/web-release`. | about 4 m 30 s after a profile change; wasm 24.1 MB (24,095,105 bytes) |
 | `scripts/check-native.sh` | `cargo build` in app/ (debug), then `cargo test --workspace` for the root crates. | about 30 s warm for the app, more cold |
 
 ## What the fork changed
@@ -48,8 +79,15 @@ Time: 2 m 50 s from a cold target dir; wasm is 26.6 MB (26,640,927 bytes) after 
 ## Known gaps
 
 - Port 8787 can be taken by another dev server (wrangler), so `scripts/web-dev.sh` defaults to 8791; override with `PORT=<n>`.
-- Other docs under app/ (README, docs/, skills/, packaging for Windows and Linux) still describe Quiet.
+- The translated READMEs were removed: Delu Pad launches English-only. `skills/` and `packaging/` keep Quiet's names. The README is rewritten and English-only.
 - The first native build needs Xcode's Metal toolchain (about 840 MB download).
+
+## Palette, slash menu, Bring your own key settings
+
+- **Command palette** (`src/delu_palette.rs`, `search.rs`): Cmd/Ctrl+K opens it (Link moved to Cmd+Shift+K). Commands, then notes, with matched letters highlighted, key caps and a footer. Search rows still share `Workspace::search_sel`. Not built: Cmd+Enter "open beside" and the `#` tag prefix (the footer shows them as the mockup does).
+- **Slash menu** (`editor/menus.rs` `DELU_SLASH`, `editor/overlays.rs`): ten Markdown blocks in Basic and Rich, tile, name, and the Markdown each writes. Quiet's other blocks are no longer offered. Toggle writes a folding callout (`> [!note]-`). Cmd+/ selects the block and opens turn-into.
+- **Block handle and drag**: bare "+" and grip; the drop slot is a 2px ink line with a ring; the lifted card has the pop shadow. Quiet's slot-gap model is kept.
+- **Settings** (`src/delu_settings.rs`, `settings.rs`): pages General, Editor, Appearance, Second reader, Shortcuts, Documents, About. Quiet's Agent page is removed (`agent_connect.rs` deleted). Second reader: provider list, key field backed by the in-memory `delu_ports` `MemorySecretStore` (nothing is written to disk), model picker, cadence, battery, notes per read, per-kind switches. "Test key" and "Connect" call the mock and say so. Non-secret choices persist in `Preferences.reader` and drive the reader session live (`ReaderPrefs::to_settings`, `reader_apply_prefs`). Providers and what each can do come from one table, `Provider::caps()`; ChatGPT sign-in is hidden on web and OpenCode Go needs an opt-in. No key is seeded.
 
 ## Second reader (margin)
 
@@ -66,3 +104,12 @@ Debug API additions: `__delu.select(quote)` selects text in the note; `__delu.ow
 ### Web debug API (wasm32 only)
 
 `window.__delu`: `state()` (JSON: note, status, notes with id/kind/state/quote/thread/rect, undo, fewer), `checkMe()`, `open(title)`, `act(id, action, body?)` with action one of `accept`, `dismiss`, `pin`, `undo`, `select`, `reply` (body is the reply), `fewer`, `keep`, `focus` (body `on` or `off`).
+
+## AI harness
+
+AI calls go through one module, `packages/ai-harness` (Vercel AI SDK, built by `bun run build.ts` into `dist/ai-harness.iife.js`). The app still uses `MockLlm` by default; no keys are stored or read from the environment.
+
+- Contract: `packages/ai-harness/README.md`. Rust side: `delu_ai::{encode_harness_request, decode_harness_response, HarnessTransport, HarnessClient}`.
+- Web: `web/build.sh` builds the bundle (needs bun; skipped with a warning without it) to `<out>/ai-harness.js`, loaded by `web/index.html`. `src/delu_reader/web_harness.rs` (wasm32) implements `HarnessTransport` over `deluAiHarness.run`. Only Anthropic, OpenAI and OpenRouter work in the browser.
+- Native: `crates/delu-js-host` (QuickJS) runs the same bundle; `delu-native::chatgpt_auth` and `LoopbackRedirect` handle the ChatGPT sign-in.
+- Checks: `cd packages/ai-harness && bun test`; `cargo test -p delu-js-host` runs the real bundle.
