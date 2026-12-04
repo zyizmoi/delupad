@@ -80,13 +80,19 @@ fn native_on_battery() -> Option<bool> {
     Some(any && discharging)
 }
 
-/// Android: the battery state needs a JNI query that is not wired yet; unknown never blocks a check.
+/// Android: `BatteryManager.isCharging()` over JNI (src/android/power.rs).
 #[cfg(target_os = "android")]
 fn native_on_battery() -> Option<bool> {
-    None
+    crate::android::power::state().0
 }
 
-#[cfg(not(target_family = "wasm"))]
+/// Android: `PowerManager.isPowerSaveMode()` over JNI (src/android/power.rs).
+#[cfg(target_os = "android")]
+fn native_low_power() -> Option<bool> {
+    crate::android::power::state().1
+}
+
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 fn native_low_power() -> Option<bool> {
     use std::process::Command;
     if cfg!(target_os = "macos") {
