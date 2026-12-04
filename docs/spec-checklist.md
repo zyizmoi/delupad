@@ -229,7 +229,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | AI-33 | Web key store: session-only by default, optional passphrase-encrypted IndexedDB; never ChatGPT tokens | BRIEF §3.3, research-harness §6 | Web | partial | Session-only store done and described in settings; encrypted IndexedDB not built. |
 | AI-34 | Browser requests: Anthropic `anthropic-dangerous-direct-browser-access`; clear message when a ZDR org gets 401 | research-harness §1.1, §5 | Web | missing | Not started. |
 | AI-35 | Provider list on web is data-driven (ChatGPT plan, OpenCode Go hidden; Ollama config-dependent) | research-harness §5 | Web | partial | `Provider::caps()` reads `delu_ai` capabilities; the reader refuses a provider that cannot run in a browser. Hiding rows in the list is not done. |
-| AI-36 | delu-ai builds for wasm32 and native, no clock/threads/filesystem inside | CLAUDE.md | All | done-verified | ci.yml `wasm32 build`; clippy.toml bans Instant::now, SystemTime::now, thread::spawn |
+| AI-36 | delu-ai builds for wasm32 and native, no clock/threads/filesystem inside | CLAUDE.md | All | done-verified | cicd/ci.yaml `wasm32` step; clippy.toml bans Instant::now, SystemTime::now, thread::spawn |
 
 ## 6. Settings
 
@@ -354,7 +354,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | PERF-11 | AI work off the UI thread, debounced; never started from a keystroke handler | BRIEF §9 | All | partial | glue.rs spawns the call asynchronously; `bridge::drive` and mirror sync run on the UI thread. |
 | PERF-12 | Respect OS low-power mode | BRIEF §9 | Desktop | missing | See RD-07. |
 | PERF-13 | Spike measurements recorded: Linux Wayland/X11, Windows 10/11 high-DPI, battery drain | BRIEF §3.1 | Desktop | deferred | Other operating systems deferred. |
-| PERF-14 | Core crates build for wasm32 on every push | BRIEF §3.3 | All | done-verified | ci.yml `wasm32 build` job |
+| PERF-14 | Core crates build for wasm32 on every push | BRIEF §3.3 | All | done-verified | cicd/ci.yaml `wasm32` step (run by hand; no push trigger) |
 
 ## 12. Privacy, security and licensing
 
@@ -366,7 +366,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | SEC-04 | Keys stored only in OS keychain, never in the notes folder | BRIEF §9, mockup Settings | All | partial | Stores exist and never write into the notes folder (secret.rs, keychain.rs); not yet wired into the app, and the web encrypted store is a documented stub (`EncryptedBrowserStore`). |
 | SEC-05 | Local models send nothing anywhere | mockup Settings | Desktop | missing | No local provider yet. |
 | SEC-06 | Prompt: untrusted data tags on ctx, review, earlier, note | BRIEF §5.5 | All | done-verified | prompt.rs TAGS; tests |
-| SEC-07 | CI: fmt, clippy pedantic `-D warnings`, tests on 3 OS, wasm32, app builds on macOS/Windows/Linux/web | CLAUDE.md | All | done-verified | .github/workflows/ci.yml |
+| SEC-07 | CI: fmt, clippy pedantic `-D warnings`, tests on 3 OS, wasm32, app builds on macOS/Windows/Linux/web | CLAUDE.md | All | partial | cicd/ci.yaml covers fmt, clippy, tests, wasm32 and the app builds on macOS and web. The 3-OS matrix was in .github/workflows/ci.yml, removed 4 Dec 2026; Windows and Linux are not built now |
 | SEC-08 | Doc tests on all public items; missing_docs warned | CLAUDE.md | All | done-verified | `cargo test --workspace` run on this branch: 435 passed, 0 failed (unit + integration + 56 doc tests) |
 | SEC-09 | MIT licence; Quiet MIT notice retained; OFL fonts credited | BRIEF §10 | All | done-verified | app/LICENSE-QUIET, THIRD_PARTY.md, fonts/delu OFL texts |
 | SEC-10 | Dependencies pinned (exact before 1.0), default-features off | CLAUDE.md, BRIEF §3.2 | All | partial | Workspace uses major-version ranges; GPUI vendored. Brief asks exact pins. |
@@ -377,7 +377,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 
 | ID | Requirement | Source | Scope | Status | Evidence |
 |---|---|---|---|---|---|
-| WEB-01 | Same GPUI app compiled to wasm32; one canvas, WebGPU with WebGL2 fallback | BRIEF §3.3 | Web | done-verified | ci.yml `app (web)`; all web-*.png screenshots |
+| WEB-01 | Same GPUI app compiled to wasm32; one canvas, WebGPU with WebGL2 fallback | BRIEF §3.3 | Web | done-verified | cicd/ci.yaml `app-web`; all web-*.png screenshots |
 | WEB-02 | Build: cargo → wasm-bindgen (pinned) → wasm-opt -Oz; dev script serves locally | BRIEF §3.3 | Web | done-verified | scripts/web-build.sh, web-dev.sh (default port 8791, not 8787) |
 | WEB-03 | Repaint only when something changes | BRIEF §3.3 | Web | done-unverified | GPUI default; not profiled. |
 | WEB-04 | Hidden textarea bridge for typing and IME; fonts shipped | BRIEF §3.3 | Web | done-unverified | gpui_web; typing works in screenshots; IME not checked. |
@@ -453,7 +453,7 @@ Touches: `crates/delu-sync/` (conflict-file detection, git wrapper behind a trai
 ### Batch 8. Cut-down, performance, packaging, docs and visual audit
 
 Covers: LIB-11, LIB-12, LIB-13, SEC-02, SEC-03, SEC-10, SEC-11, PERF-04 to PERF-12, ED-05, TH-25, TH-26, WEB-13, DOC-01 to DOC-03.
-Touches: delete or feature-gate `app/src/board/`, `table/`, `gallery/`, `feishu_theme.rs`, `siyuan.rs`, `usage.rs`, `update.rs`, `l10n/` (keep English), `app/Cargo.toml`; `app/web/build.sh`; new `crates/*/benches` and a bench CI job in `.github/workflows/`; new test corpus under `crates/delu-md/tests/`; `scripts/` packaging; `docs/parity.md`, `docs/BRIEF.md`, `design/design-notes.md` fixes (DOC-02); `docs/screenshots/` plus a repeatable Orca screenshot script for the side-by-side audit. Runs last on app files it deletes, so merge it after Batches 3 to 5 land, or rebase often.
+Touches: delete or feature-gate `app/src/board/`, `table/`, `gallery/`, `feishu_theme.rs`, `siyuan.rs`, `usage.rs`, `update.rs`, `l10n/` (keep English), `app/Cargo.toml`; `app/web/build.sh`; new `crates/*/benches` and a bench step in `cicd/`; new test corpus under `crates/delu-md/tests/`; `scripts/` packaging; `docs/parity.md`, `docs/BRIEF.md`, `design/design-notes.md` fixes (DOC-02); `docs/screenshots/` plus a repeatable Orca screenshot script for the side-by-side audit. Runs last on app files it deletes, so merge it after Batches 3 to 5 land, or rebase often.
 
 ### Not in any batch (deferred or owner decision)
 

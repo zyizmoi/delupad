@@ -279,6 +279,12 @@ impl Workspace {
             }
         }
 
+        let graph_active = self.view == View::Graph;
+        let graph_n = self.graph.read(cx).status().notes;
+        let graph_row = self.shell_row("graph", "graph", "Graph".to_string(), 8., Some(glyph("dl-graph", ink3).into_any_element()), (graph_n > 0).then_some(0).filter(|_| false), graph_active, false, cx)
+            .on_click(cx.listener(|w, _: &ClickEvent, _, cx| w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)));
+        quick_rows = quick_rows.child(graph_row);
+
         // Notes
         let tree_entries: Vec<(&Entry, usize)> = crate::tree::Tree::new(&self.entries)
             .rows(|id| crate::shared_store::top_of_row(id).is_some() || self.expanded.contains(id))
@@ -421,6 +427,15 @@ impl Workspace {
                     .on_click(cx.listener(|w, _, _, cx| w.reader_check_me(cx)))
                     .child("Check me")
                     .children((!touch || env.layout == crate::delu_mobile::Layout::Expanded || env.input.hardware_keyboard()).then(|| kbd(c(Token::HlInk)).child(crate::shortcuts::keys("\u{2318}\u{21b5}").to_string())))))
+            .children(self.gx_chip(cx).filter(|c| c.0 + c.2 > 0).map(|(n, t, p)| {
+                let on = self.gx.panel;
+                let mut parts = vec![format!("{n} connections")];
+                if t > 0 { parts.push(format!("{t} tension")); }
+                if p > 0 { parts.push(format!("{p} proposed")); }
+                div().id("tb-conn").no_drag().h(px(bh)).px(px(10.)).flex().items_center().gap(px(6.)).rounded(px(6.)).border_1().border_color(if on { c(Token::Rule3) } else { c(Token::Rule2) }).bg(if on { c(Token::Paper3) } else { c(Token::Raised) })
+                    .text_size(px(12.5)).font_weight(FontWeight(600.)).text_color(ink2).whitespace_nowrap().cursor_pointer().child(parts.join(" \u{b7} "))
+                    .on_click(cx.listener(|w, _, _, cx| w.gx_toggle_panel(cx)))
+            }))
             .when(self.current.is_some(), |d| d.child(
                 crate::ui::header_icon("doc-more", "dots").size(px(if touch { 44. } else { 28. })).relative().has_popup().selected(self.doc_menu)
                     .child(canvas(move |b, _, _| record_more.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
