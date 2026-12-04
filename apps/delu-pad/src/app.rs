@@ -4343,22 +4343,33 @@ impl Workspace {
             .children(sidebar.map(|s| {
                 // shown by the user: it slides in from its own width; leaving, it is an overlay over the page
                 let anim = self.sidebar_user && crate::design::motion::full();
-                let arriving = crate::design::motion::arrive(("sidebar-arrive", self.sidebar_epoch), s)
-                    .travel(crate::design::motion::Travel::OwnWidthLeft)
-                    .over(if anim {
-                        crate::design::motion::MEDIUM
-                    } else {
-                        std::time::Duration::ZERO
-                    })
-                    .leave_if(sb_leaving);
-                let part = crate::regions::part(div().flex_none().h_full(), &self.parts.sidebar, &self.focus)
-                    .when(!touch && inset_top + inset_bottom > 0., |d| {
-                        d.pt(px(inset_top))
-                            .pb(px(if keyboard > 0. { 0. } else { inset_bottom }))
-                    })
-                    .child(arriving);
+                let arriving =
+                    crate::design::motion::arrive(("sidebar-arrive", self.sidebar_epoch), s)
+                        .travel(crate::design::motion::Travel::OwnWidthLeft)
+                        .over(if anim {
+                            crate::design::motion::MEDIUM
+                        } else {
+                            std::time::Duration::ZERO
+                        })
+                        .leave_if(sb_leaving);
+                let part = crate::regions::part(
+                    div().flex_none().h_full(),
+                    &self.parts.sidebar,
+                    &self.focus,
+                )
+                .when(!touch && inset_top + inset_bottom > 0., |d| {
+                    d.pt(px(inset_top))
+                        .pb(px(if keyboard > 0. { 0. } else { inset_bottom }))
+                })
+                .child(arriving);
                 if sb_leaving.is_some() {
-                    div().absolute().top_0().left_0().h_full().child(part).into_any_element()
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .h_full()
+                        .child(part)
+                        .into_any_element()
                 } else {
                     part.into_any_element()
                 }
