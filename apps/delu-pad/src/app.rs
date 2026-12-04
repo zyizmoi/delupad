@@ -20,8 +20,17 @@ use web_time::Instant;
 
 /// Autosave waits for this pause in editing, but never longer than
 /// SAVE_MAX_DELAY after the oldest change not yet on disk.
-const SAVE_DELAY: Duration = Duration::from_millis(500);
+pub(crate) const SAVE_DELAY: Duration = Duration::from_millis(500);
 const SAVE_MAX_DELAY: Duration = Duration::from_secs(2);
+
+/// What a save brings back for the entry's row: title, icon, plain body, reminders, links.
+pub(crate) type SaveParts = (
+    String,
+    Option<String>,
+    String,
+    Vec<crate::model::InlineReminder>,
+    Vec<crate::model::DocLink>,
+);
 
 actions!(
     workspace,
@@ -694,6 +703,8 @@ pub struct Workspace {
     pub more_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     /// Header "…" menu and its open submenu.
     pub doc_menu: bool,
+    /// The "…" menu was just shut: when the focus falls off, the caret goes back to the note.
+    pub(crate) doc_menu_refocus: bool,
     pub doc_sub: Option<DocSub>,
     /// 窗口保持在最前 (the "…" menu): this window floats above other apps'; not remembered.
     pub on_top: bool,
@@ -780,10 +791,14 @@ pub struct Workspace {
     view_state_task: Option<Task<()>>,
     /// When the oldest edit not yet on disk was made: a save waits for a
     /// pause in typing, but never longer than `SAVE_MAX_DELAY` after it.
-    dirty_since: Option<Instant>,
+    pub(crate) dirty_since: Option<Instant>,
     /// The open document has changes not yet on disk (cleared only by a
     /// successful save or by 放弃修改).
     pub(crate) unsaved: bool,
+    /// Counts the edits (and mirrored edits) that left `unsaved` set: a save that landed clears it only if none came since its text was taken.
+    pub(crate) edits: u64,
+    /// The save on its way off this thread (`autosave.rs`).
+    pub(crate) autosave: Option<crate::autosave::SaveJob>,
     /// Held back by a failed save: runs after 重试 succeeds or 放弃修改.
     pub(crate) after_save: Option<AfterSave>,
     pub(crate) editor_sub: Option<Subscription>,
@@ -997,7 +1012,12 @@ impl Workspace {
             // What had the keys is gone (a menu closed under them): back to whoever had them before it,
             // else the nearest thing around it, else the window's own keys (`sidebar_keys`).
             cx.on_focus_lost(window, |this, window, cx| {
-                if !crate::design::focus::restore(window, cx) {
+                // the "…" menu shut (Esc, a click outside, an item run): the caret is the note's again
+                let to_note = std::mem::take(&mut this.doc_menu_refocus) && this.view == View::Doc;
+                if to_note && let Some(e) = &this.editor {
+                    let h = e.read(cx).focus.clone();
+                    window.focus(&h, cx);
+                } else if !crate::design::focus::restore(window, cx) {
                     let f = window
                         .focus_lost_restore_target(cx)
                         .unwrap_or_else(|| this.focus.clone());
@@ -1316,6 +1336,7 @@ impl Workspace {
             nav_bounds: Default::default(),
             more_bounds: Default::default(),
             doc_menu: false,
+            doc_menu_refocus: false,
             on_top: false,
             focus_mode: Default::default(),
             doc_sub: None,
@@ -1367,6 +1388,8 @@ impl Workspace {
             view_state_task: None,
             dirty_since: None,
             unsaved: false,
+            edits: 0,
+            autosave: None,
             after_save: None,
             editor_sub: None,
             reader: crate::delu_reader::DeluReader::new(cx),
@@ -2698,6 +2721,7 @@ impl Workspace {
                 }
                 if stale || !ws.unsaved {
                     ws.unsaved = true;
+                    ws.edits += 1;
                     cx.notify();
                 }
             });
@@ -2775,13 +2799,14 @@ impl Workspace {
                     .is_some_and(|c| *c == id || twins.contains(c))
                 {
                     ws.unsaved = true;
+                    ws.edits += 1;
                 }
                 cx.notify();
             });
         }
     }
 
-    fn schedule_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn schedule_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.preview.is_some() {
             return;
         }
@@ -2793,6 +2818,7 @@ impl Workspace {
             self.dirty_since = Some(Instant::now());
         }
         self.unsaved = true;
+        self.edits += 1;
         // Each edit replaces the timer (dropping a Task cancels it), so steady
         // typing would put the save off for as long as it lasts: the deadline
         // caps that at SAVE_MAX_DELAY after the oldest unsaved edit.
@@ -2819,7 +2845,7 @@ impl Workspace {
         self.save_task = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(delay).await;
             Self::tree_writes_landed(&this, cx).await;
-            let _ = this.update(cx, |w, cx| w.flush(cx));
+            let _ = this.update_in(cx, |w, _window, cx| w.autosave(cx));
         }));
         if shown {
             cx.notify();
@@ -2933,7 +2959,8 @@ impl Workspace {
             self.follow_moved_links(cx);
         }
         if self.unsaved {
-            self.flush(cx);
+            // The 2 s poll comes while the user types: the save goes off this thread when it can.
+            self.autosave(cx);
             return true;
         }
         // A newly opened sibling can be clean while its source view still has a pending edit.
@@ -2955,6 +2982,10 @@ impl Workspace {
             })
         {
             return true;
+        }
+        // A save of the note is on its way (from any window): the disk may be ahead of the library's baseline.
+        if self.store.saving(&id) {
+            return false;
         }
         match self.store.with(Some(&id), |s| s.refresh_external(&id)) {
             Ok(Some(doc)) => {
@@ -3032,11 +3063,98 @@ impl Workspace {
         }
     }
 
+    /// What a save that landed changes in the window: the entry's row, the graph, links, the open editor's
+    /// modified time and the status. `clean`: nothing was typed since the text that was written was taken.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn saved_ok(
+        &mut self,
+        id: String,
+        ed: Option<Entity<Editor>>,
+        meta: crate::store::Meta,
+        name_due: bool,
+        (title, icon, body, reminders, links): SaveParts,
+        clean: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let id = &id;
+        self.graph_saved(cx);
+        // The file's name follows the new title off this thread (links to it are rewritten, a 正文's folder moves).
+        if name_due {
+            self.queue_tree_write(
+                crate::tree_writes::TreeWrite::Rename(crate::tree_writes::PendingRename {
+                    id: id.clone(),
+                    title: title.trim().to_string(),
+                    gesture: None,
+                }),
+                cx,
+            );
+        }
+        if let Some(e) = self.entries.edit().iter_mut().find(|e| e.id == *id) {
+            e.title = title;
+            e.icon = icon;
+            e.body = body.into();
+            e.reminders = reminders;
+            e.links = links;
+            e.meta = self.store.as_row(id, meta.clone());
+        }
+        // The same file through a nested top-level folder: what was written is its baseline too.
+        self.store.saved(id);
+        // A mirrored edit was saved by this window. A sibling must not
+        // later write it a second time over a newer external edit.
+        if ed.is_some() && (meta.markdown || self.store.nests()) {
+            for peer in Self::other_workspaces(cx) {
+                let w = peer.read(cx);
+                if w.unsaved
+                    // its own save is on its way: it lands, and saves again what it holds
+                    && w.autosave.is_none()
+                    && w.current
+                        .as_ref()
+                        .is_some_and(|c| self.store.same_file(c, id))
+                    && w.preview.is_none()
+                    && w.editor.as_ref().is_some_and(|e| {
+                        ed.as_ref()
+                            .is_some_and(|ed| e.read(cx).core.doc == ed.read(cx).core.doc)
+                    })
+                {
+                    peer.update(cx, |w, cx| {
+                        w.unsaved = false;
+                        w.dirty_since = None;
+                        w.save_task = None;
+                        w.status = SaveStatus::Saved;
+                        cx.notify();
+                    });
+                }
+            }
+        }
+        self.sync_links(cx);
+        // A 本机文件 may be an attachment of a page open in another window: its card follows (size, preview).
+        if meta.local() {
+            for peer in Self::other_workspaces(cx) {
+                if let Some(ed) = peer.read(cx).editor.clone() {
+                    ed.update(cx, |e, cx| e.files_changed(cx));
+                }
+            }
+        }
+        if let Some(ed) = &ed {
+            ed.update(cx, |e, cx| {
+                e.modified = meta.modified;
+                cx.notify();
+            });
+        }
+        if clean {
+            self.status = SaveStatus::Saved;
+            self.unsaved = false;
+        }
+        self.sort();
+    }
+
     /// Write the open document to disk if it has unsaved changes. False when
     /// that failed: the changes stay pending (a later save retries them) and
     /// the top bar shows the error.
     pub fn flush(&mut self, cx: &mut Context<Self>) -> bool {
         self.save_task = None;
+        // A save on its way off this thread lands first: this one then follows it.
+        self.settle_autosave(cx);
         // 版本历史 preview: the editor holds an older snapshot, so writing it
         // would overwrite the live document with history.
         if self.preview.is_some() {
@@ -3053,7 +3171,7 @@ impl Workspace {
         self.settle_tree_writes(cx);
         self.follow_moved_links(cx);
         let doc = &ed.read(cx).core.doc;
-        let (title, icon, body, reminders, links) = (
+        let parts: SaveParts = (
             doc.title.text.clone(),
             doc.icon.clone(),
             doc.plain_text(),
@@ -3065,68 +3183,7 @@ impl Workspace {
             .with(Some(&id), |s| s.save_editor_naming_later(&id, doc))
         {
             Ok((meta, name_due)) => {
-                self.graph_saved(cx);
-                // The file's name follows the new title off this thread (links to it are rewritten, a 正文's folder moves).
-                if name_due {
-                    self.queue_tree_write(
-                        crate::tree_writes::TreeWrite::Rename(crate::tree_writes::PendingRename {
-                            id: id.clone(),
-                            title: title.trim().to_string(),
-                            gesture: None,
-                        }),
-                        cx,
-                    );
-                }
-                if let Some(e) = self.entries.edit().iter_mut().find(|e| e.id == id) {
-                    e.title = title;
-                    e.icon = icon;
-                    e.body = body.into();
-                    e.reminders = reminders;
-                    e.links = links;
-                    e.meta = self.store.as_row(&id, meta.clone());
-                }
-                // The same file through a nested top-level folder: what was written is its baseline too.
-                self.store.saved(&id);
-                // A mirrored edit was saved by this window. A sibling must not
-                // later write it a second time over a newer external edit.
-                if meta.markdown || self.store.nests() {
-                    for peer in Self::other_workspaces(cx) {
-                        let w = peer.read(cx);
-                        if w.unsaved
-                            && w.current
-                                .as_ref()
-                                .is_some_and(|c| self.store.same_file(c, &id))
-                            && w.preview.is_none()
-                            && w.editor
-                                .as_ref()
-                                .is_some_and(|e| e.read(cx).core.doc == ed.read(cx).core.doc)
-                        {
-                            peer.update(cx, |w, cx| {
-                                w.unsaved = false;
-                                w.dirty_since = None;
-                                w.save_task = None;
-                                w.status = SaveStatus::Saved;
-                                cx.notify();
-                            });
-                        }
-                    }
-                }
-                self.sync_links(cx);
-                // A 本机文件 may be an attachment of a page open in another window: its card follows (size, preview).
-                if meta.local() {
-                    for peer in Self::other_workspaces(cx) {
-                        if let Some(ed) = peer.read(cx).editor.clone() {
-                            ed.update(cx, |e, cx| e.files_changed(cx));
-                        }
-                    }
-                }
-                ed.update(cx, |e, cx| {
-                    e.modified = meta.modified;
-                    cx.notify();
-                });
-                self.status = SaveStatus::Saved;
-                self.unsaved = false;
-                self.sort();
+                self.saved_ok(id, Some(ed), meta, name_due, parts, true, cx);
             }
             Err(e) => {
                 self.status = SaveStatus::Failed(crate::localized_format!(
@@ -3926,7 +3983,10 @@ impl Workspace {
             layout,
             self.sidebar_open,
         ));
-        let drawer = if layout == crate::delu_mobile::Layout::Medium && !settings_view {
+        // phone pages other than the library screen open it as a drawer too (owner's change, 5 Dec 2026)
+        let drawer = if (layout == crate::delu_mobile::Layout::Medium && !settings_view)
+            || (compact && self.view != View::Default)
+        {
             self.mobile_drawer(window, cx)
         } else {
             None
@@ -4216,7 +4276,13 @@ impl Workspace {
                     .into_any_element()
             }));
         // Tab / ⇧Tab walk the window's controls; a key shows the focused one's ring, a click hides it
-        crate::design::focus::root(div().id("workspace").key_context("Workspace"))
+        // "DocView" scopes ⌘↵ (Check me) to a note: on the Graph, Tensions and the other pages it does nothing
+        let key_ctx = if self.view == View::Doc {
+            "Workspace DocView"
+        } else {
+            "Workspace"
+        };
+        crate::design::focus::root(div().id("workspace").key_context(key_ctx))
             .capture_action(
                 cx.listener(|w, _: &crate::editor::keymap::Undo, window, cx| {
                     w.capture_file_history(false, window, cx)
@@ -4501,6 +4567,7 @@ impl Workspace {
                         w.close_history(cx);
                     }
                     w.mode_menu = false;
+                    w.doc_menu_refocus |= w.doc_menu;
                     w.doc_menu = false;
                     w.doc_sub = None;
                     cx.stop_propagation();
@@ -4548,6 +4615,7 @@ impl Workspace {
                     }
                     if w.doc_menu || w.mode_menu {
                         w.mode_menu = false;
+                        w.doc_menu_refocus |= w.doc_menu;
                         w.doc_menu = false;
                         w.doc_sub = None;
                         cx.stop_propagation();
@@ -4771,6 +4839,7 @@ pub(crate) fn check_save_safety(phase: &str, cx: &mut App) {
                         )
                     });
                     ws.unsaved = true;
+                    ws.edits += 1;
                 })
                 .unwrap();
             if name != "C" {
@@ -4837,6 +4906,7 @@ pub(crate) fn check_save_safety(phase: &str, cx: &mut App) {
                     e.receive_document(&crate::editor::core::Core::new(doc("after-reload")), cx)
                 });
                 ws.unsaved = true;
+                ws.edits += 1;
                 assert!(ws.flush(cx));
                 assert_eq!(
                     ws.store

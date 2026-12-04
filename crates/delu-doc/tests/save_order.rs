@@ -1,0 +1,107 @@
+//! Saves of one file in order, whichever window or thread makes them (`Store::save_writer`,
+//! `Store::adopt_saved`): a save never puts older text over what is already on disk, and a save
+//! that landed late never brings back an older baseline.
+
+use delu_doc::editor::core::{Core, Pos, Selection};
+use delu_doc::model::{BlockKind, Document};
+use delu_doc::store::Store;
+use std::path::PathBuf;
+
+fn open_note(name: &str) -> (PathBuf, Store, String, Document) {
+    let dir = std::env::temp_dir().join(format!("delu-save-order-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    std::fs::write(dir.join("Note.md"), "AAA\n").expect("note");
+    let mut s = Store::open_at(dir.clone()).expect("open");
+    let id = s
+        .list()
+        .into_iter()
+        .find(|e| e.meta.markdown && e.meta.folder.is_none())
+        .expect("a note")
+        .id;
+    let doc = s.load_for_edit(&id, false).expect("load");
+    (dir, s, id, doc)
+}
+
+/// `doc` with `text` typed at the end of its last paragraph.
+fn typed(doc: &Document, text: &str) -> Document {
+    let i = doc
+        .blocks
+        .iter()
+        .rposition(|b| matches!(b.kind, BlockKind::Text) && !b.text.is_empty())
+        .expect("a paragraph");
+    let n = doc.blocks[i].text.len();
+    let mut core = Core::new(doc.clone());
+    let at = core.doc.blocks[i].id;
+    core.sel = Selection::caret(Pos::new(at, n));
+    core.insert_text(text);
+    core.doc.clone()
+}
+
+fn on_disk(dir: &std::path::Path) -> String {
+    std::fs::read_to_string(dir.join("Note.md")).expect("read")
+}
+
+/// Two windows on one file: a background save holding older text is overtaken by a newer save (another
+/// window's, from the window's thread) before it writes. It must not put its text over the newer one.
+#[test]
+fn a_background_save_overtaken_by_a_newer_one_does_not_write() {
+    let (dir, mut s, id, doc) = open_note("overtaken");
+    let older = typed(&doc, "1");
+    let newer = typed(&doc, "12");
+    let mut job = s.save_writer(&id);
+    s.save_editor(&id, &newer).expect("the newer save");
+    assert!(on_disk(&dir).contains("AAA12"));
+    let _ = job.save_editor_naming_later(&id, &older);
+    assert!(
+        on_disk(&dir).contains("AAA12"),
+        "the older text came back: {:?}",
+        on_disk(&dir)
+    );
+    drop(job);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The background save wrote first, a newer save followed on the window's thread, and then the background
+/// save lands: its text is not the baseline any more, or the library's own save reads as an outside edit.
+#[test]
+fn a_save_that_lands_late_keeps_the_newer_baseline() {
+    let (dir, mut s, id, doc) = open_note("late");
+    let older = typed(&doc, "1");
+    let newer = typed(&doc, "12");
+    let mut job = s.save_writer(&id);
+    let n = s.writes();
+    job.save_editor_naming_later(&id, &older).expect("the job");
+    s.save_editor(&id, &newer).expect("the newer save");
+    s.adopt_saved(n, &id, job);
+    assert!(on_disk(&dir).contains("AAA12"));
+    assert!(
+        matches!(s.refresh_external(&id), Ok(None)),
+        "the library's own save was taken for an outside edit"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What a background save put in the `title:` key is Delu's, until the rename has followed: a later
+/// title that the file name can hold takes the key out again.
+#[test]
+fn the_title_key_a_background_save_wrote_is_still_delus() {
+    let (dir, mut s, id, doc) = open_note("titled");
+    let mut long = doc.clone();
+    long.title.text = "Fruit: Salad".to_string();
+    let mut job = s.save_writer(&id);
+    let n = s.writes();
+    job.save_editor_naming_later(&id, &long).expect("the job");
+    assert!(on_disk(&dir).contains("title:"), "{:?}", on_disk(&dir));
+    s.adopt_saved(n, &id, job);
+    let mut short = doc.clone();
+    short.title.text = "Fruit".to_string();
+    s.save_editor_naming_later(&id, &short)
+        .expect("the next save");
+    let text = on_disk(&dir);
+    assert!(
+        !text.contains("Fruit: Salad"),
+        "the key Delu wrote stayed after the title moved on: {text:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

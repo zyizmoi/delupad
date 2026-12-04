@@ -84,6 +84,12 @@
     "source": "BRIEF §7 typing < 8 ms, on the key event itself: the P95 of the type step in readme-performance.txt on the 1,000,000-character note (release build). 4 Dec 2026: it was 261 ms (P50) because every edit wrote the whole note out for the reader's mirror; the sync now waits for a pause in typing",
     "measured": null
   },
+  "latency.autosave_main_ms": {
+    "max": 40,
+    "status": "proposed",
+    "source": "CONSTITUTION Article 4: the window's thread time of one autosave (the snapshot when the timer fires plus taking the result in when it lands, apps/delu-pad/src/autosave.rs) on the 1,000,000-character note in readme-performance.txt, release build. 4 Dec 2026: it was about 300 ms (serialising and writing the whole note on the window's thread, every 2 s of typing at most). A guardrail, not a target: the snapshot clones the block tree, 6 ms for 15,000 blocks",
+    "measured": null
+  },
   "latency.note_scroll_p95_ms": {
     "max": 8,
     "status": "proposed",

@@ -1,4 +1,4 @@
-#![recursion_limit = "512"]
+#![recursion_limit = "1024"]
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 // std calls that panic in a browser (clippy.toml); natively web_time is std, so only here.
 #![cfg_attr(target_family = "wasm", deny(clippy::disallowed_methods))]
@@ -122,6 +122,7 @@ mod selftest {
 }
 #[cfg(target_os = "android")]
 mod android;
+mod autosave;
 mod bundle;
 mod delu;
 mod delu_face;

@@ -369,10 +369,13 @@ impl Workspace {
         let menu = Popover::new("view-menu")
             .menu()
             .w(px(crate::design::menu_w::SM))
-            .on_mouse_down_out(cx.listener(|w, _, _, cx| {
-                w.folder_page.view_menu = false;
-                cx.notify();
-            }))
+            .dismiss(
+                &[self.folder_page.anchor("page-view")],
+                crate::docmenu::on_ws(cx, |w, cx| {
+                    w.folder_page.view_menu = false;
+                    cx.notify();
+                }),
+            )
             .keyboard(crate::docmenu::on_ws(cx, |w, cx| {
                 w.folder_page.view_menu = false;
                 cx.notify();

@@ -600,6 +600,22 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The Move dialog's rows: the sidebar's order and folders (the library's folder order, with its hidden
+    /// folders left out), so the two lists agree.
+    pub(crate) fn move_rows<'a>(
+        &self,
+        tree: &Tree<'a>,
+        expanded: &HashSet<String>,
+    ) -> Vec<(&'a Entry, usize)> {
+        let rows = tree.rows(|id| expanded.contains(id));
+        match self.shell.order() {
+            Some(order) if !order.is_empty() => {
+                crate::delu_shell::reorder(rows, order, self.shell.listed())
+            }
+            _ => rows,
+        }
+    }
+
     /// The top-level folder the pages `ids` are all in; `None` when they are in several.
     pub(crate) fn move_source(&self, ids: &[String]) -> Option<String> {
         one_top(ids.iter().map(|id| self.store.top_of(id)))
@@ -712,7 +728,7 @@ impl Workspace {
         );
         if q.is_empty() {
             // The top-level folders' rows (`top_row`) are the tree's first level.
-            for (e, depth) in tree.rows(|id| dlg.expanded.contains(id)) {
+            for (e, depth) in self.move_rows(&tree, &dlg.expanded) {
                 if hidden.contains(&e.id) || e.meta.folder.is_none() {
                     continue;
                 }

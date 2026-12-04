@@ -358,13 +358,14 @@ impl Workspace {
             .leaving(pres.leaving())
             .menu()
             .w(px(crate::design::menu_w::MD))
-            .on_mouse_down_out(cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
-                // The button toggles the menu itself.
-                if btn.get().is_none_or(|b| !b.contains(&ev.position)) {
+            // the button toggles the menu itself
+            .dismiss(
+                &[btn.get()],
+                crate::docmenu::on_ws(cx, |w, cx| {
                     w.mode_menu = false;
                     cx.notify();
-                }
-            }))
+                }),
+            )
             .keyboard(crate::docmenu::on_ws(cx, |w, cx| {
                 w.mode_menu = false;
                 cx.notify();

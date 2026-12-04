@@ -167,6 +167,11 @@ pub struct Preferences {
     pub doc_size: String,
     /// When 稍后 put off moving the library to real folders (Unix seconds; 0 never).
     pub migrate_later: u64,
+    /// The sidebar's open folders, by path in the library, for the last few libraries (most recent
+    /// first): a reload opens them again, and a move or rename keeps them (the list is written from the
+    /// folders as they are now).
+    #[serde(default)]
+    pub open_folders: Vec<(String, Vec<String>)>,
     /// 查找 › `.*`: the find box takes regular expressions.
     pub find_regex: bool,
     /// 退格键回到标题: Backspace at the start of the body merges the first
@@ -241,6 +246,7 @@ pub fn migrate_ask_due() -> bool {
 impl Default for Preferences {
     fn default() -> Self {
         Preferences {
+            open_folders: Vec::new(),
             theme: String::new(),
             feishu: true,
             remote_images: false,
@@ -1904,14 +1910,14 @@ impl Workspace {
         drop(list);
         let anchor = self.theme_anchor.clone();
         let menu = Popover::new("theme-menu")
-            .on_mouse_down_out(cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
-                // A press on the button itself: its click closes the menu.
-                if anchor.get().is_some_and(|b| b.contains(&ev.position)) {
-                    return;
-                }
-                w.theme_menu = None;
-                cx.notify();
-            }))
+            // a press on the button itself: its click closes the menu
+            .dismiss(
+                &[anchor.get()],
+                crate::docmenu::on_ws(cx, |w, cx| {
+                    w.theme_menu = None;
+                    cx.notify();
+                }),
+            )
             .child({
                 let h = crate::design::scroll::handle("theme-menu-list");
                 crate::design::scroll::make_room(
@@ -2021,17 +2027,13 @@ impl Workspace {
         let menu = Popover::new("pref-menu")
             .menu()
             .w(px(crate::design::menu_w::SM))
-            .on_mouse_down_out(cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
-                if anchors
-                    .borrow()
-                    .get(id)
-                    .is_some_and(|b| b.contains(&ev.position))
-                {
-                    return;
-                }
-                w.pref_menu = None;
-                cx.notify();
-            }))
+            .dismiss(
+                &[anchors.borrow().get(id).copied()],
+                crate::docmenu::on_ws(cx, |w, cx| {
+                    w.pref_menu = None;
+                    cx.notify();
+                }),
+            )
             .children(rows);
         {
             let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
@@ -2245,18 +2247,14 @@ impl Workspace {
         let key = target.key();
         let popup = Popover::new("font-menu")
             .flex()
-            .on_mouse_down_out(cx.listener(move |w, ev: &MouseDownEvent, window, cx| {
-                // A press on the button itself: its click closes the list.
-                if anchors
-                    .borrow()
-                    .get(key)
-                    .is_some_and(|b| b.contains(&ev.position))
-                {
-                    return;
-                }
-                w.close_font_menu(cx);
-                window.focus(&w.focus, cx);
-            }))
+            // a press on the button itself: its click closes the list
+            .dismiss(
+                &[anchors.borrow().get(key).copied()],
+                crate::docmenu::on_ws_in(cx, |w, window, cx| {
+                    w.close_font_menu(cx);
+                    window.focus(&w.focus, cx);
+                }),
+            )
             .child(
                 div()
                     .w(px(460.))

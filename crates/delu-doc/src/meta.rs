@@ -1418,6 +1418,14 @@ pub(super) struct Here {
 }
 
 impl Here {
+    /// The same but for `seen`, which a copy for saving one page has no use for (`Store::save_writer`).
+    pub fn without_seen(&self) -> Here {
+        Here {
+            seen: HashMap::new(),
+            cleaned: self.cleaned,
+            converted: self.converted,
+        }
+    }
     fn path(root: &Path, key: &str, me: &str) -> PathBuf {
         local_base(root)
             .join("libraries")
