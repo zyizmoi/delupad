@@ -358,3 +358,93 @@ Still cheap to draw
 `chrome-headless-shell --headless --hide-scrollbars --force-device-scale-factor=2 --window-size=458,912 --virtual-time-budget=6000 --screenshot=mobile/phone-writing.png "mockup-mobile.html?shot=phone-writing"`
 
 Window size is the frame plus its bezel plus 48: 458 × 912 for the phone, 896 × 1256 and 1256 × 896 for the tablets. Phones are rendered at 2x and tablets at 1.5x, then reduced to a 256-colour palette to keep the folder under 4 MB. The old `mobile.png` was removed; `mobile/phone-writing.png` and `mobile/phone-card.png` replace it.
+
+## 12. Idea visualisation
+
+Mockup: `mockup-ideas.html`, 25 frames from `docs/specs/idea-visualisation.md` §15 plus one crop, rendered to `ideas/<size>-<frame>.png`. The maps are computed, so the HTML is generated: `node design/mockup-ideas.build.mjs` rewrites it, copying the CSS and icons of `mockup-mobile.html` so the tokens cannot drift. The layout is seeded and gives the same picture every run.
+
+### 12.1 Colour: no new values
+
+The graph adds no colour. The `--g-*` names only say which existing token a part uses. Plum is still the only hue that means something, pear still means "yours, here", and everything else is ink on paper.
+
+| Graph part | Alias | Token | Light | Dark |
+| --- | --- | --- | --- | --- |
+| Canvas | `--g-canvas` | `--paper` | `oklch(97.5% 0.008 85)` | `oklch(18.5% 0.008 80)` |
+| Note | `--g-node` | `--ink-3` | `oklch(49.5% 0.012 75)` | `oklch(66% 0.010 85)` |
+| Note, dimmed | `--g-node-dim` | `--rule-2` | `oklch(80% 0.014 85)` | `oklch(36% 0.012 80)` |
+| Loose note (ring, no fill) | `--g-node-loose` | `--rule-3` | `oklch(62.5% 0.014 82)` | `oklch(52% 0.012 80)` |
+| The note you are in | `--g-here` | `--hl` | `oklch(91% 0.17 108)` | `oklch(88% 0.16 108)` |
+| Its ring | `--g-here-ring` | `--hl-edge` | `oklch(80% 0.17 108)` | `oklch(88% 0.16 108)` |
+| Line at rest | `--g-edge` | `--rule-2` | `oklch(80% 0.014 85)` | `oklch(36% 0.012 80)` |
+| Line in focus | `--g-edge-focus` | `--ink-3` | `oklch(49.5% 0.012 75)` | `oklch(66% 0.010 85)` |
+| Line, dimmed | `--g-edge-dim` | `--rule` | `oklch(89% 0.012 85)` | `oklch(26.5% 0.010 80)` |
+| Similar, Tags | `--g-similar`, `--g-tag` | `--rule-3` | `oklch(62.5% 0.014 82)` | `oklch(52% 0.012 80)` |
+| Same question, Expands on | `--g-question`, `--g-expands` | `--ink-3` | as above | as above |
+| Cites | `--g-cites` | `--ink-4` | `oklch(68% 0.012 80)` | `oklch(48% 0.010 85)` |
+| Backs up | `--g-backs` | `--ink-2` | `oklch(37% 0.012 70)` | `oklch(80% 0.008 85)` |
+| Pulls against | `--g-tension` | `--k-contra` | `oklch(54% 0.18 330)` | `oklch(73% 0.15 330)` |
+| Tension tile | `--g-tension-tint` | `--k-contra-tint` | `oklch(94.5% 0.03 330)` | `oklch(27% 0.055 330)` |
+| Tension glyph and label | `--g-tension-ink` | `--k-contra-ink` | `oklch(39% 0.14 330)` | `oklch(86% 0.08 330)` |
+| Collapsed area disc | `--g-area`, `--g-area-ring` | `--paper-3`, `--rule-2` | `oklch(91.6% 0.013 85)` | `oklch(24% 0.010 80)` |
+| Path | `--g-path` | `--ink` | `oklch(21% 0.012 70)` | `oklch(93% 0.008 85)` |
+
+Dark is not a black canvas with lit nodes: notes are mid grey on the same warm paper as the editor, and the only saturated marks are the pear note and the plum tension lines.
+
+### 12.2 Line styles
+
+A relation is told apart by shape first, so the map reads in greyscale. Colour only repeats what the shape says, and only for tensions.
+
+| Relation (label) | Line | Mark | Token |
+| --- | --- | --- | --- |
+| Links | 1 px solid; 1.5 px in focus | arrowhead at the target, in focus only | `--g-edge` / `--g-edge-focus` |
+| Similar | 1 px, dash 2 3 | none | `--g-similar` |
+| Same question | 1 px solid | "?" tile at the midpoint | `--g-question` |
+| Cites | 1 px solid | quote tile near the cited note | `--g-cites` |
+| Tags | 1 px, round dots 1 4 | "#" tile | `--g-tag` |
+| Backs up | 1.5 px solid | filled arrowhead | `--g-backs` |
+| Expands on | 1.5 px, dash 4 3 | filled arrowhead | `--g-expands` |
+| Pulls against | two parallel 1.5 px lines, 3.5 px apart | "≠" on a plum tint tile | `--g-tension` |
+| Proposed, not yet confirmed | the relation's line in `--ink-4` | its tile with a dashed outline | `--ink-4` |
+| Path | 2 px solid | arrowhead per step | `--g-path` |
+| Between collapsed areas | 1 to 3 px by count | none; tensions keep the double line and a count | `--g-edge` |
+
+Tiles are 16 px squares, radius 5, filled with the canvas colour so the line appears to pass behind them; the tension tile is 20 px high, radius 6, on the plum tint. When two notes share several relations, one line is drawn in the strongest style, tension first, with a small count pill. Similar lines are never drawn for the whole library, only around a focused note. The Tags style is new: the spec gives tags no line.
+
+### 12.3 Notes, areas and labels
+
+| Thing | Size |
+| --- | --- |
+| Note | radius 3 to 9 px by connection count; 2.5 px minimum when zoomed out |
+| The note you are in | radius 12 px (10 on the phone map), pear fill, 1.5 px ring |
+| Note on a path | radius 7 px, `--ink` |
+| Collapsed area | disc radius 3.3 × √notes, minimum 15 px; the count sits inside in mono 11 |
+| Opened area | 1 px `--rule` circle 6 px outside its notes |
+| Note label | Bricolage 12/500, `--ink-2`; the current note 12/650 `--ink` |
+| Area label | Bricolage 13/650, `--ink-2`, under the hub note or the disc |
+| Area keywords | Geist Mono 11, `--ink-3`, at most three, lifted from the notes |
+
+Labels carry a 4 px canvas-coloured stroke so a line never runs through a letter. An area is named after its most connected note, in the app's sans because it is a title the writer typed; the mono keywords are words that occur in those notes. Neither is generated text.
+
+### 12.4 The compass
+
+The small graph around one note sorts neighbours by what they do to it: west agrees (backs up, expands on), east pulls against, north asks the same question, south is context (links, similar, cites). Ring 1 is 72 px from the centre on desktop and tablet and 108 px on the phone, where 72 px would put the southern notes 23 px apart. South folds into a "+n" disc after five notes. The four sector names are mono 10 in `--ink-4` and show only where there is room (the docked Connections panel and the phone screen).
+
+Drawn with tension to the east. The alternative, tension to the north, puts the plum note at the top of every panel; east keeps "for" and "against" facing each other across the note, which is the comparison the feature exists for.
+
+### 12.5 Chrome
+
+- The Map has two bars: the 44 px top bar (scope, find, layout, Tensions) and a 36 px row of relation chips. Each chip carries a sample of its line, so the row is also the legend. Chips are 24 px high on desktop. An off chip is outlined and its sample fades.
+- The side panel is 340 px. It holds the note head, a compass about 250 px high and the grouped list. On tablet portrait it is a drawer over the flat scrim.
+- Tension cards reuse the margin card's wells: two passages in Newsreader, the plum "≠" between them, the second reader's question in sans beneath.
+- Loose notes do not float in the map. A "Loose notes n" pill at the bottom left opens them as a list.
+- In a large library (the 2,014-note frames) the map shows areas as discs and only the links between areas; the status bar says so and offers "Show all".
+
+### 12.6 Touch
+
+Rows are 48 px, chips 36 px, the zoom control three 48 px buttons (32 px on desktop). Pinch-to-zoom is allowed on the map canvas and nowhere else, which is the one exception to §11.13; the zoom buttons stay visible so nothing depends on it. The alternative is no pinch at all and buttons only.
+
+### 12.7 Rendering the frames
+
+`mockup-ideas.html?shot=<frame id>` shows one frame; `&theme=dark` or `&theme=light` forces a theme. Window sizes: 1488 × 1148 for desktop (1440 × 1100 plus 48), 458 × 912 for the phone, 896 × 1256 and 1256 × 896 for the tablets, 1240 × 378 for `desktop-map-indexing-notice`. Desktop and phone are rendered at 2x, tablets at 1.5x, then reduced to a 256-colour palette.
+
+`chrome-headless-shell --headless --hide-scrollbars --force-device-scale-factor=2 --window-size=1488,1148 --virtual-time-budget=6000 --screenshot=ideas/desktop-map-2000.png "mockup-ideas.html?shot=desktop-map-2000"`
