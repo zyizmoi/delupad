@@ -268,6 +268,9 @@ struct Clock {
     ran: Duration,
     since: Option<Instant>,
     closing: bool,
+    /// Drawn at least once: the life runs from the first frame that shows it, not from when it was
+    /// asked for (a page still starting up, or a window that was not drawn, would use it all up unseen).
+    started: bool,
 }
 
 impl Clock {
@@ -303,6 +306,7 @@ impl Clock {
         self.ran = Duration::from_secs_f32((self.life - FADE).max(self.elapsed().min(self.life)));
         self.since = Some(Instant::now());
         self.closing = true;
+        self.started = true;
     }
 }
 
@@ -374,8 +378,9 @@ pub fn show(window: AnyWindowHandle, t: Toast, cx: &mut App) {
     let mut clock = Clock {
         life: t.life(),
         ran: Duration::ZERO,
-        since: Some(Instant::now()),
+        since: None,
         closing: false,
+        started: false,
     };
     if s.over {
         clock.stop();
@@ -536,6 +541,19 @@ pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let id = handle.window_id();
     let s = cx.default_global::<Toaster>().stacks.get_mut(&id)?;
     s.live.retain(|l| !l.clock.over());
+    // a toast's life starts with the first frame that draws it (the pointer on the stack holds it)
+    let mut began = false;
+    for l in s.live.iter_mut().filter(|l| !l.clock.started) {
+        l.clock.started = true;
+        if !s.over {
+            l.clock.go();
+        }
+        began = true;
+    }
+    if began {
+        wake(handle, cx);
+    }
+    let s = cx.default_global::<Toaster>().stacks.get_mut(&id)?;
     if s.live.is_empty() {
         // the last one ran out with the keyboard on it
         let mut s = cx.default_global::<Toaster>().stacks.remove(&id)?;
