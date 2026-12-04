@@ -25,8 +25,10 @@ pub(crate) const FAKE_ORIGIN: &str = "http://127.0.0.1:8819";
 /// The key sent to the fake server. Not a secret.
 const FAKE_KEY: &str = "sk-fake-local";
 /// Where the dev proxy listens (scripts/dev-proxy). It adds the real key from the developer's keychain.
+#[cfg(feature = "dev-proxy")]
 pub(crate) const PROXY_ORIGIN: &str = "http://127.0.0.1:8830";
 /// What the page sends in place of a key. The proxy discards it. Not a secret.
+#[cfg(feature = "dev-proxy")]
 const PROXY_KEY: &str = "dev-proxy";
 
 /// A shared client. Native clients must be `Send` so a run can wait off the UI thread.
@@ -112,6 +114,7 @@ pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
                 }
             }));
         }
+        #[cfg(feature = "dev-proxy")]
         p if p.is_dev_proxy() => {
             // The same client as the real provider, pointed at the proxy's route for it.
             let (kind, route) = match p {
@@ -241,6 +244,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "dev-proxy")]
     #[test]
     fn a_dev_proxy_entry_calls_the_proxy_with_a_placeholder_and_no_real_key() {
         let t = target(&choice(Provider::ProxyAnthropic, None)).unwrap().unwrap();

@@ -54,6 +54,7 @@ Open http://127.0.0.1:8099. Dagu warns that no `auth.mode` is set and falls back
 | `wasm32-clippy` (after clippy) | `cargo clippy --workspace --target wasm32-unknown-unknown -- -D warnings` | wasm32 job (clippy step) |
 | `evals` (after clippy) | `cargo run -p delu-evals -- --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02` | evals job |
 | `no-dev-keys` (after clippy) | `scripts/check-no-dev-keys.sh` | no-dev-keys job |
+| `no-dev-proxy-web` (after app-web, in the root) | `scripts/check-no-dev-keys.sh --web` | app (web) job: no dev proxy in the release wasm |
 | `app-build` (after clippy, in `app/`) | `cargo build --locked`: compiles the app, never launches it | app (macOS) |
 | `app-test-fdl` (after app-build, in `app/`) | `cargo test -p fdl_core --locked` | app (Linux) fdl_core tests |
 | `app-test-delu` (after app-build, in `app/`) | `cargo test --bin quiet_md delu --locked` | quiet_md tests with "delu" in their names (app/CLAUDE.md) |

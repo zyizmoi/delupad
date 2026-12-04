@@ -48,6 +48,12 @@ steps:
     depends: clippy
     run: 'scripts/check-no-dev-keys.sh'
 
+  - name: no-dev-proxy-web
+    description: the release web wasm has no "via dev proxy" providers (scripts/check-no-dev-keys.sh --web)
+    depends: app-web
+    timeout_sec: 5400
+    run: 'scripts/check-no-dev-keys.sh --web'
+
   # app/ is its own Cargo workspace with a pinned toolchain. It is compiled, never launched.
   - name: app-build
     description: app native build, cargo build --locked in app/ (ci.yml app-macos job)
