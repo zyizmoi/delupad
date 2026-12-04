@@ -101,22 +101,24 @@ Light desktop with no note selected measures 0.875 % before and 0.877 % after, b
 
 ## Mobile (phone 390x844, tablet 820x1180 and 1180x820)
 
-Status: the shell, library, drawer, pinned sidebar, gutter, in-flow card and phone sheet are in and shared with Android. Numbers are from `scripts/design-diff.py` (blur 2.2 plus 2 px shift; status bar, home indicator and the web status strip masked) at `?input=touch&safe=...`; "real" is the share of pixels still differing after the filter. Pairs are design | web | diff. Scroll positions for the card frames were set by hand, so they are indicative.
+Numbers are from `scripts/design-diff.py` (blur 2.2 plus 2 px shift; status bar, home indicator and the web status strip masked), page at `?input=touch&safe=...`. Parity libraries (dev builds only, `app/web/parity_variant.py`): `?lib=delu-phone` (abridged essay, no home note) and `?lib=delu-tablet`; both carry the mockup's Argue-back thread, three essays, "Essays" open, and last-changed times via `.web/times` ("2 min ago", "yesterday", the date). `?scroll=<px>` fixes the document's scroll position. The browser keeps a library in its own storage, so use a fresh library name (copy the .qmdb) or clear site data between runs. Pairs are design | web | diff.
 
 | Frame | Real diff | Pair | What is left |
 |---|---|---|---|
-| phone-writing (`?lib=delu-phone`) | 4.7% | web-match-mobile-phone-writing.png | caret, a few px of title offset |
-| phone-library (`?lib=delu-phone`) | 3.2% | web-match-mobile-phone-library.png | demo library content: folder order, which folder is open, row subtitles |
-| phone card sheet | 17.9% | web-match-mobile-phone-card-sheet.png | measured before the own-note fix (the sheet counted your highlight as a 5th tab); thread text and scroll position differ (demo data, hand scroll) |
-| tablet-portrait-writing | 2.1% | web-match-mobile-tablet-portrait-writing.png | line wrap on 1-2 lines (glyph advances), caret, "edited 1 h ago" chip |
-| tablet-landscape-writing | 1.8% | web-match-mobile-tablet-landscape-writing.png | same; Check me kbd pill shape |
-| tablet-portrait-card | 18.8% | web-match-mobile-tablet-portrait-card.png | scroll position, thread content and Argue back button (since removed) differ; layout of the in-flow card matches |
-| tablet-portrait-library (drawer) | 2.7% | web-match-mobile-tablet-portrait-library.png | demo content, logo tile (since swapped to the pad symbol) |
-| tablet-landscape-library (pinned) | 2.8% | web-match-mobile-tablet-landscape-library.png | same |
+| phone-library | 1.9% | web-match-mobile-phone-library.png | The "1 open point" subtitle, the open note highlighted (a fresh load has none), count "7" vs 3, footer path |
+| phone-writing | 4.1% | web-match-mobile-phone-writing.png | Caret, a few px of title offset, gutter glyph colours |
+| tablet-portrait-writing | 1.7% | web-match-mobile-tablet-portrait-writing.png | Wrap of one line, caret, top-bar crumb |
+| tablet-landscape-writing | 1.8% | web-match-mobile-tablet-landscape-writing.png | Same |
+| phone card sheet | 9.8% | web-match-mobile-phone-card-sheet.png | Sheet metrics: the design's text is a little larger and the sheet 13 px shorter; the quote's selected fill |
+| tablet-portrait-card | 19.5% | web-match-mobile-tablet-portrait-card.png | Scroll position is not reproducible yet (the document grows when the card opens and the glyph moves); card layout and content match |
 
-Desktop re-match after the mobile shell (1438x1098, note open, same filter): light 0.277 % (was 0.248 %), dark 0.320 % (was 0.396 %). Desktop at 1324 px and wider takes the unchanged Wide paths.
+Tablet drawer and pinned library (earlier build, demo content): 2.7% and 2.8%.
 
-Not done here: block drag frames, per-frame content alignment for the card frames (the demo library has a fifth, own note and other thread text than the mockup), frame-cost measurements. Wasm size, FAST build (unoptimised): 55.47 MB after, about 55 MB before.
+The "Linked here" strip now sits under the last block on tablets (mockup `.backl`). The in-flow card reserves its room under its block, so the blocks after it move down. The graph chip ("N connections") is hidden on touch layouts, where the mockup's top bar has no room for it; it needs a place in the "..." menu.
+
+Desktop re-match (1438x1098, note open, same filter) on the merged main: light 1.34 %, dark 1.40 % (was 0.28 % and 0.32 % before main added the Graph sidebar row, the connections chip and relative times; those shift the sidebar and add pixels, mobile code is not involved at 1324 px and wider).
+
+Not done here: block drag frames (the desktop drag exists; the touch lift, finger ring, "Drop to move" bar and phone-drag frame are not built), the scroll-reproducible card frames, "N open point" subtitles. Wasm size, FAST build (unoptimised): 55.47 MB after, about 55 MB before.
 
 ### Mobile, part 3 (palette, search, slash, settings, focus, dark)
 

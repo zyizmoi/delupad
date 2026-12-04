@@ -3098,6 +3098,19 @@ impl Editor {
         self.changed(window, cx);
     }
 
+    /// Measures every block again (a note open in the flow changed the room under its block).
+    pub(crate) fn relayout(&mut self, cx: &mut Context<Self>) {
+        self.list.remeasure();
+        cx.notify();
+    }
+
+    /// Scrolls the document to `y` logical px from the top (the page's `?scroll=`); true once it stands there.
+    pub(crate) fn set_scroll_px(&self, y: f32) -> bool {
+        let max = f32::from(self.list.max_offset_for_scrollbar().y);
+        self.list.set_offset_from_scrollbar(point(px(0.), px(-y.min(max))));
+        max + 1. >= y
+    }
+
     pub fn scroll_to_block(&mut self, id: BlockId, cx: &mut Context<Self>) {
         self.reveal = Some((super::render::Reveal::Block(id), 0));
         if let Some(u) = self.core.units().iter().find(|u| u.id == id) {

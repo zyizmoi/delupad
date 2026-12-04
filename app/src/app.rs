@@ -2394,7 +2394,12 @@ impl Workspace {
                 self.sidebar_auto_hidden = false;
             }
         }
-        if layout != crate::delu_mobile::Layout::Wide && crate::delu_mobile::metrics::first_touch_frame() { self.sidebar_open = false; }
+        if let (Some(ed), Some(id)) = (self.editor.clone(), self.current.clone()) && let Some(y) = crate::delu_mobile::metrics::scroll_pending(&id) {
+            if ed.read(cx).set_scroll_px(y) { crate::delu_mobile::metrics::scroll_done(&id); } else { window.request_animation_frame(); }
+        }
+        // the tablet document's "Linked here" strip reads the list the sidebar keeps
+        if layout != crate::delu_mobile::Layout::Wide { self.sync_sidebar_state(cx); }
+        if layout != crate::delu_mobile::Layout::Wide && mobile_env.input.mode() == crate::delu_mobile::InputMode::Touch && crate::delu_mobile::metrics::first_touch_frame() { self.sidebar_open = false; }
         self.sidebar_was_open = self.sidebar_open;
         self.sync_focus(window, cx);
         let touch = layout != crate::delu_mobile::Layout::Wide;
@@ -2455,7 +2460,7 @@ impl Workspace {
                                 .h_full()
                                 .children(self.editor.clone())
                                 .children(self.editor.is_none().then(|| self.opening_placeholder(cx)).flatten())
-                                .children(self.render_margin(window, layout))
+                                .children(self.render_margin(window, layout, cx))
                                 .children((!compact).then(|| self.reader_focus_footer(cx)).flatten()),
                         )
                         .children(self.gx_panel(cx))
