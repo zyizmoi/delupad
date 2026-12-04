@@ -3,7 +3,9 @@
 
 /// Wall-clock unix seconds.
 pub fn now() -> u64 {
-    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// Local (fixed +08:00 fallback when TZ unknown) civil time from a unix timestamp.
@@ -50,29 +52,63 @@ pub fn local_to_unix(y: i64, m: u32, d: u32, h: u32, mi: u32) -> i64 {
 /// anything else, or a date that does not exist.
 pub fn parse_date(s: &str) -> Option<u64> {
     let s = s.trim();
-    let s = s.strip_prefix(['"', '\'']).and_then(|r| r.strip_suffix(['"', '\''])).unwrap_or(s).trim();
-    let num = |t: &str, min: usize, max: usize| (t.len() >= min && t.len() <= max && t.bytes().all(|b| b.is_ascii_digit())).then(|| t.parse::<u32>().ok()).flatten();
-    let (date, rest) = match s.find(['T', 't', ' ']) { Some(i) => (&s[..i], s[i + 1..].trim_start()), None => (s, "") };
+    let s = s
+        .strip_prefix(['"', '\''])
+        .and_then(|r| r.strip_suffix(['"', '\'']))
+        .unwrap_or(s)
+        .trim();
+    let num = |t: &str, min: usize, max: usize| {
+        (t.len() >= min && t.len() <= max && t.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| t.parse::<u32>().ok())
+            .flatten()
+    };
+    let (date, rest) = match s.find(['T', 't', ' ']) {
+        Some(i) => (&s[..i], s[i + 1..].trim_start()),
+        None => (s, ""),
+    };
     let sep = if date.contains('/') { '/' } else { '-' };
     let mut d = date.split(sep);
-    let (y, m, day) = (num(d.next()?, 4, 4)? as i64, num(d.next()?, 1, 2)?, num(d.next()?, 1, 2)?);
-    if d.next().is_some() || !(1..=12).contains(&m) || day == 0 || day > days_in_month(y, m) { return None; }
+    let (y, m, day) = (
+        num(d.next()?, 4, 4)? as i64,
+        num(d.next()?, 1, 2)?,
+        num(d.next()?, 1, 2)?,
+    );
+    if d.next().is_some() || !(1..=12).contains(&m) || day == 0 || day > days_in_month(y, m) {
+        return None;
+    }
     let (mut h, mut mi, mut sec, mut zone) = (0, 0, 0, None);
     if !rest.is_empty() {
         // The time, then what is left is the zone.
-        let end = rest.find(|c: char| !(c.is_ascii_digit() || c == ':' || c == '.')).unwrap_or(rest.len());
+        let end = rest
+            .find(|c: char| !(c.is_ascii_digit() || c == ':' || c == '.'))
+            .unwrap_or(rest.len());
         let (time, z) = (&rest[..end], rest[end..].trim());
         let mut t = time.split(':');
         h = num(t.next()?, 1, 2)?;
         mi = num(t.next()?, 2, 2)?;
-        if let Some(x) = t.next() { sec = num(x.split('.').next()?, 2, 2)?; }
-        if t.next().is_some() || h > 23 || mi > 59 || sec > 60 { return None; }
-        if z == "Z" || z == "z" { zone = Some(0); }
-        else if !z.is_empty() {
-            let sign = match z.as_bytes()[0] { b'+' => 1, b'-' => -1, _ => return None };
+        if let Some(x) = t.next() {
+            sec = num(x.split('.').next()?, 2, 2)?;
+        }
+        if t.next().is_some() || h > 23 || mi > 59 || sec > 60 {
+            return None;
+        }
+        if z == "Z" || z == "z" {
+            zone = Some(0);
+        } else if !z.is_empty() {
+            let sign = match z.as_bytes()[0] {
+                b'+' => 1,
+                b'-' => -1,
+                _ => return None,
+            };
             let z = &z[1..];
-            let (zh, zm) = match z.split_once(':') { Some((a, b)) => (num(a, 1, 2)?, num(b, 2, 2)?), None if z.len() == 4 => (num(&z[..2], 2, 2)?, num(&z[2..], 2, 2)?), None => (num(z, 1, 2)?, 0) };
-            if zh > 14 || zm > 59 { return None; }
+            let (zh, zm) = match z.split_once(':') {
+                Some((a, b)) => (num(a, 1, 2)?, num(b, 2, 2)?),
+                None if z.len() == 4 => (num(&z[..2], 2, 2)?, num(&z[2..], 2, 2)?),
+                None => (num(z, 1, 2)?, 0),
+            };
+            if zh > 14 || zm > 59 {
+                return None;
+            }
             zone = Some(sign * (zh as i64 * 3600 + zm as i64 * 60));
         }
     }
@@ -99,7 +135,9 @@ pub fn weekday(y: i64, m: u32, d: u32) -> u32 {
 
 /// Wall-clock unix milliseconds.
 pub fn now_ms() -> u64 {
-    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+    web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 pub fn local_offset() -> i64 {
@@ -110,7 +148,9 @@ pub fn local_offset() -> i64 {
 
 /// The browser knows the zone; there is no `date` to run.
 #[cfg(target_family = "wasm")]
-fn system_offset() -> i64 { -(js_sys::Date::new_0().get_timezone_offset() as i64) * 60 }
+fn system_offset() -> i64 {
+    -(js_sys::Date::new_0().get_timezone_offset() as i64) * 60
+}
 
 #[cfg(not(target_family = "wasm"))]
 fn system_offset() -> i64 {
@@ -118,7 +158,10 @@ fn system_offset() -> i64 {
     let mut date = std::process::Command::new("date");
     // On Windows only a `date.exe` on PATH (Git's) answers: without a console window.
     #[cfg(target_os = "windows")]
-    { use std::os::windows::process::CommandExt; date.creation_flags(0x0800_0000); }
+    {
+        use std::os::windows::process::CommandExt;
+        date.creation_flags(0x0800_0000);
+    }
     date.arg("+%z")
         .output()
         .ok()
@@ -141,14 +184,34 @@ pub fn expand_date(format: &str, secs: u64) -> String {
     let mut out = String::new();
     let mut rest = format;
     while let Some(c) = rest.chars().next() {
-        if c == '[' && let Some(end) = rest.find(']') { out.push_str(&rest[1..end]); rest = &rest[end + 1..]; continue }
-        match ["YYYY", "YY", "MM", "DD", "HH", "mm", "ss"].into_iter().find(|t| rest.starts_with(t)) {
+        if c == '['
+            && let Some(end) = rest.find(']')
+        {
+            out.push_str(&rest[1..end]);
+            rest = &rest[end + 1..];
+            continue;
+        }
+        match ["YYYY", "YY", "MM", "DD", "HH", "mm", "ss"]
+            .into_iter()
+            .find(|t| rest.starts_with(t))
+        {
             Some(t) => {
-                let n = match t { "YYYY" => y, "YY" => y.rem_euclid(100), "MM" => mo as i64, "DD" => d as i64, "HH" => h as i64, "mm" => mi as i64, _ => (secs % 60) as i64 };
+                let n = match t {
+                    "YYYY" => y,
+                    "YY" => y.rem_euclid(100),
+                    "MM" => mo as i64,
+                    "DD" => d as i64,
+                    "HH" => h as i64,
+                    "mm" => mi as i64,
+                    _ => (secs % 60) as i64,
+                };
                 out.push_str(&format!("{n:0w$}", w = t.len()));
                 rest = &rest[t.len()..];
             }
-            None => { out.push(c); rest = &rest[c.len_utf8()..]; }
+            None => {
+                out.push(c);
+                rest = &rest[c.len_utf8()..];
+            }
         }
     }
     out
@@ -182,10 +245,31 @@ mod tests {
         ] {
             assert_eq!(parse_date(s), want, "{s}");
         }
-        for bad in ["", "soon", "2024", "2024-03", "2024-13-01", "2024-02-30", "2023-02-29", "24-03-05", "2024-03-05 25:00", "2024-03-05 14:3", "2024-03-05T14:30:00+15:00", "2024-03-05 tomorrow", "2024.03.05", "2024-03-05-06", "1969-12-31T00:00:00Z", "[2024-03-05]"] {
+        for bad in [
+            "",
+            "soon",
+            "2024",
+            "2024-03",
+            "2024-13-01",
+            "2024-02-30",
+            "2023-02-29",
+            "24-03-05",
+            "2024-03-05 25:00",
+            "2024-03-05 14:3",
+            "2024-03-05T14:30:00+15:00",
+            "2024-03-05 tomorrow",
+            "2024.03.05",
+            "2024-03-05-06",
+            "1969-12-31T00:00:00Z",
+            "[2024-03-05]",
+        ] {
             assert_eq!(parse_date(bad), None, "{bad}");
         }
-        assert_eq!(parse_date("2024-02-29"), Some(local(2024, 2, 29, 0, 0)), "a leap day");
+        assert_eq!(
+            parse_date("2024-02-29"),
+            Some(local(2024, 2, 29, 0, 0)),
+            "a leap day"
+        );
     }
 
     #[test]

@@ -17,16 +17,16 @@ pub(crate) mod input;
 pub(crate) mod layer;
 pub(crate) mod metrics;
 pub(crate) mod selection;
-pub(crate) mod shell;
 pub(crate) mod sheet;
+pub(crate) mod shell;
 pub(crate) mod size_class;
 pub(crate) mod swipe;
 pub(crate) mod toolbar;
 
 use gpui::{App, Global, Window};
 
-pub(crate) use layer::MobileUi;
 pub(crate) use input::{InputMode, InputState, PointerKind};
+pub(crate) use layer::MobileUi;
 pub(crate) use size_class::{Layout, LayoutTracker, SizeClass};
 
 /// Below this much of the window taken by something at the bottom, the on-screen keyboard is up.
@@ -117,11 +117,19 @@ pub(crate) fn sync(window: &Window, cx: &mut App) -> Env {
     };
     // `?safe=top,right,bottom,left` (the page shell) stands in for a notch and home indicator
     // that a desktop browser does not have, so frames can be compared with the mockup.
-    env.safe = web::safe_override().map_or(real, |o| Insets { top: real.top.max(o.top), right: real.right.max(o.right), bottom: real.bottom.max(o.bottom), left: real.left.max(o.left) });
+    env.safe = web::safe_override().map_or(real, |o| Insets {
+        top: real.top.max(o.top),
+        right: real.right.max(o.right),
+        bottom: real.bottom.max(o.bottom),
+        left: real.left.max(o.left),
+    });
     let vv = window.visual_viewport_bounds();
     let below = env.size.1 - f32::from(vv.origin.y + vv.size.height);
     // `?kbd=<px>` (the page shell) stands in for an on-screen keyboard that a desktop browser does not raise
-    env.keyboard = below.max(f32::from(ins.ime.bottom)).max(web::keyboard_override()).max(0.);
+    env.keyboard = below
+        .max(f32::from(ins.ime.bottom))
+        .max(web::keyboard_override())
+        .max(0.);
     if !env.started {
         env.started = true;
         env.input = InputState::new(web::coarse(cx));
@@ -132,14 +140,21 @@ pub(crate) fn sync(window: &Window, cx: &mut App) -> Env {
         env.input.pointer(k);
     }
     env.input.set_soft_keyboard(env.keyboard >= KEYBOARD_MIN);
-    TOUCH.store(env.input.mode() == InputMode::Touch, std::sync::atomic::Ordering::Relaxed);
+    TOUCH.store(
+        env.input.mode() == InputMode::Touch,
+        std::sync::atomic::Ordering::Relaxed,
+    );
     cx.set_global(env);
     env
 }
 
 /// The current environment (as of the last [`sync`]).
 pub(crate) fn env(cx: &App) -> Env {
-    if cx.has_global::<Env>() { *cx.global::<Env>() } else { Env::default() }
+    if cx.has_global::<Env>() {
+        *cx.global::<Env>()
+    } else {
+        Env::default()
+    }
 }
 
 /// What the page script tells us (web only; natively these are inert).
@@ -155,7 +170,9 @@ mod web {
     #[cfg(target_family = "wasm")]
     fn state() -> Option<js_sys::Object> {
         let w = web_sys::window()?;
-        js_sys::Reflect::get(&w, &"__deluInput".into()).ok()?.dyn_into_object()
+        js_sys::Reflect::get(&w, &"__deluInput".into())
+            .ok()?
+            .dyn_into_object()
     }
 
     #[cfg(target_family = "wasm")]
@@ -174,7 +191,10 @@ mod web {
     pub(super) fn coarse(_cx: &App) -> bool {
         #[cfg(target_family = "wasm")]
         {
-            state().and_then(|s| js_sys::Reflect::get(&s, &"coarse".into()).ok()).and_then(|v| v.as_bool()).unwrap_or(false)
+            state()
+                .and_then(|s| js_sys::Reflect::get(&s, &"coarse".into()).ok())
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
         }
         #[cfg(not(target_family = "wasm"))]
         false
@@ -184,7 +204,10 @@ mod web {
     pub(super) fn keyboard_override() -> f32 {
         #[cfg(target_family = "wasm")]
         {
-            state().and_then(|s| js_sys::Reflect::get(&s, &"kbd".into()).ok()).and_then(|v| v.as_f64()).unwrap_or(0.) as f32
+            state()
+                .and_then(|s| js_sys::Reflect::get(&s, &"kbd".into()).ok())
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.) as f32
         }
         #[cfg(not(target_family = "wasm"))]
         0.
@@ -194,7 +217,10 @@ mod web {
     pub(super) fn scroll_override() -> Option<f32> {
         #[cfg(target_family = "wasm")]
         {
-            state().and_then(|s| js_sys::Reflect::get(&s, &"scroll".into()).ok()).and_then(|v| v.as_f64()).map(|v| v as f32)
+            state()
+                .and_then(|s| js_sys::Reflect::get(&s, &"scroll".into()).ok())
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
         }
         #[cfg(not(target_family = "wasm"))]
         None
@@ -208,7 +234,12 @@ mod web {
             let a = js_sys::Reflect::get(&s, &"safe".into()).ok()?;
             let a: js_sys::Array = wasm_bindgen::JsCast::dyn_into(a).ok()?;
             let n = |i: u32| a.get(i).as_f64().unwrap_or(0.) as f32;
-            (a.length() == 4).then(|| super::Insets { top: n(0), right: n(1), bottom: n(2), left: n(3) })
+            (a.length() == 4).then(|| super::Insets {
+                top: n(0),
+                right: n(1),
+                bottom: n(2),
+                left: n(3),
+            })
         }
         #[cfg(not(target_family = "wasm"))]
         None
@@ -218,7 +249,9 @@ mod web {
     pub(super) fn last_pointer() -> Option<PointerKind> {
         #[cfg(target_family = "wasm")]
         {
-            let t = state().and_then(|s| js_sys::Reflect::get(&s, &"pointer".into()).ok()).and_then(|v| v.as_string())?;
+            let t = state()
+                .and_then(|s| js_sys::Reflect::get(&s, &"pointer".into()).ok())
+                .and_then(|v| v.as_string())?;
             PointerKind::from_dom(&t)
         }
         #[cfg(not(target_family = "wasm"))]
@@ -230,7 +263,10 @@ mod web {
         #[cfg(target_family = "wasm")]
         {
             let Some(s) = state() else { return false };
-            let hw = js_sys::Reflect::get(&s, &"hardwareKey".into()).ok().and_then(|v| v.as_bool()).unwrap_or(false);
+            let hw = js_sys::Reflect::get(&s, &"hardwareKey".into())
+                .ok()
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             let _ = js_sys::Reflect::set(&s, &"hardwareKey".into(), &false.into());
             hw
         }

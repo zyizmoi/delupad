@@ -95,10 +95,19 @@ impl Spend {
 
     /// Starts one relation check if both its caps allow it: its own hourly cap, and this ledger's daily
     /// dollar cap, the one Delu spends from too.
-    pub(crate) fn start_relation_check(&self, gate: &mut delu_graph::RelationGate, now_ms: u64) -> Result<(), delu_graph::Denied> {
+    pub(crate) fn start_relation_check(
+        &self,
+        gate: &mut delu_graph::RelationGate,
+        now_ms: u64,
+    ) -> Result<(), delu_graph::Denied> {
         let day = self.day(now_ms);
         let estimate = self.dearest_today(day).max(MicroUsd(RELATION_ESTIMATE));
-        gate.try_start(i64::try_from(now_ms).unwrap_or(i64::MAX), day, &self.budget, estimate)
+        gate.try_start(
+            i64::try_from(now_ms).unwrap_or(i64::MAX),
+            day,
+            &self.budget,
+            estimate,
+        )
     }
 
     /// True while another automatic run fits under today's cap.

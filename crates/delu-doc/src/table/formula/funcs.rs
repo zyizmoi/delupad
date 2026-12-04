@@ -130,13 +130,21 @@ functions! {
     }
 }
 
-pub(super) fn docs() -> &'static [FnDoc] { DOCS }
+pub(super) fn docs() -> &'static [FnDoc] {
+    DOCS
+}
 
 /// The function called `name` (any case), with its fewest and most arguments.
 pub(super) fn lookup(name: &str) -> Option<(F, usize, usize)> {
-    let i = DOCS.iter().position(|d| d.name.eq_ignore_ascii_case(name))?;
+    let i = DOCS
+        .iter()
+        .position(|d| d.name.eq_ignore_ascii_case(name))?;
     let (f, min, max) = ARITY[i];
-    Some((f, min as usize, if max == ANY { usize::MAX } else { max as usize }))
+    Some((
+        f,
+        min as usize,
+        if max == ANY { usize::MAX } else { max as usize },
+    ))
 }
 
 /// Why `n` arguments are wrong for `name`, if they are.

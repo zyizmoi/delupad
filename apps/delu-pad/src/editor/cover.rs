@@ -5,13 +5,13 @@
 
 use super::emoji;
 use super::emoji_picker::EmojiTarget;
+use super::image::picture;
 use super::overlays::at;
 use super::view::{Editor, EditorEvent, Menu};
-use crate::model::Cover;
+use crate::design::{Button, ButtonSize, ButtonVariant, MenuItem, Popover, Separator, color};
 use crate::editor_theme::{self as theme, Theme};
 use crate::editor_ui::{TipExt, icon};
-use crate::design::{Button, ButtonSize, ButtonVariant, MenuItem, Popover, Separator, color};
-use super::image::picture;
+use crate::model::Cover;
 use gpui::{prelude::FluentBuilder, *};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -19,7 +19,12 @@ use std::time::Duration;
 
 /// 官方图库: (title, file prefix, count) — `covers/<prefix>-<n>.jpg`, with
 /// 236×128 thumbnails under `covers/thumb/`.
-const SERIES: [(&str, &str, usize); 4] = [("渐变", "gradient", 8), ("极光", "aurora", 6), ("山峦", "landscape", 6), ("几何", "geometry", 6)];
+const SERIES: [(&str, &str, usize); 4] = [
+    ("渐变", "gradient", 8),
+    ("极光", "aurora", 6),
+    ("山峦", "landscape", 6),
+    ("几何", "geometry", 6),
+];
 
 const PANEL_W: f32 = 540.;
 
@@ -81,10 +86,22 @@ fn ratio(m: f32, img: f32, cont: f32) -> f32 {
 pub fn geometry(iw: f32, ih: f32, cw: f32, ch: f32, rx: f32, ry: f32) -> Geo {
     if iw / ih > cw / ch {
         let w = iw * ch / ih;
-        Geo { w, h: ch, ml: clamp_margin(-(w - cw) / 2. + rx * w, w, cw), mt: 0., horizontal: true }
+        Geo {
+            w,
+            h: ch,
+            ml: clamp_margin(-(w - cw) / 2. + rx * w, w, cw),
+            mt: 0.,
+            horizontal: true,
+        }
     } else {
         let h = ih * cw / iw;
-        Geo { w: cw, h, ml: 0., mt: clamp_margin(-(h - ch) / 2. + ry * h, h, ch), horizontal: false }
+        Geo {
+            w: cw,
+            h,
+            ml: 0.,
+            mt: clamp_margin(-(h - ch) / 2. + ry * h, h, ch),
+            horizontal: false,
+        }
     }
 }
 
@@ -112,12 +129,19 @@ fn meta_entry(id: &'static str, ic: &'static str, label: &'static str) -> Button
 /// The toolbar's small buttons on the image: outline, or (`primary`, 确认)
 /// primary.
 fn toolbar_button(id: &'static str, label: &'static str, primary: bool) -> Button {
-    Button::new(id, if primary { ButtonVariant::Primary } else { ButtonVariant::Outline })
-        .sized(ButtonSize::Tool)
-        .ml(px(8.))
-        .min_w(px(60.))
-        .label(label)
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    Button::new(
+        id,
+        if primary {
+            ButtonVariant::Primary
+        } else {
+            ButtonVariant::Outline
+        },
+    )
+    .sized(ButtonSize::Tool)
+    .ml(px(8.))
+    .min_w(px(60.))
+    .label(label)
+    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
 impl Editor {
@@ -134,7 +158,11 @@ impl Editor {
         cx.notify();
     }
 
-    pub(super) fn pick_doc_icon(&mut self, e: Option<&'static emoji::Emoji>, cx: &mut Context<Self>) {
+    pub(super) fn pick_doc_icon(
+        &mut self,
+        e: Option<&'static emoji::Emoji>,
+        cx: &mut Context<Self>,
+    ) {
         self.set_doc_icon(e.map(|e| e.char.to_string()), cx);
     }
 
@@ -142,9 +170,17 @@ impl Editor {
     fn add_doc_icon(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.set_doc_icon(Some(emoji::random_pick().char.to_string()), cx);
         self.cover_ui.task = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(200)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(200))
+                .await;
             let _ = this.update_in(cx, |e, window, cx| {
-                if !matches!(e.menu, Some(Menu::Emoji { target: EmojiTarget::DocIcon, .. })) {
+                if !matches!(
+                    e.menu,
+                    Some(Menu::Emoji {
+                        target: EmojiTarget::DocIcon,
+                        ..
+                    })
+                ) {
                     e.toggle_emoji_picker(EmojiTarget::DocIcon, window, cx);
                 }
             });
@@ -166,9 +202,18 @@ impl Editor {
     }
 
     fn apply_preset(&mut self, name: &str, cx: &mut Context<Self>) {
-        let Some(bytes) = preset_bytes(name) else { return };
+        let Some(bytes) = preset_bytes(name) else {
+            return;
+        };
         match super::image::store_image(bytes, "jpg") {
-            Ok(p) => self.set_cover(Some(Cover { src: p.to_string_lossy().to_string(), x: 0., y: 0. }), cx),
+            Ok(p) => self.set_cover(
+                Some(Cover {
+                    src: p.to_string_lossy().to_string(),
+                    x: 0.,
+                    y: 0.,
+                }),
+                cx,
+            ),
             Err(msg) => self.toast(msg, cx),
         }
     }
@@ -176,7 +221,10 @@ impl Editor {
     /// 随机: a random series, then a random cover in it.
     fn random_cover(&mut self, cx: &mut Context<Self>) {
         let (_, prefix, n) = SERIES[super::menus::random_index(SERIES.len())];
-        self.apply_preset(&format!("{prefix}-{}", super::menus::random_index(n) + 1), cx);
+        self.apply_preset(
+            &format!("{prefix}-{}", super::menus::random_index(n) + 1),
+            cx,
+        );
     }
 
     fn add_cover(&mut self, cx: &mut Context<Self>) {
@@ -184,16 +232,35 @@ impl Editor {
     }
 
     fn upload_cover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(crate::settings::text("上传图片").into()), extensions: None });
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(crate::settings::text("上传图片").into()),
+            extensions: None,
+        });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await
                 && let Some(p) = paths.into_iter().next()
             {
                 let _ = this.update_in(cx, |e, _, cx| {
-                    let ext = p.extension().and_then(|s| s.to_str()).unwrap_or_default().to_string();
-                    let stored = delu_doc::vfs::read(&p).map_err(|_| super::image::BAD_FORMAT).and_then(|b| super::image::store_image(&b, &ext));
+                    let ext = p
+                        .extension()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or_default()
+                        .to_string();
+                    let stored = delu_doc::vfs::read(&p)
+                        .map_err(|_| super::image::BAD_FORMAT)
+                        .and_then(|b| super::image::store_image(&b, &ext));
                     match stored {
-                        Ok(p) => e.set_cover(Some(Cover { src: p.to_string_lossy().to_string(), x: 0., y: 0. }), cx),
+                        Ok(p) => e.set_cover(
+                            Some(Cover {
+                                src: p.to_string_lossy().to_string(),
+                                x: 0.,
+                                y: 0.,
+                            }),
+                            cx,
+                        ),
                         Err(msg) => e.toast(msg, cx),
                     }
                 });
@@ -209,9 +276,17 @@ impl Editor {
     }
 
     fn start_cover_drag(&mut self, cx: &mut Context<Self>) {
-        let Some(c) = &self.core.doc.cover else { return };
+        let Some(c) = &self.core.doc.cover else {
+            return;
+        };
         self.menu = None;
-        self.cover_ui.drag = Some(CoverDrag { orig: (c.x, c.y), x: c.x, y: c.y, moved: false, grab: None });
+        self.cover_ui.drag = Some(CoverDrag {
+            orig: (c.x, c.y),
+            x: c.x,
+            y: c.y,
+            moved: false,
+            grab: None,
+        });
         cx.notify();
     }
 
@@ -220,14 +295,26 @@ impl Editor {
     }
 
     pub(super) fn cover_drag_to(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
-        let Some((iw, ih, cw, ch)) = self.cover_ui.geo.get() else { return };
-        let Some(d) = &mut self.cover_ui.drag else { return };
+        let Some((iw, ih, cw, ch)) = self.cover_ui.geo.get() else {
+            return;
+        };
+        let Some(d) = &mut self.cover_ui.drag else {
+            return;
+        };
         let Some((start, m0)) = d.grab else { return };
         let g = geometry(iw, ih, cw, ch, d.x, d.y);
         if g.horizontal {
-            d.x = ratio(clamp_margin(m0 + f32::from(pos.x - start.x), g.w, cw), g.w, cw);
+            d.x = ratio(
+                clamp_margin(m0 + f32::from(pos.x - start.x), g.w, cw),
+                g.w,
+                cw,
+            );
         } else {
-            d.y = ratio(clamp_margin(m0 + f32::from(pos.y - start.y), g.h, ch), g.h, ch);
+            d.y = ratio(
+                clamp_margin(m0 + f32::from(pos.y - start.y), g.h, ch),
+                g.h,
+                ch,
+            );
         }
         d.moved = true;
         cx.notify();
@@ -241,12 +328,21 @@ impl Editor {
     }
 
     fn finish_cover_drag(&mut self, keep: bool, cx: &mut Context<Self>) {
-        let Some(d) = self.cover_ui.drag.take() else { return };
+        let Some(d) = self.cover_ui.drag.take() else {
+            return;
+        };
         if keep
             && (d.x, d.y) != d.orig
             && let Some(c) = self.core.doc.cover.clone()
         {
-            self.set_cover(Some(Cover { x: d.x, y: d.y, ..c }), cx);
+            self.set_cover(
+                Some(Cover {
+                    x: d.x,
+                    y: d.y,
+                    ..c
+                }),
+                cx,
+            );
         }
         cx.notify();
     }
@@ -271,12 +367,38 @@ impl Editor {
                 .flex()
                 // A Markdown file has neither.
                 .when(doc.icon.is_none() && !self.markdown, |d| {
-                    d.child(meta_entry("add-doc-icon", "smile-plus", crate::settings::text("添加图标")).on_click(cx.listener(|e, _, window, cx| e.add_doc_icon(window, cx))))
+                    d.child(
+                        meta_entry(
+                            "add-doc-icon",
+                            "smile-plus",
+                            crate::settings::text("添加图标"),
+                        )
+                        .on_click(cx.listener(|e, _, window, cx| e.add_doc_icon(window, cx))),
+                    )
                 })
-                .when(doc.cover.is_none() && !self.markdown, |d| d.child(meta_entry("add-doc-cover", "image", crate::settings::text("添加封面")).relative()
-                    .child({ let bounds = self.cover_ui.edit_bounds.clone(); canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {}).absolute().inset_0() })
-                    .on_click(cx.listener(|e, _, _, cx| e.add_cover(cx)))))
-                .when(self.info.hidden, |d| d.child(meta_entry("show-doc-info", "doc-info", crate::settings::text("展示文档信息")).on_click(cx.listener(|e, _, _, cx| e.show_info(cx)))))
+                .when(doc.cover.is_none() && !self.markdown, |d| {
+                    d.child(
+                        meta_entry("add-doc-cover", "image", crate::settings::text("添加封面"))
+                            .relative()
+                            .child({
+                                let bounds = self.cover_ui.edit_bounds.clone();
+                                canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {})
+                                    .absolute()
+                                    .inset_0()
+                            })
+                            .on_click(cx.listener(|e, _, _, cx| e.add_cover(cx))),
+                    )
+                })
+                .when(self.info.hidden, |d| {
+                    d.child(
+                        meta_entry(
+                            "show-doc-info",
+                            "doc-info",
+                            crate::settings::text("展示文档信息"),
+                        )
+                        .on_click(cx.listener(|e, _, _, cx| e.show_info(cx))),
+                    )
+                })
                 .into_any_element(),
         )
     }
@@ -285,7 +407,13 @@ impl Editor {
     pub(super) fn doc_icon_el(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ic = self.core.doc.icon.clone()?;
         let record = self.cover_ui.icon_bounds.clone();
-        let open = matches!(self.menu, Some(Menu::Emoji { target: EmojiTarget::DocIcon, .. }));
+        let open = matches!(
+            self.menu,
+            Some(Menu::Emoji {
+                target: EmojiTarget::DocIcon,
+                ..
+            })
+        );
         let ro = self.read_only;
         Some(
             div()
@@ -303,7 +431,11 @@ impl Editor {
                 .text_size(px(theme::title().size))
                 .line_height(px(40.))
                 .child(ic)
-                .child(canvas(move |b, _, _| record.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
+                .child(
+                    canvas(move |b, _, _| record.set(Some(b)), |_, _, _, _| {})
+                        .absolute()
+                        .inset_0(),
+                )
                 .when(!ro, |d| {
                     d.cursor_default()
                         .when(open, |d| d.bg(Theme::fill_hover()))
@@ -333,7 +465,13 @@ impl Editor {
         self.cover_ui.geo.set(dims.map(|(iw, ih)| (iw, ih, cw, ch)));
         let image = path.zip(dims).map(|(p, (iw, ih))| {
             let g = geometry(iw, ih, cw, ch, rx, ry);
-            picture(&p, g.w.max(g.h)).absolute().left(px(g.ml)).top(px(g.mt)).w(px(g.w)).h(px(g.h)).object_fit(ObjectFit::Fill)
+            picture(&p, g.w.max(g.h))
+                .absolute()
+                .left(px(g.ml))
+                .top(px(g.mt))
+                .w(px(g.w))
+                .h(px(g.h))
+                .object_fit(ObjectFit::Fill)
         });
         let menu_open = matches!(self.menu, Some(Menu::CoverEdit | Menu::CoverPick { .. }));
         let record = self.cover_ui.edit_bounds.clone();
@@ -343,30 +481,50 @@ impl Editor {
             .right(px(self.layout.mr))
             .flex()
             .items_center()
-            .when(drag.is_none() && !menu_open, |d| d.opacity(0.).group_hover("doc-cover", |s| s.opacity(1.)))
+            .when(drag.is_none() && !menu_open, |d| {
+                d.opacity(0.).group_hover("doc-cover", |s| s.opacity(1.))
+            })
             .map(|d| match drag {
                 Some(_) => d
-                    .child(toolbar_button("cover-cancel", crate::settings::text("取消"), false).on_click(cx.listener(|e, _, _, cx| e.finish_cover_drag(false, cx))))
-                    .child(toolbar_button("cover-confirm", crate::settings::text("确认"), true).on_click(cx.listener(|e, _, _, cx| e.finish_cover_drag(true, cx)))),
+                    .child(
+                        toolbar_button("cover-cancel", crate::settings::text("取消"), false)
+                            .on_click(cx.listener(|e, _, _, cx| e.finish_cover_drag(false, cx))),
+                    )
+                    .child(
+                        toolbar_button("cover-confirm", crate::settings::text("确认"), true)
+                            .on_click(cx.listener(|e, _, _, cx| e.finish_cover_drag(true, cx))),
+                    ),
                 None => d.child(
                     toolbar_button("cover-edit", crate::settings::text("编辑封面"), false)
-                        .child(canvas(move |b, _, _| record.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
-                        .on_click(cx.listener(move |e, _, _, cx| e.open_cover_menu((!menu_open).then_some(Menu::CoverEdit), cx))),
+                        .child(
+                            canvas(move |b, _, _| record.set(Some(b)), |_, _, _, _| {})
+                                .absolute()
+                                .inset_0(),
+                        )
+                        .on_click(cx.listener(move |e, _, _, cx| {
+                            e.open_cover_menu((!menu_open).then_some(Menu::CoverEdit), cx)
+                        })),
                 ),
             });
         let tip = drag.filter(|d| !d.moved).map(|_| {
             // A dark tip: near-black glass, white 12pt, in either look (a literal colour, as over a photo).
-            div().absolute().inset_0().flex().items_center().justify_center().child(
-                div()
-                    .px(px(12.))
-                    .py(px(6.))
-                    .rounded(px(8.))
-                    .bg(theme::rgbaf(0x14, 0x15, 0x17, 0.72))
-                    .text_size(px(12.))
-                    .line_height(px(18.))
-                    .text_color(gpui::white())
-                    .child(crate::settings::text("拖拽以调整图片的位置")),
-            )
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .px(px(12.))
+                        .py(px(6.))
+                        .rounded(px(8.))
+                        .bg(theme::rgbaf(0x14, 0x15, 0x17, 0.72))
+                        .text_size(px(12.))
+                        .line_height(px(18.))
+                        .text_color(gpui::white())
+                        .child(crate::settings::text("拖拽以调整图片的位置")),
+                )
         });
         Some(
             div()
@@ -382,13 +540,21 @@ impl Editor {
                 .children(image)
                 .children(tip)
                 .when(self.read_only, |d| d.child(div().absolute().inset_0()))
-                .when(drag.is_some(), |d| d.cursor(if self.cover_grabbed() { CursorStyle::ClosedHand } else { CursorStyle::OpenHand }))
+                .when(drag.is_some(), |d| {
+                    d.cursor(if self.cover_grabbed() {
+                        CursorStyle::ClosedHand
+                    } else {
+                        CursorStyle::OpenHand
+                    })
+                })
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|e, ev: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
                         e.menu = None;
-                        if let (Some(d), Some((iw, ih, cw, ch))) = (&mut e.cover_ui.drag, e.cover_ui.geo.get()) {
+                        if let (Some(d), Some((iw, ih, cw, ch))) =
+                            (&mut e.cover_ui.drag, e.cover_ui.geo.get())
+                        {
                             let g = geometry(iw, ih, cw, ch, d.x, d.y);
                             d.grab = Some((ev.position, if g.horizontal { g.ml } else { g.mt }));
                         }
@@ -404,7 +570,11 @@ impl Editor {
 
     fn cover_popover_at(&self, el: impl IntoElement) -> Option<AnyElement> {
         let a = self.cover_ui.edit_bounds.get()?;
-        let (x, corner) = if self.core.doc.cover.is_none() { (a.left(), Anchor::TopLeft) } else { (a.right(), Anchor::TopRight) };
+        let (x, corner) = if self.core.doc.cover.is_none() {
+            (a.left(), Anchor::TopLeft)
+        } else {
+            (a.right(), Anchor::TopRight)
+        };
         Some(at(self.rel(point(x, a.bottom() + px(4.))), corner, el))
     }
 
@@ -419,19 +589,40 @@ impl Editor {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         };
         let el = Popover::new("cover-menu")
-            .menu().w(px(crate::design::menu_w::SM))
+            .menu()
+            .w(px(crate::design::menu_w::SM))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(item("cover-pick", "image", crate::settings::text("选择图片")).on_click(cx.listener(|e, _, _, cx| e.open_cover_menu(Some(Menu::CoverPick { upload: false }), cx))))
-            .when(loaded, |d| d.child(item("cover-move", "move", crate::settings::text("调整图片位置")).on_click(cx.listener(|e, _, _, cx| e.start_cover_drag(cx)))))
-            .child(item("cover-remove", "trash-2", crate::settings::text("移除封面")).on_click(cx.listener(|e, _, _, cx| {
-                e.menu = None;
-                e.set_cover(None, cx);
-            })));
+            .child(
+                item("cover-pick", "image", crate::settings::text("选择图片")).on_click(
+                    cx.listener(|e, _, _, cx| {
+                        e.open_cover_menu(Some(Menu::CoverPick { upload: false }), cx)
+                    }),
+                ),
+            )
+            .when(loaded, |d| {
+                d.child(
+                    item("cover-move", "move", crate::settings::text("调整图片位置"))
+                        .on_click(cx.listener(|e, _, _, cx| e.start_cover_drag(cx))),
+                )
+            })
+            .child(
+                item("cover-remove", "trash-2", crate::settings::text("移除封面")).on_click(
+                    cx.listener(|e, _, _, cx| {
+                        e.menu = None;
+                        e.set_cover(None, cx);
+                    }),
+                ),
+            );
         self.cover_popover_at(el)
     }
 
     /// 选择图片: 官方图库 / 本地上传, with 随机 and 移除 on the right.
-    pub(super) fn cover_panel(&self, upload: bool, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn cover_panel(
+        &self,
+        upload: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let a = self.cover_ui.edit_bounds.get()?;
         let h = (f32::from(window.viewport_size().height - a.bottom()) - 17.).clamp(120., 520.);
         // Tabs: the chosen one semibold in the accent over a 2pt accent bar.
@@ -447,11 +638,25 @@ impl Editor {
                 .when(on, |d| {
                     d.font_weight(FontWeight::SEMIBOLD)
                         .text_color(crate::design::color::foreground())
-                        .child(div().absolute().bottom(px(-0.5)).left_0().right_0().h(px(2.)).rounded(px(1.)).bg(crate::design::color::foreground()))
+                        .child(
+                            div()
+                                .absolute()
+                                .bottom(px(-0.5))
+                                .left_0()
+                                .right_0()
+                                .h(px(2.))
+                                .rounded(px(1.))
+                                .bg(crate::design::color::foreground()),
+                        )
                 })
-                .when(!on, |d| d.text_color(Theme::text_caption()).hover(|s| s.text_color(Theme::text())))
+                .when(!on, |d| {
+                    d.text_color(Theme::text_caption())
+                        .hover(|s| s.text_color(Theme::text()))
+                })
                 .child(label)
-                .on_click(cx.listener(move |e, _, _, cx| e.open_cover_menu(Some(Menu::CoverPick { upload: to_upload }), cx)))
+                .on_click(cx.listener(move |e, _, _, cx| {
+                    e.open_cover_menu(Some(Menu::CoverPick { upload: to_upload }), cx)
+                }))
         };
         let action = |id: &'static str| Button::ghost(id).text_color(color::muted_foreground());
         let header = div()
@@ -464,7 +669,23 @@ impl Editor {
             .border_color(Theme::line_divider())
             .text_size(px(13.))
             .text_color(Theme::text())
-            .child(div().h_full().flex().child(tab("cover-tab-gallery", crate::settings::text("官方图库"), !upload, false)).child(tab("cover-tab-upload", crate::settings::text("本地上传"), upload, true)))
+            .child(
+                div()
+                    .h_full()
+                    .flex()
+                    .child(tab(
+                        "cover-tab-gallery",
+                        crate::settings::text("官方图库"),
+                        !upload,
+                        false,
+                    ))
+                    .child(tab(
+                        "cover-tab-upload",
+                        crate::settings::text("本地上传"),
+                        upload,
+                        true,
+                    )),
+            )
             .child(
                 div()
                     .h_full()
@@ -480,10 +701,14 @@ impl Editor {
                         )
                         .child(Separator::new().vertical().mx(px(10.)).h(px(16.)))
                     })
-                    .child(action("cover-panel-remove").label(crate::settings::text("移除")).on_click(cx.listener(|e, _, _, cx| {
-                        e.menu = None;
-                        e.set_cover(None, cx);
-                    }))),
+                    .child(
+                        action("cover-panel-remove")
+                            .label(crate::settings::text("移除"))
+                            .on_click(cx.listener(|e, _, _, cx| {
+                                e.menu = None;
+                                e.set_cover(None, cx);
+                            })),
+                    ),
             );
         let body = if upload {
             div()
@@ -509,7 +734,9 @@ impl Editor {
                         .text_size(px(12.))
                         .line_height(px(20.))
                         .text_color(Theme::text_caption())
-                        .child(crate::settings::text("推荐使用尺寸为 2,000 × 400 的图片，显示效果最佳")),
+                        .child(crate::settings::text(
+                            "推荐使用尺寸为 2,000 × 400 的图片，显示效果最佳",
+                        )),
                 )
                 .into_any_element()
         } else {
@@ -527,7 +754,12 @@ impl Editor {
                             .mx(px(6.))
                             .mb(px(10.))
                             .cursor_default()
-                            .child(img(SharedString::from(format!("covers/thumb/{name}.jpg"))).size_full().rounded(px(6.)).object_fit(ObjectFit::Cover))
+                            .child(
+                                img(SharedString::from(format!("covers/thumb/{name}.jpg")))
+                                    .size_full()
+                                    .rounded(px(6.))
+                                    .object_fit(ObjectFit::Cover),
+                            )
                             .child(
                                 // A hairline over the thumbnail; darker under the pointer.
                                 div()
@@ -544,7 +776,18 @@ impl Editor {
                     );
                 }
                 list = list
-                    .child(div().mt(px(2.)).mb(px(8.)).pl(px(16.)).h(px(22.)).text_size(px(12.)).line_height(px(22.)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::text_caption()).child(crate::settings::text(title)))
+                    .child(
+                        div()
+                            .mt(px(2.))
+                            .mb(px(8.))
+                            .pl(px(16.))
+                            .h(px(22.))
+                            .text_size(px(12.))
+                            .line_height(px(22.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(Theme::text_caption())
+                            .child(crate::settings::text(title)),
+                    )
                     .child(thumbs);
             }
             div()
@@ -555,7 +798,11 @@ impl Editor {
                 .overflow_y_scroll()
                 .track_scroll(&self.cover_ui.gallery_scroll)
                 .child(list)
-                .child(crate::design::scroll::bar("cover-gallery", &self.cover_ui.gallery_scroll, 0.))
+                .child(crate::design::scroll::bar(
+                    "cover-gallery",
+                    &self.cover_ui.gallery_scroll,
+                    0.,
+                ))
                 .into_any_element()
         };
         // The second-level panel.
@@ -588,7 +835,10 @@ mod tests {
         let g = geometry(2000., 400., 1000., 216., 1., 0.);
         assert_eq!(g.ml, 0.);
         assert_eq!(ratio(0., 1080., 1000.), 0.037037);
-        assert_eq!(geometry(2000., 400., 1000., 216., 0.037037, 0.).ml.round(), 0.);
+        assert_eq!(
+            geometry(2000., 400., 1000., 216., 0.037037, 0.).ml.round(),
+            0.
+        );
         // Taller: scaled to the width, moves vertically.
         let g = geometry(800., 800., 1000., 216., 0., -1.);
         assert!(!g.horizontal);
@@ -599,7 +849,10 @@ mod tests {
     fn gallery_files_exist() {
         for (_, prefix, n) in SERIES {
             for i in 1..=n {
-                assert!(preset_bytes(&format!("{prefix}-{i}")).is_some(), "{prefix}-{i}");
+                assert!(
+                    preset_bytes(&format!("{prefix}-{i}")).is_some(),
+                    "{prefix}-{i}"
+                );
             }
         }
     }

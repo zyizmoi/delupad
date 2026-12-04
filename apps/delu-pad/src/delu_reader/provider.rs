@@ -127,7 +127,11 @@ pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
             };
             let mut auth = ProviderAuth::api_key(PROXY_KEY);
             // OpenCode Go's base is the account root; its client adds `/openai/v1` itself.
-            auth.base_url = Some(if route == "opencode-go" { format!("{PROXY_ORIGIN}/{route}") } else { format!("{PROXY_ORIGIN}/{route}/v1") });
+            auth.base_url = Some(if route == "opencode-go" {
+                format!("{PROXY_ORIGIN}/{route}")
+            } else {
+                format!("{PROXY_ORIGIN}/{route}/v1")
+            });
             return Ok(Some(Target { kind, auth }));
         }
         p => p
@@ -220,18 +224,33 @@ fn new_client(t: &Target, model: &str, bearer: Option<&Bearer>) -> Result<Shared
         }
         // The dev proxy entries may reach providers the web build does not offer (OpenCode Go).
         #[cfg(feature = "dev-proxy")]
-        if t.auth.api_key.as_ref().is_some_and(|k| k.expose() == PROXY_KEY) {
-            return delu_llm::client_for_dev_proxy(&config, Arc::new(store), &crate::buildinfo::user_agent()).map(SharedLlm::from).map_err(|e| e.to_string());
+        if t.auth
+            .api_key
+            .as_ref()
+            .is_some_and(|k| k.expose() == PROXY_KEY)
+        {
+            return delu_llm::client_for_dev_proxy(
+                &config,
+                Arc::new(store),
+                &crate::buildinfo::user_agent(),
+            )
+            .map(SharedLlm::from)
+            .map_err(|e| e.to_string());
         }
-        delu_llm::client_for(&config, Arc::new(store), &crate::buildinfo::user_agent()).map_err(|e| e.to_string())?
+        delu_llm::client_for(&config, Arc::new(store), &crate::buildinfo::user_agent())
+            .map_err(|e| e.to_string())?
     };
     Ok(SharedLlm::from(client))
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn new_chatgpt(config: &ProviderConfig, bearer: Option<&Bearer>) -> Result<delu_llm::BoxedClient, String> {
+fn new_chatgpt(
+    config: &ProviderConfig,
+    bearer: Option<&Bearer>,
+) -> Result<delu_llm::BoxedClient, String> {
     let source = bearer.ok_or_else(|| "Sign in with ChatGPT in Settings".to_owned())?;
-    delu_llm::client_with_bearer(config, Arc::clone(source), &crate::buildinfo::user_agent()).map_err(|e| e.to_string())
+    delu_llm::client_with_bearer(config, Arc::clone(source), &crate::buildinfo::user_agent())
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(target_family = "wasm")]
@@ -255,13 +274,26 @@ mod tests {
     #[cfg(feature = "dev-proxy")]
     #[test]
     fn a_dev_proxy_entry_calls_the_proxy_with_a_placeholder_and_no_real_key() {
-        let t = target(&choice(Provider::ProxyAnthropic, None)).unwrap().unwrap();
+        let t = target(&choice(Provider::ProxyAnthropic, None))
+            .unwrap()
+            .unwrap();
         assert_eq!(t.kind, ProviderKind::Anthropic);
-        assert_eq!(t.auth.base_url.as_deref(), Some("http://127.0.0.1:8830/anthropic/v1"));
-        assert_eq!(t.auth.api_key.as_ref().map(SecretValue::expose), Some("dev-proxy"));
-        let g = target(&choice(Provider::ProxyVercelGateway, None)).unwrap().unwrap();
+        assert_eq!(
+            t.auth.base_url.as_deref(),
+            Some("http://127.0.0.1:8830/anthropic/v1")
+        );
+        assert_eq!(
+            t.auth.api_key.as_ref().map(SecretValue::expose),
+            Some("dev-proxy")
+        );
+        let g = target(&choice(Provider::ProxyVercelGateway, None))
+            .unwrap()
+            .unwrap();
         assert_eq!(g.kind, ProviderKind::VercelAiGateway);
-        assert_eq!(g.auth.base_url.as_deref(), Some("http://127.0.0.1:8830/vercel-ai-gateway/v1"));
+        assert_eq!(
+            g.auth.base_url.as_deref(),
+            Some("http://127.0.0.1:8830/vercel-ai-gateway/v1")
+        );
         assert!(!build(&choice(Provider::ProxyOpenAi, None), None).mock);
     }
 
@@ -327,7 +359,10 @@ mod tests {
     #[test]
     fn chatgpt_needs_a_sign_in_and_then_runs_on_the_bearer() {
         assert!(target(&choice(Provider::ChatGpt, None)).is_err());
-        let signed_in = Choice { chatgpt: true, ..choice(Provider::ChatGpt, None) };
+        let signed_in = Choice {
+            chatgpt: true,
+            ..choice(Provider::ChatGpt, None)
+        };
         let t = target(&signed_in).unwrap().unwrap();
         assert_eq!(t.kind, ProviderKind::OpenAiChatGpt);
         assert!(t.auth.api_key.is_none());

@@ -49,15 +49,32 @@ fn seed_doc(seed: u64) -> Document {
         0 => parse(SEED_DOC).unwrap(),
         1 => parse(include_str!("../../tests/fixtures/all-blocks.xml")).unwrap(),
         _ => {
-            macro_rules! vault { ($f:literal) => { include_str!(concat!("../../tests/fixtures/compat/obsidian/vault/", $f)) } }
-            let md = [vault!("Callouts.md"), vault!("Code and math.md"), vault!("HTML and links.md"), vault!("Tables.md"), vault!("Tasks.md"), vault!("Welcome.md")].join("\n");
+            macro_rules! vault {
+                ($f:literal) => {
+                    include_str!(concat!("../../tests/fixtures/compat/obsidian/vault/", $f))
+                };
+            }
+            let md = [
+                vault!("Callouts.md"),
+                vault!("Code and math.md"),
+                vault!("HTML and links.md"),
+                vault!("Tables.md"),
+                vault!("Tasks.md"),
+                vault!("Welcome.md"),
+            ]
+            .join("\n");
             crate::markdown::parse_file(&md, "随机", None)
         }
     }
 }
 
-const TEXTS: &[&str] = &["a", "中文", "😀", " ", "ab cd", "é", "👍🏽", "x", "汉a字1", "かな"];
-const MARKERS: &[&str] = &["# ", "＃＃ ", "- ", "—— ", "1. ", "2． ", "> ", "＞ ", "| ", "[] ", "``` ", "```rust", "···py", "*** "];
+const TEXTS: &[&str] = &[
+    "a", "中文", "😀", " ", "ab cd", "é", "👍🏽", "x", "汉a字1", "かな",
+];
+const MARKERS: &[&str] = &[
+    "# ", "＃＃ ", "- ", "—— ", "1. ", "2． ", "> ", "＞ ", "| ", "[] ", "``` ", "```rust",
+    "···py", "*** ",
+];
 const PASTES: &[&str] = &["一\n二", "a\n\nb\nc", "\n", "😀\n中", "line"];
 
 pub(crate) struct Rng(pub(crate) u64);
@@ -110,15 +127,34 @@ fn random_selection(c: &mut Core, rng: &mut Rng) {
 
 fn random_kind(rng: &mut Rng) -> BlockKind {
     match rng.below(9) {
-        7 => BlockKind::Callout { emoji: "💡".into(), bg: Some(ColorName("light-orange".into())), border: Some(ColorName("orange".into())), text_color: None, md: None },
-        8 => BlockKind::Code { lang: "mermaid".into(), caption: None, wrap: true, show_code: false },
+        7 => BlockKind::Callout {
+            emoji: "💡".into(),
+            bg: Some(ColorName("light-orange".into())),
+            border: Some(ColorName("orange".into())),
+            text_color: None,
+            md: None,
+        },
+        8 => BlockKind::Code {
+            lang: "mermaid".into(),
+            caption: None,
+            wrap: true,
+            show_code: false,
+        },
         0 => BlockKind::Text,
-        1 => BlockKind::Heading { level: 1 + rng.below(9) as u8, seq_auto: false },
+        1 => BlockKind::Heading {
+            level: 1 + rng.below(9) as u8,
+            seq_auto: false,
+        },
         2 => BlockKind::Bullet,
         3 => BlockKind::Ordered { seq: None },
         4 => BlockKind::Todo { done: false },
         5 => BlockKind::Quote,
-        _ => BlockKind::Code { lang: "plaintext".into(), caption: None, wrap: false, show_code: false },
+        _ => BlockKind::Code {
+            lang: "plaintext".into(),
+            caption: None,
+            wrap: false,
+            show_code: false,
+        },
     }
 }
 
@@ -154,7 +190,9 @@ fn step(c: &mut Core, rng: &mut Rng, vim: &mut super::vim::VimState, base: &mut 
             let s = *rng.pick(TEXTS);
             c.insert_text(s);
             // 中英文之间自动加空格, as typing does with it on.
-            if rng.chance(30) && c.space_typed(s.len()) { return format!("insert_text({s:?})+space_typed"); }
+            if rng.chance(30) && c.space_typed(s.len()) {
+                return format!("insert_text({s:?})+space_typed");
+            }
             format!("insert_text({s:?})")
         }
         3 => {
@@ -241,7 +279,10 @@ fn step(c: &mut Core, rng: &mut Rng, vim: &mut super::vim::VimState, base: &mut 
         }
         18 => {
             let id = any(rng);
-            if let Some(b) = c.block(id).filter(|b| matches!(b.kind, BlockKind::Code { .. })) {
+            if let Some(b) = c
+                .block(id)
+                .filter(|b| matches!(b.kind, BlockKind::Code { .. }))
+            {
                 let f = !b.folded;
                 c.set_code_folded(id, f);
                 return format!("set_code_folded({id:?}, {f})");
@@ -294,7 +335,11 @@ fn step(c: &mut Core, rng: &mut Rng, vim: &mut super::vim::VimState, base: &mut 
             let d = *rng.pick(&["$$", "$$$$"]);
             c.insert_text(d);
             let h = c.sel.head;
-            if c.sel.is_collapsed() && h.offset >= d.len() / 2 && c.text_of(h.block).is_some_and(|t| t.text[..h.offset].ends_with(d)) {
+            if c.sel.is_collapsed()
+                && h.offset >= d.len() / 2
+                && c.text_of(h.block)
+                    .is_some_and(|t| t.text[..h.offset].ends_with(d))
+            {
                 c.sel = Selection::caret(Pos::new(h.block, h.offset - d.len() / 2));
             }
             for ch in ["x", "^", "2"] {
@@ -308,7 +353,13 @@ fn step(c: &mut Core, rng: &mut Rng, vim: &mut super::vim::VimState, base: &mut 
         27 if c.cell_sel.is_none() => vim_step(c, rng, vim),
         28 => {
             // 全部替换 (`find::replace_all`): a letter or a short pattern, in either mode.
-            let (q, with, regex) = *rng.pick(&[("a", "xy", false), ("e", "", false), ("[a-c]+", "$0$0", true), ("(\\w)(\\w)", "$2$1", true), ("\\n", " ", true)]);
+            let (q, with, regex) = *rng.pick(&[
+                ("a", "xy", false),
+                ("e", "", false),
+                ("[a-c]+", "$0$0", true),
+                ("(\\w)(\\w)", "$2$1", true),
+                ("\\n", " ", true),
+            ]);
             let n = crate::find::replace_all(c, q, with, regex).unwrap_or(0);
             format!("replace_all({q:?}, {with:?}, {regex}) = {n}")
         }
@@ -320,35 +371,72 @@ fn step(c: &mut Core, rng: &mut Rng, vim: &mut super::vim::VimState, base: &mut 
     }
 }
 
-const MARKDOWN: &[&str] = &["# 标题\n\n- 一\n  - 二\n1. 三\n\n> [!tip] 提示\n> 内容", "| a | b |\n| :- | -: |\n| 1 | 2 |", "```rust\nfn x() {}\n```", "- [ ] 待办\n- [x] 完成",
-    "$$\nx^2\n$$", "**粗** *斜* ~~删~~ `码` [链](https://a.b) $y$", "---", "![图](https://x/y.png)", "a[^1]\n\n[^1]: 注", "<b>html</b>", "> 引\n>\n> 二段"];
+const MARKDOWN: &[&str] = &[
+    "# 标题\n\n- 一\n  - 二\n1. 三\n\n> [!tip] 提示\n> 内容",
+    "| a | b |\n| :- | -: |\n| 1 | 2 |",
+    "```rust\nfn x() {}\n```",
+    "- [ ] 待办\n- [x] 完成",
+    "$$\nx^2\n$$",
+    "**粗** *斜* ~~删~~ `码` [链](https://a.b) $y$",
+    "---",
+    "![图](https://x/y.png)",
+    "a[^1]\n\n[^1]: 注",
+    "<b>html</b>",
+    "> 引\n>\n> 二段",
+];
 
 fn random_color(rng: &mut Rng) -> Option<ColorName> {
-    rng.pick(&[None, Some("red"), Some("light-blue"), Some("medium-gray"), Some("deep-red")]).map(|s| ColorName(s.into()))
+    rng.pick(&[
+        None,
+        Some("red"),
+        Some("light-blue"),
+        Some("medium-gray"),
+        Some("deep-red"),
+    ])
+    .map(|s| ColorName(s.into()))
 }
 
 /// A toolbar's mark change (colors, links, underline, strike), named.
 fn random_marks(rng: &mut Rng) -> (&'static str, fn(&mut Marks)) {
     *rng.pick(&[
-        ("link", (|m: &mut Marks| m.link = Some("https://e.com/?a=1&b=<x>".into())) as fn(&mut Marks)),
+        (
+            "link",
+            (|m: &mut Marks| m.link = Some("https://e.com/?a=1&b=<x>".into())) as fn(&mut Marks),
+        ),
         ("unlink", |m: &mut Marks| m.link = None),
-        ("text_color", |m: &mut Marks| m.text_color = Some(ColorName("red".into()))),
-        ("bg_color", |m: &mut Marks| m.bg_color = Some(ColorName("light-yellow".into()))),
-        ("no colors", |m: &mut Marks| (m.text_color, m.bg_color) = (None, None)),
+        ("text_color", |m: &mut Marks| {
+            m.text_color = Some(ColorName("red".into()))
+        }),
+        ("bg_color", |m: &mut Marks| {
+            m.bg_color = Some(ColorName("light-yellow".into()))
+        }),
+        ("no colors", |m: &mut Marks| {
+            (m.text_color, m.bg_color) = (None, None)
+        }),
         ("underline", |m: &mut Marks| m.underline = true),
         ("strike", |m: &mut Marks| m.strike = true),
-        ("plain", |m: &mut Marks| (m.bold, m.italic, m.underline, m.strike, m.code) = (false, false, false, false, false)),
+        ("plain", |m: &mut Marks| {
+            (m.bold, m.italic, m.underline, m.strike, m.code) = (false, false, false, false, false)
+        }),
     ])
 }
 
 /// Blocks as our own clipboard carries them (DocxXML in the item's metadata, read back with new ids).
 fn reparse(blocks: Vec<Block>) -> Vec<Block> {
-    parse(&serialize(&Document { blocks, ..Default::default() })).map(|d| d.blocks).unwrap_or_default()
+    parse(&serialize(&Document {
+        blocks,
+        ..Default::default()
+    }))
+    .map(|d| d.blocks)
+    .unwrap_or_default()
 }
 
 /// Visible blocks (not under a fold) that `f` picks.
 fn visible(c: &Core, f: impl Fn(&Block) -> bool) -> Vec<BlockId> {
-    c.block_order(true).into_iter().filter(|id| c.block(*id).is_some_and(&f)).collect()
+    c.block_order(true)
+        .into_iter()
+        .filter(|id| c.block(*id).is_some_and(&f))
+        .collect()
 }
 
 /// Inline objects `f` picks, where the caret can reach them.
@@ -356,7 +444,11 @@ fn objects(c: &Core, f: impl Fn(&InlineKind) -> bool) -> Vec<Pos> {
     let mut out = vec![];
     for u in c.units().into_iter().filter(|u| u.text) {
         let Some(t) = c.text_of(u.id) else { continue };
-        out.extend(t.spans().filter(|(_, m)| m.inline.as_ref().is_some_and(|i| f(&i.kind))).map(|(r, _)| Pos::new(u.id, r.start)));
+        out.extend(
+            t.spans()
+                .filter(|(_, m)| m.inline.as_ref().is_some_and(|i| f(&i.kind)))
+                .map(|(r, _)| Pos::new(u.id, r.start)),
+        );
     }
     out
 }
@@ -375,10 +467,16 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
         1 => {
             // An input method replacing its marked text in the caret's block.
             let id = c.sel.head.block;
-            let Some(t) = c.text_of(id).map(|t| t.text.clone()) else { return "replace_in_block(atomic)".into() };
+            let Some(t) = c.text_of(id).map(|t| t.text.clone()) else {
+                return "replace_in_block(atomic)".into();
+            };
             let (mut a, mut b) = (rng.below(t.len() + 1), rng.below(t.len() + 1));
-            while !t.is_char_boundary(a) { a -= 1 }
-            while !t.is_char_boundary(b) { b -= 1 }
+            while !t.is_char_boundary(a) {
+                a -= 1
+            }
+            while !t.is_char_boundary(b) {
+                b -= 1
+            }
             let (a, b) = (a.min(b), a.max(b));
             let s = *rng.pick(TEXTS);
             c.replace_in_block(id, a..b, s);
@@ -386,76 +484,197 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
         }
         2 => {
             let ps = objects(c, |k| matches!(k, InlineKind::Button(_)));
-            let Some(&p) = ps.get(rng.below(ps.len().max(1))) else { return "set_button(none)".into() };
-            let b = InlineButton { text: rng.pick(&["去", "", "a & <b>"]).to_string(), action: ButtonAction::OpenLink, src: "https://x.cn/?q=1&r=2".into(), color: "light-blue".into() };
+            let Some(&p) = ps.get(rng.below(ps.len().max(1))) else {
+                return "set_button(none)".into();
+            };
+            let b = InlineButton {
+                text: rng.pick(&["去", "", "a & <b>"]).to_string(),
+                action: ButtonAction::OpenLink,
+                src: "https://x.cn/?q=1&r=2".into(),
+                color: "light-blue".into(),
+            };
             c.set_button(p, &b);
             format!("set_button({p:?})")
         }
         3 => {
             let ps = objects(c, |k| matches!(k, InlineKind::Reminder(_)));
-            let Some(&p) = ps.get(rng.below(ps.len().max(1))) else { return "set_reminder(none)".into() };
-            c.set_reminder(p, &InlineReminder { expire: 1_800_000_000_000, notify: 1_799_999_000_000, should_notify: rng.chance(50), whole_day: rng.chance(50) });
+            let Some(&p) = ps.get(rng.below(ps.len().max(1))) else {
+                return "set_reminder(none)".into();
+            };
+            c.set_reminder(
+                p,
+                &InlineReminder {
+                    expire: 1_800_000_000_000,
+                    notify: 1_799_999_000_000,
+                    should_notify: rng.chance(50),
+                    whole_day: rng.chance(50),
+                },
+            );
             format!("set_reminder({p:?})")
         }
         4 => {
             let fs = visible(c, |b| matches!(b.kind, BlockKind::File(_)));
-            let Some(&id) = fs.get(rng.below(fs.len().max(1))) else { return "file view(none)".into() };
+            let Some(&id) = fs.get(rng.below(fs.len().max(1))) else {
+                return "file view(none)".into();
+            };
             match rng.below(3) {
-                0 => { c.set_file_view(id, FileView::Card); format!("set_file_view({id:?}, Card)") }
-                1 => { c.set_file_view(id, FileView::Preview); format!("set_file_view({id:?}, Preview)") }
-                _ => { c.file_to_inline(id); format!("file_to_inline({id:?})") }
+                0 => {
+                    c.set_file_view(id, FileView::Card);
+                    format!("set_file_view({id:?}, Card)")
+                }
+                1 => {
+                    c.set_file_view(id, FileView::Preview);
+                    format!("set_file_view({id:?}, Preview)")
+                }
+                _ => {
+                    c.file_to_inline(id);
+                    format!("file_to_inline({id:?})")
+                }
             }
         }
         5 => {
             let ps = objects(c, |k| matches!(k, InlineKind::File(_)));
-            let Some(&p) = ps.get(rng.below(ps.len().max(1))) else { return "inline_to_file(none)".into() };
+            let Some(&p) = ps.get(rng.below(ps.len().max(1))) else {
+                return "inline_to_file(none)".into();
+            };
             let v = *rng.pick(&[FileView::Card, FileView::Preview]);
-            format!("inline_to_file({p:?}, {v:?}) = {:?}", c.inline_to_file(p, v))
+            format!(
+                "inline_to_file({p:?}, {v:?}) = {:?}",
+                c.inline_to_file(p, v)
+            )
         }
         6 => {
             let ts = visible(c, |b| matches!(b.kind, BlockKind::DataTable(_)));
-            let Some(&id) = ts.get(rng.below(ts.len().max(1))) else { return "set_table_ref(none)".into() };
-            let Some(BlockKind::DataTable(mut t)) = c.block(id).map(|b| b.kind.clone()) else { unreachable!() };
+            let Some(&id) = ts.get(rng.below(ts.len().max(1))) else {
+                return "set_table_ref(none)".into();
+            };
+            let Some(BlockKind::DataTable(mut t)) = c.block(id).map(|b| b.kind.clone()) else {
+                unreachable!()
+            };
             match rng.below(3) {
                 0 => t.height = (100 + rng.below(800)) as f32,
                 1 => t.width = rng.chance(50).then(|| (300 + rng.below(900)) as f32),
-                _ => (t.table, t.view) = (Some("表 & <1>".into()), rng.chance(50).then(|| "看板".into())),
+                _ => {
+                    (t.table, t.view) = (
+                        Some("表 & <1>".into()),
+                        rng.chance(50).then(|| "看板".into()),
+                    )
+                }
             }
             format!("set_table_ref({id:?}) = {}", c.set_table_ref(id, t))
         }
         7 => {
             // The slash menu: a block after the caret's (or in place of an empty paragraph).
             let head = c.sel.head.block;
-            let empty = c.block(head).is_some_and(|b| matches!(b.kind, BlockKind::Text) && b.text.is_empty() && b.children.is_empty());
+            let empty = c.block(head).is_some_and(|b| {
+                matches!(b.kind, BlockKind::Text) && b.text.is_empty() && b.children.is_empty()
+            });
             let (name, b) = match rng.below(9) {
-                0 => ("divider", Block::new(BlockKind::Divider, RichText::default())),
-                1 => ("countdown", Block::new(BlockKind::Countdown(Default::default()), RichText::default())),
-                2 => ("board", Block::new(BlockKind::Board(std::sync::Arc::default()), RichText::default())),
-                3 => ("datatable", Block::new(BlockKind::DataTable(crate::table::TableRef::new(".assets/n.sqlite")), RichText::default())),
+                0 => (
+                    "divider",
+                    Block::new(BlockKind::Divider, RichText::default()),
+                ),
+                1 => (
+                    "countdown",
+                    Block::new(
+                        BlockKind::Countdown(Default::default()),
+                        RichText::default(),
+                    ),
+                ),
+                2 => (
+                    "board",
+                    Block::new(
+                        BlockKind::Board(std::sync::Arc::default()),
+                        RichText::default(),
+                    ),
+                ),
+                3 => (
+                    "datatable",
+                    Block::new(
+                        BlockKind::DataTable(crate::table::TableRef::new(".assets/n.sqlite")),
+                        RichText::default(),
+                    ),
+                ),
                 4 => {
                     let (nr, nc) = (1 + rng.below(3), 1 + rng.below(3));
-                    let t = Table { col_widths: vec![100.; nc], header_rows: 0, header_col: false, caption: None, rows: (0..nr).map(|_| (0..nc).map(|_| TableCell::empty()).collect()).collect() };
-                    ("table", Block::new(BlockKind::Table(t), RichText::default()))
+                    let t = Table {
+                        col_widths: vec![100.; nc],
+                        header_rows: 0,
+                        header_col: false,
+                        caption: None,
+                        rows: (0..nr)
+                            .map(|_| (0..nc).map(|_| TableCell::empty()).collect())
+                            .collect(),
+                    };
+                    (
+                        "table",
+                        Block::new(BlockKind::Table(t), RichText::default()),
+                    )
                 }
                 5 => {
                     let n = 2 + rng.below(3);
-                    let cols = (0..n).map(|_| Block::new(BlockKind::Column { ratio: 1. / n as f32 }, RichText::default()).with_children(vec![Block::text("")])).collect();
-                    ("grid", Block::new(BlockKind::Grid, RichText::default()).with_children(cols))
+                    let cols = (0..n)
+                        .map(|_| {
+                            Block::new(
+                                BlockKind::Column {
+                                    ratio: 1. / n as f32,
+                                },
+                                RichText::default(),
+                            )
+                            .with_children(vec![Block::text("")])
+                        })
+                        .collect();
+                    (
+                        "grid",
+                        Block::new(BlockKind::Grid, RichText::default()).with_children(cols),
+                    )
                 }
-                6 => ("callout", Block::new(BlockKind::Callout { emoji: "💡".into(), bg: None, border: None, text_color: None, md: None }, RichText::default()).with_children(vec![Block::text("")])),
-                7 => ("quote", Block::new(BlockKind::Quote, RichText::default()).with_children(vec![Block::text("")])),
-                _ => ("sub-page-list", Block::new(BlockKind::SubPageList, RichText::default())),
+                6 => (
+                    "callout",
+                    Block::new(
+                        BlockKind::Callout {
+                            emoji: "💡".into(),
+                            bg: None,
+                            border: None,
+                            text_color: None,
+                            md: None,
+                        },
+                        RichText::default(),
+                    )
+                    .with_children(vec![Block::text("")]),
+                ),
+                7 => (
+                    "quote",
+                    Block::new(BlockKind::Quote, RichText::default())
+                        .with_children(vec![Block::text("")]),
+                ),
+                _ => (
+                    "sub-page-list",
+                    Block::new(BlockKind::SubPageList, RichText::default()),
+                ),
             };
-            if head == TITLE || c.is_code(head) { return format!("slash {name}: not here") }
+            if head == TITLE || c.is_code(head) {
+                return format!("slash {name}: not here");
+            }
             let turn = name == "callout" || name == "quote";
             if turn && empty {
                 c.turn_into(&[head], b.kind);
                 return format!("slash {name}: turn_into");
             }
             // the caret: in the first cell, column or child, else on the paragraph after
-            let first = match &b.kind { BlockKind::Table(t) => Some(t.rows[0][0].blocks[0].id), _ => b.children.first().map(|ch| ch.children.first().map_or(ch.id, |g| g.id)) };
+            let first = match &b.kind {
+                BlockKind::Table(t) => Some(t.rows[0][0].blocks[0].id),
+                _ => b
+                    .children
+                    .first()
+                    .map(|ch| ch.children.first().map_or(ch.id, |g| g.id)),
+            };
             let nid = c.insert_block(b);
-            let after = if turn { nid } else { c.ensure_paragraph_after(nid) };
+            let after = if turn {
+                nid
+            } else {
+                c.ensure_paragraph_after(nid)
+            };
             c.sel = Selection::caret(Pos::new(first.unwrap_or(after), 0));
             format!("slash {name}: insert_block -> {nid:?}")
         }
@@ -466,21 +685,32 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
             let last = blocks.last().unwrap().id;
             (c.block_sel, c.cell_sel) = (None, None);
             if rng.chance(50) {
-                let (t, place) = (any(rng), *rng.pick(&[DropPlace::Before, DropPlace::After, DropPlace::FirstChild]));
-                if t == TITLE { return "insert_blocks_at(title)".into() }
+                let (t, place) = (
+                    any(rng),
+                    *rng.pick(&[DropPlace::Before, DropPlace::After, DropPlace::FirstChild]),
+                );
+                if t == TITLE {
+                    return "insert_blocks_at(title)".into();
+                }
                 c.insert_blocks_at(blocks, t, place);
                 c.sel = Selection::caret(Pos::new(last, 0));
                 return format!("insert_blocks_at({t:?}, {place:?})");
             }
             let first = c.doc.blocks.first().map(|b| b.id).unwrap();
-            if c.sel.head.block == TITLE { c.insert_blocks_at(blocks, first, DropPlace::Before) } else { c.insert_blocks(blocks); }
+            if c.sel.head.block == TITLE {
+                c.insert_blocks_at(blocks, first, DropPlace::Before)
+            } else {
+                c.insert_blocks(blocks);
+            }
             let p = c.ensure_paragraph_after(last);
             c.sel = Selection::caret(Pos::new(p, 0));
             "insert_blocks".into()
         }
         9 => {
             let os = visible(c, |b| matches!(b.kind, BlockKind::Ordered { .. }));
-            let Some(&id) = os.get(rng.below(os.len().max(1))) else { return "set_ordered_number(none)".into() };
+            let Some(&id) = os.get(rng.below(os.len().max(1))) else {
+                return "set_ordered_number(none)".into();
+            };
             let (v, cont) = (rng.below(12) as u32, rng.chance(30));
             c.set_ordered_number(id, v, cont);
             format!("set_ordered_number({id:?}, {v}, {cont})")
@@ -493,8 +723,13 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
             name
         }
         11 => {
-            let cs = visible(c, |b| b.kind.is_container() && !matches!(b.kind, BlockKind::Grid | BlockKind::Column { .. }));
-            let Some(&id) = cs.get(rng.below(cs.len().max(1))) else { return "unwrap_container(none)".into() };
+            let cs = visible(c, |b| {
+                b.kind.is_container()
+                    && !matches!(b.kind, BlockKind::Grid | BlockKind::Column { .. })
+            });
+            let Some(&id) = cs.get(rng.below(cs.len().max(1))) else {
+                return "unwrap_container(none)".into();
+            };
             let kids: Vec<BlockId> = c.block(id).unwrap().children.iter().map(|b| b.id).collect();
             c.unwrap_container(&kids);
             format!("unwrap_container({id:?})")
@@ -513,7 +748,9 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
         }
         14 => {
             let ts = visible(c, |b| matches!(b.kind, BlockKind::Todo { .. }));
-            let Some(&id) = ts.get(rng.below(ts.len().max(1))) else { return "toggle_todo(none)".into() };
+            let Some(&id) = ts.get(rng.below(ts.len().max(1))) else {
+                return "toggle_todo(none)".into();
+            };
             c.toggle_todo(id);
             format!("toggle_todo({id:?})")
         }
@@ -526,7 +763,9 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
         }
         16 => {
             let id = any(rng);
-            if id == TITLE { return "delete_block(title)".into() }
+            if id == TITLE {
+                return "delete_block(title)".into();
+            }
             c.delete_block(id);
             format!("delete_block({id:?})")
         }
@@ -534,24 +773,48 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
             // ⌘⇧↑ / ⌘⇧↓ (the view's move_block_by): the selected blocks swap with the sibling before / after them.
             let down = rng.chance(50);
             let ids = c.selected_blocks();
-            let (Some(&first), Some(&last)) = (ids.first(), ids.last()) else { return "move_block_by(nothing)".into() };
-            let Some(path) = find_path(&c.doc.blocks, if down { last } else { first }) else { return "move_block_by(gone)".into() };
+            let (Some(&first), Some(&last)) = (ids.first(), ids.last()) else {
+                return "move_block_by(nothing)".into();
+            };
+            let Some(path) = find_path(&c.doc.blocks, if down { last } else { first }) else {
+                return "move_block_by(gone)".into();
+            };
             let siblings: Vec<BlockId> = match parent_path(&path) {
                 None => c.doc.blocks.iter().map(|b| b.id).collect(),
                 Some(pp) => match (block_at(&c.doc.blocks, pp).map(|p| &p.kind), path.last()) {
-                    (Some(BlockKind::Table(t)), Some(Seg::Cell(r, col, _))) => t.rows[*r][*col].blocks.iter().map(|b| b.id).collect(),
-                    (Some(_), _) => block_at(&c.doc.blocks, pp).unwrap().children.iter().map(|b| b.id).collect(),
+                    (Some(BlockKind::Table(t)), Some(Seg::Cell(r, col, _))) => {
+                        t.rows[*r][*col].blocks.iter().map(|b| b.id).collect()
+                    }
+                    (Some(_), _) => block_at(&c.doc.blocks, pp)
+                        .unwrap()
+                        .children
+                        .iter()
+                        .map(|b| b.id)
+                        .collect(),
                     (None, _) => return "move_block_by(no parent)".into(),
                 },
             };
-            let Some(i) = siblings.iter().position(|x| *x == if down { last } else { first }) else { return "move_block_by(not a sibling)".into() };
-            let other = if down { siblings.get(i + 1).copied() } else { i.checked_sub(1).map(|k| siblings[k]) };
-            if let Some(o) = other { c.move_block(o, if down { first } else { last }, !down) }
+            let Some(i) = siblings
+                .iter()
+                .position(|x| *x == if down { last } else { first })
+            else {
+                return "move_block_by(not a sibling)".into();
+            };
+            let other = if down {
+                siblings.get(i + 1).copied()
+            } else {
+                i.checked_sub(1).map(|k| siblings[k])
+            };
+            if let Some(o) = other {
+                c.move_block(o, if down { first } else { last }, !down)
+            }
             format!("move_block_by({ids:?}, down {down})")
         }
         18 => {
             let gs = visible(c, |b| matches!(b.kind, BlockKind::Grid));
-            let Some(&g) = gs.get(rng.below(gs.len().max(1))) else { return "grid(none)".into() };
+            let Some(&g) = gs.get(rng.below(gs.len().max(1))) else {
+                return "grid(none)".into();
+            };
             let n = c.column_ratios(g).len();
             match rng.below(3) {
                 0 => {
@@ -561,11 +824,15 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
                 1 => {
                     // A divider dragged between two neighbours: what one gains the other gives.
                     let mut r = c.column_ratios(g);
-                    if n < 2 { return "set_column_ratios(one column)".into() }
+                    if n < 2 {
+                        return "set_column_ratios(one column)".into();
+                    }
                     let i = rng.below(n - 1);
                     let d = (r[i] + r[i + 1]) * (rng.below(100) as f32 / 100.) - r[i];
                     let (lo, hi) = (r[i] + d, r[i + 1] - d);
-                    if lo < 0.04 || hi < 0.04 { return "set_column_ratios(too narrow)".into() }
+                    if lo < 0.04 || hi < 0.04 {
+                        return "set_column_ratios(too narrow)".into();
+                    }
                     (r[i], r[i + 1]) = (lo, hi);
                     c.set_column_ratios(g, &r);
                     format!("set_column_ratios({g:?}, {r:?})")
@@ -597,27 +864,54 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
         22 => {
             // ⌘C / ⌘X, then ⌘V where the caret goes: our own copy, another app's HTML, or Markdown text.
             let cut = rng.chance(40);
-            let Some((text, blocks)) = c.copied() else { return "copy (nothing)".into() };
-            if cut { c.delete_selection() }
+            let Some((text, blocks)) = c.copied() else {
+                return "copy (nothing)".into();
+            };
+            if cut {
+                c.delete_selection()
+            }
             random_selection(c, rng);
             let how = rng.below(3);
             match how {
-                0 => { let b = reparse(blocks); if !b.is_empty() { c.paste_blocks(b) } }
-                1 => {
-                    let html = crate::clip_html::blocks_to_html(&blocks, std::path::Path::new("/lib"));
-                    let b = crate::paste::html_to_blocks(&html);
-                    if !b.is_empty() && c.sel.head.block != TITLE && !c.is_code(c.sel.head.block) { c.paste_blocks(b) } else { c.paste_text(&text) }
+                0 => {
+                    let b = reparse(blocks);
+                    if !b.is_empty() {
+                        c.paste_blocks(b)
+                    }
                 }
-                _ => c.paste_markdown(&crate::markdown::clipboard(None, &blocks, std::path::Path::new("/lib"))),
+                1 => {
+                    let html =
+                        crate::clip_html::blocks_to_html(&blocks, std::path::Path::new("/lib"));
+                    let b = crate::paste::html_to_blocks(&html);
+                    if !b.is_empty() && c.sel.head.block != TITLE && !c.is_code(c.sel.head.block) {
+                        c.paste_blocks(b)
+                    } else {
+                        c.paste_text(&text)
+                    }
+                }
+                _ => c.paste_markdown(&crate::markdown::clipboard(
+                    None,
+                    &blocks,
+                    std::path::Path::new("/lib"),
+                )),
             }
             format!("{} + paste (way {how})", if cut { "cut" } else { "copy" })
         }
         23 => {
             let mut srcs = vec![];
-            c.doc.for_each_block(|b| if let BlockKind::Image { src, .. } = &b.kind { srcs.push(src.clone()) });
-            let Some(from) = srcs.get(rng.below(srcs.len().max(1))).cloned() else { return "relink_image(none)".into() };
+            c.doc.for_each_block(|b| {
+                if let BlockKind::Image { src, .. } = &b.kind {
+                    srcs.push(src.clone())
+                }
+            });
+            let Some(from) = srcs.get(rng.below(srcs.len().max(1))).cloned() else {
+                return "relink_image(none)".into();
+            };
             base.relink_image(&from, "relinked/新 图.png");
-            format!("relink_image({from:?}) = {}", c.relink_image(&from, "relinked/新 图.png"))
+            format!(
+                "relink_image({from:?}) = {}",
+                c.relink_image(&from, "relinked/新 图.png")
+            )
         }
         24 => {
             let to = |s: &str| s.starts_with('/').then(|| format!("/moved{s}"));
@@ -628,18 +922,29 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
         25 => {
             let t = *rng.pick(&["新标题", "", "a/b <c> & 😀👍🏽", "  空格  "]);
             // (a title it already has changes nothing, the history included)
-            if c.doc.title.text != t { base.receive_file_title(t) }
+            if c.doc.title.text != t {
+                base.receive_file_title(t)
+            }
             c.receive_file_title(t);
             format!("receive_file_title({t:?})")
         }
         26 => {
             // The picture's own controls: size, crop and description.
             let is = visible(c, |b| matches!(b.kind, BlockKind::Image { .. }));
-            let Some(&id) = is.get(rng.below(is.len().max(1))) else { return "image props(none)".into() };
+            let Some(&id) = is.get(rng.below(is.len().max(1))) else {
+                return "image props(none)".into();
+            };
             c.checkpoint(EditKind::Other);
             let w = (20 + rng.below(600)) as f32;
             let which = rng.below(3);
-            if let Some(BlockKind::Image { width, height, caption, crop, .. }) = c.block_mut(id).map(|b| &mut b.kind) {
+            if let Some(BlockKind::Image {
+                width,
+                height,
+                caption,
+                crop,
+                ..
+            }) = c.block_mut(id).map(|b| &mut b.kind)
+            {
                 match which {
                     0 => (*width, *height) = (Some(w), Some(w / 2.)),
                     1 => *crop = Some([0.1, 0.2, 0.9, 0.75]),
@@ -651,12 +956,24 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
         27 => {
             // A code block's language, name (caption.rs) and wrapping.
             let cs = visible(c, |b| matches!(b.kind, BlockKind::Code { .. }));
-            let Some(&id) = cs.get(rng.below(cs.len().max(1))) else { return "code props(none)".into() };
+            let Some(&id) = cs.get(rng.below(cs.len().max(1))) else {
+                return "code props(none)".into();
+            };
             c.checkpoint(EditKind::Other);
             let which = rng.below(4);
-            if let Some(BlockKind::Code { lang, caption, wrap, show_code }) = c.block_mut(id).map(|b| &mut b.kind) {
+            if let Some(BlockKind::Code {
+                lang,
+                caption,
+                wrap,
+                show_code,
+            }) = c.block_mut(id).map(|b| &mut b.kind)
+            {
                 match which {
-                    0 => *lang = ["mermaid", "rust", "plaintext", "cpp"][(*wrap as usize + lang.len()) % 4].into(),
+                    0 => {
+                        *lang = ["mermaid", "rust", "plaintext", "cpp"]
+                            [(*wrap as usize + lang.len()) % 4]
+                            .into()
+                    }
                     1 => *caption = Some("名 & <x>".into()),
                     2 => *wrap = !*wrap,
                     _ => *show_code = !*show_code,
@@ -666,10 +983,13 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
         }
         28 => {
             let cs = visible(c, |b| matches!(b.kind, BlockKind::Countdown(_)));
-            let Some(&id) = cs.get(rng.below(cs.len().max(1))) else { return "countdown(none)".into() };
+            let Some(&id) = cs.get(rng.below(cs.len().max(1))) else {
+                return "countdown(none)".into();
+            };
             c.checkpoint(EditKind::Other);
             if let Some(BlockKind::Countdown(cd)) = c.block_mut(id).map(|b| &mut b.kind) {
-                (cd.duration, cd.start, cd.by_date, cd.notify) = (3601., 1_700_000_000_000, !cd.by_date, !cd.notify);
+                (cd.duration, cd.start, cd.by_date, cd.notify) =
+                    (3601., 1_700_000_000_000, !cd.by_date, !cd.notify);
                 cd.dhms = [0, 1, 0, 0];
             }
             format!("countdown settings({id:?})")
@@ -681,7 +1001,9 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
         }
         30 => {
             let id = any(rng);
-            if id == TITLE { return "insert_paragraph_after(title)".into() }
+            if id == TITLE {
+                return "insert_paragraph_after(title)".into();
+            }
             let p = c.insert_paragraph_after(id);
             c.sel = Selection::caret(Pos::new(p, 0));
             format!("insert_paragraph_after({id:?})")
@@ -693,10 +1015,15 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
         32 => {
             // 转换为 from the block's own menu (a callout's acts on what it holds; 高亮块 unwraps it).
             let id = any(rng);
-            if id == TITLE { return "block menu turn(title)".into() }
+            if id == TITLE {
+                return "block menu turn(title)".into();
+            }
             let kind = random_kind(rng);
             let name = format!("block menu turn({id:?}, {kind:?})");
-            let kids: Option<Vec<BlockId>> = c.block(id).filter(|b| matches!(b.kind, BlockKind::Callout { .. })).map(|b| b.children.iter().map(|c| c.id).collect());
+            let kids: Option<Vec<BlockId>> = c
+                .block(id)
+                .filter(|b| matches!(b.kind, BlockKind::Callout { .. }))
+                .map(|b| b.children.iter().map(|c| c.id).collect());
             match kids {
                 Some(ids) if matches!(kind, BlockKind::Callout { .. }) => c.unwrap_container(&ids),
                 Some(ids) => c.turn_into(&ids, kind),
@@ -719,15 +1046,24 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
 /// Esc. The state lasts the run, so the register and `.` carry over from earlier keys.
 fn vim_step(c: &mut Core, rng: &mut Rng, vim: &mut super::vim::VimState) -> String {
     use super::vim::{FlashKeyResult, VimKey, VimMode};
-    const KEYS: &[char] = &['h', 'j', 'k', 'l', 'w', 'b', 'e', 'W', 'B', 'E', '0', '$', '^', '_', 'G', 'x', 'X', 'd', 'c', 'y', 'Y', 'p', 'P', 'J', 'D', 'C',
-        'o', 'O', 'i', 'I', 'a', 'A', 'v', 'V', 'u', '.', '~', 'r', '>', '<', '2', '3', 'f', 'F', 't', 'T', ';', ',', 'g', '{', '}', '[', ']', 's', 'S',
-        '(', ')', '"', '`', 'n', 'N', '/'];
+    const KEYS: &[char] = &[
+        'h', 'j', 'k', 'l', 'w', 'b', 'e', 'W', 'B', 'E', '0', '$', '^', '_', 'G', 'x', 'X', 'd',
+        'c', 'y', 'Y', 'p', 'P', 'J', 'D', 'C', 'o', 'O', 'i', 'I', 'a', 'A', 'v', 'V', 'u', '.',
+        '~', 'r', '>', '<', '2', '3', 'f', 'F', 't', 'T', ';', ',', 'g', '{', '}', '[', ']', 's',
+        'S', '(', ')', '"', '`', 'n', 'N', '/',
+    ];
     // What the view does when the pointer or another command moved the caret: a range is Visual.
-    if c.block_sel.is_none() && !c.sel.is_collapsed() && vim.mode == VimMode::Normal { vim.mode = VimMode::VisualChar } else if !vim.is_visual() { vim.enter_normal(c) }
+    if c.block_sel.is_none() && !c.sel.is_collapsed() && vim.mode == VimMode::Normal {
+        vim.mode = VimMode::VisualChar
+    } else if !vim.is_visual() {
+        vim.enter_normal(c)
+    }
     let mut keys = String::new();
     for _ in 0..1 + rng.below(8) {
         // Block mode and cells take the keys from Vim, in the view.
-        if c.block_sel.is_some() || c.cell_sel.is_some() { break }
+        if c.block_sel.is_some() || c.cell_sel.is_some() {
+            break;
+        }
         if vim.mode == VimMode::Insert {
             let s = *rng.pick(TEXTS);
             c.insert_text(s);
@@ -737,24 +1073,59 @@ fn vim_step(c: &mut Core, rng: &mut Rng, vim: &mut super::vim::VimState) -> Stri
             continue;
         }
         let key = match rng.below(20) {
-            0 => { keys.push_str("‹⌃R›"); VimKey::ctrl_char('r') }
-            1 => { keys.push_str("‹space›"); VimKey::named("space") }
-            _ => { let k = *rng.pick(KEYS); keys.push(k); VimKey::char(k) }
+            0 => {
+                keys.push_str("‹⌃R›");
+                VimKey::ctrl_char('r')
+            }
+            1 => {
+                keys.push_str("‹space›");
+                VimKey::named("space")
+            }
+            _ => {
+                let k = *rng.pick(KEYS);
+                keys.push(k);
+                VimKey::char(k)
+            }
         };
         let out = vim.handle_key(c, key);
         // `j` / `k`: the view moves the caret by laid-out rows, here a text line each.
-        if let Some(super::vim::VimViewCmd::MoveVertical { count, down, extend }) = out.view_cmd {
+        if let Some(super::vim::VimViewCmd::MoveVertical {
+            count,
+            down,
+            extend,
+        }) = out.view_cmd
+        {
             for _ in 0..count.max(1) {
                 let all = c.units();
-                let scope = all.iter().find(|u| u.id == c.sel.head.block).and_then(|u| u.scope);
-                let us: Vec<Unit> = all.into_iter().filter(|u| u.text && u.scope == scope).collect();
-                let Some(i) = us.iter().position(|u| u.id == c.sel.head.block) else { break };
-                let Some(n) = (if down { us.get(i + 1) } else { i.checked_sub(1).and_then(|i| us.get(i)) }) else { break };
+                let scope = all
+                    .iter()
+                    .find(|u| u.id == c.sel.head.block)
+                    .and_then(|u| u.scope);
+                let us: Vec<Unit> = all
+                    .into_iter()
+                    .filter(|u| u.text && u.scope == scope)
+                    .collect();
+                let Some(i) = us.iter().position(|u| u.id == c.sel.head.block) else {
+                    break;
+                };
+                let Some(n) = (if down {
+                    us.get(i + 1)
+                } else {
+                    i.checked_sub(1).and_then(|i| us.get(i))
+                }) else {
+                    break;
+                };
                 let t = c.text_of(n.id).map(|t| t.text.clone()).unwrap_or_default();
                 let mut o = c.sel.head.offset.min(t.len());
-                while !t.is_char_boundary(o) { o -= 1 }
+                while !t.is_char_boundary(o) {
+                    o -= 1
+                }
                 let p = Pos::new(n.id, o);
-                if extend { c.sel.head = p } else { c.sel = Selection::caret(p) }
+                if extend {
+                    c.sel.head = p
+                } else {
+                    c.sel = Selection::caret(p)
+                }
             }
             vim.post_vertical_move(c);
         }
@@ -762,27 +1133,57 @@ fn vim_step(c: &mut Core, rng: &mut Rng, vim: &mut super::vim::VimState) -> Stri
         let mut tries = 0;
         while vim.flash.active && tries < 4 {
             tries += 1;
-            let texts: Vec<(BlockId, RichText)> = c.units().into_iter().filter(|u| u.text).filter_map(|u| c.text_of(u.id).map(|t| (u.id, t.clone()))).collect();
-            let visible: Vec<(BlockId, &RichText, std::ops::Range<usize>)> = texts.iter().map(|(id, t)| (*id, t, 0..t.len())).collect();
-            let label = vim.flash.targets.get(rng.below(vim.flash.targets.len().max(1))).map(|t| t.label.clone()).filter(|_| !vim.flash.query.is_empty() && rng.chance(80));
+            let texts: Vec<(BlockId, RichText)> = c
+                .units()
+                .into_iter()
+                .filter(|u| u.text)
+                .filter_map(|u| c.text_of(u.id).map(|t| (u.id, t.clone())))
+                .collect();
+            let visible: Vec<(BlockId, &RichText, std::ops::Range<usize>)> =
+                texts.iter().map(|(id, t)| (*id, t, 0..t.len())).collect();
+            let label = vim
+                .flash
+                .targets
+                .get(rng.below(vim.flash.targets.len().max(1)))
+                .map(|t| t.label.clone())
+                .filter(|_| !vim.flash.query.is_empty() && rng.chance(80));
             let ch = match label {
                 Some(l) => l.chars().next().unwrap_or('a'),
-                None if rng.chance(15) => { vim.handle_flash_key(c, &VimKey::named("escape")); keys.push_str("‹esc›"); break }
-                None => texts.iter().map(|(_, t)| t.text.as_str()).filter(|t| !t.is_empty()).nth(rng.below(texts.len())).and_then(|t| t.chars().nth(rng.below(t.chars().count()))).unwrap_or('a'),
+                None if rng.chance(15) => {
+                    vim.handle_flash_key(c, &VimKey::named("escape"));
+                    keys.push_str("‹esc›");
+                    break;
+                }
+                None => texts
+                    .iter()
+                    .map(|(_, t)| t.text.as_str())
+                    .filter(|t| !t.is_empty())
+                    .nth(rng.below(texts.len()))
+                    .and_then(|t| t.chars().nth(rng.below(t.chars().count())))
+                    .unwrap_or('a'),
             };
             keys.push(ch);
-            if vim.handle_flash_key(c, &VimKey::char(ch)) == FlashKeyResult::Refresh { vim.update_flash(&visible, c.sel.head) }
+            if vim.handle_flash_key(c, &VimKey::char(ch)) == FlashKeyResult::Refresh {
+                vim.update_flash(&visible, c.sel.head)
+            }
         }
-        if vim.flash.active { vim.handle_flash_key(c, &VimKey::named("escape")); }
+        if vim.flash.active {
+            vim.handle_flash_key(c, &VimKey::named("escape"));
+        }
     }
-    if vim.mode == VimMode::Insert || rng.chance(70) { vim.handle_key(c, VimKey::named("escape")); }
+    if vim.mode == VimMode::Insert || rng.chance(70) {
+        vim.handle_key(c, VimKey::named("escape"));
+    }
     format!("vim({keys:?})")
 }
 
 /// Keys Vim's tests and fuzzing press: motions, operators, counts, text objects, Visual, `.`, `u`.
-const VIM_KEYS: &[char] = &['h', 'l', 'j', 'k', 'w', 'b', 'e', 'W', 'B', 'E', '0', '$', '^', 'G', 'x', 'X', 'd', 'c', 'y', 'p', 'P', 'J', 'D', 'C', 'Y',
-    'o', 'O', 'i', 'I', 'a', 'A', 'v', 'V', 'u', '.', '~', 'r', '>', '<', '2', '3', '0', 'f', 'F', 't', 'T', ';', ',', 'g', '{', '}', '[', ']', 'h', 's', 'S',
-    'n', 'N', '(', '"', '{', 'w', '\'', '`', 'B', 'b', ' ', '中', '😀'];
+const VIM_KEYS: &[char] = &[
+    'h', 'l', 'j', 'k', 'w', 'b', 'e', 'W', 'B', 'E', '0', '$', '^', 'G', 'x', 'X', 'd', 'c', 'y',
+    'p', 'P', 'J', 'D', 'C', 'Y', 'o', 'O', 'i', 'I', 'a', 'A', 'v', 'V', 'u', '.', '~', 'r', '>',
+    '<', '2', '3', '0', 'f', 'F', 't', 'T', ';', ',', 'g', '{', '}', '[', ']', 'h', 's', 'S', 'n',
+    'N', '(', '"', '{', 'w', '\'', '`', 'B', 'b', ' ', '中', '😀',
+];
 
 /// One random key into `vim`, as the editor gives it: in Insert typing (with Enter and Backspace),
 /// `j` / `k` by logical lines (no layout here), Flash given up (it waits for labels the view has).
@@ -819,14 +1220,33 @@ fn vim_key(c: &mut Core, vim: &mut super::vim::VimState, rng: &mut Rng, log: &mu
         2 => VimKey::named("backspace"),
         _ => VimKey::char(*rng.pick(VIM_KEYS)),
     };
-    log.push_str(&key.ch.filter(|_| !key.ctrl).map_or_else(|| format!("‹{}{}›", if key.ctrl { "C-" } else { "" }, key.key), String::from));
+    log.push_str(&key.ch.filter(|_| !key.ctrl).map_or_else(
+        || format!("‹{}{}›", if key.ctrl { "C-" } else { "" }, key.key),
+        String::from,
+    ));
     let out = vim.handle_key(c, key);
-    if let Some(VimViewCmd::MoveVertical { count, down, extend }) = out.view_cmd {
+    if let Some(VimViewCmd::MoveVertical {
+        count,
+        down,
+        extend,
+    }) = out.view_cmd
+    {
         let us = c.units();
-        let i = us.iter().position(|u| u.id == c.sel.head.block).unwrap_or(0);
-        let j = if down { (i + count).min(us.len() - 1) } else { i.saturating_sub(count) };
+        let i = us
+            .iter()
+            .position(|u| u.id == c.sel.head.block)
+            .unwrap_or(0);
+        let j = if down {
+            (i + count).min(us.len() - 1)
+        } else {
+            i.saturating_sub(count)
+        };
         let p = Pos::new(us[j].id, 0);
-        if extend { c.sel.head = p } else { c.sel = Selection::caret(p) }
+        if extend {
+            c.sel.head = p
+        } else {
+            c.sel = Selection::caret(p)
+        }
         vim.post_vertical_move(c);
     }
     if vim.flash.active {
@@ -861,9 +1281,16 @@ fn group_step(c: &mut Core, rng: &mut Rng) -> String {
         // The group's edits are one step: one undo brings the document back.
         let after = c.doc.clone();
         c.undo();
-        assert!(unfolded(&c.doc) == unfolded(&before), "one undo after a group leaves {}", diff(&unfolded(&before), &unfolded(&c.doc)));
+        assert!(
+            unfolded(&c.doc) == unfolded(&before),
+            "one undo after a group leaves {}",
+            diff(&unfolded(&before), &unfolded(&c.doc))
+        );
         c.redo();
-        assert!(unfolded(&c.doc) == unfolded(&after), "redo after a group's undo");
+        assert!(
+            unfolded(&c.doc) == unfolded(&after),
+            "redo after a group's undo"
+        );
     }
     format!("group[{}]", names.join(", "))
 }
@@ -872,7 +1299,11 @@ fn group_step(c: &mut Core, rng: &mut Rng) -> String {
 /// full-window board writes back).
 fn board_step(c: &mut Core, rng: &mut Rng) -> String {
     let mut boards = vec![];
-    c.doc.for_each_block(|b| if let BlockKind::Board(bd) = &b.kind { boards.push((b.id, (**bd).clone())) });
+    c.doc.for_each_block(|b| {
+        if let BlockKind::Board(bd) = &b.kind {
+            boards.push((b.id, (**bd).clone()))
+        }
+    });
     if boards.is_empty() {
         return "set_board(none)".into();
     }
@@ -883,18 +1314,35 @@ fn board_step(c: &mut Core, rng: &mut Rng) -> String {
             let e = &mut bd.elements[i];
             e.x += rng.below(200) as f64 - 100.5;
             // (bound text only turns with its container)
-            if e.container_id().is_none() { e.angle = rng.below(7) as f64 * 0.5 }
+            if e.container_id().is_none() {
+                e.angle = rng.below(7) as f64 * 0.5
+            }
             e.version += 1;
             // its bound text turns with it, as the board does it
             let (id, angle) = (e.id.clone(), e.angle);
-            for t in bd.elements.iter_mut().filter(|t| t.container_id() == Some(id.as_str())) { t.angle = angle }
+            for t in bd
+                .elements
+                .iter_mut()
+                .filter(|t| t.container_id() == Some(id.as_str()))
+            {
+                t.angle = angle
+            }
         }
         1 => bd.height = (80 + rng.below(600)) as f32,
-        2 => bd.elements.retain(|e| e.is_text() && e.container_id().is_none()),
+        2 => bd
+            .elements
+            .retain(|e| e.is_text() && e.container_id().is_none()),
         _ => {
             let n = bd.elements.len();
-            let json = format!(r#"{{"elements":[{{"id":"n{n}","type":"ellipse","x":{},"y":{},"width":30,"height":{},"seed":{n}}}]}}"#, rng.below(300), rng.below(300), 1 + rng.below(90));
-            let extra = crate::whiteboard::Board::from_scene(&json, bd.height).unwrap().elements;
+            let json = format!(
+                r#"{{"elements":[{{"id":"n{n}","type":"ellipse","x":{},"y":{},"width":30,"height":{},"seed":{n}}}]}}"#,
+                rng.below(300),
+                rng.below(300),
+                1 + rng.below(90)
+            );
+            let extra = crate::whiteboard::Board::from_scene(&json, bd.height)
+                .unwrap()
+                .elements;
             bd.elements.extend(extra);
             // as saving then loading would leave it (indices, versions)
             bd = crate::whiteboard::Board::from_scene(&bd.scene_json(), bd.height).unwrap();
@@ -953,7 +1401,13 @@ fn block_mode_step(c: &mut Core, rng: &mut Rng) -> String {
         }
         15 => {
             // Tab / Shift+Tab with blocks selected.
-            if rng.chance(50) { c.indent(); "block mode: indent".into() } else { c.outdent(); "block mode: outdent".into() }
+            if rng.chance(50) {
+                c.indent();
+                "block mode: indent".into()
+            } else {
+                c.outdent();
+                "block mode: outdent".into()
+            }
         }
         16 => {
             let kind = random_kind(rng);
@@ -963,11 +1417,15 @@ fn block_mode_step(c: &mut Core, rng: &mut Rng) -> String {
         }
         17 => {
             // ⌘X then ⌘V somewhere else, as the view's clipboard does with our own copies.
-            let Some((_, blocks)) = c.copied() else { return "block mode: copy (nothing)".into() };
+            let Some((_, blocks)) = c.copied() else {
+                return "block mode: copy (nothing)".into();
+            };
             c.delete_selected_blocks();
             random_selection(c, rng);
             let pasted = reparse(blocks);
-            if c.block_sel.is_none() && !pasted.is_empty() { c.paste_blocks(pasted); }
+            if c.block_sel.is_none() && !pasted.is_empty() {
+                c.paste_blocks(pasted);
+            }
             "block mode: cut + paste".into()
         }
         0 | 1 => {
@@ -1009,7 +1467,10 @@ fn block_mode_step(c: &mut Core, rng: &mut Rng) -> String {
 fn table_step(c: &mut Core, rng: &mut Rng) -> String {
     // Only tables on screen (not hidden under a folded heading).
     let vis: HashSet<BlockId> = c.block_order(true).into_iter().collect();
-    let ts: Vec<BlockId> = tables(&c.doc).into_iter().filter(|t| vis.contains(t)).collect();
+    let ts: Vec<BlockId> = tables(&c.doc)
+        .into_iter()
+        .filter(|t| vis.contains(t))
+        .collect();
     if ts.is_empty() {
         return "table: none".into();
     }
@@ -1018,14 +1479,21 @@ fn table_step(c: &mut Core, rng: &mut Rng) -> String {
     let (nr, nc) = (t.rows.len(), t.ncols());
     let slot = |rng: &mut Rng| (rng.below(nr), rng.below(nc));
     let kind = *rng.pick(&[CellSelKind::Range, CellSelKind::Rows, CellSelKind::Cols]);
-    let mut s = CellSel { table, anchor: slot(rng), head: slot(rng), kind };
+    let mut s = CellSel {
+        table,
+        anchor: slot(rng),
+        head: slot(rng),
+        kind,
+    };
     // Or one cell, as Shift+↑/↓ past its first / last text block selects it.
     if rng.chance(25) {
         let (r, col) = t.origin(rng.below(nr), rng.below(nc));
         let mut ids = vec![];
         super::table_ops::text_blocks(&t.rows[r][col].blocks, &mut ids);
         let down = rng.chance(50);
-        if let Some(one) = (if down { ids.last() } else { ids.first() }).and_then(|id| c.cell_edge_sel(*id, down)) {
+        if let Some(one) =
+            (if down { ids.last() } else { ids.first() }).and_then(|id| c.cell_edge_sel(*id, down))
+        {
             s = one;
         }
     }
@@ -1045,7 +1513,11 @@ fn table_step(c: &mut Core, rng: &mut Rng) -> String {
             "distribute"
         }
         11 => {
-            if rng.chance(50) { c.table_toggle_header_row(table) } else { c.table_toggle_header_col(table) }
+            if rng.chance(50) {
+                c.table_toggle_header_row(table)
+            } else {
+                c.table_toggle_header_col(table)
+            }
             "toggle_header"
         }
         12 => {
@@ -1063,10 +1535,14 @@ fn table_step(c: &mut Core, rng: &mut Rng) -> String {
         }
         14 => {
             // ⌘C on cells, ⌘V into the caret's place.
-            let Some((_, blocks)) = c.copied() else { return "table: copy (nothing)".into() };
+            let Some((_, blocks)) = c.copied() else {
+                return "table: copy (nothing)".into();
+            };
             random_selection(c, rng);
             let pasted = reparse(blocks);
-            if !pasted.is_empty() { c.paste_blocks(pasted) }
+            if !pasted.is_empty() {
+                c.paste_blocks(pasted)
+            }
             "copy+paste"
         }
         0 => {
@@ -1096,7 +1572,12 @@ fn table_step(c: &mut Core, rng: &mut Rng) -> String {
         }
         6 => {
             // a column sized in a text column of any width (a table that filled it keeps the rest)
-            c.table_set_width(table, rng.below(nc), (rng.below(400) + 20) as f32, rng.below(1200) as f32);
+            c.table_set_width(
+                table,
+                rng.below(nc),
+                (rng.below(400) + 20) as f32,
+                rng.below(1200) as f32,
+            );
             "set_width"
         }
         _ => {
@@ -1116,15 +1597,25 @@ fn object_step(c: &mut Core, rng: &mut Rng) -> String {
             "insert_equation".into()
         }
         1 => {
-            c.insert_button(&InlineButton::new(*rng.pick(&[ButtonAction::DuplicatePage, ButtonAction::FollowPage])));
+            c.insert_button(&InlineButton::new(
+                *rng.pick(&[ButtonAction::DuplicatePage, ButtonAction::FollowPage]),
+            ));
             "insert_button".into()
         }
         2 => {
-            c.insert_reminder(&InlineReminder { expire: 1_700_000_000_000, notify: 1_700_000_000_000, should_notify: rng.chance(50), whole_day: rng.chance(50) });
+            c.insert_reminder(&InlineReminder {
+                expire: 1_700_000_000_000,
+                notify: 1_700_000_000_000,
+                should_notify: rng.chance(50),
+                whole_day: rng.chance(50),
+            });
             "insert_reminder".into()
         }
         3 => {
-            c.insert_doc_link(&InlineDocLink { id: "doc1".into(), title: "文档 & <一>".into() });
+            c.insert_doc_link(&InlineDocLink {
+                id: "doc1".into(),
+                title: "文档 & <一>".into(),
+            });
             "insert_doc_link".into()
         }
         4 => {
@@ -1154,11 +1645,17 @@ fn check_text(t: &RichText, at: &str) -> Result<(), String> {
             return Err(format!("{at}: object run {i} holds text in {t:?}"));
         }
         if i > 0 && t.runs[i - 1].marks == r.marks {
-            return Err(format!("{at}: runs {} and {i} have the same marks in {t:?}", i - 1));
+            return Err(format!(
+                "{at}: runs {} and {i} have the same marks in {t:?}",
+                i - 1
+            ));
         }
     }
     if o != t.text.len() {
-        return Err(format!("{at}: runs cover {o} of {} bytes in {t:?}", t.text.len()));
+        return Err(format!(
+            "{at}: runs cover {o} of {} bytes in {t:?}",
+            t.text.len()
+        ));
     }
     Ok(())
 }
@@ -1176,13 +1673,17 @@ fn check_table(t: &Table, at: &str) -> Result<(), String> {
         for (c, cell) in row.iter().enumerate() {
             if cell.is_covered() {
                 if cell.rowspan != 0 || !cell.blocks.is_empty() {
-                    return Err(format!("{at}: covered slot ({r},{c}) has content or a span"));
+                    return Err(format!(
+                        "{at}: covered slot ({r},{c}) has content or a span"
+                    ));
                 }
                 continue;
             }
             let (rs, cs) = (cell.rowspan as usize, cell.colspan as usize);
             if rs == 0 || r + rs > nr || c + cs > nc {
-                return Err(format!("{at}: cell ({r},{c}) spans {rs}×{cs} outside {nr}×{nc}"));
+                return Err(format!(
+                    "{at}: cell ({r},{c}) spans {rs}×{cs} outside {nr}×{nc}"
+                ));
             }
             if cell.blocks.is_empty() {
                 return Err(format!("{at}: cell ({r},{c}) has no blocks"));
@@ -1204,7 +1705,11 @@ fn check_table(t: &Table, at: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn check_blocks(blocks: &[Block], parent: Option<&BlockKind>, ids: &mut HashSet<BlockId>) -> Result<(), String> {
+pub(crate) fn check_blocks(
+    blocks: &[Block],
+    parent: Option<&BlockKind>,
+    ids: &mut HashSet<BlockId>,
+) -> Result<(), String> {
     for b in blocks {
         let at = format!("block {:?} ({:?})", b.id, std::mem::discriminant(&b.kind));
         if !ids.insert(b.id) {
@@ -1213,22 +1718,38 @@ pub(crate) fn check_blocks(blocks: &[Block], parent: Option<&BlockKind>, ids: &m
         check_text(&b.text, &at)?;
         let in_grid = matches!(parent, Some(BlockKind::Grid));
         if matches!(b.kind, BlockKind::Column { .. }) != in_grid {
-            return Err(format!("{at}: column outside a grid, or a grid holding a non-column"));
+            return Err(format!(
+                "{at}: column outside a grid, or a grid holding a non-column"
+            ));
         }
         if matches!(b.kind, BlockKind::Grid | BlockKind::Column { .. }) && b.children.is_empty() {
             return Err(format!("{at}: empty grid or column"));
         }
         if matches!(b.kind, BlockKind::Grid) {
-            let sum: f32 = b.children.iter().map(|c| if let BlockKind::Column { ratio } = c.kind { ratio } else { 0. }).sum();
+            let sum: f32 = b
+                .children
+                .iter()
+                .map(|c| {
+                    if let BlockKind::Column { ratio } = c.kind {
+                        ratio
+                    } else {
+                        0.
+                    }
+                })
+                .sum();
             if (sum - 1.).abs() > 0.01 {
                 return Err(format!("{at}: column ratios sum to {sum}"));
             }
         }
-        if matches!(b.kind, BlockKind::Code { .. }) && b.text.runs.iter().any(|r| r.marks != Marks::default()) {
+        if matches!(b.kind, BlockKind::Code { .. })
+            && b.text.runs.iter().any(|r| r.marks != Marks::default())
+        {
             return Err(format!("{at}: marks or inline objects in code"));
         }
         if !b.children.is_empty() && !b.kind.nests() && !b.kind.is_container() {
-            return Err(format!("{at}: children under a block that can't hold (or save) them"));
+            return Err(format!(
+                "{at}: children under a block that can't hold (or save) them"
+            ));
         }
         if let BlockKind::Table(t) = &b.kind {
             check_table(t, &at)?;
@@ -1260,7 +1781,10 @@ pub(super) fn check(c: &Core) -> Result<(), String> {
     let (a, h) = (c.sel.anchor, c.sel.head);
     for p in [a, h] {
         let Some(u) = us.iter().find(|u| u.id == p.block) else {
-            return Err(format!("selection end {p:?} is not a unit (selection {:?})", c.sel));
+            return Err(format!(
+                "selection end {p:?} is not a unit (selection {:?})",
+                c.sel
+            ));
         };
         match c.text_of(p.block) {
             Some(t) if p.offset > t.len() || !t.text.is_char_boundary(p.offset) => {
@@ -1298,7 +1822,10 @@ fn round_trip(c: &Core) -> Result<(), String> {
             }
             trim_before_nested(&mut b.children, in_cell);
             if let BlockKind::Table(t) = &mut b.kind {
-                t.rows.iter_mut().flatten().for_each(|cell| trim_before_nested(&mut cell.blocks, true));
+                t.rows
+                    .iter_mut()
+                    .flatten()
+                    .for_each(|cell| trim_before_nested(&mut cell.blocks, true));
             }
         }
     }
@@ -1308,10 +1835,20 @@ fn round_trip(c: &Core) -> Result<(), String> {
     let back = parse(&x).map_err(|e| format!("saved document no longer parses: {e}\n{x}"))?;
     let y = serialize(&back);
     if x != y {
-        return Err(format!("save → load → save differs:\n--- first\n{x}\n--- second\n{y}"));
+        return Err(format!(
+            "save → load → save differs:\n--- first\n{x}\n--- second\n{y}"
+        ));
     }
     // A board reads back as the same scene, not just the same text.
-    let boards = |d: &Document| { let mut v = vec![]; d.for_each_block(|b| if let BlockKind::Board(bd) = &b.kind { v.push(bd.clone()) }); v };
+    let boards = |d: &Document| {
+        let mut v = vec![];
+        d.for_each_block(|b| {
+            if let BlockKind::Board(bd) = &b.kind {
+                v.push(bd.clone())
+            }
+        });
+        v
+    };
     if boards(&doc) != boards(&back) {
         return Err(format!("a board's scene changed on save → load:\n{x}"));
     }
@@ -1325,7 +1862,10 @@ fn unfolded(doc: &Document) -> String {
             b.folded = false;
             walk(&mut b.children);
             if let BlockKind::Table(t) = &mut b.kind {
-                t.rows.iter_mut().flatten().for_each(|cell| walk(&mut cell.blocks));
+                t.rows
+                    .iter_mut()
+                    .flatten()
+                    .for_each(|cell| walk(&mut cell.blocks));
             }
         }
     }
@@ -1337,34 +1877,70 @@ fn unfolded(doc: &Document) -> String {
 /// The first differing line of two documents, with a little context.
 fn diff(a: &str, b: &str) -> String {
     let (a, b): (Vec<&str>, Vec<&str>) = (a.lines().collect(), b.lines().collect());
-    let i = a.iter().zip(&b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
+    let i = a
+        .iter()
+        .zip(&b)
+        .position(|(x, y)| x != y)
+        .unwrap_or(a.len().min(b.len()));
     let near = |v: &[&str]| v[i.saturating_sub(2)..(i + 3).min(v.len())].join("\n");
-    format!("from line {}:\n--- expected\n{}\n--- actual\n{}", i + 1, near(&a), near(&b))
+    format!(
+        "from line {}:\n--- expected\n{}\n--- actual\n{}",
+        i + 1,
+        near(&a),
+        near(&b)
+    )
 }
 
 fn run(seed: u64, steps: usize) {
     let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let mut c = Core::new(seed_doc(seed));
-    assert!(!seed.is_multiple_of(3) || c.doc.blocks.iter().any(|b| matches!(&b.kind, BlockKind::Board(bd) if bd.elements.len() == 2)), "the seed's board reads");
+    assert!(
+        !seed.is_multiple_of(3)
+            || c.doc
+                .blocks
+                .iter()
+                .any(|b| matches!(&b.kind, BlockKind::Board(bd) if bd.elements.len() == 2)),
+        "the seed's board reads"
+    );
     let mut vim = super::vim::VimState::default();
     let mut base = Core::new(c.doc.clone());
 
     let mut log: Vec<String> = vec![];
     let fail = |log: &[String], c: &Core, e: String| -> ! {
-        let tail = log.iter().rev().take(12).rev().cloned().collect::<Vec<_>>().join("\n  ");
-        panic!("seed {seed}, step {}: {e}\nlast steps:\n  {tail}\ndocument:\n{}", log.len(), serialize(&c.doc));
+        let tail = log
+            .iter()
+            .rev()
+            .take(12)
+            .rev()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n  ");
+        panic!(
+            "seed {seed}, step {}: {e}\nlast steps:\n  {tail}\ndocument:\n{}",
+            log.len(),
+            serialize(&c.doc)
+        );
     };
     for i in 0..steps {
         let (before, generation) = (c.doc.clone(), c.generation);
         log.push(step(&mut c, &mut rng, &mut vim, &mut base));
         // The editor caches per-frame work against `generation`.
         if c.generation == generation && c.doc != before {
-            fail(&log, &c, "the document changed without bumping `generation`".into());
+            fail(
+                &log,
+                &c,
+                "the document changed without bumping `generation`".into(),
+            );
         }
         // Editor::changed, after every command.
         c.reveal_caret();
         if std::env::var("FDL_FUZZ_TRACE").is_ok() {
-            eprintln!("step {i}: {}\n  after: sel {:?}\n{}", log[i], c.sel, serialize(&c.doc));
+            eprintln!(
+                "step {i}: {}\n  after: sel {:?}\n{}",
+                log[i],
+                c.sel,
+                serialize(&c.doc)
+            );
         }
         if let Err(e) = check(&c) {
             fail(&log, &c, e);
@@ -1382,21 +1958,40 @@ fn run(seed: u64, steps: usize) {
     while c.redo() {}
     let end = unfolded(&c.doc);
     let mut undone = 0;
-    while c.undo() { undone += 1 }
+    while c.undo() {
+        undone += 1
+    }
     let start = unfolded(&base.doc);
     // A full history (UNDO_STEPS, 500) has forgotten the first steps.
     if undone < 500 && unfolded(&c.doc) != start {
-        fail(&log, &c, format!("undoing everything does not restore the seed document, {}", diff(&start, &unfolded(&c.doc))));
+        fail(
+            &log,
+            &c,
+            format!(
+                "undoing everything does not restore the seed document, {}",
+                diff(&start, &unfolded(&c.doc))
+            ),
+        );
     }
     while c.redo() {}
     if unfolded(&c.doc) != end {
-        fail(&log, &c, format!("redoing everything does not restore the final document, {}", diff(&end, &unfolded(&c.doc))));
+        fail(
+            &log,
+            &c,
+            format!(
+                "redoing everything does not restore the final document, {}",
+                diff(&end, &unfolded(&c.doc))
+            ),
+        );
     }
 }
 
 /// Seeds spread over every core: each failure's message, by seed, in seed order. A run of
 /// one seed panics as it is (for `FDL_FUZZ_TRACE`).
-pub(crate) fn run_seeds(seeds: std::ops::Range<u64>, run: impl Fn(u64) + Sync) -> Vec<(u64, String)> {
+pub(crate) fn run_seeds(
+    seeds: std::ops::Range<u64>,
+    run: impl Fn(u64) + Sync,
+) -> Vec<(u64, String)> {
     if seeds.end - seeds.start <= 1 {
         seeds.for_each(&run);
         return vec![];
@@ -1407,12 +2002,22 @@ pub(crate) fn run_seeds(seeds: std::ops::Range<u64>, run: impl Fn(u64) + Sync) -
     std::panic::set_hook(Box::new(|_| {}));
     std::thread::scope(|s| {
         for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
-            s.spawn(|| loop {
-                let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                if seed >= seeds.end { break }
-                if let Err(e) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(seed))) {
-                    let msg = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
-                    fails.lock().unwrap().push((seed, msg));
+            s.spawn(|| {
+                loop {
+                    let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if seed >= seeds.end {
+                        break;
+                    }
+                    if let Err(e) =
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(seed)))
+                    {
+                        let msg = e
+                            .downcast_ref::<String>()
+                            .cloned()
+                            .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
+                            .unwrap_or_default();
+                        fails.lock().unwrap().push((seed, msg));
+                    }
                 }
             });
         }
@@ -1428,26 +2033,49 @@ pub(crate) fn run_seeds(seeds: std::ops::Range<u64>, run: impl Fn(u64) + Sync) -
 pub(crate) fn report(fails: &[(u64, String)]) -> String {
     let kind = |m: &str| {
         let first = m.lines().next().unwrap_or("");
-        let first = first.split_once(": ").filter(|(h, _)| h.starts_with("seed ")).map_or(first, |(_, r)| r);
+        let first = first
+            .split_once(": ")
+            .filter(|(h, _)| h.starts_with("seed "))
+            .map_or(first, |(_, r)| r);
         // and the command that broke it (the last of the steps listed), by name
-        let last = m.split("last steps:\n").nth(1).and_then(|r| r.lines().take_while(|l| l.starts_with("  ")).last()).unwrap_or("");
+        let last = m
+            .split("last steps:\n")
+            .nth(1)
+            .and_then(|r| r.lines().take_while(|l| l.starts_with("  ")).last())
+            .unwrap_or("");
         let last = last.trim().split(['(', ':', '=']).next().unwrap_or("");
         let first = format!("{} ← {last}", first.chars().take(70).collect::<String>());
         let mut out = String::new();
         let mut digits = false;
         for ch in first.chars() {
-            if ch.is_ascii_digit() { if !digits { out.push('#') } digits = true } else { digits = false; out.push(ch) }
+            if ch.is_ascii_digit() {
+                if !digits {
+                    out.push('#')
+                }
+                digits = true
+            } else {
+                digits = false;
+                out.push(ch)
+            }
         }
         out
     };
     let mut kinds: Vec<(String, Vec<u64>, &str)> = vec![];
     for (seed, m) in fails {
         let k = kind(m);
-        match kinds.iter_mut().find(|x| x.0 == k) { Some(x) => x.1.push(*seed), None => kinds.push((k, vec![*seed], m)) }
+        match kinds.iter_mut().find(|x| x.0 == k) {
+            Some(x) => x.1.push(*seed),
+            None => kinds.push((k, vec![*seed], m)),
+        }
     }
     let mut out = format!("{} failing seeds, {} kinds\n", fails.len(), kinds.len());
     for (k, seeds, m) in &kinds {
-        out.push_str(&format!("\n=== {} × {k}\nseeds {:?}\n{}\n", seeds.len(), &seeds[..seeds.len().min(20)], m.chars().take(6000).collect::<String>()));
+        out.push_str(&format!(
+            "\n=== {} × {k}\nseeds {:?}\n{}\n",
+            seeds.len(),
+            &seeds[..seeds.len().min(20)],
+            m.chars().take(6000).collect::<String>()
+        ));
     }
     out
 }
@@ -1458,7 +2086,10 @@ pub(crate) fn seeds_from_env(default: u64) -> std::ops::Range<u64> {
     let env = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<u64>().ok());
     match env("FDL_FUZZ_SEED") {
         Some(k) => k..k + 1,
-        None => { let from = env("FDL_FUZZ_FROM").unwrap_or(0); from..from + env("FDL_FUZZ_SEEDS").unwrap_or(default) }
+        None => {
+            let from = env("FDL_FUZZ_FROM").unwrap_or(0);
+            from..from + env("FDL_FUZZ_SEEDS").unwrap_or(default)
+        }
     }
 }
 
@@ -1482,24 +2113,58 @@ fn run_vim(seed: u64, keys: usize) {
         let (before, generation) = (c.doc.clone(), c.generation);
         vim_key(&mut c, &mut vim, &mut rng, &mut log);
         if std::env::var("FDL_FUZZ_TRACE").is_ok() {
-            eprintln!("key {i}: …{} mode {:?} sel {:?} {:?}", log.chars().rev().take(6).collect::<String>().chars().rev().collect::<String>(), vim.mode, c.sel, c.text_of(c.sel.head.block).map(|t| &t.text));
+            eprintln!(
+                "key {i}: …{} mode {:?} sel {:?} {:?}",
+                log.chars()
+                    .rev()
+                    .take(6)
+                    .collect::<String>()
+                    .chars()
+                    .rev()
+                    .collect::<String>(),
+                vim.mode,
+                c.sel,
+                c.text_of(c.sel.head.block).map(|t| &t.text)
+            );
         }
         c.reveal_caret();
         let fail = |c: &Core, e: String| -> ! {
-            let tail: String = log.chars().rev().take(80).collect::<Vec<_>>().into_iter().rev().collect();
-            panic!("vim seed {seed}, key {i}: {e}\nlast keys: {tail}\ndocument:\n{}", serialize(&c.doc));
+            let tail: String = log
+                .chars()
+                .rev()
+                .take(80)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            panic!(
+                "vim seed {seed}, key {i}: {e}\nlast keys: {tail}\ndocument:\n{}",
+                serialize(&c.doc)
+            );
         };
         if c.generation == generation && c.doc != before {
-            fail(&c, "the document changed without bumping `generation`".into());
+            fail(
+                &c,
+                "the document changed without bumping `generation`".into(),
+            );
         }
         if let Err(e) = check(&c) {
             fail(&c, e);
         }
-        if vim.mode == super::vim::VimMode::Normal && c.text_of(c.sel.head.block).is_some_and(|t| {
-            let (ls, le) = super::vim::line_bounds(&t.text, c.sel.head.offset);
-            le > ls && c.sel.head.offset >= le
-        }) {
-            fail(&c, format!("Normal caret {:?} past its line's last character in {:?}", c.sel.head, c.text_of(c.sel.head.block).map(|t| &t.text)));
+        if vim.mode == super::vim::VimMode::Normal
+            && c.text_of(c.sel.head.block).is_some_and(|t| {
+                let (ls, le) = super::vim::line_bounds(&t.text, c.sel.head.offset);
+                le > ls && c.sel.head.offset >= le
+            })
+        {
+            fail(
+                &c,
+                format!(
+                    "Normal caret {:?} past its line's last character in {:?}",
+                    c.sel.head,
+                    c.text_of(c.sel.head.block).map(|t| &t.text)
+                ),
+            );
         }
     }
     vim.handle_key(&mut c, super::vim::VimKey::named("escape"));
@@ -1509,16 +2174,27 @@ fn run_vim(seed: u64, keys: usize) {
     while c.redo() {}
     let end = unfolded(&c.doc);
     while c.undo() {}
-    assert!(unfolded(&c.doc) == start, "vim seed {seed}: undoing everything does not restore the seed document, {}\nkeys: {log}", diff(&start, &unfolded(&c.doc)));
+    assert!(
+        unfolded(&c.doc) == start,
+        "vim seed {seed}: undoing everything does not restore the seed document, {}\nkeys: {log}",
+        diff(&start, &unfolded(&c.doc))
+    );
     while c.redo() {}
-    assert!(unfolded(&c.doc) == end, "vim seed {seed}: redoing everything does not restore the final document, {}\nkeys: {log}", diff(&end, &unfolded(&c.doc)));
+    assert!(
+        unfolded(&c.doc) == end,
+        "vim seed {seed}: redoing everything does not restore the final document, {}\nkeys: {log}",
+        diff(&end, &unfolded(&c.doc))
+    );
 }
 
 #[test]
 fn random_edits_vim_keys() {
     // FDL_FUZZ_SEEDS=n runs seeds 0..n (FDL_FUZZ_SEED=k one), FDL_FUZZ_STEPS=m keys each.
     let env = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<u64>().ok());
-    let seeds = match env("FDL_FUZZ_SEED") { Some(k) => k..k + 1, None => 0..env("FDL_FUZZ_SEEDS").unwrap_or(40) };
+    let seeds = match env("FDL_FUZZ_SEED") {
+        Some(k) => k..k + 1,
+        None => 0..env("FDL_FUZZ_SEEDS").unwrap_or(40),
+    };
     let keys = env("FDL_FUZZ_STEPS").unwrap_or(300) as usize;
     for seed in seeds {
         run_vim(seed, keys);
@@ -1529,7 +2205,10 @@ fn random_edits_vim_keys() {
 fn random_edits_keep_the_model_valid() {
     // FDL_FUZZ_STEPS=m steps each (under UNDO_STEPS for the undo check); with FDL_FUZZ_SEED and
     // FDL_FUZZ_TRACE set, step by step.
-    let steps = std::env::var("FDL_FUZZ_STEPS").ok().and_then(|s| s.parse().ok()).unwrap_or(300);
+    let steps = std::env::var("FDL_FUZZ_STEPS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(300);
     let fails = run_seeds(seeds_from_env(40), |seed| run(seed, steps));
     assert!(fails.is_empty(), "{}", report(&fails));
 }

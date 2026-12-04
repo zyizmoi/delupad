@@ -32,7 +32,11 @@ impl SyncPrefs {
     /// The device name conflict copies carry.
     pub(crate) fn device_name(&self) -> String {
         let d = self.device.trim();
-        if d.is_empty() { default_device() } else { d.to_owned() }
+        if d.is_empty() {
+            default_device()
+        } else {
+            d.to_owned()
+        }
     }
 
     /// The user name sent with the token.
@@ -53,10 +57,15 @@ fn path() -> std::path::PathBuf {
 
 /// The saved settings (read from disk the first time).
 pub(crate) fn get() -> SyncPrefs {
-    if let Ok(p) = PREFS.read() && let Some(p) = p.as_ref() {
+    if let Ok(p) = PREFS.read()
+        && let Some(p) = p.as_ref()
+    {
         return p.clone();
     }
-    let loaded = delu_doc::vfs::read(path()).ok().and_then(|b| serde_json::from_slice::<SyncPrefs>(&b).ok()).unwrap_or_default();
+    let loaded = delu_doc::vfs::read(path())
+        .ok()
+        .and_then(|b| serde_json::from_slice::<SyncPrefs>(&b).ok())
+        .unwrap_or_default();
     if let Ok(mut p) = PREFS.write() {
         *p = Some(loaded.clone());
     }
@@ -92,7 +101,9 @@ mod tests {
     fn off_by_default_and_old_files_still_load() {
         let d = SyncPrefs::default();
         assert!(!d.enabled && !d.meaning_search);
-        let p: SyncPrefs = serde_json::from_str(r#"{"enabled":true,"remote":"https://h/x.git","future":1}"#).unwrap();
+        let p: SyncPrefs =
+            serde_json::from_str(r#"{"enabled":true,"remote":"https://h/x.git","future":1}"#)
+                .unwrap();
         assert!(p.enabled && p.root.is_empty());
         assert_eq!(p.user_name(), "git");
     }

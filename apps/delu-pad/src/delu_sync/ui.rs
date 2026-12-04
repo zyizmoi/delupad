@@ -13,7 +13,9 @@ use crate::design::{Button, ButtonSize, Dialog, Field, FieldSize};
 use crate::input::{TextField, TextFieldEvent};
 
 fn now_secs() -> u64 {
-    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// Settings state that is not saved: the text fields.
@@ -47,7 +49,12 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
     };
     let remote = make("https://github.com/you/notes.git", &p.remote, true, cx);
     let user = make("git", &p.user, true, cx);
-    let device = make(&crate::delu_sync::prefs::default_device(), &p.device, false, cx);
+    let device = make(
+        &crate::delu_sync::prefs::default_device(),
+        &p.device,
+        false,
+        cx,
+    );
     let token = make("Paste an access token", "", true, cx);
     let mut subs = Vec::new();
     subs.push(cx.subscribe(&remote, |w, f, ev: &TextFieldEvent, cx| {
@@ -70,34 +77,61 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
             let _ = prefs::update(|p| p.device = t);
         }
     }));
-    subs.push(cx.subscribe(&token, |w, f, ev: &TextFieldEvent, cx| match ev {
-        TextFieldEvent::Submit => {
-            let t = f.read(cx).text.trim().to_owned();
-            let remote = prefs::get().remote;
-            if !t.is_empty() {
-                w.sync.native.secrets.get_or_insert_with(Secrets::open).set_token(&remote, &t);
+    subs.push(
+        cx.subscribe(&token, |w, f, ev: &TextFieldEvent, cx| match ev {
+            TextFieldEvent::Submit => {
+                let t = f.read(cx).text.trim().to_owned();
+                let remote = prefs::get().remote;
+                if !t.is_empty() {
+                    w.sync
+                        .native
+                        .secrets
+                        .get_or_insert_with(Secrets::open)
+                        .set_token(&remote, &t);
+                }
+                f.update(cx, |f, cx| f.set_text("", cx));
+                cx.global_mut::<SyncUi>().editing_token = false;
+                w.sync.status = Status::Off;
+                cx.notify();
             }
-            f.update(cx, |f, cx| f.set_text("", cx));
-            cx.global_mut::<SyncUi>().editing_token = false;
-            w.sync.status = Status::Off;
-            cx.notify();
-        }
-        TextFieldEvent::Cancel => {
-            f.update(cx, |f, cx| f.set_text("", cx));
-            cx.global_mut::<SyncUi>().editing_token = false;
-            cx.notify();
-        }
-        _ => {}
-    }));
-    cx.set_global(SyncUi { remote, user, device, token, editing_token: false, _subs: subs });
+            TextFieldEvent::Cancel => {
+                f.update(cx, |f, cx| f.set_text("", cx));
+                cx.global_mut::<SyncUi>().editing_token = false;
+                cx.notify();
+            }
+            _ => {}
+        }),
+    );
+    cx.set_global(SyncUi {
+        remote,
+        user,
+        device,
+        token,
+        editing_token: false,
+        _subs: subs,
+    });
 }
 
-fn row(title: &'static str, desc: impl Into<SharedString>, control: impl IntoElement) -> AnyElement {
-    div().w_full().child(crate::design::Item::new(title).description(Some(desc.into())).child(control)).into_any_element()
+fn row(
+    title: &'static str,
+    desc: impl Into<SharedString>,
+    control: impl IntoElement,
+) -> AnyElement {
+    div()
+        .w_full()
+        .child(
+            crate::design::Item::new(title)
+                .description(Some(desc.into()))
+                .child(control),
+        )
+        .into_any_element()
 }
 
 fn field(id: &'static str, f: &Entity<TextField>, w: f32) -> impl IntoElement {
-    Field::new(id).sized(FieldSize::Sm).w(px(w)).child(div().flex_1().min_w_0().child(f.clone()))
+    Field::new(id)
+        .sized(FieldSize::Sm)
+        .w(px(w))
+        .child(div().flex_1().min_w_0().child(f.clone()))
 }
 
 impl Workspace {
@@ -122,9 +156,24 @@ impl Workspace {
                 .font_family(crate::theme::UI_FONT)
                 .text_size(px(13.))
                 .line_height(px(20.))
-                .child(div().font_weight(FontWeight::MEDIUM).text_color(delu::color(Token::Ink)).child("Sync"))
-                .child(div().text_color(delu::color(if bad { Token::HlInk } else { Token::Ink3 })).child(format!("\u{b7} {line}")))
-                .on_click(cx.listener(move |w, _, _, cx| if n > 0 { w.sync_open_merge(cx) } else { w.sync_run(cx) }))
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(delu::color(Token::Ink))
+                        .child("Sync"),
+                )
+                .child(
+                    div()
+                        .text_color(delu::color(if bad { Token::HlInk } else { Token::Ink3 }))
+                        .child(format!("\u{b7} {line}")),
+                )
+                .on_click(cx.listener(move |w, _, _, cx| {
+                    if n > 0 {
+                        w.sync_open_merge(cx)
+                    } else {
+                        w.sync_run(cx)
+                    }
+                }))
                 .into_any_element(),
         )
     }
@@ -150,9 +199,27 @@ impl Workspace {
                 .font_family(crate::theme::UI_FONT)
                 .text_size(px(13.))
                 .text_color(delu::color(Token::HlInk))
-                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(banner_text(n)))
-                .child(Button::outline("sync-review").sized(ButtonSize::Tool).label("Review").on_click(cx.listener(|w, _, _, cx| w.sync_open_merge(cx))))
-                .child(Button::ghost("sync-banner-hide").sized(ButtonSize::Tool).label("Later").on_click(cx.listener(|w, _, _, cx| w.sync_dismiss_banner(cx))))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(banner_text(n)),
+                )
+                .child(
+                    Button::outline("sync-review")
+                        .sized(ButtonSize::Tool)
+                        .label("Review")
+                        .on_click(cx.listener(|w, _, _, cx| w.sync_open_merge(cx))),
+                )
+                .child(
+                    Button::ghost("sync-banner-hide")
+                        .sized(ButtonSize::Tool)
+                        .label("Later")
+                        .on_click(cx.listener(|w, _, _, cx| w.sync_dismiss_banner(cx))),
+                )
                 .into_any_element(),
         )
     }
@@ -167,7 +234,13 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(delu::color(Token::Ink3)).child(heading))
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(delu::color(Token::Ink3))
+                        .child(heading),
+                )
                 .child(
                     div()
                         .id(id)
@@ -182,56 +255,141 @@ impl Workspace {
                         .text_size(px(14.))
                         .line_height(px(21.))
                         .text_color(delu::color(Token::Ink))
-                        .child(if text.is_empty() { SharedString::from("Deleted here.") } else { SharedString::from(text.to_owned()) }),
+                        .child(if text.is_empty() {
+                            SharedString::from("Deleted here.")
+                        } else {
+                            SharedString::from(text.to_owned())
+                        }),
                 )
         };
         let (kind, labels) = match &v.item.kind {
-            ItemKind::Callouts => ("callouts", ["Keep this device's", "Keep the other device's", "Keep both"]),
-            ItemKind::Copy { .. } => ("copy", ["Keep this note, delete the other", "Use the other version", "Keep both"]),
+            ItemKind::Callouts => (
+                "callouts",
+                ["Keep this device's", "Keep the other device's", "Keep both"],
+            ),
+            ItemKind::Copy { .. } => (
+                "copy",
+                [
+                    "Keep this note, delete the other",
+                    "Use the other version",
+                    "Keep both",
+                ],
+            ),
             ItemKind::Kept => ("kept", ["Got it", "", ""]),
         };
         let title = format!("{} ({} of {})", v.item.path, v.pos, v.total);
-        let buttons = div().flex().justify_end().items_center().gap(px(8.)).flex_wrap()
-            .when(v.total > 1, |d| d.child(Button::ghost("sync-skip").sized(ButtonSize::Tool).label("Next").on_click(cx.listener(|w, _, _, cx| w.sync_skip(cx)))))
-            .child(Button::outline("sync-close").label("Close").on_click(cx.listener(|w, _, _, cx| w.sync_close_merge(cx))))
-            .when(kind != "kept", |d| {
-                d.child(Button::outline("sync-both").label(labels[2]).on_click(cx.listener(|w, _, _, cx| w.sync_choose(Choice::Both, cx))))
-                    .child(Button::outline("sync-other").label(labels[1]).on_click(cx.listener(|w, _, _, cx| w.sync_choose(Choice::Other, cx))))
+        let buttons = div()
+            .flex()
+            .justify_end()
+            .items_center()
+            .gap(px(8.))
+            .flex_wrap()
+            .when(v.total > 1, |d| {
+                d.child(
+                    Button::ghost("sync-skip")
+                        .sized(ButtonSize::Tool)
+                        .label("Next")
+                        .on_click(cx.listener(|w, _, _, cx| w.sync_skip(cx))),
+                )
             })
-            .child(Button::primary("sync-this").label(labels[0]).on_click(cx.listener(|w, _, _, cx| w.sync_choose(Choice::This, cx))));
+            .child(
+                Button::outline("sync-close")
+                    .label("Close")
+                    .on_click(cx.listener(|w, _, _, cx| w.sync_close_merge(cx))),
+            )
+            .when(kind != "kept", |d| {
+                d.child(
+                    Button::outline("sync-both")
+                        .label(labels[2])
+                        .on_click(cx.listener(|w, _, _, cx| w.sync_choose(Choice::Both, cx))),
+                )
+                .child(
+                    Button::outline("sync-other")
+                        .label(labels[1])
+                        .on_click(cx.listener(|w, _, _, cx| w.sync_choose(Choice::Other, cx))),
+                )
+            })
+            .child(
+                Button::primary("sync-this")
+                    .label(labels[0])
+                    .on_click(cx.listener(|w, _, _, cx| w.sync_choose(Choice::This, cx))),
+            );
         let note = match &v.item.kind {
-            ItemKind::Callouts => "Both versions are in the note as a callout. Keeping one removes the callout. The other device's whole note also stays beside it as a copy until you delete it.",
-            ItemKind::Copy { .. } => "The other device's whole note was kept beside this one, so nothing is lost.",
-            ItemKind::Kept => "One device deleted this note and the other edited it. The edited note was kept.",
+            ItemKind::Callouts => {
+                "Both versions are in the note as a callout. Keeping one removes the callout. The other device's whole note also stays beside it as a copy until you delete it."
+            }
+            ItemKind::Copy { .. } => {
+                "The other device's whole note was kept beside this one, so nothing is lost."
+            }
+            ItemKind::Kept => {
+                "One device deleted this note and the other edited it. The edited note was kept."
+            }
         };
         let dialog = Dialog::new("sync-merge")
             .title(title)
             .description(note)
             .w(px(760.))
             .closable(cx.listener(|w, _, _, cx| w.sync_close_merge(cx)))
-            .when(kind != "kept", |d| d.child(div().flex().gap(px(12.)).child(pane("sync-left", v.left.0, &v.left.1)).child(pane("sync-right", v.right.0, &v.right.1))))
-            .children(v.error.clone().map(|e| div().text_size(px(12.5)).text_color(delu::color(Token::HlInk)).child(e)))
+            .when(kind != "kept", |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .gap(px(12.))
+                        .child(pane("sync-left", v.left.0, &v.left.1))
+                        .child(pane("sync-right", v.right.0, &v.right.1)),
+                )
+            })
+            .children(v.error.clone().map(|e| {
+                div()
+                    .text_size(px(12.5))
+                    .text_color(delu::color(Token::HlInk))
+                    .child(e)
+            }))
             .footer(buttons);
-        Some(crate::design::dialog::scrim().child(dialog).into_any_element())
+        Some(
+            crate::design::dialog::scrim()
+                .child(dialog)
+                .into_any_element(),
+        )
     }
 
     /// The sync and earlier-note-search sections of Settings (Vault and files).
     pub(crate) fn sync_groups(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         ensure_ui(cx);
         let ui = cx.global::<SyncUi>();
-        let (remote, user, device, token, editing) = (ui.remote.clone(), ui.user.clone(), ui.device.clone(), ui.token.clone(), ui.editing_token);
+        let (remote, user, device, token, editing) = (
+            ui.remote.clone(),
+            ui.user.clone(),
+            ui.device.clone(),
+            ui.token.clone(),
+            ui.editing_token,
+        );
         let p = prefs::get();
         let mut rows = vec![row(
             "Sync with a remote",
             "Saves your notes after two idle minutes and when you quit, then shares them with a server you choose: GitHub, Gitea, Forgejo or your own. Off until you turn it on.",
-            crate::settings::switch("sync-enabled", p.enabled).on_click(cx.listener(move |w, _, _, cx| w.sync_set_enabled(!prefs::get().enabled, cx))),
+            crate::settings::switch("sync-enabled", p.enabled).on_click(
+                cx.listener(move |w, _, _, cx| w.sync_set_enabled(!prefs::get().enabled, cx)),
+            ),
         )];
         if p.enabled {
             let secrets = self.sync.native.secrets.as_ref();
             let saved = secrets.is_some_and(|s| s.token(&p.remote).is_some());
-            let keychain_note = if secrets.is_some_and(|s| !s.in_keychain) { " No keychain was found, so it is kept until you quit." } else { " It lives in your system keychain, never in your notes." };
-            rows.push(row("Remote address", "The HTTPS address of an empty repository on your host.", field("sync-remote", &remote, 280.)));
-            rows.push(row("User name", "Sent with the token. Most hosts accept anything.", field("sync-user", &user, 160.)));
+            let keychain_note = if secrets.is_some_and(|s| !s.in_keychain) {
+                " No keychain was found, so it is kept until you quit."
+            } else {
+                " It lives in your system keychain, never in your notes."
+            };
+            rows.push(row(
+                "Remote address",
+                "The HTTPS address of an empty repository on your host.",
+                field("sync-remote", &remote, 280.),
+            ));
+            rows.push(row(
+                "User name",
+                "Sent with the token. Most hosts accept anything.",
+                field("sync-user", &user, 160.),
+            ));
             let token_control = if editing {
                 field("sync-token", &token, 280.).into_any_element()
             } else {
@@ -246,23 +404,42 @@ impl Workspace {
                     })))
                     .into_any_element()
             };
-            rows.push(row("Access token", format!("For HTTPS remotes. Press Enter to save it.{keychain_note}"), token_control));
-            rows.push(row("This device's name", "Names the copy kept when two devices change the same words.", field("sync-device", &device, 160.)));
+            rows.push(row(
+                "Access token",
+                format!("For HTTPS remotes. Press Enter to save it.{keychain_note}"),
+                token_control,
+            ));
+            rows.push(row(
+                "This device's name",
+                "Names the copy kept when two devices change the same words.",
+                field("sync-device", &device, 160.),
+            ));
             let line = match &self.sync.status {
                 Status::Failed(why) => why.clone(),
-                _ if p.last_sync_secs > 0 => format!("Last synced {}.", super::model::ago_secs(now_secs(), p.last_sync_secs)),
+                _ if p.last_sync_secs > 0 => format!(
+                    "Last synced {}.",
+                    super::model::ago_secs(now_secs(), p.last_sync_secs)
+                ),
                 _ => "Not synced yet.".to_owned(),
             };
             let busy = matches!(self.sync.status, Status::Syncing);
             rows.push(row(
                 "Sync now",
                 line,
-                Button::outline("sync-now").sized(ButtonSize::Sm).label(if busy { "Syncing\u{2026}" } else { "Sync now" }).disabled(busy || p.remote.trim().is_empty())
+                Button::outline("sync-now")
+                    .sized(ButtonSize::Sm)
+                    .label(if busy { "Syncing\u{2026}" } else { "Sync now" })
+                    .disabled(busy || p.remote.trim().is_empty())
                     .on_click(cx.listener(|w, _, _, cx| w.sync_run(cx))),
             ));
             let n = self.sync_items().len();
             if n > 0 {
-                rows.push(row("Notes to look at", banner_text(n), crate::settings::button("sync-review-settings", "Review").on_click(cx.listener(|w, _, _, cx| w.sync_open_merge(cx)))));
+                rows.push(row(
+                    "Notes to look at",
+                    banner_text(n),
+                    crate::settings::button("sync-review-settings", "Review")
+                        .on_click(cx.listener(|w, _, _, cx| w.sync_open_merge(cx))),
+                ));
             }
         }
         vec![crate::settings::group("group-sync", Some("Sync"), rows).into_any_element()]
@@ -273,7 +450,9 @@ impl Workspace {
         let on = prefs::get().meaning_search;
         let ink3 = delu::color(Token::Ink3);
         let status = on.then(|| match &self.sync.embed {
-            EmbedPhase::Off | EmbedPhase::Downloading => ("Downloading the model\u{2026}".to_owned(), false),
+            EmbedPhase::Off | EmbedPhase::Downloading => {
+                ("Downloading the model\u{2026}".to_owned(), false)
+            }
             EmbedPhase::Ready => ("Ready. On this device, no network.".to_owned(), false),
             EmbedPhase::Failed(e) => (e.clone(), true),
         });

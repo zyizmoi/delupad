@@ -29,6 +29,8 @@ fn run(args: &[String]) -> Result<()> {
         Some("guard") => guard::run(rest),
         Some("core-wasm") => core_wasm::run(rest),
         Some("vendor") => vendor::run(rest),
-        _ => bail!("usage: cargo xtask <guard <brand|network|no-dev-keys|no-hotpatch|version|size> | core-wasm <build|clippy> | vendor <sync|check|save|refresh>>"),
+        _ => bail!(
+            "usage: cargo xtask <guard <brand|network|no-dev-keys|no-hotpatch|version|size> | core-wasm <build|clippy> | vendor <sync|check|save|refresh>>"
+        ),
     }
 }

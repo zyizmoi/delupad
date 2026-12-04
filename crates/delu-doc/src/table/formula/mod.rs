@@ -29,7 +29,21 @@ pub(crate) enum Node {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Bin { Eq, Ne, Lt, Le, Gt, Ge, Cat, Add, Sub, Mul, Div, Mod, Pow }
+pub(crate) enum Bin {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Cat,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    Pow,
+}
 
 /// What a formula is computed over: one record of one table.
 pub struct Ctx<'a> {
@@ -41,23 +55,45 @@ pub struct Ctx<'a> {
 }
 
 /// One function of the language, for the editor's list.
-pub struct FnDoc { pub name: &'static str, pub group: &'static str, pub sig: &'static str, pub desc: &'static str }
+pub struct FnDoc {
+    pub name: &'static str,
+    pub group: &'static str,
+    pub sig: &'static str,
+    pub desc: &'static str,
+}
 
 /// Parse `src` against `table`'s field names. Err: a message for the editor.
-pub fn compile(src: &str, table: &Table) -> Result<Expr, String> { parse::parse(src, table).map(Expr).map_err(|b| b.msg) }
+pub fn compile(src: &str, table: &Table) -> Result<Expr, String> {
+    parse::parse(src, table).map(Expr).map_err(|b| b.msg)
+}
 
 /// What is wrong with `src`, if anything: the bytes of the source at fault, and the message `compile` gives.
-pub fn check(src: &str, table: &Table) -> Option<(usize, usize, String)> { parse::parse(src, table).err().map(|b| (b.start, b.end, b.msg)) }
+pub fn check(src: &str, table: &Table) -> Option<(usize, usize, String)> {
+    parse::parse(src, table)
+        .err()
+        .map(|b| (b.start, b.end, b.msg))
+}
 
 /// The fields of the record's own table the formula reads.
 pub fn deps(e: &Expr) -> Vec<FieldId> {
     fn walk(n: &Node, out: &mut Vec<FieldId>) {
         match n {
             Node::Lit(_) => {}
-            Node::Field(id) => if !out.contains(id) { out.push(*id); },
+            Node::Field(id) => {
+                if !out.contains(id) {
+                    out.push(*id);
+                }
+            }
             Node::Neg(x) => walk(x, out),
-            Node::Bin(_, a, b) => { walk(a, out); walk(b, out); }
-            Node::Call(_, args) => for a in args { walk(a, out); },
+            Node::Bin(_, a, b) => {
+                walk(a, out);
+                walk(b, out);
+            }
+            Node::Call(_, args) => {
+                for a in args {
+                    walk(a, out);
+                }
+            }
         }
     }
     let mut out = vec![];
@@ -79,13 +115,40 @@ pub fn eval(e: &Expr, ctx: &Ctx) -> Value {
 /// (`{old}`, `[old]`, a bare `old`), text in quotes and everything else stays.
 pub fn rename_field(src: &str, old: &str, new: &str) -> String {
     let (toks, _) = lex::lex(src);
-    let braces = || if new.contains('}') && !new.contains(']') { format!("[{new}]") } else { format!("{{{new}}}") };
+    let braces = || {
+        if new.contains('}') && !new.contains(']') {
+            format!("[{new}]")
+        } else {
+            format!("{{{new}}}")
+        }
+    };
     let mut out = String::with_capacity(src.len() + new.len());
     let mut at = 0;
     for (i, t) in toks.iter().enumerate() {
         let with = match &t.tok {
-            Tok::Ref(n) if n == old || n.trim() == old => if src[t.start..].starts_with('[') && !new.contains(']') { format!("[{new}]") } else { braces() },
-            Tok::Ident(n) if n == old && !matches!(toks.get(i + 1), Some(Lexed { tok: Tok::LParen, .. })) => if lex::bare(new) { new.to_string() } else { braces() },
+            Tok::Ref(n) if n == old || n.trim() == old => {
+                if src[t.start..].starts_with('[') && !new.contains(']') {
+                    format!("[{new}]")
+                } else {
+                    braces()
+                }
+            }
+            Tok::Ident(n)
+                if n == old
+                    && !matches!(
+                        toks.get(i + 1),
+                        Some(Lexed {
+                            tok: Tok::LParen,
+                            ..
+                        })
+                    ) =>
+            {
+                if lex::bare(new) {
+                    new.to_string()
+                } else {
+                    braces()
+                }
+            }
             _ => continue,
         };
         out.push_str(&src[at..t.start]);
@@ -96,4 +159,6 @@ pub fn rename_field(src: &str, old: &str, new: &str) -> String {
     out
 }
 
-pub fn functions() -> &'static [FnDoc] { funcs::docs() }
+pub fn functions() -> &'static [FnDoc] {
+    funcs::docs()
+}

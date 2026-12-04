@@ -25,11 +25,21 @@ pub(crate) fn commit_only(t: &Target, now_secs: i64) -> Result<Option<String>, E
 }
 
 /// Commits, pulls (merging with Delu's rules) and pushes.
-pub(crate) fn sync_once(t: &Target, creds: &Credentials, now_secs: i64) -> Result<SyncReport, Error> {
+pub(crate) fn sync_once(
+    t: &Target,
+    creds: &Credentials,
+    now_secs: i64,
+) -> Result<SyncReport, Error> {
     let vault = GitVault::open_or_init(&t.root, GitConfig::new(t.device.clone()))?;
     vault.set_remote(&t.remote)?;
     let date = civil_date(now_secs);
-    vault.sync(creds, &SyncContext { now_secs, date: &date })
+    vault.sync(
+        creds,
+        &SyncContext {
+            now_secs,
+            date: &date,
+        },
+    )
 }
 
 #[cfg(test)]
@@ -37,7 +47,11 @@ mod tests {
     use super::*;
 
     fn target(root: &std::path::Path, device: &str, remote: &std::path::Path) -> Target {
-        Target { root: root.to_path_buf(), device: device.into(), remote: remote.to_string_lossy().into_owned() }
+        Target {
+            root: root.to_path_buf(),
+            device: device.into(),
+            remote: remote.to_string_lossy().into_owned(),
+        }
     }
 
     fn temp(name: &str) -> PathBuf {
@@ -60,7 +74,10 @@ mod tests {
         let r = sync_once(&ta, &none, now).unwrap();
         assert!(r.pushed && !r.needs_attention());
         sync_once(&tb, &none, now + 1).unwrap();
-        assert_eq!(std::fs::read_to_string(b.join("Plan.md")).unwrap(), "# Plan\n\nOne.\n");
+        assert_eq!(
+            std::fs::read_to_string(b.join("Plan.md")).unwrap(),
+            "# Plan\n\nOne.\n"
+        );
 
         // Both edit the same words.
         std::fs::write(a.join("Plan.md"), "# Plan\n\nLaptop.\n").unwrap();
@@ -69,7 +86,10 @@ mod tests {
         let r = sync_once(&tb, &none, now + 3).unwrap();
         assert!(r.needs_attention(), "{r:?}");
         let text = std::fs::read_to_string(b.join("Plan.md")).unwrap();
-        assert!(text.contains("[!conflict]") && text.contains("Laptop.") && text.contains("Phone."), "{text}");
+        assert!(
+            text.contains("[!conflict]") && text.contains("Laptop.") && text.contains("Phone."),
+            "{text}"
+        );
         let copy = r.conflicts[0].copy.clone().unwrap();
         assert_eq!(copy, "Plan (conflict 2026-12-04 laptop).md");
         assert!(b.join(&copy).exists());
@@ -93,7 +113,11 @@ mod tests {
     fn a_missing_remote_is_a_plain_error() {
         let a = temp("a3");
         std::fs::write(a.join("n.md"), "x").unwrap();
-        let t = Target { root: a.clone(), device: "d".into(), remote: " ".into() };
+        let t = Target {
+            root: a.clone(),
+            device: "d".into(),
+            remote: " ".into(),
+        };
         let e = sync_once(&t, &Credentials::none(), 1).unwrap_err();
         assert_eq!(e.user_message(), "Sync is not set up yet.");
         let _ = std::fs::remove_dir_all(a);

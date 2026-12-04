@@ -4,10 +4,10 @@
 
 use super::render::R;
 use super::view::{Editor, EditorEvent, Menu};
-use crate::settings::display_title;
-use crate::model::Block;
 use crate::editor_theme::Theme;
 use crate::editor_ui::{icon, ui_text};
+use crate::model::Block;
+use crate::settings::display_title;
 use gpui::{prelude::FluentBuilder, *};
 
 /// Containers inside the page keep crisp corners: the box at 5, the
@@ -18,7 +18,11 @@ const ROW: f32 = 4.;
 /// 16px page glyph, or the page's emoji icon.
 fn page_icon(emoji: &Option<String>) -> AnyElement {
     match emoji {
-        Some(e) => div().text_size(px(16.)).line_height(px(18.)).child(e.clone()).into_any_element(),
+        Some(e) => div()
+            .text_size(px(16.))
+            .line_height(px(18.))
+            .child(e.clone())
+            .into_any_element(),
         None => icon("doc", 16., Theme::icon()).into_any_element(),
     }
 }
@@ -40,7 +44,16 @@ impl R<'_> {
                 .items_center()
                 .rounded(px(ROW))
                 .hover(|s| s.bg(Theme::fill_hover()))
-                .child(div().size(px(20.)).p(px(2.)).flex_none().flex().items_center().justify_center().child(page_icon(&ed.core.doc.icon)))
+                .child(
+                    div()
+                        .size(px(20.))
+                        .p(px(2.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(page_icon(&ed.core.doc.icon)),
+                )
                 .child(
                     div()
                         .min_w_0()
@@ -67,11 +80,32 @@ impl R<'_> {
                 Theme::button_border()
             })
             .when(menu_on, |d| {
-                d.child(div().absolute().top(px(-3.)).left(px(-3.)).right(px(-3.)).bottom(px(-3.)).rounded(px(RADIUS + 3.)).border_2().border_color(Theme::code_hover_ring()))
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(-3.))
+                        .left(px(-3.))
+                        .right(px(-3.))
+                        .bottom(px(-3.))
+                        .rounded(px(RADIUS + 3.))
+                        .border_2()
+                        .border_color(Theme::code_hover_ring()),
+                )
             });
         if ed.sub_pages.is_empty() {
             content = content.child(
-                div().h(px(240.)).flex().items_center().justify_center().text_size(px(13.)).line_height(px(20.)).text_color(Theme::text_caption()).child(crate::settings::tr("此文件夹中没有其他文档", "No other documents in this folder")),
+                div()
+                    .h(px(240.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(13.))
+                    .line_height(px(20.))
+                    .text_color(Theme::text_caption())
+                    .child(crate::settings::tr(
+                        "此文件夹中没有其他文档",
+                        "No other documents in this folder",
+                    )),
             );
         }
         for p in &ed.sub_pages {
@@ -87,9 +121,29 @@ impl R<'_> {
                     .rounded(px(ROW))
                     .cursor_default()
                     .hover(|s| s.bg(Theme::fill_hover()))
-                    .child(div().w(px(20.)).h(px(22.)).mr(px(6.)).p(px(2.)).flex_none().flex().items_center().justify_center().child(page_icon(&p.icon)))
+                    .child(
+                        div()
+                            .w(px(20.))
+                            .h(px(22.))
+                            .mr(px(6.))
+                            .p(px(2.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(page_icon(&p.icon)),
+                    )
                     // A page block's title: body size.
-                    .child(div().flex_1().min_w_0().text_size(px(15.)).line_height(px(22.)).text_color(Theme::text()).line_clamp(2).child(display_title(&p.title)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(15.))
+                            .line_height(px(22.))
+                            .text_color(Theme::text())
+                            .line_clamp(2)
+                            .child(display_title(&p.title)),
+                    )
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |_, _, _, cx| {
@@ -99,6 +153,10 @@ impl R<'_> {
                     ),
             );
         }
-        div().max_w(px(720.)).child(header).child(content).into_any_element()
+        div()
+            .max_w(px(720.))
+            .child(header)
+            .child(content)
+            .into_any_element()
     }
 }

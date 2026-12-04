@@ -7,7 +7,9 @@ use toml_edit::DocumentMut;
 
 /// The repository root (xtask lives directly under it).
 pub fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
 }
 
 /// `cargo` (the one that started xtask) run from the repository root.
@@ -28,7 +30,10 @@ pub fn run(cmd: &mut Command) -> Result<()> {
 
 /// Runs a command and returns its stdout (stderr passes through).
 pub fn output(cmd: &mut Command) -> Result<String> {
-    let out = cmd.stderr(std::process::Stdio::inherit()).output().with_context(|| format!("starting {cmd:?}"))?;
+    let out = cmd
+        .stderr(std::process::Stdio::inherit())
+        .output()
+        .with_context(|| format!("starting {cmd:?}"))?;
     if !out.status.success() {
         bail!("{cmd:?} failed ({})", out.status);
     }
@@ -45,7 +50,11 @@ pub fn git_files(others: bool, pathspecs: &[&str]) -> Result<Vec<String>> {
     if !pathspecs.is_empty() {
         c.arg("--").args(pathspecs);
     }
-    Ok(output(&mut c)?.split('\0').filter(|s| !s.is_empty()).map(String::from).collect())
+    Ok(output(&mut c)?
+        .split('\0')
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect())
 }
 
 /// The text of a file under the repository root.
@@ -69,7 +78,10 @@ pub fn delu_list(key: &str) -> Result<Vec<String>> {
         .and_then(|d| d.get(key))
         .and_then(|l| l.as_array())
         .with_context(|| format!("Cargo.toml: workspace.metadata.delu.{key} is missing"))?;
-    Ok(list.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+    Ok(list
+        .iter()
+        .filter_map(|v| v.as_str().map(String::from))
+        .collect())
 }
 
 /// Collects failures so a guard reports all of them before it exits non-zero.

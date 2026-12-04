@@ -24,16 +24,14 @@ use delu_ai::{CompletionRequest, CompletionResponse, LlmClient, LlmError, ModelR
 use delu_annot::Annotation;
 use delu_embed::Embedder;
 use delu_graph::{
-    AreaView, EdgeId, EdgeType, GraphEngine, Hop, Layout, LayoutConfig, LayoutInput, LayoutPlan, NoteKey,
-    Path as GraphPath, Point, Power, RelationGate, Tension, plan_layout,
+    AreaView, EdgeId, EdgeType, GraphEngine, Hop, Layout, LayoutConfig, LayoutInput, LayoutPlan,
+    NoteKey, Path as GraphPath, Point, Power, RelationGate, Tension, plan_layout,
 };
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Task, WeakEntity};
 
 #[cfg(target_family = "wasm")]
 use super::build::Step;
 use super::build::{BuildJob, Built, UpdateOutcome};
-#[cfg(target_family = "wasm")]
-use delu_graph::LayoutProgress;
 use super::checks::{self, Checked, RelationMock};
 use super::core::{ActionError, Confirmation, GraphCore, ProposalCard};
 use super::prefs::GraphPrefs;
@@ -41,6 +39,8 @@ use super::usage::{UsageLedger, UsageRecord};
 use crate::delu_reader::clock::{UlidIds, now_ms};
 use crate::delu_reader::provider::Llm;
 use crate::delu_reader::runtime::{Sensed, SharedSpend};
+#[cfg(target_family = "wasm")]
+use delu_graph::LayoutProgress;
 
 /// A graph of at most this many notes is updated on the UI thread: the update is budgeted at 50 ms
 /// there (CONSTITUTION article 4), and no frame ever sees the graph missing. Bigger ones update on the
@@ -186,12 +186,24 @@ impl gpui::Global for SharedGraphs {}
 /// The model for the library at `root`: the one another window already opened, else `own` (if it has no
 /// library, or this one), else a new one. A window calls this when it opens a library and uses what
 /// it returns from then on.
-pub(crate) fn shared_for(root: &Path, own: &Entity<GraphModel>, cx: &mut App) -> Entity<GraphModel> {
-    if let Some(live) = cx.try_global::<SharedGraphs>().and_then(|g| g.0.get(root)).and_then(WeakEntity::upgrade) {
+pub(crate) fn shared_for(
+    root: &Path,
+    own: &Entity<GraphModel>,
+    cx: &mut App,
+) -> Entity<GraphModel> {
+    if let Some(live) = cx
+        .try_global::<SharedGraphs>()
+        .and_then(|g| g.0.get(root))
+        .and_then(WeakEntity::upgrade)
+    {
         return live;
     }
     let free = own.read(cx).library().is_none_or(|r| r == root);
-    let model = if free { own.clone() } else { cx.new(|_| GraphModel::new()) };
+    let model = if free {
+        own.clone()
+    } else {
+        cx.new(|_| GraphModel::new())
+    };
     let shared = cx.default_global::<SharedGraphs>();
     shared.0.retain(|_, w| w.upgrade().is_some());
     shared.0.insert(root.to_path_buf(), model.downgrade());
@@ -228,7 +240,11 @@ impl GraphModel {
             removed: HashSet::new(),
             debounce: None,
             flush: None,
-            sensed: Sensed { focused: true, on_battery: None, low_power: None },
+            sensed: Sensed {
+                focused: true,
+                on_battery: None,
+                low_power: None,
+            },
             llm: None,
             spend: None,
             battery_on_ask: true,
@@ -303,7 +319,11 @@ impl GraphModel {
     }
 
     /// The local embedding model, once meaning search is on; `None` turns similar notes off and frees the vectors.
-    pub(crate) fn set_embedder(&mut self, e: Option<(Arc<dyn Embedder>, String)>, cx: &mut Context<Self>) {
+    pub(crate) fn set_embedder(
+        &mut self,
+        e: Option<(Arc<dyn Embedder>, String)>,
+        cx: &mut Context<Self>,
+    ) {
         let same = match (&self.embedder, &e) {
             // Peer windows each hold their own handle to the one model; the id says it is the same one.
             (Some((a, ia)), Some((b, ib))) => Arc::ptr_eq(a, b) || ia == ib,
@@ -321,7 +341,13 @@ impl GraphModel {
     }
 
     /// The reader's provider and keys, and the ledger of the one daily cap.
-    pub(crate) fn set_llm(&mut self, llm: Option<LlmHandle>, spend: SharedSpend, battery_on_ask: bool, cx: &mut Context<Self>) {
+    pub(crate) fn set_llm(
+        &mut self,
+        llm: Option<LlmHandle>,
+        spend: SharedSpend,
+        battery_on_ask: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.llm = llm;
         self.spend = Some(spend);
         self.battery_on_ask = battery_on_ask;
@@ -342,7 +368,12 @@ impl GraphModel {
     }
 
     /// The reader's contradiction annotations, for tensions (applied at the next build).
-    pub(crate) fn set_annotations(&mut self, annotations: Vec<Annotation>, keys: HashMap<String, NoteKey>, cx: &mut Context<Self>) {
+    pub(crate) fn set_annotations(
+        &mut self,
+        annotations: Vec<Annotation>,
+        keys: HashMap<String, NoteKey>,
+        cx: &mut Context<Self>,
+    ) {
         let changed = self.annotations.0 != annotations;
         self.annotations = (annotations, keys);
         if changed {
@@ -361,7 +392,11 @@ impl GraphModel {
             return;
         }
         self.seeded = true;
-        if self.core.as_mut().is_some_and(|c| c.dev_seed(now_i64()) > 0) {
+        if self
+            .core
+            .as_mut()
+            .is_some_and(|c| c.dev_seed(now_i64()) > 0)
+        {
             cx.emit(GraphEvent::Changed);
             cx.notify();
         }
@@ -385,7 +420,13 @@ impl GraphModel {
 
     /// Files changed (saved in the editor, or seen by the watcher). Paths are relative to the library.
     /// `rescan`: the watcher lost track, so look at everything.
-    pub(crate) fn notes_changed(&mut self, changed: Vec<String>, removed: Vec<String>, rescan: bool, cx: &mut Context<Self>) {
+    pub(crate) fn notes_changed(
+        &mut self,
+        changed: Vec<String>,
+        removed: Vec<String>,
+        rescan: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(core) = &self.core else { return };
         if !rescan && !core.needs_update(&changed, &removed) {
             return;
@@ -447,7 +488,9 @@ impl GraphModel {
 
     fn schedule_build(&mut self, force: bool, cx: &mut Context<Self>) {
         let saving = self.power_saving();
-        let Some(core) = self.core.as_mut() else { return };
+        let Some(core) = self.core.as_mut() else {
+            return;
+        };
         if self.building {
             self.rebuild_again = true;
             self.force_next |= force;
@@ -464,7 +507,9 @@ impl GraphModel {
         if !self.full_next && !self.links_only_engine && !first {
             let paths: Vec<String> = self.pending.drain().collect();
             let embedder = self.embedder.as_ref().map(|(e, _)| e.clone());
-            if let Some(job) = core.begin_update(paths, &self.prefs, embedder, &self.annotations, now_i64()) {
+            if let Some(job) =
+                core.begin_update(paths, &self.prefs, embedder, &self.annotations, now_i64())
+            {
                 let notes = core.note_count();
                 self.stale = false;
                 self.building = true;
@@ -479,16 +524,31 @@ impl GraphModel {
         let links_only = saving && !force;
         self.links_only_engine = links_only;
         self.stale = links_only;
-        let embedder = if links_only { None } else { self.embedder.clone() };
-        let spec = core.spec(&self.prefs, embedder.as_ref().map(|(e, id)| (e.clone(), id.as_str())), self.annotations.clone(), now_i64());
+        let embedder = if links_only {
+            None
+        } else {
+            self.embedder.clone()
+        };
+        let spec = core.spec(
+            &self.prefs,
+            embedder.as_ref().map(|(e, id)| (e.clone(), id.as_str())),
+            self.annotations.clone(),
+            now_i64(),
+        );
         self.build_key = Some(self.prefs.build_key());
         self.building = true;
-        self.phase = Phase::Building { done: 0, total: spec.paths.len() };
+        self.phase = Phase::Building {
+            done: 0,
+            total: spec.paths.len(),
+        };
         cx.notify();
         let job = BuildJob::new(spec);
         #[cfg(not(target_family = "wasm"))]
         cx.spawn(async move |this, cx| {
-            let built = cx.background_executor().spawn(async move { job.run() }).await;
+            let built = cx
+                .background_executor()
+                .spawn(async move { job.run() })
+                .await;
             let _ = this.update(cx, |m, cx| m.finish_build(built, cx));
         })
         .detach();
@@ -518,7 +578,10 @@ impl GraphModel {
         #[cfg(not(target_family = "wasm"))]
         if notes > INLINE_UPDATE_NOTES {
             cx.spawn(async move |this, cx| {
-                let out = cx.background_executor().spawn(async move { job.run() }).await;
+                let out = cx
+                    .background_executor()
+                    .spawn(async move { job.run() })
+                    .await;
                 let _ = this.update(cx, |m, cx| m.finish_update(out, cx));
             })
             .detach();
@@ -531,7 +594,9 @@ impl GraphModel {
 
     fn finish_update(&mut self, out: UpdateOutcome, cx: &mut Context<Self>) {
         self.building = false;
-        let Some(core) = self.core.as_mut() else { return };
+        let Some(core) = self.core.as_mut() else {
+            return;
+        };
         if !core.finish_update(out) {
             // Something a patch cannot follow (a new note, a question): build in full.
             self.full_next = true;
@@ -544,7 +609,9 @@ impl GraphModel {
 
     fn finish_build(&mut self, built: Built, cx: &mut Context<Self>) {
         self.building = false;
-        let Some(core) = self.core.as_mut() else { return };
+        let Some(core) = self.core.as_mut() else {
+            return;
+        };
         core.install(built);
         self.after_install(cx);
     }
@@ -571,7 +638,11 @@ impl GraphModel {
 
     /// Writes what is due to the cache (also on quit).
     pub(crate) fn flush_cache(&mut self) {
-        let id = self.embedder.as_ref().map(|(_, id)| id.clone()).unwrap_or_default();
+        let id = self
+            .embedder
+            .as_ref()
+            .map(|(_, id)| id.clone())
+            .unwrap_or_default();
         if let Some(c) = &mut self.core {
             c.flush_cache(&id);
             c.write_state("checked.txt", &self.checked.to_text());
@@ -587,7 +658,10 @@ impl GraphModel {
         let Some(core) = &self.core else { return };
         let Some(pg) = core.petgraph() else { return };
         let data = pg.data();
-        let notes: Vec<(usize, NoteKey)> = data.note_nodes().map(|(id, n)| (id.index(), n.key.clone())).collect();
+        let notes: Vec<(usize, NoteKey)> = data
+            .note_nodes()
+            .map(|(id, n)| (id.index(), n.key.clone()))
+            .collect();
         let n = data.node_count();
         let mut saved: Vec<Option<Point>> = vec![None; n];
         let mut area_of: Vec<Option<u32>> = vec![None; n];
@@ -603,12 +677,36 @@ impl GraphModel {
             .edges()
             .iter()
             .filter(|e| e.status.is_visible())
-            .map(|e| (u32::try_from(e.from.index()).unwrap_or(0), u32::try_from(e.to.index()).unwrap_or(0), e.weight.get()))
+            .map(|e| {
+                (
+                    u32::try_from(e.from.index()).unwrap_or(0),
+                    u32::try_from(e.to.index()).unwrap_or(0),
+                    e.weight.get(),
+                )
+            })
             .collect();
-        let fraction = if notes.is_empty() { 0.0 } else { notes.iter().filter(|(i, _)| saved.get(*i).is_some_and(Option::is_some)).count() as f32 / notes.len() as f32 };
-        let power = if self.power_saving() && !self.prefs.layout_on_battery { Power::Battery } else { Power::Normal };
+        let fraction = if notes.is_empty() {
+            0.0
+        } else {
+            notes
+                .iter()
+                .filter(|(i, _)| saved.get(*i).is_some_and(Option::is_some))
+                .count() as f32
+                / notes.len() as f32
+        };
+        let power = if self.power_saving() && !self.prefs.layout_on_battery {
+            Power::Battery
+        } else {
+            Power::Normal
+        };
         let cfg = LayoutConfig::default();
-        let input = LayoutInput { n, edges: &edges, area_of: &area_of, saved: &saved, seed: delu_graph::content_hash(core.vault_id()) };
+        let input = LayoutInput {
+            n,
+            edges: &edges,
+            area_of: &area_of,
+            saved: &saved,
+            seed: delu_graph::content_hash(core.vault_id()),
+        };
         let plan = plan_layout(power, fraction, tidy, &cfg);
         let mut layout = Layout::start(&input, cfg);
         let cap = match plan {
@@ -666,7 +764,10 @@ impl GraphModel {
     }
 
     fn collect(notes: &[(usize, NoteKey)], pos: &[Point]) -> Vec<(NoteKey, Point)> {
-        notes.iter().filter_map(|(i, k)| pos.get(*i).map(|p| (k.clone(), *p))).collect()
+        notes
+            .iter()
+            .filter_map(|(i, k)| pos.get(*i).map(|p| (k.clone(), *p)))
+            .collect()
     }
 
     fn finish_layout(&mut self, notes: &[(usize, NoteKey)], pos: &[Point], cx: &mut Context<Self>) {
@@ -686,21 +787,39 @@ impl GraphModel {
     /// Starts the next relation check if the person opted in, a note changed, every gate allows it
     /// and there is something worth asking. Called after events; it never loops on a timer.
     pub(crate) fn evaluate_checks(&mut self, cx: &mut Context<Self>) {
-        let held = checks::held_reason(self.sensed, self.battery_on_ask, self.prefs.ai_relations, self.llm.as_ref().and_then(|l| l.refusal.as_deref()));
+        let held = checks::held_reason(
+            self.sensed,
+            self.battery_on_ask,
+            self.prefs.ai_relations,
+            self.llm.as_ref().and_then(|l| l.refusal.as_deref()),
+        );
         if held != self.held {
             self.held = held;
             cx.notify();
         }
-        if self.checking || self.building || !held.is_empty() || (self.check_scope.is_empty() && !self.library_pass) {
+        if self.checking
+            || self.building
+            || !held.is_empty()
+            || (self.check_scope.is_empty() && !self.library_pass)
+        {
             return;
         }
-        let (Some(core), Some(llm)) = (self.core.as_ref(), self.llm.clone()) else { return };
+        let (Some(core), Some(llm)) = (self.core.as_ref(), self.llm.clone()) else {
+            return;
+        };
         if !core.ready() {
             return;
         }
         let session = SessionKey::derive(&["delu-graph", core.vault_id()]);
         let scope = (!self.library_pass).then(|| self.check_scope.clone());
-        let Some(plan) = checks::plan(core, &self.prefs, scope.as_ref(), &self.checked, &llm.model, Some(session)) else {
+        let Some(plan) = checks::plan(
+            core,
+            &self.prefs,
+            scope.as_ref(),
+            &self.checked,
+            &llm.model,
+            Some(session),
+        ) else {
             self.check_scope.clear();
             self.library_pass = false;
             return;
@@ -716,15 +835,24 @@ impl GraphModel {
             return;
         }
         self.checking = true;
-        let runner = if llm.mock { Runner::Mock } else { Runner::Real(llm.client.clone()) };
+        let runner = if llm.mock {
+            Runner::Mock
+        } else {
+            Runner::Real(llm.client.clone())
+        };
         let mut req = plan.request.clone();
         let (mut model, mock) = (llm.model.clone(), llm.mock);
         // Relation checks run on the light tier where the provider has a tier map (delu_ai::AiTask).
-        if let Some(t) = model.provider.tier_model(delu_ai::AiTask::RelationCheck.default_tier()) {
+        if let Some(t) = model
+            .provider
+            .tier_model(delu_ai::AiTask::RelationCheck.default_tier())
+        {
             model.model = t.model.to_owned();
             req.model = model.clone();
             req.thinking = t.thinking;
-            req.max_output_tokens = req.max_output_tokens.map(|n| n + delu_ai::thinking_headroom(t.thinking));
+            req.max_output_tokens = req
+                .max_output_tokens
+                .map(|n| n + delu_ai::thinking_headroom(t.thinking));
         }
         cx.spawn(async move |this, cx| {
             let t0 = web_time::Instant::now();
@@ -733,19 +861,39 @@ impl GraphModel {
             #[cfg(target_family = "wasm")]
             let result = run_check(runner, req).await;
             let ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX);
-            let _ = this.update(cx, |m, cx| m.finish_check(&plan, &model, mock, result, ms, cx));
+            let _ = this.update(cx, |m, cx| {
+                m.finish_check(&plan, &model, mock, result, ms, cx)
+            });
         })
         .detach();
     }
 
-    fn finish_check(&mut self, plan: &checks::Plan, model: &ModelRef, mock: bool, result: Result<CompletionResponse, LlmError>, ms: u64, cx: &mut Context<Self>) {
+    fn finish_check(
+        &mut self,
+        plan: &checks::Plan,
+        model: &ModelRef,
+        mock: bool,
+        result: Result<CompletionResponse, LlmError>,
+        ms: u64,
+        cx: &mut Context<Self>,
+    ) {
         self.checking = false;
         let now = now_ms();
         let name = model.to_string();
         if !mock {
             let usage = result.as_ref().map(|r| r.usage).unwrap_or_default();
-            let cost_micro = delu_ai::PriceTable::bundled().price_for(&model.model).map_or(0, |p| p.cost(&usage).0);
-            crate::delu_reader::decide::log_call(crate::delu_reader::decide::Call { at_ms: now, task: "relation_check", model: model.model.clone(), ms, usage, cost_micro, error: result.as_ref().err().map(ToString::to_string) });
+            let cost_micro = delu_ai::PriceTable::bundled()
+                .price_for(&model.model)
+                .map_or(0, |p| p.cost(&usage).0);
+            crate::delu_reader::decide::log_call(crate::delu_reader::decide::Call {
+                at_ms: now,
+                task: "relation_check",
+                model: model.model.clone(),
+                ms,
+                usage,
+                cost_micro,
+                error: result.as_ref().err().map(ToString::to_string),
+            });
         }
         match result {
             Ok(resp) => {
@@ -759,7 +907,9 @@ impl GraphModel {
                     }
                     _ => 0,
                 };
-                let applied = self.core.as_mut().map(|c| checks::apply_reply(c, plan, &resp.text, &name, i64::try_from(now).unwrap_or(0)));
+                let applied = self.core.as_mut().map(|c| {
+                    checks::apply_reply(c, plan, &resp.text, &name, i64::try_from(now).unwrap_or(0))
+                });
                 let proposed = match applied {
                     Some(Ok(o)) => {
                         for k in o.checked {
@@ -776,7 +926,16 @@ impl GraphModel {
                     }
                     None => 0,
                 };
-                self.usage.push(UsageRecord::new(i64::try_from(now).unwrap_or(0), &name, &resp.usage, ms, cost, plan.pairs.len(), proposed, mock));
+                self.usage.push(UsageRecord::new(
+                    i64::try_from(now).unwrap_or(0),
+                    &name,
+                    &resp.usage,
+                    ms,
+                    cost,
+                    plan.pairs.len(),
+                    proposed,
+                    mock,
+                ));
                 if let Some(c) = &self.core {
                     c.write_state("usage.jsonl", &self.usage.to_text());
                     c.write_state("checked.txt", &self.checked.to_text());
@@ -797,11 +956,24 @@ impl GraphModel {
 
     /// "Check the whole library once": how many calls and about what it costs, before anything is sent.
     pub(crate) fn library_estimate(&self) -> (usize, delu_ai::MicroUsd) {
-        let Some(core) = &self.core else { return (0, delu_ai::MicroUsd(0)) };
-        let model = self.llm.as_ref().map(|l| l.model.to_string()).unwrap_or_default();
-        let pairs = checks::candidates(core, &self.prefs, None, &self.checked, &model, usize::MAX).len();
+        let Some(core) = &self.core else {
+            return (0, delu_ai::MicroUsd(0));
+        };
+        let model = self
+            .llm
+            .as_ref()
+            .map(|l| l.model.to_string())
+            .unwrap_or_default();
+        let pairs =
+            checks::candidates(core, &self.prefs, None, &self.checked, &model, usize::MAX).len();
         let calls = pairs.div_ceil(checks::MAX_PAIRS);
-        let per = self.usage.records().filter(|r| !r.mock).map(|r| r.cost_micro).max().unwrap_or(1_000);
+        let per = self
+            .usage
+            .records()
+            .filter(|r| !r.mock)
+            .map(|r| r.cost_micro)
+            .max()
+            .unwrap_or(1_000);
         (calls, delu_ai::MicroUsd(per * calls as u64))
     }
 
@@ -825,8 +997,16 @@ impl GraphModel {
 
     /// Confirm: writes the key to a note's frontmatter and logs it. The editor is told to reload that
     /// note (`NoteWritten`). If the write cannot be made nothing changes and the error is one line.
-    pub(crate) fn confirm(&mut self, edge: &EdgeId, from_note: Option<&str>, cx: &mut Context<Self>) -> Result<Confirmation, ActionError> {
-        let core = self.core.as_mut().ok_or_else(|| ActionError("No library is open.".into()))?;
+    pub(crate) fn confirm(
+        &mut self,
+        edge: &EdgeId,
+        from_note: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> Result<Confirmation, ActionError> {
+        let core = self
+            .core
+            .as_mut()
+            .ok_or_else(|| ActionError("No library is open.".into()))?;
         let done = core.confirm(edge, from_note, now_i64())?;
         let path = done.note.as_str().to_owned();
         cx.emit(GraphEvent::NoteWritten(path.clone()));
@@ -835,16 +1015,31 @@ impl GraphModel {
     }
 
     /// "Not related": nothing is written to any note.
-    pub(crate) fn dismiss(&mut self, edge: &EdgeId, cx: &mut Context<Self>) -> Result<(), ActionError> {
-        let core = self.core.as_mut().ok_or_else(|| ActionError("No library is open.".into()))?;
+    pub(crate) fn dismiss(
+        &mut self,
+        edge: &EdgeId,
+        cx: &mut Context<Self>,
+    ) -> Result<(), ActionError> {
+        let core = self
+            .core
+            .as_mut()
+            .ok_or_else(|| ActionError("No library is open.".into()))?;
         core.dismiss(edge, now_i64())?;
         self.after_decision(None, cx);
         Ok(())
     }
 
     /// Undo from the toast or Cmd+Z (`undo`: proposed again) or "Remove relation" (`undo` false).
-    pub(crate) fn take_back(&mut self, edge: &EdgeId, undo: bool, cx: &mut Context<Self>) -> Result<(), ActionError> {
-        let core = self.core.as_mut().ok_or_else(|| ActionError("No library is open.".into()))?;
+    pub(crate) fn take_back(
+        &mut self,
+        edge: &EdgeId,
+        undo: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), ActionError> {
+        let core = self
+            .core
+            .as_mut()
+            .ok_or_else(|| ActionError("No library is open.".into()))?;
         let note = core.take_back(edge, undo, now_i64())?;
         let path = note.as_str().to_owned();
         cx.emit(GraphEvent::NoteWritten(path.clone()));
@@ -866,17 +1061,26 @@ impl GraphModel {
 
     /// Connections of a note, grouped by relation (backs up, expands on, pulls against, same question, ...).
     pub(crate) fn connections(&self, path: &str) -> Vec<(EdgeType, Vec<Hop>)> {
-        self.core.as_ref().map(|c| c.connections(path)).unwrap_or_default()
+        self.core
+            .as_ref()
+            .map(|c| c.connections(path))
+            .unwrap_or_default()
     }
 
     /// Neighbours up to `depth` steps out.
     pub(crate) fn neighbours(&self, path: &str, depth: u8) -> Vec<Hop> {
-        self.core.as_ref().map(|c| c.neighbours(path, depth)).unwrap_or_default()
+        self.core
+            .as_ref()
+            .map(|c| c.neighbours(path, depth))
+            .unwrap_or_default()
     }
 
     /// Tensions of a note, or of the library.
     pub(crate) fn tensions(&self, path: Option<&str>) -> Vec<Tension> {
-        self.core.as_ref().map(|c| c.tensions(path)).unwrap_or_default()
+        self.core
+            .as_ref()
+            .map(|c| c.tensions(path))
+            .unwrap_or_default()
     }
 
     /// The cheapest chain of connections between two notes.
@@ -886,7 +1090,10 @@ impl GraphModel {
 
     /// The graph data, for the Graph canvas.
     pub(crate) fn data(&self) -> Option<&delu_graph::GraphData> {
-        self.core.as_ref().and_then(GraphCore::petgraph).map(delu_graph::PetGraphEngine::data)
+        self.core
+            .as_ref()
+            .and_then(GraphCore::petgraph)
+            .map(delu_graph::PetGraphEngine::data)
     }
 
     /// The area a note is in.
@@ -895,8 +1102,15 @@ impl GraphModel {
     }
 
     /// A path that avoids some notes and leaves out the direct line between the two.
-    pub(crate) fn path_avoiding(&self, from: &str, to: &str, avoid: &[String]) -> Option<GraphPath> {
-        self.core.as_ref().and_then(|c| c.path_avoiding(from, to, avoid))
+    pub(crate) fn path_avoiding(
+        &self,
+        from: &str,
+        to: &str,
+        avoid: &[String],
+    ) -> Option<GraphPath> {
+        self.core
+            .as_ref()
+            .and_then(|c| c.path_avoiding(from, to, avoid))
     }
 
     /// The areas with their labels, largest first.
@@ -911,7 +1125,10 @@ impl GraphModel {
 
     /// Proposed relations as cards, for one note or the library.
     pub(crate) fn proposals(&self, path: Option<&str>) -> Vec<ProposalCard> {
-        self.core.as_ref().map(|c| c.proposals(path)).unwrap_or_default()
+        self.core
+            .as_ref()
+            .map(|c| c.proposals(path))
+            .unwrap_or_default()
     }
 
     /// The recent relation checks and what they cost, for the token report.

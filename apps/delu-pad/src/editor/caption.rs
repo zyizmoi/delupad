@@ -7,9 +7,9 @@ use super::math;
 use super::table::{CellSel, CellSelKind};
 use super::text::{RichTextElement, TextSpec};
 use super::view::{Editor, EditorEvent};
+use crate::editor_theme::Theme;
 use crate::input::{TextField, TextFieldEvent};
 use crate::model::{Align, Block, BlockId, BlockKind, InlineKind, Marks, RichText};
-use crate::editor_theme::Theme;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
@@ -33,8 +33,15 @@ pub(super) fn table_caption_placeholder() -> &'static str {
 /// The text a caption field shows for a block, if the block has one.
 fn caption_text(b: &Block) -> Option<(CaptionKind, String)> {
     match &b.kind {
-        BlockKind::Code { caption, .. } => Some((CaptionKind::Code, caption.clone().unwrap_or_else(|| crate::settings::text(CODE_CAPTION).into()))),
-        BlockKind::Image { caption, .. } => Some((CaptionKind::Image, caption.clone().unwrap_or_default())),
+        BlockKind::Code { caption, .. } => Some((
+            CaptionKind::Code,
+            caption
+                .clone()
+                .unwrap_or_else(|| crate::settings::text(CODE_CAPTION).into()),
+        )),
+        BlockKind::Image { caption, .. } => {
+            Some((CaptionKind::Image, caption.clone().unwrap_or_default()))
+        }
         BlockKind::Table(t) => Some((CaptionKind::Table, t.caption.clone().unwrap_or_default())),
         _ => None,
     }
@@ -44,7 +51,10 @@ fn caption_text(b: &Block) -> Option<(CaptionKind, String)> {
 /// single `$`. Only inline formulas exist here: `$$` and unclosed pairs stay
 /// literal text, and a formula never spans a line.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum CaptionPart { Text(String), Math(String) }
+pub(super) enum CaptionPart {
+    Text(String),
+    Math(String),
+}
 
 pub(super) fn caption_parts(src: &str) -> Vec<CaptionPart> {
     let chars: Vec<char> = src.chars().collect();
@@ -59,15 +69,24 @@ pub(super) fn caption_parts(src: &str) -> Vec<CaptionPart> {
             i += 2;
             continue;
         }
-        if c == '$' && chars.get(i + 1).is_some_and(|n| *n != '$') && (i == 0 || chars[i - 1] != '$' || prev_close == i) {
+        if c == '$'
+            && chars.get(i + 1).is_some_and(|n| *n != '$')
+            && (i == 0 || chars[i - 1] != '$' || prev_close == i)
+        {
             // The closing `$` must be on the same line and leave a non-empty body.
             let mut j = i + 1;
             let mut close = None;
             while j < chars.len() {
                 match chars[j] {
                     '\n' => break,
-                    '\\' if chars.get(j + 1) == Some(&'$') => { j += 2; continue }
-                    '$' => { close = Some(j); break }
+                    '\\' if chars.get(j + 1) == Some(&'$') => {
+                        j += 2;
+                        continue;
+                    }
+                    '$' => {
+                        close = Some(j);
+                        break;
+                    }
                     _ => {}
                 }
                 j += 1;
@@ -75,7 +94,9 @@ pub(super) fn caption_parts(src: &str) -> Vec<CaptionPart> {
             if let Some(j) = close
                 && !chars[i + 1..j].iter().all(|c| c.is_whitespace())
             {
-                if !text.is_empty() { out.push(CaptionPart::Text(std::mem::take(&mut text))); }
+                if !text.is_empty() {
+                    out.push(CaptionPart::Text(std::mem::take(&mut text)));
+                }
                 out.push(CaptionPart::Math(chars[i + 1..j].iter().collect()));
                 prev_close = j + 1;
                 i = j + 1;
@@ -85,7 +106,9 @@ pub(super) fn caption_parts(src: &str) -> Vec<CaptionPart> {
         text.push(c);
         i += 1;
     }
-    if !text.is_empty() { out.push(CaptionPart::Text(text)); }
+    if !text.is_empty() {
+        out.push(CaptionPart::Text(text));
+    }
     out
 }
 
@@ -95,8 +118,18 @@ pub(super) fn caption_rich(src: &str) -> RichText {
     let mut text = RichText::default();
     for part in caption_parts(src) {
         match part {
-            CaptionPart::Text(s) => if !s.is_empty() { text.push(&s, Marks::default()) },
-            CaptionPart::Math(source) => text.push("\u{fffc}", Marks { inline: Some(crate::docxml::to_inline(InlineKind::Equation(source))), ..Default::default() }),
+            CaptionPart::Text(s) => {
+                if !s.is_empty() {
+                    text.push(&s, Marks::default())
+                }
+            }
+            CaptionPart::Math(source) => text.push(
+                "\u{fffc}",
+                Marks {
+                    inline: Some(crate::docxml::to_inline(InlineKind::Equation(source))),
+                    ..Default::default()
+                },
+            ),
         }
     }
     text
@@ -177,7 +210,12 @@ pub(super) fn captions_in(b: &Block) -> Vec<(BlockId, CaptionKind, String)> {
 
 impl Editor {
     /// Creates or refreshes the fields of `captions_in`'s blocks.
-    pub(super) fn ensure_captions(&mut self, found: Vec<(BlockId, CaptionKind, String)>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn ensure_captions(
+        &mut self,
+        found: Vec<(BlockId, CaptionKind, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         for (id, kind, text) in found {
             if let Some((f, _)) = self.captions.get(&id) {
                 // A field being typed in is ahead of the document until its
@@ -202,7 +240,12 @@ impl Editor {
                 f.set_text(&text, cx);
                 f
             });
-            let subs = vec![cx.subscribe_in(&f, window, move |e, _, ev: &TextFieldEvent, window, cx| e.on_caption_event(id, ev, window, cx))];
+            let subs =
+                vec![
+                    cx.subscribe_in(&f, window, move |e, _, ev: &TextFieldEvent, window, cx| {
+                        e.on_caption_event(id, ev, window, cx)
+                    }),
+                ];
             self.captions.insert(id, (f, subs));
         }
     }
@@ -224,21 +267,40 @@ impl Editor {
     /// A caption as drawn on the page: the editable field while focused,
     /// otherwise the text with its inline formulas rendered. A formula KaTeX
     /// rejects falls back to the whole caption's source text, still clickable.
-    pub(super) fn caption_view(&self, id: BlockId, kind: CaptionKind, width: f32, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn caption_view(
+        &self,
+        id: BlockId,
+        kind: CaptionKind,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if self.caption_is_editing(id)
-            && let Some(f) = self.caption_field(id) {
-                return div().w(px(width)).flex().child(f).into_any_element();
+            && let Some(f) = self.caption_field(id)
+        {
+            return div().w(px(width)).flex().child(f).into_any_element();
         }
-        let text = self.core.block(id).and_then(caption_text).map_or_else(String::new, |(_, t)| t);
+        let text = self
+            .core
+            .block(id)
+            .and_then(caption_text)
+            .map_or_else(String::new, |(_, t)| t);
         // An empty caption keeps the field itself: one click edits it, exactly
         // as before formulas existed.
         if text.trim().is_empty()
-            && let Some(f) = self.caption_field(id) {
-                return div().w(px(width)).flex().child(f).into_any_element();
+            && let Some(f) = self.caption_field(id)
+        {
+            return div().w(px(width)).flex().child(f).into_any_element();
         }
         let content = if text.trim().is_empty() {
-            div().w(px(width)).text_size(px(13.)).line_height(px(20.)).font_weight(FontWeight::LIGHT).text_color(Theme::caption())
-                .text_center().child(caption_placeholder(kind).to_string()).into_any_element()
+            div()
+                .w(px(width))
+                .text_size(px(13.))
+                .line_height(px(20.))
+                .font_weight(FontWeight::LIGHT)
+                .text_color(Theme::caption())
+                .text_center()
+                .child(caption_placeholder(kind).to_string())
+                .into_any_element()
         } else {
             let parts = caption_parts(&text);
             let readable = parts.iter().all(|p| match p {
@@ -248,26 +310,51 @@ impl Editor {
             if readable {
                 // A definite width is what the element's alignment centres in;
                 // a plain row would measure it at its content width instead.
-                div().w(px(width)).flex().flex_col().child(caption_label(id, &text)).into_any_element()
+                div()
+                    .w(px(width))
+                    .flex()
+                    .flex_col()
+                    .child(caption_label(id, &text))
+                    .into_any_element()
             } else {
                 // 无效公式: the source stays visible (and editable on click).
-                div().w(px(width)).text_size(px(13.)).line_height(px(20.)).font_weight(FontWeight::LIGHT).text_color(Theme::caption())
-                    .text_center().child(text.clone()).into_any_element()
+                div()
+                    .w(px(width))
+                    .text_size(px(13.))
+                    .line_height(px(20.))
+                    .font_weight(FontWeight::LIGHT)
+                    .text_color(Theme::caption())
+                    .text_center()
+                    .child(text.clone())
+                    .into_any_element()
             }
         };
         div()
             .w(px(width))
-            .when(!self.read_only, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |e, _, window, cx| {
-                cx.stop_propagation();
-                e.focus_caption(id, kind, window, cx);
-            })))
+            .when(!self.read_only, |d| {
+                d.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |e, _, window, cx| {
+                        cx.stop_propagation();
+                        e.focus_caption(id, kind, window, cx);
+                    }),
+                )
+            })
             .child(content)
             .into_any_element()
     }
 
     /// A click on a rendered caption puts the caret back into its source field.
-    pub(super) fn focus_caption(&mut self, id: BlockId, kind: CaptionKind, window: &mut Window, cx: &mut Context<Self>) {
-        if self.read_only { return }
+    pub(super) fn focus_caption(
+        &mut self,
+        id: BlockId,
+        kind: CaptionKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.read_only {
+            return;
+        }
         self.core.clear_block_sel();
         self.menu = None;
         if kind == CaptionKind::Image {
@@ -282,16 +369,26 @@ impl Editor {
         cx.notify();
     }
 
-    fn on_caption_event(&mut self, id: BlockId, ev: &TextFieldEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_caption_event(
+        &mut self,
+        id: BlockId,
+        ev: &TextFieldEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let kind = self.caption_kind(id);
         match ev {
             TextFieldEvent::Changed => {
-                let Some((f, _)) = self.captions.get(&id) else { return };
+                let Some((f, _)) = self.captions.get(&id) else {
+                    return;
+                };
                 let text = f.read(cx).text.clone();
                 self.core.checkpoint(core::EditKind::Typing);
                 if let Some(b) = self.core.block_mut(id) {
                     match &mut b.kind {
-                        BlockKind::Code { caption, .. } | BlockKind::Image { caption, .. } => *caption = Some(text),
+                        BlockKind::Code { caption, .. } | BlockKind::Image { caption, .. } => {
+                            *caption = Some(text)
+                        }
                         BlockKind::Table(t) => t.caption = (!text.is_empty()).then_some(text),
                         _ => {}
                     }
@@ -301,7 +398,9 @@ impl Editor {
                 cx.notify();
             }
             // Enter / down / Esc leave a code name for the start of the code.
-            TextFieldEvent::Submit | TextFieldEvent::Down | TextFieldEvent::Cancel if kind == Some(CaptionKind::Code) => {
+            TextFieldEvent::Submit | TextFieldEvent::Down | TextFieldEvent::Cancel
+                if kind == Some(CaptionKind::Code) =>
+            {
                 window.focus(&self.focus, cx);
                 self.core.clear_block_sel();
                 self.core.cell_sel = None;
@@ -313,10 +412,17 @@ impl Editor {
             TextFieldEvent::Submit if kind == Some(CaptionKind::Table) => {
                 window.focus(&self.focus, cx);
                 self.core.clear_block_sel();
-                self.core.select_cells(CellSel { table: id, anchor: (0, 0), head: (0, 0), kind: CellSelKind::Range });
+                self.core.select_cells(CellSel {
+                    table: id,
+                    anchor: (0, 0),
+                    head: (0, 0),
+                    kind: CellSelKind::Range,
+                });
                 self.changed(window, cx);
             }
-            TextFieldEvent::Cancel | TextFieldEvent::Up | TextFieldEvent::BackspaceEmpty if kind == Some(CaptionKind::Table) => {
+            TextFieldEvent::Cancel | TextFieldEvent::Up | TextFieldEvent::BackspaceEmpty
+                if kind == Some(CaptionKind::Table) =>
+            {
                 window.focus(&self.focus, cx);
                 self.core.select_block(id);
                 self.changed(window, cx);
@@ -350,28 +456,58 @@ mod tests {
     fn captions_split_text_and_inline_formulas() {
         assert_eq!(
             caption_parts("图 1 $x^2$ 示意"),
-            vec![CaptionPart::Text("图 1 ".into()), CaptionPart::Math("x^2".into()), CaptionPart::Text(" 示意".into())]
+            vec![
+                CaptionPart::Text("图 1 ".into()),
+                CaptionPart::Math("x^2".into()),
+                CaptionPart::Text(" 示意".into())
+            ]
         );
-        assert_eq!(caption_parts("$a$$b$"), vec![
-            CaptionPart::Math("a".into()), CaptionPart::Math("b".into())
-        ]);
-        assert_eq!(caption_parts("价格 \\$5 和 $x$"), vec![
-            CaptionPart::Text("价格 $5 和 ".into()), CaptionPart::Math("x".into())
-        ]);
+        assert_eq!(
+            caption_parts("$a$$b$"),
+            vec![CaptionPart::Math("a".into()), CaptionPart::Math("b".into())]
+        );
+        assert_eq!(
+            caption_parts("价格 \\$5 和 $x$"),
+            vec![
+                CaptionPart::Text("价格 $5 和 ".into()),
+                CaptionPart::Math("x".into())
+            ]
+        );
     }
 
     #[test]
     fn only_single_line_inline_dollars_are_formulas() {
-        assert_eq!(caption_parts("a $$b$$ c"), vec![CaptionPart::Text("a $$b$$ c".into())], "$$ 不是行内公式");
-        assert_eq!(caption_parts("未闭合 $x"), vec![CaptionPart::Text("未闭合 $x".into())]);
-        assert_eq!(caption_parts("跨行 $x\ny$"), vec![CaptionPart::Text("跨行 $x\ny$".into())], "公式不跨行");
-        assert_eq!(caption_parts("空 $$ 对"), vec![CaptionPart::Text("空 $$ 对".into())]);
+        assert_eq!(
+            caption_parts("a $$b$$ c"),
+            vec![CaptionPart::Text("a $$b$$ c".into())],
+            "$$ 不是行内公式"
+        );
+        assert_eq!(
+            caption_parts("未闭合 $x"),
+            vec![CaptionPart::Text("未闭合 $x".into())]
+        );
+        assert_eq!(
+            caption_parts("跨行 $x\ny$"),
+            vec![CaptionPart::Text("跨行 $x\ny$".into())],
+            "公式不跨行"
+        );
+        assert_eq!(
+            caption_parts("空 $$ 对"),
+            vec![CaptionPart::Text("空 $$ 对".into())]
+        );
     }
 
     #[test]
     fn rich_caption_keeps_text_and_equation_sources() {
         let rich = caption_rich("图 1 $x^2$ 示意");
-        let inlines: Vec<_> = rich.spans().filter_map(|(_, m)| m.inline.as_ref().and_then(|i| i.equation().map(str::to_string))).collect();
+        let inlines: Vec<_> = rich
+            .spans()
+            .filter_map(|(_, m)| {
+                m.inline
+                    .as_ref()
+                    .and_then(|i| i.equation().map(str::to_string))
+            })
+            .collect();
         assert_eq!(inlines, vec!["x^2".to_string()]);
         assert_eq!(rich.text, "图 1 \u{fffc} 示意");
         assert!(rich.runs.iter().map(|r| r.len).sum::<usize>() == rich.text.len());
@@ -383,24 +519,52 @@ mod tests {
     #[test]
     fn captions_cover_tables_and_their_cells() {
         let image = Block::new(
-            BlockKind::Image { src_kind: "src".into(), src: "a.png".into(), width: None, height: None, caption: Some("图注".into()), crop: None },
+            BlockKind::Image {
+                src_kind: "src".into(),
+                src: "a.png".into(),
+                width: None,
+                height: None,
+                caption: Some("图注".into()),
+                crop: None,
+            },
             RichText::default(),
         );
         let mut cell = TableCell::empty();
         cell.blocks = vec![image];
         let table = Block::new(
-            BlockKind::Table(Table { col_widths: vec![100.], header_rows: 0, header_col: false, caption: Some("表注".into()), rows: vec![vec![cell]] }),
+            BlockKind::Table(Table {
+                col_widths: vec![100.],
+                header_rows: 0,
+                header_col: false,
+                caption: Some("表注".into()),
+                rows: vec![vec![cell]],
+            }),
             RichText::default(),
         );
         let found = captions_in(&table);
         assert_eq!(found.len(), 2, "{found:?}");
-        assert_eq!((found[0].1, found[0].2.as_str()), (CaptionKind::Table, "表注"));
-        assert_eq!((found[1].1, found[1].2.as_str()), (CaptionKind::Image, "图注"));
+        assert_eq!(
+            (found[0].1, found[0].2.as_str()),
+            (CaptionKind::Table, "表注")
+        );
+        assert_eq!(
+            (found[1].1, found[1].2.as_str()),
+            (CaptionKind::Image, "图注")
+        );
         // 没有表注的表格也留一个空字段，界面才有占位文案。
         let bare = Block::new(
-            BlockKind::Table(Table { col_widths: vec![100.], header_rows: 0, header_col: false, caption: None, rows: vec![vec![TableCell::empty()]] }),
+            BlockKind::Table(Table {
+                col_widths: vec![100.],
+                header_rows: 0,
+                header_col: false,
+                caption: None,
+                rows: vec![vec![TableCell::empty()]],
+            }),
             RichText::default(),
         );
-        assert_eq!(captions_in(&bare), vec![(bare.id, CaptionKind::Table, String::new())]);
+        assert_eq!(
+            captions_in(&bare),
+            vec![(bare.id, CaptionKind::Table, String::new())]
+        );
     }
 }

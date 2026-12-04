@@ -33,8 +33,14 @@ pub(crate) struct Digest {
 impl LibraryWatch {
     /// Starts watching `root`.
     /// `wake` runs on the watcher's thread when a batch is ready; it must only signal.
-    pub(crate) fn start(root: &Path, wake: impl Fn() + Send + 'static) -> Result<Self, delu_native::Error> {
-        Ok(Self { root: root.to_path_buf(), watcher: VaultWatcher::start_notifying(root, DEBOUNCE, wake)? })
+    pub(crate) fn start(
+        root: &Path,
+        wake: impl Fn() + Send + 'static,
+    ) -> Result<Self, delu_native::Error> {
+        Ok(Self {
+            root: root.to_path_buf(),
+            watcher: VaultWatcher::start_notifying(root, DEBOUNCE, wake)?,
+        })
     }
 
     /// Everything that arrived since the last call.
@@ -65,7 +71,9 @@ impl Digest {
         }
         match c.kind {
             // A file can be reported twice (created, then modified, or in two batches): once is enough.
-            ChangeKind::Removed if !self.removed.iter().any(|r| r == p) => self.removed.push(p.to_owned()),
+            ChangeKind::Removed if !self.removed.iter().any(|r| r == p) => {
+                self.removed.push(p.to_owned())
+            }
             ChangeKind::Removed => {}
             _ if !self.notes.iter().any(|n| n == p) => self.notes.push(p.to_owned()),
             _ => {}
@@ -90,10 +98,16 @@ mod tests {
         let mut all = Digest::default();
         while all.notes.is_empty() {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
-            woken.recv_timeout(left).expect("the watcher woke us for the edit");
+            woken
+                .recv_timeout(left)
+                .expect("the watcher woke us for the edit");
             let d = w.poll();
             all.any |= d.any;
-            for n in d.notes { if !all.notes.contains(&n) { all.notes.push(n); } }
+            for n in d.notes {
+                if !all.notes.contains(&n) {
+                    all.notes.push(n);
+                }
+            }
         }
         all
     }
@@ -111,9 +125,23 @@ mod tests {
             let _ = tx.send(());
         })
         .unwrap();
-        let mut bridge = Bridge::open(&[("Cities.md".into(), note.into())], Some(dir.clone()), delu_ai::ReaderSettings::default()).unwrap();
+        let mut bridge = Bridge::open(
+            &[("Cities.md".into(), note.into())],
+            Some(dir.clone()),
+            delu_ai::ReaderSettings::default(),
+        )
+        .unwrap();
         bridge.sync_note("Cities.md", note).unwrap();
-        let id = bridge.annotate_user("Cities.md", Kind::Highlight, "raise the price", "Parking mandates ", " of housing a lot.", "").unwrap();
+        let id = bridge
+            .annotate_user(
+                "Cities.md",
+                Kind::Highlight,
+                "raise the price",
+                "Parking mandates ",
+                " of housing a lot.",
+                "",
+            )
+            .unwrap();
         assert_eq!(bridge.annotations("Cities.md").len(), 1);
 
         // Another program (Obsidian, say) puts a new paragraph above and edits the line.
@@ -138,9 +166,18 @@ mod tests {
     fn removed_notes_and_conflict_copies_are_told_apart() {
         let mut d = Digest::default();
         d.merge(&WatchBatch::Changes(vec![
-            Change { path: delu_core::VaultPath::new("a.md").unwrap(), kind: ChangeKind::Removed },
-            Change { path: delu_core::VaultPath::new("b (conflict 2026-12-04 laptop).md").unwrap(), kind: ChangeKind::Changed },
-            Change { path: delu_core::VaultPath::new("pic.png").unwrap(), kind: ChangeKind::Changed },
+            Change {
+                path: delu_core::VaultPath::new("a.md").unwrap(),
+                kind: ChangeKind::Removed,
+            },
+            Change {
+                path: delu_core::VaultPath::new("b (conflict 2026-12-04 laptop).md").unwrap(),
+                kind: ChangeKind::Changed,
+            },
+            Change {
+                path: delu_core::VaultPath::new("pic.png").unwrap(),
+                kind: ChangeKind::Changed,
+            },
         ]));
         assert_eq!(d.removed, ["a.md"]);
         assert_eq!(d.notes.len(), 1);

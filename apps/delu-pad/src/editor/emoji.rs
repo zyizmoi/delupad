@@ -100,13 +100,21 @@ static DATA: LazyLock<Data> = LazyLock::new(|| {
     let mut all = vec![];
     for line in delu_doc::emoji::TSV.lines() {
         let f: Vec<&'static str> = line.split('\t').collect();
-        let [cat, id, ch, name, _en, keywords, emoticons] = f[..] else { continue };
+        let [cat, id, ch, name, _en, keywords, emoticons] = f[..] else {
+            continue;
+        };
         let mut parts = vec![id.to_lowercase()];
         parts.extend(name.split(['-', '|', '_', ' ']).map(str::to_lowercase));
         parts.extend(keywords.split(',').map(str::to_lowercase));
         parts.extend(emoticons.split(',').map(str::to_lowercase));
         parts.retain(|p| !p.trim().is_empty());
-        all.push(Emoji { cat: cat.parse().unwrap_or(0), id, char: ch, name, search: format!(",{}", parts.join(",")) });
+        all.push(Emoji {
+            cat: cat.parse().unwrap_or(0),
+            id,
+            char: ch,
+            name,
+            search: format!(",{}", parts.join(",")),
+        });
     }
     let mut ranges = vec![0..0; CATEGORIES.len()];
     for (i, e) in all.iter().enumerate() {
@@ -151,15 +159,25 @@ pub fn search(q: &str) -> Vec<&'static Emoji> {
             match e.search.find(&needle) {
                 Some(at) => {
                     // JS `indexOf` counts UTF-16 units.
-                    *score += if e.id == t { 0 } else { e.search[..at].encode_utf16().count() + 1 };
+                    *score += if e.id == t {
+                        0
+                    } else {
+                        e.search[..at].encode_utf16().count() + 1
+                    };
                     true
                 }
                 None => false,
             }
         });
     }
-    pool.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| locale_key(DATA.all[a.0].id).cmp(&locale_key(DATA.all[b.0].id))));
-    pool.into_iter().take(MAX_RESULTS).map(|(i, _)| &DATA.all[i]).collect()
+    pool.sort_by(|a, b| {
+        a.1.cmp(&b.1)
+            .then_with(|| locale_key(DATA.all[a.0].id).cmp(&locale_key(DATA.all[b.0].id)))
+    });
+    pool.into_iter()
+        .take(MAX_RESULTS)
+        .map(|(i, _)| &DATA.all[i])
+        .collect()
 }
 
 /// `localeCompare` order for ids: punctuation, then digits, then letters.
@@ -212,7 +230,13 @@ fn state_path() -> std::path::PathBuf {
 }
 
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| {
-    let s = if cfg!(test) { None } else { delu_doc::vfs::read(state_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()) };
+    let s = if cfg!(test) {
+        None
+    } else {
+        delu_doc::vfs::read(state_path())
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+    };
     Mutex::new(s.unwrap_or_default())
 });
 
@@ -234,7 +258,12 @@ pub fn add_frequent(id: &str) {
 }
 
 fn default_frequent() -> BTreeMap<String, u32> {
-    DEFAULT_FREQUENT.iter().take(PER_LINE).enumerate().map(|(i, id)| (id.to_string(), (PER_LINE - i) as u32)).collect()
+    DEFAULT_FREQUENT
+        .iter()
+        .take(PER_LINE)
+        .enumerate()
+        .map(|(i, id)| (id.to_string(), (PER_LINE - i) as u32))
+        .collect()
 }
 
 /// One row: most picked first (ties by id); the last pick always stays in
@@ -243,7 +272,11 @@ pub fn frequent() -> Vec<&'static Emoji> {
     let mut s = STATE.lock().unwrap();
     let last = s.last.clone();
     let Some(f) = &mut s.frequently else {
-        return DEFAULT_FREQUENT.iter().take(PER_LINE).filter_map(|id| by_id(id)).collect();
+        return DEFAULT_FREQUENT
+            .iter()
+            .take(PER_LINE)
+            .filter_map(|id| by_id(id))
+            .collect();
     };
     let mut ids: Vec<String> = f.keys().cloned().collect();
     ids.sort_by(|a, b| f[b].cmp(&f[a]).then_with(|| a.cmp(b)));
@@ -293,7 +326,10 @@ mod tests {
         assert_eq!(DATA.all.len(), 1578);
         assert_eq!(category(0)[0].id, "grinning");
         assert_eq!(category(6).len(), 219);
-        assert_eq!(by_id("heart").map(|e| e.char.trim_end_matches('\u{fe0f}')), Some("❤"));
+        assert_eq!(
+            by_id("heart").map(|e| e.char.trim_end_matches('\u{fe0f}')),
+            Some("❤")
+        );
     }
 
     #[test]
@@ -323,7 +359,9 @@ mod tests {
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub fn load_font(cx: &gpui::App) {
     if let Some(b) = crate::assets::get(FONT) {
-        let _ = cx.text_system().add_fonts(vec![std::borrow::Cow::Borrowed(b)]);
+        let _ = cx
+            .text_system()
+            .add_fonts(vec![std::borrow::Cow::Borrowed(b)]);
     }
 }
 
@@ -336,15 +374,34 @@ mod font_tests {
     #[test]
     fn bundled_emoji_font_draws_emoji() {
         let b = crate::assets::get(super::FONT).expect("bundled on Linux");
-        let ts = std::rc::Rc::new(gpui::WindowTextSystem::new(std::sync::Arc::new(gpui::TextSystem::new(std::sync::Arc::new(gpui_wgpu::CosmicTextSystem::new("Noto Sans"))))));
+        let ts = std::rc::Rc::new(gpui::WindowTextSystem::new(std::sync::Arc::new(
+            gpui::TextSystem::new(std::sync::Arc::new(gpui_wgpu::CosmicTextSystem::new(
+                "Noto Sans",
+            ))),
+        )));
         // Twice: the second copy replaces the first (vendor/PATCHES.md #43).
         ts.add_fonts(vec![std::borrow::Cow::Borrowed(b)]).unwrap();
         ts.add_fonts(vec![std::borrow::Cow::Borrowed(b)]).unwrap();
         let t = "a✅";
-        let run = gpui::TextRun { len: t.len(), font: gpui::font("Noto Sans"), color: gpui::black(), background_color: None, underline: None, strikethrough: None };
+        let run = gpui::TextRun {
+            len: t.len(),
+            font: gpui::font("Noto Sans"),
+            color: gpui::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
         let lay = ts.layout_line(t, gpui::px(16.), &[run], None);
-        let g = lay.runs.iter().flat_map(|r| &r.glyphs).find(|g| g.index == 1).expect("✅ shaped");
+        let g = lay
+            .runs
+            .iter()
+            .flat_map(|r| &r.glyphs)
+            .find(|g| g.index == 1)
+            .expect("✅ shaped");
         // The bundled file's glyph for ✅ (Noto's COLRv1 file has it at 3695).
-        assert_eq!((format!("{:?}", g.id), g.is_emoji), ("GlyphId(143)".into(), true));
+        assert_eq!(
+            (format!("{:?}", g.id), g.is_emoji),
+            ("GlyphId(143)".into(), true)
+        );
     }
 }

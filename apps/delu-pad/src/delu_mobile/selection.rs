@@ -57,12 +57,33 @@ pub(crate) fn bar_slots(compact: bool, more_open: bool) -> Vec<BarSlot> {
     use BarItem::*;
     use BarSlot::{Item, Sep};
     if compact && more_open {
-        return vec![Item(Back), Sep, Item(Cut), Item(Paste), Sep, Item(Bold), Item(Italic), Item(Link)];
+        return vec![
+            Item(Back),
+            Sep,
+            Item(Cut),
+            Item(Paste),
+            Sep,
+            Item(Bold),
+            Item(Italic),
+            Item(Link),
+        ];
     }
     if compact {
         vec![Item(Highlight), Item(Note), Sep, Item(Copy), Item(More)]
     } else {
-        vec![Item(Highlight), Item(Note), Sep, Item(Copy), Item(Cut), Item(Paste), Sep, Item(Bold), Item(Italic), Item(Link), Item(More)]
+        vec![
+            Item(Highlight),
+            Item(Note),
+            Sep,
+            Item(Copy),
+            Item(Cut),
+            Item(Paste),
+            Sep,
+            Item(Bold),
+            Item(Italic),
+            Item(Link),
+            Item(More),
+        ]
     }
 }
 
@@ -80,7 +101,13 @@ fn item_w(i: BarItem) -> f32 {
 
 /// The estimated width of a bar.
 pub(crate) fn bar_width(slots: &[BarSlot]) -> f32 {
-    8. + slots.iter().map(|s| match s { BarSlot::Item(i) => item_w(*i), BarSlot::Sep => 5. }).sum::<f32>()
+    8. + slots
+        .iter()
+        .map(|s| match s {
+            BarSlot::Item(i) => item_w(*i),
+            BarSlot::Sep => 5.,
+        })
+        .sum::<f32>()
 }
 
 /// Where the bar goes: its top-left.
@@ -99,11 +126,23 @@ pub(crate) struct BarPlace {
 ///
 /// `first_top` is the top of the first selected line, `last_bottom` the bottom of the last one
 /// (plus the handle's knob, which hangs below it), `mid_x` the selection's horizontal centre.
-pub(crate) fn place_bar(first_top: f32, last_bottom: f32, mid_x: f32, bar_w: f32, view_w: f32, top_limit: f32, bottom_limit: f32) -> BarPlace {
+pub(crate) fn place_bar(
+    first_top: f32,
+    last_bottom: f32,
+    mid_x: f32,
+    bar_w: f32,
+    view_w: f32,
+    top_limit: f32,
+    bottom_limit: f32,
+) -> BarPlace {
     let x = (mid_x - bar_w / 2.).min(view_w - bar_w - EDGE).max(EDGE);
     let above = first_top - BAR_GAP - BAR_H;
     if above >= top_limit + EDGE {
-        return BarPlace { x, y: above, below: false };
+        return BarPlace {
+            x,
+            y: above,
+            below: false,
+        };
     }
     let below = last_bottom + BAR_GAP;
     let y = below.min(bottom_limit - BAR_H - EDGE).max(top_limit + EDGE);
@@ -117,9 +156,15 @@ pub(crate) fn handle_hit(p: (f32, f32), c: (f32, f32)) -> bool {
 
 /// The knob centres for a selection: the start knob sits above the first line, the end knob
 /// below the last. `start` and `end` are caret (x, top) and line heights.
-pub(crate) fn knob_centres(start: ((f32, f32), f32), end: ((f32, f32), f32)) -> ((f32, f32), (f32, f32)) {
+pub(crate) fn knob_centres(
+    start: ((f32, f32), f32),
+    end: ((f32, f32), f32),
+) -> ((f32, f32), (f32, f32)) {
     let r = KNOB / 2.;
-    ((start.0.0, start.0.1 - r - 1.), (end.0.0, end.0.1 + end.1 + r + 1.))
+    (
+        (start.0.0, start.0.1 - r - 1.),
+        (end.0.0, end.0.1 + end.1 + r + 1.),
+    )
 }
 
 #[cfg(test)]
@@ -129,21 +174,46 @@ mod tests {
     #[test]
     fn phone_bar_is_highlight_note_copy_more() {
         use BarItem::*;
-        let items: Vec<_> = bar_slots(true, false).into_iter().filter_map(|s| if let BarSlot::Item(i) = s { Some(i) } else { None }).collect();
+        let items: Vec<_> = bar_slots(true, false)
+            .into_iter()
+            .filter_map(|s| {
+                if let BarSlot::Item(i) = s {
+                    Some(i)
+                } else {
+                    None
+                }
+            })
+            .collect();
         assert_eq!(items, vec![Highlight, Note, Copy, More]);
     }
 
     #[test]
     fn tablet_bar_adds_cut_paste_bold_italic_link() {
         use BarItem::*;
-        let items: Vec<_> = bar_slots(false, false).into_iter().filter_map(|s| if let BarSlot::Item(i) = s { Some(i) } else { None }).collect();
-        assert_eq!(items, vec![Highlight, Note, Copy, Cut, Paste, Bold, Italic, Link, More]);
+        let items: Vec<_> = bar_slots(false, false)
+            .into_iter()
+            .filter_map(|s| {
+                if let BarSlot::Item(i) = s {
+                    Some(i)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(
+            items,
+            vec![Highlight, Note, Copy, Cut, Paste, Bold, Italic, Link, More]
+        );
     }
 
     #[test]
     fn phone_more_shows_the_rest() {
         let w = bar_slots(true, true);
-        assert!(w.contains(&BarSlot::Item(BarItem::Cut)) && w.contains(&BarSlot::Item(BarItem::Paste)) && w.contains(&BarSlot::Item(BarItem::Back)));
+        assert!(
+            w.contains(&BarSlot::Item(BarItem::Cut))
+                && w.contains(&BarSlot::Item(BarItem::Paste))
+                && w.contains(&BarSlot::Item(BarItem::Back))
+        );
         assert!(!w.contains(&BarSlot::Item(BarItem::Highlight)));
     }
 
@@ -164,7 +234,10 @@ mod tests {
     #[test]
     fn bar_stays_8_inside_the_viewport() {
         assert_eq!(place_bar(300., 340., 10., 280., 390., 47., 844.).x, 8.);
-        assert_eq!(place_bar(300., 340., 380., 280., 390., 47., 844.).x, 390. - 280. - 8.);
+        assert_eq!(
+            place_bar(300., 340., 380., 280., 390., 47., 844.).x,
+            390. - 280. - 8.
+        );
     }
 
     #[test]

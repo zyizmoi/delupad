@@ -6,7 +6,10 @@ use html5ever::tendril::TendrilSink;
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 
 pub fn html_to_blocks(html: &str) -> Vec<Block> {
-    let Ok(dom) = html5ever::parse_document(RcDom::default(), Default::default()).from_utf8().read_from(&mut html.as_bytes()) else {
+    let Ok(dom) = html5ever::parse_document(RcDom::default(), Default::default())
+        .from_utf8()
+        .read_from(&mut html.as_bytes())
+    else {
         return vec![];
     };
     let root = find(&dom.document, "body").unwrap_or_else(|| dom.document.clone());
@@ -31,8 +34,14 @@ fn has_own_class(n: &Handle, class: &str) -> bool {
 /// (`data-emoji-id`) to its character.
 fn callout(n: &Handle, ctx: &Ctx) -> Block {
     let st = style(n);
-    let get = |k: &str| st.iter().find(|(p, _)| p == k).and_then(|(_, v)| parse_color(v));
-    let near = |c: (u8, u8, u8, f32), names: &mut dyn Iterator<Item = &str>, f: fn(&str) -> Option<crate::palette::Rgba>| {
+    let get = |k: &str| {
+        st.iter()
+            .find(|(p, _)| p == k)
+            .and_then(|(_, v)| parse_color(v))
+    };
+    let near = |c: (u8, u8, u8, f32),
+                names: &mut dyn Iterator<Item = &str>,
+                f: fn(&str) -> Option<crate::palette::Rgba>| {
         names
             .filter_map(|n| Some((n, f(n)?)))
             .min_by_key(|(_, p)| {
@@ -41,8 +50,20 @@ fn callout(n: &Handle, ctx: &Ctx) -> Block {
             })
             .map(|(n, _)| ColorName(n.into()))
     };
-    let bg = get("background-color").and_then(|c| near(c, &mut crate::palette::CALLOUT_BG_COLORS.iter().flatten().copied(), crate::palette::callout_bg));
-    let border = get("border-color").and_then(|c| near(c, &mut crate::palette::HUES.iter().copied(), crate::palette::callout_border));
+    let bg = get("background-color").and_then(|c| {
+        near(
+            c,
+            &mut crate::palette::CALLOUT_BG_COLORS.iter().flatten().copied(),
+            crate::palette::callout_bg,
+        )
+    });
+    let border = get("border-color").and_then(|c| {
+        near(
+            c,
+            &mut crate::palette::HUES.iter().copied(),
+            crate::palette::callout_border,
+        )
+    });
     let emoji = n
         .parent
         .take()
@@ -59,7 +80,17 @@ fn callout(n: &Handle, ctx: &Ctx) -> Block {
     if kids.is_empty() {
         kids.push(Block::text(""));
     }
-    Block::new(BlockKind::Callout { emoji: emoji.into(), bg, border, text_color: None, md: None }, RichText::default()).with_children(kids)
+    Block::new(
+        BlockKind::Callout {
+            emoji: emoji.into(),
+            bg,
+            border,
+            text_color: None,
+            md: None,
+        },
+        RichText::default(),
+    )
+    .with_children(kids)
 }
 
 /// Unmarked runs of text blocks are read as inline Markdown.
@@ -88,15 +119,44 @@ fn reparse_markdown(blocks: &mut [Block]) {
 
 /// Content that never becomes document text.
 const SKIP: &[&str] = &[
-    "head", "title", "meta", "link", "style", "script", "noscript", "template", "iframe", "object", "embed", "video", "audio",
-    "canvas", "svg", "math", "button", "select", "option", "textarea", "input", "map", "area", "source", "track",
+    "head", "title", "meta", "link", "style", "script", "noscript", "template", "iframe", "object",
+    "embed", "video", "audio", "canvas", "svg", "math", "button", "select", "option", "textarea",
+    "input", "map", "area", "source", "track",
 ];
 
 /// Elements that break the inline flow (their content forms new paragraphs).
 const BLOCK: &[&str] = &[
-    "p", "div", "section", "article", "header", "footer", "main", "aside", "nav", "figure", "figcaption", "center", "address",
-    "dl", "dt", "dd", "form", "fieldset", "legend", "details", "summary", "hgroup", "html", "body", "tbody", "thead", "tfoot", "tr",
-    "td", "th", "caption",
+    "p",
+    "div",
+    "section",
+    "article",
+    "header",
+    "footer",
+    "main",
+    "aside",
+    "nav",
+    "figure",
+    "figcaption",
+    "center",
+    "address",
+    "dl",
+    "dt",
+    "dd",
+    "form",
+    "fieldset",
+    "legend",
+    "details",
+    "summary",
+    "hgroup",
+    "html",
+    "body",
+    "tbody",
+    "thead",
+    "tfoot",
+    "tr",
+    "td",
+    "th",
+    "caption",
 ];
 
 #[derive(Clone, Default)]
@@ -114,7 +174,11 @@ fn tag(n: &Handle) -> Option<String> {
 
 fn attr(n: &Handle, key: &str) -> Option<String> {
     match &n.data {
-        NodeData::Element { attrs, .. } => attrs.borrow().iter().find(|a| &*a.name.local == key).map(|a| a.value.to_string()),
+        NodeData::Element { attrs, .. } => attrs
+            .borrow()
+            .iter()
+            .find(|a| &*a.name.local == key)
+            .map(|a| a.value.to_string()),
         _ => None,
     }
 }
@@ -143,23 +207,34 @@ fn font_px(st: &[(String, String)]) -> Option<f32> {
     if let Some(n) = v.strip_suffix("px") {
         return n.trim().parse().ok();
     }
-    v.strip_suffix("pt").and_then(|n| n.trim().parse::<f32>().ok()).map(|pt| pt * 4. / 3.)
+    v.strip_suffix("pt")
+        .and_then(|n| n.trim().parse::<f32>().ok())
+        .map(|pt| pt * 4. / 3.)
 }
 
 fn hidden(st: &[(String, String)]) -> bool {
     // `mso-list:Ignore`: Word's list marker, which the item kind stands for.
-    st.iter().any(|(k, v)| (k == "display" && v.starts_with("none")) || (k == "visibility" && v == "hidden") || (k == "mso-list" && v == "ignore"))
+    st.iter().any(|(k, v)| {
+        (k == "display" && v.starts_with("none"))
+            || (k == "visibility" && v == "hidden")
+            || (k == "mso-list" && v == "ignore")
+    })
 }
 
 /// Word's list paragraph (`mso-list:l0 level2 lfo1`): its level, from 1.
 fn word_list_level(st: &[(String, String)]) -> Option<usize> {
     let v = &st.iter().find(|(k, _)| k == "mso-list")?.1;
-    v.split_whitespace().find_map(|w| w.strip_prefix("level")?.parse().ok()).filter(|&l| l >= 1)
+    v.split_whitespace()
+        .find_map(|w| w.strip_prefix("level")?.parse().ok())
+        .filter(|&l| l >= 1)
 }
 
 /// The text of Word's list marker (`1.`, `a)`, `一、`, `·`, `o`).
 fn word_marker(n: &Handle) -> Option<String> {
-    if style(n).iter().any(|(k, v)| k == "mso-list" && v == "ignore") {
+    if style(n)
+        .iter()
+        .any(|(k, v)| k == "mso-list" && v == "ignore")
+    {
         let mut s = String::new();
         raw_text(n, &mut s);
         return Some(s.trim().to_string());
@@ -168,7 +243,11 @@ fn word_marker(n: &Handle) -> Option<String> {
 }
 
 fn align_of(n: &Handle, st: &[(String, String)]) -> Option<Align> {
-    let v = st.iter().find(|(k, _)| k == "text-align").map(|(_, v)| v.clone()).or_else(|| attr(n, "align"))?;
+    let v = st
+        .iter()
+        .find(|(k, _)| k == "text-align")
+        .map(|(_, v)| v.clone())
+        .or_else(|| attr(n, "align"))?;
     match v.trim().to_ascii_lowercase().as_str() {
         "center" | "-webkit-center" => Some(Align::Center),
         "right" | "end" | "-webkit-right" => Some(Align::Right),
@@ -188,7 +267,10 @@ fn inline_ctx(n: &Handle, t: &str, st: &[(String, String)], ctx: &Ctx) -> Ctx {
         "s" | "strike" | "del" => m.strike = true,
         "code" | "kbd" | "samp" | "tt" => m.code = true,
         "a" => {
-            if let Some(h) = attr(n, "href").map(|h| h.trim().to_string()).filter(|h| link_ok(h)) {
+            if let Some(h) = attr(n, "href")
+                .map(|h| h.trim().to_string())
+                .filter(|h| link_ok(h))
+            {
                 m.link = Some(h);
             }
         }
@@ -232,17 +314,31 @@ fn parse_color(v: &str) -> Option<(u8, u8, u8, f32)> {
         let x = |s: &str| u8::from_str_radix(s, 16).ok();
         return match h.len() {
             3 => {
-                let d: Vec<u8> = h.chars().map(|c| x(&c.to_string()).map(|n| n * 17)).collect::<Option<_>>()?;
+                let d: Vec<u8> = h
+                    .chars()
+                    .map(|c| x(&c.to_string()).map(|n| n * 17))
+                    .collect::<Option<_>>()?;
                 Some((d[0], d[1], d[2], 1.))
             }
             6 => Some((x(&h[0..2])?, x(&h[2..4])?, x(&h[4..6])?, 1.)),
             _ => None,
         };
     }
-    let inner = v.strip_prefix("rgba(").or_else(|| v.strip_prefix("rgb("))?.strip_suffix(')')?;
-    let parts: Vec<&str> = inner.split([',', ' ', '/']).filter(|p| !p.is_empty()).collect();
+    let inner = v
+        .strip_prefix("rgba(")
+        .or_else(|| v.strip_prefix("rgb("))?
+        .strip_suffix(')')?;
+    let parts: Vec<&str> = inner
+        .split([',', ' ', '/'])
+        .filter(|p| !p.is_empty())
+        .collect();
     let n = |i: usize| parts.get(i)?.trim().parse::<f32>().ok();
-    Some((n(0)? as u8, n(1)? as u8, n(2)? as u8, parts.get(3).map_or(Some(1.), |_| n(3))?))
+    Some((
+        n(0)? as u8,
+        n(1)? as u8,
+        n(2)? as u8,
+        parts.get(3).map_or(Some(1.), |_| n(3))?,
+    ))
 }
 
 fn same(a: (u8, u8, u8, f32), b: (u8, u8, u8, f32)) -> bool {
@@ -270,13 +366,23 @@ fn palette_bg(c: (u8, u8, u8, f32)) -> Option<Option<ColorName>> {
 
 pub fn link_ok(h: &str) -> bool {
     let l = h.to_ascii_lowercase();
-    ["http://", "https://", "mailto:", "ftp://"].iter().any(|p| l.starts_with(p))
+    ["http://", "https://", "mailto:", "ftp://"]
+        .iter()
+        .any(|p| l.starts_with(p))
 }
 
 /// Relative Markdown file references, including fragments on the current page.
 pub fn relative_link(s: &str) -> bool {
-    !s.is_empty() && !s.contains([':', '\\']) && !s.starts_with('/') && !s.chars().any(char::is_control)
-        && (s.starts_with(['.', '#']) || s.contains('/') || s.split('#').next().and_then(|p| std::path::Path::new(p).extension()).is_some())
+    !s.is_empty()
+        && !s.contains([':', '\\'])
+        && !s.starts_with('/')
+        && !s.chars().any(char::is_control)
+        && (s.starts_with(['.', '#'])
+            || s.contains('/')
+            || s.split('#')
+                .next()
+                .and_then(|p| std::path::Path::new(p).extension())
+                .is_some())
 }
 
 fn container(n: &Handle, ctx: &Ctx, out: &mut Vec<Block>) {
@@ -335,7 +441,13 @@ fn node(n: &Handle, ctx: &Ctx, out: &mut Vec<Block>, para: &mut RichText) {
                         text.append(&k.text);
                     }
                     if !text.is_empty() {
-                        let mut b = Block::new(BlockKind::Heading { level, seq_auto: false }, text);
+                        let mut b = Block::new(
+                            BlockKind::Heading {
+                                level,
+                                seq_auto: false,
+                            },
+                            text,
+                        );
                         b.align = bctx.align.unwrap_or_default();
                         out.push(b);
                     }
@@ -354,7 +466,9 @@ fn node(n: &Handle, ctx: &Ctx, out: &mut Vec<Block>, para: &mut RichText) {
                     let mut kids = vec![];
                     container(n, &bctx, &mut kids);
                     if !kids.is_empty() {
-                        out.push(Block::new(BlockKind::Quote, RichText::default()).with_children(kids));
+                        out.push(
+                            Block::new(BlockKind::Quote, RichText::default()).with_children(kids),
+                        );
                     }
                 }
                 "pre" if code_lang(n).is_some() || find(n, "code").is_some() => {
@@ -366,7 +480,11 @@ fn node(n: &Handle, ctx: &Ctx, out: &mut Vec<Block>, para: &mut RichText) {
                     flush(para, ctx, out);
                     let mut text = String::new();
                     raw_text(n, &mut text);
-                    for line in text.replace("\r\n", "\n").trim_end_matches('\n').split('\n') {
+                    for line in text
+                        .replace("\r\n", "\n")
+                        .trim_end_matches('\n')
+                        .split('\n')
+                    {
                         let mut b = Block::new(BlockKind::Text, RichText::default());
                         b.text.push(&line.replace('\t', " "), ctx.marks.clone());
                         b.align = bctx.align.unwrap_or_default();
@@ -381,11 +499,19 @@ fn node(n: &Handle, ctx: &Ctx, out: &mut Vec<Block>, para: &mut RichText) {
                 // under the item before them.
                 _ if t == "p" && word_list_level(&st).is_some() => {
                     flush(para, ctx, out);
-                    let ordered = word_marker(n).is_some_and(|m| m.ends_with(['.', ')', '、', '）']));
+                    let ordered =
+                        word_marker(n).is_some_and(|m| m.ends_with(['.', ')', '、', '）']));
                     let b = item(n, &bctx, ordered, None);
                     let (mut depth, mut list) = (0, &*out);
                     while depth + 1 < word_list_level(&st).unwrap_or(1)
-                        && let Some(l) = list.last().filter(|l| matches!(l.kind, BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. }))
+                        && let Some(l) = list.last().filter(|l| {
+                            matches!(
+                                l.kind,
+                                BlockKind::Bullet
+                                    | BlockKind::Ordered { .. }
+                                    | BlockKind::Todo { .. }
+                            )
+                        })
                     {
                         (depth, list) = (depth + 1, &l.children);
                     }
@@ -409,7 +535,10 @@ fn node(n: &Handle, ctx: &Ctx, out: &mut Vec<Block>, para: &mut RichText) {
                     if font_px(&st).is_some_and(|px| px >= 20.) {
                         for b in &mut out[before..] {
                             if matches!(b.kind, BlockKind::Text) && b.children.is_empty() {
-                                b.kind = BlockKind::Heading { level: 1, seq_auto: false };
+                                b.kind = BlockKind::Heading {
+                                    level: 1,
+                                    seq_auto: false,
+                                };
                             }
                         }
                     }
@@ -482,7 +611,9 @@ fn flush(para: &mut RichText, ctx: &Ctx, out: &mut Vec<Block>) {
 }
 
 fn list(n: &Handle, ctx: &Ctx, out: &mut Vec<Block>, ordered: bool) {
-    let start: Option<u32> = attr(n, "start").and_then(|s| s.trim().parse().ok()).filter(|&s| s != 1);
+    let start: Option<u32> = attr(n, "start")
+        .and_then(|s| s.trim().parse().ok())
+        .filter(|&s| s != 1);
     let mut items: Vec<Block> = vec![];
     for c in n.children.borrow().iter() {
         match tag(c).as_deref() {
@@ -514,13 +645,19 @@ fn list(n: &Handle, ctx: &Ctx, out: &mut Vec<Block>, ordered: bool) {
 fn item(li: &Handle, ctx: &Ctx, ordered: bool, seq: Option<u32>) -> Block {
     let kind = match checkbox(li) {
         Some(done) => BlockKind::Todo { done },
-        None if ordered => BlockKind::Ordered { seq: attr(li, "value").and_then(|v| v.trim().parse().ok()).or(seq) },
+        None if ordered => BlockKind::Ordered {
+            seq: attr(li, "value")
+                .and_then(|v| v.trim().parse().ok())
+                .or(seq),
+        },
         None => BlockKind::Bullet,
     };
     let mut kids = vec![];
     container(li, ctx, &mut kids);
     let text = match kids.first() {
-        Some(b) if matches!(b.kind, BlockKind::Text) && b.children.is_empty() => kids.remove(0).text,
+        Some(b) if matches!(b.kind, BlockKind::Text) && b.children.is_empty() => {
+            kids.remove(0).text
+        }
         _ => RichText::default(),
     };
     Block::new(kind, text).with_children(kids)
@@ -538,7 +675,9 @@ fn checkbox(li: &Handle) -> Option<bool> {
         for c in n.children.borrow().iter() {
             match tag(c).as_deref() {
                 Some("ul" | "ol") => {}
-                Some("input") if attr(c, "type").is_some_and(|t| t.eq_ignore_ascii_case("checkbox")) => {
+                Some("input")
+                    if attr(c, "type").is_some_and(|t| t.eq_ignore_ascii_case("checkbox")) =>
+                {
                     return Some(attr(c, "checked").is_some());
                 }
                 Some(_) => {
@@ -584,15 +723,31 @@ fn code(pre: &Handle) -> Block {
     raw_text(pre, &mut text);
     let text = text.replace("\r\n", "\n");
     let text = text.strip_suffix('\n').unwrap_or(&text).to_string();
-    let lang = code_lang(pre).map_or(crate::lang::from_token(""), |l| crate::lang::resolve(&l).to_string());
-    Block::new(BlockKind::Code { lang, caption: None, wrap: false, show_code: false }, RichText::plain(text))
+    let lang = code_lang(pre).map_or(crate::lang::from_token(""), |l| {
+        crate::lang::resolve(&l).to_string()
+    });
+    Block::new(
+        BlockKind::Code {
+            lang,
+            caption: None,
+            wrap: false,
+            show_code: false,
+        },
+        RichText::plain(text),
+    )
 }
 
 /// Language from `language-x` / `lang-x` / `highlight-source-x` classes or a
 /// `lang` attribute on the `<pre>`, its `<code>` or a wrapping element.
 fn code_lang(pre: &Handle) -> Option<String> {
     let mut nodes = vec![pre.clone()];
-    nodes.extend(pre.children.borrow().iter().filter(|c| tag(c).as_deref() == Some("code")).cloned());
+    nodes.extend(
+        pre.children
+            .borrow()
+            .iter()
+            .filter(|c| tag(c).as_deref() == Some("code"))
+            .cloned(),
+    );
     if let Some(p) = pre.parent.take() {
         if let Some(p) = p.upgrade() {
             nodes.push(p);
@@ -608,12 +763,19 @@ fn code_lang(pre: &Handle) -> Option<String> {
         let classes = attr(n, "class").unwrap_or_default();
         let classes: Vec<&str> = classes.split_whitespace().collect();
         if classes.contains(&"hljs")
-            && let Some(l) = classes.iter().find(|c| **c != "hljs" && !c.starts_with("hljs-"))
+            && let Some(l) = classes
+                .iter()
+                .find(|c| **c != "hljs" && !c.starts_with("hljs-"))
         {
             return Some(l.to_string());
         }
         for c in classes {
-            for p in ["language-", "lang-", "highlight-source-", "data-lark-language-"] {
+            for p in [
+                "language-",
+                "lang-",
+                "highlight-source-",
+                "data-lark-language-",
+            ] {
                 if let Some(l) = c.strip_prefix(p).filter(|l| !l.is_empty()) {
                     return Some(l.to_string());
                 }
@@ -626,14 +788,22 @@ fn code_lang(pre: &Handle) -> Option<String> {
 fn image(n: &Handle) -> Option<Block> {
     let src = attr(n, "src")?.trim().to_string();
     let l = src.to_ascii_lowercase();
-    let src = if l.starts_with("http://") || l.starts_with("https://") || l.starts_with("data:image/") {
-        src
-    } else {
-        let p = src.strip_prefix("file://")?;
-        percent_decode(p)
-    };
+    let src =
+        if l.starts_with("http://") || l.starts_with("https://") || l.starts_with("data:image/") {
+            src
+        } else {
+            let p = src.strip_prefix("file://")?;
+            percent_decode(p)
+        };
     let mut b = Block::new(
-        BlockKind::Image { src_kind: "src".into(), src, width: None, height: None, caption: None, crop: None },
+        BlockKind::Image {
+            src_kind: "src".into(),
+            src,
+            width: None,
+            height: None,
+            caption: None,
+            crop: None,
+        },
         RichText::default(),
     );
     b.align = Align::Center;
@@ -662,9 +832,18 @@ fn percent_decode(s: &str) -> String {
 
 fn width_px(n: &Handle) -> Option<f32> {
     let st = style(n);
-    let v = st.iter().find(|(k, _)| k == "width").map(|(_, v)| v.clone()).or_else(|| attr(n, "width"))?;
+    let v = st
+        .iter()
+        .find(|(k, _)| k == "width")
+        .map(|(_, v)| v.clone())
+        .or_else(|| attr(n, "width"))?;
     let v = v.trim();
-    v.strip_suffix("px").unwrap_or(v).trim().parse::<f32>().ok().filter(|w| *w > 0.)
+    v.strip_suffix("px")
+        .unwrap_or(v)
+        .trim()
+        .parse::<f32>()
+        .ok()
+        .filter(|w| *w > 0.)
 }
 
 /// Column widths from `<col>`s, else the first row's single-column cells.
@@ -673,7 +852,13 @@ fn col_widths(table: &Handle, trs: &[(Handle, bool)], ncols: usize) -> Vec<f32> 
     let mut cols = vec![];
     for c in table.children.borrow().iter() {
         match tag(c).as_deref() {
-            Some("colgroup") => cols.extend(c.children.borrow().iter().filter(|x| tag(x).as_deref() == Some("col")).cloned()),
+            Some("colgroup") => cols.extend(
+                c.children
+                    .borrow()
+                    .iter()
+                    .filter(|x| tag(x).as_deref() == Some("col"))
+                    .cloned(),
+            ),
             Some("col") => cols.push(c.clone()),
             _ => {}
         }
@@ -690,8 +875,16 @@ fn col_widths(table: &Handle, trs: &[(Handle, bool)], ncols: usize) -> Vec<f32> 
     }
     if let Some((tr, _)) = trs.first() {
         let mut c = 0;
-        for td in tr.children.borrow().iter().filter(|x| matches!(tag(x).as_deref(), Some("td" | "th"))) {
-            let span: usize = attr(td, "colspan").and_then(|s| s.trim().parse().ok()).unwrap_or(1).max(1);
+        for td in tr
+            .children
+            .borrow()
+            .iter()
+            .filter(|x| matches!(tag(x).as_deref(), Some("td" | "th")))
+        {
+            let span: usize = attr(td, "colspan")
+                .and_then(|s| s.trim().parse().ok())
+                .unwrap_or(1)
+                .max(1);
             if span == 1
                 && let Some(x) = w.get_mut(c)
                 && x.is_none()
@@ -701,7 +894,9 @@ fn col_widths(table: &Handle, trs: &[(Handle, bool)], ncols: usize) -> Vec<f32> 
             c += span;
         }
     }
-    w.into_iter().map(|x| x.map_or(Table::DEFAULT_WIDTH, |x| x.round().max(Table::MIN_WIDTH))).collect()
+    w.into_iter()
+        .map(|x| x.map_or(Table::DEFAULT_WIDTH, |x| x.round().max(Table::MIN_WIDTH)))
+        .collect()
 }
 
 fn table(n: &Handle, ctx: &Ctx) -> Option<Block> {
@@ -736,8 +931,14 @@ fn table(n: &Handle, ctx: &Ctx) -> Option<Block> {
             while taken[r].get(c).copied().unwrap_or(false) {
                 c += 1;
             }
-            let colspan: usize = attr(td, "colspan").and_then(|v| v.trim().parse().ok()).unwrap_or(1).clamp(1, 64);
-            let rowspan: usize = attr(td, "rowspan").and_then(|v| v.trim().parse().ok()).unwrap_or(1).clamp(1, trs.len() - r);
+            let colspan: usize = attr(td, "colspan")
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(1)
+                .clamp(1, 64);
+            let rowspan: usize = attr(td, "rowspan")
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(1)
+                .clamp(1, trs.len() - r);
             for rr in r..r + rowspan {
                 if rows.len() <= rr {
                     rows.resize_with(rr + 1, Vec::new);
@@ -754,13 +955,25 @@ fn table(n: &Handle, ctx: &Ctx) -> Option<Block> {
                 }
             }
             let mut blocks = vec![];
-            container(td, &Ctx { align: align_of(td, &style(td)).or(ctx.align), ..Ctx::default() }, &mut blocks);
+            container(
+                td,
+                &Ctx {
+                    align: align_of(td, &style(td)).or(ctx.align),
+                    ..Ctx::default()
+                },
+                &mut blocks,
+            );
             // Cells hold no nested tables.
             blocks.retain(|b| !matches!(b.kind, BlockKind::Table(_)));
             if blocks.is_empty() {
                 blocks.push(Block::text(""));
             }
-            rows[r][c] = TableCell { blocks, colspan: colspan as u32, rowspan: rowspan as u32, ..TableCell::empty() };
+            rows[r][c] = TableCell {
+                blocks,
+                colspan: colspan as u32,
+                rowspan: rowspan as u32,
+                ..TableCell::empty()
+            };
             c += colspan;
         }
         all_th.push(th && c > 0);
@@ -778,8 +991,18 @@ fn table(n: &Handle, ctx: &Ctx) -> Option<Block> {
         }
     }
     let head = trs.iter().take_while(|(_, h)| *h).count();
-    let header_rows = if head > 0 { head } else { usize::from(all_th.first().copied().unwrap_or(false)) };
-    let mut t = Table { col_widths: col_widths(n, &trs, ncols), header_rows, header_col: false, caption: None, rows };
+    let header_rows = if head > 0 {
+        head
+    } else {
+        usize::from(all_th.first().copied().unwrap_or(false))
+    };
+    let mut t = Table {
+        col_widths: col_widths(n, &trs, ncols),
+        header_rows,
+        header_col: false,
+        caption: None,
+        rows,
+    };
     t.repair();
     Some(Block::new(BlockKind::Table(t), RichText::default()))
 }
@@ -801,9 +1024,15 @@ thread_local! { static FILE: std::cell::Cell<bool> = const { std::cell::Cell::ne
 /// paste from Feishu means by it). Restores the previous setting when dropped.
 struct FileRules(bool);
 impl FileRules {
-    fn set(on: bool) -> Self { FileRules(FILE.with(|f| f.replace(on))) }
+    fn set(on: bool) -> Self {
+        FileRules(FILE.with(|f| f.replace(on)))
+    }
 }
-impl Drop for FileRules { fn drop(&mut self) { FILE.with(|f| f.set(self.0)) } }
+impl Drop for FileRules {
+    fn drop(&mut self) {
+        FILE.with(|f| f.set(self.0))
+    }
+}
 
 /// `markdown_to_blocks`, and the lines (`[start, end)` of `text` split at
 /// `\n`, CRs removed) each top-level block was read from.
@@ -844,7 +1073,11 @@ pub fn has_math(text: &str) -> bool {
     let mut in_fence = None;
     for (i, line) in lines.iter().enumerate() {
         if let Some((open, n, _)) = in_fence {
-            if let Some((close, n2, rest)) = fence(line) && close == open && n2 >= n && rest.is_empty() {
+            if let Some((close, n2, rest)) = fence(line)
+                && close == open
+                && n2 >= n
+                && rest.is_empty()
+            {
                 in_fence = None;
             }
             continue;
@@ -854,7 +1087,10 @@ pub fn has_math(text: &str) -> bool {
             continue;
         }
         let math = (line.trim_start().starts_with("$$") && display_math(&lines[i..]).is_some())
-            || md_inline(&tabs(line)).runs.iter().any(|r| r.marks.inline.is_some());
+            || md_inline(&tabs(line))
+                .runs
+                .iter()
+                .any(|r| r.marks.inline.is_some());
         if math {
             return true;
         }
@@ -864,7 +1100,9 @@ pub fn has_math(text: &str) -> bool {
 
 /// Runs of tabs become one space.
 fn tabs(s: &str) -> String {
-    if !s.contains('\t') { return s.to_string() }
+    if !s.contains('\t') {
+        return s.to_string();
+    }
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         if c != '\t' {
@@ -931,7 +1169,11 @@ fn list_item(line: &str) -> Option<(Marker, usize, &str)> {
     let rest = line.trim_start_matches([' ', '\t']);
     let skip = line.len() - rest.len();
     // Full-width as typed with a Chinese input method: `－ ` / `＊ ` bullets, `1．` like `1。`.
-    let (marker, mlen, tight) = if let Some(c) = rest.chars().next().filter(|c| matches!(c, '-' | '*' | '+' | '－' | '＊')) {
+    let (marker, mlen, tight) = if let Some(c) = rest
+        .chars()
+        .next()
+        .filter(|c| matches!(c, '-' | '*' | '+' | '－' | '＊'))
+    {
         (Marker::Bullet, c.len_utf8(), false)
     } else {
         let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
@@ -939,14 +1181,27 @@ fn list_item(line: &str) -> Option<(Marker, usize, &str)> {
             return None;
         }
         let tail = &rest[digits..];
-        let d = tail.chars().next().filter(|c| matches!(c, '.' | ')' | '。' | '．'))?;
+        let d = tail
+            .chars()
+            .next()
+            .filter(|c| matches!(c, '.' | ')' | '。' | '．'))?;
         // `1。有序` needs no space, but `2024。` or `3．14` starts no list.
         let next = tail[d.len_utf8()..].chars().next();
-        let tight = matches!(d, '。' | '．') && digits <= 2 && next.is_some_and(|c| !c.is_whitespace() && !c.is_ascii_digit());
-        (Marker::Ordered(rest[..digits].parse().ok()?), digits + d.len_utf8(), tight)
+        let tight = matches!(d, '。' | '．')
+            && digits <= 2
+            && next.is_some_and(|c| !c.is_whitespace() && !c.is_ascii_digit());
+        (
+            Marker::Ordered(rest[..digits].parse().ok()?),
+            digits + d.len_utf8(),
+            tight,
+        )
     };
     let after = &rest[mlen..];
-    let content = if tight { after } else { after.strip_prefix([' ', '\t'])? };
+    let content = if tight {
+        after
+    } else {
+        after.strip_prefix([' ', '\t'])?
+    };
     // `***` / `- - -` style rules are dividers, not items.
     if divider(rest) {
         return None;
@@ -961,7 +1216,9 @@ fn empty_item(line: &str) -> Option<(Marker, usize, &str)> {
     let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
     let marker = match rest.trim_end() {
         "-" | "*" | "+" => Marker::Bullet,
-        m if (1..=9).contains(&digits) && matches!(&m[digits..], "." | ")") => Marker::Ordered(m[..digits].parse().ok()?),
+        m if (1..=9).contains(&digits) && matches!(&m[digits..], "." | ")") => {
+            Marker::Ordered(m[..digits].parse().ok()?)
+        }
         _ => return None,
     };
     Some((marker, indent_of(line) + rest.trim_end().len() + 1, ""))
@@ -971,11 +1228,17 @@ fn empty_item(line: &str) -> Option<(Marker, usize, &str)> {
 /// looks without building a string.
 fn divider(line: &str) -> bool {
     let mut chars = line.trim().chars().filter(|c| *c != ' ');
-    let Some(first) = chars.next() else { return false };
-    if !matches!(first, '-' | '*' | '_') { return false }
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !matches!(first, '-' | '*' | '_') {
+        return false;
+    }
     let mut n = 1;
     for c in chars {
-        if c != first || n == 5 { return false }
+        if c != first || n == 5 {
+            return false;
+        }
         n += 1;
     }
     n == 3 || (first == '-' && n > 3)
@@ -996,7 +1259,9 @@ fn display_math(lines: &[&str]) -> Option<(Block, usize)> {
     }
     let single = first.len() > 4 && first.ends_with("$$");
     // (`$$y$$ words`, `$$a$$ b $$c$$`: equations in a line of words, no lines of one)
-    if first[2..first.len() - if single { 2 } else { 0 }].contains("$$") { return None }
+    if first[2..first.len() - if single { 2 } else { 0 }].contains("$$") {
+        return None;
+    }
     let (mut src, end) = if single {
         (first[2..first.len() - 2].to_string(), 1)
     } else {
@@ -1008,7 +1273,11 @@ fn display_math(lines: &[&str]) -> Option<(Block, usize)> {
         let mut parts = vec![first];
         parts.extend(lines[1..end].iter().map(|l| tabs(l)));
         let closing = lines[end - 1].trim();
-        let last = if closing == "$$" { String::new() } else { closing.strip_suffix("$$").unwrap_or(closing).to_string() };
+        let last = if closing == "$$" {
+            String::new()
+        } else {
+            closing.strip_suffix("$$").unwrap_or(closing).to_string()
+        };
         *parts.last_mut().unwrap() = last;
         (parts.join("\n"), end + 1)
     };
@@ -1017,14 +1286,29 @@ fn display_math(lines: &[&str]) -> Option<(Block, usize)> {
         return None;
     }
     let mut text = RichText::default();
-    text.push(crate::editor::core::EQUATION, Marks { inline: Some(crate::docxml::to_inline(InlineKind::Equation(src.to_string()))), ..Marks::default() });
+    text.push(
+        crate::editor::core::EQUATION,
+        Marks {
+            inline: Some(crate::docxml::to_inline(InlineKind::Equation(
+                src.to_string(),
+            ))),
+            ..Marks::default()
+        },
+    );
     let mut b = Block::new(BlockKind::Text, text);
     b.align = Align::Center;
     Some((b, end))
 }
 
 fn todo_prefix(s: &str) -> Option<(bool, &str)> {
-    for (p, done) in [("[ ] ", false), ("[] ", false), ("【】 ", false), ("[x] ", true), ("[X] ", true), ("【x】 ", true)] {
+    for (p, done) in [
+        ("[ ] ", false),
+        ("[] ", false),
+        ("【】 ", false),
+        ("[x] ", true),
+        ("[X] ", true),
+        ("【x】 ", true),
+    ] {
         if let Some(r) = s.strip_prefix(p) {
             return Some((done, r));
         }
@@ -1034,7 +1318,11 @@ fn todo_prefix(s: &str) -> Option<(bool, &str)> {
 
 /// `todo_prefix` of a list item's words, which may also be an empty task (`- [ ]` and its line ends).
 fn item_todo(s: &str) -> Option<(bool, &str)> {
-    todo_prefix(s).or_else(|| match s.trim_end() { "[ ]" => Some((false, "")), "[x]" | "[X]" => Some((true, "")), _ => None })
+    todo_prefix(s).or_else(|| match s.trim_end() {
+        "[ ]" => Some((false, "")),
+        "[x]" | "[X]" => Some((true, "")),
+        _ => None,
+    })
 }
 
 fn md_blocks(lines: &[&str], off: Off, mut spans: Option<&mut Vec<(usize, usize)>>) -> Vec<Block> {
@@ -1045,9 +1333,15 @@ fn md_blocks(lines: &[&str], off: Off, mut spans: Option<&mut Vec<(usize, usize)
     // Each pass adds at most one block: (blocks, line) when the pass began.
     let mut mark = (0, 0);
     loop {
-        if let Some(s) = spans.as_deref_mut() && out.len() > mark.0 { s.push((mark.1, i)); }
+        if let Some(s) = spans.as_deref_mut()
+            && out.len() > mark.0
+        {
+            s.push((mark.1, i));
+        }
         mark = (out.len(), i);
-        if i >= lines.len() { break; }
+        if i >= lines.len() {
+            break;
+        }
         let line = lines[i];
         // Blank lines are empty paragraphs (none before the first block).
         if line.trim().is_empty() {
@@ -1091,8 +1385,20 @@ fn md_blocks(lines: &[&str], off: Off, mut spans: Option<&mut Vec<(usize, usize)
             // A file's fence keeps its label as written when it names no language we know
             // (`dataview`, `query`, a plugin's): guessing one would rewrite it on the next save.
             let word = info.split_whitespace().next().unwrap_or("");
-            let lang = if off.file { crate::lang::from_token(word) } else { crate::lang::resolve(word).to_string() };
-            out.push(Block::new(BlockKind::Code { lang, caption: None, wrap: false, show_code: false }, RichText::plain(code.join("\n"))));
+            let lang = if off.file {
+                crate::lang::from_token(word)
+            } else {
+                crate::lang::resolve(word).to_string()
+            };
+            out.push(Block::new(
+                BlockKind::Code {
+                    lang,
+                    caption: None,
+                    wrap: false,
+                    show_code: false,
+                },
+                RichText::plain(code.join("\n")),
+            ));
             i = j + 1;
             last_list = false;
             continue;
@@ -1100,11 +1406,20 @@ fn md_blocks(lines: &[&str], off: Off, mut spans: Option<&mut Vec<(usize, usize)
         // An item's marker alone is an empty item (where a file ends, nothing follows it), though
         // not right under a paragraph's line, which it can't interrupt (CommonMark).
         // (an item's own lines before it, its children, are no paragraph of this list's)
-        let after_block = i == 0 || last_list || lines[i - 1].trim().is_empty() || list_item(lines[i - 1]).is_some() || empty_item(lines[i - 1]).is_some();
-        if let Some((marker, col, content)) = list_item(line).or_else(|| empty_item(line).filter(|_| after_block)).filter(|(m, _, c)| {
-            let todo = item_todo(c).is_some();
-            !(todo && off.todo || !todo && matches!(m, Marker::Bullet) && off.bullet || !todo && matches!(m, Marker::Ordered(_)) && off.ordered)
-        }) {
+        let after_block = i == 0
+            || last_list
+            || lines[i - 1].trim().is_empty()
+            || list_item(lines[i - 1]).is_some()
+            || empty_item(lines[i - 1]).is_some();
+        if let Some((marker, col, content)) = list_item(line)
+            .or_else(|| empty_item(line).filter(|_| after_block))
+            .filter(|(m, _, c)| {
+                let todo = item_todo(c).is_some();
+                !(todo && off.todo
+                    || !todo && matches!(m, Marker::Bullet) && off.bullet
+                    || !todo && matches!(m, Marker::Ordered(_)) && off.ordered)
+            })
+        {
             // The item's own lines: anything indented past its marker.
             let mut j = i + 1;
             let mut sub: Vec<&str> = vec![];
@@ -1113,7 +1428,11 @@ fn md_blocks(lines: &[&str], off: Off, mut spans: Option<&mut Vec<(usize, usize)
                 if l.trim().is_empty() {
                     // Blank lines end the item unless content indented to its words follows them
                     // (a code block in it may hold several in a row; CommonMark).
-                    if lines[j..].iter().find(|n| !n.trim().is_empty()).is_some_and(|n| indent_of(n) > ind && indent_of(n) >= col.min(ind + 4)) {
+                    if lines[j..]
+                        .iter()
+                        .find(|n| !n.trim().is_empty())
+                        .is_some_and(|n| indent_of(n) > ind && indent_of(n) >= col.min(ind + 4))
+                    {
                         sub.push(l);
                         j += 1;
                         continue;
@@ -1128,22 +1447,36 @@ fn md_blocks(lines: &[&str], off: Off, mut spans: Option<&mut Vec<(usize, usize)
             }
             // Set back by the least indented of them, not the marker's width: a child written four
             // spaces in (as the writer does, and Obsidian under `- `) is not words starting with spaces.
-            let base = sub.iter().filter(|l| !l.trim().is_empty()).map(|l| indent_of(l)).min().unwrap_or(col).min(col.max(4));
+            let base = sub
+                .iter()
+                .filter(|l| !l.trim().is_empty())
+                .map(|l| indent_of(l))
+                .min()
+                .unwrap_or(col)
+                .min(col.max(4));
             let sub: Vec<&str> = sub.into_iter().map(|l| dedent(l, base)).collect();
             let (kind, text) = match item_todo(content) {
                 Some((done, rest)) => (BlockKind::Todo { done }, rest),
                 None => match marker {
                     Marker::Bullet => (BlockKind::Bullet, content),
                     Marker::Ordered(n) => {
-                        let after = matches!(out.last().map(|b| &b.kind), Some(BlockKind::Ordered { .. }));
+                        let after =
+                            matches!(out.last().map(|b| &b.kind), Some(BlockKind::Ordered { .. }));
                         let cont = last_list && after;
                         // A list set apart from the one before it starts again, at 1 too: left
                         // to count on, it would go on from the other (`3.` written back).
-                        (BlockKind::Ordered { seq: (!cont && (n != 1 || after)).then_some(n) }, content)
+                        (
+                            BlockKind::Ordered {
+                                seq: (!cont && (n != 1 || after)).then_some(n),
+                            },
+                            content,
+                        )
                     }
                 },
             };
-            out.push(Block::new(kind, md_inline(text.trim())).with_children(md_blocks(&sub, off, None)));
+            out.push(
+                Block::new(kind, md_inline(text.trim())).with_children(md_blocks(&sub, off, None)),
+            );
             last_list = true;
             i = j;
             continue;
@@ -1160,12 +1493,24 @@ fn md_blocks(lines: &[&str], off: Off, mut spans: Option<&mut Vec<(usize, usize)
         // A file's headings go to six levels, as anywhere Markdown is read: `####### x` is words there.
         // `###` alone is an empty heading (CommonMark; how an empty one is written).
         let empty = body.len() == hashes && !body.contains('＃');
-        if (1..=if off.file { 6 } else { 9 }).contains(&hashes) && (body[hlen..].starts_with([' ', '\t']) || empty) {
+        if (1..=if off.file { 6 } else { 9 }).contains(&hashes)
+            && (body[hlen..].starts_with([' ', '\t']) || empty)
+        {
             // Its closing `#`s come after a space (CommonMark): `C#`'s and an escaped one are words.
             let t = body[hlen..].trim();
             let words = t.trim_end_matches(['#', '＃']);
-            let t = if words.len() < t.len() && (words.is_empty() || words.ends_with([' ', '\t'])) { words.trim_end() } else { t };
-            out.push(Block::new(BlockKind::Heading { level: hashes as u8, seq_auto: false }, md_inline(t)));
+            let t = if words.len() < t.len() && (words.is_empty() || words.ends_with([' ', '\t'])) {
+                words.trim_end()
+            } else {
+                t
+            };
+            out.push(Block::new(
+                BlockKind::Heading {
+                    level: hashes as u8,
+                    seq_auto: false,
+                },
+                md_inline(t),
+            ));
             i += 1;
             continue;
         }
@@ -1180,9 +1525,17 @@ fn md_blocks(lines: &[&str], off: Off, mut spans: Option<&mut Vec<(usize, usize)
                 let Some(r) = quote_line(lines[i].trim()) else {
                     // In a file, a line going on from a quote's words without `>` is still the quote's (CommonMark's lazy line).
                     let l = lines[i];
-                    let lazy = off.file && sub.last().is_some_and(|s: &&str| !s.trim().is_empty()) && !l.trim().is_empty() && list_item(l).is_none()
-                        && fence(l).is_none() && !divider(l) && !l.trim_start().starts_with(['#', '|']) && indent_of(l) < 4;
-                    if !lazy { break }
+                    let lazy = off.file
+                        && sub.last().is_some_and(|s: &&str| !s.trim().is_empty())
+                        && !l.trim().is_empty()
+                        && list_item(l).is_none()
+                        && fence(l).is_none()
+                        && !divider(l)
+                        && !l.trim_start().starts_with(['#', '|'])
+                        && indent_of(l) < 4;
+                    if !lazy {
+                        break;
+                    }
                     sub.push(l.trim());
                     i += 1;
                     continue;
@@ -1191,9 +1544,19 @@ fn md_blocks(lines: &[&str], off: Off, mut spans: Option<&mut Vec<(usize, usize)
                 i += 1;
             }
             // In a Markdown file edited as itself too: the callout keeps its `[!type]` (`md`) to be written back.
-            if let Some(b) = md_callout(&sub, off) { out.push(b); continue; }
+            if let Some(b) = md_callout(&sub, off) {
+                out.push(b);
+                continue;
+            }
             // A file's `> >` is a quote in the quote (a paste's stays words).
-            let kids = md_blocks(&sub, Off { quote: !off.file, ..off }, None);
+            let kids = md_blocks(
+                &sub,
+                Off {
+                    quote: !off.file,
+                    ..off
+                },
+                None,
+            );
             if !kids.is_empty() {
                 out.push(Block::new(BlockKind::Quote, RichText::default()).with_children(kids));
             }
@@ -1204,10 +1567,24 @@ fn md_blocks(lines: &[&str], off: Off, mut spans: Option<&mut Vec<(usize, usize)
             i += n;
             continue;
         }
-        if off.file && let Some((alt, src, width)) = image_line(body).map(|(a, s)| { let (a, w) = alt_width(a); (md_inline(a).text, s.to_string(), w) }).or_else(|| html_image_line(body)) {
+        if off.file
+            && let Some((alt, src, width)) = image_line(body)
+                .map(|(a, s)| {
+                    let (a, w) = alt_width(a);
+                    (md_inline(a).text, s.to_string(), w)
+                })
+                .or_else(|| html_image_line(body))
+        {
             let caption = (off.alt && !alt.is_empty()).then_some(alt);
             let mut b = Block::new(
-                BlockKind::Image { src_kind: "src".into(), src, width, height: None, caption, crop: None },
+                BlockKind::Image {
+                    src_kind: "src".into(),
+                    src,
+                    width,
+                    height: None,
+                    caption,
+                    crop: None,
+                },
                 RichText::default(),
             );
             b.align = crate::model::Align::Center;
@@ -1217,7 +1594,14 @@ fn md_blocks(lines: &[&str], off: Off, mut spans: Option<&mut Vec<(usize, usize)
         }
         // Leading spaces stay literal; so do a file's tabs (a paste's runs of them are one space).
         let line = line.trim_end();
-        out.push(Block::new(BlockKind::Text, md_inline(&if off.file { line.to_string() } else { tabs(line) })));
+        out.push(Block::new(
+            BlockKind::Text,
+            md_inline(&if off.file {
+                line.to_string()
+            } else {
+                tabs(line)
+            }),
+        ));
         i += 1;
     }
     out
@@ -1227,7 +1611,10 @@ fn md_blocks(lines: &[&str], off: Off, mut spans: Option<&mut Vec<(usize, usize)
 fn image_line(s: &str) -> Option<(&str, &str)> {
     let rest = s.strip_prefix("![")?;
     // (the first `](` not escaped: `\]` is the alt's own bracket, as the writer escapes it)
-    let at = rest.match_indices("](").map(|(k, _)| k).find(|&k| !escaped(rest.as_bytes(), k))?;
+    let at = rest
+        .match_indices("](")
+        .map(|(k, _)| k)
+        .find(|&k| !escaped(rest.as_bytes(), k))?;
     let (alt, tail) = (&rest[..at], &rest[at + 2..]);
     let inner = tail.strip_suffix(')')?;
     let src = inner.split_once([' ', '\t']).map_or(inner, |(a, _)| a);
@@ -1238,9 +1625,15 @@ fn image_line(s: &str) -> Option<(&str, &str)> {
 /// Obsidian's `![alt|300](…)` / `![alt|300x200](…)`: the alt without its size, and the width.
 pub fn alt_width(alt: &str) -> (&str, Option<f32>) {
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    let Some((a, size)) = alt.rsplit_once('|') else { return (alt, None) };
-    let (w, h) = size.split_once('x').map_or((size, None), |(w, h)| (w, Some(h)));
-    if !digits(w) || h.is_some_and(|h| !digits(h)) { return (alt, None) }
+    let Some((a, size)) = alt.rsplit_once('|') else {
+        return (alt, None);
+    };
+    let (w, h) = size
+        .split_once('x')
+        .map_or((size, None), |(w, h)| (w, Some(h)));
+    if !digits(w) || h.is_some_and(|h| !digits(h)) {
+        return (alt, None);
+    }
     (a.trim_end(), w.parse::<f32>().ok().filter(|w| *w > 0.))
 }
 
@@ -1248,14 +1641,27 @@ pub fn alt_width(alt: &str) -> (&str, Option<f32>) {
 /// READMEs and some editors write a picture: its alt, src and width in px
 /// (`auto`, percentages and the height are left to the picture itself).
 fn html_image_line(s: &str) -> Option<(String, String, Option<f32>)> {
-    if !s.get(..4)?.eq_ignore_ascii_case("<img") || !s.ends_with('>') { return None; }
-    let dom = html5ever::parse_document(RcDom::default(), Default::default()).from_utf8().read_from(&mut s.as_bytes()).ok()?;
+    if !s.get(..4)?.eq_ignore_ascii_case("<img") || !s.ends_with('>') {
+        return None;
+    }
+    let dom = html5ever::parse_document(RcDom::default(), Default::default())
+        .from_utf8()
+        .read_from(&mut s.as_bytes())
+        .ok()?;
     let body = find(&dom.document, "body")?;
     let kids = body.children.borrow();
     let [img] = &kids[..] else { return None };
-    if tag(img).as_deref() != Some("img") { return None; }
+    if tag(img).as_deref() != Some("img") {
+        return None;
+    }
     let src = attr(img, "src")?.trim().to_string();
-    (!src.is_empty()).then(|| (attr(img, "alt").unwrap_or_default().trim().to_string(), src, width_px(img)))
+    (!src.is_empty()).then(|| {
+        (
+            attr(img, "alt").unwrap_or_default().trim().to_string(),
+            src,
+            width_px(img),
+        )
+    })
 }
 
 /// A quote that is really a callout: GitHub's / Obsidian's `[!NOTE] Title`
@@ -1267,7 +1673,12 @@ fn md_callout(lines: &[&str], off: Off) -> Option<Block> {
     let (emoji, hue, title, rest, md) = if let Some(r) = first.strip_prefix("[!") {
         let (ty, after) = r.split_once(']')?;
         // Ending in `-` it could not be told from a folding sign when written back.
-        if ty.is_empty() || ty.ends_with('-') || !ty.chars().all(|c| c.is_ascii_alphabetic() || c == '-') { return None; }
+        if ty.is_empty()
+            || ty.ends_with('-')
+            || !ty.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
+        {
+            return None;
+        }
         let (emoji, hue) = match ty.to_ascii_lowercase().as_str() {
             // The default callout: no colour of its own (the well fill) and the design's monochrome `!` on the pear tile.
             "note" | "info" | "todo" => ("!", None),
@@ -1277,30 +1688,58 @@ fn md_callout(lines: &[&str], off: Off) -> Option<Block> {
             "important" => ("❗", Some("purple")),
             "question" | "help" | "faq" => ("❓", Some("yellow")),
             "warning" | "attention" => ("⚠️", Some("yellow")),
-            "caution" | "danger" | "error" | "failure" | "fail" | "missing" | "bug" => ("🚫", Some("red")),
+            "caution" | "danger" | "error" | "failure" | "fail" | "missing" | "bug" => {
+                ("🚫", Some("red"))
+            }
             "quote" | "cite" => ("💬", Some("gray")),
             _ => ("💡", Some("orange")),
         };
         let fold = after.chars().next().filter(|c| matches!(c, '+' | '-'));
         let title = after[fold.map_or(0, char::len_utf8)..].trim();
-        (emoji.to_string(), hue, (!title.is_empty()).then(|| title.to_string()), lines[1..].to_vec(), Some(format!("{ty}{}", fold.map(String::from).unwrap_or_default())))
+        (
+            emoji.to_string(),
+            hue,
+            (!title.is_empty()).then(|| title.to_string()),
+            lines[1..].to_vec(),
+            Some(format!(
+                "{ty}{}",
+                fold.map(String::from).unwrap_or_default()
+            )),
+        )
     } else {
         // Our export: `> 💡 body`, first line only. Colours aren't exported: a new callout's.
         let (e, body) = first.split_once(' ')?;
-        if !crate::emoji::is_emoji(e) { return None; }
+        if !crate::emoji::is_emoji(e) {
+            return None;
+        }
         let mut rest = lines.to_vec();
         rest[0] = body;
         (e.to_string(), Some("orange"), None, rest, None)
     };
-    let mut kids = md_blocks(&rest, Off { quote: !off.file, ..off }, None);
+    let mut kids = md_blocks(
+        &rest,
+        Off {
+            quote: !off.file,
+            ..off
+        },
+        None,
+    );
     if let Some(t) = title {
         let mut t = md_inline(&t);
         let n = t.len();
         t.update_marks(0..n, |m| m.bold = true);
         kids.insert(0, Block::new(BlockKind::Text, t));
     }
-    if kids.is_empty() { kids.push(Block::text("")); }
-    let kind = BlockKind::Callout { emoji, bg: hue.map(|h| ColorName(format!("light-{h}"))), border: hue.map(|h| ColorName(h.into())), text_color: None, md };
+    if kids.is_empty() {
+        kids.push(Block::text(""));
+    }
+    let kind = BlockKind::Callout {
+        emoji,
+        bg: hue.map(|h| ColorName(format!("light-{h}"))),
+        border: hue.map(|h| ColorName(h.into())),
+        text_color: None,
+        md,
+    };
     Some(Block::new(kind, RichText::default()).with_children(kids))
 }
 
@@ -1317,7 +1756,10 @@ fn quote_line(s: &str) -> Option<&str> {
 fn table_cells(line: &str) -> Vec<String> {
     let t = line.trim();
     let t = t.strip_prefix(['|', '\u{ff5c}']).unwrap_or(t);
-    let t = t.strip_suffix(['|', '\u{ff5c}']).filter(|x| !x.ends_with('\\')).unwrap_or(t);
+    let t = t
+        .strip_suffix(['|', '\u{ff5c}'])
+        .filter(|x| !x.ends_with('\\'))
+        .unwrap_or(t);
     let mut cells = vec![];
     let mut cur = String::new();
     let mut chars = t.chars().peekable();
@@ -1357,10 +1799,15 @@ fn pipe_table(lines: &[&str]) -> Option<(Block, usize)> {
     }
     let aligns: Vec<Align> = seps
         .iter()
-        .map(|c| match (c.starts_with([':', '\u{ff1a}']), c.ends_with([':', '\u{ff1a}'])) {
-            (true, true) => Align::Center,
-            (false, true) => Align::Right,
-            _ => Align::Left,
+        .map(|c| {
+            match (
+                c.starts_with([':', '\u{ff1a}']),
+                c.ends_with([':', '\u{ff1a}']),
+            ) {
+                (true, true) => Align::Center,
+                (false, true) => Align::Right,
+                _ => Align::Left,
+            }
         })
         .collect();
     let mut n = 2;
@@ -1377,15 +1824,27 @@ fn pipe_table(lines: &[&str]) -> Option<(Block, usize)> {
         .map(|r| {
             (0..ncols)
                 .map(|c| {
-                    let mut b = Block::new(BlockKind::Text, md_inline(r.get(c).map_or("", String::as_str)));
+                    let mut b = Block::new(
+                        BlockKind::Text,
+                        md_inline(r.get(c).map_or("", String::as_str)),
+                    );
                     b.align = aligns[c];
-                    TableCell { blocks: vec![b], ..TableCell::empty() }
+                    TableCell {
+                        blocks: vec![b],
+                        ..TableCell::empty()
+                    }
                 })
                 .collect()
         })
         .collect();
     let col_widths = pipe_table_widths(&rows, ncols);
-    let mut t = Table { col_widths, header_rows: 1, header_col: false, caption: None, rows };
+    let mut t = Table {
+        col_widths,
+        header_rows: 1,
+        header_col: false,
+        caption: None,
+        rows,
+    };
     t.repair();
     Some((Block::new(BlockKind::Table(t), RichText::default()), n))
 }
@@ -1411,7 +1870,9 @@ pub(crate) fn pipe_table_widths(rows: &[Vec<TableCell>], ncols: usize) -> Vec<f3
     if total > budget {
         let min = ncols as f32 * Table::MIN_WIDTH;
         let scale = (budget - min) / (total - min);
-        widths.iter_mut().for_each(|w| *w = (Table::MIN_WIDTH + (*w - Table::MIN_WIDTH) * scale).floor());
+        widths
+            .iter_mut()
+            .for_each(|w| *w = (Table::MIN_WIDTH + (*w - Table::MIN_WIDTH) * scale).floor());
     }
     widths
 }
@@ -1423,19 +1884,34 @@ fn is_boundary(c: Option<char>) -> bool {
 /// The equation `rest` starts with (after `prev`), read as one in a line's words: its delimiter's
 /// length and its source's.
 pub(crate) fn math_at(prev: Option<char>, rest: &str) -> Option<(usize, usize)> {
-    if !math_boundary(prev) { return None }
+    if !math_boundary(prev) {
+        return None;
+    }
     for delim in ["$$", "$"] {
         if !rest.starts_with(delim) || rest[delim.len()..].starts_with('$') {
             continue;
         }
         let body = &rest[delim.len()..];
         // (an escaped `$` is none)
-        let Some(end) = body.match_indices(delim).map(|(k, _)| k).find(|&k| !escaped(body.as_bytes(), k)) else { continue };
+        let Some(end) = body
+            .match_indices(delim)
+            .map(|(k, _)| k)
+            .find(|&k| !escaped(body.as_bytes(), k))
+        else {
+            continue;
+        };
         let inner = &body[..end];
         let after = body[end + delim.len()..].chars().next();
         // A lone number after `$` is money; operators make it math.
-        let digit = delim == "$" && inner.starts_with(|c: char| c.is_ascii_digit()) && !is_numeric_math(inner);
-        if digit || inner.trim().is_empty() || inner.starts_with(' ') || !math_boundary(after) || after == Some('$') {
+        let digit = delim == "$"
+            && inner.starts_with(|c: char| c.is_ascii_digit())
+            && !is_numeric_math(inner);
+        if digit
+            || inner.trim().is_empty()
+            || inner.starts_with(' ')
+            || !math_boundary(after)
+            || after == Some('$')
+        {
             continue;
         }
         return Some((delim.len(), end));
@@ -1444,7 +1920,11 @@ pub(crate) fn math_at(prev: Option<char>, rest: &str) -> Option<(usize, usize)> 
 }
 
 pub(crate) fn math_boundary(c: Option<char>) -> bool {
-    c.is_none_or(|c| c.is_whitespace() || c.is_ascii_punctuation() || "，。；：！？、（）【】《》“”‘’".contains(c))
+    c.is_none_or(|c| {
+        c.is_whitespace()
+            || c.is_ascii_punctuation()
+            || "，。；：！？、（）【】《》“”‘’".contains(c)
+    })
 }
 
 pub fn markdown_equation_source(src: &str) -> String {
@@ -1452,7 +1932,10 @@ pub fn markdown_equation_source(src: &str) -> String {
     let mut out = String::with_capacity(src.len());
     let mut i = 0;
     while i < src.len() {
-        if bytes[i] == b'\\' && bytes.get(i + 1) == Some(&b'\\') && bytes.get(i + 2).is_some_and(u8::is_ascii_alphabetic) {
+        if bytes[i] == b'\\'
+            && bytes.get(i + 1) == Some(&b'\\')
+            && bytes.get(i + 2).is_some_and(u8::is_ascii_alphabetic)
+        {
             out.push('\\');
             i += 2;
         } else {
@@ -1465,7 +1948,12 @@ pub fn markdown_equation_source(src: &str) -> String {
 }
 
 pub fn is_numeric_math(src: &str) -> bool {
-    src.contains('\\') || src.contains('=') || src.contains('+') || src.contains('/') || src.contains("×") || src.contains("÷")
+    src.contains('\\')
+        || src.contains('=')
+        || src.contains('+')
+        || src.contains('/')
+        || src.contains("×")
+        || src.contains("÷")
 }
 
 /// Inline Markdown: code spans, equations, links, bare URLs and the emphasis
@@ -1476,10 +1964,25 @@ pub fn is_numeric_math(src: &str) -> bool {
 /// the character and the reference's length.
 pub(crate) fn char_ref(s: &str) -> Option<(char, usize)> {
     let body = s.strip_prefix("&#")?;
-    let (hex, digits) = match body.strip_prefix(['x', 'X']) { Some(h) => (true, h), None => (false, body) };
-    let n = digits.bytes().take_while(|b| if hex { b.is_ascii_hexdigit() } else { b.is_ascii_digit() }).count();
-    if n == 0 || n > if hex { 6 } else { 7 } || digits.as_bytes().get(n) != Some(&b';') { return None; }
-    let ch = char::from_u32(u32::from_str_radix(&digits[..n], if hex { 16 } else { 10 }).ok()?).filter(|&c| c != '\0')?;
+    let (hex, digits) = match body.strip_prefix(['x', 'X']) {
+        Some(h) => (true, h),
+        None => (false, body),
+    };
+    let n = digits
+        .bytes()
+        .take_while(|b| {
+            if hex {
+                b.is_ascii_hexdigit()
+            } else {
+                b.is_ascii_digit()
+            }
+        })
+        .count();
+    if n == 0 || n > if hex { 6 } else { 7 } || digits.as_bytes().get(n) != Some(&b';') {
+        return None;
+    }
+    let ch = char::from_u32(u32::from_str_radix(&digits[..n], if hex { 16 } else { 10 }).ok()?)
+        .filter(|&c| c != '\0')?;
     Some((ch, s.len() - digits.len() + n + 1))
 }
 
@@ -1499,19 +2002,28 @@ pub fn md_inline(s: &str) -> RichText {
         let prev = s[..i].chars().next_back();
         // `\*`, `\_`, `\<` …: the character itself (CommonMark), which is how
         // Markdown export writes them.
-        if c == '\\' && let Some(next) = rest[1..].chars().next().filter(char::is_ascii_punctuation) {
+        if c == '\\'
+            && let Some(next) = rest[1..].chars().next().filter(char::is_ascii_punctuation)
+        {
             plain.push(next);
             i += 1 + next.len_utf8();
             continue;
         }
         // `<br>`, a line break inside the block, and `&#32;`, a character
         // (a space a line would lose), as Markdown files are written.
-        if c == '<' && let Some(t) = ["<br>", "<br/>", "<br />"].into_iter().find(|t| rest.get(..t.len()).is_some_and(|r| r.eq_ignore_ascii_case(t))) {
+        if c == '<'
+            && let Some(t) = ["<br>", "<br/>", "<br />"].into_iter().find(|t| {
+                rest.get(..t.len())
+                    .is_some_and(|r| r.eq_ignore_ascii_case(t))
+            })
+        {
             plain.push('\n');
             i += t.len();
             continue;
         }
-        if c == '&' && let Some((ch, n)) = char_ref(rest) {
+        if c == '&'
+            && let Some((ch, n)) = char_ref(rest)
+        {
             plain.push(ch);
             i += n;
             continue;
@@ -1522,10 +2034,20 @@ pub fn md_inline(s: &str) -> RichText {
             let delim = &rest[..n];
             if let Some(end) = find_run(&rest[n..], delim, b'`') {
                 let inner = &rest[n..n + end];
-                let inner = if inner.len() > 2 && inner.starts_with(' ') && inner.ends_with(' ') { &inner[1..inner.len() - 1] } else { inner };
+                let inner = if inner.len() > 2 && inner.starts_with(' ') && inner.ends_with(' ') {
+                    &inner[1..inner.len() - 1]
+                } else {
+                    inner
+                };
                 if !inner.is_empty() {
                     flush(&mut plain, &mut out);
-                    out.push(inner, Marks { code: true, ..Marks::default() });
+                    out.push(
+                        inner,
+                        Marks {
+                            code: true,
+                            ..Marks::default()
+                        },
+                    );
                     i += n + end + n;
                     continue;
                 }
@@ -1535,38 +2057,75 @@ pub fn md_inline(s: &str) -> RichText {
             continue;
         }
         // Equations: `$$x$$` and `$x$` with whitespace/line boundaries.
-        if c == '$' && let Some((n, end)) = math_at(prev, rest) {
+        if c == '$'
+            && let Some((n, end)) = math_at(prev, rest)
+        {
             flush(&mut plain, &mut out);
-            out.push(crate::editor::core::EQUATION, Marks { inline: Some(crate::docxml::to_inline(InlineKind::Equation(markdown_equation_source(&rest[n..n + end])))), ..Marks::default() });
+            out.push(
+                crate::editor::core::EQUATION,
+                Marks {
+                    inline: Some(crate::docxml::to_inline(InlineKind::Equation(
+                        markdown_equation_source(&rest[n..n + end]),
+                    ))),
+                    ..Marks::default()
+                },
+            );
             i += n * 2 + end;
             continue;
         }
-        if let Some(body) = rest.strip_prefix("![[") && let Some((inner, _)) = body.split_once("]]")
-            && !inner.contains(['[', ']', '\n']) {
+        if let Some(body) = rest.strip_prefix("![[")
+            && let Some((inner, _)) = body.split_once("]]")
+            && !inner.contains(['[', ']', '\n'])
+        {
             let end = inner.len() + 5;
             plain.push_str(&rest[..end]);
             i += end;
             continue;
         }
         // `[^id]`: a footnote reference; `[^id]:` opening the block is its definition, text.
-        if c == '[' && prev != Some('!') && let Some((id, n)) = footnote_ref(rest) && !(i == 0 && rest[n..].starts_with(':')) && !rest[n..].starts_with('(') {
+        if c == '['
+            && prev != Some('!')
+            && let Some((id, n)) = footnote_ref(rest)
+            && !(i == 0 && rest[n..].starts_with(':'))
+            && !rest[n..].starts_with('(')
+        {
             flush(&mut plain, &mut out);
-            out.push(crate::editor::core::EQUATION, Marks { inline: Some(crate::docxml::to_inline(InlineKind::Footnote(id.to_string()))), ..Marks::default() });
+            out.push(
+                crate::editor::core::EQUATION,
+                Marks {
+                    inline: Some(crate::docxml::to_inline(InlineKind::Footnote(
+                        id.to_string(),
+                    ))),
+                    ..Marks::default()
+                },
+            );
             i += n;
             continue;
         }
-        if c == '[' && prev != Some('!') && let Some((inside, _)) = rest.strip_prefix("[[").and_then(|s| s.split_once("]]"))
-            && !inside.contains(['[', ']', '\n']) {
+        if c == '['
+            && prev != Some('!')
+            && let Some((inside, _)) = rest.strip_prefix("[[").and_then(|s| s.split_once("]]"))
+            && !inside.contains(['[', ']', '\n'])
+        {
             let (target, label) = inside.split_once('|').unwrap_or((inside, inside));
             if !target.trim().is_empty() && !label.is_empty() {
                 flush(&mut plain, &mut out);
-                out.push(label, Marks { link: Some(format!("delu-wiki:{inside}")), ..Default::default() });
+                out.push(
+                    label,
+                    Marks {
+                        link: Some(format!("delu-wiki:{inside}")),
+                        ..Default::default()
+                    },
+                );
                 i += inside.len() + 4;
                 continue;
             }
         }
         // Links `[text](url)`.
-        if c == '!' && rest.starts_with("![") && let Some((_, _, used)) = link_at(&rest[1..]) {
+        if c == '!'
+            && rest.starts_with("![")
+            && let Some((_, _, used)) = link_at(&rest[1..])
+        {
             plain.push_str(&rest[..used + 1]);
             i += used + 1;
             continue;
@@ -1586,7 +2145,9 @@ pub fn md_inline(s: &str) -> RichText {
                 continue;
             }
         }
-        if c == '\u{3010}' && let Some((label, url, used)) = cjk_link_at(rest) {
+        if c == '\u{3010}'
+            && let Some((label, url, used)) = cjk_link_at(rest)
+        {
             flush(&mut plain, &mut out);
             let mut t = md_inline(label);
             if t.is_empty() {
@@ -1599,16 +2160,30 @@ pub fn md_inline(s: &str) -> RichText {
             continue;
         }
         // Bare URLs (they get links when drawn).
-        if (c == 'h' || c == 'w') && !prev.is_some_and(|p| p.is_alphanumeric())
-            && let Some(n) = bare_url(rest) {
+        if (c == 'h' || c == 'w')
+            && !prev.is_some_and(|p| p.is_alphanumeric())
+            && let Some(n) = bare_url(rest)
+        {
             let url = &rest[..n];
             flush(&mut plain, &mut out);
-            let href = if url.starts_with("www.") { format!("https://{url}") } else { url.to_string() };
-            out.push(url, Marks { link: Some(href), ..Marks::default() });
+            let href = if url.starts_with("www.") {
+                format!("https://{url}")
+            } else {
+                url.to_string()
+            };
+            out.push(
+                url,
+                Marks {
+                    link: Some(href),
+                    ..Marks::default()
+                },
+            );
             i += n;
             continue;
         }
-        if let Some(body) = rest.strip_prefix("<u>") && let Some(end) = find_u_close(body).filter(|&e| e > 0) {
+        if let Some(body) = rest.strip_prefix("<u>")
+            && let Some(end) = find_u_close(body).filter(|&e| e > 0)
+        {
             flush(&mut plain, &mut out);
             let mut t = md_inline(&body[..end]);
             let len = t.len();
@@ -1621,13 +2196,19 @@ pub fn md_inline(s: &str) -> RichText {
         if c == '＊' {
             let n = rest.chars().take_while(|&x| x == '＊').count();
             let run = &rest[..n * 3];
-            if n <= 3 && let Some(end) = find_wide_run(&rest[run.len()..], run) {
+            if n <= 3
+                && let Some(end) = find_wide_run(&rest[run.len()..], run)
+            {
                 let inner = &rest[run.len()..run.len() + end];
-                if !inner.starts_with(char::is_whitespace) && !inner.ends_with(char::is_whitespace) {
+                if !inner.starts_with(char::is_whitespace) && !inner.ends_with(char::is_whitespace)
+                {
                     flush(&mut plain, &mut out);
                     let mut t = md_inline(inner);
                     let len = t.len();
-                    t.update_marks(0..len, |m| { m.bold |= n != 1; m.italic |= n != 2; });
+                    t.update_marks(0..len, |m| {
+                        m.bold |= n != 1;
+                        m.italic |= n != 2;
+                    });
                     out.append(&t);
                     i += run.len() * 2 + end;
                     continue;
@@ -1655,11 +2236,18 @@ pub fn md_inline(s: &str) -> RichText {
             let bounded = c == '_' || (c == '~' && n == 1);
             if let Some(set) = rule
                 && (!bounded || is_boundary(prev))
-                && let Some(end) = if bounded { find_run(&rest[n..], run, c as u8) } else { find_closer(&rest[n..], run, c as u8) }
+                && let Some(end) = if bounded {
+                    find_run(&rest[n..], run, c as u8)
+                } else {
+                    find_closer(&rest[n..], run, c as u8)
+                }
             {
                 let inner = &rest[n..n + end];
                 let after = rest[n + end + n..].chars().next();
-                if !inner.starts_with(char::is_whitespace) && !inner.ends_with(char::is_whitespace) && (!bounded || is_boundary(after)) {
+                if !inner.starts_with(char::is_whitespace)
+                    && !inner.ends_with(char::is_whitespace)
+                    && (!bounded || is_boundary(after))
+                {
                     flush(&mut plain, &mut out);
                     let mut t = md_inline(inner);
                     let len = t.len();
@@ -1686,12 +2274,15 @@ pub fn footnote_ref(s: &str) -> Option<(&str, usize)> {
     let body = s.strip_prefix("[^")?;
     let end = body.find(']')?;
     let id = &body[..end];
-    (!id.is_empty() && !id.contains(|c: char| c.is_whitespace() || matches!(c, '[' | '^' | '\\'))).then_some((id, end + 3))
+    (!id.is_empty() && !id.contains(|c: char| c.is_whitespace() || matches!(c, '[' | '^' | '\\')))
+        .then_some((id, end + 3))
 }
 
 /// A footnote's definition line `[^id]: text`: its id.
 pub fn footnote_def(s: &str) -> Option<&str> {
-    footnote_ref(s).filter(|(_, n)| s[*n..].starts_with(':')).map(|(id, _)| id)
+    footnote_ref(s)
+        .filter(|(_, n)| s[*n..].starts_with(':'))
+        .map(|(id, _)| id)
 }
 
 /// Offset of the `</u>` closing an opened `<u>`: nested pairs count, escapes
@@ -1701,15 +2292,24 @@ fn find_u_close(s: &str) -> Option<usize> {
     let mut i = 0;
     while i < s.len() {
         let rest = &s[i..];
-        if rest.starts_with('\\') && rest[1..].starts_with(|c: char| c.is_ascii_punctuation()) { i += 2; continue; }
+        if rest.starts_with('\\') && rest[1..].starts_with(|c: char| c.is_ascii_punctuation()) {
+            i += 2;
+            continue;
+        }
         if rest.starts_with('`') {
             let n = rest.bytes().take_while(|&b| b == b'`').count();
             i += find_run(&rest[n..], &rest[..n], b'`').map_or(n, |end| n + end + n);
             continue;
         }
-        if rest.starts_with("<u>") { depth += 1; i += 3; continue; }
+        if rest.starts_with("<u>") {
+            depth += 1;
+            i += 3;
+            continue;
+        }
         if rest.starts_with("</u>") {
-            if depth == 0 { return Some(i); }
+            if depth == 0 {
+                return Some(i);
+            }
             depth -= 1;
             i += 4;
             continue;
@@ -1724,7 +2324,9 @@ fn find_wide_run(s: &str, delim: &str) -> Option<usize> {
     let mut from = 0;
     while let Some(k) = s[from..].find(delim) {
         let at = from + k;
-        if at > 0 && !s[..at].ends_with('＊') && !s[at + delim.len()..].starts_with('＊') { return Some(at); }
+        if at > 0 && !s[..at].ends_with('＊') && !s[at + delim.len()..].starts_with('＊') {
+            return Some(at);
+        }
         from = at + delim.len();
     }
     None
@@ -1738,7 +2340,10 @@ fn find_run(s: &str, delim: &str, ch: u8) -> Option<usize> {
     while let Some(at) = next_delim(s, from, delim) {
         // (`\_` is the character, not a delimiter; in code a backslash is itself)
         let literal = |i: usize| ch != b'`' && escaped(b, i);
-        if literal(at) { from = at + 1; continue }
+        if literal(at) {
+            from = at + 1;
+            continue;
+        }
         let before_ok = at == 0 || b[at - 1] != ch || literal(at - 1);
         let after_ok = b.get(at + delim.len()) != Some(&ch);
         if at > 0 && before_ok && after_ok {
@@ -1759,7 +2364,14 @@ fn next_delim(s: &str, mut from: usize, delim: &str) -> Option<usize> {
     let b = s.as_bytes();
     loop {
         let at = from + s.get(from..)?.find(delim)?;
-        let tick = if delim.starts_with('`') { None } else { s[from..at].match_indices('`').map(|(k, _)| from + k).find(|&k| !escaped(b, k)) };
+        let tick = if delim.starts_with('`') {
+            None
+        } else {
+            s[from..at]
+                .match_indices('`')
+                .map(|(k, _)| from + k)
+                .find(|&k| !escaped(b, k))
+        };
         let Some(k) = tick else { return Some(at) };
         from = code_span_end(b, k);
     }
@@ -1771,9 +2383,14 @@ fn code_span_end(b: &[u8], at: usize) -> usize {
     let n = run(at);
     let mut j = at + n;
     while j < b.len() {
-        if b[j] != b'`' { j += 1; continue }
+        if b[j] != b'`' {
+            j += 1;
+            continue;
+        }
         let m = run(j);
-        if m == n { return j + m }
+        if m == n {
+            return j + m;
+        }
         j += m;
     }
     at + n
@@ -1792,12 +2409,25 @@ fn find_closer(s: &str, delim: &str, ch: u8) -> Option<usize> {
     let n = delim.len();
     let mut from = 0;
     while let Some(at) = next_delim(s, from, delim) {
-        if escaped(b, at) { from = at + 1; continue }
+        if escaped(b, at) {
+            from = at + 1;
+            continue;
+        }
         let len = b[at..].iter().take_while(|&&x| x == ch).count();
         if at > 0 && (b[at - 1] != ch || escaped(b, at - 1)) {
-            if len == n { return Some(at); }
-            let opens = s[at + len..].chars().next().is_some_and(|c| !c.is_whitespace());
-            if (1..=3).contains(&(len - n)) && opens && (!(n + len).is_multiple_of(3) || n.is_multiple_of(3) && len.is_multiple_of(3)) { return Some(at); }
+            if len == n {
+                return Some(at);
+            }
+            let opens = s[at + len..]
+                .chars()
+                .next()
+                .is_some_and(|c| !c.is_whitespace());
+            if (1..=3).contains(&(len - n))
+                && opens
+                && (!(n + len).is_multiple_of(3) || n.is_multiple_of(3) && len.is_multiple_of(3))
+            {
+                return Some(at);
+            }
         }
         from = at + len.max(1);
     }
@@ -1837,7 +2467,15 @@ fn link_at(s: &str) -> Option<(&str, &str, usize)> {
     let inner = rest.strip_prefix('(')?;
     let end = inner.find(')')?;
     let target = inner[..end].trim();
-    let url = if let Some(inner) = target.strip_prefix('<').and_then(|s| s.split_once('>')) { inner.0 } else { target.split_whitespace().next().unwrap_or("").trim_matches(['<', '>']) };
+    let url = if let Some(inner) = target.strip_prefix('<').and_then(|s| s.split_once('>')) {
+        inner.0
+    } else {
+        target
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .trim_matches(['<', '>'])
+    };
     if url.is_empty() || !(link_ok(url) || relative_link(url) || url.starts_with("www.")) {
         return None;
     }
@@ -1847,10 +2485,17 @@ fn link_at(s: &str) -> Option<(&str, &str, usize)> {
 /// The length of the bare address `s` starts with, as read in a line's words (`https://…`, `www.…`).
 pub(crate) fn bare_url(s: &str) -> Option<usize> {
     let l = s.get(..8).unwrap_or(s).to_ascii_lowercase();
-    if !(l.starts_with("https://") || l.starts_with("http://") || l.starts_with("www.")) { return None }
+    if !(l.starts_with("https://") || l.starts_with("http://") || l.starts_with("www.")) {
+        return None;
+    }
     // (an escape ends it: `\~` after an address is the text's `~`, as the writer escapes it)
-    let escape = |k: usize| s[k..].starts_with('\\') && s[k + 1..].starts_with(|c: char| c.is_ascii_punctuation());
-    let end = s.char_indices().find(|&(k, c)| c.is_whitespace() || "<>\"'`".contains(c) || !c.is_ascii() || escape(k)).map_or(s.len(), |(k, _)| k);
+    let escape = |k: usize| {
+        s[k..].starts_with('\\') && s[k + 1..].starts_with(|c: char| c.is_ascii_punctuation())
+    };
+    let end = s
+        .char_indices()
+        .find(|&(k, c)| c.is_whitespace() || "<>\"'`".contains(c) || !c.is_ascii() || escape(k))
+        .map_or(s.len(), |(k, _)| k);
     let url = s[..end].trim_end_matches(|c: char| ".,;:!?)]}*_~".contains(c));
     let host = url.splitn(2, "://").last().unwrap_or("");
     (host.len() > 3 && host.contains('.')).then_some(url.len())
@@ -1862,7 +2507,10 @@ fn cjk_link_at(s: &str) -> Option<(&str, &str, usize)> {
     let (inner, close_ch) = tail
         .strip_prefix('(')
         .map(|inner| (inner, ')'))
-        .or_else(|| tail.strip_prefix('\u{ff08}').map(|inner| (inner, '\u{ff09}')))?;
+        .or_else(|| {
+            tail.strip_prefix('\u{ff08}')
+                .map(|inner| (inner, '\u{ff09}'))
+        })?;
     let end = inner.find(close_ch)?;
     let url = inner[..end].trim();
     let used = s.len() - inner.len() + end + close_ch.len_utf8();
@@ -1878,19 +2526,30 @@ mod tests {
         // The rule `divider` had when it built a string per line.
         let old = |line: &str| {
             let t: String = line.trim().chars().filter(|c| *c != ' ').collect();
-            matches!(t.as_str(), "---" | "***" | "___") || (t.len() > 3 && t.len() < 6 && t.chars().all(|c| c == '-'))
+            matches!(t.as_str(), "---" | "***" | "___")
+                || (t.len() > 3 && t.len() < 6 && t.chars().all(|c| c == '-'))
         };
-        for line in ["---", "***", "___", "----", "-----", "------", "- - -", " * * * ", "__", "--", "-", "", "  ", "****", "____",
-                     "-*-", "--- x", "—", "-\t--", "\t---\t", "- -- --", "──", "***_", "_ _ _ _"] {
+        for line in [
+            "---", "***", "___", "----", "-----", "------", "- - -", " * * * ", "__", "--", "-",
+            "", "  ", "****", "____", "-*-", "--- x", "—", "-\t--", "\t---\t", "- -- --", "──",
+            "***_", "_ _ _ _",
+        ] {
             assert_eq!(super::divider(line), old(line), "{line:?}");
         }
-        assert!(crate::emoji::is_emoji("💡") && !crate::emoji::is_emoji("x") && !crate::emoji::is_emoji(""));
+        assert!(
+            crate::emoji::is_emoji("💡")
+                && !crate::emoji::is_emoji("x")
+                && !crate::emoji::is_emoji("")
+        );
     }
     use crate::docxml;
     use crate::model::{Document, RichText};
 
     fn xml(html: &str) -> String {
-        docxml::serialize(&Document { blocks: html_to_blocks(html), ..Default::default() })
+        docxml::serialize(&Document {
+            blocks: html_to_blocks(html),
+            ..Default::default()
+        })
     }
 
     #[test]
@@ -1901,7 +2560,10 @@ mod tests {
              <ol start=3><li>three</li></ol><blockquote><p>q</p></blockquote><hr><pre><code class=\"language-rust\">fn x() {}\n</code></pre>",
         );
         assert!(x.contains("<h2>Title</h2>"), "{x}");
-        assert!(x.contains("<p>a <b>bold</b> and <a href=\"https://x.y/\">link</a></p>"), "{x}");
+        assert!(
+            x.contains("<p>a <b>bold</b> and <a href=\"https://x.y/\">link</a></p>"),
+            "{x}"
+        );
         assert!(x.contains("<li>one"), "{x}");
         assert!(x.contains("sub"), "{x}");
         assert!(x.contains("<checkbox done=\"true\">done</checkbox>"), "{x}");
@@ -1914,40 +2576,78 @@ mod tests {
 
     #[test]
     fn feishu_todo_and_callout() {
-        let x = xml("<ul class=\"list-done1\"><li data-list=\"done\"><div>t</div></li></ul>\
+        let x = xml(
+            "<ul class=\"list-done1\"><li data-list=\"done\"><div>t</div></li></ul>\
              <div class=\"zoneType-calloutBlock\"><div class=\"callout-container\" data-emoji-id=\"chestnut\">\
-             <div class=\"callout-block\" style=\"background-color:rgb(255,245,235);border-color:rgb(254,212,164);\"><div>c</div></div></div></div>");
+             <div class=\"callout-block\" style=\"background-color:rgb(255,245,235);border-color:rgb(254,212,164);\"><div>c</div></div></div></div>",
+        );
         assert!(x.contains("<checkbox done=\"true\">t</checkbox>"), "{x}");
-        assert!(x.contains("<callout emoji=\"🌰\" background-color=\"light-orange\" border-color=\"orange\">"), "{x}");
+        assert!(
+            x.contains(
+                "<callout emoji=\"🌰\" background-color=\"light-orange\" border-color=\"orange\">"
+            ),
+            "{x}"
+        );
     }
 
     #[test]
     fn google_docs_wrapper_is_not_bold() {
-        let x = xml("<b style=\"font-weight:normal;\" id=\"docs-internal-guid-1\"><p dir=\"ltr\"><span style=\"font-weight:700\">B</span><span> plain</span></p></b>");
+        let x = xml(
+            "<b style=\"font-weight:normal;\" id=\"docs-internal-guid-1\"><p dir=\"ltr\"><span style=\"font-weight:700\">B</span><span> plain</span></p></b>",
+        );
         assert!(x.contains("<p><b>B</b> plain</p>"), "{x}");
     }
 
     #[test]
     fn whitespace_and_breaks() {
         let x = xml("<div>\n  line one <br>\n  line   two\n</div><p></p><div>x</div>");
-        assert!(x.contains("<p>line one</p>\n<p>line two</p>\n<p></p>\n<p>x</p>"), "{x}");
+        assert!(
+            x.contains("<p>line one</p>\n<p>line two</p>\n<p></p>\n<p>x</p>"),
+            "{x}"
+        );
     }
 
     #[test]
     fn markdown_callouts() {
-        let md = |s: &str| docxml::serialize(&Document { blocks: super::markdown_to_blocks(s, Default::default()), ..Default::default() });
+        let md = |s: &str| {
+            docxml::serialize(&Document {
+                blocks: super::markdown_to_blocks(s, Default::default()),
+                ..Default::default()
+            })
+        };
         let x = md("> [!WARNING]\n> Pass a pointer.\n");
         assert!(x.contains("<callout emoji=\"⚠️\" background-color=\"light-yellow\" border-color=\"yellow\" md-type=\"WARNING\">\n  <p>Pass a pointer.</p>\n</callout>"), "{x}");
         let x = md("> [!tip]- Folded title\n> body\n");
-        assert!(x.contains("emoji=\"💡\"") && x.contains("<p><b>Folded title</b></p>\n  <p>body</p>"), "{x}");
+        assert!(
+            x.contains("emoji=\"💡\"") && x.contains("<p><b>Folded title</b></p>\n  <p>body</p>"),
+            "{x}"
+        );
         // What our own export writes comes back a callout.
         let x = md("> 🌰 nut\n");
-        assert!(x.contains("<callout emoji=\"🌰\"") && x.contains("<p>nut</p>"), "{x}");
+        assert!(
+            x.contains("<callout emoji=\"🌰\"") && x.contains("<p>nut</p>"),
+            "{x}"
+        );
         // Plain quotes, and `[!x]` that is not a marker, stay quotes.
-        for q in ["> just a quote\n", "> [!] x\n", "> [!a b] x\n", "> [!x-] x\n", "> :) hi\n"] { assert!(md(q).contains("<blockquote>"), "{q}: {}", md(q)); }
+        for q in [
+            "> just a quote\n",
+            "> [!] x\n",
+            "> [!a b] x\n",
+            "> [!x-] x\n",
+            "> :) hi\n",
+        ] {
+            assert!(md(q).contains("<blockquote>"), "{q}: {}", md(q));
+        }
         // A Markdown file edited as itself too, its type kept to be written back.
-        let off = super::Off { file: true, alt: true, ..Default::default() };
-        let x = docxml::serialize(&Document { blocks: super::markdown_to_blocks("> [!NOTE]+\n> x\n", off), ..Default::default() });
+        let off = super::Off {
+            file: true,
+            alt: true,
+            ..Default::default()
+        };
+        let x = docxml::serialize(&Document {
+            blocks: super::markdown_to_blocks("> [!NOTE]+\n> x\n", off),
+            ..Default::default()
+        });
         assert!(x.contains("md-type=\"NOTE+\""), "{x}");
     }
 
@@ -1979,12 +2679,29 @@ mod tests {
 
     #[test]
     fn markdown_underline_tags() {
-        let under = |s: &str| { let t = super::md_inline(s); t.spans().filter(|(_, m)| m.underline).map(|(r, _)| t.text[r].to_string()).collect::<Vec<_>>().join("|") };
+        let under = |s: &str| {
+            let t = super::md_inline(s);
+            t.spans()
+                .filter(|(_, m)| m.underline)
+                .map(|(r, _)| t.text[r].to_string())
+                .collect::<Vec<_>>()
+                .join("|")
+        };
         assert_eq!(under("a <u>b</u> c"), "b");
         // Found by the format fuzzer: emphasis right after emphasis, as the Markdown writer puts it
         // (closing and opening delimiters run together), reads as written.
-        let marks = |s: &str| super::md_inline(s).spans().map(|(_, m)| (m.bold, m.italic, m.strike)).collect::<Vec<_>>();
-        let (b, i, bi, st) = ((true, false, false), (false, true, false), (true, true, false), (false, false, true));
+        let marks = |s: &str| {
+            super::md_inline(s)
+                .spans()
+                .map(|(_, m)| (m.bold, m.italic, m.strike))
+                .collect::<Vec<_>>()
+        };
+        let (b, i, bi, st) = (
+            (true, false, false),
+            (false, true, false),
+            (true, true, false),
+            (false, false, true),
+        );
         assert_eq!(marks("**a***b*"), [b, i]);
         assert_eq!(marks("*a***b**"), [i, b]);
         assert_eq!(marks("***😀*****e**"), [bi, b]);
@@ -1999,15 +2716,32 @@ mod tests {
         assert_eq!(under("<u>a <u>b</u> c</u>"), "a b c");
         assert_eq!(under("<u>a `</u>` b</u>"), "a |</u>| b");
         // Unpaired, empty, escaped or other tags stay text.
-        for s in ["a <u>b", "b</u> c", "<u></u>", "\\<u>b\\</u>", "<U>b</U>", "<b>x</b>", "`<u>b</u>`"] {
+        for s in [
+            "a <u>b",
+            "b</u> c",
+            "<u></u>",
+            "\\<u>b\\</u>",
+            "<U>b</U>",
+            "<b>x</b>",
+            "`<u>b</u>`",
+        ] {
             assert_eq!(under(s), "", "{s}");
         }
         assert_eq!(super::md_inline("a <u>b").text, "a <u>b");
         assert_eq!(super::md_inline("\\<u>b\\</u>").text, "<u>b</u>");
         // Opening a Markdown file and pasting read it the same.
-        for off in [super::Off::default(), super::Off { file: true, ..Default::default() }] {
+        for off in [
+            super::Off::default(),
+            super::Off {
+                file: true,
+                ..Default::default()
+            },
+        ] {
             let b = super::markdown_to_blocks("# <u>t</u>\n\n- <u>x</u>\n", off);
-            assert!(b.iter().all(|b| b.text.spans().all(|(_, m)| m.underline)), "{b:?}");
+            assert!(
+                b.iter().all(|b| b.text.spans().all(|(_, m)| m.underline)),
+                "{b:?}"
+            );
         }
     }
 
@@ -2015,12 +2749,23 @@ mod tests {
     fn markdown_display_math() {
         for (src, equation) in [
             ("$$V = I R$$", "V = I R"),
-            ("$$\nV &= I R \\\\\nQ_c &= 2I\n$$", "V &= I R \\\\\nQ_c &= 2I"),
+            (
+                "$$\nV &= I R \\\\\nQ_c &= 2I\n$$",
+                "V &= I R \\\\\nQ_c &= 2I",
+            ),
         ] {
             let blocks = super::markdown_to_blocks(src, Default::default());
             assert_eq!(blocks.len(), 1, "{src}: {blocks:?}");
             assert_eq!(blocks[0].text.text, crate::editor::core::EQUATION);
-            let inline = blocks[0].text.spans().next().unwrap().1.inline.clone().unwrap();
+            let inline = blocks[0]
+                .text
+                .spans()
+                .next()
+                .unwrap()
+                .1
+                .inline
+                .clone()
+                .unwrap();
             assert_eq!(inline.equation().unwrap(), equation);
         }
     }
@@ -2044,7 +2789,14 @@ mod tests {
     #[test]
     fn markdown_math_from_chat_latex() {
         let t = super::md_inline("存储。$10 亿页 \\\\times 500k = 500 TB$。");
-        let equations: Vec<_> = t.spans().filter_map(|(_, m)| m.inline.as_ref().and_then(|i| i.equation().map(str::to_string))).collect();
+        let equations: Vec<_> = t
+            .spans()
+            .filter_map(|(_, m)| {
+                m.inline
+                    .as_ref()
+                    .and_then(|i| i.equation().map(str::to_string))
+            })
+            .collect();
         assert_eq!(equations, vec!["10 亿页 \\times 500k = 500 TB"]);
     }
 
@@ -2058,65 +2810,132 @@ mod tests {
     #[test]
     fn math_delimiters_and_latex_line_breaks() {
         let t = super::md_inline("Total: $x / 2$; tax($7$) not math, matrix $a \\\\ b$ is.");
-        let equations: Vec<_> = t.spans().filter_map(|(_, m)| m.inline.as_ref().and_then(|i| i.equation().map(str::to_string))).collect();
+        let equations: Vec<_> = t
+            .spans()
+            .filter_map(|(_, m)| {
+                m.inline
+                    .as_ref()
+                    .and_then(|i| i.equation().map(str::to_string))
+            })
+            .collect();
         assert_eq!(equations, vec!["x / 2", "a \\\\ b"]);
     }
 
     #[test]
     fn markdown_html_images() {
         use crate::model::BlockKind;
-        let off = super::Off { file: true, alt: true, ..Default::default() };
+        let off = super::Off {
+            file: true,
+            alt: true,
+            ..Default::default()
+        };
         let img = |line: &str| match super::markdown_to_blocks(line, off).as_slice() {
-            [b] => match &b.kind { BlockKind::Image { src, width, caption, .. } => Some((src.clone(), *width, caption.clone())), _ => None },
+            [b] => match &b.kind {
+                BlockKind::Image {
+                    src,
+                    width,
+                    caption,
+                    ..
+                } => Some((src.clone(), *width, caption.clone())),
+                _ => None,
+            },
             _ => None,
         };
-        assert_eq!(img(r#"<img src="https://file.oss/image.png" alt="" width="auto" height="auto" >"#), Some(("https://file.oss/image.png".into(), None, None)));
-        assert_eq!(img(r#"<IMG SRC='img/a b.png' alt="Cat" width="300" />"#), Some(("img/a b.png".into(), Some(300.), Some("Cat".into()))));
-        assert_eq!(img(r#"<img src="a.png" style="width: 120px" height="50%">"#), Some(("a.png".into(), Some(120.), None)));
-        assert_eq!(img(r#"<img src="https://x.y/a.png?a=1&amp;b=2">"#).map(|i| i.0), Some("https://x.y/a.png?a=1&b=2".into()));
+        assert_eq!(
+            img(r#"<img src="https://file.oss/image.png" alt="" width="auto" height="auto" >"#),
+            Some(("https://file.oss/image.png".into(), None, None))
+        );
+        assert_eq!(
+            img(r#"<IMG SRC='img/a b.png' alt="Cat" width="300" />"#),
+            Some(("img/a b.png".into(), Some(300.), Some("Cat".into())))
+        );
+        assert_eq!(
+            img(r#"<img src="a.png" style="width: 120px" height="50%">"#),
+            Some(("a.png".into(), Some(120.), None))
+        );
+        assert_eq!(
+            img(r#"<img src="https://x.y/a.png?a=1&amp;b=2">"#).map(|i| i.0),
+            Some("https://x.y/a.png?a=1&b=2".into())
+        );
         // Anything else on the line, or no src: not a picture.
-        for line in [r#"<img src="a.png"> and text"#, r#"<img alt="x">"#, r#"<img src="">"#, "<imgx src=\"a.png\">", r#"<img src="a.png"><img src="b.png">"#] {
+        for line in [
+            r#"<img src="a.png"> and text"#,
+            r#"<img alt="x">"#,
+            r#"<img src="">"#,
+            "<imgx src=\"a.png\">",
+            r#"<img src="a.png"><img src="b.png">"#,
+        ] {
             assert_eq!(img(line), None, "{line}");
         }
         // Pasting keeps it as text, as with `![](…)`.
-        assert!(matches!(super::markdown_to_blocks(r#"<img src="a.png">"#, super::Off::default())[0].kind, BlockKind::Text));
+        assert!(matches!(
+            super::markdown_to_blocks(r#"<img src="a.png">"#, super::Off::default())[0].kind,
+            BlockKind::Text
+        ));
     }
 
     #[test]
     fn markdown_literals() {
         let t = super::md_inline("a_b_c snake_case_name ** x** costs $5 and $6");
-        assert!(t.runs.iter().all(|r| !r.marks.bold && !r.marks.italic), "{:?}", t);
+        assert!(
+            t.runs.iter().all(|r| !r.marks.bold && !r.marks.italic),
+            "{:?}",
+            t
+        );
     }
 
     fn markdown_table(text: &str) -> crate::model::Table {
         let mut blocks = super::markdown_to_blocks(text, super::Off::default());
-        let crate::model::BlockKind::Table(t) = blocks.remove(0).kind else { panic!("expected table") };
+        let crate::model::BlockKind::Table(t) = blocks.remove(0).kind else {
+            panic!("expected table")
+        };
         t
     }
 
     #[test]
     fn markdown_table_widths_follow_content() {
-        let t = markdown_table("| ID | Status | Description |\n| --: | :--: | --- |\n| 1 | OK | A longer description should get more room than a short identifier or status. |\n| 2 | Done | Short |\n");
+        let t = markdown_table(
+            "| ID | Status | Description |\n| --: | :--: | --- |\n| 1 | OK | A longer description should get more room than a short identifier or status. |\n| 2 | Done | Short |\n",
+        );
         assert!(t.col_widths[0] < t.col_widths[1], "{:?}", t.col_widths);
-        assert!(t.col_widths[1] < 200. && t.col_widths[2] > 200., "{:?}", t.col_widths);
+        assert!(
+            t.col_widths[1] < 200. && t.col_widths[2] > 200.,
+            "{:?}",
+            t.col_widths
+        );
         assert!(t.col_widths.iter().sum::<f32>() <= 720.);
         assert_eq!(t.header_rows, 1);
         assert_eq!(t.rows[1][0].blocks[0].align, crate::model::Align::Right);
         assert_eq!(t.rows[1][1].blocks[0].align, crate::model::Align::Center);
-        assert_eq!(t.rows[1][2].blocks[0].text.text, "A longer description should get more room than a short identifier or status.");
-        let doc = Document { blocks: vec![crate::model::Block::new(crate::model::BlockKind::Table(t), RichText::default())], ..Default::default() };
+        assert_eq!(
+            t.rows[1][2].blocks[0].text.text,
+            "A longer description should get more room than a short identifier or status."
+        );
+        let doc = Document {
+            blocks: vec![crate::model::Block::new(
+                crate::model::BlockKind::Table(t),
+                RichText::default(),
+            )],
+            ..Default::default()
+        };
         let saved = docxml::serialize(&doc);
         assert_eq!(docxml::serialize(&docxml::parse(&saved).unwrap()), saved);
     }
 
     #[test]
     fn markdown_table_widths_use_visible_unicode_text() {
-        let t = markdown_table("| aaaaaa | 中文内容测试 |\n| --- | --- |\n| aaaaaa | 中文内容测试 |\n");
+        let t =
+            markdown_table("| aaaaaa | 中文内容测试 |\n| --- | --- |\n| aaaaaa | 中文内容测试 |\n");
         assert!(t.col_widths[1] > t.col_widths[0], "{:?}", t.col_widths);
         let plain = markdown_table("| Label | Label |\n| --- | --- |\n| Resume | Resume |\n");
-        let styled = markdown_table(&format!("| Label | Label |\n| --- | --- |\n| **Resume** | [Resume](https://example.com/{}) |\n", "long-path/".repeat(100)));
+        let styled = markdown_table(&format!(
+            "| Label | Label |\n| --- | --- |\n| **Resume** | [Resume](https://example.com/{}) |\n",
+            "long-path/".repeat(100)
+        ));
         assert_eq!(styled.col_widths, plain.col_widths);
-        let accents = markdown_table("| éééééé | e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301} |\n| --- | --- |\n");
+        let accents = markdown_table(
+            "| éééééé | e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301} |\n| --- | --- |\n",
+        );
         assert_eq!(accents.col_widths[0], accents.col_widths[1]);
         let emoji = markdown_table("| 😀😀😀😀 | 👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦 |\n| --- | --- |\n");
         assert_eq!(emoji.col_widths[0], emoji.col_widths[1]);
@@ -2136,8 +2955,14 @@ mod tests {
             let sep = vec!["---"; n].join("|");
             let body = vec![long.as_str(); n].join("|");
             let t = markdown_table(&format!("|{head}|\n|{sep}|\n|{body}|\n"));
-            assert!(t.col_widths.iter().all(|w| w.is_finite() && *w >= Table::MIN_WIDTH && *w <= 480.));
-            assert!(t.col_widths.iter().sum::<f32>() <= 720f32.max(n as f32 * Table::DEFAULT_WIDTH));
+            assert!(
+                t.col_widths
+                    .iter()
+                    .all(|w| w.is_finite() && *w >= Table::MIN_WIDTH && *w <= 480.)
+            );
+            assert!(
+                t.col_widths.iter().sum::<f32>() <= 720f32.max(n as f32 * Table::DEFAULT_WIDTH)
+            );
         }
     }
 
@@ -2147,37 +2972,95 @@ mod tests {
                    中文，＊强调＊，后续\n＊＊加粗＊＊\n【链接】（https://example.com）\n＊ 项目";
         let blocks = super::markdown_to_blocks(src, Default::default());
         let kind = |i: usize| &blocks[i].kind;
-        assert!(matches!(kind(0), crate::model::BlockKind::Heading { level: 1, .. }), "{blocks:?}");
-        assert!(matches!(kind(1), crate::model::BlockKind::Bullet), "{blocks:?}");
-        assert!(matches!(kind(2), crate::model::BlockKind::Ordered { .. }), "{blocks:?}");
-        assert!(matches!(kind(3), crate::model::BlockKind::Quote), "{blocks:?}");
-        assert!(matches!(kind(4), crate::model::BlockKind::Table(_)), "{blocks:?}");
-        assert!(matches!(kind(5), crate::model::BlockKind::Text), "{blocks:?}");
+        assert!(
+            matches!(kind(0), crate::model::BlockKind::Heading { level: 1, .. }),
+            "{blocks:?}"
+        );
+        assert!(
+            matches!(kind(1), crate::model::BlockKind::Bullet),
+            "{blocks:?}"
+        );
+        assert!(
+            matches!(kind(2), crate::model::BlockKind::Ordered { .. }),
+            "{blocks:?}"
+        );
+        assert!(
+            matches!(kind(3), crate::model::BlockKind::Quote),
+            "{blocks:?}"
+        );
+        assert!(
+            matches!(kind(4), crate::model::BlockKind::Table(_)),
+            "{blocks:?}"
+        );
+        assert!(
+            matches!(kind(5), crate::model::BlockKind::Text),
+            "{blocks:?}"
+        );
         let text = |i: usize| blocks[i].text.text.as_str();
         assert_eq!(text(5), "中文，强调，后续");
         assert_eq!(text(6), "加粗");
-        assert!(blocks[7].text.runs.iter().any(|r| r.marks.link.is_some()), "{:?}", blocks[7].text);
-        assert!(matches!(kind(8), crate::model::BlockKind::Bullet), "{blocks:?}");
+        assert!(
+            blocks[7].text.runs.iter().any(|r| r.marks.link.is_some()),
+            "{:?}",
+            blocks[7].text
+        );
+        assert!(
+            matches!(kind(8), crate::model::BlockKind::Bullet),
+            "{blocks:?}"
+        );
     }
 
     #[test]
     fn markdown_chinese_punctuation_literals() {
-        let blocks = super::markdown_to_blocks("——破折号\n——\n《书名》【正文】（注释）", Default::default());
+        let blocks =
+            super::markdown_to_blocks("——破折号\n——\n《书名》【正文】（注释）", Default::default());
         assert_eq!(blocks[0].text.text, "——破折号");
-        assert!(matches!(blocks[1].kind, crate::model::BlockKind::Text), "{blocks:?}");
+        assert!(
+            matches!(blocks[1].kind, crate::model::BlockKind::Text),
+            "{blocks:?}"
+        );
         assert_eq!(blocks[2].text.text, "《书名》【正文】（注释）");
 
-        let code = super::markdown_to_blocks("```\n＃ ＊x＊ ｜【a】（b）｜\n```\n`＃ ＊x＊ 【a】（b）`", Default::default());
-        assert!(matches!(code[0].kind, crate::model::BlockKind::Code { .. }), "{code:?}");
+        let code = super::markdown_to_blocks(
+            "```\n＃ ＊x＊ ｜【a】（b）｜\n```\n`＃ ＊x＊ 【a】（b）`",
+            Default::default(),
+        );
+        assert!(
+            matches!(code[0].kind, crate::model::BlockKind::Code { .. }),
+            "{code:?}"
+        );
         assert_eq!(code[0].text.text, "＃ ＊x＊ ｜【a】（b）｜");
         assert_eq!(code[1].text.text, "＃ ＊x＊ 【a】（b）");
-        assert!(code[1].text.runs[0].marks.code, "{:?}", code[1].text.runs[0]);
+        assert!(
+            code[1].text.runs[0].marks.code,
+            "{:?}",
+            code[1].text.runs[0]
+        );
 
         // Full-width characters that aren't syntax are kept as typed.
-        let prose = super::markdown_to_blocks("价格＊2\n选项一｜选项二\n2024。今天\n3．14 是圆周率\n—— 鲁迅\n＃标题没有空格", Default::default());
+        let prose = super::markdown_to_blocks(
+            "价格＊2\n选项一｜选项二\n2024。今天\n3．14 是圆周率\n—— 鲁迅\n＃标题没有空格",
+            Default::default(),
+        );
         let texts: Vec<&str> = prose.iter().map(|b| b.text.text.as_str()).collect();
-        assert_eq!(texts, ["价格＊2", "选项一｜选项二", "2024。今天", "3．14 是圆周率", "—— 鲁迅", "＃标题没有空格"], "{prose:?}");
-        assert!(prose.iter().all(|b| matches!(b.kind, crate::model::BlockKind::Text)), "{prose:?}");
+        assert_eq!(
+            texts,
+            [
+                "价格＊2",
+                "选项一｜选项二",
+                "2024。今天",
+                "3．14 是圆周率",
+                "—— 鲁迅",
+                "＃标题没有空格"
+            ],
+            "{prose:?}"
+        );
+        assert!(
+            prose
+                .iter()
+                .all(|b| matches!(b.kind, crate::model::BlockKind::Text)),
+            "{prose:?}"
+        );
 
         let escaped = super::md_inline("\\＊不是");
         assert_eq!(escaped.text, "\\＊不是", "{escaped:?}");
@@ -2195,9 +3078,18 @@ mod tests {
             <p class=MsoListParagraph style='text-indent:-18.0pt;mso-list:l1 level1 lfo2'><![if !supportLists]><span><span style='mso-list:Ignore'>2.<span>&nbsp;&nbsp; </span></span></span><![endif]><span>Second<o:p></o:p></span></p>\
             <table class=MsoTableGrid border=1><tr><td><p class=MsoNormal><span lang=EN-US>a<o:p></o:p></span></p></td><td><p class=MsoNormal><b>b</b></p></td></tr></table>");
         assert!(x.contains("<h1>Heading one</h1>"), "{x}");
-        assert!(x.contains("<p><b>bold</b> and <em>italic</em> <u>under</u></p>"), "{x}");
-        assert!(x.contains("<ul>\n  <li>One\n    <ul>\n      <li>Sub</li>\n    </ul>\n  </li>\n</ul>"), "{x}");
-        assert!(x.contains("<ol>\n  <li>第一项</li>\n  <li>Second</li>\n</ol>"), "{x}");
+        assert!(
+            x.contains("<p><b>bold</b> and <em>italic</em> <u>under</u></p>"),
+            "{x}"
+        );
+        assert!(
+            x.contains("<ul>\n  <li>One\n    <ul>\n      <li>Sub</li>\n    </ul>\n  </li>\n</ul>"),
+            "{x}"
+        );
+        assert!(
+            x.contains("<ol>\n  <li>第一项</li>\n  <li>Second</li>\n</ol>"),
+            "{x}"
+        );
         assert!(x.contains("<td><p><b>b</b></p></td>"), "{x}");
         assert!(!x.contains('·'), "{x}");
     }
@@ -2205,11 +3097,13 @@ mod tests {
     #[test]
     fn browser_fragment() {
         // Chrome's fragment of a web page: inline styles, no semantic marks.
-        let x = xml("<h2 style=\"color: rgb(31, 35, 40); font-family: -apple-system;\">安装</h2>\
+        let x = xml(
+            "<h2 style=\"color: rgb(31, 35, 40); font-family: -apple-system;\">安装</h2>\
             <p style=\"margin: 0px;\"><span style=\"font-weight: 700;\">粗</span>和<span style=\"font-style: italic;\">斜</span>，\
             <a href=\"https://example.com/a\" style=\"color: blue;\">链接</a>与<code style=\"font-size: 85%;\">npm i</code></p>\
             <ul style=\"padding-left: 2em;\"><li style=\"margin-top: 0.25em;\">甲</li><li>乙<ul><li>丙</li></ul></li></ul>\
-            <div class=\"highlight\"><pre><span class=\"pl-k\">let</span> x = 1;</pre></div>");
+            <div class=\"highlight\"><pre><span class=\"pl-k\">let</span> x = 1;</pre></div>",
+        );
         assert!(x.contains("<h2>安装</h2>"), "{x}");
         assert!(x.contains("<b>粗</b>和<em>斜</em>，<a href=\"https://example.com/a\">链接</a>与<code>npm i</code>"), "{x}");
         assert!(x.contains("<li>乙\n    <ul>\n      <li>丙</li>"), "{x}");

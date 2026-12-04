@@ -37,7 +37,9 @@ fn color(t: Tok) -> Hsla {
         Tok::Attr => "syntax.attr",
         Tok::BuiltIn | Tok::Title => "syntax.function",
     };
-    crate::editor_theme::style().color(key).unwrap_or_else(|| c(0x8d9096))
+    crate::editor_theme::style()
+        .color(key)
+        .unwrap_or_else(|| c(0x8d9096))
 }
 
 #[derive(Default)]
@@ -62,7 +64,18 @@ struct Syntax {
     py_strings: bool,
 }
 
-const C_LIKE_LITERALS: &[&str] = &["true", "false", "null", "nullptr", "NULL", "undefined", "nil", "None", "True", "False"];
+const C_LIKE_LITERALS: &[&str] = &[
+    "true",
+    "false",
+    "null",
+    "nullptr",
+    "NULL",
+    "undefined",
+    "nil",
+    "None",
+    "True",
+    "False",
+];
 
 fn syntax(lang: &str) -> Option<Syntax> {
     let s = match lang {
@@ -71,14 +84,50 @@ fn syntax(lang: &str) -> Option<Syntax> {
             block_comment: Some(("/*", "*/")),
             quotes: "\"",
             keywords: &[
-                "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern", "fn", "for", "if",
-                "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "self", "Self", "static",
-                "struct", "super", "trait", "type", "unsafe", "use", "where", "while", "union", "macro_rules",
+                "as",
+                "async",
+                "await",
+                "break",
+                "const",
+                "continue",
+                "crate",
+                "dyn",
+                "else",
+                "enum",
+                "extern",
+                "fn",
+                "for",
+                "if",
+                "impl",
+                "in",
+                "let",
+                "loop",
+                "match",
+                "mod",
+                "move",
+                "mut",
+                "pub",
+                "ref",
+                "return",
+                "self",
+                "Self",
+                "static",
+                "struct",
+                "super",
+                "trait",
+                "type",
+                "unsafe",
+                "use",
+                "where",
+                "while",
+                "union",
+                "macro_rules",
             ],
             literals: &["true", "false", "Some", "None", "Ok", "Err"],
             types: &[
-                "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64", "str",
-                "char", "bool", "Box", "Option", "Result", "String", "Vec",
+                "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128",
+                "usize", "f32", "f64", "str", "char", "bool", "Box", "Option", "Result", "String",
+                "Vec",
             ],
             defs: &["fn", "struct", "enum", "trait", "mod", "type", "union"],
             bang_macros: true,
@@ -89,18 +138,89 @@ fn syntax(lang: &str) -> Option<Syntax> {
             block_comment: Some(("/*", "*/")),
             quotes: "\"'`",
             keywords: &[
-                "as", "async", "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete",
-                "do", "else", "enum", "export", "extends", "finally", "for", "from", "function", "get", "if", "implements",
-                "import", "in", "instanceof", "interface", "let", "new", "of", "private", "protected", "public", "readonly",
-                "return", "set", "static", "super", "switch", "this", "throw", "try", "type", "typeof", "var", "void", "while",
-                "with", "yield", "declare", "namespace", "abstract", "keyof",
+                "as",
+                "async",
+                "await",
+                "break",
+                "case",
+                "catch",
+                "class",
+                "const",
+                "continue",
+                "debugger",
+                "default",
+                "delete",
+                "do",
+                "else",
+                "enum",
+                "export",
+                "extends",
+                "finally",
+                "for",
+                "from",
+                "function",
+                "get",
+                "if",
+                "implements",
+                "import",
+                "in",
+                "instanceof",
+                "interface",
+                "let",
+                "new",
+                "of",
+                "private",
+                "protected",
+                "public",
+                "readonly",
+                "return",
+                "set",
+                "static",
+                "super",
+                "switch",
+                "this",
+                "throw",
+                "try",
+                "type",
+                "typeof",
+                "var",
+                "void",
+                "while",
+                "with",
+                "yield",
+                "declare",
+                "namespace",
+                "abstract",
+                "keyof",
             ],
             literals: &["true", "false", "null", "undefined", "NaN", "Infinity"],
             builtins: &[
-                "console", "window", "document", "Math", "JSON", "Promise", "Object", "Array", "String", "Number", "Boolean",
-                "Symbol", "Map", "Set", "Date", "Error", "RegExp", "require", "module", "exports", "parseInt", "parseFloat",
+                "console",
+                "window",
+                "document",
+                "Math",
+                "JSON",
+                "Promise",
+                "Object",
+                "Array",
+                "String",
+                "Number",
+                "Boolean",
+                "Symbol",
+                "Map",
+                "Set",
+                "Date",
+                "Error",
+                "RegExp",
+                "require",
+                "module",
+                "exports",
+                "parseInt",
+                "parseFloat",
             ],
-            types: &["string", "number", "boolean", "any", "unknown", "never", "object", "bigint"],
+            types: &[
+                "string", "number", "boolean", "any", "unknown", "never", "object", "bigint",
+            ],
             defs: &["function", "class", "interface"],
             ..Default::default()
         },
@@ -108,14 +228,38 @@ fn syntax(lang: &str) -> Option<Syntax> {
             line_comments: &["#"],
             quotes: "\"'",
             keywords: &[
-                "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except",
-                "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass",
-                "raise", "return", "try", "while", "with", "yield", "match", "case",
+                "and", "as", "assert", "async", "await", "break", "class", "continue", "def",
+                "del", "elif", "else", "except", "finally", "for", "from", "global", "if",
+                "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return",
+                "try", "while", "with", "yield", "match", "case",
             ],
             literals: &["True", "False", "None"],
             builtins: &[
-                "print", "len", "range", "int", "str", "float", "list", "dict", "set", "tuple", "open", "super", "isinstance",
-                "enumerate", "zip", "map", "filter", "sorted", "sum", "min", "max", "abs", "type", "object", "self",
+                "print",
+                "len",
+                "range",
+                "int",
+                "str",
+                "float",
+                "list",
+                "dict",
+                "set",
+                "tuple",
+                "open",
+                "super",
+                "isinstance",
+                "enumerate",
+                "zip",
+                "map",
+                "filter",
+                "sorted",
+                "sum",
+                "min",
+                "max",
+                "abs",
+                "type",
+                "object",
+                "self",
             ],
             defs: &["def", "class"],
             py_strings: true,
@@ -126,55 +270,212 @@ fn syntax(lang: &str) -> Option<Syntax> {
             block_comment: Some(("/*", "*/")),
             quotes: "\"'`",
             keywords: &[
-                "break", "case", "chan", "const", "continue", "default", "defer", "else", "fallthrough", "for", "func", "go",
-                "goto", "if", "import", "interface", "map", "package", "range", "return", "select", "struct", "switch", "type",
+                "break",
+                "case",
+                "chan",
+                "const",
+                "continue",
+                "default",
+                "defer",
+                "else",
+                "fallthrough",
+                "for",
+                "func",
+                "go",
+                "goto",
+                "if",
+                "import",
+                "interface",
+                "map",
+                "package",
+                "range",
+                "return",
+                "select",
+                "struct",
+                "switch",
+                "type",
                 "var",
             ],
             literals: &["true", "false", "nil", "iota"],
-            builtins: &["append", "cap", "close", "copy", "delete", "len", "make", "new", "panic", "print", "println", "recover"],
+            builtins: &[
+                "append", "cap", "close", "copy", "delete", "len", "make", "new", "panic", "print",
+                "println", "recover",
+            ],
             types: &[
-                "bool", "byte", "error", "float32", "float64", "int", "int8", "int16", "int32", "int64", "rune", "string",
-                "uint", "uint8", "uint16", "uint32", "uint64", "uintptr", "any",
+                "bool", "byte", "error", "float32", "float64", "int", "int8", "int16", "int32",
+                "int64", "rune", "string", "uint", "uint8", "uint16", "uint32", "uint64",
+                "uintptr", "any",
             ],
             defs: &["func"],
             ..Default::default()
         },
-        "Java" | "Kotlin" | "C#" | "C" | "C++" | "Objective-C" | "Swift" | "Dart" | "Scala" | "Groovy" | "D" | "Apex"
-        | "Solidity" | "OpenGL Shading Language" | "ProtoBuf" | "Thrift" | "PHP" => Syntax {
+        "Java"
+        | "Kotlin"
+        | "C#"
+        | "C"
+        | "C++"
+        | "Objective-C"
+        | "Swift"
+        | "Dart"
+        | "Scala"
+        | "Groovy"
+        | "D"
+        | "Apex"
+        | "Solidity"
+        | "OpenGL Shading Language"
+        | "ProtoBuf"
+        | "Thrift"
+        | "PHP" => Syntax {
             line_comments: &["//"],
             block_comment: Some(("/*", "*/")),
             quotes: "\"'",
             keywords: &[
-                "abstract", "auto", "break", "case", "catch", "class", "const", "continue", "default", "delete", "do", "else",
-                "enum", "explicit", "export", "extends", "extern", "final", "finally", "for", "fun", "func", "function", "goto",
-                "if", "implements", "import", "include", "inline", "interface", "internal", "let", "namespace", "new",
-                "object", "operator", "override", "package", "private", "protected", "public", "return", "sealed", "sizeof",
-                "static", "struct", "switch", "template", "this", "throw", "throws", "try", "typedef", "typename", "union",
-                "using", "val", "var", "virtual", "volatile", "while", "when", "yield", "async", "await", "guard", "in", "is",
-                "as", "self", "super", "message", "service", "rpc", "returns", "contract", "pragma", "echo",
+                "abstract",
+                "auto",
+                "break",
+                "case",
+                "catch",
+                "class",
+                "const",
+                "continue",
+                "default",
+                "delete",
+                "do",
+                "else",
+                "enum",
+                "explicit",
+                "export",
+                "extends",
+                "extern",
+                "final",
+                "finally",
+                "for",
+                "fun",
+                "func",
+                "function",
+                "goto",
+                "if",
+                "implements",
+                "import",
+                "include",
+                "inline",
+                "interface",
+                "internal",
+                "let",
+                "namespace",
+                "new",
+                "object",
+                "operator",
+                "override",
+                "package",
+                "private",
+                "protected",
+                "public",
+                "return",
+                "sealed",
+                "sizeof",
+                "static",
+                "struct",
+                "switch",
+                "template",
+                "this",
+                "throw",
+                "throws",
+                "try",
+                "typedef",
+                "typename",
+                "union",
+                "using",
+                "val",
+                "var",
+                "virtual",
+                "volatile",
+                "while",
+                "when",
+                "yield",
+                "async",
+                "await",
+                "guard",
+                "in",
+                "is",
+                "as",
+                "self",
+                "super",
+                "message",
+                "service",
+                "rpc",
+                "returns",
+                "contract",
+                "pragma",
+                "echo",
             ],
             literals: C_LIKE_LITERALS,
             types: &[
-                "int", "long", "short", "char", "float", "double", "void", "bool", "boolean", "byte", "unsigned", "signed",
-                "string", "String", "Int", "Double", "Float", "Bool", "Unit", "size_t", "uint8_t", "uint32_t", "int32_t",
-                "int64_t", "uint64_t", "vec2", "vec3", "vec4", "mat4", "int32", "int64", "uint32", "uint64",
+                "int", "long", "short", "char", "float", "double", "void", "bool", "boolean",
+                "byte", "unsigned", "signed", "string", "String", "Int", "Double", "Float", "Bool",
+                "Unit", "size_t", "uint8_t", "uint32_t", "int32_t", "int64_t", "uint64_t", "vec2",
+                "vec3", "vec4", "mat4", "int32", "int64", "uint32", "uint64",
             ],
-            defs: &["class", "struct", "interface", "enum", "fun", "func", "function", "message", "service", "contract"],
+            defs: &[
+                "class",
+                "struct",
+                "interface",
+                "enum",
+                "fun",
+                "func",
+                "function",
+                "message",
+                "service",
+                "contract",
+            ],
             sigil_vars: if lang == "PHP" { "$" } else { "" },
             ..Default::default()
         },
-        "Bash" | "Shell" | "PowerShell" | "Dockerfile" | "Makefile" | "CMake" | "Nginx" | "Apache" | "Perl" => Syntax {
+        "Bash" | "Shell" | "PowerShell" | "Dockerfile" | "Makefile" | "CMake" | "Nginx"
+        | "Apache" | "Perl" => Syntax {
             line_comments: &["#"],
             quotes: "\"'",
             keywords: &[
-                "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac", "in", "function",
-                "return", "local", "export", "select", "FROM", "RUN", "CMD", "COPY", "ADD", "ENV", "ARG", "WORKDIR",
-                "EXPOSE", "ENTRYPOINT", "USER", "VOLUME", "LABEL", "sub", "my", "use",
+                "if",
+                "then",
+                "else",
+                "elif",
+                "fi",
+                "for",
+                "while",
+                "until",
+                "do",
+                "done",
+                "case",
+                "esac",
+                "in",
+                "function",
+                "return",
+                "local",
+                "export",
+                "select",
+                "FROM",
+                "RUN",
+                "CMD",
+                "COPY",
+                "ADD",
+                "ENV",
+                "ARG",
+                "WORKDIR",
+                "EXPOSE",
+                "ENTRYPOINT",
+                "USER",
+                "VOLUME",
+                "LABEL",
+                "sub",
+                "my",
+                "use",
             ],
             literals: &["true", "false"],
             builtins: &[
-                "echo", "cd", "ls", "cat", "grep", "sed", "awk", "rm", "cp", "mv", "mkdir", "export", "source", "set", "unset",
-                "printf", "read", "exit", "sudo", "chmod", "chown", "git", "npm", "curl",
+                "echo", "cd", "ls", "cat", "grep", "sed", "awk", "rm", "cp", "mv", "mkdir",
+                "export", "source", "set", "unset", "printf", "read", "exit", "sudo", "chmod",
+                "chown", "git", "npm", "curl",
             ],
             sigil_vars: "$",
             ..Default::default()
@@ -184,14 +485,77 @@ fn syntax(lang: &str) -> Option<Syntax> {
             block_comment: Some(("/*", "*/")),
             quotes: "'\"`",
             keywords: &[
-                "select", "from", "where", "and", "or", "not", "insert", "into", "values", "update", "set", "delete", "create",
-                "table", "drop", "alter", "add", "index", "join", "left", "right", "inner", "outer", "on", "group", "by", "order",
-                "having", "limit", "offset", "as", "distinct", "union", "all", "case", "when", "then", "else", "end", "in",
-                "is", "like", "between", "exists", "primary", "key", "foreign", "references", "default", "asc", "desc", "with",
+                "select",
+                "from",
+                "where",
+                "and",
+                "or",
+                "not",
+                "insert",
+                "into",
+                "values",
+                "update",
+                "set",
+                "delete",
+                "create",
+                "table",
+                "drop",
+                "alter",
+                "add",
+                "index",
+                "join",
+                "left",
+                "right",
+                "inner",
+                "outer",
+                "on",
+                "group",
+                "by",
+                "order",
+                "having",
+                "limit",
+                "offset",
+                "as",
+                "distinct",
+                "union",
+                "all",
+                "case",
+                "when",
+                "then",
+                "else",
+                "end",
+                "in",
+                "is",
+                "like",
+                "between",
+                "exists",
+                "primary",
+                "key",
+                "foreign",
+                "references",
+                "default",
+                "asc",
+                "desc",
+                "with",
             ],
             literals: &["null", "true", "false"],
-            builtins: &["count", "sum", "avg", "min", "max", "coalesce", "now", "concat"],
-            types: &["int", "integer", "varchar", "text", "char", "date", "datetime", "timestamp", "boolean", "decimal", "float", "bigint"],
+            builtins: &[
+                "count", "sum", "avg", "min", "max", "coalesce", "now", "concat",
+            ],
+            types: &[
+                "int",
+                "integer",
+                "varchar",
+                "text",
+                "char",
+                "date",
+                "datetime",
+                "timestamp",
+                "boolean",
+                "decimal",
+                "float",
+                "bigint",
+            ],
             case_insensitive: true,
             ..Default::default()
         },
@@ -199,9 +563,41 @@ fn syntax(lang: &str) -> Option<Syntax> {
             line_comments: &["#"],
             quotes: "\"'",
             keywords: &[
-                "alias", "and", "begin", "break", "case", "class", "def", "defined?", "do", "else", "elsif", "end", "ensure",
-                "for", "if", "in", "module", "next", "not", "or", "redo", "rescue", "retry", "return", "self", "super", "then",
-                "undef", "unless", "until", "when", "while", "yield", "require", "attr_accessor",
+                "alias",
+                "and",
+                "begin",
+                "break",
+                "case",
+                "class",
+                "def",
+                "defined?",
+                "do",
+                "else",
+                "elsif",
+                "end",
+                "ensure",
+                "for",
+                "if",
+                "in",
+                "module",
+                "next",
+                "not",
+                "or",
+                "redo",
+                "rescue",
+                "retry",
+                "return",
+                "self",
+                "super",
+                "then",
+                "undef",
+                "unless",
+                "until",
+                "when",
+                "while",
+                "yield",
+                "require",
+                "attr_accessor",
             ],
             literals: &["true", "false", "nil"],
             builtins: &["puts", "print", "p"],
@@ -214,17 +610,26 @@ fn syntax(lang: &str) -> Option<Syntax> {
             line_comments: &["--"],
             quotes: "\"'",
             keywords: &[
-                "and", "break", "do", "else", "elseif", "end", "for", "function", "goto", "if", "in", "local", "not", "or",
-                "repeat", "return", "then", "until", "while",
+                "and", "break", "do", "else", "elseif", "end", "for", "function", "goto", "if",
+                "in", "local", "not", "or", "repeat", "return", "then", "until", "while",
             ],
             literals: &["true", "false", "nil"],
-            builtins: &["print", "pairs", "ipairs", "require", "table", "string", "math", "type", "tostring", "tonumber"],
+            builtins: &[
+                "print", "pairs", "ipairs", "require", "table", "string", "math", "type",
+                "tostring", "tonumber",
+            ],
             defs: &["function"],
             ..Default::default()
         },
-        "YAML" | "TOML" | "Properties" => Syntax { line_comments: &["#"], quotes: "\"'", literals: &["true", "false", "null", "yes", "no", "~"], ..Default::default() },
-        "R" | "Julia" | "MATLAB" | "Haskell" | "Erlang" | "Elixir" | "Lisp" | "Scheme" | "Fortran" | "SAS" | "VBScript"
-        | "Visual Basic" | "Delphi" | "Ada" | "COBOL" | "Prolog" | "VHDL" | "Verilog" | "GraphQL" | "ABAP" => Syntax {
+        "YAML" | "TOML" | "Properties" => Syntax {
+            line_comments: &["#"],
+            quotes: "\"'",
+            literals: &["true", "false", "null", "yes", "no", "~"],
+            ..Default::default()
+        },
+        "R" | "Julia" | "MATLAB" | "Haskell" | "Erlang" | "Elixir" | "Lisp" | "Scheme"
+        | "Fortran" | "SAS" | "VBScript" | "Visual Basic" | "Delphi" | "Ada" | "COBOL"
+        | "Prolog" | "VHDL" | "Verilog" | "GraphQL" | "ABAP" => Syntax {
             line_comments: match lang {
                 "MATLAB" | "Erlang" | "Prolog" => &["%"],
                 "Haskell" | "Ada" | "VHDL" => &["--"],
@@ -236,12 +641,58 @@ fn syntax(lang: &str) -> Option<Syntax> {
             },
             quotes: "\"",
             keywords: &[
-                "function", "end", "if", "else", "elseif", "for", "while", "return", "in", "do", "then", "module", "let", "where",
-                "case", "of", "import", "begin", "procedure", "program", "var", "const", "type", "begin", "query", "mutation",
-                "fragment", "Dim", "Sub", "Function", "End", "If", "Then", "Else", "For", "Next", "entity", "architecture",
-                "signal", "process", "always", "assign", "wire", "reg", "input", "output", "define", "lambda",
+                "function",
+                "end",
+                "if",
+                "else",
+                "elseif",
+                "for",
+                "while",
+                "return",
+                "in",
+                "do",
+                "then",
+                "module",
+                "let",
+                "where",
+                "case",
+                "of",
+                "import",
+                "begin",
+                "procedure",
+                "program",
+                "var",
+                "const",
+                "type",
+                "begin",
+                "query",
+                "mutation",
+                "fragment",
+                "Dim",
+                "Sub",
+                "Function",
+                "End",
+                "If",
+                "Then",
+                "Else",
+                "For",
+                "Next",
+                "entity",
+                "architecture",
+                "signal",
+                "process",
+                "always",
+                "assign",
+                "wire",
+                "reg",
+                "input",
+                "output",
+                "define",
+                "lambda",
             ],
-            literals: &["true", "false", "TRUE", "FALSE", "NULL", "nothing", "Nothing", "nil", "#t", "#f"],
+            literals: &[
+                "true", "false", "TRUE", "FALSE", "NULL", "nothing", "Nothing", "nil", "#t", "#f",
+            ],
             ..Default::default()
         },
         _ => return None,
@@ -298,7 +749,11 @@ fn string_end(text: &str, i: usize, q: char) -> usize {
 fn number_end(text: &str, i: usize) -> usize {
     let b = text.as_bytes();
     let mut j = i;
-    while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_' || (b[j] == b'.' && j + 1 < b.len() && b[j + 1].is_ascii_digit())) {
+    while j < b.len()
+        && (b[j].is_ascii_alphanumeric()
+            || b[j] == b'_'
+            || (b[j] == b'.' && j + 1 < b.len() && b[j + 1].is_ascii_digit()))
+    {
         j += 1;
     }
     j
@@ -309,7 +764,11 @@ fn code(s: &Syntax, text: &str) -> Vec<Span> {
     let mut i = 0;
     let mut prev_word: Option<&str> = None;
     let has = |list: &[&str], w: &str| {
-        if s.case_insensitive { list.iter().any(|k| k.eq_ignore_ascii_case(w)) } else { list.contains(&w) }
+        if s.case_insensitive {
+            list.iter().any(|k| k.eq_ignore_ascii_case(w))
+        } else {
+            list.contains(&w)
+        }
     };
     while i < text.len() {
         let rest = &text[i..];
@@ -324,7 +783,9 @@ fn code(s: &Syntax, text: &str) -> Vec<Span> {
         if let Some((open, close)) = s.block_comment
             && rest.starts_with(open)
         {
-            let end = rest[open.len()..].find(close).map_or(text.len(), |k| i + open.len() + k + close.len());
+            let end = rest[open.len()..]
+                .find(close)
+                .map_or(text.len(), |k| i + open.len() + k + close.len());
             push(&mut out, i..end, Tok::Comment);
             i = end;
             continue;
@@ -332,7 +793,9 @@ fn code(s: &Syntax, text: &str) -> Vec<Span> {
         if s.py_strings && s.quotes.contains(ch) {
             let triple: String = std::iter::repeat_n(ch, 3).collect();
             if rest.starts_with(&triple) {
-                let end = rest[3..].find(&triple).map_or(text.len(), |k| i + 3 + k + 3);
+                let end = rest[3..]
+                    .find(&triple)
+                    .map_or(text.len(), |k| i + 3 + k + 3);
                 push(&mut out, i..end, Tok::String);
                 i = end;
                 prev_word = None;
@@ -341,7 +804,10 @@ fn code(s: &Syntax, text: &str) -> Vec<Span> {
         }
         if s.quotes.contains(ch) {
             // Rust lifetimes ('a) are not strings.
-            let lifetime = ch == '\'' && s.bang_macros && !rest[1..].chars().nth(1).is_some_and(|c| c == '\'') && !rest[1..].starts_with('\\');
+            let lifetime = ch == '\''
+                && s.bang_macros
+                && !rest[1..].chars().nth(1).is_some_and(|c| c == '\'')
+                && !rest[1..].starts_with('\\');
             if !lifetime {
                 let end = string_end(text, i, ch);
                 push(&mut out, i..end, Tok::String);
@@ -436,11 +902,18 @@ fn markup(text: &str) -> Vec<Span> {
         }
         if rest.starts_with('<') {
             let mut j = i + 1;
-            if text[j..].starts_with('/') || text[j..].starts_with('!') || text[j..].starts_with('?') {
+            if text[j..].starts_with('/')
+                || text[j..].starts_with('!')
+                || text[j..].starts_with('?')
+            {
                 j += 1;
             }
             let name_start = j;
-            while let Some(c2) = text[j..].chars().next().filter(|c| is_ident(*c) || *c == '-' || *c == ':' || *c == '.') {
+            while let Some(c2) = text[j..]
+                .chars()
+                .next()
+                .filter(|c| is_ident(*c) || *c == '-' || *c == ':' || *c == '.')
+            {
                 j += c2.len_utf8();
             }
             push(&mut out, name_start..j, Tok::Tag);
@@ -453,7 +926,11 @@ fn markup(text: &str) -> Vec<Span> {
                     j = end;
                 } else if is_ident_start(c2) {
                     let a = j;
-                    while let Some(c3) = text[j..].chars().next().filter(|c| is_ident(*c) || *c == '-' || *c == ':') {
+                    while let Some(c3) = text[j..]
+                        .chars()
+                        .next()
+                        .filter(|c| is_ident(*c) || *c == '-' || *c == ':')
+                    {
                         j += c3.len_utf8();
                     }
                     push(&mut out, a..j, Tok::Attr);
@@ -501,7 +978,11 @@ fn css(text: &str) -> Vec<Span> {
         }
         if ch.is_ascii_digit() || (ch == '#' && depth > 0) {
             let mut j = i + 1;
-            while j < text.len() && (text.as_bytes()[j].is_ascii_alphanumeric() || text.as_bytes()[j] == b'.' || text.as_bytes()[j] == b'%') {
+            while j < text.len()
+                && (text.as_bytes()[j].is_ascii_alphanumeric()
+                    || text.as_bytes()[j] == b'.'
+                    || text.as_bytes()[j] == b'%')
+            {
                 j += 1;
             }
             push(&mut out, i..j, Tok::Number);
@@ -510,7 +991,11 @@ fn css(text: &str) -> Vec<Span> {
         }
         if is_ident_start(ch) || ch == '-' || ch == '.' || ch == '#' || ch == '@' || ch == '$' {
             let mut j = i + ch.len_utf8();
-            while let Some(c2) = text[j..].chars().next().filter(|c| is_ident(*c) || *c == '-') {
+            while let Some(c2) = text[j..]
+                .chars()
+                .next()
+                .filter(|c| is_ident(*c) || *c == '-')
+            {
                 j += c2.len_utf8();
             }
             let after = text[j..].trim_start_matches([' ', '\t']).chars().next();
@@ -587,7 +1072,9 @@ mod tests {
             .into_iter()
             .map(|(r, h, _)| {
                 let rgb: gpui::Rgba = h.into();
-                let v = ((rgb.r * 255.).round() as u32) << 16 | ((rgb.g * 255.).round() as u32) << 8 | (rgb.b * 255.).round() as u32;
+                let v = ((rgb.r * 255.).round() as u32) << 16
+                    | ((rgb.g * 255.).round() as u32) << 8
+                    | (rgb.b * 255.).round() as u32;
                 (text[r].to_string(), v)
             })
             .collect()
@@ -595,7 +1082,10 @@ mod tests {
 
     #[test]
     fn rust() {
-        let k = kinds("Rust", "fn main() {\n    println!(\"hi\"); // x\n    let n: u8 = 3;\n}");
+        let k = kinds(
+            "Rust",
+            "fn main() {\n    println!(\"hi\"); // x\n    let n: u8 = 3;\n}",
+        );
         assert_eq!(
             k,
             vec![
@@ -623,7 +1113,13 @@ mod tests {
     #[test]
     fn python_strings() {
         let k = kinds("Python", "x = f\"a{b}\"\n\"\"\"l1\nl2\"\"\"");
-        assert_eq!(k, vec![("f\"a{b}\"".into(), 0x89713a), ("\"\"\"l1\nl2\"\"\"".into(), 0x89713a)]);
+        assert_eq!(
+            k,
+            vec![
+                ("f\"a{b}\"".into(), 0x89713a),
+                ("\"\"\"l1\nl2\"\"\"".into(), 0x89713a)
+            ]
+        );
     }
 
     #[test]

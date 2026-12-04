@@ -16,12 +16,14 @@ use delu_ai::{CompletionResponse, EnvState, LlmError, ReaderSettings};
 use delu_annot::{Annotation, AnnotationId, Kind, State};
 use delu_core::Workspace;
 use delu_ports::{VaultPath, ulid};
-use delu_reader::{BlockRef, PendingRun, ReaderError, ReaderSession, ReplyOutcome, RunOutcome, SharedLlm};
+use delu_reader::{
+    BlockRef, PendingRun, ReaderError, ReaderSession, ReplyOutcome, RunOutcome, SharedLlm,
+};
 
 use super::clock::{SysClock, UlidIds, now_ms};
 use super::provider::{Built, Choice, Llm};
-use crate::delu_settings::Provider;
 use super::vault::SidecarVault;
+use crate::delu_settings::Provider;
 
 /// Polls a future once. `None` if it is not ready, which the mirror's vault and the mock model
 /// never are (a real network model will need the split-phase `PendingRun::call` path).
@@ -105,7 +107,9 @@ pub(crate) struct Bridge {
 
 impl fmt::Debug for Bridge {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Bridge").field("notes", &self.ws.note_count()).finish_non_exhaustive()
+        f.debug_struct("Bridge")
+            .field("notes", &self.ws.note_count())
+            .finish_non_exhaustive()
     }
 }
 
@@ -118,13 +122,29 @@ impl Bridge {
     ) -> Result<Self, BridgeError> {
         let vault = SidecarVault::new(root);
         for (p, md) in notes {
-            vault.put_note(p, &with_id(md, p)).map_err(|_| BridgeError::Path(p.clone()))?;
+            vault
+                .put_note(p, &with_id(md, p))
+                .map_err(|_| BridgeError::Path(p.clone()))?;
         }
-        let ws = drive(Workspace::open(vault.clone(), SysClock, UlidIds)).ok_or(BridgeError::NotReady)??;
+        let ws = drive(Workspace::open(vault.clone(), SysClock, UlidIds))
+            .ok_or(BridgeError::NotReady)??;
         // The mock until the app picks the provider the settings name (`set_client`).
-        let mock = super::provider::build(&Choice { provider: Provider::Mock, model: "mock".into(), key: None, chatgpt: false }, None);
+        let mock = super::provider::build(
+            &Choice {
+                provider: Provider::Mock,
+                model: "mock".into(),
+                key: None,
+                chatgpt: false,
+            },
+            None,
+        );
         let session = ReaderSession::new(mock.client, mock.model, settings);
-        Ok(Self { ws, session, vault, embedder_set: false })
+        Ok(Self {
+            ws,
+            session,
+            vault,
+            embedder_set: false,
+        })
     }
 
     fn path(p: &str) -> Result<VaultPath, BridgeError> {
@@ -135,8 +155,14 @@ impl Bridge {
     /// what changed. Returns false when nothing differed.
     pub(crate) fn sync_note(&mut self, path: &str, md: &str) -> Result<bool, BridgeError> {
         let vp = Self::path(path)?;
-        let wanted = match self.ws.text(&vp).and_then(|t| delu_md::frontmatter_get(t, "id")) {
-            Some(id) if delu_md::frontmatter_get(md, "id").is_none() => delu_md::frontmatter_set(md, "id", &id),
+        let wanted = match self
+            .ws
+            .text(&vp)
+            .and_then(|t| delu_md::frontmatter_get(t, "id"))
+        {
+            Some(id) if delu_md::frontmatter_get(md, "id").is_none() => {
+                delu_md::frontmatter_set(md, "id", &id)
+            }
             _ => with_id(md, path),
         };
         if self.ws.text(&vp) == Some(wanted.as_str()) {
@@ -144,8 +170,13 @@ impl Bridge {
             return Ok(false);
         }
         let known = self.ws.text(&vp).is_some();
-        drive(delu_ports::Vault::write(&self.vault, &vp, wanted.as_bytes())).ok_or(BridgeError::NotReady)?
-            .map_err(delu_core::Error::from)?;
+        drive(delu_ports::Vault::write(
+            &self.vault,
+            &vp,
+            wanted.as_bytes(),
+        ))
+        .ok_or(BridgeError::NotReady)?
+        .map_err(delu_core::Error::from)?;
         drive(self.ws.external_change(&vp, wanted.as_bytes())).ok_or(BridgeError::NotReady)??;
         if known {
             self.session.note_changed(&self.ws, &vp, now_ms())?;
@@ -156,25 +187,41 @@ impl Bridge {
     }
 
     /// What the vault's data format epoch lets this build do: read-only means no sidecar is written.
-    pub(crate) fn access(&self) -> delu_annot::Access { self.vault.access() }
+    pub(crate) fn access(&self) -> delu_annot::Access {
+        self.vault.access()
+    }
 
     /// The mirror's blocks of `path`, as plain text.
     fn block_texts(&self, vp: &VaultPath) -> Vec<String> {
-        self.ws.text(vp).map(|t| delu_md::parse(t).blocks().iter().map(|b| b.text.clone()).collect()).unwrap_or_default()
+        self.ws
+            .text(vp)
+            .map(|t| {
+                delu_md::parse(t)
+                    .blocks()
+                    .iter()
+                    .map(|b| b.text.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// The caret left the block whose plain text is `text`.
     pub(crate) fn cursor_left(&mut self, path: &str, text: &str) -> Result<(), BridgeError> {
         let vp = Self::path(path)?;
-        let Some(i) = self.block_texts(&vp).iter().position(|b| b == text.trim()) else { return Ok(()) };
-        self.session.cursor_left_block(&vp, &BlockRef::Index(i), now_ms())?;
+        let Some(i) = self.block_texts(&vp).iter().position(|b| b == text.trim()) else {
+            return Ok(());
+        };
+        self.session
+            .cursor_left_block(&vp, &BlockRef::Index(i), now_ms())?;
         Ok(())
     }
 
     /// "Check me": every block of the note.
     pub(crate) fn check_me(&mut self, path: &str) -> Result<PendingRun, BridgeError> {
         let vp = Self::path(path)?;
-        let refs: Vec<BlockRef> = (0..self.block_texts(&vp).len()).map(BlockRef::Index).collect();
+        let refs: Vec<BlockRef> = (0..self.block_texts(&vp).len())
+            .map(BlockRef::Index)
+            .collect();
         Ok(self.session.check_me(&self.ws, &vp, &refs, now_ms())?)
     }
 
@@ -190,7 +237,8 @@ impl Bridge {
 
     /// Runs on the model client of `built` from now on.
     pub(crate) fn set_client(&mut self, built: &Built) {
-        self.session.set_llm(SharedLlm::clone(&built.client), built.model.clone());
+        self.session
+            .set_llm(SharedLlm::clone(&built.client), built.model.clone());
     }
 
     /// The model every run asks.
@@ -210,17 +258,27 @@ impl Bridge {
         result: Result<CompletionResponse, LlmError>,
     ) -> Result<RunOutcome, BridgeError> {
         let now = now_ms();
-        Ok(drive(self.session.finish(&mut self.ws, run, result, now)).ok_or(BridgeError::NotReady)??)
+        Ok(drive(self.session.finish(&mut self.ws, run, result, now))
+            .ok_or(BridgeError::NotReady)??)
     }
 
     /// The note's current annotations.
     pub(crate) fn annotations(&self, path: &str) -> Vec<Annotation> {
-        Self::path(path).ok().and_then(|vp| drive(self.ws.annotations(&vp))).and_then(Result::ok).unwrap_or_default()
+        Self::path(path)
+            .ok()
+            .and_then(|vp| drive(self.ws.annotations(&vp)))
+            .and_then(Result::ok)
+            .unwrap_or_default()
     }
 
     /// The contradiction annotations of the notes that have any, with the note ids they name, for the
     /// graph's tensions. Only notes with an id (annotated ones) are read.
-    pub(crate) fn contradictions(&self) -> (Vec<Annotation>, std::collections::HashMap<String, delu_graph::NoteKey>) {
+    pub(crate) fn contradictions(
+        &self,
+    ) -> (
+        Vec<Annotation>,
+        std::collections::HashMap<String, delu_graph::NoteKey>,
+    ) {
         let mut keys = std::collections::HashMap::new();
         let mut out = Vec::new();
         for n in self.ws.notes() {
@@ -229,7 +287,10 @@ impl Bridge {
                 keys.insert(id.as_str().to_owned(), k);
             }
             if let Some(Ok(list)) = drive(self.ws.annotations(&n.path)) {
-                out.extend(list.into_iter().filter(|a| a.kind == delu_annot::Kind::Contradiction));
+                out.extend(
+                    list.into_iter()
+                        .filter(|a| a.kind == delu_annot::Kind::Contradiction),
+                );
             }
         }
         (out, keys)
@@ -238,7 +299,11 @@ impl Bridge {
     /// The title of a note and its date ("14 Mar", from the frontmatter `created`), from its id.
     pub(crate) fn note_title(&self, id: &delu_annot::NoteId) -> Option<(String, Option<String>)> {
         let n = self.ws.note_by_id(id)?;
-        let date = self.ws.text(&n.path).and_then(|t| delu_md::frontmatter_get(t, "created")).and_then(|d| super::state::short_date(&d));
+        let date = self
+            .ws
+            .text(&n.path)
+            .and_then(|t| delu_md::frontmatter_get(t, "created"))
+            .and_then(|d| super::state::short_date(&d));
         Some((n.title.clone(), date))
     }
 
@@ -248,7 +313,12 @@ impl Bridge {
     }
 
     /// Fair point, Dismiss or Pin.
-    pub(crate) fn act(&mut self, path: &str, id: &AnnotationId, action: Action) -> Result<(), BridgeError> {
+    pub(crate) fn act(
+        &mut self,
+        path: &str,
+        id: &AnnotationId,
+        action: Action,
+    ) -> Result<(), BridgeError> {
         let vp = Self::path(path)?;
         let now = now_ms();
         let r = match action {
@@ -260,14 +330,31 @@ impl Bridge {
     }
 
     /// The mirror's text of `path` and where `selected` sits in it (char offsets); see `own::md_range`.
-    fn mirror_range(&self, vp: &VaultPath, selected: &str, before: &str, after: &str) -> Result<(usize, usize), BridgeError> {
-        let text = self.ws.text(vp).ok_or_else(|| BridgeError::Path(vp.to_string()))?;
+    fn mirror_range(
+        &self,
+        vp: &VaultPath,
+        selected: &str,
+        before: &str,
+        after: &str,
+    ) -> Result<(usize, usize), BridgeError> {
+        let text = self
+            .ws
+            .text(vp)
+            .ok_or_else(|| BridgeError::Path(vp.to_string()))?;
         super::own::md_range(text, selected, before, after).ok_or(BridgeError::NotFound)
     }
 
     /// The author highlights (`Kind::Highlight`) or notes (`Kind::Comment`) a span. `selected` is
     /// the span's plain text, `before` and `after` the rest of its block. `body` is the author's own words.
-    pub(crate) fn annotate_user(&mut self, path: &str, kind: Kind, selected: &str, before: &str, after: &str, body: &str) -> Result<AnnotationId, BridgeError> {
+    pub(crate) fn annotate_user(
+        &mut self,
+        path: &str,
+        kind: Kind,
+        selected: &str,
+        before: &str,
+        after: &str,
+        body: &str,
+    ) -> Result<AnnotationId, BridgeError> {
         let vp = Self::path(path)?;
         let (start, end) = self.mirror_range(&vp, selected, before, after)?;
         let mut new = delu_core::NewAnnotation::new(kind, delu_annot::Author::User, start, end);
@@ -282,16 +369,29 @@ impl Bridge {
     }
 
     /// Rewrites the body of the author's own note.
-    pub(crate) fn edit(&mut self, path: &str, id: &AnnotationId, body: &str) -> Result<(), BridgeError> {
+    pub(crate) fn edit(
+        &mut self,
+        path: &str,
+        id: &AnnotationId,
+        body: &str,
+    ) -> Result<(), BridgeError> {
         let vp = Self::path(path)?;
         Ok(drive(self.ws.edit_annotation(&vp, id, body)).ok_or(BridgeError::NotReady)??)
     }
 
     /// Moves a (detached) annotation onto a newly selected span.
-    pub(crate) fn reattach(&mut self, path: &str, id: &AnnotationId, selected: &str, before: &str, after: &str) -> Result<(), BridgeError> {
+    pub(crate) fn reattach(
+        &mut self,
+        path: &str,
+        id: &AnnotationId,
+        selected: &str,
+        before: &str,
+        after: &str,
+    ) -> Result<(), BridgeError> {
         let vp = Self::path(path)?;
         let (start, end) = self.mirror_range(&vp, selected, before, after)?;
-        Ok(drive(self.ws.reattach_annotation(&vp, id, start, end)).ok_or(BridgeError::NotReady)??)
+        Ok(drive(self.ws.reattach_annotation(&vp, id, start, end))
+            .ok_or(BridgeError::NotReady)??)
     }
 
     /// Takes a dismissal back (the 8 s undo).
@@ -302,39 +402,74 @@ impl Bridge {
     }
 
     /// Argue back: the author's reply and the mock reader's answer.
-    pub(crate) fn reply(&mut self, path: &str, id: &AnnotationId, body: &str) -> Result<ReplyOutcome, BridgeError> {
+    pub(crate) fn reply(
+        &mut self,
+        path: &str,
+        id: &AnnotationId,
+        body: &str,
+    ) -> Result<ReplyOutcome, BridgeError> {
         let vp = Self::path(path)?;
         let now = now_ms();
-        Ok(drive(self.session.reply(&self.ws, &vp, id, body, now)).ok_or(BridgeError::NotReady)??)
+        Ok(drive(self.session.reply(&self.ws, &vp, id, body, now))
+            .ok_or(BridgeError::NotReady)??)
     }
 
     /// Argue back, first half: stores the author's reply and builds the model request.
-    pub(crate) fn start_reply(&mut self, path: &str, id: &AnnotationId, body: &str) -> Result<delu_reader::PendingReply, BridgeError> {
+    pub(crate) fn start_reply(
+        &mut self,
+        path: &str,
+        id: &AnnotationId,
+        body: &str,
+    ) -> Result<delu_reader::PendingReply, BridgeError> {
         let vp = Self::path(path)?;
         let now = now_ms();
-        Ok(drive(self.session.start_reply(&self.ws, &vp, id, body, now)).ok_or(BridgeError::NotReady)??)
+        Ok(
+            drive(self.session.start_reply(&self.ws, &vp, id, body, now))
+                .ok_or(BridgeError::NotReady)??,
+        )
     }
 
     /// Argue back, second half: stores the model's answer.
-    pub(crate) fn finish_reply(&self, pending: delu_reader::PendingReply, result: Result<CompletionResponse, LlmError>) -> Result<ReplyOutcome, BridgeError> {
-        Ok(drive(ReaderSession::<Llm>::finish_reply(&self.ws, pending, result)).ok_or(BridgeError::NotReady)??)
+    pub(crate) fn finish_reply(
+        &self,
+        pending: delu_reader::PendingReply,
+        result: Result<CompletionResponse, LlmError>,
+    ) -> Result<ReplyOutcome, BridgeError> {
+        Ok(drive(ReaderSession::<Llm>::finish_reply(
+            &self.ws, pending, result,
+        ))
+        .ok_or(BridgeError::NotReady)??)
     }
 
     /// Puts the decision gate (or, with `None`, the heuristics) in front of every run.
-    pub(crate) fn set_gate(&mut self, gate: Option<std::sync::Arc<dyn delu_ai::Gate>>) { self.session.set_gate(gate); }
+    pub(crate) fn set_gate(&mut self, gate: Option<std::sync::Arc<dyn delu_ai::Gate>>) {
+        self.session.set_gate(gate);
+    }
 
     /// Settled paragraphs of `path` the decision model has not been asked about.
     pub(crate) fn remote_blocks(&self, path: &str, now: u64) -> Vec<delu_ai::BlockText> {
-        Self::path(path).map(|vp| self.session.blocks_for_remote(&vp, now)).unwrap_or_default()
+        Self::path(path)
+            .map(|vp| self.session.blocks_for_remote(&vp, now))
+            .unwrap_or_default()
     }
 
     /// Records the decision model's answer for a paragraph.
-    pub(crate) fn record_remote(&mut self, path: &str, block: &delu_ai::BlockId, hash: u64, signals: delu_ai::RemoteSignals) {
-        if let Ok(vp) = Self::path(path) { self.session.record_remote(&vp, block, hash, signals); }
+    pub(crate) fn record_remote(
+        &mut self,
+        path: &str,
+        block: &delu_ai::BlockId,
+        hash: u64,
+        signals: delu_ai::RemoteSignals,
+    ) {
+        if let Ok(vp) = Self::path(path) {
+            self.session.record_remote(&vp, block, hash, signals);
+        }
     }
 
     /// When the reader reads by itself.
-    pub(crate) fn mode(&self) -> delu_ai::Mode { self.session.settings().mode }
+    pub(crate) fn mode(&self) -> delu_ai::Mode {
+        self.session.settings().mode
+    }
 
     /// Changes when the reader reads by itself.
     pub(crate) fn set_mode(&mut self, mode: delu_ai::Mode) {
@@ -427,7 +562,12 @@ mod tests {
     const ESSAY: &str = "# Cars\n\nEveryone hates parking and nobody has ever shown otherwise in any town, so the matter is settled for good and the argument is over now.\n";
 
     fn bridge() -> Bridge {
-        Bridge::open(&[("Cars.md".into(), ESSAY.into())], None, ReaderSettings::default()).unwrap()
+        Bridge::open(
+            &[("Cars.md".into(), ESSAY.into())],
+            None,
+            ReaderSettings::default(),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -442,7 +582,9 @@ mod tests {
         assert_eq!(notes.len(), out.created().len());
         assert!(notes[0].anchor.exact.contains("Everyone"));
         assert!(b.vault.put_note("x.md", "x").is_ok());
-        let sidecars: Vec<_> = drive(delu_ports::Vault::list(&b.vault, ".delu")).unwrap().unwrap();
+        let sidecars: Vec<_> = drive(delu_ports::Vault::list(&b.vault, ".delu"))
+            .unwrap()
+            .unwrap();
         assert_eq!(sidecars.len(), 1);
     }
 
@@ -453,18 +595,37 @@ mod tests {
         let client = b.client();
         let result = drive(run.call(&*client)).unwrap();
         b.finish(run, result).unwrap();
-        let text = b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap().to_owned();
+        let text =
+            b.ws.text(&VaultPath::new("Cars.md").unwrap())
+                .unwrap()
+                .to_owned();
         assert!(text.contains(ESSAY.trim_start_matches("# Cars\n\n").trim_end()));
         // only an id was added to the mirror's frontmatter
-        assert_eq!(text.replace(&format!("---\nid: {}\n---\n", delu_md::frontmatter_get(&text, "id").unwrap()), ""), ESSAY);
+        assert_eq!(
+            text.replace(
+                &format!(
+                    "---\nid: {}\n---\n",
+                    delu_md::frontmatter_get(&text, "id").unwrap()
+                ),
+                ""
+            ),
+            ESSAY
+        );
     }
 
     #[test]
     fn sync_keeps_the_note_id_and_reports_change() {
         let mut b = bridge();
-        let id = delu_md::frontmatter_get(b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap(), "id").unwrap();
+        let id = delu_md::frontmatter_get(
+            b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap(),
+            "id",
+        )
+        .unwrap();
         assert!(!b.sync_note("Cars.md", ESSAY).unwrap());
-        assert!(b.sync_note("Cars.md", &format!("{ESSAY}\nMore.\n")).unwrap());
+        assert!(
+            b.sync_note("Cars.md", &format!("{ESSAY}\nMore.\n"))
+                .unwrap()
+        );
         let t = b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap();
         assert_eq!(delu_md::frontmatter_get(t, "id").unwrap(), id);
     }
@@ -487,15 +648,39 @@ mod tests {
     #[test]
     fn highlights_and_notes_go_to_the_sidecar_and_never_the_text() {
         let mut b = bridge();
-        let before = b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap().to_owned();
-        let h = b.annotate_user("Cars.md", Kind::Highlight, "nobody has ever shown otherwise", "in any town, so the matter ", "", "").unwrap();
-        let n = b.annotate_user("Cars.md", Kind::Comment, "Everyone hates parking", "", " and nobody", "Not me.").unwrap();
+        let before =
+            b.ws.text(&VaultPath::new("Cars.md").unwrap())
+                .unwrap()
+                .to_owned();
+        let h = b
+            .annotate_user(
+                "Cars.md",
+                Kind::Highlight,
+                "nobody has ever shown otherwise",
+                "in any town, so the matter ",
+                "",
+                "",
+            )
+            .unwrap();
+        let n = b
+            .annotate_user(
+                "Cars.md",
+                Kind::Comment,
+                "Everyone hates parking",
+                "",
+                " and nobody",
+                "Not me.",
+            )
+            .unwrap();
         let anns = b.annotations("Cars.md");
         assert_eq!(anns.len(), 2);
         assert!(anns.iter().all(|a| a.author == delu_annot::Author::User));
         assert_eq!(anns.iter().find(|a| a.id == n).unwrap().body, "Not me.");
         // the text only gained nothing: the mirror already had its id
-        assert_eq!(b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap(), before);
+        assert_eq!(
+            b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap(),
+            before
+        );
         b.edit("Cars.md", &n, "Actually yes.").unwrap();
         b.remove("Cars.md", &h).unwrap();
         let anns = b.annotations("Cars.md");
@@ -505,31 +690,62 @@ mod tests {
     #[test]
     fn a_selection_with_formatting_is_refused_and_a_ai_note_cannot_be_edited() {
         let mut b = bridge();
-        assert!(matches!(b.annotate_user("Cars.md", Kind::Highlight, "not in the note", "", "", ""), Err(BridgeError::NotFound)));
+        assert!(matches!(
+            b.annotate_user("Cars.md", Kind::Highlight, "not in the note", "", "", ""),
+            Err(BridgeError::NotFound)
+        ));
         let run = b.check_me("Cars.md").unwrap();
         let client = b.client();
         let result = drive(run.call(&*client)).unwrap();
         let made = b.finish(run, result).unwrap();
-        assert!(matches!(b.edit("Cars.md", &made.created()[0].id, "mine"), Err(BridgeError::Core(delu_core::Error::NotYours(_)))));
+        assert!(matches!(
+            b.edit("Cars.md", &made.created()[0].id, "mine"),
+            Err(BridgeError::Core(delu_core::Error::NotYours(_)))
+        ));
     }
 
     #[test]
     fn a_highlight_detaches_when_its_text_goes_and_can_be_reattached() {
         let mut b = bridge();
-        let h = b.annotate_user("Cars.md", Kind::Highlight, "nobody has ever shown otherwise", "", "", "").unwrap();
-        b.sync_note("Cars.md", &ESSAY.replace("nobody has ever shown otherwise", "it is plain")).unwrap();
+        let h = b
+            .annotate_user(
+                "Cars.md",
+                Kind::Highlight,
+                "nobody has ever shown otherwise",
+                "",
+                "",
+                "",
+            )
+            .unwrap();
+        b.sync_note(
+            "Cars.md",
+            &ESSAY.replace("nobody has ever shown otherwise", "it is plain"),
+        )
+        .unwrap();
         assert_eq!(b.annotations("Cars.md")[0].state, State::Detached);
         b.reattach("Cars.md", &h, "it is plain", "", "").unwrap();
         let a = &b.annotations("Cars.md")[0];
-        assert_eq!((a.state, a.anchor.exact.as_str()), (State::Open, "it is plain"));
+        assert_eq!(
+            (a.state, a.anchor.exact.as_str()),
+            (State::Open, "it is plain")
+        );
     }
 
     #[test]
     fn a_highlight_follows_an_edit_before_it() {
         let mut b = bridge();
-        b.annotate_user("Cars.md", Kind::Highlight, "nobody has ever shown otherwise", "", "", "").unwrap();
+        b.annotate_user(
+            "Cars.md",
+            Kind::Highlight,
+            "nobody has ever shown otherwise",
+            "",
+            "",
+            "",
+        )
+        .unwrap();
         let start = b.annotations("Cars.md")[0].anchor.start;
-        b.sync_note("Cars.md", &ESSAY.replace("# Cars", "# Cars and more")).unwrap();
+        b.sync_note("Cars.md", &ESSAY.replace("# Cars", "# Cars and more"))
+            .unwrap();
         let a = &b.annotations("Cars.md")[0];
         assert_eq!(a.anchor.start, start + 9);
         assert_eq!(a.anchor.exact, "nobody has ever shown otherwise");
@@ -539,24 +755,49 @@ mod tests {
     fn the_seed_library_has_a_contradiction_that_names_the_march_note() {
         let cars = include_str!("../../../../platforms/web/delu-library/Cities and cars.md");
         let march = include_str!("../../../../platforms/web/delu-library/Parking, March notes.md");
-        let mut b = Bridge::open(&[("Cities and cars.md".into(), cars.into()), ("Parking, March notes.md".into(), march.into())], None, ReaderSettings::default()).unwrap();
+        let mut b = Bridge::open(
+            &[
+                ("Cities and cars.md".into(), cars.into()),
+                ("Parking, March notes.md".into(), march.into()),
+            ],
+            None,
+            ReaderSettings::default(),
+        )
+        .unwrap();
         let run = b.check_me("Cities and cars.md").unwrap();
-        assert!(run.earlier().count() >= 1, "the March note is passed as an earlier block");
+        assert!(
+            run.earlier().count() >= 1,
+            "the March note is passed as an earlier block"
+        );
         let client = b.client();
         let result = drive(run.call(&*client)).unwrap();
         let out = b.finish(run, result).unwrap();
-        let c = out.created().iter().find(|a| a.kind == Kind::Contradiction).expect("a contradiction");
+        let c = out
+            .created()
+            .iter()
+            .find(|a| a.kind == Kind::Contradiction)
+            .expect("a contradiction");
         assert!(c.anchor.exact.contains("market will deliver"));
         let src = &c.sources[0];
         assert!(src.quote.contains("will not deliver"));
-        assert_eq!(b.note_title(&src.note_id), Some(("Parking, March notes".to_owned(), Some("14 Mar".to_owned()))));
-        assert_eq!(b.note_path(&src.note_id).as_deref(), Some("Parking, March notes.md"));
+        assert_eq!(
+            b.note_title(&src.note_id),
+            Some(("Parking, March notes".to_owned(), Some("14 Mar".to_owned())))
+        );
+        assert_eq!(
+            b.note_path(&src.note_id).as_deref(),
+            Some("Parking, March notes.md")
+        );
     }
 
     const PARA: &str = "Everyone hates parking and nobody has ever shown otherwise in any town, so the matter is settled for good and the argument is over now.";
 
     fn env(focused: bool, on_battery: bool, low_power: bool) -> EnvState {
-        EnvState { focused, on_battery, low_power }
+        EnvState {
+            focused,
+            on_battery,
+            low_power,
+        }
     }
 
     const MORE: &str = "Meanwhile the evidence keeps piling up against that view. ";
@@ -565,7 +806,8 @@ mod tests {
     fn written(b: &mut Bridge, n: usize) {
         b.sync_note("Cars.md", ESSAY).ok(); // opens the note as it was, so what follows counts as an edit
         let text = format!("{PARA} {}", MORE.repeat(n));
-        b.sync_note("Cars.md", &ESSAY.replace(PARA, text.trim())).unwrap();
+        b.sync_note("Cars.md", &ESSAY.replace(PARA, text.trim()))
+            .unwrap();
         b.cursor_left("Cars.md", text.trim()).unwrap();
     }
 
@@ -574,11 +816,23 @@ mod tests {
         let mut b = bridge();
         let now = now_ms();
         written(&mut b, 1);
-        assert!(b.tick_at(now, env(false, false, false)).is_empty(), "window not focused");
-        assert!(b.tick_at(now, env(true, true, false)).is_empty(), "on battery (the default)");
-        assert!(b.tick_at(now, env(true, false, true)).is_empty(), "low-power mode");
+        assert!(
+            b.tick_at(now, env(false, false, false)).is_empty(),
+            "window not focused"
+        );
+        assert!(
+            b.tick_at(now, env(true, true, false)).is_empty(),
+            "on battery (the default)"
+        );
+        assert!(
+            b.tick_at(now, env(true, false, true)).is_empty(),
+            "low-power mode"
+        );
         assert!(b.check_me("Cars.md").is_ok(), "Check me ignores every gate");
-        assert!(matches!(b.check_me("Cars.md"), Err(BridgeError::Reader(_))), "one run at a time");
+        assert!(
+            matches!(b.check_me("Cars.md"), Err(BridgeError::Reader(_))),
+            "one run at a time"
+        );
     }
 
     #[test]
@@ -586,33 +840,58 @@ mod tests {
         let mut b = bridge();
         let now = now_ms();
         written(&mut b, 1);
-        let run = b.tick_at(now, env(true, false, false)).into_iter().next().expect("every gate is open");
+        let run = b
+            .tick_at(now, env(true, false, false))
+            .into_iter()
+            .next()
+            .expect("every gate is open");
         let result = drive(run.call(&*b.client())).unwrap();
         b.finish(run, result).unwrap();
         written(&mut b, 4);
-        assert!(b.tick_at(now + 89_000, env(true, false, false)).is_empty(), "under 90 s since the last run");
-        assert_eq!(b.next_wake(now + 89_000), Some(now + 90_000), "the wake-up is when the gap ends");
+        assert!(
+            b.tick_at(now + 89_000, env(true, false, false)).is_empty(),
+            "under 90 s since the last run"
+        );
+        assert_eq!(
+            b.next_wake(now + 89_000),
+            Some(now + 90_000),
+            "the wake-up is when the gap ends"
+        );
         assert_eq!(b.tick_at(now + 90_000, env(true, false, false)).len(), 1);
     }
 
     #[test]
     fn the_hourly_cap_blocks_until_an_hour_has_passed() {
         let mut b = bridge();
-        b.apply_settings(ReaderSettings { hourly_cap: 1, cooldown_ms: 0, ..ReaderSettings::default() });
+        b.apply_settings(ReaderSettings {
+            hourly_cap: 1,
+            cooldown_ms: 0,
+            ..ReaderSettings::default()
+        });
         let now = now_ms();
         written(&mut b, 1);
-        let run = b.tick_at(now, env(true, false, false)).into_iter().next().expect("the first run");
+        let run = b
+            .tick_at(now, env(true, false, false))
+            .into_iter()
+            .next()
+            .expect("the first run");
         let result = drive(run.call(&*b.client())).unwrap();
         b.finish(run, result).unwrap();
         written(&mut b, 4);
-        assert!(b.tick_at(now + 1_000, env(true, false, false)).is_empty(), "one run an hour");
+        assert!(
+            b.tick_at(now + 1_000, env(true, false, false)).is_empty(),
+            "one run an hour"
+        );
         assert_eq!(b.next_wake(now + 1_000), Some(now + 3_600_000));
         assert_eq!(b.tick_at(now + 3_600_000, env(true, false, false)).len(), 1);
     }
 
     #[test]
     fn bad_path_is_an_error() {
-        assert!(matches!(bridge().check_me("../x.md"), Err(BridgeError::Path(_))));
+        assert!(matches!(
+            bridge().check_me("../x.md"),
+            Err(BridgeError::Path(_))
+        ));
     }
 
     #[test]

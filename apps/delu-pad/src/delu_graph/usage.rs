@@ -42,7 +42,16 @@ pub(crate) struct UsageRecord {
 
 impl UsageRecord {
     /// A record from a finished call.
-    pub(crate) fn new(at: i64, model: &str, usage: &Usage, ms: u64, cost_micro: u64, pairs: usize, proposed: usize, mock: bool) -> Self {
+    pub(crate) fn new(
+        at: i64,
+        model: &str,
+        usage: &Usage,
+        ms: u64,
+        cost_micro: u64,
+        pairs: usize,
+        proposed: usize,
+        mock: bool,
+    ) -> Self {
         Self {
             at,
             model: model.to_owned(),
@@ -70,7 +79,10 @@ pub(crate) struct UsageLedger {
 impl UsageLedger {
     /// Reads a saved ledger (JSON lines); lines that do not parse are skipped.
     pub(crate) fn parse(text: &str) -> Self {
-        let mut records: VecDeque<UsageRecord> = text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+        let mut records: VecDeque<UsageRecord> = text
+            .lines()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect();
         while records.len() > KEEP {
             records.pop_front();
         }
@@ -79,7 +91,11 @@ impl UsageLedger {
 
     /// The ledger as JSON lines.
     pub(crate) fn to_text(&self) -> String {
-        self.records.iter().filter_map(|r| serde_json::to_string(r).ok()).map(|l| l + "\n").collect()
+        self.records
+            .iter()
+            .filter_map(|r| serde_json::to_string(r).ok())
+            .map(|l| l + "\n")
+            .collect()
     }
 
     /// Adds a record, forgetting the oldest beyond [`KEEP`].
@@ -107,7 +123,13 @@ impl UsageLedger {
 
     /// Two checks in a row with the cache written and never read: the prefix is unstable (A3.12).
     pub(crate) fn cache_layout_suspect(&self) -> bool {
-        let real: Vec<&UsageRecord> = self.records.iter().rev().filter(|r| !r.mock).take(3).collect();
+        let real: Vec<&UsageRecord> = self
+            .records
+            .iter()
+            .rev()
+            .filter(|r| !r.mock)
+            .take(3)
+            .collect();
         real.len() == 3 && real.iter().all(|r| r.cache_write > 0 && r.cache_read == 0)
     }
 
@@ -122,7 +144,13 @@ mod tests {
     use super::*;
 
     fn rec(read: u32, write: u32, mock: bool) -> UsageRecord {
-        let u = Usage { input: 100, cache_read: read, cache_write: write, output: 50, ..Usage::default() };
+        let u = Usage {
+            input: 100,
+            cache_read: read,
+            cache_write: write,
+            output: 50,
+            ..Usage::default()
+        };
         UsageRecord::new(1, "anthropic/claude-haiku-5-5", &u, 900, 700, 5, 1, mock)
     }
 

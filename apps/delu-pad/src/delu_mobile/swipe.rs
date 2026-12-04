@@ -8,7 +8,10 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement, ScrollDelta, StatefulInteractiveElement, Styled, TouchPhase, Window, div, px};
+use gpui::{
+    AnyElement, App, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    ScrollDelta, StatefulInteractiveElement, Styled, TouchPhase, Window, div, px,
+};
 
 use crate::delu_theme::{self as delu, Token};
 
@@ -92,13 +95,19 @@ impl SwipeTracker {
 
     /// The mouse moved to `x` with the button down.
     pub(crate) fn mouse_move(&mut self, x: f32) -> bool {
-        let Some(last) = self.mouse_last.replace(x) else { return false };
+        let Some(last) = self.mouse_last.replace(x) else {
+            return false;
+        };
         self.pan(x - last, 0.)
     }
 
     /// The finger lifted: what to do, and reset.
     pub(crate) fn end(&mut self, width: f32) -> Option<SwipeAction> {
-        let a = if self.claimed { action_for(self.dx, width) } else { None };
+        let a = if self.claimed {
+            action_for(self.dx, width)
+        } else {
+            None
+        };
         *self = Self::default();
         a
     }
@@ -114,14 +123,34 @@ fn behind(dx: f32, width: f32) -> Option<AnyElement> {
     if dx == 0. {
         return None;
     }
-    let action = if dx > 0. { SwipeAction::FairPoint } else { SwipeAction::Dismiss };
+    let action = if dx > 0. {
+        SwipeAction::FairPoint
+    } else {
+        SwipeAction::Dismiss
+    };
     let live = dx.abs() >= commit_distance(width);
     let (bg, fg) = match action {
         SwipeAction::FairPoint => (delu::color(Token::Hl), delu::color(Token::HlInk)),
         SwipeAction::Dismiss => (delu::color(Token::Paper3), delu::color(Token::Ink)),
     };
-    let mut d = div().absolute().inset_0().rounded(px(14.)).bg(bg).flex().items_center().px(px(20.)).font_family(crate::theme::UI_FONT).text_size(px(14.5)).text_color(fg).font_weight(gpui::FontWeight::SEMIBOLD).opacity(if live { 1. } else { 0.7 });
-    d = if dx > 0. { d.justify_start() } else { d.justify_end() };
+    let mut d = div()
+        .absolute()
+        .inset_0()
+        .rounded(px(14.))
+        .bg(bg)
+        .flex()
+        .items_center()
+        .px(px(20.))
+        .font_family(crate::theme::UI_FONT)
+        .text_size(px(14.5))
+        .text_color(fg)
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .opacity(if live { 1. } else { 0.7 });
+    d = if dx > 0. {
+        d.justify_start()
+    } else {
+        d.justify_end()
+    };
     Some(d.child(action.label()).into_any_element())
 }
 
@@ -136,7 +165,12 @@ pub(crate) fn swipe_card(
 ) -> impl IntoElement {
     let on_commit = Rc::new(on_commit);
     let dx = offset.borrow().dx;
-    let (o1, o2, o3, o4) = (offset.clone(), offset.clone(), offset.clone(), offset.clone());
+    let (o1, o2, o3, o4) = (
+        offset.clone(),
+        offset.clone(),
+        offset.clone(),
+        offset.clone(),
+    );
     let (c1, c2) = (on_commit.clone(), on_commit);
     div()
         .id(id)
@@ -163,7 +197,9 @@ pub(crate) fn swipe_card(
             }
         })
         // mouse drag, for pointer devices
-        .on_mouse_down(MouseButton::Left, move |ev, _, _| o2.borrow_mut().mouse_down(f32::from(ev.position.x)))
+        .on_mouse_down(MouseButton::Left, move |ev, _, _| {
+            o2.borrow_mut().mouse_down(f32::from(ev.position.x))
+        })
         .on_mouse_move(move |ev, window, cx| {
             if ev.dragging() && o3.borrow_mut().mouse_move(f32::from(ev.position.x)) {
                 cx.stop_propagation();
@@ -197,7 +233,19 @@ pub(crate) fn undo_strip(on_undo: impl Fn(&mut Window, &mut App) + 'static) -> i
         .text_size(px(14.5))
         .text_color(delu::color(Token::Ink2))
         .child("Dismissed")
-        .child(div().id("undo-btn").h(px(48.)).px(px(12.)).flex().items_center().font_weight(gpui::FontWeight::SEMIBOLD).text_color(delu::color(Token::Ink)).cursor_pointer().on_click(move |_, window, cx| on_undo(window, cx)).child("Undo"))
+        .child(
+            div()
+                .id("undo-btn")
+                .h(px(48.))
+                .px(px(12.))
+                .flex()
+                .items_center()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(delu::color(Token::Ink))
+                .cursor_pointer()
+                .on_click(move |_, window, cx| on_undo(window, cx))
+                .child("Undo"),
+        )
 }
 
 #[cfg(test)]

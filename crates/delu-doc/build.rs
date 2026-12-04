@@ -16,15 +16,30 @@ fn embed(source: &str, output: &str) {
     collect(&root, &root, &mut files);
     files.sort();
     let mut out = String::from("pub static FILES: &[(&str, &[u8])] = &[\n");
-    for (rel, abs) in files { writeln!(out, "    ({rel:?}, include_bytes!({abs:?})),").unwrap(); }
+    for (rel, abs) in files {
+        writeln!(out, "    ({rel:?}, include_bytes!({abs:?})),").unwrap();
+    }
     out.push_str("];\n");
-    std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join(output), out).unwrap();
+    std::fs::write(
+        Path::new(&std::env::var("OUT_DIR").unwrap()).join(output),
+        out,
+    )
+    .unwrap();
 }
 
 fn collect(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) {
     for e in std::fs::read_dir(dir).unwrap().flatten() {
         let p = e.path();
-        if p.is_dir() { collect(root, &p, out); continue; }
-        out.push((p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/"), p.to_string_lossy().into_owned()));
+        if p.is_dir() {
+            collect(root, &p, out);
+            continue;
+        }
+        out.push((
+            p.strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/"),
+            p.to_string_lossy().into_owned(),
+        ));
     }
 }

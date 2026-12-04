@@ -3,11 +3,11 @@
 
 use super::core::{Core, EditKind, Pos, Selection, TITLE};
 use super::view::Editor;
+use crate::design::{Button, ButtonSize, ButtonVariant, Field, FieldSize, Popover};
+use crate::editor_ui::{TipExt, TipSide};
+use crate::feishu_theme::Theme;
 use crate::input::TextField;
 use crate::model::*;
-use crate::feishu_theme::Theme;
-use crate::editor_ui::{TipExt, TipSide};
-use crate::design::{Button, ButtonSize, ButtonVariant, Field, FieldSize, Popover};
 use gpui::{prelude::FluentBuilder, *};
 use regex::Regex;
 use std::ops::Range;
@@ -32,7 +32,10 @@ pub use delu_doc::find::{MAX_HITS, compile, expand_all, find_in, find_re, replac
 /// The first hit of `q` below the title, on a line the page shows: where a
 /// 搜索 result found in the body opens (#64).
 pub fn first_body_hit(core: &Core, q: &str) -> Option<(BlockId, Range<usize>)> {
-    core.units().iter().filter(|u| u.text && u.id != TITLE).find_map(|u| Some((u.id, find_in(core.text_of(u.id)?, q).into_iter().next()?)))
+    core.units()
+        .iter()
+        .filter(|u| u.text && u.id != TITLE)
+        .find_map(|u| Some((u.id, find_in(core.text_of(u.id)?, q).into_iter().next()?)))
 }
 
 /// The panel's width, and its buttons'; both grow with a longer label (#487: French
@@ -45,13 +48,25 @@ impl Editor {
         // Seed the query with a single-line selection, like the browser find bar.
         let (a, b) = self.core.ordered();
         if !self.core.in_block_mode() && a.block == b.block && a.offset < b.offset {
-            let s = self.core.text_of(a.block).and_then(|t| t.text.get(a.offset..b.offset)).unwrap_or("").to_string();
+            let s = self
+                .core
+                .text_of(a.block)
+                .and_then(|t| t.text.get(a.offset..b.offset))
+                .unwrap_or("")
+                .to_string();
             if !s.contains('\n') {
                 self.find_field.update(cx, |f, cx| f.set_text(&s, cx));
             }
         }
         let regex = crate::settings::prefs().find_regex;
-        self.find = Some(Find { replace, regex, invalid: false, capped: false, matches: vec![], current: None });
+        self.find = Some(Find {
+            replace,
+            regex,
+            invalid: false,
+            capped: false,
+            matches: vec![],
+            current: None,
+        });
         self.slash = None;
         self.menu = None;
         // 13pt inputs (the fields are made with the 14pt default).
@@ -74,7 +89,10 @@ impl Editor {
         // Leave the current hit selected.
         if let Some((id, r)) = f.current.and_then(|i| f.matches.get(i).cloned()) {
             self.core.block_sel = None;
-            self.core.sel = Selection { anchor: Pos::new(id, r.start), head: Pos::new(id, r.end) };
+            self.core.sel = Selection {
+                anchor: Pos::new(id, r.start),
+                head: Pos::new(id, r.end),
+            };
             self.toolbar_hidden = true;
         }
         window.focus(&self.focus, cx);
@@ -84,12 +102,24 @@ impl Editor {
     /// Select the first body hit of `q` and bring it into view (centred like
     /// a find hit), instead of the remembered reading position; false when
     /// the page shows none. 搜索 opens a body hit this way (#64).
-    pub fn reveal_body_hit(&mut self, q: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.board_file || self.table_file { return false; }
-        let Some((id, r)) = first_body_hit(&self.core, q) else { return false };
+    pub fn reveal_body_hit(
+        &mut self,
+        q: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.board_file || self.table_file {
+            return false;
+        }
+        let Some((id, r)) = first_body_hit(&self.core, q) else {
+            return false;
+        };
         self.core.block_sel = None;
         self.core.cell_sel = None;
-        self.core.sel = Selection { anchor: Pos::new(id, r.start), head: Pos::new(id, r.end) };
+        self.core.sel = Selection {
+            anchor: Pos::new(id, r.start),
+            head: Pos::new(id, r.end),
+        };
         self.toolbar_hidden = true;
         self.restore_top = None;
         self.reveal = Some((super::render::Reveal::Find(Pos::new(id, r.start)), 0));
@@ -128,14 +158,27 @@ impl Editor {
             let h = self.core.ordered().0;
             Some((order(h.block), h.offset))
         } else {
-            old.current.and_then(|i| old.matches.get(i)).map(|(id, r)| (order(*id), r.start))
+            old.current
+                .and_then(|i| old.matches.get(i))
+                .map(|(id, r)| (order(*id), r.start))
         };
         let current = (!matches.is_empty()).then(|| {
             anchor
-                .and_then(|a| matches.iter().position(|(id, r)| (order(*id), r.start) >= a))
+                .and_then(|a| {
+                    matches
+                        .iter()
+                        .position(|(id, r)| (order(*id), r.start) >= a)
+                })
                 .unwrap_or(0)
         });
-        self.find = Some(Find { replace: old.replace, regex: old.regex, invalid, capped, matches, current });
+        self.find = Some(Find {
+            replace: old.replace,
+            regex: old.regex,
+            invalid,
+            capped,
+            matches,
+            current,
+        });
     }
 
     /// Hits inside one text line, for painting.
@@ -166,13 +209,21 @@ impl Editor {
 
     /// Bring the current hit into view (centered when it was off screen).
     fn scroll_to_current(&mut self, window: &mut Window) {
-        let Some((id, r)) = self.find.as_ref().and_then(|f| f.matches.get(f.current?).cloned()) else { return };
+        let Some((id, r)) = self
+            .find
+            .as_ref()
+            .and_then(|f| f.matches.get(f.current?).cloned())
+        else {
+            return;
+        };
         self.reveal = Some((super::render::Reveal::Find(Pos::new(id, r.start)), 0));
         window.refresh();
     }
 
     fn replace_range(&mut self, id: BlockId, r: Range<usize>, with: &str) {
-        let Some(t) = self.core.text_mut(id) else { return };
+        let Some(t) = self.core.text_mut(id) else {
+            return;
+        };
         replace_in(t, r, with, id == TITLE);
     }
 
@@ -183,7 +234,13 @@ impl Editor {
     }
 
     /// What replaces each hit of block `id`: the field's text, with groups filled in regex mode.
-    fn replacements(&self, id: BlockId, hits: &[Range<usize>], with: &str, cx: &App) -> Vec<String> {
+    fn replacements(
+        &self,
+        id: BlockId,
+        hits: &[Range<usize>],
+        with: &str,
+        cx: &App,
+    ) -> Vec<String> {
         match (self.find_regex(cx), self.core.text_of(id)) {
             (Some(re), Some(t)) => expand_all(&t.text, &re, hits, with),
             _ => hits.iter().map(|_| with.to_string()).collect(),
@@ -215,9 +272,18 @@ impl Editor {
     }
 
     fn replace_one(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((id, r)) = self.find.as_ref().and_then(|f| f.matches.get(f.current?).cloned()) else { return };
+        let Some((id, r)) = self
+            .find
+            .as_ref()
+            .and_then(|f| f.matches.get(f.current?).cloned())
+        else {
+            return;
+        };
         let with = self.replace_field.read(cx).text.clone();
-        let with = self.replacements(id, std::slice::from_ref(&r), &with, cx).pop().unwrap_or(with);
+        let with = self
+            .replacements(id, std::slice::from_ref(&r), &with, cx)
+            .pop()
+            .unwrap_or(with);
         self.core.checkpoint(EditKind::Other);
         self.replace_range(id, r.clone(), &with);
         // Keep "current" on the hit that followed the replaced one.
@@ -255,7 +321,12 @@ impl Editor {
         self.after_replace(window, cx);
     }
 
-    pub(super) fn on_find_event(&mut self, ev: &crate::input::TextFieldEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_find_event(
+        &mut self,
+        ev: &crate::input::TextFieldEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         use crate::input::TextFieldEvent as E;
         match ev {
             E::Changed => {
@@ -291,12 +362,25 @@ impl Editor {
                 .items_center()
                 .cursor_default()
                 .text_size(px(15.))
-                .text_color(if active { crate::design::color::foreground() } else { Theme::text_caption() })
+                .text_color(if active {
+                    crate::design::color::foreground()
+                } else {
+                    Theme::text_caption()
+                })
                 .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
                 .when(!active, |d| d.hover(|s| s.text_color(Theme::text())))
                 .child(label)
                 .when(active, |d| {
-                    d.child(div().absolute().bottom_0().left_0().right_0().h(px(2.)).rounded(px(1.)).bg(crate::design::color::foreground()))
+                    d.child(
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(2.))
+                            .rounded(px(1.))
+                            .bg(crate::design::color::foreground()),
+                    )
                 })
                 .on_click(cx.listener(move |e, _, window, cx| {
                     if let Some(f) = &mut e.find {
@@ -308,7 +392,10 @@ impl Editor {
                 }))
         };
         // The input: a small field.
-        let input = |id: &'static str, field: &Entity<TextField>, suffix: Option<String>, toggle: Option<AnyElement>| {
+        let input = |id: &'static str,
+                     field: &Entity<TextField>,
+                     suffix: Option<String>,
+                     toggle: Option<AnyElement>| {
             let focused = field.read(cx).is_focused(window);
             Field::new(id)
                 .sized(FieldSize::Sm)
@@ -316,8 +403,17 @@ impl Editor {
                 .gap(px(8.))
                 .child(field.clone())
                 .children(suffix.map(|s| {
-                    let color = if invalid { Theme::danger() } else { Theme::text_caption() };
-                    div().flex_none().text_size(px(12.)).line_height(px(20.)).text_color(color).child(s)
+                    let color = if invalid {
+                        Theme::danger()
+                    } else {
+                        Theme::text_caption()
+                    };
+                    div()
+                        .flex_none()
+                        .text_size(px(12.))
+                        .line_height(px(20.))
+                        .text_color(color)
+                        .child(s)
                 }))
                 .children(toggle)
         };
@@ -332,11 +428,28 @@ impl Editor {
             .tip_label(crate::settings::text("正则表达式").into(), TipSide::Above)
             .on_click(cx.listener(|e, _, window, cx| e.toggle_regex(window, cx)))
             .into_any_element();
-        let label = |s: &'static str| div().text_size(px(13.)).line_height(px(20.)).text_color(Theme::text()).child(s);
+        let label = |s: &'static str| {
+            div()
+                .text_size(px(13.))
+                .line_height(px(20.))
+                .text_color(Theme::text())
+                .child(s)
+        };
         let enabled = n > 0;
         // Primary or outline, small; disabled with nothing found.
         let button = |id: &'static str, text: &'static str, primary: bool| {
-            Button::new(id, if primary { ButtonVariant::Primary } else { ButtonVariant::Outline }).sized(ButtonSize::Sm).min_w(px(BTN_W)).disabled(!enabled).label(text)
+            Button::new(
+                id,
+                if primary {
+                    ButtonVariant::Primary
+                } else {
+                    ButtonVariant::Outline
+                },
+            )
+            .sized(ButtonSize::Sm)
+            .min_w(px(BTN_W))
+            .disabled(!enabled)
+            .label(text)
         };
         let prev = button("find-prev", crate::settings::text("上一处"), false)
             .tip_label("Shift + Enter".into(), TipSide::Above)
@@ -355,7 +468,12 @@ impl Editor {
                     .flex()
                     .flex_col()
                     .when(replace, |d| d.child(label(crate::settings::text("查找"))))
-                    .child(div().when(replace, |d| d.mt(px(6.))).child(input("find-field", &self.find_field, Some(counter), Some(regex_toggle)))),
+                    .child(div().when(replace, |d| d.mt(px(6.))).child(input(
+                        "find-field",
+                        &self.find_field,
+                        Some(counter),
+                        Some(regex_toggle),
+                    ))),
             )
             .when(replace, |d| {
                 d.child(
@@ -364,7 +482,12 @@ impl Editor {
                         .flex()
                         .flex_col()
                         .child(label(crate::settings::text("替换为")))
-                        .child(div().mt(px(6.)).child(input("replace-field", &self.replace_field, None, None))),
+                        .child(div().mt(px(6.)).child(input(
+                            "replace-field",
+                            &self.replace_field,
+                            None,
+                            None,
+                        ))),
                 )
             })
             .child(
@@ -376,11 +499,14 @@ impl Editor {
                     .when(replace, |d| {
                         d.child(
                             button("find-replace-all", crate::settings::text("全部替换"), true)
-                                .on_click(cx.listener(|e, _, window, cx| e.replace_all(window, cx))),
+                                .on_click(
+                                    cx.listener(|e, _, window, cx| e.replace_all(window, cx)),
+                                ),
                         )
                         .child(
-                            button("find-replace", crate::settings::text("替换"), false)
-                                .on_click(cx.listener(|e, _, window, cx| e.replace_one(window, cx))),
+                            button("find-replace", crate::settings::text("替换"), false).on_click(
+                                cx.listener(|e, _, window, cx| e.replace_one(window, cx)),
+                            ),
                         )
                     })
                     .child(prev)
@@ -403,8 +529,18 @@ impl Editor {
                     .gap(px(24.))
                     .border_b_1()
                     .border_color(Theme::line_divider())
-                    .child(tab("find-tab", crate::settings::text("查找"), !replace, false))
-                    .child(tab("replace-tab", crate::settings::text("替换"), replace, true))
+                    .child(tab(
+                        "find-tab",
+                        crate::settings::text("查找"),
+                        !replace,
+                        false,
+                    ))
+                    .child(tab(
+                        "replace-tab",
+                        crate::settings::text("替换"),
+                        replace,
+                        true,
+                    ))
                     .child(
                         Button::ghost("find-close")
                             .sized(ButtonSize::Xs)
@@ -422,10 +558,12 @@ impl Editor {
 
 #[cfg(test)]
 mod tests {
-    use super::{compile, expand_all, find_in, find_re, first_body_hit, replace_in, MAX_HITS};
+    use super::{MAX_HITS, compile, expand_all, find_in, find_re, first_body_hit, replace_in};
     use crate::model::*;
 
-    fn re(q: &str) -> regex::Regex { compile(q).unwrap().unwrap() }
+    fn re(q: &str) -> regex::Regex {
+        compile(q).unwrap().unwrap()
+    }
 
     #[test]
     fn regex_groups_fill_the_replacement() {
@@ -433,12 +571,21 @@ mod tests {
         let r = re(r"(\d{4})-(?P<m>\d\d)-(\d\d)");
         let hits = find_re(&t, &r, MAX_HITS);
         assert_eq!(hits, vec![0..10, 15..25]);
-        assert_eq!(expand_all(&t.text, &r, &hits, "$3/${m}/$1 $$"), vec!["21/11/2026 $", "02/01/1999 $"]);
+        assert_eq!(
+            expand_all(&t.text, &r, &hits, "$3/${m}/$1 $$"),
+            vec!["21/11/2026 $", "02/01/1999 $"]
+        );
         // Only some of the hits (replace one): the others are skipped over.
         assert_eq!(expand_all(&t.text, &r, &hits[1..], "${m}"), vec!["01"]);
         // Case-insensitive like the plain search, `(?-i)` opts out.
-        assert_eq!(find_re(&RichText::plain("Ab ab"), &re("ab"), 9), vec![0..2, 3..5]);
-        assert_eq!(find_re(&RichText::plain("Ab ab"), &re("(?-i)ab"), 9), vec![3..5]);
+        assert_eq!(
+            find_re(&RichText::plain("Ab ab"), &re("ab"), 9),
+            vec![0..2, 3..5]
+        );
+        assert_eq!(
+            find_re(&RichText::plain("Ab ab"), &re("(?-i)ab"), 9),
+            vec![3..5]
+        );
     }
 
     #[test]
@@ -454,16 +601,31 @@ mod tests {
         // `^` and `$` see the line breaks of a code block, never another block.
         assert_eq!(find_re(&t, &re("^b"), MAX_HITS), vec![0..1, 5..6]);
         // The cap.
-        assert_eq!(find_re(&RichText::plain("x".repeat(50)), &re("x"), 7).len(), 7);
+        assert_eq!(
+            find_re(&RichText::plain("x".repeat(50)), &re("x"), 7).len(),
+            7
+        );
     }
 
     #[test]
     fn regex_skips_inline_objects_and_keeps_styles() {
         let mut t = RichText::default();
-        let bold = Marks { bold: true, ..Default::default() };
+        let bold = Marks {
+            bold: true,
+            ..Default::default()
+        };
         t.push("foo", bold.clone());
         t.push("bar ", Marks::default());
-        t.push("\u{fffc}", Marks { inline: Some(Inline { kind: InlineKind::Other { tag: "x".into() }, xml: "<x/>".into() }), ..Default::default() });
+        t.push(
+            "\u{fffc}",
+            Marks {
+                inline: Some(Inline {
+                    kind: InlineKind::Other { tag: "x".into() },
+                    xml: "<x/>".into(),
+                }),
+                ..Default::default()
+            },
+        );
         t.push("baz", Marks::default());
         let r = re(r"(fo+)(bar)|.\w+");
         let hits = find_re(&t, &r, MAX_HITS);
@@ -483,7 +645,16 @@ mod tests {
     #[test]
     fn find_ignores_case_and_inline_objects() {
         let mut t = RichText::plain("Hello hello ");
-        t.push("\u{fffc}", Marks { inline: Some(Inline { kind: InlineKind::Other { tag: "x".into() }, xml: "<x/>".into() }), ..Default::default() });
+        t.push(
+            "\u{fffc}",
+            Marks {
+                inline: Some(Inline {
+                    kind: InlineKind::Other { tag: "x".into() },
+                    xml: "<x/>".into(),
+                }),
+                ..Default::default()
+            },
+        );
         t.push("中文中文", Marks::default());
         assert_eq!(find_in(&t, "HELLO"), vec![0..5, 6..11]);
         assert_eq!(find_in(&t, "中文"), vec![15..21, 21..27]);

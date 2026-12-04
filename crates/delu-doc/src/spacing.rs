@@ -20,7 +20,9 @@ pub fn wants_space(a: char, b: char) -> bool {
 
 /// URLs and e-mail addresses in `s`: what is inside one stays as it is.
 fn addresses(s: &str) -> Vec<Range<usize>> {
-    static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)(?:(?-u:\b)[a-z][a-z0-9+.-]*://|(?-u:\b)www\.|(?-u:\b)mailto:)\S+|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}").unwrap());
+    static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)(?:(?-u:\b)[a-z][a-z0-9+.-]*://|(?-u:\b)www\.|(?-u:\b)mailto:)\S+|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}").unwrap()
+    });
     RE.find_iter(s).map(|m| m.range()).collect()
 }
 
@@ -34,7 +36,13 @@ pub fn gaps(s: &str, joined: impl Fn(usize, usize) -> bool) -> Vec<usize> {
     let mut out = vec![];
     let mut prev: Option<(usize, char)> = None;
     for (i, c) in s.char_indices() {
-        if let Some((j, p)) = prev && wants_space(p, c) && !in_url(j, i) && !joined(j, i) { out.push(i); }
+        if let Some((j, p)) = prev
+            && wants_space(p, c)
+            && !in_url(j, i)
+            && !joined(j, i)
+        {
+            out.push(i);
+        }
         prev = Some((i, c));
     }
     out
@@ -57,10 +65,18 @@ pub fn spaced(s: &str) -> String {
 /// beside an inline object (a formula, a mention …).
 pub fn text_gaps(t: &RichText) -> Vec<usize> {
     let runs: Vec<(Range<usize>, &Marks)> = t.spans().collect();
-    let at = |i: usize| runs.partition_point(|(r, _)| r.end <= i).min(runs.len().saturating_sub(1));
+    let at = |i: usize| {
+        runs.partition_point(|(r, _)| r.end <= i)
+            .min(runs.len().saturating_sub(1))
+    };
     gaps(&t.text, |a, b| {
-        let (Some((_, x)), Some((_, y))) = (runs.get(at(a)), runs.get(at(b))) else { return false };
-        x.inline.is_some() || y.inline.is_some() || x.code && y.code || x.link.is_some() && x.link == y.link
+        let (Some((_, x)), Some((_, y))) = (runs.get(at(a)), runs.get(at(b))) else {
+            return false;
+        };
+        x.inline.is_some()
+            || y.inline.is_some()
+            || x.code && y.code
+            || x.link.is_some() && x.link == y.link
     })
 }
 
@@ -69,7 +85,16 @@ pub fn text_gaps(t: &RichText) -> Vec<usize> {
 pub fn insert_spaces(t: &mut RichText, gaps: &[usize]) {
     for &g in gaps.iter().rev() {
         let m = t.marks_at(g);
-        t.insert_plain(g, " ", Marks { code: false, link: None, inline: None, ..m });
+        t.insert_plain(
+            g,
+            " ",
+            Marks {
+                code: false,
+                link: None,
+                inline: None,
+                ..m
+            },
+        );
     }
 }
 
@@ -109,11 +134,37 @@ mod tests {
     #[test]
     fn rich_text_keeps_code_links_and_objects() {
         let mut t = RichText::plain("在");
-        t.push("code中文", Marks { code: true, ..Default::default() });
+        t.push(
+            "code中文",
+            Marks {
+                code: true,
+                ..Default::default()
+            },
+        );
         t.push("里", Marks::default());
-        t.push("链接a", Marks { link: Some("https://a.b".into()), ..Default::default() });
-        t.push("b", Marks { bold: true, ..Default::default() });
-        t.push("\u{fffc}", Marks { inline: Some(crate::docxml::to_inline(crate::model::InlineKind::Equation("x".into()))), ..Default::default() });
+        t.push(
+            "链接a",
+            Marks {
+                link: Some("https://a.b".into()),
+                ..Default::default()
+            },
+        );
+        t.push(
+            "b",
+            Marks {
+                bold: true,
+                ..Default::default()
+            },
+        );
+        t.push(
+            "\u{fffc}",
+            Marks {
+                inline: Some(crate::docxml::to_inline(
+                    crate::model::InlineKind::Equation("x".into()),
+                )),
+                ..Default::default()
+            },
+        );
         t.push("中", Marks::default());
         // 在|code: boundary, spaced; code|中文 inside code: no; 文|里: no
         // (Han, Han); 里|链: no; 链接|a inside the link: no; a|b: no.

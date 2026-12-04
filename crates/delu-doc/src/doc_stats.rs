@@ -16,7 +16,8 @@ pub fn word_count(s: &str) -> usize {
     let mut n = 0;
     let mut in_word = false;
     for c in s.chars() {
-        let wordy = c.is_alphanumeric() && !is_cjk(c) || (in_word && matches!(c, '\'' | '’' | '-' | '.' | '_'));
+        let wordy = c.is_alphanumeric() && !is_cjk(c)
+            || (in_word && matches!(c, '\'' | '’' | '-' | '.' | '_'));
         if wordy {
             if !in_word {
                 n += 1;
@@ -35,7 +36,9 @@ pub fn word_count(s: &str) -> usize {
 
 /// 字符数: every visible character (letters, digits, CJK, punctuation); no spaces.
 pub fn char_count(s: &str) -> usize {
-    s.chars().filter(|c| !c.is_whitespace() && *c != '\u{fffc}').count()
+    s.chars()
+        .filter(|c| !c.is_whitespace() && *c != '\u{fffc}')
+        .count()
 }
 
 /// Title plus body, the text the counts run over.

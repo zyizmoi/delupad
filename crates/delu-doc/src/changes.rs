@@ -42,7 +42,11 @@ fn rows(blocks: &[Block], out: &mut Vec<Row>) {
         let text = b.text.plain_text();
         // Containers carry no text of their own; their children do the work.
         if !text.trim().is_empty() {
-            out.push(Row { id: b.id, kind: kind_tag(&b.kind), text });
+            out.push(Row {
+                id: b.id,
+                kind: kind_tag(&b.kind),
+                text,
+            });
         }
         rows(&b.children, out);
     }
@@ -54,7 +58,11 @@ pub fn block_changes(old: &Document, new: &Document) -> Vec<(BlockId, Change)> {
     rows(&new.blocks, &mut b);
     let (n, m) = (a.len(), b.len());
     if n == 0 || m == 0 || n > MAX_BLOCKS || m > MAX_BLOCKS {
-        return if n == 0 { b.iter().map(|r| (r.id, Change::Added)).collect() } else { vec![] };
+        return if n == 0 {
+            b.iter().map(|r| (r.id, Change::Added)).collect()
+        } else {
+            vec![]
+        };
     }
     let w = m + 1;
     let mut dp = vec![0u32; (n + 1) * w];
@@ -84,18 +92,37 @@ pub fn block_changes(old: &Document, new: &Document) -> Vec<(BlockId, Change)> {
             j += 1;
         }
     }
-    while i < n { removed.push(i); i += 1 }
-    while j < m { added.push(j); j += 1 }
+    while i < n {
+        removed.push(i);
+        i += 1
+    }
+    while j < m {
+        added.push(j);
+        j += 1
+    }
     flush(&a, &b, &mut removed, &mut added, &mut out);
     out
 }
 
 /// Removed and added runs at the same spot: pair by kind so a rewritten
 /// paragraph reads as changed rather than as two unrelated blocks.
-fn flush(a: &[Row], b: &[Row], removed: &mut Vec<usize>, added: &mut Vec<usize>, out: &mut Vec<(BlockId, Change)>) {
+fn flush(
+    a: &[Row],
+    b: &[Row],
+    removed: &mut Vec<usize>,
+    added: &mut Vec<usize>,
+    out: &mut Vec<(BlockId, Change)>,
+) {
     for (k, &j) in added.iter().enumerate() {
         let paired = removed.get(k).is_some_and(|&i| a[i].kind == b[j].kind);
-        out.push((b[j].id, if paired { Change::Changed } else { Change::Added }));
+        out.push((
+            b[j].id,
+            if paired {
+                Change::Changed
+            } else {
+                Change::Added
+            },
+        ));
     }
     removed.clear();
     added.clear();
@@ -112,8 +139,16 @@ mod tests {
             .iter()
             .map(|(text, kind)| {
                 let k = match *kind {
-                    "h" => BlockKind::Heading { level: 1, seq_auto: false },
-                    "c" => BlockKind::Code { lang: String::new(), caption: None, wrap: false, show_code: false },
+                    "h" => BlockKind::Heading {
+                        level: 1,
+                        seq_auto: false,
+                    },
+                    "c" => BlockKind::Code {
+                        lang: String::new(),
+                        caption: None,
+                        wrap: false,
+                        show_code: false,
+                    },
                     _ => BlockKind::Text,
                 };
                 Block::new(k, RichText::plain(text.to_string()))

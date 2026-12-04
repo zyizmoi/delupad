@@ -179,9 +179,15 @@ mod tests {
     fn dragging_across_1000_does_not_flicker() {
         let mut t = LayoutTracker::default();
         t.update(900.);
-        let seq: Vec<_> = [1001., 995., 1002., 990., 981., 979.].iter().map(|w| t.update(*w)).collect();
+        let seq: Vec<_> = [1001., 995., 1002., 990., 981., 979.]
+            .iter()
+            .map(|w| t.update(*w))
+            .collect();
         use Layout::{Expanded, Medium};
-        assert_eq!(seq, vec![Expanded, Expanded, Expanded, Expanded, Expanded, Medium]);
+        assert_eq!(
+            seq,
+            vec![Expanded, Expanded, Expanded, Expanded, Expanded, Medium]
+        );
     }
 
     #[test]

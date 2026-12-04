@@ -249,7 +249,11 @@ impl Provider {
         use delu_ai::{AuthMethod, WebSupport};
         // The page holds no key for these: the proxy adds it.
         let Some(kind) = self.kind() else {
-            return Caps { auth: Auth::None, runs: Where::Everywhere, opt_in: None };
+            return Caps {
+                auth: Auth::None,
+                runs: Where::Everywhere,
+                opt_in: None,
+            };
         };
         let c = kind.capabilities();
         Caps {
@@ -259,7 +263,11 @@ impl Provider {
                 _ => Auth::Local,
             },
             // A browser cannot run what is blocked there, or what has not been checked yet.
-            runs: if matches!(c.web, WebSupport::No | WebSupport::Unknown) { Where::DesktopAndAndroid } else { Where::Everywhere },
+            runs: if matches!(c.web, WebSupport::No | WebSupport::Unknown) {
+                Where::DesktopAndAndroid
+            } else {
+                Where::Everywhere
+            },
             opt_in: c.warning,
         }
     }
@@ -485,10 +493,18 @@ pub fn dev_options(prefs: &ReaderPrefs) -> bool {
     #[cfg(target_family = "wasm")]
     {
         let _ = prefs;
-        web_sys::window().and_then(|w| w.location().search().ok()).is_some_and(|q| q.trim_start_matches('?').split('&').any(|kv| kv == "debug" || (kv.starts_with("debug=") && kv != "debug=0")))
+        web_sys::window()
+            .and_then(|w| w.location().search().ok())
+            .is_some_and(|q| {
+                q.trim_start_matches('?')
+                    .split('&')
+                    .any(|kv| kv == "debug" || (kv.starts_with("debug=") && kv != "debug=0"))
+            })
     }
     #[cfg(not(target_family = "wasm"))]
-    { prefs.dev }
+    {
+        prefs.dev
+    }
 }
 
 /// Where the keys live: the OS keychain on desktop, memory for the session on the web (or on a
@@ -519,21 +535,31 @@ impl Secrets {
 }
 
 impl SecretStore for Secrets {
-    fn get<'a>(&'a self, key: &'a str) -> delu_ports::PortFuture<'a, Result<Option<SecretValue>, delu_ports::PortError>> {
+    fn get<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> delu_ports::PortFuture<'a, Result<Option<SecretValue>, delu_ports::PortError>> {
         match self {
             Secrets::Memory(s) => s.get(key),
             #[cfg(not(target_family = "wasm"))]
             Secrets::Native(s) => s.get(key),
         }
     }
-    fn set<'a>(&'a self, key: &'a str, value: SecretValue) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
+    fn set<'a>(
+        &'a self,
+        key: &'a str,
+        value: SecretValue,
+    ) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
         match self {
             Secrets::Memory(s) => s.set(key, value),
             #[cfg(not(target_family = "wasm"))]
             Secrets::Native(s) => s.set(key, value),
         }
     }
-    fn delete<'a>(&'a self, key: &'a str) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
+    fn delete<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
         match self {
             Secrets::Memory(s) => s.delete(key),
             #[cfg(not(target_family = "wasm"))]
@@ -664,9 +690,16 @@ fn proxy_note() -> &'static str {
 pub(crate) fn reader_choice(cx: &mut App) -> crate::delu_reader::provider::Choice {
     let prefs = crate::settings::prefs().reader;
     let p = prefs.provider;
-    let key = (p.caps().auth == Auth::ApiKey).then(|| resolve_key(&secrets(cx), p)).flatten();
+    let key = (p.caps().auth == Auth::ApiKey)
+        .then(|| resolve_key(&secrets(cx), p))
+        .flatten();
     let chatgpt = p.caps().auth == Auth::SignIn && signin_account(&secrets(cx)).is_some();
-    crate::delu_reader::provider::Choice { provider: p, model: prefs.model().to_owned(), key, chatgpt }
+    crate::delu_reader::provider::Choice {
+        provider: p,
+        model: prefs.model().to_owned(),
+        key,
+        chatgpt,
+    }
 }
 
 /// A key shown as the field shows it: the first seven characters, dots, the last four.
@@ -727,7 +760,10 @@ fn td() -> bool {
 
 /// The phone's shorter segment labels.
 fn cadence_label(c: Cadence) -> &'static str {
-    if !matches!(delu_mobile::metrics::current(), Layout::Compact | Layout::Medium) {
+    if !matches!(
+        delu_mobile::metrics::current(),
+        Layout::Compact | Layout::Medium
+    ) {
         return c.label();
     }
     match c {
@@ -850,7 +886,13 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { chatgpt::sign_in_blocking(&started, &store, delu_native::chatgpt_auth::TOKEN_URL) })
+                .spawn(async move {
+                    chatgpt::sign_in_blocking(
+                        &started,
+                        &store,
+                        delu_native::chatgpt_auth::TOKEN_URL,
+                    )
+                })
                 .await;
             let _ = this.update(cx, |w, cx| {
                 let ui = cx.global_mut::<ReaderUi>();
@@ -885,7 +927,16 @@ impl Workspace {
 // ---- small parts
 
 fn step_button(id: &'static str, text: &'static str) -> Stateful<Div> {
-    div().id(id).w(px(28.)).h(px(26.)).flex().items_center().justify_center().text_color(ink(Token::Ink2)).cursor_pointer().child(text)
+    div()
+        .id(id)
+        .w(px(28.))
+        .h(px(26.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(ink(Token::Ink2))
+        .cursor_pointer()
+        .child(text)
 }
 
 pub(crate) fn kbd(text: &'static str) -> Div {
@@ -930,7 +981,11 @@ fn button(id: &'static str, label: &'static str, h: f32) -> Stateful<Div> {
 }
 
 fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
-    let (w, h, k) = if td() { (44., 26., 22.) } else { (30., 18., 14.) };
+    let (w, h, k) = if td() {
+        (44., 26., 22.)
+    } else {
+        (30., 18., 14.)
+    };
     let knob = div()
         .absolute()
         .top(px(2.))
@@ -1024,9 +1079,7 @@ impl Workspace {
                     d.bg(ink(Token::Paper3)).font_weight(FontWeight(650.))
                 })
                 .when(!on, |d| d.hover(|s| s.bg(ink(Token::Paper3))))
-                .when(reader, |d| {
-                    d.child(glyph("glasses", 16., ink(Token::Ink3)))
-                })
+                .when(reader, |d| d.child(glyph("glasses", 16., ink(Token::Ink3))))
                 .child(page.title_en())
                 .on_click(cx.listener(move |w, _, _, cx| w.open_settings(page, cx)))
         });
@@ -1041,7 +1094,18 @@ impl Workspace {
             .border_color(ink(Token::Rule))
             .px(px(8.))
             .font_family(theme::UI_FONT)
-            .child(div().h(px(if t { top + 14. } else { 44. })).flex_none().flex().items_center().pl(px(8.)).title_bar().when(cfg!(target_family = "wasm") && !t, |d| d.child(crate::delu_shell::web_dots())))
+            .child(
+                div()
+                    .h(px(if t { top + 14. } else { 44. }))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .pl(px(8.))
+                    .title_bar()
+                    .when(cfg!(target_family = "wasm") && !t, |d| {
+                        d.child(crate::delu_shell::web_dots())
+                    }),
+            )
             .child(
                 div()
                     .pt(px(8.))
@@ -1066,9 +1130,19 @@ impl Workspace {
             let open = cx.has_global::<PagesOpen>() && cx.global::<PagesOpen>().0;
             let pages = open.then(|| {
                 let rows = crate::settings::NAV.iter().flatten().map(|&page| {
-                    div().id(SharedString::from(format!("settings-page-{page:?}"))).h(px(44.)).px(px(12.)).flex().items_center().rounded(px(8.)).cursor_pointer()
-                        .text_size(px(15.5)).text_color(ink(Token::Ink))
-                        .when(page == self.settings_page, |d| d.bg(ink(Token::Paper3)).font_weight(FontWeight(650.)))
+                    div()
+                        .id(SharedString::from(format!("settings-page-{page:?}")))
+                        .h(px(44.))
+                        .px(px(12.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(8.))
+                        .cursor_pointer()
+                        .text_size(px(15.5))
+                        .text_color(ink(Token::Ink))
+                        .when(page == self.settings_page, |d| {
+                            d.bg(ink(Token::Paper3)).font_weight(FontWeight(650.))
+                        })
                         .child(page.title_en())
                         .on_click(cx.listener(move |w, _, _, cx| {
                             cx.set_global(PagesOpen(false));
@@ -1076,9 +1150,21 @@ impl Workspace {
                         }))
                 });
                 deferred(
-                    div().absolute().top(px(env.safe.top + 48.)).left(px(12.)).w(px(260.)).p(px(6.)).bg(ink(Token::Raised)).border_1().border_color(ink(Token::Rule2)).rounded(px(12.))
-                        .shadow(crate::delu_palette::pop_shadow()).occlude().children(rows),
-                ).with_priority(2)
+                    div()
+                        .absolute()
+                        .top(px(env.safe.top + 48.))
+                        .left(px(12.))
+                        .w(px(260.))
+                        .p(px(6.))
+                        .bg(ink(Token::Raised))
+                        .border_1()
+                        .border_color(ink(Token::Rule2))
+                        .rounded(px(12.))
+                        .shadow(crate::delu_palette::pop_shadow())
+                        .occlude()
+                        .children(rows),
+                )
+                .with_priority(2)
             });
             return div()
                 .flex_none()
@@ -1089,21 +1175,62 @@ impl Workspace {
                 .when(phone, |d| d.border_color(gpui::transparent_black()))
                 .font_family(theme::UI_FONT)
                 .child(
-                    div().h(px(if phone { 48. } else { 55. })).pl(px(4.)).pr(px(14.)).flex().items_center().gap(px(4.))
+                    div()
+                        .h(px(if phone { 48. } else { 55. }))
+                        .pl(px(4.))
+                        .pr(px(14.))
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
                         .child(
-                            div().id("settings-back").flex_none().size(px(48.)).flex().items_center().justify_center().cursor_pointer()
+                            div()
+                                .id("settings-back")
+                                .flex_none()
+                                .size(px(48.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
                                 .child(glyph("chevron-left", 20., ink(Token::Ink)))
                                 .on_click(cx.listener(|w, _, _, cx| w.close_settings(cx))),
                         )
                         .child(if phone {
-                            div().id("settings-pages").cursor_pointer().text_size(px(17.)).font_weight(FontWeight(600.)).text_color(ink(Token::Ink)).child("Settings")
-                                .on_click(cx.listener(move |_, _, _, cx| { cx.set_global(PagesOpen(!open)); cx.notify(); })).into_any_element()
+                            div()
+                                .id("settings-pages")
+                                .cursor_pointer()
+                                .text_size(px(17.))
+                                .font_weight(FontWeight(600.))
+                                .text_color(ink(Token::Ink))
+                                .child("Settings")
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    cx.set_global(PagesOpen(!open));
+                                    cx.notify();
+                                }))
+                                .into_any_element()
                         } else {
-                            div().flex().items_center().gap(px(8.)).text_size(px(16.))
-                                .child(div().id("settings-pages").cursor_pointer().text_color(ink(Token::Ink3)).child("Settings")
-                                    .on_click(cx.listener(move |_, _, _, cx| { cx.set_global(PagesOpen(!open)); cx.notify(); })))
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .text_size(px(16.))
+                                .child(
+                                    div()
+                                        .id("settings-pages")
+                                        .cursor_pointer()
+                                        .text_color(ink(Token::Ink3))
+                                        .child("Settings")
+                                        .on_click(cx.listener(move |_, _, _, cx| {
+                                            cx.set_global(PagesOpen(!open));
+                                            cx.notify();
+                                        })),
+                                )
                                 .child(glyph("chevron-right", 16., ink(Token::Ink3)))
-                                .child(div().font_weight(FontWeight(650.)).text_color(ink(Token::Ink)).child(self.settings_page.title_en()))
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight(650.))
+                                        .text_color(ink(Token::Ink))
+                                        .child(self.settings_page.title_en()),
+                                )
                                 .into_any_element()
                         }),
                 )
@@ -1148,7 +1275,9 @@ impl Workspace {
                     .cursor_pointer()
                     .when(!td(), |d| d.child(kbd("esc")))
                     .child("back to writing")
-                    .when(td(), |d| d.child(div().ml(px(8.)).child(glyph("x", 20., ink(Token::Ink)))))
+                    .when(td(), |d| {
+                        d.child(div().ml(px(8.)).child(glyph("x", 20., ink(Token::Ink))))
+                    })
                     .on_click(cx.listener(|w, _, _, cx| w.close_settings(cx))),
             )
             .into_any_element()
@@ -1190,9 +1319,14 @@ impl Workspace {
         // touch layouts list the key providers first, as the design does; the mock and dev ones follow
         let mut order: Vec<Provider> = Provider::listed(dev_options(&prefs)).collect();
         if td() {
-            order.sort_by_key(|q| matches!(q, Provider::Mock | Provider::LocalFake) || q.is_dev_proxy());
+            order.sort_by_key(|q| {
+                matches!(q, Provider::Mock | Provider::LocalFake) || q.is_dev_proxy()
+            });
         }
-        let rows: Vec<AnyElement> = order.into_iter().map(|q| self.provider_row(q, &prefs, &secrets, &tested, signed_in, cx)).collect();
+        let rows: Vec<AnyElement> = order
+            .into_iter()
+            .map(|q| self.provider_row(q, &prefs, &secrets, &tested, signed_in, cx))
+            .collect();
         let privacy = div()
             .mt(px(18.))
             .pt(px(14.))
@@ -1224,7 +1358,12 @@ impl Workspace {
             let mut grid = div().flex().flex_col().gap(px(8.));
             let mut it = rows.into_iter();
             while let Some(a) = it.next() {
-                grid = grid.child(div().flex().gap(px(8.)).child(a).child(it.next().unwrap_or_else(|| div().flex_1().into_any_element())));
+                grid = grid.child(
+                    div().flex().gap(px(8.)).child(a).child(
+                        it.next()
+                            .unwrap_or_else(|| div().flex_1().into_any_element()),
+                    ),
+                );
             }
             let gap = |d: Div| d.mt(px(22.));
             return page
@@ -1240,10 +1379,42 @@ impl Workspace {
                 .child(gap(div()).child(looks))
                 .into_any_element();
         }
-        let (side, gutter, px_, top) = if medium { (292., 36., 36., 20.) } else if td() { (300., 44., 36., 18.) } else { (300., 48., 40., 26.) };
-        let left = div().w(px(side)).flex_none().child(label("Provider").mb(px(8.))).child(div().flex().flex_col().gap(px(2.)).children(rows)).child(privacy);
-        let right = div().flex_1().min_w_0().flex().flex_col().gap(px(22.)).pt(px(if td() { 6. } else { 0. })).child(key).child(model).child(when).child(looks);
-        page.px(px(px_)).pt(px(top)).pb(px(24.)).child(heading).child(div().flex().child(left).child(div().w(px(gutter)).flex_none()).child(right)).into_any_element()
+        let (side, gutter, px_, top) = if medium {
+            (292., 36., 36., 20.)
+        } else if td() {
+            (300., 44., 36., 18.)
+        } else {
+            (300., 48., 40., 26.)
+        };
+        let left = div()
+            .w(px(side))
+            .flex_none()
+            .child(label("Provider").mb(px(8.)))
+            .child(div().flex().flex_col().gap(px(2.)).children(rows))
+            .child(privacy);
+        let right = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(22.))
+            .pt(px(if td() { 6. } else { 0. }))
+            .child(key)
+            .child(model)
+            .child(when)
+            .child(looks);
+        page.px(px(px_))
+            .pt(px(top))
+            .pb(px(24.))
+            .child(heading)
+            .child(
+                div()
+                    .flex()
+                    .child(left)
+                    .child(div().w(px(gutter)).flex_none())
+                    .child(right),
+            )
+            .into_any_element()
     }
 
     fn provider_row(
@@ -1352,16 +1523,46 @@ impl Workspace {
                 .cursor_pointer()
                 .when(on, |d| d.border_2().border_color(ink(Token::Ink)))
                 .child(
-                    div().flex_none().size(px(30.)).rounded(px(8.)).flex().items_center().justify_center()
-                        .font_weight(FontWeight(750.)).text_size(px(14.))
-                        .bg(if on { ink(Token::Ink) } else { ink(Token::Paper3) })
-                        .text_color(if on { ink(Token::Paper) } else { ink(Token::Ink2) })
+                    div()
+                        .flex_none()
+                        .size(px(30.))
+                        .rounded(px(8.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .font_weight(FontWeight(750.))
+                        .text_size(px(14.))
+                        .bg(if on {
+                            ink(Token::Ink)
+                        } else {
+                            ink(Token::Paper3)
+                        })
+                        .text_color(if on {
+                            ink(Token::Paper)
+                        } else {
+                            ink(Token::Ink2)
+                        })
                         .child(q.tile()),
                 )
                 .child(
-                    div().flex_1().min_w_0()
-                        .child(div().font_weight(FontWeight(650.)).text_size(px(14.5)).line_height(px(19.)).child(q.name()))
-                        .child(div().text_size(px(12.)).line_height(px(16.)).text_color(ink(Token::Ink3)).whitespace_nowrap().child(state)),
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .font_weight(FontWeight(650.))
+                                .text_size(px(14.5))
+                                .line_height(px(19.))
+                                .child(q.name()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .line_height(px(16.))
+                                .text_color(ink(Token::Ink3))
+                                .whitespace_nowrap()
+                                .child(state),
+                        ),
                 )
                 .on_click(on_pick)
                 .into_any_element();
@@ -1471,8 +1672,18 @@ impl Workspace {
                     .items_start()
                     .gap(px(6.))
                     .text_size(px(if td() { 13. } else { 12.5 }))
-                    .text_color(if good { ink(Token::Ink) } else { ink(Token::Ink3) })
-                    .when(good, |d| d.child(div().flex_none().mt(px(2.)).child(glyph("check", 14., ink(Token::Ink)))))
+                    .text_color(if good {
+                        ink(Token::Ink)
+                    } else {
+                        ink(Token::Ink3)
+                    })
+                    .when(good, |d| {
+                        d.child(div().flex_none().mt(px(2.)).child(glyph(
+                            "check",
+                            14.,
+                            ink(Token::Ink),
+                        )))
+                    })
                     .child(div().flex_1().min_w_0().child(l))
             })
         };
@@ -1521,7 +1732,11 @@ impl Workspace {
             if desktop && !waiting {
                 let out = account.is_some();
                 action = action.on_click(cx.listener(move |w, _, _, cx| {
-                    if out { w.chatgpt_sign_out(cx) } else { w.chatgpt_sign_in(cx) }
+                    if out {
+                        w.chatgpt_sign_out(cx)
+                    } else {
+                        w.chatgpt_sign_in(cx)
+                    }
                 }));
             }
             return div()
@@ -1558,7 +1773,19 @@ impl Workspace {
             } else {
                 "Development only. Run scripts/fake-llm-server.py (port 8819); requests go through the real provider client to it. The model picks the dialect: Anthropic or OpenAI-compatible."
             };
-            return div().flex().flex_col().gap(px(8.)).child(label(title)).child(div().text_size(px(12.5)).line_height(px(18.)).text_color(ink(Token::Ink3)).child(note)).into_any_element();
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(label(title))
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .line_height(px(18.))
+                        .text_color(ink(Token::Ink3))
+                        .child(note),
+                )
+                .into_any_element();
         }
         // A key from the dev keychain is not shown, not editable and cannot be revealed.
         let from_dev = !p.is_local() && !has_key(secrets, p) && dev::present(p);
@@ -1763,7 +1990,12 @@ impl Workspace {
                         }])
                     })
                     .child(cadence_label(c))
-                    .when(c == Cadence::OnAsk && delu_mobile::env(cx).input.shortcut_hints() && delu_mobile::metrics::current() == Layout::Expanded, |d| d.child(kbd("\u{2318}\u{21b5}")))
+                    .when(
+                        c == Cadence::OnAsk
+                            && delu_mobile::env(cx).input.shortcut_hints()
+                            && delu_mobile::metrics::current() == Layout::Expanded,
+                        |d| d.child(kbd("\u{2318}\u{21b5}")),
+                    )
                     .on_click(
                         cx.listener(move |w, _, _, cx| w.set_pref(|p| p.reader.cadence = c, cx)),
                     )
@@ -1775,7 +2007,9 @@ impl Workspace {
                 .gap(px(10.))
                 .min_h(px(if t { 48. } else { 30. }))
                 .text_size(px(if t { 15. } else { 13. }))
-                .when(t && !first, |d| d.border_t_1().border_color(ink(Token::Rule)))
+                .when(t && !first, |d| {
+                    d.border_t_1().border_color(ink(Token::Rule))
+                })
         };
         // a title with its grey words: beside it on the desktop, under it on touch
         let titled = |title: &'static str, sub: &'static str| {
@@ -1784,7 +2018,13 @@ impl Workspace {
                 .when(t, |d| d.flex_col())
                 .when(!t, |d| d.items_baseline())
                 .child(title)
-                .child(div().when(!t, |d| d.ml(px(8.))).text_size(px(if t { 12.5 } else { 12. })).text_color(ink(Token::Ink3)).child(sub))
+                .child(
+                    div()
+                        .when(!t, |d| d.ml(px(8.)))
+                        .text_size(px(if t { 12.5 } else { 12. }))
+                        .text_color(ink(Token::Ink3))
+                        .child(sub),
+                )
         };
         let stepper = div()
             .ml_auto()
@@ -1854,13 +2094,18 @@ impl Workspace {
                 ),
             )
             .child(
-                opt(false).child("On battery, Delu reads only when I ask").child(
-                    switch("reader-battery", prefs.battery_on_ask)
-                        .ml_auto()
-                        .on_click(cx.listener(|w, _, _, cx| {
-                            w.set_pref(|p| p.reader.battery_on_ask = !p.reader.battery_on_ask, cx)
-                        })),
-                ),
+                opt(false)
+                    .child("On battery, Delu reads only when I ask")
+                    .child(
+                        switch("reader-battery", prefs.battery_on_ask)
+                            .ml_auto()
+                            .on_click(cx.listener(|w, _, _, cx| {
+                                w.set_pref(
+                                    |p| p.reader.battery_on_ask = !p.reader.battery_on_ask,
+                                    cx,
+                                )
+                            })),
+                    ),
             )
             .child(
                 opt(false)
@@ -1876,8 +2121,13 @@ impl Workspace {
     /// after "What it looks for" on touch layouts (the design's phone and tablet pages stop at the kinds).
     pub(crate) fn daily_limit(&self, prefs: &ReaderPrefs, cx: &mut Context<Self>) -> AnyElement {
         let t = td();
-        let usage = self.reader.spend.borrow().summary(crate::delu_reader::clock::now_ms());
-        let note = (!crate::delu_reader::env::battery_known()).then_some("Battery status is not available here, so it counts as plugged in.");
+        let usage = self
+            .reader
+            .spend
+            .borrow()
+            .summary(crate::delu_reader::clock::now_ms());
+        let note = (!crate::delu_reader::env::battery_known())
+            .then_some("Battery status is not available here, so it counts as plugged in.");
         div()
             .flex()
             .flex_col()
@@ -1889,7 +2139,14 @@ impl Workspace {
                     .gap(px(10.))
                     .min_h(px(if t { 48. } else { 30. }))
                     .text_size(px(if t { 15. } else { 13. }))
-                    .child(div().flex().flex_col().child("Daily limit").child(div().text_size(px(12.5)).text_color(ink(Token::Ink3)).child("automatic reads stop here; Check me never does")))
+                    .child(
+                        div().flex().flex_col().child("Daily limit").child(
+                            div()
+                                .text_size(px(12.5))
+                                .text_color(ink(Token::Ink3))
+                                .child("automatic reads stop here; Check me never does"),
+                        ),
+                    )
                     .child(
                         div()
                             .ml_auto()
@@ -1902,9 +2159,19 @@ impl Workspace {
                             .font_family(theme::MONO_FONT)
                             .font_weight(FontWeight::MEDIUM)
                             .text_size(px(12.5))
-                            .child(step_button("reader-cap-less", "\u{2212}").on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.reader.step_daily_cap(-1), cx))))
-                            .child(div().min_w(px(52.)).text_center().child(format!("${}.{:02}", prefs.daily_cap_cents / 100, prefs.daily_cap_cents % 100)))
-                            .child(step_button("reader-cap-more", "+").on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.reader.step_daily_cap(1), cx)))),
+                            .child(step_button("reader-cap-less", "\u{2212}").on_click(
+                                cx.listener(|w, _, _, cx| {
+                                    w.set_pref(|p| p.reader.step_daily_cap(-1), cx)
+                                }),
+                            ))
+                            .child(div().min_w(px(52.)).text_center().child(format!(
+                                "${}.{:02}",
+                                prefs.daily_cap_cents / 100,
+                                prefs.daily_cap_cents % 100
+                            )))
+                            .child(step_button("reader-cap-more", "+").on_click(cx.listener(
+                                |w, _, _, cx| w.set_pref(|p| p.reader.step_daily_cap(1), cx),
+                            ))),
                     ),
             )
             .child(
@@ -2089,16 +2356,39 @@ mod tests {
             use std::process::Command;
             let svc = dev::test_service();
             let added = Command::new("/usr/bin/security")
-                .args(["add-generic-password", "-U", "-s", svc, "-a", "anthropic", "-w", "sk-fake-dev-0000"])
+                .args([
+                    "add-generic-password",
+                    "-U",
+                    "-s",
+                    svc,
+                    "-a",
+                    "anthropic",
+                    "-w",
+                    "sk-fake-dev-0000",
+                ])
                 .output()
                 .is_ok_and(|o| o.status.success());
             if added {
                 assert!(dev::present(Provider::Anthropic));
-                assert!(!has_key(&s, Provider::Anthropic), "the dev key is not the app's key");
-                assert_eq!(key_of(&s, Provider::Anthropic), None, "the field never shows it");
-                assert_eq!(resolve_key(&s, Provider::Anthropic).as_deref(), Some("sk-fake-dev-0000"));
+                assert!(
+                    !has_key(&s, Provider::Anthropic),
+                    "the dev key is not the app's key"
+                );
+                assert_eq!(
+                    key_of(&s, Provider::Anthropic),
+                    None,
+                    "the field never shows it"
+                );
+                assert_eq!(
+                    resolve_key(&s, Provider::Anthropic).as_deref(),
+                    Some("sk-fake-dev-0000")
+                );
                 put_key(&s, Provider::Anthropic, "sk-own");
-                assert_eq!(resolve_key(&s, Provider::Anthropic).as_deref(), Some("sk-own"), "own key wins");
+                assert_eq!(
+                    resolve_key(&s, Provider::Anthropic).as_deref(),
+                    Some("sk-own"),
+                    "own key wins"
+                );
                 assert!(!dev::present(Provider::Ollama), "local servers have no key");
                 let _ = Command::new("/usr/bin/security")
                     .args(["delete-generic-password", "-s", svc, "-a", "anthropic"])
@@ -2148,8 +2438,15 @@ mod tests {
             if cfg!(target_family = "wasm") { 7 } else { 10 }
         );
         // The proxy entries are for the web build only.
-        let proxies = if cfg!(all(target_family = "wasm", feature = "dev-proxy")) { 4 } else { 0 };
-        assert_eq!(Provider::listed(true).count(), Provider::listed(false).count() + 1 + proxies);
+        let proxies = if cfg!(all(target_family = "wasm", feature = "dev-proxy")) {
+            4
+        } else {
+            0
+        };
+        assert_eq!(
+            Provider::listed(true).count(),
+            Provider::listed(false).count() + 1 + proxies
+        );
         assert!(!Provider::listed(false).any(Provider::is_dev_proxy));
         for p in Provider::ALL.into_iter().filter(|p| p.is_dev_proxy()) {
             assert!(p.name().ends_with(" via dev proxy"), "{p:?}");
@@ -2166,7 +2463,11 @@ mod tests {
             let Some(kind) = p.kind() else { continue };
             let c = kind.capabilities();
             assert_eq!(p.caps().opt_in, c.warning, "{p:?}");
-            assert_eq!(kind.available_on_web(), p.caps().runs == Where::Everywhere, "{p:?}");
+            assert_eq!(
+                kind.available_on_web(),
+                p.caps().runs == Where::Everywhere,
+                "{p:?}"
+            );
         }
         assert_eq!(Provider::Mock.caps().auth, Auth::None);
     }

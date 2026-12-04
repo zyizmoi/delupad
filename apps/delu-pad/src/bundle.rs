@@ -11,7 +11,8 @@ pub(crate) fn unpack(bytes: &[u8], mut put: impl FnMut(&str, Vec<u8>)) -> Result
     let inflated;
     let bytes = match bytes.strip_prefix(b"QMZ1") {
         Some(z) => {
-            inflated = miniz_oxide::inflate::decompress_to_vec_zlib(z).map_err(|e| format!("bundle: {e:?}"))?;
+            inflated = miniz_oxide::inflate::decompress_to_vec_zlib(z)
+                .map_err(|e| format!("bundle: {e:?}"))?;
             &inflated[..]
         }
         None => bytes,
@@ -19,18 +20,25 @@ pub(crate) fn unpack(bytes: &[u8], mut put: impl FnMut(&str, Vec<u8>)) -> Result
     let mut at = 0usize;
     let mut count = 0usize;
     let mut take = |len: usize| -> Result<&[u8], String> {
-        let end = at.checked_add(len).filter(|e| *e <= bytes.len()).ok_or("truncated bundle")?;
+        let end = at
+            .checked_add(len)
+            .filter(|e| *e <= bytes.len())
+            .ok_or("truncated bundle")?;
         let slice = &bytes[at..end];
         at = end;
         Ok(slice)
     };
     while let Ok(len) = take(4) {
         let len = u32::from_le_bytes([len[0], len[1], len[2], len[3]]) as usize;
-        let path = std::str::from_utf8(take(len)?).map_err(|_| "bad path")?.to_string();
+        let path = std::str::from_utf8(take(len)?)
+            .map_err(|_| "bad path")?
+            .to_string();
         let len = take(4)?;
         let len = u32::from_le_bytes([len[0], len[1], len[2], len[3]]) as usize;
         let data = take(len)?.to_vec();
-        if path.split('/').any(|c| c == "..") { continue }
+        if path.split('/').any(|c| c == "..") {
+            continue;
+        }
         put(&path, data);
         count += 1;
     }
@@ -58,7 +66,13 @@ mod tests {
         let mut got = Vec::new();
         let n = unpack(&b, |p, d| got.push((p.to_string(), d))).unwrap();
         assert_eq!(n, 2);
-        assert_eq!(got, vec![("a.md".to_string(), b"one".to_vec()), ("d/b.md".to_string(), b"two".to_vec())]);
+        assert_eq!(
+            got,
+            vec![
+                ("a.md".to_string(), b"one".to_vec()),
+                ("d/b.md".to_string(), b"two".to_vec())
+            ]
+        );
     }
 
     #[test]
@@ -67,7 +81,10 @@ mod tests {
         let mut packed = b"QMZ1".to_vec();
         packed.extend(miniz_oxide::deflate::compress_to_vec_zlib(&raw, 6));
         let mut got = Vec::new();
-        assert_eq!(unpack(&packed, |p, d| got.push((p.to_string(), d))).unwrap(), 1);
+        assert_eq!(
+            unpack(&packed, |p, d| got.push((p.to_string(), d))).unwrap(),
+            1
+        );
         assert_eq!(got[0].0, "a.md");
     }
 

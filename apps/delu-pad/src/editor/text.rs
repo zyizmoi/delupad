@@ -5,8 +5,8 @@
 use crate::editor::bidi;
 use crate::editor::core::Pos;
 use crate::editor::math;
-use crate::model::{Align, BlockId, Marks, RichText};
 use crate::editor_theme::{self as theme, Theme, craft};
+use crate::model::{Align, BlockId, Marks, RichText};
 use gpui::*;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -62,7 +62,9 @@ impl TextLayout {
         // Prefer the row that starts at `index` (caret after a wrap goes down).
         for (i, r) in self.rows.iter().enumerate() {
             let last_of_hard = self.rows.get(i + 1).is_none_or(|n| n.hard != r.hard);
-            if index >= r.range.start && (index < r.range.end || (last_of_hard && index == r.range.end)) {
+            if index >= r.range.start
+                && (index < r.range.end || (last_of_hard && index == r.range.end))
+            {
                 return i;
             }
         }
@@ -77,11 +79,17 @@ impl TextLayout {
     /// Caret position at a wrap boundary, drawn at the end of the row above
     /// instead of the start of the row below.
     pub fn position_at_row_end(&self, index: usize) -> Point<Pixels> {
-        self.position_in_row(self.row_ending_at(index).unwrap_or_else(|| self.row_for(index)), index)
+        self.position_in_row(
+            self.row_ending_at(index)
+                .unwrap_or_else(|| self.row_for(index)),
+            index,
+        )
     }
 
     fn position_in_row(&self, ri: usize, index: usize) -> Point<Pixels> {
-        let Some(r) = self.rows.get(ri) else { return self.bounds.origin };
+        let Some(r) = self.rows.get(ri) else {
+            return self.bounds.origin;
+        };
         let x = self.x_in_row(r, index) - r.x0 + r.align_dx;
         point(self.bounds.left() + x, self.bounds.top() + r.y + r.base_dy)
     }
@@ -92,7 +100,9 @@ impl TextLayout {
         let (start, line) = &self.lines[r.hard];
         let i = index.saturating_sub(*start);
         let l = &line.unwrapped_layout;
-        if bidi::has_rtl(&line.text) && let Some(x) = bidi::x_for_index(l, &line.text, r.x0..r.x1, i) {
+        if bidi::has_rtl(&line.text)
+            && let Some(x) = bidi::x_for_index(l, &line.text, r.x0..r.x1, i)
+        {
             return x;
         }
         l.x_for_index(i)
@@ -121,12 +131,17 @@ impl TextLayout {
     /// `index` starts a wrapped row, so the caret may move to the end of the
     /// row above instead.
     pub fn starts_row(&self, index: usize) -> bool {
-        (1..self.rows.len()).any(|ri| self.rows[ri].range.start == index && self.rows[ri - 1].hard == self.rows[ri].hard)
+        (1..self.rows.len()).any(|ri| {
+            self.rows[ri].range.start == index && self.rows[ri - 1].hard == self.rows[ri].hard
+        })
     }
 
     /// The equation whose view contains a window-space point.
     pub fn equation_at(&self, p: Point<Pixels>) -> Option<usize> {
-        self.eqs.iter().find(|(_, b)| b.contains(&p)).map(|(ix, _)| *ix)
+        self.eqs
+            .iter()
+            .find(|(_, b)| b.contains(&p))
+            .map(|(ix, _)| *ix)
     }
 
     pub fn equation_bounds(&self, ix: usize) -> Option<Bounds<Pixels>> {
@@ -134,7 +149,10 @@ impl TextLayout {
     }
 
     pub fn button_at(&self, p: Point<Pixels>) -> Option<usize> {
-        self.buttons.iter().find(|(_, b)| b.contains(&p)).map(|(ix, _)| *ix)
+        self.buttons
+            .iter()
+            .find(|(_, b)| b.contains(&p))
+            .map(|(ix, _)| *ix)
     }
 
     pub fn button_bounds(&self, ix: usize) -> Option<Bounds<Pixels>> {
@@ -176,8 +194,13 @@ impl TextLayout {
         let (start, line) = &self.lines[r.hard];
         let x = window_x - self.bounds.left() - r.align_dx + r.x0;
         let l = &line.unwrapped_layout;
-        let rtl = if bidi::has_rtl(&line.text) { bidi::index_for_x(l, &line.text, r.x0..r.x1, x) } else { None };
-        let ix = (start + rtl.unwrap_or_else(|| l.closest_index_for_x(x.max(px(0.))))).clamp(r.range.start, r.range.end);
+        let rtl = if bidi::has_rtl(&line.text) {
+            bidi::index_for_x(l, &line.text, r.x0..r.x1, x)
+        } else {
+            None
+        };
+        let ix = (start + rtl.unwrap_or_else(|| l.closest_index_for_x(x.max(px(0.)))))
+            .clamp(r.range.start, r.range.end);
         (ix, self.row_wraps(ri) && ix == r.range.end)
     }
 
@@ -196,7 +219,10 @@ impl TextLayout {
             let top = self.bounds.top() + r.y + r.base_dy;
             let rect = |xa: Pixels, xb: Pixels| {
                 let (xa, xb) = (xa - r.x0 + r.align_dx, xb - r.x0 + r.align_dx);
-                Bounds::from_corners(point(self.bounds.left() + xa, top), point(self.bounds.left() + xb, top + self.line_height))
+                Bounds::from_corners(
+                    point(self.bounds.left() + xa, top),
+                    point(self.bounds.left() + xb, top + self.line_height),
+                )
             };
             // Right-to-left text: the range may cover several pieces of the
             // row, and the line ends on its left.
@@ -209,10 +235,16 @@ impl TextLayout {
                 }
                 if range.end > r.range.end && last_of_hard {
                     if bidi::rtl_line(&line.text) {
-                        let first = parts.iter_mut().min_by(|p, q| f32::from(p.0).total_cmp(&f32::from(q.0))).unwrap();
+                        let first = parts
+                            .iter_mut()
+                            .min_by(|p, q| f32::from(p.0).total_cmp(&f32::from(q.0)))
+                            .unwrap();
                         first.0 -= px(5.);
                     } else {
-                        let last = parts.iter_mut().max_by(|p, q| f32::from(p.1).total_cmp(&f32::from(q.1))).unwrap();
+                        let last = parts
+                            .iter_mut()
+                            .max_by(|p, q| f32::from(p.1).total_cmp(&f32::from(q.1)))
+                            .unwrap();
                         last.1 += px(5.);
                     }
                 }
@@ -245,7 +277,10 @@ fn row_starts(line: &WrappedLine) -> Vec<(usize, Pixels)> {
         let mut row = 0;
         for (run_ix, run) in layout.runs.iter().enumerate() {
             for (glyph_ix, g) in run.glyphs.iter().enumerate() {
-                if wraps.peek().is_some_and(|b| b.run_ix == run_ix && b.glyph_ix == glyph_ix) {
+                if wraps
+                    .peek()
+                    .is_some_and(|b| b.run_ix == run_ix && b.glyph_ix == glyph_ix)
+                {
                     wraps.next();
                     row += 1;
                 }
@@ -322,7 +357,9 @@ pub type Breaks = Rc<dyn Fn(&str) -> Vec<Range<usize>>>;
 pub type FontRuns = Rc<dyn Fn(&str) -> Vec<(usize, Font)>>;
 
 impl TextSpec {
-    fn shifted(&self, b: Bounds<Pixels>) -> Bounds<Pixels> { Bounds::new(b.origin + self.shift, b.size) }
+    fn shifted(&self, b: Bounds<Pixels>) -> Bounds<Pixels> {
+        Bounds::new(b.origin + self.shift, b.size)
+    }
 
     /// The page body: 15pt, 1.25 × the natural line height.
     pub fn body() -> Self {
@@ -429,23 +466,63 @@ pub struct EqGeom {
 
 enum EqBody {
     /// Baseline origins of the formula and its `\tag`.
-    Math { math: Rc<math::Math>, at: [f32; 2], tag_at: Option<[f32; 2]> },
+    Math {
+        math: Rc<math::Math>,
+        at: [f32; 2],
+        tag_at: Option<[f32; 2]>,
+    },
     /// 添加 LaTeX 公式 / 无效公式 (with the warning icon's top-left).
-    Text { line: ShapedLine, at: [f32; 2], icon: Option<[f32; 2]> },
+    Text {
+        line: ShapedLine,
+        at: [f32; 2],
+        icon: Option<[f32; 2]>,
+    },
     /// 按钮: `view` is the button box; the label is painted in a `bh` tall
     /// line box `pad` from its left edge. `wrap_h`: the wrapper's height
     /// (selected background).
-    Button { line: ShapedLine, font: Font, color: String, disabled: bool, editing: bool, bh: f32, wrap_h: f32, pad: f32 },
+    Button {
+        line: ShapedLine,
+        font: Font,
+        color: String,
+        disabled: bool,
+        editing: bool,
+        bh: f32,
+        wrap_h: f32,
+        pad: f32,
+    },
     /// 文本视图 attachment: the type icon box (x, y, size) and the name
     /// painted from `text_x` in the row's line box.
-    File { line: ShapedLine, font: Font, kind: crate::editor::file::Kind, icon: [f32; 3], text_x: f32 },
+    File {
+        line: ShapedLine,
+        font: Font,
+        kind: crate::editor::file::Kind,
+        icon: [f32; 3],
+        text_x: f32,
+    },
     /// An @文档 link: page icon (or the page's emoji) and title.
-    Doc { line: ShapedLine, font: Font, emoji: Option<ShapedLine>, deleted: bool, icon: [f32; 3], text_x: f32 },
+    Doc {
+        line: ShapedLine,
+        font: Font,
+        emoji: Option<ShapedLine>,
+        deleted: bool,
+        icon: [f32; 3],
+        text_x: f32,
+    },
     /// 日期提醒: the clock icon box (x, y, size), filled when it notifies,
     /// and the date text from `text_x`.
-    Reminder { line: ShapedLine, icon: [f32; 3], icon_color: Hsla, filled: bool, text_x: f32 },
+    Reminder {
+        line: ShapedLine,
+        icon: [f32; 3],
+        icon_color: Hsla,
+        filled: bool,
+        text_x: f32,
+    },
     /// A footnote reference: its id, smaller, painted from (x, top) in a `h` tall line box.
-    Note { line: ShapedLine, font: Font, at: [f32; 3] },
+    Note {
+        line: ShapedLine,
+        font: Font,
+        at: [f32; 3],
+    },
 }
 
 enum ObjSrc {
@@ -465,7 +542,13 @@ thread_local! {
 
 /// `.embed-inline-link.mention-doc`: the 1em page icon and the live title
 /// (weight 500) in the link colour, padding 3px 2px, radius 4.
-fn doc_geom(ix: usize, l: &crate::model::InlineDocLink, spec: &TextSpec, row_w: f32, window: &mut Window) -> EqGeom {
+fn doc_geom(
+    ix: usize,
+    l: &crate::model::InlineDocLink,
+    spec: &TextSpec,
+    row_w: f32,
+    window: &mut Window,
+) -> EqGeom {
     let (fs, lh) = (spec.size, spec.line_height);
     let live = DOC_TITLES.with(|t| t.borrow().get(&l.id).cloned());
     let deleted = live.is_none();
@@ -476,17 +559,46 @@ fn doc_geom(ix: usize, l: &crate::model::InlineDocLink, spec: &TextSpec, row_w: 
     let font = Font {
         family: theme::DOC_UI_FONT.into(),
         features: FontFeatures::default(),
-        fallbacks: Some(FontFallbacks::from_fonts(vec!["PingFang SC".into(), "Apple Color Emoji".into()])),
-        weight: if spec.weight.0 > 500. { spec.weight } else { FontWeight(500.) },
+        fallbacks: Some(FontFallbacks::from_fonts(vec![
+            "PingFang SC".into(),
+            "Apple Color Emoji".into(),
+        ])),
+        weight: if spec.weight.0 > 500. {
+            spec.weight
+        } else {
+            FontWeight(500.)
+        },
         style: FontStyle::Normal,
     };
     let name: String = title.chars().take(200).collect();
-    let color = if deleted { Theme::text_disabled() } else { Theme::link() };
-    let run = TextRun { len: name.len(), font: font.clone(), color, background_color: None, underline: None, strikethrough: None };
-    let line = window.text_system().shape_line(name.into(), px(fs), &[run], None);
+    let color = if deleted {
+        Theme::text_disabled()
+    } else {
+        Theme::link()
+    };
+    let run = TextRun {
+        len: name.len(),
+        font: font.clone(),
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window
+        .text_system()
+        .shape_line(name.into(), px(fs), &[run], None);
     let emoji = emoji.map(|e| {
-        let run = TextRun { len: e.len(), font: font.clone(), color, background_color: None, underline: None, strikethrough: None };
-        window.text_system().shape_line(e.into(), px(fs), &[run], None)
+        let run = TextRun {
+            len: e.len(),
+            font: font.clone(),
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        window
+            .text_system()
+            .shape_line(e.into(), px(fs), &[run], None)
     });
     let s = fs.round();
     // An emoji can be wider than the em box (Segoe UI Emoji on Windows): keep the title clear of it.
@@ -501,7 +613,14 @@ fn doc_geom(ix: usize, l: &crate::model::InlineDocLink, spec: &TextSpec, row_w: 
         view: [0., 0., w, lh],
         placeholder: false,
         ext: Some([0., lh]),
-        body: EqBody::Doc { line, font, emoji, deleted, icon: [2., (lh - s) / 2., s], text_x },
+        body: EqBody::Doc {
+            line,
+            font,
+            emoji,
+            deleted,
+            icon: [2., (lh - s) / 2., s],
+            text_x,
+        },
     }
 }
 
@@ -509,32 +628,77 @@ fn doc_geom(ix: usize, l: &crate::model::InlineDocLink, spec: &TextSpec, row_w: 
 /// raised .33em) in the link colour, 1px either side.
 fn note_geom(ix: usize, id: &str, spec: &TextSpec, window: &mut Window) -> EqGeom {
     let (fs, lh) = (spec.size, spec.line_height);
-    let font = Font { family: theme::DOC_UI_FONT.into(), features: FontFeatures::default(), fallbacks: Some(FontFallbacks::from_fonts(vec!["PingFang SC".into()])), weight: spec.weight, style: FontStyle::Normal };
+    let font = Font {
+        family: theme::DOC_UI_FONT.into(),
+        features: FontFeatures::default(),
+        fallbacks: Some(FontFallbacks::from_fonts(vec!["PingFang SC".into()])),
+        weight: spec.weight,
+        style: FontStyle::Normal,
+    };
     let id: String = id.chars().take(40).collect();
-    let run = TextRun { len: id.len(), font: font.clone(), color: Theme::link(), background_color: None, underline: None, strikethrough: None };
-    let line = window.text_system().shape_line(id.into(), px(0.75 * fs), &[run], None);
+    let run = TextRun {
+        len: id.len(),
+        font: font.clone(),
+        color: Theme::link(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window
+        .text_system()
+        .shape_line(id.into(), px(0.75 * fs), &[run], None);
     let w = f32::from(line.width) + 2.;
     let (top, h) = (lh / 2. - 0.69 * fs, 0.9 * fs);
-    EqGeom { ix, display: false, adv: w, box_h: lh, view: [0., top.max(0.), w, h], placeholder: false, ext: Some([0., lh]), body: EqBody::Note { line, font, at: [1., top, h] } }
+    EqGeom {
+        ix,
+        display: false,
+        adv: w,
+        box_h: lh,
+        view: [0., top.max(0.), w, h],
+        placeholder: false,
+        ext: Some([0., lh]),
+        body: EqBody::Note {
+            line,
+            font,
+            at: [1., top, h],
+        },
+    }
 }
 
 /// `.docx-reminder-inline-component`: margin-left .25em, padding
 /// .125em .25em .125em 1.125em with the .875em clock as its background
 /// (at 0 56%), in the status colour.
-fn reminder_geom(ix: usize, r: &crate::model::InlineReminder, spec: &TextSpec, window: &mut Window) -> EqGeom {
+fn reminder_geom(
+    ix: usize,
+    r: &crate::model::InlineReminder,
+    spec: &TextSpec,
+    window: &mut Window,
+) -> EqGeom {
     let (fs, lh) = (spec.size, spec.line_height);
     let font = Font {
         family: theme::DOC_UI_FONT.into(),
         features: FontFeatures::default(),
-        fallbacks: Some(FontFallbacks::from_fonts(vec!["PingFang SC".into(), "Apple Color Emoji".into()])),
+        fallbacks: Some(FontFallbacks::from_fonts(vec![
+            "PingFang SC".into(),
+            "Apple Color Emoji".into(),
+        ])),
         weight: spec.weight,
         style: FontStyle::Normal,
     };
     let now = crate::time::now_ms() as i64;
     let text = crate::editor::reminder::chip_text(r, now);
     let (color, icon_color) = crate::editor::reminder::colors(r.expire, now);
-    let run = TextRun { len: text.len(), font, color, background_color: None, underline: None, strikethrough: None };
-    let line = window.text_system().shape_line(text.into(), px(fs), &[run], None);
+    let run = TextRun {
+        len: text.len(),
+        font,
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window
+        .text_system()
+        .shape_line(text.into(), px(fs), &[run], None);
     let m = 0.25 * fs;
     let text_x = m + 1.125 * fs;
     let w = text_x + f32::from(line.width) + 0.25 * fs;
@@ -550,24 +714,48 @@ fn reminder_geom(ix: usize, r: &crate::model::InlineReminder, spec: &TextSpec, w
         view: [m, top, w - m, bh],
         placeholder: false,
         ext: Some([0., lh]),
-        body: EqBody::Reminder { line, icon: [m, top + (bh - s) * 0.56, s], icon_color, filled: r.should_notify, text_x },
+        body: EqBody::Reminder {
+            line,
+            icon: [m, top + (bh - s) * 0.56, s],
+            icon_color,
+            filled: r.should_notify,
+            text_x,
+        },
     }
 }
 
 /// `.embed-inline-link.file-block`: the type icon (1.15em, raised 2px)
 /// and the name in the link colour, padding 0 2px.
-fn file_geom(ix: usize, f: &crate::model::FileBlock, spec: &TextSpec, row_w: f32, window: &mut Window) -> EqGeom {
+fn file_geom(
+    ix: usize,
+    f: &crate::model::FileBlock,
+    spec: &TextSpec,
+    row_w: f32,
+    window: &mut Window,
+) -> EqGeom {
     let (fs, lh) = (spec.size, spec.line_height);
     let font = Font {
         family: theme::DOC_UI_FONT.into(),
         features: FontFeatures::default(),
-        fallbacks: Some(FontFallbacks::from_fonts(vec!["PingFang SC".into(), "Apple Color Emoji".into()])),
+        fallbacks: Some(FontFallbacks::from_fonts(vec![
+            "PingFang SC".into(),
+            "Apple Color Emoji".into(),
+        ])),
         weight: spec.weight,
         style: FontStyle::Normal,
     };
     let name: String = f.name.chars().take(200).collect();
-    let run = TextRun { len: name.len(), font: font.clone(), color: Theme::link(), background_color: None, underline: None, strikethrough: None };
-    let line = window.text_system().shape_line(name.into(), px(fs), &[run], None);
+    let run = TextRun {
+        len: name.len(),
+        font: font.clone(),
+        color: Theme::link(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window
+        .text_system()
+        .shape_line(name.into(), px(fs), &[run], None);
     let s = (fs * 1.15).round();
     let text_x = 2. + s + 4.;
     let w = (text_x + f32::from(line.width) + 2.).min(row_w.max(text_x + 2.));
@@ -579,27 +767,52 @@ fn file_geom(ix: usize, f: &crate::model::FileBlock, spec: &TextSpec, row_w: f32
         view: [0., 0., w, lh],
         placeholder: false,
         ext: Some([0., lh]),
-        body: EqBody::File { line, font, kind: crate::editor::file::kind_of(&f.name), icon: [2., (lh - s) / 2. - 1., s], text_x },
+        body: EqBody::File {
+            line,
+            font,
+            kind: crate::editor::file::kind_of(&f.name),
+            icon: [2., (lh - s) / 2. - 1., s],
+            text_x,
+        },
     }
 }
 
 /// `.docx-button-component__wrapper { margin: 2px 4px }` around
 /// `.docx-button-component { padding: 0 8px }`.
-fn button_geom(ix: usize, b: &crate::model::InlineButton, editing: bool, spec: &TextSpec, row_w: f32, window: &mut Window) -> EqGeom {
+fn button_geom(
+    ix: usize,
+    b: &crate::model::InlineButton,
+    editing: bool,
+    spec: &TextSpec,
+    row_w: f32,
+    window: &mut Window,
+) -> EqGeom {
     let (fs, bh, weight, heading) = crate::editor::button::metrics(spec.size, spec.weight);
     let lh = spec.line_height;
     let wrap_lh = if heading { bh } else { lh };
     let font = Font {
         family: theme::DOC_UI_FONT.into(),
         features: FontFeatures::default(),
-        fallbacks: Some(FontFallbacks::from_fonts(vec!["PingFang SC".into(), "Apple Color Emoji".into()])),
+        fallbacks: Some(FontFallbacks::from_fonts(vec![
+            "PingFang SC".into(),
+            "Apple Color Emoji".into(),
+        ])),
         weight,
         style: FontStyle::Normal,
     };
     let label: String = b.text.chars().take(200).collect();
     let pal = crate::editor::button::palette(&b.color);
-    let run = TextRun { len: label.len(), font: font.clone(), color: pal.text, background_color: None, underline: None, strikethrough: None };
-    let line = window.text_system().shape_line(label.into(), px(fs), &[run], None);
+    let run = TextRun {
+        len: label.len(),
+        font: font.clone(),
+        color: pal.text,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window
+        .text_system()
+        .shape_line(label.into(), px(fs), &[run], None);
     let w = (f32::from(line.width) + 16.).min((row_w - 8.).max(16.));
     let box_top = (lh - wrap_lh) / 2.;
     let wrap_h = bh.max(wrap_lh);
@@ -624,16 +837,36 @@ fn button_geom(ix: usize, b: &crate::model::InlineButton, editing: bool, spec: &
     }
 }
 
-fn eq_geom(ix: usize, src: &str, fs: f32, caption: bool, row_w: f32, color: Hsla, eqno: u32, window: &mut Window) -> EqGeom {
+fn eq_geom(
+    ix: usize,
+    src: &str,
+    fs: f32,
+    caption: bool,
+    row_w: f32,
+    color: Hsla,
+    eqno: u32,
+    window: &mut Window,
+) -> EqGeom {
     let display = math::is_block(src);
     let k = if caption { fs / theme::body_size() } else { 1. };
     let mpx = math::FONT_PX * k;
-    let parsed = if src.trim().is_empty() { None } else { Some(math::layout(src, display, mpx, color, eqno, window)) };
+    let parsed = if src.trim().is_empty() {
+        None
+    } else {
+        Some(math::layout(src, display, mpx, color, eqno, window))
+    };
     let Some(Some(m)) = parsed else {
         // `.equation-block-placeholder` / `-error-placeholder`: 14px/20px,
         // padding 3px 8px; the error text has margin-left 4 after the icon.
         let error = parsed.is_some();
-        let (label, tc) = if error { (crate::settings::text("无效公式"), Theme::text()) } else { (crate::settings::text("添加 LaTeX 公式"), Theme::text_caption()) };
+        let (label, tc) = if error {
+            (crate::settings::text("无效公式"), Theme::text())
+        } else {
+            (
+                crate::settings::text("添加 LaTeX 公式"),
+                Theme::text_caption(),
+            )
+        };
         let font = Font {
             family: theme::DOC_UI_FONT.into(),
             features: FontFeatures::default(),
@@ -641,8 +874,17 @@ fn eq_geom(ix: usize, src: &str, fs: f32, caption: bool, row_w: f32, color: Hsla
             weight: FontWeight::NORMAL,
             style: FontStyle::Normal,
         };
-        let run = TextRun { len: label.len(), font, color: tc, background_color: None, underline: None, strikethrough: None };
-        let line = window.text_system().shape_line(label.into(), px(14.), &[run], None);
+        let run = TextRun {
+            len: label.len(),
+            font,
+            color: tc,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = window
+            .text_system()
+            .shape_line(label.into(), px(14.), &[run], None);
         let (asc, desc) = (f32::from(line.ascent), f32::from(line.descent));
         let icon_w = if error { 14. + 4. } else { 0. };
         let view_w = 2. + 8. + icon_w + f32::from(line.width) + 8. + 2.;
@@ -656,7 +898,11 @@ fn eq_geom(ix: usize, src: &str, fs: f32, caption: bool, row_w: f32, color: Hsla
             view: [1., top, view_w, 26.],
             placeholder: true,
             ext: None,
-            body: EqBody::Text { line, at: [1. + 2. + 8. + icon_w, baseline], icon: error.then_some([1. + 2. + 8., top + 3. + 3.]) },
+            body: EqBody::Text {
+                line,
+                at: [1. + 2. + 8. + icon_w, baseline],
+                icon: error.then_some([1. + 2. + 8., top + 3. + 3.]),
+            },
         };
     };
     if display {
@@ -687,7 +933,11 @@ fn eq_geom(ix: usize, src: &str, fs: f32, caption: bool, row_w: f32, color: Hsla
         }
         // `.overflow-numbering`: the tag follows the formula and the view
         // shrinks to fit, scaled about its left centre.
-        let sm = if d < 1. { math::layout(src, true, mpx * d, color, eqno, window).unwrap_or(m.clone()) } else { m.clone() };
+        let sm = if d < 1. {
+            math::layout(src, true, mpx * d, color, eqno, window).unwrap_or(m.clone())
+        } else {
+            m.clone()
+        };
         let view_w = a + 4.;
         let base = (top + 15. + m.ascent) * d;
         return EqGeom {
@@ -698,7 +948,11 @@ fn eq_geom(ix: usize, src: &str, fs: f32, caption: bool, row_w: f32, color: Hsla
             view: [1., top * d, view_w * d, view_h * d],
             placeholder: false,
             ext: None,
-            body: EqBody::Math { at: [1. + 2. * d, base], tag_at: sm.tag.as_ref().map(|_| [1. + 2. * d + sm.width, base]), math: sm },
+            body: EqBody::Math {
+                at: [1. + 2. * d, base],
+                tag_at: sm.tag.as_ref().map(|_| [1. + 2. * d + sm.width, base]),
+                math: sm,
+            },
         };
     }
     // Inline: `.editor-kit-equation-view { padding: 0 2px; min-width: 16px }`;
@@ -711,7 +965,10 @@ fn eq_geom(ix: usize, src: &str, fs: f32, caption: bool, row_w: f32, color: Hsla
     let top = -view_h / 2.;
     let d = ((row_w - 4.) / (m.width + 1.)).min(1.);
     let (math, d) = if d < 1. {
-        (math::layout(src, false, mpx * d, color, eqno, window).unwrap_or(m), d)
+        (
+            math::layout(src, false, mpx * d, color, eqno, window).unwrap_or(m),
+            d,
+        )
     } else {
         (m, 1.)
     };
@@ -723,19 +980,42 @@ fn eq_geom(ix: usize, src: &str, fs: f32, caption: bool, row_w: f32, color: Hsla
         view: [1., top * d, view_w * d, view_h * d],
         placeholder: false,
         ext: None,
-        body: EqBody::Math { at: [1. + 2. * d, (top + asc) * d], tag_at: None, math },
+        body: EqBody::Math {
+            at: [1. + 2. * d, (top + asc) * d],
+            tag_at: None,
+            math,
+        },
     }
 }
 
 fn font_for(spec: &TextSpec, m: &Marks) -> Font {
-    let family: SharedString = if spec.mono || m.code { theme::mono_font().into() } else if let Some(f) = spec.font { f.into() } else if spec.doc_font { theme::body_font().into() } else { theme::ui_family().into() };
+    let family: SharedString = if spec.mono || m.code {
+        theme::mono_font().into()
+    } else if let Some(f) = spec.font {
+        f.into()
+    } else if spec.doc_font {
+        theme::body_font().into()
+    } else {
+        theme::ui_family().into()
+    };
     Font {
         family,
         features: FontFeatures::default(),
         // a field drawn as the UI's own labels (`font` the UI's sans: a table's cell) falls back as they do
-        fallbacks: if spec.font == Some(theme::DOC_UI_FONT) { None } else { Some(FontFallbacks::from_fonts(vec!["PingFang SC".into(), "Apple Color Emoji".into()])) },
+        fallbacks: if spec.font == Some(theme::DOC_UI_FONT) {
+            None
+        } else {
+            Some(FontFallbacks::from_fonts(vec![
+                "PingFang SC".into(),
+                "Apple Color Emoji".into(),
+            ]))
+        },
         weight: if m.bold { bold_weight() } else { spec.weight },
-        style: if m.italic || spec.italic { FontStyle::Italic } else { FontStyle::Normal },
+        style: if m.italic || spec.italic {
+            FontStyle::Italic
+        } else {
+            FontStyle::Normal
+        },
     }
 }
 
@@ -749,7 +1029,9 @@ const WIKI_PAD: f32 = 5.;
 
 /// A `[[wiki]]` link: drawn as a chip in the ink colour (design/mockup.html `.wl`), not as a link.
 fn is_wiki(m: &Marks) -> bool {
-    m.link.as_deref().is_some_and(|l| l.starts_with("delu-wiki:"))
+    m.link
+        .as_deref()
+        .is_some_and(|l| l.starts_with("delu-wiki:"))
 }
 
 fn span_color(spec: &TextSpec, m: &Marks) -> Hsla {
@@ -761,26 +1043,50 @@ fn span_color(spec: &TextSpec, m: &Marks) -> Hsla {
     }
     let st = theme::style();
     // `code`, then `strong`, then `em` (a bold italic run takes the bold colour).
-    let own = if spec.mono { None } else if m.code { st.color("code.color") } else if m.bold { st.color("strong.color") } else if m.italic { st.color("em.color") } else { None };
+    let own = if spec.mono {
+        None
+    } else if m.code {
+        st.color("code.color")
+    } else if m.bold {
+        st.color("strong.color")
+    } else if m.italic {
+        st.color("em.color")
+    } else {
+        None
+    };
     let c = match m.text_color.as_ref().and_then(|c| theme::text_color(&c.0)) {
         Some(c) if spec.dim_marks => c.opacity(0.7),
         Some(c) => c,
         None => own.unwrap_or(spec.color),
     };
     // Strikethrough: colour blended 35% toward the background.
-    if m.strike && !crate::settings::feishu() { c.opacity(c.a * 0.65) } else { c }
+    if m.strike && !crate::settings::feishu() {
+        c.opacity(c.a * 0.65)
+    } else {
+        c
+    }
 }
 
 /// A run's highlight, dimmed in a quote like its ink.
 fn mark_bg(spec: &TextSpec, m: &Marks) -> Option<Hsla> {
-    m.bg_color.as_ref().and_then(|c| theme::bg_color(&c.0)).map(|c| if spec.dim_marks { c.opacity(0.7) } else { c })
+    m.bg_color
+        .as_ref()
+        .and_then(|c| theme::bg_color(&c.0))
+        .map(|c| if spec.dim_marks { c.opacity(0.7) } else { c })
 }
 
 /// A run's ink and highlight as the page draws them. The folder page's cards colour their text
 /// with it too (`folder_page::thumb_runs`), so a note reads in the same colours in its card as open.
 pub fn run_colors(spec: &TextSpec, m: &Marks) -> (Hsla, Option<Hsla>) {
     let (ink, bg) = (span_color(spec, m), mark_bg(spec, m));
-    (if bg.is_some() { crate::theme::on_mark(ink) } else { ink }, bg)
+    (
+        if bg.is_some() {
+            crate::theme::on_mark(ink)
+        } else {
+            ink
+        },
+        bg,
+    )
 }
 
 use crate::editor_ui::{cjk_punct_font, is_cjk_punct};
@@ -827,13 +1133,24 @@ fn is_quote(ch: char) -> bool {
 /// stay Latin. A quote with no pair (an apostrophe) goes by its own neighbours.
 fn cjk_quotes(text: &str) -> Vec<usize> {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
-    let chinese = |j: Option<usize>| j.and_then(|j| chars.get(j)).is_some_and(|&(_, ch)| is_cjk(ch) || is_cjk_punct(ch));
-    let mut on: Vec<bool> = (0..chars.len()).map(|i| is_quote(chars[i].1) && (chinese(i.checked_sub(1)) || chinese(Some(i + 1)))).collect();
+    let chinese = |j: Option<usize>| {
+        j.and_then(|j| chars.get(j))
+            .is_some_and(|&(_, ch)| is_cjk(ch) || is_cjk_punct(ch))
+    };
+    let mut on: Vec<bool> = (0..chars.len())
+        .map(|i| is_quote(chars[i].1) && (chinese(i.checked_sub(1)) || chinese(Some(i + 1))))
+        .collect();
     let (mut double, mut single) = (vec![], vec![]);
     for (i, &(_, ch)) in chars.iter().enumerate() {
         let open = match ch {
-            '\u{201C}' => { double.push(i); continue }
-            '\u{2018}' => { single.push(i); continue }
+            '\u{201C}' => {
+                double.push(i);
+                continue;
+            }
+            '\u{2018}' => {
+                single.push(i);
+                continue;
+            }
             '\u{201D}' => double.pop(),
             '\u{2019}' => single.pop(),
             _ => continue,
@@ -843,7 +1160,12 @@ fn cjk_quotes(text: &str) -> Vec<usize> {
             (on[o], on[i]) = (both, both);
         }
     }
-    chars.iter().zip(on).filter(|(_, on)| *on).map(|(&(at, _), _)| at).collect()
+    chars
+        .iter()
+        .zip(on)
+        .filter(|(_, on)| *on)
+        .map(|(&(at, _), _)| at)
+        .collect()
 }
 
 pub fn build_runs(
@@ -853,7 +1175,11 @@ pub fn build_runs(
     highlight: Option<&Vec<crate::highlight::Span>>,
 ) -> Vec<TextRun> {
     let mut runs = vec![];
-    let chinese_quotes = if text.text.chars().any(is_quote) { cjk_quotes(&text.text) } else { vec![] };
+    let chinese_quotes = if text.text.chars().any(is_quote) {
+        cjk_quotes(&text.text)
+    } else {
+        vec![]
+    };
     for (range, m) in text.spans() {
         // Split by the marked (IME) range and syntax highlight boundaries.
         let mut cuts = vec![range.start, range.end];
@@ -891,14 +1217,30 @@ pub fn build_runs(
                 color = *hc;
                 hl_italic = *it;
             }
-            let in_marked = marked.is_some_and(|mr| mr.start <= a && b <= mr.end && mr.start < mr.end);
+            let in_marked =
+                marked.is_some_and(|mr| mr.start <= a && b <= mr.end && mr.start < mr.end);
             // `a { text-decoration: underline }`: links stay underlined, not
             // only while being edited.
-            let link_line = m.link.is_some() && !is_wiki(m) && !m.underline && !in_marked && theme::style().flag("a.underline");
+            let link_line = m.link.is_some()
+                && !is_wiki(m)
+                && !m.underline
+                && !in_marked
+                && theme::style().flag("a.underline");
             let underline = if link_line {
-                Some(UnderlineStyle { thickness: px(1.), color: Some(theme::style().color("a.underline-color").unwrap_or(color)), wavy: false })
-            } else if in_marked || m.underline || (spec.link_underline && m.link.is_some() && !is_wiki(m)) {
-                Some(UnderlineStyle { thickness: px(1.), color: Some(color), wavy: false })
+                Some(UnderlineStyle {
+                    thickness: px(1.),
+                    color: Some(theme::style().color("a.underline-color").unwrap_or(color)),
+                    wavy: false,
+                })
+            } else if in_marked
+                || m.underline
+                || (spec.link_underline && m.link.is_some() && !is_wiki(m))
+            {
+                Some(UnderlineStyle {
+                    thickness: px(1.),
+                    color: Some(color),
+                    wavy: false,
+                })
             } else {
                 None
             };
@@ -910,13 +1252,20 @@ pub fn build_runs(
                     // Cut one by one, so `a` is the quote.
                     // In Chinese text the Chinese face's; without one (not
                     // installed here), as in Latin text.
-                    match (chinese_quotes.binary_search(&a).is_ok(), own.cjk_punct, cjk_punct_font()) {
+                    match (
+                        chinese_quotes.binary_search(&a).is_ok(),
+                        own.cjk_punct,
+                        cjk_punct_font(),
+                    ) {
                         (true, true, _) => {}
                         (true, false, Some(f)) => font.family = f.into(),
                         _ if !own.quotes => font.family = QUOTE_FONT.into(),
                         _ => {}
                     }
-                } else if !own.cjk_punct && text.text[a..b].chars().all(is_cjk_punct) && let Some(f) = cjk_punct_font() {
+                } else if !own.cjk_punct
+                    && text.text[a..b].chars().all(is_cjk_punct)
+                    && let Some(f) = cjk_punct_font()
+                {
                     font.family = f.into();
                 }
             }
@@ -924,15 +1273,26 @@ pub fn build_runs(
                 font.style = FontStyle::Italic;
             }
             if m.code && !spec.mono {
-                font.weight = if m.bold { bold_weight() } else { FontWeight::NORMAL };
+                font.weight = if m.bold {
+                    bold_weight()
+                } else {
+                    FontWeight::NORMAL
+                };
             }
             let background_color = mark_bg(spec, m);
-            let fonts = match &spec.font_runs { Some(f) => f(&text.text[a..b]), None => vec![(b - a, font)] };
+            let fonts = match &spec.font_runs {
+                Some(f) => f(&text.text[a..b]),
+                None => vec![(b - a, font)],
+            };
             for (len, font) in fonts {
                 runs.push(TextRun {
                     len,
                     font,
-                    color: if background_color.is_some() { crate::theme::on_mark(color) } else { color },
+                    color: if background_color.is_some() {
+                        crate::theme::on_mark(color)
+                    } else {
+                        color
+                    },
                     background_color,
                     underline,
                     // Painted by `RichTextElement::paint`, see `paint_strikes`.
@@ -972,14 +1332,29 @@ impl Element for RichTextElement {
         // `CJK_PUNCT_FONT`), inline code or a fallback face (Windows, Linux) moved the whole line by
         // 0.3–0.5pt, up or down by the family, as it was typed and deleted.
         let fixed = self.spec.metrics.is_some();
-        let metrics = self.spec.metrics.map(|(a, d)| (px(a), px(d))).unwrap_or_else(|| {
-            let ts = window.text_system();
-            let id = ts.resolve_font(&font_for(&self.spec, &Marks::default()));
-            // Font metrics' descent is signed (below the baseline); shaped line layouts' is a distance.
-            (ts.ascent(id, font_size), px(f32::from(ts.descent(id, font_size)).abs()))
-        });
+        let metrics = self
+            .spec
+            .metrics
+            .map(|(a, d)| (px(a), px(d)))
+            .unwrap_or_else(|| {
+                let ts = window.text_system();
+                let id = ts.resolve_font(&font_for(&self.spec, &Marks::default()));
+                // Font metrics' descent is signed (below the baseline); shaped line layouts' is a distance.
+                (
+                    ts.ascent(id, font_size),
+                    px(f32::from(ts.descent(id, font_size)).abs()),
+                )
+            });
         // `[[wiki]]` chips carry the mockup's 5 px inline padding: the text after one moves over by it
-        let wiki: Vec<Range<usize>> = if self.spec.mono { vec![] } else { self.text.spans().filter(|(_, m)| is_wiki(m)).map(|(r, _)| r).collect() };
+        let wiki: Vec<Range<usize>> = if self.spec.mono {
+            vec![]
+        } else {
+            self.text
+                .spans()
+                .filter(|(_, m)| is_wiki(m))
+                .map(|(r, _)| r)
+                .collect()
+        };
         let mut eq_src: Vec<(usize, ObjSrc)> = vec![];
         let (text, runs) = if self.text.is_empty() {
             match &self.placeholder {
@@ -997,7 +1372,9 @@ impl Element for RichTextElement {
             let mut runs = build_runs(&self.text, &self.spec, self.marked.as_ref(), hl.as_ref());
             let mut text = self.text.text.clone();
             for (r, m) in self.text.spans() {
-                let Some(obj) = m.inline.as_ref() else { continue };
+                let Some(obj) = m.inline.as_ref() else {
+                    continue;
+                };
                 if let Some(src) = obj.equation() {
                     for (i, _) in self.text.text[r.clone()].char_indices() {
                         eq_src.push((r.start + i, ObjSrc::Eq(src.to_string())));
@@ -1022,7 +1399,9 @@ impl Element for RichTextElement {
                     for (i, _) in self.text.text[r.clone()].char_indices() {
                         let ix = r.start + i;
                         match &self.button_edit {
-                            Some((e, pb)) if *e == ix => eq_src.push((ix, ObjSrc::Btn(pb.clone(), true))),
+                            Some((e, pb)) if *e == ix => {
+                                eq_src.push((ix, ObjSrc::Btn(pb.clone(), true)))
+                            }
                             _ => eq_src.push((ix, ObjSrc::Btn(b.clone(), false))),
                         }
                     }
@@ -1036,7 +1415,10 @@ impl Element for RichTextElement {
                 }
                 let mut off = 0;
                 for run in &mut runs {
-                    if eq_src.iter().any(|(ix, _)| *ix >= off && *ix < off + run.len) {
+                    if eq_src
+                        .iter()
+                        .any(|(ix, _)| *ix >= off && *ix < off + run.len)
+                    {
                         run.color = transparent_black();
                         run.background_color = None;
                         run.underline = None;
@@ -1055,98 +1437,158 @@ impl Element for RichTextElement {
         let breaks = self.spec.breaks.clone();
         let mut style = Style::default();
         let fit = self.fit_content && !wrap;
-        if fit { style.min_size.width = relative(1.).into(); style.flex_shrink = 0.; } else { style.size.width = relative(1.).into() }
+        if fit {
+            style.min_size.width = relative(1.).into();
+            style.flex_shrink = 0.;
+        } else {
+            style.size.width = relative(1.).into()
+        }
         let st = state.clone();
-        let layout_id = window.request_measured_layout(style, move |known, available, window, _cx| {
-            let wrap_width = if wrap {
-                known.width.or(match available.width {
-                    AvailableSpace::Definite(x) => Some(x),
-                    _ => None,
-                })
-            } else {
-                None
-            };
-            if let Some(p) = st.borrow().as_ref()
-                && p.wrap_width == wrap_width
-            {
-                return size(known.width.unwrap_or(if fit { p.width } else { px(0.) }), p.height);
-            }
-            let custom = spacing != px(0.) || !eq_src.is_empty() || breaks.is_some() || !wiki.is_empty();
-            let mut lines = window
-                .text_system()
-                .shape_text(text.clone(), font_size, &runs, if custom { None } else { wrap_width }, None)
-                .unwrap_or_default();
-            let row_w = wrap_width.or(known.width).map_or(f32::INFINITY, f32::from);
-            let mut eqno = eq_counter;
-            let eqs: Vec<Rc<EqGeom>> = eq_src
-                .iter()
-                .map(|(ix, src)| match src {
-                    ObjSrc::Eq(src) => {
-                        let g = Rc::new(eq_geom(*ix, src, fs, spec.caption_math, row_w, color, eqno, window));
-                        eqno += math::numbers_in(src);
-                        g
-                    }
-                    ObjSrc::Btn(b, editing) => Rc::new(button_geom(*ix, b, *editing, &spec, row_w, window)),
-                    ObjSrc::File(f) => Rc::new(file_geom(*ix, f, &spec, row_w, window)),
-                    ObjSrc::Rem(r) => Rc::new(reminder_geom(*ix, r, &spec, window)),
-                    ObjSrc::Doc(l) => Rc::new(doc_geom(*ix, l, &spec, row_w, window)),
-                    ObjSrc::Note(id) => Rc::new(note_geom(*ix, id, &spec, window)),
-                })
-                .collect();
-            let mut start = 0;
-            let mut out = vec![];
-            let mut rows = vec![];
-            let mut h = px(0.);
-            let mut w = px(0.);
-            for mut l in lines.drain(..) {
-                let len = l.len();
-                let line_eqs: Vec<&EqGeom> = eqs.iter().map(|e| &**e).filter(|e| e.ix >= start && e.ix < start + len).collect();
-                if let Some(b) = &breaks {
-                    let rows = b(&l.text);
-                    break_line(&mut l, &rows);
-                } else if custom {
-                    let pads: Vec<Range<usize>> = wiki.iter().filter(|r| r.start >= start && r.end <= start + len).map(|r| r.start - start..r.end - start).collect();
-                    adjust_line(&mut l, spacing, &line_eqs, &pads, start, wrap_width);
+        let layout_id =
+            window.request_measured_layout(style, move |known, available, window, _cx| {
+                let wrap_width = if wrap {
+                    known.width.or(match available.width {
+                        AvailableSpace::Definite(x) => Some(x),
+                        _ => None,
+                    })
+                } else {
+                    None
+                };
+                if let Some(p) = st.borrow().as_ref()
+                    && p.wrap_width == wrap_width
+                {
+                    return size(
+                        known.width.unwrap_or(if fit { p.width } else { px(0.) }),
+                        p.height,
+                    );
                 }
-                let (ascent, descent) = metrics;
-                // A line in the text's font alone keeps its own (the same, to rounding).
-                let src = &l.unwrapped_layout;
-                if fixed || (src.ascent - ascent).abs() > px(0.01) || (src.descent - descent).abs() > px(0.01) {
-                    let layout = LineLayout { font_size: src.font_size, width: src.width, ascent, descent, runs: src.runs.clone(), len: src.len };
-                    let wrapped = WrappedLineLayout { unwrapped_layout: std::sync::Arc::new(layout), wrap_boundaries: l.wrap_boundaries().into(), wrap_width: l.wrap_width };
-                    let target: &mut std::sync::Arc<WrappedLineLayout> = &mut l;
-                    *target = std::sync::Arc::new(wrapped);
-                }
-                // Row heights: the line box grows to contain equation boxes.
-                let layout = &l.unwrapped_layout;
-                let base = (line_height - layout.ascent - layout.descent) / 2. + layout.ascent;
-                let mut cuts: Vec<usize> = row_starts(&l).into_iter().map(|r| r.0).collect();
-                cuts.push(len + 1);
-                for c in cuts.windows(2) {
-                    let (mut top, mut bottom) = (px(0.), line_height);
-                    for e in line_eqs.iter().filter(|e| e.ix - start >= c[0] && e.ix - start < c[1]) {
-                        if let Some([t, b]) = e.ext {
-                            top = top.min(px(t));
-                            bottom = bottom.max(px(b));
-                            continue;
+                let custom =
+                    spacing != px(0.) || !eq_src.is_empty() || breaks.is_some() || !wiki.is_empty();
+                let mut lines = window
+                    .text_system()
+                    .shape_text(
+                        text.clone(),
+                        font_size,
+                        &runs,
+                        if custom { None } else { wrap_width },
+                        None,
+                    )
+                    .unwrap_or_default();
+                let row_w = wrap_width.or(known.width).map_or(f32::INFINITY, f32::from);
+                let mut eqno = eq_counter;
+                let eqs: Vec<Rc<EqGeom>> = eq_src
+                    .iter()
+                    .map(|(ix, src)| match src {
+                        ObjSrc::Eq(src) => {
+                            let g = Rc::new(eq_geom(
+                                *ix,
+                                src,
+                                fs,
+                                spec.caption_math,
+                                row_w,
+                                color,
+                                eqno,
+                                window,
+                            ));
+                            eqno += math::numbers_in(src);
+                            g
                         }
-                        let mid = base - px(EQ_MIDDLE * fs);
-                        top = top.min(mid - px(e.box_h / 2.));
-                        bottom = bottom.max(mid + px(e.box_h / 2.));
+                        ObjSrc::Btn(b, editing) => {
+                            Rc::new(button_geom(*ix, b, *editing, &spec, row_w, window))
+                        }
+                        ObjSrc::File(f) => Rc::new(file_geom(*ix, f, &spec, row_w, window)),
+                        ObjSrc::Rem(r) => Rc::new(reminder_geom(*ix, r, &spec, window)),
+                        ObjSrc::Doc(l) => Rc::new(doc_geom(*ix, l, &spec, row_w, window)),
+                        ObjSrc::Note(id) => Rc::new(note_geom(*ix, id, &spec, window)),
+                    })
+                    .collect();
+                let mut start = 0;
+                let mut out = vec![];
+                let mut rows = vec![];
+                let mut h = px(0.);
+                let mut w = px(0.);
+                for mut l in lines.drain(..) {
+                    let len = l.len();
+                    let line_eqs: Vec<&EqGeom> = eqs
+                        .iter()
+                        .map(|e| &**e)
+                        .filter(|e| e.ix >= start && e.ix < start + len)
+                        .collect();
+                    if let Some(b) = &breaks {
+                        let rows = b(&l.text);
+                        break_line(&mut l, &rows);
+                    } else if custom {
+                        let pads: Vec<Range<usize>> = wiki
+                            .iter()
+                            .filter(|r| r.start >= start && r.end <= start + len)
+                            .map(|r| r.start - start..r.end - start)
+                            .collect();
+                        adjust_line(&mut l, spacing, &line_eqs, &pads, start, wrap_width);
                     }
-                    rows.push((bottom - top, -top));
-                    h += bottom - top;
+                    let (ascent, descent) = metrics;
+                    // A line in the text's font alone keeps its own (the same, to rounding).
+                    let src = &l.unwrapped_layout;
+                    if fixed
+                        || (src.ascent - ascent).abs() > px(0.01)
+                        || (src.descent - descent).abs() > px(0.01)
+                    {
+                        let layout = LineLayout {
+                            font_size: src.font_size,
+                            width: src.width,
+                            ascent,
+                            descent,
+                            runs: src.runs.clone(),
+                            len: src.len,
+                        };
+                        let wrapped = WrappedLineLayout {
+                            unwrapped_layout: std::sync::Arc::new(layout),
+                            wrap_boundaries: l.wrap_boundaries().into(),
+                            wrap_width: l.wrap_width,
+                        };
+                        let target: &mut std::sync::Arc<WrappedLineLayout> = &mut l;
+                        *target = std::sync::Arc::new(wrapped);
+                    }
+                    // Row heights: the line box grows to contain equation boxes.
+                    let layout = &l.unwrapped_layout;
+                    let base = (line_height - layout.ascent - layout.descent) / 2. + layout.ascent;
+                    let mut cuts: Vec<usize> = row_starts(&l).into_iter().map(|r| r.0).collect();
+                    cuts.push(len + 1);
+                    for c in cuts.windows(2) {
+                        let (mut top, mut bottom) = (px(0.), line_height);
+                        for e in line_eqs
+                            .iter()
+                            .filter(|e| e.ix - start >= c[0] && e.ix - start < c[1])
+                        {
+                            if let Some([t, b]) = e.ext {
+                                top = top.min(px(t));
+                                bottom = bottom.max(px(b));
+                                continue;
+                            }
+                            let mid = base - px(EQ_MIDDLE * fs);
+                            top = top.min(mid - px(e.box_h / 2.));
+                            bottom = bottom.max(mid + px(e.box_h / 2.));
+                        }
+                        rows.push((bottom - top, -top));
+                        h += bottom - top;
+                    }
+                    w = w.max(l.width());
+                    out.push((start, l));
+                    start += len + 1;
                 }
-                w = w.max(l.width());
-                out.push((start, l));
-                start += len + 1;
-            }
-            if out.is_empty() {
-                h = line_height;
-            }
-            *st.borrow_mut() = Some(Prepared { lines: out, wrap_width, line_height, rows, height: h, width: w, eqs });
-            size(known.width.unwrap_or(w), h)
-        });
+                if out.is_empty() {
+                    h = line_height;
+                }
+                *st.borrow_mut() = Some(Prepared {
+                    lines: out,
+                    wrap_width,
+                    line_height,
+                    rows,
+                    height: h,
+                    width: w,
+                    eqs,
+                });
+                size(known.width.unwrap_or(w), h)
+            });
         (layout_id, state)
     }
 
@@ -1160,16 +1602,30 @@ impl Element for RichTextElement {
         _cx: &mut App,
     ) -> Self::PrepaintState {
         let bounds = self.spec.shifted(bounds);
-        let Some(p) = state.borrow_mut().take() else { return Prepaint { placed: vec![], sx: px(0.) } };
+        let Some(p) = state.borrow_mut().take() else {
+            return Prepaint {
+                placed: vec![],
+                sx: px(0.),
+            };
+        };
         // Single-line fields scroll horizontally; wrapped ones never do.
         let sx = match &self.scroll {
             Some(cell) if !self.spec.wrap && p.lines.len() == 1 => {
                 let (start, line) = &p.lines[0];
                 let i = self.caret.unwrap_or(0).saturating_sub(*start);
                 let l = &line.unwrapped_layout;
-                let rtl = if bidi::has_rtl(&line.text) { bidi::x_for_index(l, &line.text, px(0.)..l.width, i) } else { None };
+                let rtl = if bidi::has_rtl(&line.text) {
+                    bidi::x_for_index(l, &line.text, px(0.)..l.width, i)
+                } else {
+                    None
+                };
                 let caret_x = rtl.unwrap_or_else(|| l.x_for_index(i));
-                let s = hscroll(line.unwrapped_layout.width, caret_x, bounds.size.width, cell.get());
+                let s = hscroll(
+                    line.unwrapped_layout.width,
+                    caret_x,
+                    bounds.size.width,
+                    cell.get(),
+                );
                 cell.set(s);
                 s
             }
@@ -1193,7 +1649,11 @@ impl Element for RichTextElement {
             bounds_ix.push((line.len(), layout.width));
             // A line that reads right to left keeps the default (left)
             // alignment against the right edge, as the platform text views do.
-            let align = if self.align == Align::Left && bidi::rtl_line(&line.text) { Align::Right } else { self.align };
+            let align = if self.align == Align::Left && bidi::rtl_line(&line.text) {
+                Align::Right
+            } else {
+                self.align
+            };
             for w in bounds_ix.windows(2) {
                 let (a, xa) = w[0];
                 let (b, xb) = w[1];
@@ -1203,31 +1663,69 @@ impl Element for RichTextElement {
                     Align::Center => ((bounds.size.width - width) / 2.).max(px(0.)),
                     Align::Right => (bounds.size.width - width).max(px(0.)),
                 };
-                let (ra, rb) = if showing_placeholder { (0, 0) } else { (start + a, start + b) };
+                let (ra, rb) = if showing_placeholder {
+                    (0, 0)
+                } else {
+                    (start + a, start + b)
+                };
                 let (h, base_dy) = heights.next().copied().unwrap_or((lh, px(0.)));
-                rows.push(Row { range: ra..rb, hard: hi, y, h, base_dy, x0: xa, x1: xb, align_dx });
+                rows.push(Row {
+                    range: ra..rb,
+                    hard: hi,
+                    y,
+                    h,
+                    base_dy,
+                    x0: xa,
+                    x1: xb,
+                    align_dx,
+                });
                 y += h;
             }
         }
-        let mut layout = TextLayout { bounds: Bounds::new(text_origin, bounds.size), lines: p.lines, rows, line_height: lh, mono: self.spec.mono, eqs: vec![], buttons: vec![] };
+        let mut layout = TextLayout {
+            bounds: Bounds::new(text_origin, bounds.size),
+            lines: p.lines,
+            rows,
+            line_height: lh,
+            mono: self.spec.mono,
+            eqs: vec![],
+            buttons: vec![],
+        };
         let mut placed = vec![];
         for e in p.eqs {
             let ri = layout.row_for(e.ix);
-            let Some(r) = layout.rows.get(ri) else { continue };
+            let Some(r) = layout.rows.get(ri) else {
+                continue;
+            };
             let l = &layout.lines[r.hard].1.unwrapped_layout;
             let x = layout.x_in_row(r, e.ix) - r.x0 + r.align_dx;
             let base = (lh - l.ascent - l.descent) / 2. + l.ascent;
             let line_top = bounds.top() + r.y + r.base_dy;
-            let origin = point(text_origin.x + x, if e.ext.is_some() { line_top } else { line_top + base - px(EQ_MIDDLE * self.spec.size) });
+            let origin = point(
+                text_origin.x + x,
+                if e.ext.is_some() {
+                    line_top
+                } else {
+                    line_top + base - px(EQ_MIDDLE * self.spec.size)
+                },
+            );
             let [vx, vy, vw, vh] = e.view;
-            let view = Bounds::new(point(origin.x + px(vx), origin.y + px(vy)), size(px(vw), px(vh)));
+            let view = Bounds::new(
+                point(origin.x + px(vx), origin.y + px(vy)),
+                size(px(vw), px(vh)),
+            );
             if e.ext.is_some() {
                 layout.buttons.push((e.ix, view));
             } else {
                 layout.eqs.push((e.ix, view));
             }
             let hitbox = window.insert_hitbox(view, HitboxBehavior::Normal);
-            placed.push(PlacedEq { origin, view, hitbox, geom: e });
+            placed.push(PlacedEq {
+                origin,
+                view,
+                hitbox,
+                geom: e,
+            });
         }
         self.cache.borrow_mut().insert(self.id, layout);
         Prepaint { placed, sx }
@@ -1245,7 +1743,9 @@ impl Element for RichTextElement {
     ) {
         let bounds = self.spec.shifted(bounds);
         let cache = self.cache.borrow();
-        let Some(layout) = cache.get(&self.id) else { return };
+        let Some(layout) = cache.get(&self.id) else {
+            return;
+        };
         let lh = layout.line_height;
         // Per hard line: one that reads right to left sits against the right
         // edge (see `prepaint`).
@@ -1263,8 +1763,17 @@ impl Element for RichTextElement {
                 }
                 for r in layout.rects_for(range) {
                     let inset = ((r.size.height - px(self.spec.size * 1.25)) / 2.).max(px(0.));
-                    let r = Bounds::from_corners(point(r.left() - px(WIKI_PAD), r.top() + inset), point(r.right() + px(WIKI_PAD), r.bottom() - inset));
-                    window.paint_quad(fill(r, crate::delu_theme::color(crate::delu_theme::Token::Paper3)).corner_radii(px(4.)));
+                    let r = Bounds::from_corners(
+                        point(r.left() - px(WIKI_PAD), r.top() + inset),
+                        point(r.right() + px(WIKI_PAD), r.bottom() - inset),
+                    );
+                    window.paint_quad(
+                        fill(
+                            r,
+                            crate::delu_theme::color(crate::delu_theme::Token::Paper3),
+                        )
+                        .corner_radii(px(4.)),
+                    );
                 }
             }
         }
@@ -1276,31 +1785,98 @@ impl Element for RichTextElement {
                     continue;
                 }
                 for r in layout.rects_for(range) {
-                    let inset = if crate::settings::feishu() { px(3.) } else { ((r.size.height - px(self.spec.size * 1.32)) / 2.).max(px(0.)) };
-                    let (pad, radius) = (theme::style().num("code.pad"), theme::style().num("code.radius"));
-                    let r = Bounds::from_corners(point(r.left() - px(pad), r.top() + inset), point(r.right() + px(pad), r.bottom() - inset));
-                    window.paint_quad(
-                        quad(r, px(radius), if crate::settings::feishu() { theme::style().color("code.bg").unwrap_or_else(Theme::bg_overlay) } else { Theme::code_chip() }, px(1.), if crate::settings::feishu() { theme::style().color("code.border").unwrap_or_else(Theme::line_border) } else { Theme::code_chip_border() }, BorderStyle::Solid),
+                    let inset = if crate::settings::feishu() {
+                        px(3.)
+                    } else {
+                        ((r.size.height - px(self.spec.size * 1.32)) / 2.).max(px(0.))
+                    };
+                    let (pad, radius) = (
+                        theme::style().num("code.pad"),
+                        theme::style().num("code.radius"),
                     );
+                    let r = Bounds::from_corners(
+                        point(r.left() - px(pad), r.top() + inset),
+                        point(r.right() + px(pad), r.bottom() - inset),
+                    );
+                    window.paint_quad(quad(
+                        r,
+                        px(radius),
+                        if crate::settings::feishu() {
+                            theme::style()
+                                .color("code.bg")
+                                .unwrap_or_else(Theme::bg_overlay)
+                        } else {
+                            Theme::code_chip()
+                        },
+                        px(1.),
+                        if crate::settings::feishu() {
+                            theme::style()
+                                .color("code.border")
+                                .unwrap_or_else(Theme::line_border)
+                        } else {
+                            Theme::code_chip_border()
+                        },
+                        BorderStyle::Solid,
+                    ));
                 }
             }
         }
         // Text backgrounds sit below selection; glyphs are painted above both.
-        let dx = if self.text.is_empty() { px(self.placeholder_dx) } else { px(0.) };
+        let dx = if self.text.is_empty() {
+            px(self.placeholder_dx)
+        } else {
+            px(0.)
+        };
         let sx = prepaint.sx;
         let o = point(bounds.left() + dx - sx, bounds.top());
         for (hi, (_, line)) in layout.lines.iter().enumerate() {
-            let tops: Vec<Pixels> = layout.rows.iter().filter(|r| r.hard == hi).map(|r| r.y + r.base_dy).collect();
-            let _ = line.paint_background_rows(o, lh, &tops, gpui_align(line), Some(bounds), window, cx);
+            let tops: Vec<Pixels> = layout
+                .rows
+                .iter()
+                .filter(|r| r.hard == hi)
+                .map(|r| r.y + r.base_dy)
+                .collect();
+            let _ = line.paint_background_rows(
+                o,
+                lh,
+                &tops,
+                gpui_align(line),
+                Some(bounds),
+                window,
+                cx,
+            );
         }
         // The author's highlights: pear fill behind the glyphs, below the selection.
         if !self.text.is_empty() && !self.marks.is_empty() {
-            crate::delu_reader::marks::paint_highlights(&self.marks, &self.text.text, &|r| layout.rects_for(r), lh, self.spec.size, window);
+            crate::delu_reader::marks::paint_highlights(
+                &self.marks,
+                &self.text.text,
+                &|r| layout.rects_for(r),
+                lh,
+                self.spec.size,
+                window,
+            );
         }
         if let Some(sel) = &self.selection {
             let rects = if self.line_select {
-                if self.text.is_empty() { vec![Bounds::new(bounds.origin, size(bounds.size.width, lh))] }
-                else { layout.rows.iter().filter(|r| r.range.start <= sel.end && (r.range.end > sel.start || r.range.start >= sel.start)).map(|r| Bounds::new(point(bounds.left(), bounds.top() + r.y), size(bounds.size.width, r.h))).collect() }
+                if self.text.is_empty() {
+                    vec![Bounds::new(bounds.origin, size(bounds.size.width, lh))]
+                } else {
+                    layout
+                        .rows
+                        .iter()
+                        .filter(|r| {
+                            r.range.start <= sel.end
+                                && (r.range.end > sel.start || r.range.start >= sel.start)
+                        })
+                        .map(|r| {
+                            Bounds::new(
+                                point(bounds.left(), bounds.top() + r.y),
+                                size(bounds.size.width, r.h),
+                            )
+                        })
+                        .collect()
+                }
             } else if self.text.is_empty() {
                 vec![Bounds::new(bounds.origin, size(px(5.), lh))]
             } else {
@@ -1308,7 +1884,12 @@ impl Element for RichTextElement {
                 // (`.equation-leaf ::selection` is transparent).
                 let mut parts = vec![];
                 let mut a = sel.start;
-                let mut objs: Vec<usize> = layout.eqs.iter().chain(&layout.buttons).map(|(ix, _)| *ix).collect();
+                let mut objs: Vec<usize> = layout
+                    .eqs
+                    .iter()
+                    .chain(&layout.buttons)
+                    .map(|(ix, _)| *ix)
+                    .collect();
                 objs.sort();
                 for ix in objs.iter().filter(|ix| sel.start <= **ix && **ix < sel.end) {
                     if a < *ix {
@@ -1319,35 +1900,65 @@ impl Element for RichTextElement {
                 if a < sel.end || parts.is_empty() && a == sel.start {
                     parts.push(a..sel.end);
                 }
-                parts.into_iter().flat_map(|r| layout.rects_for(r)).collect()
+                parts
+                    .into_iter()
+                    .flat_map(|r| layout.rects_for(r))
+                    .collect()
             };
             for r in rects {
                 window.paint_quad(fill(r, Theme::selection()));
             }
         }
         // Vim's block caret, under the glyphs so the character stays readable.
-        if self.show_caret && self.block_caret && let Some(c) = self.caret {
-            let p = if self.text.is_empty() { bounds.origin } else { layout.position_for(c) };
+        if self.show_caret
+            && self.block_caret
+            && let Some(c) = self.caret
+        {
+            let p = if self.text.is_empty() {
+                bounds.origin
+            } else {
+                layout.position_for(c)
+            };
             let next = crate::editor::core::next_grapheme(&self.text.text, c);
-            let w = (c < self.text.len() && !self.text.text[c..].starts_with('\n')).then(|| layout.rects_for(c..next).first().map(|r| r.size.width)).flatten()
-                .filter(|w| *w > px(0.)).unwrap_or(px(self.spec.size * 0.55));
+            let w = (c < self.text.len() && !self.text.text[c..].starts_with('\n'))
+                .then(|| layout.rects_for(c..next).first().map(|r| r.size.width))
+                .flatten()
+                .filter(|w| *w > px(0.))
+                .unwrap_or(px(self.spec.size * 0.55));
             let font_h = px(self.spec.size * 1.18);
             let mut color = Theme::caret();
             color.a = 0.35;
-            window.paint_quad(fill(Bounds::new(point(p.x, p.y + (lh - font_h) / 2.), size(w, font_h)), color).corner_radii(px(1.)));
+            window.paint_quad(
+                fill(
+                    Bounds::new(point(p.x, p.y + (lh - font_h) / 2.), size(w, font_h)),
+                    color,
+                )
+                .corner_radii(px(1.)),
+            );
         }
         for eq in prepaint.placed.iter().filter(|e| e.geom.ext.is_none()) {
             let ix = eq.geom.ix;
-            let selected = self.selection.as_ref().is_some_and(|s| s.start <= ix && ix + 3 <= s.end);
+            let selected = self
+                .selection
+                .as_ref()
+                .is_some_and(|s| s.start <= ix && ix + 3 <= s.end);
             let pressed = EQ_PRESSED.get() == Some((self.id, ix));
             let hovered = eq.hitbox.is_hovered(window);
             let ph = eq.geom.placeholder;
             let bg = if selected {
                 Some(Theme::block_selected())
             } else if pressed {
-                Some(if ph { theme::c(craft::N400) } else { Theme::fill_pressed() })
+                Some(if ph {
+                    theme::c(craft::N400)
+                } else {
+                    Theme::fill_pressed()
+                })
             } else if hovered {
-                Some(if ph { theme::c(craft::N350) } else { Theme::fill_hover_strong() })
+                Some(if ph {
+                    theme::c(craft::N350)
+                } else {
+                    Theme::fill_hover_strong()
+                })
             } else if ph {
                 Some(theme::c(craft::N100))
             } else {
@@ -1358,7 +1969,12 @@ impl Element for RichTextElement {
             }
         }
         for (hi, (_, line)) in layout.lines.iter().enumerate() {
-            let tops: Vec<Pixels> = layout.rows.iter().filter(|r| r.hard == hi).map(|r| r.y + r.base_dy).collect();
+            let tops: Vec<Pixels> = layout
+                .rows
+                .iter()
+                .filter(|r| r.hard == hi)
+                .map(|r| r.y + r.base_dy)
+                .collect();
             let _ = line.paint_rows(o, lh, &tops, gpui_align(line), Some(bounds), window, cx);
         }
         for eq in prepaint.placed.iter() {
@@ -1377,9 +1993,19 @@ impl Element for RichTextElement {
                 EqBody::Note { .. } => self.paint_note(eq, window, cx),
                 EqBody::Text { line, at, icon } => {
                     let top = o.y + px(at[1]) - line.ascent;
-                    let _ = line.paint(point(o.x + px(at[0]), top), line.ascent + line.descent, TextAlign::Left, None, window, cx);
+                    let _ = line.paint(
+                        point(o.x + px(at[0]), top),
+                        line.ascent + line.descent,
+                        TextAlign::Left,
+                        None,
+                        window,
+                        cx,
+                    );
                     if let Some(i) = icon {
-                        let b = Bounds::new(point(o.x + px(i[0]), o.y + px(i[1])), size(px(14.), px(14.)));
+                        let b = Bounds::new(
+                            point(o.x + px(i[0]), o.y + px(i[1])),
+                            size(px(14.), px(14.)),
+                        );
                         let _ = window.paint_svg(
                             b,
                             "editor-icons/equation-error.svg".into(),
@@ -1400,22 +2026,49 @@ impl Element for RichTextElement {
         let box_h = (px(self.spec.size * 1.4)).min(lh);
         for (range, current) in &self.found {
             // Find hits in marker yellow; the current one in orange.
-            let color = if *current { theme::ca(0xff9200, 0.45) } else { theme::ca(0xfff100, 0.35) };
+            let color = if *current {
+                theme::ca(0xff9200, 0.45)
+            } else {
+                theme::ca(0xfff100, 0.35)
+            };
             for r in layout.rects_for(range.clone()) {
                 let top = r.top() + (lh - box_h) / 2.;
-                window.paint_quad(fill(Bounds::new(point(r.left(), top), size(r.size.width, box_h)), color));
+                window.paint_quad(fill(
+                    Bounds::new(point(r.left(), top), size(r.size.width, box_h)),
+                    color,
+                ));
             }
         }
         // Delu's underlines, only where the quote still sits in the text.
         for m in &self.marks {
-            if self.text.text.get(m.range.clone()) != Some(m.quote.as_str()) { continue }
+            if self.text.text.get(m.range.clone()) != Some(m.quote.as_str()) {
+                continue;
+            }
             let rects = layout.rects_for(m.range.clone());
             let active = self.mark_active.as_deref() == Some(m.ann.as_str());
-            let fade = crate::delu_reader::marks::fade(crate::delu_reader::clock::now_ms() as i64, m.at);
-            if fade < 1. { window.request_animation_frame(); }
-            crate::delu_reader::marks::paint_mark(&rects, m.kind, active, fade, lh, self.spec.size, window);
+            let fade =
+                crate::delu_reader::marks::fade(crate::delu_reader::clock::now_ms() as i64, m.at);
+            if fade < 1. {
+                window.request_animation_frame();
+            }
+            crate::delu_reader::marks::paint_mark(
+                &rects,
+                m.kind,
+                active,
+                fade,
+                lh,
+                self.spec.size,
+                window,
+            );
             // highlights are plain text for the pointer: only notes take clicks
-            if m.kind != delu_annot::Kind::Highlight && let Some(sink) = &self.mark_sink { sink.borrow_mut().entry(m.ann.clone()).or_default().extend(rects) }
+            if m.kind != delu_annot::Kind::Highlight
+                && let Some(sink) = &self.mark_sink
+            {
+                sink.borrow_mut()
+                    .entry(m.ann.clone())
+                    .or_default()
+                    .extend(rects)
+            }
         }
         if self.show_caret
             && !self.block_caret
@@ -1436,25 +2089,57 @@ impl Element for RichTextElement {
             // The caret: the accent, 2pt wide, the font's ascent + descent tall.
             let font_h = px(self.spec.size * 1.18);
             let top = p.y + (lh - font_h) / 2.;
-            window.paint_quad(fill(Bounds::new(point(p.x, top), size(px(2.), font_h)), Theme::caret()).corner_radii(px(1.)));
+            window.paint_quad(
+                fill(
+                    Bounds::new(point(p.x, top), size(px(2.), font_h)),
+                    Theme::caret(),
+                )
+                .corner_radii(px(1.)),
+            );
         }
     }
 }
 
 impl RichTextElement {
     fn paint_button(&self, eq: &PlacedEq, window: &mut Window, cx: &mut App) {
-        let EqBody::Button { line, font, color, disabled, editing, bh, wrap_h, pad } = &eq.geom.body else { return };
+        let EqBody::Button {
+            line,
+            font,
+            color,
+            disabled,
+            editing,
+            bh,
+            wrap_h,
+            pad,
+        } = &eq.geom.body
+        else {
+            return;
+        };
         let ix = eq.geom.ix;
         let v = eq.view;
-        if self.selection.as_ref().is_some_and(|s| s.start <= ix && ix + 3 <= s.end) {
+        if self
+            .selection
+            .as_ref()
+            .is_some_and(|s| s.start <= ix && ix + 3 <= s.end)
+        {
             // `.docx-button-component__wrapper--selected`, behind the button.
-            window.paint_quad(fill(Bounds::new(v.origin, size(v.size.width, px(*wrap_h))), Theme::selection()));
+            window.paint_quad(fill(
+                Bounds::new(v.origin, size(v.size.width, px(*wrap_h))),
+                Theme::selection(),
+            ));
         }
         let pal = crate::editor::button::palette(color);
         let pressed = EQ_PRESSED.get() == Some((self.id, ix));
         let hovered = eq.hitbox.is_hovered(window);
         let (bg, tc) = if *disabled {
-            (if color.starts_with("deep") { pal.disabled_bg } else { pal.bg }, Theme::text_disabled())
+            (
+                if color.starts_with("deep") {
+                    pal.disabled_bg
+                } else {
+                    pal.bg
+                },
+                Theme::text_disabled(),
+            )
         } else if pressed {
             (pal.active_bg, pal.active_text)
         } else if hovered {
@@ -1463,7 +2148,11 @@ impl RichTextElement {
             (pal.bg, pal.text)
         };
         let lifted = !*disabled && (pressed || hovered || *editing);
-        let shadows = if lifted { crate::editor::button::shadow_s4() } else { crate::editor::button::shadow_s1() };
+        let shadows = if lifted {
+            crate::editor::button::shadow_s4()
+        } else {
+            crate::editor::button::shadow_s1()
+        };
         // Content stays crisp: buttons in the text round at 5.
         let radius = px(5.);
         window.paint_drop_shadows(v, Corners::all(radius), &shadows);
@@ -1473,93 +2162,285 @@ impl RichTextElement {
         let dim = if self.spec.strike_all { 0.7 } else { 1. };
         if self.spec.strike_all {
             let y = v.top() + (v.size.height - px(1.6)) * 0.55;
-            window.paint_quad(fill(Bounds::new(point(v.left(), y), size(v.size.width, px(1.6))), theme::c(craft::N600)));
+            window.paint_quad(fill(
+                Bounds::new(point(v.left(), y), size(v.size.width, px(1.6))),
+                theme::c(craft::N600),
+            ));
         }
-        let run = TextRun { len: line.text.len(), font: font.clone(), color: tc.opacity(dim), background_color: None, underline: None, strikethrough: None };
-        let line = window.text_system().shape_line(line.text.clone(), line.font_size, &[run], None);
-        let clip = Bounds::new(point(v.left() + px(*pad), v.top()), size((v.size.width - px(pad * 2.)).max(px(0.)), v.size.height));
+        let run = TextRun {
+            len: line.text.len(),
+            font: font.clone(),
+            color: tc.opacity(dim),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = window
+            .text_system()
+            .shape_line(line.text.clone(), line.font_size, &[run], None);
+        let clip = Bounds::new(
+            point(v.left() + px(*pad), v.top()),
+            size((v.size.width - px(pad * 2.)).max(px(0.)), v.size.height),
+        );
         window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-            let _ = line.paint(point(v.left() + px(*pad), v.top()), px(*bh), TextAlign::Left, None, window, cx);
+            let _ = line.paint(
+                point(v.left() + px(*pad), v.top()),
+                px(*bh),
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
         });
     }
 
     fn paint_file(&self, eq: &PlacedEq, window: &mut Window, cx: &mut App) {
-        let EqBody::File { line, font, kind, icon, text_x } = &eq.geom.body else { return };
+        let EqBody::File {
+            line,
+            font,
+            kind,
+            icon,
+            text_x,
+        } = &eq.geom.body
+        else {
+            return;
+        };
         let ix = eq.geom.ix;
         let v = eq.view;
-        if self.selection.as_ref().is_some_and(|s| s.start <= ix && ix + 3 <= s.end) {
+        if self
+            .selection
+            .as_ref()
+            .is_some_and(|s| s.start <= ix && ix + 3 <= s.end)
+        {
             window.paint_quad(fill(v, Theme::selection()));
         }
         let o = eq.origin;
-        let ib = Bounds::new(point(o.x + px(icon[0]), o.y + px(icon[1])), size(px(icon[2]), px(icon[2])));
+        let ib = Bounds::new(
+            point(o.x + px(icon[0]), o.y + px(icon[1])),
+            size(px(icon[2]), px(icon[2])),
+        );
         crate::editor::file::paint_type_icon(*kind, ib, window, cx);
-        let color = if eq.hitbox.is_hovered(window) { Theme::link_hover() } else { Theme::link() };
-        let run = TextRun { len: line.text.len(), font: font.clone(), color, background_color: None, underline: None, strikethrough: None };
-        let line = window.text_system().shape_line(line.text.clone(), line.font_size, &[run], None);
-        let clip = Bounds::new(point(o.x + px(*text_x), v.top()), size((v.size.width - px(text_x + 2.)).max(px(0.)), v.size.height));
+        let color = if eq.hitbox.is_hovered(window) {
+            Theme::link_hover()
+        } else {
+            Theme::link()
+        };
+        let run = TextRun {
+            len: line.text.len(),
+            font: font.clone(),
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = window
+            .text_system()
+            .shape_line(line.text.clone(), line.font_size, &[run], None);
+        let clip = Bounds::new(
+            point(o.x + px(*text_x), v.top()),
+            size((v.size.width - px(text_x + 2.)).max(px(0.)), v.size.height),
+        );
         window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-            let _ = line.paint(point(o.x + px(*text_x), v.top()), v.size.height, TextAlign::Left, None, window, cx);
+            let _ = line.paint(
+                point(o.x + px(*text_x), v.top()),
+                v.size.height,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
         });
     }
 
     fn paint_doc(&self, eq: &PlacedEq, window: &mut Window, cx: &mut App) {
-        let EqBody::Doc { line, font, emoji, deleted, icon, text_x } = &eq.geom.body else { return };
+        let EqBody::Doc {
+            line,
+            font,
+            emoji,
+            deleted,
+            icon,
+            text_x,
+        } = &eq.geom.body
+        else {
+            return;
+        };
         let ix = eq.geom.ix;
         let v = eq.view;
         let hovered = !deleted && eq.hitbox.is_hovered(window);
-        if self.selection.as_ref().is_some_and(|s| s.start <= ix && ix + 3 <= s.end) {
+        if self
+            .selection
+            .as_ref()
+            .is_some_and(|s| s.start <= ix && ix + 3 <= s.end)
+        {
             window.paint_quad(fill(v, Theme::selection()));
         } else if hovered {
-            let a = if EQ_PRESSED.get() == Some((self.id, ix)) { 0.2 } else { 0.1 };
+            let a = if EQ_PRESSED.get() == Some((self.id, ix)) {
+                0.2
+            } else {
+                0.1
+            };
             window.paint_quad(fill(v, Theme::primary_500().opacity(a)).corner_radii(px(4.)));
         }
         let o = eq.origin;
-        let ib = Bounds::new(point(o.x + px(icon[0]), o.y + px(icon[1])), size(px(icon[2]), px(icon[2])));
+        let ib = Bounds::new(
+            point(o.x + px(icon[0]), o.y + px(icon[1])),
+            size(px(icon[2]), px(icon[2])),
+        );
         match emoji {
             Some(e) => {
-                let _ = e.paint(point(ib.origin.x, v.top()), v.size.height, TextAlign::Left, None, window, cx);
+                let _ = e.paint(
+                    point(ib.origin.x, v.top()),
+                    v.size.height,
+                    TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
             }
             None => {
-                let c = if *deleted { Theme::text_disabled() } else { Theme::primary_500() };
-                let _ = window.paint_svg(ib, "editor-icons/doc-blue.svg".into(), None, TransformationMatrix::unit(), c, cx);
-                let _ = window.paint_svg(ib, "editor-icons/doc-blue-lines.svg".into(), None, TransformationMatrix::unit(), Theme::bg_body(), cx);
+                let c = if *deleted {
+                    Theme::text_disabled()
+                } else {
+                    Theme::primary_500()
+                };
+                let _ = window.paint_svg(
+                    ib,
+                    "editor-icons/doc-blue.svg".into(),
+                    None,
+                    TransformationMatrix::unit(),
+                    c,
+                    cx,
+                );
+                let _ = window.paint_svg(
+                    ib,
+                    "editor-icons/doc-blue-lines.svg".into(),
+                    None,
+                    TransformationMatrix::unit(),
+                    Theme::bg_body(),
+                    cx,
+                );
             }
         }
-        let color = if *deleted { Theme::text_disabled() } else if hovered { Theme::link_hover() } else { Theme::link() };
-        let run = TextRun { len: line.text.len(), font: font.clone(), color, background_color: None, underline: None, strikethrough: None };
-        let line = window.text_system().shape_line(line.text.clone(), line.font_size, &[run], None);
-        let clip = Bounds::new(point(o.x + px(*text_x), v.top()), size((v.size.width - px(text_x + 2.)).max(px(0.)), v.size.height));
+        let color = if *deleted {
+            Theme::text_disabled()
+        } else if hovered {
+            Theme::link_hover()
+        } else {
+            Theme::link()
+        };
+        let run = TextRun {
+            len: line.text.len(),
+            font: font.clone(),
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = window
+            .text_system()
+            .shape_line(line.text.clone(), line.font_size, &[run], None);
+        let clip = Bounds::new(
+            point(o.x + px(*text_x), v.top()),
+            size((v.size.width - px(text_x + 2.)).max(px(0.)), v.size.height),
+        );
         window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-            let _ = line.paint(point(o.x + px(*text_x), v.top()), v.size.height, TextAlign::Left, None, window, cx);
+            let _ = line.paint(
+                point(o.x + px(*text_x), v.top()),
+                v.size.height,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
         });
     }
 
     fn paint_note(&self, eq: &PlacedEq, window: &mut Window, cx: &mut App) {
-        let EqBody::Note { line, font, at } = &eq.geom.body else { return };
+        let EqBody::Note { line, font, at } = &eq.geom.body else {
+            return;
+        };
         let ix = eq.geom.ix;
-        if self.selection.as_ref().is_some_and(|s| s.start <= ix && ix + 3 <= s.end) {
+        if self
+            .selection
+            .as_ref()
+            .is_some_and(|s| s.start <= ix && ix + 3 <= s.end)
+        {
             window.paint_quad(fill(eq.view, Theme::selection()));
         }
-        let color = if eq.hitbox.is_hovered(window) { Theme::link_hover() } else { Theme::link() };
-        let run = TextRun { len: line.text.len(), font: font.clone(), color, background_color: None, underline: None, strikethrough: None };
-        let line = window.text_system().shape_line(line.text.clone(), line.font_size, &[run], None);
+        let color = if eq.hitbox.is_hovered(window) {
+            Theme::link_hover()
+        } else {
+            Theme::link()
+        };
+        let run = TextRun {
+            len: line.text.len(),
+            font: font.clone(),
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = window
+            .text_system()
+            .shape_line(line.text.clone(), line.font_size, &[run], None);
         let o = eq.origin;
-        let _ = line.paint(point(o.x + px(at[0]), o.y + px(at[1])), px(at[2]), TextAlign::Left, None, window, cx);
+        let _ = line.paint(
+            point(o.x + px(at[0]), o.y + px(at[1])),
+            px(at[2]),
+            TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
     }
 
     fn paint_reminder(&self, eq: &PlacedEq, window: &mut Window, cx: &mut App) {
-        let EqBody::Reminder { line, icon, icon_color, filled, text_x } = &eq.geom.body else { return };
+        let EqBody::Reminder {
+            line,
+            icon,
+            icon_color,
+            filled,
+            text_x,
+        } = &eq.geom.body
+        else {
+            return;
+        };
         let ix = eq.geom.ix;
         let v = eq.view;
-        if self.selection.as_ref().is_some_and(|s| s.start <= ix && ix + 3 <= s.end) {
+        if self
+            .selection
+            .as_ref()
+            .is_some_and(|s| s.start <= ix && ix + 3 <= s.end)
+        {
             window.paint_quad(fill(v, Theme::selection()));
         }
         let o = eq.origin;
-        let ib = Bounds::new(point(o.x + px(icon[0]), o.y + px(icon[1])), size(px(icon[2]), px(icon[2])));
-        let path = if *filled { "editor-icons/reminder-filled.svg" } else { "editor-icons/reminder.svg" };
-        let _ = window.paint_svg(ib, path.into(), None, TransformationMatrix::unit(), *icon_color, cx);
+        let ib = Bounds::new(
+            point(o.x + px(icon[0]), o.y + px(icon[1])),
+            size(px(icon[2]), px(icon[2])),
+        );
+        let path = if *filled {
+            "editor-icons/reminder-filled.svg"
+        } else {
+            "editor-icons/reminder.svg"
+        };
+        let _ = window.paint_svg(
+            ib,
+            path.into(),
+            None,
+            TransformationMatrix::unit(),
+            *icon_color,
+            cx,
+        );
         let lh = px(self.spec.line_height);
-        let _ = line.paint(point(o.x + px(*text_x), o.y), lh, TextAlign::Left, None, window, cx);
+        let _ = line.paint(
+            point(o.x + px(*text_x), o.y),
+            lh,
+            TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
     }
 
     /// Pointer cursor, hover and `:active` repaints for equation views.
@@ -1568,16 +2449,27 @@ impl RichTextElement {
             return;
         }
         let id = self.id;
-        let hits: Vec<(Hitbox, usize, bool)> =
-            placed.iter().map(|e| (e.hitbox.clone(), e.geom.ix, e.hitbox.is_hovered(window))).collect();
+        let hits: Vec<(Hitbox, usize, bool)> = placed
+            .iter()
+            .map(|e| (e.hitbox.clone(), e.geom.ix, e.hitbox.is_hovered(window)))
+            .collect();
         // Only the links among them (an @文档, a footnote) point; the rest keep the arrow over the text's I-beam (#538).
         for e in placed {
             let link = matches!(e.geom.body, EqBody::Doc { .. } | EqBody::Note { .. });
-            window.set_cursor_style(if link { CursorStyle::PointingHand } else { CursorStyle::Arrow }, &e.hitbox);
+            window.set_cursor_style(
+                if link {
+                    CursorStyle::PointingHand
+                } else {
+                    CursorStyle::Arrow
+                },
+                &e.hitbox,
+            );
         }
         let hs = hits.clone();
         window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, _| {
-            if phase == DispatchPhase::Bubble && hs.iter().any(|(h, _, was)| h.is_hovered(window) != *was) {
+            if phase == DispatchPhase::Bubble
+                && hs.iter().any(|(h, _, was)| h.is_hovered(window) != *was)
+            {
                 window.refresh();
             }
         });
@@ -1605,15 +2497,23 @@ impl RichTextElement {
     /// middle of the glyph box (done to-dos: 1.6px at 56%, per `.todo-line-through`).
     fn paint_strikes(&self, layout: &TextLayout, window: &mut Window) {
         let font_h = self.spec.size * 1.3;
-        let (thickness, at) = if self.spec.strike_all { (1.6, 0.56) } else { (1., 0.5) };
+        let (thickness, at) = if self.spec.strike_all {
+            (1.6, 0.56)
+        } else {
+            (1., 0.5)
+        };
         for (range, m) in self.text.spans() {
             if !(m.strike || self.spec.strike_all) || m.inline.is_some() {
                 continue;
             }
             let color = span_color(&self.spec, m);
             for r in layout.rects_for(range) {
-                let top = r.top() + (r.size.height - px(font_h)) / 2. + px(font_h * at - thickness / 2.);
-                window.paint_quad(fill(Bounds::new(point(r.left(), top), size(r.size.width, px(thickness))), color));
+                let top =
+                    r.top() + (r.size.height - px(font_h)) / 2. + px(font_h * at - thickness / 2.);
+                window.paint_quad(fill(
+                    Bounds::new(point(r.left(), top), size(r.size.width, px(thickness))),
+                    color,
+                ));
             }
         }
     }
@@ -1623,11 +2523,22 @@ impl RichTextElement {
 /// CSS does (the spacing goes after every character), widen each equation's
 /// stand-in glyph to the equation's advance, and redo the wrapping on the
 /// adjusted positions.
-fn adjust_line(line: &mut WrappedLine, ls: Pixels, eqs: &[&EqGeom], pads: &[Range<usize>], start: usize, wrap_width: Option<Pixels>) {
+fn adjust_line(
+    line: &mut WrappedLine,
+    ls: Pixels,
+    eqs: &[&EqGeom],
+    pads: &[Range<usize>],
+    start: usize,
+    wrap_width: Option<Pixels>,
+) {
     let text = line.text.clone();
     let src = line.unwrapped_layout.clone();
     let x_at = |ix: usize| {
-        src.runs.iter().flat_map(|r| r.glyphs.iter()).find(|g| g.index >= ix).map_or(src.width, |g| g.position.x)
+        src.runs
+            .iter()
+            .flat_map(|r| r.glyphs.iter())
+            .find(|g| g.index >= ix)
+            .map_or(src.width, |g| g.position.x)
     };
     // Extra width added after each byte offset.
     let mut shift = vec![px(0.); text.len() + 1];
@@ -1635,11 +2546,15 @@ fn adjust_line(line: &mut WrappedLine, ls: Pixels, eqs: &[&EqGeom], pads: &[Rang
     let mut acc = px(0.);
     for (i, ch) in text.char_indices() {
         // inline padding of a chip: 5 px before its first character and after its last
-        if pads.iter().any(|r| r.start == i) { acc += px(WIKI_PAD); }
+        if pads.iter().any(|r| r.start == i) {
+            acc += px(WIKI_PAD);
+        }
         shift[i] = acc;
         n += 1;
         acc += ls;
-        if pads.iter().any(|r| r.end == i + ch.len_utf8()) { acc += px(WIKI_PAD); }
+        if pads.iter().any(|r| r.end == i + ch.len_utf8()) {
+            acc += px(WIKI_PAD);
+        }
         if let Some(e) = eqs.iter().find(|e| e.ix - start == i) {
             acc += px(e.adv) - (x_at(i + ch.len_utf8()) - x_at(i));
         }
@@ -1671,7 +2586,9 @@ fn adjust_line(line: &mut WrappedLine, ls: Pixels, eqs: &[&EqGeom], pads: &[Rang
         len: src.len,
     };
     let marks: Vec<(usize, bool)> = eqs.iter().map(|e| (e.ix - start, e.display)).collect();
-    let wraps = wrap_width.map(|w| wrap_spaced(&text, &layout, w, &marks)).unwrap_or_default();
+    let wraps = wrap_width
+        .map(|w| wrap_spaced(&text, &layout, w, &marks))
+        .unwrap_or_default();
     let wrapped: &mut std::sync::Arc<WrappedLineLayout> = line;
     *wrapped = std::sync::Arc::new(WrappedLineLayout {
         unwrapped_layout: std::sync::Arc::new(layout),
@@ -1684,14 +2601,24 @@ fn adjust_line(line: &mut WrappedLine, ls: Pixels, eqs: &[&EqGeom], pads: &[Rang
 fn break_line(line: &mut WrappedLine, rows: &[Range<usize>]) {
     let (layout, wraps) = break_rows(&line.unwrapped_layout, rows);
     let wrapped: &mut std::sync::Arc<WrappedLineLayout> = line;
-    *wrapped = std::sync::Arc::new(WrappedLineLayout { unwrapped_layout: std::sync::Arc::new(layout), wrap_boundaries: wraps.into(), wrap_width: None });
+    *wrapped = std::sync::Arc::new(WrappedLineLayout {
+        unwrapped_layout: std::sync::Arc::new(layout),
+        wrap_boundaries: wraps.into(),
+        wrap_width: None,
+    });
 }
 
 /// A line cut into `rows`: wrap boundaries where each starts, and what lies
 /// between two rows moved to the end of the first with no width (as the
 /// board drops it), so rows align as the board draws them.
 fn break_rows(src: &LineLayout, rows: &[Range<usize>]) -> (LineLayout, Vec<WrapBoundary>) {
-    let x_at = |ix: usize| src.runs.iter().flat_map(|r| r.glyphs.iter()).find(|g| g.index >= ix).map_or(src.width, |g| g.position.x);
+    let x_at = |ix: usize| {
+        src.runs
+            .iter()
+            .flat_map(|r| r.glyphs.iter())
+            .find(|g| g.index >= ix)
+            .map_or(src.width, |g| g.position.x)
+    };
     // (gap, width dropped before it)
     let mut gaps = vec![];
     let mut dropped = px(0.);
@@ -1708,18 +2635,51 @@ fn break_rows(src: &LineLayout, rows: &[Range<usize>]) -> (LineLayout, Vec<WrapB
     let runs: Vec<ShapedRun> = src
         .runs
         .iter()
-        .map(|r| ShapedRun { font_id: r.font_id, glyphs: r.glyphs.iter().map(|g| { let mut g = g.clone(); g.position.x = moved(g.index, g.position.x); g }).collect() })
+        .map(|r| ShapedRun {
+            font_id: r.font_id,
+            glyphs: r
+                .glyphs
+                .iter()
+                .map(|g| {
+                    let mut g = g.clone();
+                    g.position.x = moved(g.index, g.position.x);
+                    g
+                })
+                .collect(),
+        })
         .collect();
     let mut wraps = vec![];
     for r in rows.iter().skip(1) {
-        let at = runs.iter().enumerate().flat_map(|(ri, run)| run.glyphs.iter().enumerate().map(move |(gi, g)| (ri, gi, g.index))).find(|g| g.2 >= r.start);
-        if let Some((run_ix, glyph_ix, _)) = at { wraps.push(WrapBoundary { run_ix, glyph_ix }); }
+        let at = runs
+            .iter()
+            .enumerate()
+            .flat_map(|(ri, run)| {
+                run.glyphs
+                    .iter()
+                    .enumerate()
+                    .map(move |(gi, g)| (ri, gi, g.index))
+            })
+            .find(|g| g.2 >= r.start);
+        if let Some((run_ix, glyph_ix, _)) = at {
+            wraps.push(WrapBoundary { run_ix, glyph_ix });
+        }
     }
-    (LineLayout { font_size: src.font_size, width: src.width - dropped, ascent: src.ascent, descent: src.descent, runs, len: src.len }, wraps)
+    (
+        LineLayout {
+            font_size: src.font_size,
+            width: src.width - dropped,
+            ascent: src.ascent,
+            descent: src.descent,
+            runs,
+            len: src.len,
+        },
+        wraps,
+    )
 }
 
 fn is_cjk(ch: char) -> bool {
-    (('\u{2E80}'..='\u{9FFF}').contains(&ch) || ('\u{F900}'..='\u{FFEF}').contains(&ch)) && !is_hangul(ch)
+    (('\u{2E80}'..='\u{9FFF}').contains(&ch) || ('\u{F900}'..='\u{FFEF}').contains(&ch))
+        && !is_hangul(ch)
 }
 
 /// Korean puts spaces between words, so Hangul wraps by word (어절) like Latin.
@@ -1730,7 +2690,13 @@ fn is_hangul(ch: char) -> bool {
 /// A line may break before `ch`: after a space, or next to CJK ideographs
 /// and kana, keeping closing punctuation with what precedes it.
 fn can_break(prev: char, ch: char) -> bool {
-    if ch.is_whitespace() { false } else if prev.is_whitespace() { true } else { (is_cjk(ch) || is_cjk(prev)) && !no_break_before(ch) && !no_break_after(prev) }
+    if ch.is_whitespace() {
+        false
+    } else if prev.is_whitespace() {
+        true
+    } else {
+        (is_cjk(ch) || is_cjk(prev)) && !no_break_before(ch) && !no_break_after(prev)
+    }
 }
 
 fn no_break_before(ch: char) -> bool {
@@ -1744,12 +2710,22 @@ fn no_break_after(ch: char) -> bool {
 /// Greedy line breaking close to the browser's: after spaces and around CJK
 /// characters, keeping closing punctuation with what precedes it. Equations
 /// (`eqs`: offset, display) can break on both sides; display ones always do.
-pub(crate) fn wrap_spaced(text: &str, layout: &LineLayout, width: Pixels, eqs: &[(usize, bool)]) -> Vec<WrapBoundary> {
+pub(crate) fn wrap_spaced(
+    text: &str,
+    layout: &LineLayout,
+    width: Pixels,
+    eqs: &[(usize, bool)],
+) -> Vec<WrapBoundary> {
     let glyphs: Vec<(usize, usize, usize, Pixels)> = layout
         .runs
         .iter()
         .enumerate()
-        .flat_map(|(ri, r)| r.glyphs.iter().enumerate().map(move |(gi, g)| (ri, gi, g.index, g.position.x)))
+        .flat_map(|(ri, r)| {
+            r.glyphs
+                .iter()
+                .enumerate()
+                .map(move |(gi, g)| (ri, gi, g.index, g.position.x))
+        })
         .collect();
     let mut out = vec![];
     let mut row_start = 0;
@@ -1763,7 +2739,10 @@ pub(crate) fn wrap_spaced(text: &str, layout: &LineLayout, width: Pixels, eqs: &
             let eq_here = eqs.iter().find(|e| e.0 == ix);
             let eq_prev = eqs.iter().find(|e| e.0 == prev_ix);
             if eq_here.is_some_and(|e| e.1) || eq_prev.is_some_and(|e| e.1) {
-                out.push(WrapBoundary { run_ix: glyphs[k].0, glyph_ix: glyphs[k].1 });
+                out.push(WrapBoundary {
+                    run_ix: glyphs[k].0,
+                    glyph_ix: glyphs[k].1,
+                });
                 row_start = k;
                 last_break = None;
                 continue;
@@ -1780,7 +2759,10 @@ pub(crate) fn wrap_spaced(text: &str, layout: &LineLayout, width: Pixels, eqs: &
         let end = glyphs.get(k + 1).map(|g| g.3).unwrap_or(layout.width);
         if k > row_start && !ch.is_whitespace() && end - glyphs[row_start].3 > width {
             let b = last_break.filter(|&b| b > row_start).unwrap_or(k);
-            out.push(WrapBoundary { run_ix: glyphs[b].0, glyph_ix: glyphs[b].1 });
+            out.push(WrapBoundary {
+                run_ix: glyphs[b].0,
+                glyph_ix: glyphs[b].1,
+            });
             row_start = b;
             last_break = None;
         }
@@ -1789,7 +2771,11 @@ pub(crate) fn wrap_spaced(text: &str, layout: &LineLayout, width: Pixels, eqs: &
 }
 
 /// Pos helper for callers that hit-test across blocks.
-pub fn hit_test(cache: &LayoutCache, p: Point<Pixels>, candidates: &[BlockId]) -> Option<(Pos, bool)> {
+pub fn hit_test(
+    cache: &LayoutCache,
+    p: Point<Pixels>,
+    candidates: &[BlockId],
+) -> Option<(Pos, bool)> {
     let cache = cache.borrow();
     let mut best: Option<(f32, f32, BlockId)> = None;
     for id in candidates {
@@ -1829,16 +2815,30 @@ mod wrap_tests {
 
     fn breaks(text: &str) -> Vec<usize> {
         let chars: Vec<char> = text.chars().collect();
-        (1..chars.len()).filter(|&i| can_break(chars[i - 1], chars[i])).collect()
+        (1..chars.len())
+            .filter(|&i| can_break(chars[i - 1], chars[i]))
+            .collect()
     }
 
     #[test]
     fn hangul_wraps_by_word_and_chinese_by_character() {
-        assert_eq!(breaks("한국어 문서를 편집합니다"), [4, 8], "only where a word starts");
-        assert_eq!(breaks("DeluPad를 써요"), [9], "a particle stays on its word");
+        assert_eq!(
+            breaks("한국어 문서를 편집합니다"),
+            [4, 8],
+            "only where a word starts"
+        );
+        assert_eq!(
+            breaks("DeluPad를 써요"),
+            [9],
+            "a particle stays on its word"
+        );
         assert_eq!(breaks("ㅋㅋㅋ 좋아요"), [4]);
         assert_eq!(breaks("你好世界"), [1, 2, 3]);
-        assert_eq!(breaks("中文。한국어"), [1, 3], "Chinese still breaks, but not before closing punctuation");
+        assert_eq!(
+            breaks("中文。한국어"),
+            [1, 3],
+            "Chinese still breaks, but not before closing punctuation"
+        );
         assert_eq!(breaks("Hello world"), [6]);
     }
 }
@@ -1851,31 +2851,58 @@ mod quote_tests {
     /// marked `^` (the others `.`): everything else drops out.
     fn marks(text: &str) -> String {
         let on = cjk_quotes(text);
-        text.char_indices().filter(|(_, ch)| super::is_quote(*ch)).map(|(at, _)| if on.contains(&at) { '^' } else { '.' }).collect()
+        text.char_indices()
+            .filter(|(_, ch)| super::is_quote(*ch))
+            .map(|(at, _)| if on.contains(&at) { '^' } else { '.' })
+            .collect()
     }
 
     #[test]
     fn quotes_in_chinese_text_take_the_chinese_face() {
         // Next to a Han character, on either side, or Chinese punctuation.
         assert_eq!(marks("他说“好”。"), "^^");
-        assert_eq!(marks("说：“Hello world”"), "^^", "a pair goes together: the closing one has only Latin around it");
-        assert_eq!(marks("用“Delu Pad”打开"), "^^", "English inside, Chinese outside");
+        assert_eq!(
+            marks("说：“Hello world”"),
+            "^^",
+            "a pair goes together: the closing one has only Latin around it"
+        );
+        assert_eq!(
+            marks("用“Delu Pad”打开"),
+            "^^",
+            "English inside, Chinese outside"
+        );
         assert_eq!(marks("“好”"), "^^", "the start and end of a paragraph");
         assert_eq!(marks("“Hello”你好"), "^^", "one side is enough");
         // Nested: each pair by its own neighbours.
         assert_eq!(marks("他说：“她说‘好’。”"), "^^^^");
-        assert_eq!(marks("他说：“‘Hi’ there”"), "^..^", "the inner pair has only quotes and Latin around it");
+        assert_eq!(
+            marks("他说：“‘Hi’ there”"),
+            "^..^",
+            "the inner pair has only quotes and Latin around it"
+        );
         // Latin on both sides stays Latin.
         assert_eq!(marks("He said “hello” to ‘me’."), "....");
         assert_eq!(marks("“Hello”"), "..");
-        assert_eq!(marks("中文 “Hello” 中文"), "..", "a space between is not next to");
+        assert_eq!(
+            marks("中文 “Hello” 中文"),
+            "..",
+            "a space between is not next to"
+        );
         // An apostrophe has no pair: its own neighbours decide.
         assert_eq!(marks("it’s 中文"), ".");
         assert_eq!(marks("中’s"), "^");
-        assert_eq!(marks("‘it’s’ 好"), "...", "the apostrophe closes the pair; the last one is alone");
+        assert_eq!(
+            marks("‘it’s’ 好"),
+            "...",
+            "the apostrophe closes the pair; the last one is alone"
+        );
         // Unpaired openings and closings.
         assert_eq!(marks("“好"), "^");
-        assert_eq!(marks("Hi” 好”"), ".^", "unpaired closings go by their own neighbours");
+        assert_eq!(
+            marks("Hi” 好”"),
+            ".^",
+            "unpaired closings go by their own neighbours"
+        );
         assert_eq!(marks("plain text"), "");
     }
 }
@@ -1889,18 +2916,61 @@ mod tests {
         use gpui::{FontId, GlyphId, LineLayout, ShapedGlyph, ShapedRun, WrapBoundary, point, px};
         // "ab  cd e": 10pt a glyph
         let text = "ab  cd e";
-        let glyphs = text.char_indices().map(|(i, _)| ShapedGlyph { id: GlyphId(i as u32), position: point(px(i as f32 * 10.), px(0.)), index: i, is_emoji: false }).collect();
-        let src = LineLayout { font_size: px(10.), width: px(80.), ascent: px(8.), descent: px(2.), runs: vec![ShapedRun { font_id: FontId(0), glyphs }], len: text.len() };
+        let glyphs = text
+            .char_indices()
+            .map(|(i, _)| ShapedGlyph {
+                id: GlyphId(i as u32),
+                position: point(px(i as f32 * 10.), px(0.)),
+                index: i,
+                is_emoji: false,
+            })
+            .collect();
+        let src = LineLayout {
+            font_size: px(10.),
+            width: px(80.),
+            ascent: px(8.),
+            descent: px(2.),
+            runs: vec![ShapedRun {
+                font_id: FontId(0),
+                glyphs,
+            }],
+            len: text.len(),
+        };
         let (l, wraps) = super::break_rows(&src, &[0..2, 4..6, 7..8]);
-        assert_eq!(wraps, vec![WrapBoundary { run_ix: 0, glyph_ix: 4 }, WrapBoundary { run_ix: 0, glyph_ix: 7 }]);
-        let xs: Vec<f32> = l.runs[0].glyphs.iter().map(|g| f32::from(g.position.x)).collect();
+        assert_eq!(
+            wraps,
+            vec![
+                WrapBoundary {
+                    run_ix: 0,
+                    glyph_ix: 4
+                },
+                WrapBoundary {
+                    run_ix: 0,
+                    glyph_ix: 7
+                }
+            ]
+        );
+        let xs: Vec<f32> = l.runs[0]
+            .glyphs
+            .iter()
+            .map(|g| f32::from(g.position.x))
+            .collect();
         // the two spaces sit at the end of "ab", "cd" right after them, then " " at its end, "e"
         assert_eq!(xs, vec![0., 10., 20., 20., 20., 30., 40., 40.]);
         assert_eq!(l.width, px(50.));
         // rows as wide as the board's lines: "ab", "cd", "e"
         let ends = [px(20.), px(40.), l.width];
-        let starts: Vec<f32> = std::iter::once(0.).chain(wraps.iter().map(|w| xs[w.glyph_ix])).collect();
-        assert_eq!(starts.iter().zip(ends).map(|(a, b)| f32::from(b) - a).collect::<Vec<_>>(), vec![20., 20., 10.]);
+        let starts: Vec<f32> = std::iter::once(0.)
+            .chain(wraps.iter().map(|w| xs[w.glyph_ix]))
+            .collect();
+        assert_eq!(
+            starts
+                .iter()
+                .zip(ends)
+                .map(|(a, b)| f32::from(b) - a)
+                .collect::<Vec<_>>(),
+            vec![20., 20., 10.]
+        );
     }
 
     /// Editor text shapes CJK through CoreText's PingFang fallback, while CJK
@@ -1920,12 +2990,25 @@ mod tests {
         ui.fallbacks = Some(FontFallbacks::from_fonts(vec!["PingFang SC".into()]));
         let font_id = fonts.font_id(&ui).unwrap();
         for pass in 0..2 {
-            if pass == 1 { fonts.font_id(&gpui::font("PingFang SC")).unwrap(); }
-            let layout = fonts.layout_line(text, px(16.), &[FontRun { font_id, len: text.len() }]);
+            if pass == 1 {
+                fonts.font_id(&gpui::font("PingFang SC")).unwrap();
+            }
+            let layout = fonts.layout_line(
+                text,
+                px(16.),
+                &[FontRun {
+                    font_id,
+                    len: text.len(),
+                }],
+            );
             for run in &layout.runs {
                 for g in &run.glyphs {
                     let ch = text[g.index..].chars().next().unwrap_or_default();
-                    assert_eq!(fonts.glyph_for_char(run.font_id, ch), Some(g.id), "{ch:?} drawn from the wrong face (pass {pass})");
+                    assert_eq!(
+                        fonts.glyph_for_char(run.font_id, ch),
+                        Some(g.id),
+                        "{ch:?} drawn from the wrong face (pass {pass})"
+                    );
                 }
             }
         }
@@ -1942,17 +3025,54 @@ mod tests {
         let text = "他说“好”。用 Delu Pad 打开（文件），再按「保存」：完成！";
         let split = text.char_indices().nth(9).unwrap().0;
         let shape = |fonts: &gpui_apple::AppleTextSystem, weight, parts: usize| {
-            let id = fonts.font_id(&gpui::Font { weight, ..gpui::font(".SystemUIFont") }).unwrap();
-            let runs = if parts == 1 { vec![FontRun { font_id: id, len: text.len() }] } else { vec![FontRun { font_id: id, len: split }, FontRun { font_id: id, len: text.len() - split }] };
+            let id = fonts
+                .font_id(&gpui::Font {
+                    weight,
+                    ..gpui::font(".SystemUIFont")
+                })
+                .unwrap();
+            let runs = if parts == 1 {
+                vec![FontRun {
+                    font_id: id,
+                    len: text.len(),
+                }]
+            } else {
+                vec![
+                    FontRun {
+                        font_id: id,
+                        len: split,
+                    },
+                    FontRun {
+                        font_id: id,
+                        len: text.len() - split,
+                    },
+                ]
+            };
             let layout = fonts.layout_line(text, px(16.), &runs);
-            layout.runs.iter().flat_map(|r| r.glyphs.iter().map(move |g| (g.id, g.index, g.position, fonts.glyph_outline(r.font_id, g.id)))).collect::<Vec<_>>()
+            layout
+                .runs
+                .iter()
+                .flat_map(|r| {
+                    r.glyphs.iter().map(move |g| {
+                        (
+                            g.id,
+                            g.index,
+                            g.position,
+                            fonts.glyph_outline(r.font_id, g.id),
+                        )
+                    })
+                })
+                .collect::<Vec<_>>()
         };
         let kept = gpui_apple::AppleTextSystem::new();
         for weight in [FontWeight::NORMAL, FontWeight::BOLD] {
             for parts in [1, 2] {
                 let fresh = shape(&gpui_apple::AppleTextSystem::new(), weight, parts);
                 for pass in 0..2 {
-                    assert!(shape(&kept, weight, parts) == fresh, "{weight:?}, {parts} runs, pass {pass}");
+                    assert!(
+                        shape(&kept, weight, parts) == fresh,
+                        "{weight:?}, {parts} runs, pass {pass}"
+                    );
                 }
             }
         }
@@ -1965,10 +3085,17 @@ mod tests {
     fn quote_font_keeps_bold_and_italic() {
         use gpui::{FontStyle, FontWeight};
         let ts = gpui::TextSystem::new(std::sync::Arc::new(gpui_apple::AppleTextSystem::new()));
-        let id = |family: &str, weight, style| ts.resolve_font(&gpui::Font { weight, style, ..gpui::font(family.to_string()) });
+        let id = |family: &str, weight, style| {
+            ts.resolve_font(&gpui::Font {
+                weight,
+                style,
+                ..gpui::font(family.to_string())
+            })
+        };
         for family in [super::QUOTE_FONT, "No Such Family"] {
             let regular = id(family, FontWeight::NORMAL, FontStyle::Normal);
-            let differ = regular != id(family, FontWeight::BOLD, FontStyle::Normal) && regular != id(family, FontWeight::NORMAL, FontStyle::Italic);
+            let differ = regular != id(family, FontWeight::BOLD, FontStyle::Normal)
+                && regular != id(family, FontWeight::NORMAL, FontStyle::Italic);
             assert_eq!(differ, family == super::QUOTE_FONT, "{family}");
         }
     }

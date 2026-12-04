@@ -54,7 +54,15 @@ impl InputState {
     /// A fresh state. `primary_coarse` is the primary pointer being a finger
     /// (`matchMedia("(pointer: coarse)")`, or a native phone or tablet).
     pub(crate) fn new(primary_coarse: bool) -> Self {
-        Self { primary_coarse, last_pointer: if primary_coarse { PointerKind::Touch } else { PointerKind::Mouse }, ..Self::default() }
+        Self {
+            primary_coarse,
+            last_pointer: if primary_coarse {
+                PointerKind::Touch
+            } else {
+                PointerKind::Mouse
+            },
+            ..Self::default()
+        }
     }
 
     /// Records the pointer type of a pointer event.
@@ -136,7 +144,11 @@ mod tests {
         let mut s = InputState::new(true);
         assert_eq!(s.mode(), InputMode::Touch);
         s.pointer(PointerKind::Mouse);
-        assert_eq!(s.mode(), InputMode::Touch, "a mouse does not shrink a tablet's targets");
+        assert_eq!(
+            s.mode(),
+            InputMode::Touch,
+            "a mouse does not shrink a tablet's targets"
+        );
         assert!(!s.hover());
     }
 

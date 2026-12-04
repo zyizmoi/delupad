@@ -6,7 +6,10 @@
 //! assets by the build script), and every other path the app derives from the home directory
 //! (preferences, logs, caches) is pointed into that storage too. Opening a folder of the user's
 //! own through the Storage Access Framework and syncing it come later (docs/research/research-android-port.md).
-#![allow(unsafe_code, reason = "JNI and the NDK glue: the activity entry point and the Java bridges are C ABI calls")]
+#![allow(
+    unsafe_code,
+    reason = "JNI and the NDK glue: the activity entry point and the Java bridges are C ABI calls"
+)]
 
 use crate::*;
 use gpui_android::{AndroidApp, set_android_app};
@@ -23,7 +26,9 @@ const LIBRARY: &str = "Delu Notes";
 
 /// Writes the demo library from the APK's assets into `root` unless it is already there.
 fn seed_library(app: &AndroidApp, root: &Path) {
-    if root.exists() { return }
+    if root.exists() {
+        return;
+    }
     let Some(mut asset) = app.asset_manager().open(c"delu.qmdb") else {
         log::error!("android: assets/delu.qmdb is missing from the APK");
         return;
@@ -35,8 +40,12 @@ fn seed_library(app: &AndroidApp, root: &Path) {
     }
     let written = bundle::unpack(&bytes, |rel, data| {
         let path = root.join(rel);
-        if let Some(dir) = path.parent() { let _ = std::fs::create_dir_all(dir); }
-        if let Err(e) = std::fs::write(&path, data) { log::error!("android: {}: {e}", path.display()); }
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Err(e) = std::fs::write(&path, data) {
+            log::error!("android: {}: {e}", path.display());
+        }
     });
     match written {
         Ok(n) => log::info!("android: seeded {n} files into {}", root.display()),
@@ -68,8 +77,16 @@ fn set_environment(files: &Path, cache: &Path, library: &Path) {
 /// That OpenSSL is built without stdio (so it cannot open files, and a CA file or directory does
 /// not work); each certificate is parsed from memory and handed to libgit2 one by one.
 fn trust_system_cas() {
-    let Some(dir) = ["/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"].into_iter().map(Path::new).find(|d| d.is_dir()) else {
-        return log::warn!("android: no system CA directory found; HTTPS git remotes will not verify");
+    let Some(dir) = [
+        "/apex/com.android.conscrypt/cacerts",
+        "/system/etc/security/cacerts",
+    ]
+    .into_iter()
+    .map(Path::new)
+    .find(|d| d.is_dir()) else {
+        return log::warn!(
+            "android: no system CA directory found; HTTPS git remotes will not verify"
+        );
     };
     // libgit2 must be initialised before a raw option call (the git2 wrappers do this; enabling its
     // default object cache is a no-op that triggers it).
@@ -77,8 +94,12 @@ fn trust_system_cas() {
     const END: &str = "-----END CERTIFICATE-----";
     let (mut added, mut failed) = (0, 0);
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let Ok(text) = std::fs::read_to_string(entry.path()) else { continue };
-        let Some(start) = text.find("-----BEGIN CERTIFICATE-----") else { continue };
+        let Ok(text) = std::fs::read_to_string(entry.path()) else {
+            continue;
+        };
+        let Some(start) = text.find("-----BEGIN CERTIFICATE-----") else {
+            continue;
+        };
         let Some(end) = text.find(END) else { continue };
         let pem = &text.as_bytes()[start..end + END.len()];
         // SAFETY: the BIO reads the borrowed PEM bytes and is freed here; the parsed certificate is
@@ -86,11 +107,23 @@ fn trust_system_cas() {
         // start-up, before the git sync thread exists.
         let ok = unsafe {
             let bio = openssl_sys::BIO_new_mem_buf(pem.as_ptr().cast(), pem.len() as i32);
-            if bio.is_null() { false } else {
-                let x509 = openssl_sys::PEM_read_bio_X509(bio, std::ptr::null_mut(), None, std::ptr::null_mut());
+            if bio.is_null() {
+                false
+            } else {
+                let x509 = openssl_sys::PEM_read_bio_X509(
+                    bio,
+                    std::ptr::null_mut(),
+                    None,
+                    std::ptr::null_mut(),
+                );
                 openssl_sys::BIO_free_all(bio);
-                if x509.is_null() { false } else {
-                    let rc = libgit2_sys::git_libgit2_opts(libgit2_sys::GIT_OPT_ADD_SSL_X509_CERT as i32, x509);
+                if x509.is_null() {
+                    false
+                } else {
+                    let rc = libgit2_sys::git_libgit2_opts(
+                        libgit2_sys::GIT_OPT_ADD_SSL_X509_CERT as i32,
+                        x509,
+                    );
                     openssl_sys::X509_free(x509);
                     rc == 0
                 }
@@ -98,7 +131,10 @@ fn trust_system_cas() {
         };
         if ok { added += 1 } else { failed += 1 }
     }
-    log::info!("android: git trusts {added} system certificates from {} ({failed} not loaded)", dir.display());
+    log::info!(
+        "android: git trusts {added} system certificates from {} ({failed} not loaded)",
+        dir.display()
+    );
 }
 
 /// Where the picked shared folders are listed: one `tree URI<TAB>mirror path` per line.
@@ -107,8 +143,13 @@ fn trees_file() -> Option<PathBuf> {
 }
 
 fn saved_trees() -> Vec<(String, PathBuf)> {
-    let text = trees_file().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
-    text.lines().filter_map(|l| l.split_once('\t')).map(|(t, m)| (t.to_owned(), PathBuf::from(m))).collect()
+    let text = trees_file()
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .unwrap_or_default();
+    text.lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(t, m)| (t.to_owned(), PathBuf::from(m)))
+        .collect()
 }
 
 fn files_dir() -> PathBuf {
@@ -120,13 +161,19 @@ fn files_dir() -> PathBuf {
 pub(crate) fn rescan_shared() {
     static RUNNING: AtomicBool = AtomicBool::new(false);
     let trees = saved_trees();
-    if trees.is_empty() || RUNNING.swap(true, Ordering::AcqRel) { return }
+    if trees.is_empty() || RUNNING.swap(true, Ordering::AcqRel) {
+        return;
+    }
     std::thread::spawn(move || {
         for (tree, mirror) in trees {
             let started = std::time::Instant::now();
             let manifest = mirror.with_extension("manifest");
             match saf::rescan(&tree, &mirror, &manifest) {
-                Ok(r) => log::info!("android: shared folder {} rescanned in {} ms: {r:?}", mirror.display(), started.elapsed().as_millis()),
+                Ok(r) => log::info!(
+                    "android: shared folder {} rescanned in {} ms: {r:?}",
+                    mirror.display(),
+                    started.elapsed().as_millis()
+                ),
                 Err(e) => log::warn!("android: shared folder {}: {e:#}", mirror.display()),
             }
         }
@@ -140,18 +187,33 @@ pub(crate) fn rescan_shared() {
 pub(crate) fn resolve_picked(paths: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for p in paths {
-        let Some(tree) = p.to_str().filter(|s| s.starts_with("content://")).map(str::to_owned) else { out.push(p); continue };
+        let Some(tree) = p
+            .to_str()
+            .filter(|s| s.starts_with("content://"))
+            .map(str::to_owned)
+        else {
+            out.push(p);
+            continue;
+        };
         let name = saf::name(&tree).unwrap_or_else(|_| "Shared folder".to_owned());
         let (mirror, _) = saf::mirror_paths(&files_dir(), &tree, &name);
         let manifest = mirror.with_extension("manifest");
         match saf::rescan(&tree, &mirror, &manifest) {
             Ok(r) => log::info!("android: picked {name}: {r:?}"),
-            Err(e) => { log::warn!("android: cannot read {tree}: {e:#}"); continue }
+            Err(e) => {
+                log::warn!("android: cannot read {tree}: {e:#}");
+                continue;
+            }
         }
         if let Some(file) = trees_file() {
             let mut trees = saved_trees();
-            if !trees.iter().any(|(t, _)| *t == tree) { trees.push((tree, mirror.clone())); }
-            let text: String = trees.iter().map(|(t, m)| format!("{t}\t{}\n", m.display())).collect();
+            if !trees.iter().any(|(t, _)| *t == tree) {
+                trees.push((tree, mirror.clone()));
+            }
+            let text: String = trees
+                .iter()
+                .map(|(t, m)| format!("{t}\t{}\n", m.display()))
+                .collect();
             let _ = std::fs::write(file, text);
         }
         out.push(mirror);
@@ -169,20 +231,42 @@ fn probe_keystore() {
     };
     let key = "probe";
     let set = crate::delu_reader::bridge::drive(store.set(key, SecretValue::new("ok")));
-    let got = crate::delu_reader::bridge::drive(store.get(key)).and_then(|r| r.ok()).flatten();
+    let got = crate::delu_reader::bridge::drive(store.get(key))
+        .and_then(|r| r.ok())
+        .flatten();
     let _ = crate::delu_reader::bridge::drive(store.delete(key));
-    log::info!("android: keystore round trip: set {:?}, read back {}", set.map(|r| r.is_ok()), got.is_some_and(|v| v.expose() == "ok"));
+    log::info!(
+        "android: keystore round trip: set {:?}, read back {}",
+        set.map(|r| r.is_ok()),
+        got.is_some_and(|v| v.expose() == "ok")
+    );
 }
 
 #[unsafe(no_mangle)]
 fn android_main(app: AndroidApp) {
-    android_logger::init_once(android_logger::Config::default().with_tag("delu").with_max_level(log::LevelFilter::Info));
-    std::panic::set_hook(Box::new(|info| log::error!("PANIC {info}\n{}", std::backtrace::Backtrace::force_capture())));
+    android_logger::init_once(
+        android_logger::Config::default()
+            .with_tag("delu")
+            .with_max_level(log::LevelFilter::Info),
+    );
+    std::panic::set_hook(Box::new(|info| {
+        log::error!(
+            "PANIC {info}\n{}",
+            std::backtrace::Backtrace::force_capture()
+        )
+    }));
     set_android_app(app.clone());
-    let files: PathBuf = app.internal_data_path().unwrap_or_else(|| PathBuf::from("/data/local/tmp"));
-    let cache = app.external_data_path().map(|p| p.join("cache")).unwrap_or_else(|| files.join("cache"));
+    let files: PathBuf = app
+        .internal_data_path()
+        .unwrap_or_else(|| PathBuf::from("/data/local/tmp"));
+    let cache = app
+        .external_data_path()
+        .map(|p| p.join("cache"))
+        .unwrap_or_else(|| files.join("cache"));
     let library = files.join(LIBRARY);
-    for dir in [&cache, &files.join("data"), &files.join("config")] { let _ = std::fs::create_dir_all(dir); }
+    for dir in [&cache, &files.join("data"), &files.join("config")] {
+        let _ = std::fs::create_dir_all(dir);
+    }
     set_environment(&files, &cache, &library);
     trust_system_cas();
     seed_library(&app, &library);
@@ -194,12 +278,31 @@ fn android_main(app: AndroidApp) {
     let application = gpui_platform::application().with_assets(assets::Assets);
     application.run(move |cx: &mut App| {
         init_app(cx);
-        start(true, false, delu_doc::top_folders::TopFolders::load, local_files::Incoming::default(), cx);
-        cx.on_window_closed(|cx, _| { if cx.windows().is_empty() { cx.quit(); } }).detach();
+        start(
+            true,
+            false,
+            delu_doc::top_folders::TopFolders::load,
+            local_files::Incoming::default(),
+            cx,
+        );
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
         // Shared folders cannot be watched: rescan when the app opens and comes back, and write
         // edits back when it leaves.
         rescan_shared();
-        cx.on_app_lifecycle(|phase, _| if matches!(phase, AppLifecyclePhase::Foreground | AppLifecyclePhase::Background) { rescan_shared() }).detach();
+        cx.on_app_lifecycle(|phase, _| {
+            if matches!(
+                phase,
+                AppLifecyclePhase::Foreground | AppLifecyclePhase::Background
+            ) {
+                rescan_shared()
+            }
+        })
+        .detach();
     });
     log::info!("android: left the run loop");
 }

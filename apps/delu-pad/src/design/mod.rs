@@ -13,8 +13,8 @@
 // A token set: the whole of it is kept, ahead of the components that will use each token.
 #![allow(dead_code)]
 
-mod base;
 pub mod badge;
+mod base;
 pub mod button;
 pub mod card;
 pub mod control;
@@ -29,27 +29,30 @@ pub mod toolbar;
 
 // The library's surface, whether or not every piece has a caller yet.
 #[allow(unused_imports)]
-pub use base::icon;
-#[allow(unused_imports)]
 pub use badge::{Badge, Kbd, KbdGroup};
+#[allow(unused_imports)]
+pub use base::icon;
 #[allow(unused_imports)]
 pub use button::{Button, ButtonSize, ButtonVariant};
 #[allow(unused_imports)]
 pub use card::{Card, Item, Separator};
-#[allow(unused_imports)]
-pub use toast::{Toast, ToastTone};
 #[allow(unused_imports)]
 pub use control::{Checkbox, Radio, Segment, Segmented, Slider, Swatch, Switch};
 #[allow(unused_imports)]
 pub use dialog::{Dialog, DialogFocus, scrim};
 #[allow(unused_imports)]
 pub use field::{Field, FieldSize, Label, Textarea};
+pub use menu::{
+    Align, MenuItem, MenuLabel, MenuSeparator, Popover, beside, beside_in, hang, menu_has_focus,
+    room, sub_hover, sub_move, submenu_area,
+};
 #[allow(unused_imports)]
 pub use scroll::ScrollBar;
-pub use menu::{Align, MenuItem, MenuLabel, MenuSeparator, Popover, beside, menu_has_focus, beside_in, hang, room, sub_hover, sub_move, submenu_area};
-pub use toolbar::{ButtonGroup, ButtonGroupSeparator, Toggle, Toolbar};
+#[allow(unused_imports)]
+pub use toast::{Toast, ToastTone};
 #[cfg(not(target_family = "wasm"))]
 pub use toolbar::ToggleSize;
+pub use toolbar::{ButtonGroup, ButtonGroupSeparator, Toggle, Toolbar};
 
 use crate::delu_theme::{self as delu, Token};
 use crate::theme::{dark, rgbaf};
@@ -81,11 +84,18 @@ pub mod neutral {
     pub const N950: u32 = 0x0a0a0a;
 }
 
-fn hex(v: u32) -> Hsla { rgb(v).into() }
+fn hex(v: u32) -> Hsla {
+    rgb(v).into()
+}
 /// `light` in the light look, `dark` in the dark one.
-fn pick(light: u32, dark_v: u32) -> Hsla { hex(if dark() { dark_v } else { light }) }
+fn pick(light: u32, dark_v: u32) -> Hsla {
+    hex(if dark() { dark_v } else { light })
+}
 /// `c / a` in Tailwind: the colour at an opacity.
-pub fn alpha(mut h: Hsla, a: f32) -> Hsla { h.a *= a; h }
+pub fn alpha(mut h: Hsla, a: f32) -> Hsla {
+    h.a *= a;
+    h
+}
 
 /// Semantic colours: shadcn's theme variables, filled with Delu Pad's paper-and-ink tokens
 /// (`crate::delu_theme`, design/design-notes.md section 3). The names stay shadcn's so a theme is a table swap.
@@ -94,64 +104,124 @@ pub fn alpha(mut h: Hsla, a: f32) -> Hsla { h.a *= a; h }
 /// page is lighter (#1c1c1c), so popovers and cards go one step up (0.269) and `accent`, drawn on
 /// them, with them (0.371, shadcn's own dark accent on its site).
 pub mod color {
-    use super::{alpha, delu, pick, Token};
+    use super::{Token, alpha, delu, pick};
     use crate::theme::dark;
     use gpui::Hsla;
 
     /// Body text, labels, header names.
-    pub fn foreground() -> Hsla { delu::color(Token::Ink) }
+    pub fn foreground() -> Hsla {
+        delu::color(Token::Ink)
+    }
     /// The page under everything: the note's own ground.
-    pub fn background() -> Hsla { crate::theme::Theme::bg_body() }
-    pub fn popover() -> Hsla { delu::color(Token::Raised) }
-    pub fn card() -> Hsla { popover() }
-    pub fn primary() -> Hsla { delu::color(Token::Ink) }
-    pub fn primary_foreground() -> Hsla { delu::color(Token::Paper) }
-    pub fn secondary() -> Hsla { delu::color(Token::Paper3) }
-    pub fn secondary_foreground() -> Hsla { delu::color(Token::Ink) }
+    pub fn background() -> Hsla {
+        crate::theme::Theme::bg_body()
+    }
+    pub fn popover() -> Hsla {
+        delu::color(Token::Raised)
+    }
+    pub fn card() -> Hsla {
+        popover()
+    }
+    pub fn primary() -> Hsla {
+        delu::color(Token::Ink)
+    }
+    pub fn primary_foreground() -> Hsla {
+        delu::color(Token::Paper)
+    }
+    pub fn secondary() -> Hsla {
+        delu::color(Token::Paper3)
+    }
+    pub fn secondary_foreground() -> Hsla {
+        delu::color(Token::Ink)
+    }
     /// What is selected.
-    pub fn muted() -> Hsla { delu::color(Token::Paper3) }
+    pub fn muted() -> Hsla {
+        delu::color(Token::Paper3)
+    }
     /// Captions, icons, row numbers.
-    pub fn muted_foreground() -> Hsla { delu::color(Token::Ink3) }
+    pub fn muted_foreground() -> Hsla {
+        delu::color(Token::Ink3)
+    }
     /// Placeholders: shadcn's `muted-foreground`.
-    pub fn placeholder() -> Hsla { muted_foreground() }
+    pub fn placeholder() -> Hsla {
+        muted_foreground()
+    }
     /// Under the pointer; a ghost button that is on.
-    pub fn accent() -> Hsla { delu::color(Token::Paper3) }
+    pub fn accent() -> Hsla {
+        delu::color(Token::Paper3)
+    }
     /// A ghost button under the pointer on a raised surface in the dark (white 6%, ours: there
     /// shadcn's `muted/50` would be the surface itself, and `accent`, #404040, is its "on"); `accent`
     /// in the light.
-    pub fn accent_hover() -> Hsla { accent() }
-    pub fn accent_foreground() -> Hsla { delu::color(Token::Ink) }
+    pub fn accent_hover() -> Hsla {
+        accent()
+    }
+    pub fn accent_foreground() -> Hsla {
+        delu::color(Token::Ink)
+    }
     /// oklch(0.577 0.245 27.325) / oklch(0.704 0.191 22.216).
-    pub fn destructive() -> Hsla { pick(0xe7000b, 0xff6467) }
+    pub fn destructive() -> Hsla {
+        pick(0xe7000b, 0xff6467)
+    }
     /// A destructive row or button: `destructive/10`, `/20` in the dark.
-    pub fn destructive_soft() -> Hsla { alpha(destructive(), if dark() { 0.2 } else { 0.1 }) }
+    pub fn destructive_soft() -> Hsla {
+        alpha(destructive(), if dark() { 0.2 } else { 0.1 })
+    }
     /// A destructive button under the pointer: `destructive/20`, `/30` in the dark.
-    pub fn destructive_hover() -> Hsla { alpha(destructive(), if dark() { 0.3 } else { 0.2 }) }
-    pub fn border() -> Hsla { delu::color(Token::Rule) }
-    pub fn input() -> Hsla { delu::color(Token::Rule3) }
+    pub fn destructive_hover() -> Hsla {
+        alpha(destructive(), if dark() { 0.3 } else { 0.2 })
+    }
+    pub fn border() -> Hsla {
+        delu::color(Token::Rule)
+    }
+    pub fn input() -> Hsla {
+        delu::color(Token::Rule3)
+    }
     /// The keyboard's and the selection's mark.
-    pub fn ring() -> Hsla { delu::color(Token::Focus) }
+    pub fn ring() -> Hsla {
+        delu::color(Token::Focus)
+    }
 
     /// A field's fill: `input/30` in the dark; in the light shadcn's is transparent over a white
     /// ground, drawn here as that white (GPUI paints a shadow under the box as well as round it,
     /// so a transparent field with shadow-xs would show it through).
-    pub fn field() -> Hsla { delu::color(Token::Raised) }
+    pub fn field() -> Hsla {
+        delu::color(Token::Raised)
+    }
     /// A field under the pointer: `input/50` in the dark, nothing otherwise.
-    pub fn field_hover() -> Hsla { field() }
+    pub fn field_hover() -> Hsla {
+        field()
+    }
     /// `muted/50`: a table row under the pointer.
-    pub fn muted_half() -> Hsla { alpha(muted(), 0.5) }
+    pub fn muted_half() -> Hsla {
+        alpha(muted(), 0.5)
+    }
     /// `primary/80`: the primary button under the pointer.
-    pub fn primary_hover() -> Hsla { alpha(primary(), 0.8) }
+    pub fn primary_hover() -> Hsla {
+        alpha(primary(), 0.8)
+    }
     /// The secondary button under the pointer: `secondary` mixed 5% toward `foreground`.
-    pub fn secondary_hover() -> Hsla { let mut h = secondary(); h.l = h.l * 0.95 + foreground().l * 0.05; h }
+    pub fn secondary_hover() -> Hsla {
+        let mut h = secondary();
+        h.l = h.l * 0.95 + foreground().l * 0.05;
+        h
+    }
     /// `--focus`: the ring round a control with the keyboard on it (2 px, solid, no fade).
-    pub fn focus_ring() -> Hsla { ring() }
+    pub fn focus_ring() -> Hsla {
+        ring()
+    }
     /// An off switch's track: `input`, `input/80` in the dark.
-    pub fn switch_off() -> Hsla { input() }
+    pub fn switch_off() -> Hsla {
+        input()
+    }
     /// A disabled control's text.
-    pub fn disabled() -> Hsla { alpha(muted_foreground(), 0.5) }
+    pub fn disabled() -> Hsla {
+        alpha(muted_foreground(), 0.5)
+    }
     /// `--scrim` under a dialog (ink at 28%, 50% in the dark).
-    pub fn overlay() -> Hsla { crate::delu_palette::scrim_color() }
+    pub fn overlay() -> Hsla {
+        crate::delu_palette::scrim_color()
+    }
 }
 
 /// The option colours of 单选 / 多选 (shadcn has none; ours): Tailwind's 200 fill under its 800
@@ -172,16 +242,31 @@ pub mod chip {
     pub const PURPLE: Chip = Chip(0xe9d4ff, 0x6e11b0, 0x3c0366, 0.6, 0xc27aff);
     pub const CYAN: Chip = Chip(0xa2f4fd, 0x005f78, 0x053345, 0.6, 0x00d3f2);
     pub const SKY: Chip = Chip(0xb8e6fe, 0x00598a, 0x052f4a, 0.6, 0x00bcff);
-    pub const ALL: [&Chip; 9] = [&BLUE, &LIME, &YELLOW, &ORANGE, &ROSE, &PINK, &PURPLE, &CYAN, &SKY];
+    pub const ALL: [&Chip; 9] = [
+        &BLUE, &LIME, &YELLOW, &ORANGE, &ROSE, &PINK, &PURPLE, &CYAN, &SKY,
+    ];
 
     /// The `i`th colour (0–8), (fill, text).
     pub fn colors(i: usize) -> (Hsla, Hsla) {
         let c = ALL[i];
-        if dark() { (alpha(hex(c.2), c.3), hex(c.4)) } else { (hex(c.0), hex(c.1)) }
+        if dark() {
+            (alpha(hex(c.2), c.3), hex(c.4))
+        } else {
+            (hex(c.0), hex(c.1))
+        }
     }
     /// The grey option: `secondary` under `muted-foreground`.
     /// In the light its text a step darker than `muted-foreground` (#737373 read 4.35:1 on `secondary`).
-    pub fn neutral() -> (Hsla, Hsla) { (super::color::secondary(), if dark() { super::color::muted_foreground() } else { hex(0x6b6b6b) }) }
+    pub fn neutral() -> (Hsla, Hsla) {
+        (
+            super::color::secondary(),
+            if dark() {
+                super::color::muted_foreground()
+            } else {
+                hex(0x6b6b6b)
+            },
+        )
+    }
 }
 
 /// A menu's width: one of three, as shadcn sets each DropdownMenuContent by hand (`w-56`, `w-64`,
@@ -314,20 +399,66 @@ pub const R: f32 = radius::MD;
 /// px-2.5; menus `rounded-md` p-1 over `rounded-sm` rows of px-2 py-1.5; popovers p-4 gap-4; dialogs
 /// `rounded-xl` p-6 gap-6; tables h-10 heads over p-2 cells; cards `rounded-xl`.
 pub const G: Geo = Geo {
-    text: text::SM, text_xs: text::XS,
-    button_h: 28., button_r: radius::SM, button_px: 10., button_sm_h: 28.,
-    field_h: 34., field_r: radius::SM, field_sm_h: 28., field_sm_r: radius::SM, field_px: 10.,
-    area_r: radius::SM, area_pad: 10.,
-    menu_r: radius::MD, menu_pad: 4., menu_row_h: 32., menu_row_r: radius::SM, menu_row_px: 8., menu_gap: 8., rule_inset: 12., sidebar_gap: 1.,
-    popover_pad: 16., popover_gap: 16., panel_gap: 8., label_gap: 8., section_gap: 32.,
-    dialog_r: radius::LG, dialog_pad: 24., dialog_gap: 24.,
-    badge_h: 20., badge_r: radius::PILL, badge_px: 8.,
-    checkbox: 16., checkbox_r: radius::XS, switch_w: 30., switch_h: 18., thumb: 14.,
-    tool_h: 28., tool_r: radius::SM,
-    seg_h: 36., seg_pad: 3., seg_r: radius::MD,
-    table_head: 40., row_short: 36., row_medium: 44., cell_px: 8., frame_r: radius::LG, card_r: radius::LG, item_h: 48., item_px: 16., item_py: 14.,
-    toast_r: radius::LG, toast_px: 16., toast_py: 16., tip_r: radius::SM, tip_px: 12., tip_py: 6.,
-    add_row_h: 36., footer_h: 40., group_h: 36.,
+    text: text::SM,
+    text_xs: text::XS,
+    button_h: 28.,
+    button_r: radius::SM,
+    button_px: 10.,
+    button_sm_h: 28.,
+    field_h: 34.,
+    field_r: radius::SM,
+    field_sm_h: 28.,
+    field_sm_r: radius::SM,
+    field_px: 10.,
+    area_r: radius::SM,
+    area_pad: 10.,
+    menu_r: radius::MD,
+    menu_pad: 4.,
+    menu_row_h: 32.,
+    menu_row_r: radius::SM,
+    menu_row_px: 8.,
+    menu_gap: 8.,
+    rule_inset: 12.,
+    sidebar_gap: 1.,
+    popover_pad: 16.,
+    popover_gap: 16.,
+    panel_gap: 8.,
+    label_gap: 8.,
+    section_gap: 32.,
+    dialog_r: radius::LG,
+    dialog_pad: 24.,
+    dialog_gap: 24.,
+    badge_h: 20.,
+    badge_r: radius::PILL,
+    badge_px: 8.,
+    checkbox: 16.,
+    checkbox_r: radius::XS,
+    switch_w: 30.,
+    switch_h: 18.,
+    thumb: 14.,
+    tool_h: 28.,
+    tool_r: radius::SM,
+    seg_h: 36.,
+    seg_pad: 3.,
+    seg_r: radius::MD,
+    table_head: 40.,
+    row_short: 36.,
+    row_medium: 44.,
+    cell_px: 8.,
+    frame_r: radius::LG,
+    card_r: radius::LG,
+    item_h: 48.,
+    item_px: 16.,
+    item_py: 14.,
+    toast_r: radius::LG,
+    toast_px: 16.,
+    toast_py: 16.,
+    tip_r: radius::SM,
+    tip_px: 12.,
+    tip_py: 6.,
+    add_row_h: 36.,
+    footer_h: 40.,
+    group_h: 36.,
 };
 
 /// How far a page's own surface sits in from the pane under the header, on the sides and at the
@@ -337,7 +468,9 @@ pub const G: Geo = Geo {
 pub const PAGE_INSET: f32 = (crate::app::HEADER_H - crate::app::HEADER_ACTIONS_H) / 2.;
 
 /// The geometry (a function, so a later density or step-up can choose).
-pub fn geo() -> &'static Geo { &G }
+pub fn geo() -> &'static Geo {
+    &G
+}
 
 /// Shadows: the notes' two levels and nothing else (design-notes section 4). `note` is the whisper under the open
 /// note, a segment that is on and a card at rest (`--shadow-note`); `pop` is the one soft shadow of every transient
@@ -347,42 +480,92 @@ pub fn geo() -> &'static Geo { &G }
 pub mod shadow {
     use super::*;
 
-    fn s(c: Hsla, y: f32, blur: f32, spread: f32) -> BoxShadow { BoxShadow { color: c, offset: point(px(0.), px(y)), blur_radius: px(blur), spread_radius: px(spread), inset: false } }
-    fn ink(l: f32, c: f32, h: f32, a: f32) -> Hsla { let mut x = delu::Oklch::pct(l, c, h).to_hsla(); x.a = a; x }
+    fn s(c: Hsla, y: f32, blur: f32, spread: f32) -> BoxShadow {
+        BoxShadow {
+            color: c,
+            offset: point(px(0.), px(y)),
+            blur_radius: px(blur),
+            spread_radius: px(spread),
+            inset: false,
+        }
+    }
+    fn ink(l: f32, c: f32, h: f32, a: f32) -> Hsla {
+        let mut x = delu::Oklch::pct(l, c, h).to_hsla();
+        x.a = a;
+        x
+    }
     /// A ring of `c`, `w` wide, drawn by the shadow.
-    pub fn ring(c: Hsla, w: f32) -> BoxShadow { s(c, 0., 0., w) }
+    pub fn ring(c: Hsla, w: f32) -> BoxShadow {
+        s(c, 0., 0., w)
+    }
     /// The 1 px edge of a floating surface (`border: 1px solid var(--rule-2)`).
-    fn edge() -> BoxShadow { ring(delu::color(Token::Rule2), 1.) }
+    fn edge() -> BoxShadow {
+        ring(delu::color(Token::Rule2), 1.)
+    }
     /// `--shadow-note`: `0 1px 2px` on ink at 7% (40% on black in the dark).
     pub fn note() -> Vec<BoxShadow> {
-        vec![if dark() { s(ink(5., 0.01, 80., 0.4), 1., 2., 0.) } else { s(ink(21., 0.02, 70., 0.07), 1., 2., 0.) }]
+        vec![if dark() {
+            s(ink(5., 0.01, 80., 0.4), 1., 2., 0.)
+        } else {
+            s(ink(21., 0.02, 70., 0.07), 1., 2., 0.)
+        }]
     }
     /// `--shadow-pop`: `0 16px 40px -16px` on ink at 34% (70% in the dark). No edge: for a surface that draws its own border.
     pub fn pop() -> Vec<BoxShadow> {
-        vec![if dark() { s(ink(5., 0.01, 80., 0.7), 16., 40., -16.) } else { s(ink(21., 0.02, 70., 0.34), 16., 40., -16.) }]
+        vec![if dark() {
+            s(ink(5., 0.01, 80., 0.7), 16., 40., -16.)
+        } else {
+            s(ink(21., 0.02, 70., 0.34), 16., 40., -16.)
+        }]
     }
     /// Fields and outline buttons have no shadow in the mockups.
-    pub fn xs() -> Vec<BoxShadow> { vec![] }
+    pub fn xs() -> Vec<BoxShadow> {
+        vec![]
+    }
     /// A surface at rest on its own face (file cards, the inline button, the app's icon): the note shadow.
-    pub fn rest() -> Vec<BoxShadow> { note() }
+    pub fn rest() -> Vec<BoxShadow> {
+        note()
+    }
     /// A loose sheet on a page (a folder page's document cards): the note shadow.
-    pub fn sheet() -> Vec<BoxShadow> { note() }
+    pub fn sheet() -> Vec<BoxShadow> {
+        note()
+    }
     /// The note plane's left edge over the sidebar: nothing casts a shadow there.
-    pub fn plane() -> Vec<BoxShadow> { vec![] }
+    pub fn plane() -> Vec<BoxShadow> {
+        vec![]
+    }
     /// The picked segment of a segmented control (`.seg .is-on`): the note shadow.
-    pub fn sm() -> Vec<BoxShadow> { note() }
+    pub fn sm() -> Vec<BoxShadow> {
+        note()
+    }
     /// A card on a page and a table in one: the 1 px edge and the note shadow.
-    pub fn frame() -> Vec<BoxShadow> { let mut v = vec![edge()]; v.extend(note()); v }
+    pub fn frame() -> Vec<BoxShadow> {
+        let mut v = vec![edge()];
+        v.extend(note());
+        v
+    }
     /// Lifted for a moment (a toast, a card or row being dragged, the inline button under the pointer): the pop recipe.
-    pub fn toast() -> Vec<BoxShadow> { popover() }
+    pub fn toast() -> Vec<BoxShadow> {
+        popover()
+    }
     /// Menus, popovers and floating panels: the 1 px edge and the pop shadow.
-    pub fn popover() -> Vec<BoxShadow> { let mut v = vec![edge()]; v.extend(pop()); v }
+    pub fn popover() -> Vec<BoxShadow> {
+        let mut v = vec![edge()];
+        v.extend(pop());
+        v
+    }
     /// A frozen column's edge over the columns scrolled under it (飞书's): a hairline cast to the right, on an element at that edge.
     pub fn sticky() -> Vec<BoxShadow> {
         let a = if dark() { 0.3 } else { 0.1 };
-        let side = |x: f32, blur: f32, spread: f32| { let mut d = s(rgbaf(0, 0, 0, a), 0., blur, spread); d.offset.x = px(x); d };
+        let side = |x: f32, blur: f32, spread: f32| {
+            let mut d = s(rgbaf(0, 0, 0, a), 0., blur, spread);
+            d.offset.x = px(x);
+            d
+        };
         vec![side(1., 3., 0.), side(1., 2., -1.)]
     }
     /// A dialog: the popover's edge and the same pop shadow.
-    pub fn dialog() -> Vec<BoxShadow> { popover() }
+    pub fn dialog() -> Vec<BoxShadow> {
+        popover()
+    }
 }

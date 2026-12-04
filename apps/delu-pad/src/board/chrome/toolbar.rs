@@ -8,16 +8,28 @@
 //! the bar. Differs: no pen mode, laser, embed, draw-to-shape, bucket fill or
 //! "Generate" items.
 
-use super::*;
 use super::menu::{dropdown, dropdown_item};
 use super::tip::ExTip;
+use super::*;
 use crate::board::action::{BoardAction, Tool};
 use crate::design::toolbar::{TOOLBAR_H, TOOLBAR_PAD};
 use crate::design::{ButtonGroupSeparator, Toggle};
 use crate::settings::tr;
 
 /// The main row, in upstream order.
-const MAIN: [Tool; 11] = [Tool::Hand, Tool::Selection, Tool::Rectangle, Tool::Diamond, Tool::Ellipse, Tool::Arrow, Tool::Line, Tool::FreeDraw, Tool::Text, Tool::StickyNote, Tool::Eraser];
+const MAIN: [Tool; 11] = [
+    Tool::Hand,
+    Tool::Selection,
+    Tool::Rectangle,
+    Tool::Diamond,
+    Tool::Ellipse,
+    Tool::Arrow,
+    Tool::Line,
+    Tool::FreeDraw,
+    Tool::Text,
+    Tool::StickyNote,
+    Tool::Eraser,
+];
 /// `ExtraToolsDropdown`'s tools we have.
 const EXTRA: [Tool; 3] = [Tool::Image, Tool::Frame, Tool::Lasso];
 
@@ -64,21 +76,37 @@ pub(crate) fn tool_label(t: Tool) -> &'static str {
 /// `getToolLetter`: the badge (the letter, else the number).
 fn tool_letter(t: Tool) -> Option<String> {
     let (k, n) = t.shortcut()?;
-    if k.chars().all(|c| c.is_ascii_alphabetic()) { Some(k.to_uppercase()) } else { n.map(|n| n.to_string()) }
+    if k.chars().all(|c| c.is_ascii_alphabetic()) {
+        Some(k.to_uppercase())
+    } else {
+        n.map(|n| n.to_string())
+    }
 }
 
 /// `getToolShortcut`: "R or 2".
 pub(crate) fn tool_shortcut(t: Tool) -> Option<String> {
     let (k, n) = t.shortcut()?;
-    let letter = k.chars().all(|c| c.is_ascii_alphabetic()).then(|| k.to_uppercase());
-    Some(match (letter, n) { (Some(l), Some(n)) => format!("{l} {} {n}", tr("或", "or")), (Some(l), None) => l, (None, n) => n.map(|n| n.to_string()).unwrap_or_default() })
+    let letter = k
+        .chars()
+        .all(|c| c.is_ascii_alphabetic())
+        .then(|| k.to_uppercase());
+    Some(match (letter, n) {
+        (Some(l), Some(n)) => format!("{l} {} {n}", tr("或", "or")),
+        (Some(l), None) => l,
+        (None, n) => n.map(|n| n.to_string()).unwrap_or_default(),
+    })
 }
 
 fn tool_button(me: &BoardView, t: Tool, cx: &mut Context<BoardView>) -> Toggle {
     let on = me.tool() == t;
-    Toggle::new(SharedString::from(format!("board-tool-{t:?}"))).icon(tool_icon_name(t)).pressed(on).relative()
+    Toggle::new(SharedString::from(format!("board-tool-{t:?}")))
+        .icon(tool_icon_name(t))
+        .pressed(on)
+        .relative()
         // the hand hides its key (`hideKeyBinding`)
-        .when_some(tool_letter(t).filter(|_| t != Tool::Hand), |d, k| d.child(keybinding(k)))
+        .when_some(tool_letter(t).filter(|_| t != Tool::Hand), |d, k| {
+            d.child(keybinding(k))
+        })
         .ex_tip(tool_label(t), tool_shortcut(t).as_deref())
         .on_click(cx.listener(move |me, _, window, cx| me.set_tool(t, window, cx)))
 }
@@ -89,30 +117,96 @@ fn extra_tools(me: &BoardView, cx: &mut Context<BoardView>) -> (Toggle, Option<A
     let tool = me.tool();
     let selected = EXTRA.contains(&tool);
     let open = pop(cx) == Some(Pop::ExtraTools);
-    let trigger = Toggle::new("board-extra-tools").icon(if selected { tool_icon_name(tool) } else { "ellipsis" }).pressed(selected || open)
+    let trigger = Toggle::new("board-extra-tools")
+        .icon(if selected {
+            tool_icon_name(tool)
+        } else {
+            "ellipsis"
+        })
+        .pressed(selected || open)
         .when(!open, |d| d.ex_tip(tr("更多工具", "More tools"), None))
-        .on_click(cx.listener(|_, _, _, cx| { let open = pop(cx) == Some(Pop::ExtraTools); set_pop(if open { None } else { Some(Pop::ExtraTools) }, cx) }));
-    if !open { return (trigger, None); }
+        .on_click(cx.listener(|_, _, _, cx| {
+            let open = pop(cx) == Some(Pop::ExtraTools);
+            set_pop(if open { None } else { Some(Pop::ExtraTools) }, cx)
+        }));
+    if !open {
+        return (trigger, None);
+    }
     let mut menu = dropdown("board-extra-tools-menu");
     for t in EXTRA {
-        let k = match t { Tool::Image => Some("9".to_string()), Tool::Frame => Some("F".to_string()), _ => None };
-        menu = menu.child(dropdown_item(("board-extra-tool", t as usize), Some(tool_icon_name(t)), tool_label(t), k, tool == t)
-            .on_click(cx.listener(move |me, _, window, cx| { set_pop(None, cx); me.set_tool(t, window, cx) })));
+        let k = match t {
+            Tool::Image => Some("9".to_string()),
+            Tool::Frame => Some("F".to_string()),
+            _ => None,
+        };
+        menu = menu.child(
+            dropdown_item(
+                ("board-extra-tool", t as usize),
+                Some(tool_icon_name(t)),
+                tool_label(t),
+                k,
+                tool == t,
+            )
+            .on_click(cx.listener(move |me, _, window, cx| {
+                set_pop(None, cx);
+                me.set_tool(t, window, cx)
+            })),
+        );
     }
-    let menu = menu.on_mouse_down_out(cx.listener(|_, _, _, cx| if pop(cx) == Some(Pop::ExtraTools) { set_pop(None, cx) }));
-    let at = div().absolute().top(px(TOOLBAR_H + crate::design::menu::SIDE_OFFSET)).right(px(TOOLBAR_PAD))
-        .child(deferred(anchored().anchor(Anchor::TopRight).snap_to_window_with_margin(px(crate::design::menu::EDGE)).child(menu)).with_priority(3));
+    let menu = menu.on_mouse_down_out(cx.listener(|_, _, _, cx| {
+        if pop(cx) == Some(Pop::ExtraTools) {
+            set_pop(None, cx)
+        }
+    }));
+    let at = div()
+        .absolute()
+        .top(px(TOOLBAR_H + crate::design::menu::SIDE_OFFSET))
+        .right(px(TOOLBAR_PAD))
+        .child(
+            deferred(
+                anchored()
+                    .anchor(Anchor::TopRight)
+                    .snap_to_window_with_margin(px(crate::design::menu::EDGE))
+                    .child(menu),
+            )
+            .with_priority(3),
+        );
     (trigger, Some(at.into_any_element()))
 }
 
 pub(crate) fn render(me: &BoardView, cx: &mut Context<BoardView>) -> impl IntoElement {
     let locked = me.tool_locked();
-    let lock = Toggle::new("board-tool-lock").icon(if locked { "lock" } else { "lock-open" }).pressed(locked)
-        .ex_tip(&format!("{} — Q", tr("绘制后保持所选的工具栏状态", "Keep selected tool active after drawing")), None)
+    let lock = Toggle::new("board-tool-lock")
+        .icon(if locked { "lock" } else { "lock-open" })
+        .pressed(locked)
+        .ex_tip(
+            &format!(
+                "{} — Q",
+                tr(
+                    "绘制后保持所选的工具栏状态",
+                    "Keep selected tool active after drawing"
+                )
+            ),
+            None,
+        )
         .on_click(cx.listener(|me, _, window, cx| me.run(BoardAction::ToggleToolLock, window, cx)));
     let (more, menu) = extra_tools(me, cx);
-    let mut tb = bar("board-toolbar").child(lock).child(ButtonGroupSeparator::new());
-    for t in MAIN { tb = tb.child(tool_button(me, t, cx)); }
-    let tb = tb.child(ButtonGroupSeparator::new()).child(more).overlays(menu);
-    div().absolute().top(px(style::TOP_PADDING)).left_0().right_0().flex().justify_center().child(tb)
+    let mut tb = bar("board-toolbar")
+        .child(lock)
+        .child(ButtonGroupSeparator::new());
+    for t in MAIN {
+        tb = tb.child(tool_button(me, t, cx));
+    }
+    let tb = tb
+        .child(ButtonGroupSeparator::new())
+        .child(more)
+        .overlays(menu);
+    div()
+        .absolute()
+        .top(px(style::TOP_PADDING))
+        .left_0()
+        .right_0()
+        .flex()
+        .justify_center()
+        .child(tb)
 }

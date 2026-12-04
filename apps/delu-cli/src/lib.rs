@@ -41,46 +41,140 @@ pub struct Args {
     flags: Vec<String>,
 }
 
-const FLAGS: &[&str] = &["force", "json", "dry-run", "section", "no-heading", "recursive", "done", "undone", "markdown", "start", "end", "help", "version", "replace", "full", "any", "create-fields", "two-way", "single", "stats", "open", "trash", "seq-auto", "no-seq-auto", "relative", "all", "regex"];
+const FLAGS: &[&str] = &[
+    "force",
+    "json",
+    "dry-run",
+    "section",
+    "no-heading",
+    "recursive",
+    "done",
+    "undone",
+    "markdown",
+    "start",
+    "end",
+    "help",
+    "version",
+    "replace",
+    "full",
+    "any",
+    "create-fields",
+    "two-way",
+    "single",
+    "stats",
+    "open",
+    "trash",
+    "seq-auto",
+    "no-seq-auto",
+    "relative",
+    "all",
+    "regex",
+];
 
 pub fn parse(raw: Vec<String>) -> R<Args> {
     let a = parse_as(raw.clone(), false)?;
     // `delu table …`: `--end FIELD` (a view's end date) takes a value, and `--stats` may
-    if a.pos.first().map(String::as_str) == Some("table") { parse_as(raw, true) } else { Ok(a) }
+    if a.pos.first().map(String::as_str) == Some("table") {
+        parse_as(raw, true)
+    } else {
+        Ok(a)
+    }
 }
 
 fn parse_as(raw: Vec<String>, table: bool) -> R<Args> {
-    let mut a = Args { pos: vec![], opt: HashMap::new(), flags: vec![] };
+    let mut a = Args {
+        pos: vec![],
+        opt: HashMap::new(),
+        flags: vec![],
+    };
     let mut it = raw.into_iter().peekable();
     while let Some(s) = it.next() {
-        if s == "--" { a.pos.extend(it.by_ref()); break; }
-        let name = match s.as_str() { "-r" => Some("recursive".to_string()), "-e" => Some("code".to_string()), "-h" => Some("help".to_string()), _ => s.strip_prefix("--").filter(|n| !n.is_empty()).map(str::to_string) };
+        if s == "--" {
+            a.pos.extend(it.by_ref());
+            break;
+        }
+        let name = match s.as_str() {
+            "-r" => Some("recursive".to_string()),
+            "-e" => Some("code".to_string()),
+            "-h" => Some("help".to_string()),
+            _ => s
+                .strip_prefix("--")
+                .filter(|n| !n.is_empty())
+                .map(str::to_string),
+        };
         match name {
             // `--name=value` too.
-            Some(n) if n.contains('=') => { let (k, v) = n.split_once('=').unwrap(); a.opt.entry(k.to_string()).or_default().push(v.to_string()); }
+            Some(n) if n.contains('=') => {
+                let (k, v) = n.split_once('=').unwrap();
+                a.opt.entry(k.to_string()).or_default().push(v.to_string());
+            }
             // `--stats` alone, or `--stats sum,average` / `--stats 页数=sum` (after DOC, any word: a wrong one is reported)
-            Some(n) if table && n == "stats" && it.peek().is_some_and(|v| !v.starts_with("--") && (a.pos.len() >= 2 || v.contains('=') || v.split(',').all(|x| tables::stat_named(x).is_some()))) => { let v = it.next().unwrap(); a.opt.entry(n).or_default().push(v); }
-            Some(n) if FLAGS.contains(&n.as_str()) && !(table && matches!(n.as_str(), "start" | "end")) => a.flags.push(n),
-            Some(n) => { let v = it.next().ok_or_else(|| fail("usage", format!("--{n} needs a value")))?; a.opt.entry(n).or_default().push(v); }
+            Some(n)
+                if table
+                    && n == "stats"
+                    && it.peek().is_some_and(|v| {
+                        !v.starts_with("--")
+                            && (a.pos.len() >= 2
+                                || v.contains('=')
+                                || v.split(',').all(|x| tables::stat_named(x).is_some()))
+                    }) =>
+            {
+                let v = it.next().unwrap();
+                a.opt.entry(n).or_default().push(v);
+            }
+            Some(n)
+                if FLAGS.contains(&n.as_str())
+                    && !(table && matches!(n.as_str(), "start" | "end")) =>
+            {
+                a.flags.push(n)
+            }
+            Some(n) => {
+                let v = it
+                    .next()
+                    .ok_or_else(|| fail("usage", format!("--{n} needs a value")))?;
+                a.opt.entry(n).or_default().push(v);
+            }
             None => a.pos.push(s),
         }
     }
     // `--format json|text`: the output, as --json (a 数据表 field's number --format is any other word).
-    if let Some(f) = a.opt.get_mut("format") && let Some(i) = f.iter().rposition(|x| matches!(x.as_str(), "json" | "text")) {
-        if f.remove(i) == "json" { a.flags.push("json".into()); }
-        if f.is_empty() { a.opt.remove("format"); }
+    if let Some(f) = a.opt.get_mut("format")
+        && let Some(i) = f
+            .iter()
+            .rposition(|x| matches!(x.as_str(), "json" | "text"))
+    {
+        if f.remove(i) == "json" {
+            a.flags.push("json".into());
+        }
+        if f.is_empty() {
+            a.opt.remove("format");
+        }
     }
     Ok(a)
 }
 
 /// Whether a command line asks for JSON (`--json`, `--format json`), errors included.
-pub fn wants_json(raw: &[String]) -> bool { raw.iter().any(|s| s == "--json" || s == "--format=json") || raw.windows(2).any(|w| w[0] == "--format" && w[1] == "json") }
+pub fn wants_json(raw: &[String]) -> bool {
+    raw.iter().any(|s| s == "--json" || s == "--format=json")
+        || raw.windows(2).any(|w| w[0] == "--format" && w[1] == "json")
+}
 
 impl Args {
-    fn has(&self, f: &str) -> bool { self.flags.iter().any(|x| x == f) }
-    fn get(&self, k: &str) -> Option<&str> { self.opt.get(k).and_then(|v| v.last()).map(String::as_str) }
-    fn all(&self, k: &str) -> &[String] { self.opt.get(k).map_or(&[], Vec::as_slice) }
-    fn nth(&self, i: usize, what: &str) -> R<&str> { self.pos.get(i).map(String::as_str).ok_or_else(|| fail("usage", format!("missing {what}")).hint("`delu help COMMAND` shows how to call it")) }
+    fn has(&self, f: &str) -> bool {
+        self.flags.iter().any(|x| x == f)
+    }
+    fn get(&self, k: &str) -> Option<&str> {
+        self.opt.get(k).and_then(|v| v.last()).map(String::as_str)
+    }
+    fn all(&self, k: &str) -> &[String] {
+        self.opt.get(k).map_or(&[], Vec::as_slice)
+    }
+    fn nth(&self, i: usize, what: &str) -> R<&str> {
+        self.pos.get(i).map(String::as_str).ok_or_else(|| {
+            fail("usage", format!("missing {what}"))
+                .hint("`delu help COMMAND` shows how to call it")
+        })
+    }
 }
 
 /// Standard input, or what an MCP client sent in its place.
@@ -88,8 +182,15 @@ pub struct Input(Option<String>);
 
 impl Input {
     fn text(&mut self) -> R<String> {
-        if let Some(s) = self.0.take() { return Ok(s); }
-        if std::io::stdin().is_terminal() { return Err(fail("usage", "`-` reads standard input, and nothing is piped in")); }
+        if let Some(s) = self.0.take() {
+            return Ok(s);
+        }
+        if std::io::stdin().is_terminal() {
+            return Err(fail(
+                "usage",
+                "`-` reads standard input, and nothing is piped in",
+            ));
+        }
         let mut s = String::new();
         std::io::stdin().read_to_string(&mut s)?;
         Ok(s)
@@ -97,62 +198,167 @@ impl Input {
 
     /// An option's value; `-` reads the input.
     fn value(&mut self, a: &Args, k: &str) -> R<Option<String>> {
-        match a.get(k) { Some("-") => Ok(Some(self.text()?)), Some(s) => Ok(Some(s.to_string())), None => Ok(None) }
+        match a.get(k) {
+            Some("-") => Ok(Some(self.text()?)),
+            Some(s) => Ok(Some(s.to_string())),
+            None => Ok(None),
+        }
     }
 
     /// An option holding JSON (or `-`).
     fn json(&mut self, a: &Args, k: &str) -> R<Option<Value>> {
-        match self.value(a, k)? { Some(s) => serde_json::from_str(&s).map(Some).map_err(|e| fail("bad_args", format!("--{k}: not JSON: {e}"))), None => Ok(None) }
+        match self.value(a, k)? {
+            Some(s) => serde_json::from_str(&s)
+                .map(Some)
+                .map_err(|e| fail("bad_args", format!("--{k}: not JSON: {e}"))),
+            None => Ok(None),
+        }
     }
 }
 
-
 /// `--done` / `--undone`.
-fn done(a: &Args) -> Option<bool> { if a.has("done") { Some(true) } else if a.has("undone") { Some(false) } else { None } }
+fn done(a: &Args) -> Option<bool> {
+    if a.has("done") {
+        Some(true)
+    } else if a.has("undone") {
+        Some(false)
+    } else {
+        None
+    }
+}
 
 /// `--seq-auto` / `--no-seq-auto` (also `--seq-auto=true|false`): whether a heading numbers itself.
 fn seq_auto(a: &Args) -> R<Option<bool>> {
-    if a.get("no-seq-auto").is_some() { return Err(fail("usage", "--no-seq-auto takes no value").hint("write --no-seq-auto alone, or --seq-auto=false")); }
+    if a.get("no-seq-auto").is_some() {
+        return Err(fail("usage", "--no-seq-auto takes no value")
+            .hint("write --no-seq-auto alone, or --seq-auto=false"));
+    }
     let value = match a.get("seq-auto") {
         None => None,
         Some("true") => Some(true),
         Some("false") => Some(false),
-        Some(x) => return Err(fail("usage", format!("--seq-auto={x}: write true or false, or use the flag alone"))),
+        Some(x) => {
+            return Err(fail(
+                "usage",
+                format!("--seq-auto={x}: write true or false, or use the flag alone"),
+            ));
+        }
     };
     let on = a.has("seq-auto") || value == Some(true);
     let off = a.has("no-seq-auto") || value == Some(false);
-    if on && off { return Err(fail("usage", "--seq-auto and --no-seq-auto contradict each other").hint("give one of them")); }
-    Ok(if on { Some(true) } else if off { Some(false) } else { None })
+    if on && off {
+        return Err(fail(
+            "usage",
+            "--seq-auto and --no-seq-auto contradict each other",
+        )
+        .hint("give one of them"));
+    }
+    Ok(if on {
+        Some(true)
+    } else if off {
+        Some(false)
+    } else {
+        None
+    })
 }
 
-fn put(v: &mut Value, k: &str, x: Option<impl Into<Value>>) { if let Some(x) = x { v[k] = x.into(); } }
+fn put(v: &mut Value, k: &str, x: Option<impl Into<Value>>) {
+    if let Some(x) = x {
+        v[k] = x.into();
+    }
+}
 
 /// `--set Field=Value` (repeated) as one row's cells.
 fn cells(a: &Args) -> R<Option<Value>> {
-    if a.all("set").is_empty() { return Ok(None); }
+    if a.all("set").is_empty() {
+        return Ok(None);
+    }
     let mut o = serde_json::Map::new();
     for kv in a.all("set") {
-        let (k, v) = kv.split_once('=').ok_or_else(|| fail("usage", format!("--set {kv:?}: write Field=Value")))?;
+        let (k, v) = kv
+            .split_once('=')
+            .ok_or_else(|| fail("usage", format!("--set {kv:?}: write Field=Value")))?;
         o.insert(k.trim().to_string(), json!(v));
     }
     Ok(Some(Value::Object(o)))
 }
 
-const WRITES: &[&str] = &["insert", "replace", "remove", "move", "set", "create", "mkdir", "rename", "mv", "trash", "pin", "unpin", "duplicate", "restore", "untrash", "import", "table_add", "table_update", "table_delete",
-    "table_field_add", "table_field_change", "table_field_delete", "table_view_add", "table_view_set", "table_view_rename", "table_view_delete", "table_new", "table_rename", "table_remove", "table_import", "board_add", "board_remove", "guide_import",
-    "trash_purge", "settings", "props", "convert", "replace_text", "tidy_spacing", "table_duplicate", "table_move", "table_field_duplicate", "board_act", "board_set", "version_save", "version_label", "version_delete", "version_copy", "assets_clean"];
+const WRITES: &[&str] = &[
+    "insert",
+    "replace",
+    "remove",
+    "move",
+    "set",
+    "create",
+    "mkdir",
+    "rename",
+    "mv",
+    "trash",
+    "pin",
+    "unpin",
+    "duplicate",
+    "restore",
+    "untrash",
+    "import",
+    "table_add",
+    "table_update",
+    "table_delete",
+    "table_field_add",
+    "table_field_change",
+    "table_field_delete",
+    "table_view_add",
+    "table_view_set",
+    "table_view_rename",
+    "table_view_delete",
+    "table_new",
+    "table_rename",
+    "table_remove",
+    "table_import",
+    "board_add",
+    "board_remove",
+    "guide_import",
+    "trash_purge",
+    "settings",
+    "props",
+    "convert",
+    "replace_text",
+    "tidy_spacing",
+    "table_duplicate",
+    "table_move",
+    "table_field_duplicate",
+    "board_act",
+    "board_set",
+    "version_save",
+    "version_label",
+    "version_delete",
+    "version_copy",
+    "assets_clean",
+];
 
 /// `--where` (repeatable), `--any`, `--view`: which rows of a 数据表.
 fn rows_where(v: &mut Value, a: &Args) {
-    if !a.all("where").is_empty() { v["where"] = json!(a.all("where")); }
-    if a.has("any") { v["any"] = json!(true); }
+    if !a.all("where").is_empty() {
+        v["where"] = json!(a.all("where"));
+    }
+    if a.has("any") {
+        v["any"] = json!(true);
+    }
     put(v, "view", a.get("view"));
 }
 
 /// A comma list option as a list (absent: nothing).
 fn list(v: &mut Value, a: &Args, opt: &str, key: &str) {
-    let all: Vec<String> = a.all(opt).iter().flat_map(|s| s.split(',')).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect();
-    if !all.is_empty() { v[key] = json!(all); }
+    let all: Vec<String> = a
+        .all(opt)
+        .iter()
+        .flat_map(|s| s.split(','))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    if !all.is_empty() {
+        v[key] = json!(all);
+    }
 }
 
 /// `--csv FILE|-` (or CSV text itself, holding a line break).
@@ -161,7 +367,9 @@ fn csv_arg(a: &Args, input: &mut Input) -> R<Option<String>> {
         None => Ok(None),
         Some("-") => input.text().map(Some),
         Some(t) if t.contains('\n') => Ok(Some(t.to_string())),
-        Some(f) => std::fs::read_to_string(f).map(Some).map_err(|e| fail("io", format!("{f}: {e}"))),
+        Some(f) => std::fs::read_to_string(f)
+            .map(Some)
+            .map_err(|e| fail("io", format!("{f}: {e}"))),
     }
 }
 
@@ -171,11 +379,25 @@ fn table_calls(sub: &str, a: &mut Args, input: &mut Input, v: &mut Value) -> R<&
     // `field add DOC …`: the second word picks the operation
     let leaf = if matches!(sub, "field" | "view") {
         match a.pos.first().map(String::as_str) {
-            Some(x @ ("add" | "change" | "set" | "rename" | "duplicate" | "copy" | "delete" | "rm" | "remove")) => { let x = x.to_string(); a.pos.remove(0); Some(x) }
+            Some(
+                x @ ("add" | "change" | "set" | "rename" | "duplicate" | "copy" | "delete" | "rm"
+                | "remove"),
+            ) => {
+                let x = x.to_string();
+                a.pos.remove(0);
+                Some(x)
+            }
             _ if sub == "view" => None,
-            _ => return Err(fail("usage", "delu table field add|change|rename|duplicate|delete DOC …")),
+            _ => {
+                return Err(fail(
+                    "usage",
+                    "delu table field add|change|rename|duplicate|delete DOC …",
+                ));
+            }
         }
-    } else { None };
+    } else {
+        None
+    };
     let a = &*a;
     v["doc"] = json!(a.nth(0, "a document")?);
     v["split"] = json!(true);
@@ -184,45 +406,147 @@ fn table_calls(sub: &str, a: &mut Args, input: &mut Input, v: &mut Value) -> R<&
     Ok(match (sub, leaf.as_deref()) {
         ("field", Some("add")) => {
             v["name"] = json!(two(a, "the new field's name")?);
-            put(v, "type", a.get("type")); list(v, a, "options", "options"); put(v, "formula", a.get("formula")); put(v, "link", a.get("link"));
-            put(v, "lookup", a.get("lookup")); put(v, "rollup", a.get("rollup")); put(v, "format", a.get("format")); put(v, "after", a.get("after")); put(v, "description", a.get("description"));
-            if a.has("two-way") { v["two_way"] = json!(true); }
-            if a.has("single") { v["single"] = json!(true); }
+            put(v, "type", a.get("type"));
+            list(v, a, "options", "options");
+            put(v, "formula", a.get("formula"));
+            put(v, "link", a.get("link"));
+            put(v, "lookup", a.get("lookup"));
+            put(v, "rollup", a.get("rollup"));
+            put(v, "format", a.get("format"));
+            put(v, "after", a.get("after"));
+            put(v, "description", a.get("description"));
+            if a.has("two-way") {
+                v["two_way"] = json!(true);
+            }
+            if a.has("single") {
+                v["single"] = json!(true);
+            }
             "table_field_add"
         }
         ("field", Some("change" | "set")) => {
             v["field"] = json!(two(a, "the field's name")?);
-            for k in ["name", "type", "formula", "link", "lookup", "rollup", "format", "description"] { put(v, k, a.get(k)); }
-            if a.get("options").is_some() { v["options"] = json!(a.all("options").iter().flat_map(|s| s.split(',')).map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>()); }
-            list(v, a, "add-option", "add_options"); list(v, a, "remove-option", "remove_options"); list(v, a, "rename-option", "rename_options");
-            if a.has("single") { v["single"] = json!(true); }
+            for k in [
+                "name",
+                "type",
+                "formula",
+                "link",
+                "lookup",
+                "rollup",
+                "format",
+                "description",
+            ] {
+                put(v, k, a.get(k));
+            }
+            if a.get("options").is_some() {
+                v["options"] = json!(
+                    a.all("options")
+                        .iter()
+                        .flat_map(|s| s.split(','))
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                );
+            }
+            list(v, a, "add-option", "add_options");
+            list(v, a, "remove-option", "remove_options");
+            list(v, a, "rename-option", "rename_options");
+            if a.has("single") {
+                v["single"] = json!(true);
+            }
             "table_field_change"
         }
-        ("field", Some("rename")) => { v["field"] = json!(two(a, "the field's name")?); v["name"] = json!(a.nth(2, "the new name")?); "table_field_change" }
-        ("field", Some("duplicate" | "copy")) => { v["field"] = json!(two(a, "the field's name")?); "table_field_duplicate" }
-        ("field", Some(_)) => { if a.pos.len() < 2 { return Err(fail("usage", "table field delete needs field names")); } v["fields"] = json!(a.pos[1..]); "table_field_delete" }
+        ("field", Some("rename")) => {
+            v["field"] = json!(two(a, "the field's name")?);
+            v["name"] = json!(a.nth(2, "the new name")?);
+            "table_field_change"
+        }
+        ("field", Some("duplicate" | "copy")) => {
+            v["field"] = json!(two(a, "the field's name")?);
+            "table_field_duplicate"
+        }
+        ("field", Some(_)) => {
+            if a.pos.len() < 2 {
+                return Err(fail("usage", "table field delete needs field names"));
+            }
+            v["fields"] = json!(a.pos[1..]);
+            "table_field_delete"
+        }
         ("view", None) => "table_views",
-        ("view", Some("add")) => { v["name"] = json!(two(a, "the new view's name")?); put(v, "kind", a.get("kind")); "table_view_add" }
-        ("view", Some("rename")) => { v["view"] = json!(two(a, "the view's name")?); v["name"] = json!(a.nth(2, "the new name")?); "table_view_rename" }
+        ("view", Some("add")) => {
+            v["name"] = json!(two(a, "the new view's name")?);
+            put(v, "kind", a.get("kind"));
+            "table_view_add"
+        }
+        ("view", Some("rename")) => {
+            v["view"] = json!(two(a, "the view's name")?);
+            v["name"] = json!(a.nth(2, "the new name")?);
+            "table_view_rename"
+        }
         ("view", Some("set" | "change")) => {
             v["view"] = json!(two(a, "the view's name")?);
-            if !a.all("where").is_empty() { v["where"] = json!(a.all("where")); }
-            if a.has("any") { v["any"] = json!(true); }
-            if !a.all("sort").is_empty() { v["sort"] = json!(a.all("sort")); }
-            if !a.all("group").is_empty() { v["group"] = json!(a.all("group")); }
-            for (o, k) in [("hide", "hide"), ("show", "show"), ("order", "order"), ("clear", "clear"), ("stats", "stats")] { list(v, a, o, k); }
-            for k in ["stack", "date", "end"] { put(v, k, a.get(k)); }
+            if !a.all("where").is_empty() {
+                v["where"] = json!(a.all("where"));
+            }
+            if a.has("any") {
+                v["any"] = json!(true);
+            }
+            if !a.all("sort").is_empty() {
+                v["sort"] = json!(a.all("sort"));
+            }
+            if !a.all("group").is_empty() {
+                v["group"] = json!(a.all("group"));
+            }
+            for (o, k) in [
+                ("hide", "hide"),
+                ("show", "show"),
+                ("order", "order"),
+                ("clear", "clear"),
+                ("stats", "stats"),
+            ] {
+                list(v, a, o, k);
+            }
+            for k in ["stack", "date", "end"] {
+                put(v, k, a.get(k));
+            }
             "table_view_set"
         }
-        ("view", Some(_)) => { v["view"] = json!(two(a, "the view's name")?); "table_view_delete" }
-        ("new", _) => { v["name"] = json!(two(a, "the new table's name")?); list(v, a, "fields", "fields"); put(v, "csv", csv_arg(a, input)?); v.as_object_mut().unwrap().remove("table"); "table_new" }
-        ("rename", _) => { v["table"] = json!(two(a, "the table's name")?); v["name"] = json!(a.nth(2, "the new name")?); "table_rename" }
-        ("remove", _) => { v["table"] = json!(two(a, "the table's name")?); if a.has("force") { v["force"] = json!(true); } "table_remove" }
+        ("view", Some(_)) => {
+            v["view"] = json!(two(a, "the view's name")?);
+            "table_view_delete"
+        }
+        ("new", _) => {
+            v["name"] = json!(two(a, "the new table's name")?);
+            list(v, a, "fields", "fields");
+            put(v, "csv", csv_arg(a, input)?);
+            v.as_object_mut().unwrap().remove("table");
+            "table_new"
+        }
+        ("rename", _) => {
+            v["table"] = json!(two(a, "the table's name")?);
+            v["name"] = json!(a.nth(2, "the new name")?);
+            "table_rename"
+        }
+        ("remove", _) => {
+            v["table"] = json!(two(a, "the table's name")?);
+            if a.has("force") {
+                v["force"] = json!(true);
+            }
+            "table_remove"
+        }
         _ => {
             put(v, "csv", csv_arg(a, input)?);
-            if let Some(r) = input.json(a, "rows")? { v["rows"] = r; }
-            if v.get("csv").is_none() && v.get("rows").is_none() { return Err(fail("usage", "table import needs --csv FILE|- or --rows JSON|-")); }
-            if a.has("create-fields") { v["create_fields"] = json!(true); }
+            if let Some(r) = input.json(a, "rows")? {
+                v["rows"] = r;
+            }
+            if v.get("csv").is_none() && v.get("rows").is_none() {
+                return Err(fail(
+                    "usage",
+                    "table import needs --csv FILE|- or --rows JSON|-",
+                ));
+            }
+            if a.has("create-fields") {
+                v["create_fields"] = json!(true);
+            }
             "table_import"
         }
     })
@@ -233,26 +557,66 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
     let mut v = json!({});
     // `table add …`, `board rm …`: the subcommand is part of the command.
     let sub = match (cmd, a.pos.first().map(String::as_str)) {
-        ("table", Some(s @ ("add" | "update" | "delete" | "rm" | "duplicate" | "copy" | "move" | "field" | "view" | "new" | "rename" | "remove" | "import"))) | ("board", Some(s @ ("add" | "rm" | "remove" | "set" | "duplicate" | "front" | "back" | "forward" | "backward" | "group" | "ungroup" | "align" | "distribute" | "flip" | "lock" | "unlock"))) => { let s = s.to_string(); a.pos.remove(0); Some(s) }
+        (
+            "table",
+            Some(
+                s @ ("add" | "update" | "delete" | "rm" | "duplicate" | "copy" | "move" | "field"
+                | "view" | "new" | "rename" | "remove" | "import"),
+            ),
+        )
+        | (
+            "board",
+            Some(
+                s @ ("add" | "rm" | "remove" | "set" | "duplicate" | "front" | "back" | "forward"
+                | "backward" | "group" | "ungroup" | "align" | "distribute" | "flip" | "lock"
+                | "unlock"),
+            ),
+        ) => {
+            let s = s.to_string();
+            a.pos.remove(0);
+            Some(s)
+        }
         _ => None,
     };
-    if cmd == "table" && let Some(s @ ("field" | "view" | "new" | "rename" | "remove" | "import")) = sub.as_deref() {
+    if cmd == "table"
+        && let Some(s @ ("field" | "view" | "new" | "rename" | "remove" | "import")) =
+            sub.as_deref()
+    {
         let op = table_calls(s, a, input, &mut v)?;
         return Ok((vec![(op.to_string(), v)], WRITES.contains(&op)));
     }
     let a = &*a;
-    let place = |v: &mut Value| { for k in ["after", "before", "into"] { put(v, k, a.get(k)); } put(v, "end_of", a.get("end-of")); put(v, "to", ["start", "end"].into_iter().find(|f| a.has(f))); };
+    let place = |v: &mut Value| {
+        for k in ["after", "before", "into"] {
+            put(v, k, a.get(k));
+        }
+        put(v, "end_of", a.get("end-of"));
+        put(v, "to", ["start", "end"].into_iter().find(|f| a.has(f)));
+    };
     let with_doc = |v: &mut Value, need_ref: bool| -> R<()> {
         // `DOC#REF`: the session splits it, as a title may hold `#` itself.
         v["doc"] = json!(a.nth(0, "a document")?);
         v["split"] = json!(true);
-        if need_ref { v["need_ref"] = json!(true); }
+        if need_ref {
+            v["need_ref"] = json!(true);
+        }
         // `delu delete 周报 风险` as `delu delete 周报#风险`; `--at` wins.
         let second = (need_ref || matches!(cmd, "read" | "cat" | "blocks")) && a.pos.len() == 2;
-        put(v, "at", a.get("at").map(str::to_string).or(second.then(|| a.pos[1].clone())));
+        put(
+            v,
+            "at",
+            a.get("at")
+                .map(str::to_string)
+                .or(second.then(|| a.pos[1].clone())),
+        );
         put(v, "rev", a.get("expect-rev"));
-        if a.has("section") { v["section"] = json!(true); }
-        if a.has("no-heading") { v["section"] = json!(true); v["heading"] = json!(false); }
+        if a.has("section") {
+            v["section"] = json!(true);
+        }
+        if a.has("no-heading") {
+            v["section"] = json!(true);
+            v["heading"] = json!(false);
+        }
         Ok(())
     };
     let num = |k: &str| a.get(k).and_then(|n| n.parse::<u64>().ok());
@@ -495,12 +859,18 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
 pub fn run() {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let json_out = wants_json(&raw);
-    if raw.first().map(String::as_str) == Some("mcp") { std::process::exit(mcp::serve(raw[1..].to_vec())); }
+    if raw.first().map(String::as_str) == Some("mcp") {
+        std::process::exit(mcp::serve(raw[1..].to_vec()));
+    }
     let mut out = String::new();
     let r = execute(raw, Input(None), &mut out);
     print!("{out}");
     if let Err(e) = r {
-        if json_out { eprintln!("{}", e.json()); } else { eprintln!("{}", e.text()); }
+        if json_out {
+            eprintln!("{}", e.json());
+        } else {
+            eprintln!("{}", e.text());
+        }
         std::process::exit(e.exit());
     }
 }
@@ -509,19 +879,44 @@ pub fn run() {
 pub fn execute(raw: Vec<String>, mut input: Input, out: &mut String) -> R<()> {
     let mut a = parse(raw)?;
     if a.pos.is_empty() {
-        *out += &if a.has("version") { format!("delu {}\n", env!("CARGO_PKG_VERSION")) } else { format!("{}\n", help::HELP) };
+        *out += &if a.has("version") {
+            format!("delu {}\n", env!("CARGO_PKG_VERSION"))
+        } else {
+            format!("{}\n", help::HELP)
+        };
         return Ok(());
     }
     let cmd = a.pos.remove(0);
-    if cmd != "set" && (a.has("seq-auto") || a.has("no-seq-auto") || a.get("seq-auto").is_some() || a.get("no-seq-auto").is_some()) {
-        return Err(fail("usage", "--seq-auto / --no-seq-auto apply to `delu set` only").hint("delu set DOC#REF --seq-auto turns a heading's numbering on"));
+    if cmd != "set"
+        && (a.has("seq-auto")
+            || a.has("no-seq-auto")
+            || a.get("seq-auto").is_some()
+            || a.get("no-seq-auto").is_some())
+    {
+        return Err(fail(
+            "usage",
+            "--seq-auto / --no-seq-auto apply to `delu set` only",
+        )
+        .hint("delu set DOC#REF --seq-auto turns a heading's numbering on"));
     }
     match cmd.as_str() {
-        "help" => { *out += &help::of(a.pos.first().map(String::as_str))?; return Ok(()); }
+        "help" => {
+            *out += &help::of(a.pos.first().map(String::as_str))?;
+            return Ok(());
+        }
         // `guide import`: a write like the others, below.
-        "guide" | "skill" if a.pos.first().map(String::as_str) != Some("import") => { *out += GUIDE; return Ok(()); }
-        "version" => { *out += &format!("delu {}\n", env!("CARGO_PKG_VERSION")); return Ok(()); }
-        _ if a.has("help") => { *out += &help::of(Some(&cmd))?; return Ok(()); }
+        "guide" | "skill" if a.pos.first().map(String::as_str) != Some("import") => {
+            *out += GUIDE;
+            return Ok(());
+        }
+        "version" => {
+            *out += &format!("delu {}\n", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        _ if a.has("help") => {
+            *out += &help::of(Some(&cmd))?;
+            return Ok(());
+        }
         // The sidebar's list, which may be empty: no library to open first.
         "folders" => return app_control::folders(&a, out),
         _ => {}
@@ -529,20 +924,33 @@ pub fn execute(raw: Vec<String>, mut input: Input, out: &mut String) -> R<()> {
     let json_out = a.has("json");
     let dry = a.has("dry-run");
     let mut s = Session::open(a.get("library"))?;
-    if cmd == "open" { return app_control::open(&mut s, &a, out); }
+    if cmd == "open" {
+        return app_control::open(&mut s, &a, out);
+    }
     if cmd == "run" {
         let code = match (a.get("code"), a.pos.first().map(String::as_str)) {
             (Some(c), _) => c.to_string(),
-            (None, Some("-")) | (None, None) => input.text().map_err(|_| fail("usage", "run needs a script: a file, - (stdin) or -e CODE"))?,
-            (None, Some(f)) => std::fs::read_to_string(f).map_err(|e| fail("io", format!("{f}: {e}")))?,
+            (None, Some("-")) | (None, None) => input
+                .text()
+                .map_err(|_| fail("usage", "run needs a script: a file, - (stdin) or -e CODE"))?,
+            (None, Some(f)) => {
+                std::fs::read_to_string(f).map_err(|e| fail("io", format!("{f}: {e}")))?
+            }
         };
-        let timeout = a.get("timeout").and_then(|t| t.parse::<u64>().ok()).unwrap_or(60);
+        let timeout = a
+            .get("timeout")
+            .and_then(|t| t.parse::<u64>().ok())
+            .unwrap_or(60);
         let (back, r) = js::run(s, &code, timeout, out);
         s = back;
         r?;
         if s.changed() {
             let report = s.commit(dry)?;
-            if json_out { *out += &format!("{}\n", json!({ "committed": !dry, "changes": report })); } else { *out += &output::report(&report, dry); }
+            if json_out {
+                *out += &format!("{}\n", json!({ "committed": !dry, "changes": report }));
+            } else {
+                *out += &output::report(&report, dry);
+            }
         }
         return Ok(());
     }
@@ -550,24 +958,41 @@ pub fn execute(raw: Vec<String>, mut input: Input, out: &mut String) -> R<()> {
     let mut results = vec![];
     for (op, args) in &calls {
         let v = s.call(op, args)?;
-        if !json_out { *out += &output::text(op, &v); }
+        if !json_out {
+            *out += &output::text(op, &v);
+        }
         results.push(v);
     }
-    let mut v = if results.len() == 1 { results.pop().unwrap() } else { json!(results) };
+    let mut v = if results.len() == 1 {
+        results.pop().unwrap()
+    } else {
+        json!(results)
+    };
     if write {
         let report = s.commit(dry)?;
         if json_out {
-            if !v.is_object() { v = json!({ "results": v }); }
+            if !v.is_object() {
+                v = json!({ "results": v });
+            }
             v["changes"] = report;
             v["committed"] = json!(!dry);
-        } else { *out += &output::report(&report, dry); }
+        } else {
+            *out += &output::report(&report, dry);
+        }
     }
-    if json_out { *out += &format!("{v}\n"); }
+    if json_out {
+        *out += &format!("{v}\n");
+    }
     // `new … --open`: written, then shown in Delu Pad, as 新建 there opens what it made.
-    if cmd == "new" && a.has("open") && !dry && let Some(path) = v.get("path").and_then(Value::as_str) {
+    if cmd == "new"
+        && a.has("open")
+        && !dry
+        && let Some(path) = v.get("path").and_then(Value::as_str)
+    {
         let mut s = Session::open(a.get("library"))?;
         let mut how = parse(vec![path.to_string()])?;
-        how.flags.extend(a.flags.iter().filter(|f| *f == "json").cloned());
+        how.flags
+            .extend(a.flags.iter().filter(|f| *f == "json").cloned());
         app_control::open(&mut s, &how, out)?;
     }
     Ok(())

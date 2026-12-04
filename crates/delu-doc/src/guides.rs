@@ -10,8 +10,12 @@ include!(concat!(env!("OUT_DIR"), "/guides.rs"));
 pub const ASSETS: &str = ".assets/guides/";
 
 /// The guides. The `chinese` flag is kept for callers and ignored: the app is English-only.
-pub fn files(_chinese: bool) -> Vec<(&'static str, &'static [u8])> { FILES.to_vec() }
+pub fn files(_chinese: bool) -> Vec<(&'static str, &'static [u8])> {
+    FILES.to_vec()
+}
 
 /// The folder an import makes, by the guides' language (the app's other
 /// languages name it through their own tables).
-pub fn folder_name(_chinese: bool) -> &'static str { "Delu Guide" }
+pub fn folder_name(_chinese: bool) -> &'static str {
+    "Delu Guide"
+}

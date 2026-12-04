@@ -80,14 +80,19 @@ pub const LANGS: &[(&str, &str, &[&str])] = &[
 pub const PLAIN: &str = "Plain Text";
 
 fn squash(s: &str) -> String {
-    s.chars().filter(|c| !c.is_whitespace() && *c != '-' && *c != '_').flat_map(char::to_lowercase).collect()
+    s.chars()
+        .filter(|c| !c.is_whitespace() && *c != '-' && *c != '_')
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 fn exact(s: &str) -> Option<&'static str> {
     let q = squash(s);
     LANGS
         .iter()
-        .find(|(name, token, aliases)| squash(name) == q || *token == q || aliases.contains(&q.as_str()))
+        .find(|(name, token, aliases)| {
+            squash(name) == q || *token == q || aliases.contains(&q.as_str())
+        })
         .map(|(name, ..)| *name)
 }
 
@@ -102,7 +107,10 @@ pub fn from_token(token: &str) -> String {
 
 /// DocxXML `lang` token for a display name.
 pub fn to_token(name: &str) -> String {
-    LANGS.iter().find(|(n, ..)| *n == name).map_or_else(|| name.to_string(), |(_, t, _)| t.to_string())
+    LANGS
+        .iter()
+        .find(|(n, ..)| *n == name)
+        .map_or_else(|| name.to_string(), |(_, t, _)| t.to_string())
 }
 
 /// Resolves a typed info string (``` fence, paste): exact alias, then display
@@ -126,7 +134,10 @@ pub fn resolve(s: &str) -> &'static str {
         let mut it = hay.chars();
         q.chars().all(|c| it.any(|h| h == c))
     };
-    LANGS.iter().find(|(n, ..)| subseq(&squash(n))).map_or(PLAIN, |(n, ..)| n)
+    LANGS
+        .iter()
+        .find(|(n, ..)| subseq(&squash(n)))
+        .map_or(PLAIN, |(n, ..)| n)
 }
 
 #[cfg(test)]

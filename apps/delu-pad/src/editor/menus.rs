@@ -48,10 +48,22 @@ pub struct SlashGroup {
 /// Icons per row in the basic group's icon grid.
 pub const GRID_COLS: usize = 6;
 pub const GROUPS: [SlashGroup; 4] = [
-    SlashGroup { title: "Basic", keywords: &["basic"] },
-    SlashGroup { title: "Common", keywords: &["common"] },
-    SlashGroup { title: "Collaboration", keywords: &["collaboration"] },
-    SlashGroup { title: "Widgets", keywords: &["miniapp"] },
+    SlashGroup {
+        title: "Basic",
+        keywords: &["basic"],
+    },
+    SlashGroup {
+        title: "Common",
+        keywords: &["common"],
+    },
+    SlashGroup {
+        title: "Collaboration",
+        keywords: &["collaboration"],
+    },
+    SlashGroup {
+        title: "Widgets",
+        keywords: &["miniapp"],
+    },
 ];
 
 pub const BLUE: u32 = 0x336df4;
@@ -67,131 +79,234 @@ pub const SLASH_ITEMS: &[SlashItem] = &[
     SlashItem {
         kind: SlashKind::Text,
         label: "Text",
-        icon: "type", color: BLUE,
+        icon: "type",
+        color: BLUE,
         group: 0,
         keywords: &["text"],
     },
     SlashItem {
         kind: SlashKind::Heading(1),
         label: "Heading 1",
-        icon: "heading-1", color: BLUE,
+        icon: "heading-1",
+        color: BLUE,
         group: 0,
         keywords: &["heading1", "header1", "h1"],
     },
     SlashItem {
         kind: SlashKind::Heading(2),
         label: "Heading 2",
-        icon: "heading-2", color: BLUE,
+        icon: "heading-2",
+        color: BLUE,
         group: 0,
         keywords: &["heading2", "header2", "h2"],
     },
     SlashItem {
         kind: SlashKind::Heading(3),
         label: "Heading 3",
-        icon: "heading-3", color: BLUE,
+        icon: "heading-3",
+        color: BLUE,
         group: 0,
         keywords: &["heading3", "header3", "h3"],
     },
     SlashItem {
         kind: SlashKind::Heading(4),
         label: "Heading 4",
-        icon: "heading-4", color: BLUE,
+        icon: "heading-4",
+        color: BLUE,
         group: 0,
         keywords: &["heading4", "header4", "h4"],
     },
     SlashItem {
         kind: SlashKind::Heading(5),
         label: "Heading 5",
-        icon: "heading-5", color: BLUE,
+        icon: "heading-5",
+        color: BLUE,
         group: 0,
         keywords: &["heading5", "header5", "h5"],
     },
     SlashItem {
         kind: SlashKind::Ordered,
         label: "Numbered list",
-        icon: "list-ordered", color: INDIGO,
+        icon: "list-ordered",
+        color: INDIGO,
         group: 0,
         keywords: &["numbered", "ordered", "list"],
     },
     SlashItem {
         kind: SlashKind::Bullet,
         label: "Bulleted list",
-        icon: "list", color: INDIGO,
+        icon: "list",
+        color: INDIGO,
         group: 0,
         keywords: &["bullet", "unordered", "list"],
     },
-    SlashItem { kind: SlashKind::Todo, label: "To-do", icon: "todo", color: INDIGO, group: 0, keywords: &["todo"] },
-    SlashItem { kind: SlashKind::Code, label: "Code block", icon: "braces", color: GREEN, group: 0, keywords: &["code"] },
+    SlashItem {
+        kind: SlashKind::Todo,
+        label: "To-do",
+        icon: "todo",
+        color: INDIGO,
+        group: 0,
+        keywords: &["todo"],
+    },
+    SlashItem {
+        kind: SlashKind::Code,
+        label: "Code block",
+        icon: "braces",
+        color: GREEN,
+        group: 0,
+        keywords: &["code"],
+    },
     SlashItem {
         kind: SlashKind::Quote,
         label: "Quote",
-        icon: "quote", color: BLUE,
+        icon: "quote",
+        color: BLUE,
         group: 0,
         keywords: &["quote", "cite"],
     },
-    SlashItem { kind: SlashKind::Callout, label: "Callout", icon: "callout", color: ORANGE, group: 0, keywords: &["callout", "highlight"] },
+    SlashItem {
+        kind: SlashKind::Callout,
+        label: "Callout",
+        icon: "callout",
+        color: ORANGE,
+        group: 0,
+        keywords: &["callout", "highlight"],
+    },
     SlashItem {
         kind: SlashKind::Divider,
         label: "Divider",
-        icon: "divider", color: ORANGE,
+        icon: "divider",
+        color: ORANGE,
         group: 0,
         keywords: &["divider", "line"],
     },
     SlashItem {
         kind: SlashKind::Link,
         label: "Link",
-        icon: "link", color: BLUE,
+        icon: "link",
+        color: BLUE,
         group: 0,
         keywords: &["link", "url", "hyperlink"],
     },
-    SlashItem { kind: SlashKind::Todo, label: "To-do", icon: "todo", color: INDIGO, group: 1, keywords: &["todo"] },
-    SlashItem { kind: SlashKind::Image, label: "Image", icon: "image", color: YELLOW, group: 1, keywords: &["image"] },
+    SlashItem {
+        kind: SlashKind::Todo,
+        label: "To-do",
+        icon: "todo",
+        color: INDIGO,
+        group: 1,
+        keywords: &["todo"],
+    },
+    SlashItem {
+        kind: SlashKind::Image,
+        label: "Image",
+        icon: "image",
+        color: YELLOW,
+        group: 1,
+        keywords: &["image"],
+    },
     SlashItem {
         kind: SlashKind::File,
         label: "Video or file",
-        icon: "paperclip", color: WATHET,
+        icon: "paperclip",
+        color: WATHET,
         group: 1,
         keywords: &["file", "video", "attachment"],
     },
-    SlashItem { kind: SlashKind::Table, label: "Table", icon: "table", color: TEAL, group: 1, keywords: &["table"] },
+    SlashItem {
+        kind: SlashKind::Table,
+        label: "Table",
+        icon: "table",
+        color: TEAL,
+        group: 1,
+        keywords: &["table"],
+    },
     SlashItem {
         kind: SlashKind::Grid,
         label: "Columns",
-        icon: "columns-2", color: INDIGO,
+        icon: "columns-2",
+        color: INDIGO,
         group: 1,
         keywords: &["column", "grid"],
     },
     SlashItem {
         kind: SlashKind::Callout,
         label: "Callout",
-        icon: "callout", color: ORANGE,
+        icon: "callout",
+        color: ORANGE,
         group: 1,
         keywords: &["callout", "highlight"],
     },
-    SlashItem { kind: SlashKind::Toggle, label: "Toggle", icon: "callout", color: ORANGE, group: 1, keywords: &["toggle", "details", "fold", "collapse"] },
+    SlashItem {
+        kind: SlashKind::Toggle,
+        label: "Toggle",
+        icon: "callout",
+        color: ORANGE,
+        group: 1,
+        keywords: &["toggle", "details", "fold", "collapse"],
+    },
     SlashItem {
         kind: SlashKind::Formula,
         label: "Equation",
-        icon: "sigma", color: NEUTRAL,
+        icon: "sigma",
+        color: NEUTRAL,
         group: 1,
         keywords: &["latex", "formula", "equation", "math"],
     },
-    SlashItem { kind: SlashKind::DataTable, label: "Database", icon: "doc-table", color: TEAL, group: 1, keywords: &["database", "bitable", "datatable", "base"] },
-    SlashItem { kind: SlashKind::Board, label: "Board", icon: "board", color: GREEN, group: 1, keywords: &["board", "whiteboard", "excalidraw", "draw"] },
-    SlashItem { kind: SlashKind::Button, label: "Button", icon: "button", color: BLUE, group: 1, keywords: &["button"] },
+    SlashItem {
+        kind: SlashKind::DataTable,
+        label: "Database",
+        icon: "doc-table",
+        color: TEAL,
+        group: 1,
+        keywords: &["database", "bitable", "datatable", "base"],
+    },
+    SlashItem {
+        kind: SlashKind::Board,
+        label: "Board",
+        icon: "board",
+        color: GREEN,
+        group: 1,
+        keywords: &["board", "whiteboard", "excalidraw", "draw"],
+    },
+    SlashItem {
+        kind: SlashKind::Button,
+        label: "Button",
+        icon: "button",
+        color: BLUE,
+        group: 1,
+        keywords: &["button"],
+    },
     SlashItem {
         kind: SlashKind::Reminder,
         label: "Date reminder",
-        icon: "alarm-clock", color: ORANGE,
+        icon: "alarm-clock",
+        color: ORANGE,
         group: 2,
         keywords: &["reminder", "date"],
     },
-    SlashItem { kind: SlashKind::Countdown, label: "Countdown", icon: "timer", color: ORANGE, group: 3, keywords: &["timer", "countdown"] },
+    SlashItem {
+        kind: SlashKind::Countdown,
+        label: "Countdown",
+        icon: "timer",
+        color: ORANGE,
+        group: 3,
+        keywords: &["timer", "countdown"],
+    },
 ];
 
 /// What a Markdown file can hold: blocks Markdown writes back as they are.
 pub fn markdown_ok(kind: SlashKind) -> bool {
-    !matches!(kind, SlashKind::File | SlashKind::Grid | SlashKind::Formula | SlashKind::Button | SlashKind::Reminder | SlashKind::Countdown | SlashKind::Board | SlashKind::DataTable)
+    !matches!(
+        kind,
+        SlashKind::File
+            | SlashKind::Grid
+            | SlashKind::Formula
+            | SlashKind::Button
+            | SlashKind::Reminder
+            | SlashKind::Countdown
+            | SlashKind::Board
+            | SlashKind::DataTable
+    )
 }
 
 /// Whether a basic-group item shows in the icon grid. Text shows only where
@@ -209,15 +324,31 @@ pub fn basic_visible(kind: SlashKind, grid: bool, with_text: bool) -> bool {
 
 /// Shortcut and Markdown hint for a basic item's grid tooltip.
 pub fn basic_tip(kind: SlashKind) -> (Option<&'static str>, Option<&'static str>) {
-    let turn = |label: &str| TURN_ITEMS.iter().find(|t| t.label == label).map(|t| (t.keys.map(|k| crate::shortcuts::hint(t.action, k)), t.md));
+    let turn = |label: &str| {
+        TURN_ITEMS
+            .iter()
+            .find(|t| t.label == label)
+            .map(|t| (t.keys.map(|k| crate::shortcuts::hint(t.action, k)), t.md))
+    };
     match kind {
         SlashKind::Text => turn("Text"),
-        SlashKind::Heading(l) => turn(["Heading 1", "Heading 2", "Heading 3", "Heading 4", "Heading 5"][(l.clamp(1, 5) - 1) as usize]),
+        SlashKind::Heading(l) => turn(
+            [
+                "Heading 1",
+                "Heading 2",
+                "Heading 3",
+                "Heading 4",
+                "Heading 5",
+            ][(l.clamp(1, 5) - 1) as usize],
+        ),
         SlashKind::Ordered => turn("Numbered list"),
         SlashKind::Bullet => turn("Bulleted list"),
         SlashKind::Code => turn("Code block"),
         SlashKind::Quote => turn("Quote"),
-        SlashKind::Divider => Some((Some(crate::shortcuts::hint("editor::InsertDivider", "⌘ + ⌥ + S")), Some("---"))),
+        SlashKind::Divider => Some((
+            Some(crate::shortcuts::hint("editor::InsertDivider", "⌘ + ⌥ + S")),
+            Some("---"),
+        )),
         SlashKind::Link => Some((None, None)),
         _ => None,
     }
@@ -234,7 +365,9 @@ pub fn filter_slash(query: &str) -> Vec<usize> {
     let contains = |words: &[&str]| words.iter().any(|w| w.to_lowercase().contains(&q));
     let mut ranked: Vec<(u8, usize)> = vec![];
     for (i, it) in SLASH_ITEMS.iter().enumerate() {
-        let item_words: Vec<&str> = std::iter::once(it.label).chain(it.keywords.iter().copied()).collect();
+        let item_words: Vec<&str> = std::iter::once(it.label)
+            .chain(it.keywords.iter().copied())
+            .collect();
         let group_words = GROUPS[it.group].keywords;
         let rank = if prefix(&item_words) {
             0
@@ -267,18 +400,114 @@ pub struct TurnItem {
 }
 
 pub const TURN_ITEMS: &[TurnItem] = &[
-    TurnItem { label: "Text", action: "editor::TurnText", icon: "type", keys: Some("⌘ + ⌥ + 0"), tip: "Text", md: None, kind: || BlockKind::Text },
-    TurnItem { label: "Heading 1", action: "editor::TurnH1", icon: "heading-1", keys: Some("⌘ + ⌥ + 1"), tip: "Heading 1", md: Some("# Space"), kind: || heading(1) },
-    TurnItem { label: "Heading 2", action: "editor::TurnH2", icon: "heading-2", keys: Some("⌘ + ⌥ + 2"), tip: "Heading 2", md: Some("## Space"), kind: || heading(2) },
-    TurnItem { label: "Heading 3", action: "editor::TurnH3", icon: "heading-3", keys: Some("⌘ + ⌥ + 3"), tip: "Heading 3", md: Some("### Space"), kind: || heading(3) },
-    TurnItem { label: "Heading 4", action: "editor::TurnH4", icon: "heading-4", keys: Some("⌘ + ⌥ + 4"), tip: "Heading 4", md: Some("#### Space"), kind: || heading(4) },
-    TurnItem { label: "Heading 5", action: "editor::TurnH5", icon: "heading-5", keys: Some("⌘ + ⌥ + 5"), tip: "Heading 5", md: Some("##### Space"), kind: || heading(5) },
-    TurnItem { label: "Numbered list", action: "editor::TurnOrdered", icon: "list-ordered", keys: Some("⌘ + Shift + 7"), tip: "Numbered list", md: Some("1. Space"), kind: || BlockKind::Ordered { seq: None } },
-    TurnItem { label: "Bulleted list", action: "editor::TurnBullet", icon: "list", keys: Some("⌘ + Shift + 8"), tip: "Bulleted list", md: Some("- Space or * Space"), kind: || BlockKind::Bullet },
-    TurnItem { label: "To-do", action: "editor::TurnTodo", icon: "todo", keys: Some("⌘ + ⌥ + T"), tip: "To-do list", md: Some("[] Space"), kind: || BlockKind::Todo { done: false } },
-    TurnItem { label: "Code block", action: "editor::TurnCode", icon: "braces", keys: Some("⌘ + ⌥ + C"), tip: "Code block", md: Some("``` Space or ``` language Space"), kind: || code_block("Plain Text") },
-    TurnItem { label: "Quote", action: "editor::TurnQuote", icon: "quote", keys: Some("⌘ + Shift + >"), tip: "Quote", md: Some("> Space"), kind: || BlockKind::Quote },
-    TurnItem { label: "Callout", action: "", icon: "callout", keys: None, tip: "Callout", md: None, kind: || callout(None) },
+    TurnItem {
+        label: "Text",
+        action: "editor::TurnText",
+        icon: "type",
+        keys: Some("⌘ + ⌥ + 0"),
+        tip: "Text",
+        md: None,
+        kind: || BlockKind::Text,
+    },
+    TurnItem {
+        label: "Heading 1",
+        action: "editor::TurnH1",
+        icon: "heading-1",
+        keys: Some("⌘ + ⌥ + 1"),
+        tip: "Heading 1",
+        md: Some("# Space"),
+        kind: || heading(1),
+    },
+    TurnItem {
+        label: "Heading 2",
+        action: "editor::TurnH2",
+        icon: "heading-2",
+        keys: Some("⌘ + ⌥ + 2"),
+        tip: "Heading 2",
+        md: Some("## Space"),
+        kind: || heading(2),
+    },
+    TurnItem {
+        label: "Heading 3",
+        action: "editor::TurnH3",
+        icon: "heading-3",
+        keys: Some("⌘ + ⌥ + 3"),
+        tip: "Heading 3",
+        md: Some("### Space"),
+        kind: || heading(3),
+    },
+    TurnItem {
+        label: "Heading 4",
+        action: "editor::TurnH4",
+        icon: "heading-4",
+        keys: Some("⌘ + ⌥ + 4"),
+        tip: "Heading 4",
+        md: Some("#### Space"),
+        kind: || heading(4),
+    },
+    TurnItem {
+        label: "Heading 5",
+        action: "editor::TurnH5",
+        icon: "heading-5",
+        keys: Some("⌘ + ⌥ + 5"),
+        tip: "Heading 5",
+        md: Some("##### Space"),
+        kind: || heading(5),
+    },
+    TurnItem {
+        label: "Numbered list",
+        action: "editor::TurnOrdered",
+        icon: "list-ordered",
+        keys: Some("⌘ + Shift + 7"),
+        tip: "Numbered list",
+        md: Some("1. Space"),
+        kind: || BlockKind::Ordered { seq: None },
+    },
+    TurnItem {
+        label: "Bulleted list",
+        action: "editor::TurnBullet",
+        icon: "list",
+        keys: Some("⌘ + Shift + 8"),
+        tip: "Bulleted list",
+        md: Some("- Space or * Space"),
+        kind: || BlockKind::Bullet,
+    },
+    TurnItem {
+        label: "To-do",
+        action: "editor::TurnTodo",
+        icon: "todo",
+        keys: Some("⌘ + ⌥ + T"),
+        tip: "To-do list",
+        md: Some("[] Space"),
+        kind: || BlockKind::Todo { done: false },
+    },
+    TurnItem {
+        label: "Code block",
+        action: "editor::TurnCode",
+        icon: "braces",
+        keys: Some("⌘ + ⌥ + C"),
+        tip: "Code block",
+        md: Some("``` Space or ``` language Space"),
+        kind: || code_block("Plain Text"),
+    },
+    TurnItem {
+        label: "Quote",
+        action: "editor::TurnQuote",
+        icon: "quote",
+        keys: Some("⌘ + Shift + >"),
+        tip: "Quote",
+        md: Some("> Space"),
+        kind: || BlockKind::Quote,
+    },
+    TurnItem {
+        label: "Callout",
+        action: "",
+        icon: "callout",
+        keys: None,
+        tip: "Callout",
+        md: None,
+        kind: || callout(None),
+    },
 ];
 
 /// Which variant of the handle menu a block gets.
@@ -321,11 +550,19 @@ impl MenuShape {
 }
 
 pub fn heading(level: u8) -> BlockKind {
-    BlockKind::Heading { level, seq_auto: false }
+    BlockKind::Heading {
+        level,
+        seq_auto: false,
+    }
 }
 
 pub fn code_block(lang: &str) -> BlockKind {
-    BlockKind::Code { lang: lang.to_string(), caption: None, wrap: false, show_code: false }
+    BlockKind::Code {
+        lang: lang.to_string(),
+        caption: None,
+        wrap: false,
+        show_code: false,
+    }
 }
 
 pub fn callout(emoji: Option<&str>) -> BlockKind {
@@ -347,8 +584,8 @@ pub fn same_kind(a: &BlockKind, b: &BlockKind) -> bool {
 }
 
 pub const CALLOUT_EMOJI: [&str; 30] = [
-    "💡", "👍", "🌟", "🎉", "📌", "📚", "✏️", "✍️", "❤️", "📍", "🥖", "⚽", "🎹", "🎼", "⛱️", "🎨", "🥇", "🏆", "🎁", "🌅",
-    "🏕️", "🏖️", "🏝️", "🚅", "🥛", "🌰", "🍰", "🍞", "🦄", "🐵",
+    "💡", "👍", "🌟", "🎉", "📌", "📚", "✏️", "✍️", "❤️", "📍", "🥖", "⚽", "🎹", "🎼", "⛱️", "🎨",
+    "🥇", "🏆", "🎁", "🌅", "🏕️", "🏖️", "🏝️", "🚅", "🥛", "🌰", "🍰", "🍞", "🦄", "🐵",
 ];
 
 pub fn random_index(n: usize) -> usize {
@@ -368,8 +605,11 @@ pub fn filter_languages(q: &str) -> Vec<&'static str> {
         return LANGS.iter().map(|l| l.0).collect();
     }
     let names = || LANGS.iter().map(|l| l.0);
-    let mut prefix: Vec<&str> = names().filter(|l| l.to_lowercase().starts_with(&q)).collect();
-    let rest = names().filter(|l| !l.to_lowercase().starts_with(&q) && l.to_lowercase().contains(&q));
+    let mut prefix: Vec<&str> = names()
+        .filter(|l| l.to_lowercase().starts_with(&q))
+        .collect();
+    let rest =
+        names().filter(|l| !l.to_lowercase().starts_with(&q) && l.to_lowercase().contains(&q));
     prefix.extend(rest);
     prefix
 }
@@ -388,16 +628,86 @@ pub struct DeluSlash {
 
 /// The menu's rows, in order. Nothing else is offered: Delu Pad writes Markdown only.
 pub const DELU_SLASH: [DeluSlash; 10] = [
-    DeluSlash { kind: SlashKind::Text, tile: "T", label: "Text", md: "", section: 0, keywords: &["paragraph", "plain"] },
-    DeluSlash { kind: SlashKind::Heading(1), tile: "H1", label: "Heading 1", md: "#", section: 0, keywords: &["h1", "title"] },
-    DeluSlash { kind: SlashKind::Heading(2), tile: "H2", label: "Heading 2", md: "##", section: 0, keywords: &["h2", "subtitle"] },
-    DeluSlash { kind: SlashKind::Bullet, tile: "\u{2022}", label: "Bulleted list", md: "-", section: 0, keywords: &["bullet", "list", "unordered"] },
-    DeluSlash { kind: SlashKind::Todo, tile: "\u{2610}", label: "To-do", md: "- [ ]", section: 0, keywords: &["todo", "task", "checklist", "checkbox"] },
-    DeluSlash { kind: SlashKind::Quote, tile: "\u{201d}", label: "Quote", md: ">", section: 0, keywords: &["blockquote", "cite"] },
-    DeluSlash { kind: SlashKind::Callout, tile: "!", label: "Callout", md: "> [!note]", section: 1, keywords: &["note", "admonition", "highlight"] },
-    DeluSlash { kind: SlashKind::Code, tile: "{ }", label: "Code", md: "```", section: 1, keywords: &["snippet", "fence"] },
-    DeluSlash { kind: SlashKind::Toggle, tile: "\u{25b8}", label: "Toggle", md: "> [!note]-", section: 1, keywords: &["details", "fold", "collapse"] },
-    DeluSlash { kind: SlashKind::Image, tile: "\u{25a3}", label: "Image or embed", md: "![[ ]]", section: 1, keywords: &["picture", "photo", "embed", "file"] },
+    DeluSlash {
+        kind: SlashKind::Text,
+        tile: "T",
+        label: "Text",
+        md: "",
+        section: 0,
+        keywords: &["paragraph", "plain"],
+    },
+    DeluSlash {
+        kind: SlashKind::Heading(1),
+        tile: "H1",
+        label: "Heading 1",
+        md: "#",
+        section: 0,
+        keywords: &["h1", "title"],
+    },
+    DeluSlash {
+        kind: SlashKind::Heading(2),
+        tile: "H2",
+        label: "Heading 2",
+        md: "##",
+        section: 0,
+        keywords: &["h2", "subtitle"],
+    },
+    DeluSlash {
+        kind: SlashKind::Bullet,
+        tile: "\u{2022}",
+        label: "Bulleted list",
+        md: "-",
+        section: 0,
+        keywords: &["bullet", "list", "unordered"],
+    },
+    DeluSlash {
+        kind: SlashKind::Todo,
+        tile: "\u{2610}",
+        label: "To-do",
+        md: "- [ ]",
+        section: 0,
+        keywords: &["todo", "task", "checklist", "checkbox"],
+    },
+    DeluSlash {
+        kind: SlashKind::Quote,
+        tile: "\u{201d}",
+        label: "Quote",
+        md: ">",
+        section: 0,
+        keywords: &["blockquote", "cite"],
+    },
+    DeluSlash {
+        kind: SlashKind::Callout,
+        tile: "!",
+        label: "Callout",
+        md: "> [!note]",
+        section: 1,
+        keywords: &["note", "admonition", "highlight"],
+    },
+    DeluSlash {
+        kind: SlashKind::Code,
+        tile: "{ }",
+        label: "Code",
+        md: "```",
+        section: 1,
+        keywords: &["snippet", "fence"],
+    },
+    DeluSlash {
+        kind: SlashKind::Toggle,
+        tile: "\u{25b8}",
+        label: "Toggle",
+        md: "> [!note]-",
+        section: 1,
+        keywords: &["details", "fold", "collapse"],
+    },
+    DeluSlash {
+        kind: SlashKind::Image,
+        tile: "\u{25a3}",
+        label: "Image or embed",
+        md: "![[ ]]",
+        section: 1,
+        keywords: &["picture", "photo", "embed", "file"],
+    },
 ];
 
 /// The row for `kind`, if the menu offers it.
@@ -415,8 +725,18 @@ pub fn delu_filter(query: &str, available: &[usize]) -> Vec<usize> {
     let q = query.trim().to_lowercase();
     DELU_SLASH
         .iter()
-        .filter(|r| q.is_empty() || r.label.to_lowercase().contains(&q) || r.keywords.iter().any(|k| k.starts_with(q.as_str())) || r.md == q)
-        .filter_map(|r| available.iter().copied().find(|i| SLASH_ITEMS[*i].kind == r.kind))
+        .filter(|r| {
+            q.is_empty()
+                || r.label.to_lowercase().contains(&q)
+                || r.keywords.iter().any(|k| k.starts_with(q.as_str()))
+                || r.md == q
+        })
+        .filter_map(|r| {
+            available
+                .iter()
+                .copied()
+                .find(|i| SLASH_ITEMS[*i].kind == r.kind)
+        })
         .collect()
 }
 
@@ -427,9 +747,20 @@ mod tests {
     /// A prefix of a label or keyword finds the item: `tab` → Table, `col` → Columns, `count` → Countdown.
     #[test]
     fn slash_prefix() {
-        for (q, want) in [("tab", "Table"), ("tabl", "Table"), ("col", "Columns"), ("count", "Countdown"), ("call", "Callout"), ("data", "Database"), ("togg", "Toggle")] {
+        for (q, want) in [
+            ("tab", "Table"),
+            ("tabl", "Table"),
+            ("col", "Columns"),
+            ("count", "Countdown"),
+            ("call", "Callout"),
+            ("data", "Database"),
+            ("togg", "Toggle"),
+        ] {
             let r = filter_slash(q);
-            assert!(r.iter().any(|i| SLASH_ITEMS[*i].label == want), "{q} should find {want}");
+            assert!(
+                r.iter().any(|i| SLASH_ITEMS[*i].label == want),
+                "{q} should find {want}"
+            );
         }
         assert_eq!(SLASH_ITEMS[filter_slash("tabl")[0]].label, "Table");
     }
@@ -437,7 +768,10 @@ mod tests {
     #[test]
     fn slash_ranking() {
         let r = filter_slash("common");
-        assert!(r.iter().all(|i| SLASH_ITEMS[*i].group == 1), "a group name lists the group");
+        assert!(
+            r.iter().all(|i| SLASH_ITEMS[*i].group == 1),
+            "a group name lists the group"
+        );
         // Sub-page list left the menu with folders (pages no longer hold pages).
         assert_eq!(r.len(), SLASH_ITEMS.iter().filter(|i| i.group == 1).count());
         assert_eq!(r.len(), 11);
@@ -445,13 +779,29 @@ mod tests {
         assert_eq!(SLASH_ITEMS[filter_slash("count")[0]].label, "Countdown");
         let r = filter_slash("list");
         assert_eq!(SLASH_ITEMS[r[0]].label, "Numbered list");
-        assert_eq!(filter_slash("").len(), SLASH_ITEMS.len(), "no query lists everything");
+        assert_eq!(
+            filter_slash("").len(),
+            SLASH_ITEMS.len(),
+            "no query lists everything"
+        );
     }
 
     #[test]
     fn menu_tables_are_english() {
         let cjk = |s: &str| s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
-        for it in SLASH_ITEMS { assert!(!cjk(it.label) && !it.keywords.iter().any(|k| cjk(k)), "{}", it.label); }
-        for it in TURN_ITEMS { assert!(!cjk(it.label) && !cjk(it.tip) && !it.md.is_some_and(cjk), "{}", it.label); }
+        for it in SLASH_ITEMS {
+            assert!(
+                !cjk(it.label) && !it.keywords.iter().any(|k| cjk(k)),
+                "{}",
+                it.label
+            );
+        }
+        for it in TURN_ITEMS {
+            assert!(
+                !cjk(it.label) && !cjk(it.tip) && !it.md.is_some_and(cjk),
+                "{}",
+                it.label
+            );
+        }
     }
 }

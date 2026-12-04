@@ -21,9 +21,18 @@ pub(crate) struct TouchGeometry {
 
 impl Editor {
     /// Long press: selects the word under `p`. Returns false when there is no text there.
-    pub(crate) fn touch_select_word_at(&mut self, p: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some((pos, _)) = self.pos_at(p) else { return false };
-        let Some(text) = self.core.text_of(pos.block).map(|t| t.text.clone()) else { return false };
+    pub(crate) fn touch_select_word_at(
+        &mut self,
+        p: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((pos, _)) = self.pos_at(p) else {
+            return false;
+        };
+        let Some(text) = self.core.text_of(pos.block).map(|t| t.text.clone()) else {
+            return false;
+        };
         if text.is_empty() {
             return false;
         }
@@ -43,8 +52,15 @@ impl Editor {
     }
 
     /// Drags one end of the selection to `p`. `start` is the earlier end's handle. The other end stays.
-    pub(crate) fn touch_drag_edge(&mut self, start: bool, p: Point<Pixels>, cx: &mut Context<Self>) {
-        let Some((pos, _)) = self.pos_at(p) else { return };
+    pub(crate) fn touch_drag_edge(
+        &mut self,
+        start: bool,
+        p: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((pos, _)) = self.pos_at(p) else {
+            return;
+        };
         let (a, b) = self.core.ordered();
         let fixed = if start { b } else { a };
         self.core.sel.anchor = fixed;
@@ -55,7 +71,9 @@ impl Editor {
 
     /// Long press then drag extends the word selection to `p`.
     pub(crate) fn touch_extend_to(&mut self, p: Point<Pixels>, cx: &mut Context<Self>) {
-        let Some((pos, _)) = self.pos_at(p) else { return };
+        let Some((pos, _)) = self.pos_at(p) else {
+            return;
+        };
         self.core.sel.head = pos;
         cx.notify();
     }
@@ -69,18 +87,31 @@ impl Editor {
 
     /// The selection's ends on screen, when text is selected.
     pub(crate) fn touch_geometry(&self) -> Option<TouchGeometry> {
-        if self.core.sel.is_collapsed() || self.core.cell_sel.is_some() || self.core.sel.head.block == core::TITLE {
+        if self.core.sel.is_collapsed()
+            || self.core.cell_sel.is_some()
+            || self.core.sel.head.block == core::TITLE
+        {
             return None;
         }
         let (a, b) = self.core.ordered();
         // not `point_of`: that records a probe the editor would re-check on every layer render
-        let at = |p: Pos| self.probe(super::overlays::Probe::Point(p)).map(|b| (b.origin, b.size.height));
-        Some(TouchGeometry { start: at(a)?, end: at(b)? })
+        let at = |p: Pos| {
+            self.probe(super::overlays::Probe::Point(p))
+                .map(|b| (b.origin, b.size.height))
+        };
+        Some(TouchGeometry {
+            start: at(a)?,
+            end: at(b)?,
+        })
     }
 
     /// Whether the caret is in text the keyboard types into (the toolbar shows then).
     pub(crate) fn touch_caret_in_text(&self) -> bool {
-        !self.read_only && self.core.kind_of(self.core.sel.head.block).is_some_and(|k| k.has_text())
+        !self.read_only
+            && self
+                .core
+                .kind_of(self.core.sel.head.block)
+                .is_some_and(|k| k.has_text())
     }
 
     /// The selected ranges per block, in document order (a selection across paragraphs gives one each).
@@ -88,7 +119,12 @@ impl Editor {
         let us = self.core.units();
         us.iter()
             .filter(|u| u.text && u.id != core::TITLE)
-            .filter_map(|u| self.core.range_in(u.id, &us).filter(|r| !r.is_empty()).map(|r| (u.id, r)))
+            .filter_map(|u| {
+                self.core
+                    .range_in(u.id, &us)
+                    .filter(|r| !r.is_empty())
+                    .map(|r| (u.id, r))
+            })
             .collect()
     }
 

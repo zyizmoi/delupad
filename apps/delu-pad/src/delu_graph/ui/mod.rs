@@ -150,7 +150,9 @@ pub(crate) fn day_month(ms: i64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let _ = era;
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
     format!("{d} {}", MONTHS[(m - 1).clamp(0, 11) as usize])
 }
 
@@ -200,7 +202,9 @@ impl Workspace {
         if self.gx.scene.is_none() || self.gx.dirty {
             let g = self.graph.read(cx);
             // engine busy (a big library updating in the background): keep the last drawn state
-            let Some(data) = g.data() else { return self.gx.scene.clone() };
+            let Some(data) = g.data() else {
+                return self.gx.scene.clone();
+            };
             let areas = g.areas();
             let s = Scene::build(data, g.positions(), &areas, |k| g.area_of(k));
             self.gx.scene = Some(Rc::new(s));
@@ -268,7 +272,10 @@ impl Workspace {
         let g = self.graph.read(cx);
         let groups = g.connections(path);
         let all: usize = groups.iter().map(|(_, h)| h.len()).sum();
-        let tens = groups.iter().find(|(t, _)| *t == delu_graph::EdgeType::PullsAgainst).map_or(0, |(_, h)| h.len());
+        let tens = groups
+            .iter()
+            .find(|(t, _)| *t == delu_graph::EdgeType::PullsAgainst)
+            .map_or(0, |(_, h)| h.len());
         let prop = g.proposals(Some(path)).len();
         Some((all, tens, prop))
     }
@@ -276,28 +283,69 @@ impl Workspace {
     /// A key in the Graph view (spec 6.13): 1 to 8 toggle the relation chips, T only tensions, P path, A and D on the
     /// focused proposal, up and down move between cards, [ and ] the depth, Enter opens the note, Esc backs out.
     /// True when the key was used.
-    pub(crate) fn gx_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let n = if self.gx.mode == Mode::Tensions { self.graph.read(cx).tensions(None).len() } else { self.graph.read(cx).proposals(None).len() };
+    pub(crate) fn gx_key(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let n = if self.gx.mode == Mode::Tensions {
+            self.graph.read(cx).tensions(None).len()
+        } else {
+            self.graph.read(cx).proposals(None).len()
+        };
         match key {
-            "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" if matches!(self.gx.mode, Mode::Graph | Mode::Table) => {
-                if let Some(f) = key.parse::<usize>().ok().and_then(|i| Filter::ALL.get(i - 1)) {
+            "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8"
+                if matches!(self.gx.mode, Mode::Graph | Mode::Table) =>
+            {
+                if let Some(f) = key
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|i| Filter::ALL.get(i - 1))
+                {
                     self.gx.toggle(*f);
                 }
             }
-            "t" if matches!(self.gx.mode, Mode::Graph | Mode::Table) => self.gx.mask = if self.gx.only_tensions() { ALL_ON } else { ONLY_TENSIONS },
+            "t" if matches!(self.gx.mode, Mode::Graph | Mode::Table) => {
+                self.gx.mask = if self.gx.only_tensions() {
+                    ALL_ON
+                } else {
+                    ONLY_TENSIONS
+                }
+            }
             "[" => self.gx.depth = self.gx.depth.saturating_sub(1).max(1),
             "]" => self.gx.depth = (self.gx.depth + 1).min(3),
             "p" => {
                 if let Some(me) = self.gx.selected.clone() {
-                    self.gx.path = Some(PathState { from: Some(me), picking: true, ..Default::default() });
+                    self.gx.path = Some(PathState {
+                        from: Some(me),
+                        picking: true,
+                        ..Default::default()
+                    });
                 }
             }
             "down" if n > 0 => self.gx.card = (self.gx.card + 1).min(n - 1),
             "up" => self.gx.card = self.gx.card.saturating_sub(1),
             "a" | "d" => {
-                let scope = if self.gx.mode == Mode::Proposed { None } else { self.gx.selected.clone().or_else(|| self.reader.path.clone()) };
+                let scope = if self.gx.mode == Mode::Proposed {
+                    None
+                } else {
+                    self.gx
+                        .selected
+                        .clone()
+                        .or_else(|| self.reader.path.clone())
+                };
                 let list = self.graph.read(cx).proposals(scope.as_deref());
-                let Some(card) = list.get(if self.gx.mode == Mode::Proposed { self.gx.card } else { 0 }).cloned() else { return true };
+                let Some(card) = list
+                    .get(if self.gx.mode == Mode::Proposed {
+                        self.gx.card
+                    } else {
+                        0
+                    })
+                    .cloned()
+                else {
+                    return true;
+                };
                 if key == "a" {
                     self.gx_confirm(&card, scope.as_deref(), window, cx);
                 } else {

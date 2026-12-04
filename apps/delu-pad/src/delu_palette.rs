@@ -162,12 +162,48 @@ pub(crate) struct Pm {
 impl Pm {
     pub(crate) fn of(env: &delu_mobile::Env) -> Self {
         let hints = env.input.shortcut_hints();
-        let touch = Self { width: Some(640.), top: 72. + env.safe.top, input_h: 56., row_h: 48., title: 15., sub: 13.5, snip: 16., right: 12.5, section: 12.5, icon: 18., stack: false, hints };
+        let touch = Self {
+            width: Some(640.),
+            top: 72. + env.safe.top,
+            input_h: 56.,
+            row_h: 48.,
+            title: 15.,
+            sub: 13.5,
+            snip: 16.,
+            right: 12.5,
+            section: 12.5,
+            icon: 18.,
+            stack: false,
+            hints,
+        };
         match env.layout {
-            Layout::Wide => Self { width: Some(WIDTH), top: TOP, input_h: 54., row_h: 40., title: 14., sub: 12.5, snip: 15.5, right: 12., section: 12., icon: 16., stack: false, hints: true },
-            Layout::Expanded => Self { width: Some(680.), top: 64. + env.safe.top, ..touch },
+            Layout::Wide => Self {
+                width: Some(WIDTH),
+                top: TOP,
+                input_h: 54.,
+                row_h: 40.,
+                title: 14.,
+                sub: 12.5,
+                snip: 15.5,
+                right: 12.,
+                section: 12.,
+                icon: 16.,
+                stack: false,
+                hints: true,
+            },
+            Layout::Expanded => Self {
+                width: Some(680.),
+                top: 64. + env.safe.top,
+                ..touch
+            },
             Layout::Medium => touch,
-            Layout::Compact => Self { width: None, top: 0., row_h: 52., stack: true, ..touch },
+            Layout::Compact => Self {
+                width: None,
+                top: 0.,
+                row_h: 52.,
+                stack: true,
+                ..touch
+            },
         }
     }
 
@@ -417,25 +453,41 @@ impl Workspace {
         let kb = env.keyboard.max(env.safe.bottom);
 
         let ib = |id: &'static str, name: &'static str| {
-            div().id(id).flex_none().size(px(48.)).flex().items_center().justify_center().cursor_pointer()
+            div()
+                .id(id)
+                .flex_none()
+                .size(px(48.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
                 .child(crate::design::icon(name, 20., ink(Token::Ink2)))
         };
         let input = if pm.compact() {
-            div()
-                .flex_none()
-                .pt(px(env.safe.top))
-                .child(
-                    div().h(px(pm.input_h)).pl(px(4.)).pr(px(6.)).flex().items_center().gap(px(4.))
-                        .border_b_1().border_color(ink(Token::Rule))
-                        .child(ib("pal-back", "chevron-left").on_click(cx.listener(|w, _, window, cx| w.close_search(window, cx))))
-                        .child(div().flex_1().min_w_0().flex().child(self.search.clone()))
-                        .child(ib("pal-clear", "x").on_click(cx.listener(|w, _, window, cx| {
+            div().flex_none().pt(px(env.safe.top)).child(
+                div()
+                    .h(px(pm.input_h))
+                    .pl(px(4.))
+                    .pr(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .border_b_1()
+                    .border_color(ink(Token::Rule))
+                    .child(
+                        ib("pal-back", "chevron-left")
+                            .on_click(cx.listener(|w, _, window, cx| w.close_search(window, cx))),
+                    )
+                    .child(div().flex_1().min_w_0().flex().child(self.search.clone()))
+                    .child(
+                        ib("pal-clear", "x").on_click(cx.listener(|w, _, window, cx| {
                             let s = w.search.clone();
                             s.update(cx, |s, cx| s.set_text("", cx));
                             window.focus(&s.focus_handle(cx), cx);
                             cx.notify();
-                        }))),
-                )
+                        })),
+                    ),
+            )
         } else {
             div()
                 .flex_none()
@@ -481,7 +533,8 @@ impl Workspace {
                 list = list.child(section(if is_cmd { "Commands" } else { "Notes" }));
                 group = Some(is_cmd);
             }
-            list = list.child(self.palette_row(ix, *row, sel == Some(ix), &q, now, &pm, window, cx));
+            list =
+                list.child(self.palette_row(ix, *row, sel == Some(ix), &q, now, &pm, window, cx));
         }
         if group.is_some() {
             list = list.child(div().flex_none().h(px(8.)));
@@ -535,12 +588,19 @@ impl Workspace {
         let footer = pm.hints.then_some(footer);
         let palette = div()
             .id("search-dialog")
-            .when_some(pm.width, |d, w| d.w(px(w)).max_h(px((vh - pm.top - 24.).max(200.))))
+            .when_some(pm.width, |d, w| {
+                d.w(px(w)).max_h(px((vh - pm.top - 24.).max(200.)))
+            })
             .when(pm.compact(), |d| d.size_full().pt(px(0.)))
             .flex()
             .flex_col()
             .bg(ink(Token::Raised))
-            .when(!pm.compact(), |d| d.border_1().border_color(ink(Token::Rule2)).rounded(px(14.)).shadow(pop_shadow()))
+            .when(!pm.compact(), |d| {
+                d.border_1()
+                    .border_color(ink(Token::Rule2))
+                    .rounded(px(14.))
+                    .shadow(pop_shadow())
+            })
             .font_family(theme::UI_FONT)
             .text_size(px(14.))
             .text_color(ink(Token::Ink))
@@ -550,14 +610,19 @@ impl Workspace {
             .children(footer);
         let chips = (pm.compact() || env.input.soft_keyboard()).then(|| {
             let t = cx.entity();
-            div().absolute().left_0().right_0().bottom(px(kb)).child(chips_bar(move |prefix, window, cx| {
-                t.update(cx, |w, cx| {
-                    let s = w.search.clone();
-                    s.update(cx, |s, cx| s.set_text(prefix, cx));
-                    window.focus(&s.focus_handle(cx), cx);
-                    cx.notify();
-                })
-            }))
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(kb))
+                .child(chips_bar(move |prefix, window, cx| {
+                    t.update(cx, |w, cx| {
+                        let s = w.search.clone();
+                        s.update(cx, |s, cx| s.set_text(prefix, cx));
+                        window.focus(&s.focus_handle(cx), cx);
+                        cx.notify();
+                    })
+                }))
         });
 
         Some(
@@ -572,7 +637,9 @@ impl Workspace {
                     .justify_center()
                     .items_start()
                     .pt(px(pm.top))
-                    .when(pm.compact(), |d| d.pb(px(kb + chips_bar_h())).bg(ink(Token::Raised)))
+                    .when(pm.compact(), |d| {
+                        d.pb(px(kb + chips_bar_h())).bg(ink(Token::Raised))
+                    })
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|w, _, window, cx| w.close_search(window, cx)),
@@ -628,10 +695,23 @@ impl Workspace {
                 .child(crate::design::icon(name, pm.icon, ink(Token::Ink3)))
         };
         let text = |s: String, marks: Vec<Range<usize>>| {
-            div().text_size(px(pm.title)).child(marked(s, &marks, theme::UI_FONT, 400., ink(Token::Ink), window))
+            div().text_size(px(pm.title)).child(marked(
+                s,
+                &marks,
+                theme::UI_FONT,
+                400.,
+                ink(Token::Ink),
+                window,
+            ))
         };
         // phone rows put the grey words under the title; the others run on after it
-        let lay = |d: Div| if pm.stack { d.flex_col().items_start().justify_center() } else { d.items_baseline() };
+        let lay = |d: Div| {
+            if pm.stack {
+                d.flex_col().items_start().justify_center()
+            } else {
+                d.items_baseline()
+            }
+        };
         let ml = if pm.stack { 0. } else { 8. };
         // the highlighter's box is the font's, not the row's: a short line box makes it so
         let tight = |d: Div| d.line_height(px(17.));
@@ -671,7 +751,9 @@ impl Workspace {
                             .flex()
                             .items_center()
                             .gap(px(4.))
-                            .when(pm.hints || cmd.act == Act::TurnTodo, |d| d.children(cmd.keys.iter().map(|k| kbd(k)))),
+                            .when(pm.hints || cmd.act == Act::TurnTodo, |d| {
+                                d.children(cmd.keys.iter().map(|k| kbd(k)))
+                            }),
                     )
                     .into_any_element()
             }
@@ -709,7 +791,9 @@ impl Workspace {
                                 .relative()
                                 .when(!pm.stack, |d| d.top(px(4.)))
                                 .text_size(px(pm.snip))
-                                .when(pm.stack, |d| d.line_height(px(pm.snip * 1.4)).whitespace_normal())
+                                .when(pm.stack, |d| {
+                                    d.line_height(px(pm.snip * 1.4)).whitespace_normal()
+                                })
                                 .child(marked(
                                     s,
                                     &h,
@@ -768,21 +852,72 @@ fn chips_bar(press: impl Fn(&'static str, &mut Window, &mut App) + 'static) -> S
     let press = std::rc::Rc::new(press);
     let chip = |id: &'static str, sym: &'static str, label: &'static str, prefix: &'static str| {
         let p = press.clone();
-        div().id(id).flex_none().h(px(36.)).px(px(14.)).flex().items_center().gap(px(6.)).rounded_full()
-            .border_1().border_color(ink(Token::Rule3)).bg(ink(Token::Paper)).cursor_pointer()
+        div()
+            .id(id)
+            .flex_none()
+            .h(px(36.))
+            .px(px(14.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .rounded_full()
+            .border_1()
+            .border_color(ink(Token::Rule3))
+            .bg(ink(Token::Paper))
+            .cursor_pointer()
             .on_click(move |_, window, cx| p(prefix, window, cx))
-            .child(div().font_family(theme::MONO_FONT).text_size(px(14.)).text_color(ink(Token::Ink3)).child(sym))
-            .child(div().text_size(px(14.5)).font_weight(FontWeight(650.)).text_color(ink(Token::Ink)).child(label))
+            .child(
+                div()
+                    .font_family(theme::MONO_FONT)
+                    .text_size(px(14.))
+                    .text_color(ink(Token::Ink3))
+                    .child(sym),
+            )
+            .child(
+                div()
+                    .text_size(px(14.5))
+                    .font_weight(FontWeight(650.))
+                    .text_color(ink(Token::Ink))
+                    .child(label),
+            )
     };
-    div().id("pal-chips").occlude().w_full().h(px(CHIPS_H)).flex().items_center().bg(ink(Token::Paper2)).border_t_1().border_color(ink(Token::Rule))
+    div()
+        .id("pal-chips")
+        .occlude()
+        .w_full()
+        .h(px(CHIPS_H))
+        .flex()
+        .items_center()
+        .bg(ink(Token::Paper2))
+        .border_t_1()
+        .border_color(ink(Token::Rule))
         .child(
-            div().id("pal-chips-scroll").flex().items_center().gap(px(8.)).flex_1().min_w_0().overflow_x_scroll().px(px(10.))
+            div()
+                .id("pal-chips-scroll")
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .flex_1()
+                .min_w_0()
+                .overflow_x_scroll()
+                .px(px(10.))
                 .child(chip("chip-cmd", ">", "Commands", ">"))
                 .child(chip("chip-tag", "#", "Tags", "#"))
                 .child(chip("chip-link", "[[", "Links", "[["))
                 .child(chip("chip-blk", "/", "Blocks", "/")),
         )
-        .child(div().flex_none().h_full().w(px(48.)).flex().items_center().justify_center().border_l_1().border_color(ink(Token::Rule2)).child(crate::design::icon("keyboard", 20., ink(Token::Ink))))
+        .child(
+            div()
+                .flex_none()
+                .h_full()
+                .w(px(48.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .border_l_1()
+                .border_color(ink(Token::Rule2))
+                .child(crate::design::icon("keyboard", 20., ink(Token::Ink))),
+        )
 }
 
 #[cfg(test)]
@@ -800,7 +935,10 @@ mod tests {
         env.layout = Layout::Medium;
         env.safe.top = 28.;
         let tablet = Pm::of(&env);
-        assert_eq!((tablet.width, tablet.top, tablet.row_h), (Some(640.), 100., 48.));
+        assert_eq!(
+            (tablet.width, tablet.top, tablet.row_h),
+            (Some(640.), 100., 48.)
+        );
         env.layout = Layout::Compact;
         let phone = Pm::of(&env);
         assert!(phone.compact() && phone.stack);

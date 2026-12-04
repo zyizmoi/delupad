@@ -8,21 +8,41 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use delu_annot::Kind;
-use gpui::{AnyElement, App, AppContext, Context, InteractiveElement, IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled, Window, div, px};
+use gpui::{
+    AnyElement, App, AppContext, Context, InteractiveElement, IntoElement, ParentElement, Render,
+    StatefulInteractiveElement, Styled, Window, div, px,
+};
 
 use super::bottom_bar::{BottomBarActions, phone_bottom_bar};
 use super::gutter::{GlyphKind, GutterItem, glyph_gutter};
 use super::layer::{bar, bar_items};
 use super::selection::{bar_slots, bar_width};
-use super::sheet::{BottomSheet, Detent, DragPhase, Release, drag_strip, grab_handle, height, release};
+use super::sheet::{
+    BottomSheet, Detent, DragPhase, Release, drag_strip, grab_handle, height, release,
+};
 use super::swipe::{SwipeAction, SwipeTracker, UNDO_SECS, swipe_card, undo_strip};
 use super::toolbar::{ToolbarMode, toolbar};
 use crate::delu_theme::{self as delu, Token};
 
 fn section(title: &str, note: &str, body: impl IntoElement) -> AnyElement {
-    div().w_full().flex().flex_col().gap(px(8.)).pb(px(22.))
-        .child(div().font_weight(gpui::FontWeight::BOLD).text_size(px(15.)).child(title.to_owned()))
-        .child(div().text_size(px(12.5)).text_color(delu::color(Token::Ink3)).child(note.to_owned()))
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .pb(px(22.))
+        .child(
+            div()
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_size(px(15.))
+                .child(title.to_owned()),
+        )
+        .child(
+            div()
+                .text_size(px(12.5))
+                .text_color(delu::color(Token::Ink3))
+                .child(note.to_owned()),
+        )
         .child(body)
         .into_any_element()
 }
@@ -32,7 +52,16 @@ fn noop<T: 'static>() -> Rc<dyn Fn(T, &mut Window, &mut App)> {
 }
 
 fn framed(h: f32, body: impl IntoElement) -> impl IntoElement {
-    div().relative().w_full().h(px(h)).overflow_hidden().rounded(px(14.)).border_1().border_color(delu::color(Token::Rule)).bg(delu::color(Token::Paper)).child(body)
+    div()
+        .relative()
+        .w_full()
+        .h(px(h))
+        .overflow_hidden()
+        .rounded(px(14.))
+        .border_1()
+        .border_color(delu::color(Token::Rule))
+        .bg(delu::color(Token::Paper))
+        .child(body)
 }
 
 /// The selection bar sections (phone, then tablet).
@@ -40,25 +69,71 @@ fn selection_stills() -> AnyElement {
     let one = |compact: bool, more: bool, w: f32| {
         let slots = bar_slots(compact, more);
         let bw = bar_width(&slots);
-        framed(64., bar(bar_items(&slots, noop()), ((w - bw) / 2.).max(8.), 8.))
+        framed(
+            64.,
+            bar(bar_items(&slots, noop()), ((w - bw) / 2.).max(8.), 8.),
+        )
     };
-    div().flex().flex_col().gap(px(10.)).child(one(true, false, 358.)).child(one(true, true, 358.)).child(one(false, false, 600.)).into_any_element()
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(one(true, false, 358.))
+        .child(one(true, true, 358.))
+        .child(one(false, false, 600.))
+        .into_any_element()
 }
 
 fn toolbar_stills() -> AnyElement {
-    div().flex().flex_col().gap(px(10.))
-        .child(toolbar(ToolbarMode::Full, &[super::toolbar::ToolKey::Redo], noop()))
-        .child(toolbar(ToolbarMode::Reduced, &[super::toolbar::ToolKey::Redo], noop()))
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(toolbar(
+            ToolbarMode::Full,
+            &[super::toolbar::ToolKey::Redo],
+            noop(),
+        ))
+        .child(toolbar(
+            ToolbarMode::Reduced,
+            &[super::toolbar::ToolKey::Redo],
+            noop(),
+        ))
         .into_any_element()
 }
 
 fn gutter_stills(compact: bool) -> AnyElement {
     let items = vec![
-        GutterItem { id: "a".into(), y: 8., kind: GlyphKind::Reader(Kind::Counterpoint), selected: false },
-        GutterItem { id: "b".into(), y: 20., kind: GlyphKind::Own, selected: false },
-        GutterItem { id: "c".into(), y: 130., kind: GlyphKind::Reader(Kind::Assumption), selected: false },
-        GutterItem { id: "d".into(), y: 230., kind: GlyphKind::Reader(Kind::Fallacy), selected: true },
-        GutterItem { id: "e".into(), y: 300., kind: GlyphKind::Reader(Kind::Contradiction), selected: false },
+        GutterItem {
+            id: "a".into(),
+            y: 8.,
+            kind: GlyphKind::Reader(Kind::Counterpoint),
+            selected: false,
+        },
+        GutterItem {
+            id: "b".into(),
+            y: 20.,
+            kind: GlyphKind::Own,
+            selected: false,
+        },
+        GutterItem {
+            id: "c".into(),
+            y: 130.,
+            kind: GlyphKind::Reader(Kind::Assumption),
+            selected: false,
+        },
+        GutterItem {
+            id: "d".into(),
+            y: 230.,
+            kind: GlyphKind::Reader(Kind::Fallacy),
+            selected: true,
+        },
+        GutterItem {
+            id: "e".into(),
+            y: 300.,
+            kind: GlyphKind::Reader(Kind::Contradiction),
+            selected: false,
+        },
     ];
     let w = super::gutter::width_for(compact);
     div().flex().w_full().h(px(340.)).rounded(px(14.)).border_1().border_color(delu::color(Token::Rule)).bg(delu::color(Token::Paper)).p(px(0.))
@@ -67,10 +142,34 @@ fn gutter_stills(compact: bool) -> AnyElement {
 }
 
 fn bottom_bar_stills() -> AnyElement {
-    let n = || BottomBarActions { search: Rc::new(|_, _| {}), notes: Rc::new(|_, _| {}), check: Rc::new(|_, _| {}) };
-    div().flex().flex_col().gap(px(10.))
-        .child(phone_bottom_bar(4, &[Kind::Counterpoint, Kind::Assumption, Kind::Fallacy, Kind::Contradiction], None, 34., n()))
-        .child(phone_bottom_bar(4, &[Kind::Counterpoint, Kind::Assumption], Some(6), 34., n()))
+    let n = || BottomBarActions {
+        search: Rc::new(|_, _| {}),
+        notes: Rc::new(|_, _| {}),
+        check: Rc::new(|_, _| {}),
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(phone_bottom_bar(
+            4,
+            &[
+                Kind::Counterpoint,
+                Kind::Assumption,
+                Kind::Fallacy,
+                Kind::Contradiction,
+            ],
+            None,
+            34.,
+            n(),
+        ))
+        .child(phone_bottom_bar(
+            4,
+            &[Kind::Counterpoint, Kind::Assumption],
+            Some(6),
+            34.,
+            n(),
+        ))
         .into_any_element()
 }
 
@@ -99,13 +198,24 @@ pub(crate) struct MobileDemo {
 
 impl MobileDemo {
     fn new() -> Self {
-        Self { detent: Detent::Content, drag: 0., start: Rc::default(), sheet_open: true, swipe: Rc::default(), dismissed: None, fair: false, epoch: 0 }
+        Self {
+            detent: Detent::Content,
+            drag: 0.,
+            start: Rc::default(),
+            sheet_open: true,
+            swipe: Rc::default(),
+            dismissed: None,
+            fair: false,
+            epoch: 0,
+        }
     }
 }
 
 /// Opens the demo window (web: `?demo=mobile`).
 pub(crate) fn open(cx: &mut App) {
-    let _ = cx.open_window(gpui::WindowOptions::default(), |_, cx| cx.new(|_| MobileDemo::new()));
+    let _ = cx.open_window(gpui::WindowOptions::default(), |_, cx| {
+        cx.new(|_| MobileDemo::new())
+    });
 }
 
 impl Render for MobileDemo {
@@ -118,7 +228,16 @@ impl Render for MobileDemo {
 
         let readout = format!(
             "layout {:?} | class {:?} | input {:?} | hw keyboard {} | hints {} | {:.0} x {:.0} | safe t{:.0} b{:.0} | keyboard {:.0}",
-            env.layout, env.size_class(), env.input.mode(), env.input.hardware_keyboard(), env.input.shortcut_hints(), env.size.0, env.size.1, env.safe.top, env.safe.bottom, env.keyboard
+            env.layout,
+            env.size_class(),
+            env.input.mode(),
+            env.input.hardware_keyboard(),
+            env.input.shortcut_hints(),
+            env.size.0,
+            env.size.1,
+            env.safe.top,
+            env.safe.bottom,
+            env.keyboard
         );
 
         // swipe card
@@ -152,7 +271,13 @@ impl Render for MobileDemo {
         );
         let m = me.clone();
         let card_area: AnyElement = if self.dismissed.is_some() {
-            undo_strip(move |_, cx| { m.update(cx, |d, cx| { d.dismissed = None; cx.notify(); }); }).into_any_element()
+            undo_strip(move |_, cx| {
+                m.update(cx, |d, cx| {
+                    d.dismissed = None;
+                    cx.notify();
+                });
+            })
+            .into_any_element()
         } else {
             card.into_any_element()
         };
@@ -160,24 +285,51 @@ impl Render for MobileDemo {
         // sheet
         let (m1, m2, start) = (me.clone(), me.clone(), self.start.clone());
         let content_h_now = content_h;
-        let on_drag: Rc<dyn Fn(DragPhase, f32, &mut Window, &mut App)> = Rc::new(move |ph, dy, _, cx| {
-            match ph {
-                DragPhase::Move => { m1.update(cx, |d, cx| { d.drag = dy; cx.notify(); }); }
+        let on_drag: Rc<dyn Fn(DragPhase, f32, &mut Window, &mut App)> =
+            Rc::new(move |ph, dy, _, cx| match ph {
+                DragPhase::Move => {
+                    m1.update(cx, |d, cx| {
+                        d.drag = dy;
+                        cx.notify();
+                    });
+                }
                 DragPhase::End => {
                     m1.update(cx, |d, cx| {
                         let h = height(d.detent, vh, content_h_now, 55.);
-                        match release(d.detent, dy, h, height(Detent::Content, vh, content_h_now, 55.)) {
+                        match release(
+                            d.detent,
+                            dy,
+                            h,
+                            height(Detent::Content, vh, content_h_now, 55.),
+                        ) {
                             Release::Settle(x) => d.detent = x,
-                            Release::Close => { d.sheet_open = false; d.detent = Detent::Content; }
+                            Release::Close => {
+                                d.sheet_open = false;
+                                d.detent = Detent::Content;
+                            }
                         }
                         d.drag = 0.;
                         cx.notify();
                     });
                 }
-            }
-        });
-        let reopen = div().id("sheet-open").h(px(44.)).px(px(16.)).flex().items_center().rounded(px(12.)).border_1().border_color(delu::color(Token::Rule2)).cursor_pointer()
-            .on_click(move |_, _, cx| { m2.update(cx, |d, cx| { d.sheet_open = true; cx.notify(); }); }).child("Open the sheet");
+            });
+        let reopen = div()
+            .id("sheet-open")
+            .h(px(44.))
+            .px(px(16.))
+            .flex()
+            .items_center()
+            .rounded(px(12.))
+            .border_1()
+            .border_color(delu::color(Token::Rule2))
+            .cursor_pointer()
+            .on_click(move |_, _, cx| {
+                m2.update(cx, |d, cx| {
+                    d.sheet_open = true;
+                    cx.notify();
+                });
+            })
+            .child("Open the sheet");
 
         let sheet = self.sheet_open.then(|| {
             div().absolute().left_0().w_full().bottom_0().child(
@@ -198,6 +350,18 @@ impl Render for MobileDemo {
             .child(section("Bottom sheet", "Two detents, drag handle.", reopen))
             .child(section("Phone bottom bar", "Search, the N notes pill, Check me.", bottom_bar_stills()));
 
-        div().id("mobile-demo").size_full().relative().bg(delu::color(Token::Paper)).child(div().id("mobile-demo-scroll").size_full().overflow_y_scroll().child(body)).children(sheet)
+        div()
+            .id("mobile-demo")
+            .size_full()
+            .relative()
+            .bg(delu::color(Token::Paper))
+            .child(
+                div()
+                    .id("mobile-demo-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .child(body),
+            )
+            .children(sheet)
     }
 }

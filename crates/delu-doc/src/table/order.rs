@@ -9,11 +9,15 @@ use super::model::{RecId, Record};
 use crate::board::fractional_index as fi;
 
 /// A key that `fractional_index` can work from.
-pub fn valid(k: &str) -> bool { !k.is_empty() && fi::validate_order_key(k).is_ok() }
+pub fn valid(k: &str) -> bool {
+    !k.is_empty() && fi::validate_order_key(k).is_ok()
+}
 
 /// A key after `a` and before `b` (None: the start / end). One that is
 /// invalid, or a `b` not above `a`, counts as not given.
-pub fn key_between(a: Option<&str>, b: Option<&str>) -> String { keys_between(a, b, 1).pop().unwrap_or_default() }
+pub fn key_between(a: Option<&str>, b: Option<&str>) -> String {
+    keys_between(a, b, 1).pop().unwrap_or_default()
+}
 
 /// `n` rising keys between `a` and `b`, as short as they come: what a paste
 /// or a new file numbers its rows with.
@@ -28,28 +32,49 @@ pub fn keys_between(a: Option<&str>, b: Option<&str>, n: usize) -> Vec<String> {
 /// stay (the longest strictly rising run of valid ones) and filling the
 /// rest between their neighbours. Returns the records whose key changed.
 pub fn repair(recs: &mut [Record]) -> Vec<RecId> {
-    if recs.iter().all(|r| valid(&r.ord)) && recs.windows(2).all(|w| w[0].ord < w[1].ord) { return vec![]; }
+    if recs.iter().all(|r| valid(&r.ord)) && recs.windows(2).all(|w| w[0].ord < w[1].ord) {
+        return vec![];
+    }
     // longest strictly increasing subsequence of the valid keys (patience sort)
     let mut tails: Vec<usize> = vec![];
     let mut prev: Vec<Option<usize>> = vec![None; recs.len()];
     for i in (0..recs.len()).filter(|i| valid(&recs[*i].ord)) {
         let at = tails.partition_point(|&j| recs[j].ord < recs[i].ord);
         // of two equal keys the first stays
-        if tails.get(at).is_some_and(|&j| recs[j].ord == recs[i].ord) { continue; }
+        if tails.get(at).is_some_and(|&j| recs[j].ord == recs[i].ord) {
+            continue;
+        }
         prev[i] = at.checked_sub(1).map(|p| tails[p]);
-        if at == tails.len() { tails.push(i); } else { tails[at] = i; }
+        if at == tails.len() {
+            tails.push(i);
+        } else {
+            tails[at] = i;
+        }
     }
     let mut keep = vec![false; recs.len()];
     let mut i = tails.last().copied();
-    while let Some(j) = i { keep[j] = true; i = prev[j]; }
+    while let Some(j) = i {
+        keep[j] = true;
+        i = prev[j];
+    }
     let mut changed = vec![];
     let mut at = 0;
     while at < recs.len() {
-        if keep[at] { at += 1; continue; }
+        if keep[at] {
+            at += 1;
+            continue;
+        }
         let end = (at..recs.len()).find(|i| keep[*i]).unwrap_or(recs.len());
         let lo = at.checked_sub(1).map(|i| recs[i].ord.clone());
-        let keys = keys_between(lo.as_deref(), recs.get(end).map(|r| r.ord.as_str()), end - at);
-        for (r, k) in recs[at..end].iter_mut().zip(keys) { r.ord = k; changed.push(r.id); }
+        let keys = keys_between(
+            lo.as_deref(),
+            recs.get(end).map(|r| r.ord.as_str()),
+            end - at,
+        );
+        for (r, k) in recs[at..end].iter_mut().zip(keys) {
+            r.ord = k;
+            changed.push(r.id);
+        }
         at = end;
     }
     changed
@@ -73,7 +98,12 @@ mod tests {
         assert_eq!(key_between(Some("x"), Some("")), key_between(None, None));
         assert!(key_between(Some("a5"), Some("a1")).as_str() > "a5");
         let ks = keys_between(Some("a1"), Some("a2"), 50);
-        assert!(ks.len() == 50 && ks.windows(2).all(|w| w[0] < w[1]) && ks[0].as_str() > "a1" && ks[49].as_str() < "a2");
+        assert!(
+            ks.len() == 50
+                && ks.windows(2).all(|w| w[0] < w[1])
+                && ks[0].as_str() > "a1"
+                && ks[49].as_str() < "a2"
+        );
     }
 
     /// The same place over and over: each new row right before the last one.
@@ -91,17 +121,33 @@ mod tests {
             end = e;
             top = top.max(hi.len());
         }
-        println!("1000 inserts at one place: key length {top}; 1000 appends: {}", end.len());
+        println!(
+            "1000 inserts at one place: key length {top}; 1000 appends: {}",
+            end.len()
+        );
         assert!(top < 200 && end.len() <= 4);
     }
 
     #[test]
     fn repair_keeps_what_it_can() {
-        let rec = |id, ord: &str| Record { id, ord: ord.into(), ..Default::default() };
+        let rec = |id, ord: &str| Record {
+            id,
+            ord: ord.into(),
+            ..Default::default()
+        };
         let mut recs = vec![rec(1, "a1"), rec(2, "a2"), rec(3, "a3")];
         assert!(repair(&mut recs).is_empty());
         // a row moved without a new key, an empty key, a duplicate, an invalid one
-        let mut recs = vec![rec(1, "a1"), rec(3, "a3"), rec(2, "a2"), rec(4, ""), rec(5, "a5"), rec(6, "a5"), rec(7, "!"), rec(8, "a8")];
+        let mut recs = vec![
+            rec(1, "a1"),
+            rec(3, "a3"),
+            rec(2, "a2"),
+            rec(4, ""),
+            rec(5, "a5"),
+            rec(6, "a5"),
+            rec(7, "!"),
+            rec(8, "a8"),
+        ];
         let mut changed = repair(&mut recs);
         changed.sort();
         assert_eq!(changed, [3, 4, 6, 7]);

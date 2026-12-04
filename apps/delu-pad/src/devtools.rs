@@ -36,10 +36,13 @@
 //!   A recording is 30 fps through ffmpeg (`FDL_RECORD_FPS` overrides). Frames are rendered offscreen, so
 //!   they have no cursor, traffic lights or rounded corners; the pointer track
 //!   goes to `<file>.cursor` for compositing those in afterwards.
-#![allow(unsafe_code, reason = "the scripting driver for the UI harness: AppKit and CoreGraphics through Objective-C messages (feature devtools, never shipped)")]
+#![allow(
+    unsafe_code,
+    reason = "the scripting driver for the UI harness: AppKit and CoreGraphics through Objective-C messages (feature devtools, never shipped)"
+)]
 
-mod priority;
 mod board_reload;
+mod priority;
 
 use gpui::*;
 use std::sync::Mutex;
@@ -47,25 +50,39 @@ use std::time::Duration;
 use web_time::Instant;
 
 fn fps() -> f64 {
-    std::env::var("FDL_RECORD_FPS").ok().and_then(|v| v.parse().ok()).filter(|&f: &f64| f > 0.).unwrap_or(30.)
+    std::env::var("FDL_RECORD_FPS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|&f: &f64| f > 0.)
+        .unwrap_or(30.)
 }
 
 /// A script drives this run: other apps, dialogs and the updater stay out of it.
-pub fn scripted() -> bool { std::env::var_os("FDL_SCRIPT").is_some() || crate::selftest::active() }
+pub fn scripted() -> bool {
+    std::env::var_os("FDL_SCRIPT").is_some() || crate::selftest::active()
+}
 
 /// Before any window opens in a script: windows stay off screen where they open (`native`).
 pub fn before_windows() {
     #[cfg(target_os = "macos")]
-    if std::env::var_os("FDL_SCRIPT").is_some() && std::env::var_os("FDL_NOPARK").is_none() { native::keep_windows_off_screen(); }
+    if std::env::var_os("FDL_SCRIPT").is_some() && std::env::var_os("FDL_NOPARK").is_none() {
+        native::keep_windows_off_screen();
+    }
 }
 
 /// Hide the pointer until it moves, as typing does, except in a script: that pointer is the user's,
 /// on whatever they are doing (`setHiddenUntilMouseMoves` is the whole system's).
-pub fn hide_cursor(cx: &mut App) { if !scripted() { cx.hide_cursor_until_mouse_moves(); } }
+pub fn hide_cursor(cx: &mut App) {
+    if !scripted() {
+        cx.hide_cursor_until_mouse_moves();
+    }
+}
 
 /// A scripted window opens parked (`parked`): what it would be fitted to or cascaded from
 /// (another display's size) doesn't apply.
-pub fn parks() -> bool { std::env::var_os("FDL_SCRIPT").is_some() && std::env::var_os("FDL_NOPARK").is_none() }
+pub fn parks() -> bool {
+    std::env::var_os("FDL_SCRIPT").is_some() && std::env::var_os("FDL_NOPARK").is_none()
+}
 
 /// Time spent in the editor's `render` during the last benched frame.
 pub static RENDER_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -86,14 +103,22 @@ static MODS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0)
 /// `mods` as GPUI's modifiers, for the steps dispatched as GPUI events (`wheel`, `pinch`).
 fn held() -> Modifiers {
     let m = MODS.load(std::sync::atomic::Ordering::Relaxed);
-    Modifiers { shift: m & 1 << 17 != 0, control: m & 1 << 18 != 0, alt: m & 1 << 19 != 0, platform: m & 1 << 20 != 0, function: false }
+    Modifiers {
+        shift: m & 1 << 17 != 0,
+        control: m & 1 << 18 != 0,
+        alt: m & 1 << 19 != 0,
+        platform: m & 1 << 20 != 0,
+        function: false,
+    }
 }
 
 /// The scripted answer to the next open / save dialog, if any.
 /// Files a script is dragging over the window (`filedrag`), as the Finder would.
 static FILE_DRAG: std::sync::Mutex<Option<Vec<std::path::PathBuf>>> = std::sync::Mutex::new(None);
 
-pub fn file_drag() -> bool { FILE_DRAG.lock().unwrap().is_some() }
+pub fn file_drag() -> bool {
+    FILE_DRAG.lock().unwrap().is_some()
+}
 
 pub fn take_pick() -> Option<Vec<std::path::PathBuf>> {
     PICK.lock().unwrap().take()
@@ -103,12 +128,20 @@ fn log_pointer(x: f32, y: f32, what: &str) {
     use std::io::Write;
     *POINTER.lock().unwrap() = (x, y);
     if let Some((start, f)) = CURSOR_LOG.lock().unwrap().as_mut() {
-        let _ = writeln!(f, "{:.4} {x:.1} {y:.1} {what}", start.elapsed().as_secs_f64());
+        let _ = writeln!(
+            f,
+            "{:.4} {x:.1} {y:.1} {what}",
+            start.elapsed().as_secs_f64()
+        );
     }
 }
 
 fn ease(t: f32) -> f32 {
-    if t < 0.5 { 4. * t * t * t } else { 1. - (-2. * t + 2.).powi(3) / 2. }
+    if t < 0.5 {
+        4. * t * t * t
+    } else {
+        1. - (-2. * t + 2.).powi(3) / 2.
+    }
 }
 
 thread_local! { static CURRENT: std::cell::Cell<Option<(AnyWindowHandle, usize)>> = const { std::cell::Cell::new(None) }; }
@@ -125,14 +158,24 @@ static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
 pub fn parked(mut options: WindowOptions, cx: &App) -> WindowOptions {
     let _ = cx;
-    if std::env::var_os("FDL_SCRIPT").is_none() || std::env::var_os("FDL_NOPARK").is_some() { return options }
+    if std::env::var_os("FDL_SCRIPT").is_none() || std::env::var_os("FDL_NOPARK").is_some() {
+        return options;
+    }
     #[cfg(target_os = "macos")]
     {
-        let size = match options.window_bounds { Some(WindowBounds::Windowed(b)) => b.size, _ => gpui::size(px(1280.), px(800.)) };
+        let size = match options.window_bounds {
+            Some(WindowBounds::Windowed(b)) => b.size,
+            _ => gpui::size(px(1280.), px(800.)),
+        };
         // GPUI's displays all start at 0,0: the screens' own frames say which edge is outer.
-        if let Some((display, x, y)) = native::open_spot(f32::from(size.width) as f64, f32::from(size.height) as f64) {
+        if let Some((display, x, y)) =
+            native::open_spot(f32::from(size.width) as f64, f32::from(size.height) as f64)
+        {
             // Measured from that display's own top-left corner (main_window_options).
-            options.window_bounds = Some(WindowBounds::Windowed(Bounds { origin: point(px(x as f32), px(y as f32)), size }));
+            options.window_bounds = Some(WindowBounds::Windowed(Bounds {
+                origin: point(px(x as f32), px(y as f32)),
+                size,
+            }));
             options.display_id = Some(DisplayId::new(display));
         }
     }
@@ -142,18 +185,28 @@ pub fn parked(mut options: WindowOptions, cx: &App) -> WindowOptions {
 /// Move a scripted window off screen where it still renders (unless `FDL_NOPARK`).
 async fn park(ns_view: usize, cx: &mut AsyncApp) {
     let _ = ns_view;
-    cx.background_executor().timer(Duration::from_millis(800)).await;
+    cx.background_executor()
+        .timer(Duration::from_millis(800))
+        .await;
     #[cfg(target_os = "macos")]
     if std::env::var_os("FDL_NOPARK").is_none() {
         // Opened parked already (`parked`): kept where it is when it renders there. Moving it
         // again had AppKit pull it onto the screen's edge, over the user's windows, for a moment.
         native::float(ns_view);
-        cx.background_executor().timer(Duration::from_millis(250)).await;
-        if native::is_visible(ns_view) && native::off_screen(ns_view) { return }
+        cx.background_executor()
+            .timer(Duration::from_millis(250))
+            .await;
+        if native::is_visible(ns_view) && native::off_screen(ns_view) {
+            return;
+        }
         for origin in native::park_candidates(ns_view) {
             native::place(ns_view, origin);
-            cx.background_executor().timer(Duration::from_millis(250)).await;
-            if native::is_visible(ns_view) { return }
+            cx.background_executor()
+                .timer(Duration::from_millis(250))
+                .await;
+            if native::is_visible(ns_view) {
+                return;
+            }
         }
         eprintln!("devtools: no visible off-screen spot; window may stop rendering");
     }
@@ -164,9 +217,13 @@ thread_local! { static WINDOWS: std::cell::RefCell<Vec<(AnyWindowHandle, usize)>
 /// A window opened beside the main one during a scripted run (a document's
 /// own window): parked like it, and reachable with `window <n>`.
 pub fn opened(window: &mut Window, cx: &mut App) {
-    if std::env::var_os("FDL_SCRIPT").is_none() { return }
+    if std::env::var_os("FDL_SCRIPT").is_none() {
+        return;
+    }
     #[cfg(target_os = "macos")]
-    let Some(ns_view) = ns_view_of(window) else { return };
+    let Some(ns_view) = ns_view_of(window) else {
+        return;
+    };
     #[cfg(not(target_os = "macos"))]
     let ns_view = 0usize;
     WINDOWS.with(|w| w.borrow_mut().push((window.window_handle(), ns_view)));
@@ -174,23 +231,32 @@ pub fn opened(window: &mut Window, cx: &mut App) {
 }
 
 /// The windows a script can play in, those closed since left out: the main one first.
-fn script_windows(main: (AnyWindowHandle, usize), cx: &mut AsyncApp) -> Vec<(AnyWindowHandle, usize)> {
+fn script_windows(
+    main: (AnyWindowHandle, usize),
+    cx: &mut AsyncApp,
+) -> Vec<(AnyWindowHandle, usize)> {
     let open: Vec<AnyWindowHandle> = cx.update(|cx| cx.windows());
     WINDOWS.with(|w| {
         w.borrow_mut().retain(|(h, _)| open.contains(h));
-        std::iter::once(main).chain(w.borrow().iter().copied().filter(|(h, _)| *h != main.0)).collect()
+        std::iter::once(main)
+            .chain(w.borrow().iter().copied().filter(|(h, _)| *h != main.0))
+            .collect()
     })
 }
 
 pub fn start(window: &mut Window, cx: &mut App) {
-    let Ok(path) = std::env::var("FDL_SCRIPT") else { return };
+    let Ok(path) = std::env::var("FDL_SCRIPT") else {
+        return;
+    };
     let Ok(script) = std::fs::read_to_string(&path) else {
         eprintln!("devtools: cannot read {path}");
         return;
     };
     let handle = window.window_handle();
     #[cfg(target_os = "macos")]
-    let Some(ns_view) = ns_view_of(window) else { return };
+    let Some(ns_view) = ns_view_of(window) else {
+        return;
+    };
     #[cfg(not(target_os = "macos"))]
     let ns_view = 0usize;
     #[cfg(target_os = "macos")]
@@ -645,17 +711,32 @@ pub fn rows_begin(window: &Window) {
 }
 
 fn probe(list: &'static std::thread::LocalKey<Drawn>, title: SharedString) -> Option<AnyElement> {
-    Some(canvas(move |b, window, _| {
-        let shown = window.content_mask().bounds.intersect(&b);
-        if shown.size.width > px(2.) && shown.size.height > px(2.) {
-            list.with(|r| r.borrow_mut().entry(window.window_handle().window_id()).or_default().push((title.to_string(), shown)));
-        }
-    }, |_, _, _, _| {}).absolute().inset_0().into_any_element())
+    Some(
+        canvas(
+            move |b, window, _| {
+                let shown = window.content_mask().bounds.intersect(&b);
+                if shown.size.width > px(2.) && shown.size.height > px(2.) {
+                    list.with(|r| {
+                        r.borrow_mut()
+                            .entry(window.window_handle().window_id())
+                            .or_default()
+                            .push((title.to_string(), shown))
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+        .into_any_element(),
+    )
 }
 
 /// Put inside a (relative) sidebar row or menu item (`design::MenuItem` does): records where
 /// `title`'s row is drawn, for `row` and friends.
-pub fn row_probe(title: impl Into<SharedString>) -> Option<AnyElement> { probe(&ROWS, title.into()) }
+pub fn row_probe(title: impl Into<SharedString>) -> Option<AnyElement> {
+    probe(&ROWS, title.into())
+}
 
 /// `FDL_FRAMES`: every frame of a window logs when it began (seconds since launch), how long it
 /// took from the root's render to its last paint, and the gap since the frame before:
@@ -666,13 +747,16 @@ fn frames_on() -> bool {
     *ON.get_or_init(|| {
         let on = std::env::var_os("FDL_FRAMES").is_some();
         #[cfg(target_os = "macos")]
-        if on { native::no_nap(); }
+        if on {
+            native::no_nap();
+        }
         on
     })
 }
 fn since_launch(t: Instant) -> f64 {
     static T0: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-    t.duration_since(*T0.get_or_init(Instant::now)).as_secs_f64()
+    t.duration_since(*T0.get_or_init(Instant::now))
+        .as_secs_f64()
 }
 thread_local! { static FRAME: std::cell::Cell<(Option<Instant>, Option<Instant>)> = const { std::cell::Cell::new((None, None)) }; }
 thread_local! { static FRAME_INSTR: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
@@ -681,20 +765,29 @@ thread_local! { static FRAME_INSTR: std::cell::Cell<u64> = const { std::cell::Ce
 fn instructions() -> u64 {
     #[cfg(target_os = "macos")]
     unsafe {
-        unsafe extern "C" { fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut u64) -> i32; }
+        unsafe extern "C" {
+            fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut u64) -> i32;
+        }
         // rusage_info_v4: a 16-byte uuid, then u64s; ri_instructions is the 30th.
         let mut buf = [0u64; 64];
-        if proc_pid_rusage(std::process::id() as i32, 4, buf.as_mut_ptr()) == 0 { return buf[2 + 29] }
+        if proc_pid_rusage(std::process::id() as i32, 4, buf.as_mut_ptr()) == 0 {
+            return buf[2 + 29];
+        }
     }
     0
 }
 /// The lines are kept and written out between frames (`flush_frames`): writing to the log as each
 /// frame ends took about a millisecond of the frame.
 static FRAME_LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
-fn frame_log(line: String) { FRAME_LOG.lock().unwrap().push(line); }
+fn frame_log(line: String) {
+    FRAME_LOG.lock().unwrap().push(line);
+}
 fn flush_frames() {
     let lines = std::mem::take(&mut *FRAME_LOG.lock().unwrap());
-    if !lines.is_empty() { use std::io::Write; let _ = std::io::stderr().write_all((lines.join("\n") + "\n").as_bytes()); }
+    if !lines.is_empty() {
+        use std::io::Write;
+        let _ = std::io::stderr().write_all((lines.join("\n") + "\n").as_bytes());
+    }
 }
 
 /// A click or key just sent (`FDL_FRAMES`): the next frame logs how long after it it was
@@ -704,25 +797,55 @@ static FIRST_FRAME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 
 /// Called first thing in the root's render.
 pub fn frame_begin() {
-    if frames_on() { FRAME_INSTR.with(|i| i.set(instructions())); FRAME.with(|f| f.set((Some(Instant::now()), f.get().1))); }
+    if frames_on() {
+        FRAME_INSTR.with(|i| i.set(instructions()));
+        FRAME.with(|f| f.set((Some(Instant::now()), f.get().1)));
+    }
 }
 
 /// The root's last child: paints after the rest of the window.
 pub fn frame_probe() -> Option<AnyElement> {
-    if !frames_on() { return None }
-    Some(canvas(|_, _, _| {}, |_, _, _, _| FRAME.with(|f| {
-        let (Some(t0), last) = f.get() else { return };
-        let gap = last.map_or(0., |l| t0.duration_since(l).as_secs_f64() * 1e3);
-        let instr = instructions().saturating_sub(FRAME_INSTR.with(|i| i.get())) as f64 / 1e6;
-        // The first frame at once, with the wall clock, for timing a launch from outside.
-        if FIRST_FRAME.swap(false, std::sync::atomic::Ordering::Relaxed) {
-            let epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0., |d| d.as_secs_f64() * 1e3);
-            eprintln!("devtools: first-frame epoch-ms {epoch:.1} draw {:.2}", t0.elapsed().as_secs_f64() * 1e3);
-        }
-        if let Some((step, at)) = STEP.lock().unwrap().take() { frame_log(format!("devtools: step {step} to frame {:.2}", at.elapsed().as_secs_f64() * 1e3)); }
-        frame_log(format!("devtools: frame-time {:.4} draw {:.2} gap {gap:.2} minstr {instr:.2}", since_launch(t0), t0.elapsed().as_secs_f64() * 1e3));
-        f.set((None, Some(t0)));
-    })).absolute().size_0().into_any_element())
+    if !frames_on() {
+        return None;
+    }
+    Some(
+        canvas(
+            |_, _, _| {},
+            |_, _, _, _| {
+                FRAME.with(|f| {
+                    let (Some(t0), last) = f.get() else { return };
+                    let gap = last.map_or(0., |l| t0.duration_since(l).as_secs_f64() * 1e3);
+                    let instr =
+                        instructions().saturating_sub(FRAME_INSTR.with(|i| i.get())) as f64 / 1e6;
+                    // The first frame at once, with the wall clock, for timing a launch from outside.
+                    if FIRST_FRAME.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                        let epoch = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0., |d| d.as_secs_f64() * 1e3);
+                        eprintln!(
+                            "devtools: first-frame epoch-ms {epoch:.1} draw {:.2}",
+                            t0.elapsed().as_secs_f64() * 1e3
+                        );
+                    }
+                    if let Some((step, at)) = STEP.lock().unwrap().take() {
+                        frame_log(format!(
+                            "devtools: step {step} to frame {:.2}",
+                            at.elapsed().as_secs_f64() * 1e3
+                        ));
+                    }
+                    frame_log(format!(
+                        "devtools: frame-time {:.4} draw {:.2} gap {gap:.2} minstr {instr:.2}",
+                        since_launch(t0),
+                        t0.elapsed().as_secs_f64() * 1e3
+                    ));
+                    f.set((None, Some(t0)));
+                })
+            },
+        )
+        .absolute()
+        .size_0()
+        .into_any_element(),
+    )
 }
 
 /// Times main-thread work for `FDL_FRAMES` until dropped.
@@ -730,32 +853,61 @@ pub struct Span(&'static str, Instant);
 impl Drop for Span {
     fn drop(&mut self) {
         let ms = self.1.elapsed().as_secs_f64() * 1e3;
-        if ms > 1. { frame_log(format!("devtools: busy {} at {:.4} {ms:.2}", self.0, since_launch(self.1))); }
+        if ms > 1. {
+            frame_log(format!(
+                "devtools: busy {} at {:.4} {ms:.2}",
+                self.0,
+                since_launch(self.1)
+            ));
+        }
     }
 }
-pub fn span(what: &'static str) -> Option<Span> { frames_on().then(|| Span(what, Instant::now())) }
+pub fn span(what: &'static str) -> Option<Span> {
+    frames_on().then(|| Span(what, Instant::now()))
+}
 
 /// Put inside a (relative) control to click by `anchor <name>`, where the app keeps no anchor
 /// of its own (外观's font pickers, a downloaded font's delete button).
-pub fn anchor_probe(name: impl Into<SharedString>) -> Option<AnyElement> { probe(&ANCHORS, name.into()) }
+pub fn anchor_probe(name: impl Into<SharedString>) -> Option<AnyElement> {
+    probe(&ANCHORS, name.into())
+}
 
 /// The middle of the control `anchor_probe` named `name` in this frame.
 fn probed_anchor(window: &Window, name: &str) -> Option<Bounds<Pixels>> {
-    ANCHORS.with(|r| r.borrow().get(&window.window_handle().window_id()).and_then(|v| v.iter().find(|(t, _)| t == name).map(|(_, b)| *b)))
+    ANCHORS.with(|r| {
+        r.borrow()
+            .get(&window.window_handle().window_id())
+            .and_then(|v| v.iter().find(|(t, _)| t == name).map(|(_, b)| *b))
+    })
 }
 
 /// The middle of the topmost sidebar row titled `title` in the window's last frame.
 fn row_center(window: &Window, title: &str) -> Result<(f32, f32), String> {
-    row_bounds(window, title).map(|b| (f32::from(b.center().x).round(), f32::from(b.center().y).round()))
+    row_bounds(window, title).map(|b| {
+        (
+            f32::from(b.center().x).round(),
+            f32::from(b.center().y).round(),
+        )
+    })
 }
 
 /// The topmost sidebar row titled `title` in the window's last frame.
 fn row_bounds(window: &Window, title: &str) -> Result<Bounds<Pixels>, String> {
     ROWS.with(|r| {
         let r = r.borrow();
-        let rows = r.get(&window.window_handle().window_id()).map_or(&[][..], |v| &v[..]);
-        rows.iter().filter(|(t, _)| t == title).min_by(|a, b| a.1.origin.y.partial_cmp(&b.1.origin.y).unwrap()).map(|(_, b)| *b)
-            .ok_or_else(|| format!("no sidebar row or menu item titled {title:?}; shown: {:?}", rows.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>()))
+        let rows = r
+            .get(&window.window_handle().window_id())
+            .map_or(&[][..], |v| &v[..]);
+        rows.iter()
+            .filter(|(t, _)| t == title)
+            .min_by(|a, b| a.1.origin.y.partial_cmp(&b.1.origin.y).unwrap())
+            .map(|(_, b)| *b)
+            .ok_or_else(|| {
+                format!(
+                    "no sidebar row or menu item titled {title:?}; shown: {:?}",
+                    rows.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>()
+                )
+            })
     })
 }
 
@@ -763,9 +915,12 @@ fn row_bounds(window: &Window, title: &str) -> Result<Bounds<Pixels>, String> {
 /// both of `drag`'s, the inner step of `bench`. Offsets (`dragby`, wheel deltas) stay as written.
 fn shifted(cmd: &str, rest: &str) -> String {
     let (ox, oy) = *ORIGIN.lock().unwrap();
-    if (ox, oy) == (0., 0.) { return rest.to_string() }
+    if (ox, oy) == (0., 0.) {
+        return rest.to_string();
+    }
     let points = match cmd {
-        "move" | "click" | "dclick" | "rclick" | "down" | "dragto" | "up" | "mdown" | "mdragto" | "mup" | "wheel" | "pinch" | "glide" | "scroll" | "filedrag" | "filedrop" => 1,
+        "move" | "click" | "dclick" | "rclick" | "down" | "dragto" | "up" | "mdown" | "mdragto"
+        | "mup" | "wheel" | "pinch" | "glide" | "scroll" | "filedrag" | "filedrop" => 1,
         "drag" => 2,
         "bench" => {
             let (n, step) = rest.trim().split_once(' ').unwrap_or((rest.trim(), ""));
@@ -774,7 +929,9 @@ fn shifted(cmd: &str, rest: &str) -> String {
         }
         _ => 0,
     };
-    if points == 0 { return rest.to_string() }
+    if points == 0 {
+        return rest.to_string();
+    }
     let mut out = vec![];
     let mut tail = rest.trim_start();
     for i in 0..points * 2 {
@@ -783,12 +940,16 @@ fn shifted(cmd: &str, rest: &str) -> String {
         out.push((v + if i % 2 == 0 { ox } else { oy }).to_string());
         tail = t.trim_start();
     }
-    if !tail.is_empty() { out.push(tail.to_string()); }
+    if !tail.is_empty() {
+        out.push(tail.to_string());
+    }
     out.join(" ")
 }
 
 fn nums(s: &str) -> Vec<f32> {
-    s.split_whitespace().filter_map(|n| n.parse().ok()).collect()
+    s.split_whitespace()
+        .filter_map(|n| n.parse().ok())
+        .collect()
 }
 
 /// Mouse input goes through AppKit (the GPUI view's NSResponder methods) so
@@ -805,16 +966,32 @@ mod native {
     /// `constrainFrameRect:toScreen:` that keeps the frame, and no animation. Scripts only.
     pub fn keep_windows_off_screen() {
         use objc::runtime::{Class, Sel, class_addMethod};
-        extern "C" fn keep(_: &Object, _: Sel, frame: CGRect, _: *mut Object) -> CGRect { frame }
-        extern "C" fn no_animation(_: &Object, _: Sel) -> isize { 2 } // NSWindowAnimationBehaviorNone
+        extern "C" fn keep(_: &Object, _: Sel, frame: CGRect, _: *mut Object) -> CGRect {
+            frame
+        }
+        extern "C" fn no_animation(_: &Object, _: Sel) -> isize {
+            2
+        } // NSWindowAnimationBehaviorNone
         unsafe {
             for name in ["GPUIWindow", "GPUIPanel"] {
-                let Some(cls) = Class::get(name) else { continue };
+                let Some(cls) = Class::get(name) else {
+                    continue;
+                };
                 let cls = cls as *const Class as *mut Class;
                 type Keep = extern "C" fn(&Object, Sel, CGRect, *mut Object) -> CGRect;
                 type NoAnimation = extern "C" fn(&Object, Sel) -> isize;
-                class_addMethod(cls, sel!(constrainFrameRect:toScreen:), std::mem::transmute::<Keep, objc::runtime::Imp>(keep), c"{CGRect={CGPoint=dd}{CGSize=dd}}@:{CGRect={CGPoint=dd}{CGSize=dd}}@".as_ptr());
-                class_addMethod(cls, sel!(animationBehavior), std::mem::transmute::<NoAnimation, objc::runtime::Imp>(no_animation), c"q@:".as_ptr());
+                class_addMethod(
+                    cls,
+                    sel!(constrainFrameRect:toScreen:),
+                    std::mem::transmute::<Keep, objc::runtime::Imp>(keep),
+                    c"{CGRect={CGPoint=dd}{CGSize=dd}}@:{CGRect={CGPoint=dd}{CGSize=dd}}@".as_ptr(),
+                );
+                class_addMethod(
+                    cls,
+                    sel!(animationBehavior),
+                    std::mem::transmute::<NoAnimation, objc::runtime::Imp>(no_animation),
+                    c"q@:".as_ptr(),
+                );
             }
         }
     }
@@ -828,8 +1005,10 @@ mod native {
         let options: u64 = 0x00FFFFFF | 0xFF00000000;
         unsafe {
             let info: *mut Object = msg_send![class!(NSProcessInfo), processInfo];
-            let reason: *mut Object = msg_send![class!(NSString), stringWithUTF8String: c"frame timing".as_ptr()];
-            let token: *mut Object = msg_send![info, beginActivityWithOptions: options reason: reason];
+            let reason: *mut Object =
+                msg_send![class!(NSString), stringWithUTF8String: c"frame timing".as_ptr()];
+            let token: *mut Object =
+                msg_send![info, beginActivityWithOptions: options reason: reason];
             let _: *mut Object = msg_send![token, retain];
         }
     }
@@ -850,8 +1029,14 @@ mod native {
     /// the windows on the main display. The caller tries them until one stays
     /// visible (a sliver behind the Dock counts as occluded).
     pub fn park_candidates(ns_view: usize) -> Vec<CGPoint> {
-        let w: CGRect = unsafe { let win: *mut Object = msg_send![ns_view as *mut Object, window]; msg_send![win, frame] };
-        spots(w.size.width, w.size.height).into_iter().map(|(_, o)| o).collect()
+        let w: CGRect = unsafe {
+            let win: *mut Object = msg_send![ns_view as *mut Object, window];
+            msg_send![win, frame]
+        };
+        spots(w.size.width, w.size.height)
+            .into_iter()
+            .map(|(_, o)| o)
+            .collect()
     }
 
     /// Where a scripted window of this size opens (the first of `park_candidates`):
@@ -863,12 +1048,19 @@ mod native {
             let sc: *mut Object = msg_send![list, objectAtIndex: screen];
             let f: CGRect = msg_send![sc, frame];
             let info: *mut Object = msg_send![sc, deviceDescription];
-            let key: *mut Object = msg_send![class!(NSString), stringWithUTF8String: c"NSScreenNumber".as_ptr()];
+            let key: *mut Object =
+                msg_send![class!(NSString), stringWithUTF8String: c"NSScreenNumber".as_ptr()];
             let number: *mut Object = msg_send![info, objectForKey: key];
-            if number.is_null() { return None }
+            if number.is_null() {
+                return None;
+            }
             let id: u32 = msg_send![number, unsignedIntValue];
             // AppKit's y runs up from the main display's bottom; GPUI's down from the display's top.
-            Some((id as u64, o.x - f.origin.x, f.origin.y + f.size.height - (o.y + wh)))
+            Some((
+                id as u64,
+                o.x - f.origin.x,
+                f.origin.y + f.size.height - (o.y + wh),
+            ))
         }
     }
 
@@ -905,7 +1097,11 @@ mod native {
                     CGPoint::new(sx + (sw - ww) / 2., sy - wh + SLIVER),
                 ] {
                     let r = CGRect::new(&o, &CGSize::new(ww, wh));
-                    if !screens.iter().enumerate().any(|(j, f)| j != i && intersects(&r, f)) {
+                    if !screens
+                        .iter()
+                        .enumerate()
+                        .any(|(j, f)| j != i && intersects(&r, f))
+                    {
                         out.push((i, o));
                     }
                 }
@@ -924,7 +1120,10 @@ mod native {
             let list: *mut Object = msg_send![class!(NSScreen), screens];
             let main: *mut Object = msg_send![list, objectAtIndex: 0usize];
             let screen: CGRect = msg_send![main, frame];
-            place(ns_view, CGPoint::new(x, screen.size.height - y - frame.size.height));
+            place(
+                ns_view,
+                CGPoint::new(x, screen.size.height - y - frame.size.height),
+            );
         }
     }
 
@@ -954,13 +1153,17 @@ mod native {
             let w: CGRect = msg_send![win, frame];
             let list: *mut Object = msg_send![class!(NSScreen), screens];
             let n: usize = msg_send![list, count];
-            let shown: f64 = (0..n).map(|i| {
-                let sc: *mut Object = msg_send![list, objectAtIndex: i];
-                let f: CGRect = msg_send![sc, frame];
-                let x = (w.origin.x + w.size.width).min(f.origin.x + f.size.width) - w.origin.x.max(f.origin.x);
-                let y = (w.origin.y + w.size.height).min(f.origin.y + f.size.height) - w.origin.y.max(f.origin.y);
-                x.max(0.) * y.max(0.)
-            }).sum();
+            let shown: f64 = (0..n)
+                .map(|i| {
+                    let sc: *mut Object = msg_send![list, objectAtIndex: i];
+                    let f: CGRect = msg_send![sc, frame];
+                    let x = (w.origin.x + w.size.width).min(f.origin.x + f.size.width)
+                        - w.origin.x.max(f.origin.x);
+                    let y = (w.origin.y + w.size.height).min(f.origin.y + f.size.height)
+                        - w.origin.y.max(f.origin.y);
+                    x.max(0.) * y.max(0.)
+                })
+                .sum();
             shown < 0.1 * w.size.width * w.size.height
         }
     }
@@ -972,7 +1175,8 @@ mod native {
             let info: *mut Object = msg_send![class!(NSProcessInfo), processInfo];
             let reason: *mut Object = msg_send![class!(NSString), alloc];
             let text = "scripted UI run";
-            let reason: *mut Object = msg_send![reason, initWithBytes: text.as_ptr() length: text.len() encoding: 4usize];
+            let reason: *mut Object =
+                msg_send![reason, initWithBytes: text.as_ptr() length: text.len() encoding: 4usize];
             // NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical
             let activity: *mut Object = msg_send![info, beginActivityWithOptions: 0x00EF_FFFFu64 | 0xFF_0000_0000u64 reason: reason];
             let _: *mut Object = msg_send![activity, retain]; // held for the process lifetime
@@ -1008,13 +1212,20 @@ mod native {
                 initWithBytes: text.as_ptr()
                 length: text.len()
                 encoding: 4usize]; // NSUTF8StringEncoding
-            let none = NSRange { location: isize::MAX as usize, length: 0 }; // NSNotFound (NSIntegerMax)
+            let none = NSRange {
+                location: isize::MAX as usize,
+                length: 0,
+            }; // NSNotFound (NSIntegerMax)
             if commit {
                 let _: () = msg_send![view, insertText: s replacementRange: none];
             } else {
                 let n = text.encode_utf16().count();
-                let sel = NSRange { location: n, length: 0 };
-                let _: () = msg_send![view, setMarkedText: s selectedRange: sel replacementRange: none];
+                let sel = NSRange {
+                    location: n,
+                    length: 0,
+                };
+                let _: () =
+                    msg_send![view, setMarkedText: s selectedRange: sel replacementRange: none];
             }
         }
     }
@@ -1035,14 +1246,17 @@ mod native {
     /// `keyDown:` so it goes through `interpretKeyEvents:` and the input method.
     pub fn key(ns_view: usize, letter: &str) {
         const CODES: &str = "asdfhgzxcv_bqweryt123465=97-80]ou[ip_lj'k;\\,/nm.";
-        let Some(code) = CODES.find(letter) else { return };
+        let Some(code) = CODES.find(letter) else {
+            return;
+        };
         unsafe {
             let view = ns_view as *mut Object;
             let win: *mut Object = msg_send![view, window];
             let number: isize = msg_send![win, windowNumber];
             let nil: *mut Object = std::ptr::null_mut();
             let s: *mut Object = msg_send![class!(NSString), alloc];
-            let s: *mut Object = msg_send![s, initWithBytes: letter.as_ptr() length: letter.len() encoding: 4usize];
+            let s: *mut Object =
+                msg_send![s, initWithBytes: letter.as_ptr() length: letter.len() encoding: 4usize];
             for (kind, sel) in [(10u64, true), (11u64, false)] {
                 let ev: *mut Object = msg_send![class!(NSEvent),
                     keyEventWithType: kind
@@ -1085,11 +1299,19 @@ mod native {
             // the middle button: `mouseEventWithType` leaves the button
             // number 0 (left); set it on the CGEvent and rebuild the NSEvent
             let ev: *mut Object = if matches!(kind, OTHER_DOWN | OTHER_UP | OTHER_DRAGGED) {
-                unsafe extern "C" { fn CGEventSetIntegerValueField(event: *mut std::ffi::c_void, field: u32, value: i64); }
+                unsafe extern "C" {
+                    fn CGEventSetIntegerValueField(
+                        event: *mut std::ffi::c_void,
+                        field: u32,
+                        value: i64,
+                    );
+                }
                 let cg: *mut std::ffi::c_void = msg_send![ev, CGEvent];
                 CGEventSetIntegerValueField(cg, 3, 2); // kCGMouseEventButtonNumber
                 msg_send![class!(NSEvent), eventWithCGEvent: cg]
-            } else { ev };
+            } else {
+                ev
+            };
             // Deliver straight to the view: going through `-[NSWindow sendEvent:]`
             // would require the window to be key, i.e. steal focus from the user.
             match kind {
@@ -1110,7 +1332,9 @@ mod native {
 #[cfg(target_os = "macos")]
 fn ns_view_of(window: &Window) -> Option<usize> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    let RawWindowHandle::AppKit(h) = HasWindowHandle::window_handle(window).ok()?.as_raw() else { return None };
+    let RawWindowHandle::AppKit(h) = HasWindowHandle::window_handle(window).ok()?.as_raw() else {
+        return None;
+    };
     Some(h.ns_view.as_ptr() as usize)
 }
 
@@ -1139,7 +1363,13 @@ fn mouse_step(view: usize, cmd: &str, n: &[f32]) -> bool {
             send(view, LEFT_DOWN, n[0], n[1], 1);
             for i in 1..=8 {
                 let t = i as f32 / 8.;
-                send(view, LEFT_DRAGGED, n[0] + (n[2] - n[0]) * t, n[1] + (n[3] - n[1]) * t, 1);
+                send(
+                    view,
+                    LEFT_DRAGGED,
+                    n[0] + (n[2] - n[0]) * t,
+                    n[1] + (n[3] - n[1]) * t,
+                    1,
+                );
             }
             send(view, LEFT_UP, n[2], n[3], 1);
         }
@@ -1149,13 +1379,27 @@ fn mouse_step(view: usize, cmd: &str, n: &[f32]) -> bool {
         "down" if n.len() >= 2 => {
             *DRAG_AT.lock().unwrap() = (n[0], n[1]);
             send(view, MOVED, n[0], n[1], 0);
-            send(view, LEFT_DOWN, n[0], n[1], n.get(2).map_or(1, |c| *c as i64));
+            send(
+                view,
+                LEFT_DOWN,
+                n[0],
+                n[1],
+                n.get(2).map_or(1, |c| *c as i64),
+            );
         }
-        "dragto" if n.len() >= 2 => { *DRAG_AT.lock().unwrap() = (n[0], n[1]); send(view, LEFT_DRAGGED, n[0], n[1], 1) }
+        "dragto" if n.len() >= 2 => {
+            *DRAG_AT.lock().unwrap() = (n[0], n[1]);
+            send(view, LEFT_DRAGGED, n[0], n[1], 1)
+        }
         // `dragby dx dy`: one drag step from the last `down` / `dragto` /
         // `dragby` point (so `bench 30 dragby 3 0` times a moving drag).
         "dragby" if n.len() >= 2 => {
-            let (x, y) = { let mut d = DRAG_AT.lock().unwrap(); d.0 += n[0]; d.1 += n[1]; *d };
+            let (x, y) = {
+                let mut d = DRAG_AT.lock().unwrap();
+                d.0 += n[0];
+                d.1 += n[1];
+                *d
+            };
             send(view, LEFT_DRAGGED, x, y, 1)
         }
         // `place x y`: the window's top-left at screen point (x, y) of the main
@@ -1163,7 +1407,10 @@ fn mouse_step(view: usize, cmd: &str, n: &[f32]) -> bool {
         "place" if n.len() >= 2 => place_top_left(view, n[0] as f64, n[1] as f64),
         "up" if n.len() >= 2 => send(view, LEFT_UP, n[0], n[1], n.get(2).map_or(1, |c| *c as i64)),
         // the middle button (the wheel pressed): `mdown`, `mdragto`, `mup`
-        "mdown" if n.len() >= 2 => { send(view, MOVED, n[0], n[1], 0); send(view, OTHER_DOWN, n[0], n[1], 1) }
+        "mdown" if n.len() >= 2 => {
+            send(view, MOVED, n[0], n[1], 0);
+            send(view, OTHER_DOWN, n[0], n[1], 1)
+        }
         "mdragto" if n.len() >= 2 => send(view, OTHER_DRAGGED, n[0], n[1], 1),
         "mup" if n.len() >= 2 => send(view, OTHER_UP, n[0], n[1], 1),
         _ => return false,
@@ -1178,27 +1425,66 @@ fn run(cmd: &str, rest: &str, window: &mut Window, cx: &mut App) {
             if n.len() >= 2 {
                 let (x, y) = match cmd {
                     "move" => (n[0], n[1]),
-                    "dragto" => { *DRAG_AT.lock().unwrap() = (n[0], n[1]); (n[0], n[1]) }
-                    _ => { let mut d = DRAG_AT.lock().unwrap(); d.0 += n[0]; d.1 += n[1]; *d }
+                    "dragto" => {
+                        *DRAG_AT.lock().unwrap() = (n[0], n[1]);
+                        (n[0], n[1])
+                    }
+                    _ => {
+                        let mut d = DRAG_AT.lock().unwrap();
+                        d.0 += n[0];
+                        d.1 += n[1];
+                        *d
+                    }
                 };
                 let pressed_button = (cmd != "move").then_some(MouseButton::Left);
-                window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: point(px(x), px(y)), pressed_button, modifiers: Modifiers::default() }), cx);
+                window.dispatch_event(
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position: point(px(x), px(y)),
+                        pressed_button,
+                        modifiers: Modifiers::default(),
+                    }),
+                    cx,
+                );
             }
         }
         // Synthesized right-button NSEvents report buttonNumber 0, so GPUI would
         // read them as left clicks; feed the right click to GPUI directly.
-        "forget-uploads" => eprintln!("devtools: forgot {} uploads", crate::editor::image::forget_uploads(window, cx)),
+        "forget-uploads" => eprintln!(
+            "devtools: forgot {} uploads",
+            crate::editor::image::forget_uploads(window, cx)
+        ),
         "rclick" => {
             let n = nums(rest);
             if n.len() >= 2 {
                 let position = point(px(n[0]), px(n[1]));
                 let modifiers = Modifiers::default();
-                window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers }), cx);
                 window.dispatch_event(
-                    PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Right, position, modifiers, click_count: 1, first_mouse: false }),
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position,
+                        pressed_button: None,
+                        modifiers,
+                    }),
                     cx,
                 );
-                window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Right, position, modifiers, click_count: 1 }), cx);
+                window.dispatch_event(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        button: MouseButton::Right,
+                        position,
+                        modifiers,
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                    cx,
+                );
+                window.dispatch_event(
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        button: MouseButton::Right,
+                        position,
+                        modifiers,
+                        click_count: 1,
+                    }),
+                    cx,
+                );
             }
         }
         "key" => {
@@ -1207,9 +1493,13 @@ fn run(cmd: &str, rest: &str, window: &mut Window, cx: &mut App) {
                     Ok(ks) => {
                         let handled = window.dispatch_keystroke(ks.clone(), cx);
                         // and let it go, as a keyboard does: a focused button clicks on the key's release (GPUI's)
-                        window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke: ks }), cx);
+                        window
+                            .dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke: ks }), cx);
                         if std::env::var_os("FDL_TRACE").is_some() {
-                            eprintln!("devtools: key {k} handled={handled} focused={:?}", window.focused(cx).is_some());
+                            eprintln!(
+                                "devtools: key {k} handled={handled} focused={:?}",
+                                window.focused(cx).is_some()
+                            );
                         }
                     }
                     Err(e) => eprintln!("devtools: bad keystroke {k}: {e:?}"),
@@ -1219,7 +1509,11 @@ fn run(cmd: &str, rest: &str, window: &mut Window, cx: &mut App) {
         "type" => {
             for ch in rest.chars() {
                 let s = ch.to_string();
-                let ks = Keystroke { modifiers: Modifiers::default(), key: if ch == ' ' { "space".into() } else { s.clone() }, key_char: Some(s) };
+                let ks = Keystroke {
+                    modifiers: Modifiers::default(),
+                    key: if ch == ' ' { "space".into() } else { s.clone() },
+                    key_char: Some(s),
+                };
                 window.dispatch_keystroke(ks, cx);
             }
         }
@@ -1232,17 +1526,29 @@ fn run(cmd: &str, rest: &str, window: &mut Window, cx: &mut App) {
             match kind {
                 "clear" => *cur = Default::default(),
                 // what a copy put there (its text), for the script to check
-                "save" => { let _ = std::fs::write(path.trim(), &cur.text); }
+                "save" => {
+                    let _ = std::fs::write(path.trim(), &cur.text);
+                }
                 "image" => {
                     let bytes = std::fs::read(path.trim()).expect("clip image file");
-                    let format = image::guess_format(&bytes).ok().and_then(|f| ImageFormat::from_mime_type(f.to_mime_type())).expect("clip image format");
+                    let format = image::guess_format(&bytes)
+                        .ok()
+                        .and_then(|f| ImageFormat::from_mime_type(f.to_mime_type()))
+                        .expect("clip image format");
                     cur.images.push(Image::from_bytes(format, bytes));
                 }
                 "html" => cur.html = Some(std::fs::read_to_string(path.trim()).unwrap_or_default()),
                 _ => cur.text = std::fs::read_to_string(path.trim()).unwrap_or_default(),
             }
         }
-        "pick" => *PICK.lock().unwrap() = Some(rest.trim().split('|').map(std::path::PathBuf::from).collect()),
+        "pick" => {
+            *PICK.lock().unwrap() = Some(
+                rest.trim()
+                    .split('|')
+                    .map(std::path::PathBuf::from)
+                    .collect(),
+            )
+        }
         // `deskshot name margin`: the window as it sits on screen, with
         // `margin` pt of whatever is below it (a wallpaper backdrop for the
         // 开始指南 screenshots) and the system's own corners and shadow.
@@ -1254,8 +1560,12 @@ fn run(cmd: &str, rest: &str, window: &mut Window, cx: &mut App) {
             let dir = std::env::var("FDL_SHOTS").unwrap_or_else(|_| "/tmp".into());
             let path = format!("{dir}/{name}.png");
             match desk_grab(window, margin).and_then(|(w, h, mut px)| {
-                for p in px.as_chunks_mut::<4>().0 { p.swap(0, 2); p[3] = 255; }
-                image::save_buffer(&path, &px, w as u32, h as u32, image::ColorType::Rgba8).map_err(Into::into)
+                for p in px.as_chunks_mut::<4>().0 {
+                    p.swap(0, 2);
+                    p[3] = 255;
+                }
+                image::save_buffer(&path, &px, w as u32, h as u32, image::ColorType::Rgba8)
+                    .map_err(Into::into)
             }) {
                 Ok(()) => eprintln!("devtools: saved {path}"),
                 Err(e) => eprintln!("devtools: capture failed: {e}"),
@@ -1277,7 +1587,10 @@ fn run(cmd: &str, rest: &str, window: &mut Window, cx: &mut App) {
                     position: point(px(n[0]), px(n[1])),
                     // An optional fourth number is a sideways component, as a
                     // trackpad swipe carries; positive reveals content on the right.
-                    delta: ScrollDelta::Pixels(point(px(-n.get(3).copied().unwrap_or(0.)), px(-n[2]))),
+                    delta: ScrollDelta::Pixels(point(
+                        px(-n.get(3).copied().unwrap_or(0.)),
+                        px(-n[2]),
+                    )),
                     modifiers: held(),
                     ..Default::default()
                 };
@@ -1287,7 +1600,12 @@ fn run(cmd: &str, rest: &str, window: &mut Window, cx: &mut App) {
         "pinch" => {
             let n = nums(rest);
             if n.len() >= 3 {
-                let event = PinchEvent { position: point(px(n[0]), px(n[1])), delta: n[2], modifiers: held(), ..Default::default() };
+                let event = PinchEvent {
+                    position: point(px(n[0]), px(n[1])),
+                    delta: n[2],
+                    modifiers: held(),
+                    ..Default::default()
+                };
                 window.dispatch_event(PlatformInput::Pinch(event), cx);
             }
         }
@@ -1313,7 +1631,9 @@ fn frame(window: &mut Window, cx: &mut App) -> anyhow::Result<(usize, usize, Vec
         let (w, h) = (image.width() as usize, image.height() as usize);
         let mut px = image.into_raw();
         // RGBA → BGRA, as the window server's capture has it.
-        for p in px.as_chunks_mut::<4>().0 { p.swap(0, 2); }
+        for p in px.as_chunks_mut::<4>().0 {
+            p.swap(0, 2);
+        }
         return Ok((w, h, px));
     }
     grab(window)
@@ -1330,7 +1650,9 @@ fn capture(window: &mut Window, cx: &mut App, path: &str) -> anyhow::Result<()> 
         // BGRA (little-endian premultiplied first) → opaque RGBA.
         p.swap(0, 2);
         let rest = 1. - p[3] as f32 / 255.;
-        for i in 0..3 { p[i] = (p[i] as f32 + bg[i] * rest).round().min(255.) as u8; }
+        for i in 0..3 {
+            p[i] = (p[i] as f32 + bg[i] * rest).round().min(255.) as u8;
+        }
         p[3] = 255;
     }
     image::save_buffer(path, &px, w as u32, h as u32, image::ColorType::Rgba8)?;
@@ -1342,20 +1664,39 @@ fn capture(window: &mut Window, cx: &mut App, path: &str) -> anyhow::Result<()> 
 #[cfg(target_os = "macos")]
 fn desk_grab(window: &Window, margin: f64) -> anyhow::Result<(usize, usize, Vec<u8>)> {
     use core_graphics::geometry::{CGPoint, CGRect, CGSize};
-    use core_graphics::window::{create_image, kCGWindowImageBestResolution, kCGWindowListOptionIncludingWindow, kCGWindowListOptionOnScreenBelowWindow};
+    use core_graphics::window::{
+        create_image, kCGWindowImageBestResolution, kCGWindowListOptionIncludingWindow,
+        kCGWindowListOptionOnScreenBelowWindow,
+    };
     use objc::{class, msg_send, sel, sel_impl};
-    let view = ns_view_of(window).ok_or_else(|| anyhow::anyhow!("not an AppKit window"))? as *mut objc::runtime::Object;
+    let view = ns_view_of(window).ok_or_else(|| anyhow::anyhow!("not an AppKit window"))?
+        as *mut objc::runtime::Object;
     let (number, frame, screen_h): (isize, CGRect, f64) = unsafe {
         let win: *mut objc::runtime::Object = msg_send![view, window];
         let list: *mut objc::runtime::Object = msg_send![class!(NSScreen), screens];
         let main: *mut objc::runtime::Object = msg_send![list, objectAtIndex: 0usize];
         let screen: CGRect = msg_send![main, frame];
-        (msg_send![win, windowNumber], msg_send![win, frame], screen.size.height)
+        (
+            msg_send![win, windowNumber],
+            msg_send![win, frame],
+            screen.size.height,
+        )
     };
     let top = screen_h - frame.origin.y - frame.size.height;
-    let rect = CGRect::new(&CGPoint::new(frame.origin.x - margin, top - margin), &CGSize::new(frame.size.width + 2. * margin, frame.size.height + 2. * margin));
-    let img = create_image(rect, kCGWindowListOptionOnScreenBelowWindow | kCGWindowListOptionIncludingWindow, number as u32, kCGWindowImageBestResolution)
-        .ok_or_else(|| anyhow::anyhow!("CGWindowListCreateImage returned null"))?;
+    let rect = CGRect::new(
+        &CGPoint::new(frame.origin.x - margin, top - margin),
+        &CGSize::new(
+            frame.size.width + 2. * margin,
+            frame.size.height + 2. * margin,
+        ),
+    );
+    let img = create_image(
+        rect,
+        kCGWindowListOptionOnScreenBelowWindow | kCGWindowListOptionIncludingWindow,
+        number as u32,
+        kCGWindowImageBestResolution,
+    )
+    .ok_or_else(|| anyhow::anyhow!("CGWindowListCreateImage returned null"))?;
     let (w, h, stride) = (img.width(), img.height(), img.bytes_per_row());
     let data = img.data();
     let bytes = data.bytes();
@@ -1370,18 +1711,33 @@ fn desk_grab(window: &Window, margin: f64) -> anyhow::Result<(usize, usize, Vec<
 #[cfg(target_os = "macos")]
 fn grab(window: &Window) -> anyhow::Result<(usize, usize, Vec<u8>)> {
     use core_graphics::geometry::{CGPoint, CGRect, CGSize};
-    use core_graphics::window::{create_image, kCGWindowImageBoundsIgnoreFraming, kCGWindowListOptionIncludingWindow};
+    use core_graphics::window::{
+        create_image, kCGWindowImageBoundsIgnoreFraming, kCGWindowListOptionIncludingWindow,
+    };
     use objc::{msg_send, sel, sel_impl};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-    let RawWindowHandle::AppKit(h) = HasWindowHandle::window_handle(window).map_err(|e| anyhow::anyhow!("{e:?}"))?.as_raw() else { anyhow::bail!("not an AppKit window") };
+    let RawWindowHandle::AppKit(h) = HasWindowHandle::window_handle(window)
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?
+        .as_raw()
+    else {
+        anyhow::bail!("not an AppKit window")
+    };
     let view = h.ns_view.as_ptr() as *mut objc::runtime::Object;
     let number: isize = unsafe {
         let ns_window: *mut objc::runtime::Object = msg_send![view, window];
         msg_send![ns_window, windowNumber]
     };
-    let img = create_image(CGRect::new(&CGPoint::new(f64::INFINITY, f64::INFINITY), &CGSize::new(0., 0.)), kCGWindowListOptionIncludingWindow, number as u32, kCGWindowImageBoundsIgnoreFraming)
-        .ok_or_else(|| anyhow::anyhow!("CGWindowListCreateImage returned null"))?;
+    let img = create_image(
+        CGRect::new(
+            &CGPoint::new(f64::INFINITY, f64::INFINITY),
+            &CGSize::new(0., 0.),
+        ),
+        kCGWindowListOptionIncludingWindow,
+        number as u32,
+        kCGWindowImageBoundsIgnoreFraming,
+    )
+    .ok_or_else(|| anyhow::anyhow!("CGWindowListCreateImage returned null"))?;
     let (w, h, stride) = (img.width(), img.height(), img.bytes_per_row());
     let data = img.data();
     let bytes = data.bytes();
@@ -1393,10 +1749,16 @@ fn grab(window: &Window) -> anyhow::Result<(usize, usize, Vec<u8>)> {
 }
 
 /// Starts capturing frames into ffmpeg; set the returned flag to stop.
-fn start_recording(handle: AnyWindowHandle, path: &str, cx: &mut AsyncApp) -> std::rc::Rc<std::cell::Cell<bool>> {
+fn start_recording(
+    handle: AnyWindowHandle,
+    path: &str,
+    cx: &mut AsyncApp,
+) -> std::rc::Rc<std::cell::Cell<bool>> {
     let stop = std::rc::Rc::new(std::cell::Cell::new(false));
     let start = Instant::now();
-    *CURSOR_LOG.lock().unwrap() = std::fs::File::create(format!("{path}.cursor")).ok().map(|f| (start, f));
+    *CURSOR_LOG.lock().unwrap() = std::fs::File::create(format!("{path}.cursor"))
+        .ok()
+        .map(|f| (start, f));
     let (x, y) = *POINTER.lock().unwrap();
     log_pointer(x, y, "move");
     let (tx, rx) = std::sync::mpsc::channel::<(f64, usize, usize, Vec<u8>)>();
@@ -1411,11 +1773,38 @@ fn start_recording(handle: AnyWindowHandle, path: &str, cx: &mut AsyncApp) -> st
         while let Ok((t, w, h, mut px)) = rx.recv() {
             let enc = ffmpeg.get_or_insert_with(|| {
                 let mut c = std::process::Command::new("ffmpeg");
-                c.args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgra", "-s", &format!("{w}x{h}"), "-r", &fps.to_string(), "-i", "-"])
-                    .args(["-c:v", "libx264", "-preset", "ultrafast", "-crf", "6", "-pix_fmt", "yuv444p", &out])
-                    .stdin(std::process::Stdio::piped());
+                c.args([
+                    "-y",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "rawvideo",
+                    "-pix_fmt",
+                    "bgra",
+                    "-s",
+                    &format!("{w}x{h}"),
+                    "-r",
+                    &fps.to_string(),
+                    "-i",
+                    "-",
+                ])
+                .args([
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-crf",
+                    "6",
+                    "-pix_fmt",
+                    "yuv444p",
+                    &out,
+                ])
+                .stdin(std::process::Stdio::piped());
                 #[cfg(target_os = "windows")]
-                { use std::os::windows::process::CommandExt; c.creation_flags(0x0800_0000); }
+                {
+                    use std::os::windows::process::CommandExt;
+                    c.creation_flags(0x0800_0000);
+                }
                 c.spawn().expect("ffmpeg")
             });
             for p in px.as_chunks_mut::<4>().0 {
@@ -1443,7 +1832,9 @@ fn start_recording(handle: AnyWindowHandle, path: &str, cx: &mut AsyncApp) -> st
             if let Ok(Ok((w, h, px))) = handle.update(cx, |_, window, cx| frame(window, cx)) {
                 let _ = tx.send((t, w, h, px));
             }
-            cx.background_executor().timer(Duration::from_millis(12)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(12))
+                .await;
         }
     })
     .detach();

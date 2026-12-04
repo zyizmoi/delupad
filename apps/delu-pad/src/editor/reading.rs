@@ -8,16 +8,17 @@
 //! `reject_read_only_edit`, with a reminder toast.
 
 use super::view::{Editor, EditorEvent};
-use crate::store::InfoRow;
 use crate::editor_ui::ToastKind;
+use crate::store::InfoRow;
 use gpui::*;
-
 
 impl Editor {
     /// 版本历史: the document on screen is a snapshot, not the live one. The
     /// read-only rules are 阅读模式's; only the hint differs.
     pub fn set_preview(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.preview == on { return }
+        if self.preview == on {
+            return;
+        }
         self.preview = on;
         cx.notify();
     }
@@ -26,12 +27,23 @@ impl Editor {
     /// 版本历史 snapshot has no editing to switch to, only 返回当前.
     pub(super) fn read_only_toast(&mut self, cx: &mut Context<Self>) {
         let t = if self.preview {
-            crate::design::Toast::new(ToastKind::Info, crate::settings::tr("正在查看历史版本", "Viewing an earlier version"))
-                .description(crate::settings::tr("返回当前版本后可以编辑", "Return to the current version to edit"))
+            crate::design::Toast::new(
+                ToastKind::Info,
+                crate::settings::tr("正在查看历史版本", "Viewing an earlier version"),
+            )
+            .description(crate::settings::tr(
+                "返回当前版本后可以编辑",
+                "Return to the current version to edit",
+            ))
         } else {
             let me = cx.entity().downgrade();
-            crate::design::Toast::new(ToastKind::Info, crate::settings::tr("当前为阅读模式", "Reading mode is on"))
-                .action(crate::settings::tr("开始编辑", "Edit"), move |_, cx| { let _ = me.update(cx, |_, cx| cx.emit(EditorEvent::Mode(false))); })
+            crate::design::Toast::new(
+                ToastKind::Info,
+                crate::settings::tr("当前为阅读模式", "Reading mode is on"),
+            )
+            .action(crate::settings::tr("开始编辑", "Edit"), move |_, cx| {
+                let _ = me.update(cx, |_, cx| cx.emit(EditorEvent::Mode(false)));
+            })
         };
         self.toast_with(t, cx);
     }
@@ -42,7 +54,9 @@ impl Editor {
         }
         self.read_only = on;
         // Vim's Insert ends here (its undo step closes); reading mode has no Vim.
-        if self.vim.mode == delu_doc::editor::vim::VimMode::Insert { self.vim.enter_normal(&mut self.core); }
+        if self.vim.mode == delu_doc::editor::vim::VimMode::Insert {
+            self.vim.enter_normal(&mut self.core);
+        }
         self.ro_doc = on.then(|| self.core.doc.clone());
         self.core.break_coalescing();
         self.menu = None;
@@ -67,7 +81,9 @@ impl Editor {
         if !self.read_only {
             return false;
         }
-        let Some(doc) = self.ro_doc.clone() else { return false };
+        let Some(doc) = self.ro_doc.clone() else {
+            return false;
+        };
         if doc == self.core.doc {
             return false;
         }
@@ -98,8 +114,15 @@ impl Editor {
         let m = k.modifiers;
         if m.platform || m.control || m.function {
             // ⌘ with an editing key (Ctrl off the Mac), the other of the two not held
-            let other = if crate::shortcuts::mac() { m.control } else { m.platform };
-            if crate::shortcuts::secondary(&m) && !other && matches!(k.key.as_str(), "v" | "x" | "z" | "b" | "i" | "u" | "k") {
+            let other = if crate::shortcuts::mac() {
+                m.control
+            } else {
+                m.platform
+            };
+            if crate::shortcuts::secondary(&m)
+                && !other
+                && matches!(k.key.as_str(), "v" | "x" | "z" | "b" | "i" | "u" | "k")
+            {
                 self.read_only_toast(cx);
             }
             return;
@@ -109,7 +132,8 @@ impl Editor {
             cx.emit(EditorEvent::Mode(false));
             return;
         }
-        let typing = k.key_char.as_ref().is_some_and(|c| !c.is_empty()) || matches!(k.key.as_str(), "enter" | "backspace" | "delete" | "tab");
+        let typing = k.key_char.as_ref().is_some_and(|c| !c.is_empty())
+            || matches!(k.key.as_str(), "enter" | "backspace" | "delete" | "tab");
         if typing {
             cx.stop_propagation();
             self.read_only_toast(cx);
@@ -125,8 +149,10 @@ impl Editor {
     }
 
     pub(super) fn show_info(&mut self, cx: &mut Context<Self>) {
-        let info = InfoRow { hidden: false, ..self.info };
+        let info = InfoRow {
+            hidden: false,
+            ..self.info
+        };
         self.set_info(info, cx);
     }
-
 }

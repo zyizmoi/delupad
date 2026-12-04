@@ -31,7 +31,9 @@ pub(crate) const FADE_MS: i64 = crate::design::motion::SHORT_MS;
 /// An `at` in the future (a clock that moved) counts as old: no animation is started for it.
 pub(crate) fn fade(now: i64, at: i64) -> f32 {
     let age = now - at;
-    if !(0..FADE_MS).contains(&age) { return 1. }
+    if !(0..FADE_MS).contains(&age) {
+        return 1.;
+    }
     crate::design::motion::ease_out(age as f32 / FADE_MS as f32)
 }
 
@@ -65,37 +67,71 @@ pub(crate) struct EditorMargin {
 impl EditorMargin {
     /// Marks of one block.
     pub(crate) fn marks(&self, block: u64) -> Vec<Mark> {
-        if self.hidden { return vec![] }
+        if self.hidden {
+            return vec![];
+        }
         self.by_block.get(&block).cloned().unwrap_or_default()
     }
 
     /// The annotation whose underline is under `p`.
     pub(crate) fn hit(&self, p: gpui::Point<Pixels>) -> Option<String> {
         let painted = self.painted.borrow();
-        painted.iter().find(|(_, rs)| rs.iter().any(|r| r.contains(&p))).map(|(k, _)| k.clone())
+        painted
+            .iter()
+            .find(|(_, rs)| rs.iter().any(|r| r.contains(&p)))
+            .map(|(k, _)| k.clone())
     }
 }
 
 /// Paints the author's highlights behind the glyphs: the pear marker fill (design-notes `--hl-mark`),
 /// a 3 px radius, no blend mode.
-pub(crate) fn paint_highlights(marks: &[Mark], text: &str, rects_for: &dyn Fn(Range<usize>) -> Vec<Bounds<Pixels>>, lh: Pixels, font: f32, window: &mut Window) {
+pub(crate) fn paint_highlights(
+    marks: &[Mark],
+    text: &str,
+    rects_for: &dyn Fn(Range<usize>) -> Vec<Bounds<Pixels>>,
+    lh: Pixels,
+    font: f32,
+    window: &mut Window,
+) {
     let fill_color = crate::delu_theme::color(crate::delu_theme::Token::HlMark);
     for m in marks.iter().filter(|m| m.kind == Kind::Highlight) {
-        if text.get(m.range.clone()) != Some(m.quote.as_str()) { continue }
+        if text.get(m.range.clone()) != Some(m.quote.as_str()) {
+            continue;
+        }
         for r in rects_for(m.range.clone()) {
             let font_h = px(font * 1.18);
             let top = r.top() + (lh - font_h) / 2.;
-            window.paint_quad(fill(Bounds::new(point(r.left(), top), size(r.size.width, font_h)), fill_color).corner_radii(px(3.)));
+            window.paint_quad(
+                fill(
+                    Bounds::new(point(r.left(), top), size(r.size.width, font_h)),
+                    fill_color,
+                )
+                .corner_radii(px(3.)),
+            );
         }
     }
 }
 
 /// Paints one mark's underline (and, when `active`, its tint) under each line rect.
 /// `lh` is the line height, `font` the font size.
-pub(crate) fn paint_mark(rects: &[Bounds<Pixels>], kind: Kind, active: bool, fade: f32, lh: Pixels, font: f32, window: &mut Window) {
-    if kind == Kind::Highlight { return }
+pub(crate) fn paint_mark(
+    rects: &[Bounds<Pixels>],
+    kind: Kind,
+    active: bool,
+    fade: f32,
+    lh: Pixels,
+    font: f32,
+    window: &mut Window,
+) {
+    if kind == Kind::Highlight {
+        return;
+    }
     // phones and tablets: the writer's own note leaves no line under the text, only the gutter tile
-    if kind == Kind::Comment && crate::delu_mobile::metrics::current() != crate::delu_mobile::Layout::Wide { return }
+    if kind == Kind::Comment
+        && crate::delu_mobile::metrics::current() != crate::delu_mobile::Layout::Wide
+    {
+        return;
+    }
     let st = kinds::style(kind);
     let mut hue = st.hue();
     if kind == Kind::Comment {
@@ -109,12 +145,21 @@ pub(crate) fn paint_mark(rects: &[Bounds<Pixels>], kind: Kind, active: bool, fad
         if active {
             let mut tint = hue.line;
             tint.a = 0.16 * fade;
-            window.paint_quad(fill(Bounds::new(point(r.left(), box_top), size(r.size.width, font_h)), tint).corner_radii(px(3.)));
+            window.paint_quad(
+                fill(
+                    Bounds::new(point(r.left(), box_top), size(r.size.width, font_h)),
+                    tint,
+                )
+                .corner_radii(px(3.)),
+            );
         }
         let y = f32::from(box_top + font_h) - 1.5;
         let (x0, x1) = (f32::from(r.left()), f32::from(r.right()));
         let mut seg = |x: f32, w: f32, yy: f32, h: f32| {
-            window.paint_quad(fill(Bounds::new(point(px(x), px(yy)), size(px(w.min(x1 - x).max(0.)), px(h))), hue.line));
+            window.paint_quad(fill(
+                Bounds::new(point(px(x), px(yy)), size(px(w.min(x1 - x).max(0.)), px(h))),
+                hue.line,
+            ));
         };
         let t = st.thickness;
         match st.underline {

@@ -1,7 +1,9 @@
 //! The web build: sync is not available in the browser (git hosts send no CORS headers, and a
 //! page cannot watch a folder). Settings says so; nothing else shows.
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder, px};
+use gpui::{
+    AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder, px,
+};
 
 use crate::app::Workspace;
 use crate::delu_theme::{Token, color};
@@ -9,9 +11,15 @@ use crate::delu_theme::{Token, color};
 impl Workspace {
     pub(crate) fn sync_start(_cx: &mut Context<Self>) {}
     pub(crate) fn sync_on_quit(&mut self) {}
-    pub(crate) fn sync_top_bar(&self, _cx: &mut Context<Self>) -> Option<AnyElement> { None }
-    pub(crate) fn sync_banner(&self, _cx: &mut Context<Self>) -> Option<AnyElement> { None }
-    pub(crate) fn sync_merge_dialog(&self, _cx: &mut Context<Self>) -> Option<AnyElement> { None }
+    pub(crate) fn sync_top_bar(&self, _cx: &mut Context<Self>) -> Option<AnyElement> {
+        None
+    }
+    pub(crate) fn sync_banner(&self, _cx: &mut Context<Self>) -> Option<AnyElement> {
+        None
+    }
+    pub(crate) fn sync_merge_dialog(&self, _cx: &mut Context<Self>) -> Option<AnyElement> {
+        None
+    }
     pub(crate) fn sync_embed_attach(&mut self) {}
     /// No embedding model in the browser: the graph is links, tags and sources there.
     pub(crate) fn graph_embedder(&self) -> Option<std::sync::Arc<dyn delu_embed::Embedder>> {
@@ -26,9 +34,16 @@ impl Workspace {
     /// The sync and search sections of Settings, in their web state.
     pub(crate) fn sync_groups(&self, _cx: &mut Context<Self>) -> Vec<AnyElement> {
         let row = |title: &'static str, text: &'static str| {
-            div().w_full().child(crate::design::Item::new(title).description(Some(gpui::SharedString::from(text))).child(
-                div().text_size(px(12.5)).text_color(color(Token::Ink3)).child("Not available in the browser"),
-            ))
+            div().w_full().child(
+                crate::design::Item::new(title)
+                    .description(Some(gpui::SharedString::from(text)))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .text_color(color(Token::Ink3))
+                            .child("Not available in the browser"),
+                    ),
+            )
         };
         vec![
             crate::settings::group("group-sync", Some("Sync"), vec![row(
@@ -43,12 +58,34 @@ impl Workspace {
     /// The "Earlier-note search" row of Settings > Delu, in its web state.
     pub(crate) fn sync_search_row(&self, _cx: &mut Context<Self>) -> AnyElement {
         let t = crate::delu_mobile::metrics::current() != crate::delu_mobile::Layout::Wide;
-        div().flex().items_center().gap(px(10.)).min_h(px(if t { 48. } else { 30. })).text_size(px(if t { 15. } else { 13. }))
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .min_h(px(if t { 48. } else { 30. }))
+            .text_size(px(if t { 15. } else { 13. }))
             .when(t, |d| d.border_t_1().border_color(color(Token::Rule)))
-            .child(div().flex().when(t, |d| d.flex_col()).when(!t, |d| d.items_baseline()).child("Earlier-note search").child(
-                div().when(!t, |d| d.ml(px(8.))).text_size(px(if t { 12.5 } else { 12. })).text_color(color(Token::Ink3)).child("finds contradictions in your vault"),
-            ))
-            .child(div().ml_auto().text_size(px(12.5)).text_color(color(Token::Ink3)).child("Desktop app only"))
+            .child(
+                div()
+                    .flex()
+                    .when(t, |d| d.flex_col())
+                    .when(!t, |d| d.items_baseline())
+                    .child("Earlier-note search")
+                    .child(
+                        div()
+                            .when(!t, |d| d.ml(px(8.)))
+                            .text_size(px(if t { 12.5 } else { 12. }))
+                            .text_color(color(Token::Ink3))
+                            .child("finds contradictions in your vault"),
+                    ),
+            )
+            .child(
+                div()
+                    .ml_auto()
+                    .text_size(px(12.5))
+                    .text_color(color(Token::Ink3))
+                    .child("Desktop app only"),
+            )
             .into_any_element()
     }
 }

@@ -6,10 +6,15 @@
 use regex::Regex;
 use std::sync::LazyLock;
 
-static IAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\{:\s*(?:[\w-]+="[^"]*"\s*)+\}"#).unwrap());
-static IAL_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^\s*\{:\s*(?:[\w-]+="[^"]*"\s*)*\}\s*$"#).unwrap());
-static REF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\(\((\d{14}-[0-9a-z]{7})\s+(?:"([^"\n]*)"|'([^'\n]*)')\)\)"#).unwrap());
-static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|[^A-Za-z0-9_#/&=?.\-])#([^\s#](?:[^#\n]*[^\s#])?)#").unwrap());
+static IAL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"\{:\s*(?:[\w-]+="[^"]*"\s*)+\}"#).unwrap());
+static IAL_LINE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"^\s*\{:\s*(?:[\w-]+="[^"]*"\s*)*\}\s*$"#).unwrap());
+static REF: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\(\((\d{14}-[0-9a-z]{7})\s+(?:"([^"\n]*)"|'([^'\n]*)')\)\)"#).unwrap()
+});
+static TAG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(^|[^A-Za-z0-9_#/&=?.\-])#([^\s#](?:[^#\n]*[^\s#])?)#").unwrap());
 static ATTR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"([\w-]+)="([^"]*)""#).unwrap());
 
 /// `text` with 思源's own syntax turned into Markdown: attribute lists
@@ -24,7 +29,14 @@ pub fn markdown_text(text: &str) -> Option<String> {
         let body = line.trim_end_matches(['\n', '\r']);
         let trimmed = body.trim_start();
         if let Some(f) = &fence {
-            if trimmed.starts_with(f.as_str()) && trimmed.trim_start_matches(f.chars().next().unwrap_or('`')).trim().is_empty() { fence = None; }
+            if trimmed.starts_with(f.as_str())
+                && trimmed
+                    .trim_start_matches(f.chars().next().unwrap_or('`'))
+                    .trim()
+                    .is_empty()
+            {
+                fence = None;
+            }
             out.push_str(line);
             continue;
         }
@@ -34,18 +46,31 @@ pub fn markdown_text(text: &str) -> Option<String> {
             out.push_str(line);
             continue;
         }
-        if IAL_LINE.is_match(body) { changed = true; continue }
-        if let Some(q) = trimmed.strip_prefix("{{").and_then(|r| r.strip_suffix("}}")) && q.trim_start().get(..6).is_some_and(|s| s.eq_ignore_ascii_case("select")) {
+        if IAL_LINE.is_match(body) {
+            changed = true;
+            continue;
+        }
+        if let Some(q) = trimmed
+            .strip_prefix("{{")
+            .and_then(|r| r.strip_suffix("}}"))
+            && q.trim_start()
+                .get(..6)
+                .is_some_and(|s| s.eq_ignore_ascii_case("select"))
+        {
             out.push_str(&format!("```sql\n{}\n```\n", q.trim()));
             changed = true;
             continue;
         }
         let new = outside_code(body, |s| {
             let s = IAL.replace_all(s, "");
-            let s = REF.replace_all(&s, |c: &regex::Captures| c.get(2).or(c.get(3)).map_or("", |m| m.as_str()).to_string());
+            let s = REF.replace_all(&s, |c: &regex::Captures| {
+                c.get(2).or(c.get(3)).map_or("", |m| m.as_str()).to_string()
+            });
             TAG.replace_all(&s, "$1#$2").into_owned()
         });
-        if new != body { changed = true; }
+        if new != body {
+            changed = true;
+        }
         out.push_str(&new);
         out.push_str(&line[body.len()..]);
     }
@@ -61,8 +86,14 @@ fn outside_code(line: &str, f: impl Fn(&str) -> String) -> String {
         let ticks = rest[i..].chars().take_while(|c| *c == '`').count();
         let after = &rest[i + ticks..];
         match after.find(&"`".repeat(ticks)) {
-            Some(j) => { out.push_str(&rest[i..i + ticks + j + ticks]); rest = &after[j + ticks..]; }
-            None => { out.push_str(&rest[i..]); rest = ""; }
+            Some(j) => {
+                out.push_str(&rest[i..i + ticks + j + ticks]);
+                rest = &after[j + ticks..];
+            }
+            None => {
+                out.push_str(&rest[i..]);
+                rest = "";
+            }
         }
     }
     out.push_str(&f(rest));
@@ -73,10 +104,20 @@ fn outside_code(line: &str, f: impl Fn(&str) -> String) -> String {
 /// writes for the document itself (`{: id="…" type="doc" updated="…"}`).
 pub fn markdown_times(text: &str) -> (Option<u64>, Option<u64>) {
     for line in text.lines().rev() {
-        if !IAL_LINE.is_match(line) { continue }
-        let attrs: Vec<(&str, &str)> = ATTR.captures_iter(line).filter_map(|c| Some((c.get(1)?.as_str(), c.get(2)?.as_str()))).collect();
+        if !IAL_LINE.is_match(line) {
+            continue;
+        }
+        let attrs: Vec<(&str, &str)> = ATTR
+            .captures_iter(line)
+            .filter_map(|c| Some((c.get(1)?.as_str(), c.get(2)?.as_str())))
+            .collect();
         let get = |k: &str| attrs.iter().find(|(a, _)| *a == k).map(|(_, v)| *v);
-        if get("type") == Some("doc") { return (get("id").and_then(super::time), get("updated").and_then(super::time)) }
+        if get("type") == Some("doc") {
+            return (
+                get("id").and_then(super::time),
+                get("updated").and_then(super::time),
+            );
+        }
     }
     (None, None)
 }
@@ -89,7 +130,10 @@ mod tests {
     fn siyuan_markdown_becomes_plain_markdown() {
         let md = "# 标题\n{: id=\"20240101120000-aaaaaaa\"}\n\n* {: id=\"20240101120000-bbbbbbb\"}一项\n\n见 ((20240101120000-ccccccc \"另一篇\")) 和 ((20240101120000-ddddddd '标题'))，#读书# #深度 阅读#。\n\n{{SELECT * FROM blocks WHERE content LIKE '%x%'}}\n\n`#不是标签#` ((20240101120000-eeeeeee))\n\n```\n{: id=\"20240101120000-fffffff\"}\n#代码#\n```\n{: id=\"20240101120000-ggggggg\" title=\"页\" type=\"doc\" updated=\"20240305081500\"}\n";
         let out = markdown_text(md).unwrap();
-        assert_eq!(out, "# 标题\n\n* 一项\n\n见 另一篇 和 标题，#读书 #深度 阅读。\n\n```sql\nSELECT * FROM blocks WHERE content LIKE '%x%'\n```\n\n`#不是标签#` ((20240101120000-eeeeeee))\n\n```\n{: id=\"20240101120000-fffffff\"}\n#代码#\n```\n");
+        assert_eq!(
+            out,
+            "# 标题\n\n* 一项\n\n见 另一篇 和 标题，#读书 #深度 阅读。\n\n```sql\nSELECT * FROM blocks WHERE content LIKE '%x%'\n```\n\n`#不是标签#` ((20240101120000-eeeeeee))\n\n```\n{: id=\"20240101120000-fffffff\"}\n#代码#\n```\n"
+        );
         let (made, changed) = markdown_times(md);
         assert_eq!(made, super::super::time("20240101120000"));
         assert_eq!(changed, super::super::time("20240305081500"));

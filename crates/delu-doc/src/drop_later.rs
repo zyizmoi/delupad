@@ -13,11 +13,19 @@ pub fn drop_later<T: Send + 'static>(value: T) {
         let tx = TX.get_or_init(|| {
             let (tx, rx) = std::sync::mpsc::channel::<Garbage>();
             // One thread for the life of the process, freeing what it is handed in turn.
-            let _ = std::thread::Builder::new().name("drop-later".into()).spawn(move || for g in rx { drop(g) });
+            let _ = std::thread::Builder::new()
+                .name("drop-later".into())
+                .spawn(move || {
+                    for g in rx {
+                        drop(g)
+                    }
+                });
             Mutex::new(tx)
         });
         // No thread (it could not start): freed here after all.
-        if let Err(back) = tx.lock().unwrap().send(Box::new(value)) { drop(back.0); }
+        if let Err(back) = tx.lock().unwrap().send(Box::new(value)) {
+            drop(back.0);
+        }
     }
     #[cfg(target_family = "wasm")]
     drop(value);
@@ -31,7 +39,9 @@ mod tests {
         let held = alive.clone();
         super::drop_later(vec![held]);
         for _ in 0..200 {
-            if std::sync::Arc::strong_count(&alive) == 1 { return }
+            if std::sync::Arc::strong_count(&alive) == 1 {
+                return;
+            }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         panic!("not freed");

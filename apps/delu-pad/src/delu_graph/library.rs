@@ -16,14 +16,20 @@ pub(crate) fn list_notes(root: &Path) -> Vec<String> {
 }
 
 fn walk(dir: &Path, rel: &str, out: &mut Vec<String>) {
-    let Ok(entries) = delu_doc::vfs::read_dir(dir) else { return };
+    let Ok(entries) = delu_doc::vfs::read_dir(dir) else {
+        return;
+    };
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         if name.starts_with('.') {
             continue;
         }
         let Ok(kind) = e.file_type() else { continue };
-        let child = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+        let child = if rel.is_empty() {
+            name.clone()
+        } else {
+            format!("{rel}/{name}")
+        };
         if kind.is_dir() {
             walk(&e.path(), &child, out);
         } else if name.to_lowercase().ends_with(".md") {

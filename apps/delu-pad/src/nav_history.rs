@@ -12,7 +12,10 @@ actions!(nav_history, [GoBack, GoForward]);
 const MAX: usize = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Dir { Back, Forward }
+pub enum Dir {
+    Back,
+    Forward,
+}
 
 #[derive(Default)]
 pub struct NavHistory {
@@ -29,14 +32,19 @@ impl NavHistory {
     pub fn visit(&mut self, id: &str) {
         match self.going.take().filter(|(_, to)| to == id) {
             Some((dir, _)) => {
-                let (from, to) = match dir { Dir::Back => (&mut self.back, &mut self.forward), Dir::Forward => (&mut self.forward, &mut self.back) };
+                let (from, to) = match dir {
+                    Dir::Back => (&mut self.back, &mut self.forward),
+                    Dir::Forward => (&mut self.forward, &mut self.back),
+                };
                 while from.pop().is_some_and(|x| x != id) {}
                 to.extend(self.at.take());
             }
             None if self.at.as_deref() == Some(id) => {}
             None => {
                 self.back.extend(self.at.take());
-                if self.back.len() > MAX { self.back.remove(0); }
+                if self.back.len() > MAX {
+                    self.back.remove(0);
+                }
                 self.forward.clear();
             }
         }
@@ -47,8 +55,16 @@ impl NavHistory {
     /// (the ones gone since are dropped). It counts once `visit` sees it open.
     pub fn target(&mut self, dir: Dir, exists: impl Fn(&str) -> bool) -> Option<String> {
         let at = self.at.clone();
-        let list = match dir { Dir::Back => &mut self.back, Dir::Forward => &mut self.forward };
-        while list.last().is_some_and(|x| !exists(x) || Some(x) == at.as_ref()) { list.pop(); }
+        let list = match dir {
+            Dir::Back => &mut self.back,
+            Dir::Forward => &mut self.forward,
+        };
+        while list
+            .last()
+            .is_some_and(|x| !exists(x) || Some(x) == at.as_ref())
+        {
+            list.pop();
+        }
         let to = list.last().cloned()?;
         self.going = Some((dir, to.clone()));
         Some(to)
@@ -56,7 +72,11 @@ impl NavHistory {
 
     #[cfg(test)]
     pub fn can_go(&self, dir: Dir) -> bool {
-        !match dir { Dir::Back => &self.back, Dir::Forward => &self.forward }.is_empty()
+        !match dir {
+            Dir::Back => &self.back,
+            Dir::Forward => &self.forward,
+        }
+        .is_empty()
     }
 }
 
@@ -64,8 +84,16 @@ impl NavHistory {
 /// too, kept as written by `shortcuts::pc_binding`). In a board ⌘[ / ⌘] stay
 /// 下移一层 / 上移一层: its context is deeper.
 pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("cmd-[", GoBack, None), KeyBinding::new("cmd-]", GoForward, None)]);
-    if !crate::shortcuts::mac() { cx.bind_keys([KeyBinding::new("alt-left", GoBack, None), KeyBinding::new("alt-right", GoForward, None)]); }
+    cx.bind_keys([
+        KeyBinding::new("cmd-[", GoBack, None),
+        KeyBinding::new("cmd-]", GoForward, None),
+    ]);
+    if !crate::shortcuts::mac() {
+        cx.bind_keys([
+            KeyBinding::new("alt-left", GoBack, None),
+            KeyBinding::new("alt-right", GoForward, None),
+        ]);
+    }
 }
 
 /// The 前往 menu.
@@ -73,7 +101,10 @@ pub fn menu() -> Menu {
     use crate::settings::tr;
     Menu {
         name: tr("前往", "Go").into(),
-        items: vec![MenuItem::action(tr("后退", "Back"), GoBack), MenuItem::action(tr("前进", "Forward"), GoForward)],
+        items: vec![
+            MenuItem::action(tr("后退", "Back"), GoBack),
+            MenuItem::action(tr("前进", "Forward"), GoForward),
+        ],
         disabled: false,
     }
 }
@@ -82,7 +113,13 @@ impl Workspace {
     /// 后退 / 前进: a document gone from the library (or now a folder) is skipped.
     pub(crate) fn go(&mut self, dir: Dir, window: &mut Window, cx: &mut Context<Self>) {
         let entries = &self.entries;
-        let Some(id) = self.nav.target(dir, |id| entries.iter().any(|e| e.id == id && e.meta.folder.is_none())) else { return };
+        let Some(id) = self.nav.target(dir, |id| {
+            entries
+                .iter()
+                .any(|e| e.id == id && e.meta.folder.is_none())
+        }) else {
+            return;
+        };
         self.open(&id, window, cx);
     }
 }
@@ -91,12 +128,16 @@ impl Workspace {
 mod tests {
     use super::{Dir, NavHistory};
 
-    fn all(_: &str) -> bool { true }
+    fn all(_: &str) -> bool {
+        true
+    }
 
     #[test]
     fn back_and_forward_walk_the_visits() {
         let mut h = NavHistory::default();
-        for id in ["a", "b", "c"] { h.visit(id); }
+        for id in ["a", "b", "c"] {
+            h.visit(id);
+        }
         assert!(!h.can_go(Dir::Forward));
         assert_eq!(h.target(Dir::Back, all).as_deref(), Some("b"));
         h.visit("b");
@@ -117,7 +158,9 @@ mod tests {
     #[test]
     fn a_new_page_drops_what_was_ahead() {
         let mut h = NavHistory::default();
-        for id in ["a", "b", "c"] { h.visit(id); }
+        for id in ["a", "b", "c"] {
+            h.visit(id);
+        }
         h.target(Dir::Back, all);
         h.visit("b");
         h.visit("d");
@@ -130,7 +173,9 @@ mod tests {
     #[test]
     fn a_step_counts_only_once_open() {
         let mut h = NavHistory::default();
-        for id in ["a", "b"] { h.visit(id); }
+        for id in ["a", "b"] {
+            h.visit(id);
+        }
         assert_eq!(h.target(Dir::Back, all).as_deref(), Some("a"));
         h.visit("x");
         assert!(!h.can_go(Dir::Forward));
@@ -142,7 +187,9 @@ mod tests {
     #[test]
     fn documents_gone_are_skipped() {
         let mut h = NavHistory::default();
-        for id in ["a", "b", "a", "c"] { h.visit(id); }
+        for id in ["a", "b", "a", "c"] {
+            h.visit(id);
+        }
         // `b` was deleted; `a` twice in a row once it goes collapses.
         let live = |id: &str| id != "b";
         assert_eq!(h.target(Dir::Back, live).as_deref(), Some("a"));
@@ -155,9 +202,14 @@ mod tests {
     #[test]
     fn history_is_bounded() {
         let mut h = NavHistory::default();
-        for i in 0..250 { h.visit(&i.to_string()); }
+        for i in 0..250 {
+            h.visit(&i.to_string());
+        }
         let mut n = 0;
-        while let Some(id) = h.target(Dir::Back, all) { h.visit(&id); n += 1; }
+        while let Some(id) = h.target(Dir::Back, all) {
+            h.visit(&id);
+            n += 1;
+        }
         assert_eq!(n, super::MAX);
     }
 }

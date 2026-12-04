@@ -6,11 +6,11 @@
 use super::emoji::{self, Emoji, PER_LINE};
 use super::overlays::at;
 use super::view::{Editor, Menu};
+use crate::design::{Button, ButtonSize, Field, Popover, color};
+use crate::editor_ui::{ROW_RADIUS, TipExt, icon};
+use crate::feishu_theme::{self as theme, Theme};
 use crate::input::TextFieldEvent;
 use crate::model::*;
-use crate::feishu_theme::{self as theme, Theme};
-use crate::editor_ui::{ROW_RADIUS, TipExt, icon};
-use crate::design::{Button, ButtonSize, Field, Popover, color};
 use gpui::{prelude::FluentBuilder, *};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,7 +66,12 @@ fn layout(groups: Vec<(&'static str, Vec<&'static Emoji>, f32)>) -> Vec<Section>
     groups
         .into_iter()
         .map(|(title, emojis, title_h)| {
-            let s = Section { title, emojis, top, title_h };
+            let s = Section {
+                title,
+                emojis,
+                top,
+                title_h,
+            };
             top += s.height();
             s
         })
@@ -104,7 +109,12 @@ impl Editor {
     }
 
     /// Click on a trigger: open the picker, or close it if it is open there.
-    pub fn toggle_emoji_picker(&mut self, target: EmojiTarget, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn toggle_emoji_picker(
+        &mut self,
+        target: EmojiTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if matches!(self.menu, Some(Menu::Emoji { target: t, .. }) if t == target) {
             return self.close_menu_focus(window, cx);
         }
@@ -116,7 +126,10 @@ impl Editor {
         });
         self.emoji_scroll.set_offset(Point::default());
         self.set_emoji_search_active(false, cx);
-        self.menu = Some(Menu::Emoji { target, selected: 0 });
+        self.menu = Some(Menu::Emoji {
+            target,
+            selected: 0,
+        });
         // Keys go to the search box (typing must not reach the block), but it
         // only looks focused once clicked or typed into.
         let fh = self.emoji_field.read(cx).focus_handle(cx);
@@ -124,11 +137,23 @@ impl Editor {
         cx.notify();
     }
 
-    pub(super) fn on_emoji_field(&mut self, ev: &TextFieldEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Menu::Emoji { target, selected }) = self.menu.clone() else { return };
+    pub(super) fn on_emoji_field(
+        &mut self,
+        ev: &TextFieldEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(Menu::Emoji { target, selected }) = self.menu.clone() else {
+            return;
+        };
         let q = self.emoji_query(cx);
-        let n = if q.is_empty() { 0 } else { emoji::search(&q).len() };
-        let step = |d: isize| (selected as isize + d).clamp(0, n.saturating_sub(1) as isize) as usize;
+        let n = if q.is_empty() {
+            0
+        } else {
+            emoji::search(&q).len()
+        };
+        let step =
+            |d: isize| (selected as isize + d).clamp(0, n.saturating_sub(1) as isize) as usize;
         let sel = match ev {
             TextFieldEvent::Changed => {
                 self.set_emoji_search_active(true, cx);
@@ -152,10 +177,19 @@ impl Editor {
             // Keep the highlighted row in view.
             let y = RESULTS_TITLE_H + (sel / PER_LINE) as f32 * ROW_H;
             let off = -f32::from(self.emoji_scroll.offset().y);
-            let off = if y < off { y } else if y + ROW_H > off + SCROLL_H { y + ROW_H - SCROLL_H } else { off };
+            let off = if y < off {
+                y
+            } else if y + ROW_H > off + SCROLL_H {
+                y + ROW_H - SCROLL_H
+            } else {
+                off
+            };
             self.emoji_scroll.set_offset(point(px(0.), px(-off)));
         }
-        self.menu = Some(Menu::Emoji { target, selected: sel });
+        self.menu = Some(Menu::Emoji {
+            target,
+            selected: sel,
+        });
         cx.notify();
     }
 
@@ -167,13 +201,22 @@ impl Editor {
     }
 
     /// `record`: picked from the grid (counts for 最近); 随机 doesn't.
-    fn pick_emoji(&mut self, target: EmojiTarget, e: &'static Emoji, record: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn pick_emoji(
+        &mut self,
+        target: EmojiTarget,
+        e: &'static Emoji,
+        record: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if record {
             emoji::add_frequent(e.id);
         }
         self.close_menu_focus(window, cx);
         match target {
-            EmojiTarget::Callout(block) => self.set_callout(block, |_, _, _, em| *em = e.char.to_string(), window, cx),
+            EmojiTarget::Callout(block) => {
+                self.set_callout(block, |_, _, _, em| *em = e.char.to_string(), window, cx)
+            }
             EmojiTarget::DocIcon => self.pick_doc_icon(Some(e), cx),
         }
     }
@@ -183,15 +226,29 @@ impl Editor {
         match target {
             EmojiTarget::Callout(block) => {
                 let b = self.block_rect(block)?;
-                let h = callout_emoji_height(self.core.block(block).and_then(|b| b.children.first()).map(|c| &c.kind));
+                let h = callout_emoji_height(
+                    self.core
+                        .block(block)
+                        .and_then(|b| b.children.first())
+                        .map(|c| &c.kind),
+                );
                 // 1px border + 16 padding.
-                Some(Bounds::new(b.origin + point(px(17.), px(17.)), size(px(24.), px(h))))
+                Some(Bounds::new(
+                    b.origin + point(px(17.), px(17.)),
+                    size(px(24.), px(h)),
+                ))
             }
             EmojiTarget::DocIcon => self.cover_ui.icon_bounds.get(),
         }
     }
 
-    pub(super) fn emoji_picker(&self, target: EmojiTarget, selected: usize, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn emoji_picker(
+        &self,
+        target: EmojiTarget,
+        selected: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let a = self.emoji_anchor(target)?;
         let tabs = target == EmojiTarget::DocIcon;
         let h = if tabs { H + TABS_H - 10. } else { H };
@@ -199,7 +256,8 @@ impl Editor {
         let searching = !q.is_empty();
         let secs = sections(&q);
         let content_h = secs.last().map_or(0., |s| s.top + s.height());
-        let off = (-f32::from(self.emoji_scroll.offset().y)).clamp(0., (content_h - SCROLL_H).max(0.));
+        let off =
+            (-f32::from(self.emoji_scroll.offset().y)).clamp(0., (content_h - SCROLL_H).max(0.));
 
         // Rows in view, positioned by hand inside a box of the full height.
         let mut content = div().relative().w_full().h(px(content_h));
@@ -211,14 +269,24 @@ impl Editor {
             }
             // The current section's title is drawn stuck to the top instead.
             if searching || si != current {
-                content = content.child(title_el(s.title, s.title_h).absolute().top(px(s.top)).left_0());
+                content = content.child(
+                    title_el(s.title, s.title_h)
+                        .absolute()
+                        .top(px(s.top))
+                        .left_0(),
+                );
             }
             for (ri, row) in s.emojis.chunks(PER_LINE).enumerate() {
                 let y = s.top + s.title_h + ri as f32 * ROW_H;
                 if y > off + SCROLL_H || y + ROW_H < off {
                     continue;
                 }
-                let mut r = div().absolute().top(px(y)).left(px(INSET)).flex().gap(px(1.));
+                let mut r = div()
+                    .absolute()
+                    .top(px(y))
+                    .left(px(INSET))
+                    .flex()
+                    .gap(px(1.));
                 for (ci, e) in row.iter().enumerate() {
                     let e: &'static Emoji = e;
                     let i = ri * PER_LINE + ci;
@@ -240,14 +308,18 @@ impl Editor {
                             .child(e.char)
                             .when(searching, |d| {
                                 d.on_hover(cx.listener(move |ed, hovered: &bool, _, cx| {
-                                    if *hovered && let Some(Menu::Emoji { selected, .. }) = &mut ed.menu {
+                                    if *hovered
+                                        && let Some(Menu::Emoji { selected, .. }) = &mut ed.menu
+                                    {
                                         *selected = i;
                                         cx.notify();
                                     }
                                 }))
                             })
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(cx.listener(move |ed, _, window, cx| ed.pick_emoji(target, e, true, window, cx))),
+                            .on_click(cx.listener(move |ed, _, window, cx| {
+                                ed.pick_emoji(target, e, true, window, cx)
+                            })),
                     );
                 }
                 content = content.child(r);
@@ -257,7 +329,11 @@ impl Editor {
             let s = &secs[current];
             let next = secs.get(current + 1).map_or(f32::INFINITY, |n| n.top);
             let y = (next - off - TITLE_H).min(0.);
-            title_el(s.title, TITLE_H).absolute().top(px(y)).left_0().bg(theme::ta(255, 255, 255, 0.8))
+            title_el(s.title, TITLE_H)
+                .absolute()
+                .top(px(y))
+                .left_0()
+                .bg(theme::ta(255, 255, 255, 0.8))
         });
         // the shared scrollbar (shadcn's ScrollArea), square-edged: the area sits inside the picker's padding
         let thumb = self.emoji_bar.render(&self.emoji_scroll);
@@ -269,7 +345,14 @@ impl Editor {
             .mt(px(6.))
             .h(px(SCROLL_H))
             .overflow_hidden()
-            .child(div().id("emoji-scroll").size_full().overflow_y_scroll().track_scroll(&self.emoji_scroll).child(content))
+            .child(
+                div()
+                    .id("emoji-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.emoji_scroll)
+                    .child(content),
+            )
             .children(sticky)
             .child(thumb);
 
@@ -282,7 +365,11 @@ impl Editor {
             .w(px(363.))
             .pl(px(39.))
             .pr(px(43.))
-            .child(div().absolute().left(px(11.)).top(px(9.)).child(icon("search", 16., color::muted_foreground())))
+            .child(div().absolute().left(px(11.)).top(px(9.)).child(icon(
+                "search",
+                16.,
+                color::muted_foreground(),
+            )))
             .child(div().flex_1().min_w_0().child(self.emoji_field.clone()))
             .when(has_text, |d| {
                 d.child(
@@ -320,17 +407,33 @@ impl Editor {
             .tip_above(crate::settings::text("随机"), None)
             .child(icon("shuffle", 16., color::muted_foreground()))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |ed, _, window, cx| ed.pick_emoji(target, emoji::random_pick(), false, window, cx)));
+            .on_click(cx.listener(move |ed, _, window, cx| {
+                ed.pick_emoji(target, emoji::random_pick(), false, window, cx)
+            }));
 
-        let mut nav = div().relative().flex_1().px(px(INSET)).flex().items_center().justify_between().child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .h(px(2.))
-                .bg(linear_gradient(180., linear_color_stop(theme::rgbaf(0, 0, 0, if crate::theme::dark() { 0.35 } else { 0.05 }), 0.), linear_color_stop(theme::rgbaf(0, 0, 0, 0.), 1.))),
-        );
+        let mut nav = div()
+            .relative()
+            .flex_1()
+            .px(px(INSET))
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(2.))
+                    .bg(linear_gradient(
+                        180.,
+                        linear_color_stop(
+                            theme::rgbaf(0, 0, 0, if crate::theme::dark() { 0.35 } else { 0.05 }),
+                            0.,
+                        ),
+                        linear_color_stop(theme::rgbaf(0, 0, 0, 0.), 1.),
+                    )),
+            );
         for (i, (label, ic)) in NAV.iter().enumerate() {
             let on = !searching && i == current;
             nav = nav.child(
@@ -338,7 +441,15 @@ impl Editor {
                     .size(px(30.))
                     .selected(on)
                     .tip_above(label, None)
-                    .child(icon(ic, 16., if on { color::foreground() } else { color::muted_foreground() }))
+                    .child(icon(
+                        ic,
+                        16.,
+                        if on {
+                            color::foreground()
+                        } else {
+                            color::muted_foreground()
+                        },
+                    ))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |ed, _, _, cx| {
                         // A category click leaves search.
@@ -361,7 +472,14 @@ impl Editor {
             .when(tabs, |d| {
                 d.child(
                     div().flex_none().h(px(TABS_H)).pl(px(24.)).flex().child(
-                        div().pt(px(20.)).pb(px(12.)).text_size(px(13.)).line_height(px(22.)).font_weight(FontWeight::SEMIBOLD).text_color(crate::design::color::foreground()).child(crate::settings::text("表情符号")),
+                        div()
+                            .pt(px(20.))
+                            .pb(px(12.))
+                            .text_size(px(13.))
+                            .line_height(px(22.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(crate::design::color::foreground())
+                            .child(crate::settings::text("表情符号")),
                     ),
                 )
                 .child(
@@ -378,7 +496,16 @@ impl Editor {
                         })),
                 )
             })
-            .child(div().flex_none().pt(px(if tabs { INSET - 10. } else { INSET })).pl(px(INSET)).flex().gap(px(7.)).child(search).child(random))
+            .child(
+                div()
+                    .flex_none()
+                    .pt(px(if tabs { INSET - 10. } else { INSET }))
+                    .pl(px(INSET))
+                    .flex()
+                    .gap(px(7.))
+                    .child(search)
+                    .child(random),
+            )
             .child(scroll)
             .child(nav);
 
@@ -386,10 +513,19 @@ impl Editor {
         // then shifted inside it (`boundaryPadding: 20`).
         let vp = window.viewport_size();
         let (vw, vh) = (f32::from(vp.width), f32::from(vp.height));
-        let (l, t, r, b) = (f32::from(a.left()), f32::from(a.top()), f32::from(a.right()), f32::from(a.bottom()));
+        let (l, t, r, b) = (
+            f32::from(a.left()),
+            f32::from(a.top()),
+            f32::from(a.right()),
+            f32::from(a.bottom()),
+        );
         let over_below = (b + OFFSET + h - (vh - BOUNDARY)).max(0.);
         let over_right = (t + h - (vh - BOUNDARY)).max(0.);
-        let (x, y) = if over_below <= over_right { (l, b + OFFSET) } else { (r + OFFSET, t) };
+        let (x, y) = if over_below <= over_right {
+            (l, b + OFFSET)
+        } else {
+            (r + OFFSET, t)
+        };
         let x = x.min(vw - BOUNDARY - W).max(BOUNDARY);
         let y = y.min(vh - BOUNDARY - h).max(BOUNDARY);
         Some(at(self.rel(point(px(x), px(y))), Anchor::TopLeft, el))

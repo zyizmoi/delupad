@@ -40,8 +40,17 @@ pub fn format_size(n: u64) -> String {
 impl Workspace {
     pub fn open_doc_info(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.flush(cx);
-        let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) else { return };
-        let Some(meta) = self.entries.iter().find(|e| e.id == id).map(|e| e.meta.clone()) else { return };
+        let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) else {
+            return;
+        };
+        let Some(meta) = self
+            .entries
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| e.meta.clone())
+        else {
+            return;
+        };
         let doc = &ed.read(cx).core.doc;
         let text = doc_text(doc);
         self.doc_info = Some(DocInfo {
@@ -50,9 +59,17 @@ impl Workspace {
             words: word_count(&text),
             chars: char_count(&text),
             size: self.store.size_of(&id, doc),
-            path: self.store.file_path(&id).or_else(|| self.store.local_path(&id)),
+            path: self
+                .store
+                .file_path(&id)
+                .or_else(|| self.store.local_path(&id)),
             local: meta.local(),
-            place: self.entries.iter().find(|e| e.id == id).map(|e| self.folder_name(&e.top)).unwrap_or_default(),
+            place: self
+                .entries
+                .iter()
+                .find(|e| e.id == id)
+                .map(|e| self.folder_name(&e.top))
+                .unwrap_or_default(),
         });
         self.doc_menu = false;
         self.doc_sub = None;
@@ -65,7 +82,12 @@ impl Workspace {
     pub(crate) fn render_doc_info(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let info = self.doc_info.clone()?;
         let section = |title: &'static str| {
-            div().text_size(px(13.)).line_height(px(20.)).font_weight(FontWeight::MEDIUM).text_color(crate::design::color::foreground()).child(title)
+            div()
+                .text_size(px(13.))
+                .line_height(px(20.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(crate::design::color::foreground())
+                .child(title)
         };
         let tile = |label: &'static str, value: String, big: bool| {
             div()
@@ -77,7 +99,13 @@ impl Workspace {
                 .gap(px(16.))
                 .rounded(px(crate::design::R))
                 .bg(crate::design::color::muted())
-                .child(div().text_size(px(13.)).line_height(px(20.)).text_color(crate::design::color::muted_foreground()).child(label))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .line_height(px(20.))
+                        .text_color(crate::design::color::muted_foreground())
+                        .child(label),
+                )
                 .child(
                     div()
                         .text_size(px(if big { 19. } else { 13. }))
@@ -87,7 +115,15 @@ impl Workspace {
                         .child(value),
                 )
         };
-        let grid = |tiles: Vec<Div>| div().mt(px(12.)).flex().flex_wrap().gap_x(px(12.)).gap_y(px(8.)).children(tiles);
+        let grid = |tiles: Vec<Div>| {
+            div()
+                .mt(px(12.))
+                .flex()
+                .flex_wrap()
+                .gap_x(px(12.))
+                .gap_y(px(8.))
+                .children(tiles)
+        };
         let close = cx.listener(|w, _, _, cx| {
             w.doc_info = None;
             cx.notify();

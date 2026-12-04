@@ -357,7 +357,9 @@ impl GraphCore {
         now: i64,
     ) -> Option<UpdateJob> {
         self.engine.as_ref()?;
-        let decisions = drive(self.store().decisions()).and_then(Result::ok).unwrap_or_default();
+        let decisions = drive(self.store().decisions())
+            .and_then(Result::ok)
+            .unwrap_or_default();
         let spec = UpdateSpec {
             root: self.root.clone(),
             paths,
@@ -371,7 +373,11 @@ impl GraphCore {
             now,
         };
         let engine = self.engine.take()?;
-        Some(UpdateJob::new(spec, engine, std::mem::take(&mut self.embedded)))
+        Some(UpdateJob::new(
+            spec,
+            engine,
+            std::mem::take(&mut self.embedded),
+        ))
     }
 
     /// Takes an update in. False if it needs a full build instead (the graph is back as it was).
@@ -385,7 +391,9 @@ impl GraphCore {
                 self.churn = u.churn;
                 true
             }
-            UpdateOutcome::Full { engine, embedded, .. } => {
+            UpdateOutcome::Full {
+                engine, embedded, ..
+            } => {
                 self.engine = Some(*engine);
                 self.embedded = embedded;
                 false
@@ -491,7 +499,12 @@ impl GraphCore {
     }
 
     /// A path that avoids some notes and leaves out the direct line between the two (spec 6.11).
-    pub(crate) fn path_avoiding(&self, from: &str, to: &str, avoid: &[String]) -> Option<GraphPath> {
+    pub(crate) fn path_avoiding(
+        &self,
+        from: &str,
+        to: &str,
+        avoid: &[String],
+    ) -> Option<GraphPath> {
         let (a, b, engine) = (self.key(from)?, self.key(to)?, self.engine()?);
         let mut q = PathQuery::new(a, b);
         q.skip_direct = true;
@@ -739,18 +752,55 @@ impl GraphCore {
         // (relation, from, a, b, quote a, quote b, reason)
         const ESSAY: &str = "Essays/Stop making cities build parking.md";
         let seeds: [(&str, &str, &str, &str, &str, &str, &str); 3] = [
-            ("supports", "a", ESSAY, "Life admin/Minimum lot sizes are the same trick.md", "A parking mandate is a tax nobody voted for, paid mostly by people who never use what it buys.", "Minimum lot sizes are the same trick, a rule that makes housing cost more.", "Both call a rule a hidden tax. Is this essay the evidence that note leans on?"),
-            ("pulls_against", "a", "Essays/Kerb pricing, a sketch.md", "Life admin/Permit lottery, how it works.md", "Price the kerb properly and the permit schemes can go.", "The permit is the only thing keeping our street usable for residents.", "One note scraps permits, the other defends them. Which do you mean?"),
-            ("same_question", "a", ESSAY, "Life admin/Newsletter ideas, winter.md", "Who pays for the kerb?", "Who actually pays for street parking?", "Both ask who bears the cost of the kerb. Is it one question?"),
+            (
+                "supports",
+                "a",
+                ESSAY,
+                "Life admin/Minimum lot sizes are the same trick.md",
+                "A parking mandate is a tax nobody voted for, paid mostly by people who never use what it buys.",
+                "Minimum lot sizes are the same trick, a rule that makes housing cost more.",
+                "Both call a rule a hidden tax. Is this essay the evidence that note leans on?",
+            ),
+            (
+                "pulls_against",
+                "a",
+                "Essays/Kerb pricing, a sketch.md",
+                "Life admin/Permit lottery, how it works.md",
+                "Price the kerb properly and the permit schemes can go.",
+                "The permit is the only thing keeping our street usable for residents.",
+                "One note scraps permits, the other defends them. Which do you mean?",
+            ),
+            (
+                "same_question",
+                "a",
+                ESSAY,
+                "Life admin/Newsletter ideas, winter.md",
+                "Who pays for the kerb?",
+                "Who actually pays for street parking?",
+                "Both ask who bears the cost of the kerb. Is it one question?",
+            ),
         ];
         let mut made = 0;
         for (rel, from, a, b, qa, qb, reason) in seeds {
-            let (Ok(ka), Ok(kb)) = (NoteKey::new(a), NoteKey::new(b)) else { continue };
+            let (Ok(ka), Ok(kb)) = (NoteKey::new(a), NoteKey::new(b)) else {
+                continue;
+            };
             let texts = self.texts(&[&ka, &kb]);
-            let raw = delu_graph::RawRelation { relation: rel.into(), from: Some(from.into()), quote_a: qa.into(), quote_b: qb.into(), reason: reason.into(), confidence: "high".into() };
+            let raw = delu_graph::RawRelation {
+                relation: rel.into(),
+                from: Some(from.into()),
+                quote_a: qa.into(),
+                quote_b: qb.into(),
+                reason: reason.into(),
+                confidence: "high".into(),
+            };
             let id = self.new_id();
-            let Some(engine) = self.engine() else { return made };
-            if let delu_graph::CheckOutcome::Proposed(ev) = delu_graph::check_relation(engine, &texts, &ka, &kb, &raw, "mock", &id, now) {
+            let Some(engine) = self.engine() else {
+                return made;
+            };
+            if let delu_graph::CheckOutcome::Proposed(ev) =
+                delu_graph::check_relation(engine, &texts, &ka, &kb, &raw, "mock", &id, now)
+            {
                 if self.record(*ev).is_ok() {
                     made += 1;
                 }
@@ -1120,23 +1170,47 @@ pub(crate) mod tests {
     fn delu_an_update_through_the_core_keeps_the_graph_and_falls_back_for_a_new_note() {
         let dir = temp("coreupdate");
         for i in 0..8 {
-            std::fs::write(dir.join(format!("N{i}.md")), format!("# N{i}\n\nNote {i} about parking and housing costs.\n")).unwrap();
+            std::fs::write(
+                dir.join(format!("N{i}.md")),
+                format!("# N{i}\n\nNote {i} about parking and housing costs.\n"),
+            )
+            .unwrap();
         }
         let emb: Arc<dyn Embedder> = Arc::new(delu_embed::HashingEmbedder::new(32));
         let mut core = GraphCore::new(dir.clone(), dir.join(".cache"), "lib", Seq::boxed());
         let prefs = GraphPrefs::default();
-        let spec = core.spec(&prefs, Some((emb.clone(), "t")), (Vec::new(), HashMap::new()), 1);
+        let spec = core.spec(
+            &prefs,
+            Some((emb.clone(), "t")),
+            (Vec::new(), HashMap::new()),
+            1,
+        );
         core.install(BuildJob::new(spec).run());
         let none = (Vec::new(), HashMap::new());
-        std::fs::write(dir.join("N2.md"), "# N2\n\nNote 2 about parking. See [[N3]].\n").unwrap();
-        let job = core.begin_update(vec!["N2.md".into()], &prefs, Some(emb.clone()), &none, 2).unwrap();
+        std::fs::write(
+            dir.join("N2.md"),
+            "# N2\n\nNote 2 about parking. See [[N3]].\n",
+        )
+        .unwrap();
+        let job = core
+            .begin_update(vec!["N2.md".into()], &prefs, Some(emb.clone()), &none, 2)
+            .unwrap();
         assert!(!core.ready(), "the engine is with the job while it runs");
         assert!(core.finish_update(job.run()));
         assert!(core.ready());
-        assert!(core.connections("N2.md").iter().any(|(t, _)| *t == EdgeType::LinksTo));
+        assert!(
+            core.connections("N2.md")
+                .iter()
+                .any(|(t, _)| *t == EdgeType::LinksTo)
+        );
         std::fs::write(dir.join("New.md"), "# New\n").unwrap();
-        let job = core.begin_update(vec!["New.md".into()], &prefs, Some(emb), &none, 3).unwrap();
-        assert!(!core.finish_update(job.run()), "a new note needs a full build");
+        let job = core
+            .begin_update(vec!["New.md".into()], &prefs, Some(emb), &none, 3)
+            .unwrap();
+        assert!(
+            !core.finish_update(job.run()),
+            "a new note needs a full build"
+        );
         assert!(core.ready(), "and the graph is back as it was");
         assert_eq!(core.note_count(), 8);
         let _ = std::fs::remove_dir_all(dir);
@@ -1236,9 +1310,18 @@ pub(crate) mod tests {
         let t2 = std::time::Instant::now();
         assert!(core.needs_update(&["Note 3.md".into()], &[]));
         let job = core
-            .begin_update(vec!["Note 3.md".into()], &GraphPrefs::default(), Some(emb), &(Vec::new(), HashMap::new()), 2)
+            .begin_update(
+                vec!["Note 3.md".into()],
+                &GraphPrefs::default(),
+                Some(emb),
+                &(Vec::new(), HashMap::new()),
+                2,
+            )
             .unwrap();
-        assert!(core.finish_update(job.run()), "one edit is an update, not a full build");
+        assert!(
+            core.finish_update(job.run()),
+            "one edit is an update, not a full build"
+        );
         let edit_ms = t2.elapsed().as_millis();
         // Idle: no task exists in the core; nothing may use the CPU.
         let (c0, t3) = (cpu_s(), std::time::Instant::now());

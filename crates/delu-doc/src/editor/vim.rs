@@ -1,7 +1,9 @@
 //! GUI-independent Vim state machine, motions, operators, text objects and
 //! Flash jump target allocation, operating solely through [`Core`].
 
-use super::core::{next_grapheme, prev_grapheme, Core, DropPlace, EditKind, Pos, Seg, Selection, TITLE};
+use super::core::{
+    Core, DropPlace, EditKind, Pos, Seg, Selection, TITLE, next_grapheme, prev_grapheme,
+};
 use crate::model::{Block, BlockKind, RichText};
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -89,22 +91,44 @@ pub struct VimKey {
 
 impl VimKey {
     pub fn char(c: char) -> Self {
-        VimKey { key: c.to_string(), ch: Some(c), ctrl: false, shift: c.is_ascii_uppercase(), alt: false }
+        VimKey {
+            key: c.to_string(),
+            ch: Some(c),
+            ctrl: false,
+            shift: c.is_ascii_uppercase(),
+            alt: false,
+        }
     }
 
     pub fn named(name: &str) -> Self {
-        VimKey { key: name.to_string(), ch: None, ctrl: false, shift: false, alt: false }
+        VimKey {
+            key: name.to_string(),
+            ch: None,
+            ctrl: false,
+            shift: false,
+            alt: false,
+        }
     }
 
     pub fn ctrl_char(c: char) -> Self {
-        VimKey { key: c.to_string(), ch: Some(c), ctrl: true, shift: false, alt: false }
+        VimKey {
+            key: c.to_string(),
+            ch: Some(c),
+            ctrl: true,
+            shift: false,
+            alt: false,
+        }
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VimViewCmd {
     /// Move cursor visually up/down `count` rows (delegated to LayoutCache).
-    MoveVertical { count: usize, down: bool, extend: bool },
+    MoveVertical {
+        count: usize,
+        down: bool,
+        extend: bool,
+    },
     /// Scroll roughly half a viewport up/down.
     HalfPage { down: bool },
     /// Open built-in Find bar (`/`).
@@ -134,15 +158,27 @@ pub struct VimOutcome {
 
 impl VimOutcome {
     fn ignored() -> Self {
-        VimOutcome { consumed: false, changed: false, view_cmd: None }
+        VimOutcome {
+            consumed: false,
+            changed: false,
+            view_cmd: None,
+        }
     }
 
     fn stay(changed: bool) -> Self {
-        VimOutcome { consumed: true, changed, view_cmd: None }
+        VimOutcome {
+            consumed: true,
+            changed,
+            view_cmd: None,
+        }
     }
 
     fn cmd(view_cmd: VimViewCmd) -> Self {
-        VimOutcome { consumed: true, changed: false, view_cmd: Some(view_cmd) }
+        VimOutcome {
+            consumed: true,
+            changed: false,
+            view_cmd: Some(view_cmd),
+        }
     }
 }
 
@@ -249,7 +285,12 @@ impl VimState {
     }
 
     /// Inclusive selection range inside `id` for rendering Visual / VisualLine modes.
-    pub fn visual_range_in(&self, core: &Core, id: crate::model::BlockId, units: &[crate::editor::core::Unit]) -> Option<Range<usize>> {
+    pub fn visual_range_in(
+        &self,
+        core: &Core,
+        id: crate::model::BlockId,
+        units: &[crate::editor::core::Unit],
+    ) -> Option<Range<usize>> {
         if !self.is_visual() {
             return None;
         }
@@ -285,7 +326,12 @@ impl VimState {
     /// Another document in the editor: Normal with nothing pending. The register, the last `f`
     /// and the last change stay, as Vim's do across buffers.
     pub fn reset_for_document(&mut self) {
-        *self = VimState { register: std::mem::take(&mut self.register), last_find: self.last_find, last_change: self.last_change.take(), ..Default::default() };
+        *self = VimState {
+            register: std::mem::take(&mut self.register),
+            last_find: self.last_find,
+            last_change: self.last_change.take(),
+            ..Default::default()
+        };
     }
 
     pub fn enter_normal(&mut self, core: &mut Core) {
@@ -296,13 +342,26 @@ impl VimState {
         if was_insert {
             if let Some(rec) = self.insert.take() {
                 // A count puts in what was typed again (`3ia<Esc>`, `2oab<Esc>`: a new line each time).
-                let reopen = match &rec.opener { Opener::Keys(k) => k.last().and_then(|k| match k.ch { Some('o') => Some(true), Some('O') => Some(false), _ => None }), _ => None };
+                let reopen = match &rec.opener {
+                    Opener::Keys(k) => k.last().and_then(|k| match k.ch {
+                        Some('o') => Some(true),
+                        Some('O') => Some(false),
+                        _ => None,
+                    }),
+                    _ => None,
+                };
                 for _ in 1..rec.repeat {
-                    if let Some(below) = reopen { self.open_line(core, below); }
+                    if let Some(below) = reopen {
+                        self.open_line(core, below);
+                    }
                     replay_typed(core, &rec.typed);
                 }
                 if !self.replaying {
-                    self.last_change = Some(Change { opener: rec.opener, count: rec.count, typed: Some(rec.typed) });
+                    self.last_change = Some(Change {
+                        opener: rec.opener,
+                        count: rec.count,
+                        typed: Some(rec.typed),
+                    });
                 }
             }
             // Standard Vim: leaving Insert steps one grapheme left inside the logical line.
@@ -334,14 +393,26 @@ impl VimState {
         }
         core.end_group();
         core.begin_group();
-        self.insert = Some(InsertRec { opener: Opener::Keys(vec![VimKey::char('i')]), count: None, repeat: 1, typed: vec![] });
+        self.insert = Some(InsertRec {
+            opener: Opener::Keys(vec![VimKey::char('i')]),
+            count: None,
+            repeat: 1,
+            typed: vec![],
+        });
     }
 
     /// Text the editor typed in Insert (one keystroke, or what an input method committed).
-    pub fn note_inserted_text(&mut self, text: &str) { self.note_typed(Typed::Text(text.to_string())); }
+    pub fn note_inserted_text(&mut self, text: &str) {
+        self.note_typed(Typed::Text(text.to_string()));
+    }
 
     /// Enter or Backspace the editor did in Insert.
-    pub fn note_inserted_key(&mut self, key: InsertKey) { self.note_typed(match key { InsertKey::Enter => Typed::Enter, InsertKey::Backspace => Typed::Backspace }); }
+    pub fn note_inserted_key(&mut self, key: InsertKey) {
+        self.note_typed(match key {
+            InsertKey::Enter => Typed::Enter,
+            InsertKey::Backspace => Typed::Backspace,
+        });
+    }
 
     fn note_typed(&mut self, t: Typed) {
         if self.mode == VimMode::Insert
@@ -360,7 +431,9 @@ impl VimState {
         }
     }
 
-    fn count1(&self) -> usize { self.count_given().unwrap_or(1) }
+    fn count1(&self) -> usize {
+        self.count_given().unwrap_or(1)
+    }
 
     pub fn pending_display(&self) -> String {
         let mut s = String::new();
@@ -406,7 +479,11 @@ impl VimState {
             VimMode::VisualLine => "V-LINE",
         };
         let pend = self.pending_display();
-        if pend.is_empty() { name.into() } else { format!("{name} · {pend}") }
+        if pend.is_empty() {
+            name.into()
+        } else {
+            format!("{name} · {pend}")
+        }
     }
 
     /// Keep Normal-mode caret inside `[ls, last_grapheme_start]` of its logical line.
@@ -415,10 +492,16 @@ impl VimState {
             return;
         }
         let h = core.sel.head;
-        let Some(t) = core.text_of(h.block) else { return };
+        let Some(t) = core.text_of(h.block) else {
+            return;
+        };
         let offset = h.offset.min(t.len());
         let (ls, le) = line_bounds(&t.text, offset);
-        let max_off = if le > ls { prev_grapheme(&t.text, le).max(ls) } else { ls };
+        let max_off = if le > ls {
+            prev_grapheme(&t.text, le).max(ls)
+        } else {
+            ls
+        };
         let clamped = offset.clamp(ls, max_off);
         let head = Pos::new(h.block, clamped);
         if self.is_visual() {
@@ -433,7 +516,12 @@ impl VimState {
     fn begin_insert(&mut self, opener: Opener, repeat: bool) {
         let count = self.count_given();
         self.mode = VimMode::Insert;
-        self.insert = Some(InsertRec { opener, count, repeat: if repeat { count.unwrap_or(1) } else { 1 }, typed: vec![] });
+        self.insert = Some(InsertRec {
+            opener,
+            count,
+            repeat: if repeat { count.unwrap_or(1) } else { 1 },
+            typed: vec![],
+        });
         self.clear_pending();
     }
 
@@ -441,7 +529,11 @@ impl VimState {
         core.break_coalescing();
         // A yank changes nothing: `.` keeps repeating the change before it.
         if !self.replaying && !keys.is_empty() && self.pending_op != Some(Operator::Yank) {
-            self.last_change = Some(Change { opener: Opener::Keys(keys), count: self.count_given(), typed: None });
+            self.last_change = Some(Change {
+                opener: Opener::Keys(keys),
+                count: self.count_given(),
+                typed: None,
+            });
         }
         self.clear_pending();
         self.clamp_normal_caret(core);
@@ -493,7 +585,9 @@ impl VimState {
         }
 
         // Buffer key for repeatable `.` commands.
-        if !self.replaying && !(self.pending_op.is_none() && self.pending_prefix.is_none() && key.ch == Some('.')) {
+        if !self.replaying
+            && !(self.pending_op.is_none() && self.pending_prefix.is_none() && key.ch == Some('.'))
+        {
             self.cmd_buf.push(key.clone());
         }
 
@@ -513,7 +607,12 @@ impl VimState {
                 self.cmd_buf.pop();
             }
             let d = (ch as u8 - b'0') as usize;
-            let next = self.count.unwrap_or(0).saturating_mul(10).saturating_add(d).min(9999);
+            let next = self
+                .count
+                .unwrap_or(0)
+                .saturating_mul(10)
+                .saturating_add(d)
+                .min(9999);
             self.count = Some(next);
             return VimOutcome::stay(false);
         }
@@ -537,7 +636,11 @@ impl VimState {
                 return VimOutcome::stay(changed);
             }
             if ch == 's' {
-                self.flash = FlashState { active: true, op: Some(op), ..Default::default() };
+                self.flash = FlashState {
+                    active: true,
+                    op: Some(op),
+                    ..Default::default()
+                };
                 self.clear_pending();
                 return VimOutcome::cmd(VimViewCmd::StartFlash);
             }
@@ -557,10 +660,14 @@ impl VimState {
                 self.clear_pending();
                 let mut ok = false;
                 for _ in 0..count {
-                    if !core.redo() { break }
+                    if !core.redo() {
+                        break;
+                    }
                     ok = true;
                 }
-                if ok { core.sel = Selection::caret(core.ordered().0) }
+                if ok {
+                    core.sel = Selection::caret(core.ordered().0)
+                }
                 self.clamp_normal_caret(core);
                 VimOutcome::stay(ok)
             }
@@ -587,7 +694,11 @@ impl VimState {
     fn handle_non_char(&mut self, core: &mut Core, key: &VimKey) -> VimOutcome {
         let extend = matches!(self.mode, VimMode::VisualChar | VimMode::VisualLine);
         match key.key.as_str() {
-            "space" if self.mode == VimMode::Normal && self.pending_op.is_none() && self.pending_prefix.is_none() => {
+            "space"
+                if self.mode == VimMode::Normal
+                    && self.pending_op.is_none()
+                    && self.pending_prefix.is_none() =>
+            {
                 self.pending_prefix = Some(PendingPrefix::Space);
                 VimOutcome::stay(false)
             }
@@ -605,7 +716,12 @@ impl VimState {
         }
     }
 
-    fn handle_prefixed(&mut self, core: &mut Core, prefix: PendingPrefix, key: VimKey) -> VimOutcome {
+    fn handle_prefixed(
+        &mut self,
+        core: &mut Core,
+        prefix: PendingPrefix,
+        key: VimKey,
+    ) -> VimOutcome {
         self.pending_prefix = None;
         match prefix {
             PendingPrefix::G => {
@@ -654,7 +770,10 @@ impl VimState {
                     if matches!(self.mode, VimMode::VisualChar | VimMode::VisualLine) {
                         self.mode = VimMode::VisualChar;
                         let head = prev_pos_in_block(core, range.1);
-                        core.sel = Selection { anchor: range.0, head };
+                        core.sel = Selection {
+                            anchor: range.0,
+                            head,
+                        };
                         self.clear_pending();
                         return VimOutcome::stay(true);
                     }
@@ -667,7 +786,11 @@ impl VimState {
                     let same = if next { ']' } else { '[' };
                     if key.ch == Some('h') || key.ch == Some(same) {
                         let count = self.count1();
-                        let m = if next { Motion::HeadingNext } else { Motion::HeadingPrev };
+                        let m = if next {
+                            Motion::HeadingNext
+                        } else {
+                            Motion::HeadingPrev
+                        };
                         return self.dispatch_motion(core, m, count);
                     }
                 }
@@ -682,7 +805,9 @@ impl VimState {
                         Some('o') => return VimOutcome::cmd(VimViewCmd::ToggleCatalogue),
                         Some('e') => return VimOutcome::cmd(VimViewCmd::ToggleSidebar),
                         Some('?') => return VimOutcome::cmd(VimViewCmd::ToggleShortcuts),
-                        _ if key.key == "space" => return VimOutcome::cmd(VimViewCmd::OpenBufferSwitcher),
+                        _ if key.key == "space" => {
+                            return VimOutcome::cmd(VimViewCmd::OpenBufferSwitcher);
+                        }
                         _ => {}
                     }
                 }
@@ -766,7 +891,10 @@ impl VimState {
         let keys = std::mem::take(&mut self.cmd_buf);
         match ch {
             's' => {
-                self.flash = FlashState { active: true, ..Default::default() };
+                self.flash = FlashState {
+                    active: true,
+                    ..Default::default()
+                };
                 self.clear_pending();
                 VimOutcome::cmd(VimViewCmd::StartFlash)
             }
@@ -876,11 +1004,15 @@ impl VimState {
                 self.clear_pending();
                 let mut ok = false;
                 for _ in 0..count {
-                    if !core.undo() { break }
+                    if !core.undo() {
+                        break;
+                    }
                     ok = true;
                 }
                 // At the start of what changed (the edit's own range when it had one).
-                if ok { core.sel = Selection::caret(core.ordered().0) }
+                if ok {
+                    core.sel = Selection::caret(core.ordered().0)
+                }
                 self.clamp_normal_caret(core);
                 VimOutcome::stay(ok)
             }
@@ -945,7 +1077,11 @@ impl VimState {
                 return VimOutcome::stay(false);
             }
             's' => {
-                self.flash = FlashState { active: true, visual: Some(self.mode), ..Default::default() };
+                self.flash = FlashState {
+                    active: true,
+                    visual: Some(self.mode),
+                    ..Default::default()
+                };
                 self.clear_pending();
                 return VimOutcome::cmd(VimViewCmd::StartFlash);
             }
@@ -968,7 +1104,10 @@ impl VimState {
                 return VimOutcome::stay(true);
             }
             'o' => {
-                core.sel = Selection { anchor: core.sel.head, head: core.sel.anchor };
+                core.sel = Selection {
+                    anchor: core.sel.head,
+                    head: core.sel.anchor,
+                };
                 self.clear_pending();
                 return VimOutcome::stay(true);
             }
@@ -1001,7 +1140,11 @@ impl VimState {
                     _ => {
                         self.enter_normal(core);
                         if !self.replaying {
-                            self.last_change = Some(Change { opener: Opener::Visual(op, region), count: None, typed: None });
+                            self.last_change = Some(Change {
+                                opener: Opener::Visual(op, region),
+                                count: None,
+                                typed: None,
+                            });
                         }
                     }
                 }
@@ -1028,12 +1171,33 @@ impl VimState {
             let start = core.sel.head;
             // Vim's special case: `cw` on a non-blank changes to the end of the word, as `ce`
             // (on a word's last character, that character).
-            let on_blank = core.text_of(start.block).is_none_or(|t| t.text[start.offset.min(t.len())..].chars().next().is_none_or(char::is_whitespace));
-            let cw = matches!(m, Motion::WordStart | Motion::BigWordStart) && op == Operator::Change && !on_blank;
+            let on_blank = core.text_of(start.block).is_none_or(|t| {
+                t.text[start.offset.min(t.len())..]
+                    .chars()
+                    .next()
+                    .is_none_or(char::is_whitespace)
+            });
+            let cw = matches!(m, Motion::WordStart | Motion::BigWordStart)
+                && op == Operator::Change
+                && !on_blank;
             let target = if cw {
                 let big = matches!(m, Motion::BigWordStart);
                 let first = word_end_at(core, start, big);
-                Some((motion_target(core, first, &if big { Motion::BigWordEnd } else { Motion::WordEnd }, count - 1, false), true, false))
+                Some((
+                    motion_target(
+                        core,
+                        first,
+                        &if big {
+                            Motion::BigWordEnd
+                        } else {
+                            Motion::WordEnd
+                        },
+                        count - 1,
+                        false,
+                    ),
+                    true,
+                    false,
+                ))
             } else {
                 self.compute_motion_target(core, start, &m, count)
             };
@@ -1058,7 +1222,11 @@ impl VimState {
         if matches!(m, Motion::Up | Motion::Down) {
             let down = matches!(m, Motion::Down);
             self.clear_pending();
-            return VimOutcome::cmd(VimViewCmd::MoveVertical { count, down, extend });
+            return VimOutcome::cmd(VimViewCmd::MoveVertical {
+                count,
+                down,
+                extend,
+            });
         }
 
         self.apply_motion(core, m, count, extend);
@@ -1090,19 +1258,43 @@ impl VimState {
     }
 
     /// Where an operator's motion goes: (end, inclusive, linewise); `None` when it fails.
-    fn compute_motion_target(&self, core: &Core, start: Pos, m: &Motion, count: usize) -> Option<(Pos, bool, bool)> {
-        let inclusive = matches!(m, Motion::WordEnd | Motion::BigWordEnd | Motion::LineEnd | Motion::FindChar(FindKind::Forward | FindKind::TillForward, _, _));
-        let linewise = matches!(m, Motion::Up | Motion::Down | Motion::DocStart | Motion::DocEnd | Motion::GotoLine(_));
+    fn compute_motion_target(
+        &self,
+        core: &Core,
+        start: Pos,
+        m: &Motion,
+        count: usize,
+    ) -> Option<(Pos, bool, bool)> {
+        let inclusive = matches!(
+            m,
+            Motion::WordEnd
+                | Motion::BigWordEnd
+                | Motion::LineEnd
+                | Motion::FindChar(FindKind::Forward | FindKind::TillForward, _, _)
+        );
+        let linewise = matches!(
+            m,
+            Motion::Up | Motion::Down | Motion::DocStart | Motion::DocEnd | Motion::GotoLine(_)
+        );
         if let Motion::FindChar(kind, c, repeat) = m {
-            return find_char(core, start, *kind, *c, count, *repeat).map(|p| (p, inclusive, linewise));
+            return find_char(core, start, *kind, *c, count, *repeat)
+                .map(|p| (p, inclusive, linewise));
         }
-        Some((motion_target(core, start, m, count, false), inclusive, linewise))
+        Some((
+            motion_target(core, start, m, count, false),
+            inclusive,
+            linewise,
+        ))
     }
 
     /// `D` / `C`: to the line's end, and the end of `count - 1` lines more.
     fn dispatch_operator_to_eol(&mut self, core: &mut Core, op: Operator, count: usize) -> bool {
         let h = core.sel.head;
-        let end = clamp_scope(core, h, motion_target(core, h, &Motion::LineEnd, count, false));
+        let end = clamp_scope(
+            core,
+            h,
+            motion_target(core, h, &Motion::LineEnd, count, false),
+        );
         self.apply_operator_range(core, op, (h, end), false)
     }
 
@@ -1118,10 +1310,20 @@ impl VimState {
         } else {
             vec![]
         };
-        self.register = Register { text, blocks, linewise };
+        self.register = Register {
+            text,
+            blocks,
+            linewise,
+        };
     }
 
-    fn apply_operator_range(&mut self, core: &mut Core, op: Operator, range: (Pos, Pos), linewise: bool) -> bool {
+    fn apply_operator_range(
+        &mut self,
+        core: &mut Core,
+        op: Operator,
+        range: (Pos, Pos),
+        linewise: bool,
+    ) -> bool {
         let (a, b) = order_pair(core, range.0, range.1);
         match op {
             Operator::Indent | Operator::Outdent => {
@@ -1133,11 +1335,21 @@ impl VimState {
                 }
                 // Nothing that can move: no edit (and no empty undo step).
                 let ids = core.selected_blocks();
-                if !ids.iter().any(|id| if indent { core.can_indent(*id) } else { core.can_outdent(*id) }) {
+                if !ids.iter().any(|id| {
+                    if indent {
+                        core.can_indent(*id)
+                    } else {
+                        core.can_outdent(*id)
+                    }
+                }) {
                     core.sel = Selection::caret(a);
                     return false;
                 }
-                if indent { core.indent() } else { core.outdent() }
+                if indent {
+                    core.indent()
+                } else {
+                    core.outdent()
+                }
                 core.sel = Selection::caret(first_non_blank(core, a));
                 true
             }
@@ -1159,7 +1371,11 @@ impl VimState {
                     return false;
                 }
                 // Delete or Change
-                if linewise && a.block == b.block && is_full_block_span(core, a, b) && a.block != TITLE {
+                if linewise
+                    && a.block == b.block
+                    && is_full_block_span(core, a, b)
+                    && a.block != TITLE
+                {
                     if op == Operator::Delete {
                         delete_single_block_safely(core, a.block);
                         core.sel = Selection::caret(first_non_blank(core, core.sel.head));
@@ -1169,9 +1385,21 @@ impl VimState {
                     return true;
                 }
                 // Whole blocks across several lines (`Vjd`): the blocks go, not just their text.
-                if linewise && op == Operator::Delete && a.block != b.block && a.block != TITLE && a.offset == 0 && b.offset >= core.len_of(b.block) && !core.is_code(a.block) && !core.is_code(b.block) {
+                if linewise
+                    && op == Operator::Delete
+                    && a.block != b.block
+                    && a.block != TITLE
+                    && a.offset == 0
+                    && b.offset >= core.len_of(b.block)
+                    && !core.is_code(a.block)
+                    && !core.is_code(b.block)
+                {
                     let us = core.units();
-                    let after = us.iter().position(|u| u.id == b.block).and_then(|i| us.get(i + 1)).map(|u| u.id);
+                    let after = us
+                        .iter()
+                        .position(|u| u.id == b.block)
+                        .and_then(|i| us.get(i + 1))
+                        .map(|u| u.id);
                     core.select_blocks(a.block, b.block);
                     core.delete_selected_blocks();
                     // Block mode, which that leaves on a picture or table before them, is not Vim's.
@@ -1185,9 +1413,19 @@ impl VimState {
                     return true;
                 }
                 // For multi-line block with trailing `\n` on linewise delete
-                if linewise && a.block == b.block && let Some(t) = core.text_of(a.block) {
-                    let del = expand_linewise_delete_in_block(&t.text, a.offset..b.offset, op == Operator::Delete);
-                    core.sel = Selection { anchor: Pos::new(a.block, del.start), head: Pos::new(a.block, del.end) };
+                if linewise
+                    && a.block == b.block
+                    && let Some(t) = core.text_of(a.block)
+                {
+                    let del = expand_linewise_delete_in_block(
+                        &t.text,
+                        a.offset..b.offset,
+                        op == Operator::Delete,
+                    );
+                    core.sel = Selection {
+                        anchor: Pos::new(a.block, del.start),
+                        head: Pos::new(a.block, del.end),
+                    };
                 }
                 core.delete_selection();
                 // `dd` and its kin: on the next line's first non-blank.
@@ -1216,8 +1454,15 @@ impl VimState {
                 if !text_has_nl && count == 1 {
                     if h.block == TITLE {
                         let len = core.len_of(TITLE);
-                        let txt = core.text_of(TITLE).map(|t| t.text.clone()).unwrap_or_default();
-                        self.register = Register { text: txt, blocks: vec![], linewise: true };
+                        let txt = core
+                            .text_of(TITLE)
+                            .map(|t| t.text.clone())
+                            .unwrap_or_default();
+                        self.register = Register {
+                            text: txt,
+                            blocks: vec![],
+                            linewise: true,
+                        };
                         if op == Operator::Yank {
                             return false;
                         }
@@ -1243,7 +1488,10 @@ impl VimState {
                         core.sel = Selection::caret(first_non_blank(core, core.sel.head));
                     } else {
                         let len = core.len_of(h.block);
-                        core.sel = Selection { anchor: Pos::new(h.block, 0), head: Pos::new(h.block, len) };
+                        core.sel = Selection {
+                            anchor: Pos::new(h.block, 0),
+                            head: Pos::new(h.block, len),
+                        };
                         core.delete_selection();
                     }
                     return true;
@@ -1265,7 +1513,11 @@ impl VimState {
         let Some(t) = core.text_of(h.block) else {
             if forward && h.block != TITLE {
                 if let Some(b) = core.block(h.block).cloned() {
-                    self.register = Register { text: String::new(), blocks: vec![b], linewise: true };
+                    self.register = Register {
+                        text: String::new(),
+                        blocks: vec![b],
+                        linewise: true,
+                    };
                 }
                 delete_single_block_safely(core, h.block);
                 return true;
@@ -1296,7 +1548,12 @@ impl VimState {
         if range.is_empty() {
             return false;
         }
-        self.yank(core, Pos::new(h.block, range.start), Pos::new(h.block, range.end), false);
+        self.yank(
+            core,
+            Pos::new(h.block, range.start),
+            Pos::new(h.block, range.end),
+            false,
+        );
         core.delete_selection();
         true
     }
@@ -1304,16 +1561,31 @@ impl VimState {
     /// `~`: swap the case of `count` characters from the caret, then step past them (within the line).
     fn exec_toggle_case(&self, core: &mut Core, count: usize) -> bool {
         let h = core.sel.head;
-        let Some(t) = core.text_of(h.block) else { return false };
+        let Some(t) = core.text_of(h.block) else {
+            return false;
+        };
         let (_, le) = line_bounds(&t.text, h.offset);
         let mut end = h.offset;
         for _ in 0..count.max(1) {
-            if end >= le { break }
+            if end >= le {
+                break;
+            }
             end = next_grapheme(&t.text, end).min(le);
         }
-        if end == h.offset { return false }
+        if end == h.offset {
+            return false;
+        }
         let old = &t.text[h.offset..end];
-        let new: String = old.chars().flat_map(|c| if c.is_lowercase() { c.to_uppercase().collect::<Vec<_>>() } else { c.to_lowercase().collect() }).collect();
+        let new: String = old
+            .chars()
+            .flat_map(|c| {
+                if c.is_lowercase() {
+                    c.to_uppercase().collect::<Vec<_>>()
+                } else {
+                    c.to_lowercase().collect()
+                }
+            })
+            .collect();
         if new != old {
             core.checkpoint(EditKind::Other);
             core.replace_in_block(h.block, h.offset..end, &new);
@@ -1324,7 +1596,9 @@ impl VimState {
 
     fn exec_replace_char(&self, core: &mut Core, ch: char, count: usize) -> bool {
         let h = core.sel.head;
-        let Some(t) = core.text_of(h.block) else { return false };
+        let Some(t) = core.text_of(h.block) else {
+            return false;
+        };
         let (_, le) = line_bounds(&t.text, h.offset);
         let mut end = h.offset;
         let mut n = 0;
@@ -1340,7 +1614,8 @@ impl VimState {
         let s: String = std::iter::repeat_n(ch, n).collect();
         core.checkpoint(EditKind::Other);
         core.replace_in_block(h.block, h.offset..end, &s);
-        let final_off = prev_grapheme(&core.text_of(h.block).unwrap().text, h.offset + s.len()).max(h.offset);
+        let final_off =
+            prev_grapheme(&core.text_of(h.block).unwrap().text, h.offset + s.len()).max(h.offset);
         core.sel = Selection::caret(Pos::new(h.block, final_off));
         true
     }
@@ -1354,22 +1629,35 @@ impl VimState {
             // The title is one line: lines go below it, as the body's first; nothing goes above it.
             let (target, after) = match h.block {
                 TITLE if !after => return false,
-                TITLE => match core.doc.blocks.first() { Some(b) => (b.id, false), None => return false },
+                TITLE => match core.doc.blocks.first() {
+                    Some(b) => (b.id, false),
+                    None => return false,
+                },
                 id => (id, after),
             };
-            let place = if after { DropPlace::After } else { DropPlace::Before };
+            let place = if after {
+                DropPlace::After
+            } else {
+                DropPlace::Before
+            };
             if !self.register.blocks.is_empty() && !core.is_code(target) {
-                let mut blocks: Vec<Block> = (0..n).flat_map(|_| self.register.blocks.iter().map(|b| b.fresh_ids())).collect();
+                let mut blocks: Vec<Block> = (0..n)
+                    .flat_map(|_| self.register.blocks.iter().map(|b| b.fresh_ids()))
+                    .collect();
                 if core.is_in_table(target) {
                     blocks.retain(|b| !matches!(b.kind, BlockKind::Table(_)));
                 }
-                let Some(first_id) = blocks.first().map(|b| b.id) else { return false };
+                let Some(first_id) = blocks.first().map(|b| b.id) else {
+                    return false;
+                };
                 core.insert_blocks_at(blocks, target, place);
                 core.sel = Selection::caret(first_non_blank(core, Pos::new(first_id, 0)));
                 return true;
             }
             let line = self.register.text.trim_end_matches('\n');
-            let Some(t) = core.text_of(target) else { return false };
+            let Some(t) = core.text_of(target) else {
+                return false;
+            };
             if h.block == TITLE || (!core.is_code(target) && !t.text.contains('\n')) {
                 let blocks: Vec<Block> = (0..n).map(|_| Block::text(line)).collect();
                 let id = blocks[0].id;
@@ -1395,7 +1683,11 @@ impl VimState {
         let at = match core.text_of(h.block) {
             Some(t) => {
                 let (_, le) = line_bounds(&t.text, h.offset);
-                if after && h.offset < le { next_grapheme(&t.text, h.offset).min(le) } else { h.offset }
+                if after && h.offset < le {
+                    next_grapheme(&t.text, h.offset).min(le)
+                } else {
+                    h.offset
+                }
             }
             None => h.offset,
         };
@@ -1444,9 +1736,15 @@ impl VimState {
             return;
         }
         if core.is_code(h.block) {
-            let text = core.text_of(h.block).map(|t| t.text.clone()).unwrap_or_default();
+            let text = core
+                .text_of(h.block)
+                .map(|t| t.text.clone())
+                .unwrap_or_default();
             let (ls, le) = line_bounds(&text, h.offset);
-            let indent: String = text[ls..le].chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+            let indent: String = text[ls..le]
+                .chars()
+                .take_while(|c| *c == ' ' || *c == '\t')
+                .collect();
             core.checkpoint(EditKind::Other);
             if below {
                 let ins = format!("\n{indent}");
@@ -1461,7 +1759,9 @@ impl VimState {
         }
         // A list's new line is another item (an empty one too, where Enter would leave the list).
         let kind = match core.kind_of(h.block) {
-            Some(k @ (BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. })) => k.clone().reset_for_split(),
+            Some(k @ (BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. })) => {
+                k.clone().reset_for_split()
+            }
             _ => BlockKind::Text,
         };
         if below && core.text_of(h.block).is_some_and(|t| !t.is_empty()) {
@@ -1471,7 +1771,15 @@ impl VimState {
         } else {
             let b = Block::new(kind, RichText::default());
             let nid = b.id;
-            core.insert_blocks_at(vec![b], h.block, if below { DropPlace::After } else { DropPlace::Before });
+            core.insert_blocks_at(
+                vec![b],
+                h.block,
+                if below {
+                    DropPlace::After
+                } else {
+                    DropPlace::Before
+                },
+            );
             core.sel = Selection::caret(Pos::new(nid, 0));
         }
     }
@@ -1479,7 +1787,9 @@ impl VimState {
     /// `.`: the last change again at the caret; `count` takes the place of its own (and is kept
     /// for the next `.`).
     fn replay_last_change(&mut self, core: &mut Core, count: Option<usize>) -> bool {
-        let Some(last) = self.last_change.clone() else { return false };
+        let Some(last) = self.last_change.clone() else {
+            return false;
+        };
         self.replaying = true;
         let mut changed = false;
         match &last.opener {
@@ -1512,14 +1822,32 @@ impl VimState {
     /// A Visual operator's `.`: as much text again from the caret (`Region`).
     fn visual_again(&mut self, core: &mut Core, op: Operator, region: Region) -> bool {
         let h = core.sel.head;
-        let down = |p: Pos, n: usize| (1..n).fold(p, |p, _| step_motion(core, p, &Motion::Down, false));
+        let down =
+            |p: Pos, n: usize| (1..n).fold(p, |p, _| step_motion(core, p, &Motion::Down, false));
         let chars = |p: Pos, n: usize| {
-            let Some(t) = core.text_of(p.block) else { return p };
+            let Some(t) = core.text_of(p.block) else {
+                return p;
+            };
             let (_, le) = line_bounds(&t.text, p.offset);
-            Pos::new(p.block, (0..n).fold(p.offset, |o, _| if o < le { next_grapheme(&t.text, o).min(le) } else { o }))
+            Pos::new(
+                p.block,
+                (0..n).fold(p.offset, |o, _| {
+                    if o < le {
+                        next_grapheme(&t.text, o).min(le)
+                    } else {
+                        o
+                    }
+                }),
+            )
         };
         let (range, linewise) = match region {
-            Region::Lines(n) => ((line_start_pos(core, h), line_end_pos(core, clamp_scope(core, h, down(h, n)))), true),
+            Region::Lines(n) => (
+                (
+                    line_start_pos(core, h),
+                    line_end_pos(core, clamp_scope(core, h, down(h, n))),
+                ),
+                true,
+            ),
             Region::Chars(n) => ((h, chars(h, n)), false),
             Region::Span { lines, end_col } => {
                 let e = clamp_scope(core, h, down(h, lines));
@@ -1537,7 +1865,11 @@ impl VimState {
     // ---- Flash jump
 
     /// Recompute visible Flash matches and conflict-free jump labels.
-    pub fn update_flash(&mut self, visible: &[(crate::model::BlockId, &RichText, Range<usize>)], caret: Pos) {
+    pub fn update_flash(
+        &mut self,
+        visible: &[(crate::model::BlockId, &RichText, Range<usize>)],
+        caret: Pos,
+    ) {
         self.flash.targets = compute_flash_targets(visible, caret, &self.flash.query);
     }
 
@@ -1662,7 +1994,13 @@ pub fn compute_flash_targets(
     let smart_case = query.chars().any(|c| c.is_uppercase());
     let q_chars: Vec<char> = query
         .chars()
-        .map(|c| if smart_case { c } else { c.to_lowercase().next().unwrap_or(c) })
+        .map(|c| {
+            if smart_case {
+                c
+            } else {
+                c.to_lowercase().next().unwrap_or(c)
+            }
+        })
         .collect();
 
     struct RawHit {
@@ -1675,17 +2013,29 @@ pub fn compute_flash_targets(
     let caret_bi = visible.iter().position(|(id, _, _)| *id == caret.block);
     let mut hits = Vec::new();
     for (bi, (id, rt, vis_range)) in visible.iter().enumerate() {
-        let raw_inlines: Vec<Range<usize>> = rt.spans().filter(|(_, m)| m.inline.is_some()).map(|(r, _)| r).collect();
+        let raw_inlines: Vec<Range<usize>> = rt
+            .spans()
+            .filter(|(_, m)| m.inline.is_some())
+            .map(|(r, _)| r)
+            .collect();
         let chars: Vec<(usize, char)> = rt.text.char_indices().collect();
         let mut i = 0;
         while i + q_chars.len() <= chars.len() {
             let start = chars[i].0;
             let end = chars.get(i + q_chars.len()).map_or(rt.len(), |(o, _)| *o);
             if start >= vis_range.start && end <= vis_range.end {
-                let matched = chars[i..i + q_chars.len()].iter().zip(&q_chars).all(|((_, c), q)| {
-                    let lc = if smart_case { *c } else { c.to_lowercase().next().unwrap_or(*c) };
-                    lc == *q
-                });
+                let matched =
+                    chars[i..i + q_chars.len()]
+                        .iter()
+                        .zip(&q_chars)
+                        .all(|((_, c), q)| {
+                            let lc = if smart_case {
+                                *c
+                            } else {
+                                c.to_lowercase().next().unwrap_or(*c)
+                            };
+                            lc == *q
+                        });
                 if matched && !raw_inlines.iter().any(|r| r.start < end && start < r.end) {
                     let next_char = chars.get(i + q_chars.len()).map(|(_, c)| *c);
                     let dist = match caret_bi {
@@ -1693,7 +2043,12 @@ pub fn compute_flash_targets(
                         Some(cb) => cb.abs_diff(bi) * 10_000 + start,
                         None => bi * 10_000 + start,
                     };
-                    hits.push(RawHit { block: *id, range: start..end, next_char, dist });
+                    hits.push(RawHit {
+                        block: *id,
+                        range: start..end,
+                        next_char,
+                        dist,
+                    });
                     i += q_chars.len();
                     continue;
                 }
@@ -1718,7 +2073,10 @@ pub fn compute_flash_targets(
         }
     }
 
-    let avail: Vec<char> = FLASH_LABELS.chars().filter(|c| !forbidden.contains(c)).collect();
+    let avail: Vec<char> = FLASH_LABELS
+        .chars()
+        .filter(|c| !forbidden.contains(c))
+        .collect();
     if avail.is_empty() {
         return vec![];
     }
@@ -1749,7 +2107,11 @@ pub fn compute_flash_targets(
 
     hits.into_iter()
         .zip(labels)
-        .map(|(h, label)| FlashTarget { block: h.block, range: h.range, label })
+        .map(|(h, label)| FlashTarget {
+            block: h.block,
+            range: h.range,
+            label,
+        })
         .collect()
 }
 
@@ -1763,19 +2125,25 @@ pub fn line_bounds(text: &str, offset: usize) -> (usize, usize) {
 }
 
 fn line_start_pos(core: &Core, p: Pos) -> Pos {
-    let Some(t) = core.text_of(p.block) else { return Pos::new(p.block, 0) };
+    let Some(t) = core.text_of(p.block) else {
+        return Pos::new(p.block, 0);
+    };
     let (ls, _) = line_bounds(&t.text, p.offset);
     Pos::new(p.block, ls)
 }
 
 fn line_end_pos(core: &Core, p: Pos) -> Pos {
-    let Some(t) = core.text_of(p.block) else { return Pos::new(p.block, 0) };
+    let Some(t) = core.text_of(p.block) else {
+        return Pos::new(p.block, 0);
+    };
     let (_, le) = line_bounds(&t.text, p.offset);
     Pos::new(p.block, le)
 }
 
 fn prev_pos_in_block(core: &Core, p: Pos) -> Pos {
-    let Some(t) = core.text_of(p.block) else { return p };
+    let Some(t) = core.text_of(p.block) else {
+        return p;
+    };
     let (ls, _) = line_bounds(&t.text, p.offset);
     if p.offset > ls {
         Pos::new(p.block, prev_grapheme(&t.text, p.offset).max(ls))
@@ -1786,7 +2154,9 @@ fn prev_pos_in_block(core: &Core, p: Pos) -> Pos {
 
 fn inclusive_visual_end(core: &Core, a: Pos, b: Pos) -> Pos {
     let _ = a;
-    let Some(t) = core.text_of(b.block) else { return b };
+    let Some(t) = core.text_of(b.block) else {
+        return b;
+    };
     let (_, le) = line_bounds(&t.text, b.offset);
     if b.offset < le {
         Pos::new(b.block, next_grapheme(&t.text, b.offset).min(le))
@@ -1849,8 +2219,12 @@ fn classify(c: char, big_word: bool) -> CharClass {
 }
 
 fn vim_next_word(s: &str, offset: usize, big_word: bool) -> usize {
-    let mut it = s[offset..].grapheme_indices(true).map(|(i, g)| (offset + i, g));
-    let Some((_, first)) = it.next() else { return s.len() };
+    let mut it = s[offset..]
+        .grapheme_indices(true)
+        .map(|(i, g)| (offset + i, g));
+    let Some((_, first)) = it.next() else {
+        return s.len();
+    };
     let cls = classify(first.chars().next().unwrap_or(' '), big_word);
     let mut saw_space = cls == CharClass::Space;
     for (i, g) in it {
@@ -1866,10 +2240,15 @@ fn vim_next_word(s: &str, offset: usize, big_word: bool) -> usize {
 
 fn vim_prev_word(s: &str, offset: usize, big_word: bool) -> usize {
     let mut gs: Vec<(usize, &str)> = s[..offset].grapheme_indices(true).collect();
-    while gs.last().is_some_and(|(_, g)| g.chars().next().is_some_and(char::is_whitespace)) {
+    while gs
+        .last()
+        .is_some_and(|(_, g)| g.chars().next().is_some_and(char::is_whitespace))
+    {
         gs.pop();
     }
-    let Some((mut start, last)) = gs.pop() else { return 0 };
+    let Some((mut start, last)) = gs.pop() else {
+        return 0;
+    };
     let cls = classify(last.chars().next().unwrap_or(' '), big_word);
     // Walk back while same non-space class.
     let mut idx = gs.len();
@@ -1887,10 +2266,16 @@ fn vim_prev_word(s: &str, offset: usize, big_word: bool) -> usize {
 /// The last character of the first word at or after `from` (blanks and line breaks skipped);
 /// `None` when no word follows.
 fn word_end_from(s: &str, from: usize, big_word: bool) -> Option<usize> {
-    let mut it = s[from..].grapheme_indices(true).map(|(i, g)| (from + i, g)).skip_while(|(_, g)| g.chars().all(char::is_whitespace)).peekable();
+    let mut it = s[from..]
+        .grapheme_indices(true)
+        .map(|(i, g)| (from + i, g))
+        .skip_while(|(_, g)| g.chars().all(char::is_whitespace))
+        .peekable();
     let (mut cur, first) = it.next()?;
     let cls = classify(first.chars().next().unwrap_or(' '), big_word);
-    while let Some((i, g)) = it.next_if(|(_, g)| classify(g.chars().next().unwrap_or(' '), big_word) == cls) {
+    while let Some((i, g)) =
+        it.next_if(|(_, g)| classify(g.chars().next().unwrap_or(' '), big_word) == cls)
+    {
         let _ = g;
         cur = i;
     }
@@ -1899,10 +2284,14 @@ fn word_end_from(s: &str, from: usize, big_word: bool) -> Option<usize> {
 
 /// `cw`'s end: the current word's last character (where the caret is, on that character).
 fn word_end_at(core: &Core, p: Pos, big: bool) -> Pos {
-    let Some(t) = core.text_of(p.block) else { return p };
+    let Some(t) = core.text_of(p.block) else {
+        return p;
+    };
     let (_, le) = line_bounds(&t.text, p.offset);
     let line = &t.text[..le];
-    let Some(g) = line[p.offset..].graphemes(true).next() else { return p };
+    let Some(g) = line[p.offset..].graphemes(true).next() else {
+        return p;
+    };
     let cls = classify(g.chars().next().unwrap_or(' '), big);
     let mut end = p.offset;
     for (i, g) in line[p.offset..].grapheme_indices(true).skip(1) {
@@ -1915,24 +2304,48 @@ fn word_end_at(core: &Core, p: Pos, big: bool) -> Pos {
 }
 
 fn is_heading_unit(core: &Core, id: crate::model::BlockId) -> bool {
-    id == TITLE || matches!(core.block(id).map(|b| &b.kind), Some(BlockKind::Heading { .. }))
+    id == TITLE
+        || matches!(
+            core.block(id).map(|b| &b.kind),
+            Some(BlockKind::Heading { .. })
+        )
 }
 
 fn step_motion(core: &Core, p: Pos, m: &Motion, clamp_normal: bool) -> Pos {
     let us = core.units();
-    let Some(ui) = us.iter().position(|u| u.id == p.block) else { return p };
+    let Some(ui) = us.iter().position(|u| u.id == p.block) else {
+        return p;
+    };
     let text_opt = core.text_of(p.block);
     match m {
         Motion::Left => {
             let Some(t) = text_opt else { return p };
             let (ls, _) = line_bounds(&t.text, p.offset);
-            Pos::new(p.block, if p.offset > ls { prev_grapheme(&t.text, p.offset).max(ls) } else { ls })
+            Pos::new(
+                p.block,
+                if p.offset > ls {
+                    prev_grapheme(&t.text, p.offset).max(ls)
+                } else {
+                    ls
+                },
+            )
         }
         Motion::Right => {
             let Some(t) = text_opt else { return p };
             let (ls, le) = line_bounds(&t.text, p.offset);
-            let limit = if clamp_normal && le > ls { prev_grapheme(&t.text, le).max(ls) } else { le };
-            Pos::new(p.block, if p.offset < limit { next_grapheme(&t.text, p.offset).min(limit) } else { limit })
+            let limit = if clamp_normal && le > ls {
+                prev_grapheme(&t.text, le).max(ls)
+            } else {
+                le
+            };
+            Pos::new(
+                p.block,
+                if p.offset < limit {
+                    next_grapheme(&t.text, p.offset).min(limit)
+                } else {
+                    limit
+                },
+            )
         }
         Motion::Up => {
             if let Some(t) = text_opt {
@@ -1961,13 +2374,20 @@ fn step_motion(core: &Core, p: Pos, m: &Motion, clamp_normal: bool) -> Pos {
         Motion::LineFirstNonBlank => {
             let Some(t) = text_opt else { return p };
             let (ls, le) = line_bounds(&t.text, p.offset);
-            let skip = t.text[ls..le].grapheme_indices(true).find(|(_, g)| !g.chars().all(char::is_whitespace)).map_or(0, |(i, _)| i);
+            let skip = t.text[ls..le]
+                .grapheme_indices(true)
+                .find(|(_, g)| !g.chars().all(char::is_whitespace))
+                .map_or(0, |(i, _)| i);
             Pos::new(p.block, ls + skip)
         }
         Motion::LineEnd => {
             let Some(t) = text_opt else { return p };
             let (ls, le) = line_bounds(&t.text, p.offset);
-            let target = if clamp_normal && le > ls { prev_grapheme(&t.text, le).max(ls) } else { le };
+            let target = if clamp_normal && le > ls {
+                prev_grapheme(&t.text, le).max(ls)
+            } else {
+                le
+            };
             Pos::new(p.block, target)
         }
         Motion::WordStart | Motion::BigWordStart => {
@@ -2014,7 +2434,13 @@ fn step_motion(core: &Core, p: Pos, m: &Motion, clamp_normal: bool) -> Pos {
             }
             if let Some(prev_u) = ui.checked_sub(1).map(|k| us[k]) {
                 let len = core.len_of(prev_u.id);
-                let off = core.text_of(prev_u.id).map_or(0, |t| if len > 0 { vim_prev_word(&t.text, len, big) } else { 0 });
+                let off = core.text_of(prev_u.id).map_or(0, |t| {
+                    if len > 0 {
+                        vim_prev_word(&t.text, len, big)
+                    } else {
+                        0
+                    }
+                });
                 Pos::new(prev_u.id, off)
             } else {
                 p
@@ -2025,7 +2451,8 @@ fn step_motion(core: &Core, p: Pos, m: &Motion, clamp_normal: bool) -> Pos {
             // Past the current character, to the end of the next word: in this block, or the
             // first block after it with a word (blank lines skipped; a picture is a word).
             if let Some(t) = text_opt
-                && let Some(e) = word_end_from(&t.text, next_grapheme(&t.text, p.offset.min(t.len())), big)
+                && let Some(e) =
+                    word_end_from(&t.text, next_grapheme(&t.text, p.offset.min(t.len())), big)
             {
                 return Pos::new(p.block, e);
             }
@@ -2043,7 +2470,13 @@ fn step_motion(core: &Core, p: Pos, m: &Motion, clamp_normal: bool) -> Pos {
         }
         Motion::DocStart => first_non_blank(core, Pos::new(us.get(1).unwrap_or(&us[0]).id, 0)),
         Motion::DocEnd => first_non_blank(core, Pos::new(us.last().unwrap_or(&us[0]).id, 0)),
-        Motion::GotoLine(n) => first_non_blank(core, Pos::new(us[(*n).clamp(1, us.len().max(2) - 1).min(us.len() - 1)].id, 0)),
+        Motion::GotoLine(n) => first_non_blank(
+            core,
+            Pos::new(
+                us[(*n).clamp(1, us.len().max(2) - 1).min(us.len() - 1)].id,
+                0,
+            ),
+        ),
         Motion::ParagraphNext => {
             for k in ui + 1..us.len() {
                 if core.text_of(us[k].id).is_some_and(|t| t.is_empty()) {
@@ -2055,7 +2488,10 @@ fn step_motion(core: &Core, p: Pos, m: &Motion, clamp_normal: bool) -> Pos {
             let len = core.len_of(last);
             let end = Pos::new(last, len);
             match core.text_of(last) {
-                Some(t) if clamp_normal && len > 0 => Pos::new(last, prev_grapheme(&t.text, len).max(line_start_pos(core, end).offset)),
+                Some(t) if clamp_normal && len > 0 => Pos::new(
+                    last,
+                    prev_grapheme(&t.text, len).max(line_start_pos(core, end).offset),
+                ),
                 _ => end,
             }
         }
@@ -2096,18 +2532,30 @@ fn step_motion(core: &Core, p: Pos, m: &Motion, clamp_normal: bool) -> Pos {
 fn motion_target(core: &Core, start: Pos, m: &Motion, count: usize, clamp: bool) -> Pos {
     match m {
         Motion::LineEnd => {
-            let p = (1..count.max(1)).fold(start, |p, _| step_motion(core, p, &Motion::Down, false));
+            let p =
+                (1..count.max(1)).fold(start, |p, _| step_motion(core, p, &Motion::Down, false));
             step_motion(core, p, m, clamp)
         }
-        Motion::DocStart | Motion::DocEnd | Motion::GotoLine(_) => step_motion(core, start, m, clamp),
-        Motion::FindChar(kind, c, repeat) => find_char(core, start, *kind, *c, count, *repeat).unwrap_or(start),
+        Motion::DocStart | Motion::DocEnd | Motion::GotoLine(_) => {
+            step_motion(core, start, m, clamp)
+        }
+        Motion::FindChar(kind, c, repeat) => {
+            find_char(core, start, *kind, *c, count, *repeat).unwrap_or(start)
+        }
         _ => (0..count).fold(start, |p, _| step_motion(core, p, m, clamp)),
     }
 }
 
 /// `f` `F` `t` `T` in the caret's line: the `count`th match. A `t` / `T` repeated by `;` / `,`
 /// skips the match it stands next to, so it goes on to the next (Vim without `;` in 'cpo').
-fn find_char(core: &Core, p: Pos, kind: FindKind, target: char, count: usize, repeat: bool) -> Option<Pos> {
+fn find_char(
+    core: &Core,
+    p: Pos,
+    kind: FindKind,
+    target: char,
+    count: usize,
+    repeat: bool,
+) -> Option<Pos> {
     let t = core.text_of(p.block)?;
     let (ls, le) = line_bounds(&t.text, p.offset);
     let line = &t.text[..le];
@@ -2116,16 +2564,30 @@ fn find_char(core: &Core, p: Pos, kind: FindKind, target: char, count: usize, re
     match kind {
         FindKind::Forward | FindKind::TillForward => {
             let till = kind == FindKind::TillForward;
-            let mut gs = line[p.offset..].grapheme_indices(true).skip(1).map(|(i, g)| (p.offset + i, g)).peekable();
+            let mut gs = line[p.offset..]
+                .grapheme_indices(true)
+                .skip(1)
+                .map(|(i, g)| (p.offset + i, g))
+                .peekable();
             if till && repeat {
                 gs.next_if(|(_, g)| hit(g));
             }
             let (at, _) = gs.filter(|(_, g)| hit(g)).nth(n - 1)?;
-            Some(Pos::new(p.block, if till { prev_grapheme(&t.text, at).max(p.offset) } else { at }))
+            Some(Pos::new(
+                p.block,
+                if till {
+                    prev_grapheme(&t.text, at).max(p.offset)
+                } else {
+                    at
+                },
+            ))
         }
         FindKind::Backward | FindKind::TillBackward => {
             let till = kind == FindKind::TillBackward;
-            let mut gs: Vec<(usize, &str)> = t.text[ls..p.offset].grapheme_indices(true).map(|(i, g)| (ls + i, g)).collect();
+            let mut gs: Vec<(usize, &str)> = t.text[ls..p.offset]
+                .grapheme_indices(true)
+                .map(|(i, g)| (ls + i, g))
+                .collect();
             if till && repeat && gs.last().is_some_and(|(_, g)| hit(g)) {
                 gs.pop();
             }
@@ -2144,7 +2606,12 @@ fn first_non_blank(core: &Core, p: Pos) -> Pos {
 /// so an operator's range, never crosses a cell's or a table's edge. Past it, the last line before.
 fn clamp_scope(core: &Core, from: Pos, p: Pos) -> Pos {
     let us = core.units();
-    let (Some(fi), Some(pi)) = (us.iter().position(|u| u.id == from.block), us.iter().position(|u| u.id == p.block)) else { return p };
+    let (Some(fi), Some(pi)) = (
+        us.iter().position(|u| u.id == from.block),
+        us.iter().position(|u| u.id == p.block),
+    ) else {
+        return p;
+    };
     // The table cell (or the text outside tables) `from` is in, as a mouse selection keeps to one.
     let home = |k: usize| (us[k].scope, core.cell_of(us[k].id));
     let scope = home(fi);
@@ -2152,10 +2619,17 @@ fn clamp_scope(core: &Core, from: Pos, p: Pos) -> Pos {
         return p;
     }
     if pi > fi {
-        let k = (fi..pi).take_while(|&k| home(k) == scope).last().unwrap_or(fi);
+        let k = (fi..pi)
+            .take_while(|&k| home(k) == scope)
+            .last()
+            .unwrap_or(fi);
         Pos::new(us[k].id, core.len_of(us[k].id))
     } else {
-        let k = (pi + 1..=fi).rev().take_while(|&k| home(k) == scope).last().unwrap_or(fi);
+        let k = (pi + 1..=fi)
+            .rev()
+            .take_while(|&k| home(k) == scope)
+            .last()
+            .unwrap_or(fi);
         Pos::new(us[k].id, 0)
     }
 }
@@ -2163,7 +2637,11 @@ fn clamp_scope(core: &Core, from: Pos, p: Pos) -> Pos {
 fn order_pair_in(units: &[crate::editor::core::Unit], a: Pos, b: Pos) -> (Pos, Pos) {
     let ai = units.iter().position(|u| u.id == a.block).unwrap_or(0);
     let bi = units.iter().position(|u| u.id == b.block).unwrap_or(0);
-    if (ai, a.offset) <= (bi, b.offset) { (a, b) } else { (b, a) }
+    if (ai, a.offset) <= (bi, b.offset) {
+        (a, b)
+    } else {
+        (b, a)
+    }
 }
 
 fn order_pair(core: &Core, a: Pos, b: Pos) -> (Pos, Pos) {
@@ -2174,18 +2652,36 @@ fn order_pair(core: &Core, a: Pos, b: Pos) -> (Pos, Pos) {
 /// at the start of a later line ends at the end of the line before instead, and is linewise when
 /// it starts at or before its line's first non-blank (`:help o_v`'s "exclusive-linewise": `d}`,
 /// `dw` on an empty line, `d]h`).
-fn operator_range(core: &Core, start: Pos, end: Pos, inclusive: bool, linewise: bool) -> ((Pos, Pos), bool) {
+fn operator_range(
+    core: &Core,
+    start: Pos,
+    end: Pos,
+    inclusive: bool,
+    linewise: bool,
+) -> ((Pos, Pos), bool) {
     let (a, mut b) = order_pair(core, start, end);
-    if !linewise && !inclusive && b != a && line_start_pos(core, b) == b && line_start_pos(core, a) != b {
+    if !linewise
+        && !inclusive
+        && b != a
+        && line_start_pos(core, b) == b
+        && line_start_pos(core, a) != b
+    {
         let us = core.units();
         let prev = if b.offset > 0 {
             Some(Pos::new(b.block, b.offset - 1))
         } else {
-            us.iter().position(|u| u.id == b.block).filter(|&i| i > 1).map(|i| Pos::new(us[i - 1].id, core.len_of(us[i - 1].id)))
+            us.iter()
+                .position(|u| u.id == b.block)
+                .filter(|&i| i > 1)
+                .map(|i| Pos::new(us[i - 1].id, core.len_of(us[i - 1].id)))
         };
         if let Some(prev) = prev.filter(|p| order_pair(core, a, *p).0 == a) {
             let lw = a.offset <= first_non_blank(core, a).offset;
-            return if lw { ((line_start_pos(core, a), line_end_pos(core, prev)), true) } else { ((a, prev), false) };
+            return if lw {
+                ((line_start_pos(core, a), line_end_pos(core, prev)), true)
+            } else {
+                ((a, prev), false)
+            };
         }
     }
     if linewise {
@@ -2210,11 +2706,20 @@ fn visual_region(core: &Core, a: Pos, b: Pos, linewise: bool) -> Region {
         }
         (p, lines) = (line_start_pos(core, q), lines + 1);
     }
-    let graphemes = |p: Pos, r: Range<usize>| core.text_of(p.block).map_or(0, |t| t.text[r].graphemes(true).count());
+    let graphemes = |p: Pos, r: Range<usize>| {
+        core.text_of(p.block)
+            .map_or(0, |t| t.text[r].graphemes(true).count())
+    };
     match (linewise, lines) {
         (true, n) => Region::Lines(n),
-        (false, 1) => Region::Chars(graphemes(a, a.offset..inclusive_visual_end(core, b, b).offset)),
-        (false, n) => Region::Span { lines: n, end_col: graphemes(b, bs.offset..b.offset) },
+        (false, 1) => Region::Chars(graphemes(
+            a,
+            a.offset..inclusive_visual_end(core, b, b).offset,
+        )),
+        (false, n) => Region::Span {
+            lines: n,
+            end_col: graphemes(b, bs.offset..b.offset),
+        },
     }
 }
 
@@ -2224,11 +2729,22 @@ fn visual_region(core: &Core, a: Pos, b: Pos, linewise: bool) -> Region {
 /// cell). False when there is nothing to join.
 fn join_once(core: &mut Core) -> bool {
     let h = core.sel.head;
-    let Some(t) = core.text_of(h.block).map(|t| t.text.clone()) else { return false };
+    let Some(t) = core.text_of(h.block).map(|t| t.text.clone()) else {
+        return false;
+    };
     let (_, le) = line_bounds(&t, h.offset);
-    let space = |next: &str| le > 0 && !t[..le].ends_with(char::is_whitespace) && !next.is_empty() && !next.starts_with('\n') && !next.starts_with(')');
+    let space = |next: &str| {
+        le > 0
+            && !t[..le].ends_with(char::is_whitespace)
+            && !next.is_empty()
+            && !next.starts_with('\n')
+            && !next.starts_with(')')
+    };
     if le < t.len() {
-        let ws = t[le + 1..].bytes().take_while(|b| *b == b' ' || *b == b'\t').count();
+        let ws = t[le + 1..]
+            .bytes()
+            .take_while(|b| *b == b' ' || *b == b'\t')
+            .count();
         let sp = space(&t[le + 1 + ws..]);
         core.checkpoint(EditKind::Other);
         core.replace_in_block(h.block, le..le + 1 + ws, if sp { " " } else { "" });
@@ -2236,13 +2752,28 @@ fn join_once(core: &mut Core) -> bool {
         return true;
     }
     let us = core.units();
-    let Some(i) = us.iter().position(|u| u.id == h.block) else { return false };
-    let Some(next) = us.get(i + 1).copied() else { return false };
-    let first_in_cell = core.path(next.id).is_some_and(|q| matches!(q.last(), Some(Seg::Cell(_, _, 0))));
-    if !next.text || next.scope != us[i].scope || first_in_cell || core.is_code(h.block) || core.is_code(next.id) || h.block == TITLE {
+    let Some(i) = us.iter().position(|u| u.id == h.block) else {
+        return false;
+    };
+    let Some(next) = us.get(i + 1).copied() else {
+        return false;
+    };
+    let first_in_cell = core
+        .path(next.id)
+        .is_some_and(|q| matches!(q.last(), Some(Seg::Cell(_, _, 0))));
+    if !next.text
+        || next.scope != us[i].scope
+        || first_in_cell
+        || core.is_code(h.block)
+        || core.is_code(next.id)
+        || h.block == TITLE
+    {
         return false;
     }
-    let nt = core.text_of(next.id).map(|t| t.text.clone()).unwrap_or_default();
+    let nt = core
+        .text_of(next.id)
+        .map(|t| t.text.clone())
+        .unwrap_or_default();
     let ws = nt.bytes().take_while(|b| *b == b' ' || *b == b'\t').count();
     let sp = space(&nt[ws..]);
     if ws > 0 {
@@ -2265,7 +2796,9 @@ fn replay_typed(core: &mut Core, typed: &[Typed]) {
             Typed::Text(s) => {
                 core.insert_text(s);
                 if s == " " {
-                    let _ = core.markdown_block_shortcut() || core.markdown_divider() || core.autolink();
+                    let _ = core.markdown_block_shortcut()
+                        || core.markdown_divider()
+                        || core.autolink();
                 } else if s == "-" {
                     core.markdown_divider();
                 }
@@ -2291,7 +2824,11 @@ fn delete_single_block_safely(core: &mut Core, id: crate::model::BlockId) {
     }
     // If deleting the last remaining body block, clear it instead of creating a new id unnecessarily,
     // or let `delete_block` normalize cleanly.
-    if core.doc.blocks.len() == 1 && core.doc.blocks[0].id == id && core.doc.blocks[0].children.is_empty() && matches!(core.doc.blocks[0].kind, BlockKind::Text) {
+    if core.doc.blocks.len() == 1
+        && core.doc.blocks[0].id == id
+        && core.doc.blocks[0].children.is_empty()
+        && matches!(core.doc.blocks[0].kind, BlockKind::Text)
+    {
         let len = core.len_of(id);
         if len > 0 {
             core.checkpoint(EditKind::Other);
@@ -2303,7 +2840,11 @@ fn delete_single_block_safely(core: &mut Core, id: crate::model::BlockId) {
     core.delete_block(id);
 }
 
-fn expand_linewise_delete_in_block(text: &str, r: Range<usize>, delete_newline: bool) -> Range<usize> {
+fn expand_linewise_delete_in_block(
+    text: &str,
+    r: Range<usize>,
+    delete_newline: bool,
+) -> Range<usize> {
     if !delete_newline {
         return r;
     }
@@ -2318,17 +2859,28 @@ fn expand_linewise_delete_in_block(text: &str, r: Range<usize>, delete_newline: 
 
 fn indent_code_lines(core: &mut Core, a: Pos, b: Pos, indent: bool) {
     let (a, b) = order_pair(core, a, b);
-    let Some(t) = core.text_of(a.block).map(|r| r.text.clone()) else { return };
+    let Some(t) = core.text_of(a.block).map(|r| r.text.clone()) else {
+        return;
+    };
     let (ls, _) = line_bounds(&t, a.offset.min(t.len()));
     // A range running past the code block (`>j` on its last line) indents to the block's end.
-    let le = if b.block == a.block { line_bounds(&t, b.offset.min(t.len())).1 } else { t.len() }.max(ls);
+    let le = if b.block == a.block {
+        line_bounds(&t, b.offset.min(t.len())).1
+    } else {
+        t.len()
+    }
+    .max(ls);
     let slice = &t[ls..le];
     // Four spaces a level; empty lines stay empty (as Vim's `>`), `<` takes a tab too.
     let out: String = slice
         .split('\n')
         .map(|line| {
             if indent {
-                if line.is_empty() { String::new() } else { format!("    {line}") }
+                if line.is_empty() {
+                    String::new()
+                } else {
+                    format!("    {line}")
+                }
             } else if let Some(rest) = line.strip_prefix('\t') {
                 rest.to_string()
             } else {
@@ -2356,32 +2908,50 @@ fn resolve_text_object(core: &Core, ch: char, inner: bool) -> Option<(Pos, Pos)>
             let big = ch == 'W';
             let gs: Vec<(usize, &str)> = line.grapheme_indices(true).collect();
             let idx = gs.iter().rposition(|(i, _)| *i <= rel).unwrap_or(0);
-            let cls = gs.get(idx).map(|(_, g)| classify(g.chars().next().unwrap_or(' '), big))?;
+            let cls = gs
+                .get(idx)
+                .map(|(_, g)| classify(g.chars().next().unwrap_or(' '), big))?;
             let mut l = idx;
             while l > 0 && classify(gs[l - 1].1.chars().next().unwrap_or(' '), big) == cls {
                 l -= 1;
             }
             let mut r = idx;
-            while r + 1 < gs.len() && classify(gs[r + 1].1.chars().next().unwrap_or(' '), big) == cls {
+            while r + 1 < gs.len()
+                && classify(gs[r + 1].1.chars().next().unwrap_or(' '), big) == cls
+            {
                 r += 1;
             }
             // `aw` on blanks: the blanks and the word after them.
             if !inner && cls == CharClass::Space && r + 1 < gs.len() {
                 let wc = classify(gs[r + 1].1.chars().next().unwrap_or(' '), big);
                 r += 1;
-                while r + 1 < gs.len() && classify(gs[r + 1].1.chars().next().unwrap_or(' '), big) == wc {
+                while r + 1 < gs.len()
+                    && classify(gs[r + 1].1.chars().next().unwrap_or(' '), big) == wc
+                {
                     r += 1;
                 }
-                return Some((Pos::new(h.block, ls + gs[l].0), Pos::new(h.block, ls + gs[r].0 + gs[r].1.len())));
+                return Some((
+                    Pos::new(h.block, ls + gs[l].0),
+                    Pos::new(h.block, ls + gs[r].0 + gs[r].1.len()),
+                ));
             }
             let mut start = gs[l].0;
             let mut end = gs[r].0 + gs[r].1.len();
             if !inner && cls != CharClass::Space {
-                let after = gs[r + 1..].iter().take_while(|(_, g)| g.chars().all(char::is_whitespace)).map(|(_, g)| g.len()).sum::<usize>();
+                let after = gs[r + 1..]
+                    .iter()
+                    .take_while(|(_, g)| g.chars().all(char::is_whitespace))
+                    .map(|(_, g)| g.len())
+                    .sum::<usize>();
                 if after > 0 {
                     end += after;
                 } else {
-                    let before = gs[..l].iter().rev().take_while(|(_, g)| g.chars().all(char::is_whitespace)).map(|(_, g)| g.len()).sum::<usize>();
+                    let before = gs[..l]
+                        .iter()
+                        .rev()
+                        .take_while(|(_, g)| g.chars().all(char::is_whitespace))
+                        .map(|(_, g)| g.len())
+                        .sum::<usize>();
                     start -= before;
                 }
             }
@@ -2389,10 +2959,22 @@ fn resolve_text_object(core: &Core, ch: char, inner: bool) -> Option<(Pos, Pos)>
         }
         '"' | '\'' | '`' => find_quote_pair(line, rel, ch, inner)?,
         // Brackets pair across the block's lines (a code block's `{ … }`).
-        '(' | ')' | 'b' => return find_bracket_pair(&t.text, h.offset, '(', ')', inner).map(|(s, e)| (Pos::new(h.block, s), Pos::new(h.block, e))),
-        '[' | ']' => return find_bracket_pair(&t.text, h.offset, '[', ']', inner).map(|(s, e)| (Pos::new(h.block, s), Pos::new(h.block, e))),
-        '{' | '}' | 'B' => return find_bracket_pair(&t.text, h.offset, '{', '}', inner).map(|(s, e)| (Pos::new(h.block, s), Pos::new(h.block, e))),
-        '<' | '>' => return find_bracket_pair(&t.text, h.offset, '<', '>', inner).map(|(s, e)| (Pos::new(h.block, s), Pos::new(h.block, e))),
+        '(' | ')' | 'b' => {
+            return find_bracket_pair(&t.text, h.offset, '(', ')', inner)
+                .map(|(s, e)| (Pos::new(h.block, s), Pos::new(h.block, e)));
+        }
+        '[' | ']' => {
+            return find_bracket_pair(&t.text, h.offset, '[', ']', inner)
+                .map(|(s, e)| (Pos::new(h.block, s), Pos::new(h.block, e)));
+        }
+        '{' | '}' | 'B' => {
+            return find_bracket_pair(&t.text, h.offset, '{', '}', inner)
+                .map(|(s, e)| (Pos::new(h.block, s), Pos::new(h.block, e)));
+        }
+        '<' | '>' => {
+            return find_bracket_pair(&t.text, h.offset, '<', '>', inner)
+                .map(|(s, e)| (Pos::new(h.block, s), Pos::new(h.block, e)));
+        }
         _ => return None,
     };
     Some((Pos::new(h.block, ls + s), Pos::new(h.block, ls + e)))
@@ -2402,11 +2984,24 @@ fn resolve_text_object(core: &Core, ch: char, inner: bool) -> Option<(Pos, Pos)>
 /// from the line's start; elsewhere the quotes around the caret, or before any, the first pair
 /// after it. A quote after a backslash is not one. `a"` takes the blanks after it (or before).
 fn find_quote_pair(line: &str, rel: usize, q: char, inner: bool) -> Option<(usize, usize)> {
-    let qs: Vec<usize> = line.char_indices().filter(|&(i, c)| c == q && line[..i].chars().rev().take_while(|c| *c == '\\').count() % 2 == 0).map(|(i, _)| i).collect();
+    let qs: Vec<usize> = line
+        .char_indices()
+        .filter(|&(i, c)| {
+            c == q && line[..i].chars().rev().take_while(|c| *c == '\\').count() % 2 == 0
+        })
+        .map(|(i, _)| i)
+        .collect();
     let (a, b) = if let Some(k) = qs.iter().position(|&i| i == rel) {
-        if k % 2 == 0 { (rel, *qs.get(k + 1)?) } else { (qs[k - 1], rel) }
+        if k % 2 == 0 {
+            (rel, *qs.get(k + 1)?)
+        } else {
+            (qs[k - 1], rel)
+        }
     } else {
-        match (qs.iter().rposition(|&i| i < rel), qs.iter().position(|&i| i > rel)) {
+        match (
+            qs.iter().rposition(|&i| i < rel),
+            qs.iter().position(|&i| i > rel),
+        ) {
             (Some(p), Some(n)) => (qs[p], qs[n]),
             (None, Some(n)) => (qs[n], *qs.get(n + 1)?),
             _ => return None,
@@ -2417,14 +3012,33 @@ fn find_quote_pair(line: &str, rel: usize, q: char, inner: bool) -> Option<(usiz
         return Some((a + qlen, b));
     }
     let blank = |c: &char| *c == ' ' || *c == '\t';
-    let after: usize = line[b + qlen..].chars().take_while(blank).map(char::len_utf8).sum();
-    let before: usize = if after == 0 { line[..a].chars().rev().take_while(blank).map(char::len_utf8).sum() } else { 0 };
+    let after: usize = line[b + qlen..]
+        .chars()
+        .take_while(blank)
+        .map(char::len_utf8)
+        .sum();
+    let before: usize = if after == 0 {
+        line[..a]
+            .chars()
+            .rev()
+            .take_while(blank)
+            .map(char::len_utf8)
+            .sum()
+    } else {
+        0
+    };
     Some((a - before, b + qlen + after))
 }
 
 /// The innermost `open`…`close` around `rel` in `text`. Inner over whole lines (`{` ending its
 /// line, `}` alone on its own) leaves the brackets' lines as they are, as Vim's `i{`.
-fn find_bracket_pair(text: &str, rel: usize, open: char, close: char, inner: bool) -> Option<(usize, usize)> {
+fn find_bracket_pair(
+    text: &str,
+    rel: usize,
+    open: char,
+    close: char,
+    inner: bool,
+) -> Option<(usize, usize)> {
     let mut stack = Vec::new();
     let mut best: Option<(usize, usize)> = None;
     for (i, c) in text.char_indices() {
@@ -2512,10 +3126,16 @@ mod tests {
         vim.note_inserted_text("UNO");
         vim.handle_key(&mut core, VimKey::named("escape"));
         assert_eq!(vim.mode, VimMode::Normal);
-        assert_eq!(core.text_of(core.doc.blocks[0].id).unwrap().text, "UNO two three");
+        assert_eq!(
+            core.text_of(core.doc.blocks[0].id).unwrap().text,
+            "UNO two three"
+        );
 
         type_seq(&mut vim, &mut core, "w.");
-        assert_eq!(core.text_of(core.doc.blocks[0].id).unwrap().text, "UNO UNO three");
+        assert_eq!(
+            core.text_of(core.doc.blocks[0].id).unwrap().text,
+            "UNO UNO three"
+        );
     }
 
     #[test]
@@ -2541,7 +3161,15 @@ mod tests {
     fn code_block_logical_line_dd_and_o() {
         let mut core = Core::new(Document {
             title: RichText::plain("T"),
-            blocks: vec![Block::new(BlockKind::Code { lang: "rust".into(), caption: None, wrap: false, show_code: false }, RichText::plain("  let a = 1;\n  let b = 2;"))],
+            blocks: vec![Block::new(
+                BlockKind::Code {
+                    lang: "rust".into(),
+                    caption: None,
+                    wrap: false,
+                    show_code: false,
+                },
+                RichText::plain("  let a = 1;\n  let b = 2;"),
+            )],
             ..Default::default()
         });
         let id = core.doc.blocks[0].id;
@@ -2593,13 +3221,22 @@ mod tests {
         assert_eq!(vim.mode, VimMode::VisualLine);
         assert_eq!(core.sel.head, Pos::new(b0, 3));
         let us = core.units();
-        assert_eq!(vim.visual_range_in(&core, b0, &us), Some(0.."alpha beta".len()));
+        assert_eq!(
+            vim.visual_range_in(&core, b0, &us),
+            Some(0.."alpha beta".len())
+        );
         assert_eq!(vim.visual_range_in(&core, b1, &us), None);
 
         // Extend down onto b1 at col 2; both full blocks are covered without clobbering `head`.
         core.sel.head = Pos::new(b1, 2);
-        assert_eq!(vim.visual_range_in(&core, b0, &us), Some(0.."alpha beta".len()));
-        assert_eq!(vim.visual_range_in(&core, b1, &us), Some(0.."gamma delta".len()));
+        assert_eq!(
+            vim.visual_range_in(&core, b0, &us),
+            Some(0.."alpha beta".len())
+        );
+        assert_eq!(
+            vim.visual_range_in(&core, b1, &us),
+            Some(0.."gamma delta".len())
+        );
         assert_eq!(vim.visual_range_in(&core, b2, &us), None);
 
         // `o` swaps endpoints, `v` converts cleanly back to charwise preserving true offsets.
@@ -2607,7 +3244,10 @@ mod tests {
         assert_eq!(vim.mode, VimMode::VisualChar);
         assert_eq!(core.sel.anchor, Pos::new(b1, 2));
         assert_eq!(core.sel.head, Pos::new(b0, 3));
-        assert_eq!(vim.visual_range_in(&core, b0, &us), Some(3.."alpha beta".len()));
+        assert_eq!(
+            vim.visual_range_in(&core, b0, &us),
+            Some(3.."alpha beta".len())
+        );
         assert_eq!(vim.visual_range_in(&core, b1, &us), Some(0..3));
     }
 
@@ -2617,7 +3257,11 @@ mod tests {
         let id = core.doc.blocks[0].id;
         let rt = core.text_of(id).unwrap().clone();
         let mut vim = VimState::default();
-        vim.flash = FlashState { active: true, query: "ap".into(), ..Default::default() };
+        vim.flash = FlashState {
+            active: true,
+            query: "ap".into(),
+            ..Default::default()
+        };
         vim.update_flash(&[(id, &rt, 0..rt.len())], Pos::new(id, 0));
 
         assert_eq!(vim.flash.targets.len(), 3);
@@ -2643,21 +3287,42 @@ mod tests {
         assert_eq!(core.text_of(core.doc.blocks[0].id).unwrap().text, "bcdef");
 
         // Ctrl+o / Ctrl+i.
-        assert_eq!(vim.handle_key(&mut core, VimKey::ctrl_char('o')).view_cmd, Some(VimViewCmd::JumpHistory { forward: false }));
-        assert_eq!(vim.handle_key(&mut core, VimKey::ctrl_char('i')).view_cmd, Some(VimViewCmd::JumpHistory { forward: true }));
+        assert_eq!(
+            vim.handle_key(&mut core, VimKey::ctrl_char('o')).view_cmd,
+            Some(VimViewCmd::JumpHistory { forward: false })
+        );
+        assert_eq!(
+            vim.handle_key(&mut core, VimKey::ctrl_char('i')).view_cmd,
+            Some(VimViewCmd::JumpHistory { forward: true })
+        );
 
         // Space b / Space Space / Space o / Space e / Space ?.
         vim.handle_key(&mut core, VimKey::char(' '));
         assert_eq!(vim.mode_badge_text(), "NORMAL · ␣");
-        assert_eq!(vim.handle_key(&mut core, VimKey::char('b')).view_cmd, Some(VimViewCmd::OpenBufferSwitcher));
+        assert_eq!(
+            vim.handle_key(&mut core, VimKey::char('b')).view_cmd,
+            Some(VimViewCmd::OpenBufferSwitcher)
+        );
         vim.handle_key(&mut core, VimKey::char(' '));
-        assert_eq!(vim.handle_key(&mut core, VimKey::char(' ')).view_cmd, Some(VimViewCmd::OpenBufferSwitcher));
+        assert_eq!(
+            vim.handle_key(&mut core, VimKey::char(' ')).view_cmd,
+            Some(VimViewCmd::OpenBufferSwitcher)
+        );
         vim.handle_key(&mut core, VimKey::char(' '));
-        assert_eq!(vim.handle_key(&mut core, VimKey::char('o')).view_cmd, Some(VimViewCmd::ToggleCatalogue));
+        assert_eq!(
+            vim.handle_key(&mut core, VimKey::char('o')).view_cmd,
+            Some(VimViewCmd::ToggleCatalogue)
+        );
         vim.handle_key(&mut core, VimKey::char(' '));
-        assert_eq!(vim.handle_key(&mut core, VimKey::char('e')).view_cmd, Some(VimViewCmd::ToggleSidebar));
+        assert_eq!(
+            vim.handle_key(&mut core, VimKey::char('e')).view_cmd,
+            Some(VimViewCmd::ToggleSidebar)
+        );
         vim.handle_key(&mut core, VimKey::char(' '));
-        assert_eq!(vim.handle_key(&mut core, VimKey::char('?')).view_cmd, Some(VimViewCmd::ToggleShortcuts));
+        assert_eq!(
+            vim.handle_key(&mut core, VimKey::char('?')).view_cmd,
+            Some(VimViewCmd::ToggleShortcuts)
+        );
 
         // `.` must still repeat `x`, unaffected by navigation commands.
         let out = vim.handle_key(&mut core, VimKey::char('.'));
@@ -2670,9 +3335,21 @@ mod tests {
         let mut core = Core::new(Document {
             title: RichText::plain("Doc"),
             blocks: vec![
-                Block::new(BlockKind::Heading { level: 1, seq_auto: false }, RichText::plain("H1")),
+                Block::new(
+                    BlockKind::Heading {
+                        level: 1,
+                        seq_auto: false,
+                    },
+                    RichText::plain("H1"),
+                ),
                 Block::text("body one"),
-                Block::new(BlockKind::Heading { level: 2, seq_auto: false }, RichText::plain("H2")),
+                Block::new(
+                    BlockKind::Heading {
+                        level: 2,
+                        seq_auto: false,
+                    },
+                    RichText::plain("H2"),
+                ),
                 Block::text("body two"),
             ],
             ..Default::default()
@@ -2728,7 +3405,13 @@ mod tests {
         let mut core = Core::new(Document {
             title: RichText::plain("T"),
             blocks: vec![
-                Block::new(BlockKind::Heading { level: 1, seq_auto: false }, RichText::plain("Head")),
+                Block::new(
+                    BlockKind::Heading {
+                        level: 1,
+                        seq_auto: false,
+                    },
+                    RichText::plain("Head"),
+                ),
                 Block::text("para"),
                 Block::text("keep"),
             ],
@@ -2769,20 +3452,63 @@ mod tests {
     /// one in the text outside stops before the table.
     #[test]
     fn operators_and_visual_stay_in_their_table_cell() {
-        let flat = |c: &Core| crate::docxml::serialize(&c.doc).lines().map(str::trim).filter(|l| l.starts_with("<p") || l.starts_with("<tr")).collect::<Vec<_>>().join(" ");
+        let flat = |c: &Core| {
+            crate::docxml::serialize(&c.doc)
+                .lines()
+                .map(str::trim)
+                .filter(|l| l.starts_with("<p") || l.starts_with("<tr"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
         for (keys, from, want) in [
-            ("vGd", "cell one", "<p>before</p> <tr><td><p>ce</p></td><td><p>c2</p></td></tr> <p>after</p>"),
-            ("vggd", "cell one", "<p>before</p> <tr><td><p>l one</p></td><td><p>c2</p></td></tr> <p>after</p>"),
-            ("dG", "cell one", "<p>before</p> <tr><td><p></p></td><td><p>c2</p></td></tr> <p>after</p>"),
-            ("dgg", "cell one", "<p>before</p> <tr><td><p></p></td><td><p>c2</p></td></tr> <p>after</p>"),
-            ("d}", "cell one", "<p>before</p> <tr><td><p>ce</p></td><td><p>c2</p></td></tr> <p>after</p>"),
-            ("vwwwd", "before", "<p>be</p> <tr><td><p>cell one</p></td><td><p>c2</p></td></tr> <p>after</p>"),
-            ("vbbbd", "after", "<p>before</p> <tr><td><p>cell one</p></td><td><p>c2</p></td></tr> <p>er</p>"),
-            ("2dd", "cell one", "<p>before</p> <tr><td><p></p></td><td><p>c2</p></td></tr> <p>after</p>"),
+            (
+                "vGd",
+                "cell one",
+                "<p>before</p> <tr><td><p>ce</p></td><td><p>c2</p></td></tr> <p>after</p>",
+            ),
+            (
+                "vggd",
+                "cell one",
+                "<p>before</p> <tr><td><p>l one</p></td><td><p>c2</p></td></tr> <p>after</p>",
+            ),
+            (
+                "dG",
+                "cell one",
+                "<p>before</p> <tr><td><p></p></td><td><p>c2</p></td></tr> <p>after</p>",
+            ),
+            (
+                "dgg",
+                "cell one",
+                "<p>before</p> <tr><td><p></p></td><td><p>c2</p></td></tr> <p>after</p>",
+            ),
+            (
+                "d}",
+                "cell one",
+                "<p>before</p> <tr><td><p>ce</p></td><td><p>c2</p></td></tr> <p>after</p>",
+            ),
+            (
+                "vwwwd",
+                "before",
+                "<p>be</p> <tr><td><p>cell one</p></td><td><p>c2</p></td></tr> <p>after</p>",
+            ),
+            (
+                "vbbbd",
+                "after",
+                "<p>before</p> <tr><td><p>cell one</p></td><td><p>c2</p></td></tr> <p>er</p>",
+            ),
+            (
+                "2dd",
+                "cell one",
+                "<p>before</p> <tr><td><p></p></td><td><p>c2</p></td></tr> <p>after</p>",
+            ),
         ] {
             let mut core = Core::new(crate::docxml::parse("<title>T</title><p>before</p><table><tr><td><p>cell one</p></td><td><p>c2</p></td></tr></table><p>after</p>").unwrap());
             let mut at = None;
-            core.doc.for_each_block(|b| if b.text.text == from { at = Some(b.id) });
+            core.doc.for_each_block(|b| {
+                if b.text.text == from {
+                    at = Some(b.id)
+                }
+            });
             core.sel = Selection::caret(Pos::new(at.unwrap(), 2));
             let mut vim = VimState::default();
             vim.enter_normal(&mut core);
@@ -2795,7 +3521,9 @@ mod tests {
     /// next keys were no longer Vim's (`j` moved the block selection, Backspace deleted the picture).
     #[test]
     fn deleting_lines_after_a_picture_stays_in_normal_mode() {
-        let mut core = Core::new(crate::docxml::parse("<title>T</title><img src=\"a.png\"/><p>a</p><p>b</p>").unwrap());
+        let mut core = Core::new(
+            crate::docxml::parse("<title>T</title><img src=\"a.png\"/><p>a</p><p>b</p>").unwrap(),
+        );
         let (img, a) = (core.doc.blocks[0].id, core.doc.blocks[1].id);
         core.sel = Selection::caret(Pos::new(a, 0));
         let mut vim = VimState::default();
@@ -2803,7 +3531,10 @@ mod tests {
         type_seq(&mut vim, &mut core, "2dd");
         assert_eq!(core.doc.blocks.len(), 1);
         assert!(core.block_sel.is_none(), "{:?}", core.block_sel);
-        assert_eq!((vim.mode, core.sel), (VimMode::Normal, Selection::caret(Pos::new(img, 0))));
+        assert_eq!(
+            (vim.mode, core.sel),
+            (VimMode::Normal, Selection::caret(Pos::new(img, 0)))
+        );
         type_seq(&mut vim, &mut core, "u");
         assert_eq!(core.doc.blocks.len(), 3);
     }
