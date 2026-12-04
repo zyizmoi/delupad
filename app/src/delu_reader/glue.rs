@@ -27,14 +27,13 @@ const TICK: Duration = Duration::from_secs(2);
 const MOCK_LATENCY: Duration = Duration::from_millis(900);
 
 /// True when the page is hidden (web: `document.visibilityState`).
+#[cfg(target_family = "wasm")]
 fn page_hidden() -> bool {
-    #[cfg(target_family = "wasm")]
-    {
-        return web_sys::window().and_then(|w| w.document()).and_then(|d| js_sys::Reflect::get(&d, &"hidden".into()).ok()).and_then(|v| v.as_bool()).unwrap_or(false);
-    }
-    #[cfg(not(target_family = "wasm"))]
-    false
+    web_sys::window().and_then(|w| w.document()).and_then(|d| js_sys::Reflect::get(&d, &"hidden".into()).ok()).and_then(|v| v.as_bool()).unwrap_or(false)
 }
+
+#[cfg(not(target_family = "wasm"))]
+fn page_hidden() -> bool { false }
 
 impl Workspace {
     /// The open note as the mirror knows it: its path and Markdown.

@@ -15,7 +15,9 @@
 //! from the Finder or dropped on the window opens as always.
 
 use crate::settings::tr;
-use crate::store::{Entry, ListProgress, Store};
+use crate::store::{Entry, ListProgress};
+#[cfg(not(target_family = "wasm"))]
+use crate::store::Store;
 use crate::theme::{self, Theme};
 use crate::design::color;
 use gpui::*;
@@ -24,6 +26,7 @@ use std::time::Duration;
 use web_time::Instant;
 
 /// How long the window waits for the listing before its first frame.
+#[cfg(not(target_family = "wasm"))]
 pub const WAIT: Duration = Duration::from_millis(150);
 /// Nothing moves for a listing done sooner than this.
 pub const SHOW_AFTER: Duration = Duration::from_millis(300);

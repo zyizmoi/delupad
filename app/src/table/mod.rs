@@ -54,6 +54,7 @@ pub struct BaseState {
     /// The file could not be read (or written): shown in place of the table.
     pub error: Option<SharedString>,
     /// The file as we last read or wrote it (`sqlite::stamp`).
+    #[cfg(not(target_family = "wasm"))]
     stamp: Option<u64>,
     save: Option<Task<()>>,
     /// A 版本历史 snapshot: shown, never written (an edit changes a copy and is gone).
@@ -68,7 +69,7 @@ impl BaseState {
         let s = cx.new(|cx| {
             // a version kept under .quiet/history is history: look, don't touch
             let read_only = path.components().any(|c| c.as_os_str() == ".quiet") && path.components().any(|c| c.as_os_str() == "history");
-            let mut s = BaseState { doc: Doc::default(), path: path.clone(), error: None, stamp: None, save: None, read_only };
+            let mut s = BaseState { doc: Doc::default(), path: path.clone(), error: None, #[cfg(not(target_family = "wasm"))] stamp: None, save: None, read_only };
             s.read();
             cx.on_release(|s: &mut BaseState, _| s.write()).detach();
             s
