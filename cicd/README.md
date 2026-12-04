@@ -8,6 +8,9 @@ Four [Dagu](https://dagu.sh) DAGs run on this machine: `ci.yaml` runs the checks
 | --- | --- |
 | `cicd/ci.yaml` | Local mirror of `.github/workflows/ci.yml`: gates first (fmt, clippy), then root tests, the wasm32 build, and the app's native build, tests and FAST web build. |
 | `cicd/release-web.yaml` | Release web build through `scripts/web-build.sh` into `dist/delu-web`, then a size report (raw and gzip -9 bytes per file). |
+| `cicd/release-prepare.yaml` | Version, every gate, budgets, notes draft and the release commit. Publishes nothing. |
+| `cicd/release-publish.yaml` | Checks the release commit, tags `vX.Y.Z`, pushes the tag; owner only. GitHub Actions (`release.yml`) does the rest. |
+| `cicd/nightly.yaml` | Gates, then the web build and macOS bundle with the nightly version. Publishes nothing. |
 | `cicd/release-native.yaml` | Android release APK (`VARIANT=release scripts/android-build.sh`) and macOS .app and .dmg (`app/scripts/release.sh`, ad-hoc signed, never launched), each checked by `scripts/size-gate.py`. On demand. |
 | `cicd/perf.yaml` | Not in the default CI. Release and devtools builds, then `app/tools/perf/perf_run.py`: idle CPU and footprint on scratch libraries of 2,000 and 15,000 notes, typing, scroll, open-a-note and search frames, delu-graph benches when the crate exists, the token report, and web typing recorded as manual. Writes `perf-results/<run>/report.json` and `diff.txt` and fails when a budget is over. On demand, and nightly at 03:00 when `dagu scheduler` runs. |
 | `cicd/budgets.json` | The numbers the gates read, each with its status (stated, measured, proposed). |
@@ -80,7 +83,7 @@ Not mirrored: the Linux and Windows jobs and the macOS and Windows test matrix (
 1. `wasm-opt-check` fails unless `wasm-opt` (binaryen) is on PATH. The release build runs `wasm-opt -Oz`, and `app/web/build.sh` skips that step silently when the tool is missing, so the check fails here instead. app/DELU.md describes the tools.
 2. `build` runs `scripts/web-build.sh "$PWD/dist/delu-web"` (the web profile, not FAST).
 3. `size-report` prints the raw and `gzip -9` size of every file in `dist/delu-web`, with totals. `dist/` is gitignored.
-4. `size-gate` runs `scripts/size-gate.py web dist/delu-web` and fails the run when the folder or the first load is over 30 MB, the wasm is over its measured size plus 3 %, or the compressed folder is over 16 MB.
+4. `size-gate` runs `scripts/size-gate.py web dist/delu-web` and fails the run when the folder or the first load is over 35 MB, the wasm is over 30 MB (guardrails, about 15 % over the measured size), or the compressed folder is over 16 MB.
 
 ## What perf.yaml runs
 

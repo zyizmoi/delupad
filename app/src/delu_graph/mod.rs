@@ -15,6 +15,7 @@ pub(crate) mod page;
 pub(crate) mod library;
 pub(crate) mod model;
 pub(crate) mod prefs;
+pub(crate) mod ui;
 pub(crate) mod usage;
 pub(crate) mod vault;
 

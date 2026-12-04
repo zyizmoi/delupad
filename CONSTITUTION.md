@@ -25,6 +25,8 @@ Each budget has a status.
 - **measured**: the repo records a real number. The number is the current baseline. Do not regress it.
 - **proposed**: no number exists yet. The figure here is a starting point. It becomes binding when the owner accepts it and a measurement exists. Until then, record the number in the PR.
 
+Size budgets (web folder, first load, wasm) are guardrails, set about 15 % above the measured size. They catch dramatic or accidental growth (a new heavy dependency, a feature leaking into wasm, a duplicate crate version), not small, justified additions. Do not shave bytes to stay under them; do investigate when one trips.
+
 Budgets are checked on the reference setup of each measurement script (an M-series Mac for desktop, the Orca browser for web, the emulator for Android). A run on other hardware is a data point, not a verdict.
 
 ---
@@ -40,8 +42,8 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 | Idle memory, 5k notes, one window | < 150 MB | stated | BRIEF §3.1 and §7. The fork measured 148.9 MB with 2,001 notes (physical footprint, `app/docs/performance/idle-497.md`): at the limit, no headroom |
 | Memory, 50k notes | < 300 MB | stated | BRIEF §7. Graph at 20k notes: petgraph +32 MB native, +22.6 MB wasm; relate +440 MB, rejected for this reason |
 | Vector table, 50k chunks | about 13 MB | stated | BRIEF §3 stack table, flat int8 table |
-| Web download (folder and first load) | < 30 MB | stated, measured | BRIEF §7. Measured: 28.5 MB folder, 26.3 MB first load (`app/DELU.md`). Gate: `size-gate-web` in `cicd/ci.yaml` and `size-gate` in `cicd/release-web.yaml` (`scripts/size-gate.py web`) fail the build over the budget |
-| Web wasm | at most 24.8 MB (24.1 MB measured, 3 % slack) | measured | `app/DELU.md`: 24,095,105 bytes after `wasm-opt -Oz`. Same gate |
+| Web download (folder and first load) | <= 35 MB (guardrail) | measured | BRIEF §7 said under 30 MB; the owner relaxed it on 4 Dec 2026 to a guardrail against dramatic growth. Measured 4 Dec 2026: 30.7 MB folder, 28.3 MB first load. Gate: `size-gate-web` in `cicd/ci.yaml` and `size-gate` in `cicd/release-web.yaml` (`scripts/size-gate.py web`) fail the build over the budget |
+| Web wasm | <= 30 MB (guardrail; 26.2 MB measured) | measured | 26,177,032 bytes after `wasm-opt -Oz` on 4 Dec 2026 (was 24.1 MB in `app/DELU.md`; the graph runtime, phone shell, versioning and logo added about 2 MB, with no single accidental cause). Same gate |
 | Compressed web download | 9 to 16 MB | stated | BRIEF §3.3. Measured 9.3 MB brotli for the folder. Same gate checks the 16 MB ceiling |
 | Desktop installer (.dmg) | < 30 MB | proposed | Same ceiling as web; Quiet ships 18 MB. Not measured on this tree yet (needs the dist build). Gate: `size-gate-macos` in `cicd/release-native.yaml` (`scripts/size-gate.py macos`), on the .dmg |
 | macOS .app folder | no number yet | proposed | The same gate prints it. Set a budget in `cicd/budgets.json` (`macos.app`) from the first measurement; it holds the `quiet` command line tool too |

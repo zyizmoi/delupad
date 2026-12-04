@@ -49,8 +49,9 @@ def compressed(path, tool):
 
 
 def first_load(root):
-    """What the page fetches at start: the script, the wasm, the icon, the library and the preloaded fonts."""
-    files = ["quiet_md.js", "quiet_md_bg.wasm", "icon.png", "libraries/delu.qmdb"]
+    """What index.html fetches at start: the script, the wasm, the library, the tab icon (its first
+    icon link), the web manifest and the preloaded fonts."""
+    files = ["quiet_md.js", "quiet_md_bg.wasm", "libraries/delu.qmdb", "icons/favicon.svg", "manifest.webmanifest"]
     index = open(os.path.join(root, "index.html"), encoding="utf-8").read()
     m = re.search(r"for \(const f of \[([^\]]*)\]\) preload\(`fonts/\$\{f\}\.ttf`\)", index)
     if not m:

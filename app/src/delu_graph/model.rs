@@ -16,7 +16,7 @@
 //! The UI reads the API below; it never reaches into the engine's data.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -27,11 +27,11 @@ use delu_graph::{
     AreaView, EdgeId, EdgeType, GraphEngine, Hop, Layout, LayoutConfig, LayoutInput, LayoutPlan, NoteKey,
     Path as GraphPath, Point, Power, RelationGate, Tension, plan_layout,
 };
-use gpui::{Context, EventEmitter, Task};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Task, WeakEntity};
 
 #[cfg(target_family = "wasm")]
 use super::build::Step;
-use super::build::{BuildJob, Built};
+use super::build::{BuildJob, Built, UpdateOutcome};
 #[cfg(target_family = "wasm")]
 use delu_graph::LayoutProgress;
 use super::checks::{self, Checked, RelationMock};
@@ -42,6 +42,10 @@ use crate::delu_reader::clock::{UlidIds, now_ms};
 use crate::delu_reader::provider::Llm;
 use crate::delu_reader::runtime::{Sensed, SharedSpend};
 
+/// A graph of at most this many notes is updated on the UI thread: the update is budgeted at 50 ms
+/// there (CONSTITUTION article 4), and no frame ever sees the graph missing. Bigger ones update on the
+/// background executor.
+const INLINE_UPDATE_NOTES: usize = 2_500;
 /// A save settles this long before the build starts, so a burst of saves is one build.
 const DEBOUNCE: Duration = Duration::from_secs(3);
 /// A decision (Confirm, Not related, Undo) refreshes the graph sooner.
@@ -133,6 +137,15 @@ pub(crate) struct GraphModel {
     phase: Phase,
     building: bool,
     rebuild_again: bool,
+    /// Notes saved or decided on since the last build: what an update reads.
+    pending: HashSet<String>,
+    /// Something a patch cannot follow changed (settings, the embedder, a removal, a rescan): the next
+    /// build is a full one.
+    full_next: bool,
+    /// The installed graph has no vectors (the first build ran on battery), so it cannot be patched.
+    links_only_engine: bool,
+    /// Whether the update that is running was asked for past the battery rules.
+    update_force: bool,
     force_next: bool,
     stale: bool,
     dirty: HashSet<String>,
@@ -159,6 +172,29 @@ pub(crate) struct GraphModel {
 
 impl EventEmitter<GraphEvent> for GraphModel {}
 
+/// The models of the open libraries, by folder: peer windows on one library share one model, so the
+/// graph, its vectors and its one background build exist once (CONSTITUTION article 1). Weak: a
+/// model goes when its last window does.
+#[derive(Default)]
+struct SharedGraphs(HashMap<PathBuf, WeakEntity<GraphModel>>);
+
+impl gpui::Global for SharedGraphs {}
+
+/// The model for the library at `root`: the one another window already opened, else `own` (if it has no
+/// library, or this one), else a new one. A window calls this when it opens a library and uses what
+/// it returns from then on.
+pub(crate) fn shared_for(root: &Path, own: &Entity<GraphModel>, cx: &mut App) -> Entity<GraphModel> {
+    if let Some(live) = cx.try_global::<SharedGraphs>().and_then(|g| g.0.get(root)).and_then(WeakEntity::upgrade) {
+        return live;
+    }
+    let free = own.read(cx).library().is_none_or(|r| r == root);
+    let model = if free { own.clone() } else { cx.new(|_| GraphModel::new()) };
+    let shared = cx.default_global::<SharedGraphs>();
+    shared.0.retain(|_, w| w.upgrade().is_some());
+    shared.0.insert(root.to_path_buf(), model.downgrade());
+    model
+}
+
 fn now_i64() -> i64 {
     i64::try_from(now_ms()).unwrap_or(i64::MAX)
 }
@@ -177,6 +213,10 @@ impl GraphModel {
             phase: Phase::Off,
             building: false,
             rebuild_again: false,
+            pending: HashSet::new(),
+            full_next: false,
+            links_only_engine: false,
+            update_force: false,
             force_next: false,
             stale: false,
             dirty: HashSet::new(),
@@ -202,6 +242,11 @@ impl GraphModel {
     }
 
     // ---- inputs
+
+    /// The folder of the open library.
+    pub(crate) fn library(&self) -> Option<&Path> {
+        self.core.as_ref().map(GraphCore::root)
+    }
 
     /// Opens the library at `root` (or does nothing if it is open): reads the log and the cache, and builds.
     pub(crate) fn open_library(&mut self, root: PathBuf, cx: &mut Context<Self>) {
@@ -245,6 +290,7 @@ impl GraphModel {
         let rebuild = self.build_key.as_ref().is_some_and(|k| *k != key);
         self.prefs = prefs;
         if rebuild {
+            self.full_next = true;
             self.schedule_build(true, cx);
         }
         self.evaluate_checks(cx);
@@ -254,7 +300,8 @@ impl GraphModel {
     /// The local embedding model, once meaning search is on; `None` turns similar notes off and frees the vectors.
     pub(crate) fn set_embedder(&mut self, e: Option<(Arc<dyn Embedder>, String)>, cx: &mut Context<Self>) {
         let same = match (&self.embedder, &e) {
-            (Some((a, _)), Some((b, _))) => Arc::ptr_eq(a, b),
+            // Peer windows each hold their own handle to the one model; the id says it is the same one.
+            (Some((a, ia)), Some((b, ib))) => Arc::ptr_eq(a, b) || ia == ib,
             (None, None) => true,
             _ => false,
         };
@@ -263,6 +310,7 @@ impl GraphModel {
         }
         self.embedder = e;
         if self.core.is_some() {
+            self.full_next = true;
             self.schedule_build(true, cx);
         }
     }
@@ -290,6 +338,10 @@ impl GraphModel {
 
     /// The reader's contradiction annotations, for tensions (applied at the next build).
     pub(crate) fn set_annotations(&mut self, annotations: Vec<Annotation>, keys: HashMap<String, NoteKey>) {
+        if self.annotations.0 != annotations {
+            // A new or changed contradiction is a tension edge a patch does not make.
+            self.full_next = true;
+        }
         self.annotations = (annotations, keys);
     }
 
@@ -316,8 +368,10 @@ impl GraphModel {
         if !rescan && !core.needs_update(&changed, &removed) {
             return;
         }
+        self.full_next |= rescan || removed.iter().any(|p| p.to_lowercase().ends_with(".md"));
         for p in changed.iter().filter(|p| p.to_lowercase().ends_with(".md")) {
             self.dirty.insert(p.clone());
+            self.pending.insert(p.clone());
             if let Ok(k) = NoteKey::new(p) {
                 self.check_scope.insert(k);
             }
@@ -360,6 +414,7 @@ impl GraphModel {
         if let Some(c) = &mut self.core {
             c.clear_cache();
         }
+        self.full_next = true;
         self.saved.clear();
         self.positions.clear();
         self.checked = Checked::default();
@@ -382,8 +437,25 @@ impl GraphModel {
             cx.notify();
             return;
         }
+        // One edit is patched in, not built again: the vectors of the other notes, the neighbour lists
+        // and the edges stay, and the areas are found again only when enough edges changed.
+        if !self.full_next && !self.links_only_engine && !first {
+            let paths: Vec<String> = self.pending.drain().collect();
+            let embedder = self.embedder.as_ref().map(|(e, _)| e.clone());
+            if let Some(job) = core.begin_update(paths, &self.prefs, embedder, &self.annotations, now_i64()) {
+                let notes = core.note_count();
+                self.stale = false;
+                self.building = true;
+                self.update_force = force;
+                self.run_update(job, notes, cx);
+                return;
+            }
+        }
+        self.pending.clear();
+        self.full_next = false;
         // On battery the first build has links, tags and sources only; the vectors wait for the Graph.
         let links_only = saving && !force;
+        self.links_only_engine = links_only;
         self.stale = links_only;
         let embedder = if links_only { None } else { self.embedder.clone() };
         let spec = core.spec(&self.prefs, embedder.as_ref().map(|(e, id)| (e.clone(), id.as_str())), self.annotations.clone(), now_i64());
@@ -420,10 +492,42 @@ impl GraphModel {
         .detach();
     }
 
+    fn run_update(&mut self, job: super::build::UpdateJob, notes: usize, cx: &mut Context<Self>) {
+        #[cfg(not(target_family = "wasm"))]
+        if notes > INLINE_UPDATE_NOTES {
+            cx.spawn(async move |this, cx| {
+                let out = cx.background_executor().spawn(async move { job.run() }).await;
+                let _ = this.update(cx, |m, cx| m.finish_update(out, cx));
+            })
+            .detach();
+            return;
+        }
+        let _ = notes;
+        let out = job.run();
+        self.finish_update(out, cx);
+    }
+
+    fn finish_update(&mut self, out: UpdateOutcome, cx: &mut Context<Self>) {
+        self.building = false;
+        let Some(core) = self.core.as_mut() else { return };
+        if !core.finish_update(out) {
+            // Something a patch cannot follow (a new note, a question): build in full.
+            self.full_next = true;
+            let force = self.update_force;
+            self.schedule_build(force, cx);
+            return;
+        }
+        self.after_install(cx);
+    }
+
     fn finish_build(&mut self, built: Built, cx: &mut Context<Self>) {
         self.building = false;
         let Some(core) = self.core.as_mut() else { return };
         core.install(built);
+        self.after_install(cx);
+    }
+
+    fn after_install(&mut self, cx: &mut Context<Self>) {
         self.phase = Phase::Ready;
         self.error = None;
         self.flush = Some(cx.spawn(async move |this, cx| {
@@ -677,7 +781,8 @@ impl GraphModel {
 
     fn after_decision(&mut self, path: Option<String>, cx: &mut Context<Self>) {
         if let Some(p) = path {
-            self.dirty.insert(p);
+            self.dirty.insert(p.clone());
+            self.pending.insert(p);
         }
         self.arm(DECISION_DEBOUNCE, true, cx);
         cx.emit(GraphEvent::Changed);
@@ -743,6 +848,21 @@ impl GraphModel {
     /// The cheapest chain of connections between two notes.
     pub(crate) fn path(&self, from: &str, to: &str) -> Option<GraphPath> {
         self.core.as_ref().and_then(|c| c.path(from, to))
+    }
+
+    /// The graph data, for the Graph canvas.
+    pub(crate) fn data(&self) -> Option<&delu_graph::GraphData> {
+        self.core.as_ref().and_then(GraphCore::petgraph).map(delu_graph::PetGraphEngine::data)
+    }
+
+    /// The area a note is in.
+    pub(crate) fn area_of(&self, key: &NoteKey) -> Option<u32> {
+        self.core.as_ref().and_then(|c| c.area_of(key))
+    }
+
+    /// A path that avoids some notes and leaves out the direct line between the two.
+    pub(crate) fn path_avoiding(&self, from: &str, to: &str, avoid: &[String]) -> Option<GraphPath> {
+        self.core.as_ref().and_then(|c| c.path_avoiding(from, to, avoid))
     }
 
     /// The areas with their labels, largest first.

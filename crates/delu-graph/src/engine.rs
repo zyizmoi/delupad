@@ -190,6 +190,10 @@ pub struct PathQuery {
     /// Longest path, in steps.
     #[serde(default = "eight")]
     pub max_hops: u8,
+    /// Leave out lines that join the two notes directly, so the path shows what else connects them
+    /// (spec 6.11).
+    #[serde(default)]
+    pub skip_direct: bool,
     /// Answer as the graph stood at this time (Unix ms).
     #[serde(default)]
     pub as_of: Option<i64>,
@@ -209,6 +213,7 @@ impl PathQuery {
             types: Vec::new(),
             avoid: Vec::new(),
             max_hops: 8,
+            skip_direct: false,
             as_of: None,
         }
     }
