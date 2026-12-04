@@ -122,6 +122,8 @@ pub(crate) struct GraphCanvas {
     drag: Option<([f32; 2], Camera, bool)>,
     hover: HoverFade,
     hover_edge: Option<u32>,
+    /// The camera this canvas fitted, and the size it fitted it to.
+    fitted: Option<(Camera, [f32; 2])>,
     paths: PathCache,
     epoch: Option<Key>,
     guard: bool,
@@ -144,6 +146,7 @@ impl GraphCanvas {
             drag: None,
             hover: HoverFade::default(),
             hover_edge: None,
+            fitted: None,
             paths: PathCache::default(),
             epoch: None,
             guard: false,
@@ -276,6 +279,13 @@ impl GraphCanvas {
         let origin = [f32::from(b.origin.x), f32::from(b.origin.y)];
         self.cells.origin.set(origin);
         let scene = inp.scene.clone();
+        // a camera this canvas fitted, and never moved since, follows the canvas's size (a window made a phone's)
+        if let (Some(cur), Some((fitted, at))) = (self.cells.cam.get(), self.fitted)
+            && cur == fitted
+            && at != size
+        {
+            self.cells.cam.set(None);
+        }
         let cam = self.cells.cam.get().unwrap_or_else(|| {
             // The design frames (desktop-graph-10, desktop-graph-2000) open at "fit": the whole
             // library in view, the current note highlighted. A big library reads as area discs
@@ -283,6 +293,7 @@ impl GraphCanvas {
             // note left the rest far off screen ("I don't see the graph").
             let cam = scene.fit(size, 72.);
             self.cells.cam.set(Some(cam));
+            self.fitted = Some((cam, size));
             cam
         });
         self.cells.shown.set(Some(cam.to_rel(scene.bounds)));
