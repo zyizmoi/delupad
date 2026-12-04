@@ -394,6 +394,29 @@ body.shot-mode .shot{margin:0}
 body.shot-mode .stage{overflow:visible;padding:0}
 body.shot-mode .pair{padding:0}
 
+/* ---------- navigation: the Back and Forward pair and the settings exit row (mockup-navigation.html, DESIGN.md §10b) ---------- */
+.nv{display:flex;align-items:center;gap:2px;flex:none;position:relative;margin-right:2px}
+.nv-b{position:relative;width:28px;height:28px;padding:0;border:0;border-radius:var(--r-sm);background:transparent;color:var(--ink-2);display:grid;place-items:center;flex:none;transition:background-color var(--dur-micro) var(--ease-out),color var(--dur-micro) var(--ease-out),transform var(--dur-micro) var(--ease-out)}
+.nv-b>svg.i{width:18px;height:18px}
+.nv-b:hover{background:var(--paper-3);color:var(--ink)}
+.nv-b:active{transform:translateY(1px)}
+.nv-b:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.nv-b[disabled],.nv-b[disabled]:hover,.nv-b[disabled]:active{color:var(--ink-4);background:transparent;transform:none;cursor:default}
+.tb.nv-tb{padding-left:16px}
+.ib.nv-ib{border:0;background:transparent;padding:0}
+.ib.nv-ib[disabled]{color:var(--ink-4)}
+.nv-exit{display:flex;align-items:center;gap:6px;height:28px;padding:0 6px 0 4px;border-radius:var(--r-sm);color:var(--ink);font-weight:600;white-space:nowrap;cursor:default;transition:background-color var(--dur-micro) var(--ease-out)}
+.nv-exit>svg.i{color:var(--ink-3);flex:none}
+.nv-exit .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.nv-exit .kbd{flex:none}
+.nv-exit:hover{background:color-mix(in oklch,var(--paper-3) 60%,transparent)}
+.nv-exit:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.set-nav .sb-label.nv-lab{padding:14px 8px 6px}
+.dev .nv-exit{height:44px;margin-top:8px;font-size:14.5px;gap:8px;padding:0 10px 0 6px;border-radius:var(--r-md)}
+.dev .nv-exit>svg.i{width:18px;height:18px}
+.dev .set-nav .sb-label.nv-lab{padding:14px 10px 6px}
+/* ---------- end navigation ---------- */
+
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:1ms !important;animation-duration:1ms !important}}
 </style>
 </head>
@@ -432,6 +455,8 @@ body.shot-mode .pair{padding:0}
 <symbol id="k-assume" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5" stroke-dasharray="2.6 2.63"/></symbol>
 <symbol id="k-contra" viewBox="0 0 16 16"><path d="M3 6h10M3 10h10M10.5 3 5.5 13"/></symbol>
 <symbol id="k-steel" viewBox="0 0 16 16"><path d="M8 2 13.5 8 8 14 2.5 8z"/></symbol>
+<symbol id="n-back" viewBox="0 0 18 18"><path d="M15.25 9H2.75M7 13.25 2.75 9 7 4.75"/></symbol>
+<symbol id="n-fwd" viewBox="0 0 18 18"><path d="M2.75 9h12.5M11 4.75 15.25 9 11 13.25"/></symbol>
 </defs></svg>
 <main class="board">
   <header class="board-head">
@@ -779,12 +804,13 @@ body.shot-mode .pair{padding:0}
 </figure>
   
 <figure class="shot" id="settings">
-  <figcaption><h2>Bring your own key</h2><p>Pick a provider, paste a key, choose how often Delu looks up. Cadence and limits live beside the key because they decide what it costs.</p></figcaption>
+  <figcaption><h2>Bring your own key</h2><p>Pick a provider, paste a key, choose how often Delu looks up. Cadence and limits live beside the key because they decide what it costs. The way out is the first row of the column, named after the place you came from (mockup-navigation.html).</p></figcaption>
   <div class="stage">
 <div class="win win--set" data-theme="light">
   <nav class="sb set-nav" aria-label="Settings sections">
     <div class="sb-top" style="padding-left:8px"><span class="wc"><i></i><i></i><i></i></span></div>
-    <div class="sb-label" style="padding-left:8px;padding-top:8px">Settings</div>
+    <div class="nv-exit" role="button" tabindex="0" aria-label="Back to Stop making cities build parking"><svg class="i " aria-hidden="true"><use href="#i-chev-l"/></svg><span class="t">Stop making cities build parking</span><span class="kbd">esc</span></div>
+    <div class="sb-label nv-lab">Settings</div>
     <ul class="sb-list" style="padding:0">
       <li class="sb-item"><span class="t">General</span></li>
       <li class="sb-item"><span class="t">Editor</span></li>
@@ -796,7 +822,7 @@ body.shot-mode .pair{padding:0}
     </ul>
   </nav>
   <div class="set-main">
-    <header class="tb"><div class="crumb">Settings <svg class="i " aria-hidden="true"><use href="#i-chev-r"/></svg> <b>Delu</b></div><div class="tb-right"><span class="reader-state"><span class="kbd">esc</span> back to writing</span></div></header>
+    <header class="tb nv-tb"><span class="nv" role="group" aria-label="History"><button class="nv-b" aria-label="Back"><svg class="i " aria-hidden="true"><use href="#n-back"/></svg></button><button class="nv-b" aria-label="Forward" disabled><svg class="i " aria-hidden="true"><use href="#n-fwd"/></svg></button></span><div class="crumb">Settings <svg class="i " aria-hidden="true"><use href="#i-chev-r"/></svg> <b>Delu</b></div></header>
     <div class="set-body">
       <div class="set-h"><h3>Delu</h3><p>Delu reads your draft with a model you choose and writes only in the margin. Delu never writes in your text. Bring your own key; switch provider whenever you like.</p></div>
       <div>
