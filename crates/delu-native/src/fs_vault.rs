@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use delu_ports::{Meta, PortError, PortFuture, Vault, VaultPath};
 
-use crate::atomic::write_atomic;
+use crate::atomic::{Access, write_atomic_as};
 use crate::clock::to_unix_ms;
 use crate::error::{Error, port_error};
 use crate::resolve::{resolve, resolve_target};
@@ -93,17 +93,24 @@ impl FsVault {
 
     fn write_now(&self, path: &VaultPath, bytes: &[u8]) -> Result<(), PortError> {
         let abs = resolve_target(&self.root, path)?;
-        create_parents(&abs, path.as_str())?;
-        write_atomic(&abs, bytes).map_err(|e| port_error(path.as_str(), &e))
+        let access = access_for(path);
+        create_parents(&abs, path.as_str(), access)?;
+        write_atomic_as(&abs, bytes, access).map_err(|e| port_error(path.as_str(), &e))
     }
 
     fn append_now(&self, path: &VaultPath, bytes: &[u8]) -> Result<(), PortError> {
         let abs = resolve(&self.root, path)?;
-        create_parents(&abs, path.as_str())?;
+        let access = access_for(path);
+        create_parents(&abs, path.as_str(), access)?;
         let _guard = self.appends.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
+        let mut options = OpenOptions::new();
+        options.create(true).append(true);
+        #[cfg(unix)]
+        if access == Access::Private {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options
             .open(&abs)
             .map_err(|e| port_error(path.as_str(), &e))?;
         file.write_all(bytes)
@@ -126,7 +133,7 @@ impl FsVault {
         }
         // The check and the rename are two steps: another process could create `to` in
         // between, and the rename would then replace it.
-        create_parents(&to_abs, to.as_str())?;
+        create_parents(&to_abs, to.as_str(), access_for(to))?;
         fs::rename(&from_abs, &to_abs).map_err(|e| port_error(from.as_str(), &e))
     }
 
@@ -142,10 +149,31 @@ impl FsVault {
 }
 
 /// Creates the folders above `abs`, so a write into a new folder works.
-fn create_parents(abs: &Path, shown: &str) -> Result<(), PortError> {
-    match abs.parent() {
-        Some(dir) => fs::create_dir_all(dir).map_err(|e| port_error(shown, &e)),
-        None => Ok(()),
+fn create_parents(abs: &Path, shown: &str, access: Access) -> Result<(), PortError> {
+    let Some(dir) = abs.parent() else {
+        return Ok(());
+    };
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    if access == Access::Private {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    #[cfg(not(unix))]
+    let _ = access;
+    builder.create(dir).map_err(|e| port_error(shown, &e))
+}
+
+/// Who may read what a write to `path` creates. Files under `.delu/` (voice transcripts,
+/// sidecars, caches) are the app's own and hold derived text, so they are owner-only. The
+/// user's note files keep the default umask, so other tools (sync clients, editors, backups
+/// run by another account in a shared group) keep working.
+fn access_for(path: &VaultPath) -> Access {
+    if path.components().next() == Some(".delu") {
+        Access::Private
+    } else {
+        Access::Default
     }
 }
 
