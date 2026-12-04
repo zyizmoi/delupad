@@ -51,7 +51,10 @@ Anchor hue 85 (warm). No pure black or white. Hue stays fixed between themes; on
 | `--hl-mark` | The writer’s highlight fill in text | `oklch(92.5% 0.14 106)` `#f3ec76` | `oklch(44% 0.095 108)` `#585600` |
 | `--hl-ink` | Text on highlighter | `oklch(27% 0.05 108)` `#292807` | `oklch(24% 0.05 108)` `#222101` |
 | `--caret` | Text caret | `oklch(21% 0.012 70)` `#1c1712` | `oklch(88% 0.16 108)` `#e2df50` |
+| `--sel` | Text selection, neutral. Never pear: pear means highlighted | `oklch(86% 0.022 85)` `#d8d0c1` | `oklch(35% 0.018 80)` `#403a30` |
 | `--focus` | Focus ring | `oklch(21% 0.012 70)` `#1c1712` | `oklch(88% 0.16 108)` `#e2df50` |
+| destructive | Delete actions only (no mockup uses it) | `oklch(57.7% 0.245 27.3)` `#e7000b` | `oklch(70.4% 0.191 22.2)` `#ff6467` |
+| link | Links in prose (wikilinks stay a `--paper-3` chip in ink) | `oklch(42% 0.11 108)` `#545000` | pear, same as `--hl` |
 
 Annotation kinds. Each has three steps: line (underline, glyph), tint (glyph tile, active anchor background), ink (label text).
 
@@ -61,7 +64,7 @@ Annotation kinds. Each has three steps: line (underline, glyph), tint (glyph til
 | Strongest opposing view | dotted 2.5 px | diamond | 158 green | `#048b56` / `#dbf4e4` / `#004b2a` | `#61c28e` / `#142c1f` / `#9be0b7` |
 | Fallacy (named) | wavy 1.5 px | wave | 30 vermilion | `#da4433` / `#ffe6e2` / `#8d1c11` | `#f87966` / `#3b1c17` / `#febbaf` |
 | Unstated assumption | dashed 2 px | dashed circle | 62 amber | `#d27908` / `#fee9d0` / `#713a00` | `#eea753` / `#37240e` / `#f9cb92` |
-| Contradiction with an earlier note | double 1.5 px | not-equal | 330 plum | `#a53d9f` / `#f9e6f7` / `#6b1f68` | `#dc82d4` / `#351c33` / `#f0bfea` |
+| Contradicts an earlier note | double 1.5 px | not-equal | 330 plum | `#a53d9f` / `#f9e6f7` / `#6b1f68` | `#dc82d4` / `#351c33` / `#f0bfea` |
 
 Measured WCAG contrast: ink on paper 16.5:1 (dark 15.2:1); ink-2 on paper 9.7:1 (10.0:1); ink-3 on paper 5.7:1 (6.0:1); ink-3 on paper-3 4.8:1 (5.3:1); highlighter text 11.7:1; rule-3 on paper 3.3:1 (3.4:1); weakest underline, amber on paper, 3.0:1 (9.1:1); kind label text is at least 8.5:1. Colour is never the only signal: every kind also differs by underline style, glyph and written label.
 

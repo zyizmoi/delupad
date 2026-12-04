@@ -58,11 +58,9 @@ Remaining differences:
 | Difference | Reason / status |
 |---|---|
 | The mockup's essay ("Stop making cities build parking", Flat hunt contradiction) is not in this library; the web screenshot shows the seed essay "Cities and cars" with its own pinned contradiction against "Parking, March notes". | Content. The demo library with the mockup's text is being added by the design agent. The mock heuristic cannot flag the mockup's pair ("No off-street parking is a dealbreaker" against "I would happily rent a flat without one"), which shares no key words; with the real model it would. |
-| Text column starts at x = 216, the mockup's at 275 in the same 1120 px frame. | The app centres text plus gutter as one composition; the mockup pads 186 px. Fix belongs with the page layout work, not this screen. |
 | The title is visible (dimmed); the mockup crops it by scrolling. | State of the demo, not a style difference. |
 | Key chip reads the web shortcut (Ctrl, Shift, Enter) instead of Cmd+. | Quiet's web shortcut for focus mode is Ctrl+Shift+Enter; the Cmd+. binding exists on macOS only. The chip shows the platform's own key. |
 | No traffic-light dots in the top-left. | The browser has no window controls. |
-| Key chip and glyph tile drawn by the app's own Kbd component (filled chip) rather than the mockup's outlined chip. | Shared design-system component; restyling it is outside this screen. |
 
 ## Contradiction card (design/desktop-main.png)
 
@@ -77,14 +75,26 @@ Pairs: `web-match-palette.png`, `web-match-blocks.png`, `web-match-settings.png`
 | Palette notes group lists one note, the mockup three ("Checklist before publishing", "Cheap talk...", "Flat hunt"). | Content: the demo library does not hold those notes yet. The rows, highlights, times and footer are the same. |
 | Palette sits over a dimmed home grid, not the mockup's essay with sidebar and margin. | Shell and demo content, owned by other screens. |
 | Slash menu: the mockup's "/" sits in a chip with the menu under it in a two-pane frame; the web build shows the menu under the caret in the live page. | The mockup frame is a static composition. The menu itself matches in size (311 x 440), rows (32 px), tiles (24 px), group labels, grey Markdown hints and footer. |
-| Slash menu: Toggle hint reads `> [!note]-`, the mockup `<details>`. | The file format writes a folding callout, so the hint says what lands in the file. |
 | Slash menu: the To-do tile shows a small glyph rendered from the font; the mockup draws a hollow square. | Tile glyph is text; a drawn square needs an icon. |
 | Block drag: the lifted card has no tilt (-0.6 deg in the mockup). | GPUI cannot rotate elements (only SVG paths). Source dimming (32 %), the 2 px drop line with ring and the "nest under ..." label match. |
 | Settings: provider list has extra rows (OpenCode Go opt-in, Vercel AI Gateway, OpenRouter, Google); ChatGPT subscription is hidden on web (desktop and Android only). | Owner requirement. The capability list is `Provider::caps()` in `app/src/delu_settings.rs`, to be swapped for `delu-ai` once it lands. |
 | Settings: after Test key the line reads "Key works (mock check: no network call was made)." and the privacy note says the key is held in memory for this session. | Honest wording: this build calls a mock and never writes keys to disk. |
-| Slash menu: the Toggle hint is `> [!note]-`, not `<details>`. | That is the syntax the Markdown crate writes. |
 | Palette: "open beside" is not in the footer. | No split view in v1; the brief does not spec it. The `#` tag prefix works. |
-| Palette folder sub-label, row text weight and fonts (Bricolage 400/500/650/750, Newsreader 400/600, Geist Mono 400/500) now match; remaining diffs are antialiasing and the demo notes ordering ("min ago" times vs "3 days ago"). | Demo library timestamps are load-time. |
+| Palette folder sub-label, row text weight and fonts (Bricolage 400/500/550/600/650/700/750/800, Newsreader 370/400/600, Geist Mono 400/500) now match; remaining diffs are antialiasing and the demo notes ordering ("min ago" times vs "3 days ago"). | Demo library timestamps are load-time. |
 | Settings: window chrome (traffic lights, rounded frame) is absent. | The browser has no window controls. |
 
 Not wired: the saved Second reader choices (provider, model, cadence, kinds) are stored in preferences but do not yet drive the reader session.
+
+## Design discrepancy pass (DESIGN.md section 14)
+
+Same method as above: both images Gaussian-blurred 2.2 px, a pixel counts only if no shift of up to 2 px of the other image is within 24 per channel. Web build 1438 x 1098 against the mockup frame cropped at 24,24, with the "Unstated assumption" note open as in the mockup.
+
+| Screen | Before | After |
+|---|---|---|
+| Desktop light | 0.256 % (3,886 px) | 0.248 % (3,769 px) |
+| Desktop dark | 0.706 % (10,725 px) | 0.396 % (6,014 px) |
+| Command palette | 4.998 % | 4.998 % (content differs: the demo library has other notes) |
+| Settings | 5.993 % | 5.993 % (provider list and content differ) |
+| Focus mode (dark) | 19.205 % | 18.647 % (different essay) |
+
+Light desktop with no note selected measures 0.875 % before and 0.877 % after, because the mockup has a note open.

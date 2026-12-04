@@ -2236,9 +2236,9 @@ impl Workspace {
                     .child(
                         div()
                             // the clip leaves room for a crumb's focus ring, in where it stood
-                            .h(px(20. + 2. * crate::design::focus::RING_W))
-                            .m(px(-crate::design::focus::RING_W))
-                            .p(px(crate::design::focus::RING_W))
+                            .h(px(20. + 2. * crate::design::focus::RING_REACH))
+                            .m(px(-crate::design::focus::RING_REACH))
+                            .p(px(crate::design::focus::RING_REACH))
                             .min_w_0()
                             .overflow_hidden()
                             .flex()
@@ -2332,7 +2332,7 @@ impl Render for Workspace {
         crate::devtools::frame_begin();
         self.shell_home(window, cx);
         // delu_mobile hook: size class, input mode, safe areas and keyboard height for this frame
-        crate::delu_mobile::sync(window, cx);
+        let layout = crate::delu_mobile::sync(window, cx).layout;
         // No page picked: the default folder's page; with no folder open, the empty state.
         if self.view == View::Default && let Some(row) = self.default_folder() {
             self.folder_current = Some(row.clone());
@@ -2439,7 +2439,7 @@ impl Render for Workspace {
                                 .h_full()
                                 .children(self.editor.clone())
                                 .children(self.editor.is_none().then(|| self.opening_placeholder(cx)).flatten())
-                                .children(self.render_margin(window))
+                                .children(self.render_margin(window, layout))
                                 .children(self.reader_focus_footer(cx)),
                         )
                         .children(self.render_shortcuts(cx)),

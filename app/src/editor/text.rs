@@ -329,7 +329,7 @@ impl TextSpec {
         TextSpec {
             size: theme::body_size(),
             line_height: theme::body_line(),
-            weight: FontWeight::NORMAL,
+            weight: crate::theme::prose_weight(),
             color: Theme::text(),
             mono: false,
             strike_all: false,
