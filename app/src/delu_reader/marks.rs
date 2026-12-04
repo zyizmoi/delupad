@@ -94,6 +94,8 @@ pub(crate) fn paint_highlights(marks: &[Mark], text: &str, rects_for: &dyn Fn(Ra
 /// `lh` is the line height, `font` the font size.
 pub(crate) fn paint_mark(rects: &[Bounds<Pixels>], kind: Kind, active: bool, fade: f32, lh: Pixels, font: f32, window: &mut Window) {
     if kind == Kind::Highlight { return }
+    // phones and tablets: the writer's own note leaves no line under the text, only the gutter tile
+    if kind == Kind::Comment && crate::delu_mobile::metrics::current() != crate::delu_mobile::Layout::Wide { return }
     let st = kinds::style(kind);
     let mut hue = st.hue();
     if kind == Kind::Comment {
