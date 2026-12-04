@@ -114,3 +114,21 @@ Status: work in progress. The shell is size-class driven and shared with Android
 Desktop re-match after the mobile shell (1438x1098, note open, same filter): light 0.277 % (was 0.248 %), dark 0.320 % (was 0.396 %). Desktop at 1324 px and wider takes the unchanged Wide paths (no metrics override, same sidebar and margin column).
 
 Not yet done: the other 36 frames (Argue-back full-height sheet states, palette and search sheets, slash menu shapes, block drag, settings screens, focus mode and dark per size), the desktop re-match, and the before/after memory and wasm-size measurements the constitution asks for.
+
+
+### Mobile, part 3 (palette, search, slash, settings, focus, dark)
+
+Pairs: `docs/screenshots/web-match-mobile-*.png` (design, ours, diff), light, status bar and home indicator masked, filtered diff of `scripts/design-diff.py`.
+
+| Frame | Real diff | Note |
+|---|---|---|
+| phone-palette | 2.1% | rows, chips bar and back/clear input match; diff is note order and time labels |
+| tablet-portrait-palette | 1.9% (palette region) | 6.1% whole frame, document behind differs |
+| phone-slash | 3.3% (panel region) | docked 226 px list, no footer |
+| tablet-portrait-slash | not re-measured after the popover height clamp | 340 px popover with footer |
+| phone-settings | 7.9% | single column, 2-column provider grid; content differs (extra providers, web-only rows) |
+| tablet-portrait-settings | 6.1% | |
+| tablet-landscape-settings | 9.8% | nav pane, samples; vertical offsets and web content differ |
+| phone-writing-dark | 11.9% | writing offsets belong to the core frames; dark highlight still yellow, not olive |
+
+Gaps: tablet focus and phone/landscape focus pill built but not measured; dark variants for slash, palette, settings not done; palette `[[` and `/` chips only insert a prefix; slash caret is not scrolled above the phone dock; phone and portrait settings reach pages through a tap on "Settings" (a hub I added); Daily limit sits below the design content; other settings pages on phone still use the desktop layout; web shows "Desktop app only" for earlier-note search and extra providers (Mock, dev proxies). wasm (FAST) before 54,557,317 B, after 55530963 B. Desktop 1438x1098 not re-checked in this pass.
