@@ -4115,6 +4115,8 @@ impl EntityInputHandler for Editor {
         cx: &mut Context<Self>,
     ) {
         self.pointer_hidden = true;
+        // Delu keeps still while the writer types (design/motion.md section 5): a clock read and a store
+        crate::delu_face::typed();
         if self.core.in_block_mode() || self.menu_holds_keys() {
             return;
         }

@@ -318,11 +318,7 @@ impl Workspace {
             .font_weight(FontWeight(750.))
             .text_size(px(21.))
             .text_color(c(Token::Ink))
-            .child(
-                gpui::img("branding/delu-pad-symbol-small.svg")
-                    .size(px(28.))
-                    .flex_none(),
-            )
+            .child(crate::delu_face::face(28., window))
             .child(lib_name.clone())
             .child(icon("dl-chev-d", 18., ink3))
             .child(
@@ -516,11 +512,7 @@ impl Workspace {
             .font_weight(FontWeight(700.))
             .text_size(px(16.))
             .text_color(c(Token::Ink))
-            .child(
-                gpui::img("branding/delu-pad-symbol-small.svg")
-                    .size(px(26.))
-                    .flex_none(),
-            )
+            .child(crate::delu_face::face(26., window))
             .child(lib_name.clone())
             .child(icon("dl-chev-d", 16., ink3))
             .child(
@@ -678,26 +670,36 @@ impl Workspace {
             div()
                 .absolute()
                 .inset_0()
+                // the scrim fades in while the drawer slides in from the left edge by its own width
+                // (design/motion.md, "Shell")
                 .child(
-                    div()
-                        .id("drawer-scrim")
-                        .absolute()
-                        .inset_0()
-                        .bg(c(Token::Ink).opacity(0.28))
-                        .on_click(cx.listener(|w, _, _, cx| {
-                            w.mobile.drawer = false;
-                            cx.notify()
-                        })),
+                    crate::design::motion::arrive(
+                        "drawer-scrim-arrive",
+                        div()
+                            .id("drawer-scrim")
+                            .absolute()
+                            .inset_0()
+                            .bg(c(Token::Ink).opacity(0.28))
+                            .on_click(cx.listener(|w, _, _, cx| {
+                                w.mobile.drawer = false;
+                                cx.notify()
+                            })),
+                    )
+                    .over(crate::design::motion::SHORT),
                 )
                 .child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .bottom_0()
-                        .occlude()
-                        .shadow(crate::design::shadow::popover())
-                        .child(side),
+                    crate::design::motion::arrive(
+                        "drawer-arrive",
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .bottom_0()
+                            .occlude()
+                            .shadow(crate::design::shadow::popover())
+                            .child(side),
+                    )
+                    .travel(crate::design::motion::Travel::OwnWidthLeft),
                 )
                 .into_any_element(),
         )
