@@ -83,6 +83,30 @@ pub(crate) fn bar_width(slots: &[BarSlot]) -> f32 {
     8. + slots.iter().map(|s| match s { BarSlot::Item(i) => item_w(*i), BarSlot::Sep => 5. }).sum::<f32>()
 }
 
+/// The bar's width in a viewport `view_w` wide, and whether it has to be tight: when the full bar
+/// would not fit with its 8 px edges (a 320 px phone), Highlight shows only its marker glyph.
+pub(crate) fn fit(slots: &[BarSlot], view_w: f32) -> (f32, bool) {
+    let full = bar_width(slots);
+    if full <= view_w - 2. * EDGE {
+        return (full, false);
+    }
+    let w = 8. + slots.iter().map(|s| match s { BarSlot::Item(i) => tight_item_w(*i), BarSlot::Sep => 5. }).sum::<f32>();
+    (w, true)
+}
+
+/// Highlight's width when only its glyph is shown.
+pub(crate) const TIGHT_HIGHLIGHT_W: f32 = 44.;
+/// A glyph button's width in the tight bar (a 320 px phone).
+pub(crate) const TIGHT_ICON_W: f32 = 38.;
+
+fn tight_item_w(i: BarItem) -> f32 {
+    match i {
+        BarItem::Highlight => TIGHT_HIGHLIGHT_W,
+        BarItem::Bold | BarItem::Italic | BarItem::Link | BarItem::More | BarItem::Back => TIGHT_ICON_W,
+        other => item_w(other),
+    }
+}
+
 /// Where the bar goes: its top-left.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct BarPlace {

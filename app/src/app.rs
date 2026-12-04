@@ -2445,7 +2445,7 @@ impl Workspace {
                 .h_full()
                 .flex()
                 .flex_col()
-                .child(if self.focus_mode.on() { self.focus_bar(cx) } else if compact { self.phone_top_bar(cx).into_any_element() } else { crate::regions::part(div().flex_none(), &self.parts.header, &self.focus).child(self.delu_top_bar(f32::from(window.viewport_size().width) - if self.sidebar_open { self.sidebar_w(window) } else { 0. }, cx)).into_any_element() })
+                .child(if self.focus_mode.on() { self.focus_bar(cx) } else if compact { self.phone_top_bar(cx).into_any_element() } else { crate::regions::part(div().flex_none(), &self.parts.header, &self.focus).child(self.delu_top_bar(crate::delu_mobile::pane_width(layout, f32::from(window.viewport_size().width), self.sidebar_open, self.sidebar_w(window)), cx)).into_any_element() })
                 .children(self.render_history_banner(cx))
                 .children(self.sync_banner(cx))
                 .child(

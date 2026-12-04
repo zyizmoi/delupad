@@ -178,6 +178,8 @@ impl Pm {
 /// Palette width and distance from the top of the window.
 const WIDTH: f32 = 680.;
 const TOP: f32 = 132.;
+/// The palette dialog keeps at least this much air at each side of a narrow window.
+const PALETTE_EDGE: f32 = 12.;
 
 pub(crate) fn ink(t: Token) -> Hsla {
     delu::color(t)
@@ -411,6 +413,7 @@ impl Workspace {
         let rows = self.palette_rows(cx);
         let sel = self.search_sel.filter(|s| *s < rows.len());
         let vh = f32::from(window.viewport_size().height);
+        let vw = f32::from(window.viewport_size().width);
         let now = crate::time::now();
         let env = delu_mobile::env(cx);
         let pm = Pm::of(&env);
@@ -535,7 +538,7 @@ impl Workspace {
         let footer = pm.hints.then_some(footer);
         let palette = div()
             .id("search-dialog")
-            .when_some(pm.width, |d, w| d.w(px(w)).max_h(px((vh - pm.top - 24.).max(200.))))
+            .when_some(pm.width, |d, w| d.w(px(w)).max_w(px((vw - 2. * PALETTE_EDGE).max(240.))).max_h(px((vh - pm.top - 24.).max(200.))))
             .when(pm.compact(), |d| d.size_full().pt(px(0.)))
             .flex()
             .flex_col()

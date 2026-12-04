@@ -69,8 +69,8 @@ fn gutter_stills(compact: bool) -> AnyElement {
 fn bottom_bar_stills() -> AnyElement {
     let n = || BottomBarActions { search: Rc::new(|_, _| {}), notes: Rc::new(|_, _| {}), check: Rc::new(|_, _| {}) };
     div().flex().flex_col().gap(px(10.))
-        .child(phone_bottom_bar(4, &[Kind::Counterpoint, Kind::Assumption, Kind::Fallacy, Kind::Contradiction], None, 34., n()))
-        .child(phone_bottom_bar(4, &[Kind::Counterpoint, Kind::Assumption], Some(6), 34., n()))
+        .child(phone_bottom_bar(4, &[Kind::Counterpoint, Kind::Assumption, Kind::Fallacy, Kind::Contradiction], None, 34., 390., n()))
+        .child(phone_bottom_bar(4, &[Kind::Counterpoint, Kind::Assumption], Some(6), 34., 390., n()))
         .into_any_element()
 }
 
