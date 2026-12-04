@@ -145,6 +145,16 @@ impl Workspace {
         touch: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        self.voice_mic_button_in(touch, true, cx)
+    }
+
+    /// The mic; `label` false leaves the word off (a tight top bar keeps the icon).
+    pub(crate) fn voice_mic_button_in(
+        &self,
+        touch: bool,
+        label: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let listening = self.voice.listening();
         let record = self.voice.mic.clone();
         let ink = c(Token::Ink);
@@ -152,6 +162,7 @@ impl Workspace {
         let mut b = div()
             .id("tb-voice")
             .no_drag()
+            .flex_none()
             .relative()
             .h(px(h))
             .px(px(10.))
@@ -180,7 +191,7 @@ impl Workspace {
                 .text_color(ink)
                 .hover(|s| s.bg(c(Token::Paper3)))
                 .child(crate::design::icon("dl-mic", 16., c(Token::Ink2)))
-                .child("Speak")
+                .children(label.then_some("Speak"))
         };
         b.child(
             gpui::canvas(
