@@ -58,7 +58,9 @@ pub(crate) struct BottomBarActions {
     /// The notes pill: opens the reader sheet.
     pub(crate) notes: Rc<dyn Fn(&mut Window, &mut App)>,
     /// The mic: Speak a note (voice capture).
-    pub(crate) speak: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub(crate) speak: Rc<dyn Fn(gpui::Point<gpui::Pixels>, &mut Window, &mut App)>,
+    /// The mic came up: a hold ends here (push to talk).
+    pub(crate) speak_up: Rc<dyn Fn(&mut Window, &mut App)>,
     /// Check me.
     pub(crate) check: Rc<dyn Fn(&mut Window, &mut App)>,
     /// A voice note is being recorded: the mic is filled and shows the stop square.
@@ -75,7 +77,9 @@ pub(crate) fn phone_bottom_bar(
     check_dy: f32,
     a: BottomBarActions,
 ) -> impl IntoElement + use<> {
-    let (s, n, c, sp, listening) = (a.search, a.notes, a.check, a.speak, a.listening);
+    let (s, n, c, sp, sp_up, listening) =
+        (a.search, a.notes, a.check, a.speak, a.speak_up, a.listening);
+    let sp_up2 = sp_up.clone();
     let label = pill_text(count, reading);
     let shown = visible_tiles(width, label.chars().count(), glyphs.len());
     let tiles = glyphs.iter().take(shown).map(|k| {
@@ -175,7 +179,13 @@ pub(crate) fn phone_bottom_bar(
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .on_click(move |_, w, cx| sp(w, cx))
+                // tap toggles; hold is push to talk (spec §5.2); the slide is followed by voice/touch.rs
+                .on_mouse_down(gpui::MouseButton::Left, move |ev, w, cx| {
+                    cx.stop_propagation();
+                    sp(ev.position, w, cx)
+                })
+                .on_mouse_up(gpui::MouseButton::Left, move |_, w, cx| sp_up(w, cx))
+                .on_mouse_up_out(gpui::MouseButton::Left, move |_, w, cx| sp_up2(w, cx))
                 .child(if listening {
                     div()
                         .size(px(14.))

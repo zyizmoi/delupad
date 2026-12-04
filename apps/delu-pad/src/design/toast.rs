@@ -38,11 +38,11 @@ const NARROW: f32 = 9.;
 /// The title and the description wrap, each to this many lines, then end in an ellipsis.
 const LINES: usize = 3;
 const LIFE: f32 = 4.;
-const LIFE_ACTION: f32 = 6.;
+const LIFE_ACTION: f32 = 8.;
 /// A toast leaves in about 75 % of `--dur-short` (design-notes section 6), on `--ease-in`.
 const FADE: f32 = 0.12;
-/// Below the window's top edge.
-const TOP: f32 = 32.;
+/// Above the window's bottom edge (DESIGN.md, Toasts: bottom centre).
+const BOTTOM: f32 = 40.;
 
 type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -54,6 +54,9 @@ pub struct Toast {
     description: Option<SharedString>,
     action: Option<(SharedString, Run)>,
     close: bool,
+    /// Delu's glad face in place of the mark, with its one hop (voice capture's "Got it").
+    glad: bool,
+    born: Instant,
 }
 
 impl Toast {
@@ -64,7 +67,14 @@ impl Toast {
             description: None,
             action: None,
             close: false,
+            glad: false,
+            born: Instant::now(),
         }
+    }
+    /// Delu's glad face (22 px) in place of the mark; it hops once, just after the toast starts.
+    pub fn glad(mut self) -> Self {
+        self.glad = true;
+        self
     }
     /// A second line in `muted-foreground`: what the title leaves out.
     pub fn description(mut self, s: impl Into<SharedString>) -> Self {
@@ -133,7 +143,13 @@ impl Toast {
             .text_size(px(13.))
             .line_height(px(super::text::SM_LINE))
             .text_color(color::foreground())
-            .child(icon(mark, 16., color::foreground()).flex_none())
+            .child(if self.glad {
+                crate::delu_face::glad_hop(22., self.born).into_any_element()
+            } else {
+                icon(mark, 16., color::foreground())
+                    .flex_none()
+                    .into_any_element()
+            })
             .child(
                 div()
                     .flex_1()
@@ -507,11 +523,11 @@ fn wake(window: AnyWindowHandle, cx: &mut App) {
 /// A toast's card arriving: it fades in and pops down 8 px into place, once (design/motion.md, "Toasts").
 fn arriving(id: u64, card: Stateful<Div>) -> super::motion::Arrive {
     super::motion::arrive(("toast-arrive", id), card)
-        .from(0., -super::motion::SHIFT_M)
+        .from(0., super::motion::SHIFT_M)
         .pop()
 }
 
-/// This window's stack, over everything 32pt below the top; None when it is empty.
+/// This window's stack, over everything, bottom centre, 40pt above the bottom edge; None when it is empty.
 pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let handle = window.window_handle();
     let id = handle.window_id();
@@ -530,7 +546,12 @@ pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     }
     let s = cx.default_global::<Toaster>().stacks.get_mut(&id)?;
     let (over, focus) = (s.over, s.focus.clone()?);
-    if s.live.iter().any(|l| l.clock.fading()) {
+    // Delu's hop in a glad toast: frames only while it plays (120 ms wait, then one beat)
+    if s.live.iter().any(|l| l.clock.fading())
+        || s.live
+            .iter()
+            .any(|l| l.toast.glad && l.toast.born.elapsed() < Duration::from_millis(600))
+    {
         window.request_animation_frame();
     }
     let shown: Vec<_> = s
@@ -593,7 +614,8 @@ pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         deferred(
             anchored()
                 .position_mode(AnchoredPositionMode::Window)
-                .position(point(px(0.), px(TOP)))
+                .anchor(Anchor::BottomLeft)
+                .position(point(px(0.), window.viewport_size().height - px(BOTTOM)))
                 .child(div().w(vw).flex().justify_center().child(area)),
         )
         .with_priority(20)

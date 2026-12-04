@@ -39,6 +39,9 @@ pub(crate) type Shared = SharedLlm<dyn LlmClient + Send + Sync>;
 #[cfg(target_family = "wasm")]
 pub(crate) type Shared = SharedLlm<dyn LlmClient>;
 
+/// The built client, shared.
+pub(crate) type SharedClient = SharedLlm<Llm>;
+
 /// The session's client type: one concrete wrapper, so the session need not be generic over the
 /// provider and can switch it at run time.
 #[derive(Clone)]
