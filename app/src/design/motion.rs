@@ -8,7 +8,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use gpui::{AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, Point, Window, point, px};
+use gpui::{
+    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
+    LayoutId, Pixels, Point, Window, point, px,
+};
 use web_time::Instant;
 
 /// A press or a hover colour (`--dur-micro`).
@@ -96,12 +99,18 @@ fn bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
     if t == 0. || t == 1. {
         return t;
     }
-    let at = |a: f32, b: f32, s: f32| 3. * a * (1. - s).powi(2) * s + 3. * b * (1. - s) * s * s + s.powi(3);
+    let at = |a: f32, b: f32, s: f32| {
+        3. * a * (1. - s).powi(2) * s + 3. * b * (1. - s) * s * s + s.powi(3)
+    };
     // x(s) rises with s, so bisection finds the s whose x is t
     let (mut lo, mut hi) = (0_f32, 1_f32);
     for _ in 0..24 {
         let mid = (lo + hi) / 2.;
-        if at(x1, x2, mid) < t { lo = mid } else { hi = mid }
+        if at(x1, x2, mid) < t {
+            lo = mid
+        } else {
+            hi = mid
+        }
     }
     at(y1, y2, (lo + hi) / 2.)
 }
@@ -130,7 +139,11 @@ pub fn set_gentle(on: bool) {
 }
 /// The level now: Reduced when the setting or the system asks for it.
 pub fn level() -> Level {
-    if OS_REDUCED.load(Ordering::Relaxed) || PREF_GENTLE.load(Ordering::Relaxed) { Level::Reduced } else { Level::Full }
+    if OS_REDUCED.load(Ordering::Relaxed) || PREF_GENTLE.load(Ordering::Relaxed) {
+        Level::Reduced
+    } else {
+        Level::Full
+    }
 }
 /// What the system asks for, where the platform can say; false elsewhere.
 pub fn os_reduced() -> bool {
@@ -138,11 +151,20 @@ pub fn os_reduced() -> bool {
     {
         use wasm_bindgen::JsCast;
         // window.matchMedia("(prefers-reduced-motion: reduce)").matches, by name: no extra web-sys features
-        let Some(win) = web_sys::window() else { return false };
+        let Some(win) = web_sys::window() else {
+            return false;
+        };
         let ask = || {
-            let f = js_sys::Reflect::get(&win, &"matchMedia".into()).ok()?.dyn_into::<js_sys::Function>().ok()?;
-            let list = f.call1(&win, &"(prefers-reduced-motion: reduce)".into()).ok()?;
-            js_sys::Reflect::get(&list, &"matches".into()).ok()?.as_bool()
+            let f = js_sys::Reflect::get(&win, &"matchMedia".into())
+                .ok()?
+                .dyn_into::<js_sys::Function>()
+                .ok()?;
+            let list = f
+                .call1(&win, &"(prefers-reduced-motion: reduce)".into())
+                .ok()?;
+            js_sys::Reflect::get(&list, &"matches".into())
+                .ok()?
+                .as_bool()
         };
         ask().unwrap_or(false)
     }
@@ -219,15 +241,28 @@ pub struct Frame {
 /// "every arrival ends" is a test.
 pub fn frame(spec: Spec, elapsed: Duration, level: Level) -> Frame {
     let Some(run) = elapsed.checked_sub(spec.delay) else {
-        return Frame { opacity: spec.seen, left: if level == Level::Full { 1. } else { 0. }, moving: true };
+        return Frame {
+            opacity: spec.seen,
+            left: if level == Level::Full { 1. } else { 0. },
+            moving: true,
+        };
     };
     let fade = spec.dur.min(SHORT);
     // Reduced: the fade alone, with no travel
-    let total = if level == Level::Full && spec.travel != Travel::None { spec.dur } else { fade };
+    let total = if level == Level::Full && spec.travel != Travel::None {
+        spec.dur
+    } else {
+        fade
+    };
     if run >= total {
-        return Frame { opacity: 1., left: 0., moving: false };
+        return Frame {
+            opacity: 1.,
+            left: 0.,
+            moving: false,
+        };
     }
-    let opacity = spec.seen + (1. - spec.seen) * ease_out((run.as_secs_f32() / fade.as_secs_f32()).min(1.));
+    let opacity =
+        spec.seen + (1. - spec.seen) * ease_out((run.as_secs_f32() / fade.as_secs_f32()).min(1.));
     let left = if level == Level::Full && spec.travel != Travel::None {
         let t = run.as_secs_f32() / spec.dur.as_secs_f32();
         1. - match spec.curve {
@@ -237,7 +272,11 @@ pub fn frame(spec: Spec, elapsed: Duration, level: Level) -> Frame {
     } else {
         0.
     };
-    Frame { opacity, left, moving: true }
+    Frame {
+        opacity,
+        left,
+        moving: true,
+    }
 }
 
 /// Wraps a surface so that it arrives: it fades in and, at the Full level, travels into place.
@@ -257,8 +296,18 @@ pub fn arrive(id: impl Into<ElementId>, child: impl IntoElement) -> Arrive {
     Arrive {
         id: id.into(),
         child: Some(child.into_any_element()),
-        spec: Spec { dur: MEDIUM, delay: Duration::ZERO, travel: Travel::None, curve: Curve::Out, seen: 0. },
-        now: Frame { opacity: 1., left: 0., moving: false },
+        spec: Spec {
+            dur: MEDIUM,
+            delay: Duration::ZERO,
+            travel: Travel::None,
+            curve: Curve::Out,
+            seen: 0.,
+        },
+        now: Frame {
+            opacity: 1.,
+            left: 0.,
+            moving: false,
+        },
     }
 }
 
@@ -314,7 +363,13 @@ impl Element for Arrive {
         None
     }
 
-    fn request_layout(&mut self, global_id: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, Self::RequestLayoutState) {
+    fn request_layout(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
         let spec = self.spec;
         if let Some(gid) = global_id {
             self.now = window.with_element_state(gid, |start: Option<Instant>, _| {
@@ -331,7 +386,15 @@ impl Element for Arrive {
         }
     }
 
-    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, child: &mut Self::RequestLayoutState, window: &mut Window, cx: &mut App) {
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let Some(child) = child else { return };
         let left = self.now.left;
         let offset: Point<Pixels> = match self.spec.travel {
@@ -342,10 +405,21 @@ impl Element for Arrive {
         };
         // the opacity is set for prepaint too, as `Div` does: anything the child defers is drawn with it
         let opacity = (self.now.opacity < 1.).then_some(self.now.opacity);
-        window.with_element_offset(offset, |window| window.with_element_opacity(opacity, |window| child.prepaint(window, cx)));
+        window.with_element_offset(offset, |window| {
+            window.with_element_opacity(opacity, |window| child.prepaint(window, cx))
+        });
     }
 
-    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, child: &mut Self::RequestLayoutState, (): &mut Self::PrepaintState, window: &mut Window, cx: &mut App) {
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        (): &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let Some(child) = child else { return };
         let opacity = (self.now.opacity < 1.).then_some(self.now.opacity);
         window.with_element_opacity(opacity, |window| child.paint(window, cx));
@@ -370,7 +444,8 @@ pub fn theme_blink(old_paper: gpui::Hsla) {
 
 /// The veil's opacity `elapsed` after a theme change; None once it is over.
 fn veil_opacity(elapsed: Duration) -> Option<f32> {
-    (elapsed < MEDIUM).then(|| VEIL_FROM * (1. - ease_out(elapsed.as_secs_f32() / MEDIUM.as_secs_f32())))
+    (elapsed < MEDIUM)
+        .then(|| VEIL_FROM * (1. - ease_out(elapsed.as_secs_f32() / MEDIUM.as_secs_f32())))
 }
 
 /// The theme blink's veil over the whole window while it fades; None at rest. It takes no clicks.
@@ -382,7 +457,14 @@ pub fn veil(window: &mut Window) -> Option<gpui::Div> {
         return None;
     };
     window.request_animation_frame();
-    Some(gpui::div().absolute().top_0().left_0().size_full().bg(color.opacity(opacity)))
+    Some(
+        gpui::div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .bg(color.opacity(opacity)),
+    )
 }
 
 #[cfg(test)]
@@ -396,7 +478,14 @@ mod tests {
         assert_eq!(veil_opacity(MEDIUM), None);
     }
 
-    const CURVES: [fn(f32) -> f32; 6] = [ease_out, ease_in, ease_move, spring_soft, spring_pop, spring_hop];
+    const CURVES: [fn(f32) -> f32; 6] = [
+        ease_out,
+        ease_in,
+        ease_move,
+        spring_soft,
+        spring_pop,
+        spring_hop,
+    ];
 
     #[test]
     fn curves_start_at_0_and_end_at_1() {
@@ -432,9 +521,21 @@ mod tests {
 
     #[test]
     fn springs_overshoot_by_their_named_share_and_no_more() {
-        assert!((1.005..1.02).contains(&peak(spring_soft)), "{}", peak(spring_soft));
-        assert!((1.07..1.11).contains(&peak(spring_pop)), "{}", peak(spring_pop));
-        assert!((1.20..1.26).contains(&peak(spring_hop)), "{}", peak(spring_hop));
+        assert!(
+            (1.005..1.02).contains(&peak(spring_soft)),
+            "{}",
+            peak(spring_soft)
+        );
+        assert!(
+            (1.07..1.11).contains(&peak(spring_pop)),
+            "{}",
+            peak(spring_pop)
+        );
+        assert!(
+            (1.20..1.26).contains(&peak(spring_hop)),
+            "{}",
+            peak(spring_hop)
+        );
     }
 
     #[test]
@@ -447,13 +548,28 @@ mod tests {
 
     #[test]
     fn tokens_are_finite_and_ordered() {
-        assert!(MICRO < EXIT && EXIT < SHORT && SHORT < MEDIUM && MEDIUM < POP && POP < LONG && LONG < BEAT && BEAT < PEEK && PEEK < SETTLE);
+        assert!(
+            MICRO < EXIT
+                && EXIT < SHORT
+                && SHORT < MEDIUM
+                && MEDIUM < POP
+                && POP < LONG
+                && LONG < BEAT
+                && BEAT < PEEK
+                && PEEK < SETTLE
+        );
         assert!(SETTLE <= Duration::from_millis(1500));
         const { assert!(NUDGE < HOP && HOP < SHIFT_S && SHIFT_S < SHIFT_M && SHIFT_M < SHIFT_L) };
     }
 
     fn spec(travel: Travel, curve: Curve, dur: Duration, delay: Duration) -> Spec {
-        Spec { dur, delay, travel, curve, seen: 0. }
+        Spec {
+            dur,
+            delay,
+            travel,
+            curve,
+            seen: 0.,
+        }
     }
 
     #[test]
@@ -463,7 +579,14 @@ mod tests {
         assert_eq!((first.opacity, first.left, first.moving), (0., 1., true));
         let mid = frame(s, Duration::from_millis(100), Level::Full);
         assert!(mid.opacity > 0.5 && mid.left < 0.5 && mid.left > 0. && mid.moving);
-        assert_eq!(frame(s, MEDIUM, Level::Full), Frame { opacity: 1., left: 0., moving: false });
+        assert_eq!(
+            frame(s, MEDIUM, Level::Full),
+            Frame {
+                opacity: 1.,
+                left: 0.,
+                moving: false
+            }
+        );
         // every arrival ends: long after, no frame is asked for
         assert!(!frame(s, Duration::from_secs(3600), Level::Full).moving);
     }
@@ -484,7 +607,9 @@ mod tests {
     #[test]
     fn a_pop_overshoots_its_place_and_comes_back() {
         let s = spec(Travel::By(0., 8.), Curve::Pop, POP, Duration::ZERO);
-        let lows = (0..320).map(|ms| frame(s, Duration::from_millis(ms), Level::Full).left).fold(1., f32::min);
+        let lows = (0..320)
+            .map(|ms| frame(s, Duration::from_millis(ms), Level::Full).left)
+            .fold(1., f32::min);
         assert!(lows < -0.05 && lows > -0.12, "{lows}");
         assert_eq!(frame(s, POP, Level::Full).left, 0.);
     }

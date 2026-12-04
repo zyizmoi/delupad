@@ -9,7 +9,10 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use gpui::{App, Div, Hsla, ParentElement, Styled, Transformation, Window, div, point, px, radians, rgb, size, svg};
+use gpui::{
+    App, Div, Hsla, ParentElement, Styled, Transformation, Window, div, point, px, radians, rgb,
+    size, svg,
+};
 use web_time::Instant;
 
 use crate::design::motion::{self, BEAT, HOP, LONG, PEEK, SHORT, ease_out, spring_hop, spring_pop};
@@ -107,7 +110,11 @@ impl Limiter {
             if since(self.last.iter().flatten().copied().max()).is_some_and(|d| d < ANY_GAP_MS) {
                 return false;
             }
-            while self.recent.front().is_some_and(|t| now.saturating_sub(*t) >= WINDOW_MS) {
+            while self
+                .recent
+                .front()
+                .is_some_and(|t| now.saturating_sub(*t) >= WINDOW_MS)
+            {
                 self.recent.pop_front();
             }
             if self.recent.len() >= WINDOW_MAX {
@@ -144,7 +151,16 @@ pub(crate) struct Pose {
 impl Pose {
     /// At rest: the logo, or the logo asleep.
     pub(crate) fn rest(asleep: bool) -> Self {
-        Pose { dy: 0., rot: 0., open: 0., look: (0., 0.), wide: 1., ear: 1., sink: if asleep { 1. } else { 0. }, z: None }
+        Pose {
+            dy: 0.,
+            rot: 0.,
+            open: 0.,
+            look: (0., 0.),
+            wide: 1.,
+            ear: 1.,
+            sink: if asleep { 1. } else { 0. },
+            z: None,
+        }
     }
 }
 
@@ -177,36 +193,78 @@ pub(crate) fn pose(m: Moment, t: f32, asleep: bool) -> Pose {
         }
     };
     match m {
-        Moment::Hop => Pose { dy: hop(t, motion::NUDGE), ..rest },
+        Moment::Hop => Pose {
+            dy: hop(t, motion::NUDGE),
+            ..rest
+        },
         Moment::Nod => {
             let dip = |a: f32, b: f32| (std::f32::consts::PI * seg(t, a, b)).sin();
-            Pose { dy: 2. * dip(0., 0.5) + 1.2 * dip(0.5, 1.), ..rest }
+            Pose {
+                dy: 2. * dip(0., 0.5) + 1.2 * dip(0.5, 1.),
+                ..rest
+            }
         }
-        Moment::Wiggle => Pose { rot: 0.122 * (3. * std::f32::consts::PI * t).sin() * (1. - t), ..rest },
+        Moment::Wiggle => Pose {
+            rot: 0.122 * (3. * std::f32::consts::PI * t).sin() * (1. - t),
+            ..rest
+        },
         Moment::Flick => {
-            let ear = if t < 0.25 { 1. - 0.45 * ease_out(seg(t, 0., 0.25)) } else { 0.55 + 0.45 * spring_hop(seg(t, 0.25, 1.)) };
+            let ear = if t < 0.25 {
+                1. - 0.45 * ease_out(seg(t, 0., 0.25))
+            } else {
+                0.55 + 0.45 * spring_hop(seg(t, 0.25, 1.))
+            };
             Pose { ear, ..rest }
         }
         Moment::Peek => {
             let glance = hold(t, 0.32, 0.46, 0.76, 0.89);
-            Pose { open: hold(t, 0., 0.1, 0.9, 1.), look: (0.9 * glance, 0.), ..rest }
+            Pose {
+                open: hold(t, 0., 0.1, 0.9, 1.),
+                look: (0.9 * glance, 0.),
+                ..rest
+            }
         }
         Moment::Sheepish => {
             let away = hold(t, 0.14, 0.34, 0.72, 0.85);
             let droop = ease_out(seg(t, 0., 0.3)) - spring_pop(seg(t, 0.7, 1.));
-            Pose { open: hold(t, 0., 0.13, 0.86, 1.), look: (-0.8 * away, 0.6 * away), ear: 1. - 0.2 * droop, ..rest }
+            Pose {
+                open: hold(t, 0., 0.13, 0.86, 1.),
+                look: (-0.8 * away, 0.6 * away),
+                ear: 1. - 0.2 * droop,
+                ..rest
+            }
         }
         Moment::Perk => {
             let up = spring_hop(seg(t, 0.14, 0.5)) * (1. - ease_out(seg(t, 0.72, 0.85)));
-            Pose { open: hold(t, 0., 0.13, 0.86, 1.), wide: 1. + 0.18 * up, ear: 1. + 0.25 * up, ..rest }
+            Pose {
+                open: hold(t, 0., 0.13, 0.86, 1.),
+                wide: 1. + 0.18 * up,
+                ear: 1. + 0.25 * up,
+                ..rest
+            }
         }
-        Moment::Blink => Pose { open: hold(t, 0., 0.35, 0.65, 1.), ..rest },
+        Moment::Blink => Pose {
+            open: hold(t, 0., 0.35, 0.65, 1.),
+            ..rest
+        },
         Moment::Nap => {
             let sink = ease_out(seg(t, 0., LONG.as_secs_f32() / PEEK.as_secs_f32()));
-            let z = if t < 0.4 { t / 0.4 } else { 1. - seg(t, 0.4, 1.) };
-            Pose { sink, z: Some((z, t)), ..rest }
+            let z = if t < 0.4 {
+                t / 0.4
+            } else {
+                1. - seg(t, 0.4, 1.)
+            };
+            Pose {
+                sink,
+                z: Some((z, t)),
+                ..rest
+            }
         }
-        Moment::Wake => Pose { sink: 1. - ease_out(seg(t, 0., 0.3)), dy: hop(t, 0.), ..rest },
+        Moment::Wake => Pose {
+            sink: 1. - ease_out(seg(t, 0., 0.3)),
+            dy: hop(t, 0.),
+            ..rest
+        },
     }
 }
 
@@ -285,13 +343,34 @@ fn eye_color() -> Hsla {
 
 /// One flat layer of the pad, `s` px square: scaled about (`ax`, `ay`) on the 256 grid, turned
 /// with the pad, and moved by `shift` px.
-fn layer(name: &'static str, color: Hsla, s: f32, scale: (f32, f32), anchor: (f32, f32), shift: (f32, f32), rot: f32) -> gpui::Svg {
+fn layer(
+    name: &'static str,
+    color: Hsla,
+    s: f32,
+    scale: (f32, f32),
+    anchor: (f32, f32),
+    shift: (f32, f32),
+    rot: f32,
+) -> gpui::Svg {
     let k = s / 256.;
     // gpui scales about the centre; this moves the anchor back to where it was
-    let (dx, dy) = ((1. - scale.0) * (anchor.0 - 128.) * k, (1. - scale.1) * (anchor.1 - 128.) * k);
-    let mut layer = svg().path(name).absolute().top_0().left_0().size(px(s)).text_color(color);
+    let (dx, dy) = (
+        (1. - scale.0) * (anchor.0 - 128.) * k,
+        (1. - scale.1) * (anchor.1 - 128.) * k,
+    );
+    let mut layer = svg()
+        .path(name)
+        .absolute()
+        .top_0()
+        .left_0()
+        .size(px(s))
+        .text_color(color);
     if scale != (1., 1.) || shift != (0., 0.) || rot != 0. {
-        layer = layer.with_transformation(Transformation::scale(size(scale.0, scale.1)).with_rotation(radians(rot)).with_translation(point(px(dx + shift.0), px(dy + shift.1))));
+        layer = layer.with_transformation(
+            Transformation::scale(size(scale.0, scale.1))
+                .with_rotation(radians(rot))
+                .with_translation(point(px(dx + shift.0), px(dy + shift.1))),
+        );
     }
     layer
 }
@@ -300,7 +379,9 @@ fn layer(name: &'static str, color: Hsla, s: f32, scale: (f32, f32), anchor: (f3
 /// while it is; at rest it is three flat layers and asks for nothing.
 pub(crate) fn face(s: f32, window: &mut Window) -> Div {
     let pose = FACE.with_borrow_mut(|f| {
-        let Some((m, at)) = f.playing else { return Pose::rest(f.asleep) };
+        let Some((m, at)) = f.playing else {
+            return Pose::rest(f.asleep);
+        };
         let t = at.elapsed().as_secs_f32() / m.length().as_secs_f32();
         if t >= 1. || !motion::full() {
             f.playing = None;
@@ -319,17 +400,49 @@ fn draw(s: f32, pose: Pose) -> Div {
     let eyes = if pose.open < 0.5 {
         // shut, closing to a line as they start to open; asleep they sink and flatten
         let sy = ((1. - 2. * pose.open) * (1. - 0.5 * pose.sink)).max(0.08);
-        layer("branding/delu/eyes-shut.svg", eye_color(), s, (1., sy), (128., 150.), (body.0, body.1 + pose.sink * u), pose.rot)
+        layer(
+            "branding/delu/eyes-shut.svg",
+            eye_color(),
+            s,
+            (1., sy),
+            (128., 150.),
+            (body.0, body.1 + pose.sink * u),
+            pose.rot,
+        )
     } else {
         let sy = (2. * pose.open - 1.).max(0.08) * pose.wide;
-        layer("branding/delu/eyes-open.svg", eye_color(), s, (pose.wide, sy), (128., 152.), (body.0 + pose.look.0 * u, body.1 + pose.look.1 * u), pose.rot)
+        layer(
+            "branding/delu/eyes-open.svg",
+            eye_color(),
+            s,
+            (pose.wide, sy),
+            (128., 152.),
+            (body.0 + pose.look.0 * u, body.1 + pose.look.1 * u),
+            pose.rot,
+        )
     };
     div()
         .relative()
         .flex_none()
         .size(px(s))
-        .child(layer("branding/delu/pad.svg", pad_color(), s, (1., 1.), (128., 128.), body, pose.rot))
-        .child(layer("branding/delu/ear.svg", ear_color(), s, (pose.ear, pose.ear), (192., 64.), body, pose.rot))
+        .child(layer(
+            "branding/delu/pad.svg",
+            pad_color(),
+            s,
+            (1., 1.),
+            (128., 128.),
+            body,
+            pose.rot,
+        ))
+        .child(layer(
+            "branding/delu/ear.svg",
+            ear_color(),
+            s,
+            (pose.ear, pose.ear),
+            (192., 64.),
+            body,
+            pose.rot,
+        ))
         .child(eyes)
         .children(pose.z.map(|(opacity, drift)| {
             div()
@@ -349,26 +462,50 @@ fn draw(s: f32, pose: Pose) -> Div {
 mod tests {
     use super::{Limiter, Moment, Pose, pose};
 
-    const ALL: [Moment; 10] = [Moment::Peek, Moment::Hop, Moment::Nod, Moment::Sheepish, Moment::Perk, Moment::Flick, Moment::Wiggle, Moment::Nap, Moment::Wake, Moment::Blink];
+    const ALL: [Moment; 10] = [
+        Moment::Peek,
+        Moment::Hop,
+        Moment::Nod,
+        Moment::Sheepish,
+        Moment::Perk,
+        Moment::Flick,
+        Moment::Wiggle,
+        Moment::Nap,
+        Moment::Wake,
+        Moment::Blink,
+    ];
 
     #[test]
     fn the_layers_are_bundled() {
         for name in ["pad", "ear", "eyes-shut", "eyes-open"] {
-            assert!(crate::assets::get(&format!("branding/delu/{name}.svg")).is_some(), "{name}");
+            assert!(
+                crate::assets::get(&format!("branding/delu/{name}.svg")).is_some(),
+                "{name}"
+            );
         }
     }
 
     #[test]
     fn every_moment_is_finite_and_ends_at_rest() {
         for m in ALL {
-            assert!(m.length() <= std::time::Duration::from_millis(1100), "{m:?}");
+            assert!(
+                m.length() <= std::time::Duration::from_millis(1100),
+                "{m:?}"
+            );
             let asleep = m == Moment::Nap;
             assert_eq!(pose(m, 1., asleep), Pose::rest(asleep), "{m:?}");
             assert_eq!(pose(m, 9., asleep), Pose::rest(asleep), "{m:?}");
             // and arrives there smoothly: the last frames are within a pixel's tenth of rest
             let near = pose(m, 0.995, asleep);
             let rest = Pose::rest(asleep);
-            assert!((near.dy - rest.dy).abs() < 0.1 && near.rot.abs() < 0.01 && near.open < 0.1 && (near.ear - 1.).abs() < 0.02 && (near.sink - rest.sink).abs() < 0.02, "{m:?} {near:?}");
+            assert!(
+                (near.dy - rest.dy).abs() < 0.1
+                    && near.rot.abs() < 0.01
+                    && near.open < 0.1
+                    && (near.ear - 1.).abs() < 0.02
+                    && (near.sink - rest.sink).abs() < 0.02,
+                "{m:?} {near:?}"
+            );
         }
     }
 
@@ -377,11 +514,19 @@ mod tests {
         for m in ALL {
             for i in 0..=200 {
                 let p = pose(m, i as f32 / 200., m == Moment::Nap);
-                for v in [p.dy, p.rot, p.open, p.look.0, p.look.1, p.wide, p.ear, p.sink] {
+                for v in [
+                    p.dy, p.rot, p.open, p.look.0, p.look.1, p.wide, p.ear, p.sink,
+                ] {
                     assert!(v.is_finite(), "{m:?} {i}");
                 }
                 // Delu stays in its tile: never more than 4 px (of 22) from rest
-                assert!(p.dy.abs() <= 4. && p.rot.abs() < 0.13 && (0. ..=1.).contains(&p.open) && (0.5..=1.35).contains(&p.ear), "{m:?} {i} {p:?}");
+                assert!(
+                    p.dy.abs() <= 4.
+                        && p.rot.abs() < 0.13
+                        && (0. ..=1.).contains(&p.open)
+                        && (0.5..=1.35).contains(&p.ear),
+                    "{m:?} {i} {p:?}"
+                );
             }
         }
     }
