@@ -21,6 +21,14 @@ use crate::model::BlockKind;
 
 /// The most notes mirrored for retrieval of earlier notes, and the largest one.
 const MIRROR_NOTES: usize = 300;
+
+/// The first `n` of `items` by path: the same notes whatever order they came in (a sample that follows the
+/// sidebar's order gives the graph different notes, and so different counts, from one load to the next).
+fn first_in_path_order<T>(mut items: Vec<T>, path: impl Fn(&T) -> &str, n: usize) -> Vec<T> {
+    items.sort_by(|a, b| path(a).cmp(path(b)));
+    items.truncate(n);
+    items
+}
 const MIRROR_BYTES: u64 = 200_000;
 /// Slow re-check while a power or spending gate holds automatic runs back (no event says the
 /// battery was plugged in on every platform).
@@ -538,7 +546,8 @@ impl Workspace {
         out
     }
 
-    /// The other Markdown notes of the open note's library folder, for earlier-note retrieval.
+    /// The other Markdown notes of the open note's library folder, for earlier-note retrieval, the first
+    /// `MIRROR_NOTES` by path.
     fn reader_siblings(&self, skip: &str) -> Vec<(String, String)> {
         let Some(top) = self
             .current
@@ -548,7 +557,13 @@ impl Workspace {
         else {
             return vec![];
         };
-        self.entries
+        self.reader_siblings_in(&top, skip)
+    }
+
+    /// The notes of the library folder `top` other than `skip`, for the mirror.
+    fn reader_siblings_in(&self, top: &str, skip: &str) -> Vec<(String, String)> {
+        let wanted: Vec<_> = self
+            .entries
             .iter()
             .filter(|e| {
                 e.top == top
@@ -559,7 +574,11 @@ impl Workspace {
                     && e.meta.rel.ends_with(".md")
                     && e.meta.rel != skip
             })
-            .take(MIRROR_NOTES)
+            .collect();
+        // By path, not in sidebar order: which notes the reader knows (and so which tensions and
+        // connections the graph has) must not depend on how the sidebar happens to be sorted or dragged.
+        first_in_path_order(wanted, |e| e.meta.rel.as_str(), MIRROR_NOTES)
+            .into_iter()
             .filter_map(|e| {
                 let p = self.store.file_path(&e.id)?;
                 if delu_doc::vfs::metadata(&p).ok()?.len() > MIRROR_BYTES {
@@ -568,6 +587,34 @@ impl Workspace {
                 Some((e.meta.rel.clone(), delu_doc::vfs::read_to_string(&p).ok()?))
             })
             .collect()
+    }
+
+    /// The Graph was opened with no note: the reader's contradictions are what its tensions are made of, and they
+    /// come from the bridge, which a note's opening makes. Without one, a window that landed on the Graph (a
+    /// reload) had no tensions and fewer connections than the same library opened through a note (QA 31). The
+    /// bridge covers the library the window works in; the first note opened after it finds it made.
+    pub(crate) fn reader_open_library(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.reader.bridge.is_some() {
+            return;
+        }
+        let Some(top) = self.reader.top.clone().or_else(|| self.store.active_top()) else {
+            return;
+        };
+        let Some(root) = self.store.top_path(&top) else {
+            return;
+        };
+        let notes = self.reader_siblings_in(&top, "");
+        let settings = crate::settings::prefs().reader.to_settings();
+        match Bridge::open(&notes, Some(root), settings) {
+            Ok(b) => {
+                self.reader.read_only = b.access().is_read_only();
+                self.reader.bridge = Some(b);
+                self.reader.top = Some(top);
+                self.sync_embed_attach();
+                self.graph_push_annotations(cx);
+            }
+            Err(e) => self.reader_trouble(e.friendly(), cx),
+        }
     }
 
     /// A document was opened: make sure the bridge covers its library folder, mirror the note,
@@ -2356,5 +2403,24 @@ mod caret_tests {
         assert!(keeps_caret_text(None, Some(3)));
         // Enter: the caret is in a new block, the old paragraph's text stays for the observer
         assert!(!keeps_caret_text(Some(3), Some(4)));
+    }
+}
+
+#[cfg(test)]
+mod sample_tests {
+    use super::first_in_path_order;
+
+    /// QA 31: the graph's counts changed between loads of one library because the mirror took the first notes in
+    /// sidebar order. The same notes, in any order, give the same sample.
+    #[test]
+    fn the_mirror_sample_does_not_depend_on_the_order_notes_come_in() {
+        let paths = ["b/z.md", "a.md", "c.md", "b/a.md", "Z.md"];
+        let mut rev = paths.to_vec();
+        rev.reverse();
+        fn take(v: Vec<&str>) -> Vec<&str> {
+            first_in_path_order(v, |p| p, 3)
+        }
+        assert_eq!(take(paths.to_vec()), ["Z.md", "a.md", "b/a.md"]);
+        assert_eq!(take(rev), take(paths.to_vec()));
     }
 }
