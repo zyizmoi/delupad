@@ -187,6 +187,8 @@ pub enum Status {
     Dismissed,
     /// One of its notes changed since it was derived, so it will be derived again.
     Stale,
+    /// A confirmed relation you took back. Not proposed again until a passage changes.
+    Removed,
 }
 
 impl Status {

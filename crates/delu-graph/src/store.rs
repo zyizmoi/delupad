@@ -25,6 +25,20 @@ pub enum Actor {
     User,
     /// The model, through the second reader.
     Ai,
+    /// A change made in the file by hand or by another app (the key was deleted).
+    File,
+}
+
+/// What Confirm wrote: the note, the frontmatter key, and the link target. The reason is
+/// not here: the note gets the key and the wikilink only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wrote {
+    /// The note whose frontmatter was edited.
+    pub note: NoteKey,
+    /// The key, one of the four relation keys.
+    pub key: String,
+    /// The link target as written inside `[[…]]`.
+    pub target: String,
 }
 
 /// One line of the decision log. Every event has a unique `eid` (to merge logs) and a time.
@@ -75,10 +89,8 @@ pub enum RelationEvent {
         a: NoteKey,
         /// Second note.
         b: NoteKey,
-        /// The frontmatter key written.
-        key: String,
-        /// The note whose frontmatter was edited.
-        wrote_to: NoteKey,
+        /// What was written to which note.
+        wrote: Wrote,
         /// Who decided.
         by: Actor,
         /// Unix ms.
@@ -104,8 +116,10 @@ pub enum RelationEvent {
         /// Unix ms.
         at: i64,
     },
-    /// A decision was taken back (undo of a confirm or a dismissal).
-    Restored {
+    /// A decision was taken back. With `undo` (the toast, Cmd+Z) the relation is proposed again;
+    /// without it ("Remove relation", or the key deleted in the file) it is Removed and is not
+    /// proposed again until a passage changes.
+    Removed {
         /// Unique event id.
         eid: String,
         /// The edge.
@@ -117,6 +131,11 @@ pub enum RelationEvent {
         a: NoteKey,
         /// Second note.
         b: NoteKey,
+        /// Who took it back.
+        by: Actor,
+        /// True for an undo of a confirmation.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        undo: bool,
         /// Unix ms.
         at: i64,
     },
@@ -130,7 +149,7 @@ impl RelationEvent {
             Self::Proposed { eid, .. }
             | Self::Confirmed { eid, .. }
             | Self::Dismissed { eid, .. }
-            | Self::Restored { eid, .. } => eid,
+            | Self::Removed { eid, .. } => eid,
         }
     }
 
@@ -141,7 +160,7 @@ impl RelationEvent {
             Self::Proposed { at, .. }
             | Self::Confirmed { at, .. }
             | Self::Dismissed { at, .. }
-            | Self::Restored { at, .. } => *at,
+            | Self::Removed { at, .. } => *at,
         }
     }
 
@@ -152,7 +171,7 @@ impl RelationEvent {
             Self::Proposed { edge, .. }
             | Self::Confirmed { edge, .. }
             | Self::Dismissed { edge, .. }
-            | Self::Restored { edge, .. } => edge,
+            | Self::Removed { edge, .. } => edge,
         }
     }
 
@@ -162,8 +181,9 @@ impl RelationEvent {
             Self::Proposed { .. } => Status::Proposed,
             Self::Confirmed { .. } => Status::Confirmed,
             Self::Dismissed { .. } => Status::Dismissed,
-            Self::Restored { .. } if has_proposal => Status::Proposed,
-            Self::Restored { .. } => Status::Live,
+            Self::Removed { undo: true, .. } if has_proposal => Status::Proposed,
+            Self::Removed { undo: true, .. } => Status::Live,
+            Self::Removed { .. } => Status::Removed,
         }
     }
 
@@ -172,7 +192,7 @@ impl RelationEvent {
             Self::Proposed { ty, a, b, .. }
             | Self::Confirmed { ty, a, b, .. }
             | Self::Dismissed { ty, a, b, .. }
-            | Self::Restored { ty, a, b, .. } => (ty, a, b),
+            | Self::Removed { ty, a, b, .. } => (ty, a, b),
         }
     }
 }
@@ -209,8 +229,8 @@ pub struct Decision {
     pub status: Status,
     /// The reader's proposal, if there was one.
     pub proposal: Option<Proposal>,
-    /// The frontmatter key written when you confirmed, if you did.
-    pub written_key: Option<String>,
+    /// What Confirm wrote, if it did and has not been taken back.
+    pub written: Option<Wrote>,
     /// The status after each event, oldest first: (time, status).
     pub timeline: Vec<(i64, Status)>,
 }
@@ -264,7 +284,7 @@ impl Decisions {
                 b: b.clone(),
                 status: Status::Live,
                 proposal: None,
-                written_key: None,
+                written: None,
                 timeline: Vec::new(),
             });
             match e {
@@ -286,8 +306,8 @@ impl Decisions {
                         at: *at,
                     });
                 }
-                RelationEvent::Confirmed { key, .. } => d.written_key = Some(key.clone()),
-                RelationEvent::Restored { .. } => d.written_key = None,
+                RelationEvent::Confirmed { wrote, .. } => d.written = Some(wrote.clone()),
+                RelationEvent::Removed { .. } => d.written = None,
                 RelationEvent::Dismissed { .. } => {}
             }
             d.status = e.status(d.proposal.is_some());
@@ -363,7 +383,7 @@ impl Decisions {
                 e.basis.clone_from(&p.basis);
                 e.at = p.at;
             }
-            e.key.clone_from(&d.written_key);
+            e.key = d.written.as_ref().map(|w| w.key.clone());
             data.add_edge(e);
         }
     }
@@ -457,9 +477,9 @@ pub fn merge_logs(a: &str, b: &str) -> Result<String, GraphError> {
 ///
 /// let vault = MemoryVault::new();
 /// let store = GraphStore::new(&vault);
-/// let ev = RelationEvent::Restored { eid: "e1".into(),
+/// let ev = RelationEvent::Removed { eid: "e1".into(),
 ///     edge: EdgeId::derive(EdgeType::SimilarTo, "a.md", "b.md", ""), ty: EdgeType::SimilarTo,
-///     a: NoteKey::new("a.md")?, b: NoteKey::new("b.md")?, at: 1 };
+///     a: NoteKey::new("a.md")?, b: NoteKey::new("b.md")?, by: Actor::User, undo: true, at: 1 };
 /// block_on(store.append(&ev))?;
 /// assert_eq!(block_on(store.load())?.events, vec![ev]);
 /// # Ok::<(), delu_graph::GraphError>(())
@@ -558,8 +578,7 @@ mod tests {
                 ty,
                 a: a.clone(),
                 b,
-                key: "supports".into(),
-                wrote_to: a,
+                wrote: Wrote { note: a, key: "supports".into(), target: "B".into() },
                 by: Actor::User,
                 at,
             },
@@ -573,12 +592,14 @@ mod tests {
                 by: Actor::User,
                 at,
             },
-            _ => RelationEvent::Restored {
+            _ => RelationEvent::Removed {
                 eid: eid.into(),
                 edge,
                 ty,
                 a,
                 b,
+                by: Actor::User,
+                undo: true,
                 at,
             },
         }
