@@ -556,6 +556,12 @@ pub struct Workspace {
     pub(crate) editor_sub: Option<Subscription>,
     /// The second reader (src/delu_reader/).
     pub(crate) reader: crate::delu_reader::DeluReader,
+    pub(crate) shell: crate::delu_shell::Shell,
+    /// Phone and tablet touch layer (src/delu_mobile/).
+    pub(crate) mobile: crate::delu_mobile::MobileUi,
+    /// Built-in git sync, the folder watcher and earlier-note search (src/delu_sync/).
+    #[cfg_attr(target_family = "wasm", allow(dead_code))] // reason: sync is not available in the browser
+    pub(crate) sync: crate::delu_sync::SyncState,
     /// Opened while the first listing runs: the start document opens once it is done.
     start_later: bool,
     /// The loading layer covered the note area when the listing came back: it fades out there.
@@ -699,6 +705,7 @@ impl Workspace {
                 }
                 // What was written last stays a version, as when the page is left (#488).
                 if !this.unsaved && let Some(id) = &this.current { this.store.forget_loaded(id); }
+                this.sync_on_quit();
                 async {}
             }),
         ];
@@ -712,7 +719,7 @@ impl Workspace {
                 saved
             }).unwrap_or(true)
         });
-        if !quick { crate::settings::watch_themes(cx); }
+        if !quick { crate::settings::watch_themes(cx); Self::sync_start(cx); }
         // A file written into the library from outside (a model writing a
         // note, say) joins it without going away and back: each top-level folder's
         // shape is compared every couple of seconds, and those that changed are
@@ -887,6 +894,9 @@ impl Workspace {
             after_save: None,
             editor_sub: None,
             reader: crate::delu_reader::DeluReader::new(cx),
+            shell: Default::default(),
+            mobile: Default::default(),
+            sync: Default::default(),
             start_later: start_later && document.is_none() && !quick,
             load_cover: false,
             _subs: subs,
@@ -1758,7 +1768,7 @@ impl Workspace {
     /// mid-gesture): the 2 s poll looks again even if the file stays as it is.
     /// Edits here go first, as a save: one that finds the file changed refuses
     /// to write over it (保存失败: 重试, 另存副本, 重新载入), a document and a 画板 alike.
-    fn refresh_external(&mut self, on_stack: Option<gpui::WindowId>, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn refresh_external(&mut self, on_stack: Option<gpui::WindowId>, cx: &mut Context<Self>) -> bool {
         if self.preview.is_some() || self.store.file_task_busy() || self.tree_writes_pending() || matches!(self.confirm, Some(Confirm::SaveFailed)) { return false }
         let Some(id) = self.current.clone() else { return true };
         if !self.unsaved { self.follow_moved_links(cx); }
@@ -2033,6 +2043,7 @@ impl Workspace {
             .collect();
         let hidden = self.entries.iter().find(|e| e.id == id).is_some_and(|e| e.meta.refs_hidden);
         ed.update(cx, |e, cx| e.set_links(id, docs, backlinks, hidden, cx));
+        self.shell_sync_props(cx);
     }
 
     /// A 反向引用 line: open that document at its `ordinal`th block.
@@ -2258,6 +2269,7 @@ impl Workspace {
                     )),
             )
             .child(div().flex_1().min_w(px(16.)))
+            .children(self.sync_top_bar(cx))
             .children(self.reader_top_bar(pane_w, cx))
             .child(
                 // + · 搜索 · …: "…" and 搜索 sit where a folder page's do, "+" first as there
@@ -2304,7 +2316,7 @@ impl Workspace {
 }
 
 /// Header and action group share an 8px top/right inset.
-pub const HEADER_H: f32 = 48.;
+pub const HEADER_H: f32 = 44.;
 /// The narrowest the main pane (document, folder page, settings) gets and the
 /// window's minimum width: a narrower window hides the sidebar.
 pub const DOC_MIN_W: f32 = 480.;
@@ -2318,6 +2330,9 @@ pub(crate) const HEADER_ACTIONS_GAP: f32 = 2.;
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::devtools::frame_begin();
+        self.shell_home(window, cx);
+        // delu_mobile hook: size class, input mode, safe areas and keyboard height for this frame
+        crate::delu_mobile::sync(window, cx);
         // No page picked: the default folder's page; with no folder open, the empty state.
         if self.view == View::Default && let Some(row) = self.default_folder() {
             self.folder_current = Some(row.clone());
@@ -2373,7 +2388,7 @@ impl Render for Workspace {
         }
         self.sidebar_was_open = self.sidebar_open;
         self.sync_focus(window, cx);
-        let sidebar = if self.sidebar_open { Some(if matches!(self.view, View::Settings | View::Trash) { self.render_settings_sidebar(window, cx) } else { self.render_sidebar(window, cx) }) } else { None };
+        let sidebar = if self.sidebar_open { Some(if matches!(self.view, View::Settings | View::Trash) { self.render_settings_sidebar(window, cx) } else { self.render_delu_sidebar(window, cx) }) } else { None };
         let row_menu = self.render_row_menu(window, cx);
         let resize = (self.sidebar_open && !matches!(self.view, View::Settings | View::Trash)).then(|| self.render_resize_handle(window, cx));
         let resize_overlay = self.render_resize_overlay(cx);
@@ -2390,12 +2405,15 @@ impl Render for Workspace {
         self.dialog_focus.sync(self.export_md.is_some() || self.doc_info.is_some() || self.import_apps.is_some(), window, cx);
         let confirm = self.render_confirm(cx);
         let trash_menu = self.render_trash_menu(cx);
-        let page_menus = self.render_page_menus(cx);
+        let mut page_menus = self.render_page_menus(cx);
+        page_menus.extend(self.shell_menus(cx));
         let theme_menu = self.render_theme_menu(cx);
         let lang_menu = self.render_lang_menu(cx);
         let pref_menu = self.render_pref_menu(cx);
         let font_menu = self.render_font_menu(cx);
         let toast = crate::design::toast::toaster(window, cx);
+        // delu_mobile hook: selection bar, handles, note sheet and keyboard toolbar over the editor
+        let mobile_layer = if self.view == View::Doc { self.mobile_layer(cx) } else { None };
         let forced_update = crate::update::prompt(window, cx);
         let mode_menu = self.render_mode_menu(cx);
         let main = match self.view {
@@ -2405,8 +2423,9 @@ impl Render for Workspace {
                 .h_full()
                 .flex()
                 .flex_col()
-                .child(if self.focus_mode.on() { self.focus_bar(cx) } else { crate::regions::part(div().flex_none(), &self.parts.header, &self.focus).child(self.top_bar(f32::from(window.viewport_size().width) - if self.sidebar_open { self.sidebar_w(window) } else { 0. }, cx)).into_any_element() })
+                .child(if self.focus_mode.on() { self.focus_bar(cx) } else { crate::regions::part(div().flex_none(), &self.parts.header, &self.focus).child(self.delu_top_bar(f32::from(window.viewport_size().width) - if self.sidebar_open { self.sidebar_w(window) } else { 0. }, cx)).into_any_element() })
                 .children(self.render_history_banner(cx))
+                .children(self.sync_banner(cx))
                 .child(
                     div()
                         .flex_1()
@@ -2425,6 +2444,7 @@ impl Render for Workspace {
                         )
                         .children(self.render_shortcuts(cx)),
                 )
+                .child(self.delu_status_bar())
                 .into_any_element(),
             View::Default => self.render_empty(cx),
             View::Folder => self.render_folder(window, cx),
@@ -2432,6 +2452,7 @@ impl Render for Workspace {
             View::Settings => self.render_settings(window, cx),
         };
         let move_dlg = self.render_move_dialog(cx);
+        let sync_dlg = self.sync_merge_dialog(cx);
         let export_md = self.render_export_md(cx);
         let import_apps = self.render_import_apps(cx);
         // Only the note stands out: a white plane flush with the window's top,
@@ -2662,6 +2683,7 @@ impl Render for Workspace {
             .children(font_menu)
             .children(confirm)
             .children(move_dlg)
+            .children(sync_dlg)
             .children(export_md)
             .children(import_apps)
             .children(search)
@@ -2674,6 +2696,7 @@ impl Render for Workspace {
             .children(create_menu)
             .children(crumb_menu)
             .children(forced_update)
+            .children(mobile_layer)
             .children(toast)
             .children(crate::devtools::frame_probe())
     }

@@ -1,4 +1,51 @@
-# Design parity: remaining differences
+# Design parity: web build vs design/mockup.html
+
+Checked in the Orca browser at 1438x1098 (the mockup frame), scale 1, same content (demo library in `app/web/delu-library/`).
+Pairs (mockup left, web right): `docs/screenshots/web-match-desktop-main.png`, `web-match-dark.png`. Before: `web-parity-note-before.png`; after: `web-parity-note-after.png`.
+
+## Table
+
+Pairs (mockup left, web right): `web-match-desktop-main.png`, `web-match-dark.png`, `web-match-settings-sidebar.png`. `web-match-desktop-main-real-diff.png` marks in red what is left of the light screen after the antialiasing filter below.
+
+How the diff is made (same viewport, mockup.html rendered in the same Orca browser): both images are blurred (Gaussian 2.2 px) and a pixel only counts when no shift of the other image by up to 2 px makes it match, so antialiasing and 1-2 px glyph offsets drop out. Raw pixels over threshold are about 11% (mostly text edges); after the filter:
+
+| Screen | Raw diff px >24 | Real diff (filtered) |
+|---|---|---|
+| Light, desktop main (1438 x 1098) | 179,588 (11.4%) | 5,648 (0.36%) |
+| Dark (design/dark.png state) | 167,682 (10.6%) | 5,345 (0.34%) |
+| Settings, Second reader (1180 x 820) | 96,898 | 44,856 (4.6%), all in the page body owned by the settings screen (extra providers, key state), not the sidebar |
+
+What the 0.38% is (light): the status bar path text and the sidebar footer (web-only, below), the "Check me" key cap glyphs, a few word-spacing shifts in the paragraph text (Newsreader hinting) and the last lines of the contradiction card (its text wraps one word earlier).
+
+| Screen | Element | Status |
+|---|---|---|
+| Writing | Sidebar structure, order, counts (Essays 7, Reading notes 38, Life admin 12, Journal 214, Inbox 3), Linked here | fixed (`src/delu_shell.rs`, `.delu/folder-order`) |
+| Writing | Top bar, cadence dropdown, note header, status bar rows | fixed |
+| Writing | Body, headings (gaps 30/17), callout, to-dos, title letter-spacing | fixed |
+| Writing | Block hover + and grip, Alt+Up / Alt+Down | fixed |
+| Writing | Margin cards: selected card, "2 of 4", "You" note, contradiction quote with "Flat hunt — shortlist · 14 Mar" | fixed |
+| Dark | Colours, cards, chips | fixed (0.34% real) |
+| Settings | Sidebar: dots, "Settings" label, 28 px rows, active row, glasses icon | fixed |
+| Settings | Page body (providers, key row) | owned by the settings screen, see its section below |
+
+## Remaining differences and reasons
+
+- Footer: the mockup says `~/Notes · 412 files`. The browser has no folder path, so the web build shows the library's name (`Field Notes · 412 files`). This is the one intended web-only difference of the shell. The same goes for the status bar path (`/Field Notes/Essays/...`, and the file name as stored: `Stop making cities build parking.md` against the mockup's slug).
+- Window dots show only on web, since native has real traffic lights. The settings frame has no rounded window border for the same reason.
+- Check me key cap: the glyphs inside the key cap differ slightly from the mockup's.
+
+## Choices
+- Folder order and default expansion: `.delu/folder-order` in the library (a " +" suffix opens a folder by default; `Folder/*` shows only the children listed by name; `- Name` hides a folder from the tree, its notes still count).
+- Demo data: `web/demo_filler.py` adds sample notes on a staged copy at build time (never in the repo): Essays 7, Reading notes 38, Life admin 12, Journal 214, Inbox 3 (the notes outside any folder), plus 138 in an `Archive` folder the tree hides, so the footer reads 412 files. The mockup's own folder counts add to 274, so the other 138 have to live somewhere. Bundle size 2.8 KB to 7.1 KB packed; first load measured 3 runs each with and without the filler (median 2.8 s both, runs vary 2.3-6.3 s), no measurable cost.
+- The contradiction card sits 9 px higher than its paragraph, as in the mockup (`--y:-6px`).
+- Today = notes modified today. Pinned = frontmatter `pinned: true`. Inbox = notes in a folder named Inbox or with no folder.
+- "N open points" counts Pinned AI notes; "2 of 4" ignores your own notes.
+- Linked here scans note text for `[[title]]`.
+- Home opens the latest note; the demo library names it in `.web/home`.
+
+---
+
+# Focus mode and contradiction card (reader agent)
 
 Pairs in docs/screenshots: `web-match-focus.png` (web build, 1120 x 700, dark) beside `web-match-focus-mockup.png` (design/focus.png). No ImageMagick on the machine, so no diff image was made; the comparison is by eye.
 
@@ -29,13 +76,15 @@ Pairs: `web-match-palette.png`, `web-match-blocks.png`, `web-match-settings.png`
 |---|---|
 | Palette notes group lists one note, the mockup three ("Checklist before publishing", "Cheap talk...", "Flat hunt"). | Content: the demo library does not hold those notes yet. The rows, highlights, times and footer are the same. |
 | Palette sits over a dimmed home grid, not the mockup's essay with sidebar and margin. | Shell and demo content, owned by other screens. |
-| Text is heavier than the mockup in all three screens. | The embedded fonts have 500, 650 and 750 weights only; the mockup uses 400 for body text. A 400 cut needs fontTools, which is not installed here. Not a web limit; open. |
-| Palette: Cmd+Enter "open beside" and the `#` tag prefix show in the footer but do nothing. | Not built yet (split view and tag index missing). |
 | Slash menu: the mockup's "/" sits in a chip with the menu under it in a two-pane frame; the web build shows the menu under the caret in the live page. | The mockup frame is a static composition. The menu itself matches in size (311 x 440), rows (32 px), tiles (24 px), group labels, grey Markdown hints and footer. |
 | Slash menu: Toggle hint reads `> [!note]-`, the mockup `<details>`. | The file format writes a folding callout, so the hint says what lands in the file. |
 | Slash menu: the To-do tile shows a small glyph rendered from the font; the mockup draws a hollow square. | Tile glyph is text; a drawn square needs an icon. |
-| Block drag: the dragged block is not left as a 32 % ghost; Quiet's slot model opens a gap with the 2 px ink drop line and ring in it. The lifted card has the pop shadow but no tilt, and "nest under to-do" has no label. | Quiet's drag model is kept to keep merges small; GPUI has no element rotation here. Open. |
+| Block drag: the lifted card has no tilt (-0.6 deg in the mockup). | GPUI cannot rotate elements (only SVG paths). Source dimming (32 %), the 2 px drop line with ring and the "nest under ..." label match. |
+| Settings: provider list has extra rows (OpenCode Go opt-in, Vercel AI Gateway, OpenRouter, Google); ChatGPT subscription is hidden on web (desktop and Android only). | Owner requirement. The capability list is `Provider::caps()` in `app/src/delu_settings.rs`, to be swapped for `delu-ai` once it lands. |
+| Settings: after Test key the line reads "Key works (mock check: no network call was made)." and the privacy note says the key is held in memory for this session. | Honest wording: this build calls a mock and never writes keys to disk. |
+| Slash menu: the Toggle hint is `> [!note]-`, not `<details>`. | That is the syntax the Markdown crate writes. |
+| Palette: "open beside" is not in the footer. | No split view in v1; the brief does not spec it. The `#` tag prefix works. |
+| Palette folder sub-label, row text weight and fonts (Bricolage 400/500/650/750, Newsreader 400/600, Geist Mono 400/500) now match; remaining diffs are antialiasing and the demo notes ordering ("min ago" times vs "3 days ago"). | Demo library timestamps are load-time. |
 | Settings: window chrome (traffic lights, rounded frame) is absent. | The browser has no window controls. |
-| Settings: the key field holds a seeded sample key, so "Connected" shows on first load. | Keys live in an in-memory store only; real keys are never stored. Test key and Connect call the mock and say so. |
 
 Not wired: the saved Second reader choices (provider, model, cadence, kinds) are stored in preferences but do not yet drive the reader session.

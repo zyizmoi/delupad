@@ -99,6 +99,8 @@ pub(crate) struct Bridge {
     ws: Ws,
     session: ReaderSession<MockLlm>,
     vault: SidecarVault,
+    /// An embedder is set (asking the session would load a lazy model).
+    embedder_set: bool,
 }
 
 impl fmt::Debug for Bridge {
@@ -121,7 +123,7 @@ impl Bridge {
         let ws = drive(Workspace::open(vault.clone(), SysClock, UlidIds)).ok_or(BridgeError::NotReady)??;
         let model = ModelRef { provider: ProviderKind::Ollama, model: "mock".into() };
         let session = ReaderSession::new(Arc::new(MockLlm::new()), model, settings);
-        Ok(Self { ws, session, vault })
+        Ok(Self { ws, session, vault, embedder_set: false })
     }
 
     fn path(p: &str) -> Result<VaultPath, BridgeError> {
@@ -270,6 +272,39 @@ impl Bridge {
         Ok(drive(self.session.reply(&self.ws, &vp, id, body, now)).ok_or(BridgeError::NotReady)??)
     }
 
+    /// When the reader reads by itself.
+    pub(crate) fn mode(&self) -> delu_ai::Mode { self.session.settings().mode }
+
+    /// Changes when the reader reads by itself.
+    pub(crate) fn set_mode(&mut self, mode: delu_ai::Mode) {
+        let mut s = self.session.settings().clone();
+        s.mode = mode;
+        self.session.set_settings(s);
+    }
+
+    /// A note another program deleted leaves the reader's index (its annotation log stays).
+    pub(crate) fn remove_note(&mut self, path: &str) -> Result<(), BridgeError> {
+        let vp = Self::path(path)?;
+        self.ws.external_remove(&vp);
+        Ok(())
+    }
+
+    /// Earlier-note search by meaning (`Some`) or by keywords (`None`).
+    pub(crate) fn set_embedder(&mut self, embedder: Option<Arc<dyn delu_embed::Embedder>>) {
+        self.embedder_set = embedder.is_some();
+        self.session.set_embedder(embedder);
+    }
+
+    /// True while an embedder is set. Does not load a lazy model.
+    pub(crate) fn uses_embeddings(&self) -> bool {
+        self.embedder_set
+    }
+
+    /// Runs the session with new settings (the Second reader page changed).
+    pub(crate) fn apply_settings(&mut self, settings: ReaderSettings) {
+        self.session.set_settings(settings);
+    }
+
     /// "Fewer like this": turns `kind` off in the reader's settings.
     pub(crate) fn disable_kind(&mut self, kind: Kind) {
         let Some(k) = delu_kind(kind) else { return };
@@ -284,7 +319,7 @@ impl Bridge {
     }
 }
 
-fn delu_kind(k: Kind) -> Option<delu_ai::Kind> {
+pub(crate) fn delu_kind(k: Kind) -> Option<delu_ai::Kind> {
     Some(match k {
         Kind::Counterpoint => delu_ai::Kind::Counterpoint,
         Kind::Steelman => delu_ai::Kind::Steelman,

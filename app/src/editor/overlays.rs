@@ -15,8 +15,8 @@ use crate::design::toolbar::{TOOLBAR_H, TOOLBAR_PAD, toolbar_layout};
 use crate::design::{ButtonGroup, ButtonGroupSeparator, Toggle, Toolbar};
 use gpui::{prelude::FluentBuilder, *};
 
-const SLASH_W: f32 = 309.;
-const SLASH_MAX_H: f32 = 440.;
+const SLASH_W: f32 = 312.;
+const SLASH_MAX_H: f32 = 470.;
 pub(super) const MENU_W: f32 = crate::design::menu_w::MD;
 /// Table handle: 44.5 left of the grid, centred on the column-dot row 16.5 above it.
 const TABLE_HANDLE_DX: f32 = 44.5;
@@ -411,11 +411,18 @@ impl Editor {
                     }
                 }),
             );
-        Some(at(point(px(left), px(top)), Anchor::TopLeft, el))
+        // the plus opens the add menu, the grip the block menu (and drags)
+        let plus = (!add).then(|| div().id(("handle-plus", id.0)).absolute().top_0().left_0().w(px(21.)).h(px(26.)).cursor_pointer().occlude()
+            .on_mouse_down(MouseButton::Left, cx.listener(move |e, _: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                e.open_block_menu(id, true, window, cx);
+            })));
+        Some(at(point(px(left), px(top)), Anchor::TopLeft, div().relative().child(el).children(plus)))
     }
 
     /// The handle as the drag card carries it, white as the card, under the pointer
     /// that grabbed it (the closed hand stays over its open-hand segments).
+    #[allow(dead_code)] // the lifted card no longer carries the handle
     pub(super) fn handle_face(&self, id: BlockId) -> Option<AnyElement> {
         let kind = self.core.kind_of(id)?;
         let glyph = icon(kind_icon(kind), 12., kind_color(kind));
@@ -452,9 +459,8 @@ impl Editor {
             _ => return None,
         };
         let results = self.slash_results();
-        use crate::delu_theme::{self as delu, Token};
+        use crate::delu_theme::Token;
         let ink = |t: Token| crate::delu_palette::ink(t);
-        let mono = |s: &'static str| div().font_family(crate::theme::MONO_FONT).text_size(px(11.5)).text_color(ink(Token::Ink4)).child(s);
         let hover_sel = |n: usize| {
             crate::design::sub_move(cx.listener(move |e: &mut Editor, _: &MouseMoveEvent, _, cx| {
                 let cur = match (&mut e.slash, &mut e.menu) {
@@ -476,13 +482,14 @@ impl Editor {
             })
         };
         let lane = self.slash_bar.room(PAD);
+        // design/mockup.html .menu: 312 wide, 6 padding, 13.5 text, rows 32 high.
         let mut list = self.slash_bar.make_room(div()
             .id("slash-list")
-            .w(px(SLASH_W))
+            .w(px(SLASH_W - 2.))
             .max_h(px(SLASH_MAX_H))
             .overflow_y_scroll()
             .track_scroll(&self.slash_scroll)
-            .pb(px(7.))
+            .p(px(6.))
             .flex()
             .flex_col(), PAD);
         let mut last = usize::MAX;
@@ -492,39 +499,48 @@ impl Editor {
             if row.section != last {
                 last = row.section;
                 let title = ["Basic", "Rich"][row.section];
-                list = list.child(div().flex_none().px(px(14.)).pt(px(if row.section == 0 { 14. } else { 6. })).pb(px(if row.section == 0 { 5. } else { 6.5 })).text_size(px(12.)).line_height(px(16.)).font_weight(FontWeight(650.)).text_color(ink(Token::Ink3)).child(title));
+                list = list.child(div().flex_none().px(px(8.)).pt(px(8.)).pb(px(4.)).text_size(px(12.)).line_height(px(16.8)).font_weight(FontWeight(650.)).text_color(ink(Token::Ink3)).child(title));
             }
             let tile = div()
                 .flex_none()
-                .w(px(24.)).h(px(24.))
+                .w(px(24.)).h(px(22.))
                 .flex().items_center().justify_center()
-                .rounded(px(6.))
+                .rounded(px(4.))
                 .border_1().border_color(ink(Token::Rule))
                 .bg(ink(Token::Paper))
-                .text_size(px(11.)).font_weight(FontWeight(750.)).text_color(ink(Token::Ink2))
-                .child(row.tile);
+                .text_size(px(11.)).font_weight(FontWeight(750.)).text_color(ink(Token::Ink2));
+            // Shapes the font may not have: drawn, in the tile's ink.
+            let shape = |w: f32, fill: bool| {
+                let b = div().size(px(w)).rounded(px(1.5)).border_1().border_color(ink(Token::Ink2));
+                if fill { b.flex().items_center().justify_center().child(div().size(px(3.5)).bg(ink(Token::Ink2))) } else { b }
+            };
+            let tile = match kind {
+                menus::SlashKind::Todo => tile.child(shape(8., false)),
+                menus::SlashKind::Image => tile.child(shape(10., true)),
+                menus::SlashKind::Toggle => tile.child(crate::design::icon("delu-tri", 14., ink(Token::Ink2))),
+                _ => tile.child(row.tile),
+            };
             list = list.child(
                 div()
                     .id(("slash", n))
                     .flex_none()
-                    .mx(px(6.))
                     .h(px(32.))
                     .px(px(8.))
-                    .gap(px(12.))
+                    .gap(px(10.))
                     .flex().items_center()
                     .rounded(px(6.))
                     .when(n == selected, |d| d.bg(ink(Token::Paper3)))
-                    .child(tile)
-                    .child(div().flex_1().text_size(px(14.)).font_weight(FontWeight(500.)).text_color(ink(Token::Ink)).child(row.label))
-                    .child(mono(row.md))
+                    .child(div().flex_none().w(px(26.)).child(tile))
+                    .child(div().flex_1().text_size(px(13.5)).font_weight(FontWeight(400.)).text_color(ink(Token::Ink)).child(row.label))
+                    .child(div().font_family(crate::theme::MONO_FONT).font_weight(FontWeight(400.)).text_size(px(11.5)).text_color(ink(Token::Ink3)).child(row.md))
                     .on_mouse_move(hover_sel(n))
                     .on_mouse_down(MouseButton::Left, run(kind)),
             );
         }
         if results.is_empty() {
-            list = list.child(div().flex_none().h(px(40.)).px(px(14.)).flex().items_center().text_size(px(13.)).text_color(ink(Token::Ink3)).child("No block matches"));
+            list = list.child(div().flex_none().h(px(40.)).px(px(8.)).flex().items_center().text_size(px(13.5)).text_color(ink(Token::Ink3)).child("No block matches"));
         }
-        let content_h = 32. * results.len() as f32 + 76. + 7.;
+        let content_h = 32. * results.len() as f32 + 2. * 28.8 + 12.;
         let view_h = content_h.min(SLASH_MAX_H) + 52.;
         let vh = f32::from(window.viewport_size().height);
         let thumb = self.slash_bar.render(&self.slash_scroll);
@@ -533,7 +549,7 @@ impl Editor {
             .px(px(14.)).py(px(8.))
             .border_t_1().border_color(ink(Token::Rule))
             .bg(ink(Token::Paper2))
-            .text_size(px(12.)).line_height(px(17.)).text_color(ink(Token::Ink3))
+            .text_size(px(12.)).line_height(px(16.8)).text_color(ink(Token::Ink3))
             .child("The grey text is what lands in the file. Type it instead and skip the menu.");
         let menu = div()
             .id("slash-menu")
@@ -541,17 +557,15 @@ impl Editor {
             .w(px(SLASH_W + lane))
             .overflow_hidden()
             .rounded(px(10.))
-            .border_1().border_color(ink(Token::Rule))
+            .border_1().border_color(ink(Token::Rule2))
             .bg(ink(Token::Raised))
             .shadow(crate::delu_palette::pop_shadow())
             .font_family(crate::theme::UI_FONT)
-            .when(beside.is_some(), |d| d.ml(px(0.)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
             .child(list)
             .child(thumb)
             .child(footer);
-        let _ = delu::color;
         let el = div().relative().child(menu);
         out.push(if let Some(p) = beside {
             // The panel's padding lines up with the row's top, inside the window; right next to the
@@ -1140,7 +1154,7 @@ impl Editor {
             _ => return None,
         };
         let sel = self.core.sel;
-        if self.core.cell_sel.is_some() || self.toolbar_hidden || matches!(self.menu, Some(Menu::Equation { .. })) || self.dragging || sel.is_collapsed() || self.core.in_block_mode() || self.slash.is_some() {
+        if self.core.cell_sel.is_some() || self.toolbar_hidden || crate::delu_mobile::touch_selection() /* delu_mobile: the app draws its own bar on touch */ || matches!(self.menu, Some(Menu::Equation { .. })) || self.dragging || sel.is_collapsed() || self.core.in_block_mode() || self.slash.is_some() {
             return None;
         }
         if !self.focus.is_focused(window) {

@@ -1,6 +1,9 @@
 //! Drives a client over the dataset.
 
-use delu_ai::{BlockText, EarlierBlock, Kind, LlmClient, ModelRef, PromptInput, build_prompt};
+use delu_ai::{
+    BlockText, CacheTtl, EarlierBlock, Kind, LlmClient, ModelRef, PromptInput, Thinking,
+    build_prompt,
+};
 
 use crate::dataset::{Case, Dataset};
 use crate::report::{Report, UsageTotals};
@@ -37,6 +40,7 @@ impl RunConfig {
 
 fn input_for(case: &Case, config: &RunConfig) -> PromptInput {
     let p = case.paragraph();
+    let block = BlockText::new(p.id.as_str(), p.text.as_str());
     PromptInput {
         model: config.model.clone(),
         enabled_kinds: config.enabled_kinds.clone(),
@@ -44,13 +48,17 @@ fn input_for(case: &Case, config: &RunConfig) -> PromptInput {
         max_per_block: config.max_per_block,
         max_per_run: config.max_per_run,
         max_tokens: config.max_tokens,
-        context: vec![],
+        note: vec![block.clone()],
         earlier: p
             .earlier
             .iter()
             .map(|e| EarlierBlock::new(e.note_id.as_str(), e.block_id.as_str(), e.text.as_str()))
             .collect(),
-        review: vec![BlockText::new(p.id.as_str(), p.text.as_str())],
+        review: vec![block],
+        previous: vec![],
+        cache_ttl: CacheTtl::default(),
+        session_key: None,
+        thinking: Thinking::default(),
     }
 }
 
@@ -152,7 +160,7 @@ mod tests {
             req.system,
             req.messages
                 .iter()
-                .map(|m| m.content.as_str())
+                .map(delu_ai::Message::joined_text)
                 .collect::<String>()
         );
         assert!(all.contains("We ship in May.") && all.contains("We ship in June."));

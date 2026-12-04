@@ -16,7 +16,7 @@ use crate::input::TextField;
 /// Width of the card column, px (design/mockup.html: 340 less what the open card overhangs).
 pub(crate) const MARGIN_W: f32 = 340.;
 /// Space between the text column and the card column, px (mockup: 52 plus the leader's room).
-pub(crate) const COLUMN_GAP: f32 = 56.;
+pub(crate) const COLUMN_GAP: f32 = 52.;
 /// What the margin takes beside the text column when shown: the gap and the cards.
 pub(crate) const RESERVE: f32 = COLUMN_GAP + MARGIN_W;
 /// Focus mode: the glyph gutter's gap and width beside the text column (design: 28 and 40 px).
@@ -281,9 +281,9 @@ impl DeluReader {
         self.cards.iter().filter(|c| c.state != State::Dismissed && !c.is_own())
     }
 
-    /// Accepted notes: the "open points".
+    /// Pinned notes: the "open points" (what the writer keeps coming back to).
     pub(crate) fn open_points(&self) -> usize {
-        self.cards.iter().filter(|c| c.state == State::Accepted).count()
+        self.cards.iter().filter(|c| c.state == State::Pinned && !c.is_own()).count()
     }
 
     /// The status line after "Second reader": "read to ¶5 · 4 notes · 1 open point".

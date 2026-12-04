@@ -379,7 +379,7 @@ impl Theme {
     pub fn fill_pressed() -> Hsla { delu::color(Token::Rule) }
     pub fn fill_turninto_active() -> Hsla { c(craft::B100) }
     /// Text selection: the accent, light.
-    pub fn selection() -> Hsla { delu::color(Token::HlMark) }
+    pub fn selection() -> Hsla { if crate::delu_mobile::touch_selection() { crate::delu_mobile::selection_fill() } else { delu::color(Token::HlMark) } }
     /// A block whose handle menu is open.
     pub fn block_hover() -> Hsla { ca(craft::B500, 0.08) }
     /// Selected blocks.
@@ -637,7 +637,7 @@ pub fn heading_weight(level: u8) -> gpui::FontWeight {
 /// Page title: Quiet uses 34 / 55.25 Bold, larger than the 21pt
 /// reference `.pageTitle`, to match preview typography; the larger title is
 /// an intentional deviation, not a measurement.
-pub const TITLE: BlockMetrics = BlockMetrics { size: 34.0, line_height: 55.25, mt: 0.0, mb: 0.0 };
+pub const TITLE: BlockMetrics = BlockMetrics { size: 38.0, line_height: 41.0, mt: 0.0, mb: 0.0 };
 
 #[cfg(all(test, target_os = "linux"))]
 mod linux_tests {
