@@ -698,7 +698,7 @@ pub(crate) mod dev {
     }
 
     /// The dev key for `p`, for building a client. Never shown in the UI.
-    pub(crate) fn key(p: Provider) -> Option<SecretValue> {
+    pub(crate) fn key(p: Provider) -> Option<delu_ports::SecretValue> {
         keys().get(&name(p)?).ok().flatten()
     }
 }
@@ -2628,12 +2628,16 @@ mod tests {
                     "the field never shows it"
                 );
                 assert_eq!(
-                    resolve_key(&s, Provider::Anthropic).as_deref(),
+                    resolve_key(&s, Provider::Anthropic)
+                        .as_ref()
+                        .map(SecretValue::expose),
                     Some("sk-fake-dev-0000")
                 );
                 put_key(&s, Provider::Anthropic, "sk-own");
                 assert_eq!(
-                    resolve_key(&s, Provider::Anthropic).as_deref(),
+                    resolve_key(&s, Provider::Anthropic)
+                        .as_ref()
+                        .map(SecretValue::expose),
                     Some("sk-own"),
                     "own key wins"
                 );

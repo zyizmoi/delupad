@@ -70,9 +70,28 @@ impl Secrets {
         };
     }
 
-    /// What the remote may be offered: the SSH agent, and the token if one is saved.
+    /// Whether an SSH key the user chose is saved for the remote's host.
+    pub(crate) fn has_ssh_key(&self, remote: &str) -> bool {
+        drive(self.store.get(&delu_git::ssh_key_secret_key(remote)))
+            .is_some_and(|r| matches!(r, Ok(Some(_))))
+    }
+
+    /// Keeps the key text the user chose (checked by `delu_git::check_ssh_key`) in the keychain.
+    pub(crate) fn set_ssh_key(&self, remote: &str, pem: &str) {
+        let _ = drive(
+            self.store
+                .set(&delu_git::ssh_key_secret_key(remote), SecretValue::new(pem)),
+        );
+    }
+
+    /// What the remote may be offered: the SSH agent, the key the user chose, and the token if
+    /// one is saved. The sandbox hides `~/.ssh` and the agent socket, so the chosen key is the
+    /// way for ssh remotes (docs/architecture/SANDBOX.md).
     pub(crate) fn credentials(&self, remote: &str, user: &str) -> Credentials {
-        let c = Credentials::agent();
+        let mut c = Credentials::agent();
+        if let Some(Ok(Some(key))) = drive(self.store.get(&delu_git::ssh_key_secret_key(remote))) {
+            c = c.with_private_key(key);
+        }
         match self.token(remote) {
             Some(t) => c.with_token(user, SecretValue::new(t)),
             None => c,
@@ -259,16 +278,23 @@ impl Workspace {
             // already following it
         } else {
             let wake = n.wake.clone();
-            match LibraryWatch::start(&root, move || {
-                if let Some(mut tx) = wake.clone() {
-                    let _ = tx.try_send(());
-                }
-            }) {
-                Ok(w) => {
+            // Tests run on GPUI's TestScheduler, which panics when a real watcher thread wakes
+            // a task it spawned. Like Zed's tests (FakeFs, no real watcher), the app's own tests
+            // never start one; `watch.rs` tests drive `LibraryWatch` without GPUI.
+            let started = (!cfg!(test)).then(|| {
+                LibraryWatch::start(&root, move || {
+                    if let Some(mut tx) = wake.clone() {
+                        let _ = tx.try_send(());
+                    }
+                })
+            });
+            match started {
+                None => n.watch_failed = Some(root.clone()),
+                Some(Ok(w)) => {
                     n.watch = Some(w);
                     n.watch_failed = None;
                 }
-                Err(e) => {
+                Some(Err(e)) => {
                     crate::logging::write(&format!("Could not watch the library: {e}"));
                     n.watch = None;
                     n.watch_failed = Some(root.clone());
