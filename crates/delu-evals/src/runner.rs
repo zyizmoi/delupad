@@ -574,9 +574,9 @@ mod tests {
         let p = r#"{"id":"x","category":"contradiction","split":"dev","text":"Remote teams ship slower than office teams, and our numbers show it clearly.","earlier":[{"note_id":"n1","block_id":"e1","text":"Remote teams ship slower than office teams, and our numbers show it clearly."}]}"#;
         let l = r#"{"id":"x","expected":[{"kind":"contradiction","quote":"ship slower","source_quote":"ship slower"}]}"#;
         let d = Dataset::from_jsonl(p, l).unwrap();
-        let quiet = Fixed(|_| Ok(delu_ai::RemoteSignals::default()));
+        let calm = Fixed(|_| Ok(delu_ai::RemoteSignals::default()));
         let client = MockLlm::new();
-        let off = block_on(run_with(&client, &d, &app_config(), None, Some(&quiet)));
+        let off = block_on(run_with(&client, &d, &app_config(), None, Some(&calm)));
         assert_eq!(
             (
                 client.calls(),
@@ -590,7 +590,7 @@ mod tests {
             &d,
             &app_config(),
             None,
-            Some(&quiet),
+            Some(&calm),
             Some(&embedder),
         ));
         let gate = out.report.app.unwrap().gate.unwrap();

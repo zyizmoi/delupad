@@ -145,13 +145,9 @@ fn surfaces_of(view: View) -> &'static [&'static str] {
 
 fn hosts() -> impl Iterator<Item = Host> {
     [false, true].into_iter().flat_map(|fullscreen| {
-        [(true, false), (false, false), (false, true)]
+        [true, false]
             .into_iter()
-            .map(move |(mac, web)| Host {
-                mac,
-                web,
-                fullscreen,
-            })
+            .map(move |mac| Host { mac, fullscreen })
     })
 }
 
@@ -188,7 +184,6 @@ fn no_surface_starts_under_the_lights() {
 fn the_lights_fit_the_reserved_room() {
     let h = Host {
         mac: true,
-        web: false,
         fullscreen: false,
     };
     let (lx, ly, lw, lh) = h.lights_rect().expect("lights on macOS");
@@ -204,19 +199,15 @@ fn the_lights_fit_the_reserved_room() {
 
 #[test]
 fn fullscreen_web_and_android_reserve_nothing() {
-    for (mac, web, fullscreen) in [
-        (true, false, true),
-        (false, true, false),
-        (false, false, false),
-    ] {
-        let h = Host {
-            mac,
-            web,
-            fullscreen,
-        };
+    for (mac, fullscreen) in [(true, true), (false, false), (false, true)] {
+        let h = Host { mac, fullscreen };
         assert_eq!(h.top_clear(), 0., "{h:?}");
         assert_eq!(h.bar_clear(false), 0., "{h:?}");
         assert!(h.lights_rect().is_none(), "{h:?}");
+        assert!(
+            (h.row_lead() - super::chrome::MARGIN).abs() < f32::EPSILON || h.mac,
+            "no dots on the web: {h:?}"
+        );
     }
 }
 
