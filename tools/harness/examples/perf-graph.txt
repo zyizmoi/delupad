@@ -1,0 +1,35 @@
+# The Graph canvas on a 500-note vault: open it, then zoom by wheel and pinch and pan by drag, each step with the
+# frame after it (cicd/perf.yaml, tools/perf/perf_run.py bench). The canvas is its own view
+# (apps/delu-pad/src/delu_graph/ui/canvas.rs), so a step is a canvas paint plus the window's own redraw.
+resize 1280 800
+wait 4000
+key cmd-k
+type Open graph
+wait 400
+key enter
+wait 6000
+move 600 420
+wait 400
+bench 30 wheel 600 420 6
+wait 500
+bench 30 wheel 600 420 -6
+wait 500
+bench 20 pinch 600 420 0.04
+wait 500
+bench 20 pinch 600 420 -0.04
+wait 500
+down 600 420
+bench 1 dragto 586 415
+bench 1 dragto 572 410
+bench 1 dragto 558 405
+bench 1 dragto 544 400
+bench 1 dragto 530 395
+bench 1 dragto 516 390
+bench 1 dragto 502 385
+bench 1 dragto 488 380
+bench 1 dragto 474 375
+bench 1 dragto 460 370
+bench 1 dragto 446 365
+bench 1 dragto 432 360
+up 600 420
+wait 500

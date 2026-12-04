@@ -1,17 +1,14 @@
 //! The Graph screen (spec 6.4 to 6.11, mockup frames 5 to 11): top bar, relation chips, the canvas, the side panel and the
 //! status strip. The canvas draws only when something changed: no animation loop, no timer (CONSTITUTION articles 2 and 4).
 
-use std::collections::HashSet;
-
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
 use super::atoms::{btn, btn_primary, c, icon_btn, kbd, kbd_s, kg_plum, mono, num, sample};
+use super::canvas::{Cells, GraphCanvas, Input, Out, Sink};
 use super::panel::{PANEL_W, folder_of};
-use super::scene::{
-    ALL_ON, Camera, Filter, ONLY_TENSIONS, Params, PathMark, hit_area, hit_edge, hit_node, short,
-};
-use super::{Mode, PathState, paint};
+use super::scene::{ALL_ON, Camera, Filter, ONLY_TENSIONS, short};
+use super::{Mode, PathState};
 use crate::app::Workspace;
 use crate::delu_theme::Token;
 use crate::design::icon;
@@ -625,7 +622,8 @@ impl Workspace {
         crate::delu_mobile::metrics::current() != crate::delu_mobile::Layout::Wide
     }
 
-    /// The canvas: an element that computes its frame from its own bounds and paints it.
+    /// The canvas: its own view ([super::canvas::GraphCanvas]) in a host that clips it. The Workspace hands it the
+    /// scene and what the frame depends on on every draw; pan, zoom and hover never come back here.
     fn gx_canvas(
         &mut self,
         scene: std::rc::Rc<super::scene::Scene>,
@@ -639,7 +637,8 @@ impl Workspace {
             .and_then(|p| scene.by_path.get(p).copied());
         self.gx.revealing.set(false);
         let path = self.gx_path_mark(&scene, cx);
-        // frames only while something moves: a layout settling, a path being drawn, a hover fading
+        // frames only while something moves: a path being drawn, a confirmed line drawing in (the canvas asks for its
+        // own: a layout settling, a hover fading)
         let draw = self.gx.drawn.as_ref().and_then(|(id, at)| {
             let t = crate::design::motion::since(*at).as_secs_f32()
                 / crate::design::motion::MEDIUM.as_secs_f32();
@@ -649,177 +648,77 @@ impl Workspace {
         if draw.is_none() && self.gx.drawn.is_some() {
             self.gx.drawn = None;
         }
-        if scene.settling() || self.gx.revealing.get() || self.gx.hover.moving() || draw.is_some() {
+        if self.gx.revealing.get() || draw.is_some() {
             window.request_animation_frame();
         }
-        let hover_fade = self.gx.hover.level();
-        let hover_set: Option<HashSet<u32>> = self
-            .gx
-            .hover
-            .node()
-            .filter(|_| selected.is_none())
-            .map(|h| scene.neighbourhood(h, 1, self.gx.mask));
-        let (mask, show_all, depth) = (self.gx.mask, self.gx.show_all, self.gx.depth);
-        let (cam_cell, frame_cell, origin_cell, size_cell) = (
-            self.gx.cam.clone(),
-            self.gx.frame.clone(),
-            self.gx.origin.clone(),
-            self.gx.size.clone(),
-        );
-        let touch = self.gx_touch();
-        let sc = scene.clone();
-        let focus: Option<HashSet<u32>> = selected.map(|s| sc.neighbourhood(s, depth, mask));
-        let paint_el = canvas(
-            |_, _, _| (),
-            move |b, _, window, cx| {
-                let size = [f32::from(b.size.width), f32::from(b.size.height)];
-                size_cell.set(size);
-                origin_cell.set([f32::from(b.origin.x), f32::from(b.origin.y)]);
-                let cam = cam_cell.get().unwrap_or_else(|| {
-                    // The design frames (desktop-graph-10, desktop-graph-2000) open at "fit": the whole
-                    // library in view, the current note highlighted. A big library reads as area discs
-                    // there, and the current note's area is the one that is open. Opening zoomed on the
-                    // note left the rest far off screen ("I don't see the graph").
-                    let cam = scene.fit(size, 72.);
-                    cam_cell.set(Some(cam));
-                    cam
+        let input = Input {
+            scene,
+            selected,
+            depth: self.gx.depth,
+            mask: self.gx.mask,
+            show_all: self.gx.show_all,
+            touch: self.gx_touch(),
+            path,
+            draw,
+        };
+        let canvas = match self.gx.canvas.clone() {
+            Some(e) => e,
+            None => {
+                let ws = cx.entity().downgrade();
+                let sink: Sink = std::rc::Rc::new(move |out, app| {
+                    if let Some(w) = ws.upgrade() {
+                        w.update(app, |w, cx| w.gx_canvas_out(out, cx));
+                    }
                 });
-                let p = Params {
-                    cam,
-                    size,
-                    mask,
-                    selected,
-                    focus: focus.as_ref(),
-                    path: path.as_ref().filter(|m: &&PathMark| !m.nodes.is_empty()),
-                    show_all,
-                    touch,
-                    hover: hover_set.as_ref().map(|s| (s, hover_fade)),
-                    draw: draw.as_ref().map(|(id, t)| (id, *t)),
+                let cells = Cells {
+                    cam: self.gx.cam.clone(),
+                    frame: self.gx.frame.clone(),
+                    origin: self.gx.origin.clone(),
+                    size: self.gx.size.clone(),
+                    touched: self.gx.touched.clone(),
                 };
-                let frame = scene.frame(&p);
-                window.paint_quad(fill(b, c(Token::Paper)));
-                paint::paint_frame(&frame, b.origin, window, cx);
-                *frame_cell.borrow_mut() = Some(frame);
-            },
-        )
-        .absolute()
-        .inset_0();
+                let e = cx.new(|_| GraphCanvas::new(sink, cells));
+                self.gx.canvas = Some(e.clone());
+                e
+            }
+        };
+        canvas.update(cx, |c, _| c.input = Some(input));
         div()
-            .id("gx-canvas")
+            .id("gx-host")
             .relative()
             .flex_1()
             .min_w_0()
             .h_full()
             .overflow_hidden()
             .bg(c(Token::Paper))
-            .child(paint_el)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|w, ev: &MouseDownEvent, _, cx| {
-                    if let Some(cam) = w.gx.cam.get() {
-                        w.gx.drag = Some((
-                            [f32::from(ev.position.x), f32::from(ev.position.y)],
-                            cam,
-                            false,
-                        ));
-                    }
-                    cx.notify();
-                }),
-            )
-            .on_mouse_move(cx.listener(|w, ev: &MouseMoveEvent, _, cx| w.gx_mouse_move(ev, cx)))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|w, ev: &MouseUpEvent, window, cx| w.gx_mouse_up(ev, window, cx)),
-            )
-            // two-finger scroll and the mouse wheel: scrolling up zooms in, about the pointer
-            .on_scroll(cx.listener(|w, ev: &ScrollEvent, _, cx| {
-                let dy = match ev.delta {
-                    ScrollDelta::Pixels(p) => f32::from(p.y),
-                    ScrollDelta::Lines(l) => l.y * 16.,
-                };
-                let at = w.gx_local(ev.position);
-                let fine = ev.modifiers.control || ev.modifiers.platform;
-                w.gx_zoom(Camera::wheel_factor(dy, fine), Some(at), cx);
-            }))
-            // a trackpad pinch (macOS magnify), about the pointer
-            .on_pinch(cx.listener(|w, ev: &PinchEvent, _, cx| {
-                let at = w.gx_local(ev.position);
-                w.gx_zoom(Camera::pinch_factor(ev.delta), Some(at), cx);
-            }))
+            .child(canvas)
     }
 
-    fn gx_local(&self, p: Point<Pixels>) -> [f32; 2] {
-        let o = self.gx.origin.get();
-        [f32::from(p.x) - o[0], f32::from(p.y) - o[1]]
-    }
-
-    fn gx_mouse_move(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
-        let at = [f32::from(ev.position.x), f32::from(ev.position.y)];
-        if let Some((start, cam, moved)) = self.gx.drag {
-            let (dx, dy) = (at[0] - start[0], at[1] - start[1]);
-            if moved || dx.abs() + dy.abs() > 3. {
-                self.gx.touched = true;
-                self.gx.cam.set(Some(Camera {
-                    x: cam.x - dx / cam.zoom,
-                    y: cam.y - dy / cam.zoom,
-                    zoom: cam.zoom,
-                }));
-                self.gx.drag = Some((start, cam, true));
+    /// What the canvas reports: a line to peek at, or a click.
+    pub(crate) fn gx_canvas_out(&mut self, out: Out, cx: &mut Context<Self>) {
+        match out {
+            Out::Peek(hit) => {
+                self.gx.peek = hit;
                 cx.notify();
             }
-            return;
-        }
-        let l = self.gx_local(ev.position);
-        let hit = self.gx.frame.borrow().as_ref().and_then(|f| {
-            if hit_node(f, l, 12.).is_some() {
-                None
-            } else {
-                hit_edge(f, l, 5.)
-            }
-        });
-        // a note under the pointer: the others fade to a faint ink (not while one is selected)
-        let over = self
-            .gx
-            .frame
-            .borrow()
-            .as_ref()
-            .and_then(|f| hit_node(f, l, 8.))
-            .filter(|_| !self.gx_touch());
-        if self.gx.hover.set(over) {
-            cx.notify();
-        }
-        if hit != self.gx.hover_edge {
-            self.gx.hover_edge = hit;
-            self.gx.peek = hit;
-            cx.notify();
+            Out::Click { node, area, edge } => self.gx_click(node, area, edge, cx),
         }
     }
 
-    fn gx_mouse_up(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = window;
-        let Some((_, _, moved)) = self.gx.drag.take() else {
-            return;
-        };
-        if moved {
-            cx.notify();
-            return;
-        }
-        let l = self.gx_local(ev.position);
-        let slop = if self.gx_touch() { 24. } else { 12. };
-        let (node, area, edge) = {
-            let f = self.gx.frame.borrow();
-            let Some(f) = f.as_ref() else { return };
-            (hit_node(f, l, slop), hit_area(f, l), hit_edge(f, l, 6.))
-        };
+    fn gx_click(
+        &mut self,
+        node: Option<u32>,
+        area: Option<u32>,
+        edge: Option<u32>,
+        cx: &mut Context<Self>,
+    ) {
         let scene = self.gx.scene.clone();
         if let (Some(n), Some(s)) = (node, &scene) {
             let path = s.nodes[n as usize].key.as_str().to_owned();
             self.gx_select(Some(path), cx);
         } else if let (Some(a), Some(s)) = (area, &scene) {
             if let Some(ar) = s.areas.iter().find(|x| x.id == a) {
-                let size = self.gx.size.get();
                 let zoom = (160. / (ar.r * 2.)).max(self.gx.cam.get().map_or(1., |c| c.zoom)) * 1.3;
-                let _ = size;
                 self.gx.cam.set(Some(Camera {
                     x: ar.c[0],
                     y: ar.c[1],
@@ -837,22 +736,18 @@ impl Workspace {
         }
     }
 
+    /// The zoom buttons: the canvas draws the new camera with the Workspace's next draw.
     pub(crate) fn gx_zoom(&mut self, f: f32, at: Option<[f32; 2]>, cx: &mut Context<Self>) {
         let Some(cam) = self.gx.cam.get() else { return };
         let size = self.gx.size.get();
         let at = at.unwrap_or([size[0] / 2., size[1] / 2.]);
-        self.gx.touched = true;
+        self.gx.touched.set(true);
         self.gx.cam.set(Some(cam.zoom_at(f, at, size)));
         cx.notify();
     }
 
     /// The overlays on the canvas: zoom buttons, the loose notes pill.
-    fn gx_overlays(
-        &self,
-        scene: &super::scene::Scene,
-        cam: Option<Camera>,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    fn gx_overlays(&self, scene: &super::scene::Scene, cx: &mut Context<Self>) -> Vec<AnyElement> {
         // a library with no areas keeps its loose notes in a row along the bottom (expanded and wide windows);
         // otherwise they wait in the pill
         let loose = scene.loose.len();
@@ -877,19 +772,7 @@ impl Workspace {
                     }
                 }))
         };
-        let pct = cam.map_or(100, |c| (c.zoom * 100.).round() as i32);
         let mut v = vec![
-            div()
-                .absolute()
-                .right(px(16.))
-                .bottom(px(120.))
-                .w(px(34.))
-                .text_center()
-                .font_family(mono())
-                .text_size(px(11.))
-                .text_color(c(Token::Ink3))
-                .child(format!("{pct}%"))
-                .into_any_element(),
             div()
                 .absolute()
                 .right(px(16.))
@@ -1623,9 +1506,8 @@ impl Workspace {
             (_, Some(s)) if s.connected() == 0 => self.gx_empty(notes, cx),
             (_, Some(s)) => {
                 let canvas = self.gx_canvas(s.clone(), window, cx);
-                let cam = self.gx.cam.get();
                 let mut host = canvas
-                    .children(self.gx_overlays(&s, cam, cx))
+                    .children(self.gx_overlays(&s, cx))
                     .children(self.gx_peek(&s, cx));
                 if let Some(n) = self.gx_notice(cx) {
                     host = host.child(n);

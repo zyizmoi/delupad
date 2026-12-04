@@ -1,0 +1,416 @@
+//! The Graph canvas as a view of its own (Zed's pattern: a heavy, fast-changing surface is an `Entity` that notifies
+//! itself, see vendor/zed/crates/editor and its `EditorElement`). Pan, zoom and hover notify this entity only; the
+//! Workspace hears of a pick, an edge peek or a click, through the [Sink]. It also keeps what a frame costs:
+//!
+//! - the last [Frame], reused while nothing it depends on changed (the Workspace redrawing for another reason, a
+//!   toast, a hover on the side panel);
+//! - the line paths ([PathCache]), moved on a pan with `Path::transformed` instead of stroked again;
+//! - the shaped labels (in [paint]), by text.
+//!
+//! Idle stays at 0 fps: a frame is asked for only while a layout settles or a hover fades.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::rc::Rc;
+
+use delu_graph::EdgeId;
+use gpui::*;
+
+use super::HoverFade;
+use super::atoms::{c, mono};
+use super::paint::{self, PathCache, View};
+use super::scene::{Camera, Frame, Params, PathMark, Scene, hit_area, hit_edge, hit_node};
+use crate::delu_theme::Token;
+
+/// What the canvas tells the Workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Out {
+    /// The pointer is on a line (or left it): the peek card.
+    Peek(Option<u32>),
+    /// A click that was not a drag: the note, area disc or line under it.
+    Click {
+        node: Option<u32>,
+        area: Option<u32>,
+        edge: Option<u32>,
+    },
+}
+
+pub(crate) type Sink = Rc<dyn Fn(Out, &mut App)>;
+
+/// State the Workspace and the canvas both read: the camera and the last frame.
+#[derive(Clone, Default)]
+pub(crate) struct Cells {
+    pub(crate) cam: Rc<Cell<Option<Camera>>>,
+    pub(crate) frame: Rc<RefCell<Option<Rc<Frame>>>>,
+    pub(crate) origin: Rc<Cell<[f32; 2]>>,
+    pub(crate) size: Rc<Cell<[f32; 2]>>,
+    /// The user panned or zoomed: a new layout no longer refits the view.
+    pub(crate) touched: Rc<Cell<bool>>,
+}
+
+/// What the Workspace hands the canvas on every draw.
+#[derive(Clone)]
+pub(crate) struct Input {
+    pub(crate) scene: Rc<Scene>,
+    pub(crate) selected: Option<u32>,
+    pub(crate) depth: u8,
+    pub(crate) mask: u16,
+    pub(crate) show_all: bool,
+    pub(crate) touch: bool,
+    pub(crate) path: Option<PathMark>,
+    /// A relation being drawn in: its id and how far along (0 to 1).
+    pub(crate) draw: Option<(EdgeId, f32)>,
+}
+
+/// Everything a frame depends on. Equal keys draw the same frame.
+#[derive(Clone, PartialEq)]
+struct Key {
+    scene: usize,
+    selected: Option<u32>,
+    depth: u8,
+    mask: u16,
+    show_all: bool,
+    touch: bool,
+    path: Option<PathMark>,
+    draw: Option<(EdgeId, u32)>,
+    cam: [u32; 3],
+    size: [u32; 2],
+    hover: (Option<u32>, u32),
+    settle: u32,
+}
+
+impl Key {
+    /// What the lines' geometry depends on: all but where the camera is (a pan), how far a line is drawn in and how far
+    /// the others have faded. A zoom changes `cam[2]`, so it is kept.
+    fn epoch(&self) -> Self {
+        let mut k = self.clone();
+        k.cam = [0, 0, self.cam[2]];
+        k.draw = k.draw.map(|(id, _)| (id, 0));
+        k.hover.1 = 0;
+        k
+    }
+}
+
+// Renders and paints counted per thread, for the tests.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static COUNTS: Cell<(u32, u32, u32)> = const { Cell::new((0, 0, 0)) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Time spent in the canvas's paint, nanoseconds.
+    pub(crate) static PAINT_NS: Cell<u64> = const { Cell::new(0) };
+}
+
+pub(crate) struct GraphCanvas {
+    sink: Sink,
+    pub(crate) input: Option<Input>,
+    cells: Cells,
+    drag: Option<([f32; 2], Camera, bool)>,
+    hover: HoverFade,
+    hover_edge: Option<u32>,
+    paths: PathCache,
+    epoch: Option<Key>,
+    guard: bool,
+    last: Option<(Key, Rc<Frame>)>,
+    focus: Option<((usize, u32, u8, u16), Rc<HashSet<u32>>)>,
+    near: Option<((usize, u32, u16), Rc<HashSet<u32>>)>,
+    /// Tests: stroke the lines again on every paint, as before the cache.
+    #[cfg(test)]
+    pub(crate) uncached: bool,
+}
+
+impl GraphCanvas {
+    pub(crate) fn new(sink: Sink, cells: Cells) -> Self {
+        Self {
+            sink,
+            input: None,
+            cells,
+            drag: None,
+            hover: HoverFade::default(),
+            hover_edge: None,
+            paths: PathCache::default(),
+            epoch: None,
+            guard: false,
+            last: None,
+            focus: None,
+            near: None,
+            #[cfg(test)]
+            uncached: false,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn path_cache(&self) -> &PathCache {
+        &self.paths
+    }
+
+    fn local(&self, p: Point<Pixels>) -> [f32; 2] {
+        let o = self.cells.origin.get();
+        [f32::from(p.x) - o[0], f32::from(p.y) - o[1]]
+    }
+
+    fn touch(&self) -> bool {
+        self.input.as_ref().is_some_and(|i| i.touch)
+    }
+
+    /// Zooms by `f` about the canvas point `at` (the centre when None).
+    pub(crate) fn zoom(&mut self, f: f32, at: Option<[f32; 2]>, cx: &mut Context<Self>) {
+        let Some(cam) = self.cells.cam.get() else {
+            return;
+        };
+        let size = self.cells.size.get();
+        let at = at.unwrap_or([size[0] / 2., size[1] / 2.]);
+        self.cells.touched.set(true);
+        self.cells.cam.set(Some(cam.zoom_at(f, at, size)));
+        cx.notify();
+    }
+
+    pub(crate) fn pointer_down(&mut self, at: [f32; 2]) {
+        if let Some(cam) = self.cells.cam.get() {
+            self.drag = Some((at, cam, false));
+        }
+    }
+
+    pub(crate) fn pointer_move(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
+        let at = [f32::from(pos.x), f32::from(pos.y)];
+        if let Some((start, cam, moved)) = self.drag {
+            let (dx, dy) = (at[0] - start[0], at[1] - start[1]);
+            if moved || dx.abs() + dy.abs() > 3. {
+                self.cells.touched.set(true);
+                self.cells.cam.set(Some(Camera {
+                    x: cam.x - dx / cam.zoom,
+                    y: cam.y - dy / cam.zoom,
+                    zoom: cam.zoom,
+                }));
+                self.drag = Some((start, cam, true));
+                // the pan notifies this view only; GPUI coalesces the notifies of many events into one draw
+                cx.notify();
+            }
+            return;
+        }
+        let l = self.local(pos);
+        let (over, hit) = {
+            let f = self.cells.frame.borrow();
+            let Some(f) = f.as_ref() else { return };
+            let node = hit_node(f, l, 8.);
+            let edge = if hit_node(f, l, 12.).is_some() {
+                None
+            } else {
+                hit_edge(f, l, 5.)
+            };
+            (node.filter(|_| !self.touch()), edge)
+        };
+        // a note under the pointer: the others fade to a faint ink (not while one is selected)
+        if self.hover.set(over) {
+            cx.notify();
+        }
+        if hit != self.hover_edge {
+            self.hover_edge = hit;
+            (self.sink)(Out::Peek(hit), cx);
+        }
+    }
+
+    pub(crate) fn pointer_up(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some((_, _, moved)) = self.drag.take() else {
+            return;
+        };
+        if moved {
+            return;
+        }
+        let l = self.local(pos);
+        let slop = if self.touch() { 24. } else { 12. };
+        let out = {
+            let f = self.cells.frame.borrow();
+            let Some(f) = f.as_ref() else { return };
+            Out::Click {
+                node: hit_node(f, l, slop),
+                area: hit_area(f, l),
+                edge: hit_edge(f, l, 6.),
+            }
+        };
+        (self.sink)(out, cx);
+    }
+
+    fn paint(&mut self, b: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        let began = std::time::Instant::now();
+        self.paint_inner(b, window, cx);
+        #[cfg(test)]
+        PAINT_NS.with(|n| n.set(n.get() + began.elapsed().as_nanos() as u64));
+    }
+
+    fn paint_inner(&mut self, b: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(inp) = self.input.clone() else {
+            return;
+        };
+        let size = [f32::from(b.size.width), f32::from(b.size.height)];
+        self.cells.size.set(size);
+        let origin = [f32::from(b.origin.x), f32::from(b.origin.y)];
+        self.cells.origin.set(origin);
+        let scene = inp.scene.clone();
+        let cam = self.cells.cam.get().unwrap_or_else(|| {
+            // The design frames (desktop-graph-10, desktop-graph-2000) open at "fit": the whole
+            // library in view, the current note highlighted. A big library reads as area discs
+            // there, and the current note's area is the one that is open. Opening zoomed on the
+            // note left the rest far off screen ("I don't see the graph").
+            let cam = scene.fit(size, 72.);
+            self.cells.cam.set(Some(cam));
+            cam
+        });
+        let sid = Rc::as_ptr(&scene) as usize;
+        let level = self.hover.level();
+        let hover_node = self.hover.node().filter(|_| inp.selected.is_none());
+        let key = Key {
+            scene: sid,
+            selected: inp.selected,
+            depth: inp.depth,
+            mask: inp.mask,
+            show_all: inp.show_all,
+            touch: inp.touch,
+            path: inp.path.clone().filter(|m| !m.nodes.is_empty()),
+            draw: inp.draw.as_ref().map(|(id, t)| (id.clone(), t.to_bits())),
+            cam: [cam.x.to_bits(), cam.y.to_bits(), cam.zoom.to_bits()],
+            size: [size[0].to_bits(), size[1].to_bits()],
+            hover: (hover_node, level.to_bits()),
+            settle: scene.settle_bits(),
+        };
+        let frame = match &self.last {
+            Some((k, f)) if *k == key => f.clone(),
+            _ => {
+                let focus = inp.selected.map(|s| {
+                    let fk = (sid, s, inp.depth, inp.mask);
+                    match &self.focus {
+                        Some((k, set)) if *k == fk => set.clone(),
+                        _ => {
+                            let set = Rc::new(scene.neighbourhood(s, inp.depth, inp.mask));
+                            self.focus = Some((fk, set.clone()));
+                            set
+                        }
+                    }
+                });
+                let near = hover_node.map(|h| {
+                    let nk = (sid, h, inp.mask);
+                    match &self.near {
+                        Some((k, set)) if *k == nk => set.clone(),
+                        _ => {
+                            let set = Rc::new(scene.neighbourhood(h, 1, inp.mask));
+                            self.near = Some((nk, set.clone()));
+                            set
+                        }
+                    }
+                });
+                let p = Params {
+                    line_margin: PathCache::MARGIN,
+                    cam,
+                    size,
+                    mask: inp.mask,
+                    selected: inp.selected,
+                    focus: focus.as_deref(),
+                    path: key.path.as_ref(),
+                    show_all: inp.show_all,
+                    touch: inp.touch,
+                    hover: near.as_deref().map(|s| (s, level)),
+                    draw: inp.draw.as_ref().map(|(id, t)| (id, *t)),
+                };
+                let f = Rc::new(scene.frame(&p));
+                self.last = Some((key.clone(), f.clone()));
+                f
+            }
+        };
+        // the lines are stroked again when their geometry (not their place) changed
+        let epoch = key.epoch();
+        if self.epoch.as_ref() != Some(&epoch) || self.guard != frame.guard {
+            self.paths.clear();
+            self.epoch = Some(epoch);
+            self.guard = frame.guard;
+        }
+        #[cfg(test)]
+        if self.uncached {
+            self.paths.clear();
+        }
+        window.paint_quad(fill(b, c(Token::Paper)));
+        let view = View {
+            cam: [cam.x, cam.y],
+            zoom: cam.zoom,
+            size,
+            origin,
+        };
+        paint::paint_frame_cached(&frame, b.origin, view, &mut self.paths, window, cx);
+        *self.cells.frame.borrow_mut() = Some(frame);
+        #[cfg(test)]
+        COUNTS.with(|k| k.set((k.get().0, k.get().1 + 1, k.get().2)));
+    }
+}
+
+impl Render for GraphCanvas {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        COUNTS.with(|k| k.set((k.get().0 + 1, k.get().1, k.get().2)));
+        // frames only while something moves: a layout settling, a hover fading
+        if self.input.as_ref().is_some_and(|i| i.scene.settling()) || self.hover.moving() {
+            window.request_animation_frame();
+        }
+        let pct = self
+            .cells
+            .cam
+            .get()
+            .map_or(100, |c| (c.zoom * 100.).round() as i32);
+        let this = cx.entity();
+        div()
+            .id("gx-canvas")
+            .absolute()
+            .inset_0()
+            .overflow_hidden()
+            .bg(c(Token::Paper))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |b, _, window, cx| this.update(cx, |t, cx| t.paint(b, window, cx)),
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .right(px(16.))
+                    .bottom(px(120.))
+                    .w(px(34.))
+                    .text_center()
+                    .font_family(mono())
+                    .text_size(px(11.))
+                    .text_color(c(Token::Ink3))
+                    .child(format!("{pct}%")),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|t, ev: &MouseDownEvent, _, _| {
+                    t.pointer_down([f32::from(ev.position.x), f32::from(ev.position.y)]);
+                }),
+            )
+            .on_mouse_move(
+                cx.listener(|t, ev: &MouseMoveEvent, _, cx| t.pointer_move(ev.position, cx)),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|t, ev: &MouseUpEvent, _, cx| t.pointer_up(ev.position, cx)),
+            )
+            // two-finger scroll and the mouse wheel: scrolling up zooms in, about the pointer
+            .on_scroll(cx.listener(|t, ev: &ScrollEvent, _, cx| {
+                let dy = match ev.delta {
+                    ScrollDelta::Pixels(p) => f32::from(p.y),
+                    ScrollDelta::Lines(l) => l.y * 16.,
+                };
+                let at = t.local(ev.position);
+                let fine = ev.modifiers.control || ev.modifiers.platform;
+                t.zoom(Camera::wheel_factor(dy, fine), Some(at), cx);
+            }))
+            // a trackpad pinch (macOS magnify, Android two fingers), about the pointer
+            .on_pinch(cx.listener(|t, ev: &PinchEvent, _, cx| {
+                let at = t.local(ev.position);
+                t.zoom(Camera::pinch_factor(ev.delta), Some(at), cx);
+            }))
+    }
+}
