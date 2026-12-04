@@ -262,10 +262,102 @@ pub struct Layout {
     edges: Vec<(u32, u32, f32, f32)>,
     anchor: Vec<Option<Point>>,
     centre_of: Vec<Option<Point>>,
+    /// The area of each note, for [`Layout::pack`]; empty for one level.
+    groups: Vec<Option<u32>>,
     alpha: f32,
     ticks: u64,
     settled: bool,
     tree: Tree,
+}
+
+/// The room left between two areas after packing, in world units.
+const AREA_GAP: f32 = 24.0;
+
+/// Moves whole areas apart until no two circles (round the area's notes) touch, leaving [`AREA_GAP`] between
+/// them. Every note of an area moves with it, so the shapes are kept. Deterministic: pairs are taken in order and
+/// areas that sit on one point part along a fixed angle. Returns how many rounds it took (0: already apart).
+///
+/// ```
+/// use delu_graph::pack_areas;
+/// let mut pos = [[0.0, 0.0], [10.0, 0.0], [5.0, 0.0], [15.0, 0.0]];
+/// let area_of = [Some(0), Some(0), Some(1), Some(1)];
+/// assert!(pack_areas(&mut pos, &area_of) > 0);
+/// let c0 = (pos[0][0] + pos[1][0]) / 2.0;
+/// let c1 = (pos[2][0] + pos[3][0]) / 2.0;
+/// assert!((c1 - c0).abs() >= 10.0 + 24.0);
+/// ```
+#[must_use]
+pub fn pack_areas(pos: &mut [Point], area_of: &[Option<u32>]) -> u32 {
+    let k = area_of
+        .iter()
+        .flatten()
+        .max()
+        .map_or(0, |m| *m as usize + 1);
+    if k < 2 || k > 4096 {
+        return 0;
+    }
+    let mut c = vec![[0.0_f32; 2]; k];
+    let mut n = vec![0.0_f32; k];
+    for (p, a) in pos.iter().zip(area_of) {
+        if let Some(a) = a.map(|a| a as usize) {
+            c[a][0] += p[0];
+            c[a][1] += p[1];
+            n[a] += 1.0;
+        }
+    }
+    for (c, n) in c.iter_mut().zip(&n) {
+        if *n > 0.0 {
+            *c = [c[0] / n, c[1] / n];
+        }
+    }
+    let mut r = vec![0.0_f32; k];
+    for (p, a) in pos.iter().zip(area_of) {
+        if let Some(a) = a.map(|a| a as usize) {
+            r[a] = r[a].max(((p[0] - c[a][0]).powi(2) + (p[1] - c[a][1]).powi(2)).sqrt());
+        }
+    }
+    let start = c.clone();
+    let mut rounds = 0;
+    for round in 1..=200 {
+        let mut moved = false;
+        for a in 0..k {
+            for b in a + 1..k {
+                if n[a] == 0.0 || n[b] == 0.0 {
+                    continue;
+                }
+                let (dx, dy) = (c[b][0] - c[a][0], c[b][1] - c[a][1]);
+                let d = dx.hypot(dy);
+                let want = r[a] + r[b] + AREA_GAP;
+                if d >= want - 0.01 {
+                    continue;
+                }
+                let (ux, uy) = if d > 1e-3 {
+                    (dx / d, dy / d)
+                } else {
+                    let t = (a * 7 + b) as f32;
+                    (t.cos(), t.sin())
+                };
+                let push = (want - d) / 2.0 + 0.01;
+                c[a] = [c[a][0] - ux * push, c[a][1] - uy * push];
+                c[b] = [c[b][0] + ux * push, c[b][1] + uy * push];
+                moved = true;
+            }
+        }
+        if !moved {
+            break;
+        }
+        rounds = round;
+    }
+    if rounds == 0 {
+        return 0;
+    }
+    for (p, a) in pos.iter_mut().zip(area_of) {
+        if let Some(a) = a.map(|a| a as usize) {
+            p[0] += c[a][0] - start[a][0];
+            p[1] += c[a][1] - start[a][1];
+        }
+    }
+    rounds
 }
 
 fn degree(n: usize, edges: &[(u32, u32, f32)]) -> Vec<u32> {
@@ -416,6 +508,7 @@ impl Layout {
             edges: links,
             anchor,
             centre_of,
+            groups: input.area_of.to_vec(),
             alpha,
             ticks: 0,
             settled: n == 0,
@@ -522,6 +615,7 @@ impl Layout {
                 .collect(),
             anchor: vec![None; count],
             centre_of: vec![None; count],
+            groups: Vec::new(),
             alpha: 1.0,
             ticks: 0,
             settled: false,
@@ -530,6 +624,12 @@ impl Layout {
         let _ = rng;
         while upper.step(16) != Progress::Settled {}
         upper.pos
+    }
+
+    /// Moves areas apart that still touch (see [`pack_areas`]). The caller does this once, when the layout is done
+    /// (settled, or out of ticks): the notes that were pulled across by ties between areas stay with their area.
+    pub fn pack(&mut self) {
+        let _ = pack_areas(&mut self.pos, &self.groups);
     }
 
     /// The positions, by node.
@@ -974,6 +1074,53 @@ mod tests {
         let (own, gap) = separation(l.positions(), &area_of);
         assert!(own >= 0.95, "own-area share {own}");
         assert!(gap >= 1.5, "areas overlap: gap {gap}");
+    }
+
+    /// QA 31: the demo's big areas sat in one tangle at fit. Whatever the simulation leaves, no two areas' circles touch.
+    #[test]
+    fn packing_moves_touching_areas_apart_and_keeps_their_shapes() {
+        use super::pack_areas;
+        let mut pos: Vec<Point> = Vec::new();
+        let mut area_of: Vec<Option<u32>> = Vec::new();
+        for a in 0..5_u32 {
+            for i in 0..8_u32 {
+                let t = i as f32 * 0.8;
+                // five areas of radius 40 whose centres are 30 apart: one tangle
+                pos.push([
+                    a as f32 * 30.0 + 40.0 * t.cos(),
+                    40.0 * t.sin() + (a % 2) as f32 * 20.0,
+                ]);
+                area_of.push(Some(a));
+            }
+        }
+        let before = pos.clone();
+        assert!(pack_areas(&mut pos, &area_of) > 0);
+        let circle = |p: &[Point], a: u32| {
+            let m: Vec<Point> = p
+                .iter()
+                .zip(&area_of)
+                .filter(|(_, x)| **x == Some(a))
+                .map(|(q, _)| *q)
+                .collect();
+            let c = [
+                m.iter().map(|q| q[0]).sum::<f32>() / m.len() as f32,
+                m.iter().map(|q| q[1]).sum::<f32>() / m.len() as f32,
+            ];
+            let r = m.iter().map(|q| dist(*q, c)).fold(0.0, f32::max);
+            (c, r)
+        };
+        for a in 0..5 {
+            for b in a + 1..5 {
+                let ((ca, ra), (cb, rb)) = (circle(&pos, a), circle(&pos, b));
+                assert!(dist(ca, cb) >= ra + rb, "areas {a} and {b} still touch");
+            }
+            // shape kept: the same spread round the centre
+            assert!((circle(&pos, a).1 - circle(&before, a).1).abs() < 0.01);
+        }
+        // apart already: nothing moves
+        let mut again = pos.clone();
+        assert_eq!(pack_areas(&mut again, &area_of), 0);
+        assert_eq!(again, pos);
     }
 
     #[test]

@@ -89,7 +89,7 @@ pub use ids::{AreaId, EdgeId, MAX_REASON_CHARS, NodeId, NoteKey, Reason, Weight}
 pub use label::{c_tf_idf, hub_note, hub_of, shared_keywords, term_counts, words_grounded_in};
 pub use layout::{
     Layout, LayoutConfig, LayoutInput, LayoutPlan, Point, Power, Progress as LayoutProgress,
-    compass_layout, decode_positions, encode_positions, plan_layout,
+    compass_layout, decode_positions, encode_positions, pack_areas, plan_layout,
 };
 pub use leiden::{LeidenConfig, Partition, WeightedGraph, leiden};
 pub use model::{

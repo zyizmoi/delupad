@@ -746,6 +746,12 @@ impl Scene {
             let r = a.r * p.cam.zoom + 6.;
             if s[0] + r > 0. && s[1] + r > 0. && s[0] - r < w && s[1] - r < h {
                 f.rings.push((s, r));
+                // An open area is named too, above its ring (QA 31: the two big rings carried no label).
+                f.labels.push(DrawLabel {
+                    text: a.label.clone(),
+                    p: [s[0], s[1] - r - 12.],
+                    style: LabelStyle::Area,
+                });
             }
         }
 
@@ -1118,6 +1124,30 @@ mod tests {
         // a scene that moved nothing, or has no predecessor, does not settle
         assert!(!ring(6, 0).settle_from(Some(&prev)).settling());
         assert!(!ring(6, 0).settle_from(None).settling());
+    }
+
+    #[test]
+    fn every_ring_wears_its_area_name() {
+        let mut s = ring(6, 0);
+        s.areas.push(SArea {
+            id: 0,
+            label: "Sleep".into(),
+            keywords: Vec::new(),
+            size: 6,
+            c: [0., 0.],
+            r: 300.,
+        });
+        let f = s.frame(&params(1.));
+        assert_eq!(f.rings.len(), 1, "the area is open at this zoom");
+        let name = f
+            .labels
+            .iter()
+            .find(|l| l.text == "Sleep")
+            .expect("the ring is named");
+        assert_eq!(name.style, LabelStyle::Area);
+        // above the ring, centred on it
+        assert!(name.p[1] < f.rings[0].0[1] - f.rings[0].1);
+        assert_eq!(name.p[0], f.rings[0].0[0]);
     }
 
     #[test]
