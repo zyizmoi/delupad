@@ -21,6 +21,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -94,7 +95,17 @@ def run_script(binary, script, lib, work):
     env = dict(os.environ, FDL_BIN=os.path.abspath(binary))
     cmd = [sys.executable, os.path.join(ROOT, "tools", "harness", "run.py"), script, lib, work]
     print("+", " ".join(cmd), flush=True)
-    r = subprocess.run(cmd, env=env)   # its output goes to the step log, not into a pipe
+    # run.py owns the app's pid and stops it on SIGTERM; a signal to this script reaches it in the finally below.
+    child = subprocess.Popen(cmd, env=env)   # its output goes to the step log, not into a pipe
+    try:
+        child.wait()
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            try: child.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                child.kill(); child.wait()
+    r = child
     log = os.path.join(work, "log")
     text = open(log, errors="replace").read() if os.path.exists(log) else ""
     print(f"--- {os.path.basename(script)}: harness log ({len(text)} chars), tail ---\n{text[-1500:]}", flush=True)
@@ -281,7 +292,13 @@ def counts_table(_a):
                     r["label"][:28], r["fp50"], r["fp95"], r.get("rp95", "-"), r.get("renders", "-"), r.get("reused", "-")))
 
 
+def _on_signal(signum, _frame):
+    sys.exit(128 + signum)   # unwinds through the finally blocks that stop the app
+
+
 def main():
+    for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(s, _on_signal)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("idle")
