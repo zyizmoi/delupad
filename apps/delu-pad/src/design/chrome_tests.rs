@@ -314,8 +314,9 @@ fn only_chrome_knows_the_lights() {
 /// test below until it is listed here, and listed as a surface with its arrows decided.
 const DRAG_REGIONS: &[(&str, usize)] = &[
     ("app.rs", 1),
-    ("delu_graph/ui/graph_view.rs", 1),
-    ("delu_settings.rs", 2),
+    ("delu_graph/ui/graph_view.rs", 2),
+    ("delu_mobile/shell.rs", 1),
+    ("delu_settings.rs", 3),
     ("delu_shell.rs", 2),
     ("focus.rs", 1),
     ("sidebar.rs", 1),

@@ -343,7 +343,9 @@ impl Workspace {
                         return;
                     };
                     let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
-                    w.trash_menu = Some((id.clone(), pos, corner));
+                    // a second press on the same "…" closes its menu
+                    let same = w.trash_menu.as_ref().is_some_and(|(m, _, _)| *m == id);
+                    w.trash_menu = (!same).then(|| (id.clone(), pos, corner));
                     cx.notify();
                 }));
             let key = SharedString::from(format!("trash-row-{}", t.id));
@@ -471,10 +473,17 @@ impl Workspace {
             // At least TRASH_MENU_W, wider when a label needs it (English
             // "Delete permanently" ran into the edge).
             .w(px(TRASH_MENU_W))
-            .on_mouse_down_out(cx.listener(|w, _, _, cx| {
-                w.trash_menu = None;
-                cx.notify();
-            }))
+            .dismiss(
+                &[self
+                    .more_bounds
+                    .borrow()
+                    .get(&format!("trash-more-{a}"))
+                    .copied()],
+                crate::docmenu::on_ws(cx, |w, cx| {
+                    w.trash_menu = None;
+                    cx.notify();
+                }),
+            )
             .keyboard(crate::docmenu::on_ws(cx, |w, cx| {
                 w.trash_menu = None;
                 cx.notify();
@@ -545,10 +554,13 @@ impl Workspace {
         let mut menu = Popover::new("trash-days-menu")
             .menu()
             .w(px(crate::design::menu_w::SM))
-            .on_mouse_down_out(cx.listener(|w, _, _, cx| {
-                w.trash_days_menu = false;
-                cx.notify();
-            }))
+            .dismiss(
+                &[self.folder_page.anchor("trash-days")],
+                crate::docmenu::on_ws(cx, |w, cx| {
+                    w.trash_days_menu = false;
+                    cx.notify();
+                }),
+            )
             .keyboard(crate::docmenu::on_ws(cx, |w, cx| {
                 w.trash_days_menu = false;
                 cx.notify();
