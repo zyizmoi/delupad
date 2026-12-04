@@ -850,6 +850,21 @@ impl GraphModel {
         self.core.as_ref().and_then(|c| c.path(from, to))
     }
 
+    /// The graph data, for the Graph canvas.
+    pub(crate) fn data(&self) -> Option<&delu_graph::GraphData> {
+        self.core.as_ref().and_then(GraphCore::petgraph).map(delu_graph::PetGraphEngine::data)
+    }
+
+    /// The area a note is in.
+    pub(crate) fn area_of(&self, key: &NoteKey) -> Option<u32> {
+        self.core.as_ref().and_then(|c| c.area_of(key))
+    }
+
+    /// A path that avoids some notes and leaves out the direct line between the two.
+    pub(crate) fn path_avoiding(&self, from: &str, to: &str, avoid: &[String]) -> Option<GraphPath> {
+        self.core.as_ref().and_then(|c| c.path_avoiding(from, to, avoid))
+    }
+
     /// The areas with their labels, largest first.
     pub(crate) fn areas(&self) -> Vec<AreaView> {
         self.core.as_ref().map(GraphCore::areas).unwrap_or_default()
