@@ -2,7 +2,7 @@
 //! github.com/excalidraw/excalidraw @ 3a317b55f508815d10a4c12acca99df30f026521).
 //! Model, geometry, editing algorithms and history live here, free of GPUI;
 //! tools, rendering and chrome live in the app's `board` module. Each file
-//! names the upstream file it ports. See docs/design/whiteboard-excalidraw.md.
+//! names the upstream file it ports. See the retired design notes.
 
 pub mod actions;
 pub mod align;

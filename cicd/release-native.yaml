@@ -20,7 +20,7 @@ steps:
     run: 'python3 scripts/size-gate.py apk app/target/android/delu-pad-release.apk --json dist/size-apk.json'
 
   - name: macos-app
-    description: dist-profile build, ad-hoc signed Quiet.app and .dmg (app/scripts/release.sh, SIGNING_IDENTITY=-)
+    description: dist-profile build, ad-hoc signed Delu Pad.app and .dmg (app/scripts/release.sh, SIGNING_IDENTITY=-)
     depends: android-release
     timeout_sec: 7200
     run: |
@@ -34,7 +34,7 @@ steps:
     run: |
       out=$(ls -d app/dist-release.* | tail -1)
       mkdir -p dist
-      python3 scripts/size-gate.py macos --app "$out/Quiet.app" --dmg "$(ls "$out"/*.dmg | head -1)" --json dist/size-macos.json
+      python3 scripts/size-gate.py macos --app "$out/Delu Pad.app" --dmg "$(ls "$out"/*.dmg | head -1)" --json dist/size-macos.json
 
 handler_on:
   failure:

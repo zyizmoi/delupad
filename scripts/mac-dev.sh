@@ -10,13 +10,18 @@ set -e
 root=${0:A:h:h}
 export PATH="$HOME/.cargo/bin:$PATH"
 app=$root/app
-bin=$app/target/debug/quiet_md
+built=$app/target/debug/delu-pad
+# The binary runs from inside a minimal "Delu Pad Dev.app" (scripts/dev-bundle.sh) so macOS names the app
+# "Delu Pad Dev" in the menu bar, Dock and Cmd-Tab. It is launched directly, not with open: the pid and logs stay ours.
+bin=$app/target/dev/"Delu Pad Dev.app"/Contents/MacOS/delu-pad
 pidfile=$app/target/mac-dev.pid
 log=$app/target/mac-dev.log
 lib=${LIB:-$app/target/dev-library}
 lib=${lib/#\~/$HOME}
+# Only a scratch library: under app/target, this checkout, or the temp folder. Never a real library.
 case "$lib" in
-  "$HOME/Documents/Quiet.md"|"$HOME/Documents/Quiet Notes") echo "refusing: $lib is a real library" >&2; exit 2 ;;
+  "$app"/target/*|"$root"/*|"${TMPDIR:-/tmp}"/*|/tmp/*|/private/tmp/*|/private/var/folders/*) ;;
+  *) echo "refusing: $lib is outside app/target, the repo and \$TMPDIR (it may be a real library)" >&2; exit 2 ;;
 esac
 
 seed() {
@@ -28,7 +33,7 @@ seed() {
 }
 
 build() {
-  (cd "$app" && cargo build --bin quiet_md)
+  (cd "$app" && cargo build --bin delu-pad)
 }
 
 # Quits the process this script started, and only while it still runs this checkout's binary.
@@ -47,7 +52,8 @@ stop_app() {
 
 start_app() {
   stop_app
-  QUIET_MD_HOME="$lib" "$bin" >>"$log" 2>&1 &
+  "$root/scripts/dev-bundle.sh" "$built" >/dev/null
+  DELU_HOME="$lib" "$bin" >>"$log" 2>&1 &
   local pid=$!
   echo $pid > "$pidfile"
   sleep 1
@@ -96,5 +102,6 @@ if [ "${WATCH:-0}" = 1 ]; then
 fi
 
 build
+"$root/scripts/dev-bundle.sh" "$built" >/dev/null
 echo "running $bin on $lib (quit the window to stop)"
-exec env QUIET_MD_HOME="$lib" "$bin"
+exec env DELU_HOME="$lib" "$bin"

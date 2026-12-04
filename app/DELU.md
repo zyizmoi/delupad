@@ -1,6 +1,10 @@
 # Delu Pad app (fork of Quiet.md)
 
-Forked from https://github.com/s1dashu/quiet-md (MIT) at upstream commit 3b1f4a33, imported with git subtree (squashed). Quiet's licence and copyright are in LICENSE-QUIET.
+Forked from https://github.com/s1dashu/quiet-md (MIT) at upstream commit 3b1f4a33, imported with git subtree (squashed). Quiet's licence and copyright are in LICENSE-UPSTREAM.
+
+## Names
+
+Delu Pad is the only name a user or developer sees. The app package and binary are `delu-pad` (lib `delu_pad`), the command line is `delu` (crate `delu_cli`), the test and dev environment variable is `DELU_HOME`, and a dev run shows as "Delu Pad Dev" (scripts/dev-bundle.sh wraps the debug binary in app/target/dev/Delu Pad Dev.app). The library's hidden store folder is `.delu/library/`; a library made with the old folder name is moved once when it is opened (`LEGACY_STORE_DIR` in crates/core/src/store.rs). scripts/check-brand.sh fails when the old name returns outside our own docs. Only the README credit, `LICENSE-UPSTREAM` and `THIRD_PARTY.md` name the upstream project.
 
 ## Native build (macOS)
 
@@ -10,7 +14,7 @@ Needs Xcode's Metal toolchain once: `xcodebuild -downloadComponent MetalToolchai
 export PATH="$HOME/.cargo/bin:$PATH"; cd app && cargo build
 ```
 
-Time: about 72 s on an M-series Mac (44 s until the missing Metal toolchain stopped the first attempt, then 28 s), debug profile. Do not run the app from agents; only check that it compiles. The one exception is the perf probes (`cicd/perf.yaml`, `tools/perf/idle_probe.py`), which launch it against a temporary `QUIET_MD_HOME` and stop only their own pid.
+Time: about 72 s on an M-series Mac (44 s until the missing Metal toolchain stopped the first attempt, then 28 s), debug profile. Do not run the app from agents; only check that it compiles. The one exception is the perf probes (`cicd/perf.yaml`, `tools/perf/idle_probe.py`), which launch it against a temporary `DELU_HOME` and stop only their own pid.
 
 ## Web build
 
@@ -20,7 +24,7 @@ One-time tools: `rustup target add wasm32-unknown-unknown` (run inside app/, the
 cd app && web/build.sh target/web-out        # web profile + wasm-opt -Oz
 ```
 
-`cargo check --target wasm32-unknown-unknown` and `cargo clippy --target wasm32-unknown-unknown` at app/ both pass with zero warnings. `quiet_cli` compiles to an empty binary there (its body is in `crates/cli/src/lib.rs` behind `cfg(not(target_family = "wasm"))`).
+`cargo check --target wasm32-unknown-unknown` and `cargo clippy --target wasm32-unknown-unknown` at app/ both pass with zero warnings. `delu_cli` compiles to an empty binary there (its body is in `crates/cli/src/lib.rs` behind `cfg(not(target_family = "wasm"))`).
 
 Time: about 4 m 30 s when the web profile changes; wasm is 24.1 MB (24,095,105 bytes) after wasm-opt. See Download size below. The page loads `libraries/<name>.qmdb`; Delu Pad bundles `web/delu-library/` (plain Markdown) as `libraries/delu.qmdb` and opens it by default. Serve the folder with any static server, for example `python3 -m http.server 8791 --bind 127.0.0.1` (port 8787 may be taken by wrangler on a dev machine).
 
@@ -48,7 +52,7 @@ Gaps: the phone layout is not responsive here; the phone layout is the desktop l
 
 4 Dec 2026, after the graph, phone shell, versioning and logo merges: wasm 26,177,032 bytes, folder 30,666,266, first load 28,316,827, folder brotli 9,676,417. The size gates are now guardrails (wasm 30 MB, folder and first load 35 MB), see CONSTITUTION Article 1. The tables below are the earlier opt-level comparison.
 
-Measured on the output of `scripts/web-build.sh` (web profile, wasm-opt -Oz), this tree after the wasm32 cleanup. Every file is compressed on its own, as a static server would send it: `gzip -9 -c` and `brotli -q 11 -c` (Homebrew brotli 1.2.1), counted with `wc -c`. "Folder" is every file in the output folder. "First load" is what the page fetches at start: `quiet_md.js`, `quiet_md_bg.wasm`, `icon.png`, `libraries/delu.qmdb` and the five fonts `index.html` preloads.
+Measured on the output of `scripts/web-build.sh` (web profile, wasm-opt -Oz), this tree after the wasm32 cleanup. Every file is compressed on its own, as a static server would send it: `gzip -9 -c` and `brotli -q 11 -c` (Homebrew brotli 1.2.1), counted with `wc -c`. "Folder" is every file in the output folder. "First load" is what the page fetches at start: `delu_pad.js`, `delu_pad_bg.wasm`, `icon.png`, `libraries/delu.qmdb` and the five fonts `index.html` preloads.
 
 | Bytes | raw | gzip -9 | brotli -q 11 |
 |---|--:|--:|--:|
@@ -89,12 +93,12 @@ Method for a fresh check: `zsh scripts/web-build.sh`, then for each file in `app
 - **Updates hard-disabled.** `update::NETWORK_ENABLED = false`: no update check, no policy poll, no downloads. Nothing touches the network at startup. The update settings rows and the About update row are removed from the UI.
 - **Markdown-only.** `src/delu.rs` flags (`DATABASES`, `BOARDS`, `XML_DOCS`, all false) hide New database, New board, New document (.xml), Import DocxXML and New database from CSV; every new document is a Markdown file. The code stays compiled to keep upstream merges small. Existing .xml, .sqlite and .excalidraw files are still opened if present.
 - **Rebrand.** User-visible "Quiet" is now "Delu Pad" (window title, menus, About, settings text, all locale tables), default library folder "Delu Notes", macOS bundle id `app.delu.pad` (scripts/release.sh), placeholder icon (pear-yellow rounded square with a dark "d", generated into assets/branding/). Cargo package and binary names, the `quietmd://` URL scheme, the `quiet` CLI and the `.quiet/` data folder keep their upstream names. Quiet's icon art and marketing site/ are removed.
-- **Licence.** `LICENSE-QUIET` keeps Quiet's MIT text; credited in `THIRD_PARTY.md`; upstream commit in `UPSTREAM.md`.
+- **Licence.** `LICENSE-UPSTREAM` keeps Quiet's MIT text; credited in `THIRD_PARTY.md`; upstream commit in `UPSTREAM.md`.
 
 ## Theme and fonts
 
 - `src/delu_theme.rs` holds the design-notes tokens in OKLCH (light and dark), converted to sRGB at runtime; its test checks them against the hex values in design/design-notes.md. The craft/feishu neutral ramps (`craft::N*`, `ud::N*`) are now the warm paper-and-ink tokens and `B*` is the pear highlighter, so older code that names a ramp step follows the palette; `theme::adapt` maps those light tokens to their exact dark values (other colours still use the lightness mirror). `design::color` (shadcn names) and `Theme::*` read the tokens directly.
-- The default document theme (id `feishu`, now named Delu) is Delu's page: Newsreader 20/31, 620 px measure, Bricolage Grotesque headings, Geist Mono code. The checked-in `assets/themes/*.css` are generated: `cargo test --bin quiet_md write_base_css -- --ignored`.
+- The default document theme (id `feishu`, now named Delu) is Delu's page: Newsreader 20/31, 620 px measure, Bricolage Grotesque headings, Geist Mono code. The checked-in `assets/themes/*.css` are generated: `cargo test --bin delu-pad write_base_css -- --ignored`.
 - Fonts live in `assets/fonts/delu/` (static, Latin-subset instances cut with fontTools from the official variable fonts of google/fonts and the static Geist Mono of vercel/geist-font; OFL texts beside them). They are embedded in the binary and the wasm (`src/delu_fonts.rs`), so web/build.sh needs no extra files; Inter and JetBrains Mono are still fetched on the web for the board's Arial substitute only.
 - Appearance defaults to following the system; Settings › Appearance can force Light or Dark.
 
@@ -147,7 +151,7 @@ Platform pieces, not the responsive shell (phase two). `Env` (global, refreshed 
 - **Git sync.** Settings > Vault and files > Sync, saved in its own file `delu-sync.json` (settings folder), off by default. The access token is in the OS keychain (`NativeSecretStore`, key `git-token:<host>`), or in memory for the session if there is no keychain; never in a file. `CommitDebounce` (2 min) is fed by watcher events; the sync runs on a background thread (`engine::sync_once`), once on open and when due; quit commits pending edits without pushing. The sync folder is the library open when the switch is turned on.
 - **Status and conflicts.** Top bar "Sync · synced 3 min ago"; a banner under the header when notes need a look; the merge view (dialog) shows this device and the other device side by side and keeps either or both (`delu_sync::find_conflicts` / `resolve_conflict`; conflict copies: keep this note and delete the copy, use the other version, keep both). A scan of the library finds callouts and conflict copies (also Syncthing and Dropbox names).
 - **Earlier-note search.** Settings switch "Search by meaning". On first use `embed::ensure` fetches `model.safetensors` and `vocab.txt` of potion-base-8M from a URL pinned to one revision through `curl` (the `Fetch` port), checks size and SHA-256, and keeps them in the app cache (`dirs::cache_dir()/delu-pad/models`). The model is never bundled. A `LazyEmbedder` is given to `ReaderSession` and reads the files at the first run that needs related notes; switching off drops it.
-- **Tests.** `cargo test --bin quiet_md delu_sync`: temp bare repo (two devices, a conflict), file watcher on a temp library with annotation re-anchoring, merge-view file operations, download checks with a fake network (`HashingEmbedder` / lazy double for the reader).
+- **Tests.** `cargo test --bin delu-pad delu_sync`: temp bare repo (two devices, a conflict), file watcher on a temp library with annotation re-anchoring, merge-view file operations, download checks with a fake network (`HashingEmbedder` / lazy double for the reader).
 
 ## AI providers (delu-llm, rig-core)
 

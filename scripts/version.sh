@@ -36,9 +36,9 @@ FIRST_FILES=(
   crates/delu-llm/web-test/Cargo.toml
 )
 LOCK_FILES=(Cargo.lock app/Cargo.lock crates/delu-llm/web-test/Cargo.lock)
-ISS=app/packaging/windows/quiet-md.iss
+ISS=app/packaging/windows/delu-pad.iss
 GRADLE=app/android/app/build.gradle.kts
-APP_CRATES=(fdl_core quiet_cli quiet_md)
+APP_CRATES=(fdl_core delu_cli delu-pad)
 
 die() { echo "version.sh: $*" >&2; exit 1; }
 

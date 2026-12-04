@@ -27,8 +27,8 @@
 <meta property="og:image" content="icons/og-image.png">
 <meta name="twitter:card" content="summary_large_image">
 <title>Delu Pad — web preview</title>
-<link rel="modulepreload" href="./quiet_md.js">
-<link rel="preload" as="fetch" crossorigin href="./quiet_md_bg.wasm" type="application/wasm">
+<link rel="modulepreload" href="./delu_pad.js">
+<link rel="preload" as="fetch" crossorigin href="./delu_pad_bg.wasm" type="application/wasm">
 <script>
   // What src/web.rs fetches before the first frame, started now, alongside the wasm.
   for (const f of ["Inter-Regular", "Inter-Medium", "Inter-SemiBold", "Inter-Bold", "JetBrainsMono-Regular"]) preload(`fonts/${f}.ttf`);
@@ -48,9 +48,9 @@
 <div id="status">Loading…</div>
 <script>
   // The first panic of this page load (later ones are its fallout), for debugging.
-  window.quietErrors = [];
+  window.deluErrors = [];
   const err = console.error.bind(console);
-  console.error = (...a) => { window.quietErrors.push(a.map(String).join(" ").slice(0, 600)); err(...a); };
+  console.error = (...a) => { window.deluErrors.push(a.map(String).join(" ").slice(0, 600)); err(...a); };
 </script>
 <script>
   // Input facts for src/delu_mobile/input.rs, read by the app each frame (window.__deluInput):
@@ -62,7 +62,9 @@
     // ?safe=top,right,bottom,left stands in for the insets of a phone (a desktop browser has none).
     const safe = (new URLSearchParams(location.search).get("safe") || "").split(",").map(Number);
     const kbd = Number(new URLSearchParams(location.search).get("kbd")) || 0;
-    const s = { kbd, safe: safe.length === 4 && safe.every(Number.isFinite) ? safe : null, coarse: forced ? forced === "touch" : matchMedia("(pointer: coarse)").matches, pointer: forced === "touch" ? "touch" : forced === "pointer" ? "mouse" : "", hardwareKey: false };
+    const sc = new URLSearchParams(location.search).get("scroll");
+    const scroll = sc === null || !Number.isFinite(Number(sc)) ? null : Number(sc);
+    const s = { kbd, scroll, safe: safe.length === 4 && safe.every(Number.isFinite) ? safe : null, coarse: forced ? forced === "touch" : matchMedia("(pointer: coarse)").matches, pointer: forced === "touch" ? "touch" : forced === "pointer" ? "mouse" : "", hardwareKey: false };
     addEventListener("pointerdown", e => { s.pointer = e.pointerType; }, true);
     addEventListener("pointermove", e => { if (e.pointerType !== "touch") s.pointer = e.pointerType; }, true);
     // IME and soft keyboards report code "" or keyCode 229; real keys carry a code.
@@ -71,7 +73,7 @@
   })();
 </script>
 <script type="module">
-  import init from "./quiet_md.js";
+  import init from "./delu_pad.js";
   init().catch(e => { document.getElementById("status").textContent = "This browser could not start the demo (" + e + ")."; console.error(e); });
 </script>
 </body>

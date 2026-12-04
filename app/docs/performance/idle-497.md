@@ -21,9 +21,9 @@ CPU is process user plus system CPU time divided by elapsed time. 100% represent
 Build the parent and the candidate with identical compiler options. Copy each binary aside. Run the following from the checkout containing the probe. Keep `FDL_SCRIPT` off for idle measurements. For a long idle measurement, use a sample longer than one minute so that the periodic reconciliation is included.
 
 ```sh
-cargo build --release --locked --features devtools --bin quiet_md
-python3 tools/perf/idle_probe.py target/release/quiet_md stress multi --warmup 20 --seconds 65 --hidden-seconds 16
-python3 tools/perf/idle_probe.py target/release/quiet_md short large long board table photo burst
+cargo build --release --locked --features devtools --bin delu-pad
+python3 tools/perf/idle_probe.py target/release/delu-pad stress multi --warmup 20 --seconds 65 --hidden-seconds 16
+python3 tools/perf/idle_probe.py target/release/delu-pad short large long board table photo burst
 ```
 
 The probe prints JSON lines including once-per-second CPU and physical footprint, visible window count, activation at both ends of the interval and the time to discover disk changes. It creates the fixtures before starting the clock. The helper hides only the measured process.

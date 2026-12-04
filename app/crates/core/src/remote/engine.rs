@@ -1,4 +1,4 @@
-//! One sync of a folder with a remote branch (docs/design/sync.md §2.1, §2.3):
+//! One sync of a folder with a remote branch (the retired design notes §2.1, §2.3):
 //! pull what the remote changed, merge where both sides changed a file, push
 //! one commit whose parent is the remote's head. Nothing piles up here: an
 //! offline device keeps its edits on disk and the next sync pushes them all.
@@ -8,7 +8,7 @@
 //! (and cached next to it). So the base never depends on a snapshot this
 //! device had to take, and a device that lost its cache just fetches it.
 //!
-//! Only the files Quiet manages are synced ([`synced`], D10); the rest of
+//! Only the files Delu Pad manages are synced ([`synced`], D10); the rest of
 //! the remote's tree is carried along untouched by each commit.
 
 use super::{Error, Result, Sha, SyncRemote, blob_sha, safe_path};
@@ -25,9 +25,9 @@ pub const LARGE: u64 = 50 * 1024 * 1024;
 
 // ------------------------------------------------------------ what is synced
 
-/// Whether `path` (relative to the library, with `/`) is a file Quiet
+/// Whether `path` (relative to the library, with `/`) is a file Delu Pad
 /// manages and so goes to the remote (D10): documents, `.assets/` but its
-/// thumbnails, and the shared parts of `.quiet/` (format, per-device metadata,
+/// thumbnails, and the shared parts of `.delu/library/` (format, per-device metadata,
 /// trash, themes). Never the history (D3), locks, temporary files, system
 /// litter or anything in a folder of another app (`.git/`, `.obsidian/` …).
 pub fn synced(path: &str) -> bool {
@@ -36,15 +36,15 @@ pub fn synced(path: &str) -> bool {
     if matches!(name, ".DS_Store" | "Thumbs.db" | "desktop.ini") || [".lock", ".tmp", ".sqlite-journal"].iter().any(|s| name.ends_with(s)) { return false }
     match parts[..] {
         [".gitignore"] => true,
-        [".quiet", "format.json"] => true,
+        [".delu", "library", "format.json"] => true,
         // FORMAT 5's whole file per device; FORMAT 6's shards in a folder per
         // device. Not a conversion's `<id>.tmp/` or the `<id>.json.single` it keeps.
-        [".quiet", "meta", file] => file.ends_with(".json"),
-        [".quiet", "meta", dev, file] => !dev.ends_with(".tmp") && file.ends_with(".json"),
+        [".delu", "library", "meta", file] => file.ends_with(".json"),
+        [".delu", "library", "meta", dev, file] => !dev.ends_with(".tmp") && file.ends_with(".json"),
         // FORMAT 5's shared trash index and the copy FORMAT 6 keeps of it are this computer's.
-        [".quiet", "trash", "index.json" | "index.json.v5"] => false,
-        [".quiet", "trash" | "themes", _, ..] => true,
-        [".quiet", ..] => false,
+        [".delu", "library", "trash", "index.json" | "index.json.v5"] => false,
+        [".delu", "library", "trash" | "themes", _, ..] => true,
+        [".delu", "library", ..] => false,
         [".assets", "thumbs", ..] => false,
         [".assets", _, ..] => true,
         _ => !parts.iter().any(|p| p.starts_with('.')) && is_document(name),
@@ -55,8 +55,8 @@ pub fn synced(path: &str) -> bool {
 fn skipped_dir(path: &str) -> bool {
     let parts: Vec<&str> = path.split('/').collect();
     match parts[..] {
-        [".quiet", "meta", dev, ..] if dev.ends_with(".tmp") => true,
-        [".quiet"] | [".assets"] | [".quiet", "meta" | "trash" | "themes", ..] => false,
+        [".delu", "library", "meta", dev, ..] if dev.ends_with(".tmp") => true,
+        [".delu"] | [".delu", "library"] | [".assets"] | [".delu", "library", "meta" | "trash" | "themes", ..] => false,
         [".assets", "thumbs", ..] => true,
         [".assets", ..] => false,
         _ => parts.iter().any(|p| p.starts_with('.')),
@@ -81,31 +81,31 @@ pub fn titles(paths: &[String]) -> Vec<String> {
     out
 }
 
-const GITIGNORE_START: &str = "# >>> Quiet.md（自动生成，请勿修改这一段）";
-const GITIGNORE_END: &str = "# <<< Quiet.md";
+const GITIGNORE_START: &str = "# >>> Delu Pad（自动生成，请勿修改这一段）";
+const GITIGNORE_END: &str = "# <<< Delu Pad";
 /// What a clone of the repository should leave alone (2.4); mostly older
 /// layouts' local files, since FORMAT 5 keeps them outside the library.
 const GITIGNORE: &[&str] = &[
-    ".quiet/.lock", ".quiet/index.json", ".quiet/index.json.bak", ".quiet/*.corrupt-*", ".quiet/settings.json",
-    ".quiet/history/", ".quiet/history-trash/", ".quiet/before-folders-*/", ".quiet/trash/index.json", ".quiet/trash/index.json.v5", ".assets/thumbs/",
-    ".quiet/meta/*.json.single", ".quiet/meta/*.tmp/", ".quiet/moving/", ".quiet/removed-assets/", ".quiet/migration.json", ".quiet/migration.json.rejected",
+    ".delu/library/.lock", ".delu/library/index.json", ".delu/library/index.json.bak", ".delu/library/*.corrupt-*", ".delu/library/settings.json",
+    ".delu/library/history/", ".delu/library/history-trash/", ".delu/library/before-folders-*/", ".delu/library/trash/index.json", ".delu/library/trash/index.json.v5", ".assets/thumbs/",
+    ".delu/library/meta/*.json.single", ".delu/library/meta/*.tmp/", ".delu/library/moving/", ".delu/library/removed-assets/", ".delu/library/migration.json", ".delu/library/migration.json.rejected",
     "*.sqlite-journal", "*.tmp", ".DS_Store", "Thumbs.db",
 ];
 
-/// `.quiet/.gitignore`, written once when a library is made: `GITIGNORE`'s
-/// rules for `.quiet/` and for any folder, so a vault already in git (an
-/// Obsidian one) keeps Quiet's local files out without a rule of its own.
-pub fn quiet_gitignore() -> String {
-    let rules = GITIGNORE.iter().filter_map(|r| r.strip_prefix(".quiet/").or((!r.contains('/')).then_some(*r)));
-    format!("# Quiet.md：本机文件，不进 git\n{}\n", rules.collect::<Vec<_>>().join("\n"))
+/// `.delu/library/.gitignore`, written once when a library is made: `GITIGNORE`'s
+/// rules for `.delu/library/` and for any folder, so a vault already in git (an
+/// Obsidian one) keeps Delu Pad's local files out without a rule of its own.
+pub fn library_gitignore() -> String {
+    let rules = GITIGNORE.iter().filter_map(|r| r.strip_prefix(".delu/library/").or((!r.contains('/')).then_some(*r)));
+    format!("# Delu Pad：本机文件，不进 git\n{}\n", rules.collect::<Vec<_>>().join("\n"))
 }
 
-/// `.gitignore` with Quiet's marked part put in or brought up to date;
+/// `.gitignore` with Delu Pad's marked part put in or brought up to date;
 /// everything outside the markers stays as the person wrote it.
 pub fn gitignore(existing: &str) -> String {
     let block = format!("{GITIGNORE_START}\n{}\n{GITIGNORE_END}\n", GITIGNORE.join("\n"));
     let lines: Vec<&str> = existing.split_inclusive('\n').collect();
-    let start = lines.iter().position(|l| l.trim_end().starts_with("# >>> Quiet.md"));
+    let start = lines.iter().position(|l| l.trim_end().starts_with("# >>> Delu Pad"));
     let Some(start) = start else {
         if existing.is_empty() { return block }
         let sep = if existing.ends_with("\n\n") { "" } else if existing.ends_with('\n') { "\n" } else { "\n\n" };
@@ -197,7 +197,7 @@ impl Folder for Dir {
 // ------------------------------------------------------------ what this device remembers
 
 /// What this device knows of the remote (`github.json` in the folder the
-/// caller gives, later `quiet-md/sync/<root key>/`).
+/// caller gives, later `delu-pad/sync/<root key>/`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct State {
     /// `owner/name`, for the caller; sync doesn't read it.
@@ -283,7 +283,7 @@ impl Merger for KeepBoth {
     }
 }
 
-/// Documents (`.xml`, `.md`) merged by block (`merge_file`, sync.md 3.2);
+/// Documents (`.xml`, `.md`) merged by block (`merge_file`, the sync design notes 3.2);
 /// anything else as [`KeepBoth`].
 pub struct DocMerger;
 

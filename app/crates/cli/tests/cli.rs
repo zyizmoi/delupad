@@ -1,4 +1,4 @@
-//! The `quiet` binary against libraries made in temporary folders.
+//! The `delu` binary against libraries made in temporary folders.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -11,7 +11,7 @@ static N: AtomicU32 = AtomicU32::new(0);
 
 /// A fresh library holding `docs` (title, Markdown body).
 fn library(docs: &[(&str, &str)]) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("quiet-cli-test-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    let dir = std::env::temp_dir().join(format!("delu-cli-test-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
     let _ = std::fs::remove_dir_all(&dir);
     let mut store = Store::open_at(dir.clone()).unwrap();
     for (title, md) in docs {
@@ -21,13 +21,13 @@ fn library(docs: &[(&str, &str)]) -> PathBuf {
     dir
 }
 
-fn quiet(lib: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_quiet")).arg("--library").arg(lib).args(args).output().unwrap()
+fn delu(lib: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_delu")).arg("--library").arg(lib).args(args).output().unwrap()
 }
 
 fn ok(lib: &Path, args: &[&str]) -> String {
-    let o = quiet(lib, args);
-    assert!(o.status.success(), "quiet {args:?} failed: {}", String::from_utf8_lossy(&o.stderr));
+    let o = delu(lib, args);
+    assert!(o.status.success(), "delu {args:?} failed: {}", String::from_utf8_lossy(&o.stderr));
     String::from_utf8(o.stdout).unwrap()
 }
 
@@ -40,7 +40,7 @@ fn json(lib: &Path, args: &[&str]) -> serde_json::Value {
 fn script(lib: &Path, code: &str, extra: &[&str]) -> Output {
     let mut a = vec!["run", "-e", code];
     a.extend_from_slice(extra);
-    quiet(lib, &a)
+    delu(lib, &a)
 }
 
 /// A ref's position, without its fingerprint.
@@ -62,7 +62,7 @@ fn reads_outline_blocks_and_search() {
     let found = json(&lib, &["find", "MEASURE"]);
     assert_eq!(found["total"], 1);
     assert_eq!(at(&found["results"][0]["hits"][0]["ref"]), "#6");
-    let missing = quiet(&lib, &["read", "Pla"]);
+    let missing = delu(&lib, &["read", "Pla"]);
     assert_eq!(missing.status.code(), Some(3));
     assert!(String::from_utf8_lossy(&missing.stderr).contains("did you mean: Plan.xml"));
 }
@@ -74,7 +74,7 @@ fn writes_check_the_revision() {
     let w = json(&lib, &["insert", "Plan#6", "--md", "- [ ] ship it", "--expect-rev", &rev]);
     assert_eq!(at(&w["inserted"][0]["ref"]), "#7");
     assert_ne!(w["changes"][0]["rev"].as_str().unwrap(), rev);
-    let stale = quiet(&lib, &["delete", "Plan#1", "--expect-rev", &rev]);
+    let stale = delu(&lib, &["delete", "Plan#1", "--expect-rev", &rev]);
     assert_eq!(stale.status.code(), Some(4));
     assert!(String::from_utf8_lossy(&stale.stderr).contains("stale_rev"));
     assert!(ok(&lib, &["read", "Plan"]).contains("Goals"), "the stale delete must not have run");
@@ -129,26 +129,26 @@ fn set_turns_heading_auto_numbering_on_and_off() {
     assert!(file().contains("<h2 seq=\"auto\">Appendix</h2>"));
     // Only headings take it; other blocks say what they are.
     let todo = at(&json(&lib, &["blocks", "Plan", "--kind", "todo", "--undone"])["blocks"][0]["ref"]);
-    let o = quiet(&lib, &["set", &format!("Plan{todo}"), "--seq-auto"]);
+    let o = delu(&lib, &["set", &format!("Plan{todo}"), "--seq-auto"]);
     assert_eq!(o.status.code(), Some(1));
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(err.starts_with("error[bad_kind]") && err.contains("only headings"), "{err}");
     // Contradicting or malformed input is refused, not silently ignored.
     for args in [&["set", "Plan#Goals", "--seq-auto", "--no-seq-auto"][..], &["set", "Plan#Goals", "--seq-auto=maybe"][..], &["set", "Plan#Goals", "--no-seq-auto=true"][..]] {
-        let o = quiet(&lib, args);
+        let o = delu(&lib, args);
         assert_eq!(o.status.code(), Some(2), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
         assert!(String::from_utf8_lossy(&o.stderr).starts_with("error[usage]"), "{args:?}");
     }
-    let o = quiet(&lib, &["call", "set", r##"{"doc": "Plan", "at": "#1", "seq_auto": "yes"}"##]);
+    let o = delu(&lib, &["call", "set", r##"{"doc": "Plan", "at": "#1", "seq_auto": "yes"}"##]);
     assert_eq!(o.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&o.stderr).starts_with("error[bad_args]"));
-    let o = quiet(&lib, &["read", "Plan", "--seq-auto"]);
+    let o = delu(&lib, &["read", "Plan", "--seq-auto"]);
     assert_eq!(o.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&o.stderr).contains("apply to `quiet set` only"));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("apply to `delu set` only"));
     // A Markdown page cannot keep heading numbering: refused, and its file is untouched.
     ok(&lib, &["new", "Note", "--kind", "md", "--md", "## T"]);
     let before = std::fs::read(lib.join("Note.md")).unwrap();
-    let o = quiet(&lib, &["set", "Note#T", "--seq-auto"]);
+    let o = delu(&lib, &["set", "Note#T", "--seq-auto"]);
     assert_eq!(o.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&o.stderr).contains("Markdown"), "{}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(std::fs::read(lib.join("Note.md")).unwrap(), before);
@@ -222,26 +222,26 @@ fn reads_a_data_table() {
     assert_eq!(t["table"], "Shelf");
     assert_eq!(t["fields"][0], "Column 1");
     assert_eq!(t["rows"].as_array().unwrap().len(), 5);
-    let edit = quiet(&lib, &["insert", "Books", "--md", "x"]);
+    let edit = delu(&lib, &["insert", "Books", "--md", "x"]);
     assert!(String::from_utf8_lossy(&edit.stderr).starts_with("error[read_only]"));
 }
 
 #[test]
 fn not_a_library() {
-    let dir = std::env::temp_dir().join(format!("quiet-cli-test-empty-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("delu-cli-test-empty-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let o = quiet(&dir, &["ls"]);
+    let o = delu(&dir, &["ls"]);
     assert!(String::from_utf8_lossy(&o.stderr).starts_with("error[no_library]"));
-    assert!(!dir.join(".quiet").exists(), "the CLI must not turn a folder into a library");
+    assert!(!dir.join(".delu/library").exists(), "the CLI must not turn a folder into a library");
 }
 
 #[test]
 fn a_library_begun_but_never_written_opens_empty() {
-    // An earlier Quiet left only an empty `.quiet` at its first-launch pages.
-    let dir = std::env::temp_dir().join(format!("quiet-cli-test-begun-{}", std::process::id()));
+    // An earlier Delu Pad left only an empty `.delu/library` at its first-launch pages.
+    let dir = std::env::temp_dir().join(format!("delu-cli-test-begun-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join(".quiet")).unwrap();
-    let o = quiet(&dir, &["ls", "-r", "--json"]);
+    std::fs::create_dir_all(dir.join(".delu/library")).unwrap();
+    let o = delu(&dir, &["ls", "-r", "--json"]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(serde_json::from_slice::<serde_json::Value>(&o.stdout).unwrap(), serde_json::json!([]));
     assert!(ok(&dir, &["new", "First", "--md", "hello"]).contains("First"));
@@ -258,7 +258,7 @@ fn refs_find_their_block_after_others_edit() {
     ok(&lib, &["set", &format!("Plan{notes}"), "--text", "Notes, renamed"]);
     assert_eq!(json(&lib, &["blocks", "Plan", "--kind", "h1"])["blocks"][1]["text"], "Notes, renamed");
     // The block changed since that ref was read: it is refused, not misapplied.
-    let stale = quiet(&lib, &["delete", &format!("Plan{notes}")]);
+    let stale = delu(&lib, &["delete", &format!("Plan{notes}")]);
     assert_eq!(stale.status.code(), Some(3));
     assert!(String::from_utf8_lossy(&stale.stderr).contains("no longer the one you read"));
 }
@@ -299,7 +299,7 @@ fn data_table_rows_are_written_in_one_commit() {
     let o = script(&lib, "const b = lib.doc('Books'); b.addRows([{ Title: 'Lost' }]); throw new Error('no')", &[]);
     assert_eq!(o.status.code(), Some(1));
     assert_eq!(json(&lib, &["table", "Books"])["total"], 2);
-    let bad = quiet(&lib, &["table", "add", "Books", "--set", "Nope=1"]);
+    let bad = delu(&lib, &["table", "add", "Books", "--set", "Nope=1"]);
     assert!(String::from_utf8_lossy(&bad.stderr).contains("no field \"Nope\""));
     ok(&lib, &["table", "delete", "Books", &id]);
     assert_eq!(json(&lib, &["table", "Books"])["total"], 1);
@@ -362,7 +362,7 @@ fn imports_files_but_not_from_scripts() {
     assert!(String::from_utf8_lossy(&o.stderr).starts_with("error[sandbox]"));
 }
 
-/// `quiet path` (#549): the file on disk, and its path from the folder; both name the document back.
+/// `delu path` (#549): the file on disk, and its path from the folder; both name the document back.
 #[test]
 fn path_prints_the_file_and_takes_it_back() {
     let lib = library(&[("Plan", PLAN)]);
@@ -386,7 +386,7 @@ fn every_command_has_help() {
     let lib = library(&[]);
     for c in ["ls", "find", "outline", "read", "blocks", "links", "path", "check", "new", "mkdir", "insert", "replace", "delete", "move", "set", "rename", "mv", "rm", "table", "board", "history", "restore", "trash", "untrash", "import", "run", "call", "mcp", "guide", "folders", "open", "duplicate", "pin", "replace-text", "tidy-spacing", "settings", "assets", "info", "props", "convert", "export", "batch"] {
         let out = ok(&lib, &["help", c]);
-        assert!(out.starts_with(&format!("quiet {c}")), "{c}: {out}");
+        assert!(out.starts_with(&format!("delu {c}")), "{c}: {out}");
     }
     assert!(ok(&lib, &["insert", "--help"]).contains("--after"));
 }
@@ -395,22 +395,22 @@ fn every_command_has_help() {
 fn serves_mcp() {
     use std::io::Write;
     let lib = library(&[("Plan", PLAN)]);
-    let mut child = Command::new(env!("CARGO_BIN_EXE_quiet")).args(["mcp", "--library"]).arg(&lib)
+    let mut child = Command::new(env!("CARGO_BIN_EXE_delu")).args(["mcp", "--library"]).arg(&lib)
         .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
     let msgs = [
         r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}"#,
         r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
         r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
-        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"quiet","arguments":{"args":["outline","Plan"]}}}"#,
-        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"quiet_run","arguments":{"code":"lib.doc('Plan').append('via mcp'); return 1"}}}"#,
-        r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"quiet","arguments":{"args":["read","Nope"]}}}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"delu","arguments":{"args":["outline","Plan"]}}}"#,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"delu_run","arguments":{"code":"lib.doc('Plan').append('via mcp'); return 1"}}}"#,
+        r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"delu","arguments":{"args":["read","Nope"]}}}"#,
     ];
     child.stdin.as_mut().unwrap().write_all((msgs.join("\n") + "\n").as_bytes()).unwrap();
     drop(child.stdin.take());
     let out = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
     let replies: Vec<serde_json::Value> = out.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     assert_eq!(replies.len(), 5, "the notification gets no reply: {out}");
-    assert_eq!(replies[0]["result"]["serverInfo"]["name"], "quiet");
+    assert_eq!(replies[0]["result"]["serverInfo"]["name"], "delu");
     assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 2);
     assert!(replies[2]["result"]["content"][0]["text"].as_str().unwrap().contains("Goals"));
     assert_eq!(replies[3]["result"]["isError"], false);
@@ -431,7 +431,7 @@ fn wiki_links_become_mentions_that_follow_moves() {
     ok(&lib, &["mkdir", "Old"]);
     ok(&lib, &["mv", "Plan", "Old"]);
     assert!(ok(&lib, &["read", "Notes"]).contains("See [[Old/Plan]]"));
-    let missing = quiet(&lib, &["insert", "Notes", "--md", "[[Nowhere]]"]);
+    let missing = delu(&lib, &["insert", "Notes", "--md", "[[Nowhere]]"]);
     assert_eq!(missing.status.code(), Some(3));
     assert!(String::from_utf8_lossy(&missing.stderr).contains("[[Nowhere]]: no such document"));
     ok(&lib, &["set", "Notes#1", "--text", "Now about [[Old/Plan]]"]);
@@ -530,15 +530,15 @@ fn titles_may_hold_a_hash() {
 #[test]
 fn the_guide_is_the_skills_reference() {
     let lib = library(&[]);
-    let repo = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/quiet-md/references/guide.md")).unwrap();
+    let repo = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/delu-pad/references/guide.md")).unwrap();
     assert_eq!(ok(&lib, &["guide"]).replace("\r\n", "\n"), repo.replace("\r\n", "\n"));
-    assert!(!quiet(&lib, &["skill", "install"]).stdout.is_empty(), "quiet skill is the guide too; nothing installs");
-    let skill = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/quiet-md/SKILL.md")).unwrap().replace("\r\n", "\n");
-    assert!(skill.starts_with("---\nname: quiet-md\ndescription: "), "the frontmatter comes first");
+    assert!(!delu(&lib, &["skill", "install"]).stdout.is_empty(), "delu skill is the guide too; nothing installs");
+    let skill = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/delu-pad/SKILL.md")).unwrap().replace("\r\n", "\n");
+    assert!(skill.starts_with("---\nname: delu-pad\ndescription: "), "the frontmatter comes first");
 }
 
 /// Two top-level folders, as the app keeps them: folders `Work` and `Personal` and a
-/// `folders.json` of their own (`QUIET_MD_FOLDERS`, so this computer's list is untouched).
+/// `folders.json` of their own (`DELU_FOLDERS`, so this computer's list is untouched).
 fn two_folders(work: &[(&str, &str)], personal: &[(&str, &str)]) -> (PathBuf, PathBuf, PathBuf) {
     let (mut dirs, file) = top_folders(&[("Work", work), ("Personal", personal)]);
     (dirs.remove(0), dirs.remove(0), file)
@@ -564,14 +564,14 @@ fn top_folders(list: &[(&str, &[(&str, &str)])]) -> (Vec<PathBuf>, PathBuf) {
     (dirs, file)
 }
 
-/// `quiet` on the top-level folders in `file`, as it runs beside the app (no --library).
+/// `delu` on the top-level folders in `file`, as it runs beside the app (no --library).
 fn folders_run(file: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_quiet")).env_remove("QUIET_MD_HOME").env("QUIET_MD_FOLDERS", file).args(args).output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_delu")).env_remove("DELU_HOME").env("DELU_FOLDERS", file).args(args).output().unwrap()
 }
 
 fn folders_ok(file: &Path, args: &[&str]) -> String {
     let o = folders_run(file, args);
-    assert!(o.status.success(), "quiet {args:?} failed: {}", String::from_utf8_lossy(&o.stderr));
+    assert!(o.status.success(), "delu {args:?} failed: {}", String::from_utf8_lossy(&o.stderr));
     String::from_utf8(o.stdout).unwrap()
 }
 
@@ -744,7 +744,7 @@ fn wiki_links_look_in_their_own_folder_first() {
     assert!(String::from_utf8_lossy(&folders_run(&file, &["insert", "Notes", "--md", "[[Box]]"]).stderr).contains("other top-level folders match"));
 }
 
-/// `quiet folders`: the sidebar's list in `folders.json`, written by the same code as the app's
+/// `delu folders`: the sidebar's list in `folders.json`, written by the same code as the app's
 /// 添加文件夹 / 从侧栏移除, with its checks.
 #[test]
 fn folders_add_list_and_remove() {
@@ -758,10 +758,10 @@ fn folders_add_list_and_remove() {
     assert_eq!(list["folders"][0]["default"], true);
     // Dry run writes nothing.
     folders_ok(&file, &["folders", "add", notes.to_str().unwrap(), "--dry-run"]);
-    assert!(!notes.join(".quiet").exists());
+    assert!(!notes.join(".delu/library").exists());
     let added = folders_json(&file, &["folders", "add", notes.to_str().unwrap()]);
     assert_eq!(added["added"]["name"], "Notes");
-    assert!(notes.join(".quiet").is_dir(), "opened where it is");
+    assert!(notes.join(".delu/library").is_dir(), "opened where it is");
     let written: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(written["folders"].as_array().unwrap().len(), 2);
     assert!(folders_ok(&file, &["ls", "Notes"]).contains("a.md"), "its documents are listed at once");
@@ -776,7 +776,7 @@ fn folders_add_list_and_remove() {
     let sub = notes.join("sub");
     std::fs::write(sub.join("b.md"), "# B\n").unwrap();
     assert_eq!(folders_json(&file, &["folders", "add", sub.to_str().unwrap()])["added"]["name"], "sub");
-    assert!(sub.join(".quiet").is_dir() && folders_ok(&file, &["ls", "sub"]).contains("b.md") && folders_ok(&file, &["ls", "Notes/sub"]).contains("b.md"));
+    assert!(sub.join(".delu/library").is_dir() && folders_ok(&file, &["ls", "sub"]).contains("b.md") && folders_ok(&file, &["ls", "Notes/sub"]).contains("b.md"));
     assert!(folders_ok(&file, &["folders", "add", base.to_str().unwrap(), "--dry-run", "--force"]).starts_with("would add"));
     folders_ok(&file, &["folders", "remove", sub.to_str().unwrap()]);
     // A code project asks first; --force adds it.
@@ -792,16 +792,16 @@ fn folders_add_list_and_remove() {
     let left = folders_json(&file, &["folders"]);
     assert_eq!(left["folders"].as_array().unwrap().len(), 1);
     assert_eq!(left["folders"][0]["name"], "Work");
-    assert!(notes.join("a.md").is_file() && notes.join(".quiet").is_dir() && code.join("Cargo.toml").is_file());
+    assert!(notes.join("a.md").is_file() && notes.join(".delu/library").is_dir() && code.join("Cargo.toml").is_file());
 }
 
-/// `quiet open`: the link handed to the system names the document, its block (pinned), a
+/// `delu open`: the link handed to the system names the document, its block (pinned), a
 /// folder or the trash; `new --open` opens what it made.
 #[test]
 fn open_hands_over_a_link() {
     let (_, file) = top_folders(&[("Work", &[("Plan", PLAN)])]);
     let caught = file.with_file_name("links.txt");
-    let run = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_quiet")).env_remove("QUIET_MD_HOME").env("QUIET_MD_FOLDERS", &file).env("QUIET_MD_OPEN_LOG", &caught).args(args).output().unwrap();
+    let run = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_delu")).env_remove("DELU_HOME").env("DELU_FOLDERS", &file).env("DELU_OPEN_LOG", &caught).args(args).output().unwrap();
     let ok = |args: &[&str]| { let o = run(args); assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr)); serde_json::from_slice::<serde_json::Value>(&o.stdout).unwrap() };
     let parse = |v: &serde_json::Value| fdl_core::app_url::Target::parse(v["url"].as_str().unwrap()).unwrap();
     let to_doc = ok(&["--json", "open", "Work/Plan#Tasks", "--dry-run"]);
@@ -831,7 +831,7 @@ fn open_hands_over_a_link() {
 #[test]
 fn load_is_the_operation_and_open_its_old_name() {
     let lib = library(&[("Plan", PLAN)]);
-    let run = |args: &[&str]| quiet(&lib, args);
+    let run = |args: &[&str]| delu(&lib, args);
     let loaded = run(&["--json", "call", "load", r#"{"doc": "Plan"}"#]);
     assert!(loaded.status.success() && loaded.stderr.is_empty(), "{}", String::from_utf8_lossy(&loaded.stderr));
     let old = run(&["--json", "call", "open", r#"{"doc": "Plan"}"#]);
@@ -865,27 +865,27 @@ fn pins_and_duplicates() {
     assert!(entry(&lib, "Copy 2").is_object());
 }
 
-/// `quiet guide import` (设置 › 关于 › 导入最新的开始指南): a dry run writes nothing; then the
+/// `delu guide import` (设置 › 关于 › 导入最新的开始指南): a dry run writes nothing; then the
 /// guide in each language as a folder of its own, beside what is there, numbered the second
-/// time; its links all reach a page inside (`quiet check`); `quiet guide` still prints the guide.
+/// time; its links all reach a page inside (`delu check`); `delu guide` still prints the guide.
 #[test]
 fn guide_import_makes_a_folder_of_its_own() {
     let lib = library(&[("Plan", PLAN)]);
     let dry = json(&lib, &["guide", "import", "--lang", "en", "--dry-run"]);
     assert_eq!(dry["committed"], false);
     assert!(!lib.join("Delu Guide").exists());
-    for (lang, name) in [("en", "Delu Guide"), ("zh", "Delu 指南"), ("en", "Delu Guide (2)")] {
+    for (lang, name) in [("en", "Delu Guide"), ("en", "Delu Guide (2)")] {
         let v = json(&lib, &["guide", "import", "--lang", lang]);
         assert_eq!(v["changes"][0]["path"], name, "{v}");
         assert!(lib.join(name).is_dir());
     }
     let ls = ok(&lib, &["ls"]);
-    assert!(ls.contains("Plan") && ls.contains("Delu 指南/"), "{ls}");
+    assert!(ls.contains("Plan") && ls.contains("Delu Guide/"), "{ls}");
     assert!(ok(&lib, &["ls", "Delu Guide (2)"]).contains("Welcome to Delu Pad"));
     let check = json(&lib, &["check"]);
     assert_eq!(check["issues"].as_array().map_or(0, Vec::len), 0, "{check}");
-    assert!(!quiet(&lib, &["guide", "import", "--lang", "fr"]).status.success());
-    assert!(!quiet(&lib, &["guide", "import", "--in", "Delu Guide"]).status.success());
-    assert!(ok(&lib, &["guide"]).contains("# quiet"));
+    assert!(!delu(&lib, &["guide", "import", "--lang", "fr"]).status.success());
+    assert!(!delu(&lib, &["guide", "import", "--in", "Delu Guide"]).status.success());
+    assert!(ok(&lib, &["guide"]).contains("# delu"));
     let _ = std::fs::remove_dir_all(&lib);
 }

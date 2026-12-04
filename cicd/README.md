@@ -65,9 +65,9 @@ Open http://127.0.0.1:8099. Dagu warns that no `auth.mode` is set and falls back
 | `no-dev-proxy-web` (after app-web, in the root) | `scripts/check-no-dev-keys.sh --web` |
 | `app-build` (after clippy, in `app/`) | `cargo build --locked`: compiles the app, never launches it |
 | `app-clippy` (after app-build, in `app/`) | `cargo clippy --locked --workspace --all-targets -- -D warnings` |
-| `app-clippy-wasm` (after clippy, in `app/`) | `cargo clippy --locked --target wasm32-unknown-unknown --bin quiet_md -- -D warnings` |
+| `app-clippy-wasm` (after clippy, in `app/`) | `cargo clippy --locked --target wasm32-unknown-unknown --bin delu-pad -- -D warnings` |
 | `app-test-fdl` (after app-build, in `app/`) | `cargo test -p fdl_core --locked` |
-| `app-test` (after app-build, in `app/`) | `cargo test -p quiet_md --locked`: the whole suite |
+| `app-test` (after app-build, in `app/`) | `cargo test -p delu-pad --locked`: the whole suite |
 | `token-report` (after evals) | `delu-evals --usage-out`, then `scripts/token-report.py` against `evals/results/token-baseline.json`: fails when tokens or cost per run (median or p95) rise by more than 5 % or the cache hit rate falls |
 | `web-release` and `size-gate-web` (after clippy) | The release web build into `app/target/web-size`, then `scripts/size-gate.py web`: fails over the web download budgets. Slow (a profile-changing build is about 4.5 minutes of compile and more cold) |
 | `app-web` (after clippy, in `app/`) | `FAST=1 zsh web/build.sh target/web-ci`, which writes `app/target/web-ci` |
@@ -88,7 +88,7 @@ Every step runs under `bash -eo pipefail`, with `PATH=$HOME/.cargo/bin:$PATH` in
 Run it on an idle M-series Mac, on demand with `DAGU_HOME="$PWD/cicd/.dagu" dagu start cicd/perf.yaml`; the nightly run needs `dagu scheduler` (or `dagu start-all`) running with the same `DAGU_HOME`. Steps run one after another so no probe measures another's CPU.
 
 1. `build-release` and `build-devtools`: the app release binary, and the same with `--features devtools` (the harness script driver). Both are copied to `app/target/perf/`.
-2. `idle`: `perf_run.py idle` runs `idle_probe.py` on the `large` (2,000 notes) and `stress` (15,000 notes) scenes: 30 s warm-up, then 60 s of visible CPU and footprint, then hidden. The native app is launched only here and in `bench`, against a synthetic library in a temporary folder used as `QUIET_MD_HOME`, and each probe stops only the pid it started.
+2. `idle`: `perf_run.py idle` runs `idle_probe.py` on the `large` (2,000 notes) and `stress` (15,000 notes) scenes: 30 s warm-up, then 60 s of visible CPU and footprint, then hidden. The native app is launched only here and in `bench`, against a synthetic library in a temporary folder used as `DELU_HOME`, and each probe stops only the pid it started.
 3. `bench`: `perf_run.py bench` generates a 1,000,000-character document and a 5,000-note vault with a 10,000-word note, then runs the harness scripts `readme-performance.txt` (typing, backspace, scroll), `perf-open.txt` and `perf-search.txt`. Open and search are the step plus the first frame, not the end of background work.
 4. `graph`: `cargo bench -p delu-graph` when `crates/delu-graph` exists; otherwise recorded as skipped.
 5. `tokens`: the token report over a mock eval run.

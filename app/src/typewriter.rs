@@ -1,5 +1,5 @@
 //! 打字机模式: the caret's line stays in the middle of the page while one
-//! writes, as in iA Writer, Typora and Scrivener (docs/design/typewriter.md).
+//! writes, as in iA Writer, Typora and Scrivener (the retired design notes).
 //! A switch in the "…" menu and ⌘⇧T (Ctrl+Shift+T), remembered for every
 //! document. The scrolling itself is the editor's caret reveal
 //! (`Editor::apply_reveal`); this holds the switch.

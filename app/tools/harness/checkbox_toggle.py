@@ -16,7 +16,7 @@ from hlib import doc_file, docs
 from PIL import Image, ImageChops
 
 here = Path(__file__).resolve().parent
-work = Path(tempfile.mkdtemp(prefix="quiet-checkbox-"))
+work = Path(tempfile.mkdtemp(prefix="delu-checkbox-"))
 doc_id = "aaaaaaaa-0000-0000-0000-000000000001"
 marker = "CARET_MARKER"
 

@@ -28,7 +28,7 @@ done < <(find cicd app/scripts app/packaging app/web/build.sh scripts -type f \
   \( -name '*.yml' -o -name '*.yaml' -o -name '*.sh' -o -name '*.ps1' -o -name '*.py' \) -not -path 'cicd/.dagu/*' 2>/dev/null)
 
 # 3. The default dependency graph has no subsecond; the feature graph does (so the check is not vacuous).
-tree() { (cd app && cargo tree -p quiet_md -e normal,build --prefix none "$@" 2>/dev/null); }
+tree() { (cd app && cargo tree -p delu-pad -e normal,build --prefix none "$@" 2>/dev/null); }
 if tree | grep -q '^subsecond '; then bad "subsecond is in app's default dependency graph"; fi
 if ! tree --features hotpatch | grep -q '^subsecond '; then bad "sanity: --features hotpatch has no subsecond (this check is stale)"; fi
 

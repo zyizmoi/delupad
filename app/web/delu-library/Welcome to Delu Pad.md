@@ -1,4 +1,4 @@
-A quiet place to write. Notes are plain Markdown files, so any other tool can read them.
+A calm place to write. Notes are plain Markdown files, so any other tool can read them.
 
 ## Try it
 

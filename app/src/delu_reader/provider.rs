@@ -81,7 +81,7 @@ pub(crate) struct Built {
     pub(crate) model: ModelRef,
     /// True for the mock model (no network; the UI pretends a little latency).
     pub(crate) mock: bool,
-    /// Why this choice cannot run (no key, ...). Check me shows it; automatic runs stay quiet.
+    /// Why this choice cannot run (no key, ...). Check me shows it; automatic runs stay calm.
     pub(crate) refusal: Option<String>,
 }
 

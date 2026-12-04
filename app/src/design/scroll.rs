@@ -2,7 +2,7 @@
 //! `ScrollHandle`: a trackless `border`-coloured thumb, 7 wide (the bar's `w-2.5` less its `p-px` and
 //! clear `border-l`), 1 in from every edge; it shows while the pointer is over the box, while it
 //! scrolls and while it is dragged, and fades out `HIDE` after (Radix's `scrollHideDelay`). The fade
-//! is ours: shadcn switches it. Two rules shadcn's overlay doesn't keep (docs/design/SHADCN_AUDIT.md,
+//! is ours: shadcn switches it. Two rules shadcn's overlay doesn't keep (the retired design notes,
 //! 滚动条): the thumb never lies over anything that takes the pointer, so a box that overflows makes
 //! room for it on the right (`ScrollBar::room`, `room`), whether it shows or not; and inside a rounded
 //! surface it runs only along the straight part of the edge, the corner and `PAD` clear of either

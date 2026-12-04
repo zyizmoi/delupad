@@ -1,6 +1,6 @@
 //! Static menu data: slash items with their search keywords, turn-into
 //! targets, code languages and callout emoji (behavior-spec §3, §8, §9).
-#![allow(dead_code)] // Quiet's slash menu data stays, to keep merges small; Delu Pad lists `DELU_SLASH`
+#![allow(dead_code)] // Delu Pad's slash menu data stays, to keep merges small; Delu Pad lists `DELU_SLASH`
 
 use crate::model::BlockKind;
 

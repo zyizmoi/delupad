@@ -1,9 +1,9 @@
 //! Self-update: removed from Delu Pad.
 //!
-//! The fork's updater read a manifest from Quiet's download server, fetched signed
+//! The fork's updater read a manifest from Delu Pad's download server, fetched signed
 //! packages with `curl` and swapped the app bundle. Delu Pad makes no network call of
 //! its own for updates: the code, the Settings row, the sidebar pill, the menu item and
-//! the self-test are gone, along with the quiet.md endpoints and the release signing key.
+//! the self-test are gone, along with the delu endpoints and the release signing key.
 //!
 //! TODO(release feed): when Delu has its own release feed (docs/VERSIONING.md section 9
 //! to 11, the release workflow that publishes signed packages), bring an updater back as

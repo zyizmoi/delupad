@@ -39,11 +39,11 @@ pub(super) fn step(phase: &str, ws: &mut Workspace, window: &mut Window, cx: &mu
             // Caught half written: nothing changes, nothing is cleared, it is read again until whole.
             let whole = with_shape(ws, "agent-2");
             std::fs::write(file(ws), &whole[..whole.len() / 2]).unwrap();
-            std::fs::write(std::env::temp_dir().join("quiet-board-reload-whole"), whole).unwrap();
+            std::fs::write(std::env::temp_dir().join("delu-board-reload-whole"), whole).unwrap();
         }
         "half" => {
             assert_eq!(ids(view(ws, cx).read(cx)), ["agent-1"], "a half-written file leaves the board as it was");
-            let whole = std::env::temp_dir().join("quiet-board-reload-whole");
+            let whole = std::env::temp_dir().join("delu-board-reload-whole");
             std::fs::write(file(ws), std::fs::read(&whole).unwrap()).unwrap();
             let _ = std::fs::remove_file(whole);
         }
@@ -53,7 +53,7 @@ pub(super) fn step(phase: &str, ws: &mut Workspace, window: &mut Window, cx: &mu
             // and the board keeps the edit made here (as a document does).
             let theirs = with_shape(ws, "agent-3");
             std::fs::write(file(ws), &theirs).unwrap();
-            std::fs::write(std::env::temp_dir().join("quiet-board-reload-theirs"), theirs).unwrap();
+            std::fs::write(std::env::temp_dir().join("delu-board-reload-theirs"), theirs).unwrap();
             view(ws, cx).update(cx, |v, cx| {
                 let mut els = v.scene.elements_including_deleted().to_vec();
                 els.retain(|e| e.id != "agent-1");
@@ -62,7 +62,7 @@ pub(super) fn step(phase: &str, ws: &mut Workspace, window: &mut Window, cx: &mu
             });
         }
         "conflict" => {
-            let theirs = std::env::temp_dir().join("quiet-board-reload-theirs");
+            let theirs = std::env::temp_dir().join("delu-board-reload-theirs");
             assert_eq!(std::fs::read_to_string(file(ws)).unwrap(), std::fs::read_to_string(&theirs).unwrap(), "the outside version is not written over");
             let _ = std::fs::remove_file(theirs);
             assert_eq!(ids(view(ws, cx).read(cx)), ["agent-2"], "the edit made here stays on the board");

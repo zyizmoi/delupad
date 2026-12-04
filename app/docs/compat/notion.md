@@ -19,7 +19,7 @@
 ## Notion 导出包要处理的点（导入器设计输入）
 
 - 文件名：`标题 <32 位十六进制>.md`，文件夹同名不带 `.md`；`Untitled`；超长标题被截断；同名页面靠 ID 区分。
-- 层级：`父 <id>.md` + `父 <id>/子 <id>.md` → Quiet 的文件夹即文档（`父/父.xml` 或 `X/X.md` 约定）。
+- 层级：`父 <id>.md` + `父 <id>/子 <id>.md` → Delu Pad 的文件夹即文档（`父/父.xml` 或 `X/X.md` 约定）。
 - 链接：`[标题](父%20<id>/子%20<id>.md)` → 去掉 ID 后的相对路径；也有 `notion.so` 绝对链接。
 - 数据库：`库 <id>.csv` + `库 <id>_all.csv` + 每行一个 `库 <id>/行 <id>.md`（行页面开头是 `属性: 值` 列表）→ 数据表 + 行笔记（数据表「笔记列」，DATA_TABLE_DIRECTION.md 3.5）。字段类型推断：日期、数字、复选、单选/多选、URL、关系（指向别的数据库行）。
 - 块：callout（导出为 `<aside>` HTML）、toggle（`<details>`）、同步块、列（导出时丢列布局）、公式 `$$`、代码块语言、内嵌页面、书签、图片和附件（同名文件夹里）、页面图标和封面（Markdown 导出里丢，HTML 导出里有）。
@@ -33,4 +33,4 @@
 
 | 日期 | 变化 | 影响 |
 |---|---|---|
-| 2026-12-02 | 语料：在用户的 Notion 里建私有页面「Quiet compat test（虚构内容）」（Private 区顶层，内容全部虚构），导出 Markdown & CSV 和 HTML 两份，原样存在 `crates/core/tests/fixtures/compat/notion/`（见那里的 README）。Notion 的 Markdown 导出本身就会丢掉目录、同步块（变成普通段落）、分栏（拆成先后段落）和嵌入（只剩链接）；HTML 导出保留目录 | 导入器的基准 |
+| 2026-12-02 | 语料：在用户的 Notion 里建私有页面「Delu Pad compat test（虚构内容）」（Private 区顶层，内容全部虚构），导出 Markdown & CSV 和 HTML 两份，原样存在 `crates/core/tests/fixtures/compat/notion/`（见那里的 README）。Notion 的 Markdown 导出本身就会丢掉目录、同步块（变成普通段落）、分栏（拆成先后段落）和嵌入（只剩链接）；HTML 导出保留目录 | 导入器的基准 |

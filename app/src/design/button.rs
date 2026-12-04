@@ -83,7 +83,7 @@ impl Button {
     pub fn primary(id: impl Into<ElementId>) -> Self { Self::new(id, ButtonVariant::Primary) }
     pub fn outline(id: impl Into<ElementId>) -> Self { Self::new(id, ButtonVariant::Outline) }
     pub fn secondary(id: impl Into<ElementId>) -> Self { Self::new(id, ButtonVariant::Secondary) }
-    /// A quiet button; its size is a toolbar's (28) unless asked otherwise.
+    /// A calm button; its size is a toolbar's (28) unless asked otherwise.
     pub fn ghost(id: impl Into<ElementId>) -> Self { Self::new(id, ButtonVariant::Ghost).sized(ButtonSize::Tool) }
     pub fn destructive(id: impl Into<ElementId>) -> Self { Self::new(id, ButtonVariant::Destructive) }
     pub fn link(id: impl Into<ElementId>) -> Self { Self::new(id, ButtonVariant::Link) }
@@ -106,7 +106,7 @@ impl Button {
     pub fn has_popup(mut self) -> Self { self.has_popup = true; self }
     /// A ghost on a sidebar row that has its own hover wash: under the pointer and when on it takes
     /// `background` instead of `muted`, which on the wash over the glass sidebar reads as no step at
-    /// all (docs/design/SHADCN_AUDIT.md).
+    /// all (the retired design notes).
     pub fn on_wash(mut self) -> Self { self.on_wash = true; self }
     /// Keeps its face under the pointer: the editor's block handle, white beside the white card
     /// it lifts (maintainer 2026-11-25: the hover grey read as a different control).

@@ -1,5 +1,5 @@
-//! What the app's menus do, from the command line (docs/design/CLI.md, "GUI 操作 → CLI 命令"):
-//! each test drives the `quiet` binary against libraries in temporary folders.
+//! What the app's menus do, from the command line (the retired design notes, "GUI 操作 → CLI 命令"):
+//! each test drives the `delu` binary against libraries in temporary folders.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -12,7 +12,7 @@ use serde_json::Value;
 static N: AtomicU32 = AtomicU32::new(0);
 
 fn temp(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("quiet-parity-{tag}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    let dir = std::env::temp_dir().join(format!("delu-parity-{tag}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
     let _ = std::fs::remove_dir_all(&dir);
     dir
 }
@@ -28,13 +28,13 @@ fn library(docs: &[(&str, &str)]) -> PathBuf {
     dir
 }
 
-fn quiet(lib: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_quiet")).env("QUIET_MD_OPEN_LOG", lib.with_extension("open.log")).arg("--library").arg(lib).args(args).output().unwrap()
+fn delu(lib: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_delu")).env("DELU_OPEN_LOG", lib.with_extension("open.log")).arg("--library").arg(lib).args(args).output().unwrap()
 }
 
 fn ok(lib: &Path, args: &[&str]) -> String {
-    let o = quiet(lib, args);
-    assert!(o.status.success(), "quiet {args:?} failed: {}", String::from_utf8_lossy(&o.stderr));
+    let o = delu(lib, args);
+    assert!(o.status.success(), "delu {args:?} failed: {}", String::from_utf8_lossy(&o.stderr));
     String::from_utf8(o.stdout).unwrap()
 }
 
@@ -48,8 +48,8 @@ fn json(lib: &Path, args: &[&str]) -> Value {
 fn fails(lib: &Path, args: &[&str]) -> (String, i32) {
     let mut a = vec!["--json"];
     a.extend_from_slice(args);
-    let o = quiet(lib, &a);
-    assert!(!o.status.success(), "quiet {args:?} should fail: {}", String::from_utf8_lossy(&o.stdout));
+    let o = delu(lib, &a);
+    assert!(!o.status.success(), "delu {args:?} should fail: {}", String::from_utf8_lossy(&o.stdout));
     let e: Value = serde_json::from_slice(&o.stderr).unwrap_or_else(|_| panic!("not JSON: {}", String::from_utf8_lossy(&o.stderr)));
     (e["error"]["code"].as_str().unwrap_or_default().to_string(), o.status.code().unwrap_or(-1))
 }
@@ -69,12 +69,12 @@ fn top_folders(names: &[&str]) -> (Vec<PathBuf>, PathBuf) {
 }
 
 fn tops(file: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_quiet")).env_remove("QUIET_MD_HOME").env("QUIET_MD_FOLDERS", file).args(args).output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_delu")).env_remove("DELU_HOME").env("DELU_FOLDERS", file).args(args).output().unwrap()
 }
 
 fn tops_ok(file: &Path, args: &[&str]) -> String {
     let o = tops(file, args);
-    assert!(o.status.success(), "quiet {args:?} failed: {}", String::from_utf8_lossy(&o.stderr));
+    assert!(o.status.success(), "delu {args:?} failed: {}", String::from_utf8_lossy(&o.stderr));
     String::from_utf8(o.stdout).unwrap()
 }
 
@@ -101,7 +101,7 @@ fn folders_take_what_documents_take() {
     assert_eq!(json(&lib, &["trash"])["items"].as_array().unwrap().len(), 2);
     ok(&lib, &["untrash", "Old", "Projects 副本"]);
     assert!(lib.join("Projects/Old").is_dir() && lib.join("Projects 副本").is_dir());
-    // A top-level folder is `quiet folders`' to change.
+    // A top-level folder is `delu folders`' to change.
     assert_eq!(fails(&lib, &["rm", "/"]).0, "bad_args");
     let _ = std::fs::remove_dir_all(&lib);
 }
@@ -250,9 +250,9 @@ fn info_props_and_convert() {
 #[test]
 fn format_json_is_json() {
     let lib = library(&[("Plan", "x")]);
-    let o = quiet(&lib, &["--format", "json", "ls"]);
+    let o = delu(&lib, &["--format", "json", "ls"]);
     assert!(serde_json::from_slice::<Value>(&o.stdout).is_ok());
-    let o = quiet(&lib, &["--format=json", "read", "Nope"]);
+    let o = delu(&lib, &["--format=json", "read", "Nope"]);
     let e: Value = serde_json::from_slice(&o.stderr).unwrap();
     assert_eq!((e["error"]["code"].as_str(), o.status.code()), (Some("not_found"), Some(3)));
     let _ = std::fs::remove_dir_all(&lib);
@@ -378,11 +378,11 @@ fn board_elements_arranged() {
     let _ = std::fs::remove_dir_all(&lib);
 }
 
-/// `quiet batch`: several operations, one commit; one failing writes none.
+/// `delu batch`: several operations, one commit; one failing writes none.
 #[test]
 fn batch_is_one_commit() {
     let lib = library(&[("Plan", "x")]);
-    let run = |lib: &Path, list: &str| Command::new(env!("CARGO_BIN_EXE_quiet")).arg("--library").arg(lib).args(["--json", "batch", list]).output().unwrap();
+    let run = |lib: &Path, list: &str| Command::new(env!("CARGO_BIN_EXE_delu")).arg("--library").arg(lib).args(["--json", "batch", list]).output().unwrap();
     let o = run(&lib, r#"[{"op":"mkdir","args":{"name":"F"}},{"op":"create","args":{"title":"A","md":"hi"}},{"op":"pin","args":{"doc":"Plan"}}]"#);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();

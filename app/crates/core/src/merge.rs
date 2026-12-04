@@ -1,5 +1,5 @@
 //! Three-way merge of two versions of a document that share an ancestor, by
-//! block (docs/design/sync.md §3.2). Sync calls it with the base it last saw
+//! block (the retired design notes §3.2). Sync calls it with the base it last saw
 //! (iCloud) or the merge base (Git); nothing here knows where they came from.
 //!
 //! Blocks have no stable ids on disk, so each side is aligned with the base by

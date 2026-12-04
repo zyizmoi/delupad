@@ -10,7 +10,7 @@ pub(crate) enum Status {
     Off,
     /// On, but there is no remote address yet.
     NeedsRemote,
-    /// Edits are waiting for the two quiet minutes to pass.
+    /// Edits are waiting for the two calm minutes to pass.
     Waiting,
     /// A sync is running.
     Syncing,

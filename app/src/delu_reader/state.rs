@@ -21,7 +21,7 @@ pub(crate) const COLUMN_GAP: f32 = 52.;
 /// What the margin takes beside the text column when shown: the gap and the cards.
 pub(crate) const RESERVE: f32 = COLUMN_GAP + MARGIN_W;
 /// Focus mode: the glyph gutter's gap beside the text column (design: 28 px; the gutter itself is 40 px wide).
-pub(crate) const QUIET_GAP: f32 = 28.;
+pub(crate) const DELU_GAP: f32 = 28.;
 /// How long a dismissed note stays as an undo strip.
 pub(crate) const UNDO_SECS: u64 = 8;
 
@@ -208,7 +208,7 @@ pub(crate) struct DeluReader {
     /// A kind dismissed twice: "fewer like this?" is on offer.
     pub(crate) fewer: Option<Kind>,
     /// Focus mode: only pinned notes are kept (BRIEF 5.4).
-    pub(crate) quiet: bool,
+    pub(crate) calm: bool,
     /// After the next note opens, scroll to the block that holds this quote (a clicked source).
     pub(crate) jump_to: Option<String>,
     /// The margin shown although the window is narrow.
@@ -284,7 +284,7 @@ impl DeluReader {
             reply_field: cx.new(|cx| TextField::new("Argue back", cx)),
             undo: Vec::new(),
             fewer: None,
-            quiet: false,
+            calm: false,
             jump_to: None,
             margin_open: false,
             reserve: Rc::default(),

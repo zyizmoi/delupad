@@ -19,7 +19,7 @@ import sys
 import tempfile
 
 here = Path(__file__).resolve().parent
-work = Path(tempfile.mkdtemp(prefix="quiet-text-zoom-"))
+work = Path(tempfile.mkdtemp(prefix="delu-text-zoom-"))
 doc_id = "aaaaaaaa-0000-0000-0000-000000000001"
 W, H = 1200, 850
 

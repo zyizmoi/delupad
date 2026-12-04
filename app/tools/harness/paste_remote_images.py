@@ -18,7 +18,7 @@ import xml.etree.ElementTree as ET
 from PIL import Image
 
 here = Path(__file__).resolve().parent
-work = Path(tempfile.mkdtemp(prefix="quiet-paste-remote-"))
+work = Path(tempfile.mkdtemp(prefix="delu-paste-remote-"))
 serve = work / "serve"
 serve.mkdir()
 pixels = Image.new("RGBA", (48, 24), (200, 60, 40, 255))

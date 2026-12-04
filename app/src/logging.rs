@@ -15,7 +15,7 @@ static OPENED: OnceLock<PathBuf> = OnceLock::new();
 /// Windows; independent of where the program itself lives.
 #[cfg(not(target_family = "wasm"))]
 pub fn dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("QUIET_MD_LOG_DIR") { return PathBuf::from(d) }
+    if let Some(d) = std::env::var_os("DELU_LOG_DIR") { return PathBuf::from(d) }
     #[cfg(target_os = "macos")]
     let base = dirs::home_dir().map(|h| h.join("Library").join("Logs").join("delu-pad"));
     #[cfg(not(target_os = "macos"))]
@@ -32,7 +32,7 @@ struct Logger;
 
 #[cfg(not(target_family = "wasm"))]
 impl log::Log for Logger {
-    fn enabled(&self, m: &log::Metadata) -> bool { m.level() <= log::Level::Warn || m.target().starts_with("quiet_md") }
+    fn enabled(&self, m: &log::Metadata) -> bool { m.level() <= log::Level::Warn || m.target().starts_with("delu-pad") }
     fn log(&self, r: &log::Record) {
         if self.enabled(r.metadata()) { write(&format!("{} {}: {}", r.level(), r.target(), r.args())); }
     }
@@ -67,7 +67,7 @@ pub fn init() {
 /// The panicking stack as raw return addresses and the binary's load address:
 /// release builds carry no symbols, so the backtrace above reads as unknown
 /// frames. Resolve with the debug info scripts/release.sh keeps, e.g.
-/// `atos -o quiet_md.dSYM -l <base> <addresses>` on macOS.
+/// `atos -o delu-pad.dSYM -l <base> <addresses>` on macOS.
 #[cfg(not(target_family = "wasm"))]
 fn frames() -> String {
     use std::ffi::c_void;

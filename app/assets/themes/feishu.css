@@ -8,7 +8,7 @@
 :root {
   --theme-name: "Delu";
   --theme-name-en: "Delu";
-  --theme-author: "quiet.md";
+  --theme-author: "delu";
   --theme-description: "Delu Pad's default page: Newsreader prose at 20 / 31, Bricolage Grotesque headings, paper and ink with a pear highlighter.";
   /* Block rendering style: craft or feishu */
   --theme-base: feishu;

@@ -7,7 +7,7 @@ writes what both hold. In turns, in a scratch library: the note opened in a wind
 panel, then in the window, then in the panel again, each save landing before the next is typed.
 The note's file must hold all three (the screenshots `page` and `panel` show each place).
 
-Build with --release --features devtools (and the `quiet` CLI beside it), then run this file.
+Build with --release --features devtools (and the `delu` CLI beside it), then run this file.
 FDL_BIN selects another build; PEERS_CASES (window-first, panel-first) the cases.
 """
 import json
@@ -19,7 +19,7 @@ import sys
 import tempfile
 
 here = Path(__file__).resolve().parent
-work = Path(tempfile.mkdtemp(prefix="quiet-table-note-peers-"))
+work = Path(tempfile.mkdtemp(prefix="delu-table-note-peers-"))
 source = work / "source"
 (source / "docs").mkdir(parents=True)
 (source / "index.json").write_text("{}")
@@ -29,7 +29,7 @@ db.executescript("""CREATE TABLE "书单" ("书名" TEXT, "作者" TEXT); INSERT
 db.executescript("""CREATE TABLE _tables (id INTEGER PRIMARY KEY, name TEXT, position INTEGER, next_auto INTEGER);
 CREATE TABLE _fields (id INTEGER PRIMARY KEY, table_id INTEGER, table_name TEXT, name TEXT, position INTEGER, type TEXT, options TEXT, description TEXT);
 CREATE TABLE _views (id INTEGER PRIMARY KEY, table_id INTEGER, table_name TEXT, name TEXT, position INTEGER, type TEXT, config TEXT);
-CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT); INSERT INTO _meta VALUES ('format', '2'), ('app', 'Quiet.md');""")
+CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT); INSERT INTO _meta VALUES ('format', '2'), ('app', 'Delu Pad');""")
 db.commit()
 db.close()
 
@@ -47,8 +47,8 @@ def run(name, commands, library):
 
 
 source = run("column", "row 书单\nwait 1200\n", source) / "lib"
-cli = Path(os.environ.get("FDL_BIN") or here.parent.parent / "target" / "release" / "quiet_md").with_name("quiet")
-subprocess.run([str(cli), "table", "field", "add", "书单", "读书笔记", "--type", "note", "--after", "作者"], env=dict(os.environ, QUIET_MD_HOME=str(source)), check=True, capture_output=True)
+cli = Path(os.environ.get("FDL_BIN") or here.parent.parent / "target" / "release" / "delu-pad").with_name("delu")
+subprocess.run([str(cli), "table", "field", "add", "书单", "读书笔记", "--type", "note", "--after", "作者"], env=dict(os.environ, DELU_HOME=str(source)), check=True, capture_output=True)
 # the note made from its empty cell (F2, then Enter on 新建笔记)
 source = run("note", "row 书单\nwait 1200\nclick 845 141\nwait 200\nkey f2\nwait 600\nkey enter\nwait 1500\n", source) / "lib"
 note = source / "书单 · 笔记" / "三体.xml"
