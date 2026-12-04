@@ -697,7 +697,6 @@ impl Workspace {
         // library switcher
         let slot = "dl-vault";
         let (rec, look) = (self.more_bounds.clone(), self.more_bounds.clone());
-        let was_open = self.create_menu.as_ref().is_some_and(|m| m.2 == slot);
         let vault = div()
             .id("dl-vault")
             .flex_none()
@@ -745,8 +744,9 @@ impl Workspace {
                     return;
                 };
                 let pos = crate::design::hang(b, crate::design::Align::Start, None).0;
-                // A second press closes it (render-time state: the outside press has shut it by now).
-                w.set_create_menu((!was_open).then(|| (None, pos, slot.into())), window, cx);
+                // a second press closes it (the outside-press dismissal leaves this button alone)
+                let open = w.create_menu.as_ref().is_some_and(|m| m.2 == slot);
+                w.set_create_menu((!open).then(|| (None, pos, slot.into())), window, cx);
             }));
         let vault = div().relative().flex_none().child(vault);
 
@@ -1260,9 +1260,7 @@ impl Workspace {
         let mode = self.shell_mode_label();
         let record_more = self.more_btn_bounds.clone();
         let record_mode = self.shell.cadence_bounds.clone();
-        let doc_open = self.doc_menu;
         // From render time: an outside press has already shut the menu when the click arrives.
-        let cadence_was_open = self.shell.cadence_open;
         let kbd = |color: Hsla| {
             div()
                 .px(px(5.))
@@ -1572,7 +1570,7 @@ impl Workspace {
                                 .inset_0(),
                         )
                         .on_click(cx.listener(move |w, _, _, cx| {
-                            w.shell.cadence_open = !cadence_was_open;
+                            w.shell.cadence_open = !w.shell.cadence_open;
                             cx.notify();
                         }))
                 }))
@@ -1632,14 +1630,14 @@ impl Workspace {
                             MouseButton::Left,
                             cx.listener(move |w, _, _, cx| {
                                 cx.stop_propagation();
-                                w.doc_menu = !doc_open;
+                                w.doc_menu = !w.doc_menu;
                                 w.doc_sub = None;
                                 cx.notify();
                             }),
                         )
                         .on_click(crate::design::focus::keyboard_click(cx.listener(
                             move |w, _, _, cx| {
-                                w.doc_menu = !doc_open;
+                                w.doc_menu = !w.doc_menu;
                                 w.doc_sub = None;
                                 cx.notify();
                             },

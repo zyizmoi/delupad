@@ -227,14 +227,14 @@ impl Workspace {
                 cx.listener(move |w, _, _, cx| {
                     cx.stop_propagation();
                     w.trash_menu = None;
-                    w.trash_days_menu = !open;
+                    w.trash_days_menu = !w.trash_days_menu;
                     cx.notify();
                 }),
             )
             .on_click(crate::design::focus::keyboard_click(cx.listener(
                 move |w, _, _, cx| {
                     w.trash_menu = None;
-                    w.trash_days_menu = !open;
+                    w.trash_days_menu = !w.trash_days_menu;
                     cx.notify();
                 },
             )));

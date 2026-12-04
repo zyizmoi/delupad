@@ -928,6 +928,7 @@ impl Workspace {
                 let Some(pos) = lookup.borrow().get(&slot).copied().map(anchor) else {
                     return;
                 };
+                let open = w.create_menu.as_ref().is_some_and(|m| *m.2 == *slot);
                 w.set_create_menu(
                     if open {
                         None

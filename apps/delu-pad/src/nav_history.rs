@@ -210,12 +210,23 @@ impl NavHistory {
         exists: impl Fn(&Place) -> bool + 'a,
     ) -> impl Iterator<Item = (usize, &'a Entry)> + 'a {
         let here = self.here().cloned();
-        self.stack(dir)
+        let mut all = self
+            .stack(dir)
             .iter()
             .rev()
             .enumerate()
             .filter(move |(_, e)| Some(&e.place) != here.as_ref() && exists(&e.place))
             .map(|(i, e)| (i + 1, e))
+            .peekable();
+        // the same place twice in a row (a place left and come back to, with others gone between) is one
+        // entry, and a step to it goes past the repeats
+        std::iter::from_fn(move || {
+            let mut cur = all.next()?;
+            while let Some(next) = all.next_if(|n| n.1.place == cur.1.place) {
+                cur = next;
+            }
+            Some(cur)
+        })
     }
 
     /// The place the `n`th reachable entry (0 is the nearest) holds, and the step is
@@ -1081,13 +1092,28 @@ mod tests {
     };
 
     #[test]
+    fn the_same_place_twice_in_a_row_is_one_entry_in_the_list() {
+        let mut h = NavHistory::default();
+        h.visit(n("a"));
+        h.visit(n("b"));
+        h.visit(n("a"));
+        h.visit(n("c"));
+        // b is gone: a, then a again, are one row, and a step to it goes past both
+        let rows: Vec<(usize, Place)> = h
+            .reachable(Dir::Back, |p| *p != n("b"))
+            .map(|(s, e)| (s, e.place.clone()))
+            .collect();
+        assert_eq!(rows, vec![(3, n("a"))]);
+    }
+
+    #[test]
     fn a_late_timer_is_not_a_hold() {
         use crate::nav_ui::held_for;
         use std::time::Duration;
-        assert!(held_for(Duration::from_millis(500)));
         assert!(held_for(Duration::from_millis(600)));
+        assert!(held_for(Duration::from_millis(700)));
         assert!(
-            !held_for(Duration::from_millis(900)),
+            !held_for(Duration::from_millis(1000)),
             "the app stalled: a click"
         );
         assert!(!held_for(Duration::from_millis(100)));
