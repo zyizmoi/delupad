@@ -1,0 +1,238 @@
+//! The Graph page as cached views (perf-shell-plan.md, batch 4).
+//!
+//! A pan or zoom notifies the canvas only. GPUI dirties the notified view and its ancestors, so the Workspace root
+//! renders on every drag step, and nothing else on the page may: the top bar, the chips, the overlays, the side
+//! panel and the status strip are views of their own, embedded with `.cached(..)` (Zed's pane and dock pattern,
+//! `zed:crates/workspace/src/pane_group.rs:534`). Each follows the Workspace through `cx.observe`, so it renders again
+//! when the Workspace notifies and not when the canvas does. The canvas itself is cached too: it pulls its input from
+//! the Workspace when it renders, instead of being handed it on every draw ([Workspace::gx_input]).
+//!
+//! The camera-dependent overlays (the zoom badge) are drawn by the canvas. What the strip shows of the last frame (the
+//! hairball guard) reaches it through [Out::Guard], so a pan renders the strip only when that changes.
+
+use gpui::{
+    AnyElement, AnyView, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    StyleRefinement, Styled as _, Subscription, WeakEntity, Window, div, px,
+};
+
+use super::panel::PANEL_W;
+use crate::app::Workspace;
+use crate::shell::region::Build;
+
+crate::shell::region::region_view!(
+    /// The Graph's top bar: breadcrumb, find, layout, Tensions and Proposed chips.
+    GxTop
+);
+crate::shell::region::region_view!(
+    /// The relation chips and "Only tensions".
+    GxChips
+);
+crate::shell::region::region_view!(
+    /// The zoom buttons, the loose-notes pill, the peek card, the notice and the first-open card, over the canvas.
+    GxOverlay
+);
+crate::shell::region::region_view!(
+    /// The side panel of the selected note, or the loose notes list.
+    GxSide
+);
+crate::shell::region::region_view!(
+    /// The status strip under the canvas.
+    GxStrip
+);
+
+/// The page's views, made when first drawn.
+#[derive(Default)]
+pub(crate) struct PageViews {
+    top: Option<Entity<GxTop>>,
+    chips: Option<Entity<GxChips>>,
+    overlay: Option<Entity<GxOverlay>>,
+    side: Option<Entity<GxSide>>,
+    strip: Option<Entity<GxStrip>>,
+}
+
+impl PageViews {
+    /// The peek card changed: only the overlay draws it. False when there is no overlay yet.
+    pub(crate) fn notify_overlay(&self, cx: &mut gpui::App) -> bool {
+        self.overlay.as_ref().is_some_and(|o| {
+            o.update(cx, |_, cx| cx.notify());
+            true
+        })
+    }
+
+    /// The hairball guard changed: only the strip reads it. False when there is no strip yet.
+    pub(crate) fn notify_strip(&self, cx: &mut gpui::App) -> bool {
+        self.strip.as_ref().is_some_and(|o| {
+            o.update(cx, |_, cx| cx.notify());
+            true
+        })
+    }
+}
+
+/// The top bar's height, the chips row's and the strip's: cached views need a definite size.
+const TOP_H: f32 = 44.;
+const CHIPS_H: f32 = 36.;
+const STRIP_H: f32 = 28.;
+
+impl Workspace {
+    pub(crate) fn gx_cached_top(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let ws = cx.entity();
+        let v = self
+            .gx
+            .page
+            .top
+            .get_or_insert_with(|| {
+                cx.new(|cx| {
+                    GxTop::new(
+                        &ws,
+                        |w, _, cx| {
+                            let (props, tens) = w.gx_counts(cx);
+                            w.gx_top_bar(props, tens, cx).into_any_element()
+                        },
+                        cx,
+                    )
+                })
+            })
+            .clone();
+        AnyView::from(v)
+            .cached(StyleRefinement::default().w_full().h(px(TOP_H)).flex_none())
+            .into_any_element()
+    }
+
+    pub(crate) fn gx_cached_chips(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let ws = cx.entity();
+        let v = self
+            .gx
+            .page
+            .chips
+            .get_or_insert_with(|| {
+                cx.new(|cx| {
+                    GxChips::new(
+                        &ws,
+                        |w, _, cx| {
+                            let ready = w.graph.read(cx).status().notes >= 2;
+                            w.gx_filter_row(ready, cx).into_any_element()
+                        },
+                        cx,
+                    )
+                })
+            })
+            .clone();
+        AnyView::from(v)
+            .cached(
+                StyleRefinement::default()
+                    .w_full()
+                    .h(px(CHIPS_H))
+                    .flex_none(),
+            )
+            .into_any_element()
+    }
+
+    pub(crate) fn gx_cached_strip(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let ws = cx.entity();
+        let v = self
+            .gx
+            .page
+            .strip
+            .get_or_insert_with(|| {
+                cx.new(|cx| {
+                    GxStrip::new(
+                        &ws,
+                        |w, _, cx| {
+                            let scene = w.gx.scene.clone();
+                            w.gx_status(scene.as_deref(), cx).into_any_element()
+                        },
+                        cx,
+                    )
+                })
+            })
+            .clone();
+        AnyView::from(v)
+            .cached(
+                StyleRefinement::default()
+                    .w_full()
+                    .h(px(STRIP_H))
+                    .flex_none(),
+            )
+            .into_any_element()
+    }
+
+    /// The overlays on the canvas, a cached view the size of its host. It has no hitbox of its own, so the canvas
+    /// under it keeps the pointer.
+    pub(crate) fn gx_cached_overlay(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let ws = cx.entity();
+        let v = self
+            .gx
+            .page
+            .overlay
+            .get_or_insert_with(|| cx.new(|cx| GxOverlay::new(&ws, overlay_build, cx)))
+            .clone();
+        AnyView::from(v)
+            .cached(StyleRefinement::default().absolute().inset_0())
+            .into_any_element()
+    }
+
+    /// The side panel (wide layouts), cached; phones and drawers draw it inline, over a scrim.
+    pub(crate) fn gx_cached_side(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let ws = cx.entity();
+        let v = self
+            .gx
+            .page
+            .side
+            .get_or_insert_with(|| cx.new(|cx| GxSide::new(&ws, side_build, cx)))
+            .clone();
+        AnyView::from(v)
+            .cached(
+                StyleRefinement::default()
+                    .w(px(PANEL_W))
+                    .h_full()
+                    .flex_none(),
+            )
+            .into_any_element()
+    }
+
+    /// Whether the side panel (or the loose list in its place) has anything to show on a wide layout.
+    pub(crate) fn gx_has_side(&self, scene: &super::scene::Scene) -> bool {
+        self.gx.loose_open
+            || self
+                .gx
+                .selected
+                .as_ref()
+                .is_some_and(|p| scene.by_path.contains_key(p))
+    }
+}
+
+fn overlay_build(w: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>) -> AnyElement {
+    let Some(scene) = w.gx.scene.clone() else {
+        return div().into_any_element();
+    };
+    let notes = w.graph.read(cx).status().notes;
+    let mut host = div()
+        .size_full()
+        .children(w.gx_overlays(&scene, cx))
+        .children(w.gx_peek(&scene, cx));
+    if let Some(n) = w.gx_notice(cx) {
+        host = host.child(n);
+    }
+    if let Some(o) = w.gx_onboarding(notes, cx) {
+        host = host.child(o);
+    }
+    host.relative().into_any_element()
+}
+
+fn side_build(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) -> AnyElement {
+    let Some(scene) = w.gx.scene.clone() else {
+        return div().into_any_element();
+    };
+    if w.gx.loose_open {
+        return w.gx_loose_panel(&scene, cx);
+    }
+    match w
+        .gx
+        .selected
+        .clone()
+        .filter(|p| scene.by_path.contains_key(p))
+    {
+        Some(p) => w.gx_side(&p, window, cx),
+        None => div().into_any_element(),
+    }
+}

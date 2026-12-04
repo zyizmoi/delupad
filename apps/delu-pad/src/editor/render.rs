@@ -2159,11 +2159,12 @@ impl Editor {
     /// draws (its state is borrowed while it does) and kept in `below_h`.
     fn below_height(&self) -> f32 {
         let half = f32::from(self.list.viewport_bounds().size.height) * TYPEWRITER_LINE;
-        if crate::settings::typewriter() && !self.read_only {
+        let base = if crate::settings::typewriter() && !self.read_only {
             200f32.max((half / 8.).ceil() * 8.)
         } else {
             200.
-        }
+        };
+        base.max(crate::delu_mobile::metrics::tail_room())
     }
 
     /// Applies the pending scroll request against this frame's layout. A

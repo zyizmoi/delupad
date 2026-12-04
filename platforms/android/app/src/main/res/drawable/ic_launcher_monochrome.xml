@@ -3,7 +3,7 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
     <group android:translateX="23.28" android:translateY="23.28" android:scaleX="0.24" android:scaleY="0.24">
-        <path android:fillColor="#000000" android:fillType="evenOdd" android:pathData="M74 28 H156 V82 A18 18 0 0 0 174 100 H228 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z M63 136 A30 30 0 0 0 123 136 A8 8 0 0 0 107 136 A14 14 0 0 1 79 136 A8 8 0 0 0 63 136 Z M133 136 A30 30 0 0 0 193 136 A8 8 0 0 0 177 136 A14 14 0 0 1 149 136 A8 8 0 0 0 133 136 Z"/>
+        <path android:fillColor="#000000" android:fillType="evenOdd" android:pathData="M74 28 H156 V82 A18 18 0 0 0 174 100 H228 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z M63 120 A30 30 0 0 0 123 120 A8 8 0 0 0 107 120 A14 14 0 0 1 79 120 A8 8 0 0 0 63 120 Z M133 120 A30 30 0 0 0 193 120 A8 8 0 0 0 177 120 A14 14 0 0 1 149 120 A8 8 0 0 0 133 120 Z M117 180 A11 12 0 1 0 139 180 A11 12 0 1 0 117 180 Z"/>
         <path android:fillColor="#000000" android:fillType="evenOdd" android:pathData="M164 28 L228 92 H182 A18 18 0 0 1 164 74 Z"/>
     </group>
 </vector>

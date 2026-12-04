@@ -4,12 +4,13 @@ use delu_graph::{EdgeType, Tension};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
+use super::Mode;
 use super::atoms::{btn, btn_primary, c, kbd_s, mono, sample};
+use super::compare::Side;
 use super::graph_view::fmt_n;
 use super::paint::plum;
 use super::panel::ago;
 use super::scene::{Filter, Scene, rank};
-use super::{Mode, day_month};
 use crate::app::Workspace;
 use crate::delu_theme::Token;
 use crate::design::icon;
@@ -63,7 +64,11 @@ fn well_quote(
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .child(format!("{title} \u{b7} {date}")),
+                        .child(if date.is_empty() {
+                            title.to_owned()
+                        } else {
+                            format!("{title} \u{b7} {date}")
+                        }),
                 )
                 .child(
                     div()
@@ -81,6 +86,15 @@ fn well_quote(
 }
 
 impl Workspace {
+    /// A note's date for a well: the same `created` the margin cards show (empty when the note has none).
+    pub(super) fn note_date(&self, rel: &str) -> String {
+        self.reader
+            .bridge
+            .as_ref()
+            .and_then(|b| b.created_short(rel))
+            .unwrap_or_default()
+    }
+
     /// The view row of Tensions and Proposed: scope, sort, move keys (spec 6.12).
     pub(crate) fn gx_view_row(&self, cx: &mut Context<Self>) -> Div {
         let only = self.gx.only_this;
@@ -192,6 +206,10 @@ impl Workspace {
 
     /// Tensions: pairs of areas, one card per tension (spec 6.12).
     pub(crate) fn gx_tensions(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(cmp) = self.gx.compare.clone() {
+            return self.gx_compare_view(cmp, cx);
+        }
+        self.gx.pairs.clear();
         let scope = self.gx_scope();
         let (list, areas) = {
             let g = self.graph.read(cx);
@@ -199,26 +217,29 @@ impl Workspace {
         };
         let name =
             |id: delu_graph::AreaId| areas.iter().find(|a| a.id == id).map(|a| a.label.clone());
-        let mut groups: Vec<(String, Vec<String>, Vec<Tension>)> = Vec::new();
+        #[allow(clippy::type_complexity, reason = "a local grouping tuple, used once")]
+        let mut groups: Vec<(String, Vec<String>, Option<String>, Vec<Tension>)> = Vec::new();
         for t in list {
             let title = |e: &delu_graph::Endpoint| match e {
                 delu_graph::Endpoint::Note { title, .. } => title.clone(),
                 _ => String::new(),
             };
-            let head = match t.areas {
-                Some((a, b)) if a != b => format!(
+            // The head is the two notes the quotes come from; the areas, when they differ, are a small line under it.
+            let head = format!("{} \u{2260} {}", title(&t.edge.from), title(&t.edge.to));
+            let area_line = match t.areas {
+                Some((a, b)) if a != b => Some(format!(
                     "{} \u{2260} {}",
                     name(a).unwrap_or_default(),
                     name(b).unwrap_or_default()
-                ),
-                _ => format!("{} \u{2260} {}", title(&t.edge.from), title(&t.edge.to)),
+                )),
+                _ => None,
             };
             match groups.iter_mut().find(|g| g.0 == head) {
-                Some(g) => g.2.push(t),
-                None => groups.push((head, t.keywords.clone(), vec![t])),
+                Some(g) => g.3.push(t),
+                None => groups.push((head, t.keywords.clone(), area_line, vec![t])),
             }
         }
-        let total: usize = groups.iter().map(|g| g.2.len()).sum();
+        let total: usize = groups.iter().map(|g| g.3.len()).sum();
         let mut col = div()
             .flex()
             .flex_col()
@@ -253,7 +274,7 @@ impl Workspace {
             ));
         }
         let mut idx = 0;
-        for (head, kws, items) in groups {
+        for (head, kws, area_line, items) in groups {
             col = col.child(
                 div()
                     .flex()
@@ -288,7 +309,12 @@ impl Workspace {
                                     .text_size(px(13.))
                                     .text_color(c(Token::Ink3))
                                     .mb(px(4.))
-                                    .child(format!("on: {}", kws.join(" \u{b7} "))),
+                                    .child(match &area_line {
+                                        Some(a) => {
+                                            format!("{a} \u{b7} on: {}", kws.join(" \u{b7} "))
+                                        }
+                                        None => format!("on: {}", kws.join(" \u{b7} ")),
+                                    }),
                             ),
                     ),
             );
@@ -312,7 +338,19 @@ impl Workspace {
                 };
                 let reason = e.reason.clone();
                 let id2 = e.id.clone();
-                let a2 = fa.clone();
+                let (side_a, side_b) = (
+                    Side {
+                        rel: fa.clone(),
+                        title: title(&e.from),
+                        quote: q(&fa),
+                    },
+                    Side {
+                        rel: fb.clone(),
+                        title: title(&e.to),
+                        quote: q(&fb),
+                    },
+                );
+                self.gx.pairs.push((side_a.clone(), side_b.clone()));
                 col = col.child(
                     div()
                         .id(SharedString::from(format!("tn-{idx}")))
@@ -337,7 +375,7 @@ impl Workspace {
                                 .child(well_quote(
                                     &q(&fa),
                                     &title(&e.from),
-                                    &day_month(e.at),
+                                    &self.note_date(&fa),
                                     &fa,
                                     format!("tn-o1-{idx}"),
                                     cx,
@@ -355,7 +393,7 @@ impl Workspace {
                                 .child(well_quote(
                                     &q(&fb),
                                     &title(&e.to),
-                                    &day_month(e.at),
+                                    &self.note_date(&fb),
                                     &fb,
                                     format!("tn-o2-{idx}"),
                                     cx,
@@ -375,7 +413,7 @@ impl Workspace {
                                         .font_family(mono())
                                         .text_size(px(12.))
                                         .text_color(c(Token::Ink3))
-                                        .child(format!("Delu \u{b7} {}", ago(e.at))),
+                                        .child(format!("Delu \u{b7} noticed {}", ago(e.at))),
                                 )
                         }))
                         .child(
@@ -389,7 +427,9 @@ impl Workspace {
                                     )
                                     .child(kbd_s("\u{21b5}", c(Token::Paper3)))
                                     .on_click(cx.listener(
-                                        move |w, _, window, cx| w.gx_open_note(&a2, window, cx),
+                                        move |w, _, _, cx| {
+                                            w.gx_compare(side_a.clone(), side_b.clone(), cx)
+                                        },
                                     )),
                                 )
                                 .child(
@@ -427,6 +467,10 @@ impl Workspace {
 
     /// The Proposed queue (spec 6.19).
     pub(crate) fn gx_proposed(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(cmp) = self.gx.compare.clone() {
+            return self.gx_compare_view(cmp, cx);
+        }
+        self.gx.pairs.clear();
         let scope = self.gx_scope();
         let list = self.graph.read(cx).proposals(scope.as_deref());
         let mut col = div()
@@ -494,6 +538,19 @@ impl Workspace {
                 let focus = idx == self.gx.card;
                 let (e1, e2) = (p.clone(), p.edge.clone());
                 let (l, r) = (p.left.as_str().to_owned(), p.right.as_str().to_owned());
+                let (side_l, side_r) = (
+                    Side {
+                        rel: l.clone(),
+                        title: p.left_title.clone(),
+                        quote: p.left_quote.clone(),
+                    },
+                    Side {
+                        rel: r.clone(),
+                        title: p.right_title.clone(),
+                        quote: p.right_quote.clone(),
+                    },
+                );
+                self.gx.pairs.push((side_l.clone(), side_r.clone()));
                 let key = p.will_write.1;
                 let whose = if p.will_write.0 == p.left {
                     "the left note's"
@@ -536,7 +593,7 @@ impl Workspace {
                                 .child(well_quote(
                                     &p.left_quote,
                                     &p.left_title,
-                                    &ago(p.at),
+                                    &self.note_date(&l),
                                     &l,
                                     format!("pq-o1-{idx}"),
                                     cx,
@@ -554,7 +611,7 @@ impl Workspace {
                                 .child(well_quote(
                                     &p.right_quote,
                                     &p.right_title,
-                                    &ago(p.at),
+                                    &self.note_date(&r),
                                     &r,
                                     format!("pq-o2-{idx}"),
                                     cx,
@@ -615,7 +672,12 @@ impl Workspace {
                                         SharedString::from(format!("pq-open-{idx}")),
                                         "Open both side by side",
                                     )
-                                    .child(kbd_s("\u{21b5}", c(Token::Ink3))),
+                                    .child(kbd_s("\u{21b5}", c(Token::Ink3)))
+                                    .on_click(cx.listener(
+                                        move |w, _, _, cx| {
+                                            w.gx_compare(side_l.clone(), side_r.clone(), cx)
+                                        },
+                                    )),
                                 )
                                 .child(
                                     div()

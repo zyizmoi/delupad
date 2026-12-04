@@ -149,6 +149,7 @@ fn bottom_bar_stills() -> AnyElement {
         speak: Rc::new(|_, _, _| {}),
         speak_up: Rc::new(|_, _| {}),
         listening: false,
+        troubled: false,
     };
     div()
         .flex()
