@@ -115,6 +115,67 @@ fn bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
     at(y1, y2, (lo + hi) / 2.)
 }
 
+/// The dev clock: tests and the quick web builds (`dev-seed`, `devtools`) can freeze every
+/// animation at one elapsed time, so a screenshot lands on an exact frame (design/motion.md, "How
+/// to check"). Zed's pattern is a test clock that only the test advances (`TestClock` in
+/// `vendor/zed/crates/scheduler/src/clock.rs`, `advance_clock` in `gpui/src/executor.rs`); the
+/// app reads `web_time::Instant`, not the executor's clock, so the same switch lives here, behind
+/// `since`. Release builds have no switch: `since` is `start.elapsed()`.
+#[cfg(any(test, feature = "dev-seed", feature = "devtools"))]
+mod dev_clock {
+    use std::{cell::Cell, time::Duration};
+    use web_time::Instant;
+    thread_local! {
+        /// The age everything that began after the first freeze is pinned at, and when that was.
+        static FROZEN: Cell<Option<(Duration, Instant)>> = const { Cell::new(None) };
+    }
+    pub(super) fn frozen() -> Option<(Duration, Instant)> {
+        FROZEN.get()
+    }
+    pub(super) fn set(age: Option<Duration>) {
+        FROZEN.set(age.map(|a| (a, FROZEN.get().map_or_else(Instant::now, |(_, at)| at))));
+    }
+}
+
+/// How long ago `start` is on the animation clock: the real time, or the frozen age under
+/// [`freeze`] (dev builds and tests) for what began after the freeze; what was already on screen
+/// keeps its real age, so it stays settled. Every animation reads its age here.
+pub fn since(start: Instant) -> Duration {
+    #[cfg(any(test, feature = "dev-seed", feature = "devtools"))]
+    if let Some((age, since_when)) = dev_clock::frozen()
+        && start >= since_when
+    {
+        return age;
+    }
+    start.elapsed()
+}
+
+/// The animation clock's now: a start for something that begins on this frame.
+pub fn now() -> Instant {
+    Instant::now()
+}
+
+/// Dev builds and tests: freezes every animation at `at` since it began (None: back to real time).
+/// Only what begins after the first freeze is pinned: a surface that was already settled stays so. Not in
+/// release builds.
+#[cfg(any(test, feature = "dev-seed", feature = "devtools"))]
+pub fn freeze(at: Option<Duration>) {
+    dev_clock::set(at);
+}
+
+/// Dev builds: the clock is frozen, so animations keep asking for frames (the page can change the
+/// frozen time at any moment and must repaint). False in release builds.
+pub fn frozen() -> bool {
+    #[cfg(any(test, feature = "dev-seed", feature = "devtools"))]
+    {
+        dev_clock::frozen().is_some()
+    }
+    #[cfg(not(any(test, feature = "dev-seed", feature = "devtools")))]
+    {
+        false
+    }
+}
+
 /// How much motion plays (design/motion.md, "Levels").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
@@ -322,7 +383,12 @@ enum Slot {
 }
 
 /// One step of a surface's presence: what it is now, given what it was and whether its state says open.
-fn step(slot: &mut Option<Slot>, open: bool, now: Instant) -> Presence {
+fn step(
+    slot: &mut Option<Slot>,
+    open: bool,
+    age: impl FnOnce(Instant) -> Duration,
+    now: Instant,
+) -> Presence {
     if open {
         *slot = Some(Slot::Open);
         return Presence::Open;
@@ -334,7 +400,7 @@ fn step(slot: &mut Option<Slot>, open: bool, now: Instant) -> Presence {
             Presence::Leaving(0.)
         }
         Some(Slot::Leaving(at)) => {
-            let t = now.saturating_duration_since(at).as_secs_f32() / EXIT.as_secs_f32();
+            let t = age(at).as_secs_f32() / EXIT.as_secs_f32();
             if t >= 1. {
                 *slot = None;
                 Presence::Closed
@@ -364,14 +430,17 @@ pub fn presence(kind: &'static str, n: u64, open: bool, window: &Window) -> Pres
             m.clear();
         }
         let mut slot = m.get(&(kind, n)).copied();
-        let p = step(&mut slot, open, Instant::now());
+        let now = Instant::now();
+        let p = step(&mut slot, open, since, now);
         match slot {
             Some(s) => m.insert((kind, n), s),
             None => m.remove(&(kind, n)),
         };
         p
     });
-    if matches!(p, Presence::Leaving(_)) {
+    if matches!(p, Presence::Leaving(_))
+        || frozen() && SLOTS.with_borrow(|m| m.contains_key(&(kind, n)))
+    {
         window.request_animation_frame();
     }
     p
@@ -500,10 +569,10 @@ impl Element for Arrive {
         } else if let Some(gid) = global_id {
             self.now = window.with_element_state(gid, |start: Option<Instant>, _| {
                 let start = start.unwrap_or_else(Instant::now);
-                (frame(spec, start.elapsed(), level()), start)
+                (frame(spec, since(start), level()), start)
             });
         }
-        if self.now.moving {
+        if self.now.moving || frozen() {
             window.request_animation_frame();
         }
         match self.child.take() {
@@ -578,7 +647,7 @@ fn veil_opacity(elapsed: Duration) -> Option<f32> {
 pub fn veil(window: &mut Window) -> Option<gpui::Div> {
     use gpui::Styled;
     let (color, at) = VEIL.get()?;
-    let Some(opacity) = veil_opacity(at.elapsed()) else {
+    let Some(opacity) = veil_opacity(since(at)) else {
         VEIL.set(None);
         return None;
     };
@@ -751,22 +820,25 @@ mod tests {
     #[test]
     fn a_surface_stays_alive_for_its_exit_then_is_gone() {
         let t0 = Instant::now();
+        let go = |slot: &mut Option<Slot>, open, now: Instant| {
+            step(slot, open, |at| now.saturating_duration_since(at), now)
+        };
         let mut slot = None;
-        assert_eq!(step(&mut slot, false, t0), Presence::Closed);
-        assert_eq!(step(&mut slot, true, t0), Presence::Open);
+        assert_eq!(go(&mut slot, false, t0), Presence::Closed);
+        assert_eq!(go(&mut slot, true, t0), Presence::Open);
         // the state flips: it starts leaving on this frame
-        assert_eq!(step(&mut slot, false, t0), Presence::Leaving(0.));
+        assert_eq!(go(&mut slot, false, t0), Presence::Leaving(0.));
         assert!(matches!(
-            step(&mut slot, false, t0 + EXIT / 2),
+            go(&mut slot, false, t0 + EXIT / 2),
             Presence::Leaving(p) if (p - 0.5).abs() < 1e-3
         ));
-        assert_eq!(step(&mut slot, false, t0 + EXIT), Presence::Closed);
+        assert_eq!(go(&mut slot, false, t0 + EXIT), Presence::Closed);
         // and nothing is kept for it
         assert!(slot.is_none());
         // opened again while leaving: it is simply open
-        assert_eq!(step(&mut slot, true, t0), Presence::Open);
-        step(&mut slot, false, t0);
-        assert_eq!(step(&mut slot, true, t0 + EXIT / 4), Presence::Open);
+        assert_eq!(go(&mut slot, true, t0), Presence::Open);
+        go(&mut slot, false, t0);
+        assert_eq!(go(&mut slot, true, t0 + EXIT / 4), Presence::Open);
     }
 
     #[test]
@@ -790,6 +862,48 @@ mod tests {
         assert!(mid < 40. && mid > -10., "{mid}");
         assert_eq!(release(80., MEDIUM), None);
         assert_eq!(release(0., Duration::ZERO), None);
+    }
+
+    /// The mockup's own curves (design/mockup-motion.html: `cubic-bezier` and `spring(z)`), sampled at
+    /// 10, 25, 50, 75 and 90 % with the same formulas in JS. The app must draw the curves the design shows.
+    #[test]
+    fn the_curves_match_the_mockup_at_five_points() {
+        const AT: [f32; 5] = [0.1, 0.25, 0.5, 0.75, 0.9];
+        let golden: [(fn(f32) -> f32, [f32; 5]); 6] = [
+            (ease_out, [0.4944, 0.8256, 0.9718, 0.9977, 0.9999]),
+            (ease_in, [0.0001, 0.0023, 0.0282, 0.1744, 0.5056]),
+            (ease_move, [0.0089, 0.0708, 0.5000, 0.9292, 0.9911]),
+            (spring_soft, [0.2226, 0.6978, 0.9931, 1.0087, 1.0034]),
+            (spring_pop, [0.3968, 1.0191, 1.0272, 0.9929, 0.9995]),
+            (spring_hop, [0.7286, 1.1941, 0.9741, 1.0015, 0.9980]),
+        ];
+        for (f, want) in golden {
+            for (t, w) in AT.iter().zip(want) {
+                assert!((f(*t) - w).abs() < 0.004, "{t}: {} vs {w}", f(*t));
+            }
+        }
+    }
+
+    #[test]
+    fn a_frozen_clock_pins_every_age_and_thaws() {
+        let before = Instant::now();
+        freeze(Some(Duration::from_millis(80)));
+        // began after the freeze
+        let start = Instant::now();
+        assert!(frozen());
+        assert_eq!(since(start), Duration::from_millis(80));
+        // already on screen: keeps its real age
+        assert!(since(before) < Duration::from_millis(80));
+        // a later freeze keeps the same start line
+        freeze(Some(Duration::from_millis(120)));
+        assert_eq!(since(start), Duration::from_millis(120));
+        // an animation frozen mid-way is at its mid-way frame
+        let s = spec(Travel::By(0., 8.), Curve::Out, MEDIUM, Duration::ZERO);
+        let f = frame(s, since(start), Level::Full);
+        assert!(f.moving && f.opacity > 0. && f.opacity < 1.);
+        freeze(None);
+        assert!(!frozen());
+        assert!(since(start) < Duration::from_millis(80));
     }
 
     #[test]

@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use crate::gate::{
     Gate, GateInput, GateReason, HeuristicGate, RemoteSignals, automatic_kinds, content_hash,
+    with_related_contradiction,
 };
 use crate::ids::{BlockId, NoteId};
 use crate::prompt::BlockText;
@@ -156,6 +157,12 @@ pub enum EngineError {
     /// All requested blocks were empty.
     #[error("nothing to review")]
     NothingToReview,
+    /// A read after filing is held by a gate; the text says which.
+    #[error("not now: {0}")]
+    NotNow(&'static str),
+    /// A read after filing waits for the 90 s spacing; the time is when it ends (ms).
+    #[error("wait until {0}")]
+    WaitUntil(u64),
 }
 
 #[derive(Clone, Debug)]
@@ -181,6 +188,9 @@ pub struct ReaderEngine {
     muted_kinds: Vec<Kind>,
     /// Decision-model answers per block, valid only for the text hash they were made for.
     remote: BTreeMap<BlockId, (u64, RemoteSignals)>,
+    /// Whether local retrieval found a strongly related earlier note, per block, valid only for
+    /// the text hash it was made for. One entry per block of the note, dropped with the block.
+    related: BTreeMap<BlockId, (u64, bool)>,
     /// Blocks the gate skipped, valid until their text changes. Not the review ledger: a skip
     /// never hides a block from a manual or later run.
     gate_skipped: BTreeMap<BlockId, (u64, GateReason)>,
@@ -216,6 +226,7 @@ impl ReaderEngine {
             gate: Arc::new(HeuristicGate),
             muted_kinds: Vec::new(),
             remote: BTreeMap::new(),
+            related: BTreeMap::new(),
             gate_skipped: BTreeMap::new(),
         }
     }
@@ -247,10 +258,45 @@ impl ReaderEngine {
         }
     }
 
+    /// Records whether local retrieval found an earlier note strongly related to `block`. When it
+    /// did, the next gate decision asks for `contradiction` whatever the decision model said (the
+    /// model cannot see earlier notes). Ignored unless `content_hash` is the hash of the block's
+    /// current text.
+    pub fn record_related(&mut self, block: &BlockId, content_hash: u64, strongly_related: bool) {
+        let current = self
+            .blocks
+            .get(block)
+            .map(|s| crate::gate::content_hash(&s.text));
+        if current == Some(content_hash) {
+            let was = self
+                .related
+                .insert(block.clone(), (content_hash, strongly_related));
+            if was.is_none_or(|(_, w)| w != strongly_related) {
+                self.gate_skipped.remove(block);
+            }
+        }
+    }
+
+    /// Settled blocks that local retrieval has not looked at yet: the host searches the vault for
+    /// each (embeddings, no model call), then calls [`ReaderEngine::record_related`]. Cheap, and
+    /// done once per text of a block.
+    pub fn blocks_for_related(&self, now_ms: u64) -> Vec<BlockText> {
+        self.pending_blocks(now_ms, |id, h| {
+            self.related.get(id).is_some_and(|(rh, _)| *rh == h)
+        })
+    }
+
     /// Settled blocks that a remote gate has not assessed yet: the host asks its decision model
     /// about these, calls [`ReaderEngine::record_remote`], then ticks. A block that is not
     /// assessed in time is simply let through (fail open).
     pub fn blocks_for_remote(&self, now_ms: u64) -> Vec<BlockText> {
+        self.pending_blocks(now_ms, |id, h| {
+            self.remote.get(id).is_some_and(|(rh, _)| *rh == h)
+        })
+    }
+
+    /// The next run's candidate blocks (at most a run's worth) that `known` does not cover.
+    fn pending_blocks(&self, now_ms: u64, known: impl Fn(&BlockId, u64) -> bool) -> Vec<BlockText> {
         let ids = match self.settings.mode {
             Mode::AfterParagraph => self.settled(now_ms),
             Mode::Every5Min => self.collect(|id, st| self.is_dirty(id, st)),
@@ -261,8 +307,7 @@ impl ReaderEngine {
             .filter_map(|id| {
                 let st = self.blocks.get(&id)?;
                 let h = content_hash(&st.text);
-                let known = self.remote.get(&id).is_some_and(|(rh, _)| *rh == h);
-                (!known).then(|| BlockText {
+                (!known(&id, h)).then(|| BlockText {
                     block_id: id,
                     text: st.text.clone(),
                 })
@@ -335,6 +380,7 @@ impl ReaderEngine {
         self.blocks.remove(block);
         self.ledger.remove(block);
         self.remote.remove(block);
+        self.related.remove(block);
         self.gate_skipped.remove(block);
     }
 
@@ -429,7 +475,7 @@ impl ReaderEngine {
                 .get(&id)
                 .filter(|(h, _)| *h == hash)
                 .map(|(_, s)| s);
-            let decision = self.gate.decide(&GateInput {
+            let mut decision = self.gate.decide(&GateInput {
                 note_id: &self.note_id,
                 block_id: &id,
                 text: &st.text,
@@ -438,6 +484,15 @@ impl ReaderEngine {
                 muted_kinds: &self.muted_kinds,
                 remote,
             });
+            // The decision model cannot see earlier notes: a strongly related one asks for
+            // contradiction whatever it said (not for a trivial, unchanged or muted block).
+            if self.related.get(&id).is_some_and(|(h, s)| *s && *h == hash) {
+                decision = with_related_contradiction(
+                    decision,
+                    &self.settings.enabled_kinds,
+                    &self.muted_kinds,
+                );
+            }
             // Steelman is for Check me and Argue back, never an automatic run (owner decision,
             // 4 Dec 2026). A gate that asks only for it has nothing to run.
             let kinds = automatic_kinds(&decision.kinds);
@@ -585,6 +640,70 @@ impl ReaderEngine {
         Ok(self.start(&ids, now_ms, true, kinds))
     }
 
+    /// A voice note was filed (voice-capture spec §9, "Trigger::Filed"): reads the inserted blocks
+    /// as an automatic run. It is the writer's own action, so it may run **on battery** (like Check
+    /// me), but it counts toward the **hourly cap**, keeps the **90 s spacing** (the error says when
+    /// it ends, so the host sleeps once instead of polling), and waits for focus and for low-power
+    /// mode to end. "Only when I ask" mode never reads on its own, so it refuses too.
+    ///
+    /// # Errors
+    /// [`EngineError::Busy`], [`EngineError::NotNow`], [`EngineError::WaitUntil`] and
+    /// [`EngineError::NothingToReview`].
+    ///
+    /// ```
+    /// use delu_ai::{BlockId, EnvState, NoteId, ReaderEngine, ReaderSettings};
+    /// let mut e = ReaderEngine::new(NoteId::new("n"), ReaderSettings::default());
+    /// let b = BlockId::new("b");
+    /// e.on_block_edited(&b, "Spoken words about parking minimums and who pays for them.", 0);
+    /// let on_battery = EnvState { focused: true, on_battery: true, low_power: false };
+    /// assert!(e.filed_request(&[b], 1_000, on_battery).is_ok());
+    /// ```
+    pub fn filed_request(
+        &mut self,
+        blocks: &[BlockId],
+        now_ms: u64,
+        env: EnvState,
+    ) -> Result<RunPlan, EngineError> {
+        if self.in_flight.is_some() {
+            return Err(EngineError::Busy);
+        }
+        if self.settings.mode == Mode::Manual {
+            return Err(EngineError::NotNow("reads only when asked"));
+        }
+        if env.low_power {
+            return Err(EngineError::NotNow("low-power mode"));
+        }
+        if !env.focused {
+            return Err(EngineError::NotNow("window not focused"));
+        }
+        self.run_starts
+            .retain(|&t| now_ms.saturating_sub(t) < HOUR_MS);
+        if let Some(&last) = self.run_starts.last()
+            && now_ms.saturating_sub(last) < self.settings.cooldown_ms
+        {
+            return Err(EngineError::WaitUntil(last + self.settings.cooldown_ms));
+        }
+        if self.run_starts.len() >= self.settings.hourly_cap as usize {
+            return Err(EngineError::NotNow("hourly limit reached"));
+        }
+        let ids: Vec<BlockId> = blocks
+            .iter()
+            .filter(|b| {
+                self.blocks
+                    .get(*b)
+                    .is_some_and(|st| !st.text.trim().is_empty())
+            })
+            .cloned()
+            .collect();
+        let kinds = automatic_kinds(&self.settings.enabled_kinds);
+        if ids.is_empty() || kinds.is_empty() {
+            return Err(EngineError::NothingToReview);
+        }
+        self.run_starts.push(now_ms);
+        self.sweep_anchor = Some(now_ms);
+        Ok(self.start(&ids, now_ms, false, kinds))
+    }
+
     fn start(&mut self, ids: &[BlockId], now_ms: u64, manual: bool, kinds: Vec<Kind>) -> RunPlan {
         let blocks = ids
             .iter()
@@ -636,6 +755,74 @@ mod tests {
 
     fn b(s: &str) -> BlockId {
         BlockId::new(s)
+    }
+
+    #[test]
+    fn a_filed_read_runs_on_battery_counts_in_the_cap_and_keeps_the_gap() {
+        let mut e = engine();
+        e.on_block_edited(&b("a"), &words(30, "w"), 0);
+        let battery = EnvState {
+            on_battery: true,
+            ..ENV
+        };
+        let plan = e
+            .filed_request(&[b("a")], 1_000, battery)
+            .expect("battery is allowed");
+        assert!(!plan.manual && plan.blocks.len() == 1);
+        assert_eq!(
+            e.runs_in_last_hour(1_000),
+            1,
+            "it counts toward the hourly cap"
+        );
+        e.run_completed(plan.run_id);
+        let again = e.filed_request(&[b("a")], 50_000, ENV);
+        assert_eq!(
+            again,
+            Err(EngineError::WaitUntil(91_000)),
+            "the 90 s spacing holds"
+        );
+        assert!(e.filed_request(&[b("a")], 91_000, ENV).is_ok());
+    }
+
+    #[test]
+    fn a_filed_read_waits_for_focus_and_low_power_and_the_cap() {
+        let mut e = engine();
+        e.on_block_edited(&b("a"), &words(30, "w"), 0);
+        let blur = EnvState {
+            focused: false,
+            ..ENV
+        };
+        let low = EnvState {
+            low_power: true,
+            ..ENV
+        };
+        assert!(matches!(
+            e.filed_request(&[b("a")], 1, blur),
+            Err(EngineError::NotNow(_))
+        ));
+        assert!(matches!(
+            e.filed_request(&[b("a")], 1, low),
+            Err(EngineError::NotNow(_))
+        ));
+        let mut capped = ReaderEngine::new(
+            NoteId::new("n"),
+            ReaderSettings {
+                hourly_cap: 1,
+                cooldown_ms: 0,
+                ..ReaderSettings::default()
+            },
+        );
+        capped.on_block_edited(&b("a"), &words(30, "w"), 0);
+        let p = capped.filed_request(&[b("a")], 1, ENV).expect("first");
+        capped.run_completed(p.run_id);
+        assert_eq!(
+            capped.filed_request(&[b("a")], 2, ENV),
+            Err(EngineError::NotNow("hourly limit reached"))
+        );
+        assert_eq!(
+            e.filed_request(&[b("zz")], 1, ENV),
+            Err(EngineError::NothingToReview)
+        );
     }
 
     #[test]
@@ -1165,6 +1352,45 @@ mod tests {
         e.on_block_edited(&b("n"), &prose("n"), 2_000);
         e.on_cursor_left_block(&b("n"), 2_000);
         assert!(e.tick(401_000, ENV).is_some());
+    }
+
+    #[test]
+    fn a_strongly_related_earlier_note_asks_for_contradiction_past_a_skip() {
+        let mut e = engine();
+        e.set_gate(Arc::new(JevGate::default()));
+        e.on_block_edited(&b("a"), &prose("a"), 0);
+        e.on_cursor_left_block(&b("a"), 0);
+        let h = content_hash(&prose("a"));
+        assert_eq!(e.blocks_for_related(1_000).len(), 1, "asked once per text");
+        e.record_related(&b("a"), h, true);
+        assert!(e.blocks_for_related(1_000).is_empty());
+        e.record_remote(&b("a"), h, RemoteSignals::default());
+        let plan = e.tick(1_000, ENV).expect("the related note brings it back");
+        assert_eq!(plan.kinds, vec![Kind::Contradiction]);
+
+        // A skip stored before the answer arrived is lifted by it.
+        let mut e = engine();
+        e.set_gate(Arc::new(JevGate::default()));
+        e.on_block_edited(&b("a"), &prose("a"), 0);
+        e.on_cursor_left_block(&b("a"), 0);
+        e.record_remote(&b("a"), h, RemoteSignals::default());
+        assert!(e.tick(1_000, ENV).is_none());
+        e.record_related(&b("a"), h, true);
+        assert!(e.tick(2_000, ENV).is_some());
+
+        // Not strongly related, a stale hash, or contradiction muted: the skip stands.
+        let mut e = engine();
+        e.set_gate(Arc::new(JevGate::default()));
+        e.on_block_edited(&b("a"), &prose("a"), 0);
+        e.on_cursor_left_block(&b("a"), 0);
+        e.record_related(&b("a"), h, false);
+        e.record_remote(&b("a"), h, RemoteSignals::default());
+        assert!(e.tick(1_000, ENV).is_none());
+        e.record_related(&b("a"), h ^ 1, true);
+        assert!(e.tick(2_000, ENV).is_none(), "a stale answer is ignored");
+        e.set_muted_kinds(vec![Kind::Contradiction]);
+        e.record_related(&b("a"), h, true);
+        assert!(e.tick(3_000, ENV).is_none(), "muted");
     }
 
     #[test]

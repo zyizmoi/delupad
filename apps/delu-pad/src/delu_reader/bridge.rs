@@ -225,6 +225,20 @@ impl Bridge {
         Ok(self.session.check_me(&self.ws, &vp, &refs, now_ms())?)
     }
 
+    /// Voice filing: reads blocks first..first + count of the note (spec §9). Allowed on battery,
+    /// counted in the hourly cap, spaced 90 s from the last run.
+    pub(crate) fn filed(
+        &mut self,
+        path: &str,
+        first: usize,
+        count: usize,
+        env: EnvState,
+    ) -> Result<PendingRun, BridgeError> {
+        let vp = Self::path(path)?;
+        let refs: Vec<BlockRef> = (first..first + count).map(BlockRef::Index).collect();
+        Ok(self.session.filed(&self.ws, &vp, &refs, now_ms(), env)?)
+    }
+
     /// Runs that should start at `now`: settled paragraphs, when every gate is open.
     pub(crate) fn tick_at(&mut self, now: u64, env: EnvState) -> Vec<PendingRun> {
         self.session.tick(&self.ws, now, env)
@@ -260,6 +274,19 @@ impl Bridge {
         let now = now_ms();
         Ok(drive(self.session.finish(&mut self.ws, run, result, now))
             .ok_or(BridgeError::NotReady)??)
+    }
+
+    /// Shows one card of a reply that is still arriving. Returns how many notes it made (0 when
+    /// the card did not pass the checks: it is dropped without a word).
+    pub(crate) fn finish_card(
+        &mut self,
+        run: &PendingRun,
+        card: &str,
+    ) -> Result<usize, BridgeError> {
+        let now = now_ms();
+        let made = drive(self.session.finish_card(&mut self.ws, run, card, now))
+            .ok_or(BridgeError::NotReady)??;
+        Ok(made.len())
     }
 
     /// The note's current annotations.

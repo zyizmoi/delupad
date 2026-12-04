@@ -251,7 +251,7 @@ const essayMain = (o = {}) => { let m = swap(ESSAY, '<header class="tb">', `<hea
   if (o.scroll || o.over) m = swap(m, '</div></div>\n    <footer class="st">', `</div>${o.scroll ? MORE : ''}${o.over || ''}</div>\n    <footer class="st">`);
   return m; };
 const topbar = (o = {}) => `<header class="tb nv-tb">${o.lead || ''}${nav(o.back, o.fwd, o.navOpts)}<div class="crumb">${o.crumb}</div>${o.mid || ''}<div class="tb-right">${o.right || ''}</div></header>`;
-const noteRight = (state, chip) => `<span class="reader-state">${ic('i-glasses')}<span>${state}</span></span>${chip ? `<span class="cchip">${ic('i-graph')}${chip}</span>` : ''}
+const noteRight = (state, chip) => `<span class="reader-state">${ic('i-delu')}<span>${state}</span></span>${chip ? `<span class="cchip">${ic('i-graph')}${chip}</span>` : ''}
   <button class="btn btn--ghost">After each paragraph ${ic('i-chev-d')}</button><button class="btn btn--hl">Check me ${kbd('⌘↵')}</button><button class="btn btn--ghost btn--icon" aria-label="More">${ic('i-more')}</button>`;
 const statusbar = (pathText, end) => `<footer class="st"><span class="path">${pathText}</span>${end}</footer>`;
 const NOTE_ST = words => `<span class="saved">saved</span><span class="end"><span><span class="dot"></span>Delu reads again when you finish a paragraph</span><span>${words} words</span><span class="saved">Markdown</span></span>`;
@@ -280,7 +280,7 @@ const shoupMain = (o = {}) => main({ ...o, crumb: `Reading notes ${ic('i-chev-r'
 // ---------- settings: the exit is the first row of the column that replaced the library ----------
 const SETBODY = block(MOCK, at(MOCK, '<div class="set-body">'));
 const PAGES = ['General', 'Editor', 'Appearance', 'Delu', 'Vault and files', 'Shortcuts', 'About'];
-const pageList = (act = 'Delu') => `<ul class="sb-list" style="padding:0">${PAGES.map(p => `<li class="sb-item${p === act ? ' is-active' : ''}">${p === 'Delu' ? ic('i-glasses') : ''}<span class="t">${p}</span></li>`).join('')}</ul>`;
+const pageList = (act = 'Delu') => `<ul class="sb-list" style="padding:0">${PAGES.map(p => `<li class="sb-item${p === act ? ' is-active' : ''}">${p === 'Delu' ? ic('i-delu') : ''}<span class="t">${p}</span></li>`).join('')}</ul>`;
 // name: where Back goes. o: { cls: is-hover | is-focus | is-press, tip, key: false on touch with no keyboard }
 const exitRow = (name, o = {}) => `<div class="nv-exit${o.cls ? ' ' + o.cls : ''}${o.tip ? ' has-tip' : ''}" role="button" tabindex="0" data-nav="back" aria-label="Back to ${name}">${ic('i-chev-l')}<span class="t">${name}</span>${o.key === false ? '' : kbd('esc')}${o.tip ? `<span class="nv-tip" role="tooltip"><span class="tx">Back to <b>${name}</b></span>${kbd('esc')}</span>` : ''}</div>`;
 const setNav = (name, o = {}) => `<nav class="sb set-nav" aria-label="Settings sections"><div class="sb-top" style="padding-left:8px"><span class="wc"><i></i><i></i><i></i></span></div>${exitRow(name, o)}<div class="sb-label nv-lab">Settings</div>${pageList()}</nav>`;
@@ -309,8 +309,8 @@ const tabletP = (id, theme, inner) => retag(reapp(lift(MOBILE, 'tablet-portrait-
 const phone = (id, theme, inner) => retag(reapp(lift(MOBILE, 'phone-settings'), inner), id, theme);
 // portrait shows the title alone; landscape keeps the folder before it (spec §6.1)
 // portrait also folds the reader's state to its counter, as the phone does, so the title keeps its room beside the pair
-const TP_STATE = '<span class="reader-state"><svg class="i " aria-hidden="true"><use href="#i-glasses"/></svg><span>4 notes · 1 open point</span></span>';
-const tpNote = (id, theme, b, f, o) => retag(swap(swap(withNav(lift(MOBILE, 'tablet-portrait-writing'), b, f, o), '<span class="fold" style="display:contents">', '<span class="fold" style="display:none">'), TP_STATE, `<span class="cnt">${ic('i-glasses')}4</span>`), id, theme);
+const TP_STATE = '<span class="reader-state"><svg class="i " aria-hidden="true"><use href="#i-delu"/></svg><span>4 notes · 1 open point</span></span>';
+const tpNote = (id, theme, b, f, o) => retag(swap(swap(withNav(lift(MOBILE, 'tablet-portrait-writing'), b, f, o), '<span class="fold" style="display:contents">', '<span class="fold" style="display:none">'), TP_STATE, `<span class="cnt">${ic('i-delu')}4</span>`), id, theme);
 const tlNote = (id, theme, b, f, o) => retag(withNav(lift(MOBILE, 'tablet-landscape-writing'), b, f, o), id, theme);
 const tpGraph = (id, theme, b, f) => retag(withNav(lift(IDEAS, 'tablet-portrait-graph'), b, f), id, theme);
 // Settings on a tablet. Portrait: the sidebar button and the pair stay where they are in a note; the button opens the section list as the
@@ -386,7 +386,7 @@ const exitStates = () => B('exit-states', 4, [
   cell('nothing before', col('Notes'), 'A window that opened in Settings. Back goes to the default page.'),
   cell('touch, no keyboard', `<div class="dev" style="width:auto;height:auto;border:0;border-radius:0;background:none;padding:0;box-shadow:none;display:block">${col('Parking reform', { key: false }, 'is-touch')}</div>`, 'A 44 row. The key cap waits for a hardware key.'),
 ]);
-const pbar = (label, end = `<span class="cnt">${ic('i-glasses')}4</span><span class="ib">${ic('i-more')}</span>`) => `<div class="dev nv-pbar">${phBar(label, end)}</div>`;
+const pbar = (label, end = `<span class="cnt">${ic('i-delu')}4</span><span class="ib">${ic('i-more')}</span>`) => `<div class="dev nv-pbar">${phBar(label, end)}</div>`;
 const phoneStates = () => B('phone-back-states', 3, [
   cell('from a folder', pbar('Essays'), 'As today: the folder you opened the note from.'),
   cell('after following a link', pbar('Parking reform'), 'The note you came from.'),
@@ -434,7 +434,7 @@ fig('history', 'The history list', 'Right-click an arrow, or press and hold for 
 fig('widths', 'Other window widths', 'With the sidebar hidden the pair follows the window controls and the sidebar button. From 1000 to 1323 the margin is a gutter and the bar loses nothing. Below 1000 the bar is 56 high, the targets are 44, and the folder leaves the crumb.', [
   D('desktop-sidebar-hidden', essayMain({ back: true, fwd: true, lead: `<span class="wc"><i></i><i></i><i></i></span><span class="nv-tog">${ic('i-sidebar')}</span>` }), { cls: 'nv-nosb' }),
   D('desktop-expanded', sidebar({ active: 'essay' }) + main({ back: true, fwd: true, crumb: ESSAY_CRUMB, right: noteRight('4 notes · 1 open point'), body: TP_DOC, st: statusbar('~/Notes/Essays/stop-making-cities-build-parking.md', NOTE_ST(266)) }), { cls: 'nv-exp', kind: 'wcrop' }),
-  D('desktop-medium', `<header class="tb nv-tb"><span class="wc"><i></i><i></i><i></i></span><span class="nv-tog">${ic('i-sidebar')}</span>${nav(true, false, { cls: 'nv--44' })}<div class="crumb"><b>${NOTE}</b></div><div class="tb-right"><span class="reader-state">${ic('i-glasses')}<span>4 notes</span></span><button class="btn btn--hl">Check me ${kbd('⌘↵')}</button><button class="btn btn--ghost btn--icon" aria-label="More">${ic('i-more')}</button></div></header>${TP_DOC}${statusbar('~/Notes/Essays/stop-making-cities-build-parking.md', '<span class="saved">saved</span><span class="end"><span>266 words</span></span>')}`, { cls: 'nv-med', kind: 'wcrop' }),
+  D('desktop-medium', `<header class="tb nv-tb"><span class="wc"><i></i><i></i><i></i></span><span class="nv-tog">${ic('i-sidebar')}</span>${nav(true, false, { cls: 'nv--44' })}<div class="crumb"><b>${NOTE}</b></div><div class="tb-right"><span class="reader-state">${ic('i-delu')}<span>4 notes</span></span><button class="btn btn--hl">Check me ${kbd('⌘↵')}</button><button class="btn btn--ghost btn--icon" aria-label="More">${ic('i-more')}</button></div></header>${TP_DOC}${statusbar('~/Notes/Essays/stop-making-cities-build-parking.md', '<span class="saved">saved</span><span class="end"><span>266 words</span></span>')}`, { cls: 'nv-med', kind: 'wcrop' }),
 ]);
 fig('settings', 'Leaving Settings', 'The owner’s second request. The exit is the first row of the settings column, where the eye already is, and it says where it goes. “esc back to writing” leaves the top right. Esc still works, and so do the Back arrow and ⌘W: they are all the same step.', [
   F('desktop-settings', 'desktop', setWin('desktop-settings', 'light', NOTE, { back: true })),

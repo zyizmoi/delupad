@@ -10,6 +10,8 @@ use std::borrow::Cow;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 
+#[cfg(feature = "dev-seed")]
+mod motion_dev;
 pub(crate) mod storage;
 
 /// Fonts next to the page, in `fonts/`: what the first screen draws with
@@ -267,6 +269,8 @@ fn run(fonts: Vec<Cow<'static, [u8]>>) {
             log::warn!("fonts: {e}")
         }
         init_app(cx);
+        #[cfg(feature = "dev-seed")]
+        motion_dev::install();
         #[cfg(feature = "hotpatch")]
         crate::hot::connect(|| ARRIVED.store(true, std::sync::atomic::Ordering::Relaxed));
         // delu_mobile: `?demo=mobile` shows the phone and tablet components instead of the app
@@ -290,6 +294,8 @@ fn run(fonts: Vec<Cow<'static, [u8]>>) {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(150))
                     .await;
+                #[cfg(feature = "dev-seed")]
+                cx.update(motion_dev::drain);
                 if ARRIVED.swap(false, std::sync::atomic::Ordering::Relaxed) {
                     cx.update(|cx| cx.refresh_windows())
                 }

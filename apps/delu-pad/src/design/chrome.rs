@@ -7,14 +7,15 @@
 //! `render_sidebar_header`): one padding constant, one title-bar height that the sidebar header and
 //! the page's title bar share, and one value saying whether the traffic lights are at a row's left
 //! ([`WindowControls`]); full screen has none and a row falls back to the page margin. Zed's
-//! numbers are 71/78 pt; ours are the design's 92.
+//! numbers are 71/78 pt; ours are the design's 92. The web build is not a Mac window: the mockups
+//! draw one, but the page draws no dots of its own (the browser tab is the window), so web, Windows,
+//! Linux and Android all take the page margin.
 //!
 //! Every surface that can sit at the window's top-left (a sidebar, a drawer, a library screen, a
 //! header row or top bar with no sidebar beside it) takes its room from here and never hard-codes
 //! 44 or 92: [`top_clear`] / [`titlebar_row`] for a pane that starts at the window's top, and
 //! [`bar_lead`] / [`bar_clear`] for the left end of a row. Native macOS outside full screen
-//! reserves the lights; full screen, Windows, Linux and Android reserve nothing; the web build
-//! keeps the page margin its drawn dots have always had. `design/chrome_tests.rs` walks every
+//! reserves the lights; full screen, the web, Windows, Linux and Android reserve nothing. `design/chrome_tests.rs` walks every
 //! surface in every size class and fails when one lets content under the lights, and fails when a
 //! file outside this one reads the lights' size again.
 
@@ -36,14 +37,12 @@ pub const TRAFFIC_LIGHT_PADDING: f32 = 92.;
 /// The page margin a header keeps at its left when nothing is drawn there.
 pub const MARGIN: f32 = 12.;
 
-/// Which chrome the window has: the three facts the room depends on, explicit so tests can try
+/// Which chrome the window has: the two facts the room depends on, explicit so tests can try
 /// every combination.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Host {
     /// Native macOS (the system draws the lights).
     pub mac: bool,
-    /// The web build (the page draws grey dots where the lights would be).
-    pub web: bool,
     /// The window is full screen (macOS shows the lights only over its own sliding title bar).
     pub fullscreen: bool,
 }
@@ -54,7 +53,6 @@ impl Host {
     pub fn current() -> Self {
         Self {
             mac: cfg!(target_os = "macos"),
-            web: cfg!(target_family = "wasm"),
             fullscreen: crate::theme::fullscreen(),
         }
     }
@@ -76,10 +74,10 @@ impl Host {
     }
 
     /// Left padding for a row that always starts at the window's left edge (the sidebar's header):
-    /// the lights' width on macOS and the web's dots, the page margin elsewhere.
+    /// the lights' width on macOS, the page margin elsewhere (the web draws no dots).
     #[must_use]
     pub fn row_lead(self) -> f32 {
-        if self.mac || self.web {
+        if self.mac {
             TRAFFIC_LIGHT_PADDING
         } else {
             MARGIN
@@ -87,7 +85,7 @@ impl Host {
     }
 
     /// [`Self::row_lead`] for a row that is at the left only when no sidebar is: in full screen
-    /// the lights are gone, so it is the page margin there (the web's dots stay).
+    /// the lights are gone, so it is the page margin there.
     #[must_use]
     pub fn leading_inset(self) -> f32 {
         if self.mac && self.fullscreen {
@@ -157,17 +155,17 @@ impl WindowControls {
 }
 
 /// Where the traffic lights sit: the middle of the header row (`TITLE_BAR_HEIGHT`, the title-bar row of
-/// design/mockup.html's `.sb-top`, which the web build's dots share), `LIGHTS_X` in. AppKit lays
+/// design/mockup.html's `.sb-top`), `LIGHTS_X` in. AppKit lays
 /// the lights out in a bar of height `light + 2 * y`, so this `y` centres them in that row.
 #[must_use]
 pub fn lights_at() -> Point<Pixels> {
     gpui::point(px(LIGHTS_X), px((TITLE_BAR_HEIGHT - LIGHT_D) / 2.))
 }
 
-/// Whether this build's window has lights (or the web's drawn dots) at its top left at all.
+/// Whether this build's window has system lights at its top left at all (macOS only).
 #[must_use]
 pub fn has_lights() -> bool {
-    cfg!(any(target_os = "macos", target_family = "wasm"))
+    cfg!(target_os = "macos")
 }
 
 /// [`Host::top_clear`] for this window.
