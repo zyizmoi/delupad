@@ -245,6 +245,19 @@ pub(crate) fn inflow_after(id: u64) -> f32 {
 }
 
 static LAYOUT: AtomicU8 = AtomicU8::new(3);
+static MARGIN_W_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(340f32.to_bits());
+
+/// Records the width of the margin column the editor laid out this frame (340 when the desktop
+/// anatomy applies, 280 to 340 on Expanded).
+pub(crate) fn set_margin_w(w: f32) {
+    MARGIN_W_BITS.store(w.to_bits(), Ordering::Relaxed);
+}
+
+/// The margin column's width this frame: the margin cards fill exactly this, never more.
+pub(crate) fn margin_w() -> f32 {
+    f32::from_bits(MARGIN_W_BITS.load(Ordering::Relaxed))
+}
+
 static BESIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Records whether a sidebar sits at the window's left edge this frame.

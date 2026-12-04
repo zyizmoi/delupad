@@ -828,6 +828,6 @@ impl Workspace {
                 let _ = w3.update(cx, |w, cx| w.reader_check_me(cx));
             }),
         };
-        phone_bottom_bar(count, &kinds, reading, safe, actions)
+        phone_bottom_bar(count, &kinds, reading, safe, super::env(cx).size.0, actions)
     }
 }

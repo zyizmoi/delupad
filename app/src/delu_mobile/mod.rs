@@ -21,6 +21,8 @@ pub(crate) mod shell;
 pub(crate) mod sheet;
 pub(crate) mod size_class;
 pub(crate) mod swipe;
+#[cfg(test)]
+mod responsive_tests;
 pub(crate) mod toolbar;
 
 use gpui::{App, Global, Window};
@@ -36,6 +38,24 @@ const KEYBOARD_MIN: f32 = 100.;
 pub(crate) const LIGHTS_ROW: f32 = 44.;
 /// Width the macOS traffic lights take at the top left.
 pub(crate) const LIGHTS_W: f32 = 92.;
+
+/// Below this window width a tablet-class settings page stacks into one column, like the phone's.
+pub(crate) const TWO_COLUMN_MIN: f32 = 760.;
+
+/// A top bar in a pane narrower than this drops the reader's status words ("4 notes · 1 open point") so the title keeps room.
+pub(crate) const STATUS_MIN_PANE: f32 = 700.;
+
+/// The width of the page pane: the window minus the sidebar beside it (280 pinned at touch density,
+/// the dragged width on the desktop layout).
+pub(crate) fn pane_width(layout: Layout, window_w: f32, sidebar_open: bool, desktop_sidebar_w: f32) -> f32 {
+    if !sidebar_beside(layout, sidebar_open) {
+        window_w
+    } else if layout == Layout::Wide {
+        window_w - desktop_sidebar_w
+    } else {
+        window_w - 280.
+    }
+}
 
 /// Whether a sidebar occupies the window's left edge at this layout: only the two desktop-sized
 /// layouts have one beside the page; on Compact and Medium the library is a screen or a drawer.

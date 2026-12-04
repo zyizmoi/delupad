@@ -11,7 +11,12 @@ use gpui::*;
 use super::bridge::Action;
 use super::kinds;
 use super::layout::{Want, stack};
-use super::state::{COLUMN_GAP, Card, MARGIN_W, ago};
+use super::state::{COLUMN_GAP, Card, ago};
+
+/// The margin column's width this frame (340 on the desktop, 280 to 340 when the window is narrower).
+fn margin_w() -> f32 {
+    crate::delu_mobile::metrics::margin_w()
+}
 use crate::app::Workspace;
 use crate::delu_theme::{self as delu, Token};
 use crate::design::{Button, ButtonSize, color, icon};
@@ -155,7 +160,7 @@ impl Render for MarginView {
                 return div().absolute().top(px(top)).left(px(base)).child(glyph(c)).into_any_element();
             }
             let body = if c.is_own() { own_card(c, open, editing.as_deref() == Some(c.id.as_str()), hls.iter().any(|h| h.quote == c.quote), note_field.clone(), now, cx).into_any_element() } else if dismissed { dismissed_strip(c, cx).into_any_element() } else { card(c, open, lit, replying.as_deref() == Some(c.id.as_str()), field.clone(), (seen_live, n_live), now, cx).into_any_element() };
-            div().absolute().top(px(top)).left(px(if open && !c.is_own() { base - OVER_L } else { base })).w(px(MARGIN_W + if open { OVER_L + OVER_R } else { 0. })).child(
+            div().absolute().top(px(top)).left(px(if open && !c.is_own() { base - OVER_L } else { base })).w(px(margin_w() + if open { OVER_L + OVER_R } else { 0. })).child(
                 div().relative().child(body).child(measure)
                     .when(open && !dismissed && composed, |d| d.child(leader(c, lh_mid())))
             ).into_any_element()
@@ -309,7 +314,7 @@ fn card(c: &Card, open: bool, lit: bool, replying: bool, field: Entity<crate::in
         for (i, src) in c.sources.iter().enumerate() { col = col.child(source_block(c, i, src, true, cx)); }
         let shown = if c.body.is_empty() { c.question.clone().unwrap_or_default() } else { c.body.clone() };
         if !shown.is_empty() { col = col.child(div().pl(px(28.)).child(text(shown, Token::Ink2))); }
-        return base.ml(px(INSET)).w(px(MARGIN_W - 2. * INSET)).py(px(2.)).opacity(if lit { 1. } else { 0.9 }).child(col);
+        return base.ml(px(INSET)).w(px(margin_w() - 2. * INSET)).py(px(2.)).opacity(if lit { 1. } else { 0.9 }).child(col);
     }
     let mut col = div().pl(px(28.)).flex().flex_col().gap(px(6.));
     // a contradiction reads: the earlier claim in its block, then the question (the label is its title)
@@ -333,7 +338,7 @@ fn card(c: &Card, open: bool, lit: bool, replying: bool, field: Entity<crate::in
     let (a, d, p, rpl) = (c.id.clone(), c.id.clone(), c.id.clone(), c.id.clone());
     let act = |action: Action, id: String| cx.listener(move |this, _, _, cx| { let id = id.clone(); let _ = this.ws.update(cx, |w, cx| w.reader_act(&id, action, cx)); });
     let pinned = c.state == State::Pinned;
-    col = col.child(div().flex().flex_wrap().items_center().gap(px(6.)).pt(px(6.)).ml(px(-28.)).pl(px(28.)).w(px(MARGIN_W + OVER_R - 14.))
+    col = col.child(div().flex().flex_wrap().items_center().gap(px(6.)).pt(px(6.)).ml(px(-28.)).pl(px(28.)).w(px(margin_w() + OVER_R - 14.))
         .child(Button::primary("note-accept").sized(ButtonSize::Xs).h(px(26.)).label("Fair point").kbd("A").on_click(act(Action::Accept, a)))
         .child(Button::outline("note-dismiss").sized(ButtonSize::Xs).h(px(26.)).label("Dismiss").kbd("D").on_click(act(Action::Dismiss, d)))
         .child(Button::outline("note-argue").sized(ButtonSize::Xs).h(px(26.)).label("Argue back").kbd("R").on_click(cx.listener(move |this, _, window, cx| {
@@ -341,7 +346,7 @@ fn card(c: &Card, open: bool, lit: bool, replying: bool, field: Entity<crate::in
             let _ = this.ws.update(cx, |w, cx| w.reader_begin_reply(&id, window, cx));
         })))
         .child(Button::outline("note-pin").sized(ButtonSize::Xs).h(px(26.)).icon("pin-tack").selected(pinned).on_click(act(Action::Pin, p))));
-    base.py(px(12.)).pl(px(12.)).pr(px(14.)).w(px(MARGIN_W + OVER_L + OVER_R)).rounded(px(10.)).bg(ink(Token::Raised)).border_1().border_color(ink(Token::Rule2))
+    base.py(px(12.)).pl(px(12.)).pr(px(14.)).w(px(margin_w() + OVER_L + OVER_R)).rounded(px(10.)).bg(ink(Token::Raised)).border_1().border_color(ink(Token::Rule2))
         .shadow(crate::design::shadow::note()).child(col)
 }
 
@@ -383,10 +388,10 @@ fn own_card(c: &Card, open: bool, editing: bool, on_highlight: bool, field: Enti
             });
         }));
     if open {
-        base.py(px(12.)).pl(px(14.)).pr(px(10.)).w(px(MARGIN_W)).rounded(px(10.)).bg(ink(Token::Raised)).border_1().border_color(ink(Token::Rule2))
+        base.py(px(12.)).pl(px(14.)).pr(px(10.)).w(px(margin_w())).rounded(px(10.)).bg(ink(Token::Raised)).border_1().border_color(ink(Token::Rule2))
             .shadow(crate::design::shadow::note()).child(col)
     } else {
-        base.w(px(MARGIN_W)).child(col)
+        base.w(px(margin_w())).child(col)
     }
 }
 
@@ -397,7 +402,7 @@ fn detached_section(items: &[super::state::Detached], open: bool, base: f32, cx:
         .on_click(cx.listener(|this, _, _, cx| { let _ = this.ws.update(cx, |w, cx| w.reader_toggle_detached(cx)); }))
         .child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., ink(Token::Ink3)))
         .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(ink(Token::Ink2)).child(format!("Detached ({})", items.len())));
-    let mut sec = div().id("detached").absolute().bottom(px(14.)).left(px(base)).w(px(MARGIN_W)).p(px(10.)).rounded(px(10.))
+    let mut sec = div().id("detached").absolute().bottom(px(14.)).left(px(base)).w(px(margin_w())).p(px(10.)).rounded(px(10.))
         .bg(ink(Token::Well)).flex().flex_col().gap(px(6.)).child(head)
         // a press here must not reach the editor underneath: it would move the caret and lose the selection to re-attach to
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
@@ -434,7 +439,7 @@ fn source_block(c: &Card, i: usize, src: &super::state::Source, inset: bool, cx:
 
 fn dismissed_strip(c: &Card, cx: &mut Context<MarginView>) -> impl IntoElement {
     let id = c.id.clone();
-    div().ml(px(INSET)).w(px(MARGIN_W - 2. * INSET)).opacity(0.55).flex().items_center().gap(px(8.)).py(px(4.))
+    div().ml(px(INSET)).w(px(margin_w() - 2. * INSET)).opacity(0.55).flex().items_center().gap(px(8.)).py(px(4.))
         .child(div().text_size(px(13.)).text_color(ink(Token::Ink3)).child("Dismissed"))
         .child(Button::link("note-undo").sized(ButtonSize::Xs).label("Undo").on_click(cx.listener(move |this, _, _, cx| {
             let id = id.clone();
@@ -444,7 +449,7 @@ fn dismissed_strip(c: &Card, cx: &mut Context<MarginView>) -> impl IntoElement {
 
 fn fewer_prompt(kind: delu_annot::Kind, base: f32, cx: &mut Context<MarginView>) -> impl IntoElement {
     let label = kinds::style(kind).label;
-    div().absolute().top(px(0.)).left(px(base + INSET)).w(px(MARGIN_W - 2. * INSET)).p(px(10.)).rounded(px(10.)).bg(ink(Token::Well)).flex().flex_col().gap(px(6.))
+    div().absolute().top(px(0.)).left(px(base + INSET)).w(px(margin_w() - 2. * INSET)).p(px(10.)).rounded(px(10.)).bg(ink(Token::Well)).flex().flex_col().gap(px(6.))
         .child(div().text_size(px(13.)).line_height(px(18.)).text_color(ink(Token::Ink2)).child(format!("You dismissed two {} notes. Fewer like this?", label.to_lowercase())))
         .child(div().flex().gap(px(6.))
             .child(Button::outline("fewer-yes").sized(ButtonSize::Sm).label("Fewer").on_click(cx.listener(|this, _, _, cx| { let _ = this.ws.update(cx, |w, cx| w.reader_fewer(true, cx)); })))

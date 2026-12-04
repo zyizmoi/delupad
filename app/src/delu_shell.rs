@@ -378,7 +378,7 @@ impl Workspace {
     }
 
     /// The top bar of the mockup: crumb on the left; the reader's state, cadence, Check me and "more" on the right.
-    pub(crate) fn delu_top_bar(&self, _pane_w: f32, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn delu_top_bar(&self, pane_w: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let title = self.editor.as_ref().map(|e| crate::settings::display_title(&e.read(cx).core.doc.title.text)).unwrap_or_default();
         let folder = self.current.as_deref().and_then(|id| self.ancestors(id).into_iter().find(|e| crate::shared_store::top_of_row(&e.id).is_none()).map(|e| crate::settings::display_title(&e.title)))
             .or_else(|| self.store.shown_tops().first().map(|t| t.1.clone())).unwrap_or_default();
@@ -392,6 +392,8 @@ impl Workspace {
         let wide = crate::delu_mobile::metrics::margin_shape(env.layout, self.sidebar_open) == crate::delu_mobile::metrics::MarginShape::Column;
         let bh = if touch { 44. } else { 28. };
         let long_status = !touch || (!medium && !self.sidebar_open);
+        // a pane too narrow for the title, the status and the cadence: the status words go, the glyph stays
+        let show_status = pane_w >= crate::delu_mobile::STATUS_MIN_PANE;
         let reading = self.reader.status == crate::delu_reader::state::Status::Reading;
         let status = self.reader.status_text();
         let status = if touch && !long_status { status.split_once(" \u{b7} ").filter(|(a, _)| a.starts_with("read to")).map_or(status.clone(), |(_, b)| b.to_string()) } else { status };
@@ -417,7 +419,7 @@ impl Workspace {
                     .child(glyph("glasses", ink2))
                     .child(div().flex().gap(px(4.))
                         .children(long_status.then(|| div().font_weight(FontWeight(600.)).text_color(ink2).child("Delu")))
-                        .child(div().child(if long_status { format!("\u{b7} {status}") } else { status.clone() })))
+                        .children(show_status.then(|| div().child(if long_status { format!("\u{b7} {status}") } else { status.clone() }))))
                     .when(!wide, |d| d.cursor_pointer().on_click(cx.listener(|w, _, _, cx| w.reader_toggle_margin(cx)))))
                 .child(ghost("reader-mode").no_drag().relative().child(mode).child(glyph("dl-chev-d", ink3))
                     .child(canvas(move |b, _, _| record_mode.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
