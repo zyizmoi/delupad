@@ -475,8 +475,6 @@ enum Test {
     Mock,
     /// There is no key to test.
     NoKey,
-    /// The mock sign-in succeeded.
-    SignedIn,
     /// The mock found the local server.
     Found,
     /// The mock found no local server.
@@ -491,8 +489,12 @@ pub(crate) struct ReaderUi {
     test: Option<Test>,
     /// Providers whose mock check passed this session (shown "Connected").
     tested: Vec<Provider>,
-    /// The mock ChatGPT sign-in was done this session.
-    signed_in: bool,
+    /// The signed-in ChatGPT account (desktop), read from the secret store.
+    account: Option<String>,
+    /// A sign-in is waiting for the browser.
+    waiting: bool,
+    /// Why the last sign-in failed.
+    signin_error: Option<String>,
     model_open: bool,
     _sub: Subscription,
 }
@@ -533,6 +535,7 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         return;
     }
     let secrets = self::secrets(cx);
+    let account = signin_account(&secrets);
     let field = cx.new(|cx| {
         let mut f = TextField::new("Paste your key", cx);
         f.mono = true;
@@ -568,10 +571,79 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         editing: false,
         test: None,
         tested: vec![],
-        signed_in: false,
+        account,
+        waiting: false,
+        signin_error: None,
         model_open: false,
         _sub: sub,
     });
+}
+
+/// The signed-in ChatGPT account kept in `secrets` (desktop only).
+fn signin_account(secrets: &Secrets) -> Option<String> {
+    #[cfg(not(target_family = "wasm"))]
+    return crate::delu_reader::chatgpt::account(secrets);
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = secrets;
+        None
+    }
+}
+
+impl Workspace {
+    /// Starts the ChatGPT sign-in: opens the system browser and waits for the redirect off the UI thread.
+    #[cfg(not(target_family = "wasm"))]
+    fn chatgpt_sign_in(&mut self, cx: &mut Context<Self>) {
+        use crate::delu_reader::chatgpt;
+        let started = match chatgpt::start(delu_native::chatgpt_auth::DEFAULT_PORT) {
+            Ok(s) => s,
+            Err(e) => {
+                cx.global_mut::<ReaderUi>().signin_error = Some(e);
+                cx.notify();
+                return;
+            }
+        };
+        {
+            let ui = cx.global_mut::<ReaderUi>();
+            ui.waiting = true;
+            ui.signin_error = None;
+        }
+        cx.open_url(&started.pending.authorize_url);
+        let store = secrets(cx);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { chatgpt::sign_in_blocking(&started, &store, delu_native::chatgpt_auth::TOKEN_URL) })
+                .await;
+            let _ = this.update(cx, |w, cx| {
+                let ui = cx.global_mut::<ReaderUi>();
+                ui.waiting = false;
+                match result {
+                    Ok(who) => ui.account = Some(who),
+                    Err(e) => ui.signin_error = Some(format!("Sign-in did not finish: {e}")),
+                }
+                w.reader_apply_prefs(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The web build cannot sign in.
+    #[cfg(target_family = "wasm")]
+    fn chatgpt_sign_in(&mut self, _cx: &mut Context<Self>) {}
+
+    /// Forgets the ChatGPT tokens.
+    fn chatgpt_sign_out(&mut self, cx: &mut Context<Self>) {
+        #[cfg(not(target_family = "wasm"))]
+        crate::delu_reader::chatgpt::sign_out(&secrets(cx));
+        let ui = cx.global_mut::<ReaderUi>();
+        ui.account = None;
+        ui.signin_error = None;
+        self.reader_apply_prefs(cx);
+        cx.notify();
+    }
 }
 
 // ---- small parts
@@ -802,7 +874,7 @@ impl Workspace {
                 ui.model_open,
                 ui.field.clone(),
                 ui.tested.clone(),
-                ui.signed_in,
+                ui.account.is_some(),
             )
         };
         let p = prefs.provider;
@@ -847,7 +919,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap(px(22.))
-            .child(self.key_field(p, &prefs, &secrets, editing, test, signed_in, &field, cx))
+            .child(self.key_field(p, &prefs, &secrets, editing, test, &field, cx))
             .child(self.model_field(&prefs, model_open, cx))
             .child(self.when_it_reads(&prefs, cx))
             .child(self.what_it_looks_for(&prefs, cx));
@@ -1023,7 +1095,6 @@ impl Workspace {
         secrets: &Secrets,
         editing: bool,
         test: Option<Test>,
-        signed_in: bool,
         field: &Entity<TextField>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1050,10 +1121,6 @@ impl Workspace {
             Some(Test::Down) => (
                 Some("Not running (mock check: no network call was made)."),
                 false,
-            ),
-            Some(Test::SignedIn) => (
-                Some("Signed in (mock: no browser opened, nothing stored)."),
-                true,
             ),
             None => (None, false),
         };
@@ -1100,31 +1167,54 @@ impl Workspace {
                 .into_any_element();
         }
         if caps.auth == Auth::SignIn {
-            let label_text = if signed_in {
-                "Sign out"
-            } else {
-                "Sign in with ChatGPT"
+            let (account, waiting, failed) = {
+                let ui = cx.global::<ReaderUi>();
+                (ui.account.clone(), ui.waiting, ui.signin_error.clone())
             };
+            let desktop = cfg!(not(target_family = "wasm"));
+            let text: &'static str = match (&account, waiting) {
+                (Some(_), _) => "Sign out",
+                (None, true) => "Waiting for the browser\u{2026}",
+                (None, false) => "Sign in with ChatGPT",
+            };
+            let mut action = button("reader-signin", text, 34.);
+            if desktop && !waiting {
+                let out = account.is_some();
+                action = action.on_click(cx.listener(move |w, _, _, cx| {
+                    if out { w.chatgpt_sign_out(cx) } else { w.chatgpt_sign_in(cx) }
+                }));
+            }
             return div()
                 .flex()
                 .flex_col()
                 .gap(px(8.))
                 .child(label(title))
-                .child(div().flex().items_center().gap(px(8.)).child(button("reader-signin", label_text, 34.).on_click(cx.listener(move |_, _, _, cx| {
-                    let ui = cx.global_mut::<ReaderUi>();
-                    ui.signed_in = !ui.signed_in;
-                    ui.test = ui.signed_in.then_some(Test::SignedIn);
-                    cx.notify();
-                }))))
-                .children(status(line))
-                .child(div().text_size(px(12.5)).text_color(ink(Token::Ink3)).child("Uses your ChatGPT plan, not an API key. Desktop and Android only; the web build cannot sign in."))
+                .when_some(account.clone(), |d, who| {
+                    d.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .text_size(px(13.5))
+                            .text_color(steel.ink)
+                            .child(glyph("check", 14., steel.ink))
+                            .child(format!("Signed in as {who}")),
+                    )
+                })
+                .child(div().flex().items_center().gap(px(8.)).child(action))
+                .when_some(failed, |d, e| d.child(div().text_size(px(12.5)).text_color(ink(Token::Ink3)).child(e)))
+                .child(div().text_size(px(12.5)).text_color(ink(Token::Ink3)).child(if desktop {
+                    "Uses your ChatGPT plan, not an API key. Your browser opens to sign in; the tokens stay in this device's keychain."
+                } else {
+                    "Uses your ChatGPT plan, not an API key. Desktop and Android only; the web build cannot sign in."
+                }))
                 .into_any_element();
         }
         if caps.auth == Auth::None {
             let note = if p == Provider::Mock {
                 "The mock reads with canned rules and makes no network call. Pick a provider and add its key to use a real model."
             } else {
-                "Development only. Run scripts/fake-llm-server.py (port 8819); requests go through the real AI SDK bundle to it. The model picks the dialect: Anthropic or OpenAI-compatible."
+                "Development only. Run scripts/fake-llm-server.py (port 8819); requests go through the real provider client to it. The model picks the dialect: Anthropic or OpenAI-compatible."
             };
             return div().flex().flex_col().gap(px(8.)).child(label(title)).child(div().text_size(px(12.5)).line_height(px(18.)).text_color(ink(Token::Ink3)).child(note)).into_any_element();
         }

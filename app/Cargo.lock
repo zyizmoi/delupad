@@ -5248,6 +5248,7 @@ dependencies = [
  "sha2 0.10.9",
  "starship-battery",
  "sys-locale",
+ "tokio",
  "ttf-parser",
  "unicode-segmentation",
  "uuid",

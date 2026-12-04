@@ -12,8 +12,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use delu_ai::{
-    CompletionRequest, CompletionResponse, HarnessAuth, LlmClient, LlmError, LlmFuture, MockLlm, ModelRef,
-    ProviderKind,
+    CompletionRequest, CompletionResponse, HarnessAuth, LlmClient, LlmError, LlmFuture, MockLlm,
+    ModelRef, ProviderKind,
 };
 
 use crate::delu_settings::Provider;
@@ -36,7 +36,10 @@ pub(crate) type Shared = Arc<dyn LlmClient>;
 pub(crate) struct Llm(pub(crate) Shared);
 
 impl LlmClient for Llm {
-    fn complete(&self, req: CompletionRequest) -> LlmFuture<'_, Result<CompletionResponse, LlmError>> {
+    fn complete(
+        &self,
+        req: CompletionRequest,
+    ) -> LlmFuture<'_, Result<CompletionResponse, LlmError>> {
         self.0.complete(req)
     }
 }
@@ -52,7 +55,11 @@ pub(crate) struct Choice {
 
 impl fmt::Debug for Choice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Choice").field("provider", &self.provider).field("model", &self.model).field("key", &self.key.as_ref().map(|_| "<set>")).finish()
+        f.debug_struct("Choice")
+            .field("provider", &self.provider)
+            .field("model", &self.model)
+            .field("key", &self.key.as_ref().map(|_| "<set>"))
+            .finish()
     }
 }
 
@@ -81,14 +88,24 @@ pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
             return Ok(Some(if c.model.contains("openai") {
                 let mut auth = HarnessAuth::api_key(FAKE_KEY);
                 auth.base_url = Some(format!("{FAKE_ORIGIN}/v1"));
-                Target { kind: ProviderKind::OpenAiCompatible { base_url: format!("{FAKE_ORIGIN}/v1") }, auth }
+                Target {
+                    kind: ProviderKind::OpenAiCompatible {
+                        base_url: format!("{FAKE_ORIGIN}/v1"),
+                    },
+                    auth,
+                }
             } else {
                 let mut auth = HarnessAuth::api_key(FAKE_KEY);
                 auth.base_url = Some(format!("{FAKE_ORIGIN}/anthropic/v1"));
-                Target { kind: ProviderKind::Anthropic, auth }
+                Target {
+                    kind: ProviderKind::Anthropic,
+                    auth,
+                }
             }));
         }
-        p => p.kind().ok_or_else(|| "this provider is not available".to_owned())?,
+        p => p
+            .kind()
+            .ok_or_else(|| "this provider is not available".to_owned())?,
     };
     let caps = kind.capabilities();
     if cfg!(target_family = "wasm") && !kind.available_on_web() {
@@ -97,9 +114,14 @@ pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
     let auth = match (caps.auth, c.key.as_deref().filter(|k| !k.is_empty())) {
         (delu_ai::AuthMethod::ApiKey, Some(k)) => HarnessAuth::api_key(k),
         (delu_ai::AuthMethod::ApiKey, None) => {
-            return Err(format!("Add your {} key in Settings, or pick Mock", c.provider.name()));
+            return Err(format!(
+                "Add your {} key in Settings, or pick Mock",
+                c.provider.name()
+            ));
         }
-        (delu_ai::AuthMethod::ChatGptOAuth, _) => return Err("Sign in with ChatGPT is not built yet".to_owned()),
+        (delu_ai::AuthMethod::ChatGptOAuth, _) => {
+            return Err("Sign in with ChatGPT is not built yet".to_owned());
+        }
         _ => HarnessAuth::default(),
     };
     Ok(Some(Target { kind, auth }))
@@ -107,16 +129,39 @@ pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
 
 /// Builds the client for `c`.
 pub(crate) fn build(c: &Choice) -> Built {
-    let mock_model = ModelRef { provider: ProviderKind::Ollama, model: "mock".into() };
-    let mock = |refusal: Option<String>| Built { client: Arc::new(Llm(Arc::new(MockLlm::new()))), model: mock_model.clone(), mock: true, refusal };
+    let mock_model = ModelRef {
+        provider: ProviderKind::Ollama,
+        model: "mock".into(),
+    };
+    let mock = |refusal: Option<String>| Built {
+        client: Arc::new(Llm(Arc::new(MockLlm::new()))),
+        model: mock_model.clone(),
+        mock: true,
+        refusal,
+    };
     match target(c) {
         Ok(None) => mock(None),
         Err(e) => mock(Some(e)),
         Ok(Some(t)) => {
-            let model = ModelRef { provider: t.kind.clone(), model: if c.provider == Provider::LocalFake { "claude-haiku-5-5".into() } else { c.model.clone() } };
+            let model = ModelRef {
+                provider: t.kind.clone(),
+                model: if c.provider == Provider::LocalFake {
+                    "claude-haiku-5-5".into()
+                } else {
+                    c.model.clone()
+                },
+            };
             match new_client(&t) {
-                Ok(client) => Built { client: Arc::new(Llm(client)), model, mock: false, refusal: None },
-                Err(e) => Built { refusal: Some(e), ..mock(None) },
+                Ok(client) => Built {
+                    client: Arc::new(Llm(client)),
+                    model,
+                    mock: false,
+                    refusal: None,
+                },
+                Err(e) => Built {
+                    refusal: Some(e),
+                    ..mock(None)
+                },
             }
         }
     }
@@ -128,7 +173,10 @@ pub(crate) fn build(c: &Choice) -> Built {
 /// call, `delu_llm::client(&t.kind, &t.auth)`; nothing else in the app changes.
 #[cfg(target_family = "wasm")]
 fn new_client(t: &Target) -> Result<Shared, String> {
-    Ok(Arc::new(delu_ai::HarnessClient::new(super::web_harness::WebHarness, t.auth.clone())))
+    Ok(Arc::new(delu_ai::HarnessClient::new(
+        super::web_harness::WebHarness,
+        t.auth.clone(),
+    )))
 }
 
 /// See the web version.
@@ -148,7 +196,9 @@ const HARNESS_JS: &str = include_str!(concat!(env!("OUT_DIR"), "/ai-harness.js")
 mod native {
     use std::sync::{Arc, Mutex, PoisonError};
 
-    use delu_ai::{CompletionRequest, CompletionResponse, HarnessAuth, LlmClient, LlmError, LlmFuture};
+    use delu_ai::{
+        CompletionRequest, CompletionResponse, HarnessAuth, LlmClient, LlmError, LlmFuture,
+    };
     use delu_js_host::{HostConfig, JsHost, JsLlmClient, ReqwestClient};
 
     /// A harness client that starts its QuickJS thread on the first request, not at start-up.
@@ -159,7 +209,10 @@ mod native {
 
     impl LazyJs {
         pub(super) fn new(auth: HarnessAuth) -> Self {
-            Self { auth, client: Mutex::new(None) }
+            Self {
+                auth,
+                client: Mutex::new(None),
+            }
         }
 
         fn get(&self) -> Result<Arc<JsLlmClient>, LlmError> {
@@ -167,8 +220,11 @@ mod native {
             if let Some(c) = slot.as_ref() {
                 return Ok(Arc::clone(c));
             }
-            let host = JsHost::start(HostConfig::new(super::HARNESS_JS, Arc::new(ReqwestClient::new())))
-                .map_err(|e| LlmError::Network(e.to_string()))?;
+            let host = JsHost::start(HostConfig::new(
+                super::HARNESS_JS,
+                Arc::new(ReqwestClient::new()),
+            ))
+            .map_err(|e| LlmError::Network(e.to_string()))?;
             let c = Arc::new(JsLlmClient::new(host, self.auth.clone()));
             *slot = Some(Arc::clone(&c));
             Ok(c)
@@ -176,7 +232,10 @@ mod native {
     }
 
     impl LlmClient for LazyJs {
-        fn complete(&self, req: CompletionRequest) -> LlmFuture<'_, Result<CompletionResponse, LlmError>> {
+        fn complete(
+            &self,
+            req: CompletionRequest,
+        ) -> LlmFuture<'_, Result<CompletionResponse, LlmError>> {
             Box::pin(async move {
                 let c = self.get()?;
                 c.complete(req).await
@@ -190,7 +249,11 @@ mod tests {
     use super::*;
 
     fn choice(provider: Provider, key: Option<&str>) -> Choice {
-        Choice { provider, model: provider.models().first().copied().unwrap_or("").to_owned(), key: key.map(str::to_owned) }
+        Choice {
+            provider,
+            model: provider.models().first().copied().unwrap_or("").to_owned(),
+            key: key.map(str::to_owned),
+        }
     }
 
     #[test]
@@ -204,24 +267,48 @@ mod tests {
     #[test]
     fn a_real_provider_without_a_key_is_refused_and_says_what_to_do() {
         let b = build(&choice(Provider::Anthropic, None));
-        assert!(b.refusal.as_deref().is_some_and(|m| m.contains("Anthropic key")));
+        assert!(
+            b.refusal
+                .as_deref()
+                .is_some_and(|m| m.contains("Anthropic key"))
+        );
         assert!(b.mock, "nothing real is ever called without a key");
     }
 
     #[test]
     fn a_key_picks_the_provider_kind_and_goes_into_the_credential_only() {
-        let t = target(&choice(Provider::OpenAi, Some("sk-test"))).unwrap().unwrap();
+        let t = target(&choice(Provider::OpenAi, Some("sk-test")))
+            .unwrap()
+            .unwrap();
         assert_eq!(t.kind, ProviderKind::OpenAi);
-        assert!(!format!("{:?}", choice(Provider::OpenAi, Some("sk-test"))).contains("sk-test"), "Debug hides the key");
+        assert!(
+            !format!("{:?}", choice(Provider::OpenAi, Some("sk-test"))).contains("sk-test"),
+            "Debug hides the key"
+        );
         assert!(!format!("{:?}", t.auth).contains("sk-test"));
     }
 
     #[test]
     fn the_fake_server_speaks_both_dialects_on_loopback() {
-        let a = target(&Choice { provider: Provider::LocalFake, model: "fake-anthropic".into(), key: None }).unwrap().unwrap();
+        let a = target(&Choice {
+            provider: Provider::LocalFake,
+            model: "fake-anthropic".into(),
+            key: None,
+        })
+        .unwrap()
+        .unwrap();
         assert_eq!(a.kind, ProviderKind::Anthropic);
-        assert_eq!(a.auth.base_url.as_deref(), Some("http://127.0.0.1:8819/anthropic/v1"));
-        let o = target(&Choice { provider: Provider::LocalFake, model: "fake-openai-compatible".into(), key: None }).unwrap().unwrap();
+        assert_eq!(
+            a.auth.base_url.as_deref(),
+            Some("http://127.0.0.1:8819/anthropic/v1")
+        );
+        let o = target(&Choice {
+            provider: Provider::LocalFake,
+            model: "fake-openai-compatible".into(),
+            key: None,
+        })
+        .unwrap()
+        .unwrap();
         assert!(matches!(o.kind, ProviderKind::OpenAiCompatible { .. }));
         assert_eq!(o.auth.base_url.as_deref(), Some("http://127.0.0.1:8819/v1"));
     }
