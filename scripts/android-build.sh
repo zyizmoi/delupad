@@ -23,7 +23,15 @@ python3 web/bundle.py web/delu-library "$host/assets/delu.qmdb"
 
 cd android
 [ -x ./gradlew ] || { echo "app/android/gradlew is missing (gradle wrapper --gradle-version 8.11.1)" >&2; exit 1; }
-./gradlew --no-daemon :app:assembleDebug
+# The version comes from scripts/version.sh. A nightly build (DELU_PRERELEASE=nightly.YYYYMMDD, set by
+# scripts/version.sh nightly-env) is the separate app app.delu.pad.nightly with its own code space.
+if [ -n "${DELU_PRERELEASE:-}" ]; then
+  : "${DELU_ANDROID_CODE:?DELU_ANDROID_CODE is missing (eval scripts/version.sh nightly-env)}"
+  version_args=(-PdeluVersionName="$("$root/scripts/version.sh" core)-$DELU_PRERELEASE+${DELU_BUILD_ID:-dev}" -PdeluVersionCode="$DELU_ANDROID_CODE" -PdeluNightly=1)
+else
+  version_args=($("$root/scripts/version.sh" gradle-args))
+fi
+./gradlew --no-daemon "${version_args[@]}" :app:assembleDebug
 mkdir -p "$app/target/android"
 cp app/build/outputs/apk/debug/app-debug.apk "$app/target/android/delu-pad-debug.apk"
 ls -la "$app/target/android/delu-pad-debug.apk"

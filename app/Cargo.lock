@@ -2034,7 +2034,7 @@ dependencies = [
 
 [[package]]
 name = "fdl_core"
-version = "0.2.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5479,7 +5479,7 @@ dependencies = [
 
 [[package]]
 name = "quiet_cli"
-version = "0.2.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "fdl_core",
@@ -5491,7 +5491,7 @@ dependencies = [
 
 [[package]]
 name = "quiet_md"
-version = "0.2.1"
+version = "0.1.0"
 dependencies = [
  "android_logger",
  "anyhow",

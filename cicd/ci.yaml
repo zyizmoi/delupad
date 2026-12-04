@@ -17,6 +17,10 @@ steps:
     description: root workspace, cargo fmt --check
     run: 'PATH=$HOME/.cargo/bin:$PATH cargo fmt --all -- --check'
 
+  - name: version-drift
+    description: every copy of the version equals the root Cargo.toml (scripts/version.sh check)
+    run: 'scripts/version.sh check'
+
   - name: dev-feature-guard
     description: dev-only hot patching is not in CI, release scripts or the default dependency graph
     run: 'scripts/check-no-hotpatch.sh'

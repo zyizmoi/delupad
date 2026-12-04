@@ -12,8 +12,21 @@ out=$app/target/delu-mac
 bundle=$out/"Delu Pad.app"
 contents=$bundle/Contents
 exe=$contents/MacOS/quiet_md
-version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$app/Cargo.toml" | head -1)
-[ -n "$version" ] || { echo "no version in $app/Cargo.toml" >&2; exit 1; }
+# The version comes from scripts/version.sh (root Cargo.toml is the source). Apple wants up to three
+# integers in CFBundleShortVersionString, so a pre-release suffix lives only in DeluVersion.
+# A nightly (DELU_PRERELEASE=nightly.YYYYMMDD, DELU_BUILD_ID=sha; see scripts/version.sh nightly-env)
+# is its own app: another bundle id and name, so it installs and keeps its data beside stable.
+core=$("$root/scripts/version.sh" core)
+version=$("$root/scripts/version.sh" print)
+build=$("$root/scripts/version.sh" android-code)
+bundle_id=app.delu.pad
+display="Delu Pad"
+if [ -n "${DELU_PRERELEASE:-}" ]; then
+  version="$core-$DELU_PRERELEASE+${DELU_BUILD_ID:-dev}"
+  build=${DELU_ANDROID_CODE:?DELU_ANDROID_CODE is missing (eval scripts/version.sh nightly-env)}
+  bundle_id=app.delu.pad.nightly
+  display="Delu Pad Nightly"
+fi
 
 (cd "$app" && cargo build --release --bin quiet_md)
 
@@ -37,14 +50,15 @@ cat > "$contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Delu Pad</string>
-  <key>CFBundleDisplayName</key><string>Delu Pad</string>
-  <key>CFBundleIdentifier</key><string>app.delu.pad</string>
+  <key>CFBundleName</key><string>$display</string>
+  <key>CFBundleDisplayName</key><string>$display</string>
+  <key>CFBundleIdentifier</key><string>$bundle_id</string>
   <key>CFBundleExecutable</key><string>quiet_md</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>$version</string>
-  <key>CFBundleVersion</key><string>$version</string>
+  <key>CFBundleShortVersionString</key><string>$core</string>
+  <key>CFBundleVersion</key><string>$build</string>
+  <key>DeluVersion</key><string>$version</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
