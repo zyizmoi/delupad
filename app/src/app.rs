@@ -655,7 +655,7 @@ impl Workspace {
                 window.focus(&f, cx);
             }),
             // The system switched between light and dark (or the app's own look changed).
-            cx.observe_window_appearance(window, |this, _, cx| if crate::settings::sync_dark(cx) { crate::settings::refresh_all(this, cx); }),
+            cx.observe_window_appearance(window, |this, _, cx| if crate::settings::sync_dark(cx) { crate::delu_face::play(crate::delu_face::Moment::Blink, cx); crate::settings::refresh_all(this, cx); }),
             cx.observe_window_activation(window, |this, window, cx| {
                 let _s = crate::devtools::span("activate");
                 if window.is_window_active() {
@@ -2450,7 +2450,7 @@ impl Workspace {
                 .h_full()
                 .flex()
                 .flex_col()
-                .child(if self.focus_mode.on() { self.focus_bar(cx) } else if compact { self.phone_top_bar(cx).into_any_element() } else { crate::regions::part(div().flex_none(), &self.parts.header, &self.focus).child(self.delu_top_bar(f32::from(window.viewport_size().width) - if self.sidebar_open { self.sidebar_w(window) } else { 0. }, cx)).into_any_element() })
+                .child(if self.focus_mode.on() { self.focus_bar(cx) } else if compact { self.phone_top_bar(cx).into_any_element() } else { crate::regions::part(div().flex_none(), &self.parts.header, &self.focus).child(self.delu_top_bar(self.shell.check_hop(window), cx)).into_any_element() })
                 .children(self.render_history_banner(cx))
                 .children(self.sync_banner(cx))
                 .child(
@@ -2731,6 +2731,8 @@ impl Workspace {
             .children(crumb_menu)
             .children(mobile_layer)
             .children(toast)
+            // the theme blink (design/motion.md): a flat veil for 240 ms after a theme change, then nothing
+            .children(crate::design::motion::veil(window))
             .children(crate::devtools::frame_probe())
     }
 }
