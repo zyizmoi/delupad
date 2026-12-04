@@ -544,6 +544,12 @@ pub fn vim_ime() -> bool {
     VIM_IME.load(Ordering::Relaxed)
 }
 
+/// Sets the preferences of a test (nothing is read or written on disk).
+#[cfg(test)]
+pub(crate) fn set_prefs_for_test(p: Preferences) {
+    *PREFS.write().unwrap() = Some(p);
+}
+
 pub fn prefs() -> Preferences {
     if PREFS.read().unwrap().is_none() {
         load();
