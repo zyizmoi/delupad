@@ -130,7 +130,9 @@ impl Engine for PetEngine {
     fn top_k_similar(&self, query: &[f32], k: usize) -> Res<Vec<(u32, f32)>> {
         let mut scored: Vec<(u32, f32)> = self
             .emb
-            .chunks_exact(EMBED_DIM)
+            .as_chunks::<EMBED_DIM>()
+            .0
+            .iter()
             .enumerate()
             .map(|(i, v)| (i as u32, v.iter().zip(query).map(|(a, b)| a * b).sum()))
             .collect();

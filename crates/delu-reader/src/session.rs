@@ -21,6 +21,15 @@ use crate::retrieve::{Earlier, MAX_EARLIER, retrieve};
 use crate::run::{PendingRun, RunOutcome, from_kind, to_new_annotation};
 use crate::semantic::{QuoteMemory, SemanticIndex};
 
+/// The pointer a [`ReaderSession`] shares its model client through. `Arc` natively, where a run
+/// waits on a worker thread. `Rc` in the browser: the page has one thread, so a client there need not
+/// be `Send` or `Sync`, and `Arc` would claim a thread safety it does not need.
+#[cfg(not(target_family = "wasm"))]
+pub type SharedLlm<L> = Arc<L>;
+/// The pointer a [`ReaderSession`] shares its model client through (single-threaded in the browser).
+#[cfg(target_family = "wasm")]
+pub type SharedLlm<L> = std::rc::Rc<L>;
+
 /// Output budget for one critique.
 const MAX_TOKENS: u32 = 1024;
 
@@ -97,7 +106,7 @@ pub struct ReplyOutcome {
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub struct ReaderSession<L> {
-    llm: Arc<L>,
+    llm: SharedLlm<L>,
     model: ModelRef,
     settings: ReaderSettings,
     feedback: Feedback,
@@ -120,7 +129,7 @@ impl<L> std::fmt::Debug for ReaderSession<L> {
 
 impl<L: LlmClient> ReaderSession<L> {
     /// A session with no open notes and an empty feedback ledger.
-    pub fn new(llm: Arc<L>, model: ModelRef, settings: ReaderSettings) -> Self {
+    pub fn new(llm: SharedLlm<L>, model: ModelRef, settings: ReaderSettings) -> Self {
         Self {
             llm,
             model,
@@ -173,13 +182,13 @@ impl<L: LlmClient> ReaderSession<L> {
     }
 
     /// The model client, shareable so a run can be sent while the session is used for edits.
-    pub fn client(&self) -> Arc<L> {
-        Arc::clone(&self.llm)
+    pub fn client(&self) -> SharedLlm<L> {
+        SharedLlm::clone(&self.llm)
     }
 
     /// Switches the model client and the model every later run asks (the provider changed in
     /// settings). A run already sent still finishes with the reply it gets.
-    pub fn set_llm(&mut self, llm: Arc<L>, model: ModelRef) {
+    pub fn set_llm(&mut self, llm: SharedLlm<L>, model: ModelRef) {
         self.llm = llm;
         self.model = model;
     }

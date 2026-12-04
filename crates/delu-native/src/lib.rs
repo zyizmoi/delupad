@@ -11,6 +11,9 @@
 //!   by other programs to a `delu_core::Workspace`, which re-anchors annotations.
 //! - [`lazy_static_model`]: loads the local embedding model from a folder on first use.
 //!
+//! - `DevKeys` (only with the `dev-keys` feature in a debug build): API keys added with
+//!   `scripts/keys.sh`, read from the OS keychain for development. A release build has no code for it.
+//!
 //! The crate is native only. On `wasm32` it compiles to an empty library, so the workspace
 //! still builds for the web.
 //!
@@ -40,6 +43,8 @@
 mod atomic;
 pub mod chatgpt_auth;
 mod clock;
+#[cfg(all(feature = "dev-keys", debug_assertions))]
+mod dev_keys;
 mod embed;
 mod error;
 mod file_secrets;
@@ -52,7 +57,13 @@ mod secrets;
 mod walk;
 mod watch;
 
+/// True when this build contains the dev-key reader (the `dev-keys` feature in a debug build).
+/// Always false in a release build; `scripts/check-no-dev-keys.sh` proves the code is gone too.
+pub const DEV_KEYS_COMPILED_IN: bool = cfg!(all(feature = "dev-keys", debug_assertions));
+
 pub use clock::SystemClock;
+#[cfg(all(feature = "dev-keys", debug_assertions))]
+pub use dev_keys::{DEV_SERVICE, DevKeyError, DevKeys, dev_key_name};
 pub use embed::{VOCAB_FILE, WEIGHTS_FILE, lazy_static_model, load_static_model};
 pub use error::Error;
 pub use file_secrets::{EncryptedFileStore, KdfParams};

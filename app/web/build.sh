@@ -3,7 +3,7 @@
 # wasm, fonts/ and index.html. Libraries go into <out>/libraries/ separately
 # (web/bundle.py).
 # usage: [FAST=1] web/build.sh <out dir>
-# Needs: rustup target wasm32-unknown-unknown, wasm-bindgen-cli matching
+# Needs: the wasm32 target (app/rust-toolchain.toml installs it), wasm-bindgen-cli matching
 # Cargo.lock's wasm-bindgen (WASM_BINDGEN=<path> to override), wasm-opt (binaryen).
 set -e
 here=${0:A:h}; repo=${here:h}
@@ -15,7 +15,9 @@ wb=${WASM_BINDGEN:-$HOME/.local/wasm-bindgen-$ver/bin/wasm-bindgen}
 cd "$repo"
 # FAST=1: the everyday release profile and no wasm-opt, for quick rebuilds.
 profile=${FAST:+release}; profile=${profile:-web}
-cargo build --profile $profile --target wasm32-unknown-unknown --bin quiet_md
+# FAST builds also get the "via dev proxy" providers (feature dev-proxy); the release build never does.
+features=(); if [ -n "$FAST" ]; then features=(--features dev-proxy); fi
+cargo build --profile $profile --target wasm32-unknown-unknown --bin quiet_md "${features[@]}"
 "$wb" --target web --no-typescript --out-dir "$out" "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/$profile/quiet_md.wasm"
 if [ -z "$FAST" ] && command -v wasm-opt > /dev/null; then
   wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types \
