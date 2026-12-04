@@ -4,7 +4,7 @@ The non-negotiable engineering principles of Delu Pad. Last amended 4 Dec 2026. 
 
 ## Preamble
 
-Delu Pad is a calm writing app that stays open all day on laptops, phones and in a browser tab. Four things make that possible. They are core values:
+Delu Pad is a fun, whimsical writing app that stays open all day on laptops, phones and in a browser tab. Four things make that possible. They are core values:
 
 1. **Memory footprint**
 2. **Power consumption efficiency**
