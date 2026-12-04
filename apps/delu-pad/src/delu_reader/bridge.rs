@@ -246,13 +246,37 @@ impl Bridge {
     /// The text just became one this note had before (an undo or a redo): every note that was
     /// open there and has since gone stale, detached or elsewhere goes back to where it sat.
     fn restore_anchors(&self, path: &str, vp: &VaultPath, text: &str) {
-        let Some(then) = self
+        if let Some(then) = self
             .history
             .get(path)
             .and_then(|r| r.iter().rev().find(|s| s.text == text_hash(text)))
-        else {
-            return;
-        };
+        {
+            self.restore_from(path, vp, then);
+        }
+        self.reattach_by_quote(path, vp, text);
+    }
+
+    /// Detached notes whose quoted words are back, exactly once, in the text (an undo whose
+    /// earlier state was never recorded, such as a paragraph merged into the title and split
+    /// out again) go back onto them.
+    fn reattach_by_quote(&self, path: &str, vp: &VaultPath, text: &str) {
+        let lost: Vec<_> = self
+            .annotations(path)
+            .into_iter()
+            .filter(|a| a.state == State::Detached && !a.anchor.exact.is_empty())
+            .collect();
+        for a in lost {
+            let mut at = text.match_indices(a.anchor.exact.as_str());
+            let (Some((byte, _)), None) = (at.next(), at.next()) else {
+                continue;
+            };
+            let start = text[..byte].chars().count();
+            let end = start + a.anchor.exact.chars().count();
+            let _ = drive(self.ws.reattach_annotation(vp, &a.id, start, end));
+        }
+    }
+
+    fn restore_from(&self, path: &str, vp: &VaultPath, then: &Seen) {
         let now = self.annotations(path);
         let moved: Vec<_> = then
             .anchors
@@ -886,6 +910,76 @@ mod tests {
         b.sync_note("Cars.md", &text).unwrap();
         b.sync_note("Cars.md", ESSAY).unwrap();
         assert_eq!(b.annotations("Cars.md")[0].state, State::Open);
+    }
+
+    #[test]
+    fn undo_after_merging_a_paragraph_into_the_title_brings_the_anchors_back() {
+        let mut b = bridge();
+        let phrases = [
+            "nobody has ever shown otherwise",
+            "the argument is over now",
+        ];
+        for p in phrases {
+            b.annotate_user("Cars.md", Kind::Highlight, p, "", "", "")
+                .unwrap();
+        }
+        // and Delu's own margin notes
+        let run = b.check_me("Cars.md").unwrap();
+        let client = b.client();
+        let result = drive(run.call(&*client)).unwrap();
+        b.finish(run, result).unwrap();
+        assert!(b.annotations("Cars.md").len() > 2);
+        let before: Vec<_> = b
+            .annotations("Cars.md")
+            .iter()
+            .map(|a| (a.id.clone(), a.anchor.start, a.anchor.end))
+            .collect();
+        // Backspace at the start of the paragraph: it joins the title
+        let merged = ESSAY.replacen("# Cars\n\nEveryone", "# CarsEveryone", 1);
+        b.sync_note("Cars.md", &merged).unwrap();
+        // undo
+        b.sync_note("Cars.md", ESSAY).unwrap();
+        let now = b.annotations("Cars.md");
+        assert_eq!(now.len(), before.len());
+        for a in &now {
+            assert_eq!(a.state, State::Open, "{:?}", a.anchor.exact);
+            assert!(before.contains(&(a.id.clone(), a.anchor.start, a.anchor.end)));
+        }
+    }
+
+    #[test]
+    fn quotes_find_their_text_again_when_no_history_remains() {
+        let paras = [
+            "Alpha alpha alpha one.",
+            "Bravo bravo bravo two.",
+            "Charlie charlie three.",
+            "Delta delta delta four.",
+            "Echo echo echo five.",
+        ];
+        let doc = format!("# Cars\n\n{}\n", paras.join("\n\n"));
+        let mut b = Bridge::open(
+            &[("Cars.md".into(), doc.clone())],
+            None,
+            ReaderSettings::default(),
+        )
+        .unwrap();
+        for p in paras {
+            b.annotate_user("Cars.md", Kind::Highlight, p, "", "", "")
+                .unwrap();
+        }
+        let merged = doc.replacen("# Cars\n\nAlpha", "# CarsAlpha", 1);
+        b.sync_note("Cars.md", &merged).unwrap();
+        b.sync_note("Cars.md", &merged).unwrap();
+        // a longer detour whose earlier texts have no record of open notes
+        b.sync_note("Cars.md", "# Cars\n\nGone.\n").unwrap();
+        b.history.clear();
+        b.sync_note("Cars.md", &doc).unwrap();
+        let end = b.annotations("Cars.md");
+        assert!(
+            end.iter().all(|a| a.state == State::Open),
+            "{:?}",
+            end.iter().map(|a| a.state).collect::<Vec<_>>()
+        );
     }
 
     #[test]
