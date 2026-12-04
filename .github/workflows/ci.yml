@@ -44,6 +44,13 @@ jobs:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+      # delu-js-host's bundle tests load packages/ai-harness/dist; without it they skip.
+      - name: Build the AI harness bundle
+        working-directory: packages/ai-harness
+        run: |
+          bun install --frozen-lockfile
+          bun run build.ts
       - run: cargo test --workspace
 
   # Deterministic mock run of the eval dataset; fails if a headline number got worse than the
