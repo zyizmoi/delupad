@@ -1,13 +1,13 @@
 #!/bin/sh
 # An evaluation library at $1 (a folder that does not exist yet): the
-# guides library plus meeting notes, a plan, a proposal, a weekly report and
-# a 数据库, made with `delu` itself (DELU_BIN, default target/release/delu).
+# welcome notes plus meeting notes, a plan, a proposal, a weekly report,
+# made with `delu` itself (DELU_BIN, default target/release/delu).
 set -e
 cd "$(dirname "$0")/../.."
 Q=${DELU_BIN:-$PWD/target/release/delu}
 out=$1
 [ -n "$out" ] && [ ! -e "$out" ] || { echo "usage: $0 <new folder>" >&2; exit 2; }
-cp -R apps/delu-pad/shared-mock/library "$out"
+cp -R apps/delu-pad/welcome "$out"
 export DELU_HOME="$out"
 $Q mkdir 会议 >/dev/null
 $Q mkdir 项目 >/dev/null
@@ -20,7 +20,7 @@ $Q new '2026-11-03 周会' --in 会议 --markdown --md '# 议题
 - [ ] 李娜：调研 PDF 分页方案
 - [ ] 王强：给搜索加按标题优先排序' >/dev/null
 $Q new '2026-11-10 周会' --in 会议 --markdown --md '# 议题
-- 数据库的列宽
+- 表格的列宽
 - 移动端阅读
 
 # 待办
@@ -79,11 +79,4 @@ $Q new 周报 --md '# 周报 2026-W47
 ## 下周计划
 - 开始导出改版开发
 - 灰度新版搜索' >/dev/null
-$Q new 书单 --kind table --csv '书名,作者,评分,状态
-三体,刘慈欣,5,读完
-活着,余华,4,读完
-围城,钱钟书,3,在读
-人类简史,赫拉利,4,想读
-小王子,圣埃克苏佩里,5,读完
-' >/dev/null
 echo "$($Q ls -r | wc -l) entries in $out"

@@ -1068,11 +1068,7 @@ impl Workspace {
                 let Ok(path) = this.update(cx, |w, _| {
                     w.current
                         .as_ref()
-                        .filter(|id| {
-                            !w.store.file_task_busy()
-                                && !w.tree_writes_pending()
-                                && w.store.kind(id) != crate::store::DocKind::Table
-                        })
+                        .filter(|_| !w.store.file_task_busy() && !w.tree_writes_pending())
                         .and_then(|id| w.store.file_path(id))
                 }) else {
                     break;
@@ -1730,21 +1726,6 @@ impl Workspace {
         }) {
             return false;
         }
-        // 版本历史 of a 数据库 (written as it is edited): the file as it is left and as it is
-        // opened is kept as a version; a file unchanged since the newest version adds nothing
-        let table = |w: &Self, i: &str| {
-            w.entries
-                .iter()
-                .any(|e| e.id == i && e.meta.kind == crate::store::DocKind::Table)
-        };
-        if let Some(cur) = self.current.clone()
-            && table(self, &cur)
-        {
-            let _ = self.store.snapshot_table(&cur, true);
-        }
-        if table(self, id) {
-            let _ = self.store.snapshot_table(id, true);
-        }
         // Still only in iCloud (#406): reading it downloads it, which can take
         // as long as the network does, so it is read off the main thread.
         if let Some(path) = self.store.cloud_only(id) {
@@ -1778,8 +1759,7 @@ impl Workspace {
             .any(|w| {
                 w.update(cx, |ws, _, _| ws.current.as_deref() == Some(id))
                     .unwrap_or(false)
-            })
-            || !crate::table::note_editors(id, None).is_empty();
+            });
         let loaded = match preloaded {
             Some(r) => r.and_then(|read| self.store.finish_markdown_load(id, read, shared)),
             None => self.store.load_for_edit(id, shared),
@@ -1811,19 +1791,10 @@ impl Workspace {
             let mut e = Editor::new(doc, modified, width, window, cx);
             e.cat_pinned = pinned;
             e.markdown = meta.as_ref().is_some_and(|m| m.markdown);
-            e.board_file = meta
-                .as_ref()
-                .is_some_and(|m| m.kind == crate::store::DocKind::Board);
-            e.table_file = meta
-                .as_ref()
-                .is_some_and(|m| m.kind == crate::store::DocKind::Table);
             if let Some(m) = &meta {
                 e.created = m.created;
                 e.info = m.info;
-                if !e.board_file && !e.table_file {
-                    e.set_read_only(m.reading, cx);
-                }
-                // a build without 数据库 shows a table file's page as a placeholder, not to be edited
+                e.set_read_only(m.reading, cx);
             }
             e
         });
@@ -1894,27 +1865,6 @@ impl Workspace {
                         this.duplicate_doc(&id, window, cx);
                     }
                 }
-                EditorEvent::Leave => {
-                    cx.defer_in(window, |this, window, cx| this.leave_board(window, cx))
-                }
-                // a 数据库's 笔记 cells (`table::notes`) work on the library directly: the lists follow
-                EditorEvent::LibraryChanged => {
-                    this.entries.set(this.store.list());
-                    this.sort();
-                    this.sync_sub_pages(cx);
-                    this.trash = this.store.list_trash();
-                    this.sync_peers(cx, &this.entries, Some(&this.trash));
-                    cx.notify();
-                }
-                EditorEvent::NoteSaved(n) => {
-                    if let Some(e) = this.entries.edit().iter_mut().find(|e| e.id == n.id) {
-                        (e.title, e.icon, e.body) =
-                            (n.title.clone(), n.icon.clone(), n.body.clone());
-                        e.meta = this.store.as_row(&n.id, n.meta.clone());
-                    }
-                    this.sort();
-                    cx.notify();
-                }
                 EditorEvent::Catalogue(pinned) => {
                     if let Some(id) = this.current.clone() {
                         if let Some(e) = this.entries.edit().iter_mut().find(|e| e.id == id) {
@@ -1933,11 +1883,6 @@ impl Workspace {
                 window.focus(&f, cx);
             }
         }
-        // A 画板 opens straight into its board, over the whole window.
-        editor.update(cx, |e, cx| {
-            e.open_board_file(window, cx);
-            e.open_table_file(window, cx);
-        });
         self.hold_visit(id);
         if let Some(m) = self.store.touch(id)
             && let Some(e) = self.entries.edit().iter_mut().find(|e| e.id == id)
@@ -1954,7 +1899,7 @@ impl Workspace {
         self.current = Some(id.to_string());
         self.reader_open(window, cx);
         self.graph_open(cx);
-        // Pasted images, 数据库 and 画板 belong to this document's top-level folder, and it has its own look.
+        // Pasted images belong to this document's top-level folder, and it has its own look.
         if self.store.set_active(id) {
             cx.defer(crate::settings::top_switched);
         }
@@ -2371,34 +2316,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// 退出 on a standalone 画板: save it, close it, and show the folder it
-    /// is in (the default page at the top).
-    fn leave_board(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.flush(cx) {
-            return;
-        }
-        let Some(id) = self.current.take() else {
-            return;
-        };
-        self.editor = None;
-        self.editor_sub = None;
-        if self.document_peers(&id, window, cx).is_empty() {
-            self.store.forget_loaded(&id);
-        }
-        match self
-            .entries
-            .iter()
-            .find(|e| e.id == id)
-            .and_then(|e| e.meta.parent.clone())
-        {
-            Some(p) => {
-                self.open_folder(&p, window, cx);
-            }
-            None => self.show_view(View::Default, cx),
-        }
-        cx.notify();
-    }
-
     /// Switch the main pane to a page (the default one, 回收站, 设置) or back to the document.
     pub fn show_view(&mut self, view: View, cx: &mut Context<Self>) {
         self.cancel_shortcut_recording(cx);
@@ -2562,13 +2479,11 @@ impl Workspace {
                 .ok()
                 .flatten()
             })
-            // A 数据库's 记录详情 showing it as a note is one document with this page too (#488).
-            .chain(crate::table::note_editors(id, None))
             .collect()
     }
 
     /// The windows (but one being updated now) whose page is `id`'s file, with their editors: a note
-    /// open in a 数据库's 记录详情 is one document with them, as two windows on one page are (#488).
+    /// open is one document with them, as two windows on one page are (#488).
     pub(crate) fn showing(id: &str, cx: &mut App) -> Vec<(Entity<Self>, Entity<Editor>)> {
         cx.windows()
             .into_iter()
@@ -2773,20 +2688,9 @@ impl Workspace {
         if !self.unsaved {
             self.follow_moved_links(cx);
         }
-        if self.store.kind(&id) == crate::store::DocKind::Table {
-            return true;
-        }
         if self.unsaved {
             self.flush(cx);
             return true;
-        }
-        // A 画板 in the middle of a drag or a text: its file is looked at again once it ends.
-        if self
-            .editor
-            .as_ref()
-            .is_some_and(|e| e.read(cx).board_busy(cx))
-        {
-            return false;
         }
         // A newly opened sibling can be clean while its source view still has a pending edit.
         if cx
@@ -2879,9 +2783,6 @@ impl Workspace {
                 peer.update(cx, install);
             }
         }
-        for ed in crate::table::note_editors(id, None) {
-            ed.update(cx, |e, cx| e.receive_markdown(&core, cx));
-        }
     }
 
     /// Write the open document to disk if it has unsaved changes. False when
@@ -2889,11 +2790,6 @@ impl Workspace {
     /// the top bar shows the error.
     pub fn flush(&mut self, cx: &mut Context<Self>) -> bool {
         self.save_task = None;
-        // 数据库 write their own files; a cell still being edited goes in first (leaving the page drops its view)
-        if let Some(ed) = self.editor.clone() {
-            ed.update(cx, |e, cx| e.commit_tables(cx));
-        }
-        crate::table::flush_all(cx);
         // 版本历史 preview: the editor holds an older snapshot, so writing it
         // would overwrite the live document with history.
         if self.preview.is_some() {
@@ -2977,15 +2873,8 @@ impl Workspace {
                         }
                     }
                 }
-                // a renamed 数据库's file moved with its title
-                let moved = (meta.kind == crate::store::DocKind::Table)
-                    .then(|| self.store.file_path(&id))
-                    .flatten();
                 ed.update(cx, |e, cx| {
                     e.modified = meta.modified;
-                    if let Some(p) = &moved {
-                        e.table_file_at(p, cx);
-                    }
                     cx.notify();
                 });
                 self.status = SaveStatus::Saved;
@@ -3255,22 +3144,11 @@ impl Workspace {
 
     /// `pane_w`: the width the header spans, to fold the breadcrumbs when narrow.
     fn top_bar(&self, pane_w: f32, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut title = self
+        let title = self
             .editor
             .as_ref()
             .map(|e| display_title(&e.read(cx).core.doc.title.text))
             .unwrap_or_default();
-        // a 画板 block open in the document's place: the document becomes a
-        // crumb back to it, and the board is the page
-        let board_block = self
-            .editor
-            .as_ref()
-            .is_some_and(|e| e.read(cx).board_block_open());
-        let table_block = self
-            .editor
-            .as_ref()
-            .is_some_and(|e| e.read(cx).table_block_open());
-        let table_file = self.editor.as_ref().is_some_and(|e| e.read(cx).table_file);
         let save_error = match &self.status {
             SaveStatus::Failed(error) => Some(error.clone()),
             _ => None,
@@ -3420,76 +3298,6 @@ impl Workspace {
             );
             crumbs.push(sep());
         }
-        if board_block {
-            crumbs.push(
-                crate::design::focus::focusable(
-                    div()
-                        .id("crumb-board-doc")
-                        .no_drag()
-                        .min_w(px(28.))
-                        .max_w(px(200.))
-                        .px(px(4.))
-                        .flex()
-                        .items_center()
-                        .rounded(px(4.))
-                        .cursor_default()
-                        .text_color(crate::ui::crumb_ink())
-                        .hover(|s| s.text_color(crate::ui::crumb_page()))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .child(ui_text(title.clone()).optical()),
-                        ),
-                    4.,
-                )
-                .on_click(cx.listener(|w, _, window, cx| {
-                    if let Some(e) = w.editor.clone() {
-                        e.update(cx, |e, cx| e.close_open_board(window, cx))
-                    }
-                }))
-                .into_any_element(),
-            );
-            crumbs.push(sep());
-            title = crate::settings::tr("画板", "Board").to_string();
-        }
-        if table_block {
-            crumbs.push(
-                crate::design::focus::focusable(
-                    div()
-                        .id("crumb-table-doc")
-                        .no_drag()
-                        .min_w(px(28.))
-                        .max_w(px(200.))
-                        .px(px(4.))
-                        .flex()
-                        .items_center()
-                        .rounded(px(4.))
-                        .cursor_default()
-                        .text_color(crate::ui::crumb_ink())
-                        .hover(|s| s.text_color(crate::ui::crumb_page()))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .child(ui_text(title.clone()).optical()),
-                        ),
-                    4.,
-                )
-                .on_click(cx.listener(|w, _, window, cx| {
-                    if let Some(e) = w.editor.clone() {
-                        e.update(cx, |e, cx| e.close_open_table(window, cx))
-                    }
-                }))
-                .into_any_element(),
-            );
-            crumbs.push(sep());
-            title = crate::settings::tr("数据库", "Database").to_string();
-        }
         // Too narrow for the path: it folds into one "…" (the path on hover),
         // and the title keeps the room. Left: the sidebar's buttons when it is
         // closed; right: the three actions.
@@ -3573,19 +3381,7 @@ impl Workspace {
                                     .overflow_hidden()
                                     .whitespace_nowrap()
                                     .text_ellipsis()
-                                    .child(ui_text(title).optical())
-                                    // a 数据库 file has no title in its page: double-click its name here to rename it
-                                    .when(table_file, |d| {
-                                        d.no_drag().on_click(cx.listener(
-                                            |w, ev: &ClickEvent, window, cx| {
-                                                if ev.click_count() >= 2
-                                                    && let Some(id) = w.current.clone()
-                                                {
-                                                    w.start_rename(&id, window, cx);
-                                                }
-                                            },
-                                        ))
-                                    }),
+                                    .child(ui_text(title).optical()),
                             ),
                     )
                     .when_some(save_error, |d, error| {
@@ -3689,7 +3485,7 @@ pub const HEADER_H: f32 = 44.;
 /// window's minimum width: a narrower window hides the sidebar.
 pub const DOC_MIN_W: f32 = 480.;
 pub(crate) const HEADER_ACTIONS_H: f32 = 32.;
-/// The header's left inset beside the sidebar: where the breadcrumbs start, and the board's chrome under them (#526).
+/// The header's left inset beside the sidebar: where the breadcrumbs start (#526).
 pub(crate) const HEADER_INSET_L: f32 = 18.;
 /// Between the icon buttons of a header row: a folder page's (搜索 … "+") and the sidebar's
 /// (添加文件夹, the toggle). 2, the folder header's spacing since #421.
@@ -3742,13 +3538,6 @@ impl Workspace {
         }
         self.sync_confirm_focus(window, cx);
         crate::editor::image::frame_drawn(window, cx);
-        // a 数据库 file renamed or moved (the sidebar, 移动到): its view writes where the file now is
-        if let (Some(id), Some(ed)) = (&self.current, &self.editor)
-            && ed.read(cx).table_file
-            && let Some(p) = self.store.file_path(id)
-        {
-            ed.update(cx, |e, cx| e.table_file_at(&p, cx));
-        }
         // Full screen: the sidebar is solid (`Theme::window`) and the native glass stays hidden.
         crate::theme::set_fullscreen(window.is_fullscreen());
         // AppKit lays its title bar out again as the window first shows; once, put the lights back
@@ -4691,8 +4480,8 @@ mod menu_tests {
         out
     }
 
-    /// 文件's import group has what the in-window 导入 menus have: 从其他应用导入… (思源笔记,
-    /// Obsidian, Typora…) next to 导入文件夹.
+    /// 文件's import group has what the in-window 导入 menus have: 从其他应用导入… (Obsidian,
+    /// Typora…) next to 导入文件夹.
     #[test]
     fn the_file_menu_imports_from_other_apps() {
         let file = names(&menu_bar(false));
@@ -4704,12 +4493,6 @@ mod menu_tests {
         assert_eq!(
             at(tr("从其他应用导入…", "Import from Another App…")),
             at(tr("导入文件夹…", "Import Folder…")) + 1
-        );
-        assert!(
-            !file
-                .iter()
-                .any(|d| d == "导入思源笔记…" || d == "Import from SiYuan…"),
-            "思源笔记 is one of the apps now"
         );
         assert_eq!(
             at(tr("导入文件夹…", "Import Folder…")),

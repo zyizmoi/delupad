@@ -150,31 +150,6 @@ fn block(b: &Block, dir: &Path, out: &mut String) {
         BlockKind::File(f) => {
             let _ = write!(out, "<p>{}</p>", esc(&f.name));
         }
-        BlockKind::DataTable(t) => {
-            let grid = crate::table::block_grid(dir, t);
-            if grid.is_empty() {
-                return;
-            }
-            out.push_str("<table border=\"1\" style=\"border-collapse:collapse\">");
-            for (i, row) in grid.iter().enumerate() {
-                out.push_str("<tr>");
-                for cell in row {
-                    let _ = write!(
-                        out,
-                        "<{0}>{1}</{0}>",
-                        if i == 0 { "th" } else { "td" },
-                        esc(cell)
-                    );
-                }
-                out.push_str("</tr>");
-            }
-            out.push_str("</table>");
-        }
-        BlockKind::Board(bd) => {
-            for line in bd.plain_text().lines().filter(|l| !l.trim().is_empty()) {
-                let _ = write!(out, "<p>{}</p>", esc(line));
-            }
-        }
         BlockKind::Countdown(_) | BlockKind::SubPageList => {}
         BlockKind::Raw { xml, .. } => match crate::docxml::raw_summary(xml) {
             (text, Some(link)) if crate::paste::link_ok(&link) => {

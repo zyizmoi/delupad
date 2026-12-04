@@ -23,6 +23,8 @@ pub enum Phase {
     Idle,
     /// The microphone is open.
     Listening,
+    /// The microphone is closed and the words so far are kept ([`Session::pause`]).
+    Paused,
     /// The engine is finishing its last stretch.
     Transcribing,
     /// The words are in and the routing card is up.
@@ -40,6 +42,7 @@ pub struct Session {
     partial: String,
     level: f32,
     segments: Vec<SpeechSegment>,
+    words_rev: u32,
     ended: Option<EndReason>,
     transcript: Option<Transcript>,
     suggestion: Option<Suggestion>,
@@ -65,6 +68,7 @@ impl Session {
             partial: String::new(),
             level: 0.0,
             segments: Vec::new(),
+            words_rev: 0,
             ended: None,
             transcript: None,
             suggestion: None,
@@ -85,6 +89,12 @@ impl Session {
     /// The input level, 0 to 1.
     pub fn level(&self) -> f32 {
         self.level
+    }
+
+    /// Counts every change of the words on screen (a partial or a settled segment), so a host can
+    /// redraw at once for words and at most 12 times a second for the level alone.
+    pub fn words_revision(&self) -> u32 {
+        self.words_rev
     }
 
     /// The settled words so far, joined (what the popover shows above the partial).
@@ -133,9 +143,34 @@ impl Session {
         }
     }
 
+    /// Closes the microphone and keeps the words. Returns false when the engine cannot pause (the
+    /// host hides Pause then) or the session is not listening.
+    pub fn pause(&mut self, engine: &mut dyn SpeechEngine) -> bool {
+        if self.phase == Phase::Listening && engine.pause() {
+            self.phase = Phase::Paused;
+            self.level = 0.0;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Opens the microphone again after [`Session::pause`]. The words stay as they were.
+    ///
+    /// # Errors
+    /// The engine's refusal; the session stays paused.
+    pub fn resume(&mut self, engine: &mut dyn SpeechEngine) -> Result<(), SpeechError> {
+        if self.phase != Phase::Paused {
+            return Ok(());
+        }
+        engine.resume()?;
+        self.phase = Phase::Listening;
+        Ok(())
+    }
+
     /// Asks the engine to finish; the phase becomes [`Phase::Transcribing`] until it ends.
     pub fn stop(&mut self, engine: &mut dyn SpeechEngine) {
-        if self.phase == Phase::Listening {
+        if matches!(self.phase, Phase::Listening | Phase::Paused) {
             engine.stop();
             self.phase = Phase::Transcribing;
         }
@@ -153,16 +188,20 @@ impl Session {
         let changed = !events.is_empty();
         for ev in events {
             match ev {
-                SpeechEvent::Partial(p) => self.partial = p,
+                SpeechEvent::Partial(p) => {
+                    self.partial = p;
+                    self.words_rev = self.words_rev.wrapping_add(1);
+                }
                 SpeechEvent::Segment(s) => {
                     self.partial.clear();
                     self.segments.push(s);
+                    self.words_rev = self.words_rev.wrapping_add(1);
                 }
                 SpeechEvent::Level(l) => self.level = l.clamp(0.0, 1.0),
                 SpeechEvent::Ended(r) => {
                     self.ended = Some(r);
                     self.level = 0.0;
-                    if self.phase == Phase::Listening {
+                    if matches!(self.phase, Phase::Listening | Phase::Paused) {
                         self.phase = Phase::Transcribing;
                     }
                 }
@@ -203,6 +242,14 @@ impl Session {
                 self.phase = Phase::Failed(e.to_string());
                 Err(e)
             }
+        }
+    }
+
+    /// Replaces the routing with one that a model's answer was folded into ([`crate::ask_route`]).
+    /// Only the ranking changes; the words never do.
+    pub fn set_suggestion(&mut self, s: Suggestion) {
+        if self.phase == Phase::Card {
+            self.suggestion = Some(s);
         }
     }
 
@@ -306,6 +353,37 @@ mod tests {
         assert_eq!(*s.phase(), Phase::Filed);
         assert_eq!(s.undo(&filed.text).expect("undone"), src);
         assert_eq!(*s.phase(), Phase::Card);
+    }
+
+    #[test]
+    fn pause_keeps_the_words_and_stop_works_from_paused() {
+        let mut engine = MockSpeechEngine::speaking("rent caps hurt supply. soil needs compost", 2);
+        let mut s = Session::new();
+        s.begin(&mut engine, &SpeechOptions::default())
+            .expect("starts");
+        engine.advance(2_000);
+        s.pump(&mut engine);
+        assert!(s.pause(&mut engine));
+        assert_eq!(*s.phase(), Phase::Paused);
+        assert!(!s.pause(&mut engine), "already paused");
+        engine.advance(5_000);
+        s.pump(&mut engine);
+        s.resume(&mut engine).expect("resumes");
+        assert_eq!(*s.phase(), Phase::Listening);
+        engine.advance(10_000);
+        s.pump(&mut engine);
+        assert!(s.pause(&mut engine));
+        s.stop(&mut engine);
+        assert_eq!(*s.phase(), Phase::Transcribing);
+        s.pump(&mut engine);
+        s.finish(&engine, "en", &[note()], &RouteContext::default(), None)
+            .expect("words");
+        let said = s.transcript().expect("t").text().to_owned();
+        assert!(
+            said.contains("rent caps") && said.contains("soil needs compost"),
+            "{said}"
+        );
+        assert!(s.words_revision() > 0);
     }
 
     #[test]

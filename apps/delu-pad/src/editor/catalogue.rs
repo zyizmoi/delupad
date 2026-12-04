@@ -451,16 +451,7 @@ impl Editor {
             }
             _ => None,
         };
-        // Below the cover while it is in view.
-        let top = CAT_TOP
-            + self.core.doc.cover.as_ref().map_or(0., |_| {
-                let at = self.list.logical_scroll_top();
-                if at.item_ix == 0 {
-                    (super::cover::cover_height(window) - f32::from(at.offset_in_item)).max(0.)
-                } else {
-                    0.
-                }
-            });
+        let top = CAT_TOP;
         let body = list_w.map(|w| {
             self.catalogue_list(w, f32::from(pane.height) - top - PIN_H - 40., window, cx)
         });

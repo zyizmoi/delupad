@@ -2,8 +2,7 @@
 
 Some fonts are not in the packages. `src/font_downloads.rs` fetches them when they are first needed, from `https://<download host>/fonts/`. `apps/delu-pad/packaging/fonts.json` lists them; the app compiles it in.
 
-- **Xiaolai**, the handwriting face boards draw Chinese, Japanese and Korean with (14 MB). It is fetched the first time a board needs it: an Excalifont text with CJK characters Excalifont lacks, or a copy as SVG / PNG of such text. Until then boards draw CJK with the system fonts. A note at the foot of the board shows the download's progress, then says it is ready (`src/board/font_hint.rs`). A failed download says so once per run, with Retry.
-- **Document fonts** in Settings › Appearance › Document font, under the system's fonts: 霞鹜文楷 (LXGW WenKai, Regular and Medium), 朱雀仿宋 (Zhuque Fangsong) and Xiaolai. Each shows its size; picking one downloads it with progress in the list, then makes it the document font. A failed download leaves the font in use and says why. A downloaded font has a delete button. Deleting the document font in use goes back to the theme's. Deleting Xiaolai leaves the boards open now as they are; boards fetch it again when they need it.
+- **Document fonts** in Settings › Appearance › Document font, under the system's fonts: 霞鹜文楷 (LXGW WenKai, Regular and Medium), 朱雀仿宋 (Zhuque Fangsong). Each shows its size; picking one downloads it with progress in the list, then makes it the document font. A failed download leaves the font in use and says why. A downloaded font has a delete button. Deleting the document font in use goes back to the theme's.
 - Nothing is fetched before it is needed, and nothing is sent besides the request for the file.
 
 ## The font lists
@@ -13,10 +12,10 @@ Settings › Appearance › Document font and Interface font share one list (`se
 ## Trust and cache
 
 - Each file's name carries the first 12 hex digits of its SHA-256; the catalog holds the full hash and size, and a file that does not match is discarded. Files are fetched with the same `curl` call as update packages (HTTPS only including redirects, the system's proxy settings).
-- Verified files are kept in the app's data folder (`~/Library/Application Support/delu-pad/fonts` on macOS, `%LOCALAPPDATA%\delu-pad\fonts` on Windows, `~/.local/share/delu-pad/fonts` on Linux), never in the library. The board and the document fonts share it. Files are checked again when loaded; a cached file that no longer verifies is deleted.
+- Verified files are kept in the app's data folder (`~/Library/Application Support/delu-pad/fonts` on macOS, `%LOCALAPPDATA%\delu-pad\fonts` on Windows, `~/.local/share/delu-pad/fonts` on Linux), never in the library. Files are checked again when loaded; a cached file that no longer verifies is deleted.
 - At launch a downloaded document font is read from the cache. If the cache was deleted or damaged it is not fetched again on its own: the default face stands in, the preference stays, and the Document font row says it can be downloaded again (as for an uninstalled system font).
-- A failed fetch is silent and tried again only when needed, after 15 seconds, doubling up to an hour. A copy as picture waits up to 8 seconds for Xiaolai, then uses the system fonts and says so.
-- Exports (Markdown, HTML, PDF, print) use their own stylesheet and never followed the document font; a downloaded one changes nothing there. Board SVG / PNG copies embed Xiaolai when it is here.
+- A failed fetch is silent and tried again only when needed, after 15 seconds, doubling up to an hour.
+- Exports (Markdown, HTML, PDF, print) use their own stylesheet and never followed the document font; a downloaded one changes nothing there.
 
 ## Trial fonts
 
@@ -35,6 +34,6 @@ Entries marked `trial` are being tried out. Release builds leave them out of the
 
 ## Testing
 
-- `DELU_FONT_URL` points at another folder (http allowed; a compiled-in Xiaolai is then ignored), `DELU_FONT_DIR` replaces the cache folder. `--features embed-xiaolai` (on with `devtools`) compiles Xiaolai in, for tests and harness screenshots.
+- `DELU_FONT_URL` points at another folder (http allowed), `DELU_FONT_DIR` replaces the cache folder.
 - `python3 tools/fonts/stage.py --serve 8766` builds every file into `/tmp/delu-pad-fonts` and serves it, for a build started with `DELU_FONT_URL=http://127.0.0.1:8766/`.
-- `python3 tools/harness/board_font.py` and `python3 tools/harness/doc_fonts.py` check the board and document fonts end to end; `doc_fonts.py --compare` shoots an article in every catalog font.
+- `python3 tools/harness/doc_fonts.py` checks the document fonts end to end; `doc_fonts.py --compare` shoots an article in every catalog font.

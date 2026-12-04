@@ -704,6 +704,29 @@ body.shot-mode .trio{padding:0}
 .split .sb+.col .tb>.ib:first-child{display:none}
 .split .sb+.col .tb{padding-left:20px}
 
+/* ---------- navigation: the Back and Forward pair and the settings exit row (mockup-navigation.html, DESIGN.md §10b) ---------- */
+.nv{display:flex;align-items:center;gap:2px;flex:none;position:relative;margin-right:2px}
+.nv-b{position:relative;width:28px;height:28px;padding:0;border:0;border-radius:var(--r-sm);background:transparent;color:var(--ink-2);display:grid;place-items:center;flex:none;transition:background-color var(--dur-micro) var(--ease-out),color var(--dur-micro) var(--ease-out),transform var(--dur-micro) var(--ease-out)}
+.nv-b>svg.i{width:18px;height:18px}
+.nv-b:hover{background:var(--paper-3);color:var(--ink)}
+.nv-b:active{transform:translateY(1px)}
+.nv-b:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.nv-b[disabled],.nv-b[disabled]:hover,.nv-b[disabled]:active{color:var(--ink-4);background:transparent;transform:none;cursor:default}
+.tb.nv-tb{padding-left:16px}
+.ib.nv-ib{border:0;background:transparent;padding:0}
+.ib.nv-ib[disabled]{color:var(--ink-4)}
+.nv-exit{display:flex;align-items:center;gap:6px;height:28px;padding:0 6px 0 4px;border-radius:var(--r-sm);color:var(--ink);font-weight:600;white-space:nowrap;cursor:default;transition:background-color var(--dur-micro) var(--ease-out)}
+.nv-exit>svg.i{color:var(--ink-3);flex:none}
+.nv-exit .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.nv-exit .kbd{flex:none}
+.nv-exit:hover{background:color-mix(in oklch,var(--paper-3) 60%,transparent)}
+.nv-exit:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.set-nav .sb-label.nv-lab{padding:14px 8px 6px}
+.dev .nv-exit{height:44px;margin-top:8px;font-size:14.5px;gap:8px;padding:0 10px 0 6px;border-radius:var(--r-md)}
+.dev .nv-exit>svg.i{width:18px;height:18px}
+.dev .set-nav .sb-label.nv-lab{padding:14px 10px 6px}
+/* ---------- end navigation ---------- */
+
 
 /* ================= voice capture (docs/spec/specs/voice-capture.md §16, DESIGN.md §11b) ================= */
 /* No new colours. These names only say which existing token a voice part uses. */
@@ -1187,6 +1210,8 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
 <symbol id="i-todo" viewBox="0 0 16 16"><rect x="2.75" y="2.75" width="10.5" height="10.5" rx="2.5"/><path d="m5.4 8.2 1.8 1.8 3.4-3.9"/></symbol>
 <symbol id="i-unlink" viewBox="0 0 16 16"><path d="M7.2 4.6 8.3 3.5a3 3 0 0 1 4.2 4.2l-1.1 1.1M8.8 11.4l-1.1 1.1a3 3 0 0 1-4.2-4.2l1.1-1.1"/><path d="M2.5 2.5l11 11"/></symbol>
 <symbol id="i-folder-plus" viewBox="0 0 16 16"><path d="M2 4h4l1.5 1.75H14v6.75H2z"/><path d="M8 7.6v3M6.5 9.1h3"/></symbol>
+<symbol id="n-back" viewBox="0 0 18 18"><path d="M15.25 9H2.75M7 13.25 2.75 9 7 4.75"/></symbol>
+<symbol id="n-fwd" viewBox="0 0 18 18"><path d="M2.75 9h12.5M11 4.75 15.25 9 11 13.25"/></symbol>
 
 <symbol id="i-mic" viewBox="0 0 16 16"><rect x="5.75" y="1.75" width="4.5" height="7.5" rx="2.25"/><path d="M3.25 7.5a4.75 4.75 0 0 0 9.5 0M8 12.25v2"/></symbol>
 <symbol id="i-mic-off" viewBox="0 0 16 16"><path d="M10.25 5.9V4a2.25 2.25 0 0 0-4.2-1.1M5.75 5.75V7a2.25 2.25 0 0 0 3.6 1.8M3.25 7.5a4.75 4.75 0 0 0 7.9 3.55M12.75 7.5c0 .6-.1 1.2-.3 1.7M8 12.25v2M2.25 2.25l11.5 11.5"/></symbol>

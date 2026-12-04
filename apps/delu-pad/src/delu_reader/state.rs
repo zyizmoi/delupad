@@ -353,6 +353,8 @@ pub(crate) struct DeluReader {
     pub(crate) decider: Option<super::decide::Decider>,
     /// True while the mock model is in use.
     pub(crate) mock: bool,
+    /// The client and model the session runs on, for the voice choice and title calls.
+    pub(crate) llm: Option<(super::provider::SharedClient, delu_ai::ModelRef)>,
     /// Why automatic runs are held right now ("" when none).
     pub(crate) held: &'static str,
     /// The window is in front (GPUI activation), tracked from its events.
@@ -419,6 +421,7 @@ impl DeluReader {
             refusal: None,
             decider: None,
             mock: true,
+            llm: None,
             held: "",
             window_active: true,
             subs: Vec::new(),

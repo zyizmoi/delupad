@@ -45,7 +45,7 @@
   "idle.cpu_pct.2k": {
     "max": 0.3,
     "status": "measured",
-    "source": "idle-497.md: 0.1 to 0.3 % (stated target is 0 %)",
+    "source": "fork-history.md: 0.1 to 0.3 % (stated target is 0 %)",
     "measured": 0.169
   },
   "idle.cpu_pct.15k": {
@@ -162,8 +162,17 @@
     "source": "cargo xtask guard size: no tracked file over 1 MB unless it is listed here, so growth is reviewed by name. No Git LFS: a clone without git-lfs would embed pointer text in include_bytes! fonts, and CI is local. Convert new screenshots to WebP.",
     "measured": null,
     "allow": [
-      "apps/delu-pad/assets/fonts/emoji/NotoColorEmoji.ttf",
-      "apps/delu-pad/assets/fonts/excalidraw/Xiaolai-Regular.ttf.zlib"
+      "apps/delu-pad/assets/fonts/emoji/NotoColorEmoji.ttf"
+    ]
+  },
+  "screenshots": {
+    "status": "stated",
+    "source": "cargo xtask guard screenshots: every file in docs/screenshots is named by a tracked doc, so evidence screenshots do not pile up. A series that a doc describes with a pattern is listed here (one * each).",
+    "allow_globs": [
+      "responsive-before-*.png",
+      "responsive-after-*.png",
+      "responsive-android-*.png",
+      "graph-entry/*.png"
     ]
   }
 }
