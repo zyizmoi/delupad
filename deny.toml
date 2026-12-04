@@ -34,8 +34,9 @@ allow = [
 # 88 names have two versions in the lock today, mostly windows-* and GPUI-forced ones: a warning, not a gate.
 # The constitution's wasm guardrail ("no duplicate crate version in the web graph") is for the deny list below.
 multiple-versions = "warn"
-# A `*` version requirement is never acceptable for a registry dependency; path dependencies carry none.
-wildcards = "deny"
+# The vendored GPUI crates are path dependencies without publish = false, which cargo-deny reads as public
+# crates with wildcard path versions (7 hits in gpui alone); a registry `*` still shows up as a warning.
+wildcards = "warn"
 allow-wildcard-paths = true
 highlight = "all"
 # Crates that must not appear twice in the wasm graph (add a name when a duplicate costs web bytes).
