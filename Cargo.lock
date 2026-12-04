@@ -1858,6 +1858,7 @@ dependencies = [
  "delu-embed",
  "delu-md",
  "delu-ports",
+ "futures",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

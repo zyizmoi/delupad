@@ -54,6 +54,9 @@ pub struct Toast {
     description: Option<SharedString>,
     action: Option<(SharedString, Run)>,
     close: bool,
+    /// Delu's glad face in place of the mark, with its one hop (voice capture's "Got it").
+    glad: bool,
+    born: Instant,
 }
 
 impl Toast {
@@ -64,7 +67,14 @@ impl Toast {
             description: None,
             action: None,
             close: false,
+            glad: false,
+            born: Instant::now(),
         }
+    }
+    /// Delu's glad face (22 px) in place of the mark; it hops once, just after the toast starts.
+    pub fn glad(mut self) -> Self {
+        self.glad = true;
+        self
     }
     /// A second line in `muted-foreground`: what the title leaves out.
     pub fn description(mut self, s: impl Into<SharedString>) -> Self {
@@ -133,7 +143,13 @@ impl Toast {
             .text_size(px(13.))
             .line_height(px(super::text::SM_LINE))
             .text_color(color::foreground())
-            .child(icon(mark, 16., color::foreground()).flex_none())
+            .child(if self.glad {
+                crate::delu_face::glad_hop(22., self.born).into_any_element()
+            } else {
+                icon(mark, 16., color::foreground())
+                    .flex_none()
+                    .into_any_element()
+            })
             .child(
                 div()
                     .flex_1()
@@ -530,7 +546,12 @@ pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     }
     let s = cx.default_global::<Toaster>().stacks.get_mut(&id)?;
     let (over, focus) = (s.over, s.focus.clone()?);
-    if s.live.iter().any(|l| l.clock.fading()) {
+    // Delu's hop in a glad toast: frames only while it plays (120 ms wait, then one beat)
+    if s.live.iter().any(|l| l.clock.fading())
+        || s.live
+            .iter()
+            .any(|l| l.toast.glad && l.toast.born.elapsed() < Duration::from_millis(600))
+    {
         window.request_animation_frame();
     }
     let shown: Vec<_> = s
