@@ -28,6 +28,8 @@ pub(crate) enum Act {
     Settings,
     /// A new note.
     NewNote,
+    /// Link the selected text.
+    Link,
 }
 
 /// One command row.
@@ -42,14 +44,63 @@ pub(crate) struct Cmd {
 }
 
 /// The commands, in the order of the palette.
-pub(crate) const COMMANDS: [Cmd; 7] = [
-    Cmd { title: "Check me", sub: Some("Second reader reads this note now"), icon: "delu-glasses", keys: &["\u{2318}", "\u{21b5}"], act: Act::CheckMe },
-    Cmd { title: "Check from cursor to end", sub: None, icon: "delu-glasses", keys: &[], act: Act::CheckMe },
-    Cmd { title: "Turn block into to-do", sub: Some("checklist"), icon: "check", keys: &["- [ ]"], act: Act::TurnTodo },
-    Cmd { title: "Focus mode", sub: None, icon: "eye", keys: &["\u{2318}", "."], act: Act::Focus },
-    Cmd { title: "Toggle sidebar", sub: None, icon: "sidebar", keys: &["\u{2318}", "\\"], act: Act::Sidebar },
-    Cmd { title: "Open settings", sub: None, icon: "settings-gear", keys: &["\u{2318}", ","], act: Act::Settings },
-    Cmd { title: "New note", sub: None, icon: "plus", keys: &["\u{2318}", "N"], act: Act::NewNote },
+pub(crate) const COMMANDS: [Cmd; 8] = [
+    Cmd {
+        title: "Check me",
+        sub: Some("Second reader reads this note now"),
+        icon: "delu-glasses",
+        keys: &["\u{2318}", "\u{21b5}"],
+        act: Act::CheckMe,
+    },
+    Cmd {
+        title: "Check from cursor to end",
+        sub: None,
+        icon: "delu-glasses",
+        keys: &[],
+        act: Act::CheckMe,
+    },
+    Cmd {
+        title: "Turn block into to-do",
+        sub: Some("checklist"),
+        icon: "check",
+        keys: &["- [ ]"],
+        act: Act::TurnTodo,
+    },
+    Cmd {
+        title: "Focus mode",
+        sub: None,
+        icon: "eye",
+        keys: &["\u{2318}", "."],
+        act: Act::Focus,
+    },
+    Cmd {
+        title: "Toggle sidebar",
+        sub: None,
+        icon: "sidebar",
+        keys: &["\u{2318}", "\\"],
+        act: Act::Sidebar,
+    },
+    Cmd {
+        title: "Open settings",
+        sub: None,
+        icon: "settings-gear",
+        keys: &["\u{2318}", ","],
+        act: Act::Settings,
+    },
+    Cmd {
+        title: "Add link",
+        sub: Some("to the selected text"),
+        icon: "ft-link",
+        keys: &[],
+        act: Act::Link,
+    },
+    Cmd {
+        title: "New note",
+        sub: None,
+        icon: "plus",
+        keys: &["\u{2318}", "N"],
+        act: Act::NewNote,
+    },
 ];
 
 /// A row of the palette.
@@ -98,7 +149,9 @@ pub(crate) fn matching_commands(q: &str) -> Vec<usize> {
     (0..COMMANDS.len())
         .filter(|&i| {
             let c = &COMMANDS[i];
-            q.is_empty() || c.title.to_lowercase().contains(&q) || c.sub.is_some_and(|s| s.to_lowercase().contains(&q))
+            q.is_empty()
+                || c.title.to_lowercase().contains(&q)
+                || c.sub.is_some_and(|s| s.to_lowercase().contains(&q))
         })
         .collect()
 }
@@ -113,12 +166,17 @@ pub(crate) fn hits(text: &str, q: &str) -> Vec<Range<usize>> {
     if lower.len() != text.len() {
         return vec![];
     }
-    lower.match_indices(q).map(|(i, m)| i..i + m.len()).collect()
+    lower
+        .match_indices(q)
+        .map(|(i, m)| i..i + m.len())
+        .collect()
 }
 
 /// "3 days ago", "14 Mar" or "Mar 2025": when a note was last written, as the palette says it.
 pub(crate) fn when(now: u64, then: u64) -> String {
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
     let ago = now.saturating_sub(then);
     match ago {
         0..=59 => "just now".into(),
@@ -130,30 +188,58 @@ pub(crate) fn when(now: u64, then: u64) -> String {
         },
         _ => {
             let (y, mo, d, _, _) = crate::time::civil(then);
-            let month = MONTHS.get(mo.saturating_sub(1) as usize).copied().unwrap_or("");
-            if y == crate::time::civil(now).0 { format!("{d} {month}") } else { format!("{month} {y}") }
+            let month = MONTHS
+                .get(mo.saturating_sub(1) as usize)
+                .copied()
+                .unwrap_or("");
+            if y == crate::time::civil(now).0 {
+                format!("{d} {month}")
+            } else {
+                format!("{month} {y}")
+            }
         }
     }
 }
 
 /// The soft shadow of transient layers (design notes: one shadow recipe): 0 16 40 -16 on ink.
 pub(crate) fn pop_shadow() -> Vec<BoxShadow> {
-    let (c, a) = if crate::theme::dark() { (Oklch::pct(5., 0.01, 80.), 0.7) } else { (Oklch::pct(21., 0.02, 70.), 0.34) };
+    let (c, a) = if crate::theme::dark() {
+        (Oklch::pct(5., 0.01, 80.), 0.7)
+    } else {
+        (Oklch::pct(21., 0.02, 70.), 0.34)
+    };
     let mut color = c.to_hsla();
     color.a = a;
-    vec![BoxShadow { color, offset: point(px(0.), px(16.)), blur_radius: px(40.), spread_radius: px(-16.), inset: false }]
+    vec![BoxShadow {
+        color,
+        offset: point(px(0.), px(16.)),
+        blur_radius: px(40.),
+        spread_radius: px(-16.),
+        inset: false,
+    }]
 }
 
 /// The flat tint behind a transient layer.
 pub(crate) fn scrim_color() -> Hsla {
-    let (c, a) = if crate::theme::dark() { (Oklch::pct(8., 0.008, 80.), 0.5) } else { (Oklch::pct(21., 0.012, 70.), 0.28) };
+    let (c, a) = if crate::theme::dark() {
+        (Oklch::pct(8., 0.008, 80.), 0.5)
+    } else {
+        (Oklch::pct(21., 0.012, 70.), 0.28)
+    };
     let mut color = c.to_hsla();
     color.a = a;
     color
 }
 
 /// `text` with `marks` bold on the highlighter's fill, in the face and weight given.
-fn marked(text: String, marks: &[Range<usize>], family: &'static str, weight: f32, color: Hsla, window: &Window) -> StyledText {
+fn marked(
+    text: String,
+    marks: &[Range<usize>],
+    family: &'static str,
+    weight: f32,
+    color: Hsla,
+    window: &Window,
+) -> StyledText {
     let mut base = window.text_style();
     base.font_family = family.into();
     base.font_weight = FontWeight(weight);
@@ -173,7 +259,11 @@ fn marked(text: String, marks: &[Range<usize>], family: &'static str, weight: f3
     let mut runs = vec![];
     let mut at = 0;
     for m in marks {
-        if m.start < at || m.end > text.len() || !text.is_char_boundary(m.start) || !text.is_char_boundary(m.end) {
+        if m.start < at
+            || m.end > text.len()
+            || !text.is_char_boundary(m.start)
+            || !text.is_char_boundary(m.end)
+        {
             continue;
         }
         if m.start > at {
@@ -192,42 +282,92 @@ impl Workspace {
     /// Every row the palette shows for the current query, commands first.
     pub(crate) fn palette_rows(&self, cx: &App) -> Vec<Row> {
         let raw = self.search.read(cx).text.trim().to_owned();
+        // "#tag" lists the notes carrying that tag; ">" only commands.
+        if let Some(tag) = raw.strip_prefix('#') {
+            return self.tag_rows(tag).into_iter().map(Row::Note).collect();
+        }
         let only_commands = raw.starts_with('>');
         let q = raw.trim_start_matches('>').trim().to_lowercase();
-        let mut rows: Vec<Row> = matching_commands(&raw).into_iter().map(Row::Command).collect();
+        let mut rows: Vec<Row> = matching_commands(&raw)
+            .into_iter()
+            .map(Row::Command)
+            .collect();
         if !only_commands {
-            let notes = if q.is_empty() { self.search_rows("") } else { self.search_rows(&q) };
-            rows.extend(notes.into_iter().take(if q.is_empty() { 5 } else { NOTES_MAX }).map(Row::Note));
+            let notes = if q.is_empty() {
+                self.search_rows("")
+            } else {
+                self.search_rows(&q)
+            };
+            rows.extend(
+                notes
+                    .into_iter()
+                    .take(if q.is_empty() { 5 } else { NOTES_MAX })
+                    .map(Row::Note),
+            );
         }
         rows
     }
 
+    /// The notes whose tags (inline `#tag` or frontmatter) start with `tag`.
+    pub(crate) fn tag_rows(&self, tag: &str) -> Vec<usize> {
+        let tag = tag.trim().to_lowercase();
+        (0..self.entries.len())
+            .filter(|&i| {
+                let e = &self.entries[i];
+                e.note.is_none()
+                    && !e.meta.attachment()
+                    && delu_md::tags(&e.body)
+                        .iter()
+                        .any(|t| t.name.to_lowercase().starts_with(&tag))
+            })
+            .take(NOTES_MAX)
+            .collect()
+    }
+
     /// Runs the row `ix`: a command or opening a note.
-    pub(crate) fn run_palette_row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn run_palette_row(
+        &mut self,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let rows = self.palette_rows(cx);
         match rows.get(ix).copied() {
             Some(Row::Note(i)) => self.open_found_note(i, window, cx),
             Some(Row::Command(c)) => {
                 self.close_search(window, cx);
                 match COMMANDS[c].act {
-                    Act::CheckMe => window.dispatch_action(Box::new(crate::delu_reader::CheckMe), cx),
-                    Act::TurnTodo => window.dispatch_action(Box::new(crate::editor::keymap::TurnTodo), cx),
+                    Act::CheckMe => {
+                        window.dispatch_action(Box::new(crate::delu_reader::CheckMe), cx)
+                    }
+                    Act::TurnTodo => {
+                        window.dispatch_action(Box::new(crate::editor::keymap::TurnTodo), cx)
+                    }
                     Act::Focus => self.toggle_focus(window, cx),
                     Act::Sidebar => window.dispatch_action(Box::new(crate::app::ToggleSidebar), cx),
                     Act::Settings => window.dispatch_action(Box::new(crate::app::OpenSettings), cx),
                     Act::NewNote => window.dispatch_action(Box::new(crate::app::NewDoc), cx),
+                    Act::Link => window.dispatch_action(Box::new(crate::editor::keymap::Link), cx),
                 }
             }
             None => {}
         }
     }
 
-    pub(crate) fn render_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_palette(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !self.search_open {
             return None;
         }
         let raw = self.search.read(cx).text.trim().to_owned();
-        let q = raw.trim_start_matches('>').trim().to_lowercase();
+        let q = if raw.starts_with('#') {
+            String::new()
+        } else {
+            raw.trim_start_matches('>').trim().to_lowercase()
+        };
         let rows = self.palette_rows(cx);
         let sel = self.search_sel.filter(|s| *s < rows.len());
         let vh = f32::from(window.viewport_size().height);
@@ -245,9 +385,27 @@ impl Workspace {
             .child(crate::design::icon("search", 18., ink(Token::Ink3)))
             .child(div().flex_1().min_w_0().flex().child(self.search.clone()));
 
-        let section = |t: &'static str| div().flex_none().px(px(16.)).pt(px(12.)).pb(px(4.)).text_size(px(12.)).line_height(px(16.8)).font_weight(FontWeight(650.)).text_color(ink(Token::Ink3)).child(t);
+        let section = |t: &'static str| {
+            div()
+                .flex_none()
+                .px(px(16.))
+                .pt(px(12.))
+                .pb(px(4.))
+                .text_size(px(12.))
+                .line_height(px(16.8))
+                .font_weight(FontWeight(650.))
+                .text_color(ink(Token::Ink3))
+                .child(t)
+        };
 
-        let mut list = div().id("search-results").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.search_scroll).flex().flex_col();
+        let mut list = div()
+            .id("search-results")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.search_scroll)
+            .flex()
+            .flex_col();
         let mut group: Option<bool> = None;
         for (ix, row) in rows.iter().enumerate() {
             let is_cmd = matches!(row, Row::Command(_));
@@ -264,11 +422,23 @@ impl Workspace {
             list = list.child(div().flex_none().h(px(8.)));
         }
         if rows.is_empty() {
-            list = list.child(div().px(px(24.)).py(px(16.)).text_size(px(14.)).text_color(ink(Token::Ink3)).child("Nothing matches. Try fewer letters."));
+            list = list.child(
+                div()
+                    .px(px(24.))
+                    .py(px(16.))
+                    .text_size(px(14.))
+                    .text_color(ink(Token::Ink3))
+                    .child("Nothing matches. Try fewer letters."),
+            );
         }
 
         let foot_item = |keys: Vec<&'static str>, text: &'static str| {
-            div().flex().items_center().gap(px(5.)).children(keys.into_iter().map(kbd)).child(text)
+            div()
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .children(keys.into_iter().map(kbd))
+                .child(text)
         };
         let footer = div()
             .flex_none()
@@ -286,8 +456,16 @@ impl Workspace {
             .text_color(ink(Token::Ink3))
             .child(foot_item(vec!["\u{2191}", "\u{2193}"], "move"))
             .child(foot_item(vec!["\u{21b5}"], "run"))
-            .child(foot_item(vec!["\u{2318}\u{21b5}"], "open beside"))
-            .child(div().ml_auto().flex().items_center().gap(px(14.)).child(foot_item(vec![">"], "commands")).child(foot_item(vec!["#"], "tags")).child(foot_item(vec!["esc"], "close")));
+            .child(
+                div()
+                    .ml_auto()
+                    .flex()
+                    .items_center()
+                    .gap(px(14.))
+                    .child(foot_item(vec![">"], "commands"))
+                    .child(foot_item(vec!["#"], "tags"))
+                    .child(foot_item(vec!["esc"], "close")),
+            );
 
         let palette = div()
             .id("search-dialog")
@@ -320,7 +498,10 @@ impl Workspace {
                     .justify_center()
                     .items_start()
                     .pt(px(TOP))
-                    .on_mouse_down(MouseButton::Left, cx.listener(|w, _, window, cx| w.close_search(window, cx)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|w, _, window, cx| w.close_search(window, cx)),
+                    )
                     .child(palette),
             )
             .with_priority(3)
@@ -329,7 +510,16 @@ impl Workspace {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn palette_row(&self, ix: usize, row: Row, selected: bool, q: &str, now: u64, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn palette_row(
+        &self,
+        ix: usize,
+        row: Row,
+        selected: bool,
+        q: &str,
+        now: u64,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let base = div()
             .id(("search-hit", ix))
             .flex_none()
@@ -351,42 +541,135 @@ impl Workspace {
                 }
             }))
             .on_click(cx.listener(move |w, _, window, cx| w.run_palette_row(ix, window, cx)));
-        let icon_cell = |name: &str| div().flex_none().w(px(24.)).flex().items_center().justify_center().child(crate::design::icon(name, 16., ink(Token::Ink3)));
-        let text = |s: String, marks: Vec<Range<usize>>| marked(s, &marks, theme::UI_FONT, 500., ink(Token::Ink), window);
+        let icon_cell = |name: &str| {
+            div()
+                .flex_none()
+                .w(px(24.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(crate::design::icon(name, 16., ink(Token::Ink3)))
+        };
+        let text = |s: String, marks: Vec<Range<usize>>| {
+            marked(s, &marks, theme::UI_FONT, 400., ink(Token::Ink), window)
+        };
         // the highlighter's box is the font's, not the row's: a short line box makes it so
         let tight = |d: Div| d.line_height(px(17.));
         match row {
             Row::Command(c) => {
                 let cmd = &COMMANDS[c];
                 let title = tight(div()).child(text(cmd.title.to_owned(), hits(cmd.title, q)));
-                let sub = cmd.sub.map(|s| div().ml(px(8.)).text_size(px(12.5)).line_height(px(16.)).text_color(ink(Token::Ink3)).child(marked(s.to_owned(), &hits(s, q), theme::UI_FONT, 500., ink(Token::Ink3), window)));
+                let sub = cmd.sub.map(|s| {
+                    div()
+                        .ml(px(8.))
+                        .text_size(px(12.5))
+                        .line_height(px(16.))
+                        .text_color(ink(Token::Ink3))
+                        .child(marked(
+                            s.to_owned(),
+                            &hits(s, q),
+                            theme::UI_FONT,
+                            400.,
+                            ink(Token::Ink3),
+                            window,
+                        ))
+                });
                 base.child(icon_cell(cmd.icon))
-                    .child(div().flex_1().min_w_0().flex().items_baseline().whitespace_nowrap().child(title).children(sub))
-                    .child(div().flex_none().flex().items_center().gap(px(4.)).children(cmd.keys.iter().map(|k| kbd(k))))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_baseline()
+                            .whitespace_nowrap()
+                            .child(title)
+                            .children(sub),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .children(cmd.keys.iter().map(|k| kbd(k))),
+                    )
                     .into_any_element()
             }
             Row::Note(i) => {
-                let Some(e) = self.entries.get(i) else { return base.into_any_element() };
+                let Some(e) = self.entries.get(i) else {
+                    return base.into_any_element();
+                };
                 let title = display_title(&e.title);
                 let title_hits = hits(&title, q);
-                let folder = e.id.rsplit_once('/').and_then(|(dir, _)| dir.rsplit('/').next()).filter(|d| !d.is_empty()).map(str::to_owned);
-                let snippet = title_hits.is_empty().then(|| crate::search::snippet(&e.body, q, Default::default())).flatten().map(|(t, _)| {
-                    let first = t.split('\u{a0}').next().unwrap_or("").trim().to_owned();
-                    let cut = first.char_indices().nth(56).map_or(first.len(), |(b, _)| b);
-                    if cut < first.len() { format!("{}\u{2026}", &first[..cut]) } else { first }
-                });
+                let folder = e
+                    .meta
+                    .parent
+                    .as_ref()
+                    .and_then(|pid| self.entries.iter().find(|x| &x.id == pid))
+                    .map(|x| display_title(&x.title).to_string());
+                let snippet = title_hits
+                    .is_empty()
+                    .then(|| crate::search::snippet(&e.body, q, Default::default()))
+                    .flatten()
+                    .map(|(t, _)| {
+                        let first = t.split('\u{a0}').next().unwrap_or("").trim().to_owned();
+                        let cut = first.char_indices().nth(56).map_or(first.len(), |(b, _)| b);
+                        if cut < first.len() {
+                            format!("{}\u{2026}", &first[..cut])
+                        } else {
+                            first
+                        }
+                    });
                 let sub: Option<AnyElement> = match (snippet, folder) {
                     (Some(s), _) => {
                         let h = hits(&s, q);
-                        Some(div().ml(px(8.)).text_size(px(15.5)).child(marked(s, &h, theme::PROSE_FONT, 400., ink(Token::Ink2), window)).into_any_element())
+                        Some(
+                            div()
+                                .ml(px(8.))
+                                .relative()
+                                .top(px(4.))
+                                .text_size(px(15.5))
+                                .child(marked(
+                                    s,
+                                    &h,
+                                    theme::PROSE_FONT,
+                                    400.,
+                                    ink(Token::Ink2),
+                                    window,
+                                ))
+                                .into_any_element(),
+                        )
                     }
-                    (None, Some(f)) => Some(div().ml(px(8.)).text_size(px(12.5)).text_color(ink(Token::Ink3)).child(f).into_any_element()),
+                    (None, Some(f)) => Some(
+                        div()
+                            .ml(px(8.))
+                            .text_size(px(12.5))
+                            .text_color(ink(Token::Ink3))
+                            .child(f)
+                            .into_any_element(),
+                    ),
                     (None, None) => None,
                 };
                 let stamp = when(now, e.meta.modified.max(e.meta.opened));
                 base.child(icon_cell("doc"))
-                    .child(div().flex_1().min_w_0().flex().items_baseline().overflow_hidden().whitespace_nowrap().child(tight(div()).child(text(title, title_hits))).children(sub))
-                    .child(div().flex_none().text_size(px(12.)).text_color(ink(Token::Ink3)).child(stamp))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_baseline()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(tight(div()).child(text(title, title_hits)))
+                            .children(sub),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(12.))
+                            .text_color(ink(Token::Ink3))
+                            .child(stamp),
+                    )
                     .into_any_element()
             }
         }
@@ -401,8 +684,18 @@ mod tests {
 
     #[test]
     fn che_finds_the_three_commands_of_the_mockup() {
-        let found: Vec<&str> = matching_commands("che").into_iter().map(|i| COMMANDS[i].title).collect();
-        assert_eq!(found, ["Check me", "Check from cursor to end", "Turn block into to-do"]);
+        let found: Vec<&str> = matching_commands("che")
+            .into_iter()
+            .map(|i| COMMANDS[i].title)
+            .collect();
+        assert_eq!(
+            found,
+            [
+                "Check me",
+                "Check from cursor to end",
+                "Turn block into to-do"
+            ]
+        );
     }
 
     #[test]
