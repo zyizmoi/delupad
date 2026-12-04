@@ -13,7 +13,8 @@ use super::bottom_bar::{BottomBarActions, phone_bottom_bar};
 use crate::app::{View, Workspace};
 use crate::delu_theme::{self as delu, Token};
 use crate::store::Entry;
-use crate::ui::icon;
+use crate::theme::Theme;
+use crate::ui::{TitleBarExt as _, icon};
 
 fn c(t: Token) -> gpui::Hsla {
     delu::color(t)
@@ -131,6 +132,8 @@ impl Workspace {
         let _ = menu_id;
         let two = sub.is_some();
         let probe = crate::devtools::row_probe(label.clone());
+        // a mouse or trackpad still lights the row under it (the touch layout is the width's, not the pointer's)
+        let hover = super::env(cx).input.hover();
         div()
             .relative()
             .id(gpui::SharedString::from(format!("tr-{key}-{id}")))
@@ -159,6 +162,9 @@ impl Workspace {
             })
             .when(active, |d| {
                 d.bg(c(Token::Paper3)).font_weight(FontWeight(650.))
+            })
+            .when(hover && !active, |d| {
+                d.hover(|s| s.bg(Theme::sidebar_hover()))
             })
             .children(probe)
             .children(lead)
@@ -712,8 +718,10 @@ impl Workspace {
             .flex()
             .flex_col()
             .bg(c(Token::Paper2))
-            .pt(px(env.safe.top + crate::design::chrome::top_clear()))
+            .pt(px(env.safe.top))
             .border_r_1()
+            // the strip by the traffic lights drags the window like a native title bar
+            .child(crate::design::chrome::titlebar_row())
             .border_color(c(Token::Rule))
             .child(vault)
             .child(search)
@@ -843,10 +851,11 @@ impl Workspace {
         id: &'static str,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        use crate::ui::TipExt as _;
+        use crate::ui::{TipExt as _, TitleBarExt as _};
         div()
             .id(id)
             .debug_selector(|| id.into())
+            .no_drag()
             .size(px(48.))
             .flex_none()
             .flex()
@@ -895,6 +904,7 @@ impl Workspace {
             .pr(px(4.))
             .text_size(px(15.5))
             .text_color(ink2)
+            .title_bar()
             .child(
                 // the library as a drawer over the note (owner's change, 5 Dec 2026); History Back and
                 // Forward stay on the system back, Android back and the history entries
@@ -909,6 +919,7 @@ impl Workspace {
                     .children(self.gx_chip(cx).map(|(n, t, _)| {
                         div()
                             .id("phone-conn")
+                            .no_drag()
                             .h(px(36.))
                             .px(px(12.))
                             .mr(px(6.))
@@ -934,6 +945,7 @@ impl Workspace {
                         (self.reader.path.is_some() && self.reader.bridge.is_some()).then(|| {
                             div()
                                 .id("phone-count")
+                                .no_drag()
                                 .h(px(36.))
                                 .px(px(12.))
                                 .flex()
@@ -972,11 +984,24 @@ impl Workspace {
                                 .absolute()
                                 .inset_0(),
                             )
-                            .on_click(cx.listener(move |w, _, _, cx| {
-                                w.doc_menu = !doc_open;
-                                w.doc_sub = None;
-                                cx.notify();
-                            })),
+                            // opens on the press, as the desktop's does; the menu's outside-press
+                            // dismissal leaves a press on this button to it (`Popover::dismiss`)
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |w, _, _, cx| {
+                                    cx.stop_propagation();
+                                    w.doc_menu = !doc_open;
+                                    w.doc_sub = None;
+                                    cx.notify();
+                                }),
+                            )
+                            .on_click(crate::design::focus::keyboard_click(cx.listener(
+                                move |w, _, _, cx| {
+                                    w.doc_menu = !doc_open;
+                                    w.doc_sub = None;
+                                    cx.notify();
+                                },
+                            ))),
                     ),
             )
     }

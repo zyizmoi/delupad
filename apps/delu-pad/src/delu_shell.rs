@@ -1121,13 +1121,7 @@ impl Workspace {
         let mut menu = Popover::new("reader-cadence")
             .menu()
             .w(px(220.))
-            .on_mouse_down_out(cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
-                // A press on the trigger: its click toggles (Zed's PopoverMenu closes on that press too).
-                if b.contains(&ev.position) {
-                    return;
-                }
-                close(w, cx);
-            }))
+            .dismiss(&[Some(b)], crate::docmenu::on_ws(cx, close))
             .keyboard(crate::docmenu::on_ws(cx, close));
         for (i, (mode, label)) in [
             (delu_ai::Mode::AfterParagraph, "After each paragraph"),

@@ -1001,6 +1001,176 @@ fn the_doc_menu_takes_the_arrow_keys_from_the_note(cx: &mut TestAppContext) {
     );
 }
 
+/// Esc on the ⋯ menu gives the caret back to the note: a typed key inserts (QA 32).
+#[gpui::test]
+fn escape_on_the_doc_menu_returns_the_caret_to_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.doc_menu = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1360., 900.));
+    cx.run_until_parked();
+    assert!(cx.update(|window, _| crate::design::menu_has_focus(window)));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    cx.run_until_parked();
+    assert!(!ws.read_with(cx, |w, _| w.doc_menu), "Esc shuts the menu");
+    let in_note = cx.update(|window, cx| {
+        ws.read(cx)
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.read(cx).focus.is_focused(window))
+    });
+    assert!(in_note, "the caret is back in the note");
+}
+
+/// With the Graph open, a key typed into the sidebar's rename field is the field's, not a Graph
+/// shortcut (T, P, A, D, 1 to 8): "Talent" stays "Talent" (QA 32).
+#[gpui::test]
+fn the_graph_shortcuts_leave_a_rename_field_alone(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_two_notes(cx);
+    ws.update(cx, |w, _| w.sidebar_open = true);
+    draw(cx, &ws, (1360., 900.));
+    let id = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Newsletter")
+            .map(|e| e.id.clone())
+            .expect("the note")
+    });
+    ws.update(cx, |w, cx| {
+        w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)
+    });
+    draw(cx, &ws, (1360., 900.));
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.start_rename(&id, window, cx)));
+    draw(cx, &ws, (1360., 900.));
+    let mask = ws.read_with(cx, |w, _| w.gx.mask);
+    cx.simulate_keystrokes("t a l e n t 1");
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.gx.mask, mask, "T and 1 did not toggle the Graph's chips");
+    });
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let t = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| e.title.clone())
+    });
+    assert_eq!(t.as_deref(), Some("talent1"));
+}
+
+/// "/" in the Graph puts the caret in "Find a note", and its keys are its own; Esc empties it and
+/// gives the keys back (QA 31).
+#[gpui::test]
+fn the_graph_find_field_takes_the_caret_and_its_keys(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_two_notes(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)
+    });
+    draw(cx, &ws, (1360., 900.));
+    let mask = ws.read_with(cx, |w, _| w.gx.mask);
+    cx.simulate_keystrokes("/");
+    draw(cx, &ws, (1360., 900.));
+    let on = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            ws.read(cx)
+                .gx
+                .find_field
+                .as_ref()
+                .is_some_and(|f| f.read(cx).is_focused(window))
+        })
+    };
+    assert!(on(&ws, cx), "/ puts the caret in the field");
+    cx.simulate_keystrokes("t");
+    let text = ws.read_with(cx, |w, cx| {
+        w.gx.find_field.as_ref().map(|f| f.read(cx).text.clone())
+    });
+    assert_eq!(text.as_deref(), Some("t"));
+    assert_eq!(ws.read_with(cx, |w, _| w.gx.mask), mask, "T is text here");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    let text = ws.read_with(cx, |w, cx| {
+        w.gx.find_field.as_ref().map(|f| f.read(cx).text.clone())
+    });
+    assert_eq!(text.as_deref(), Some(""), "Esc empties it");
+    assert!(!on(&ws, cx), "Esc gives the keys back");
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.view),
+        View::Graph,
+        "and stays on the Graph"
+    );
+}
+
+/// A second press on a menu's trigger closes the menu, and the click that follows does not open it
+/// again: the outside-press dismissal leaves the trigger's own press alone (`Popover::dismiss`).
+fn second_press_closes(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    size: (f32, f32),
+    trigger: impl Fn(&Workspace) -> Option<gpui::Bounds<gpui::Pixels>>,
+    open: impl Fn(&Workspace) -> bool,
+) {
+    draw(cx, ws, size);
+    let at = ws
+        .read_with(cx, |w, _| trigger(w))
+        .expect("the trigger was drawn")
+        .center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    draw(cx, ws, size);
+    assert!(ws.read_with(cx, |w, _| open(w)), "the first press opens it");
+    cx.simulate_click(at, gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, ws, size);
+    assert!(
+        !ws.read_with(cx, |w, _| open(w)),
+        "the second press closes it and the click does not reopen it"
+    );
+}
+
+#[gpui::test]
+fn a_second_press_on_the_doc_menu_trigger_closes_it_on_desktop(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    second_press_closes(
+        &ws,
+        cx,
+        (1360., 900.),
+        |w| w.more_btn_bounds.get(),
+        |w| w.doc_menu,
+    );
+}
+
+#[gpui::test]
+fn a_second_press_on_the_doc_menu_trigger_closes_it_on_a_phone(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    second_press_closes(
+        &ws,
+        cx,
+        (390., 800.),
+        |w| w.more_btn_bounds.get(),
+        |w| w.doc_menu,
+    );
+}
+
+#[gpui::test]
+fn a_second_press_on_the_trash_days_trigger_closes_it(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.show_view(View::Trash, cx));
+    second_press_closes(
+        &ws,
+        cx,
+        (1360., 900.),
+        |w| w.folder_page.anchor("trash-days"),
+        |w| w.trash_days_menu,
+    );
+}
+
 /// Check me with a provider that has no key opens Settings at the key field (QA 29).
 #[gpui::test]
 fn the_key_prompt_opens_settings_on_the_delu_page(cx: &mut TestAppContext) {
@@ -1108,6 +1278,134 @@ fn regions_fill_their_slots(cx: &mut TestAppContext) {
         cx.debug_bounds("region-top-bar").is_none(),
         "no top bar in focus mode"
     );
+}
+
+/// What a press at `(x, y)` asks of the window: true when the strip starts a window move.
+fn drags_at(cx: &mut VisualTestContext, x: f32, y: f32) -> bool {
+    crate::ui::TITLE_BAR_ACTS.with(|a| a.borrow_mut().clear());
+    let at = gpui::point(px(x), px(y));
+    cx.simulate_mouse_move(at, None, Default::default());
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, Default::default());
+    crate::ui::TITLE_BAR_ACTS.with(|a| !a.borrow().is_empty())
+}
+
+fn open_page(ws: &Entity<Workspace>, cx: &mut VisualTestContext, name: &str, sidebar: bool) {
+    ws.update(cx, |v, cx| {
+        v.sidebar_open = sidebar;
+        match name {
+            "note" => v.show_view(View::Doc, cx),
+            "folder" => v.show_view(View::Folder, cx),
+            "trash" => v.show_view(View::Trash, cx),
+            "settings" => v.open_settings(Page::General, cx),
+            "graph" => v.gx_open(Mode::Graph, cx),
+            "table" => v.gx_open(Mode::Table, cx),
+            _ => v.gx_open(Mode::Tensions, cx),
+        }
+        cx.notify();
+    });
+}
+
+/// The top strip of the window works like a native title bar on every page and at every layout:
+/// a press on its empty space starts a window move (a double press zooms it). QA entry 33.
+#[gpui::test]
+fn the_top_strip_drags_the_window(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for (w, h) in [(1214., 800.), (1440., 900.), (820., 1100.), (390., 844.)] {
+        for sidebar in [true, false] {
+            for page in [
+                "note", "folder", "trash", "settings", "graph", "table", "tens",
+            ] {
+                open_page(&ws, cx, page, sidebar);
+                draw(cx, &ws, (w, h));
+                draw(cx, &ws, (w, h));
+                let at = format!("{w}x{h} {page} sidebar={sidebar}");
+                let mut hits = 0;
+                let mut n = 0;
+                let mut x = 2.;
+                while x < w {
+                    n += 1;
+                    hits += usize::from(drags_at(cx, x, 10.5));
+                    x += 8.;
+                }
+                assert!(
+                    hits * 4 >= n,
+                    "{at}: the strip drags at {hits} of {n} points"
+                );
+                // the strip over the library (the traffic lights' side) drags too
+                if w >= 1000. && sidebar && !matches!(page, "settings") {
+                    assert!(drags_at(cx, 100., 10.5), "{at}: sidebar strip");
+                }
+            }
+        }
+    }
+}
+
+/// Buttons on the strip keep their presses: no move, no zoom.
+#[gpui::test]
+fn buttons_on_the_top_strip_do_not_drag(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for (w, h) in [(1214., 800.), (1440., 900.), (820., 1100.)] {
+        for page in ["graph", "table", "tens"] {
+            open_page(&ws, cx, page, true);
+            draw(cx, &ws, (w, h));
+            draw(cx, &ws, (w, h));
+            let at = format!("{w}x{h} {page}");
+            let mut seen = 0;
+            for sel in ["gx-pill-tb-tens", "gx-pill-table", "gx-pill-tb-props"] {
+                let Some(b) = cx.debug_bounds(sel) else {
+                    continue;
+                };
+                seen += 1;
+                let (cx_, cy) = (f32::from(b.center().x), f32::from(b.center().y));
+                assert!(!drags_at(cx, cx_, cy), "{at}: {sel} starts a window move");
+                // the air just left of the button is the strip's
+                assert!(
+                    drags_at(cx, f32::from(b.left()) - 3., cy),
+                    "{at}: beside {sel} the strip drags"
+                );
+            }
+            assert!(seen > 0, "{at}: no Graph button drawn");
+        }
+    }
+}
+
+/// The Graph's chip row sits under its top bar, never behind it, and no chip is cut at its top
+/// or bottom (the bar's slot and the bar agree at every layout).
+#[gpui::test]
+fn the_graph_chip_row_clears_the_top_bar(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    let mut rows = 0;
+    for (w, h) in [
+        (1214., 800.),
+        (1440., 900.),
+        (1000., 800.),
+        (820., 1100.),
+        (1324., 800.),
+    ] {
+        for page in ["graph", "table"] {
+            open_page(&ws, cx, page, true);
+            draw(cx, &ws, (w, h));
+            draw(cx, &ws, (w, h));
+            let at = format!("{w}x{h} {page}");
+            let top = cx.debug_bounds("gx-top").expect("graph top bar drawn");
+            let Some(row) = cx.debug_bounds("gx-chips-row") else {
+                continue;
+            };
+            rows += 1;
+            assert!(
+                row.top() >= top.bottom(),
+                "{at}: the bar {top:?} covers the chip row {row:?}"
+            );
+            let chip = cx
+                .debug_bounds("gx-chip-only")
+                .expect("only-tensions chip drawn");
+            assert!(
+                chip.top() >= row.top() && chip.bottom() <= row.bottom(),
+                "{at}: the chip {chip:?} leaves its row {row:?}"
+            );
+        }
+    }
+    assert!(rows > 0, "the chip row was never drawn");
 }
 
 /// A drawer opened on a tablet closes on Esc and on a change of layout.
