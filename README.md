@@ -23,7 +23,7 @@ iOS is not planned. Feature status on each platform is in [docs/parity.md](docs/
 
 ## Build and test
 
-You need Rust 1.99.1. `rust-toolchain.toml` pins it, and rustup installs it on first use, with clippy, rustfmt and the wasm32 and Android targets. `rust-version` in `Cargo.toml` (1.99) is the minimum the crates declare.
+You need Rust 1.100.1. `rust-toolchain.toml` pins it, and rustup installs it on first use, with clippy, rustfmt and the wasm32 and Android targets. `rust-version` in `Cargo.toml` (1.100) is the minimum the crates declare.
 
 ```sh
 cargo test --workspace
