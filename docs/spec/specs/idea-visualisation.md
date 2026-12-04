@@ -176,7 +176,7 @@ The editor pane becomes the graph. The sidebar stays. Anatomy:
 - **Status strip**, 28: mono, "2,014 notes · 41 areas · 6,880 connections shown of 19,210 · on this device".
 - **Loose notes pill**, bottom left, 28 high: "Loose notes 63". It opens the loose notes as a list. Loose notes are not scattered over the canvas (§6.6 is the exception for small libraries).
 
-On open, the graph centres on the current note at mid zoom with its neighbourhood in focus. "Fit" shows the whole library.
+On open, the graph is at "fit": the whole library in view with 72 px margins, the current note filled pear and its neighbourhood in full ink (frames `desktop-graph-10`, `desktop-graph-2000`). A big library reads as area discs there, and the area that holds the current note is open. The camera does not open zoomed on the note: that left the rest of the library off screen and the graph looked empty. Space (§6.9) is what centres on the focused note. The portrait tablet has one pane, so the selected note's panel is a 340 px drawer over a flat scrim, shown after a pick (`tablet-portrait-graph`).
 
 ### 6.5 States of the Graph
 
@@ -619,6 +619,19 @@ All core code lives in a new crate `delu-graph` (wasm-clean: no threads, no cloc
 | Draw | GPUI `canvas`: `paint_quad` for discs, `paint_path` with `PathBuilder::stroke` (and `dash_array`) for edges; edge paths cached and rebuilt only when an endpoint moves | ≤ 4 ms per frame for 3,000 edges and 2,000 nodes in view | ≤ 8 ms | Straight edges only; double line = two offset paths |
 
 **Battery and frames.** The graph requests frames (`request_animation_frame`) only while the layout is hot, during a drag, pan or zoom, or during a 160 ms camera move. When alpha drops below the minimum, it stops for good. The graph at rest is 0 % CPU. On battery the layout never runs unless "Tidy" is pressed, and then it is capped at 3 s.
+
+**Measured (2,000 notes, 4 Dec 2026, M-series Mac, debug build, hashing embedder).** `delu_bench_2k_notes_idle_budget` and `two_thousand_nodes_and_three_thousand_edges_frame_in_budget` (debug builds only, which is an upper bound; the release figures are for the owner's consolidated run of `cargo test --release --bin delu-pad delu_bench_2k -- --ignored --nocapture`):
+
+| What | Result | Budget |
+|---|---|---|
+| Full build (links, vectors, similar, areas, labels, layout), 52 areas | 39.6 s debug | < 1 s plus layout on release; to be re-measured in release |
+| Save with no change (hash check) | 1.8 ms | instant |
+| One edit (embed one note, scan its rows, update) | 80 ms debug | 500 ms |
+| Frame preparation, 2,000 nodes, about 260 edges in view per frame (12,911 over 50 frames) | 1.0 ms debug | 4 ms |
+| Idle CPU, 3 s with the Graph open and nothing moving | 0.00 s | 0 |
+| Memory: before 16 MB, after the build 36 MB, idle 30 MB; vectors 4.3 MB | +14 MB held | under 150 MB |
+
+The debug full build is dominated by the embedder and Leiden in unoptimised code, so it is not a release number. Open time on the first visit is the build; later visits reuse the cache and warm layout.
 
 **Stability.** The mental-map research (research §4) says preserved layouts make people faster and more accurate. So: positions persist; re-layout starts warm; an edit to one note moves only its neighbourhood; areas keep their place (the area-level layout is anchored); and "Tidy" (a full fresh layout) is an explicit user action.
 

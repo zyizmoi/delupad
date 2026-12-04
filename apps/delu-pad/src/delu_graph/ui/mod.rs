@@ -155,6 +155,10 @@ pub(crate) struct GraphUi {
     pub(crate) dirty: bool,
     /// The user panned or zoomed: a new layout no longer refits the view.
     pub(crate) touched: bool,
+    /// A note was picked on the canvas: a phone shows its sheet only then.
+    pub(crate) picked: bool,
+    /// The phone's filter sheet is open (design/ideas/phone-graph-filters.png).
+    pub(crate) filters: bool,
 }
 
 impl Default for GraphUi {
@@ -191,6 +195,8 @@ impl Default for GraphUi {
             fit_next: false,
             dirty: false,
             touched: false,
+            picked: false,
+            filters: false,
         }
     }
 }
@@ -233,6 +239,7 @@ impl Workspace {
         }
         self.gx.cam.set(None);
         self.gx.touched = false;
+        self.gx.picked = false;
         self.gx.fit_next = false;
         self.gx.card = 0;
         self.graph.update(cx, |g, cx| {
@@ -303,6 +310,7 @@ impl Workspace {
             ps.to = Some(p.clone());
             ps.picking = false;
         }
+        self.gx.picked = path.is_some();
         self.gx.selected = path;
         self.gx.peek = None;
         cx.notify();
@@ -458,6 +466,16 @@ impl Workspace {
     }
 
     /// Cmd+Shift+C.
+    /// Shows the Connections of the open note: the panel beside it, or the Graph centred on it when no note is open.
+    pub(crate) fn gx_show_connections(&mut self, cx: &mut Context<Self>) {
+        if self.current.is_some() && self.view == View::Doc {
+            self.gx.panel = true;
+            cx.notify();
+        } else {
+            self.gx_open(Mode::Graph, cx);
+        }
+    }
+
     pub(crate) fn gx_toggle_panel(&mut self, cx: &mut Context<Self>) {
         self.gx.panel = !self.gx.panel;
         cx.notify();
