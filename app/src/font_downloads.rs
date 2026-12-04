@@ -1,27 +1,16 @@
-//! Fonts fetched on demand (docs/FONTS.md). `packaging/fonts.json` lists
-//! them: the board's CJK handwriting face Xiaolai (14 MB compressed, which
-//! shipped builds no longer carry: build.rs, `embed-xiaolai`) and the faces
-//! 设置 › 文档字体 offers to download. Nothing is fetched until it is needed:
-//! Xiaolai when a board has CJK text Excalifont lacks (or copies a picture of
-//! it), a document font when the reader picks it.
+//! Fonts that are not in the binary (docs/FONTS.md). Delu Pad fetches nothing: the catalog
+//! `packaging/fonts.json` is empty, so no document font is offered for download and no
+//! board font is fetched. The fork's download site (quiet.md) and its curl fetch were removed
+//! (docs/network.md); the Xiaolai board face is used only when a build embeds it
+//! (`embed-xiaolai`, build.rs), otherwise CJK board text falls back to a system font.
 //!
-//! Each file is fetched with `curl`, as updates are (`update::curl_command`:
-//! HTTPS only, the system's proxy settings), from
-//! `https://download.quiet.md/fonts/<name>`, a name that carries the file's
-//! SHA-256, which the catalog (compiled in) holds in full: a file that
-//! differs is thrown away. tools/fonts/stage.py builds the files from their
-//! upstream releases and scripts/publish-downloads.sh uploads them before a
-//! release. Verified files are kept in the app's data folder (not the
-//! library), shared by the board and the document fonts, and checked again
-//! when loaded; a copy that no longer verifies is fetched again (or, for a
-//! document font, offered again). One fetch per font at a time; a failure
-//! is silent and tried again only when needed after a growing pause (`Gate`).
+//! A font that is in the catalog and already verified in the app's data folder is still
+//! read from there (`obtain`). `Changed` says a font arrived (or failed); `Tick` repaints
+//! progress. `QUIET_MD_FONT_DIR` replaces the cache folder, `QUIET_MD_TRIAL_FONTS=1` lists
+//! the trial fonts.
 //!
-//! `Changed` says a font arrived (or failed); `Tick` repaints progress while
-//! anything downloads. `QUIET_MD_FONT_URL` points at another folder (testing:
-//! http and any host allowed, and a compiled-in Xiaolai is ignored),
-//! `QUIET_MD_FONT_DIR` replaces the cache folder, `QUIET_MD_TRIAL_FONTS=1`
-//! lists the trial fonts (as preview builds do).
+//! TODO(fonts): to offer fonts again, bundle them with the app (assets/fonts) rather than
+//! adding a download host; the network check (scripts/check-network.sh) would reject one.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Deserialize;
@@ -32,7 +21,6 @@ use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::Duration;
 use web_time::Instant;
 
-const BASE: &str = "https://download.quiet.md/fonts/";
 /// Whether release builds list the fonts marked `trial` (being tried out
 /// before they are offered to everyone).
 pub const TRIAL_FONTS: bool = false;
@@ -139,14 +127,8 @@ thread_local! {
 /// Lets `want` report back to the app (main thread, at launch).
 pub fn init(cx: &gpui::App) { APP.with(|a| *a.borrow_mut() = Some(cx.to_async())); }
 
-fn override_url() -> Option<&'static str> {
-    static U: OnceLock<Option<String>> = OnceLock::new();
-    U.get_or_init(|| std::env::var("QUIET_MD_FONT_URL").ok().filter(|u| !u.is_empty())).as_deref()
-}
-
-/// Xiaolai compiled in (`embed-xiaolai`), unless a test points elsewhere.
+/// Xiaolai compiled in (`embed-xiaolai`).
 fn embedded_xiaolai() -> Option<&'static [u8]> {
-    if override_url().is_some() { return None; }
     #[cfg(test)]
     { Some(include_bytes!("../assets/fonts/excalidraw/Xiaolai-Regular.ttf.zlib")) }
     #[cfg(not(test))]
@@ -229,7 +211,7 @@ pub fn want(id: &str, mode: Mode) {
     let id = id.to_string();
     let fetch = mode != Mode::Cache;
     app.spawn(async move |cx| {
-        let task = { let id = id.clone(); cx.background_spawn(async move { obtain(&id, fetch) }) };
+        let task = { let id = id.clone(); cx.background_spawn(async move { obtain(&id) }) };
         let got = task.await;
         cx.update(|cx| arrived(&id, got, fetch, cx));
     }).detach();
@@ -303,12 +285,7 @@ pub fn delete(id: &str) -> std::io::Result<()> {
 pub fn cache_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("QUIET_MD_FONT_DIR") { return PathBuf::from(d); }
     static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    DIR.get_or_init(|| {
-        let new = fdl_core::app_dirs::data_dir().join("fonts");
-        // Fonts downloaded before the rename: copied once, the old folder stays.
-        if !cfg!(test) { let _ = fdl_core::app_dirs::migrate(&dirs::data_local_dir().unwrap_or_else(fdl_core::vfs::temp_dir).join("quiet.md").join("fonts"), &new); }
-        new
-    }).clone()
+    DIR.get_or_init(|| fdl_core::app_dirs::data_dir().join("fonts")).clone()
 }
 
 fn part_path(path: &Path) -> PathBuf { path.with_extension(format!("{}.part", fdl_core::vfs::process_id())) }
@@ -321,9 +298,9 @@ pub fn cached(f: &File, path: &Path) -> Option<Vec<u8>> {
     None
 }
 
-/// Every file of font `id`: the cache, else (`fetch`) the download site;
-/// verified and unpacked (off the main thread). Err(None): not cached.
-fn obtain(id: &str, fetch: bool) -> Result<Vec<&'static [u8]>, Option<String>> {
+/// Every file of font `id` from the cache, verified and unpacked (off the main
+/// thread). Nothing is downloaded. Err(None): not cached.
+fn obtain(id: &str) -> Result<Vec<&'static [u8]>, Option<String>> {
     let e = entry(id).ok_or(None)?;
     let dir = cache_dir();
     let mut out = vec![];
@@ -331,98 +308,56 @@ fn obtain(id: &str, fetch: bool) -> Result<Vec<&'static [u8]>, Option<String>> {
         let path = dir.join(&f.name);
         let b = match cached(f, &path) {
             Some(b) => b,
-            None if !fetch => return Err(None),
-            None => {
-                std::fs::create_dir_all(&dir).map_err(|e| Some(e.to_string()))?;
-                let base = override_url().unwrap_or(BASE);
-                download(f, &format!("{}/{}", base.trim_end_matches('/'), f.name), &path, override_url().is_some()).map_err(Some)?
-            }
+            None => return Err(None),
         };
         out.push(if f.zlib { inflate(&b).ok_or_else(|| Some("inflate".to_string()))? } else { &*Box::leak(b.into_boxed_slice()) });
     }
     Ok(out)
 }
 
-/// Fetches `url` into `path` through a part file of this process's own (two
-/// running copies may fetch at once; the rename is atomic).
-fn download(f: &File, url: &str, path: &Path, testing: bool) -> Result<Vec<u8>, String> {
-    let part = part_path(path);
-    // curl gets no path: see update::fetch_package.
-    let out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
-    let keep = (|| {
-        let o = crate::update::curl_command(testing).args(["--max-time", "1800", url]).stdin(std::process::Stdio::null())
-            .stdout(out).stderr(std::process::Stdio::piped()).output().map_err(|e| format!("curl: {e}"))?;
-        if !o.status.success() { return Err(String::from_utf8_lossy(&o.stderr).trim().to_string()); }
-        let b = std::fs::read(&part).map_err(|e| e.to_string())?;
-        if !verified(f, &b) { return Err(format!("{url}: content does not match")); }
-        std::fs::rename(&part, path).map_err(|e| e.to_string())?;
-        Ok(b)
-    })();
-    if keep.is_err() { let _ = std::fs::remove_file(&part); }
-    keep
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn xiaolai_file() -> &'static [u8] { include_bytes!("../assets/fonts/excalidraw/Xiaolai-Regular.ttf.zlib") }
-    fn xiaolai() -> &'static File { &entry(XIAOLAI).unwrap().files[0] }
+    fn bytes() -> &'static [u8] { b"font bytes" }
+    fn file() -> File { File { name: "a-0123456789ab.ttf".into(), sha256: hex(&Sha256::digest(bytes())), size: bytes().len() as u64, zlib: false } }
 
-    /// Every entry is well formed: ids and families unique, names carry the
-    /// first 12 hex digits of their hash, Xiaolai is the assets file.
+    /// Delu Pad fetches no font: the catalog is empty and offers nothing to download.
     #[test]
-    fn the_catalog_parses_and_names_its_files_by_hash() {
-        let c = catalog();
-        assert!(c.len() >= 3);
-        let ids: FxHashSet<&str> = c.iter().map(|e| e.id.as_str()).collect();
-        let fams: FxHashSet<String> = c.iter().map(|e| e.family.to_lowercase()).collect();
-        assert_eq!((ids.len(), fams.len()), (c.len(), c.len()));
-        for e in c {
-            assert!(!e.files.is_empty() && !e.zh.is_empty() && !e.en.is_empty(), "{}", e.id);
-            assert_ne!(e.class(), crate::font_classes::Class::Other, "{} has a class", e.id);
-            for f in &e.files {
-                assert_eq!(f.sha256.len(), 64, "{}", f.name);
-                assert!(f.name.contains(&format!("-{}.", &f.sha256[..12])), "{} carries its hash", f.name);
-                assert!(f.size > 0);
-            }
-        }
-        assert!(verified(xiaolai(), xiaolai_file()), "update packaging/fonts.json after changing the font");
-        assert!(xiaolai().zlib && inflate(xiaolai_file()).is_some_and(|f| f.starts_with(&[0, 1, 0, 0])));
-        // the release lists only the fonts no longer on trial
-        const { assert!(!TRIAL_FONTS) };
-        assert!(["xiaolai", "lxgw-wenkai", "zhuque-fangsong"].iter().all(|id| entry(id).is_some_and(|e| !e.trial)));
+    fn the_catalog_is_empty_so_nothing_is_fetched() {
+        assert!(catalog().is_empty());
+        assert!(listed().next().is_none());
+        assert!(entry(XIAOLAI).is_none());
         assert!(parse(r#"{"fonts":[{"id":"a","family":"A","zh":"甲","en":"A","files":[]}]}"#).is_ok());
         assert!(parse(r#"{"fonts":[{"id":"a"}]}"#).is_err());
     }
 
     #[test]
     fn altered_or_cut_files_fail_verification() {
-        let f = xiaolai();
-        let mut bad = xiaolai_file().to_vec();
-        bad[f.size as usize / 2] ^= 1;
-        assert!(!verified(f, &bad));
-        assert!(!verified(f, &xiaolai_file()[..xiaolai_file().len() - 1]));
-        assert!(!verified(f, &[]));
-        let mut longer = xiaolai_file().to_vec();
+        let f = file();
+        assert!(verified(&f, bytes()));
+        let mut bad = bytes().to_vec();
+        bad[3] ^= 1;
+        assert!(!verified(&f, &bad));
+        assert!(!verified(&f, &bytes()[..bytes().len() - 1]));
+        assert!(!verified(&f, &[]));
+        let mut longer = bytes().to_vec();
         longer.push(0);
-        assert!(!verified(f, &longer));
+        assert!(!verified(&f, &longer));
     }
 
     #[test]
     fn the_cache_is_used_while_it_verifies() {
-        let dir = std::env::temp_dir().join(format!("quiet-md-font-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("delu-font-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (f, path) = (xiaolai(), dir.join(&xiaolai().name));
-        std::fs::write(&path, xiaolai_file()).unwrap();
-        assert_eq!(cached(f, &path).as_deref(), Some(xiaolai_file()));
-        // a damaged copy is dropped, so the next need fetches it again
-        let mut bad = xiaolai_file().to_vec();
-        bad[10] ^= 0xff;
-        std::fs::write(&path, &bad).unwrap();
-        assert!(cached(f, &path).is_none() && !path.exists());
-        std::fs::write(&path, &xiaolai_file()[..1000]).unwrap();
-        assert!(cached(f, &path).is_none() && !path.exists());
+        let (f, path) = (file(), dir.join(file().name));
+        std::fs::write(&path, bytes()).unwrap();
+        assert_eq!(cached(&f, &path).as_deref(), Some(bytes()));
+        // a damaged copy is dropped
+        std::fs::write(&path, b"font bytez").unwrap();
+        assert!(cached(&f, &path).is_none() && !path.exists());
+        std::fs::write(&path, &bytes()[..4]).unwrap();
+        assert!(cached(&f, &path).is_none() && !path.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -437,37 +372,5 @@ mod tests {
         assert!(!g.open(t0 + Duration::from_secs(29)) && g.open(t0 + Duration::from_secs(30)));
         for _ in 0..20 { g.failed(t0); }
         assert!(!g.open(t0 + Duration::from_secs(3599)) && g.open(t0 + Duration::from_secs(3600)));
-    }
-
-    /// A served file is fetched, verified and kept; a wrong one is refused
-    /// and leaves nothing behind; no server fails quietly.
-    #[test]
-    #[cfg(unix)]
-    fn downloads_verify_before_they_are_kept() {
-        use std::io::{Read, Write};
-        let dir = std::env::temp_dir().join(format!("quiet-md-font-dl-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let serve = |body: Vec<u8>| {
-            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let port = l.local_addr().unwrap().port();
-            std::thread::spawn(move || {
-                let (mut s, _) = l.accept().unwrap();
-                let mut req = [0u8; 1024];
-                let _ = s.read(&mut req);
-                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
-                let _ = s.write_all(&body);
-            });
-            format!("http://127.0.0.1:{port}/x")
-        };
-        let (f, path) = (xiaolai(), dir.join(&xiaolai().name));
-        let mut bad = xiaolai_file().to_vec();
-        bad[0] ^= 1;
-        assert!(download(f, &serve(bad), &path, true).is_err());
-        assert!(std::fs::read_dir(&dir).unwrap().next().is_none(), "nothing kept");
-        assert_eq!(download(f, &serve(xiaolai_file().to_vec()), &path, true).unwrap(), xiaolai_file());
-        assert_eq!(cached(f, &path).as_deref(), Some(xiaolai_file()));
-        let closed = { let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); l.local_addr().unwrap().port() };
-        assert!(download(f, &format!("http://127.0.0.1:{closed}/x"), &dir.join("other"), true).is_err());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -10,7 +10,7 @@ AppId={{59DC98EE-A136-40C9-A7BD-EB0CC50E37C2}
 AppName=Delu Pad
 AppVersion={#AppVersion}
 AppPublisher=Delu Pad
-AppPublisherURL=https://github.com/s1dashu/quiet-md
+AppPublisherURL=https://github.com/delu-pad/delu-pad
 ; quiet.md before 0.2.1 (the app was Quiet.md): an earlier install keeps its folder (UsePreviousAppDir).
 DefaultDirName={localappdata}\Programs\Delu Pad
 DisableDirPage=no
@@ -22,7 +22,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 OutputDir=..\..\dist\windows
-OutputBaseFilename=quiet-md-{#AppVersion}-windows-x64-setup
+OutputBaseFilename=delu-pad-{#AppVersion}-windows-x64-setup
 SetupIconFile=..\..\assets\branding\app-icon.ico
 UninstallDisplayIcon={app}\quiet_md.exe
 WizardStyle=modern light
@@ -85,11 +85,11 @@ Root: HKA; Subkey: "Software\Classes\Applications\quiet_md.exe\SupportedTypes"; 
 Root: HKA; Subkey: "Software\Classes\Directory\shell\QuietMd"; ValueType: string; ValueName: ""; ValueData: "Open with Delu Pad"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Directory\shell\QuietMd"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\quiet_md.exe,0"
 Root: HKA; Subkey: "Software\Classes\Directory\shell\QuietMd\command"; ValueType: string; ValueName: ""; ValueData: """{app}\quiet_md.exe"" ""%1"""
-; quietmd:// links (`quiet open`): they only navigate, see crates/core/src/app_url.rs.
-Root: HKA; Subkey: "Software\Classes\quietmd"; ValueType: string; ValueName: ""; ValueData: "URL:Delu Pad link"; Flags: uninsdeletekey
-Root: HKA; Subkey: "Software\Classes\quietmd"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
-Root: HKA; Subkey: "Software\Classes\quietmd\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\quiet_md.exe,0"
-Root: HKA; Subkey: "Software\Classes\quietmd\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\quiet_md.exe"" ""%1"""
+; delu:// links (`quiet open`): they only navigate, see crates/core/src/app_url.rs.
+Root: HKA; Subkey: "Software\Classes\delu"; ValueType: string; ValueName: ""; ValueData: "URL:Delu Pad link"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\delu"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\delu\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\quiet_md.exe,0"
+Root: HKA; Subkey: "Software\Classes\delu\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\quiet_md.exe"" ""%1"""
 
 [Run]
 Filename: "{app}\quiet_md.exe"; Description: "Launch Delu Pad"; Flags: nowait postinstall skipifsilent
