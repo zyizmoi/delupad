@@ -262,6 +262,15 @@ impl Dataset {
         }
     }
 
+    /// The first `n` cases, in file order (all of them if there are fewer).
+    #[must_use]
+    pub fn first(&self, n: usize) -> Self {
+        Self {
+            cases: self.cases.iter().take(n).cloned().collect(),
+            split: self.split,
+        }
+    }
+
     /// The cases, in file order.
     #[must_use]
     pub fn cases(&self) -> &[Case] {

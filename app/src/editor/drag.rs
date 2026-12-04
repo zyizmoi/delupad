@@ -1074,6 +1074,23 @@ impl R<'_> {
     }
 }
 
+/// The drop indicator of design/mockup.html: a 2px ink line across the slot, with a ring at its
+/// left end. It sits in the middle of the gap the blocks open for the drop.
+fn dropline(a: f32) -> Div {
+    let ink = crate::delu_palette::ink(crate::delu_theme::Token::Ink).opacity(a);
+    let paper = crate::delu_palette::ink(crate::delu_theme::Token::Paper).opacity(a);
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .top_0()
+        .bottom_0()
+        .flex()
+        .items_center()
+        .child(div().flex_none().size(px(8.)).rounded_full().border_2().border_color(ink).bg(paper))
+        .child(div().flex_1().h(px(2.)).bg(ink))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Item, Seg, row_path, rows_after, rows_before};
@@ -1092,21 +1109,4 @@ mod tests {
         assert_eq!(row_path(&[Seg::Child(1), Seg::Child(0)]), Some(vec![1, 0]));
         assert_eq!(row_path(&[Seg::Child(1), Seg::Cell(0, 0, 0)]), None);
     }
-}
-
-/// The drop indicator of design/mockup.html: a 2px ink line across the slot, with a ring at its
-/// left end. It sits in the middle of the gap the blocks open for the drop.
-fn dropline(a: f32) -> Div {
-    let ink = crate::delu_palette::ink(crate::delu_theme::Token::Ink).opacity(a);
-    let paper = crate::delu_palette::ink(crate::delu_theme::Token::Paper).opacity(a);
-    div()
-        .absolute()
-        .left_0()
-        .right_0()
-        .top_0()
-        .bottom_0()
-        .flex()
-        .items_center()
-        .child(div().flex_none().size(px(8.)).rounded_full().border_2().border_color(ink).bg(paper))
-        .child(div().flex_1().h(px(2.)).bg(ink))
 }

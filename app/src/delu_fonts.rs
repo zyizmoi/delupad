@@ -2,7 +2,8 @@
 //!
 //! Static instances cut from the official variable fonts, Latin subset, so startup stays
 //! light and weight selection is the same on every platform (design notes, section 9):
-//! Bricolage Grotesque 400 / 500 / 650 / 750, Newsreader 400 / 400 italic / 600, Geist Mono 400 / 500.
+//! Bricolage Grotesque 400 / 500 / 550 / 600 / 650 / 700 / 750 / 800, Newsreader 370 / 400 / 400 italic / 600,
+//! Geist Mono 400 / 500 (the extra weights are what the mockups' CSS asks for; each is about 69 KB).
 //! They are embedded in the binary (and in the wasm for the web build); other scripts fall
 //! back to the platform's fonts.
 
@@ -10,7 +11,7 @@ use gpui::App;
 use std::borrow::Cow;
 
 /// Font files under `assets/`, in the order they are registered.
-const FILES: [&str; 9] = [
+const FILES: [&str; 14] = [
     "fonts/delu/BricolageGrotesque-Regular.ttf",
     "fonts/delu/BricolageGrotesque-Medium.ttf",
     "fonts/delu/BricolageGrotesque-SemiBold.ttf",
@@ -18,6 +19,12 @@ const FILES: [&str; 9] = [
     "fonts/delu/Newsreader-Regular.ttf",
     "fonts/delu/Newsreader-Italic.ttf",
     "fonts/delu/Newsreader-SemiBold.ttf",
+    // Weights the mockups use between the first four (550, 600, 700, 800) and the dark prose (370).
+    "fonts/delu/BricolageGrotesque-W550.ttf",
+    "fonts/delu/BricolageGrotesque-W600.ttf",
+    "fonts/delu/BricolageGrotesque-W700.ttf",
+    "fonts/delu/BricolageGrotesque-W800.ttf",
+    "fonts/delu/Newsreader-W370.ttf",
     "fonts/delu/GeistMono-Regular.ttf",
     "fonts/delu/GeistMono-Medium.ttf",
 ];

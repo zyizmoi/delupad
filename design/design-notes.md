@@ -51,7 +51,10 @@ Anchor hue 85 (warm). No pure black or white. Hue stays fixed between themes; on
 | `--hl-mark` | The writer’s highlight fill in text | `oklch(92.5% 0.14 106)` `#f3ec76` | `oklch(44% 0.095 108)` `#585600` |
 | `--hl-ink` | Text on highlighter | `oklch(27% 0.05 108)` `#292807` | `oklch(24% 0.05 108)` `#222101` |
 | `--caret` | Text caret | `oklch(21% 0.012 70)` `#1c1712` | `oklch(88% 0.16 108)` `#e2df50` |
+| `--sel` | Text selection, neutral. Never pear: pear means highlighted | `oklch(86% 0.022 85)` `#d8d0c1` | `oklch(35% 0.018 80)` `#403a30` |
 | `--focus` | Focus ring | `oklch(21% 0.012 70)` `#1c1712` | `oklch(88% 0.16 108)` `#e2df50` |
+| destructive | Delete actions only (no mockup uses it) | `oklch(57.7% 0.245 27.3)` `#e7000b` | `oklch(70.4% 0.191 22.2)` `#ff6467` |
+| link | Links in prose (wikilinks stay a `--paper-3` chip in ink) | `oklch(42% 0.11 108)` `#545000` | pear, same as `--hl` |
 
 Annotation kinds. Each has three steps: line (underline, glyph), tint (glyph tile, active anchor background), ink (label text).
 
@@ -61,9 +64,11 @@ Annotation kinds. Each has three steps: line (underline, glyph), tint (glyph til
 | Strongest opposing view | dotted 2.5 px | diamond | 158 green | `#048b56` / `#dbf4e4` / `#004b2a` | `#61c28e` / `#142c1f` / `#9be0b7` |
 | Fallacy (named) | wavy 1.5 px | wave | 30 vermilion | `#da4433` / `#ffe6e2` / `#8d1c11` | `#f87966` / `#3b1c17` / `#febbaf` |
 | Unstated assumption | dashed 2 px | dashed circle | 62 amber | `#d27908` / `#fee9d0` / `#713a00` | `#eea753` / `#37240e` / `#f9cb92` |
-| Contradiction with an earlier note | double 1.5 px | not-equal | 330 plum | `#a53d9f` / `#f9e6f7` / `#6b1f68` | `#dc82d4` / `#351c33` / `#f0bfea` |
+| Contradicts an earlier note | double 1.5 px | not-equal | 330 plum | `#a53d9f` / `#f9e6f7` / `#6b1f68` | `#dc82d4` / `#351c33` / `#f0bfea` |
 
 Measured WCAG contrast: ink on paper 16.5:1 (dark 15.2:1); ink-2 on paper 9.7:1 (10.0:1); ink-3 on paper 5.7:1 (6.0:1); ink-3 on paper-3 4.8:1 (5.3:1); highlighter text 11.7:1; rule-3 on paper 3.3:1 (3.4:1); weakest underline, amber on paper, 3.0:1 (9.1:1); kind label text is at least 8.5:1. Colour is never the only signal: every kind also differs by underline style, glyph and written label.
+
+Status is not a colour. "Connected" and "Key works" in Settings are ink with the check icon, and a neutral state such as a local provider's "3 models" or "reader idle" is a 6 px `--ink-4` dot beside its text. Green stays what it is in the table above, the steelman hue, and is not used for "on", "ok" or "connected" (owner decision, 4 Dec 2026).
 
 ## 4. Space, radius, elevation
 
@@ -265,7 +270,7 @@ The two swipes from the first design stay. They work on the phone sheet, the in-
 
 Block drag: the block lifts under the finger with the one popover shadow, the source dims to 32 %, and an ink line with a ring shows the landing place. Moving more than 32 px right of the line's start nests under the block above, and the label says so. Near the top or bottom 64 px the list scrolls in steps. Dropping shows "Moved · Undo". The toolbar arrows and Alt+Up, Alt+Down do the same without dragging.
 
-Not used: pinch (text size is a setting), shake, multi-finger shortcuts, pull to refresh, pull to search.
+Pinch is used in two places only: the Graph canvas and the local graph (§12.6). It is not used on text (text size is a setting), in lists or anywhere else. Also not used: shake, multi-finger shortcuts, pull to refresh, pull to search.
 
 ### 11.7 Selecting, highlighting and writing a margin note by touch
 
@@ -349,7 +354,7 @@ Still cheap to draw
 | Medium: margin hidden behind the status toggle | Glyph gutter, note opens in the flow | A hidden margin hides the product; the gutter costs 44 px and the card needs no overlay |
 | Compact: sidebar as a sheet | Library is the home screen | A writing app is entered through its notes list, and a full screen gives folders 48 px rows |
 | One expanded class above 1000 | Expanded (two panes) and wide (three, from 1324) | 1000 to 1323 cannot hold sidebar, a 620 px measure and a readable margin together |
-| Pinch available | Not used | Text size is a setting; pinch would fight selection and scroll |
+| Pinch available | Only on the Graph and the local graph | Text size is a setting; on text, pinch would fight selection and scroll. A graph canvas has neither |
 
 ### 11.14 Rendering the mobile frames
 
@@ -361,7 +366,7 @@ Window size is the frame plus its bezel plus 48: 458 × 912 for the phone, 896 �
 
 ## 12. Idea visualisation
 
-Mockup: `mockup-ideas.html`, 25 frames from `docs/specs/idea-visualisation.md` §15 plus one crop, rendered to `ideas/<size>-<frame>.png`. The maps are computed, so the HTML is generated: `node design/mockup-ideas.build.mjs` rewrites it, copying the CSS and icons of `mockup-mobile.html` so the tokens cannot drift. The layout is seeded and gives the same picture every run.
+Mockup: `mockup-ideas.html`, 32 frames listed in `docs/specs/idea-visualisation.md` §16 (one is a crop), rendered to `ideas/<frame id>.png`. The graphs are computed, so the HTML is generated: `node design/mockup-ideas.build.mjs` rewrites it, copying the CSS and icons of `mockup-mobile.html` so the tokens cannot drift. The layout is seeded and gives the same picture every run. Names are settled: the whole-library view is the **Graph** (sidebar row "Graph ⇧⌘G"); Connections, Area, Tensions and "Pulls against" stay.
 
 ### 12.1 Colour: no new values
 
@@ -392,7 +397,7 @@ Dark is not a black canvas with lit nodes: notes are mid grey on the same warm p
 
 ### 12.2 Line styles
 
-A relation is told apart by shape first, so the map reads in greyscale. Colour only repeats what the shape says, and only for tensions.
+A relation is told apart by shape first, so the graph reads in greyscale. Colour only repeats what the shape says, and only for tensions.
 
 | Relation (label) | Line | Mark | Token |
 | --- | --- | --- | --- |
@@ -404,18 +409,18 @@ A relation is told apart by shape first, so the map reads in greyscale. Colour o
 | Backs up | 1.5 px solid | filled arrowhead | `--g-backs` |
 | Expands on | 1.5 px, dash 4 3 | filled arrowhead | `--g-expands` |
 | Pulls against | two parallel 1.5 px lines, 3.5 px apart | "≠" on a plum tint tile | `--g-tension` |
-| Proposed, not yet confirmed | the relation's line in `--ink-4` | its tile with a dashed outline | `--ink-4` |
+| Proposed, not yet confirmed | the relation's line in `--ink-4` | its tile with a dashed outline; a relation with no tile (Backs up, Expands on) gets a dashed "+" tile | `--ink-4` |
 | Path | 2 px solid | arrowhead per step | `--g-path` |
 | Between collapsed areas | 1 to 3 px by count | none; tensions keep the double line and a count | `--g-edge` |
 
-Tiles are 16 px squares, radius 5, filled with the canvas colour so the line appears to pass behind them; the tension tile is 20 px high, radius 6, on the plum tint. When two notes share several relations, one line is drawn in the strongest style, tension first, with a small count pill. Similar lines are never drawn for the whole library, only around a focused note. The Tags style is new: the spec gives tags no line.
+Tiles are 16 px squares, radius 5, filled with the canvas colour so the line appears to pass behind them; the tension tile is 20 px high, radius 6, on the plum tint. When two notes share several relations, one line is drawn in the strongest style, tension first, with a small count pill. Similar lines are never drawn for the whole library, only around a focused note. Tags draw as round dots with a "#" tile.
 
 ### 12.3 Notes, areas and labels
 
 | Thing | Size |
 | --- | --- |
 | Note | radius 3 to 9 px by connection count; 2.5 px minimum when zoomed out |
-| The note you are in | radius 12 px (10 on the phone map), pear fill, 1.5 px ring |
+| The note you are in | radius 12 px (10 on the phone graph), pear fill, 1.5 px ring |
 | Note on a path | radius 7 px, `--ink` |
 | Collapsed area | disc radius 3.3 × √notes, minimum 15 px; the count sits inside in mono 11 |
 | Opened area | 1 px `--rule` circle 6 px outside its notes |
@@ -427,24 +432,52 @@ Labels carry a 4 px canvas-coloured stroke so a line never runs through a letter
 
 ### 12.4 The compass
 
-The small graph around one note sorts neighbours by what they do to it: west agrees (backs up, expands on), east pulls against, north asks the same question, south is context (links, similar, cites). Ring 1 is 72 px from the centre on desktop and tablet and 108 px on the phone, where 72 px would put the southern notes 23 px apart. South folds into a "+n" disc after five notes. The four sector names are mono 10 in `--ink-4` and show only where there is room (the docked Connections panel and the phone screen).
+The small graph around one note sorts neighbours by what they do to it: west agrees (backs up, expands on), east pulls against, north asks the same question, south is context (links, similar, cites). Ring 1 is 72 px from the centre on desktop and tablet and 108 px on the phone, where 72 px would put the southern notes 23 px apart. South folds into a "+n" disc after five notes; the other sectors hold up to seven. The compass is 340 × 260 in the Connections panel, 340 × 250 in the Graph side panel and 358 × 372 on the phone. A proposed neighbour sits in its relation's sector in the proposed style. The four sector names are mono 10 in `--ink-4` and show only where there is room (the docked Connections panel and the phone screen).
 
-Drawn with tension to the east. The alternative, tension to the north, puts the plum note at the top of every panel; east keeps "for" and "against" facing each other across the note, which is the comparison the feature exists for.
+Tension sits east. That keeps "for" and "against" facing each other across the note, which is the comparison the feature exists for.
 
 ### 12.5 Chrome
 
-- The Map has two bars: the 44 px top bar (scope, find, layout, Tensions) and a 36 px row of relation chips. Each chip carries a sample of its line, so the row is also the legend. Chips are 24 px high on desktop. An off chip is outlined and its sample fades.
+- The Graph has two bars: the 44 px top bar (scope, find, the layout switch "Links · Meaning · Table", then "Proposed n" and "Tensions n" at the right) and a 36 px row of relation chips. Each chip carries a sample of its line, so the row is also the legend. Chips are 24 px high on desktop. An off chip is outlined and its sample fades; an unavailable chip (still indexing, empty library) is fainter still. In Tensions and in the Proposed queue a view row (Show, Sorted or Relation, move keys) takes the chip row's place.
 - The side panel is 340 px. It holds the note head, a compass about 250 px high and the grouped list. On tablet portrait it is a drawer over the flat scrim.
 - Tension cards reuse the margin card's wells: two passages in Newsreader, the plum "≠" between them, the second reader's question in sans beneath.
-- Loose notes do not float in the map. A "Loose notes n" pill at the bottom left opens them as a list.
-- In a large library (the 2,014-note frames) the map shows areas as discs and only the links between areas; the status bar says so and offers "Show all".
+- Backs up and Expands on rows carry the same mono arrow as Links rows (← into this note, → out of it), so a row says which note backs up which.
+- Loose notes do not float in the graph. A "Loose notes n" pill at the bottom left opens them as a list.
+- In a large library (the 2,014-note frames) the graph shows areas as discs and only the links between areas; the status bar says so and offers "Show all".
 
 ### 12.6 Touch
 
-Rows are 48 px, chips 36 px, the zoom control three 48 px buttons (32 px on desktop). Pinch-to-zoom is allowed on the map canvas and nowhere else, which is the one exception to §11.13; the zoom buttons stay visible so nothing depends on it. The alternative is no pinch at all and buttons only.
+Rows are 48 px, chips 36 px, the zoom control three 48 px buttons (32 px on desktop). The phone peek sheet is 308 px: a title row, three 44 px actions and three 48 px rows. Pinch-to-zoom is allowed on the Graph canvas and the local graph and nowhere else (owner decision, 4 Dec 2026; the one exception to §11.6). The zoom buttons stay visible on the Graph and "Make centre" sits beside the double tap on the compass, so nothing depends on a gesture.
 
-### 12.7 Rendering the frames
+### 12.7 Proposed relations and Confirm
 
-`mockup-ideas.html?shot=<frame id>` shows one frame; `&theme=dark` or `&theme=light` forces a theme. Window sizes: 1488 × 1148 for desktop (1440 × 1100 plus 48), 458 × 912 for the phone, 896 × 1256 and 1256 × 896 for the tablets, 1240 × 378 for `desktop-map-indexing-notice`. Desktop and phone are rendered at 2x, tablets at 1.5x, then reduced to a 256-colour palette.
+When relation checks are on, the second reader may propose a relation between two notes. One mark means "proposed, not yet yours" everywhere: a **dashed outline in `--ink-4`**, on the line's tile, on the card and on the "Proposed" chip glyph. No new colour.
 
-`chrome-headless-shell --headless --hide-scrollbars --force-device-scale-factor=2 --window-size=1488,1148 --virtual-time-budget=6000 --screenshot=ideas/desktop-map-2000.png "mockup-ideas.html?shot=desktop-map-2000"`
+**The proposal card** (Connections list, peek card on a proposed line at 340 wide, queue card, phone sheet). `--raised`, 1 px dashed `--ink-4`, radius 10, padding 10 12, no shadow in the list (the peek card and the sheet keep the one popover shadow).
+
+| Part | Type | Voice |
+| --- | --- | --- |
+| Relation label with the dashed line sample: "This note backs up"; "proposed · 2 min ago" at the right | Bricolage 12.5/650 `--ink-2`; mono 11 `--ink-3` | the app |
+| The other note's title | Bricolage 13.5/650 | the writer's title, in sans |
+| Two quotes under "This note" and "Theirs" | Newsreader 15, up to 3 lines; labels mono 11 | the writer, word for word |
+| Check line: check icon, "both passages found word for word" | mono 11 `--ink-3` | the app |
+| The reader's reason, one line, above a hairline, with the spectacles icon; under it "second reader · shown here only" | Bricolage 13/1.42 `--ink-2`; mono 11 | the second reader. A question or an observation, at most 140 characters. Never serif, never inserted into a note |
+| Actions: Confirm (primary, A), Not related (D), Open (↵) | buttons 26 high (48 on touch) | |
+| What Confirm will do: "Confirm adds `supports:` to this note's frontmatter" | mono 11 `--ink-3`, the key in `--ink-2` | the file |
+
+**Confirm writes the relation into the note's frontmatter, and that is the writer's own edit.** The key is the relation type in snake_case, the value a list of `"[[Note]]"` wikilinks; only that key changes. Two things show it:
+
+- **Toast**, the one place this feature uses a toast, because it reports the user's own action and offers undo (§6): `--raised`, 1 px `--rule-2`, radius 10, the popover shadow, 44 high, at least 356 wide, bottom centre of the editor (full width less 16 px margins above the dock on the phone, 52 high). Check icon, "Added `supports` to this note's frontmatter", an "Undo" button with ⌘Z. It stays 8 seconds.
+- **The frontmatter**, when shown as source: mono 12.5/1.65 on `--paper-2` with a `--rule` border; the added lines sit on `--paper-3` with a 2 px `--ink-3` bar at the left. Not pear: pear is the writer's highlighter, and this is a file diff.
+
+**The Proposed queue** is the Tensions layout with the proposed mark: two wells side by side, an arrow between them for a directed relation or the "≠" glyph in `--ink-3` for Pulls against (plum only once it is confirmed), the check line, the reader's line, and on the focused card the actions plus what Confirm will write. The left note gets the key. The status strip shows the two caps: "relation checks: 2 of 6 this hour" and "$0.03 of $1.00 today, shared with the second reader".
+
+Proposals arrive as a count ("12 connections · 1 tension · 2 proposed", "Proposed 3"). No sound, no badge, no toast on arrival.
+
+### 12.8 Rendering the frames
+
+`node design/mockup-ideas.build.mjs --shots` rebuilds the HTML and renders every frame to `ideas/<frame id>.png`; `--shots=id,id` renders some. It needs `chrome-headless-shell` (set `CHROME_HEADLESS_SHELL` to its path if it is not on `PATH`; a Puppeteer cache is found by itself) and ImageMagick for the palette step.
+
+`mockup-ideas.html?shot=<frame id>` shows one frame; `&theme=dark` or `&theme=light` forces a theme. Window sizes: 1488 × 1148 for desktop (1440 × 1100 plus 48), 458 × 912 for the phone, 896 × 1256 and 1256 × 896 for the tablets, 1240 × 378 for `desktop-graph-indexing-notice`. Desktop and phone are rendered at 2x, tablets at 1.5x, then reduced to a 256-colour palette.
+
+By hand: `chrome-headless-shell --headless --hide-scrollbars --force-device-scale-factor=2 --window-size=1488,1148 --virtual-time-budget=6000 --screenshot=ideas/desktop-graph-2000.png "mockup-ideas.html?shot=desktop-graph-2000"`
