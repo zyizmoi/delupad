@@ -1,6 +1,6 @@
 # Delu Pad motion
 
-Read [CONSTITUTION.md](../CONSTITUTION.md) first. Motion is paid for in power and frame time, so every move here is finite, starts from an event and stops by itself.
+Read [CONSTITUTION.md](../CONSTITUTION.md) first. Delu Pad is a fun, whimsical writing app, and motion is where a lot of that fun lives. The constitution asks that it be built lean: every move here is finite, starts from an event and stops by itself, so the fun costs nothing at rest.
 
 This file is the motion system: principles, tokens, what each surface does, and Delu's own small moments. [DESIGN.md §9](../DESIGN.md) is the summary. [mockup-motion.html](mockup-motion.html) is the prototype to feel it in. Code: `crate::design::motion` (`app/src/design/motion.rs`).
 
@@ -10,15 +10,15 @@ This file is the motion system: principles, tokens, what each surface does, and 
 
 **Motion says where a thing came from.** A card comes out of the margin, a sheet rises from the bottom edge, a menu drops from its button, an underline is drawn along the words it marks. If a move does not explain an origin or a result, it is not here.
 
-**Dreamy, not bouncy.** Delu Pad is "delulu": soft and a little in its own head. The feel is paper settling: quick to start, slow to land. Interface surfaces never overshoot. One small spring exists and only Delu and the pear button use it.
+**Dreamy, with a little bounce.** Delu Pad is "delulu": soft, a little in its own head, pleased with itself. Big surfaces move like paper settling: quick to start, slow to land. Small things have bounce: a pin drops and wobbles, a tick pops, a switch thumb overshoots a hair, the pear button springs back. The words you write never bounce.
 
-**Delu is the one character.** The whimsy lives in the pad with the eyes, not in the chrome. Panels and menus stay plain so that a single blink can carry the personality. Delu's moments are short, rare and rate-limited (§5).
+**Delu is the character.** The pad with the eyes reacts to what you do: it peeks at a new note, hops when you ask it to read, nods at "Fair point", looks sheepish when you dismiss it, perks up when you argue back, and naps while you focus. Its moments are short and rate-limited so they stay a delight and never become noise (§5).
 
 **Nothing moves at rest.** There is no loop, pulse, shimmer or spinner. Every animation has an end time known when it starts. When the last one ends the app requests no frames, and idle CPU is 0 %.
 
 **Cheap to draw.** Opacity and a short translate. No blur, no gradient, no animated shadow, no layout animation of the text column. An animation repaints only what GPUI already repaints for the surface it is on.
 
-**Reduced means quieter, not broken.** With reduced motion every move becomes a fade of the same length or shorter, and Delu's moments stop. Things that follow a finger still follow it.
+**Reduced means gentler, not broken.** With reduced motion every move becomes a fade of the same length or shorter, and Delu's moments stop. Things that follow a finger still follow it.
 
 ## 2. Tokens
 
@@ -47,8 +47,9 @@ Nothing interactive is longer than `--dur-medium`. `--dur-long` is for changes t
 | `--ease-out` | `ease_out` | `cubic-bezier(0.16, 1, 0.3, 1)` | Arriving |
 | `--ease-in` | `ease_in` | `cubic-bezier(0.7, 0, 0.84, 0)` | Leaving |
 | `--ease-move` | `ease_move` | `cubic-bezier(0.65, 0, 0.35, 1)` | Moving in place: a switch thumb, a segmented pill, the camera |
-| `--spring-soft` | `spring_soft` | damping ratio 0.82, 1 % overshoot, settles inside 240 ms | Landing after a drag: a sheet, a card, a block, a graph node |
-| `--spring-hop` | `spring_hop` | damping ratio 0.42, about 23 % overshoot, settles inside 560 ms | Delu and the pear button only |
+| `--spring-soft` | `spring_soft` | damping ratio 0.82, 1 % overshoot, over 240 ms | Landing after a drag: a sheet, a card, a block, a graph node |
+| `--spring-pop` | `spring_pop` | damping ratio 0.6, about 9 % overshoot, over 320 ms | Small things arriving: a pin, a tick, a toast, a switch thumb, the segmented pill |
+| `--spring-hop` | `spring_hop` | damping ratio 0.42, about 23 % overshoot, over 560 ms | Delu and the pear button only |
 
 The springs are closed-form curves over a fixed time, not a simulation: they end on time, at exactly 1.
 
@@ -68,8 +69,8 @@ A sheet and the drawer travel their own size. Nothing else travels further than 
 
 | Level | When | What plays |
 |---|---|---|
-| Full | Settings › Motion is "Lively" (the default) and the OS does not ask for less | Everything in this file |
-| Reduced | Settings › Motion is "Calm", or the OS asks for reduced motion (`prefers-reduced-motion` on the web) | Fades only, at the same or a shorter time. No translate, no spring, no stagger, no Delu moment, no underline draw. Finger-following stays. The graph appears settled |
+| Full | Settings › Motion is "Playful" (the default) and the OS does not ask for less | Everything in this file |
+| Reduced | Settings › Motion is "Gentle", or the OS asks for reduced motion (`prefers-reduced-motion` on the web) | Fades only, at the same or a shorter time. No translate, no spring, no stagger, no Delu moment, no underline draw. Finger-following stays. The graph appears settled |
 
 Code asks `motion::level()` and never reads the setting itself.
 
@@ -80,7 +81,7 @@ Code asks `motion::level()` and never reads the setting itself.
 3. **Input first.** Change state, then animate. Hit areas are at their final place from the first frame. A second action during an animation retargets from the current position; nothing queues.
 4. **Enter is slower than exit.** Arrive in `--dur-short` or `--dur-medium` on `--ease-out`, leave in `--dur-exit` on `--ease-in`.
 5. **Opacity plus one axis.** A surface fades and moves along the axis it came from. No scale on surfaces, no rotation. The text column never animates its layout: an opening card pushes neighbours at once.
-6. **No overshoot on chrome.** `--spring-soft` lands things the user was dragging. `--spring-hop` belongs to Delu and the pear button.
+6. **Bounce is for small things.** `--spring-soft` lands things the user was dragging. `--spring-pop` is for marks no bigger than a button. `--spring-hop` belongs to Delu and the pear button. Panels, pages and text never overshoot.
 7. **Focus rings and the caret are instant.**
 8. **One at a time.** At most one decorative animation per surface. A new one replaces the old one.
 9. **Budget.** An animation adds no layout pass over the note and no work that grows with the library. Frame time during any animation stays inside the Article 4 budgets (8 ms native, 16 ms web).
@@ -132,10 +133,10 @@ Nothing here animates. A typed letter appears on its frame. The caret moves at o
 | Open | Neighbours give way at once. The card surface and border fade in, the body rises 4 px into place, and the leader is drawn from the text to the card | `--dur-medium`, `--ease-out`; leader `--dur-short` | Fade |
 | Close | Card surface fades; the note is plain text again | `--dur-exit` | Same |
 | Next and previous (⌥] ⌥[) | The old card closes and the new one opens together; nothing slides between them | as above | Fades |
-| Fair point | The tick is drawn in the kind row, the card closes to its row. Delu may flick its ear (§5) | `--dur-short` | Tick appears |
-| Dismiss | The card closes and drops to 55 % as "Dismissed · Undo". After 8 s (one callback) it fades out and the notes below move up at once | `--dur-exit` | Same |
+| Fair point | The tick pops into the kind row, the card closes to its row. Delu nods (§5) | `--spring-pop` | Tick appears |
+| Dismiss | The card closes and drops to 55 % as "Dismissed · Undo". Delu looks sheepish (§5). After 8 s (one callback) it fades out and the notes below move up at once | `--dur-exit` | Same |
 | Undo | The note fades back to full | `--dur-short` | Same |
-| Pin | The pin drops 3 px into the kind row | `--dur-short`, `--spring-soft` | Appears |
+| Pin | The pin drops 3 px into the kind row and wobbles. Delu flicks its ear (§5) | `--spring-pop` | Appears |
 | Card in the flow (medium) | Appears at full height at once; its content fades in. No height animation | `--dur-short` | Instant |
 
 ### Phone bottom sheet
@@ -153,7 +154,7 @@ Nothing here animates. A typed letter appears on its frame. The caret moves at o
 
 | Moment | What moves | Tokens | Reduced |
 |---|---|---|---|
-| Open the reply field | The field fades in under the body and takes the caret on the same frame. On the phone the sheet goes to full height first | `--dur-short` | Instant |
+| Open the reply field | The field fades in under the body and takes the caret on the same frame. On the phone the sheet goes to full height first. Delu perks up (§5) | `--dur-short` | Instant |
 | Send | Your line appears at once, in serif. The field clears at once | | Same |
 | Delu answers | Its line fades in 4 px up. While it reads, the kind row says "reading" as text | `--dur-medium`, `--shift-s` | Fade |
 
@@ -172,7 +173,7 @@ A gate is the reader holding back: on battery, low power, window not focused, a 
 | Moment | What moves | Tokens | Reduced |
 |---|---|---|---|
 | Status text changes | The new text replaces the old at once. The 6 px dot keeps its colour | | Same |
-| Going on battery, or a cap reached | The status text changes. Delu goes sleepy, once (§5) | | Text only |
+| Going on battery, or a cap reached | The status text changes. Delu dozes off (§5) | | Text only |
 | Banner appears | Slides down its own height (36 px) from under the top bar; content below moves at once | `--dur-short` | Fade |
 | Banner dismissed | Fades | `--dur-exit` | Same |
 
@@ -202,7 +203,7 @@ A gate is the reader holding back: on battery, low power, window not focused, a 
 
 | Moment | What moves | Tokens | Reduced |
 |---|---|---|---|
-| Arrive | Fades and rises 8 px into place | `--dur-medium`, `--shift-m` | Fade |
+| Arrive | Fades in and pops up 8 px into place | `--spring-pop`, `--shift-m` | Fade |
 | A second toast | The first slips behind at once | | Same |
 | Undo pressed | The toast leaves at once; the undone thing fades back | `--dur-short` | Same |
 | Time out | Fades over its last 160 ms. One scheduled callback starts it | `--dur-short`, `--ease-in` | Same |
@@ -213,8 +214,8 @@ A gate is the reader holding back: on battery, low power, window not focused, a 
 |---|---|---|---|
 | Open settings | The page fades in 16 px up | `--dur-medium`, `--shift-l` | Fade |
 | Change page | New page content fades in; the selected row fill jumps | `--dur-short` | Instant |
-| Switch | Thumb slides, track colour blends | `--dur-short`, `--ease-move` | Colour, 90 ms |
-| Segmented control | The raised pill slides to the new segment | `--dur-short`, `--ease-move` | Jumps |
+| Switch | The thumb pops across, the track colour blends | `--spring-pop` | Colour, 90 ms |
+| Segmented control | The raised pill slides to the new segment and settles | `--spring-pop` | Jumps |
 | Key test result | Text changes at once; the check icon is drawn | `--dur-short` | Appears |
 | Stepper | Number swaps at once | | Same |
 
@@ -228,7 +229,7 @@ A gate is the reader holding back: on battery, low power, window not focused, a 
 | Select a node | The camera moves to it; the side panel content fades in | `--dur-short`, `--ease-move` | Jump |
 | Path reveal | The path is drawn from the start note to the end note, one edge after another, 60 ms each, 600 ms in all at most | `--ease-out` | All edges at once |
 | Drag a node | Follows the pointer 1:1; neighbours do not chase it. On release it stays | | Same |
-| Confirm a proposal | The dashed outline becomes solid, drawn along the edge. The toast arrives | `--dur-medium` | Swap |
+| Confirm a proposal | The dashed outline becomes solid, drawn along the edge. The toast arrives. Delu wiggles (§5) | `--dur-medium` | Swap |
 | Undo | The edge goes back to dashed at once; the toast leaves | `--dur-exit` | Same |
 | Zoom buttons, Tidy | Camera move; Tidy runs the layout once, capped at 3 s on battery | `--dur-short` | Jump |
 | Pan and pinch | Follow the fingers. Momentum is the platform's | | Same |
@@ -237,16 +238,16 @@ A gate is the reader holding back: on battery, low power, window not focused, a 
 
 | Moment | What moves | Tokens | Reduced |
 |---|---|---|---|
-| Enter (⌘.) | The sidebar, the margin and the bars fade out; the text column is already where it will be, or moves there at once. Underlines fade except pinned ones | `--dur-long`, `--ease-out` | Fade, 160 ms |
-| Leave | They fade back | `--dur-medium` | Fade, 160 ms |
+| Enter (⌘.) | Delu nods off first (a "z" drifts up, once), then the sidebar, the margin and the bars fade out; the text column is already where it will be, or moves there at once. Underlines fade except pinned ones. The footer says "Delu is napping while you focus" | `--dur-long`, `--ease-out` | Fade, 160 ms |
+| Leave | They fade back, and Delu wakes with a small hop | `--dur-medium` | Fade, 160 ms |
 | Top strip on pointer approach | Fades in; fades out after the pointer leaves | `--dur-short`, `--dur-exit` | Same |
 
 ### Onboarding and empty states
 
 | Moment | What moves | Tokens | Reduced |
 |---|---|---|---|
-| First run | Delu's tile fades in, then opens its eyes once and closes them. The heading and the one button fade in 16 px up, 60 ms apart | `--dur-long`, `--shift-l`, `--dur-peek` | Fade |
-| An empty state appears | The block fades in. Its icon tile does not move | `--dur-medium` | Same |
+| First run | Delu's tile fades in, wiggles hello, peeks at you and shuts its eyes again. The heading and the one button fade in 16 px up, 60 ms apart | `--dur-long`, `--shift-l`, `--dur-peek` | Fade |
+| An empty state appears | The block fades in and its icon tile pops in | `--dur-medium`, `--spring-pop` | Fade |
 | Small empties ("Nothing here yet") | Appear with their list | | Same |
 
 ### Theme switch
@@ -268,37 +269,42 @@ The colours change on one frame; a slow cross-fade of every token would repaint 
 
 ## 5. Delu
 
-Delu is the pad in the sidebar's library row (and in the phone's library header). At rest it is the logo exactly: eyes shut, corner turned down, perfectly still. Each moment below is one finite animation that ends back at rest.
+Delu is the pad in the sidebar's library row (and in the phone's library header). It is a little delulu: happily off in its own head until something you do gets its attention. At rest it is the logo exactly: eyes shut, corner turned down, perfectly still. Each moment below is one finite animation that ends back at rest.
 
-| Moment | Trigger | What Delu does | Length | At most |
+| Moment | Trigger | What Delu does | Length | At most once in |
 |---|---|---|---|---|
-| **Peek** | A read lands at least one note | The eyes open, glance right towards the margin, and close | `--dur-peek` | Once per read, and once in 45 s |
-| **Hop** | "Check me" (button, ⌘↵, palette, dock) | The pad drops 1 px, hops 3 px and lands. Eyes stay shut | `--dur-beat`, `--spring-hop` | Once in 2 s |
-| **Ear flick** | Fair point, or pin | The turned corner flips up and falls back | `--dur-beat` | Once in 20 s |
-| **Sleepy** | The reader becomes held by a gate (on battery, low power, a cap) | The eyes sink 1 px and flatten, and stay that way while held. Waking (the gate lifts) is a single blink back | `--dur-long`, once per change | Once per change of state |
-| **Blink** | Theme switch, first run | Eyes open and shut once | `--dur-short` × 2 | Once in 20 s |
+| **Peek** | A read lands at least one note | The eyes open, glance right towards the margin, and close | `--dur-peek` | 20 s |
+| **Hop** | "Check me" (button, ⌘↵, palette, dock) | The pad drops 1 px, hops 3 px and lands with a bounce. Eyes stay shut | `--dur-beat`, `--spring-hop` | 1 s |
+| **Nod** | Fair point | Two small dips, the second smaller: "mm, yes" | `--dur-beat` | 4 s |
+| **Sheepish** | Dismiss | The eyes open, look down and away, the turned corner droops, then it shuts its eyes again | 880 ms | 4 s |
+| **Perk up** | Argue back | The eyes open wide and the corner stands up, then both settle | 880 ms, `--spring-hop` on the eyes | 4 s |
+| **Ear flick** | Pin | The turned corner flips up and falls back | `--dur-beat`, `--spring-hop` | 4 s |
+| **Wiggle** | Confirm a relation; hello on first run | The pad rocks left, right, left and stops | `--dur-beat` | 4 s |
+| **Nap** | Focus mode on; the reader held by a gate (on battery, low power, a cap) | The eyes sink and flatten, and one small "z" drifts up and fades. Delu then stays asleep, still, for as long as the state lasts | `--dur-long`, the z `--dur-peek` | every change of state |
+| **Wake** | Focus mode off; the gate lifts | The eyes come back up and the pad gives one small hop | `--dur-beat` | every change of state |
+| **Blink** | Theme switch | Eyes open and shut once, with the veil | 320 ms | 4 s |
 
 Rules for every moment:
 
-- **Earned.** Each one answers something that just happened. None starts from a timer or from idleness.
-- **Out of the way.** No moment plays while the writer typed in the last 1.5 s; it is dropped, not queued. Delu never moves towards the text, never covers anything, never takes a click.
-- **Rate-limited.** The per-moment gaps above, plus one global rule: a moment is dropped if another one started less than 1.2 s ago, and no more than 8 play in any 5 minutes. A dropped moment is gone; nothing is stored up.
-- **Silent.** No sound, no badge, no text.
-- **Not shown** in focus mode, when the sidebar is hidden, at the Reduced level, or when the window is inactive. Sleepy at the Reduced level is the still drawing only.
-- **The logo keeps its rules.** The mark in files, icons and marketing never opens its eyes ([logo README §6](logo/README.md)). Only the live pad in the app does, and it always ends shut.
+- **Earned.** Each one answers something that just happened. None starts from a timer or from idleness. Delu never fidgets.
+- **Out of the way.** No moment plays while the writer typed in the last 1.5 s, except the hop (⌘↵ is a key) and nap and wake; a blocked moment is dropped, not queued. Delu never moves towards the text, never covers anything, never takes a click.
+- **Rate-limited.** The per-moment gaps above, plus two global rules: a moment is dropped if another one started less than 0.6 s ago, and no more than 20 play in any 5 minutes. A dropped moment is gone; nothing is stored up. The limiter keeps at most 20 timestamps.
+- **Silent.** No sound, no badge, no text beyond the status line the app already shows.
+- **Not shown** when the sidebar is hidden, at the Reduced level, or when the window is inactive. Nap at the Reduced level is the still drawing only.
+- **The logo keeps its rules.** The mark in files, icons and marketing never opens its eyes ([logo README §6](logo/README.md)). Only the live pad in the app does, and it always ends shut (or asleep).
 
-Cost: the pad is three small vector layers (pad, corner, eyes). A moment repaints the sidebar's library row for its length and then stops.
+Cost: the pad is three small vector layers (pad, corner, eyes). A moment repaints the sidebar's library row for its length and then stops. Nothing is allocated per frame.
 
 ## 6. What changed from the old motion rules
 
-DESIGN.md §9 said "no springs, no overshoot" and allowed 90 and 160 ms only. This system keeps that for all chrome and adds, on purpose:
+DESIGN.md §9 said "no springs, no overshoot" and allowed 90 and 160 ms only. The owner then asked for a fun, whimsical app. This system keeps panels, pages and text free of overshoot and adds, on purpose:
 
 - three durations (`--dur-exit`, `--dur-medium`, `--dur-long`) and the `--ease-move` curve;
 - `--spring-soft`, only for things landing after a drag (1 % overshoot);
-- `--spring-hop`, only for Delu and the pear button;
+- `--spring-pop` for small marks and `--spring-hop` for Delu and the pear button;
 - underlines that are drawn instead of faded;
-- Delu's five moments;
-- the default level is Full. "Calm" in settings, or the OS setting, gives the old quiet behaviour with fades.
+- Delu's ten moments;
+- the default level is Full. "Gentle" in settings, or the OS setting, gives fades only.
 
 Still true: no loops, no idle animation, no blur or gradients, no layout animation of the text, focus rings instant, working state is text.
 
@@ -307,5 +313,5 @@ Still true: no loops, no idle animation, no blur or gradients, no layout animati
 - Idle: after any animation ends the window requests no frames. `cicd/perf.yaml` (`idle` step) must still read 0 % at 2,000 notes.
 - Frame time: the harness (`app/tools/harness`) during a sheet open and the graph settle, inside 8 ms native and 16 ms web.
 - Static frames: `scripts/design-diff.py` at 1438×1098 compares settled frames, so motion must end on the designed frame exactly.
-- Reduced: set the OS setting, or Motion to "Calm", and walk the surfaces. Nothing may translate.
+- Reduced: set the OS setting, or Motion to "Gentle", and walk the surfaces. Nothing may translate.
 - Unit tests in `design::motion`: curves start at 0 and end at 1, overshoot is bounded, every token is finite, the rate limiter drops what it should.

@@ -107,13 +107,14 @@ Status is not a colour. "Connected" and "Key works" in Settings are ink with the
 
 ## 6. Motion
 
-Motion is rare, short and never loops.
+The motion system has its own file: [motion.md](motion.md), with the interactive prototype [mockup-motion.html](mockup-motion.html). In short:
 
-- Durations: 90 ms (press, hover colour), 160 ms (palette, menus, note open, sheet). Exits at about 75 percent. Ease-out on entry, ease-in on exit; no spring or overshoot.
-- Only opacity and a translate of 4 to 8 px. No layout animation; an opening note pushes neighbours instantly.
-- Focus rings appear instantly. New underlines fade in over 160 ms, once.
-- The reader's working state is a text change in the status bar ("reading paragraph 6"), not a spinner or pulse.
-- Reduced motion: everything becomes instant.
+- Durations: 90 ms (press, hover colour), 120 ms (leaving), 160 ms (menus, switches), 240 ms (cards, palette, sheet, toast), 400 ms (focus mode, theme). Ease-out on entry, ease-in on exit.
+- Opacity and a translate of 4 to 16 px. Panels and text never overshoot; small marks pop on a spring; Delu and the pear button hop. No layout animation; an opening note pushes neighbours instantly.
+- Focus rings appear instantly. New underlines are drawn along their words over 240 ms, once.
+- Delu, the pad in the sidebar, reacts to what the writer does, in short rate-limited moments.
+- The reader's working state is a text change in the status bar ("reading paragraph 6"), not a spinner or pulse. Nothing loops and nothing moves at rest.
+- Reduced motion: fades only.
 
 ## 7. Keyboard model
 
@@ -319,7 +320,7 @@ A 48 px toolbar sits on top of the on-screen keyboard whenever the caret is in t
 
 ### 11.11 Motion on touch
 
-Same budget as §6. Sheets, the drawer and the selection bar enter over 160 ms with opacity and an 8 px translate; they are not springs. A dragged sheet, card or block follows the finger one to one and settles in 160 ms ease-out with no overshoot. The in-flow card appears at full height with no height animation. Scrolling momentum is the platform's. Reduced motion makes everything instant except finger-following.
+Same system as §6 and [motion.md](motion.md). The sheet rises by its own height and the drawer slides its own width over 240 ms; the selection bar enters over 160 ms with opacity and an 8 px translate. A dragged sheet, card or block follows the finger one to one and settles on the soft spring (1 % overshoot). The in-flow card appears at full height with no height animation. Scrolling momentum is the platform's. Reduced motion keeps fades and finger-following and drops the rest.
 
 ### 11.12 Notes for the GPUI build
 
