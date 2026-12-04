@@ -153,8 +153,23 @@ impl Workspace {
                 .justify_center()
                 .rounded(px(10.))
                 .cursor_pointer()
-                .child(icon("chevron-left", 20., c(Token::Ink2)))
-                .on_click(cx.listener(|w, _, window, cx| w.gx_close(window, cx)));
+                .child(icon(
+                    if layout_class == crate::delu_mobile::Layout::Compact {
+                        "sidebar"
+                    } else {
+                        "chevron-left"
+                    },
+                    20.,
+                    c(Token::Ink2),
+                ))
+                .on_click(cx.listener(|w, _, window, cx| {
+                    // a phone opens the library drawer; a tablet goes back
+                    if w.layout_seen == crate::delu_mobile::Layout::Compact {
+                        w.toggle_drawer(cx)
+                    } else {
+                        w.gx_close(window, cx)
+                    }
+                }));
             let phone = layout_class == crate::delu_mobile::Layout::Compact;
             let tabs = div()
                 .flex()

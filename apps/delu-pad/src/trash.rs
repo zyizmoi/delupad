@@ -89,6 +89,7 @@ pub(crate) fn page_header_with(
     left: f32,
     cx: &mut Context<Workspace>,
 ) -> Stateful<Div> {
+    let phone = ws.layout_seen == crate::delu_mobile::Layout::Compact;
     div()
         .id("page-header")
         .h(px(crate::app::HEADER_H))
@@ -103,7 +104,7 @@ pub(crate) fn page_header_with(
         .pr(px(crate::ui::header_right_inset()))
         .title_bar()
         // Trash keeps the library sidebar (navigation spec 9.4), so the toggle is the document's.
-        .when(!ws.sidebar_open, |d| {
+        .when(!ws.sidebar_open || phone, |d| {
             d.child(
                 Button::ghost("open-sidebar")
                     .no_drag()
@@ -116,7 +117,14 @@ pub(crate) fn page_header_with(
                             "⌘ + ⌥ + B",
                         )),
                     )
-                    .on_click(cx.listener(|w, _, _, cx| w.set_sidebar(true, cx))),
+                    .on_click(cx.listener(|w, _, _, cx| {
+                        // a phone opens the library as a drawer
+                        if w.layout_seen == crate::delu_mobile::Layout::Compact {
+                            w.toggle_drawer(cx)
+                        } else {
+                            w.set_sidebar(true, cx)
+                        }
+                    })),
             )
             .child(
                 div()
