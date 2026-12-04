@@ -244,6 +244,11 @@ fn wake(window: AnyWindowHandle, cx: &mut App) {
     }
 }
 
+/// A toast's card arriving: it fades in and pops down 8 px into place, once (design/motion.md, "Toasts").
+fn arriving(id: u64, card: Stateful<Div>) -> super::motion::Arrive {
+    super::motion::arrive(("toast-arrive", id), card).from(0., -super::motion::SHIFT_M).pop()
+}
+
 /// This window's stack, over everything 32pt below the top; None when it is empty.
 pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let handle = window.window_handle();
@@ -265,7 +270,7 @@ pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let closer = |id: u64| -> Run { Rc::new(move |window, cx| close(window, id, cx)) };
     let stack_el = if over {
         // spread out: each whole, the newest on top
-        div().flex().flex_col().gap(px(GAP)).children(shown.into_iter().map(|(id, t, op)| t.card(id, Some(closer(id)), window).opacity(op)))
+        div().flex().flex_col().gap(px(GAP)).children(shown.into_iter().map(|(id, t, op)| arriving(id, t.card(id, Some(closer(id)), window).opacity(op))))
     } else {
         // the ones behind as bare cards peeking out under the front one, drawn first so it covers them
         let mut it = shown.into_iter();
@@ -277,7 +282,7 @@ pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
                 div().id(("toast-behind", id as usize)).absolute().top(px(dy)).bottom(px(-dy)).left(px(dx)).right(px(dx)).rounded(px(geo().toast_r))
                     .bg(color::popover()).shadow(shadow::toast()).opacity(op)
             }))
-            .child(front.card(fid, Some(closer(fid)), window).opacity(fop))
+            .child(arriving(fid, front.card(fid, Some(closer(fid)), window).opacity(fop)))
     };
     let vw = window.viewport_size().width;
     let area = div().id("toaster").track_focus(&focus).occlude().on_hover(move |on, _, cx| hover(handle, *on, cx))
