@@ -676,6 +676,7 @@ impl Workspace {
                     origin: self.gx.origin.clone(),
                     size: self.gx.size.clone(),
                     touched: self.gx.touched.clone(),
+                    shown: self.gx.shown.clone(),
                 };
                 let e = cx.new(|_| GraphCanvas::new(sink, cells));
                 self.gx.canvas = Some(e.clone());

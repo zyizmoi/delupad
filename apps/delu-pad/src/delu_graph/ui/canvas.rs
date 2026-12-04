@@ -46,6 +46,10 @@ pub(crate) struct Cells {
     pub(crate) size: Rc<Cell<[f32; 2]>>,
     /// The user panned or zoomed: a new layout no longer refits the view.
     pub(crate) touched: Rc<Cell<bool>>,
+    /// The camera the last frame drew, as `Camera::to_rel` of that frame's layout. A model change
+    /// clears `cam` when the user never moved it (so the next frame refits), but what was on
+    /// screen stays here for the history to keep.
+    pub(crate) shown: Rc<Cell<Option<[f32; 3]>>>,
 }
 
 /// What the Workspace hands the canvas on every draw.
@@ -264,6 +268,7 @@ impl GraphCanvas {
             self.cells.cam.set(Some(cam));
             cam
         });
+        self.cells.shown.set(Some(cam.to_rel(scene.bounds)));
         let sid = Rc::as_ptr(&scene) as usize;
         let level = self.hover.level();
         let hover_node = self.hover.node().filter(|_| inp.selected.is_none());
