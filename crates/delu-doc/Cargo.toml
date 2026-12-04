@@ -48,6 +48,19 @@ delu-md.workspace = true
 # The document engine: unsafe is denied; the two platform calls (F_BARRIERFSYNC, the NTFS file index)
 # opt in with a scoped allow. Style lints are relaxed as in the app tier (see the
 # workspace lint note in the root Cargo.toml).
+# The benchmarks take their own arguments: cargo bench -p delu-doc --bench store_bench -- <library> [n]
+[[bench]]
+name = "add_folder_bench"
+harness = false
+
+[[bench]]
+name = "md_parse_bench"
+harness = false
+
+[[bench]]
+name = "store_bench"
+harness = false
+
 [lints.rust]
 unsafe_code = "deny"
 # `objc`'s msg_send! checks `feature = "cargo-clippy"`, which rustc no longer knows about.

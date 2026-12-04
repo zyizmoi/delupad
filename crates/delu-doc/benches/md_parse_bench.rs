@@ -1,6 +1,6 @@
-//! Times markdown::parse_file on one file: cargo run --release -p delu_doc --example md_parse_bench <file.md>
+//! Times markdown::parse_file on one file: cargo bench -p delu-doc --bench md_parse_bench -- <file.md>
 fn main() {
-    let path = std::env::args().nth(1).expect("file");
+    let path = std::env::args().filter(|a| a != "--bench").nth(1).expect("file");
     let t = std::time::Instant::now();
     let text = std::fs::read_to_string(&path).unwrap();
     let read = t.elapsed();

@@ -291,7 +291,7 @@ fn snapshot(lib: &Path, report: &Report) -> String {
         let xml = crate::vfs::read_to_string(&p).unwrap();
         // What the import wrote reads back to the same file.
         assert_eq!(crate::docxml::serialize(&crate::docxml::parse(&xml).unwrap()), xml, "{}", p.display());
-        // The library's own files relative to it, with `/` (docs/FORMAT.md).
+        // The library's own files relative to it, with `/` (docs/architecture/FORMAT.md).
         assert!(!xml.contains(&*lib.to_string_lossy()) && !xml.contains('\\'), "{}", p.display());
         out.push_str(&format!("==== {}\n{}\n", p.strip_prefix(lib).unwrap().to_string_lossy().replace('\\', "/"), random.replace_all(&xml, ".assets/…/")));
     }

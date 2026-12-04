@@ -1,4 +1,4 @@
-//! What a folder shows, one list for the whole app (docs/FORMAT.md, "What a folder
+//! What a folder shows, one list for the whole app (docs/architecture/FORMAT.md, "What a folder
 //! shows"). A file is listed only when Delu Pad opens it: its extension is in
 //! `LIBRARY_FILES`, and a `.xml` starts the way DocxXML does and a `.sqlite`
 //! holds a 数据表's tables. A scan does not go into folders that hold no notes:

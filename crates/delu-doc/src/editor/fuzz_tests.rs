@@ -1289,7 +1289,7 @@ pub(super) fn check(c: &Core) -> Result<(), String> {
 
 fn round_trip(c: &Core) -> Result<(), String> {
     // Known loss: in a table cell, spaces between a block's text and its nested blocks read back as the
-    // indentation older versions wrote there (docs/FORMAT.md).
+    // indentation older versions wrote there (docs/architecture/FORMAT.md).
     fn trim_before_nested(blocks: &mut [Block], in_cell: bool) {
         for b in blocks {
             let keep = b.text.text.trim_end_matches([' ', '\t']).len();

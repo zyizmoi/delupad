@@ -1,4 +1,4 @@
-//! Which file on this computer's disk each listed page and folder is (docs/FORMAT.md,
+//! Which file on this computer's disk each listed page and folder is (docs/architecture/FORMAT.md,
 //! `.delu/library/local/`): a file renamed or moved where the library did not do it (the Finder, a
 //! top-level folder nested in or holding it), while the app ran or while it was closed, is
 //! known by it where it turns up, and keeps its id and all it had (pins, order …).

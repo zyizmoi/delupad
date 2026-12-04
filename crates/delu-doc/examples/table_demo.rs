@@ -1,4 +1,4 @@
-//! Writes a sample 数据表 file: `cargo run -p delu_doc --example table_demo -- <file.sqlite> [rows]`.
+//! Writes a sample 数据表 file: `cargo run -p delu-doc --example table_demo -- <file.sqlite> [rows]`.
 //! With `rows`, the large table of `sample::large` (性能测试); else the demo base.
 
 use delu_doc::table::{field, sample, sqlite};

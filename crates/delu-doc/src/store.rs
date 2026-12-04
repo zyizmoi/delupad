@@ -944,7 +944,7 @@ pub fn image_path_in(root: &Path, src: &str) -> Option<PathBuf> {
     (!src.is_empty() && !src.contains(':') && src.contains(['/', '\\'])).then(|| crate::paths::resolve(src, root))
 }
 
-/// Pages from before docs/FORMAT.md's path rule keep images and attachments by
+/// Pages from before docs/architecture/FORMAT.md's path rule keep images and attachments by
 /// absolute path (pasted ones too), so one that is gone may just have moved with the library: `assets/` became
 /// `.assets/` in the move to real folders (#213), or the library itself was
 /// moved. The same file in this library's images folder, when it is there.
@@ -2233,7 +2233,7 @@ impl Store {
         out
     }
 
-    /// A page's sources as this computer reads them (docs/FORMAT.md): a relative one
+    /// A page's sources as this computer reads them (docs/architecture/FORMAT.md): a relative one
     /// from its library (`library_tops`: the innermost that has the file); an absolute one
     /// that is not here (another system's, or the library has moved) as the same file in
     /// the library's images folder, when it is there, so the next save writes it relative.
@@ -2261,7 +2261,7 @@ impl Store {
     }
 
     /// `doc` with its library's own files written relative to it with `/`
-    /// (`.assets/x.png`; docs/FORMAT.md; the innermost of `library_tops` that holds
+    /// (`.assets/x.png`; docs/architecture/FORMAT.md; the innermost of `library_tops` that holds
     /// the file), None when it has none to change. Files outside keep their absolute
     /// path. (A Markdown page writes its own relative to its file: `markdown::Options::dir`.)
     fn portable_sources(&self, id: &str, doc: &Document) -> Option<Document> {
@@ -5810,7 +5810,7 @@ mod tests {
         assert_eq!(b.list().into_iter().find(|e| e.id == y).unwrap().meta.opened, opened);
     }
 
-    /// A code folder lists its notes only (docs/FORMAT.md, "What a folder shows"):
+    /// A code folder lists its notes only (docs/architecture/FORMAT.md, "What a folder shows"):
     /// not what is in dependency and build folders or ignored by git, not another
     /// program's `.xml` or `.sqlite`, not folders holding files but no notes; and none of that
     /// gets an entry written down.
@@ -8071,7 +8071,7 @@ mod tests {
     }
 
     /// Renaming or moving a folder, or a page out of one, keeps every mention, link and
-    /// picture pointing at what it pointed at (docs/FORMAT.md: a mention and a link are
+    /// picture pointing at what it pointed at (docs/architecture/FORMAT.md: a mention and a link are
     /// relative to the file, a Markdown file's pictures too, a DocxXML page's to the library),
     /// for files the app has never saved as well. What is inside a folder that moves whole
     /// keeps its depth: only files with a link across its edge are written.
@@ -9385,7 +9385,7 @@ mod tests {
         assert_eq!(s.list_trash()[0].id, id);
     }
 
-    /// v0.1.14's `image_path_in` (before docs/FORMAT.md's rule, without its
+    /// v0.1.14's `image_path_in` (before docs/architecture/FORMAT.md's rule, without its
     /// moved-library fallback): what an older build makes of a source.
     fn image_path_v0_1_14(root: &Path, src: &str) -> Option<PathBuf> {
         let p = PathBuf::from(src.strip_prefix("file://").unwrap_or(src));
@@ -9394,7 +9394,7 @@ mod tests {
     }
 
     /// The library's own files are written relative to it with `/`, whatever
-    /// the system, and read back as paths here (docs/FORMAT.md); an older build
+    /// the system, and read back as paths here (docs/architecture/FORMAT.md); an older build
     /// finds them too, so FORMAT stays. Files outside the library and links stay
     /// as written.
     #[test]
@@ -9482,7 +9482,7 @@ mod tests {
         assert_eq!(crate::vfs::read_to_string(s.path(&id)).unwrap(), "![](../.assets/a.png)\n\n![](../.assets/b.png)\n\n![](../.assets/c.png)\n\n新\n");
     }
 
-    /// docs/FORMAT.md's rule, for every writer: what a library holds names its
+    /// docs/architecture/FORMAT.md's rule, for every writer: what a library holds names its
     /// own files relative, with `/`. Every file each one writes (a page, a
     /// Markdown page in a folder, one outside the library with its copies,
     /// 思源导入, a board, the library's own records) is scanned for a `\`, a
