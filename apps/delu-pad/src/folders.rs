@@ -213,6 +213,9 @@ impl Workspace {
             self.prepare_manual_order(false, cx);
         }
         self.folder_current = Some(id.to_string());
+        if self.view != View::Folder {
+            self.nav_capture(cx);
+        }
         self.view = View::Folder;
         self.nav_here(cx);
         self.row_menu = None;

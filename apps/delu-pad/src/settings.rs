@@ -797,12 +797,14 @@ pub(crate) fn row(
     desc: Option<SharedString>,
     control: impl IntoElement,
 ) -> Div {
+    let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
     div().w_full().child(
         crate::design::Item::new(title)
             .description(desc)
             .px(px(0.))
             .py(px(7.))
             .min_h(px(44.))
+            .when(compact, |i| i.flex_wrap())
             .child(control),
     )
 }
@@ -2639,6 +2641,8 @@ impl Workspace {
         if self.view != View::Settings {
             self.show_view(View::Settings, cx);
         }
+        // a page was asked for, by a deep link or a row of the phone's list
+        crate::delu_settings::set_phone_list(false, cx);
         cx.notify();
     }
 
@@ -2691,6 +2695,11 @@ impl Workspace {
     }
 
     pub(crate) fn render_settings(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        if crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact
+            && crate::delu_settings::phone_list_open(cx)
+        {
+            return self.phone_settings_list(cx);
+        }
         let page = self.settings_page;
         let content = if page == Page::Reader {
             self.reader_page(window, cx)

@@ -22,8 +22,20 @@ type Start = (f32, f32);
 /// The narrowest a sidebar beside the page can be.
 const SIDEBAR_MIN: f32 = crate::theme::SIDEBAR_MIN;
 
+/// Whether a top bar carries the Back and Forward pair (navigation spec 6.1).
+#[derive(Clone, Copy)]
+enum Arrows {
+    /// Not a top bar (a sidebar header, a pane).
+    NotABar,
+    /// The bar calls `Workspace::nav_arrows`.
+    Pair,
+    /// A bar without the pair, and why.
+    No(&'static str),
+}
+
 struct Surface {
     name: &'static str,
+    arrows: Arrows,
     /// The source file that renders it (must use `chrome`).
     file: &'static str,
     /// A row that sits beside the sidebar when one is open (its x is then past the sidebar), not a pane.
@@ -40,18 +52,21 @@ fn touch(layout: Layout) -> bool {
 const SURFACES: &[Surface] = &[
     Surface {
         name: "main sidebar header",
+        arrows: Arrows::NotABar,
         bar: false,
         file: "sidebar.rs",
         start: |h, l, open| sidebar_beside(l, open).then(|| (h.row_lead(), 0.)),
     },
     Surface {
         name: "touch sidebar, drawer, phone library",
+        arrows: Arrows::NotABar,
         bar: false,
         file: "delu_mobile/shell.rs",
         start: |h, _, _| Some((0., h.top_clear())),
     },
     Surface {
         name: "settings sidebar",
+        arrows: Arrows::NotABar,
         bar: false,
         file: "delu_settings.rs",
         start: |h, l, open| {
@@ -60,18 +75,23 @@ const SURFACES: &[Surface] = &[
     },
     Surface {
         name: "settings top bar, desktop",
+        arrows: Arrows::Pair,
         bar: true,
         file: "delu_settings.rs",
         start: |h, l, open| (!touch(l)).then(|| (h.bar_lead(sidebar_beside(l, open), 20.), 0.)),
     },
     Surface {
         name: "settings top bar, touch",
+        arrows: Arrows::Pair,
         bar: true,
         file: "delu_settings.rs",
         start: |h, l, open| touch(l).then(|| (4. + h.bar_clear(sidebar_beside(l, open)), 0.)),
     },
     Surface {
         name: "document header, folder and empty page header, trash header",
+        arrows: Arrows::No(
+            "the old document header: nothing calls it, the document bar is the shell top bar",
+        ),
         bar: true,
         file: "app.rs",
         start: |h, l, open| {
@@ -81,18 +101,21 @@ const SURFACES: &[Surface] = &[
     },
     Surface {
         name: "page header (trash, folder, empty library)",
+        arrows: Arrows::Pair,
         bar: true,
         file: "trash.rs",
         start: |h, l, open| Some((h.bar_lead(sidebar_beside(l, open), 18.), 0.)),
     },
     Surface {
         name: "graph header",
+        arrows: Arrows::Pair,
         bar: true,
         file: "delu_graph/ui/graph_view.rs",
         start: |h, l, open| Some((h.bar_lead(sidebar_beside(l, open), 20.), 0.)),
     },
     Surface {
         name: "shell top bar, desktop and touch",
+        arrows: Arrows::Pair,
         bar: true,
         file: "delu_shell.rs",
         start: |h, l, open| {
@@ -106,6 +129,7 @@ const SURFACES: &[Surface] = &[
     },
     Surface {
         name: "phone top bar",
+        arrows: Arrows::No("the phone has one chevron that names where Back goes (spec 6.1)"),
         bar: true,
         file: "delu_mobile/shell.rs",
         start: |h, l, open| {
@@ -115,6 +139,9 @@ const SURFACES: &[Surface] = &[
     // The focus bar only has controls at its right; its lights are hidden with the bar.
     Surface {
         name: "focus bar",
+        arrows: Arrows::No(
+            "focus mode hides the pair with the rest of the chrome; the keys still work",
+        ),
         bar: true,
         file: "focus.rs",
         start: |_, _, _| None,
@@ -279,6 +306,85 @@ fn only_chrome_knows_the_lights() {
                     );
                 }
             }
+        }
+    }
+}
+
+/// `.title_bar()` calls per file (a drag region: a top bar or a header strip). A new one fails the
+/// test below until it is listed here, and listed as a surface with its arrows decided.
+const DRAG_REGIONS: &[(&str, usize)] = &[
+    ("app.rs", 1),
+    ("delu_graph/ui/graph_view.rs", 1),
+    ("delu_settings.rs", 2),
+    ("delu_shell.rs", 2),
+    ("focus.rs", 1),
+    ("sidebar.rs", 1),
+    ("trash.rs", 1),
+    ("ui.rs", 1),
+];
+
+fn count_in(text: &str, needle: &str) -> usize {
+    text.lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .map(|l| l.matches(needle).count())
+        .sum()
+}
+
+#[test]
+fn every_top_bar_has_the_arrows_or_says_why_not() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for s in SURFACES {
+        assert_eq!(
+            s.bar,
+            !matches!(s.arrows, Arrows::NotABar),
+            "{}: `bar` and `arrows` disagree",
+            s.name
+        );
+        if let Arrows::No(why) = s.arrows {
+            assert!(!why.is_empty(), "{}: say why it has no arrows", s.name);
+        }
+    }
+    // each file draws the pair as often as it has bars that are meant to carry it
+    for file in SURFACES.iter().map(|s| s.file) {
+        let pairs = SURFACES
+            .iter()
+            .filter(|s| s.file == file && matches!(s.arrows, Arrows::Pair))
+            .count();
+        let text = std::fs::read_to_string(src.join(file)).expect("registered file");
+        assert!(
+            count_in(&text, "nav_arrows(") >= pairs,
+            "{file}: {pairs} bars are registered with the arrow pair but it calls nav_arrows( fewer times"
+        );
+    }
+    // a drag region nobody registered is a bar the registry has not seen
+    let mut stack = vec![src.clone()];
+    while let Some(dir) = stack.pop() {
+        for e in std::fs::read_dir(&dir).expect("src dir").flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+                continue;
+            }
+            let rel = p
+                .strip_prefix(&src)
+                .expect("under src")
+                .to_string_lossy()
+                .replace('\\', "/");
+            if !rel.ends_with(".rs") || rel.starts_with("design/") {
+                continue;
+            }
+            let n = count_in(
+                &std::fs::read_to_string(&p).expect("source"),
+                ".title_bar()",
+            );
+            let known = DRAG_REGIONS
+                .iter()
+                .find(|(f, _)| *f == rel)
+                .map_or(0, |d| d.1);
+            assert_eq!(
+                n, known,
+                "{rel}: {n} drag regions, the registry knows {known}: register the new top bar in SURFACES and DRAG_REGIONS, with its arrows decided"
+            );
         }
     }
 }

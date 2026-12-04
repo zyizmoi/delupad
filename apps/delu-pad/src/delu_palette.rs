@@ -27,6 +27,8 @@ pub(crate) enum Act {
     Sidebar,
     /// Open settings.
     Settings,
+    /// The Trash page.
+    Trash,
     /// A new note.
     NewNote,
     /// Link the selected text.
@@ -61,7 +63,7 @@ pub(crate) struct Cmd {
 }
 
 /// The commands, in the order of the palette.
-pub(crate) const COMMANDS: [Cmd; 17] = [
+pub(crate) const COMMANDS: [Cmd; 18] = [
     Cmd {
         title: "Check me",
         sub: Some("Ask Delu to read now"),
@@ -145,6 +147,13 @@ pub(crate) const COMMANDS: [Cmd; 17] = [
         icon: "settings-gear",
         keys: &["\u{2318}", ","],
         act: Act::Settings,
+    },
+    Cmd {
+        title: "Trash",
+        sub: Some("deleted notes"),
+        icon: "bin",
+        keys: &[],
+        act: Act::Trash,
     },
     Cmd {
         title: "Add link",
@@ -503,6 +512,7 @@ impl Workspace {
                     Act::Focus => self.toggle_focus(window, cx),
                     Act::Sidebar => window.dispatch_action(Box::new(crate::app::ToggleSidebar), cx),
                     Act::Settings => window.dispatch_action(Box::new(crate::app::OpenSettings), cx),
+                    Act::Trash => self.show_view(crate::app::View::Trash, cx),
                     Act::NewNote => window.dispatch_action(Box::new(crate::app::NewDoc), cx),
                     Act::Link => window.dispatch_action(Box::new(crate::editor::keymap::Link), cx),
                     Act::Graph => self.gx_open(crate::delu_graph::ui::Mode::Graph, cx),
@@ -1087,6 +1097,16 @@ mod tests {
                 "Turn block into to-do"
             ]
         );
+    }
+
+    /// "trash" finds the Trash command, and commands come before notes.
+    #[test]
+    fn trash_is_a_command_and_matches_first() {
+        let found: Vec<_> = matching_commands("trash")
+            .into_iter()
+            .map(|i| COMMANDS[i].title)
+            .collect();
+        assert_eq!(found.first(), Some(&"Trash"));
     }
 
     #[test]
