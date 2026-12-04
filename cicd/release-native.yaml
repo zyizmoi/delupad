@@ -67,7 +67,9 @@ steps:
       for key in app-sandbox files.user-selected.read-write files.bookmarks.app-scope network.client device.audio-input; do
         codesign -d --entitlements - "$out/Delu Pad.app" 2>/dev/null | grep -q "com.apple.security.$key" || { echo "missing entitlement $key"; exit 1; }
       done
-      codesign -d --entitlements - "$out/Delu Pad.app/Contents/MacOS/delu" 2>/dev/null | grep -q 'com.apple.security.inherit'
+      # the delu tool is unsandboxed on purpose: it runs from Terminal
+      ! codesign -d --entitlements - "$out/Delu Pad.app/Contents/MacOS/delu" 2>/dev/null | grep -q 'com.apple.security.app-sandbox'
+      test -f "$out/Delu Pad.app/Contents/Resources/container-migration.plist"
 
   - name: size-gate-macos
     description: the .app folder and the .dmg against the desktop budgets

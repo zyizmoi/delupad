@@ -58,7 +58,9 @@ mod merge;
 mod report;
 mod vault;
 
-pub use credentials::{Credentials, ssh_key_secret_key, token_secret_key};
+pub use credentials::{
+    Credentials, SshKeyProblem, check_ssh_key, ssh_key_secret_key, token_secret_key,
+};
 pub use debounce::{COMMIT_IDLE_MS, CommitDebounce};
 pub use error::Error;
 pub use report::{ConflictKind, ConflictNotice, Pulled, SyncReport};
