@@ -145,7 +145,9 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .delu .pad{fill:var(--hl)} .delu .ear{fill:var(--hl-edge);transform-box:view-box;transform-origin:164px 92px}
 .delu .eyes{fill:var(--hl-ink);transform-box:view-box;transform-origin:128px 150px}
 .delu .open{opacity:0}
-.delu.sleepy .shut{transform:translateY(12px) scaleY(.5)}
+.delu.nap .shut{transform:translateY(12px) scaleY(.5)}
+.delu{position:relative}
+.delu .zz{position:absolute;right:-8%;top:-6%;font:500 1px/1 var(--font-mono);color:var(--ink-3);opacity:0;pointer-events:none}
 .delu-stage{display:flex;gap:var(--s7);align-items:center;background:var(--paper);border:1px solid var(--rule);border-radius:var(--r-lg);padding:var(--s6) var(--s7);flex-wrap:wrap}
 .vault{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:var(--r-sm);font-weight:650;font-size:14px}
 .as-shown{display:grid;gap:6px}
@@ -195,11 +197,11 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .mn.open .leader{display:block}
 .mn.gone{opacity:.55}
 .mn .tick,.mn .pin{display:none}
-.mn.ok .tick,.mn.pinned .pin{display:inline}
+.mn.ok .tick,.mn.pinned .pin{display:inline-block}
 .strip{display:none;font-size:12.5px;color:var(--ink-3)}
 .mn.gone .strip{display:block}.mn.gone .kr,.mn.gone .tx{display:none}
 .strip button{border:0;background:none;padding:0;text-decoration:underline;color:var(--ink)}
-.app.focus .side,.app.focus .margin,.app.focus .top>*,.app.focus .statusbar>*{visibility:hidden}
+.app.focus .side,.app.focus .margin,.app.focus .top>*,.app.focus .statusbar>:not(:nth-child(3)){visibility:hidden}
 
 /* overlays inside a frame */
 .scrim{position:absolute;inset:0;background:var(--scrim);display:none;z-index:5}
@@ -256,7 +258,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   <header class="board-head">
     <div>
       <h1 class="wordmark">Delu Pad <mark>moves</mark></h1>
-      <p class="lede">The motion system of <a href="motion.md" style="color:inherit">motion.md</a>, to press and feel. Every move starts from something you do and ends by itself. At rest nothing on this page runs.</p>
+      <p class="lede">The motion system of <a href="motion.md" style="color:inherit">motion.md</a>, to press and feel. Delu is a little delulu and it shows. Every move starts from something you do and ends by itself: at rest nothing on this page runs.</p>
     </div>
     <div>
       <div class="tools">
@@ -269,18 +271,22 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   </header>
 
   <figure class="shot">
-    <figcaption><h2>Tokens</h2><p>Click a token to run it. Durations: 90, 120, 160, 240, 400 ms. Two springs: <i>soft</i> lands a thing you dragged, <i>hop</i> belongs to Delu and the pear button.</p></figcaption>
+    <figcaption><h2>Tokens</h2><p>Click a token to run it. Durations: 90, 120, 160, 240, 400 ms. Three springs: <i>soft</i> lands a thing you dragged, <i>pop</i> is for small things arriving, <i>hop</i> belongs to Delu and the pear button. The text you write never springs.</p></figcaption>
     <div class="tokens" id="tokens"></div>
   </figure>
 
   <figure class="shot">
-    <figcaption><h2>Delu</h2><p>At rest Delu is the logo: eyes shut, perfectly still. Each moment answers something that just happened, is rate-limited, and ends back at rest. Press quickly to see moments being dropped.</p></figcaption>
+    <figcaption><h2>Delu</h2><p>At rest Delu is the logo: eyes shut, off in its own head, perfectly still. Each moment answers something you just did, is rate-limited, and ends back at rest. Press quickly to see moments being dropped.</p></figcaption>
     <div class="ctl">
       <button class="btn" data-m="peek">A note arrives · peek</button>
       <button class="btn btn--hl" data-m="hop">Check me · hop</button>
-      <button class="btn" data-m="flick">Fair point · ear flick</button>
-      <button class="btn" data-m="sleepy">On battery · sleepy</button>
-      <button class="btn" data-m="blink">Blink</button>
+      <button class="btn" data-m="nod">Fair point · nod</button>
+      <button class="btn" data-m="sheepish">Dismiss · sheepish</button>
+      <button class="btn" data-m="perk">Argue back · perks up</button>
+      <button class="btn" data-m="flick">Pin · ear flick</button>
+      <button class="btn" data-m="wiggle">Confirm · wiggle</button>
+      <button class="btn" data-m="nap">Focus mode · nap</button>
+      <button class="btn" data-m="blink">Theme · blink</button>
       <label style="font-size:13px;color:var(--ink-2)"><input type="checkbox" id="nolimit"> Ignore rate limits (demo)</label>
     </div>
     <div class="delu-stage">
@@ -315,7 +321,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
             <h1>Parking minimums</h1>
             <p>Most cities still require a fixed number of parking spaces per flat. <span class="an k-counter" data-n="0">The quotas are folklore<i class="ul"></i></span>, copied from one zoning code to the next.</p>
             <p><span class="mine" id="mine">Nobody ever measured<i></i></span> what a building needs. If a developer builds too little parking, <span class="an k-assume" data-n="1">the market will punish them<i class="ul"></i></span> and the next one will learn.</p>
-            <p>The planners who defend quotas <span class="an k-fallacy" data-n="2">just want to keep their jobs<i class="ul"></i></span>. Remove the rule and let each building decide.</p>
+            <p>Planners <span class="an k-fallacy" data-n="2">just want to keep their jobs<i class="ul"></i></span>. Remove the rule and let each building decide.</p>
           </article>
           <aside class="margin" id="margin"></aside>
         </div>
@@ -342,7 +348,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
         <div class="sheet k-counter" id="sheet"><div class="grab" id="grab"><i></i></div><h3>Counterpoint</h3><p>Many quotas trace back to the ITE <i>Parking Generation</i> surveys. The samples are small and suburban, but they are data.</p><div class="acts"><button class="btn btn--primary" data-close>Fair point</button><button class="btn" data-close>Dismiss</button><button class="btn" data-close>Argue back</button></div></div>
       </div>
       <div class="bits" style="flex:1;min-width:300px">
-        <div><div class="say">switch · 160 ms ease-move</div><button class="sw" id="sw" aria-label="switch"><i></i></button></div>
+        <div><div class="say">switch · the thumb pops across</div><button class="sw" id="sw" aria-label="switch"><i></i></button></div>
         <div><div class="say">segmented · the pill slides</div><div class="seg" id="seg"><span class="pill2"></span><button class="on">After each paragraph</button><button>Every 5 minutes</button><button>Only when I ask</button></div></div>
       </div>
     </div>
@@ -364,8 +370,8 @@ const D={nudge:1,s:4,m:8,l:16,hop:3};
 // A damped spring's step response over a fixed time: ends on time, at 1.
 function spring(z){const w=6.9/z,wd=w*Math.sqrt(1-z*z);return t=>t>=1?1:1-Math.exp(-z*w*t)*(Math.cos(wd*t)+z/Math.sqrt(1-z*z)*Math.sin(wd*t))}
 const css=f=>'linear('+Array.from({length:49},(_,i)=>f(i/48).toFixed(4)).join(',')+')';
-const SOFT=spring(0.82),HOP=spring(0.42);
-const E={out:'cubic-bezier(0.16,1,0.3,1)',in:'cubic-bezier(0.7,0,0.84,0)',move:'cubic-bezier(0.65,0,0.35,1)',soft:css(SOFT),hop:css(HOP)};
+const SOFT=spring(0.82),POP=spring(0.6),HOP=spring(0.42);
+const E={out:'cubic-bezier(0.16,1,0.3,1)',in:'cubic-bezier(0.7,0,0.84,0)',move:'cubic-bezier(0.65,0,0.35,1)',soft:css(SOFT),pop:css(POP),hop:css(HOP)};
 let reduced=matchMedia('(prefers-reduced-motion: reduce)').matches, slow=1, running=0;
 $('#reduced').checked=reduced;
 $('#reduced').onchange=e=>reduced=e.target.checked;
@@ -378,32 +384,37 @@ const arrive=(el,{x=0,y=0,dur=T.medium,delay=0,ease=E.out}={})=>play(el,[{opacit
 const leave=(el,{x=0,y=0,dur=T.exit}={})=>play(el,[{opacity:1,transform:'none'},{opacity:0,transform:reduced?'none':`translate(${x}px,${y}px)`}],{duration:dur,easing:E.in,fill:'both'}).finished.then(()=>{el.style.display='none';el.getAnimations().forEach(a=>a.cancel())});
 
 /* ---- token cards ---- */
-[['--dur-micro',90,'out','press, hover'],['--dur-exit',120,'in','leaving'],['--dur-short',160,'out','menus, switches'],['--dur-medium',240,'out','cards, sheet, palette'],['--dur-long',400,'out','focus mode, theme'],['--ease-move',160,'move','moving in place'],['--spring-soft',240,'soft','landing after a drag'],['--spring-hop',560,'hop','Delu, the pear button']].forEach(([n,ms,e,use])=>{
+[['--dur-micro',90,'out','press, hover'],['--dur-exit',120,'in','leaving'],['--dur-short',160,'out','menus, switches'],['--dur-medium',240,'out','cards, sheet, palette'],['--dur-long',400,'out','focus mode, theme'],['--ease-move',160,'move','moving in place'],['--spring-soft',240,'soft','landing after a drag'],['--spring-pop',320,'pop','small things arriving: pin, tick, toast, thumb'],['--spring-hop',560,'hop','Delu, the pear button']].forEach(([n,ms,e,use])=>{
   const b=document.createElement('button');b.className='tok';b.innerHTML=`<b>${n}</b><small>${ms} ms · ${use}</small><div class="lane"><i class="dot"></i></div>`;
   b.onclick=()=>{const lane=$('.lane',b),w=lane.clientWidth-14;play($('.dot',b),[{transform:'none'},{transform:`translateX(${w}px)`}],{duration:ms,easing:E[e],fill:'both'})};
   $('#tokens').append(b)});
 
 /* ---- Delu ---- */
 const DELU=`<svg viewBox="0 0 256 256"><path class="pad" d="M74 28 H164 L228 92 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z"/><path class="ear" d="M164 28 L228 92 H182 A18 18 0 0 1 164 74 Z"/><path class="eyes shut" d="M63 136 A30 30 0 0 0 123 136 A8 8 0 0 0 107 136 A14 14 0 0 1 79 136 A8 8 0 0 0 63 136 Z M133 136 A30 30 0 0 0 193 136 A8 8 0 0 0 177 136 A14 14 0 0 1 149 136 A8 8 0 0 0 133 136 Z"/><g class="eyes open"><ellipse cx="93" cy="150" rx="15" ry="17"/><ellipse cx="163" cy="150" rx="15" ry="17"/></g></svg>`;
-$$('.delu').forEach(el=>{el.innerHTML=DELU;const s=el.dataset.size;$('svg',el).setAttribute('width',s);$('svg',el).setAttribute('height',s)});
+$$('.delu').forEach(el=>{el.innerHTML=DELU;const s=el.dataset.size;$('svg',el).setAttribute('width',s);$('svg',el).setAttribute('height',s);const z=document.createElement('span');z.className='zz';z.textContent='z';z.style.fontSize=Math.max(9,s*.3)+'px';el.append(z)});
 // the rate limiter of motion.md §5 (app: design::motion::Moments)
-const GAP={peek:45e3,hop:2e3,flick:20e3,sleepy:0,blink:20e3};
+const GAP={peek:20e3,hop:1e3,nod:4e3,sheepish:4e3,perk:4e3,flick:4e3,wiggle:4e3,nap:0,blink:4e3};
 const lim={last:{},recent:[],typed:-1e9};
 function allowed(m,now){
   if(reduced) return 'reduced motion';
   if($('#nolimit').checked) return '';
-  if(now-lim.typed<1500) return 'you are typing';
+  if(m!=='hop'&&m!=='nap'&&now-lim.typed<1500) return 'you are typing';
   if(lim.last[m]!==undefined&&now-lim.last[m]<GAP[m]) return 'too soon for another '+m;
   const any=Math.max(-1e9,...Object.values(lim.last));
-  if(now-any<1200) return 'another moment just played';
-  lim.recent=lim.recent.filter(t=>now-t<3e5); if(lim.recent.length>=8) return '8 moments in 5 minutes already';
+  if(m!=='nap'&&now-any<600) return 'another moment just played';
+  lim.recent=lim.recent.filter(t=>now-t<3e5); if(lim.recent.length>=20) return '20 moments in 5 minutes already';
   lim.last[m]=now; lim.recent.push(now); return '';
 }
 document.addEventListener('keydown',e=>{if(e.target.closest('[contenteditable],input')) lim.typed=performance.now()});
 function moment(m){
   const why=allowed(m,performance.now());
   $('#delu-say').textContent=why?('dropped: '+why):('played: '+m);
-  if(m==='sleepy'){const on=!$('.delu').classList.contains('sleepy');if(why&&why!=='reduced motion')return;$$('.delu').forEach(el=>{el.classList.toggle('sleepy',on);if(!reduced)play($('.shut',el),on?[{transform:'none'},{transform:'translateY(12px) scaleY(.5)'}]:[{transform:'translateY(12px) scaleY(.5)'},{transform:'scaleY(.1)',offset:.5},{transform:'none'}],{duration:T.long,easing:E.out})});return}
+  if(m==='nap'){const on=!$('.delu').classList.contains('nap');if(why&&why!=='reduced motion')return;$('#delu-say').textContent=on?'played: nap (stays asleep until woken)':'played: wake';
+    $$('.delu').forEach(el=>{el.classList.toggle('nap',on);if(reduced)return;const k=$('svg',el).width.baseVal.value/22;
+      if(on){play($('.shut',el),[{transform:'none'},{transform:'translateY(12px) scaleY(.5)'}],{duration:T.long,easing:E.out});
+        play($('.zz',el),[{opacity:0,transform:'none'},{opacity:1,transform:`translate(${2*k}px,${-4*k}px)`,offset:.4},{opacity:0,transform:`translate(${4*k}px,${-9*k}px)`}],{duration:T.peek,easing:'linear'})}
+      else{play($('.shut',el),[{transform:'translateY(12px) scaleY(.5)'},{transform:'none'}],{duration:T.short,easing:E.out});
+        play($('svg',el),[{transform:'none',easing:E.out},{transform:`translateY(${-D.hop*k}px)`,offset:.3,easing:E.hop},{transform:'none'}],{duration:T.beat})}});return}
   if(why) return;
   $$('.delu').forEach(el=>{
     const sv=$('svg',el),shut=$('.shut',el),open=$('.open',el),ear=$('.ear',el);
@@ -416,6 +427,16 @@ function moment(m){
     }else if(m==='hop'){
       const k=sv.width.baseVal.value/22;
       play(sv,[{transform:`translateY(${D.nudge*k}px)`,easing:E.out},{transform:`translateY(${-D.hop*k}px)`,offset:.3,easing:E.hop},{transform:'none'}],{duration:T.beat});
+    }else if(m==='nod'){
+      const k=sv.width.baseVal.value/22;
+      play(sv,[{transform:'none'},{transform:`translateY(${2*k}px)`,offset:.22},{transform:'none',offset:.5},{transform:`translateY(${1.2*k}px)`,offset:.7},{transform:'none'}],{duration:T.beat,easing:'ease-in-out'});
+    }else if(m==='wiggle'){
+      play(sv,[{transform:'none'},{transform:'rotate(-7deg)',offset:.2},{transform:'rotate(6deg)',offset:.45},{transform:'rotate(-3deg)',offset:.7},{transform:'none'}],{duration:T.beat,easing:'ease-in-out'});
+    }else if(m==='sheepish'||m==='perk'){
+      const to=m==='perk'?'scale(1.18)':'translate(-9px,7px)', earTo=m==='perk'?'scale(1.25)':'scale(.8)';
+      play(shut,[{opacity:1,transform:'none'},{opacity:0,transform:'scaleY(.1)',offset:.12},{opacity:0,transform:'scaleY(.1)',offset:.86},{opacity:1,transform:'none'}],{duration:T.peek*.8,easing:'linear'});
+      play(open,[{opacity:0,transform:'scaleY(.1)'},{opacity:1,transform:'none',offset:.14},{opacity:1,transform:to,offset:.34,easing:m==='perk'?E.hop:E.out},{opacity:1,transform:to,offset:.72},{opacity:1,transform:'none',offset:.85},{opacity:0,transform:'scaleY(.1)'}],{duration:T.peek*.8,easing:'linear'});
+      play(ear,[{transform:'none',easing:E.out},{transform:earTo,offset:.3},{transform:earTo,offset:.7,easing:E.pop},{transform:'none'}],{duration:T.peek*.8});
     }else if(m==='flick'){
       play(ear,[{transform:'none',easing:E.out},{transform:'scale(.55)',offset:.25,easing:E.hop},{transform:'none'}],{duration:T.beat});
     }
@@ -454,9 +475,9 @@ $('#w-check').onclick=e=>{
 function closeAll(){$$('.mn.open').forEach(m=>{m.classList.remove('open');$(`#app .an[data-n="${m.dataset.n}"]`).classList.remove('lit')})}
 $('#margin').onclick=e=>{
   const mn=e.target.closest('.mn'); if(!mn) return; const a=e.target.closest('[data-a]')?.dataset.a, an=$(`#app .an[data-n="${mn.dataset.n}"]`);
-  if(a==='ok'){mn.classList.add('ok');closeAll();arrive($('.tick',mn),{dur:T.short});moment('flick');return}
-  if(a==='pin'){mn.classList.toggle('pinned');if(mn.classList.contains('pinned')){if(!reduced)play($('.pin',mn),[{transform:'translateY(-3px)',opacity:0},{transform:'none',opacity:1}],{duration:T.medium,easing:E.soft});moment('flick')}return}
-  if(a==='no'){closeAll();mn.classList.add('gone');an.classList.remove('has');clearTimeout(undoT);undoT=setTimeout(()=>{if(mn.classList.contains('gone'))leave(mn).then(()=>{mn.style.display='none'})},d(8000));return}
+  if(a==='ok'){mn.classList.add('ok');closeAll();if(reduced)arrive($('.tick',mn),{dur:T.short});else play($('.tick',mn),[{opacity:0,transform:'scale(.4)'},{opacity:1,transform:'none'}],{duration:320,easing:E.pop});moment('nod');return}
+  if(a==='pin'){mn.classList.toggle('pinned');if(mn.classList.contains('pinned')){if(!reduced)play($('.pin',mn),[{transform:'translateY(-3px)',opacity:0},{transform:'none',opacity:1}],{duration:320,easing:E.pop});moment('flick')}return}
+  if(a==='no'){moment('sheepish');closeAll();mn.classList.add('gone');an.classList.remove('has');clearTimeout(undoT);undoT=setTimeout(()=>{if(mn.classList.contains('gone'))leave(mn).then(()=>{mn.style.display='none'})},d(8000));return}
   if(a==='undo'){mn.classList.remove('gone');an.classList.add('has');arrive(mn,{dur:T.short});return}
   if(mn.classList.contains('open')||mn.classList.contains('gone')) return;
   closeAll();mn.classList.add('open');an.classList.add('lit');   // neighbours give way at once
@@ -483,11 +504,13 @@ $('#slash').onclick=()=>{$('#slash').style.display='none'};   // choosing: gone 
 $('#w-side').onclick=()=>{const s=$('#side'),hide=s.style.display!=='none';
   if(hide){if(reduced){s.style.display='none';return}play(s,[{transform:'none'},{transform:'translateX(-100%)'}],{duration:T.exit,easing:E.in}).finished.then(()=>s.style.display='none')}
   else{s.style.display='';if(!reduced)play(s,[{transform:'translateX(-100%)'},{transform:'none'}],{duration:T.medium,easing:E.out});}};
-$('#w-focus').onclick=()=>{const a=$('#app'),on=!a.classList.contains('focus'),parts=$$('.side,.margin,.top>*,.statusbar>*',a);
+$('#w-focus').onclick=()=>{const a=$('#app'),on=!a.classList.contains('focus'),parts=$$('.side,.margin,.top>*,.statusbar>:not(:nth-child(3))',a);
+  if($('.delu').classList.contains('nap')!==on)moment('nap');$('#w-foot').textContent=on?'Delu is napping while you focus':'Delu reads again when you finish a paragraph';
   if(on){parts.forEach(p=>play(p,[{opacity:1,visibility:'visible'},{opacity:0,visibility:'visible'}],{duration:reduced?T.short:T.long,easing:E.out}));a.classList.add('focus')}
   else{a.classList.remove('focus');parts.forEach(p=>play(p,[{opacity:0},{opacity:1}],{duration:reduced?T.short:T.medium,easing:E.out}))}};
 function toast(el){el.style.display='flex';el.getAnimations().forEach(a=>a.cancel());
-  play(el,[{opacity:0,transform:reduced?'translateX(-50%)':`translate(-50%,${D.m}px)`},{opacity:1,transform:'translateX(-50%)'}],{duration:T.medium,easing:E.out});
+  if(reduced)play(el,[{opacity:0},{opacity:1}],{duration:T.medium,easing:E.out});
+  else{play(el,[{opacity:0},{opacity:1}],{duration:T.short,easing:E.out});play(el,[{transform:`translate(-50%,${D.m}px)`},{transform:'translateX(-50%)'}],{duration:320,easing:E.pop,composite:'replace'})}
   clearTimeout(el._t);el._t=setTimeout(()=>hideToast(el,T.short),d(8000))}   // one scheduled callback
 function hideToast(el,dur){clearTimeout(el._t);if(el.style.display!=='flex')return;play(el,[{opacity:1,transform:'translateX(-50%)'},{opacity:0,transform:'translateX(-50%)'}],{duration:dur,easing:E.in,fill:'both'}).finished.then(()=>{el.style.display='none';el.getAnimations().forEach(a=>a.cancel())})}
 $('#w-toast').onclick=()=>toast($('#toast'));$('#toast-undo').onclick=()=>{clearTimeout($('#toast')._t);$('#toast').style.display='none'};
@@ -512,10 +535,10 @@ $('#grab').onpointerup=$('#grab').onpointercancel=()=>{if(grab===null)return;gra
   const from=sy;setY(0);play(sheet,[{transform:`translateY(${from}px)`},{transform:'none'}],{duration:T.medium,easing:E.soft})};   // settles from where the finger left it
 
 /* ---- bits ---- */
-$('#sw').onclick=e=>{const b=e.currentTarget,on=b.classList.toggle('on');play($('i',b),[{transform:on?'none':'translateX(12px)'},{transform:on?'translateX(12px)':'none'}],{duration:reduced?0:T.short,easing:E.move});play(b,[{background:getComputedStyle(document.documentElement).getPropertyValue(on?'--rule-3':'--ink')},{}],{duration:reduced?T.micro:T.short,easing:E.move})};
+$('#sw').onclick=e=>{const b=e.currentTarget,on=b.classList.toggle('on');play($('i',b),[{transform:on?'none':'translateX(12px)'},{transform:on?'translateX(12px)':'none'}],{duration:reduced?0:320,easing:E.pop});play(b,[{background:getComputedStyle(document.documentElement).getPropertyValue(on?'--rule-3':'--ink')},{}],{duration:reduced?T.micro:T.short,easing:E.move})};
 const seg=$('#seg'),pill=$('.pill2',seg);
 function segTo(b,anim){const from=pill.style.transform||'none',to=`translateX(${b.offsetLeft-2}px)`,fw=pill.style.width;pill.style.width=b.offsetWidth+'px';pill.style.transform=to;
-  $$('button',seg).forEach(x=>x.classList.toggle('on',x===b));if(anim&&!reduced)play(pill,[{transform:from,width:fw},{transform:to,width:b.offsetWidth+'px'}],{duration:T.short,easing:E.move})}
+  $$('button',seg).forEach(x=>x.classList.toggle('on',x===b));if(anim&&!reduced)play(pill,[{transform:from,width:fw},{transform:to,width:b.offsetWidth+'px'}],{duration:320,easing:E.pop})}
 $$('button',seg).forEach(b=>b.onclick=()=>segTo(b,true));
 document.fonts.ready.then(()=>segTo($('button.on',seg),false));
 
@@ -529,9 +552,9 @@ function seedG(){let s=7;const r=()=>(s=(s*16807)%2147483647)/2147483647;N=[];L=
 }
 function stepG(){let e=0;
   for(let i=0;i<N.length;i++){const a=N[i];for(let j=i+1;j<N.length;j++){const b=N[j];let dx=a.x-b.x,dy=a.y-b.y,q=dx*dx+dy*dy+.01,f=900/q;dx*=f/Math.sqrt(q)*8;dy*=f/Math.sqrt(q)*8;a.vx+=dx;a.vy+=dy;b.vx-=dx;b.vy-=dy}
-    a.vx+=(520-a.x)*.004;a.vy+=(220-a.y)*.008}
+    a.vx+=(520-a.x)*.01;a.vy+=(220-a.y)*.03}
   for(const [i,j] of L){const a=N[i],b=N[j],dx=b.x-a.x,dy=b.y-a.y,q=Math.sqrt(dx*dx+dy*dy)||1,f=(q-58)*.03;a.vx+=dx/q*f;a.vy+=dy/q*f;b.vx-=dx/q*f;b.vy-=dy/q*f}
-  for(const n of N){n.vx*=.78;n.vy*=.78;n.x+=n.vx;n.y+=n.vy;e+=n.vx*n.vx+n.vy*n.vy}return e}
+  for(const n of N){n.vx*=.78;n.vy*=.78;n.x=Math.max(24,Math.min(1016,n.x+n.vx));n.y=Math.max(24,Math.min(416,n.y+n.vy));e+=n.vx*n.vx+n.vy*n.vy}return e}
 function drawG(){frames++;g.setTransform(2,0,0,2,0,0);g.clearRect(0,0,1040,440);if(!N.length)return;
   const ink3=tok('--ink-3'),ink=tok('--ink'),rule=tok('--rule-3'),hl=tok('--hl'),near=new Set();
   if(hover>=0){near.add(hover);L.forEach(([i,j])=>{if(i===hover)near.add(j);if(j===hover)near.add(i)})}
@@ -547,7 +570,8 @@ function drawG(){frames++;g.setTransform(2,0,0,2,0,0);g.clearRect(0,0,1040,440);
   N.forEach((n,i)=>{g.globalAlpha=al(near.has(i));g.fillStyle=i===0?hl:ink3;g.beginPath();g.arc(n.x,n.y,n.r,0,7);g.fill();if(i===0){g.strokeStyle=tok('--hl-edge');g.lineWidth=1;g.stroke()}});
   g.globalAlpha=1}
 // one finite rAF run: calls f(t 0..1) each frame for ms, then stops
-function run(ms,f,done){cancelAnimationFrame(raf);const t0=performance.now();running++;tick();const loop=now=>{const t=Math.min(1,(now-t0)/d(ms));const stop=f(t)===false||t>=1;drawG();if(stop){running--;tick();say();done&&done()}else raf=requestAnimationFrame(loop)};raf=requestAnimationFrame(loop)}
+let live=false;
+function run(ms,f){cancelAnimationFrame(raf);if(!live){live=true;running++;tick()}const t0=performance.now();const loop=now=>{const t=Math.min(1,(now-t0)/d(ms));const stop=f(t)===false||t>=1;drawG();if(stop){live=false;running--;tick();say()}else raf=requestAnimationFrame(loop)};raf=requestAnimationFrame(loop)}
 const say=()=>$('#g-say').textContent='frames drawn: '+frames+(running?'':' · at rest, no frames requested');
 $('#g-open').onclick=()=>{seedG();frames=0;path=[];pathK=0;confirmK=0;confirmed=false;$('#g-toast').style.display='none';
   if(reduced){for(let i=0;i<400;i++)stepG();drawG();say();return}   // reduced: appears settled
@@ -557,7 +581,8 @@ cv.onmousemove=e=>{if(!N.length)return;const r=cv.getBoundingClientRect(),x=(e.c
 cv.onmouseleave=()=>{if(hover>=0){hover=-1;dim=0;drawG();say()}};
 $('#g-path').onclick=()=>{if(!N.length)return;let at=N.length-1;path=[];const seen=new Set;while(at!==0&&!seen.has(at)){seen.add(at);const l=L.find(([i,j,p])=>i===at&&!p);if(!l)break;path.push([l[0],l[1]]);at=l[1]}
   if(reduced){pathK=path.length;drawG();say();return}const ms=Math.min(600,path.length*60);run(ms,t=>{pathK=t*path.length})};
-$('#g-confirm').onclick=()=>{if(!N.length||confirmed)return;confirmed=true;toast($('#g-toast'));if(reduced){confirmK=1;drawG();return}run(T.medium,t=>{confirmK=1-Math.pow(1-t,3)})};
+$('#g-confirm').onclick=()=>{if(!N.length||confirmed)return;confirmed=true;toast($('#g-toast'));moment('wiggle');if(reduced){confirmK=1;drawG();return}run(T.medium,t=>{confirmK=1-Math.pow(1-t,3)})};
+seedG();for(let i=0;i<400;i++)stepG();drawG();frames=0;
 $('#g-undo').onclick=()=>{confirmed=false;confirmK=0;drawG();say();hideToast($('#g-toast'),T.exit)};
 </script>
 </body>
