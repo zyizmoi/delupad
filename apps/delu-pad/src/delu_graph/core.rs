@@ -350,7 +350,7 @@ impl GraphCore {
 
     /// Takes a finished build in.
     pub(crate) fn install(&mut self, built: Built) {
-        self.resolver = StemResolver::new(built.keys.iter());
+        self.resolver = StemResolver::following(built.keys.iter(), &built.places);
         self.keys = built.keys;
         self.embedded = built
             .embedded
@@ -367,6 +367,48 @@ impl GraphCore {
             }
             self.places = Some(built.places);
         }
+    }
+
+    /// Notes the person renamed or moved (old path, new path, relative to the library), told at once: the installed
+    /// graph carries the new paths from now on (what it shows is the same graph, not a half-built one), and the
+    /// places remember the old names, so a link that still uses one finds its note when the graph is built again.
+    /// Returns the moves the graph knew a note for.
+    pub(crate) fn moved(&mut self, moves: &[(String, String)]) -> Vec<(NoteKey, NoteKey)> {
+        let pairs: Vec<(NoteKey, NoteKey)> = moves
+            .iter()
+            .filter_map(|(a, b)| Some((NoteKey::new(a).ok()?, NoteKey::new(b).ok()?)))
+            .collect();
+        let places = self
+            .places()
+            .moved(moves.iter().map(|(a, b)| (a.as_str(), b.as_str())));
+        self.places = Some(places);
+        let Some(engine) = self.engine.as_mut() else {
+            return Vec::new();
+        };
+        let known = engine.rename_notes(&pairs);
+        let to: HashMap<&NoteKey, &NoteKey> = known.iter().map(|(a, b)| (a, b)).collect();
+        for k in &mut self.keys {
+            if let Some(n) = to.get(k) {
+                *k = (*n).clone();
+            }
+        }
+        let embedded = std::mem::take(&mut self.embedded);
+        self.embedded = embedded
+            .into_iter()
+            .map(|(k, mut e)| {
+                if let Some(n) = to.get(&k) {
+                    e.key = (*n).clone();
+                    ((*n).clone(), e)
+                } else {
+                    (k, e)
+                }
+            })
+            .collect();
+        self.resolver = StemResolver::following(
+            self.keys.iter(),
+            self.places.as_ref().unwrap_or(&Places::default()),
+        );
+        known
     }
 
     /// Notes in the installed graph.
@@ -389,6 +431,7 @@ impl GraphCore {
         self.engine.as_ref()?;
         let decisions = self.followed_decisions();
         let spec = UpdateSpec {
+            places: self.places(),
             root: self.root.clone(),
             paths,
             cfg: prefs.build_config(),
@@ -1274,6 +1317,40 @@ pub(crate) mod tests {
         );
         core.install(BuildJob::new(spec).run());
         assert!(!core.connections("A.md").is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A note renamed in the sidebar keeps its links though no text names the new name: the graph on screen carries the
+    /// new path at once, and a build again still reads `[[B]]` as the renamed note (the places remember the old name).
+    #[test]
+    fn delu_a_renamed_note_keeps_the_links_written_with_its_old_name() {
+        let dir = temp("corealias");
+        std::fs::write(dir.join("A.md"), "# A\n\nSee [[B]].\n").unwrap();
+        std::fs::write(dir.join("B.md"), "# B\n\nText.\n").unwrap();
+        let mut core = GraphCore::new(dir.clone(), dir.join(".cache"), "lib", Seq::boxed());
+        build(&mut core, None);
+        let before = core.connections("B.md").len();
+        assert!(before > 0);
+        std::fs::rename(dir.join("B.md"), dir.join("Folder B.md")).unwrap();
+        let known = core.moved(&[("B.md".into(), "Folder B.md".into())]);
+        assert_eq!(known.len(), 1);
+        assert_eq!(
+            core.connections("Folder B.md").len(),
+            before,
+            "at once, on the graph on screen"
+        );
+        build(&mut core, None);
+        assert_eq!(
+            core.connections("Folder B.md").len(),
+            before,
+            "and when it is built again"
+        );
+        assert!(core.connections("B.md").is_empty());
+        // renamed back: the name is a note's again
+        std::fs::rename(dir.join("Folder B.md"), dir.join("B.md")).unwrap();
+        core.moved(&[("Folder B.md".into(), "B.md".into())]);
+        build(&mut core, None);
+        assert_eq!(core.connections("B.md").len(), before);
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -196,7 +196,7 @@ impl Workspace {
         )
     }
 
-    fn gx_scope(&self) -> Option<String> {
+    pub(super) fn gx_scope(&self) -> Option<String> {
         if self.gx.only_this {
             self.reader.path.clone()
         } else {
@@ -249,6 +249,22 @@ impl Workspace {
             .gap(px(6.));
         col = col.child(div().text_size(px(28.)).font_weight(FontWeight(750.)).line_height(px(31.)).text_color(c(Token::Ink)).child("Tensions"))
             .child(div().max_w(px(560.)).mb(px(14.)).text_size(px(14.5)).line_height(px(21.)).text_color(c(Token::Ink2)).child("Pairs of your own passages that can\u{2019}t both be true. Delu found them while you wrote. Nothing here is rewritten or summarised."));
+        // The count under the intro: cut to the open note, it says how many the library has (the chip agrees).
+        if total > 0 {
+            let all = self.gx_tensions_of(None, cx).len();
+            let pairs = {
+                let mut s: Vec<_> = list.iter().map(|t| t.areas).collect();
+                s.dedup();
+                s.len().max(1)
+            };
+            col = col.child(
+                div()
+                    .font_family(mono())
+                    .text_size(px(11.5))
+                    .text_color(c(Token::Ink3))
+                    .child(tension_line(total, pairs, all)),
+            );
+        }
         if total == 0 {
             // a graph still being read has not looked yet: say so instead of claiming there are none
             let reading = !matches!(
@@ -258,19 +274,25 @@ impl Workspace {
             let (title, line) = if reading {
                 (
                     "Reading your notes",
-                    "Tensions appear as soon as the first pass ends.",
+                    "Tensions appear as soon as the first pass ends.".to_owned(),
                 )
             } else {
-                ("No tensions found", "Delu looks for them while you write.")
+                // cut to one note: say what the rest of the library has
+                let all = self.gx_tensions_of(None, cx).len();
+                if all > 0 {
+                    (
+                        "No tensions here",
+                        format!("0 tensions in this note (of {all} in all notes)."),
+                    )
+                } else {
+                    (
+                        "No tensions found",
+                        "Delu looks for them while you write.".to_owned(),
+                    )
+                }
             };
             col = col.child(div().flex().justify_center().pt(px(48.)).child(
-                super::graph_view::gx_notice_block(
-                    "dl-ne",
-                    plum().tint,
-                    plum().ink,
-                    title,
-                    line.to_owned(),
-                ),
+                super::graph_view::gx_notice_block("dl-ne", plum().tint, plum().ink, title, line),
             ));
         }
         let mut idx = 0;
@@ -1021,7 +1043,8 @@ fn tension_line(shown: usize, pairs: usize, all: usize) -> String {
     } else {
         format!(" (of {all} in all notes)")
     };
-    format!("{shown} {noun}{of} in {pairs} pairs of areas")
+    let pair = if pairs == 1 { "pair" } else { "pairs" };
+    format!("{shown} {noun}{of} in {pairs} {pair} of areas")
 }
 
 #[cfg(test)]
@@ -1034,7 +1057,7 @@ mod tension_line_tests {
         assert_eq!(tension_line(7, 3, 7), "7 tensions in 3 pairs of areas");
         assert_eq!(
             tension_line(1, 1, 7),
-            "1 tension (of 7 in all notes) in 1 pairs of areas"
+            "1 tension (of 7 in all notes) in 1 pair of areas"
         );
     }
 }

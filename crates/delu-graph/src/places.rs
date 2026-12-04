@@ -23,6 +23,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Where the file lives, relative to the vault.
 pub const PLACES_PATH: &str = ".delu/graph/places.json";
 
+/// Most old names kept (a rename adds one; a library renamed this often is not a case to keep forever).
+const MAX_ALIASES: usize = 4096;
+
 /// What was seen of a note the decisions are about.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Seen {
@@ -72,6 +75,55 @@ impl Places {
     #[must_use]
     pub fn resolve<'a>(&'a self, path: &'a str) -> &'a str {
         self.aliases.get(path).map_or(path, String::as_str)
+    }
+
+    /// Every old path and the path its note has now.
+    pub fn aliases(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.aliases.iter().map(|(a, b)| (a.as_str(), b.as_str()))
+    }
+
+    /// Notes the person moved or renamed (old path, new path), told as they happen: the same as
+    /// what [`reconcile`](Self::reconcile) finds by looking, for notes nothing was tracking yet. A
+    /// path that holds a note again (renamed back) stops being an alias.
+    ///
+    /// ```
+    /// use delu_graph::Places;
+    /// let p = Places::default().moved([("a.md", "b.md")]).moved([("b.md", "c/b.md")]);
+    /// assert_eq!(p.resolve("a.md"), "c/b.md");
+    /// let back = p.moved([("c/b.md", "a.md")]);
+    /// assert_eq!(back.resolve("a.md"), "a.md");
+    /// ```
+    #[must_use]
+    pub fn moved<'a>(&self, moves: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
+        let mut next = self.clone();
+        for (old, new) in moves {
+            if old == new {
+                continue;
+            }
+            if let Some(seen) = next.tracked.remove(old) {
+                next.tracked.insert(new.to_owned(), seen);
+            }
+            for target in next.aliases.values_mut().filter(|t| *t == old) {
+                new.clone_into(target);
+            }
+            next.aliases.insert(old.to_owned(), new.to_owned());
+            // A path holding a note again is not an alias any more.
+            next.aliases.remove(new);
+            next.aliases.retain(|from, to| from != to);
+        }
+        next.cap();
+        next
+    }
+
+    /// Keeps the file small however many notes were ever renamed: the oldest names (by path order)
+    /// are forgotten past [`MAX_ALIASES`].
+    fn cap(&mut self) {
+        while self.aliases.len() > MAX_ALIASES {
+            let Some(first) = self.aliases.keys().next().cloned() else {
+                break;
+            };
+            self.aliases.remove(&first);
+        }
     }
 
     /// True if no note has moved.
@@ -141,6 +193,7 @@ impl Places {
         // A path that holds a note again (renamed back, or a new note) is not an alias any more.
         next.aliases
             .retain(|from, to| from != to && !present.contains_key(from.as_str()));
+        next.cap();
         let wanted: BTreeSet<&str> = involved.into_iter().map(|p| next.resolve(p)).collect();
         let wanted: Vec<String> = wanted.into_iter().map(str::to_owned).collect();
         for p in wanted {
@@ -208,6 +261,29 @@ mod tests {
         assert_eq!(p.resolve("a.md"), "a.md");
         let p = p.reconcile(&[n("q.md", Some("x"), 1)], []);
         assert_eq!(p.resolve("a.md"), "q.md");
+    }
+
+    #[test]
+    fn a_move_told_as_it_happens_is_followed_and_forgotten_when_taken_back() {
+        let p = Places::default().moved([("a.md", "b.md")]);
+        assert_eq!(p.resolve("a.md"), "b.md");
+        let p = p.moved([("b.md", "dir/c.md")]);
+        assert_eq!(
+            (p.resolve("a.md"), p.resolve("b.md")),
+            ("dir/c.md", "dir/c.md")
+        );
+        let p = p.moved([("dir/c.md", "a.md")]);
+        assert_eq!(p.resolve("a.md"), "a.md");
+        assert_eq!(p.resolve("b.md"), "a.md");
+    }
+
+    #[test]
+    fn the_old_names_are_bounded() {
+        let mut p = Places::default();
+        for i in 0..(MAX_ALIASES + 50) {
+            p = p.moved([(format!("old{i}.md").as_str(), format!("new{i}.md").as_str())]);
+        }
+        assert_eq!(p.aliases().count(), MAX_ALIASES);
     }
 
     #[test]

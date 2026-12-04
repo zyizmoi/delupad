@@ -88,9 +88,21 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let mode = self.gx.mode;
+        // Cut to the open note, the chip says how many there are in all, as the page does.
+        let tens_text = match self.gx_scope() {
+            Some(scope) if mode == Mode::Tensions => {
+                let shown = self.gx_tensions_of(Some(&scope), cx).len();
+                if shown == tens {
+                    tens.to_string()
+                } else {
+                    format!("{shown} of {tens}")
+                }
+            }
+            _ => tens.to_string(),
+        };
         let tchip = |id: &'static str,
                      label: &str,
-                     count: usize,
+                     count: String,
                      on: bool,
                      plum_tile: bool,
                      m: Mode,
@@ -133,7 +145,7 @@ impl Workspace {
                         .into_any_element()
                 })
                 .child(label.to_owned())
-                .child(num(count.to_string()))
+                .child(num(count))
                 .on_click(cx.listener(move |w, _, _, cx| {
                     let to = if w.gx.mode == m { Mode::Graph } else { m };
                     w.gx.card = 0;
@@ -179,7 +191,7 @@ impl Workspace {
                     d.child(tchip(
                         "tb-props",
                         "Proposed",
-                        props,
+                        props.to_string(),
                         mode == Mode::Proposed,
                         false,
                         Mode::Proposed,
@@ -189,7 +201,7 @@ impl Workspace {
                 .child(tchip(
                     "tb-tens",
                     "Tensions",
-                    tens,
+                    tens_text.clone(),
                     mode == Mode::Tensions,
                     true,
                     Mode::Tensions,
@@ -445,7 +457,7 @@ impl Workspace {
                 d.child(tchip(
                     "tb-props",
                     "Proposed",
-                    props,
+                    props.to_string(),
                     mode == Mode::Proposed,
                     false,
                     Mode::Proposed,
@@ -455,7 +467,7 @@ impl Workspace {
             .child(tchip(
                 "tb-tens",
                 "Tensions",
-                tens,
+                tens_text.clone(),
                 mode == Mode::Tensions,
                 true,
                 Mode::Tensions,

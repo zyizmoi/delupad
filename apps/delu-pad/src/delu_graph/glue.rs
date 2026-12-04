@@ -160,9 +160,7 @@ impl Workspace {
             return;
         }
         self.gx.follow_paths(&moved);
-        let (removed, changed) = moved.into_iter().unzip();
-        self.graph
-            .update(cx, |g, cx| g.notes_changed(changed, removed, false, cx));
+        self.graph.update(cx, |g, cx| g.paths_moved(moved, cx));
         cx.notify();
     }
 
