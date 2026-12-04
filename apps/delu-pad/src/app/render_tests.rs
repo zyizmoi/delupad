@@ -705,6 +705,43 @@ fn the_sidebar_builds_the_rows_in_view_and_rebuilds_on_change(cx: &mut TestAppCo
     );
 }
 
+/// The harness's `row`, `hoverrow` and `clickrow` find the Delu sidebar's rows by their title.
+#[cfg(feature = "devtools")]
+#[gpui::test]
+fn the_sidebar_rows_carry_row_probes(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Project/Alpha".to_owned(), "# Alpha\n\nx\n".to_owned()),
+            ("Project/Beta".to_owned(), "# Beta\n\nx\n".to_owned()),
+        ],
+    );
+    draw(cx, &ws, (1360., 900.));
+    // what `row` does: forget the rows, draw one refreshed frame, look
+    let shown = cx.update(|window, cx| {
+        crate::devtools::rows_begin(window);
+        window.refresh();
+        window.draw(cx).clear(cx);
+        crate::devtools::shown_rows(window)
+    });
+    for title in [
+        "Today", "Inbox", "Pinned", "Graph", "Project", "Alpha", "Beta",
+    ] {
+        assert!(shown.iter().any(|t| t == title), "{title}: {shown:?}");
+    }
+    // the touch sidebar (the Expanded layout, under 1324 px) carries them too
+    draw(cx, &ws, (1100., 800.));
+    let shown = cx.update(|window, cx| {
+        crate::devtools::rows_begin(window);
+        window.refresh();
+        window.draw(cx).clear(cx);
+        crate::devtools::shown_rows(window)
+    });
+    for title in ["Today", "Graph", "Project"] {
+        assert!(shown.iter().any(|t| t == title), "touch {title}: {shown:?}");
+    }
+}
+
 /// What the regions render on a caret blink and on a Workspace notify (perf-shell-plan.md, batch 2).
 /// The counters exist in builds with the `devtools` feature only: `cargo test -p delu-pad --bin
 /// delu-pad --features devtools regions_follow`.
