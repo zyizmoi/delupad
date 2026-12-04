@@ -19,7 +19,8 @@
 #   code = major * 100_000_000 + minor * 100_000 + patch * 100 + slot
 #   slot = 99 for a stable release, N (1 to 98) for X.Y.Z-beta.N
 # Nightly builds are a separate app (app.delu.pad.nightly), so they have a code space of their own:
-#   nightly code = (YYYYMMDD - 20000000) * 100 + run, run 0 to 99 (the nth nightly built that UTC day)
+#   nightly code = (YYYYMMDD - 20000000) * 100 + run, where run is the quarter hour of the UTC day (0 to 95),
+#   so a later nightly always has the larger code (two builds in one quarter hour share one; --run overrides, 0 to 99)
 # No git call runs at build time; only the nightly command asks git (for the last tag and the commit).
 set -euo pipefail
 
@@ -68,7 +69,9 @@ android_code() {
 
 # Reads --date, --sha and --run into NIGHTLY_DATE, NIGHTLY_SHA and NIGHTLY_RUN.
 nightly_args() {
-  NIGHTLY_DATE=$(date -u +%Y%m%d); NIGHTLY_SHA=; NIGHTLY_RUN=0
+  NIGHTLY_DATE=$(date -u +%Y%m%d); NIGHTLY_SHA=
+  # the quarter hour of the UTC day (0 to 95): a later nightly the same day has a larger code
+  NIGHTLY_RUN=$(( (10#$(date -u +%H) * 60 + 10#$(date -u +%M)) / 15 ))
   while (( $# )); do
     case $1 in
       --date) NIGHTLY_DATE=${2:?--date needs a value}; shift 2 ;;

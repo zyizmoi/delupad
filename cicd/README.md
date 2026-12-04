@@ -8,6 +8,9 @@ Two [Dagu](https://dagu.sh) DAGs run on this machine: `ci.yaml` runs the checks 
 | --- | --- |
 | `cicd/ci.yaml` | Local mirror of `.github/workflows/ci.yml`: gates first (fmt, clippy), then root tests, the wasm32 build, and the app's native build, tests and FAST web build. |
 | `cicd/release-web.yaml` | Release web build through `scripts/web-build.sh` into `dist/delu-web`, then a size report (raw and gzip -9 bytes per file). |
+| `cicd/release-prepare.yaml` | Version, every gate, budgets, notes draft and the release commit. Publishes nothing. |
+| `cicd/release-publish.yaml` | Checks the release commit, tags `vX.Y.Z`, pushes the tag; owner only. GitHub Actions (`release.yml`) does the rest. |
+| `cicd/nightly.yaml` | Gates, then the web build and macOS bundle with the nightly version. Publishes nothing. |
 | `scripts/ci-local.sh` | Runs `ci.yaml` with `DAGU_HOME` set to `cicd/.dagu` and exits non-zero when a step fails. |
 | `cicd/.dagu/` | Dagu's home for these DAGs: run history, logs, base config. Created on the first run, gitignored. |
 
