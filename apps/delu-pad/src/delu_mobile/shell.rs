@@ -158,7 +158,9 @@ impl Workspace {
             .when(active, |d| {
                 d.bg(c(Token::Paper3)).font_weight(FontWeight(650.))
             })
-            .when(hover && !active, |d| d.hover(|s| s.bg(Theme::sidebar_hover())))
+            .when(hover && !active, |d| {
+                d.hover(|s| s.bg(Theme::sidebar_hover()))
+            })
             .children(probe)
             .children(lead)
             .child(
