@@ -131,6 +131,7 @@ mod hot;
 mod delu_mobile;
 mod delu_settings;
 mod delu_sync;
+mod delu_graph;
 mod update;
 #[cfg(target_family = "wasm")]
 mod web;
