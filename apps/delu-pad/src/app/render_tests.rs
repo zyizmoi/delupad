@@ -882,6 +882,86 @@ mod region_counts {
         }
         assert_eq!(count(&d.renders, "Editor"), 0, "{d:?}");
     }
+
+    /// A hover in the sidebar notifies the sidebar: the folder page behind it, the biggest region
+    /// of the window, is replayed (batch 5; it was laid out and painted on every hover frame).
+    #[gpui::test]
+    fn a_sidebar_hover_leaves_the_folder_page_as_drawn(cx: &mut TestAppContext) {
+        let (ws, cx) = open_files(
+            cx,
+            &(0..12)
+                .map(|i| (format!("Area/Note {i}"), format!("# Note {i}\n\nx\n")))
+                .collect::<Vec<_>>(),
+        );
+        ws.update(cx, |w, _| w.sidebar_open = true);
+        ws.update_in(cx, |w, window, cx| {
+            let id = w
+                .entries
+                .iter()
+                .find(|e| e.title == "Area" && e.meta.folder.is_some())
+                .map(|e| e.id.clone())
+                .expect("the Area folder");
+            w.open_folder(&id, window, cx);
+        });
+        for _ in 0..2 {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            draw(cx, &ws, (1360., 900.));
+        }
+        assert_eq!(ws.read_with(cx, |w, _| w.view), View::Folder);
+        let sidebar = ws
+            .read_with(cx, |w, _| w.shell_views.sidebar.clone())
+            .expect("the sidebar view");
+        let before = gpui::render_counts::snapshot();
+        sidebar.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let d = gpui::render_counts::snapshot().since(&before);
+        assert_eq!(count(&d.renders, "Sidebar"), 1, "{d:?}");
+        for other in ["FolderView", "TopBar", "StatusBar", "Editor", "Palette"] {
+            assert_eq!(count(&d.renders, other), 0, "{other}: {d:?}");
+        }
+        assert!(count(&d.reused, "FolderView") >= 1, "{d:?}");
+        // the Workspace's own notify (a click, a menu) renders it: it follows what it shows
+        let before = gpui::render_counts::snapshot();
+        ws.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let d = gpui::render_counts::snapshot().since(&before);
+        assert_eq!(count(&d.renders, "FolderView"), 1, "{d:?}");
+    }
+
+    /// A key in the palette's field renders the palette and nothing else (batch 5): the selection
+    /// step and a hover are the same.
+    #[gpui::test]
+    fn a_palette_keystroke_renders_the_palette_only(cx: &mut TestAppContext) {
+        let (ws, cx) = open_with_note(cx);
+        ws.update(cx, |w, _| w.sidebar_open = true);
+        draw(cx, &ws, (1360., 900.));
+        ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
+        for _ in 0..2 {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            draw(cx, &ws, (1360., 900.));
+        }
+        let search = ws.read_with(cx, |w, _| w.search.clone());
+        let steps: [&dyn Fn(&mut gpui::VisualTestContext); 3] = [
+            &|cx| search.update(cx, |s, cx| s.set_text("no", cx)),
+            &|cx| ws.update(cx, |w, cx| w.move_search_sel(1, cx)),
+            &|cx| {
+                ws.update(cx, |w, cx| {
+                    w.search_sel = Some(0);
+                    w.notify_palette(cx)
+                })
+            },
+        ];
+        for (i, step) in steps.iter().enumerate() {
+            let before = gpui::render_counts::snapshot();
+            step(cx);
+            cx.run_until_parked();
+            let d = gpui::render_counts::snapshot().since(&before);
+            assert_eq!(count(&d.renders, "Palette"), 1, "step {i}: {d:?}");
+            for other in ["Sidebar", "TopBar", "StatusBar", "Editor"] {
+                assert_eq!(count(&d.renders, other), 0, "{other}, step {i}: {d:?}");
+            }
+        }
+    }
 }
 
 /// The editor's text as Markdown, as the reader's mirror gets it.
@@ -1063,6 +1143,31 @@ fn shape_of(w: &Workspace) -> (usize, usize, usize) {
         w.reader.cards.len(),
         w.reader.detached.len(),
     )
+}
+
+/// A burst of keys schedules a save each time. Only the first changes what the shell shows
+/// ("saving…"), so only it notifies the Workspace: the top bar and status bar do not render per key.
+#[gpui::test]
+fn save_scheduling_notifies_the_shell_once_per_burst(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    draw(cx, &ws, (1360., 900.));
+    let hits = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let seen = hits.clone();
+    cx.update(|_, cx| {
+        cx.observe(&ws, move |_, _| seen.set(seen.get() + 1))
+            .detach();
+    });
+    for _ in 0..5 {
+        ws.update_in(cx, |w, window, cx| w.schedule_save(window, cx));
+    }
+    assert_eq!(hits.get(), 1, "one notify for five keys");
+    // a save lands: the next key shows "saving…" again
+    ws.update(cx, |w, _| {
+        w.unsaved = false;
+        w.status = super::SaveStatus::Saved;
+    });
+    ws.update_in(cx, |w, window, cx| w.schedule_save(window, cx));
+    assert_eq!(hits.get(), 2);
 }
 
 /// P0 (web QA log, entry 21): with 退格键回到标题 on, Backspace at the start of a long first
