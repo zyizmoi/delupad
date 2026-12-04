@@ -53,6 +53,7 @@ mod meaning;
 mod place;
 mod record;
 mod route;
+mod session;
 mod title;
 mod transcript;
 mod words;
@@ -70,6 +71,7 @@ pub use route::{
     Band, RouteContext, ScoredOption, Signals, Suggestion, Target, WEIGHTS, choice_question,
     mock_answer, suggest, suggest_weighted, tags_of, with_model,
 };
+pub use session::{Phase, Session};
 pub use title::{
     LocalMinute, MAX_TITLE_CHARS, Rejection, Title, TitleIndex, TitleProposal, TitleSource,
 };
