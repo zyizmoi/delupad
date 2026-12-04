@@ -149,6 +149,15 @@ fn open_files<'a>(
     cx: &'a mut TestAppContext,
     files: &[(String, String)],
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    open_files_with(cx, files, true)
+}
+
+/// [`open_files`], with the first note open or none (a window that landed on a page, as a reload does).
+fn open_files_with<'a>(
+    cx: &'a mut TestAppContext,
+    files: &[(String, String)],
+    open_first: bool,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     let dir =
         std::env::temp_dir().join(format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&dir).expect("temp library");
@@ -171,18 +180,20 @@ fn open_files<'a>(
     });
     let (ws, cx) = cx.add_window_view(Workspace::new);
     cx.run_until_parked();
-    cx.update(|window, cx| {
-        ws.update(cx, |w, cx| {
-            let id = w
-                .entries
-                .iter()
-                .next()
-                .map(|e| e.id.clone())
-                .expect("the note is listed");
-            w.open(&id, window, cx);
-        })
-    });
-    cx.run_until_parked();
+    if open_first {
+        cx.update(|window, cx| {
+            ws.update(cx, |w, cx| {
+                let id = w
+                    .entries
+                    .iter()
+                    .next()
+                    .map(|e| e.id.clone())
+                    .expect("the note is listed");
+                w.open(&id, window, cx);
+            })
+        });
+        cx.run_until_parked();
+    }
     (ws, cx)
 }
 
@@ -718,6 +729,158 @@ fn the_sidebar_builds_the_rows_in_view_and_rebuilds_on_change(cx: &mut TestAppCo
         built2 > 0 && built2 <= 900 / 29 + 2,
         "{built2} rows built of {rows2}"
     );
+}
+
+/// The Delu sidebar's Rename opens an inline field in the row: typing and Enter rename the note,
+/// Esc leaves the name as it was (QA 25, 29: the row menu's Rename did nothing).
+#[gpui::test]
+fn the_sidebar_rename_edits_the_row_in_place(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_two_notes(cx);
+    ws.update(cx, |w, _| w.sidebar_open = true);
+    draw(cx, &ws, (1360., 900.));
+    let id = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Newsletter")
+            .map(|e| e.id.clone())
+            .expect("the note")
+    });
+    let title = |ws: &Entity<Workspace>, cx: &mut VisualTestContext, id: &str| {
+        ws.read_with(cx, |w, _| {
+            w.entries
+                .iter()
+                .find(|e| e.id == id)
+                .map(|e| e.title.clone())
+        })
+    };
+    // Esc: the field closes and the name stays
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.start_rename(&id, window, cx)));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.rename.is_some()),
+        "the field opens"
+    );
+    cx.simulate_input("Scratch");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(ws.read_with(cx, |w, _| w.rename.is_none()), "Esc closes it");
+    assert_eq!(title(&ws, cx, &id).as_deref(), Some("Newsletter"));
+    // Enter: the note takes the new name
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.start_rename(&id, window, cx)));
+    draw(cx, &ws, (1360., 900.));
+    cx.simulate_input("Gamma");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.rename.is_none()),
+        "Enter closes it"
+    );
+    assert_eq!(title(&ws, cx, &id).as_deref(), Some("Gamma"));
+}
+
+/// The ⋯ menu's Properties shows the note's front matter, read-only, and Esc closes it (QA 29).
+#[gpui::test]
+fn the_properties_sheet_lists_the_front_matter(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "---\ntitle: Parking\nstatus: draft\ntags: [cities]\n---\n\n# Parking\n\nBody.\n",
+    );
+    draw(cx, &ws, (1360., 900.));
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open_doc_props(window, cx)));
+    draw(cx, &ws, (1360., 900.));
+    let rows = ws
+        .read_with(cx, |w, _| w.doc_props.clone())
+        .expect("the sheet is open");
+    assert!(
+        rows.contains(&("status".to_owned(), "draft".to_owned())),
+        "{rows:?}"
+    );
+    assert!(
+        rows.contains(&("tags".to_owned(), "cities".to_owned())),
+        "{rows:?}"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(
+        ws.read_with(cx, |w, _| w.doc_props.is_none()),
+        "Esc closes it"
+    );
+}
+
+/// "#" in the palette lists the library's tags with counts, not one note (QA 29).
+#[gpui::test]
+fn a_hash_in_the_palette_lists_the_tags(cx: &mut TestAppContext) {
+    use crate::delu_palette::Row;
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            (
+                "One".to_owned(),
+                "---\ntags: [cities, housing]\n---\n# One\n\nx\n".to_owned(),
+            ),
+            (
+                "Two".to_owned(),
+                "# Two\n\nAbout #cities and more.\n".to_owned(),
+            ),
+            ("Three".to_owned(), "# Three\n\nNo tags.\n".to_owned()),
+        ],
+    );
+    let (tags, rows) = cx.update(|_, cx| {
+        ws.update(cx, |w, cx| {
+            w.search.update(cx, |f, cx| f.set_text("#", cx));
+            (w.palette_tags(), w.palette_rows(cx))
+        })
+    });
+    assert_eq!(
+        tags.counts,
+        [("cities".to_owned(), 2), ("housing".to_owned(), 1)]
+    );
+    assert!(
+        rows.iter().all(|r| matches!(r, Row::Tag(_))),
+        "{} rows",
+        rows.len()
+    );
+    assert_eq!(rows.len(), 2);
+    // "#hou" narrows the tags and lists the notes under them
+    let rows = cx.update(|_, cx| {
+        ws.update(cx, |w, cx| {
+            w.search.update(cx, |f, cx| f.set_text("#hou", cx));
+            w.palette_rows(cx)
+        })
+    });
+    assert!(matches!(rows[0], Row::Tag(1)));
+    assert!(rows.iter().skip(1).all(|r| matches!(r, Row::Note(_))) && rows.len() == 2);
+}
+
+/// The note's ⋯ menu, opened with the caret in the note, takes the keys: ↑ ↓ move its highlight, as
+/// the sidebar's right-click menu does (QA 29).
+#[gpui::test]
+fn the_doc_menu_takes_the_arrow_keys_from_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.doc_menu = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1360., 900.));
+    cx.run_until_parked();
+    assert!(
+        cx.update(|window, _| crate::design::menu_has_focus(window)),
+        "the menu has the focus"
+    );
+}
+
+/// Check me with a provider that has no key opens Settings at the key field (QA 29).
+#[gpui::test]
+fn the_key_prompt_opens_settings_on_the_delu_page(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open_reader_settings(true, window, cx)));
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Settings);
+        assert_eq!(w.settings_page, Page::Reader);
+    });
 }
 
 /// The harness's `row`, `hoverrow` and `clickrow` find the Delu sidebar's rows by their title.
@@ -1354,6 +1517,170 @@ fn backspace_joining_a_long_paragraph_into_the_title_loses_no_text(cx: &mut Test
         on_disk.contains("tags: [cities, housing]"),
         "the properties stay"
     );
+}
+
+/// A window that lands on the Graph with no note open (a reload on #/graph) has not given the graph its
+/// library yet: the Graph opens it, and fills once the index is built (QA 26, "Nothing to draw yet").
+#[gpui::test]
+fn the_graph_opened_before_any_note_fills_when_the_index_arrives(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = ["Parking", "Newsletter", "Cities"]
+        .iter()
+        .map(|n| {
+            (
+                (*n).to_owned(),
+                format!("# {n}\n\nSee [[Parking]] and [[Cities]] for the quota.\n"),
+            )
+        })
+        .collect();
+    let (ws, cx) = open_files_with(cx, &files, false);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw(cx, &ws, (1360., 900.));
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    let notes = ws.read_with(cx, |w, cx| w.graph.read(cx).status().notes);
+    assert_eq!(notes, 3, "the graph read the library");
+    let drawn = ws.update(cx, |w, cx| w.gx_scene(cx).map_or(0, |s| s.nodes.len()));
+    assert_eq!(drawn, 3, "the Graph has every note to draw");
+}
+
+/// Table, Tensions and the Graph are places in the history: Back steps through them in order (QA 26).
+#[gpui::test]
+fn back_steps_through_the_graph_views_in_order(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.gx_set_mode(Mode::Table, cx));
+    ws.update(cx, |w, cx| w.gx_set_mode(Mode::Tensions, cx));
+    draw(cx, &ws, (1360., 900.));
+    let back = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.update_in(cx, |w, window, cx| {
+            w.go(crate::nav_history::Dir::Back, window, cx)
+        });
+        draw(cx, ws, (1360., 900.));
+    };
+    back(&ws, cx);
+    ws.read_with(cx, |w, _| {
+        assert_eq!((w.view, w.gx.mode), (View::Graph, Mode::Table));
+    });
+    back(&ws, cx);
+    ws.read_with(cx, |w, _| {
+        assert_eq!((w.view, w.gx.mode), (View::Graph, Mode::Graph));
+    });
+    back(&ws, cx);
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Doc, "the note it came from")
+    });
+}
+
+/// Back into the Graph again and again keeps the zoom to the digit: the layout is not run again for a
+/// library that has not changed, so the camera has nothing to follow (QA 26: 196, 192, 188, 184 %).
+#[gpui::test]
+fn graph_back_keeps_the_zoom_over_round_trips(cx: &mut TestAppContext) {
+    use crate::delu_graph::ui::scene::Camera;
+    let files: Vec<(String, String)> = (0..8)
+        .map(|i| {
+            (
+                format!("Note {i}"),
+                format!(
+                    "# Note {i}\n\nParking quotas. See [[Note {}]] and [[Note {}]].\n",
+                    (i + 1) % 8,
+                    (i + 3) % 8
+                ),
+            )
+        })
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (1360., 900.));
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note"));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw(cx, &ws, (1360., 900.));
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    let start = Camera {
+        x: 12.,
+        y: -7.,
+        zoom: 1.96,
+    };
+    ws.update(cx, |w, cx| {
+        w.gx.touched.set(true);
+        w.gx.cam.set(Some(start));
+        cx.notify();
+    });
+    for trip in 0..4 {
+        ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
+        draw(cx, &ws, (1360., 900.));
+        ws.update_in(cx, |w, window, cx| {
+            w.go(crate::nav_history::Dir::Back, window, cx)
+        });
+        draw(cx, &ws, (1360., 900.));
+        cx.run_until_parked();
+        draw(cx, &ws, (1360., 900.));
+        let c = ws.read_with(cx, |w, _| w.gx.cam.get().expect("a camera"));
+        assert!(
+            (c.zoom - start.zoom).abs() < 1e-4,
+            "trip {trip}: zoom {} (was {})",
+            c.zoom,
+            start.zoom
+        );
+    }
+}
+
+/// A tablet window shrunk to a phone: the Graph that was never panned is fitted to the new size, and a tap on a
+/// note selects it and opens its sheet (QA 26, at 390: not fitted, a tap did nothing).
+#[gpui::test]
+fn the_graph_fits_a_phone_and_a_tap_picks_a_note(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..8)
+        .map(|i| {
+            (
+                format!("Note {i}"),
+                format!(
+                    "# Note {i}\n\nParking quotas. See [[Note {}]] and [[Note {}]].\n",
+                    (i + 1) % 8,
+                    (i + 3) % 8
+                ),
+            )
+        })
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw(cx, &ws, (1360., 900.));
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let (cam, fit) = ws.update(cx, |w, cx| {
+        let s = w.gx_scene(cx).expect("a scene");
+        let size = w.gx.size.get();
+        (w.gx.cam.get().expect("a camera"), s.fit(size, 72.))
+    });
+    assert!(
+        (cam.zoom - fit.zoom).abs() < 1e-4 && (cam.x - fit.x).abs() < 1e-3,
+        "fitted to the phone: {cam:?} against {fit:?}"
+    );
+    // a tap on a note
+    let (at, canvas) = ws.read_with(cx, |w, _| {
+        let f = w.gx.frame.borrow();
+        let n = f
+            .as_ref()
+            .and_then(|f| f.nodes.first())
+            .expect("a drawn note");
+        let o = w.gx.origin.get();
+        (
+            [n.p[0] + o[0], n.p[1] + o[1]],
+            w.gx.canvas.clone().expect("the canvas"),
+        )
+    });
+    canvas.update(cx, |c, cx| {
+        c.pointer_down(at);
+        c.pointer_up(gpui::point(px(at[0]), px(at[1])), cx);
+    });
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert!(w.gx.selected.is_some(), "the tap picked a note");
+        assert!(w.gx.picked, "and its sheet is up");
+    });
 }
 
 /// A Hugo-style note: the author's `title: My Post` is theirs. Joining a long first paragraph
