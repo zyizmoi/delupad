@@ -1498,7 +1498,15 @@ impl Workspace {
             (_, Some(e)) => e.meta.rel.clone(),
             _ => String::new(),
         };
-        let words = entry.map_or(0, |e| e.body.split_whitespace().count());
+        // counted once per (note, entries generation), not on every frame
+        let words = entry.map_or(0, |e| {
+            let key = (e.id.as_str(), self.entries.generation());
+            let mut memo = self.words_memo.borrow_mut();
+            if (memo.0.as_str(), memo.1) != key {
+                *memo = (e.id.clone(), key.1, e.body.split_whitespace().count());
+            }
+            memo.2
+        });
         let saved = match &self.status {
             crate::app::SaveStatus::Saving => "saving\u{2026}",
             crate::app::SaveStatus::Failed(_) => "not saved",
