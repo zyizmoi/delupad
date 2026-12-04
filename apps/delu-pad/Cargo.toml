@@ -102,6 +102,8 @@ delu-core.workspace = true
 delu-md.workspace = true
 # `testing` brings MemoryVault, the in-memory mirror of the library's Markdown.
 delu-ports = { workspace = true, features = ["testing"] }
+# Voice capture (src/voice/): the session, routing, placement and the verbatim splice, no UI.
+delu-voice.workspace = true
 futures.workspace = true
 # Sync and earlier-note search (src/delu_sync/): the pure parts build for the web too.
 delu-embed.workspace = true

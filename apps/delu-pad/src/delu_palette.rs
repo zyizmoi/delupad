@@ -39,6 +39,8 @@ pub(crate) enum Act {
     Tensions,
     /// The Graph's Proposed relations view.
     Proposed,
+    /// Start a voice note.
+    Speak,
 }
 
 /// One command row.
@@ -53,13 +55,20 @@ pub(crate) struct Cmd {
 }
 
 /// The commands, in the order of the palette.
-pub(crate) const COMMANDS: [Cmd; 12] = [
+pub(crate) const COMMANDS: [Cmd; 13] = [
     Cmd {
         title: "Check me",
         sub: Some("Ask Delu to read now"),
         icon: "glasses",
         keys: &["\u{2318}", "\u{21b5}"],
         act: Act::CheckMe,
+    },
+    Cmd {
+        title: "Speak a note",
+        sub: Some("voice, filed for you"),
+        icon: "dl-mic",
+        keys: &["\u{2318}", "\u{21e7}", "M"],
+        act: Act::Speak,
     },
     Cmd {
         title: "Check from cursor to end",
@@ -466,6 +475,7 @@ impl Workspace {
                     Act::Tensions => self.gx_open(crate::delu_graph::ui::Mode::Tensions, cx),
                     Act::Proposed => self.gx_open(crate::delu_graph::ui::Mode::Proposed, cx),
                     Act::Connections => self.gx_show_connections(cx),
+                    Act::Speak => window.dispatch_action(Box::new(crate::voice::Speak), cx),
                 }
             }
             None => {}
@@ -1018,6 +1028,13 @@ mod tests {
                 "Turn block into to-do"
             ]
         );
+    }
+
+    #[test]
+    fn speak_a_note_is_in_the_palette_with_its_key() {
+        let found = matching_commands("speak");
+        assert!(found.iter().any(|&i| COMMANDS[i].title == "Speak a note"
+            && COMMANDS[i].keys == ["\u{2318}", "\u{21e7}", "M"]));
     }
 
     #[test]

@@ -1,0 +1,930 @@
+//! The voice surfaces, drawn from the mockup (design/mockup-voice.html, design/voice/): the mic in
+//! the top bar, and the popover (a bottom sheet on a phone) that shows listening, finishing, the
+//! routing card in its four bands, the picker, the consent sheet, errors and the Unfiled list.
+//!
+//! Zed's pattern for a layer that holds the keyboard is used: a `focus::Scope` taken on open and
+//! given back on close (`design/focus.rs`), an anchored, deferred popover under its button
+//! (`design/menu.rs`, `hang`), and keys handled on the layer while it has the focus.
+
+use delu_voice::{Band, ScoredOption, Target};
+use gpui::{
+    AnyElement, Context, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Window, anchored, deferred, div, px,
+};
+
+use super::{Surface, Voice};
+use crate::app::Workspace;
+use crate::delu_face::Held;
+use crate::delu_theme::{self as delu, Token};
+use crate::ui::TitleBarExt;
+
+const WIDTH: f32 = 392.;
+
+fn c(t: Token) -> Hsla {
+    delu::color(t)
+}
+
+/// A small key cap, as in the top bar's Check me.
+fn kbd(text: &'static str, color: Hsla) -> gpui::Div {
+    div()
+        .px(px(5.))
+        .py(px(3.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(color)
+        .font_family(crate::theme::MONO_FONT)
+        .font_weight(FontWeight::MEDIUM)
+        .text_size(px(10.5))
+        .line_height(px(10.5))
+        .text_color(color)
+        .child(crate::shortcuts::keys(text).to_string())
+}
+
+fn mono(text: impl Into<gpui::SharedString>) -> gpui::Div {
+    div()
+        .font_family(crate::theme::MONO_FONT)
+        .text_size(px(11.5))
+        .text_color(c(Token::Ink3))
+        .whitespace_nowrap()
+        .child(text.into())
+}
+
+/// The level strokes (design/motion.md M2): ink from the left as far as the voice is loud, flat
+/// `--rule-2` in a quiet room.
+fn strokes(level: f32, heard: bool) -> gpui::Div {
+    const N: usize = 36;
+    const H: [f32; 8] = [5., 9., 13., 8., 15., 10., 6., 12.];
+    let lit = if heard {
+        (level.clamp(0., 1.) * N as f32).ceil() as usize
+    } else {
+        0
+    };
+    div()
+        .h(px(18.))
+        .flex()
+        .items_center()
+        .gap(px(3.))
+        .children((0..N).map(move |i| {
+            let on = i < lit;
+            div()
+                .w(px(2.))
+                .h(px(if heard { H[i % H.len()] } else { 4. }))
+                .rounded(px(1.))
+                .bg(if on { c(Token::Ink) } else { c(Token::Rule2) })
+        }))
+}
+
+fn engine_label(v: &Voice) -> String {
+    let kind = v
+        .engine
+        .as_ref()
+        .map(|e| e.kind())
+        .or_else(|| v.session.transcript().map(delu_voice::Transcript::engine));
+    match kind {
+        Some(k) => match k.recipient() {
+            Some(who) => format!("to {who}"),
+            None => "on this device".to_owned(),
+        },
+        None => String::new(),
+    }
+}
+
+impl Workspace {
+    /// The mic in the top bar: "Speak", or the running clock while it listens.
+    pub(crate) fn voice_mic_button(
+        &self,
+        touch: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let listening = self.voice.listening();
+        let record = self.voice.mic.clone();
+        let ink = c(Token::Ink);
+        let h = if touch { 44. } else { 28. };
+        let mut b = div()
+            .id("tb-voice")
+            .no_drag()
+            .relative()
+            .h(px(h))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .rounded(px(6.))
+            .border_1()
+            .cursor_pointer()
+            .text_size(px(if touch { 14.5 } else { 12.5 }))
+            .font_weight(FontWeight(600.))
+            .whitespace_nowrap();
+        b = if listening {
+            b.bg(ink)
+                .border_color(ink)
+                .text_color(c(Token::Paper))
+                .child(div().size(px(8.)).rounded(px(1.5)).bg(c(Token::Paper)))
+                .child(
+                    div()
+                        .font_family(crate::theme::MONO_FONT)
+                        .child(self.voice.clock()),
+                )
+        } else {
+            b.bg(c(Token::Raised))
+                .border_color(c(Token::Rule2))
+                .text_color(ink)
+                .hover(|s| s.bg(c(Token::Paper3)))
+                .child(crate::design::icon("dl-mic", 16., c(Token::Ink2)))
+                .child("Speak")
+        };
+        b.child(
+            gpui::canvas(
+                move |bounds, _, _| record.set(Some(bounds)),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .on_click(cx.listener(|w, _, window, cx| w.voice_toggle(window, cx)))
+    }
+
+    /// The popover (a sheet on a phone) and the scope that holds the keyboard for it.
+    pub(crate) fn voice_layer(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let open = self.voice.open();
+        let scope = self
+            .voice
+            .scope
+            .get_or_insert_with(|| crate::design::focus::Scope::new(cx).stay());
+        scope.sync(open, window, cx);
+        if !open {
+            return Vec::new();
+        }
+        let handle = scope.handle.clone();
+        let touch = crate::delu_mobile::env(cx).layout == crate::delu_mobile::Layout::Compact;
+        let body = self.voice_body(window, cx);
+        let card = div()
+            .w(px(if touch { 390. } else { WIDTH }))
+            .max_w_full()
+            .bg(c(Token::Raised))
+            .border_1()
+            .border_color(c(Token::Rule2))
+            .rounded(px(if touch { 16. } else { 12. }))
+            .shadow(crate::delu_palette::pop_shadow())
+            .occlude()
+            .font_family(crate::theme::ui_family())
+            .text_color(c(Token::Ink))
+            .child(body);
+        let keys =
+            crate::design::focus::trap(div().id("voice-keys").key_context("VoiceCard"), &handle)
+                .on_key_down(cx.listener(|w, ev: &gpui::KeyDownEvent, window, cx| {
+                    let k = &ev.keystroke;
+                    if k.modifiers.platform || k.modifiers.control || k.modifiers.alt {
+                        return;
+                    }
+                    match k.key.as_str() {
+                        "escape" => w.voice_dismiss(cx),
+                        "enter" => match w.voice.surface {
+                            Surface::Card if w.voice.card.selected.is_some() => {
+                                w.voice_put_here(window, cx)
+                            }
+                            Surface::Listening => w.voice_stop(cx),
+                            Surface::Consent => w.voice_consent(true, window, cx),
+                            _ => return,
+                        },
+                        d @ ("1" | "2" | "3") if w.voice.surface == Surface::Card => {
+                            let n: usize = d.parse().unwrap_or(1);
+                            w.voice_pick_row(n - 1, cx);
+                        }
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                }))
+                .child(card);
+        let layer = if touch {
+            div()
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .pb(px(8.))
+                .child(keys)
+                .into_any_element()
+        } else {
+            let (pos, corner) = match self.voice.mic.get() {
+                Some(b) => crate::design::hang(b, crate::design::Align::End, None),
+                None => (
+                    gpui::point(window.viewport_size().width - px(16.), px(52.)),
+                    gpui::Anchor::TopRight,
+                ),
+            };
+            anchored()
+                .anchor(corner)
+                .position(pos)
+                .snap_to_window_with_margin(px(8.))
+                .child(keys)
+                .into_any_element()
+        };
+        vec![deferred(layer).with_priority(3).into_any_element()]
+    }
+
+    fn voice_header(
+        &self,
+        title: &str,
+        sub: Option<String>,
+        pose: Held,
+        window: &mut Window,
+    ) -> gpui::Div {
+        let right = engine_label(&self.voice);
+        let clock = matches!(self.voice.surface, Surface::Listening).then(|| self.voice.clock());
+        div()
+            .flex()
+            .items_start()
+            .gap(px(12.))
+            .child(crate::delu_face::held(
+                28.,
+                pose,
+                self.voice.entered,
+                window,
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .items_baseline()
+                            .gap(px(10.))
+                            .child(
+                                div()
+                                    .text_size(px(14.5))
+                                    .font_weight(FontWeight(650.))
+                                    .child(title.to_owned()),
+                            )
+                            .children(clock.map(|t| {
+                                div()
+                                    .font_family(crate::theme::MONO_FONT)
+                                    .text_size(px(12.))
+                                    .text_color(c(Token::Ink2))
+                                    .child(t)
+                            })),
+                    )
+                    .children(
+                        sub.map(|s| div().text_size(px(13.)).text_color(c(Token::Ink2)).child(s)),
+                    ),
+            )
+            .child(mono(right))
+    }
+
+    fn voice_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let surface = self.voice.surface.clone();
+        let pad = |d: gpui::Div| d.p(px(16.)).flex().flex_col().gap(px(12.));
+        match surface {
+            Surface::Listening => self.voice_listening(window, cx),
+            Surface::Transcribing => {
+                let words = self.voice.session.settled_text();
+                pad(div())
+                    .child(self.voice_header("Finishing\u{2026}", None, Held::Reading, window))
+                    .child(live_words(&words, ""))
+                    .into_any_element()
+            }
+            Surface::Card => self.voice_card(window, cx),
+            Surface::Consent => {
+                let who = "your browser's speech service";
+                pad(div())
+                    .child(div().text_size(px(14.5)).font_weight(FontWeight(650.)).child("Use your browser's speech service?"))
+                    .child(div().text_size(px(13.5)).text_color(c(Token::Ink2)).child(format!(
+                        "This browser can only turn speech into text in the cloud. Your voice would be sent to {who} while you speak. Delu keeps no recording."
+                    )))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .child(
+                                crate::design::Button::primary("voice-consent-yes")
+                                    .label("Use it")
+                                    .kbd("\u{21b5}")
+                                    .on_click(cx.listener(|w, _, window, cx| w.voice_consent(true, window, cx))),
+                            )
+                            .child(
+                                crate::design::Button::outline("voice-consent-no")
+                                    .label("Not now")
+                                    .on_click(cx.listener(|w, _, _, cx| w.voice_dismiss(cx))),
+                            ),
+                    )
+                    .into_any_element()
+            }
+            Surface::Failed(why) => pad(div())
+                .child(div().text_size(px(14.)).line_height(px(20.)).child(why))
+                .child(
+                    div().flex().gap(px(8.)).child(
+                        crate::design::Button::outline("voice-failed-close")
+                            .label("Close")
+                            .kbd("esc")
+                            .on_click(cx.listener(|w, _, _, cx| w.voice_dismiss(cx))),
+                    ),
+                )
+                .into_any_element(),
+            Surface::Unfiled => self.voice_unfiled(window, cx),
+            Surface::Closed => div().into_any_element(),
+        }
+    }
+
+    fn voice_listening(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let v = &self.voice;
+        let heard = v.heard();
+        let pose = if heard { Held::Listening } else { Held::Quiet };
+        let words = v.session.settled_text();
+        let partial = v.session.partial().to_owned();
+        let head = self.voice_header("Listening", None, pose, window);
+        let v = &self.voice;
+        let ink = c(Token::Ink);
+        div()
+            .p(px(16.))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(head)
+            .child(strokes(v.session.level(), heard))
+            .child(live_words(&words, &partial))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .id("voice-stop")
+                            .h(px(32.))
+                            .px(px(12.))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .rounded(px(8.))
+                            .bg(ink)
+                            .text_color(c(Token::Paper))
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight(600.))
+                            .cursor_pointer()
+                            .child(div().size(px(9.)).rounded(px(1.5)).bg(c(Token::Paper)))
+                            .child("Stop")
+                            .child(kbd("\u{2318}\u{21e7}M", c(Token::Paper3)))
+                            .on_click(cx.listener(|w, _, _, cx| w.voice_stop(cx))),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .id("voice-cancel")
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_size(px(13.5))
+                            .text_color(c(Token::Ink2))
+                            .cursor_pointer()
+                            .child("Cancel")
+                            .child(kbd("esc", c(Token::Ink3)))
+                            .on_click(cx.listener(|w, _, _, cx| w.voice_dismiss(cx))),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn voice_card(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(sug) = self.voice.session.suggestion().cloned() else {
+            return div().into_any_element();
+        };
+        let band = sug.band;
+        let t = self.voice.session.transcript().cloned();
+        let (title, sub, pose) = match band {
+            Band::Sure => (
+                "Where should this go?",
+                "It continues a note you've written.",
+                Held::Reading,
+            ),
+            Band::Likely => (
+                "Where should this go?",
+                "Likely one of these.",
+                Held::Reading,
+            ),
+            Band::Unsure => (
+                "Where should this go?",
+                "Not sure where this goes.",
+                Held::Unsure,
+            ),
+            _ => (
+                "Where should this go?",
+                "This sounds like a new topic.",
+                Held::Reading,
+            ),
+        };
+        let head = self.voice_header(title, Some(sub.to_owned()), pose, window);
+        let card = &self.voice.card;
+        let sel = card.selected;
+        let mut col = div().p(px(16.)).flex().flex_col().gap(px(12.)).child(head);
+
+        if card.picker {
+            col = col.child(self.voice_picker(&sug.options, cx));
+        } else {
+            col =
+                match band {
+                    Band::Sure => {
+                        col.children(self.voice_row(&sug.options, 0, sel == Some(0), true, cx))
+                    }
+                    Band::Likely => col.children(
+                        (0..sug
+                            .options
+                            .iter()
+                            .filter(|o| matches!(o.target, Target::Note(_)))
+                            .count()
+                            .min(3))
+                            .filter_map(|i| {
+                                self.voice_row(&sug.options, i, sel == Some(i), false, cx)
+                            }),
+                    ),
+                    Band::Unsure => {
+                        let specials = sug
+                            .options
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, o)| !matches!(o.target, Target::Note(_)));
+                        let notes = sug
+                            .options
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, o)| matches!(o.target, Target::Note(_)))
+                            .take(3);
+                        let sp: Vec<usize> = specials.map(|(i, _)| i).collect();
+                        let nt: Vec<usize> = notes.map(|(i, _)| i).collect();
+                        col.children(sp.into_iter().filter_map(|i| {
+                            self.voice_row(&sug.options, i, sel == Some(i), false, cx)
+                        }))
+                        .child(mono("or maybe"))
+                        .children(nt.into_iter().filter_map(|i| {
+                            self.voice_row(&sug.options, i, sel == Some(i), false, cx)
+                        }))
+                    }
+                    _ => {
+                        let new_ix = sug
+                            .options
+                            .iter()
+                            .position(|o| o.target == Target::NewNote)
+                            .unwrap_or(0);
+                        let alts: Vec<usize> = sug
+                            .options
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, o)| matches!(o.target, Target::Note(_)))
+                            .map(|(i, _)| i)
+                            .take(2)
+                            .collect();
+                        col.child(self.voice_title_block(new_ix == sel.unwrap_or(usize::MAX), cx))
+                            .children(alts.into_iter().filter_map(|i| {
+                                self.voice_row(&sug.options, i, sel == Some(i), false, cx)
+                            }))
+                    }
+                };
+            // the spot and the preview, for a note that is taken
+            let note_taken = sel
+                .and_then(|i| sug.options.get(i))
+                .is_some_and(|o| matches!(o.target, Target::Note(_)));
+            if note_taken {
+                col =
+                    col.child(self.voice_spot_and_preview(t.as_ref().map_or("", |t| t.text()), cx));
+            } else if let Some(t) = t.as_ref() {
+                col = col.child(preview_box(t.text()));
+            }
+        }
+        // actions
+        let can = sel.is_some();
+        let new_note = sel
+            .and_then(|i| sug.options.get(i))
+            .is_some_and(|o| o.target == Target::NewNote);
+        let label = if new_note {
+            "Create note"
+        } else {
+            "Put it here"
+        };
+        let ink3 = c(Token::Ink3);
+        col = col.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    crate::design::Button::primary("voice-put")
+                        .label(label)
+                        .kbd("\u{21b5}")
+                        .disabled(!can)
+                        .on_click(cx.listener(|w, _, window, cx| w.voice_put_here(window, cx))),
+                )
+                .child(
+                    crate::design::Button::outline("voice-else")
+                        .label("Somewhere else")
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.voice.card.picker = !w.voice.card.picker;
+                            cx.notify();
+                        })),
+                )
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .id("voice-later")
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_size(px(13.5))
+                        .text_color(c(Token::Ink2))
+                        .cursor_pointer()
+                        .child("Later")
+                        .child(kbd("esc", ink3))
+                        .on_click(cx.listener(|w, _, _, cx| w.voice_dismiss(cx))),
+                ),
+        );
+        col.child(
+            div()
+                .border_t_1()
+                .border_color(c(Token::Rule))
+                .pt(px(8.))
+                .flex()
+                .justify_between()
+                .child(mono(if sug.with_model {
+                    "suggested with your model"
+                } else {
+                    "suggested on this device"
+                }))
+                .child(mono("not in any note yet")),
+        )
+        .into_any_element()
+    }
+
+    /// One option as a row: the title, its folder in mono and the reason in the person's own words.
+    fn voice_row(
+        &self,
+        options: &[ScoredOption],
+        i: usize,
+        selected: bool,
+        chevron: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let o = options.get(i)?;
+        let (name, sub) = match &o.target {
+            Target::Note(_) => (
+                o.title.clone(),
+                if o.folder.is_empty() {
+                    String::new()
+                } else {
+                    format!("{}/", o.folder)
+                },
+            ),
+            Target::NewNote => (
+                "New note".to_owned(),
+                "its first words become the title".to_owned(),
+            ),
+            _ => ("Inbox".to_owned(), "Inbox.md, sort it later".to_owned()),
+        };
+        let reason = o
+            .evidence
+            .as_ref()
+            .map(|p| p.text.chars().take(110).collect::<String>());
+        Some(
+            div()
+                .id(("voice-row", i))
+                .px(px(12.))
+                .py(px(10.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(if selected {
+                    c(Token::Rule3)
+                } else {
+                    c(Token::Rule2)
+                })
+                .bg(if selected {
+                    c(Token::Paper3)
+                } else {
+                    c(Token::Raised)
+                })
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(crate::design::icon(
+                    match o.target {
+                        Target::Inbox => "inbox",
+                        _ => "file",
+                    },
+                    16.,
+                    c(Token::Ink2),
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .text_size(px(14.))
+                                .font_weight(FontWeight(600.))
+                                .truncate()
+                                .child(name),
+                        )
+                        .child(
+                            div()
+                                .font_family(crate::theme::MONO_FONT)
+                                .text_size(px(11.5))
+                                .text_color(c(Token::Ink3))
+                                .truncate()
+                                .child(sub),
+                        )
+                        .children(reason.filter(|_| !chevron || true).map(|r| {
+                            div()
+                                .mt(px(4.))
+                                .font_family(crate::theme::PROSE_FONT)
+                                .text_size(px(13.5))
+                                .text_color(c(Token::Ink2))
+                                .child(format!("matches \u{201c}{r}\u{201d}"))
+                        })),
+                )
+                .children(chevron.then(|| crate::design::icon("dl-chev-d", 16., c(Token::Ink3))))
+                .on_click(cx.listener(move |w, _, _, cx| {
+                    if chevron {
+                        w.voice.card.picker = true;
+                        cx.notify();
+                    } else {
+                        w.voice_select(Some(i), cx);
+                    }
+                }))
+                .into_any_element(),
+        )
+    }
+
+    /// The new note's title: the first words, with its label.
+    fn voice_title_block(&self, selected: bool, _cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(mono("New note \u{b7} title"))
+            .child(
+                div()
+                    .px(px(12.))
+                    .py(px(10.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(if selected {
+                        c(Token::Rule3)
+                    } else {
+                        c(Token::Rule2)
+                    })
+                    .bg(c(Token::Raised))
+                    .text_size(px(15.))
+                    .font_weight(FontWeight(600.))
+                    .child(self.voice.card.title.clone()),
+            )
+            .child(mono("Your first words"))
+            .into_any_element()
+    }
+
+    fn voice_spot_and_preview(&self, said: &str, cx: &mut Context<Self>) -> AnyElement {
+        let card = &self.voice.card;
+        let label = card
+            .spots
+            .get(card.spot)
+            .map_or("at the end".to_owned(), |s| s.label.clone());
+        let many = card.spots.len() > 1;
+        let (before, after) = card.around.clone();
+        let cut = |s: String| -> String {
+            let one: String = s.chars().take(90).collect();
+            if s.chars().count() > 90 {
+                format!("{one}\u{2026}")
+            } else {
+                one
+            }
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .text_size(px(13.))
+                    .text_color(c(Token::Ink2))
+                    .child(crate::design::icon("dl-list", 16., c(Token::Ink3)))
+                    .child(div().flex_1().min_w_0().truncate().child(label))
+                    .child(
+                        div()
+                            .id("voice-show")
+                            .font_weight(FontWeight(600.))
+                            .cursor_pointer()
+                            .child("Show in note")
+                            .on_click(
+                                cx.listener(|w, _, window, cx| w.voice_show_in_note(window, cx)),
+                            ),
+                    )
+                    .children(many.then(|| {
+                        div()
+                            .id("voice-next-spot")
+                            .cursor_pointer()
+                            .child(crate::design::icon("dl-refresh", 16., c(Token::Ink3)))
+                            .on_click(cx.listener(|w, _, _, cx| {
+                                let n = w.voice.card.spots.len().max(1);
+                                w.voice.card.spot = (w.voice.card.spot + 1) % n;
+                                w.voice_refresh_around();
+                                cx.notify();
+                            }))
+                    })),
+            )
+            .children((!before.is_empty()).then(|| context_line(cut(before))))
+            .child(preview_box(said))
+            .children((!after.is_empty()).then(|| context_line(cut(after))))
+            .into_any_element()
+    }
+
+    fn voice_picker(&self, options: &[ScoredOption], cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(mono("Somewhere else"))
+            .children((0..options.len()).filter_map(|i| {
+                let sel = self.voice.card.selected == Some(i);
+                self.voice_row(options, i, sel, false, cx).map(|el| {
+                    div()
+                        .on_mouse_up(
+                            gpui::MouseButton::Left,
+                            cx.listener(|w, _, _, cx| {
+                                w.voice.card.picker = false;
+                                cx.notify();
+                            }),
+                        )
+                        .child(el)
+                })
+            }))
+            .into_any_element()
+    }
+
+    fn voice_unfiled(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let head = self.voice_header(
+            "Unfiled",
+            Some(format!(
+                "{} voice notes not in any note yet",
+                self.voice.unfiled.len()
+            )),
+            Held::Paused,
+            window,
+        );
+        let rows: Vec<_> = self
+            .voice
+            .unfiled
+            .iter()
+            .enumerate()
+            .map(|(i, (_, first))| {
+                div()
+                    .id(("voice-unfiled", i))
+                    .px(px(12.))
+                    .py(px(10.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(c(Token::Rule2))
+                    .font_family(crate::theme::PROSE_FONT)
+                    .text_size(px(14.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c(Token::Paper3)))
+                    .child(first.clone())
+                    .on_click(cx.listener(move |w, _, _, cx| w.voice_open_unfiled(i, cx)))
+            })
+            .collect();
+        div()
+            .p(px(16.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(head)
+            .children(rows)
+            .into_any_element()
+    }
+}
+
+fn context_line(text: String) -> gpui::Div {
+    div()
+        .px(px(12.))
+        .font_family(crate::theme::PROSE_FONT)
+        .text_size(px(13.5))
+        .line_height(px(19.))
+        .text_color(c(Token::Ink3))
+        .child(text)
+}
+
+/// The voice note as it will land: serif, in a dashed outline (not yet in the note).
+fn preview_box(said: &str) -> gpui::Div {
+    let cut: String = said.chars().take(420).collect();
+    let cut = if said.chars().count() > 420 {
+        format!("{cut}\u{2026}")
+    } else {
+        cut
+    };
+    div()
+        .px(px(12.))
+        .py(px(10.))
+        .rounded(px(6.))
+        .border_1()
+        .border_dashed()
+        .border_color(c(Token::Ink4))
+        .font_family(crate::theme::PROSE_FONT)
+        .text_size(px(15.))
+        .line_height(px(22.))
+        .child(cut)
+}
+
+/// The live words: settled ink, unsettled grey (design/motion.md M3).
+fn live_words(settled: &str, partial: &str) -> gpui::Div {
+    let mut d = div()
+        .font_family(crate::theme::PROSE_FONT)
+        .text_size(px(16.5))
+        .line_height(px(24.))
+        .max_h(px(160.))
+        .overflow_hidden();
+    if settled.is_empty() && partial.is_empty() {
+        return d
+            .text_color(c(Token::Ink3))
+            .child("Say what you're thinking\u{2026}");
+    }
+    d = d.child(div().text_color(c(Token::Ink)).child(settled.to_owned()));
+    if !partial.is_empty() {
+        d = d.child(div().text_color(c(Token::Ink3)).child(partial.to_owned()));
+    }
+    d
+}
+
+impl Workspace {
+    /// The consent sheet's answer.
+    pub(crate) fn voice_consent(&mut self, yes: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !yes {
+            self.voice_dismiss(cx);
+            return;
+        }
+        self.set_pref(|p| p.voice.cloud_consent = true, cx);
+        self.voice_start(window, cx);
+    }
+
+    /// 1, 2, 3 pick a row (Likely and Unsure).
+    pub(crate) fn voice_pick_row(&mut self, n: usize, cx: &mut Context<Self>) {
+        let Some(s) = self.voice.session.suggestion() else {
+            return;
+        };
+        let notes: Vec<usize> = s
+            .options
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| matches!(o.target, Target::Note(_)))
+            .map(|(i, _)| i)
+            .collect();
+        if let Some(i) = notes.get(n).copied() {
+            self.voice_select(Some(i), cx);
+        }
+    }
+
+    /// "Show in note": the note opens, the card stays.
+    pub(crate) fn voice_show_in_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rel = self
+            .voice
+            .card
+            .selected
+            .and_then(|i| {
+                self.voice
+                    .session
+                    .suggestion()
+                    .and_then(|s| s.options.get(i))
+            })
+            .and_then(|o| match &o.target {
+                Target::Note(k) => Some(k.as_str().to_owned()),
+                _ => None,
+            });
+        if let Some(id) = rel.and_then(|r| {
+            self.entries
+                .iter()
+                .find(|e| e.meta.rel == r)
+                .map(|e| e.id.clone())
+        }) {
+            self.open(&id, window, cx);
+        }
+    }
+
+    /// Opens the Unfiled list.
+    pub(crate) fn voice_show_unfiled(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.voice_root() else {
+            return;
+        };
+        self.voice.unfiled = super::store::unfiled(&root);
+        self.voice.surface = Surface::Unfiled;
+        self.voice.entered = Some(web_time::Instant::now());
+        cx.notify();
+    }
+}

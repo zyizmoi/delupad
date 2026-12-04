@@ -302,7 +302,7 @@ impl Workspace {
     ) -> Stateful<Div> {
         let (open_id, menu_id) = (id.to_string(), id.to_string());
         // Today / Inbox / Pinned and Graph are not notes: their own handler (below) answers the click
-        let special = matches!(key, "quick" | "graph");
+        let special = matches!(key, "quick" | "graph" | "voice");
         div()
             .id(SharedString::from(format!("dl-{key}-{id}")))
             .h(px(28.))
@@ -662,6 +662,23 @@ impl Workspace {
             }
         }
 
+        // Unfiled voice notes: a row under Pinned, hidden at 0 (spec §7.6)
+        if self.voice.unfiled_count > 0 {
+            quick_rows = quick_rows.child(
+                self.shell_row(
+                    "voice",
+                    "unfiled",
+                    "Unfiled".to_string(),
+                    8.,
+                    Some(glyph("dl-mic", ink3).into_any_element()),
+                    Some(self.voice.unfiled_count),
+                    self.voice.surface == crate::voice::Surface::Unfiled,
+                    false,
+                    cx,
+                )
+                .on_click(cx.listener(|w, _: &ClickEvent, _, cx| w.voice_show_unfiled(cx))),
+            );
+        }
         let graph_active = self.view == View::Graph;
         let graph_row = self
             .shell_row(
@@ -1156,6 +1173,7 @@ impl Workspace {
                             cx.notify();
                         })),
                 )
+                .child(self.voice_mic_button(touch, cx))
                 .child(
                     div()
                         .id("reader-check")

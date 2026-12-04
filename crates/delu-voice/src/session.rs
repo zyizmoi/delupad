@@ -206,6 +206,29 @@ impl Session {
         }
     }
 
+    /// Takes the fillers (um, uh, er) out of the transcript, when the person turned that on (spec
+    /// §6.3). The engine's original is kept in the transcript for "Show what I said".
+    pub fn remove_fillers(&mut self) {
+        if let Some(t) = self.transcript.take() {
+            self.transcript = Some(t.without_fillers());
+        }
+    }
+
+    /// Opens the card for a saved voice note (the Unfiled list): the words are already a
+    /// transcript, so only the routing runs.
+    pub fn adopt(
+        &mut self,
+        t: Transcript,
+        notes: &[NoteText],
+        ctx: &RouteContext,
+        embedder: Option<&dyn Embedder>,
+    ) {
+        *self = Self::new();
+        self.suggestion = Some(suggest(&t, notes, ctx, embedder));
+        self.transcript = Some(t);
+        self.phase = Phase::Card;
+    }
+
     /// Files the transcript into `src` at `spot`; the new text is in [`Session::filed`].
     ///
     /// # Errors
