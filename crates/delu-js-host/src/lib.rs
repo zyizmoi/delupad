@@ -15,11 +15,10 @@ mod bridge;
 mod client;
 mod error;
 mod host;
-mod protocol;
 #[cfg(feature = "reqwest")]
 mod reqwest_client;
 
-pub use client::{Endpoint, JsLlmClient};
+pub use client::JsLlmClient;
 pub use error::JsHostError;
 pub use host::{HostConfig, JsHost};
 #[cfg(feature = "reqwest")]

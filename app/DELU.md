@@ -79,7 +79,7 @@ Method for a fresh check: `zsh scripts/web-build.sh`, then for each file in `app
 ## Known gaps
 
 - Port 8787 can be taken by another dev server (wrangler), so `scripts/web-dev.sh` defaults to 8791; override with `PORT=<n>`.
-- The translated READMEs (`README.zh-CN.md`, `docs/readme/`) still read as Quiet.md and are not updated. `skills/` and `packaging/` keep Quiet's names. The README is rewritten and English-only.
+- The translated READMEs were removed: Delu Pad launches English-only. `skills/` and `packaging/` keep Quiet's names. The README is rewritten and English-only.
 - The first native build needs Xcode's Metal toolchain (about 840 MB download).
 
 ## Palette, slash menu, Bring your own key settings
@@ -104,3 +104,12 @@ Debug API additions: `__delu.select(quote)` selects text in the note; `__delu.ow
 ### Web debug API (wasm32 only)
 
 `window.__delu`: `state()` (JSON: note, status, notes with id/kind/state/quote/thread/rect, undo, fewer), `checkMe()`, `open(title)`, `act(id, action, body?)` with action one of `accept`, `dismiss`, `pin`, `undo`, `select`, `reply` (body is the reply), `fewer`, `keep`, `focus` (body `on` or `off`).
+
+## AI harness
+
+AI calls go through one module, `packages/ai-harness` (Vercel AI SDK, built by `bun run build.ts` into `dist/ai-harness.iife.js`). The app still uses `MockLlm` by default; no keys are stored or read from the environment.
+
+- Contract: `packages/ai-harness/README.md`. Rust side: `delu_ai::{encode_harness_request, decode_harness_response, HarnessTransport, HarnessClient}`.
+- Web: `web/build.sh` builds the bundle (needs bun; skipped with a warning without it) to `<out>/ai-harness.js`, loaded by `web/index.html`. `src/delu_reader/web_harness.rs` (wasm32) implements `HarnessTransport` over `deluAiHarness.run`. Only Anthropic, OpenAI and OpenRouter work in the browser.
+- Native: `crates/delu-js-host` (QuickJS) runs the same bundle; `delu-native::chatgpt_auth` and `LoopbackRedirect` handle the ChatGPT sign-in.
+- Checks: `cd packages/ai-harness && bun test`; `cargo test -p delu-js-host` runs the real bundle.

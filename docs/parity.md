@@ -32,13 +32,14 @@ Web download of the release build: 28.5 MB for the whole folder (9.3 MB brotli),
 | BYOK keys | 3 | in progress (keychain store built, no settings UI) | in progress (store compiles) | in progress (Secret Service + encrypted file) | in progress (session-only store; encrypted store stubbed) | in progress (store compiles) |
 | Eval harness and dataset (`delu-evals`, mock baseline) | 3 | built | built | built | built | planned |
 | Mock AI (`MockLlm`) | 3 | built | built | built | verified | planned |
-| Contradictions (card, double plum underline, click opens the earlier note; mock detection only, no embeddings) | 4 | built | inherited | inherited | verified | planned |
+| Contradictions (card, double plum underline, click opens the earlier note; mock detection only; earlier notes found by keywords, meaning-based search built in `delu-embed` but not switched on in the app) | 4 | built | inherited | inherited | verified | planned |
 | Focus mode hides all but pinned notes (BRIEF 5.4) | 3 | built | inherited | inherited | verified | planned |
 | Reader keys A / D / P / R, Alt+] / Alt+[ (next/previous note), 8 s undo | 3 | built | inherited | inherited | verified | planned |
 | Underlines fade in over 160 ms | 3 | built | inherited | inherited | built (frame timing not measured) | planned |
 | Narrow window: margin behind a toggle (below 1000 px) | 3 | built | inherited | inherited | verified | planned |
 | AI SDK harness on native (`delu-js-host`, QuickJS; stand-in harness, real one pending) | 3 | verified (tests) | built | built | n/a (the browser runs the SDK itself) | planned (NDK cross-compile not checked) |
-| Git sync | 5 | in progress (merge logic) | in progress | in progress | n/a for v1 (no CORS on git hosts) | planned |
+| Git sync (`delu-git`: commit on idle, merge with Delu's rules, push; tested on local bare repos, not wired into the app) | 5 | built | in progress (CI builds it) | in progress (CI builds it) | n/a for v1 (no CORS on git hosts) | planned |
+| External-edit watcher (`delu-native` `VaultWatcher`; re-anchors annotations; not wired into the app) | 1 | built | in progress (CI builds it) | in progress (CI builds it) | n/a (no folder events) | n/a (rescan on open) |
 | Delu Sync | 6 | planned | planned | planned | planned | planned |
 
 "core tests" means the platform-neutral Rust crates in `crates/`, which CI tests on macOS, Windows and Linux and builds for wasm32.

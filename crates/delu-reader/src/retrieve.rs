@@ -1,9 +1,10 @@
-//! Related blocks from other notes: plain keyword overlap over the workspace.
+//! Related blocks from other notes: plain keyword overlap over the workspace. The meaning-based
+//! version, used when embeddings are on, is in [`crate::semantic`].
 
 use std::collections::BTreeSet;
 
 use delu_ai::{BlockText, EarlierBlock};
-use delu_core::Workspace;
+use delu_core::{NoteMeta, Workspace};
 use delu_md::BlockKind;
 use delu_ports::{Clock, IdGen, Vault, VaultPath};
 
@@ -12,7 +13,7 @@ pub(crate) const MAX_EARLIER: usize = 5;
 /// Shared keywords needed before a block counts as related.
 const MIN_OVERLAP: usize = 2;
 /// A related block needs at least this many words to be worth quoting.
-const MIN_WORDS: usize = 5;
+pub(crate) const MIN_WORDS: usize = 5;
 /// Longest earlier block sent, in chars.
 const MAX_CHARS: usize = 800;
 
@@ -41,10 +42,53 @@ fn clip(s: &str) -> String {
     s.chars().take(MAX_CHARS).collect()
 }
 
+/// An earlier block that is worth quoting, before any ranking.
+pub(crate) struct Candidate {
+    pub(crate) earlier: Earlier,
+    /// The block's whole text (`earlier.block.text` is clipped).
+    pub(crate) full: String,
+}
+
+/// The prose blocks of one note that could be quoted as an earlier note: long enough, and
+/// not an id line, code or table.
+pub(crate) fn candidates(meta: &NoteMeta, text: &str) -> Vec<Candidate> {
+    let note_id = meta
+        .id
+        .as_ref()
+        .map_or_else(|| meta.path.to_string(), |id| id.as_str().to_owned());
+    let doc = delu_md::parse(text);
+    let mut out = Vec::new();
+    for b in doc.blocks() {
+        let prose = matches!(
+            b.kind,
+            BlockKind::Paragraph
+                | BlockKind::List { .. }
+                | BlockKind::Quote
+                | BlockKind::Callout { .. }
+                | BlockKind::Heading { .. }
+        );
+        if !prose || b.is_id_line || b.text.split_whitespace().count() < MIN_WORDS {
+            continue;
+        }
+        let block_id =
+            b.id.as_ref()
+                .map_or_else(|| format!("p{}", b.index), |id| format!("^{id}"));
+        out.push(Candidate {
+            earlier: Earlier {
+                block: EarlierBlock::new(note_id.clone(), block_id, clip(&b.text)),
+                title: meta.title.clone(),
+            },
+            full: b.text.clone(),
+        });
+    }
+    out
+}
+
 /// The best `limit` blocks of other notes that share keywords with `review`.
 ///
 /// Ties break by path then position, so the result is deterministic. This parses every other
-/// note on each run; an index would replace it once vaults get large.
+/// note on each run; [`SemanticIndex`](crate::semantic::SemanticIndex) replaces it when
+/// embeddings are on.
 pub(crate) fn retrieve<V: Vault, C: Clock, I: IdGen>(
     ws: &Workspace<V, C, I>,
     own: &VaultPath,
@@ -60,37 +104,11 @@ pub(crate) fn retrieve<V: Vault, C: Clock, I: IdGen>(
         let Some(text) = ws.text(&meta.path) else {
             continue;
         };
-        let note_id = meta
-            .id
-            .as_ref()
-            .map_or_else(|| meta.path.to_string(), |id| id.as_str().to_owned());
-        let doc = delu_md::parse(text);
-        for b in doc.blocks() {
-            let prose = matches!(
-                b.kind,
-                BlockKind::Paragraph
-                    | BlockKind::List { .. }
-                    | BlockKind::Quote
-                    | BlockKind::Callout { .. }
-                    | BlockKind::Heading { .. }
-            );
-            if !prose || b.is_id_line || b.text.split_whitespace().count() < MIN_WORDS {
-                continue;
+        for c in candidates(meta, text) {
+            let overlap = keywords(&c.full).intersection(&wanted).count();
+            if overlap >= MIN_OVERLAP {
+                scored.push((overlap, c.earlier));
             }
-            let overlap = keywords(&b.text).intersection(&wanted).count();
-            if overlap < MIN_OVERLAP {
-                continue;
-            }
-            let block_id =
-                b.id.as_ref()
-                    .map_or_else(|| format!("p{}", b.index), |id| format!("^{id}"));
-            scored.push((
-                overlap,
-                Earlier {
-                    block: EarlierBlock::new(note_id.clone(), block_id, clip(&b.text)),
-                    title: meta.title.clone(),
-                },
-            ));
         }
     }
     scored.sort_by(|(sa, a), (sb, b)| {
