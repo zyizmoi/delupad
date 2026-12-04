@@ -556,6 +556,8 @@ pub struct Workspace {
     pub(crate) editor_sub: Option<Subscription>,
     /// The second reader (src/delu_reader/).
     pub(crate) reader: crate::delu_reader::DeluReader,
+    /// Phone and tablet touch layer (src/delu_mobile/).
+    pub(crate) mobile: crate::delu_mobile::MobileUi,
     /// Built-in git sync, the folder watcher and earlier-note search (src/delu_sync/).
     #[cfg_attr(target_family = "wasm", allow(dead_code))] // reason: sync is not available in the browser
     pub(crate) sync: crate::delu_sync::SyncState,
@@ -891,6 +893,7 @@ impl Workspace {
             after_save: None,
             editor_sub: None,
             reader: crate::delu_reader::DeluReader::new(cx),
+            mobile: Default::default(),
             sync: Default::default(),
             start_later: start_later && document.is_none() && !quick,
             load_cover: false,
@@ -2324,6 +2327,8 @@ pub(crate) const HEADER_ACTIONS_GAP: f32 = 2.;
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::devtools::frame_begin();
+        // delu_mobile hook: size class, input mode, safe areas and keyboard height for this frame
+        crate::delu_mobile::sync(window, cx);
         // No page picked: the default folder's page; with no folder open, the empty state.
         if self.view == View::Default && let Some(row) = self.default_folder() {
             self.folder_current = Some(row.clone());
@@ -2402,6 +2407,8 @@ impl Render for Workspace {
         let pref_menu = self.render_pref_menu(cx);
         let font_menu = self.render_font_menu(cx);
         let toast = crate::design::toast::toaster(window, cx);
+        // delu_mobile hook: selection bar, handles, note sheet and keyboard toolbar over the editor
+        let mobile_layer = if self.view == View::Doc { self.mobile_layer(cx) } else { None };
         let forced_update = crate::update::prompt(window, cx);
         let mode_menu = self.render_mode_menu(cx);
         let main = match self.view {
@@ -2683,6 +2690,7 @@ impl Render for Workspace {
             .children(create_menu)
             .children(crumb_menu)
             .children(forced_update)
+            .children(mobile_layer)
             .children(toast)
             .children(crate::devtools::frame_probe())
     }
