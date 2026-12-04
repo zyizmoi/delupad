@@ -772,7 +772,14 @@ mod cli {
                 model: Some("m".into()),
                 ..Args::default()
             };
-            assert!(matches!(execute(&a), Err(CliError::Setup(m)) if m.contains("nope")));
+            // With the `live` feature the message names the provider; without it, it says the build
+            // has no live providers. Either way it is a setup error, before any key is read.
+            let want = if cfg!(feature = "live") {
+                "nope"
+            } else {
+                "no live providers"
+            };
+            assert!(matches!(execute(&a), Err(CliError::Setup(m)) if m.contains(want)));
         }
 
         #[test]
