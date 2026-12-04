@@ -118,7 +118,13 @@ impl Int8Matrix {
     pub(crate) fn dots(&self, i: usize) -> Vec<i32> {
         let row = self.row(i);
         (0..self.len())
-            .map(|j| if j == i || !self.has(j) { 0 } else { dot_i8(row, self.row(j)) })
+            .map(|j| {
+                if j == i || !self.has(j) {
+                    0
+                } else {
+                    dot_i8(row, self.row(j))
+                }
+            })
             .collect()
     }
 

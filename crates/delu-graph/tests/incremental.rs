@@ -20,7 +20,11 @@ fn same_index(a: &SimilarityIndex, b: &SimilarityIndex, nodes: &[NodeId]) {
     assert_eq!(a.pairs(), b.pairs(), "the edges differ");
     assert_eq!(a.indexed_notes(), b.indexed_notes());
     for n in nodes {
-        assert_eq!(a.neighbours(*n), b.neighbours(*n), "neighbours of {n:?} differ");
+        assert_eq!(
+            a.neighbours(*n),
+            b.neighbours(*n),
+            "neighbours of {n:?} differ"
+        );
     }
     for w in nodes.windows(2) {
         for mode in [RankMode::Raw, RankMode::Centred, RankMode::Csls] {
@@ -47,7 +51,10 @@ fn delu_update_in_place_equals_a_full_build_with_the_same_centring() {
     let edits = vec![
         (3, v.notes[250].text.clone()),
         (77, String::new()),
-        (150, format!("{} Also, one more sentence about rents.", v.notes[150].text)),
+        (
+            150,
+            format!("{} Also, one more sentence about rents.", v.notes[150].text),
+        ),
         (399, v.notes[1].text.clone()),
     ];
     let after_notes = edited(&v.notes, &edits);
@@ -55,8 +62,18 @@ fn delu_update_in_place_equals_a_full_build_with_the_same_centring() {
     let changes: Vec<_> = edits.iter().map(|(i, _)| after[*i].clone()).collect();
     let stats = index.update(changes, &|_, _| false);
     assert_eq!(stats.notes, 4);
-    assert!(stats.rescanned >= 4 && stats.rescanned < n, "rescanned {}", stats.rescanned);
-    let full = SimilarityBuilder::with_centring(after.clone(), DIM, SimilarConfig::default(), index.centring().clone()).run();
+    assert!(
+        stats.rescanned >= 4 && stats.rescanned < n,
+        "rescanned {}",
+        stats.rescanned
+    );
+    let full = SimilarityBuilder::with_centring(
+        after.clone(),
+        DIM,
+        SimilarConfig::default(),
+        index.centring().clone(),
+    )
+    .run();
     let nodes: Vec<NodeId> = after.iter().map(|(n, _)| *n).collect();
     assert!(!full.pairs().is_empty(), "the check needs edges to compare");
     same_index(&index, &full, &nodes);
@@ -69,21 +86,40 @@ fn delu_update_one_note_at_a_time_and_with_a_dismissed_pair_equals_a_full_build(
     let mut index = SimilarityIndex::build(rows(&v.notes), DIM, SimilarConfig::default());
     let first = index.pairs().first().copied();
     let skip_pair = first.map(|p| (p.a, p.b));
-    let skip = move |a: NodeId, b: NodeId| skip_pair.is_some_and(|(x, y)| (a, b) == (x, y) || (a, b) == (y, x));
+    let skip = move |a: NodeId, b: NodeId| {
+        skip_pair.is_some_and(|(x, y)| (a, b) == (x, y) || (a, b) == (y, x))
+    };
     let mut notes = v.notes.clone();
     for step in 0..6_usize {
         let i = (step * 53 + 7) % notes.len();
         let donor = (i * 17 + 31) % notes.len();
-        notes = edited(&notes, &[(i, format!("{}\n\n{}", notes[donor].text, "A new paragraph about parking permits."))]);
+        notes = edited(
+            &notes,
+            &[(
+                i,
+                format!(
+                    "{}\n\n{}",
+                    notes[donor].text, "A new paragraph about parking permits."
+                ),
+            )],
+        );
         let now = rows(&notes);
         index.update(vec![now[i].clone()], &skip);
-        let full = SimilarityBuilder::with_centring(now.clone(), DIM, SimilarConfig::default(), index.centring().clone())
-            .run_skipping(&skip);
-        let nodes: Vec<NodeId> = now.iter().map(|(n, _)| *n).collect();
-        same_index(&index, &full, &nodes);
+        let full = SimilarityBuilder::with_centring(
+            now.clone(),
+            DIM,
+            SimilarConfig::default(),
+            index.centring().clone(),
+        )
+        .run_skipping(&skip);
+        let ids: Vec<NodeId> = now.iter().map(|(n, _)| *n).collect();
+        same_index(&index, &full, &ids);
     }
     if let Some((a, b)) = skip_pair {
-        assert!(!index.pairs().iter().any(|p| (p.a, p.b) == (a, b)), "a dismissed pair stays out");
+        assert!(
+            !index.pairs().iter().any(|p| (p.a, p.b) == (a, b)),
+            "a dismissed pair stays out"
+        );
     }
 }
 
@@ -93,7 +129,10 @@ fn delu_an_update_with_no_changes_only_selects_again() {
     let mut index = SimilarityIndex::build(rows(&v.notes), DIM, SimilarConfig::default());
     let pairs = index.pairs().to_vec();
     let stats = index.update(Vec::new(), &|_, _| false);
-    assert_eq!((stats.notes, stats.rescanned, stats.added, stats.removed), (0, 0, 0, 0));
+    assert_eq!(
+        (stats.notes, stats.rescanned, stats.added, stats.removed),
+        (0, 0, 0, 0)
+    );
     assert_eq!(index.pairs(), pairs.as_slice());
     assert!(!index.needs_refit());
 }

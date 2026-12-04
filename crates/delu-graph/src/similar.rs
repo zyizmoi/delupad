@@ -495,7 +495,8 @@ fn select(
             if !mutual {
                 continue;
             }
-            let csls = 2.0 * c - r.get(i).copied().unwrap_or(0.0) - r.get(j).copied().unwrap_or(0.0);
+            let csls =
+                2.0 * c - r.get(i).copied().unwrap_or(0.0) - r.get(j).copied().unwrap_or(0.0);
             let cosine = raw.cos(i, j);
             let hidden = match (nodes.get(i), nodes.get(j)) {
                 (Some(a), Some(b)) => skip(*a, *b),
@@ -665,10 +666,12 @@ impl SimilarityIndex {
     /// Replaces row `i` and patches the lists. Returns how many lists were scanned in full.
     fn replace_row(&mut self, i: usize, note: EmbeddedNote) -> usize {
         let k = self.cfg.k;
-        let ignored = self
-            .keys
-            .get(i)
-            .is_some_and(|key| self.cfg.ignore_folders.iter().any(|f| key.path().is_within(f)));
+        let ignored = self.keys.get(i).is_some_and(|key| {
+            self.cfg
+                .ignore_folders
+                .iter()
+                .any(|f| key.path().is_within(f))
+        });
         let usable = note.vector.len() == self.dim && !ignored;
         self.raw.set(i, if usable { &note.vector } else { &[] });
         let centred = if usable {
@@ -698,16 +701,18 @@ impl SimilarityIndex {
             }
         }
         let mut rescanned = 0;
-        if !self.centred.has(i) {
-            if let Some(slot) = self.knn.get_mut(i) {
-                slot.clear();
-            }
-        } else {
+        if self.centred.has(i) {
             let dots = self.centred.dots(i);
             let own = top_of(
-                dots.iter().enumerate().filter(|(j, _)| self.centred.has(*j)).map(|(j, d)| {
-                    (u32::try_from(j).unwrap_or(u32::MAX), self.centred.score_of(i, j, *d))
-                }),
+                dots.iter()
+                    .enumerate()
+                    .filter(|(j, _)| self.centred.has(*j))
+                    .map(|(j, d)| {
+                        (
+                            u32::try_from(j).unwrap_or(u32::MAX),
+                            self.centred.score_of(i, j, *d),
+                        )
+                    }),
                 k,
             );
             if let Some(slot) = self.knn.get_mut(i) {
@@ -721,13 +726,18 @@ impl SimilarityIndex {
                 }
                 let c = self.centred.score_of(j, i, *d);
                 if let Some(list) = self.knn.get_mut(j) {
-                    let at = list.partition_point(|(x, s)| *s > c || (*s == c && (*x as usize) < i));
+                    let at = list.partition_point(|(x, s)| {
+                        let order = s.total_cmp(&c);
+                        order.is_gt() || (order.is_eq() && (*x as usize) < i)
+                    });
                     if at < k {
                         list.insert(at, (u32::try_from(i).unwrap_or(u32::MAX), c));
                         list.truncate(k);
                     }
                 }
             }
+        } else if let Some(slot) = self.knn.get_mut(i) {
+            slot.clear();
         }
         for j in held_it {
             let list = self.centred.top_k(j, k);
