@@ -18,19 +18,81 @@ static OPENED: OnceLock<PathBuf> = OnceLock::new();
 
 /// `~/Library/Logs/delu-pad` on macOS, `%LOCALAPPDATA%\delu-pad\logs` on
 /// Windows; independent of where the program itself lives. Always the app's own
-/// per-user directory, never a shared temp directory. `DELU_LOG_DIR` is honoured
-/// in debug builds only, so a release build cannot be pointed at a shared folder.
+/// per-user directory, never a shared temp directory. `DELU_LOG_DIR` is honoured in
+/// debug builds, and in release builds only when it lies inside the temp directory, the
+/// repo's `target/` or the active `DELU_HOME` (see [`scratch_log_dir`]), so the perf
+/// probes keep their logs in scratch space and nothing can point a release at another folder.
 #[cfg(not(target_family = "wasm"))]
 pub fn dir() -> Option<PathBuf> {
-    #[cfg(debug_assertions)]
     if let Some(d) = std::env::var_os("DELU_LOG_DIR") {
+        #[cfg(debug_assertions)]
         return Some(PathBuf::from(d));
+        #[cfg(not(debug_assertions))]
+        {
+            let home = std::env::var_os("DELU_HOME").map(PathBuf::from);
+            let exe = std::env::current_exe().ok();
+            if let Some(ok) = scratch_log_dir(
+                std::path::Path::new(&d),
+                &std::env::temp_dir(),
+                home.as_deref(),
+                exe.as_deref(),
+            ) {
+                return Some(ok);
+            }
+        }
     }
     #[cfg(target_os = "macos")]
     let base = dirs::home_dir().map(|h| h.join("Library").join("Logs").join("delu-pad"));
     #[cfg(not(target_os = "macos"))]
     let base = dirs::data_local_dir().map(|d| d.join("delu-pad").join("logs"));
     base
+}
+
+/// `requested` when it is inside one of the scratch places tooling may log to: the temp
+/// directory, the `target/` folder the running binary was built into, or `home` (the active
+/// `DELU_HOME`). The same rule the scripts apply to library paths. A path with `..` is
+/// refused, and links are resolved on the part that exists, so a link cannot lead out.
+#[cfg_attr(
+    debug_assertions,
+    allow(dead_code, reason = "debug builds honour DELU_LOG_DIR as is")
+)]
+pub fn scratch_log_dir(
+    requested: &std::path::Path,
+    temp: &std::path::Path,
+    home: Option<&std::path::Path>,
+    exe: Option<&std::path::Path>,
+) -> Option<PathBuf> {
+    use std::path::Component;
+    if !requested.is_absolute() || requested.components().any(|c| c == Component::ParentDir) {
+        return None;
+    }
+    // Resolves the deepest part that exists, then appends the rest as written.
+    fn resolved(p: &std::path::Path) -> PathBuf {
+        let mut rest = Vec::new();
+        let mut cur = p;
+        loop {
+            if let Ok(real) = std::fs::canonicalize(cur) {
+                return rest.iter().rev().fold(real, |acc, s| acc.join(s));
+            }
+            match (cur.parent(), cur.file_name()) {
+                (Some(parent), Some(name)) => {
+                    rest.push(name.to_owned());
+                    cur = parent;
+                }
+                _ => return p.to_path_buf(),
+            }
+        }
+    }
+    let target = exe.and_then(|e| {
+        e.ancestors()
+            .find(|a| a.file_name().is_some_and(|n| n == "target"))
+    });
+    let real = resolved(requested);
+    [Some(temp), home, target]
+        .into_iter()
+        .flatten()
+        .any(|root| real.starts_with(resolved(root)))
+        .then_some(requested.to_path_buf())
 }
 
 /// The file actually written, or where it would go.
@@ -243,6 +305,40 @@ pub fn write(line: &str) {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    #[test]
+    fn log_dir_override_is_limited_to_scratch_places() {
+        let temp = std::env::temp_dir();
+        let home = temp.join("delu-home-x");
+        let exe = Path::new("/repo/target/release/delu-pad");
+        let ok = |p: &Path| scratch_log_dir(p, &temp, Some(&home), Some(exe)).is_some();
+        assert!(ok(&temp.join("run/logs")));
+        assert!(ok(&home.join("logs")));
+        assert!(ok(Path::new("/repo/target/perf/logs")));
+        assert!(!ok(Path::new("/Users/someone/Library/Logs/delu-pad")));
+        assert!(!ok(Path::new("/repo/src/logs")));
+        assert!(!ok(&temp.join("a/../../etc")), "no .. escapes");
+        assert!(!ok(Path::new("relative/logs")));
+        assert!(scratch_log_dir(&temp.join("x"), &temp, None, None).is_some());
+        assert!(scratch_log_dir(Path::new("/elsewhere"), &temp, None, None).is_none());
+    }
+
+    #[test]
+    fn a_link_in_scratch_cannot_lead_out() {
+        let base = std::env::temp_dir().join(format!("delu-log-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).expect("mkdir");
+        let scratch = base.join("scratch");
+        std::fs::create_dir_all(&scratch).expect("mkdir");
+        // The "outside" place is a different root than the scratch root being tested.
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&outside).expect("mkdir");
+        std::os::unix::fs::symlink(&outside, scratch.join("out")).expect("link");
+        assert!(scratch_log_dir(&scratch.join("out/logs"), &scratch, None, None).is_none());
+        assert!(scratch_log_dir(&scratch.join("in/logs"), &scratch, None, None).is_some());
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn a_panic_message_with_note_text_is_redacted() {

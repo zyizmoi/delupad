@@ -16,6 +16,75 @@ pub use std::fs::*;
 #[cfg(target_family = "wasm")]
 pub use mem::*;
 
+/// Writes `contents` to `p` for the owner only: 0600 on Unix, replaced in one step (a temporary
+/// file beside it, synced, then renamed), so a reader never sees half a file and a file an older
+/// build wrote with the default mode is tightened. For app-internal files (voice transcripts,
+/// caches, preferences), never a note or a picture the user sees, which keep the default umask so
+/// other tools work on them. Windows keeps the profile folder's own rules; the web build writes
+/// in memory as usual.
+///
+/// # Errors
+/// Whatever creating, writing or renaming the file reports.
+pub fn write_private<P: AsRef<Path>, C: AsRef<[u8]>>(p: P, contents: C) -> io::Result<()> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        use std::io::Write;
+        let p = p.as_ref();
+        let name = p
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let tmp = p.with_file_name(format!(".{name}.private-tmp"));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let result = (|| {
+            let mut f = options.open(&tmp)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            }
+            f.write_all(contents.as_ref())?;
+            f.sync_all()?;
+            drop(f);
+            std::fs::rename(&tmp, p)
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        result
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        write(p, contents)
+    }
+}
+
+/// [`create_dir_all`] whose new folders are for the owner only (0700 on Unix). Folders that
+/// exist keep their mode.
+///
+/// # Errors
+/// Whatever creating a folder reports.
+pub fn create_private_dir_all<P: AsRef<Path>>(p: P) -> io::Result<()> {
+    #[cfg(all(unix, not(target_family = "wasm")))]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(p)
+    }
+    #[cfg(not(all(unix, not(target_family = "wasm"))))]
+    {
+        create_dir_all(p)
+    }
+}
+
 /// Whether `path` is a placeholder whose contents are still only in the
 /// cloud (iCloud's optimized storage, #406): reading it blocks until it is
 /// downloaded, so nothing reads one on the main thread or in a background
@@ -980,5 +1049,34 @@ mod mem {
             self.pos = at as u64;
             Ok(self.pos)
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod private_tests {
+    use super::{create_private_dir_all, write_private};
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn private_writes_are_owner_only_and_replace_loose_files() {
+        let dir = std::env::temp_dir().join(format!("delu-vfs-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sub = dir.join("a/b");
+        create_private_dir_all(&sub).expect("dirs");
+        let mode =
+            |p: &std::path::Path| std::fs::metadata(p).expect("meta").permissions().mode() & 0o777;
+        assert_eq!(mode(&sub), 0o700);
+        let f = sub.join("t.json");
+        std::fs::write(&f, "old").expect("old file");
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+        write_private(&f, b"new").expect("write");
+        assert_eq!(std::fs::read(&f).expect("read"), b"new");
+        assert_eq!(mode(&f), 0o600);
+        assert_eq!(
+            std::fs::read_dir(&sub).expect("list").count(),
+            1,
+            "no temp file left"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
