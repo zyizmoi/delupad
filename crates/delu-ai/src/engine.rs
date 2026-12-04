@@ -157,6 +157,12 @@ pub enum EngineError {
     /// All requested blocks were empty.
     #[error("nothing to review")]
     NothingToReview,
+    /// A read after filing is held by a gate; the text says which.
+    #[error("not now: {0}")]
+    NotNow(&'static str),
+    /// A read after filing waits for the 90 s spacing; the time is when it ends (ms).
+    #[error("wait until {0}")]
+    WaitUntil(u64),
 }
 
 #[derive(Clone, Debug)]
@@ -634,6 +640,70 @@ impl ReaderEngine {
         Ok(self.start(&ids, now_ms, true, kinds))
     }
 
+    /// A voice note was filed (voice-capture spec §9, "Trigger::Filed"): reads the inserted blocks
+    /// as an automatic run. It is the writer's own action, so it may run **on battery** (like Check
+    /// me), but it counts toward the **hourly cap**, keeps the **90 s spacing** (the error says when
+    /// it ends, so the host sleeps once instead of polling), and waits for focus and for low-power
+    /// mode to end. "Only when I ask" mode never reads on its own, so it refuses too.
+    ///
+    /// # Errors
+    /// [`EngineError::Busy`], [`EngineError::NotNow`], [`EngineError::WaitUntil`] and
+    /// [`EngineError::NothingToReview`].
+    ///
+    /// ```
+    /// use delu_ai::{BlockId, EnvState, NoteId, ReaderEngine, ReaderSettings};
+    /// let mut e = ReaderEngine::new(NoteId::new("n"), ReaderSettings::default());
+    /// let b = BlockId::new("b");
+    /// e.on_block_edited(&b, "Spoken words about parking minimums and who pays for them.", 0);
+    /// let on_battery = EnvState { focused: true, on_battery: true, low_power: false };
+    /// assert!(e.filed_request(&[b], 1_000, on_battery).is_ok());
+    /// ```
+    pub fn filed_request(
+        &mut self,
+        blocks: &[BlockId],
+        now_ms: u64,
+        env: EnvState,
+    ) -> Result<RunPlan, EngineError> {
+        if self.in_flight.is_some() {
+            return Err(EngineError::Busy);
+        }
+        if self.settings.mode == Mode::Manual {
+            return Err(EngineError::NotNow("reads only when asked"));
+        }
+        if env.low_power {
+            return Err(EngineError::NotNow("low-power mode"));
+        }
+        if !env.focused {
+            return Err(EngineError::NotNow("window not focused"));
+        }
+        self.run_starts
+            .retain(|&t| now_ms.saturating_sub(t) < HOUR_MS);
+        if let Some(&last) = self.run_starts.last()
+            && now_ms.saturating_sub(last) < self.settings.cooldown_ms
+        {
+            return Err(EngineError::WaitUntil(last + self.settings.cooldown_ms));
+        }
+        if self.run_starts.len() >= self.settings.hourly_cap as usize {
+            return Err(EngineError::NotNow("hourly limit reached"));
+        }
+        let ids: Vec<BlockId> = blocks
+            .iter()
+            .filter(|b| {
+                self.blocks
+                    .get(*b)
+                    .is_some_and(|st| !st.text.trim().is_empty())
+            })
+            .cloned()
+            .collect();
+        let kinds = automatic_kinds(&self.settings.enabled_kinds);
+        if ids.is_empty() || kinds.is_empty() {
+            return Err(EngineError::NothingToReview);
+        }
+        self.run_starts.push(now_ms);
+        self.sweep_anchor = Some(now_ms);
+        Ok(self.start(&ids, now_ms, false, kinds))
+    }
+
     fn start(&mut self, ids: &[BlockId], now_ms: u64, manual: bool, kinds: Vec<Kind>) -> RunPlan {
         let blocks = ids
             .iter()
@@ -685,6 +755,74 @@ mod tests {
 
     fn b(s: &str) -> BlockId {
         BlockId::new(s)
+    }
+
+    #[test]
+    fn a_filed_read_runs_on_battery_counts_in_the_cap_and_keeps_the_gap() {
+        let mut e = engine();
+        e.on_block_edited(&b("a"), &words(30, "w"), 0);
+        let battery = EnvState {
+            on_battery: true,
+            ..ENV
+        };
+        let plan = e
+            .filed_request(&[b("a")], 1_000, battery)
+            .expect("battery is allowed");
+        assert!(!plan.manual && plan.blocks.len() == 1);
+        assert_eq!(
+            e.runs_in_last_hour(1_000),
+            1,
+            "it counts toward the hourly cap"
+        );
+        e.run_completed(plan.run_id);
+        let again = e.filed_request(&[b("a")], 50_000, ENV);
+        assert_eq!(
+            again,
+            Err(EngineError::WaitUntil(91_000)),
+            "the 90 s spacing holds"
+        );
+        assert!(e.filed_request(&[b("a")], 91_000, ENV).is_ok());
+    }
+
+    #[test]
+    fn a_filed_read_waits_for_focus_and_low_power_and_the_cap() {
+        let mut e = engine();
+        e.on_block_edited(&b("a"), &words(30, "w"), 0);
+        let blur = EnvState {
+            focused: false,
+            ..ENV
+        };
+        let low = EnvState {
+            low_power: true,
+            ..ENV
+        };
+        assert!(matches!(
+            e.filed_request(&[b("a")], 1, blur),
+            Err(EngineError::NotNow(_))
+        ));
+        assert!(matches!(
+            e.filed_request(&[b("a")], 1, low),
+            Err(EngineError::NotNow(_))
+        ));
+        let mut capped = ReaderEngine::new(
+            NoteId::new("n"),
+            ReaderSettings {
+                hourly_cap: 1,
+                cooldown_ms: 0,
+                ..ReaderSettings::default()
+            },
+        );
+        capped.on_block_edited(&b("a"), &words(30, "w"), 0);
+        let p = capped.filed_request(&[b("a")], 1, ENV).expect("first");
+        capped.run_completed(p.run_id);
+        assert_eq!(
+            capped.filed_request(&[b("a")], 2, ENV),
+            Err(EngineError::NotNow("hourly limit reached"))
+        );
+        assert_eq!(
+            e.filed_request(&[b("zz")], 1, ENV),
+            Err(EngineError::NothingToReview)
+        );
     }
 
     #[test]
