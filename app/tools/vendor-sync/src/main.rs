@@ -81,6 +81,13 @@ fn run() -> Result<()> {
 fn dirs_home() -> PathBuf { PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).unwrap_or_default()) }
 
 fn repo_root() -> Result<PathBuf> {
+    // delu-pad: the app is a subdirectory of the repository, so look upward from the
+    // working directory for the folder that holds vendor/zed/upstream.toml first.
+    let mut dir = std::env::current_dir()?;
+    loop {
+        if dir.join("vendor/zed/upstream.toml").exists() { return Ok(dir) }
+        if !dir.pop() { break }
+    }
     let out = git_out(Path::new("."), &["rev-parse", "--show-toplevel"])?;
     Ok(PathBuf::from(out.trim()))
 }
@@ -196,6 +203,8 @@ fn build(p: &Paths, cfg: &Config, skip: Option<&Path>) -> Result<Vec<String>> {
     for c in &cfg.crates {
         // Nested crates (refineable/derive_refineable) are copied with their parent.
         if cfg.crates.iter().any(|o| o != c && Path::new(c).starts_with(o)) { continue }
+        // delu-pad: a crate that exists only in a patch (gpui_android) has no upstream directory.
+        if !p.cache.join(c).exists() { continue }
         copy_dir(&p.cache.join(c), &tree.join(c), &cfg.drop, true)?;
     }
     git(&tree, &["init", "--quiet"])?;
@@ -249,9 +258,10 @@ fn copy_dir(from: &Path, to: &Path, drop: &[String], crate_root: bool) -> Result
 fn write_crates(p: &Paths, cfg: &Config, out: &Path) -> Result<()> {
     let tree = p.scratch.join("tree");
     let ws: DocumentMut = fs::read_to_string(p.cache.join("Cargo.toml"))?.parse()?;
-    let vendored: BTreeMap<String, String> = cfg.crates.iter().map(|c| Ok((crate_name(&tree.join(c))?, c.clone()))).collect::<Result<_>>()?;
+    let vendored: BTreeMap<String, String> = cfg.crates.iter().filter(|c| tree.join(c).join("Cargo.toml").exists()).map(|c| Ok((crate_name(&tree.join(c))?, c.clone()))).collect::<Result<_>>()?;
     copy_dir(&tree.join("crates"), &out.join("crates"), &[], false)?;
     for c in &cfg.crates {
+        if !tree.join(c).join("Cargo.toml").exists() { continue }
         let orig = fs::read_to_string(tree.join(c).join("Cargo.toml"))?;
         let norm = normalize(&orig, &ws, c, &vendored, cfg).with_context(|| format!("normalizing {c}/Cargo.toml"))?;
         let dst = out.join(c);
@@ -319,6 +329,7 @@ fn save(p: &Paths, cfg: &Config, slug: &str, number: Option<String>, msg: Option
     copy_dir(&p.vendor.join("crates"), &tree.join("crates"), &[], false)?;
     for c in &cfg.crates {
         let d = tree.join(c);
+        if !d.join("Cargo.toml.orig").exists() { continue }
         fs::rename(d.join("Cargo.toml.orig"), d.join("Cargo.toml")).with_context(|| format!("{c}/Cargo.toml.orig missing"))?;
     }
     git(&tree, &["add", "-A"])?;
