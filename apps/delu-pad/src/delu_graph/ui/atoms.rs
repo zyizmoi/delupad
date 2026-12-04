@@ -8,6 +8,7 @@ use super::scene::{DrawEdge, EdgeStyle, Filter, Tile};
 use crate::delu_theme::{self as delu, Token};
 use crate::design::icon;
 use crate::theme;
+use crate::ui::TitleBarExt as _;
 
 pub(crate) fn c(t: Token) -> Hsla {
     delu::color(t)
@@ -74,6 +75,7 @@ fn btn_with(
 ) -> Stateful<Div> {
     div()
         .id(id)
+        .no_drag()
         .h(px(28.))
         .px(px(10.))
         .flex()
@@ -101,6 +103,7 @@ pub(crate) fn btn_primary(id: impl Into<ElementId>, label: &str) -> Stateful<Div
 pub(crate) fn icon_btn(id: impl Into<ElementId>, name: &'static str) -> Stateful<Div> {
     div()
         .id(id)
+        .no_drag()
         .size(px(28.))
         .flex()
         .items_center()

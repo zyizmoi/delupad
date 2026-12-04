@@ -277,9 +277,14 @@ pub trait TitleBarExt: InteractiveElement + Sized {
         if cfg!(target_os = "windows") {
             return self.occlude().window_control_area(WindowControlArea::Drag);
         }
-        self.on_mouse_down(MouseButton::Left, |ev, window, _| match ev.click_count {
-            1 => window.start_window_move(),
-            2 => window.titlebar_double_click(),
+        let this = if cfg!(target_os = "linux") {
+            self.window_control_area(WindowControlArea::Drag)
+        } else {
+            self
+        };
+        this.on_mouse_down(MouseButton::Left, |ev, window, _| match ev.click_count {
+            1 => title_bar_act(window, TitleBarAct::Move),
+            2 => title_bar_act(window, TitleBarAct::Zoom),
             _ => {}
         })
     }
@@ -294,6 +299,34 @@ pub trait TitleBarExt: InteractiveElement + Sized {
 }
 
 impl<E: InteractiveElement> TitleBarExt for E {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TitleBarAct {
+    Move,
+    Zoom,
+}
+
+// The web has no window to move.
+#[cfg(all(not(test), target_arch = "wasm32"))]
+fn title_bar_act(_: &mut Window, _: TitleBarAct) {}
+
+#[cfg(all(not(test), not(target_arch = "wasm32")))]
+fn title_bar_act(window: &mut Window, act: TitleBarAct) {
+    match act {
+        TitleBarAct::Move => window.start_window_move(),
+        TitleBarAct::Zoom => window.titlebar_double_click(),
+    }
+}
+
+// The test platform cannot move a window: tests read what the strip asked for instead.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TITLE_BAR_ACTS: std::cell::RefCell<Vec<TitleBarAct>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+#[cfg(test)]
+fn title_bar_act(_: &mut Window, act: TitleBarAct) {
+    TITLE_BAR_ACTS.with(|a| a.borrow_mut().push(act));
+}
 
 pub(crate) const WINDOW_CONTROLS_W: f32 = if cfg!(any(target_os = "windows", target_os = "linux")) {
     163.
