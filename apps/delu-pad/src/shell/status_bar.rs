@@ -1,6 +1,11 @@
 //! The status bar region.
 
-use gpui::{AnyElement, Context, IntoElement, Window};
+#[allow(
+    unused_imports,
+    reason = "the selector trait is used in test builds only"
+)]
+use gpui::InteractiveElement as _;
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 
 use crate::app::Workspace;
 use crate::delu_mobile::Layout;
@@ -17,5 +22,14 @@ pub(super) fn build(w: &mut Workspace, _: &mut Window, cx: &mut Context<Workspac
     } else {
         0.
     };
-    w.delu_status_bar(safe).into_any_element()
+    // fills its slot (see top_bar::build)
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .bg(crate::editor_theme::Theme::bg_body())
+        .debug_selector(|| "region-status-bar".into())
+        .child(w.delu_status_bar(safe))
+        .into_any_element()
 }
