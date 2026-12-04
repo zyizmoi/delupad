@@ -29,6 +29,7 @@ mod store;
 mod synthetic;
 mod tension;
 mod texts;
+mod tools;
 mod vectors;
 
 pub use areas::{Area, AreaConfig, Areas, detect_areas};
@@ -56,6 +57,11 @@ pub use model::{
 };
 pub use tension::add_tensions;
 pub use synthetic::{SyntheticVault, synthetic_key, synthetic_key_of, synthetic_note_id, synthetic_vault};
+pub use tools::{
+    CheckOutcome, DEFAULT_HOURLY_CAP, Denied, Dropped, MAX_CYPHER_ROWS, MAX_QUOTE_CHARS,
+    MAX_TOOL_CALLS_PER_CHECK, MockRelationChecker, RawRelation, RelationGate, ToolBox, ToolRequest,
+    ToolResponse, check_read_only, check_relation,
+};
 pub use texts::{NoteTexts, TextIndex};
 pub use similar::{
     Centring, EmbeddedBlock, EmbeddedNote, HubStats, PassagePair, Progress, RankMode, SimilarConfig,
