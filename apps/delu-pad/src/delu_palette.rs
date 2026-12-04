@@ -643,7 +643,9 @@ impl Workspace {
                     Act::Sidebar => window.dispatch_action(Box::new(crate::app::ToggleSidebar), cx),
                     Act::Settings => window.dispatch_action(Box::new(crate::app::OpenSettings), cx),
                     Act::Trash => self.show_view(crate::app::View::Trash, cx),
-                    Act::NewNote => window.dispatch_action(Box::new(crate::app::NewDoc), cx),
+                    // not a dispatched action: the editor of a hidden note took the focus back, and an action
+                    // dispatched from there reaches no handler on the Trash or a folder page
+                    Act::NewNote => self.new_doc(window, cx),
                     Act::Link => window.dispatch_action(Box::new(crate::editor::keymap::Link), cx),
                     Act::Graph => self.gx_open(crate::delu_graph::ui::Mode::Graph, cx),
                     Act::Tensions => self.gx_open(crate::delu_graph::ui::Mode::Tensions, cx),

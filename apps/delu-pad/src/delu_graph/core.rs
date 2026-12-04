@@ -127,6 +127,19 @@ pub(crate) const GROUP_ORDER: [EdgeType; 10] = [
     EdgeType::Tagged,
 ];
 
+/// The relations the Connections panel has a row for; the chip counts these and nothing else
+/// (a tag or a citation points at no note, and a proposal is listed under "Proposed").
+pub(crate) const LISTED: [EdgeType; 8] = [
+    EdgeType::Supports,
+    EdgeType::ExpandsOn,
+    EdgeType::PullsAgainst,
+    EdgeType::SameQuestion,
+    EdgeType::RelatesTo,
+    EdgeType::LinksTo,
+    EdgeType::Embeds,
+    EdgeType::SimilarTo,
+];
+
 /// The state of one library's graph.
 pub(crate) struct GraphCore {
     root: PathBuf,
@@ -526,7 +539,8 @@ impl GraphCore {
         self.engine.as_ref()?.data().note_id(&k).map(|_| k)
     }
 
-    /// Connections of a note, grouped by relation in display order.
+    /// Connections of a note, grouped by relation in display order: the ones the panel lists, which are
+    /// also the ones the top bar's chip counts (no tags or citations, no proposals).
     pub(crate) fn connections(&self, path: &str) -> Vec<(EdgeType, Vec<Hop>)> {
         let (Some(key), Some(engine)) = (self.key(path), self.engine()) else {
             return Vec::new();
@@ -536,8 +550,17 @@ impl GraphCore {
         let hops = engine.neighbours(&q).unwrap_or_default();
         GROUP_ORDER
             .iter()
+            .filter(|ty| LISTED.contains(ty))
             .filter_map(|ty| {
-                let group: Vec<Hop> = hops.iter().filter(|h| h.edge.ty == *ty).cloned().collect();
+                let group: Vec<Hop> = hops
+                    .iter()
+                    .filter(|h| {
+                        h.edge.ty == *ty
+                            && h.edge.status != delu_graph::Status::Proposed
+                            && h.other.note().is_some()
+                    })
+                    .cloned()
+                    .collect();
                 (!group.is_empty()).then_some((*ty, group))
             })
             .collect()
