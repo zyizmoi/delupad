@@ -133,7 +133,14 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 | Daily dollar cap | on by default | stated | BRIEF §5.2 |
 | Automatic runs | 12 per hour, 90 s apart | stated | BRIEF §5.2 |
 | Relation checks | 6 per hour, inside the shared daily cap | stated | BRIEF §10 |
-| Output cap per run | 800 to 1,000 tokens, thinking off | stated | `research-tokens-evals.md` A3.9. Max 3 annotations per run |
+| Output cap per run | 1,000 visible tokens plus an effort-dependent thinking allowance (none 0, low 1,024, high 6,144, xhigh 8,192) | stated | Owner, 4 Dec 2026. Replaces "800 to 1,000 tokens, thinking off" (`research-tokens-evals.md` A3.9). Max 3 annotations per run. Light tier (deepseek low): output median 271, p95 406 (measured 4 Dec 2026) |
+| Thinking effort | the lowest effort that passes the evals for each task; none for Decision; a tier change needs an eval run | stated | Owner, 4 Dec 2026 (`docs/plans/ai-quality-latency.md` 2.1) |
+| Truncated replies | at most 1 % of calls | measured | Owner, 4 Dec 2026. 0 of 55 for deepseek low and 0 of 55 for hy4 high at 6,144 headroom after the quality pass (5 of 90 at 4,096) |
+| Cost per automatic read, median and p95 | median at most $0.0006, p95 at most $0.0012 | measured | Owner, 4 Dec 2026. deepseek low $0.00028 / $0.00052 (before the prompt change; the new prefix is uncached in that run), hy4 high $0.00049 / $0.00105 |
+| Cost per Check me (one note, at most 8 paragraphs) | at most $0.005 | measured | Owner, 4 Dec 2026. $0.0033 to $0.0035 at xhigh (5,075 to 5,645 output tokens) |
+| Output tokens per Check me | at most 6,000 | measured | Owner, 4 Dec 2026. 5,075 to 5,645 at xhigh; the whole-note eval (`docs/plans/ai-quality-latency.md` 1.3) picks the effort |
+| Automatic cards: precision on the eval set | at least 85 % (a target) | measured | Owner, 4 Dec 2026. 82.6 % today (deepseek low, all 90, `docs/architecture/ai-tiers.md` section 7), 84.4 % dev, 78.6 % held_out: 2 to 6 points short |
+| Hard-negative false alarms | at most 20 % of hard-negative paragraphs | measured | Owner, 4 Dec 2026. 16.7 % today (22.2 % dev, 0 % held_out) |
 | Paragraphs per run | at most 8 | stated | `MAX_BLOCKS_PER_RUN` in `delu-ai` |
 | Context sent per run | 20k tokens default, 60k hard cap | stated | `research-tokens-evals.md`; Haiku 5.5 price jumps 5x above 100k prompt tokens |
 | Prompt cache hit rate in a sustained writing session | at least 80 % of prefix tokens read from cache | proposed | Hit rate = read / (read + write + uncached). `scripts/token-report.py` prints it and fails on a drop past the tolerance; the mock has no cache, so it is n/a until cassettes of a live run (or the app's per-run records) exist |
@@ -156,7 +163,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 - Do: key the cache session by a stable hash of vault and note, never by note text.
 - Do: gate before you call. Skip clean paragraphs, unchanged hashes and blocks under 25 words with local checks. Local embeddings, flat cosine and dedupe cost no tokens.
 - Do: send changed blocks, not the whole note, in the volatile tail. Cap the context. Fall back to an outline for long notes.
-- Do: turn thinking off by default. Cap `max_tokens`. Drop a run that stops at the cap instead of parsing broken JSON.
+- Do: use the lowest thinking effort that passes the evals for each task (none for Decision). Cap `max_tokens` at the visible budget plus the effort's allowance. Drop a run that stops at the cap instead of parsing broken JSON. A tier or effort change needs an eval run.
 - Do: show the user cost before any bulk action ("Show estimate" before checking the whole library).
 - Do: measure cost before and after any change to a prompt, a schema or a gate, with the evals.
 - Don't: send the same text twice in one request, or re-send unchanged paragraphs for review.
@@ -188,6 +195,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 | Graph links, embeds, tags for 5k notes | < 20 ms native, < 80 ms web | stated | same |
 | Fade-in of a margin note | 160 ms | stated | `DELU.md`, `marks::fade` |
 | Time from a typed key to the first AI reply | not on the typing path | stated | The reader runs behind a trigger and never blocks input |
+| Light read, call time | p95 at most 8 s | measured | Owner, 4 Dec 2026. deepseek low: median 4.4 s, p95 6.8 s (`docs/architecture/ai-tiers.md` section 7). The eval report flags a miss |
 
 **How to measure.**
 
