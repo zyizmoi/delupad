@@ -29,11 +29,11 @@ cargo("clippy", "--release", "--workspace", "--locked", "--all-targets", "--", "
 # The harness build (script driver compiled in) must stay clean too.
 cargo("clippy", "--release", "--workspace", "--locked", "--all-targets", "--features", "devtools", "--", "-D", "warnings")
 # The website's demo builds the app for wasm32 (web/README.md); clippy.toml's panicking std calls are
-# denied there in source. Unused-on-the-web code would warn, so no -D warnings.
+# denied there in source. Native-only code is cfg-gated, so the web build has no warnings either.
 try: targets = subprocess.run(["rustup", "target", "list", "--installed"], capture_output=True, text=True).stdout.split()
 except OSError: targets = []
 if "wasm32-unknown-unknown" in targets:
-    cargo("clippy", "--locked", "--target", "wasm32-unknown-unknown", "--bin", "quiet_md")
+    cargo("clippy", "--locked", "--target", "wasm32-unknown-unknown", "--bin", "quiet_md", "--", "-D", "warnings")
 else:
     print("Skipping the web (wasm32) check: rustup target add wasm32-unknown-unknown", file=sys.stderr)
 
