@@ -147,7 +147,7 @@ impl Layout {
     }
 }
 
-fn open_key(open: &std::collections::HashSet<String>) -> (usize, u64) {
+pub(crate) fn open_key(open: &std::collections::HashSet<String>) -> (usize, u64) {
     // Order-free: the sum of each id's hash.
     let mut sum = 0u64;
     for id in open {
