@@ -299,15 +299,15 @@ fn context_of(quote: &str) -> String {
             .trim_matches(|c: char| !c.is_alphanumeric() && c != '"')
             .to_owned();
     }
-    let from = hit.map_or(0, |i| i.saturating_sub(2));
-    let mut to = (hit.map_or(0, |i| i + 1) + 4).clamp(from + 5, words.len());
+    let from = hit.map_or(0, |i| i.saturating_sub(1));
+    let mut to = (hit.map_or(0, |i| i + 1) + 3).clamp(from + 3, words.len());
     if let Some(k) = words
-        .get(from + 3..to)
+        .get(from + 2..to)
         .and_then(|w| w.iter().position(|w| w.ends_with([',', ';', ':'])))
     {
-        to = from + 3 + k + 1;
+        to = from + 2 + k + 1;
     }
-    while to > from + 3
+    while to > from + 2
         && words.get(to - 1).is_some_and(|w| {
             OPEN.contains(
                 &w.trim_matches(|c: char| !c.is_alphanumeric())
@@ -375,8 +375,8 @@ fn personalise(hit: &Hit, quote: &str) -> (String, String) {
         .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
     let tie = match seed % 3 {
         0 => format!("See \u{201c}{ctx}\u{201d}."),
-        1 => format!("It turns on \u{201c}{ctx}\u{201d}."),
-        _ => format!("Look at \u{201c}{ctx}\u{201d}."),
+        1 => format!("Note \u{201c}{ctx}\u{201d}."),
+        _ => format!("Mark \u{201c}{ctx}\u{201d}."),
     };
     (hit.title.to_owned(), format!("{} {tie}", hit.body))
 }
@@ -540,7 +540,7 @@ fn readings(lower: &str, toks: &[String]) -> Vec<Hit> {
         out.push(fallacy(
             FallacyName::HastyGeneralisation,
             "Sweeping claim, few cases",
-            "A universal word covers every case, but the support seems to come from a few. One counterexample would break it.",
+            "A universal word covers every case, but the support seems to come from a few.",
             "What is the strongest case that does not fit?",
         ));
     }
@@ -603,7 +603,7 @@ fn readings(lower: &str, toks: &[String]) -> Vec<Hit> {
             Kind::Assumption,
             Severity::Minor,
             "Assumes no exceptions",
-            "This holds only if there are no exceptions across the whole group.",
+            "This holds only if there are no exceptions.",
             "Where might it fail?",
         ));
     }
