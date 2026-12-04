@@ -176,7 +176,9 @@ impl RenderOnce for Popover {
                 .on_key_down(move |ev, window, cx| menu_key(ev, &rows, &handle, sub, &close, &k, window, cx)),
             _ => d,
         };
-        MenuScope { id: self.id, child: d.into_any_element(), rows }
+        // it drops 4 px into place as it fades in, once per opening (design/motion.md, "Slash menu and menus")
+        let arriving = super::motion::arrive(format!("{:?}-arrive", self.id), d).from(0., -super::motion::SHIFT_S).over(if sub { super::motion::MICRO } else { super::motion::SHORT });
+        MenuScope { id: self.id, child: arriving.into_any_element(), rows }
     }
 }
 
