@@ -293,7 +293,7 @@ pub fn pack_areas(pos: &mut [Point], area_of: &[Option<u32>]) -> u32 {
         .flatten()
         .max()
         .map_or(0, |m| *m as usize + 1);
-    if k < 2 || k > 4096 {
+    if !(2..=4096).contains(&k) {
         return 0;
     }
     let mut c = vec![[0.0_f32; 2]; k];
