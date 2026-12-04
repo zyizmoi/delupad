@@ -218,6 +218,8 @@ pub(crate) struct GraphUi {
     pub(crate) dirty: bool,
     /// The user panned or zoomed: a new layout no longer refits the view.
     pub(crate) touched: Rc<Cell<bool>>,
+    /// The camera of the last drawn frame, relative to its layout (see `Cells::shown`).
+    pub(crate) shown: Rc<Cell<Option<[f32; 3]>>>,
     /// A note was picked on the canvas: a phone shows its sheet only then.
     pub(crate) picked: bool,
     /// The phone's filter sheet is open (design/ideas/phone-graph-filters.png).
@@ -269,6 +271,7 @@ impl Default for GraphUi {
             fit_next: false,
             dirty: false,
             touched: Rc::default(),
+            shown: Rc::default(),
             picked: false,
             filters: false,
             page: page::PageViews::default(),
@@ -317,6 +320,7 @@ impl Workspace {
         }
         self.gx.cam.set(None);
         self.gx.touched.set(false);
+        self.gx.shown.set(None);
         self.gx.restored = None;
         self.gx.picked = false;
         self.gx.fit_next = false;

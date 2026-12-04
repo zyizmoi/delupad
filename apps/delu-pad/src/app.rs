@@ -627,6 +627,8 @@ pub struct Workspace {
     reminders_wake: Option<Task<()>>,
     /// The window width before that widening, until the window takes the new size.
     widen_from: Option<f32>,
+    /// The layout last frame: a drawer or the phone's note sheet does not survive a change of it.
+    pub(crate) layout_seen: crate::delu_mobile::Layout,
     /// The keyboard's height last frame (iOS): when it grows, the caret is scrolled back into view.
     keyboard_inset: f32,
     /// Narrowing the window hid the sidebar (not the user): widening it until
@@ -783,6 +785,8 @@ pub struct Workspace {
     pub(crate) graph_sub: Option<gpui::Subscription>,
     pub(crate) gx: crate::delu_graph::ui::GraphUi,
     pub(crate) shell: crate::delu_shell::Shell,
+    /// The sidebar's flattened lists (`sidebar_model.rs`).
+    pub(crate) sidebar_model: crate::sidebar_model::SidebarModel,
     /// Voice capture (src/voice/): nothing is held at rest.
     pub(crate) voice: crate::voice::Voice,
     /// Phone and tablet touch layer (src/delu_mobile/).
@@ -1260,6 +1264,7 @@ impl Workspace {
             reminders_from: crate::time::now_ms() as i64,
             reminders_wake: None,
             widen_from: None,
+            layout_seen: crate::delu_mobile::Layout::Wide,
             keyboard_inset: 0.,
             sidebar_auto_hidden: false,
             for_files: false,
@@ -1351,6 +1356,7 @@ impl Workspace {
             gx: Default::default(),
             graph_sub: None,
             shell: Default::default(),
+            sidebar_model: Default::default(),
             voice: Default::default(),
             mobile: Default::default(),
             sync: Default::default(),
@@ -1654,6 +1660,12 @@ impl Workspace {
         if self.focus_mode.on() {
             self.leave_focus(window, cx);
             self.set_sidebar(true, cx);
+            return;
+        }
+        // a tablet has the library as a drawer (no sidebar beside the page): the key opens it
+        if self.layout_seen == crate::delu_mobile::Layout::Medium && self.view != View::Settings {
+            self.mobile.drawer = !self.mobile.drawer;
+            cx.notify();
             return;
         }
         let open = !self.sidebar_open;
@@ -2756,9 +2768,18 @@ impl Workspace {
         let delay = SAVE_DELAY.min(left);
         // Keep the list title live while typing; the body/snippet updates on save.
         if let (Some(id), Some(ed)) = (&self.current, &self.editor) {
-            let title = ed.read(cx).core.doc.title.text.clone();
-            if let Some(e) = self.entries.edit().iter_mut().find(|e| &e.id == id) {
-                e.title = title;
+            // Only a changed title touches the entries: `edit()` bumps their generation, which drops every
+            // cache keyed on it (the status bar's word count of the whole body, the sidebar's rows).
+            let title = &ed.read(cx).core.doc.title.text;
+            if self
+                .entries
+                .iter()
+                .any(|e| &e.id == id && e.title != *title)
+            {
+                let title = title.clone();
+                if let Some(e) = self.entries.edit().iter_mut().find(|e| &e.id == id) {
+                    e.title = title;
+                }
             }
         }
         self.save_task = Some(cx.spawn_in(window, async move |this, cx| {
@@ -3697,6 +3718,15 @@ impl Workspace {
         crate::devtools::frame_begin();
         // delu_mobile: size class, input mode, safe areas and keyboard height for this frame
         let layout = crate::delu_mobile::sync(window, cx).layout;
+        if self.layout_seen != layout {
+            let phone = layout == crate::delu_mobile::Layout::Compact
+                || self.layout_seen == crate::delu_mobile::Layout::Compact;
+            self.layout_seen = layout;
+            self.mobile.drawer = false;
+            if phone && self.reader.selected.is_some() {
+                self.reader_select(None, window, cx);
+            }
+        }
         let compact = layout == crate::delu_mobile::Layout::Compact;
         // layers on a phone-sized page get a browser entry; Android's back stays the app's
         #[cfg(target_family = "wasm")]
@@ -3938,7 +3968,7 @@ impl Workspace {
         // the cached regions are made before the elements that borrow `self` for the bars' fades
         let mut top_cached = (self.view == View::Doc && !self.focus_mode.on() && !compact)
             .then(|| self.cached_top_bar(layout, cx));
-        let mut status_cached = (self.view == View::Doc && !compact)
+        let mut status_cached = (self.view == View::Doc && !compact && !self.focus_mode.on())
             .then(|| self.cached_status_bar(if touch { mobile_env.safe.bottom } else { 0. }, cx));
         let main = match self.view {
             View::Doc => div()
@@ -4315,6 +4345,22 @@ impl Workspace {
                 cx.notify();
             }))
             .on_key_down(cx.listener(|w, ev: &KeyDownEvent, window, cx| {
+                // Esc shuts the tablet's drawer and the phone's note sheet, the top layers there
+                if ev.keystroke.key == "escape" {
+                    if w.mobile.drawer {
+                        w.mobile.drawer = false;
+                        cx.notify();
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if w.reader.selected.is_some()
+                        && w.layout_seen == crate::delu_mobile::Layout::Compact
+                    {
+                        w.reader_select(None, window, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
                 // The theme dropdown: ↑ ↓ preview, ↩ applies, Esc closes it (not 设置).
                 if (w.theme_menu.is_some() && w.theme_menu_key(&ev.keystroke.key, cx))
                     || (w.pref_menu.is_some() && w.pref_menu_key(&ev.keystroke.key, cx))

@@ -454,7 +454,17 @@ The old binary printed no bench line: it never got past opening the library in 2
 
 The typing click (`click 700 248`) lands in a paragraph: the screenshot `typed` shows the caret in the first chapter's paragraph and the typed `x` run inside it.
 
-**Typing regression, not caused by the window change.** The `step` time of `type x` is 261 ms P50 in release (284 ms in dev) and `key backspace` 130 ms, against 0.03 and 0.02 ms in the table above (3 Nov). Each keystroke does work proportional to the whole note before the frame is drawn. Running with the app as a regular (not accessory) app gave the same step time, so it is not the probe window. It needs its own investigation (the step is the key event handling: suspect something per edit on the whole document, such as a save, word count or index update).
+**Typing regression, not caused by the window change.** The `step` time of `type x` is 261 ms P50 in release (284 ms in dev) and `key backspace` 130 ms, against 0.03 and 0.02 ms in the table above (3 Nov). Each keystroke does work proportional to the whole note before the frame is drawn. Running with the app as a regular (not accessory) app gave the same step time, so it is not the probe window. 
+
+**Cause and fix (4 Dec 2026, Time Profiler on a release `--features devtools` build, headless, `xctrace record --attach` to the harness's pid).** Of about 28,800 main-thread samples, 43 % were under `Workspace::reader_changed` (writing the whole note out as Markdown for the reader's mirror, `Bridge::sync_note`: re-parse, `BlockTracker::sync` matching every block, the vault write) and the autosave's `write_file` took another 300 ms each time. `reader_changed` ran on every edit. Now it only refreshes the remembered text of the caret's block and (re)arms a 350 ms timer; the mirror syncs once typing pauses, or at once when the reader needs it (`reader_sync_due`: a paragraph left, focus change, `reader_evaluate`, Check me). A second cost: `schedule_save` called `entries.edit()` on every key to keep the list title live, which bumps the entries' generation and so recounted the whole body's words for the status bar every frame; it now touches the entries only when the title changed.
+
+| Release, 1,000,000-character note, one run each (machine busy with other builds) | Before | After |
+|---|---:|---:|
+| type x: step P50 / P95 | 181.7 / 390.6 ms | 0.27 / 0.34 ms |
+| type x: frame P50 / P95 | 29.2 / 49.2 ms | 6.1 / 8.4 ms |
+| key backspace: step P50 | 216.9 ms | 6.6 ms (a frame is drawn inside the step on the off-screen bench window) |
+
+Still O(blocks) per frame and not touched here: the editor's render walks the block tree (`for_each_block`, `sync_items`, `visible_with_gaps`, `catalogue::entries`) and the autosave serialises the whole note on the main thread (about 300 ms on this note, every 2 s of continuous typing at most). Both are worth their own fix.
 
 ### Release note scrolling profile (Instruments Time Profiler, `xctrace`, headless, release build)
 
@@ -504,6 +514,38 @@ Typing re-renders TopBar and StatusBar once per key because `schedule_save` noti
 - Unit test `app::render_tests::region_counts` (needs `--features devtools`): a blink renders the Editor and none of Sidebar, TopBar, StatusBar; a Workspace notify renders each of those once and the Editor 0 times.
 
 Other changes: status bar word count memoised by (note, entries generation); the 15 s reminders loop is one timer at the next due time (re-planned on an entries change and on window activation, because a timer does not count sleep); the editor's 30 s reminder tick redraws only with its panel open; `shell/modal_layer.rs` (Zed's ModalLayer) exists for batch 5.
+
+
+## Sidebar (batch 3, 4 Dec 2026)
+
+Machine: the owner's, in use by other agents (frame times move by 2 ms between identical runs; P50 and the render counts are the figures to trust). Release `--features devtools`, the 5,000-note bench vault (`gen_library.py --vault 5000`), `perf-shell.txt`.
+
+**What the old scene measured.** At 1280 pt the window is the Expanded layout (the Wide layout starts at 1324 pt, `delu_mobile/size_class.rs`), whose sidebar is the touch sidebar (`render_touch_sidebar`), not the desktop one: the batch 1 and 2 hover numbers were that sidebar, uncached, and the Delu desktop sidebar was never on screen. The scene now opens at 1440 pt and starts with `hoverrow Pinned`, which stops the run (exit 3) when the desktop sidebar's rows are not drawn.
+
+What changed ([sidebar_model.rs](../../apps/delu-pad/src/sidebar_model.rs), [delu_shell.rs](../../apps/delu-pad/src/delu_shell.rs)):
+
+- `SidebarModel` keeps the counts, the Today, Inbox and Pinned lists and the Notes tree's flattened rows. Counts and lists are rebuilt when `entries.generation()` or the day moves, the rows when that, the unfolded set, the folder order or the single-library flag moves. A hover, a scroll or a repaint builds none of it (before: two `HashMap`s, four filters over all entries, a `Tree`, a `reorder` and a `String` per row, every frame).
+- Notes and "Linked here" are one `uniform_list` (`dl-tree`, rows 29 px: 28 plus the gap); a frame builds the rows in view (test: 461 rows, 31 built in a 900 pt window, whatever the count). The "Linked here" label is a list item of one row's height (11 px less air above it than the mockup's 18). Today, Inbox and Pinned build at most 40 rows each (the block does not scroll, so more could never be seen).
+- `more_bounds` is no longer cleared per sidebar render (a cached region does not paint again, so it would lose the anchors of its neighbours).
+- Every row of the desktop and the touch sidebar carries `devtools::row_probe`, so `row`, `hoverrow` and `clickrow` find them. The touch sidebar's counts, footer count and quick lists come from the same model.
+- Hover is GPUI's own style on the row: it notifies the `Sidebar` region view, not the Workspace's other regions.
+
+Before and after, same machine, back to back (hover: 20 steps, frame ms):
+
+| | touch sidebar at 1280 pt (the old scene; code unchanged but for the shared lists) | desktop sidebar at 1440 pt (new scene) |
+|---|---:|---:|
+| hover P50 / P95, run 1 | 9.30 / 11.27 | 7.64 / 9.17 |
+| hover P50 / P95, run 2 | 8.29 / 9.87 | 8.30 / 9.69 |
+| hover P50 / P95, calm moment (earlier run) | 8.9 / 11.3 | 6.5 / 7.6 |
+| renders per hover step | Workspace 1 | Workspace 1, Sidebar 1 (Editor, TopBar, StatusBar 0) |
+| root render | 1.9 to 2.9 ms | 0.12 to 0.29 ms |
+| sidebar wheel, P50 | 8.5 | 5.8 to 8.3 |
+| folder toggle (6), P50 / P95 | 11.6 / 16.8 | 8.6 to 10.3 / 13.2 to 14.0 |
+| idle 5000 and idle 6000 after typing | 0 draws | 0 draws |
+
+The unmodified code's figures in the table above (17.79 ms P95 on 4 Dec) were taken on a loaded machine. The target of 8.3 ms P95 is met in the calm run and missed (9.2 to 10.3) when the machine is busy: what is left is the frame's floor, not the sidebar. The whole window is repainted on every hover frame, and behind the sidebar in this scene is the folder page's grid of cards (the page paint is the 5 ms of a `type x` frame, which renders nothing but is repainted). With the sidebar's own work gone, the remaining lever is a page that replays its paint (batch 4/5) or a cheaper page. Not done here: building the model on a background thread for libraries over 5,000 notes (the 5,000-note rebuild after a folder toggle is within the frame), and a cached/virtualised touch sidebar for the Expanded layout (it still builds every row of the tree).
+
+Findings: the three harness scripts now find their sidebar rows (`row Project` resolves at once), but still stop on controls that no longer exist in the Delu UI: `anchor page-view` (sort_stable, manual_order), the "Pin" context-menu item (pins_order), and a row for the library's own name when one library is open (manual_order). They are out of this batch's files.
 
 ## Graph page (batch 4 of perf-shell-plan.md, 4 Dec 2026)
 

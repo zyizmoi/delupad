@@ -25,6 +25,11 @@ const MIRROR_BYTES: u64 = 200_000;
 /// Slow re-check while a power or spending gate holds automatic runs back (no event says the
 /// battery was plugged in on every platform).
 const HELD_RECHECK: Duration = Duration::from_secs(60);
+
+/// How long typing must pause before the mirror takes the edit. Mirroring writes the whole note out
+/// as Markdown and matches every block again, which on a long note costs far more than a frame; the
+/// reader itself only acts after a pause (its idle timers), so nothing waits on this.
+const SYNC_PAUSE: Duration = Duration::from_millis(350);
 /// A pretend model latency, so "reading\u{2026}" is visible with the mock.
 const MOCK_LATENCY: Duration = Duration::from_millis(900);
 /// A pretend pace between the mock's streamed pieces.
@@ -560,6 +565,7 @@ impl Workspace {
     /// A document was opened: make sure the bridge covers its library folder, mirror the note,
     /// and start the margin and the timer.
     pub(crate) fn reader_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reader.sync_due = None;
         let Some((path, md)) = self.reader_note(cx) else {
             self.reader.path = None;
             self.reader.doc = None;
@@ -590,7 +596,7 @@ impl Workspace {
                 Err(e) => {
                     self.reader.bridge = None;
                     self.reader.read_only = false;
-                    self.reader.error = Some(e.friendly());
+                    self.reader_trouble(e.friendly(), cx);
                 }
             }
             self.reader.top = top;
@@ -599,7 +605,7 @@ impl Workspace {
         if let Some(b) = &mut self.reader.bridge
             && let Err(e) = b.sync_note(&path, &md)
         {
-            self.reader.error = Some(e.friendly());
+            self.reader_trouble(e.friendly(), cx);
         }
         self.reader.path = Some(path);
         self.reader.doc = self.current.clone();
@@ -694,6 +700,7 @@ impl Workspace {
     /// caret leaving a paragraph, on window focus and blur, power changes, settings changes, a
     /// finished run and the wake-up itself; there is no polling timer.
     pub(crate) fn reader_evaluate(&mut self, cx: &mut Context<Self>) {
+        self.reader_sync_due(cx);
         self.reader.wake = None;
         if self.view != crate::app::View::Doc
             || self.reader.path.is_none()
@@ -770,6 +777,8 @@ impl Workspace {
         if self.reader.caret_block == Some(id) {
             return;
         }
+        // The mirror takes the edit that moved the caret (Enter) before the old paragraph is read as left.
+        self.reader_sync_due(cx);
         let had = self.reader.caret_block.replace(id);
         let now_text = self.reader_caret_text(cx);
         let old = std::mem::replace(&mut self.reader.caret_text, now_text);
@@ -791,6 +800,7 @@ impl Workspace {
     /// Focus, blur, visibility or charging changed (web DOM events, window activation): a blur
     /// finishes the paragraph, then the gates are looked at again.
     pub(crate) fn reader_env_changed(&mut self, cx: &mut Context<Self>) {
+        self.reader_sync_due(cx);
         if !self.reader_sense().focused {
             self.reader_leave_paragraph(self.reader.caret_text.clone());
         }
@@ -858,8 +868,39 @@ impl Workspace {
         }
     }
 
-    /// The editor changed: mirror the text and tell the reader. Never starts a run itself.
+    /// The editor changed. O(the edit): the remembered text of the caret's block is refreshed now and the
+    /// mirror (which writes the whole note out and matches its blocks) follows after a pause in typing, or
+    /// at once when something needs it (`reader_sync_due`). Never starts a run itself.
     pub(crate) fn reader_changed(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.reader.path.is_none() || self.reader.bridge.is_none() {
+            return;
+        }
+        // Enter splits the paragraph and the caret lands in the new block before the caret observer
+        // runs: keep the text of the block the caret just left, or the paragraph just finished is
+        // never reported as left and never read.
+        let in_block = self
+            .editor
+            .as_ref()
+            .map(|e| e.read(cx).core.sel.head.block.0);
+        if keeps_caret_text(self.reader.caret_block, in_block) {
+            self.reader.caret_text = self.reader_caret_text(cx);
+        }
+        self.reader.sync_due = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SYNC_PAUSE).await;
+            let _ = this.update(cx, |w, cx| w.reader_sync_due(cx));
+        }));
+    }
+
+    /// Brings the mirror up to date if an edit is waiting for it: the margin, the engine and the
+    /// anchors then see the text on screen. Does nothing when none is.
+    pub(crate) fn reader_sync_due(&mut self, cx: &mut Context<Self>) {
+        if self.reader.sync_due.take().is_some() {
+            self.reader_sync_edit(cx);
+        }
+    }
+
+    /// Mirrors the text and tells the reader (the work of one edit, once typing paused).
+    fn reader_sync_edit(&mut self, cx: &mut Context<Self>) {
         let Some((path, md)) = self.reader_note(cx) else {
             return;
         };
@@ -869,20 +910,10 @@ impl Workspace {
         let changed = self.reader.bridge.as_mut().map(|b| b.sync_note(&path, &md));
         match changed {
             Some(Ok(true)) => {
-                // Enter splits the paragraph and the caret lands in the new block before the
-                // caret observer runs: keep the text of the block the caret just left, or
-                // the paragraph just finished is never reported as left and never read.
-                let in_block = self
-                    .editor
-                    .as_ref()
-                    .map(|e| e.read(cx).core.sel.head.block.0);
-                if keeps_caret_text(self.reader.caret_block, in_block) {
-                    self.reader.caret_text = self.reader_caret_text(cx);
-                }
                 self.reader_refresh(cx);
                 self.reader_evaluate(cx);
             }
-            Some(Err(e)) => self.reader.error = Some(e.friendly()),
+            Some(Err(e)) => self.reader_trouble(e.friendly(), cx),
             _ => {}
         }
     }
@@ -957,7 +988,8 @@ impl Workspace {
         };
         self.reader_sync_client(cx);
         if let Some(why) = self.reader.refusal.clone() {
-            self.reader.error = Some(why);
+            // the chosen model cannot run (no key, not signed in): Delu was asked and could not
+            self.reader_trouble(why, cx);
             cx.notify();
             return;
         }
@@ -967,8 +999,13 @@ impl Workspace {
                 self.reader.error = None;
                 self.reader_start(run, cx)
             }
-            Some(Err(e)) => {
+            // "not now" is said plainly; anything else is a failure, and Delu looks worried
+            Some(Err(e)) if e.is_not_now() => {
                 self.reader.error = Some(e.friendly());
+                cx.notify();
+            }
+            Some(Err(e)) => {
+                self.reader_trouble(e.friendly(), cx);
                 cx.notify();
             }
             None => {}
@@ -1127,6 +1164,14 @@ impl Workspace {
         true
     }
 
+    /// Something Delu tried went wrong: the status line says why with the worried mark beside it
+    /// (`State::troubled`), and the sidebar's Delu worries once (design/motion.md section 5).
+    fn reader_trouble(&mut self, why: String, cx: &mut Context<Self>) {
+        self.reader.failure = Some(why.clone());
+        self.reader.error = Some(why);
+        crate::delu_face::play(crate::delu_face::Moment::Worry, cx);
+    }
+
     /// The reply moved to a new phase (Delu's face follows: it thinks while the model does).
     fn reader_phase(&mut self, thinking: bool, writing: bool, cx: &mut Context<Self>) {
         if let Some(p) = &mut self.reader.progress {
@@ -1189,9 +1234,6 @@ impl Workspace {
         // A streamed run showed its notes (and Delu peeked) as they came.
         let streamed = self.reader.progress.take().is_some();
         self.reader.cancel = None;
-        if streamed {
-            crate::delu_face::play(crate::delu_face::Moment::Settle, cx);
-        }
         let notes_before = self.reader.cards.len();
         self.reader_log_call(task, model, ms, &result);
         // Whatever the run cost counts toward today's cap, even when its notes are discarded.
@@ -1203,11 +1245,19 @@ impl Workspace {
             }
             _ => None,
         };
+        let mut trouble = None;
         if let Some(b) = &mut self.reader.bridge {
             match b.finish(run, result) {
                 Ok(_) => self.reader.error = None,
-                Err(e) => self.reader.error = Some(e.friendly()),
+                Err(e) => trouble = Some(e.friendly()),
             }
+        }
+        // Delu's face: a run that failed ends in the worried look (which closes the thinking eyes
+        // too); one that came through, and had Delu thinking, just closes them.
+        match trouble {
+            Some(why) => self.reader_trouble(why, cx),
+            None if streamed => crate::delu_face::play(crate::delu_face::Moment::Settle, cx),
+            None => {}
         }
         self.graph_push_annotations(cx);
         if let Some((day, micro)) = spent {
@@ -1240,7 +1290,7 @@ impl Workspace {
             .find(|c| c.id == id)
             .map(|c| c.kind);
         if let Err(e) = b.act(&path, &ann, action) {
-            self.reader.error = Some(e.friendly());
+            self.reader_trouble(e.friendly(), cx);
             return;
         }
         crate::delu_face::play(
@@ -1345,7 +1395,7 @@ impl Workspace {
         let pending = match b.start_reply(&path, &AnnotationId::new(id), body) {
             Ok(p) => p,
             Err(e) => {
-                self.reader.error = Some(e.friendly());
+                self.reader_trouble(e.friendly(), cx);
                 self.reader_refresh(cx);
                 return;
             }
@@ -1387,11 +1437,18 @@ impl Workspace {
         if let (Ok(r), false) = (&result, self.reader.mock) {
             self.reader_spend(&model, &r.usage, cx);
         }
-        if let Some(b) = self.reader.bridge.as_ref() {
-            match b.finish_reply(pending, result) {
-                Ok(o) => self.reader.error = o.ai_error.map(|e| delu_reader::friendly_llm(&e)),
-                Err(e) => self.reader.error = Some(e.friendly()),
-            }
+        let reply = self
+            .reader
+            .bridge
+            .as_ref()
+            .map(|b| b.finish_reply(pending, result));
+        match reply {
+            Some(Ok(o)) => match o.ai_error {
+                Some(e) => self.reader_trouble(delu_reader::friendly_llm(&e), cx),
+                None => self.reader.error = None,
+            },
+            Some(Err(e)) => self.reader_trouble(e.friendly(), cx),
+            None => {}
         }
         self.reader_refresh(cx);
         self.reader_evaluate(cx);
@@ -1814,6 +1871,7 @@ impl Workspace {
 
     /// Makes the mirror hold what is on screen now.
     fn reader_sync_now(&mut self, cx: &gpui::App) {
+        self.reader.sync_due = None;
         if let Some((path, md)) = self.reader_note(cx)
             && self.reader_follow_rename(&path)
             && let Some(b) = &mut self.reader.bridge
@@ -1996,7 +2054,7 @@ impl Workspace {
                 self.reader_begin_edit(id.as_str(), "", window, cx);
             }
             Err(e) => {
-                self.reader.error = Some(e.friendly());
+                self.reader_trouble(e.friendly(), cx);
                 cx.notify();
             }
         }
@@ -2055,7 +2113,7 @@ impl Workspace {
                 b.edit(&path, &ann, &body)
             };
             if let Err(e) = r {
-                self.reader.error = Some(e.friendly());
+                self.reader_trouble(e.friendly(), cx);
             }
         }
         self.reader_refresh(cx);
@@ -2080,7 +2138,7 @@ impl Workspace {
             return;
         };
         if let Err(e) = b.remove(&path, &AnnotationId::new(id)) {
-            self.reader.error = Some(e.friendly());
+            self.reader_trouble(e.friendly(), cx);
         }
         if self.reader.editing.as_deref() == Some(id) {
             self.reader.editing = None;
@@ -2116,7 +2174,7 @@ impl Workspace {
             &text[..r.start],
             &text[r.end..],
         ) {
-            self.reader.error = Some(e.friendly());
+            self.reader_trouble(e.friendly(), cx);
         }
         self.reader_refresh(cx);
     }

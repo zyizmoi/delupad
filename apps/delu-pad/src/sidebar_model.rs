@@ -1,0 +1,277 @@
+//! The sidebar's flattened model: what its rows show, rebuilt when its inputs change.
+//!
+//! Zed's project panel flattens its tree when the worktree changes and draws only the rows in view
+//! from a `uniform_list` (`zed:crates/project_panel/src/project_panel.rs:7784`, `:4628`). The
+//! sidebar does the same: [`SidebarModel`] holds the counts, the Today / Inbox / Pinned lists and
+//! the Notes tree's rows (depth, folded or not, count), each under its own key, so a hover, a scroll
+//! or a frame at rest builds no list over the library. See docs/architecture/perf-shell-plan.md.
+
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::rc::Rc;
+
+use gpui::{SharedString, UniformListScrollHandle};
+
+use crate::app::Workspace;
+
+/// A list row's height: the row's 28 px and the 1 px gap under it.
+pub(crate) const ROW_H: f32 = 29.;
+
+/// One row of the Notes tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TreeRow {
+    pub id: String,
+    pub title: SharedString,
+    pub depth: usize,
+    pub folder: bool,
+    pub open: bool,
+    /// Documents under a folder.
+    pub count: Option<usize>,
+}
+
+/// What a library edit or the calendar changes: the counts and the three quick lists.
+#[derive(PartialEq, Eq, Clone, Copy)]
+struct StatsKey {
+    generation: u64,
+    day: (i64, u32, u32),
+}
+
+/// What reshapes the tree: the library, the unfolded folders, the folder order and whether one
+/// top-level folder stands for the library.
+#[derive(PartialEq, Eq, Clone, Copy)]
+struct RowsKey {
+    generation: u64,
+    open: (usize, u64),
+    order: Option<usize>,
+    single: bool,
+}
+
+/// The sidebar's lists, built from the Workspace's entries when their key moves.
+pub(crate) struct SidebarModel {
+    stats: Option<StatsKey>,
+    rows_key: Option<RowsKey>,
+    /// Notes in the library (the footer's count).
+    pub files: usize,
+    /// Documents under each folder, by folder id.
+    pub counts: Rc<HashMap<String, usize>>,
+    /// Today, Inbox and Pinned: id and title.
+    pub quick: [Vec<(String, String)>; 3],
+    pub rows: Rc<Vec<TreeRow>>,
+    /// The list's scroll position, kept across rebuilds.
+    pub scroll: UniformListScrollHandle,
+    /// Times the tree's rows were built (tests, devtools).
+    pub rebuilds: u32,
+    /// Rows the list built in its last frame (tests, devtools).
+    pub built: std::cell::Cell<usize>,
+}
+
+impl Default for SidebarModel {
+    fn default() -> Self {
+        Self {
+            stats: None,
+            rows_key: None,
+            files: 0,
+            counts: Rc::default(),
+            quick: Default::default(),
+            rows: Rc::new(vec![]),
+            scroll: UniformListScrollHandle::new(),
+            rebuilds: 0,
+            built: Default::default(),
+        }
+    }
+}
+
+/// The list's items: the tree's rows, then "Linked here" with its label (when there are links)
+/// and the "Show all connections" row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Layout {
+    tree: usize,
+    linked: usize,
+    show_all: bool,
+}
+
+/// What item `i` of a [`Layout`] shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Item {
+    Tree(usize),
+    Label,
+    Linked(usize),
+    ShowAll,
+}
+
+impl Layout {
+    pub(crate) fn new(tree: usize, linked: usize, show_all: bool) -> Self {
+        Layout {
+            tree,
+            linked,
+            show_all,
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.tree + self.label() + self.linked + usize::from(self.show_all)
+    }
+
+    fn label(&self) -> usize {
+        usize::from(self.linked > 0)
+    }
+
+    pub(crate) fn at(&self, i: usize) -> Item {
+        if i < self.tree {
+            return Item::Tree(i);
+        }
+        let j = i - self.tree;
+        if self.label() == 1 && j == 0 {
+            return Item::Label;
+        }
+        let j = j - self.label();
+        if j < self.linked {
+            Item::Linked(j)
+        } else {
+            Item::ShowAll
+        }
+    }
+}
+
+fn open_key(open: &std::collections::HashSet<String>) -> (usize, u64) {
+    // Order-free: the sum of each id's hash.
+    let mut sum = 0u64;
+    for id in open {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        id.hash(&mut h);
+        sum = sum.wrapping_add(h.finish());
+    }
+    (open.len(), sum)
+}
+
+impl Workspace {
+    /// Brings the counts and the quick lists up to date (what the touch sidebar shows as well):
+    /// rebuilt when the library changes or the day turns. True when they were rebuilt.
+    pub(crate) fn sync_sidebar_stats(&mut self) -> bool {
+        let (y, m, d, ..) = delu_doc::time::civil(delu_doc::time::now());
+        let stats = StatsKey {
+            generation: self.entries.generation(),
+            day: (y, m, d),
+        };
+        if self.sidebar_model.stats == Some(stats) {
+            return false;
+        }
+        self.sidebar_model.files = self
+            .entries
+            .iter()
+            .filter(|e| self.shell_is_note(e))
+            .count();
+        let title =
+            |e: &&crate::store::Entry| (e.id.clone(), crate::settings::display_title(&e.title));
+        let quick = [
+            self.shell_today().iter().map(title).collect(),
+            self.shell_inbox().iter().map(title).collect(),
+            self.shell_pinned().iter().map(title).collect(),
+        ];
+        self.sidebar_model.quick = quick;
+        self.sidebar_model.counts = Rc::new(self.shell_counts());
+        self.sidebar_model.stats = Some(stats);
+        true
+    }
+
+    /// Brings the sidebar's lists up to date: each part is rebuilt only when its key moved.
+    pub(crate) fn sync_sidebar_model(&mut self, single: bool) {
+        let rebuilt = self.sync_sidebar_stats();
+        let key = RowsKey {
+            generation: self.entries.generation(),
+            open: open_key(&self.expanded),
+            order: self
+                .shell
+                .order()
+                .map(|o| o.len() + self.shell.listed().len()),
+            single,
+        };
+        if self.sidebar_model.rows_key == Some(key) && !rebuilt {
+            return;
+        }
+        let counts = self.sidebar_model.counts.clone();
+        let rows = self.build_tree_rows(single, &counts);
+        self.sidebar_model.rows = Rc::new(rows);
+        self.sidebar_model.rows_key = Some(key);
+        self.sidebar_model.rebuilds += 1;
+    }
+
+    fn build_tree_rows(&self, single: bool, counts: &HashMap<String, usize>) -> Vec<TreeRow> {
+        let is_open =
+            |id: &str| self.expanded.contains(id) || crate::shared_store::top_of_row(id).is_some();
+        let rows: Vec<(&crate::store::Entry, usize)> = crate::tree::Tree::new(&self.entries)
+            .rows(is_open)
+            .into_iter()
+            .filter(|(e, d)| {
+                !(single
+                    && (crate::shared_store::top_of_row(&e.id).is_some()
+                        || (*d == 1 && self.shell_is_note(e))))
+            })
+            .map(|(e, d)| (e, if single { d.saturating_sub(1) } else { d }))
+            .collect();
+        let rows = match self.shell.order() {
+            Some(order) if !order.is_empty() => {
+                crate::delu_shell::reorder(rows, order, self.shell.listed())
+            }
+            _ => rows,
+        };
+        rows.into_iter()
+            .map(|(e, depth)| {
+                let folder = e.meta.folder.is_some() && e.note.is_none();
+                TreeRow {
+                    id: e.id.clone(),
+                    title: crate::settings::display_title(&e.title).into(),
+                    depth,
+                    folder,
+                    open: is_open(&e.id),
+                    count: if folder {
+                        counts.get(&e.id).copied()
+                    } else {
+                        None
+                    },
+                }
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_places_the_tree_then_linked_then_show_all() {
+        let l = Layout::new(3, 2, true);
+        assert_eq!(l.len(), 3 + 1 + 2 + 1);
+        let items: Vec<Item> = (0..l.len()).map(|i| l.at(i)).collect();
+        assert_eq!(
+            items,
+            [
+                Item::Tree(0),
+                Item::Tree(1),
+                Item::Tree(2),
+                Item::Label,
+                Item::Linked(0),
+                Item::Linked(1),
+                Item::ShowAll
+            ]
+        );
+    }
+
+    #[test]
+    fn layout_has_no_label_without_links() {
+        let l = Layout::new(2, 0, true);
+        assert_eq!(l.len(), 3);
+        assert_eq!(l.at(2), Item::ShowAll);
+        assert_eq!(Layout::new(0, 0, false).len(), 0);
+    }
+
+    #[test]
+    fn the_open_key_ignores_order_and_sees_a_change() {
+        let a: std::collections::HashSet<String> = ["a", "b"].map(String::from).into();
+        let b: std::collections::HashSet<String> = ["b", "a"].map(String::from).into();
+        let c: std::collections::HashSet<String> = ["a", "c"].map(String::from).into();
+        assert_eq!(open_key(&a), open_key(&b));
+        assert_ne!(open_key(&a), open_key(&c));
+    }
+}
