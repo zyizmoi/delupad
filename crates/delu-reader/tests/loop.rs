@@ -420,6 +420,61 @@ fn check_me_ignores_the_gates_and_does_not_count_against_the_cap() {
 }
 
 #[test]
+fn streamed_cards_show_early_and_the_final_reply_adds_nothing_twice() {
+    use delu_ai::{CardStream, StreamEvent};
+    block_on(async {
+        let mut ws = open(&[("essay.md", DRAFT)]);
+        let llm = Arc::new(MockLlm::new());
+        let mut r = session(&llm, ReaderSettings::default());
+        let path = p("essay.md");
+        r.open_note(&ws, &path).unwrap();
+        ws.apply_block_edit(&path, 1, P1).await.unwrap();
+        ws.apply_block_edit(&path, 2, P2).await.unwrap();
+        ws.apply_block_edit(&path, 3, P3).await.unwrap();
+        r.note_changed(&ws, &path, 1_000).unwrap();
+        let run = r
+            .check_me(
+                &ws,
+                &path,
+                &[BlockRef::Index(1), BlockRef::Index(2), BlockRef::Index(3)],
+                1_001,
+            )
+            .unwrap();
+        let mut events = Vec::new();
+        let mut sink = |e: StreamEvent| events.push(e);
+        let reply = run.call_stream(&*llm, &mut sink).await.unwrap();
+        let mut cards = CardStream::new();
+        let mut shown = 0;
+        for e in &events {
+            if let StreamEvent::Text(t) = e {
+                for card in cards.push(t) {
+                    shown += r
+                        .finish_card(&mut ws, &run, &card, 1_002)
+                        .await
+                        .unwrap()
+                        .len();
+                }
+            }
+        }
+        assert!(shown >= 1, "a card is on the margin before the reply ends");
+        let before = ws.annotations(&path).await.unwrap().len();
+        assert_eq!(before, shown);
+        let outcome = r.finish(&mut ws, run, Ok(reply), 1_003).await.unwrap();
+        let after = ws.annotations(&path).await.unwrap();
+        let quotes: std::collections::BTreeSet<_> =
+            after.iter().map(|a| a.anchor.exact.clone()).collect();
+        assert_eq!(quotes.len(), after.len(), "no card twice");
+        assert!(
+            after.len() <= 3,
+            "the run's cap holds across streaming: {}",
+            after.len()
+        );
+        assert_eq!(after.len(), before + outcome.created().len());
+        assert_eq!(llm.calls(), 1);
+    });
+}
+
+#[test]
 fn check_me_reports_bad_requests() {
     block_on(async {
         let (ws, _llm, mut r, path) = essay().await;
