@@ -96,11 +96,10 @@ pub(crate) fn page_header_with(
         .flex()
         .items_center()
         // Clear of the traffic lights, like the document header.
-        .pl(if crate::delu_mobile::sidebar_at_left(ws.sidebar_open) {
-            px(left)
-        } else {
-            px(theme::lights_w())
-        })
+        .pl(crate::design::chrome::bar_lead(
+            crate::delu_mobile::sidebar_at_left(ws.sidebar_open),
+            left,
+        ))
         .pr(px(crate::ui::header_right_inset()))
         .title_bar()
         // 回收站 (设置's sidebar): 展开侧栏, as 设置's own header; a folder's page: the toggle. Either
@@ -168,15 +167,21 @@ pub(crate) fn empty_state(illus: &'static str, text: &'static str) -> Div {
         .items_center()
         .justify_center()
         .pb(px(64.))
-        .child(img(illus_for(illus)).size(px(120.)))
+        // the illustration pops in and the line fades in under it (design/motion.md, "Onboarding and empty states")
         .child(
+            crate::design::motion::arrive("empty-illus", img(illus_for(illus)).size(px(120.)))
+                .from(0., crate::design::motion::SHIFT_M)
+                .pop(),
+        )
+        .child(crate::design::motion::arrive(
+            "empty-text",
             div()
                 .mt(px(16.))
                 .text_size(px(13.))
                 .line_height(px(20.))
                 .text_color(Theme::text_caption())
                 .child(text),
-        )
+        ))
 }
 
 impl Workspace {
