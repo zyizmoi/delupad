@@ -37,7 +37,6 @@ pub use future::PortFuture;
 pub use http::{HttpClient, HttpMethod, HttpRequest, HttpResponse};
 pub use path::{PathError, VaultPath};
 pub use secret::{MemorySecretStore, SecretStore, SecretValue};
-// delu-pad android branch: MemorySecretStore is exported from `secret`; the testing copy is a duplicate (reconcile at merge).
 #[cfg(any(test, feature = "testing"))]
 pub use testing::{FixedClock, MemoryVault, SeqIdGen};
 pub use vault::{Meta, Vault};
