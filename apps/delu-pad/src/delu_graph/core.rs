@@ -800,10 +800,9 @@ impl GraphCore {
             };
             if let delu_graph::CheckOutcome::Proposed(ev) =
                 delu_graph::check_relation(engine, &texts, &ka, &kb, &raw, "mock", &id, now)
+                && self.record(*ev).is_ok()
             {
-                if self.record(*ev).is_ok() {
-                    made += 1;
-                }
+                made += 1;
             }
         }
         made

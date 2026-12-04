@@ -44,6 +44,8 @@ macro_rules! region_view {
     };
 }
 
+pub(crate) use region_view;
+
 region_view!(
     /// The library sidebar.
     Sidebar

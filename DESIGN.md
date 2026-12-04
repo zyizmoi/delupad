@@ -276,8 +276,8 @@ Only transient layers cast the pop shadow. The scrim is a flat tint. The inherit
 - **Sizes.** 16 in chrome and menus. 14 inside a 20 px glyph tile. 18 for the block handle and palette search. 12 in the smallest tiles. On touch: 18 to 20, and 16 inside a 26 px tile.
 - **Project-drawn icons** (in `apps/delu-pad/assets/icons/`):
   - Kind glyphs: `kind-counterpoint` (opposing arrows), `diamond` (steelman), `kind-fallacy` (wave), `kind-assumption` (dashed circle), `kind-contradiction` (not-equal). `circle-question` serves questions, evidence gaps and ambiguity.
-  - Shell: `delu-mark` (Delu, the one-colour dog-ear pad with eyes), `pin-tack`, `today`, `inbox`, `dl-search`, `dl-chev-d`, `dl-chev-r`, `dl-plus`, `dl-check`, `dl-reply`, `delu-grip`, `delu-key`, `marker`, `note-bubble`, `link-chain`, `sliders`, `panel-left`, `dots`.
-- The Delu mark (the one-colour dog-ear pad with eyes) is the reader's only mark. Do not use sparkles, wands, robots or chat bubbles for the AI.
+  - Shell: `delu-mark` (Delu, the one-colour dreaming pad: shut eyes, a round mouth, the turned corner), `pin-tack`, `today`, `inbox`, `dl-search`, `dl-chev-d`, `dl-chev-r`, `dl-plus`, `dl-check`, `dl-reply`, `delu-grip`, `delu-key`, `marker`, `note-bubble`, `link-chain`, `sliders`, `panel-left`, `dots`.
+- The Delu mark (the kit's one-colour symbol: the dog-ear pad with shut eyes and a round mouth) is the reader's only mark. Do not use sparkles, wands, robots or chat bubbles for the AI. Wherever Delu is an agent or a character it is this one colour, tinted with the ink of the text beside it; the colour logo is for the app's identity only (app icon, About, the library tile). When something Delu tried went wrong its mouth is a soft wave (`delu-mark-error`, the kit's worried face): still ink, never red, and only for Delu's own failures (design/motion.md §5, "Worried").
 - Slash-menu tiles show letters and symbols ("T", "H1", "•", "!", "{ }") in sans 11/700 inside a 24 × 22 bordered tile, not icons.
 - An icon never stands alone as the only way to reach an action. Give it a tooltip with its shortcut, and a palette entry.
 

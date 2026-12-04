@@ -632,8 +632,20 @@ impl Workspace {
             // first run (design/motion.md, "Onboarding and empty states"): the illustration pops in, then the
             // line and the one button fade in 16 px up, 60 ms apart
             .child(
-                crate::design::motion::arrive("first-illus", crate::delu_face::face(96., window))
-                    .over(crate::design::motion::LONG),
+                crate::design::motion::arrive(
+                    "first-illus",
+                    // Delu the character saying hello, not the app's logo: one colour, the ink of
+                    // the line under it, on the page
+                    crate::delu_face::face_in(
+                        96.,
+                        crate::delu_face::Coat::Mono {
+                            ink: Theme::text_caption(),
+                            through: Theme::bg_body(),
+                        },
+                        window,
+                    ),
+                )
+                .over(crate::design::motion::LONG),
             )
             .child(
                 crate::design::motion::arrive(

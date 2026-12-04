@@ -101,6 +101,11 @@ js = """/* dev reload: scripts/web-dev.sh WATCH=1 */
     "background:#8a0019;white-space:pre-wrap";
   strip.append(msg, tog, x); bar.append(strip, log);
   document.documentElement.appendChild(bar);
+  // The banner never takes focus or a key: a click on it must not pull focus off the page's canvas (the
+  // mousedown default is what moves focus), and the page is never reloaded while someone is typing.
+  bar.addEventListener("mousedown", (e) => e.preventDefault());
+  let lastKey = 0;
+  addEventListener("keydown", () => { lastKey = Date.now(); }, { capture: true, passive: true });
   let text = "", dismissed = "";
   const paint = () => { bar.style.display = text && text !== dismissed ? "block" : "none"; };
   tog.onclick = () => { log.style.display = log.style.display === "none" ? "block" : "none"; };
@@ -115,7 +120,11 @@ js = """/* dev reload: scripts/web-dev.sh WATCH=1 */
     } catch (e) { /* ignore */ }
     try {
       const now = await (await fetch("build-stamp.txt", { cache: "no-store" })).text();
-      if (seen !== null && now !== seen) location.reload();
+      if (seen !== null && now !== seen) {
+        // a key in the last 2 s: wait for the next poll, so a reload never eats a shortcut mid-press
+        if (Date.now() - lastKey < 2000) return;
+        location.reload();
+      }
       seen = now;
     } catch (e) { /* the build is writing or the server is restarting: try again */ }
   }, 1000);

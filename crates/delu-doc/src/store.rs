@@ -385,6 +385,48 @@ impl Settings {
     }
 }
 
+/// The lines of a `.delu/folder-order` with the notes of `moved` ((old rel, old title, new rel))
+/// named as they are now, each line keeping its `- ` or ` +` mark and its `.md` or not; whether
+/// anything changed. Comments and unknown lines stay as they are.
+pub(crate) fn rewrite_folder_order(
+    text: &str,
+    moved: &[(String, String, String)],
+) -> (String, bool) {
+    let mut changed = false;
+    let mut out: Vec<String> = text
+        .lines()
+        .map(|line| {
+            let t = line.trim();
+            if t.is_empty() || t.starts_with('#') {
+                return line.to_string();
+            }
+            let (pre, rest) = t.strip_prefix("- ").map_or(("", t), |r| ("- ", r));
+            let (name, post) = rest.strip_suffix(" +").map_or((rest, ""), |r| (r, " +"));
+            for (rel, title, to) in moved {
+                let bare = rel.strip_suffix(".md").unwrap_or(rel);
+                let new = if name.eq_ignore_ascii_case(rel) {
+                    to.clone()
+                } else if name.eq_ignore_ascii_case(bare) {
+                    to.strip_suffix(".md").unwrap_or(to).to_string()
+                } else if !title.is_empty() && name.eq_ignore_ascii_case(title) {
+                    // by title: the new title is the new file's name
+                    let stem = to.rsplit('/').next().unwrap_or(to);
+                    stem.rsplit_once('.').map_or(stem, |s| s.0).to_string()
+                } else {
+                    continue;
+                };
+                changed = true;
+                return format!("{pre}{new}{post}");
+            }
+            line.to_string()
+        })
+        .collect();
+    if text.ends_with('\n') {
+        out.push(String::new());
+    }
+    (out.join("\n"), changed)
+}
+
 /// A document in the 回收站, as kept in `.delu/library/trash/index.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Trashed {
@@ -900,6 +942,9 @@ struct Location {
 /// The library this run uses once first launch has picked it.
 static ROOT: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
 
+/// The web build's library folder name, when it is not the default (a demo library names itself): see `set_web_title`.
+static WEB_TITLE: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
 /// Rename `tmp` over `path`. On Windows a file another program has just
 /// opened (the virus scanner or the search indexer looking at what was
 /// written a moment ago) refuses to be replaced for a few milliseconds:
@@ -1389,6 +1434,14 @@ impl Store {
         Self::legacy_dir()
     }
 
+    /// The web build's library takes this name in the sidebar (its folder's own name) instead of "Field Notes".
+    /// Set once, before the first `active_dir`.
+    pub fn set_web_title(title: &str) {
+        if let Ok(mut t) = WEB_TITLE.write() {
+            *t = Some(file_name_for(title.trim()));
+        }
+    }
+
     /// Make `root` the one `active_dir` names: the top-level folder of the document in front.
     pub fn set_active_dir(root: &Path) {
         let mut r = ROOT.write().unwrap();
@@ -1430,7 +1483,8 @@ impl Store {
     pub fn default_dir() -> PathBuf {
         // The web build's library lives in memory (vfs).
         if cfg!(target_family = "wasm") {
-            return PathBuf::from("/").join("Field Notes");
+            let title = WEB_TITLE.read().ok().and_then(|t| t.clone());
+            return PathBuf::from("/").join(title.as_deref().unwrap_or("Field Notes"));
         }
         Self::default_in(&Self::documents())
     }
@@ -4044,6 +4098,8 @@ impl Store {
             })
         };
         let target_of = |raw: &str| -> String {
+            // (an embed read as a link, `delu-wiki:!x`, names its page as `x`)
+            let raw = raw.strip_prefix('!').unwrap_or(raw);
             raw[..raw.find(['#', '|']).unwrap_or(raw.len())]
                 .trim()
                 .to_string()
@@ -4172,6 +4228,20 @@ impl Store {
             }
             docs.push((k.clone(), text, doc, dir.to_string(), wiki));
         }
+        // What the folder order names by file or title, before the files and the index change.
+        let named: Vec<(String, String, String)> = new_rel
+            .iter()
+            .filter_map(|(k, to)| {
+                let m = self.index.get(k)?;
+                (m.folder.is_none() && m.rel != *to).then(|| {
+                    (
+                        m.rel.clone(),
+                        stem_of(base_name(&m.rel)).to_string(),
+                        to.clone(),
+                    )
+                })
+            })
+            .collect();
         let mut done: Vec<(PathBuf, PathBuf)> = vec![];
         for (id, to) in moves {
             let from = self.abs(&self.index[id].rel);
@@ -4219,6 +4289,7 @@ impl Store {
             })
             .collect();
         derive_tree(&mut self.index);
+        self.follow_folder_order(&named);
         // Each folder written into reaches the disk once, before the index.
         let mut synced: Vec<PathBuf> = vec![];
         // Each page whose links are rewritten keeps what it was as a version (#488).
@@ -4306,6 +4377,21 @@ impl Store {
         }
         self.keep_emptied(left);
         self.save_index()
+    }
+
+    /// `.delu/folder-order` names notes by file or by title; a note that moved or was renamed is
+    /// named by its new file (or title) there, so the order outlives a reload. `moved`: (old rel,
+    /// old title, new rel). Best effort: a library without the file, or one that cannot be
+    /// written, is left as it is.
+    fn follow_folder_order(&mut self, moved: &[(String, String, String)]) {
+        let path = self.top_dir.join(".delu/folder-order");
+        let Ok(text) = crate::vfs::read_to_string(&path) else {
+            return;
+        };
+        let (out, changed) = rewrite_folder_order(&text, moved);
+        if changed && let Err(e) = write_atomic_then(&path, out.as_bytes(), false) {
+            self.warnings.push(format!("无法更新文件夹顺序：{e}"));
+        }
     }
 
     /// The folders (`parents`, by id) a move or deletion made here left with nothing in
@@ -7848,8 +7934,13 @@ mod tests {
                     (blue, None)
                 ]
             );
-            // `![[Other]]` embeds a note, not a picture: it stays text.
-            assert!(doc.blocks.iter().any(|b| b.text.text == "![[Other]]"));
+            // `![[Other]]` embeds a note, not a picture: it reads as a link to the note, written back as it was.
+            assert!(doc.blocks.iter().any(|b| {
+                b.text.text == "Other"
+                    && b.text
+                        .spans()
+                        .any(|(_, m)| m.link.as_deref() == Some("delu-wiki:!Other"))
+            }));
             let file = v.join("notes/Embeds.md");
             s.save(&id, &doc).unwrap();
             assert_eq!(crate::vfs::read_to_string(&file).unwrap(), md);
@@ -12767,6 +12858,58 @@ mod tests {
     /// for files the app has never saved as well. What is inside a folder that moves whole
     /// keeps its depth: only files with a link across its edge are written.
     #[test]
+    fn folder_order_lines_follow_a_rename() {
+        let moved = vec![(
+            "Essays/Old name.md".to_string(),
+            "Old name".to_string(),
+            "Essays/New name.md".to_string(),
+        )];
+        let text = "# order\nEssays +\nEssays/Old name\n- Essays/Old name.md\nOld name\nOther\n";
+        let (out, changed) = rewrite_folder_order(text, &moved);
+        assert!(changed);
+        assert_eq!(
+            out,
+            "# order\nEssays +\nEssays/New name\n- Essays/New name.md\nNew name\nOther\n"
+        );
+        assert!(!rewrite_folder_order("Other\n", &moved).1);
+    }
+
+    /// QA 21: a note renamed by its title keeps its line in `.delu/folder-order`, so a reload
+    /// (the order is read again from disk) still lists it.
+    #[test]
+    fn a_title_rename_updates_the_folder_order_on_disk() {
+        let lib = Lib::new("folder-order-rename");
+        for (rel, text) in [
+            ("Essays/Alpha.md", "alpha\n"),
+            ("Essays/Beta.md", "beta\n"),
+            (
+                ".delu/folder-order",
+                "Essays +\nEssays/Beta\nEssays/Alpha\n",
+            ),
+        ] {
+            let p = lib.0.join(rel);
+            crate::vfs::create_dir_all(p.parent().unwrap()).unwrap();
+            crate::vfs::write(p, text).unwrap();
+        }
+        let mut s = lib.open();
+        s.list();
+        let id = s
+            .index
+            .iter()
+            .find(|(_, m)| m.rel == "Essays/Beta.md")
+            .map(|(k, _)| k.clone())
+            .unwrap();
+        s.rename(&id, "Gamma").unwrap();
+        drop(s);
+        let order = crate::vfs::read_to_string(lib.0.join(".delu/folder-order")).unwrap();
+        assert_eq!(order, "Essays +\nEssays/Gamma\nEssays/Alpha\n");
+        let mut s = lib.open();
+        let rels: Vec<String> = s.list().iter().map(|m| m.meta.rel.clone()).collect();
+        assert!(rels.iter().any(|r| r == "Essays/Gamma.md"), "{rels:?}");
+        assert!(!rels.iter().any(|r| r == "Essays/Beta.md"));
+    }
+
+    #[test]
     fn renames_and_moves_keep_every_link_and_picture() {
         let lib = Lib::new("links-round-trip");
         let w = |rel: &str, text: &str| {
@@ -15232,5 +15375,64 @@ mod tests {
                 .contains("href=\"../../其他.xml\"")
         );
         assert!(!s.abs("乙/甲").fs_exists());
+    }
+}
+
+/// The saved copy of a library keeps its folder name in every path ("Field Notes/a.md"). When the folder's name
+/// has changed since (an app update renamed the library), the one saved top-level folder is the library: its name is
+/// the old one and `root_name` the new. `None` when the names already agree, or the saved copy is not a single
+/// library folder.
+pub fn renamed_top<'a>(tops: impl IntoIterator<Item = &'a str>, root_name: &str) -> Option<String> {
+    let mut found: Vec<&str> = Vec::new();
+    for t in tops {
+        if t == root_name {
+            return None;
+        }
+        if !t.starts_with('.') && !found.contains(&t) {
+            found.push(t);
+        }
+    }
+    match found.as_slice() {
+        [one] => Some((*one).to_owned()),
+        _ => None,
+    }
+}
+
+/// The path with its first folder renamed from `old` to `new`.
+pub fn rename_top(path: &str, old: &str, new: &str) -> String {
+    match path.split_once('/') {
+        Some((first, rest)) if first == old => format!("{new}/{rest}"),
+        None if path == old => new.to_owned(),
+        _ => path.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod web_rename_tests {
+    use super::{rename_top, renamed_top};
+
+    #[test]
+    fn a_library_saved_under_its_old_folder_name_still_opens() {
+        // saved as "Field Notes", the library is now called "Umbrella Notes": the one folder is the library
+        let tops = ["Field Notes", "Field Notes", ".delu"];
+        assert_eq!(
+            renamed_top(tops, "Umbrella Notes").as_deref(),
+            Some("Field Notes")
+        );
+        // names agree: nothing to do
+        assert_eq!(
+            renamed_top(["Umbrella Notes", ".delu"], "Umbrella Notes"),
+            None
+        );
+        // two folders and neither is the library: no guess
+        assert_eq!(renamed_top(["A", "B"], "Umbrella Notes"), None);
+        assert_eq!(renamed_top([], "Umbrella Notes"), None);
+    }
+
+    #[test]
+    fn the_first_folder_is_renamed_and_only_it() {
+        assert_eq!(rename_top("Old/a/b.md", "Old", "New"), "New/a/b.md");
+        assert_eq!(rename_top("Old", "Old", "New"), "New");
+        assert_eq!(rename_top("Oldish/x", "Old", "New"), "Oldish/x");
     }
 }
