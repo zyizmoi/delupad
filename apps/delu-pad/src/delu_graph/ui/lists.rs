@@ -229,12 +229,28 @@ impl Workspace {
         col = col.child(div().text_size(px(28.)).font_weight(FontWeight(750.)).line_height(px(31.)).text_color(c(Token::Ink)).child("Tensions"))
             .child(div().max_w(px(560.)).mb(px(14.)).text_size(px(14.5)).line_height(px(21.)).text_color(c(Token::Ink2)).child("Pairs of your own passages that can\u{2019}t both be true. Delu found them while you wrote. Nothing here is rewritten or summarised."));
         if total == 0 {
-            col = col.child(
-                div()
-                    .text_size(px(14.))
-                    .text_color(c(Token::Ink2))
-                    .child("No tensions found. Delu looks for them while you write."),
+            // a graph still being read has not looked yet: say so instead of claiming there are none
+            let reading = !matches!(
+                self.graph.read(cx).status().phase,
+                crate::delu_graph::model::Phase::Ready
             );
+            let (title, line) = if reading {
+                (
+                    "Reading your notes",
+                    "Tensions appear as soon as the first pass ends.",
+                )
+            } else {
+                ("No tensions found", "Delu looks for them while you write.")
+            };
+            col = col.child(div().flex().justify_center().pt(px(48.)).child(
+                super::graph_view::gx_notice_block(
+                    "dl-ne",
+                    plum().tint,
+                    plum().ink,
+                    title,
+                    line.to_owned(),
+                ),
+            ));
         }
         let mut idx = 0;
         for (head, kws, items) in groups {
