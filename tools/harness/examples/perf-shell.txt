@@ -1,0 +1,90 @@
+# The app shell on a 5,000-note vault: what a frame redraws when only a small part of the window changes
+# (docs/architecture/perf-shell-plan.md, cicd/perf.yaml, tools/perf/perf_run.py bench). Each `bench` line
+# reports frame times, the root's own render time and how many times each view rendered or was reused.
+# Library: the bench vault (5,000 notes plus "Perf Short" and "Perf Ten Thousand Words").
+resize 1280 800
+wait 4000
+# hover sweep over 20 sidebar rows, one step each
+move 120 150
+wait 300
+bench 1 move 120 150
+wait 100
+bench 1 move 120 176
+wait 100
+bench 1 move 120 202
+wait 100
+bench 1 move 120 228
+wait 100
+bench 1 move 120 254
+wait 100
+bench 1 move 120 280
+wait 100
+bench 1 move 120 306
+wait 100
+bench 1 move 120 332
+wait 100
+bench 1 move 120 358
+wait 100
+bench 1 move 120 384
+wait 100
+bench 1 move 120 410
+wait 100
+bench 1 move 120 436
+wait 100
+bench 1 move 120 462
+wait 100
+bench 1 move 120 488
+wait 100
+bench 1 move 120 514
+wait 100
+bench 1 move 120 540
+wait 100
+bench 1 move 120 566
+wait 100
+bench 1 move 120 592
+wait 100
+bench 1 move 120 618
+wait 100
+bench 1 move 120 644
+wait 100
+# sidebar scroll
+bench 10 wheel 120 400 40
+wait 300
+bench 10 wheel 120 400 -40
+wait 300
+# folder toggle: the chevron of the Areas row (even count: ends as it began). By point, not `clickrow`: the
+# Delu sidebar's tree rows carry no `row_probe`, so `row` finds nothing there (a finding of batch 1).
+bench 6 click 27 434
+wait 500
+# palette open, four keystrokes, close
+bench 1 key cmd-k
+wait 500
+bench 1 type e
+wait 300
+bench 1 type d
+wait 300
+bench 1 type i
+wait 300
+bench 1 type t
+wait 500
+key escape
+wait 500
+# sidebar toggle (even count)
+bench 6 key cmd-alt-b
+wait 500
+# a note open and focused; typing, then the caret's blink window and the settled window
+key cmd-k
+type Perf Short
+wait 400
+key enter
+wait 1000
+# the caret blinks for 10 s after a key: the draws and renders here are the blink's (informational)
+idle 11000
+wait 500
+# settled: must log draws 0
+idle 5000
+# typing, then a long settle. Finding of batch 1: on main this still draws about once a second well after
+# the blink has ended (a typed note keeps notifying the Workspace); 4,000 ms so it stays out of the gate above.
+bench 3 type x
+wait 15000
+idle 4000

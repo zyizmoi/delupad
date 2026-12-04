@@ -84,6 +84,31 @@
     "source": "CONSTITUTION Article 4",
     "measured": 4.14
   },
+  "shell.idle_draws": {
+    "max": 0,
+    "status": "proposed",
+    "source": "CONSTITUTION Article 2: no work at rest. Window draws counted by `idle 5000` once the caret blink has ended (docs/architecture/perf-shell-plan.md section 7), shell scene",
+    "measured": 0
+  },
+  "graph.idle_draws": {
+    "max": 0,
+    "status": "proposed",
+    "source": "CONSTITUTION Article 2: window draws in `idle 5000` after the Graph layout has settled (perf-graph.txt)",
+    "measured": 0
+  },
+  "graph.pan_frame_p95_ms": {
+    "max": 8.3,
+    "status": "proposed",
+    "source": "CONSTITUTION Article 4: the 120 Hz line; p95 of the 12 drag-step frames in perf-graph.txt (perf-shell-plan.md batch 4)",
+    "measured": 0.78
+  },
+  "shell.hover_frame_p95_ms": {
+    "max": 8.3,
+    "status": "proposed",
+    "source": "regression guard at the 4 Dec 2026 baseline (17.79 ms); the target is 8.3 ms, the 120 Hz line, which batch 3 of perf-shell-plan.md must reach and then lower this max to. p95 of the 20 sidebar hover frames in perf-shell.txt",
+    "target": 8.3,
+    "measured": 17.79
+  },
   "latency.open_note_ms": {
     "max": 100,
     "status": "proposed",

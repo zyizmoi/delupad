@@ -7,6 +7,8 @@ writes report.json and diff.txt beside them and exits 1 when a budget is over.
   perf_run.py bench --binary delu-pad-devtools     typing, scroll, open-a-note and search frames
   perf_run.py graph                                delu-graph benches when the crate exists
   perf_run.py web                                  records that web typing is a manual check
+  perf_run.py counts                               per-scene frame times and per-view render counts of bench.json
+  perf_run.py counts                               per-scene frame times and per-view render counts from bench.json
   perf_run.py report                               budgets, JSON report, diff against the last run
 
 The native app is launched here and only here: by idle_probe.py and the harness run.py, each with
@@ -28,8 +30,17 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BUDGETS = os.path.join(ROOT, "cicd", "budgets.json")
 BENCH = re.compile(
-    r'bench "(?P<label>[^"]+)" x(?P<n>\d+): step \[p50 (?P<sp50>[\d.]+) p95 (?P<sp95>[\d.]+) max (?P<smax>[\d.]+)\]'
+    r'bench "(?P<label>[^"]+)" x(?P<n>\d+):(?: frame mean [\d.]+ drops \d+ over 8\.3 \d+:)? step \[p50 (?P<sp50>[\d.]+) p95 (?P<sp95>[\d.]+) max (?P<smax>[\d.]+)\]'
     r' frame \[p50 (?P<fp50>[\d.]+) p95 (?P<fp95>[\d.]+) max (?P<fmax>[\d.]+)\]')
+# The root's own render time and the per-view counts, which only a devtools build (render-counts) prints.
+ROOT_TIME = re.compile(r'root render \[p50 (?P<rp50>[\d.]+) p95 (?P<rp95>[\d.]+) max (?P<rmax>[\d.]+)\]')
+COUNTS = re.compile(r' renders (?P<renders>\{[^}]*\}) reused (?P<reused>\{[^}]*\}) draws (?P<draws>[\d.]+)')
+IDLE = re.compile(r'devtools: idle (?P<ms>\d+)ms draws (?P<draws>\d+) renders (?P<renders>\{[^}]*\}) reused (?P<reused>\{[^}]*\})')
+
+
+def counts(text):
+    """`{Editor: 1, Workspace: 0.5}` as a dict of view name to renders per step."""
+    return {k.strip(): float(v) for k, v in (p.split(":") for p in text.strip("{}").split(",") if ":" in p)}
 
 
 def out_dir(create=True):
@@ -89,7 +100,22 @@ def run_script(binary, script, lib, work):
     print(f"--- {os.path.basename(script)}: harness log ({len(text)} chars), tail ---\n{text[-1500:]}", flush=True)
     if r.returncode:
         sys.exit(f"{script} failed ({r.returncode})")
-    return [{k: (v if k == "label" else float(v)) for k, v in m.groupdict().items()} for m in BENCH.finditer(text)]
+    out = []
+    for line in text.splitlines():
+        m = BENCH.search(line)
+        if m:
+            row = {k: (v if k == "label" else float(v)) for k, v in m.groupdict().items()}
+            r, c = ROOT_TIME.search(line), COUNTS.search(line)
+            if r:
+                row.update({k: float(v) for k, v in r.groupdict().items()})
+            if c:
+                row.update(renders=counts(c["renders"]), reused=counts(c["reused"]), draws=float(c["draws"]))
+            out.append(row)
+        i = IDLE.search(line)
+        if i:
+            out.append({"label": "idle %sms" % i["ms"], "idle_ms": int(i["ms"]), "draws": int(i["draws"]),
+                        "renders": counts(i["renders"]), "reused": counts(i["reused"])})
+    return out
 
 
 def graph_vault(tmp, gen):
@@ -121,6 +147,8 @@ def bench(a):
             "search": run_script(a.binary, os.path.join(ex, "perf-search.txt"), vault, os.path.join(tmp, "w3")),
             # the Graph canvas on a 500-note vault: wheel and pinch zoom, drag pan (the canvas is its own view)
             "graph_canvas": run_script(a.binary, os.path.join(ex, "perf-graph.txt"), graph_vault(tmp, gen), os.path.join(tmp, "w4")),
+            # the app shell: hover, sidebar scroll and toggle, folder toggle, palette, blink window, settled window
+            "shell": run_script(a.binary, os.path.join(ex, "perf-shell.txt"), vault, os.path.join(tmp, "w5")),
             "notes": a.notes,
             "note": "frame = synchronous window.draw after the step; open and search are the first frame after Enter or a keystroke, not the time until background work finishes",
         }
@@ -171,6 +199,19 @@ def metrics(idle_j, bench_j):
             m["latency.typing_p95_ms"] = r["fp95"]
         if r["label"].startswith("wheel"):
             m["latency.scroll_p95_ms"] = r["fp95"]
+    def p95(vals):
+        v = sorted(vals)
+        return v[round((len(v) - 1) * 0.95)] if v else None
+    for scene, tag in (("shell", "shell"), ("graph_canvas", "graph")):
+        idles = [r for r in (bench_j or {}).get(scene, []) if r.get("idle_ms") == 5000]
+        if idles:
+            m[tag + ".idle_draws"] = idles[-1]["draws"]
+    pan = [r["fp50"] for r in (bench_j or {}).get("graph_canvas", []) if r["label"].startswith("dragto")]
+    hover = [r["fp50"] for r in (bench_j or {}).get("shell", []) if r["label"].startswith("move")]
+    if pan:
+        m["graph.pan_frame_p95_ms"] = p95(pan)
+    if hover:
+        m["shell.hover_frame_p95_ms"] = p95(hover)
     for key, name in (("latency.open_note_ms", "open"), ("latency.search_keystroke_ms", "search")):
         vals = [r["sp50"] + r["fp50"] for r in (bench_j or {}).get(name, [])]
         if vals:
@@ -221,6 +262,20 @@ def report(_a):
         sys.exit("perf: a budget is over or a metric is missing")
 
 
+def counts_table(_a):
+    """Prints, per scene, each bench step's frame p50 and p95 and the renders and reuses per view."""
+    for scene, runs in (load("bench.json") or {}).items():
+        if not isinstance(runs, list):
+            continue
+        print("##", scene)
+        for r in runs:
+            if r.get("idle_ms"):
+                print("  %-28s draws %d  renders %s  reused %s" % (r["label"], r["draws"], r["renders"], r["reused"]))
+            else:
+                print("  %-28s frame p50 %.2f p95 %.2f  root p95 %s  renders %s  reused %s" % (
+                    r["label"][:28], r["fp50"], r["fp95"], r.get("rp95", "-"), r.get("renders", "-"), r.get("reused", "-")))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -237,6 +292,7 @@ def main():
     sub.add_parser("graph").set_defaults(fn=graph)
     sub.add_parser("web").set_defaults(fn=web)
     sub.add_parser("report").set_defaults(fn=report)
+    sub.add_parser("counts").set_defaults(fn=counts_table)
     a = ap.parse_args()
     if sys.platform != "darwin" and a.cmd in ("idle", "bench"):
         ap.error("the probes need macOS")

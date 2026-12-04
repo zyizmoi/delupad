@@ -3586,6 +3586,7 @@ mod render_tests;
 impl Render for Workspace {
     /// The window root. Goes through `hot::call` so a hot patch reaches the whole frame.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _root = crate::devtools::root_timer();
         crate::hot::call(|| self.render_root(window, cx).into_any_element())
     }
 }
