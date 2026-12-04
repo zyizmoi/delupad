@@ -588,6 +588,12 @@ pub struct Store {
     gates: save_order::Gates,
     /// A writer made by `save_writer`: the save it was made for and its place in the file's queue.
     save_job: Option<save_order::Job>,
+    /// The latest rewrites of links a rename or move made, shared with this library's writers: undoing
+    /// the move gives those files back as they were (`relink::Ledger`).
+    ledger: relink::Ledger,
+    /// Links a move rewrote in a note an editor holds (by id), taken by a save before the editor has
+    /// followed them (`save_editor`), until it does (`follow_relinks`).
+    relinked: std::cell::RefCell<HashMap<String, Relinks>>,
     /// A writer that holds only what saving one page reads (`save_writer`): it never writes the
     /// maps it left out (the files of `inodes`).
     slim: bool,
@@ -828,6 +834,9 @@ pub const ASSETS: &str = ".assets";
 mod across;
 #[path = "folders.rs"]
 mod folders;
+#[path = "relink.rs"]
+mod relink;
+pub use relink::Relinks;
 #[path = "save_order.rs"]
 mod save_order;
 pub use save_order::Superseded;
@@ -2368,6 +2377,8 @@ impl Store {
             clean_due: None,
             gates: Default::default(),
             save_job: None,
+            ledger: Default::default(),
+            relinked: Default::default(),
             slim: false,
             v4_stars: Default::default(),
         };
@@ -3209,6 +3220,17 @@ impl Store {
             file.parent()?.to_path_buf(),
             crate::markdown::wiki_vault(&file, Some(&self.top_dir), &[]),
         ))
+    }
+
+    /// The vault the `[[…]]` links of a Markdown file are looked up in, as the app follows them
+    /// (`open_relative`): as a folder path from the library's top ("" is the whole library, which is
+    /// where a link reaches across folders), and where it is on disk (its `.obsidian`, when it has
+    /// one). Not `wiki_dirs`, whose vault is the first folder of the library, where an imported
+    /// vault lands: a link from another folder could not follow its note there.
+    fn link_vault(&self, id: &str) -> (String, PathBuf) {
+        relink::vault_of(&self.path(id), &self.top_dir, |d| {
+            d.join(".obsidian").fs_is_dir()
+        })
     }
 
     /// The title of a Markdown file or a 画板: its file name.
@@ -4124,10 +4146,25 @@ impl Store {
             .keys()
             .map(|k| (k.clone(), self.index[k].rel.clone()))
             .collect();
+        // (id, path before, path after) of what moves: what the ledger knows a rewrite by.
+        let gesture: Vec<(String, String, String)> = new_rel
+            .iter()
+            .map(|(k, to)| (k.clone(), self.index[k].rel.clone(), to.clone()))
+            .filter(|(_, from, to)| from != to)
+            .collect();
+        // The move that undoes a rewrite finds the files it changed in the ledger: they are given back
+        // as they were first (below), so a link's own letter case comes back and nothing is guessed.
+        let mut ledgered: HashMap<String, relink::LineEdits> = self
+            .ledger
+            .undone_by(&gesture)
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
         // `[[…]]` links in Markdown files name a page, by name, by its path in the vault or from the
-        // file (Obsidian's three ways): one naming what moves reads elsewhere now (#522). Cheap
-        // first, from the links as listed: the last part of the name is a moving page's file name,
-        // or the file moves and the link goes from it (`./`, `../`).
+        // file (Obsidian's three ways): one naming what moves reads elsewhere now (#522), in any
+        // folder of the vault, the library when it has none. Cheap first, from the links as listed:
+        // the last part of the name is a moving page's file name, or the file moves and the link goes
+        // from it (`./`, `../`).
         let stems: HashSet<String> = new_rel
             .keys()
             .filter(|k| self.index[*k].folder.is_none())
@@ -4141,9 +4178,7 @@ impl Store {
         // keeps its `[[…]]` as they are, as Obsidian would; one per vault, read once.
         let mut set: HashMap<PathBuf, bool> = HashMap::new();
         let mut updates = |k: &str| -> bool {
-            let Some((_, vault)) = self.wiki_dirs(k) else {
-                return true;
-            };
+            let (_, vault) = self.link_vault(k);
             *set.entry(vault).or_insert_with_key(|v| {
                 crate::markdown::obsidian_setting(v, "alwaysUpdateLinks").and_then(|x| x.as_bool())
                     != Some(false)
@@ -4162,44 +4197,24 @@ impl Store {
                 .file_name()
                 .map(|n| n.to_string_lossy().to_lowercase())
                 .unwrap_or_default();
+            let name = name.strip_suffix(".md").unwrap_or(&name);
             !t.is_empty()
-                && (stems.contains(name.strip_suffix(".md").unwrap_or(&name))
+                && (stems.contains(name)
+                    // a title the file name could not hold is found by the name it was given
+                    || name.contains([':', '?', '*', '"', '<', '>', '|'])
+                        && stems.contains(file_name_for(name).to_lowercase().as_str())
                     || here && (t.starts_with("./") || t.starts_with("../")))
         };
-        // Then the link as Obsidian reads it now, before the move, and how to write where its page
-        // goes, in the way it was written (`.md` or not); None when it reads the same.
-        let wiki_to = |file: &Path, vault: &Path, new_dir: &str, t: &str| -> Option<String> {
-            let found = crate::markdown::resolve_wiki(t, file, vault)?;
-            let rel = crate::paths::portable_in(&found, &self.top_dir)?;
-            let now = moved(&rel).unwrap_or(rel);
-            let keep_ext = t.to_lowercase().ends_with(".md");
-            let bare = |p: String| {
-                if keep_ext {
-                    p
-                } else {
-                    p.strip_suffix(".md").map(str::to_string).unwrap_or(p)
-                }
-            };
-            let new = if t.starts_with("./") || t.starts_with("../") {
-                let r = layout::relative(new_dir, &now);
-                bare(if r.starts_with("..") {
-                    r
-                } else {
-                    format!("./{r}")
-                })
-            } else if t.contains('/') {
-                let base = crate::paths::portable_in(vault, &self.top_dir).unwrap_or_default();
-                let inside = if base.is_empty() {
-                    now.as_str()
-                } else {
-                    now.strip_prefix(&format!("{base}/"))?
-                };
-                bare(inside.to_string())
-            } else {
-                bare(Path::new(&now).file_name()?.to_string_lossy().into_owned())
-            };
-            (!new.eq_ignore_ascii_case(t)).then_some(new)
-        };
+        // The files that move, by their paths, for the links to follow them (`relink::retarget`).
+        let file_moves = relink::Moves::new(
+            new_rel
+                .iter()
+                .filter(|(k, _)| self.index[*k].folder.is_none())
+                .map(|(k, to)| (self.index[k].rel.clone(), to.clone()))
+                .collect(),
+        );
+        // The library's files by name, from the index: read once, when a link has to be looked up.
+        let mut names: Option<relink::Names<'_>> = None;
         // Only files with something to rewrite are read: a mention, link or picture is written
         // relative to its file (a DocxXML page's pictures to the library), so inside a folder
         // that moves whole, what points inside it reads the same afterwards.
@@ -4262,8 +4277,16 @@ impl Store {
             };
             // Each `[[…]]` target that reads elsewhere after the move, and how it is written then.
             let mut wiki: HashMap<String, String> = HashMap::new();
-            if wikis && let Some((_, vault)) = self.wiki_dirs(k) {
-                let file = self.path(k);
+            if wikis {
+                let (vault, _) = self.link_vault(k);
+                let names = names.get_or_insert_with(|| {
+                    relink::Names::new(
+                        self.index
+                            .values()
+                            .filter(|m| m.folder.is_none() && !m.local() && !m.rel.is_empty())
+                            .map(|m| m.rel.as_str()),
+                    )
+                });
                 let embeds = crate::markdown::wiki_embeds(&doc.blocks);
                 for raw in doc
                     .links()
@@ -4273,7 +4296,7 @@ impl Store {
                     .filter(|raw| wiki_hit(raw, here))
                 {
                     let t = target_of(raw);
-                    if let Some(new) = wiki_to(&file, &vault, to, &t) {
+                    if let Some(new) = relink::retarget(names, &file_moves, &t, &m.rel, &vault) {
                         wiki.insert(t, new);
                     }
                 }
@@ -4354,6 +4377,8 @@ impl Store {
         let mut synced: Vec<PathBuf> = vec![];
         // Each page whose links are rewritten keeps what it was as a version (#488).
         let mut kept = false;
+        // What each Markdown file's rewrite changed, to give it back exactly (`relink::Ledger`).
+        let mut rewrote: Vec<(String, relink::LineEdits)> = vec![];
         for (k, text, mut doc, was, wiki) in docs {
             let dir = parent_rel(&self.index[&k].rel).to_string();
             let relinked = doc.map_links(&mut |h| layout::rebase_link(&was, &dir, h, &moved));
@@ -4398,14 +4423,28 @@ impl Store {
                 continue;
             }
             let out = self.serialize_doc(&k, &doc, markdown.then_some(text.as_str()));
+            // The rewrite this move undoes, when the links that follow it now are on the very lines it
+            // changed: those lines as they were, which no rewrite of the links gives back for sure.
+            let out = match ledgered.remove(&k) {
+                Some(e) if e.covers(&text, &out) => e.undo(&text).unwrap_or(out),
+                _ => out,
+            };
             if out == text {
                 continue;
             }
             self.keep_version(&k, &text, true, false);
             kept = true;
             let path = self.path(&k);
+            // Through the file's save queue: a save of an editor's older text that has not written yet
+            // is overtaken by this one, and never writes the old links back (`save_order`).
+            let gate = self.gates.of(&k);
+            let ticket = gate.issue();
             match write_atomic_then(&path, out.as_bytes(), false) {
                 Ok(()) => {
+                    gate.wrote(ticket);
+                    if markdown && let Some(e) = relink::LineEdits::between(&text, &out) {
+                        rewrote.push((k.clone(), e));
+                    }
                     if let Some(dir) = path.parent()
                         && !synced.iter().any(|d| d == dir)
                     {
@@ -4435,6 +4474,7 @@ impl Store {
         if kept {
             crate::versions::fit_budget(&self.history_base());
         }
+        self.ledger.record(gesture, rewrote);
         self.keep_emptied(left);
         self.save_index()
     }
@@ -5449,6 +5489,7 @@ impl Store {
     /// this library wrote last is kept as a version: whatever later takes its place on disk (a
     /// sync service putting an older copy back, another program) leaves it in 版本历史 (#488).
     pub fn forget_loaded(&self, id: &str) {
+        self.relinked.borrow_mut().remove(id);
         let base = self.loaded.borrow_mut().remove(id);
         if self.written.borrow_mut().remove(id) == Some(true)
             && let Some(t) = base
@@ -5497,52 +5538,39 @@ impl Store {
         self.save_now(id, doc)
     }
 
-    /// A move rewrote the links to files in `id`'s file (`relocate`) while an
-    /// editor held them as they were, and nothing else changed: take the file
-    /// as the editor's baseline, and give each link as it was → as it is now,
-    /// for the editor to follow before it saves. Mentions only compare by
-    /// title: their paths were rewritten too, the editor holds ids.
-    pub fn follow_moved_links(&self, id: &str) -> Option<HashMap<String, String>> {
+    /// A move rewrote links in `id`'s file (`relocate`: the links to files, `[[…]]` links and embeds)
+    /// while an editor held them as they were, and nothing else changed: take the file as the editor's
+    /// baseline, and give each link as it was → as it is now, for the editor to follow before it
+    /// saves (`Relinks::apply`). Mentions only compare by title: their paths were rewritten too, the
+    /// editor holds ids. Also what a save of the editor wrote in its place (`save_editor`).
+    pub fn follow_relinks(&self, id: &str) -> Option<Relinks> {
         // A 画板 has no links, and its file's canvas settings aren't in what is compared below.
         if self.kind(id) != DocKind::Doc {
             return None;
         }
-        let before = self.loaded.borrow().get(id)?.clone();
-        let disk = self.read_doc_text(id).ok().filter(|d| *d != before)?;
-        let (mut was, mut now) = (
-            self.parse_doc(id, &before).ok()?,
-            self.parse_doc(id, &disk).ok()?,
-        );
-        let (a, b) = (was.links(), now.links());
-        if a.len() != b.len() {
-            return None;
-        }
-        let mut map: HashMap<String, String> = HashMap::new();
-        for (x, y) in a.into_iter().zip(b) {
-            if map.entry(x).or_insert_with(|| y.clone()) != &y {
-                return None;
+        let kept = self.relinked.borrow_mut().remove(id);
+        let found = (|| {
+            let before = self.loaded.borrow().get(id)?.clone();
+            let disk = self.read_doc_text(id).ok().filter(|d| *d != before)?;
+            let relinks = Relinks::between(
+                &self.parse_doc(id, &before).ok()?,
+                &self.parse_doc(id, &disk).ok()?,
+            )?;
+            self.loaded.borrow_mut().insert(id.to_string(), disk);
+            Some(relinks)
+        })();
+        match (kept, found) {
+            (Some(mut kept), Some(found)) => {
+                kept.then(found);
+                Some(kept)
             }
+            (kept, found) => kept.or(found),
         }
-        map.retain(|x, y| x != y);
-        was.map_links(&mut |h| map.get(h).cloned());
-        for d in [&mut was, &mut now] {
-            layout::each_inline(d, &mut |i| {
-                if let Some(l) = i.doc_link().cloned() {
-                    *i = docxml::to_inline(crate::model::InlineKind::DocLink(
-                        crate::model::InlineDocLink {
-                            id: String::new(),
-                            title: l.title,
-                        },
-                    ));
-                }
-            });
-        }
-        // Block ids differ between reads: compare what is written.
-        if docxml::serialize(&was) != docxml::serialize(&now) {
-            return None;
-        }
-        self.loaded.borrow_mut().insert(id.to_string(), disk);
-        Some(map)
+    }
+
+    /// `follow_relinks`' links to files, as they were → as they are now.
+    pub fn follow_moved_links(&self, id: &str) -> Option<HashMap<String, String>> {
+        self.follow_relinks(id).map(|r| r.files)
     }
 
     /// A live Markdown editor writes its current body even after an external save.
@@ -5560,7 +5588,9 @@ impl Store {
         if ticket < gate.written() {
             return Err(Superseded.into());
         }
-        let saved = self.save_editor_unqueued(id, doc);
+        // A rewrite of the file (links followed a move) made while this save waited for the library's
+        // lock came after its text was taken: it is not written over it.
+        let saved = self.save_editor_unqueued(id, doc, &|| ticket < gate.written());
         if saved.is_ok() {
             gate.wrote(ticket);
         }
@@ -5573,13 +5603,53 @@ impl Store {
         self.gates.flying(id)
     }
 
-    fn save_editor_unqueued(&mut self, id: &str, doc: &Document) -> Result<Meta> {
+    fn save_editor_unqueued(
+        &mut self,
+        id: &str,
+        doc: &Document,
+        overtaken: &dyn Fn() -> bool,
+    ) -> Result<Meta> {
         let _lock = self.begin_write()?;
+        if overtaken() {
+            return Err(Superseded.into());
+        }
         if !self.is_markdown(id) {
             return self.save_now(id, doc);
         }
         let disk = self.read_doc_text(id)?;
+        // A move rewrote the links of this file while the editor held them as they were: they are
+        // saved as the file has them now (and the editor is told, `follow_relinks`), not written back.
+        if let Some(relinks) = self.relinked_since_load(id, &disk) {
+            let mut followed = doc.clone();
+            relinks.apply(&mut followed);
+            self.keep_relinks(id, relinks);
+            return self.write_doc_against(id, &followed, Some(disk), true);
+        }
         self.write_doc_against(id, doc, Some(disk), true)
+    }
+
+    /// The links a rewrite of `id`'s file (a move, `relocate`) changed since the editor loaded it:
+    /// `disk` against the text it holds, when that is all that differs.
+    fn relinked_since_load(&self, id: &str, disk: &str) -> Option<Relinks> {
+        let before = self.loaded.borrow().get(id)?.clone();
+        if before == disk {
+            return None;
+        }
+        let relinks = Relinks::between(
+            &self.parse_doc(id, &before).ok()?,
+            &self.parse_doc(id, disk).ok()?,
+        )?;
+        (!relinks.is_empty()).then_some(relinks)
+    }
+
+    /// Links followed in `id`'s file that its editor has yet to follow (a save wrote them for it).
+    fn keep_relinks(&self, id: &str, relinks: Relinks) {
+        match self.relinked.borrow_mut().entry(id.to_string()) {
+            std::collections::hash_map::Entry::Occupied(mut o) => o.get_mut().then(relinks),
+            std::collections::hash_map::Entry::Vacant(v) => {
+                v.insert(relinks);
+            }
+        }
     }
 
     /// `save_editor` for the window's thread: the text is written, but a file
@@ -12336,6 +12406,8 @@ mod tests {
             clean_due: None,
             gates: Default::default(),
             save_job: None,
+            ledger: Default::default(),
+            relinked: Default::default(),
             slim: false,
             v4_stars: Default::default(),
         };

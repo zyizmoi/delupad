@@ -139,6 +139,8 @@ To watch the slides themselves in a scripted run, set `FDL_ANIMATE=1` (tools/har
 
 ## Large libraries
 
+Renaming a note that others link to (`cargo bench -p delu-doc --bench relink_bench`, 15,000 notes from `gen_library.py --vault 15000`, release, 4 Dec 2026): finding the linking notes from the link index takes 22 ms; the note with the most links (13) renamed takes 330 ms and its undo 288 ms, most of it the 13 durable rewrites (a version, a synced write each); an unlinked note renamed takes 24 ms. No file text is read but the linking notes'.
+
 A user who imported an Obsidian vault of more than 15,000 Markdown notes found browsing almost unusable. This section measures that case before and after the fix on `perf/big-library`.
 
 ### Environment

@@ -55,6 +55,10 @@ harness = false
 name = "store_bench"
 harness = false
 
+[[bench]]
+name = "relink_bench"
+harness = false
+
 [lints.rust]
 unsafe_code = "deny"
 # `objc`'s msg_send! checks `feature = "cargo-clippy"`, which rustc no longer knows about.
