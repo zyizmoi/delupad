@@ -208,8 +208,8 @@ impl Workspace {
             // What the Second reader page saved: when it reads, notes per read, kinds, battery.
             let settings = crate::settings::prefs().reader.to_settings();
             match Bridge::open(&notes, root, settings) {
-                Ok(b) => { self.reader.bridge = Some(b); self.reader.error = None; self.reader.choice = None; self.sync_embed_attach(); }
-                Err(e) => { self.reader.bridge = None; self.reader.error = Some(e.to_string()); }
+                Ok(b) => { self.reader.read_only = b.access().is_read_only(); self.reader.bridge = Some(b); self.reader.error = None; self.reader.choice = None; self.sync_embed_attach(); }
+                Err(e) => { self.reader.bridge = None; self.reader.read_only = false; self.reader.error = Some(e.to_string()); }
             }
             self.reader.top = top;
         }
@@ -266,7 +266,7 @@ impl Workspace {
     /// finished run and the wake-up itself; there is no polling timer.
     pub(crate) fn reader_evaluate(&mut self, cx: &mut Context<Self>) {
         self.reader.wake = None;
-        if self.view != crate::app::View::Doc || self.reader.path.is_none() || self.reader.bridge.is_none() { return }
+        if self.view != crate::app::View::Doc || self.reader.path.is_none() || self.reader.bridge.is_none() || self.reader.read_only { return }
         let now = super::clock::now_ms();
         let sensed = self.reader_sense();
         let prefs = crate::settings::prefs().reader;
@@ -381,6 +381,8 @@ impl Workspace {
     /// ⌘↵ and the Check me button.
     pub(crate) fn reader_check_me(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.reader.path.clone() else { return };
+        // A vault a newer Delu Pad changed: read it, write nothing; the status line says why.
+        if self.reader.read_only { cx.notify(); return }
         // Make sure the mirror holds what is on screen right now.
         if let Some((_, md)) = self.reader_note(cx)
             && let Some(b) = &mut self.reader.bridge { let _ = b.sync_note(&path, &md); }
