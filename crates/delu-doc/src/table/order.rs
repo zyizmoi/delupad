@@ -1,12 +1,12 @@
 //! The manual row order as sort keys: every record carries a string (base62,
-//! `board::fractional_index`, the rocicorp/fractional-indexing port) that
+//! `fractional_index`, the rocicorp/fractional-indexing port) that
 //! compares between its neighbours'. Moving or inserting a row gives that row
 //! a key between the two it lands between; no other row changes. Two copies
 //! that inserted at the same place may come up with the same key: the file
 //! is read in (key, id) order and `repair` gives one of them another.
 
 use super::model::{RecId, Record};
-use crate::board::fractional_index as fi;
+use crate::fractional_index as fi;
 
 /// A key that `fractional_index` can work from.
 pub fn valid(k: &str) -> bool {

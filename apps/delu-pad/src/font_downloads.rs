@@ -1,8 +1,6 @@
 //! Fonts that are not in the binary (docs/architecture/FONTS.md). Delu Pad fetches nothing: the catalog
-//! `packaging/fonts.json` is empty, so no document font is offered for download and no
-//! board font is fetched. The fork's download site (delu) and its curl fetch were removed
-//! (docs/architecture/network.md); the Xiaolai board face is used only when a build embeds it
-//! (`embed-xiaolai`, build.rs), otherwise CJK board text falls back to a system font.
+//! `packaging/fonts.json` is empty, so no document font is offered for download. The fork's
+//! download site (delu) and its curl fetch were removed (docs/architecture/network.md).
 //!
 //! A font that is in the catalog and already verified in the app's data folder is still
 //! read from there (`obtain`). `Changed` says a font arrived (or failed); `Tick` repaints
@@ -24,7 +22,6 @@ use web_time::Instant;
 /// Whether release builds list the fonts marked `trial` (being tried out
 /// before they are offered to everyone).
 pub const TRIAL_FONTS: bool = false;
-pub const XIAOLAI: &str = "xiaolai";
 
 #[derive(Deserialize, Debug)]
 pub struct Entry {
@@ -57,9 +54,6 @@ pub struct File {
     pub name: String,
     pub sha256: String,
     pub size: u64,
-    /// Stored deflated (Xiaolai).
-    #[serde(default)]
-    pub zlib: bool,
 }
 
 impl Entry {
@@ -178,46 +172,9 @@ pub fn init(cx: &gpui::App) {
     APP.with(|a| *a.borrow_mut() = Some(cx.to_async()));
 }
 
-/// Xiaolai compiled in (`embed-xiaolai`).
-fn embedded_xiaolai() -> Option<&'static [u8]> {
-    #[cfg(test)]
-    {
-        Some(include_bytes!(
-            "../assets/fonts/excalidraw/Xiaolai-Regular.ttf.zlib"
-        ))
-    }
-    #[cfg(not(test))]
-    {
-        crate::assets::FILES
-            .iter()
-            .find(|(p, _)| *p == "fonts/excalidraw/Xiaolai-Regular.ttf.zlib")
-            .map(|(_, b)| *b)
-    }
-}
-
-fn inflate(z: &[u8]) -> Option<&'static [u8]> {
-    miniz_oxide::inflate::decompress_to_vec_zlib(z)
-        .ok()
-        .map(|v| &*Box::leak(v.into_boxed_slice()))
-}
-
 /// A font's files (TrueType / OpenType), once it is here.
 pub fn fonts(id: &str) -> Option<Vec<&'static [u8]>> {
-    if let Some(f) = with(id, |s| s.fonts.clone()) {
-        return Some(f);
-    }
-    if id != XIAOLAI {
-        return None;
-    }
-    static EMBEDDED: OnceLock<Option<&'static [u8]>> = OnceLock::new();
-    let f = (*EMBEDDED.get_or_init(|| embedded_xiaolai().and_then(inflate)))?;
-    with(id, |s| s.fonts = Some(vec![f]));
-    Some(vec![f])
-}
-
-/// A one-file font's bytes (Xiaolai).
-pub fn font(id: &str) -> Option<&'static [u8]> {
-    fonts(id).and_then(|f| f.first().copied())
+    with(id, |s| s.fonts.clone())
 }
 
 /// Whether a fetch is under way.
@@ -377,13 +334,7 @@ fn arrived(
         None => {}
     }
     if ok {
-        if id == XIAOLAI {
-            delu_doc::board::text_measure::reset_char_width_cache();
-        }
-        // Document fonts register now (Xiaolai when a board first needs it).
-        if id != XIAOLAI {
-            register(id, cx.text_system());
-        }
+        register(id, cx.text_system());
     }
     let n = cx.try_global::<Changed>().map_or(0, |c| c.n) + 1;
     cx.set_global(Changed {
@@ -416,7 +367,7 @@ pub fn registered(id: &str) -> bool {
 
 /// Deletes font `id`'s cached files. GPUI cannot drop a font, so what this
 /// run registered keeps drawing until it quits; a document font is fetched
-/// again when picked again, Xiaolai stays loaded for the open boards.
+/// again when picked again.
 pub fn delete(id: &str) -> std::io::Result<()> {
     let Some(e) = entry(id) else { return Ok(()) };
     let dir = cache_dir();
@@ -428,9 +379,7 @@ pub fn delete(id: &str) -> std::io::Result<()> {
     }
     with(id, |s| {
         s.on_disk = Some(false);
-        if id != XIAOLAI {
-            s.fonts = None;
-        }
+        s.fonts = None;
     });
     Ok(())
 }
@@ -471,11 +420,7 @@ fn obtain(id: &str) -> Result<Vec<&'static [u8]>, Option<String>> {
             Some(b) => b,
             None => return Err(None),
         };
-        out.push(if f.zlib {
-            inflate(&b).ok_or_else(|| Some("inflate".to_string()))?
-        } else {
-            &*Box::leak(b.into_boxed_slice())
-        });
+        out.push(&*Box::leak(b.into_boxed_slice()));
     }
     Ok(out)
 }
@@ -492,7 +437,6 @@ mod tests {
             name: "a-0123456789ab.ttf".into(),
             sha256: hex(&Sha256::digest(bytes())),
             size: bytes().len() as u64,
-            zlib: false,
         }
     }
 
@@ -501,7 +445,6 @@ mod tests {
     fn the_catalog_is_empty_so_nothing_is_fetched() {
         assert!(catalog().is_empty());
         assert!(listed().next().is_none());
-        assert!(entry(XIAOLAI).is_none());
         assert!(
             parse(r#"{"fonts":[{"id":"a","family":"A","zh":"甲","en":"A","files":[]}]}"#).is_ok()
         );

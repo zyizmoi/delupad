@@ -236,33 +236,6 @@ fn parse_blocks(children: &[Node]) -> Vec<Block> {
 
 fn parse_block(e: &Element, out: &mut Vec<Block>) {
     let name = e.name.as_str();
-    // Ours: an Excalidraw scene. Other boards (飞书's `type="blank"`, cloud
-    // ones), or a scene that doesn't read, stay as they came.
-    if name == "whiteboard" && e.attr("type") == Some("excalidraw") {
-        let json: String = e
-            .children
-            .iter()
-            .filter_map(|n| {
-                if let Node::Text(t) = n {
-                    Some(t.as_str())
-                } else {
-                    None
-                }
-            })
-            .collect();
-        let height = e
-            .attr("height")
-            .and_then(|v| v.parse::<f32>().ok())
-            .filter(|h| h.is_finite() && *h > 0.)
-            .unwrap_or(crate::whiteboard::DEFAULT_HEIGHT);
-        if let Some(bd) = crate::whiteboard::Board::from_scene(&json, height) {
-            out.push(Block::new(
-                BlockKind::Board(std::sync::Arc::new(bd)),
-                RichText::default(),
-            ));
-            return;
-        }
-    }
     // Ours: a 数据表, by the file it shows. Without one it stays as it came.
     if name == "datatable"
         && let Some(src) = e.attr("src").filter(|s| !s.is_empty())
@@ -1273,14 +1246,6 @@ fn write_block(b: &Block, s: &mut String, depth: usize) {
             indent(s, depth);
             s.push_str("</column>\n");
         }
-        BlockKind::Board(bd) => {
-            s.push_str(&format!(
-                "<whiteboard type=\"excalidraw\" height=\"{}\">",
-                fmt_num(bd.height)
-            ));
-            s.push_str(&esc(&bd.scene_json()));
-            s.push_str("</whiteboard>\n");
-        }
         BlockKind::DataTable(t) => {
             s.push_str(&format!("<datatable src=\"{}\"", esc_attr(&t.src)));
             if let Some(n) = &t.table {
@@ -2022,7 +1987,6 @@ mod tests {
         let x = include_str!("../tests/fixtures/all-blocks.xml");
         let doc = parse(x).unwrap();
         assert_eq!(serialize(&doc), x);
-        assert!(doc.blocks.iter().any(|b| matches!(&b.kind, BlockKind::Board(bd) if bd.elements.len() == 3 && bd.height == 360.)));
         assert!(
             doc.blocks
                 .iter()
@@ -2068,7 +2032,6 @@ mod tests {
             "a = 1\nb = 2",
             "\\frac{1}{2}",
             "空项下的段落",
-            "画板 <&>",
         ] {
             assert!(text.contains(s), "{s:?} missing from {text:?}");
         }

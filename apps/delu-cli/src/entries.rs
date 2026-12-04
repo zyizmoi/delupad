@@ -234,7 +234,7 @@ impl Session {
         let it = self.item_at(spec, None)?;
         let ok = self.lib(&it.top)?.can_have_children(&it.id);
         if !ok {
-            return Err(fail("bad_place", format!("{} cannot hold child pages", it.path)).hint("a Delu Pad document (not a Markdown file, 画板 or 数据库) or a folder with a 正文 can"));
+            return Err(fail("bad_place", format!("{} cannot hold child pages", it.path)).hint("a Delu Pad document (not a Markdown file or 数据库) or a folder with a 正文 can"));
         }
         Ok((it.top, it.id))
     }
@@ -538,8 +538,8 @@ fn snake(s: &str) -> String {
 }
 
 impl Session {
-    /// 下载为 → Markdown (仅文本, or 所有内容 with `all`: pictures, files and 画板 beside it in
-    /// `<name>.assets/`); a 画板 as SVG or `.excalidraw`. Writes outside the library at once.
+    /// 下载为 → Markdown (仅文本, or 所有内容 with `all`: pictures and files beside it in
+    /// `<name>.assets/`). Writes outside the library at once.
     pub(crate) fn export(&mut self, a: &Value) -> R<Value> {
         if self.sandbox {
             return Err(
@@ -567,7 +567,7 @@ impl Session {
             ));
         }
         let i = match it.kind {
-            "doc" | "md" | "board" => self.doc_arg(&json!({ "doc": it.id }))?,
+            "doc" | "md" => self.doc_arg(&json!({ "doc": it.id }))?,
             "table" => {
                 return Err(fail("bad_args", format!("{} is a table", it.path))
                     .hint("tables export as CSV: delu table export TABLE --csv FILE"));
@@ -584,24 +584,6 @@ impl Session {
         let mut v = json!({ "path": it.path, "file": to.display().to_string() });
         let io = |e: anyhow::Error| fail("io", format!("{}: {e:#}", to.display()));
         match (it.kind, ext.as_str()) {
-            ("board", "svg" | "excalidraw") => {
-                let bd = delu_doc::whiteboard::board_of(&doc)
-                    .cloned()
-                    .unwrap_or_default();
-                let text = if ext == "svg" {
-                    bd.svg_in(&root)
-                } else {
-                    bd.file_json()
-                };
-                delu_doc::vfs::write(&to, text).map_err(|e| io(e.into()))?;
-                v["format"] = json!(ext);
-            }
-            ("board", _) => {
-                return Err(fail(
-                    "bad_args",
-                    "a 画板 exports to FILE.svg or FILE.excalidraw",
-                ));
-            }
             (_, "md" | "markdown") => {
                 // 子页面列表 shows the pages under it: a folder's 正文 lists the folder's.
                 let folder = self

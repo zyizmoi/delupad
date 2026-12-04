@@ -225,17 +225,7 @@ impl Store {
         if let Some(t) = title {
             doc.title = crate::model::RichText::plain(t);
         }
-        let new = if m.kind == DocKind::Board {
-            let board = doc
-                .blocks
-                .iter()
-                .find_map(|b| match &b.kind {
-                    crate::model::BlockKind::Board(bd) => Some(bd.clone()),
-                    _ => None,
-                })
-                .unwrap_or_default();
-            self.create_board_in(&doc.title.text, &board, parent)?
-        } else if m.markdown {
+        let new = if m.markdown {
             // A Markdown file copies as Markdown, into the library even from a 本机文件.
             let front = self.front_matter_of(id);
             self.create_markdown_in(&doc, &front, parent)?
@@ -301,7 +291,7 @@ impl Store {
                 }
                 continue;
             }
-            if !m.kind.is_doc() || m.kind == DocKind::Board {
+            if !m.kind.is_doc() {
                 continue;
             }
             let Ok(text) = crate::vfs::read_to_string(self.path(new)) else {

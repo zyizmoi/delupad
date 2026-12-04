@@ -427,61 +427,6 @@ pub fn text(op: &str, v: &Value) -> String {
                 o += &format!("  new field {} ({})\n", s(f, "name"), s(f, "type"));
             }
         }
-        "board" => {
-            let labels = list(v, "elements")
-                .filter(|e| e.get("in").is_some())
-                .count();
-            o += &format!(
-                "{}  rev {}  {} elements{}",
-                s(v, "path"),
-                s(v, "rev"),
-                list(v, "elements").count() - labels,
-                if labels > 0 {
-                    format!(" (+{labels} labels, shown on their shapes)")
-                } else {
-                    String::new()
-                }
-            );
-            if let Some(b) = v.get("bounds") {
-                o += &format!(
-                    ", within x {} y {} w {} h {}",
-                    s(b, "x"),
-                    s(b, "y"),
-                    s(b, "w"),
-                    s(b, "h")
-                );
-            }
-            o += "\n";
-            for e in list(v, "elements") {
-                if e.get("in").is_some() {
-                    continue;
-                } // labels show on their container
-                let what = [e.get("label"), e.get("text"), e.get("name")]
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .map(|t| format!("{:?}", one_line(t, 80)))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                let ends = match (e.get("from"), e.get("to")) {
-                    (None, None) => String::new(),
-                    (f, t) => format!(
-                        " {} → {}",
-                        f.and_then(Value::as_str).unwrap_or("·"),
-                        t.and_then(Value::as_str).unwrap_or("·")
-                    ),
-                };
-                o += &format!(
-                    "{:<22} {:<10} {},{} {}×{} {what}{ends}\n",
-                    s(e, "id"),
-                    s(e, "type"),
-                    s(e, "x"),
-                    s(e, "y"),
-                    s(e, "w"),
-                    s(e, "h")
-                );
-            }
-        }
         "history" if v.get("diff").is_some() => {
             o += &format!(
                 "{}: from version {} ({}) to now\n",
@@ -594,45 +539,6 @@ pub fn text(op: &str, v: &Value) -> String {
                     size(x["size"].as_u64().unwrap_or(0))
                 );
             }
-        }
-        "board_act" => {
-            o += &format!(
-                "{} {}{}\n",
-                s(v, "action"),
-                if v["changed"] == true {
-                    "done"
-                } else {
-                    "changed nothing"
-                },
-                v["added"]
-                    .as_array()
-                    .map(|l| format!(
-                        ": {}",
-                        l.iter()
-                            .filter_map(Value::as_str)
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ))
-                    .unwrap_or_default()
-            )
-        }
-        "board_set" => {
-            o += &format!(
-                "{} {}\n",
-                if v["changed"] == true {
-                    "set"
-                } else {
-                    "unchanged:"
-                },
-                v["set"]
-                    .as_array()
-                    .map(|l| l
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join(", "))
-                    .unwrap_or_default()
-            )
         }
         "tidy_spacing" => o += &format!("added {} space(s) in {}\n", s(v, "spaces"), s(v, "path")),
         "replace_text" => o += &format!("replaced {} in {}\n", s(v, "replaced"), s(v, "path")),
@@ -761,8 +667,6 @@ pub fn text(op: &str, v: &Value) -> String {
                 }
             )
         }
-        "board_add" => o += &format!("added {}\n", refs(&v["added"])),
-        "board_remove" => o += &format!("removed {} element(s)\n", s(v, "removed")),
         "create" | "mkdir" | "rename" | "mv" | "trash" | "restore" | "untrash" | "import"
         | "pin" | "unpin" | "duplicate" | "guide_import" => {}
         _ => o += &format!("{}\n", serde_json::to_string_pretty(v).unwrap_or_default()),

@@ -114,8 +114,7 @@
     "source": "cargo xtask guard size: no tracked file over 1 MB unless it is listed here, so growth is reviewed by name. No Git LFS: a clone without git-lfs would embed pointer text in include_bytes! fonts, and CI is local. Convert new screenshots to WebP.",
     "measured": null,
     "allow": [
-      "apps/delu-pad/assets/fonts/emoji/NotoColorEmoji.ttf",
-      "apps/delu-pad/assets/fonts/excalidraw/Xiaolai-Regular.ttf.zlib"
+      "apps/delu-pad/assets/fonts/emoji/NotoColorEmoji.ttf"
     ]
   },
   "screenshots": {

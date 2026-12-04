@@ -1759,16 +1759,13 @@ impl Workspace {
             let mut e = Editor::new(doc, modified, width, window, cx);
             e.cat_pinned = pinned;
             e.markdown = meta.as_ref().is_some_and(|m| m.markdown);
-            e.board_file = meta
-                .as_ref()
-                .is_some_and(|m| m.kind == crate::store::DocKind::Board);
             e.table_file = meta
                 .as_ref()
                 .is_some_and(|m| m.kind == crate::store::DocKind::Table);
             if let Some(m) = &meta {
                 e.created = m.created;
                 e.info = m.info;
-                if !e.board_file && !e.table_file {
+                if !e.table_file {
                     e.set_read_only(m.reading, cx);
                 }
                 // a build without 数据库 shows a table file's page as a placeholder, not to be edited
@@ -1843,7 +1840,7 @@ impl Workspace {
                     }
                 }
                 EditorEvent::Leave => {
-                    cx.defer_in(window, |this, window, cx| this.leave_board(window, cx))
+                    cx.defer_in(window, |this, window, cx| this.leave_file(window, cx))
                 }
                 // a 数据库's 笔记 cells (`table::notes`) work on the library directly: the lists follow
                 EditorEvent::LibraryChanged => {
@@ -1881,11 +1878,7 @@ impl Workspace {
                 window.focus(&f, cx);
             }
         }
-        // A 画板 opens straight into its board, over the whole window.
-        editor.update(cx, |e, cx| {
-            e.open_board_file(window, cx);
-            e.open_table_file(window, cx);
-        });
+        editor.update(cx, |e, cx| e.open_table_file(window, cx));
         self.hold_visit(id);
         if let Some(m) = self.store.touch(id)
             && let Some(e) = self.entries.edit().iter_mut().find(|e| e.id == id)
@@ -1902,7 +1895,7 @@ impl Workspace {
         self.current = Some(id.to_string());
         self.reader_open(window, cx);
         self.graph_open(cx);
-        // Pasted images, 数据库 and 画板 belong to this document's top-level folder, and it has its own look.
+        // Pasted images and 数据库 belong to this document's top-level folder, and it has its own look.
         if self.store.set_active(id) {
             cx.defer(crate::settings::top_switched);
         }
@@ -2295,9 +2288,9 @@ impl Workspace {
         cx.notify();
     }
 
-    /// 退出 on a standalone 画板: save it, close it, and show the folder it
+    /// 退出 on a standalone 数据库 file: save it, close it, and show the folder it
     /// is in (the default page at the top).
-    fn leave_board(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn leave_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.flush(cx) {
             return;
         }
@@ -2703,14 +2696,6 @@ impl Workspace {
         if self.unsaved {
             self.flush(cx);
             return true;
-        }
-        // A 画板 in the middle of a drag or a text: its file is looked at again once it ends.
-        if self
-            .editor
-            .as_ref()
-            .is_some_and(|e| e.read(cx).board_busy(cx))
-        {
-            return false;
         }
         // A newly opened sibling can be clean while its source view still has a pending edit.
         if cx
@@ -3184,12 +3169,6 @@ impl Workspace {
             .as_ref()
             .map(|e| display_title(&e.read(cx).core.doc.title.text))
             .unwrap_or_default();
-        // a 画板 block open in the document's place: the document becomes a
-        // crumb back to it, and the board is the page
-        let board_block = self
-            .editor
-            .as_ref()
-            .is_some_and(|e| e.read(cx).board_block_open());
         let table_block = self
             .editor
             .as_ref()
@@ -3343,41 +3322,6 @@ impl Workspace {
                 .into_any_element(),
             );
             crumbs.push(sep());
-        }
-        if board_block {
-            crumbs.push(
-                crate::design::focus::focusable(
-                    div()
-                        .id("crumb-board-doc")
-                        .no_drag()
-                        .min_w(px(28.))
-                        .max_w(px(200.))
-                        .px(px(4.))
-                        .flex()
-                        .items_center()
-                        .rounded(px(4.))
-                        .cursor_default()
-                        .text_color(crate::ui::crumb_ink())
-                        .hover(|s| s.text_color(crate::ui::crumb_page()))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .child(ui_text(title.clone()).optical()),
-                        ),
-                    4.,
-                )
-                .on_click(cx.listener(|w, _, window, cx| {
-                    if let Some(e) = w.editor.clone() {
-                        e.update(cx, |e, cx| e.close_open_board(window, cx))
-                    }
-                }))
-                .into_any_element(),
-            );
-            crumbs.push(sep());
-            title = crate::settings::tr("画板", "Board").to_string();
         }
         if table_block {
             crumbs.push(
@@ -3614,7 +3558,7 @@ pub const HEADER_H: f32 = 44.;
 /// window's minimum width: a narrower window hides the sidebar.
 pub const DOC_MIN_W: f32 = 480.;
 pub(crate) const HEADER_ACTIONS_H: f32 = 32.;
-/// The header's left inset beside the sidebar: where the breadcrumbs start, and the board's chrome under them (#526).
+/// The header's left inset beside the sidebar: where the breadcrumbs start (#526).
 pub(crate) const HEADER_INSET_L: f32 = 18.;
 /// Between the icon buttons of a header row: a folder page's (搜索 … "+") and the sidebar's
 /// (添加文件夹, the toggle). 2, the folder header's spacing since #421.

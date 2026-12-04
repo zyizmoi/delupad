@@ -156,8 +156,6 @@ impl Meta {
 pub enum DocKind {
     #[default]
     Doc,
-    /// 画板: a `.excalidraw` file (Excalidraw's own JSON).
-    Board,
     /// 数据表: a `.sqlite` file (`table::sqlite`). Read and written by the
     /// table itself; the store only knows it as a page holding one 数据表 block.
     Table,
@@ -178,14 +176,13 @@ impl DocKind {
                     "xml"
                 }
             }
-            DocKind::Board => "excalidraw",
             DocKind::Table => "sqlite",
         }
     }
 
     /// A library file's kind and whether it is Markdown, by its name, in any
     /// case (`shown::LIBRARY_FILES`). `None`: not a library file (older builds
-    /// skip `.excalidraw` the same way). By name only: `shown::ours` looks inside.
+    /// skip files of other kinds the same way). By name only: `shown::ours` looks inside.
     pub fn of_name(name: &str) -> Option<(DocKind, bool)> {
         crate::shown::kind_of_name(name)
     }
@@ -3270,9 +3267,6 @@ impl Store {
 
     /// `text` (a file's contents) as a document.
     fn parse_doc(&self, id: &str, text: &str) -> Result<Document> {
-        if self.kind(id) == DocKind::Board {
-            return crate::whiteboard::parse_file(text, &self.markdown_title(id));
-        }
         if self.kind(id) == DocKind::Table {
             return Ok(crate::table::file_doc(
                 &self.markdown_title(id),
@@ -3331,9 +3325,7 @@ impl Store {
     /// (`MarkdownLoad::run`) and finish with `finish_markdown_load`. None for anything else, which
     /// `load_for_edit` reads as before, its errors included.
     pub fn markdown_load(&self, id: &str) -> Option<MarkdownLoad> {
-        if !self.index.contains_key(id)
-            || !self.is_markdown(id)
-            || matches!(self.kind(id), DocKind::Board | DocKind::Table)
+        if !self.index.contains_key(id) || !self.is_markdown(id) || self.kind(id) == DocKind::Table
         {
             return None;
         }
@@ -3482,9 +3474,6 @@ impl Store {
         doc: &Document,
         disk: Option<&str>,
     ) -> (String, Vec<(PathBuf, String)>) {
-        if self.kind(id) == DocKind::Board {
-            return (crate::whiteboard::write_file(doc), vec![]);
-        }
         if self.kind(id) == DocKind::Table {
             return (String::new(), vec![]);
         }
@@ -5403,11 +5392,6 @@ impl Store {
         {
             return Ok(None);
         }
-        // An empty `.excalidraw` reads as an empty board: here it is a writer between truncating and writing.
-        anyhow::ensure!(
-            kind != DocKind::Board || !disk.trim().is_empty(),
-            "画板文件是空的，可能正在写入"
-        );
         // So does an empty DocxXML file as an empty page (a save never writes one), which a save would then keep (#488).
         anyhow::ensure!(
             self.is_markdown(id) || !disk.trim().is_empty(),
@@ -5880,54 +5864,6 @@ impl Store {
             )
             .text
         );
-        if let Err(e) = self
-            .write_file(&self.path(&id), text.as_bytes())
-            .and_then(|_| self.save_index())
-        {
-            self.index.remove(&id);
-            return Err(e);
-        }
-        self.record_file_change(&id, None);
-        drop(lock);
-        self.place_new(&id, parent)?;
-        Ok(id)
-    }
-
-    /// A new 画板 in folder `parent`: a `.excalidraw` file named `title`, holding
-    /// `board`. Only in the folder layout (the old one is migrated on open).
-    pub fn create_board_in(
-        &mut self,
-        title: &str,
-        board: &crate::whiteboard::Board,
-        parent: Option<&str>,
-    ) -> Result<String> {
-        anyhow::ensure!(!self.flat, "旧格式的文档库不能新建画板");
-        let id = uuid::Uuid::new_v4().to_string();
-        let lock = self.begin_write()?;
-        self.validate_folder(None, parent)?;
-        let t = now();
-        let dir = self.folder_rel(parent);
-        let rel = join_rel(
-            &dir,
-            &self.free_name(
-                &dir,
-                &file_name_for(title),
-                Some(DocKind::Board.ext(false)),
-                None,
-            ),
-        );
-        self.index.insert(
-            id.clone(),
-            Meta {
-                created: t,
-                modified: t,
-                opened: t,
-                rel,
-                ..Default::default()
-            },
-        );
-        derive_tree(&mut self.index);
-        let text = board.file_json();
         if let Err(e) = self
             .write_file(&self.path(&id), text.as_bytes())
             .and_then(|_| self.save_index())
@@ -7883,115 +7819,6 @@ mod tests {
     }
 
     #[test]
-    fn a_board_written_outside_is_taken_in() {
-        let lib = Lib::new("board-outside");
-        let mut s = lib.open();
-        let b = crate::whiteboard::Board::from_file(include_str!(
-            "../tests/fixtures/board/all-elements.excalidraw"
-        ))
-        .unwrap();
-        let id = s.create_board_in("草图", &b, None).unwrap();
-        let file = lib.0.join("草图.excalidraw");
-        let d = s.load_for_edit(&id, false).unwrap();
-        // Its own save is not an outside change.
-        s.save(&id, &d).unwrap();
-        assert!(s.refresh_external(&id).unwrap().is_none());
-        // An agent adds a shape: the open editor takes the new board in.
-        let mut more = crate::whiteboard::board_of(&d).unwrap().clone();
-        let mut shape = more.elements[0].clone();
-        shape.id = "from-agent".into();
-        more.elements.push(shape);
-        let written = more.file_json();
-        // Caught half written, or emptied before being written again: an error, the baseline kept.
-        crate::vfs::write(&file, &written[..written.len() / 2]).unwrap();
-        assert!(s.refresh_external(&id).is_err());
-        crate::vfs::write(&file, "").unwrap();
-        assert!(s.refresh_external(&id).is_err());
-        crate::vfs::write(&file, &written).unwrap();
-        let got = s.refresh_external(&id).unwrap().expect("taken in");
-        assert!(
-            crate::whiteboard::board_of(&got)
-                .unwrap()
-                .elements
-                .iter()
-                .any(|e| e.id == "from-agent")
-        );
-        assert!(s.refresh_external(&id).unwrap().is_none(), "taken in once");
-        // Edited here meanwhile and changed outside again: the save refuses to write over it, as a document's does.
-        crate::vfs::write(&file, b.file_json()).unwrap();
-        let mut mine = got.clone();
-        let crate::model::BlockKind::Board(bd) = &mut mine.blocks[0].kind else {
-            panic!("not a board")
-        };
-        std::sync::Arc::make_mut(bd).elements.clear();
-        assert!(s.save_editor(&id, &mine).is_err());
-        assert_eq!(
-            crate::vfs::read_to_string(&file).unwrap(),
-            b.file_json(),
-            "the outside version is left as it was"
-        );
-    }
-
-    #[test]
-    fn a_board_is_a_file_of_its_own() {
-        let lib = Lib::new("board");
-        let mut s = lib.open();
-        let folder = s.create_folder("草图", None).unwrap();
-        let b = crate::whiteboard::Board::from_file(include_str!(
-            "../tests/fixtures/board/all-elements.excalidraw"
-        ))
-        .unwrap();
-        let id = s.create_board_in("流程", &b, Some(&folder)).unwrap();
-        let file = lib.0.join("草图/流程.excalidraw");
-        let text = crate::vfs::read_to_string(&file).unwrap();
-        assert!(text.starts_with("{\n  \"type\": \"excalidraw\""));
-        let e = s.list().into_iter().find(|e| e.id == id).unwrap();
-        assert_eq!(
-            (e.meta.kind, e.title.as_str(), e.meta.parent.as_deref()),
-            (DocKind::Board, "流程", Some(folder.as_str()))
-        );
-        // Editing saves the 画板 only; the title is the file's name.
-        let mut d = s.load_for_edit(&id, false).unwrap();
-        assert_eq!(d.title.text, "流程");
-        let crate::model::BlockKind::Board(bd) = &mut d.blocks[0].kind else {
-            panic!("not a board")
-        };
-        std::sync::Arc::make_mut(bd).elements[0].opacity = 50.;
-        d.title = crate::model::RichText::plain("流程图");
-        s.save(&id, &d).unwrap();
-        let file = lib.0.join("草图/流程图.excalidraw");
-        assert!(file.fs_is_file() && !lib.0.join("草图/流程.excalidraw").fs_exists());
-        assert!(
-            !crate::vfs::read_to_string(&file)
-                .unwrap()
-                .contains("流程图")
-        );
-        // Reopened from disk, it reads back the same.
-        let mut s = lib.open();
-        let e = s.list().into_iter().find(|e| e.id == id).unwrap();
-        assert_eq!((e.meta.kind, e.title.as_str()), (DocKind::Board, "流程图"));
-        let again = s.load(&id).unwrap();
-        let kinds = |d: &Document| d.blocks.iter().map(|b| b.kind.clone()).collect::<Vec<_>>();
-        assert_eq!(kinds(&again), kinds(&d));
-        assert_eq!(
-            crate::whiteboard::write_file(&again),
-            crate::vfs::read_to_string(&file).unwrap()
-        );
-        // Through the 回收站 and back as a 画板.
-        s.delete(&id, None).unwrap();
-        assert!(
-            lib.0
-                .join(".delu/library/trash")
-                .join(format!("{id}.excalidraw"))
-                .fs_is_file()
-        );
-        assert_eq!(s.list_trash()[0].title, "流程图");
-        s.restore(&id).unwrap();
-        assert!(file.fs_is_file());
-        assert_eq!(kinds(&s.load(&id).unwrap()), kinds(&d));
-    }
-
-    #[test]
     fn index_keeps_entries_of_unknown_kinds() {
         // A newer build's file kind: this build neither lists it nor drops its entry.
         let lib = Lib::new("foreign");
@@ -8024,56 +7851,6 @@ mod tests {
         assert_eq!(
             (entry("草图/新东西.future"), entry("图/新东西.future")),
             (None, Some(("keep-me".into(), true)))
-        );
-    }
-
-    #[test]
-    fn an_open_board_survives_a_build_that_drops_it() {
-        // An older build rewrites the index without the 画板; the open editor still saves.
-        let lib = Lib::new("dropped");
-        // Older builds cannot open FORMAT 5 at all.
-        STAY_4.with(|k| k.set(true));
-        let mut s = lib.open();
-        let b = crate::whiteboard::Board::from_file(include_str!(
-            "../tests/fixtures/board/all-elements.excalidraw"
-        ))
-        .unwrap();
-        let id = s.create_board_in("流程", &b, None).unwrap();
-        let mut d = s.load_for_edit(&id, false).unwrap();
-        let index = lib.0.join(".delu/library/index.json");
-        let rewrite = |f: &dyn Fn(&mut DiskIndex)| {
-            let mut disk: DiskIndex =
-                serde_json::from_slice(&crate::vfs::read(&index).unwrap()).unwrap();
-            f(&mut disk);
-            crate::vfs::write(&index, serde_json::to_vec(&disk).unwrap()).unwrap();
-        };
-        let edit = |d: &mut Document, o: f64| {
-            let crate::model::BlockKind::Board(bd) = &mut d.blocks[0].kind else {
-                panic!("not a board")
-            };
-            std::sync::Arc::make_mut(bd).elements[0].opacity = o;
-        };
-        rewrite(&|disk| {
-            disk.remove("流程.excalidraw");
-        });
-        edit(&mut d, 50.);
-        s.save(&id, &d).unwrap();
-        // Or found again by a later `list`, under a new id.
-        rewrite(&|disk| {
-            disk.get_mut("流程.excalidraw").unwrap().id = "found-again".into();
-        });
-        edit(&mut d, 40.);
-        s.save(&id, &d).unwrap();
-        let ids: Vec<String> = s
-            .list()
-            .into_iter()
-            .filter(|e| e.meta.kind == DocKind::Board)
-            .map(|e| e.id)
-            .collect();
-        assert_eq!(ids, vec![id.clone()]);
-        assert_eq!(
-            crate::whiteboard::write_file(&s.load(&id).unwrap()),
-            crate::vfs::read_to_string(lib.0.join("流程.excalidraw")).unwrap()
         );
     }
 
@@ -11617,14 +11394,11 @@ mod tests {
             .unwrap();
         let plain = s.create_from(&doc("纯")).unwrap();
         let md = s.create_markdown(&doc("记"), "").unwrap();
-        let b = s
-            .create_board_in("板", &crate::whiteboard::Board::default(), None)
-            .unwrap();
         let t = s
             .create_table_in("表", &crate::table::Base::blank(0), None)
             .unwrap();
         s.list();
-        for id in [&f, &d, &plain, &md, &b, &t] {
+        for id in [&f, &d, &plain, &md, &t] {
             s.delete(id, None).unwrap();
         }
         let trash = s.list_trash();
@@ -11646,7 +11420,6 @@ mod tests {
             (None, None)
         );
         assert!(get(&md).meta.markdown);
-        assert_eq!(get(&b).meta.kind, DocKind::Board);
         assert_eq!(get(&t).meta.kind, DocKind::Table);
     }
 
@@ -14109,13 +13882,9 @@ mod tests {
                 .unwrap()
                 .contains("href=\"方案.xml\"")
         );
-        // Only documents get children: not 画板, not folders without a 正文.
+        // Only documents get children: not folders without a 正文.
         let f = s.create_folder("夹", None).unwrap();
         assert!(!s.can_have_children(&f) && s.create_child(&f, &doc("x")).is_err());
-        let board = s
-            .create_board_in("板", &crate::whiteboard::Board::default(), None)
-            .unwrap();
-        assert!(!s.can_have_children(&board));
         // Nor a Markdown file: it stays where it is, no folder is made.
         let md = s.create_markdown(&doc("笔记"), "").unwrap();
         assert!(!s.can_have_children(&md) && s.create_child(&md, &doc("x")).is_err());
@@ -14257,21 +14026,6 @@ mod tests {
             Some(by_rel("双").id.as_str())
         );
         assert!(s.folder_of_note(&by_rel("双/双.md").id).is_none());
-        // A 画板 is never a 正文.
-        crate::vfs::create_dir_all(lib.0.join("板")).unwrap();
-        crate::vfs::write(
-            lib.0.join("板/板.excalidraw"),
-            crate::whiteboard::Board::default().file_json(),
-        )
-        .unwrap();
-        assert!(
-            s.list()
-                .iter()
-                .find(|e| e.meta.rel == "板")
-                .unwrap()
-                .note
-                .is_none()
-        );
     }
 
     /// Opening a 数据库 keeps the file as a version unless the newest is the same: a file
@@ -15658,7 +15412,7 @@ mod tests {
                 found("files/u/说明.pdf")
             ]
         );
-        // A board keeps its images' paths as written and reads them here too.
+        // A page keeps its images' paths as written and reads them here too.
         for w in [
             "C:\\Users\\me\\Documents\\Delu Pad\\.assets\\p.png",
             "/Users/me/Documents/Delu Pad/.assets/p.png",
@@ -15725,7 +15479,7 @@ mod tests {
     /// docs/architecture/FORMAT.md's rule, for every writer: what a library holds names its
     /// own files relative, with `/`. Every file each one writes (a page, a
     /// Markdown page in a folder, one outside the library with its copies,
-    /// 思源导入, a board, the library's own records) is scanned for a `\`, a
+    /// 思源导入, the library's own records) is scanned for a `\`, a
     /// drive letter or the library's absolute path. (A file outside the
     /// library keeps its absolute path: the test uses none.)
     #[test]
@@ -15782,23 +15536,6 @@ mod tests {
         )
         .unwrap();
         s.end_batch().unwrap();
-        // A board's pictures, as inserting one keeps it.
-        let mut board = crate::whiteboard::Board::default();
-        let path = crate::paths::portable_in(&assets.join("p.png"), &lib.0);
-        board.files.insert(
-            "f".into(),
-            crate::board::types::FileData {
-                id: "f".into(),
-                mime_type: "image/png".into(),
-                data_url: None,
-                path,
-                created: 0,
-                last_retrieved: None,
-                version: None,
-                extra: Default::default(),
-            },
-        );
-        s.create_board_in("画板", &board, None).unwrap();
         fn files(dir: &Path, out: &mut Vec<PathBuf>) {
             for e in crate::vfs::read_dir(dir).unwrap().flatten() {
                 let p = e.path();
@@ -15875,8 +15612,6 @@ mod tests {
         s.set_width(&a, PageWidth::Wide).unwrap();
         s.create_markdown_in(&doc("笔记"), "---\ntags: [x]\n---\n", Some(&f))
             .unwrap();
-        s.create_board_in("草图", &crate::whiteboard::Board::default(), Some(&f))
-            .unwrap();
         s.create_table_in("书单", &crate::table::Base::blank(0), Some(&f))
             .unwrap();
         let sub = s.create_folder("子夹", Some(&f)).unwrap();
@@ -15887,7 +15622,6 @@ mod tests {
         for rel in [
             "资料 副本/甲.xml",
             "资料 副本/笔记.md",
-            "资料 副本/草图.excalidraw",
             "资料 副本/书单.sqlite",
             "资料 副本/子夹/乙.xml",
         ] {
@@ -15909,7 +15643,7 @@ mod tests {
                 .filter(|e| e.meta.parent.as_deref() == Some(p))
                 .count()
         };
-        assert_eq!((inside(&copy), inside(&f)), (5, 5));
+        assert_eq!((inside(&copy), inside(&f)), (4, 4));
         assert!(list.iter().any(|e| e.meta.parent.as_deref() == Some(&copy)
             && e.title == "甲"
             && e.meta.width == PageWidth::Wide));

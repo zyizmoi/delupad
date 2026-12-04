@@ -352,7 +352,7 @@ Starting with the 60,000-note vault (`gen_library.py --vault 60000`): the first 
 
 Physical footprint (Activity Monitor's 内存 column) by `tools/perf/mem_probe.py`, measured 2026-11-28 on the Mac mini above at 1× scale (on a 2× display the window's surfaces, glyph atlases and decoded pictures take about four times as much). `small` is malloc's small and tiny regions (entries, metadata, layout), `pixels` its large blocks and untagged VM (decoded images, big buffers), `gpu` textures. Each point is taken some seconds after getting there. The same step differs by up to 90 MB between runs, depending on when a background listing or a metadata merge last ran: compare trends, not single numbers.
 
-The library is the 15,000-note vault with `Gallery/` and `Data/` as in [Folder pages](#folder-pages-hover-card-previews-and-opening), plus a note with 30 of the photos and a 画板 with the same 30 (`Gallery/Many photos.md`, `Gallery/Photo board.excalidraw`). Three rounds of: `Inbox` scrolled through, the 1.3 MB document scrolled through, the 30,000-record 数据库 scrolled, `Gallery`, the photo note scrolled, the board, then Home for 35 s. MB, mean of two runs:
+The library is the 15,000-note vault with `Gallery/` and `Data/` as in [Folder pages](#folder-pages-hover-card-previews-and-opening), plus a note with 30 of the photos (`Gallery/Many photos.md`). Three rounds of: `Inbox` scrolled through, the 1.3 MB document scrolled through, the 30,000-record 数据库 scrolled, `Gallery`, the photo note scrolled, then Home for 35 s. MB, mean of two runs:
 
 | Step | Total | small | pixels | gpu |
 |---|---:|---:|---:|---:|
@@ -362,10 +362,9 @@ The library is the 15,000-note vault with `Gallery/` and `Data/` as in [Folder p
 | 数据库, 30,000 records × 31 columns | 417 | 255 | 117 | 27 |
 | `Gallery` (album cards with photos) | 420 | 263 | 104 | 35 |
 | 30 photos in one note | 517 | 251 | 146 | 101 |
-| 30 photos on a board | 396 | 237 | 106 | 39 |
 | Home, 35 s later | 346 | 188 | 104 | 35 |
 
-- **Pictures** are the largest step and are given back: the photo note adds about 66 MB of textures and 40-45 MB of pixels, gone again a page later (`DocImages` decodes at the size shown, keeps only the atlas texture once drawn, and drops what no window drew for 30 s or past 64 MiB). The board decodes at its zoom (26 % here), so the same 30 photos add only a few MB. The folder page's photo cards add about 8 MB of textures.
+- **Pictures** are the largest step and are given back: the photo note adds about 66 MB of textures and 40-45 MB of pixels, gone again a page later (`DocImages` decodes at the size shown, keeps only the atlas texture once drawn, and drops what no window drew for 30 s or past 64 MiB). The folder page's photo cards add about 8 MB of textures.
 - **The 数据库** costs 23 MB while open on its own (scrolled to its photo column and through about 7,500 rows; the grid shows attachments as names, decoding nothing) and is given back on leaving.
 - **Long use** does not only grow: after each round Home is at 299-307 MB in one run and 476, 379, 310 MB in the other, and at the end of the third round both are back within 30 MB of the start. No leak (the earlier `leaks` run found 2.4 KB).
 - **Many notes** cost about 10 KB each, all the time: 280-316 MB for the 15,000-note vault and 700-750 MB for 60,000 notes (`small` 444-487 MB, `pixels` 210 MB), most of it the entries (each with its whole text for search and previews) and the metadata kept in several copies (the merged view, the index, and a copy of the index to tell whether memory is still what the disk says).

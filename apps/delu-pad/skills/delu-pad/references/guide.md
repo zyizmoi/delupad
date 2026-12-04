@@ -1,7 +1,7 @@
 # delu: the Delu Pad library for agents
 
 `delu` reads, searches and edits a Delu Pad library: a folder of documents
-(`.xml` DocxXML and `.md` Markdown), boards (`.excalidraw`) and 数据库
+(`.xml` DocxXML and `.md` Markdown) and 数据库
 (`.sqlite`). `delu guide` prints this guide as the installed `delu` knows
 it; `delu help COMMAND` shows one command in detail.
 
@@ -47,7 +47,7 @@ judgement on the previous result.
 ## Commands
 
 ```
-delu ls [FOLDER] [-r] [--kind doc|md|board|table|folder] [--sort path|place|modified|created|title]   place: the sidebar's order
+delu ls [FOLDER] [-r] [--kind doc|md|table|folder] [--sort path|place|modified|created|title]   place: the sidebar's order
 delu find WORDS… [--in FOLDER] [--limit N]    documents holding every word, best first, with matching blocks
 delu outline DOC                              headings with refs and section sizes; rev
 delu read DOC[#REF] [--section|--no-heading] [--as md|text|xml|json] [--max-chars N]   the body (the title is the document's name); 40000 chars by default, 0: all
@@ -56,7 +56,7 @@ delu links DOC                                @mentions out of DOC and into it
 delu path DOC|FOLDER [--relative]             the file or folder on disk (what Delu Pad's 复制路径 copies); every command takes it back as DOC
 delu check                                    unreadable files, broken links, empty pages, unused assets
 
-delu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind doc|md|board|table] [--fields A,B | --csv TEXT|-]
+delu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind doc|md|table] [--fields A,B | --csv TEXT|-]
 delu mkdir NAME [--in FOLDER]
 delu insert DOC [--after|--before|--into|--end-of REF | --start | --end] --md TEXT|-
 delu replace DOC#REF [--section] --md TEXT|-
@@ -77,7 +77,7 @@ delu info ITEM              where, created/modified, words, characters, size, ve
 delu props DOC [--icon EMOJI|none] [--cover FILE|none] [--width standard|wide|full]
               [--reading on|off] [--refs on|off] [--outline on|off] [--info-row off|created,modified]
 delu convert DOC --to md|doc [--force]      error confirm lists what would be lost
-delu export DOC --to FILE.md [--all] [--force]   --all: pictures and files in FILE.assets/; a board: FILE.svg
+delu export DOC --to FILE.md [--all] [--force]   --all: pictures and files in FILE.assets/
 
 delu folders                the folders the app's sidebar lists (name, path, key, default)
 delu folders add PATH [--force]     open a folder there, where it is (nothing copied)
@@ -98,12 +98,6 @@ delu table field change DOC NAME [--name N] [--type T] [--add-option X] [--remov
 delu table field rename DOC NAME NEW | delu table field delete DOC NAME… | delu table field duplicate DOC NAME
 delu table view DOC | view add DOC NAME [--kind K] | view set DOC NAME … | view rename DOC NAME NEW | view delete DOC NAME
 delu table new DOC NAME [--fields A,B] | delu table rename DOC NAME NEW | delu table remove DOC NAME [--force]
-delu board DOC[#REF] [--full]
-delu board add DOC[#REF] --elements JSON|- [--replace]
-delu board rm DOC[#REF] ID…
-delu board set DOC ID… [--x N] [--y N] [--stroke #hex] [--fill #hex|none] [--opacity 0-100] [--link URL|none]
-delu board duplicate|front|back|forward|backward|group|ungroup|lock|unlock DOC ID…
-delu board align DOC left|right|top|bottom|center|middle ID… | board distribute DOC x|y ID… | board flip DOC x|y ID…
 
 delu history DOC [VERSION]  versions kept (1 = newest), or what changed since one
 delu restore DOC VERSION    put DOC back as it was (undoable: the current text is kept first)
@@ -111,7 +105,7 @@ delu history save DOC [--label NAME] | history label DOC VERSION [NAME] | histor
 delu trash                  what is in the trash
 delu trash purge NAME… --force | delu trash empty --force   delete for good
 delu untrash NAME…          bring documents and folders back
-delu import PATH… [--in FOLDER]   .md/.txt, .xml, .csv/.tsv (as a 数据库), .excalidraw; a folder of notes
+delu import PATH… [--in FOLDER]   .md/.txt, .xml, .csv/.tsv (as a 数据库); a folder of notes
                              (Obsidian, Typora…) with its folders; 思源笔记 (workspace, notebook, .sy.zip)
 delu settings [--trash-days N] [--history-limit N]   days the trash keeps things, versions kept
 delu assets | delu assets clean [NAME…]   pictures and files no document uses
@@ -158,7 +152,7 @@ paths starting in it, not the app's list) and `--json` (every field, for
 parsing).
 
 Kinds of blocks: text, h1…h9, bullet, ordered, todo, code, quote, callout,
-divider, image, table, grid, column, file, board, datatable, countdown,
+divider, image, table, grid, column, file, datatable, countdown,
 subpages, raw:TAG (kept verbatim).
 
 **Heading auto-numbering.** A heading can number itself (`seq="auto"`; typing
@@ -196,19 +190,6 @@ currency rating link created_time modified_time. A type change converts the
 cells and reports how many it lost; a formula is checked first (`bad_formula`
 says where). The first field, the last view and the last table stay. `delu
 help table` has every option.
-
-**画板.** `board` lists elements: id, type, x,y, w×h, text or label, and
-`from → to` for bound arrows, plus the bounds of the whole drawing. Add
-elements with Excalidraw skeletons (as `convertToExcalidrawElements`):
-`{"type": "rectangle"|"ellipse"|"diamond"|"text"|"arrow"|"line"|"frame",
-"x", "y", "width", "height", "label": {"text"}, "text" (text elements),
-"id" (your own, to point arrows at), "start": {"id"}, "end": {"id"} (arrows),
-"strokeColor", "backgroundColor"}`. An arrow with `start` and `end` ids and no
-x/y is drawn from edge to edge and bound to both (ids may name elements
-already on the board). `added` names the new shapes, then the arrows; the
-text inside a shape is its label, listed with it. Place new shapes beside
-the current bounds.
-A new board: `delu new 架构图 --kind board`.
 
 ## The app
 
@@ -261,8 +242,6 @@ Top-level `await` and `return` work; a returned value is printed. `help()` and
 - `doc.views()` → `[{name, kind, where, sort, group, hidden, stats, rows}]`; `doc.addView(name, {kind})`; `doc.setView(name, {where, any, sort, group, hide, show, order, stack, date, end, stats: {field: stat}, clear})`; `doc.renameView(name, to)`; `doc.deleteView(name)`
 - `doc.duplicateRows(rows)` → new ids; `doc.moveRows(rows, {before, after, to})`; `doc.duplicateField(name)` → its name
 - `doc.addTable(name, {fields, csv})`; `doc.renameTable(name, to)`; `doc.removeTable(name, {force})` (each table op takes `{table}` to pick a table of the file)
-- `doc.board({at, full})` → `{elements, bounds}`; `doc.addToBoard(skeletons, {at, replace})` → ids; `doc.removeFromBoard(ids)`
-- `doc.boardAction(action, ids)` (action: duplicate, front, back, forward, backward, group, ungroup, align-left…middle, distribute-x|y, flip-x|y, lock, unlock); `doc.setOnBoard(ids, {x, y, stroke, fill, opacity, link})`
 - `doc.history(version?)` → `{versions}` or `{diff}`; `doc.restore(version)`; `doc.saveVersion(label?)`, `doc.labelVersion(v, label)`, `doc.deleteVersions(vs)`, `doc.copyVersion(v, title?)`
 - `console.log(...)` / `print(...)`: objects print as JSON
 
@@ -272,7 +251,7 @@ is taken, a row object works too. Errors thrown by `lib` carry `code` and
 
 The script runs in a sandbox: no files, network or processes, only `lib`
 (so no `import`; run `delu import` from the shell). It stops after 60 s
-(`--timeout`). A document or board made with `lib.create` can be read and
+(`--timeout`). A document made with `lib.create` can be read and
 edited in the same script; it is written when the script ends (so it cannot
 be mentioned with `[[…]]` until the next run). A new 数据库 can be filled from
 the next run. Renames, moves and trashing also take effect when the script
@@ -331,18 +310,6 @@ delu table field add 书单 评分 --type rating --format stars=5
 delu table view add 书单 在读 --kind kanban
 delu table view set 书单 在读 --where '状态 != 读完' --sort 评分:desc --stack 状态
 delu table 书单 --view 在读 --stats --as md
-```
-
-Draw a flow on a new board from a document's headings (an arrow with
-`start`/`end` ids and no position runs from edge to edge, bound to both):
-
-```js
-const steps = lib.doc("流程").outline().headings.filter(h => h.level === 2);
-const board = lib.create("流程图", { kind: "board" });
-board.addToBoard(steps.flatMap((h, i) => [
-  { type: "rectangle", id: `s${i}`, x: i * 260, y: 0, width: 200, height: 80, label: { text: h.text } },
-  ...(i ? [{ type: "arrow", start: { id: `s${i - 1}` }, end: { id: `s${i}` } }] : []),
-]));
 ```
 
 ## Working well

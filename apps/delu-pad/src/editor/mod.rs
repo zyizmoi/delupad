@@ -1,5 +1,4 @@
 mod bidi;
-mod board;
 mod button;
 mod caption;
 mod catalogue;

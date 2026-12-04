@@ -28,7 +28,6 @@ The wasm before the change had a code section of 18.7 MB and data segments of 8.
 - `--remove-unused-module-elements` and `--strip-producers`: under 50 bytes each.
 - `--remap-path-prefix` for panic paths: about 106 KB of path text in total, not worth changing RUSTFLAGS for the whole build.
 - wgpu on wasm: its default features include no naga GLSL or SPIR-V front ends, so there is nothing to trim.
-- Fonts: the Delu fonts are already Latin subsets. Inter and JetBrains Mono are fetched on start (about 1.9 MB raw). A Latin-only subset would drop the Greek and Cyrillic glyphs that board text can use, so that is a visual decision for the owner.
 - Covers: serving `assets/covers` from the web folder would save about 0.8 MB but changes how the web build loads them.
 
 Method for a fresh check: `zsh scripts/web-build.sh`, then for each file in `target/web-release` run `stat -f%z`, `gzip -9 -c` and `brotli -q 11 -c`.
@@ -37,7 +36,7 @@ Method for a fresh check: `zsh scripts/web-build.sh`, then for each file in `tar
 
 - `src/delu_theme.rs` holds the design-notes tokens in OKLCH (light and dark), converted to sRGB at runtime; its test checks them against the hex values in design/design-notes.md. The craft/feishu neutral ramps (`craft::N*`, `ud::N*`) are now the warm paper-and-ink tokens and `B*` is the pear highlighter, so older code that names a ramp step follows the palette; `theme::adapt` maps those light tokens to their exact dark values (other colours still use the lightness mirror). `design::color` (shadcn names) and `Theme::*` read the tokens directly.
 - The default document theme (id `feishu`, now named Delu) is Delu's page: Newsreader 20/31, 620 px measure, Bricolage Grotesque headings, Geist Mono code. The checked-in `assets/themes/*.css` are generated: `cargo test --bin delu-pad write_base_css -- --ignored`.
-- Fonts live in `assets/fonts/delu/` (static, Latin-subset instances cut with fontTools from the official variable fonts of google/fonts and the static Geist Mono of vercel/geist-font; OFL texts beside them). They are embedded in the binary and the wasm (`src/delu_fonts.rs`), so platforms/web/build.sh needs no extra files; Inter and JetBrains Mono are still fetched on the web for the board's Arial substitute only.
+- Fonts live in `assets/fonts/delu/` (static, Latin-subset instances cut with fontTools from the official variable fonts of google/fonts and the static Geist Mono of vercel/geist-font; OFL texts beside them). They are embedded in the binary and the wasm (`src/delu_fonts.rs`), so platforms/web/build.sh needs no extra files.
 - Appearance defaults to following the system; Settings › Appearance can force Light or Dark.
 
 ## Palette, slash menu, Bring your own key settings

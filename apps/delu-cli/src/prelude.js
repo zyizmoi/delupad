@@ -69,9 +69,6 @@ class Doc {
   addTable(name, o = {}) { return this._call("table_new", { at: __anchor(o.at), name, fields: o.fields, csv: o.csv }); }
   renameTable(name, to, o = {}) { this._call("table_rename", { at: __anchor(o.at), table: name, name: to }); }
   removeTable(name, o = {}) { return this._call("table_remove", { at: __anchor(o.at), table: name, force: o.force }); }
-  board(o = {}) { return this._call("board", { at: __anchor(o.at), full: o.full }); }
-  addToBoard(elements, o = {}) { return this._call("board_add", { elements, at: __anchor(o.at), replace: o.replace }).added; }
-  removeFromBoard(ids, o = {}) { return this._call("board_remove", { ids: [].concat(ids), at: __anchor(o.at) }).removed; }
   history(version) { return this._call("history", { version: version == null ? undefined : String(version) }); }
   restore(version) { this._call("restore", { version: String(version) }); }
   saveVersion(label) { this._call("version_save", { label }); }
@@ -87,8 +84,6 @@ class Doc {
   duplicateRows(rows, o = {}) { return this._call("table_duplicate", { ...__t(o), rows: [].concat(rows).map((r) => typeof r === "object" ? r._id : r) }).added; }
   moveRows(rows, where = {}, o = {}) { return this._call("table_move", { ...__t(o), rows: [].concat(rows).map((r) => typeof r === "object" ? r._id : r), before: where.before, after: where.after, to: where.to }).moved; }
   duplicateField(name, o = {}) { return this._call("table_field_duplicate", { ...__t(o), field: name }).added; }
-  boardAction(action, ids, o = {}) { return this._call("board_act", { action, ids: [].concat(ids), at: __anchor(o.at) }); }
-  setOnBoard(ids, set = {}, o = {}) { return this._call("board_set", { ...set, ids: [].concat(ids), at: __anchor(o.at) }); }
 }
 
 globalThis.lib = {

@@ -9,7 +9,6 @@ enum Make {
     Doc,
     Markdown,
     Table,
-    Board,
     Folder,
 }
 
@@ -133,50 +132,6 @@ impl Workspace {
                 },
             ),
         );
-        cx.notify();
-    }
-
-    /// 新建 › 画板: a standalone `.excalidraw` file in `parent`, opened at once.
-    pub(crate) fn create_board(
-        &mut self,
-        parent: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !crate::delu::BOARDS {
-            return;
-        }
-        self.create_menu = None;
-        let p = parent.clone();
-        if !self.save_before(cx, move |w, window, cx| {
-            w.create_board(p.clone(), window, cx)
-        }) {
-            return;
-        }
-        let file_before = self.store.track_file_changes();
-        match self.store.create_board_in(
-            crate::settings::text("未命名画板"),
-            &crate::whiteboard::Board::default(),
-            parent.as_deref(),
-        ) {
-            Ok(id) => {
-                self.search_open = false;
-                self.doc_info = None;
-                self.entries.set(self.store.list());
-                self.sort();
-                self.reveal_in_tree(&id);
-                self.search.update(cx, |s, cx| s.set_text("", cx));
-                self.open(&id, window, cx);
-            }
-            Err(e) => {
-                self.status = crate::app::SaveStatus::Failed(crate::localized_format!(
-                    "新建失败：{}",
-                    "Could not create document: {}",
-                    crate::settings::diagnostic(&e.to_string())
-                ))
-            }
-        }
-        self.remember_files(file_before, tr("新建画板", "New board"));
         cx.notify();
     }
 
@@ -595,12 +550,6 @@ impl Workspace {
                 Make::Table,
             ),
             (
-                "create-board",
-                "board",
-                crate::settings::text("画板"),
-                Make::Board,
-            ),
-            (
                 "create-folder",
                 "folder",
                 tr("文件夹", "Folder"),
@@ -612,7 +561,6 @@ impl Workspace {
             // Delu Pad is Markdown-only: see crate::delu.
             Make::Doc => crate::delu::XML_DOCS,
             Make::Table => crate::delu::DATABASES,
-            Make::Board => crate::delu::BOARDS,
             _ => true,
         })
         .collect()
@@ -631,7 +579,6 @@ impl Workspace {
             Make::Doc => self.create_doc(false, parent, window, cx),
             Make::Markdown => self.create_doc(true, parent, window, cx),
             Make::Table => self.create_table(parent, window, cx),
-            Make::Board => self.create_board(parent, window, cx),
             Make::Folder => self.new_folder(parent, window, cx),
         }
     }

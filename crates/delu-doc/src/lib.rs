@@ -8,7 +8,6 @@
 pub mod app_dirs;
 pub mod app_url;
 pub mod block_ref;
-pub mod board;
 pub mod changes;
 pub mod clip_html;
 pub mod data_images;
@@ -22,6 +21,7 @@ pub mod file_ids;
 pub mod find;
 #[cfg(test)]
 mod format_fuzz_tests;
+pub mod fractional_index;
 pub mod guides;
 pub mod lang;
 pub mod markdown;
@@ -45,4 +45,3 @@ pub mod top_folders;
 pub mod versions;
 pub mod vfs;
 pub mod vfs_journal;
-pub mod whiteboard;

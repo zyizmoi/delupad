@@ -260,7 +260,7 @@ fn child_pages() {
         "bad_place"
     );
     assert_eq!(
-        fails(&lib, &["new", "X", "--child-of", "Plan", "--kind", "board"]).0,
+        fails(&lib, &["new", "X", "--child-of", "Plan", "--kind", "table"]).0,
         "bad_args"
     );
     let _ = std::fs::remove_dir_all(&lib);
@@ -500,20 +500,6 @@ fn export_markdown_and_svg() {
             .contains("Plan.assets/"),
         "仅文本 leaves the pictures out"
     );
-    ok(&lib, &["new", "Sketch", "--kind", "board"]);
-    ok(
-        &lib,
-        &[
-            "board",
-            "add",
-            "Sketch",
-            "--elements",
-            r#"[{"type":"rectangle","x":0,"y":0,"width":40,"height":30}]"#,
-        ],
-    );
-    let svg = out.join("s.svg");
-    ok(&lib, &["export", "Sketch", "--to", svg.to_str().unwrap()]);
-    assert!(std::fs::read_to_string(&svg).unwrap().contains("<svg"));
     assert_eq!(
         fails(
             &lib,
@@ -685,81 +671,6 @@ fn table_rows_copied_moved_and_fields_copied() {
     ok(&lib, &["table", "field", "duplicate", &name, "N"]);
     let t = json(&lib, &["table", &name]);
     assert_eq!(t["rows"][0]["N 副本"], t["rows"][0]["N"], "{t}");
-    let _ = std::fs::remove_dir_all(&lib);
-}
-
-/// The 画板 selection menu: 对齐, 分布, 组合, 复制, 锁定 and an element's place and colors.
-#[test]
-fn board_elements_arranged() {
-    let lib = library(&[]);
-    ok(&lib, &["new", "Sketch", "--kind", "board"]);
-    ok(
-        &lib,
-        &[
-            "board",
-            "add",
-            "Sketch",
-            "--elements",
-            r#"[{"type":"rectangle","id":"a","x":0,"y":0,"width":100,"height":50},{"type":"ellipse","id":"b","x":200,"y":40,"width":80,"height":80},{"type":"diamond","id":"c","x":400,"y":90,"width":60,"height":60}]"#,
-        ],
-    );
-    let el = |lib: &Path, id: &str| {
-        json(lib, &["board", "Sketch"])["elements"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|e| e["id"] == id)
-            .cloned()
-            .unwrap()
-    };
-    ok(&lib, &["board", "align", "Sketch", "top", "a", "b", "c"]);
-    assert_eq!(
-        (el(&lib, "b")["y"].as_i64(), el(&lib, "c")["y"].as_i64()),
-        (Some(0), Some(0))
-    );
-    assert_eq!(
-        fails(&lib, &["board", "distribute", "Sketch", "x", "a", "b"]).0,
-        "bad_args"
-    );
-    ok(&lib, &["board", "group", "Sketch", "a", "b"]);
-    let v = json(&lib, &["board", "duplicate", "Sketch", "c"]);
-    assert_eq!(v["changes"].as_array().map(Vec::len), Some(1));
-    assert_eq!(
-        json(&lib, &["board", "Sketch"])["elements"]
-            .as_array()
-            .unwrap()
-            .len(),
-        4
-    );
-    ok(
-        &lib,
-        &[
-            "board", "set", "Sketch", "a", "--x", "10", "--y", "500", "--fill", "#ffc9c9",
-        ],
-    );
-    let a = el(&lib, "a");
-    assert_eq!(
-        (a["x"].as_i64(), a["y"].as_i64(), a["fill"].as_str()),
-        (Some(10), Some(500), Some("#ffc9c9")),
-        "{a}"
-    );
-    assert!(
-        el(&lib, "b").get("fill").is_none(),
-        "only the element named, not the rest of its group"
-    );
-    ok(&lib, &["board", "lock", "Sketch", "b"]);
-    let scene = json(&lib, &["board", "Sketch", "--full"]);
-    assert!(
-        scene["scene"]["elements"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|e| e["id"] == "b" && e["locked"] == true)
-    );
-    assert_eq!(
-        fails(&lib, &["board", "front", "Sketch", "nope"]).0,
-        "not_found"
-    );
     let _ = std::fs::remove_dir_all(&lib);
 }
 

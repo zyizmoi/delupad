@@ -10,7 +10,7 @@ Delu Pad is the only name a user or developer sees. The app package and binary a
 
 - **Telemetry removed.** `src/usage.rs` (app) and `apps/delu-cli/src/usage.rs` never count or send anything.
 - **Updates hard-disabled.** `update::NETWORK_ENABLED = false`: no update check, no policy poll, no downloads. Nothing touches the network at startup. The update settings rows and the About update row are removed from the UI.
-- **Markdown-only.** `src/delu.rs` flags (`DATABASES`, `BOARDS`, `XML_DOCS`, all false) hide New database, New board, New document (.xml), Import DocxXML and New database from CSV; every new document is a Markdown file. The code stays compiled for now. Existing .xml, .sqlite and .excalidraw files are still opened if present.
+- **Markdown-only.** `src/delu.rs` flags (`DATABASES`, `XML_DOCS`, both false) hide New database, New document (.xml), Import DocxXML and New database from CSV; every new document is a Markdown file. The code stays compiled for now. Existing .xml and .sqlite files are still opened if present. Boards (.excalidraw) were removed outright afterwards.
 - **Rebrand.** User-visible "Quiet" is now "Delu Pad" (window title, menus, About, settings text, all locale tables), default library folder "Delu Notes", macOS bundle id `app.delu.pad` (scripts/release.sh), placeholder icon (pear-yellow rounded square with a dark "d", generated into assets/branding/). The CLI is `delu`, the data folder is `.delu/`, and Quiet's icon art and marketing site are removed.
 - **Licence.** `LICENSE-UPSTREAM` keeps Quiet's MIT text; credited in `THIRD_PARTY.md`; upstream commit above.
 

@@ -902,9 +902,6 @@ pub enum BlockKind {
     Countdown(Countdown),
     /// 视频或文件 (`<source>`, or `<figure view-type><source/></figure>`).
     File(FileBlock),
-    /// 画板 (`<whiteboard type="excalidraw">`): an Excalidraw scene, shared
-    /// between undo snapshots until it changes.
-    Board(std::sync::Arc<crate::whiteboard::Board>),
     /// 数据表 (`<datatable src=…/>`): a view onto a `.sqlite` file; the data
     /// lives in the file, the page only says which one.
     DataTable(crate::table::TableRef),
@@ -1185,15 +1182,6 @@ impl Document {
                     out.push_str(&b.text.plain_text());
                 }
                 walk(&b.children, out);
-                if let BlockKind::Board(bd) = &b.kind {
-                    let t = bd.plain_text();
-                    if !t.is_empty() {
-                        if !out.is_empty() {
-                            out.push('\n');
-                        }
-                        out.push_str(&t);
-                    }
-                }
                 if let BlockKind::Table(t) = &b.kind {
                     for row in &t.rows {
                         for cell in row {

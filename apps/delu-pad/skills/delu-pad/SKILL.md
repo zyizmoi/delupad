@@ -1,12 +1,12 @@
 ---
 name: delu-pad
-description: Read, search, edit and organize the user's Delu Pad notes library (documents, Markdown notes, boards, databases — 数据库) with the `delu` command line tool. Use it whenever a task touches the user's notes or knowledge base — "my notes", "my library", "Delu Pad", 笔记, 笔记库, 文档库, 知识库, 周报, 会议纪要, 待办, 数据库 — to find or summarize something in them, write a new note, update or reorganize existing ones, collect todos, query or fill a data table, or draw a diagram on a board. Edit the library through `delu`, not by writing its files directly.
+description: Read, search, edit and organize the user's Delu Pad notes library (documents, Markdown notes, databases — 数据库) with the `delu` command line tool. Use it whenever a task touches the user's notes or knowledge base — "my notes", "my library", "Delu Pad", 笔记, 笔记库, 文档库, 知识库, 周报, 会议纪要, 待办, 数据库 — to find or summarize something in them, write a new note, update or reorganize existing ones, collect todos, query or fill a data table. Edit the library through `delu`, not by writing its files directly.
 ---
 
 # Delu Pad: the user's notes library
 
 Delu Pad keeps notes as plain files in the folders the user opened in it:
-`.xml` documents, `.md` notes, `.excalidraw` boards and `.sqlite` 数据库. The
+`.xml` documents, `.md` notes and `.sqlite` 数据库. The
 user edits them in the app; you work on the same files with `delu`, which
 keeps them valid, rewrites links when a document moves, keeps every replaced
 text as a version, and refuses to overwrite a change made since you read.
@@ -34,12 +34,12 @@ Then `delu ls` lists the folders the app has open: you are set.
 ## Commands
 
 ```
-delu ls [FOLDER] [-r] [--kind doc|md|board|table]   what is there (no folder: the top folders)
+delu ls [FOLDER] [-r] [--kind doc|md|table]   what is there (no folder: the top folders)
 delu find WORDS… [--in FOLDER]        documents holding every word, with matching blocks and refs
 delu outline DOC                      headings with refs and sizes: read this before a long document
 delu read DOC#REF --section           one section (refs look like #3~k7f2); the whole: delu read DOC
 delu blocks DOC --kind todo --undone  blocks by kind, text, state
-delu new TITLE [--in FOLDER] --md '…' a new document from Markdown (--kind md|board|table)
+delu new TITLE [--in FOLDER] --md '…' a new document from Markdown (--kind md|table)
 delu insert DOC --end-of HEADING --md '…'   add to a section (or --after REF, --start, --end)
 delu replace DOC#REF --section --md '…'     rewrite a block or a heading's section
 delu set DOC#REF --text '…' | --done  change one block
@@ -68,7 +68,7 @@ delu table delete 书单 r12
 delu table field add 书单 评分 --type rating          fields, views, tables: delu help table
 ```
 
-For everything else (the script API, conditions and date ranges, boards,
+For everything else (the script API, conditions and date ranges,
 history, imports) read `references/guide.md` next to this file, or run
 `delu guide`; `delu help COMMAND` shows one command.
 

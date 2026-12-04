@@ -79,7 +79,7 @@ fn is_document(name: &str) -> bool {
         .rsplit_once('.')
         .map(|(_, e)| e.to_ascii_lowercase())
         .unwrap_or_default();
-    matches!(ext.as_str(), "xml" | "md" | "excalidraw" | "sqlite")
+    matches!(ext.as_str(), "xml" | "md" | "sqlite")
 }
 
 /// The titles of the documents among `paths`, for a commit message

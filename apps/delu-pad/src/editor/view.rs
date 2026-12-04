@@ -380,7 +380,6 @@ pub struct Editor {
     pub(super) caption_editing: Option<BlockId>,
     pub(super) img: super::image::ImageUi,
     pub(super) cd: super::countdown::CdUi,
-    pub(super) boards: super::board::BoardUi,
     pub(super) datatables: super::datatable::DataTablesUi,
     /// A standalone 数据库 (`.sqlite`): its table fills the pane.
     pub table_file: bool,
@@ -398,9 +397,6 @@ pub struct Editor {
     /// A Markdown file: only what Markdown can hold is offered (no colors,
     /// alignment, callouts, columns, add-on blocks, icon or cover).
     pub markdown: bool,
-    /// A standalone 画板 (`.excalidraw`): its one board is open over the
-    /// window, and leaving it leaves the file.
-    pub board_file: bool,
     pub(super) ro_doc: Option<crate::model::Document>,
     /// 版本历史 preview: this snapshot is not the live document. Only the
     /// hint text differs from 阅读模式.
@@ -701,7 +697,6 @@ impl Editor {
             created: modified,
             read_only: false,
             markdown: false,
-            board_file: false,
             ro_doc: None,
             preview: false,
             history_drawer: false,
@@ -710,7 +705,6 @@ impl Editor {
             delu_props: Default::default(),
             restore_top: None,
             cd,
-            boards: Default::default(),
             datatables: Default::default(),
             table_file: false,
             btn,
@@ -814,7 +808,6 @@ impl Editor {
     pub fn receive_document(&mut self, core: &Core, cx: &mut Context<Self>) {
         let sel = self.core.sel;
         let generation = self.core.generation;
-        let board_at = self.open_board_at();
         self.core = core.clone();
         self.core.sel = sel;
         self.core.block_sel = None;
@@ -840,7 +833,6 @@ impl Editor {
         self.ro_doc = self.read_only.then(|| self.core.doc.clone());
         self.vim.reset_for_document();
         (self.which_key.0, self.which_key.1) = (false, None);
-        self.follow_open_board(board_at, cx);
         self.refresh_find(false, cx);
         cx.notify();
     }
@@ -1422,17 +1414,6 @@ impl Editor {
                 self.core.sel = Selection::caret(Pos::new(p, 0));
                 self.changed(window, cx);
                 return self.open_countdown(nid, window, cx);
-            }
-            // an empty board, opened over the window at once
-            SlashKind::Board => {
-                let nid = self.core.insert_block(Block::new(
-                    BlockKind::Board(std::sync::Arc::default()),
-                    RichText::default(),
-                ));
-                let p = self.core.ensure_paragraph_after(nid);
-                self.core.sel = Selection::caret(Pos::new(p, 0));
-                self.changed(window, cx);
-                return self.open_board(nid, window, cx);
             }
             // an empty 数据库 in a file of its own, shown in the page
             SlashKind::DataTable => {

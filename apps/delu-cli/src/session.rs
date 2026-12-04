@@ -62,7 +62,7 @@ pub(crate) struct Open {
 }
 
 pub(crate) enum Pending {
-    /// A document, Markdown file or board opened in this run (`key`).
+    /// A document or Markdown file opened in this run (`key`).
     Create {
         key: String,
         folder: Option<String>,
@@ -189,7 +189,6 @@ pub(crate) fn kind_of(e: &Entry) -> &'static str {
     match e.meta.kind {
         DocKind::Doc if e.meta.markdown => "md",
         DocKind::Doc => "doc",
-        DocKind::Board => "board",
         DocKind::Table => "table",
     }
 }
@@ -986,8 +985,6 @@ impl Session {
             "table_update" => self.table_update(a),
             "table_delete" => self.table_delete(a),
             "table_duplicate" => self.table_duplicate(a),
-            "board_act" => self.board_act(a),
-            "board_set" => self.board_set(a),
             "table_move" => self.table_move(a),
             "table_field_duplicate" => self.table_field_duplicate(a),
             "table_field_add" => self.table_field_add(a),
@@ -1002,9 +999,6 @@ impl Session {
             "table_rename" => self.table_rename(a),
             "table_remove" => self.table_remove(a),
             "table_import" => self.table_import(a),
-            "board" => self.board(a),
-            "board_add" => self.board_add(a),
-            "board_remove" => self.board_remove(a),
             _ => Err(fail("usage", format!("unknown operation {op:?}"))
                 .hint("`delu help` lists the commands")),
         }
@@ -1554,7 +1548,7 @@ impl Session {
         if q.is_empty() {
             return Err(fail("bad_args", "nothing to find"));
         }
-        if self.docs[i].kind == "board" || self.docs[i].kind == "table" {
+        if self.docs[i].kind == "table" {
             return Err(fail(
                 "bad_kind",
                 format!(
@@ -1767,12 +1761,11 @@ impl Session {
             None if flag(a, "markdown") => "md",
             None | Some("doc") => "doc",
             Some("md" | "markdown") => "md",
-            Some("board") => "board",
             Some("table") => "table",
             Some(k) => {
                 return Err(fail(
                     "bad_args",
-                    format!("kind {k:?}: a new file is a doc, md, board or table"),
+                    format!("kind {k:?}: a new file is a doc, md or table"),
                 ));
             }
         };
@@ -1800,7 +1793,7 @@ impl Session {
             Some(_) if kind != "doc" => {
                 return Err(fail(
                     "bad_args",
-                    "a child page is a Delu Pad document (not --kind md, board or table)",
+                    "a child page is a Delu Pad document (not --kind md or table)",
                 ));
             }
             Some(p) => Some(self.child_parent(p)?),
@@ -1832,7 +1825,6 @@ impl Session {
         };
         let ext = match kind {
             "md" => "md",
-            "board" => "excalidraw",
             "table" => "sqlite",
             _ => "xml",
         };
@@ -1878,9 +1870,7 @@ impl Session {
             });
             return Ok(json!({ "path": path, "kind": "table", "new": true }));
         }
-        let doc = if kind == "board" {
-            delu_doc::whiteboard::file_doc(delu_doc::whiteboard::Board::default(), &title)
-        } else {
+        let doc = {
             let mut doc = Document {
                 title: RichText::plain(&title),
                 ..Default::default()
@@ -2029,7 +2019,7 @@ impl Session {
                             live.push(t.src.clone())
                         }
                     });
-                    if kind == "board" || kind == "table" {
+                    if kind == "table" {
                         continue;
                     }
                     for l in doc.doc_links() {
@@ -2154,11 +2144,6 @@ impl Session {
                     let id = match (d.kind, &child_of) {
                         (_, Some(p)) => store.create_child(p, &d.doc),
                         ("md", _) => store.create_markdown_in(&d.doc, "", parent.as_deref()),
-                        ("board", _) => store.create_board_in(
-                            &d.title,
-                            delu_doc::whiteboard::board_of(&d.doc).unwrap_or(&Default::default()),
-                            parent.as_deref(),
-                        ),
                         _ => store.create_from_in(&d.doc, parent.as_deref()),
                     }
                     .map_err(|e| fail("io", format!("{e:#}")))?;
