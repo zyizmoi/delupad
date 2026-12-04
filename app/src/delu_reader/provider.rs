@@ -216,7 +216,7 @@ fn new_client(t: &Target, model: &str, bearer: Option<&Bearer>) -> Result<Shared
             let id = format!("provider/{}", delu_llm::credential_id(&t.kind));
             super::bridge::drive(store.set(&id, SecretValue::new(key.expose())));
         }
-        delu_llm::client_for(&config, Arc::new(store)).map_err(|e| e.to_string())?
+        delu_llm::client_for(&config, Arc::new(store), &crate::buildinfo::user_agent()).map_err(|e| e.to_string())?
     };
     Ok(SharedLlm::from(client))
 }
@@ -224,7 +224,7 @@ fn new_client(t: &Target, model: &str, bearer: Option<&Bearer>) -> Result<Shared
 #[cfg(not(target_family = "wasm"))]
 fn new_chatgpt(config: &ProviderConfig, bearer: Option<&Bearer>) -> Result<delu_llm::BoxedClient, String> {
     let source = bearer.ok_or_else(|| "Sign in with ChatGPT in Settings".to_owned())?;
-    delu_llm::client_with_bearer(config, Arc::clone(source)).map_err(|e| e.to_string())
+    delu_llm::client_with_bearer(config, Arc::clone(source), &crate::buildinfo::user_agent()).map_err(|e| e.to_string())
 }
 
 #[cfg(target_family = "wasm")]

@@ -230,6 +230,8 @@ pub(crate) struct DeluReader {
     pub(crate) caret_sub: Option<Subscription>,
     pub(crate) window_sub: Option<Subscription>,
     pub(crate) error: Option<String>,
+    /// A newer Delu Pad changed this vault's data format: the reader reads, and writes nothing.
+    pub(crate) read_only: bool,
     /// Measured card heights, by id.
     pub(crate) heights: Rc<RefCell<HashMap<String, f32>>>,
     /// Margin column origin last frame.
@@ -293,6 +295,7 @@ impl DeluReader {
             caret_sub: None,
             window_sub: None,
             error: None,
+            read_only: false,
             heights: Rc::default(),
             origin: Rc::default(),
             wake: None,
@@ -323,6 +326,7 @@ impl DeluReader {
 
     /// The status line after "Second reader": "read to ¶5 · 4 notes · 1 open point".
     pub(crate) fn status_text(&self) -> String {
+        if self.read_only { return delu_annot::UPDATE_NOTICE.into() }
         if self.status == Status::Reading {
             return "reading\u{2026}".into();
         }

@@ -3,6 +3,8 @@
 //!
 //! * `__delu.state()` returns a JSON string: open note, reader status, notes with kind, state,
 //!   quote and the screen rectangle of the underline, plus the viewport.
+//! * `__delu.version()` returns the build's version (the page also has `<meta name="delu-version">`
+//!   and `version.json`).
 //! * `__delu.checkMe()` runs Check me.
 //! * `__delu.act(id, action, body?)` with `action` one of `accept`, `dismiss`, `pin`, `undo`,
 //!   `select`, `reply` (needs `body`), `fewer` or `keep`. Returns "ok" or an error message.
@@ -49,6 +51,10 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
     let state = Closure::<dyn Fn() -> String>::new(|| with_ws(|w, cx| w.reader_debug_state(cx).to_string()).unwrap_or_else(|| "{}".into()));
     set("state", state.as_ref().clone());
     state.forget();
+    // version(): this build's version, with its commit when it knows one (docs/VERSIONING.md, section 3).
+    let version = Closure::<dyn Fn() -> String>::new(crate::buildinfo::display);
+    set("version", version.as_ref().clone());
+    version.forget();
     let check = Closure::<dyn Fn() -> bool>::new(|| with_ws(|w, cx| w.reader_check_me(cx)).is_some());
     set("checkMe", check.as_ref().clone());
     check.forget();
