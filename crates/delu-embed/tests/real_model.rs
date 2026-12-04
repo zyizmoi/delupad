@@ -64,11 +64,26 @@ fn related_sentences_rank_above_unrelated_ones_and_speed() {
     println!("related {related:.3}, unrelated {unrelated:.3}");
     assert!(related > unrelated + 0.1, "{related} vs {unrelated}");
     for (a, b) in [
-        ("Parking mandates raise housing costs for renters.", "Removing parking minimums makes homes cheaper to build."),
-        ("Parking mandates raise housing costs for renters.", "Parking requirements have no effect on what tenants pay."),
-        ("The meeting is on Tuesday at noon.", "Tomato seedlings need six hours of sun."),
-        ("I think remote work makes teams more productive.", "Remote work hurts team productivity and collaboration."),
-        ("I think remote work makes teams more productive.", "Parking mandates raise housing costs for renters."),
+        (
+            "Parking mandates raise housing costs for renters.",
+            "Removing parking minimums makes homes cheaper to build.",
+        ),
+        (
+            "Parking mandates raise housing costs for renters.",
+            "Parking requirements have no effect on what tenants pay.",
+        ),
+        (
+            "The meeting is on Tuesday at noon.",
+            "Tomato seedlings need six hours of sun.",
+        ),
+        (
+            "I think remote work makes teams more productive.",
+            "Remote work hurts team productivity and collaboration.",
+        ),
+        (
+            "I think remote work makes teams more productive.",
+            "Parking mandates raise housing costs for renters.",
+        ),
     ] {
         println!("{:.3}  {a} | {b}", cosine(&m.embed(a), &m.embed(b)));
     }
