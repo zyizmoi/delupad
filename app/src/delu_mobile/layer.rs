@@ -45,6 +45,8 @@ pub(crate) struct TouchLayer {
 #[derive(Default)]
 pub(crate) struct MobileUi {
     layer: Option<(EntityId, Entity<TouchLayer>)>,
+    /// The Medium layout's library drawer is open.
+    pub(crate) drawer: bool,
 }
 
 impl TouchLayer {
@@ -308,7 +310,8 @@ impl Render for TouchLayer {
 
         // The keyboard toolbar, on the bottom of what is visible, and the note being written above it.
         let editing = self.ed.read(cx).touch_caret_in_text() && self.ed.read(cx).focus.is_focused(window);
-        let show_tb = !self.dismissed && env.input.keyboard_toolbar(editing);
+        // the toolbar rides on the on-screen keyboard: with none up (a hardware keyboard, a desktop browser) there is nothing to sit on
+        let show_tb = !self.dismissed && env.input.keyboard_toolbar(editing) && env.input.soft_keyboard();
         let bottom_y = f32::from(vis.bottom());
         if show_tb {
             let t = this.clone();

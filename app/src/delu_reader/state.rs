@@ -230,6 +230,8 @@ pub(crate) struct DeluReader {
     pub(crate) caret_sub: Option<Subscription>,
     pub(crate) window_sub: Option<Subscription>,
     pub(crate) error: Option<String>,
+    /// A newer Delu Pad changed this vault's data format: the reader reads, and writes nothing.
+    pub(crate) read_only: bool,
     /// Measured card heights, by id.
     pub(crate) heights: Rc<RefCell<HashMap<String, f32>>>,
     /// Margin column origin last frame.
@@ -237,7 +239,7 @@ pub(crate) struct DeluReader {
     /// The one scheduled wake-up (dropped and replaced each time the engine is looked at).
     pub(crate) wake: Option<Task<()>>,
     /// What the reader has spent today (the daily dollar cap).
-    pub(crate) spend: super::runtime::Spend,
+    pub(crate) spend: super::runtime::SharedSpend,
     /// The provider and model the session runs on now (rebuilt when the settings change).
     pub(crate) choice: Option<super::provider::Choice>,
     /// Why the chosen provider cannot run (no key, ...), shown by Check me.
@@ -293,6 +295,7 @@ impl DeluReader {
             caret_sub: None,
             window_sub: None,
             error: None,
+            read_only: false,
             heights: Rc::default(),
             origin: Rc::default(),
             wake: None,
@@ -300,7 +303,7 @@ impl DeluReader {
                 let p = crate::settings::prefs().reader;
                 let mut s = super::runtime::Spend::new(p.daily_cap_cents, super::env::tz_offset_ms());
                 s.restore(p.spent_day, p.spent_micro);
-                s
+                std::rc::Rc::new(std::cell::RefCell::new(s))
             },
             choice: None,
             refusal: None,
@@ -323,6 +326,7 @@ impl DeluReader {
 
     /// The status line after "Second reader": "read to ¶5 · 4 notes · 1 open point".
     pub(crate) fn status_text(&self) -> String {
+        if self.read_only { return delu_annot::UPDATE_NOTICE.into() }
         if self.status == Status::Reading {
             return "reading\u{2026}".into();
         }

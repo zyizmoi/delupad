@@ -1,4 +1,3 @@
-#![cfg(not(target_arch = "wasm32"))]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 // Reason: nearly every public fn is a cheap getter; `#[must_use]` on each adds noise.
@@ -48,6 +47,9 @@
 //! assert_eq!(std::fs::read_to_string(phone_dir.path().join("Plan.md"))?, "# Plan\n\nFirst.\n");
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
+// Placed below the doc on purpose: a crate-level cfg above the doc removes the doc on wasm32,
+// and then `missing_docs` fails the wasm clippy gate.
+#![cfg(not(target_arch = "wasm32"))]
 
 mod credentials;
 mod debounce;

@@ -21,6 +21,36 @@ jobs:
           components: rustfmt
       - run: cargo fmt --all -- --check
 
+  # Every copy of the version (app manifests, lock files, Gradle, bundle scripts) equals the root
+  # Cargo.toml. A text compare, no toolchain.
+  version-drift:
+    name: version drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: scripts/version.sh check
+  brand:
+    name: brand assets (no old logo or "d" tile)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: scripts/check-brand.sh
+
+  dev-feature-guard:
+    name: dev-only hot patching stays out
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - run: scripts/check-no-hotpatch.sh
+
+  network:
+    name: no host outside the allowlist
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: scripts/check-network.sh
+
   clippy:
     name: clippy (native)
     runs-on: ubuntu-latest
@@ -61,6 +91,25 @@ jobs:
         with:
           name: evals-report
           path: evals-report.json
+      # Tokens, cache hit rate and cost per run against the committed baseline (scripts/token-report.py).
+      - run: cargo run -q -p delu-evals -- --usage-out evals-token-runs.jsonl --price-as claude-haiku-5-5 > /dev/null
+      - run: python3 scripts/token-report.py evals-token-runs.jsonl --baseline evals/results/token-baseline.json
+
+  # Relation-quality evals for the idea graph: must-hold metrics (evidence and labels grounded,
+  # bad model replies dropped, no write path) and no regression against the committed baseline.
+  evals-graph:
+    name: evals (graph)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo run -p delu-evals -- graph --out evals-graph-report.json --compare evals/results/baseline-graph.json --tolerance 0.02
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evals-graph-report
+          path: evals-graph-report.json
 
   # A release build must carry no dev-key reader (scripts/check-no-dev-keys.sh).
   no-dev-keys:
@@ -68,7 +117,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.100.1
       - uses: Swatinem/rust-cache@v2
       - run: scripts/check-no-dev-keys.sh
 
@@ -109,9 +158,62 @@ jobs:
       - name: Build
         working-directory: app
         run: cargo build --locked
+      - name: Clippy (native, every target)
+        working-directory: app
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Test fdl_core
         working-directory: app
         run: cargo test -p fdl_core --locked
+      # The whole quiet_md suite, not only the tests with "delu" in their name.
+      - name: Test quiet_md
+        working-directory: app
+        run: cargo test -p quiet_md --locked
+
+  # The web build of quiet_md must lint clean for wasm32 (the native lint above skips its cfg(wasm) code).
+  app-clippy-wasm:
+    name: app (wasm32 clippy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      # Running cargo in app/ makes rustup install the toolchain pinned in app/rust-toolchain.toml.
+      - name: Pinned toolchain, wasm32 target and clippy
+        working-directory: app
+        run: |
+          cargo --version
+          rustup target add wasm32-unknown-unknown
+          rustup component add clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Clippy (wasm32, quiet_md)
+        working-directory: app
+        run: cargo clippy --locked --target wasm32-unknown-unknown --bin quiet_md -- -D warnings
+
+  # The release web wasm has no dev-key or "via dev proxy" strings, and the same build with the
+  # dev-proxy feature does (so the scan can fail). Two wasm builds of app/: slow, so a job of its own.
+  no-dev-proxy-web:
+    name: release web has no dev proxy
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Pinned app toolchain and wasm32 target
+        working-directory: app
+        run: |
+          cargo --version
+          rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: scripts/check-no-dev-keys.sh --web
 
   app-windows:
     name: app (Windows)

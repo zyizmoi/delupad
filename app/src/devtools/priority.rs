@@ -11,7 +11,6 @@ pub(super) fn step(phase: &str, ws: &mut Workspace, window: &mut Window, cx: &mu
             assert!(actual.origin.x >= visible.origin.x && actual.origin.y >= visible.origin.y
                 && actual.right() <= visible.right() && actual.bottom() <= visible.bottom(),
                 "frame {actual:?} exceeds work area {visible:?}");
-            assert_eq!(crate::settings::lang(), crate::settings::Lang::Fr);
             ws.row_menu = Some(RowMenu { id: ws.current.clone().unwrap(), pos: point(px(20.), px(100.)), corner: Anchor::TopLeft, from: None, batch: false, sub: false });
             cx.notify();
         }

@@ -17,17 +17,24 @@
 
 mod anchor;
 mod error;
+mod format;
 mod log;
 mod model;
+mod raw;
 mod text;
 
 pub use anchor::{
     DEFAULT_MIN_SCORE, Located, locate, locate_with, reanchor_all, reanchor_events, remap,
 };
 pub use error::Error;
+pub use format::{
+    Access, Channel, Epoch, FORMAT_PATH, FormatError, Support, UPDATE_NOTICE, format_json,
+    merge_format, parse_format,
+};
 pub use log::{Event, ParseError, ParseResult, fold, merge_logs, parse_jsonl, to_jsonl};
 pub use model::{
     Anchor, Annotation, AnnotationId, Author, BlockId, CONTEXT_LEN, Confidence, EventId, Kind,
     NoteId, Reply, ReplyId, Severity, SourceQuote, State,
 };
+pub use raw::{IdField, merge_jsonl};
 pub use text::{block_hash, quote_in_text};

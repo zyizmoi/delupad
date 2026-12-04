@@ -49,10 +49,17 @@ impl Workspace {
         use crate::delu_theme::{self as delu, Token};
         self.reader.reserve.set(0.);
         self.reader.beside.set(false);
+        // phones, tablets: the glyph gutter or the column (design-notes 11.4); the editor lays out for it
+        let shape = crate::delu_mobile::metrics::margin_shape(layout, self.sidebar_open);
+        crate::delu_mobile::metrics::set_shape(shape);
         let m = self.reader.margin.clone()?;
         self.reader.path.as_ref()?;
         // focus mode with nothing pinned: no margin at all
         if self.reader.quiet && self.reader.cards.is_empty() { return None }
+        // the glyph gutter is drawn over the pane; the editor's columns leave it room (metrics::columns)
+        if shape == crate::delu_mobile::metrics::MarginShape::Gutter {
+            return Some(div().absolute().inset_0().child(m).into_any_element());
+        }
         use super::state::{MarginMode, margin_mode};
         match margin_mode(layout, self.sidebar_open, self.reader.margin_open) {
             MarginMode::Beside => {
@@ -208,8 +215,8 @@ impl Workspace {
             // What the Second reader page saved: when it reads, notes per read, kinds, battery.
             let settings = crate::settings::prefs().reader.to_settings();
             match Bridge::open(&notes, root, settings) {
-                Ok(b) => { self.reader.bridge = Some(b); self.reader.error = None; self.reader.choice = None; self.sync_embed_attach(); }
-                Err(e) => { self.reader.bridge = None; self.reader.error = Some(e.to_string()); }
+                Ok(b) => { self.reader.read_only = b.access().is_read_only(); self.reader.bridge = Some(b); self.reader.error = None; self.reader.choice = None; self.sync_embed_attach(); }
+                Err(e) => { self.reader.bridge = None; self.reader.read_only = false; self.reader.error = Some(e.to_string()); }
             }
             self.reader.top = top;
         }
@@ -234,8 +241,9 @@ impl Workspace {
     pub(crate) fn reader_apply_prefs(&mut self, cx: &mut Context<Self>) {
         let prefs = crate::settings::prefs().reader;
         if let Some(b) = &mut self.reader.bridge { b.apply_settings(prefs.to_settings()); }
-        self.reader.spend.set_cap_cents(prefs.daily_cap_cents);
+        self.reader.spend.borrow_mut().set_cap_cents(prefs.daily_cap_cents);
         self.reader_sync_client(cx);
+        self.graph.update(cx, |g, cx| g.set_battery_on_ask(prefs.battery_on_ask, cx));
         self.reader_evaluate(cx);
     }
 
@@ -249,13 +257,14 @@ impl Workspace {
         let bearer: Option<provider::Bearer> = None;
         let built = provider::build(&choice, bearer.as_ref());
         if let Some(b) = self.reader.bridge.as_mut() { b.set_client(&built); }
+        self.graph_push_llm(crate::delu_graph::LlmHandle { client: built.client.clone(), model: built.model.clone(), mock: built.mock, refusal: built.refusal.clone() }, cx);
         self.reader.refusal = built.refusal;
         self.reader.mock = built.mock;
         self.reader.choice = Some(choice);
     }
 
     /// What the machine says right now: window focus, battery, low power.
-    fn reader_sense(&self) -> Sensed {
+    pub(crate) fn reader_sense(&self) -> Sensed {
         let (on_battery, low_power) = super::env::power();
         Sensed { focused: self.reader.window_active && super::env::page_active(), on_battery, low_power }
     }
@@ -266,7 +275,7 @@ impl Workspace {
     /// finished run and the wake-up itself; there is no polling timer.
     pub(crate) fn reader_evaluate(&mut self, cx: &mut Context<Self>) {
         self.reader.wake = None;
-        if self.view != crate::app::View::Doc || self.reader.path.is_none() || self.reader.bridge.is_none() { return }
+        if self.view != crate::app::View::Doc || self.reader.path.is_none() || self.reader.bridge.is_none() || self.reader.read_only { return }
         let now = super::clock::now_ms();
         let sensed = self.reader_sense();
         let prefs = crate::settings::prefs().reader;
@@ -274,7 +283,7 @@ impl Workspace {
         let held = if !sensed.focused { "window not focused" }
             else if sensed.low_power == Some(true) { "low-power mode" }
             else if prefs.battery_on_ask && sensed.on_battery == Some(true) { "on battery" }
-            else if !self.reader.spend.allows_auto(now) { "daily limit reached" }
+            else if !self.reader.spend.borrow().allows_auto(now) { "daily limit reached" }
             else if self.reader.refusal.is_some() { "no provider ready" }
             else { "" };
         if self.reader.held != held { self.reader.held = held; cx.notify(); }
@@ -321,6 +330,7 @@ impl Workspace {
     /// finishes the paragraph, then the gates are looked at again.
     pub(crate) fn reader_env_changed(&mut self, cx: &mut Context<Self>) {
         if !self.reader_sense().focused { self.reader_leave_paragraph(self.reader.caret_text.clone()); }
+        self.graph_push_env(cx);
         self.reader_evaluate(cx);
     }
 
@@ -381,6 +391,8 @@ impl Workspace {
     /// ⌘↵ and the Check me button.
     pub(crate) fn reader_check_me(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.reader.path.clone() else { return };
+        // A vault a newer Delu Pad changed: read it, write nothing; the status line says why.
+        if self.reader.read_only { cx.notify(); return }
         // Make sure the mirror holds what is on screen right now.
         if let Some((_, md)) = self.reader_note(cx)
             && let Some(b) = &mut self.reader.bridge { let _ = b.sync_note(&path, &md); }
@@ -421,8 +433,8 @@ impl Workspace {
         let spent = match (&result, self.reader.mock) {
             (Ok(r), false) => {
                 let now = super::clock::now_ms();
-                self.reader.spend.record(now, model, &r.usage);
-                Some(self.reader.spend.snapshot(now))
+                self.reader.spend.borrow_mut().record(now, model, &r.usage);
+                Some(self.reader.spend.borrow().snapshot(now))
             }
             _ => None,
         };
@@ -838,7 +850,7 @@ impl Workspace {
             "editing": self.reader.editing,
             "held": self.reader.held, "mock": self.reader.mock, "refusal": self.reader.refusal,
             "provider": self.reader.choice.as_ref().map(|c| format!("{:?}", c.provider)),
-            "spend": self.reader.spend.summary(super::clock::now_ms()),
+            "spend": self.reader.spend.borrow().summary(super::clock::now_ms()),
         })
     }
 

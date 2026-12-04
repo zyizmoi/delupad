@@ -107,7 +107,11 @@ fn attributes_are_written_once_and_existing_lines_are_kept() {
     GitVault::open_or_init(dir.path(), GitConfig::new("laptop")).unwrap();
     let text = fs::read_to_string(dir.path().join(".gitattributes")).unwrap();
     assert!(text.starts_with("*.png binary\n"), "{text}");
-    assert_eq!(text.matches("merge=union").count(), 1, "{text}");
+    assert_eq!(
+        text.matches(delu_sync::gitattributes()).count(),
+        1,
+        "{text}"
+    );
 
     let fresh = tempfile::tempdir().unwrap();
     GitVault::open_or_init(fresh.path(), GitConfig::new("laptop")).unwrap();
@@ -199,6 +203,19 @@ fn edits_to_different_blocks_merge_without_a_conflict_and_both_devices_converge(
     assert_eq!(report.pulled, Pulled::Updated);
     assert_eq!(a.read("Plan.md"), merged);
     assert_eq!(a.read("New.md"), "# New\n");
+}
+
+#[test]
+fn format_epochs_merge_to_the_larger_one_without_a_conflict_copy() {
+    let (_remote, a, b) = pair(&[("Plan.md", PLAN), (".delu/format.json", "{\"epoch\":1}\n")]);
+    a.write(".delu/format.json", "{\"epoch\":2}\n");
+    b.write(".delu/format.json", "{\"epoch\":1, \"x\":0}\n");
+    a.sync(10);
+    let report = b.sync(11);
+    assert!(!report.needs_attention(), "{report:?}");
+    assert_eq!(b.read(".delu/format.json"), "{\"epoch\":2}\n");
+    a.sync(12);
+    assert_eq!(a.read(".delu/format.json"), "{\"epoch\":2}\n");
 }
 
 #[test]

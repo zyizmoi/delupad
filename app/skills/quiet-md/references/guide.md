@@ -218,7 +218,7 @@ project or holds a great many files fails with `confirm` (the app asks first):
 ask the user, then pass `--force`. A disk's top, the home folder or a system
 folder is refused (`too_broad`).
 
-`quiet open` hands the app a `quietmd://` link, which only navigates: use it
+`quiet open` hands the app a `delu://` link, which only navigates: use it
 to show the user what you wrote (`quiet open 周报#风险` after an insert there).
 It changes nothing in the library. `--dry-run` prints the link without
 opening it.

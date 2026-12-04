@@ -38,8 +38,8 @@ const PANEL_LEFT: f32 = 10.;
 
 /// The margin column. Observes the editor so notes follow scrolling and edits.
 pub(crate) struct MarginView {
-    ws: WeakEntity<Workspace>,
-    editor: Entity<Editor>,
+    pub(super) ws: WeakEntity<Workspace>,
+    pub(super) editor: Entity<Editor>,
 }
 
 impl MarginView {
@@ -53,7 +53,7 @@ fn ink(t: Token) -> Hsla {
 }
 
 impl Render for MarginView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(ws) = self.ws.upgrade() else { return div().into_any_element() };
         let r = &ws.read(cx).reader;
         let (cards, selected, hover, replying) = (r.cards.clone(), r.selected.clone(), r.hover.clone(), r.replying.clone());
@@ -82,6 +82,11 @@ impl Render for MarginView {
             Some((c, want, open))
         }).collect();
         let used: Vec<(String, f32)> = placed.iter().map(|(c, ..)| (c.id.clone(), lines.get(&c.id).map_or(0., |l| l.0))).collect();
+        // phones and tablets: one glyph per note in the gutter beside the text (design-notes 11.4)
+        if crate::delu_mobile::metrics::current_shape() == crate::delu_mobile::metrics::MarginShape::Gutter {
+            let quiet = ws.read(cx).reader.quiet;
+            return self.gutter_view(&cards, selected.as_deref(), &bounds, f32::from(oy), (ml, content), (quiet, replying.is_some()), (field, heights, now), window, cx);
+        }
         let wants: Vec<Want> = placed.iter().map(|(c, top, _)| Want { top: *top, height: heights.borrow().get(&c.id).copied().unwrap_or(GUESS) }).collect();
         let tops = stack(&wants, GAP);
         let entity = cx.entity();
@@ -188,6 +193,40 @@ impl Render for MarginView {
         };
         let detached_el = (!detached.is_empty()).then(|| detached_section(&detached, detached_open, base, cx));
         col.child(watch).children(prompt).children(cards_el).children(detached_el).into_any_element()
+    }
+}
+
+impl MarginView {
+    /// The glyph gutter: each note's kind tile at the top of its block, a 48 px hit area (design-notes 11.4).
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn gutter_view(&self, cards: &[Card], selected: Option<&str>, bounds: &HashMap<BlockId, Bounds<Pixels>>, oy: f32, (ml, content): (f32, f32), (quiet, replying): (bool, bool), (field, heights, now): (Entity<crate::input::TextField>, std::rc::Rc<std::cell::RefCell<HashMap<String, f32>>>, i64), window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let text_right = ml + content;
+        use crate::delu_mobile::gutter::{GlyphKind, GutterItem, glyph_gutter, width_for};
+        let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
+        let (width, gap, nudge) = (width_for(compact), if compact { 0. } else { 8. }, if compact { 1. } else { 2. });
+        let mut items: Vec<(f32, usize, GutterItem)> = cards.iter().enumerate().filter(|(_, c)| c.state != State::Dismissed).filter(|(_, c)| !quiet || c.state == State::Pinned).filter_map(|(n, c)| {
+            let b = bounds.get(&BlockId(c.block?))?;
+            let y = f32::from(b.top()) - oy + nudge;
+            let kind = if c.is_own() { GlyphKind::Own } else { GlyphKind::Reader(c.kind) };
+            Some((y, n, GutterItem { id: c.id.clone(), y, kind, selected: selected == Some(c.id.as_str()) }))
+        }).collect();
+        items.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)));
+        let items: Vec<GutterItem> = items.into_iter().map(|i| i.2).collect();
+        let ws = self.ws.clone();
+        let pick = std::rc::Rc::new(move |id: &str, window: &mut Window, cx: &mut App| {
+            let id = id.to_owned();
+            let _ = ws.update(cx, |w, cx| {
+                let next = if w.reader.selected.as_deref() == Some(id.as_str()) { None } else { Some(id) };
+                w.reader_select(next, window, cx)
+            });
+        });
+        let open = selected.and_then(|id| cards.iter().position(|c| c.id == id)).map(|i| &cards[i]);
+        let live: Vec<&Card> = cards.iter().filter(|c| c.state != State::Dismissed).collect();
+        let layer = open.filter(|_| !quiet).map(|c| self.touch_open(c, &live, bounds, oy, (ml, content, width + gap), replying, field, heights, now, window, cx));
+        crate::delu_mobile::metrics::set_inflow(layer.as_ref().and_then(|l| l.inflow));
+        div().id("reader-margin").absolute().inset_0().overflow_hidden().child(
+            div().absolute().top_0().left(px(text_right + gap)).h_full().child(glyph_gutter(&items, width, pick))
+        ).children(layer.map(|l| l.el)).into_any_element()
     }
 }
 

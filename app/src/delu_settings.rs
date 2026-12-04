@@ -1184,15 +1184,15 @@ impl Workspace {
             _ if keyed => "Key saved".into(),
             _ => "No key yet".into(),
         };
-        let steel = kinds::style(Kind::Steelman).hue();
-        let dot = || div().flex_none().size(px(7.)).rounded_full().bg(steel.line);
+        // Connected is neutral: ink and a check, not a status colour.
         let connected = || {
             div()
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .child(dot())
-                .child(div().text_color(steel.ink).child("Connected"))
+                .text_color(ink(Token::Ink))
+                .child(glyph("check", 14., ink(Token::Ink)))
+                .child("Connected")
                 .into_any_element()
         };
         let state: AnyElement = match q {
@@ -1204,7 +1204,7 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .child(dot())
+                .child(glyph("check", 14., ink(Token::Ink)))
                 .child("3 models")
                 .into_any_element(),
             Provider::LmStudio if checked => div().child("Start it to use").into_any_element(),
@@ -1299,7 +1299,6 @@ impl Workspace {
         field: &Entity<TextField>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let steel = kinds::style(Kind::Steelman).hue();
         let caps = p.caps();
         let title: String = match caps.auth {
             Auth::Local => format!("{} server", p.name()),
@@ -1332,8 +1331,8 @@ impl Workspace {
                     .items_center()
                     .gap(px(6.))
                     .text_size(px(12.5))
-                    .text_color(if good { steel.ink } else { ink(Token::Ink3) })
-                    .when(good, |d| d.child(glyph("check", 14., steel.ink)))
+                    .text_color(if good { ink(Token::Ink) } else { ink(Token::Ink3) })
+                    .when(good, |d| d.child(glyph("check", 14., ink(Token::Ink))))
                     .child(l)
             })
         };
@@ -1397,8 +1396,8 @@ impl Workspace {
                             .items_center()
                             .gap(px(8.))
                             .text_size(px(13.5))
-                            .text_color(steel.ink)
-                            .child(glyph("check", 14., steel.ink))
+                            .text_color(ink(Token::Ink))
+                            .child(glyph("check", 14., ink(Token::Ink)))
                             .child(format!("Signed in as {who}")),
                     )
                 })
@@ -1576,34 +1575,7 @@ impl Workspace {
                     .child(face)
                     .children(menu),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .min_h(px(30.))
-                    .text_size(px(13.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .child("Earlier-note search")
-                            .child(
-                                div()
-                                    .ml(px(8.))
-                                    .text_size(px(12.))
-                                    .text_color(ink(Token::Ink3))
-                                    .child("finds contradictions in your vault"),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .ml_auto()
-                            .text_size(px(12.5))
-                            .text_color(ink(Token::Ink3))
-                            .child("On this device, no network"),
-                    ),
-            )
+            .child(self.sync_search_row(cx))
             .into_any_element()
     }
 
@@ -1706,7 +1678,7 @@ impl Workspace {
                     .child("+")
                     .on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.reader.step_max(1), cx))),
             );
-        let usage = self.reader.spend.summary(crate::delu_reader::clock::now_ms());
+        let usage = self.reader.spend.borrow().summary(crate::delu_reader::clock::now_ms());
         let note = (!crate::delu_reader::env::battery_known()).then_some("Battery status is not available here, so it counts as plugged in.");
         div()
             .flex()

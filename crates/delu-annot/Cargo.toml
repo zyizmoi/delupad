@@ -12,3 +12,9 @@ serde_json.workspace = true
 similar.workspace = true
 strsim.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+dhat = { version = "0.3", default-features = false }
+
+[lints]
+workspace = true
