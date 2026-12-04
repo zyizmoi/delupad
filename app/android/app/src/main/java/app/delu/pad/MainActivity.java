@@ -1,10 +1,14 @@
 // The whole app is Rust: this GameActivity subclass loads libdelu_pad.so and android-activity's
-// glue starts `android_main` on its own thread. The one thing Java must do is hand activity
-// results (the file and folder pickers) back to native code.
+// glue starts `android_main` on its own thread. Java does two things: lay the window out edge to
+// edge (the surface lies under the system bars and the keyboard; the Rust side reads the insets
+// and the app pads itself), and hand activity results (the file and folder pickers) back to
+// native code.
 package app.delu.pad;
 
 import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
+import android.view.WindowManager;
 
 import androidx.core.view.WindowCompat;
 
@@ -19,10 +23,13 @@ public class MainActivity extends GameActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Before super: GameActivity builds its surface view in onCreate.
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        if (Build.VERSION.SDK_INT >= 28) {
+            getWindow().getAttributes().layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
         super.onCreate(savedInstanceState);
-        // GameActivity draws edge to edge; this build has no inset handling yet, so keep the
-        // surface inside the system bars (status bar on top, gesture bar below).
-        WindowCompat.setDecorFitsSystemWindows(getWindow(), true);
     }
 
     @Override
