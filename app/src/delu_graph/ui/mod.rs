@@ -87,6 +87,8 @@ pub(crate) struct GraphUi {
     pub(crate) fit_next: bool,
     /// The model changed; the scene is rebuilt as soon as the engine answers (the last one stays on screen meanwhile).
     pub(crate) dirty: bool,
+    /// The user panned or zoomed: a new layout no longer refits the view.
+    pub(crate) touched: bool,
 }
 
 impl Default for GraphUi {
@@ -120,6 +122,7 @@ impl Default for GraphUi {
             list_scroll: ScrollHandle::new(),
             fit_next: false,
             dirty: false,
+            touched: false,
         }
     }
 }
@@ -159,6 +162,7 @@ impl Workspace {
             self.gx.selected = self.reader.path.clone();
         }
         self.gx.cam.set(None);
+        self.gx.touched = false;
         self.gx.fit_next = false;
         self.gx.card = 0;
         self.graph.update(cx, |g, cx| {
@@ -170,14 +174,13 @@ impl Workspace {
 
     /// Esc: clear the path, then the focus, then leave the Graph.
     pub(crate) fn gx_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.gx.peek.take().is_some() {
-            cx.notify();
-        } else if self.gx.path.take().is_some() {
-            cx.notify();
-        } else if self.gx.mode != Mode::Graph {
+        let mut cleared = self.gx.peek.take().is_some() || self.gx.path.take().is_some();
+        if !cleared && self.gx.mode != Mode::Graph {
             self.gx.mode = Mode::Graph;
-            cx.notify();
-        } else if self.gx.selected.take().is_some() {
+            cleared = true;
+        }
+        cleared = cleared || self.gx.selected.take().is_some();
+        if cleared {
             cx.notify();
         } else {
             self.gx_close(window, cx);
@@ -209,6 +212,9 @@ impl Workspace {
     /// The model changed: the scene is rebuilt on the next draw.
     pub(crate) fn gx_changed(&mut self, cx: &mut Context<Self>) {
         self.gx.dirty = true;
+        if !self.gx.touched {
+            self.gx.cam.set(None);
+        }
         if self.view == View::Graph || self.gx.panel {
             cx.notify();
         }
