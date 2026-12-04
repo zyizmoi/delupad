@@ -291,7 +291,7 @@ pub struct HistoryQuery {
 /// One decision in the log.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryEntry {
-    /// `proposed`, `confirmed`, `dismissed` or `restored`.
+    /// `proposed`, `confirmed`, `dismissed` or `removed`.
     pub event: String,
     /// The edge.
     pub edge: EdgeId,

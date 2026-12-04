@@ -12,6 +12,7 @@
 
 mod areas;
 mod build;
+mod confirm;
 mod engine;
 mod error;
 mod extract;
@@ -31,6 +32,7 @@ mod texts;
 mod vectors;
 
 pub use areas::{Area, AreaConfig, Areas, detect_areas};
+pub use confirm::{ConfirmRequest, Confirmed, confirm_relation, link_text, take_back_relation};
 pub use build::{BuildConfig, BuildInput, Built, build_graph, build_graph_reusing};
 pub use engine::{
     AreaView, Capabilities, CypherResult, CypherValue, Direction, EdgeView, Endpoint, GraphEngine,
@@ -61,6 +63,6 @@ pub use similar::{
 };
 pub use question::{QuestionConfig, add_same_question_edges, question_pair};
 pub use store::{
-    Actor, Decision, Decisions, GraphStore, ParsedLog, Proposal, RELATIONS_PATH, RelationEvent,
+    Actor, Wrote, Decision, Decisions, GraphStore, ParsedLog, Proposal, RELATIONS_PATH, RelationEvent,
     merge_logs, parse_log, to_log,
 };

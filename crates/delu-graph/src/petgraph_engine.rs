@@ -497,7 +497,7 @@ impl GraphEngine for PetGraphEngine {
                 RelationEvent::Proposed { ty, a, b, by, .. } => ("proposed", ty, a, b, Some(*by)),
                 RelationEvent::Confirmed { ty, a, b, by, .. } => ("confirmed", ty, a, b, Some(*by)),
                 RelationEvent::Dismissed { ty, a, b, by, .. } => ("dismissed", ty, a, b, Some(*by)),
-                RelationEvent::Restored { ty, a, b, .. } => ("restored", ty, a, b, None),
+                RelationEvent::Removed { ty, a, b, by, .. } => ("removed", ty, a, b, Some(*by)),
             };
             let has_proposal = *state
                 .entry(ev.edge().clone())
@@ -512,8 +512,9 @@ impl GraphEngine for PetGraphEngine {
                 RelationEvent::Proposed { .. } => Status::Proposed,
                 RelationEvent::Confirmed { .. } => Status::Confirmed,
                 RelationEvent::Dismissed { .. } => Status::Dismissed,
-                _ if has_proposal => Status::Proposed,
-                _ => Status::Live,
+                RelationEvent::Removed { undo: true, .. } if has_proposal => Status::Proposed,
+                RelationEvent::Removed { undo: true, .. } => Status::Live,
+                _ => Status::Removed,
             };
             out.push(HistoryEntry {
                 event: name.to_owned(),
