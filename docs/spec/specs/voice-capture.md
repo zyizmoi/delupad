@@ -355,7 +355,7 @@ This is what *Create note* writes if the user does nothing else.
 | | |
 |---|---|
 | When it is asked | Only when the card offers a new note: the New topic band, an empty library, or the moment the user picks *New note* in the Unsure band or the picker. Never for an existing note, never for Inbox, never for an Unfiled voice note nobody has opened. One call per voice note (one per part of a split). The answer is kept in the voice note's record, so opening the card again does not ask again |
-| Which model | `AiTask::Title`, **Light tier**: `hy4-flash` on OpenCode Go with thinking off for this task (a per-task override in `TierSettings`); on other providers the user's default model with thinking off. Not the Decision tier: Jev classifies and cannot produce text. Not Heavy: a title is a few words and the wait is felt |
+| Which model | `AiTask::Title`, **Light tier**, with thinking off. On OpenCode Go that is a per-task override in `TierSettings`: `hy4-flash` at `none`. The Light tier's own model since 4 Dec 2026, `deepseek-v4.1-flash`, has no effort under `low` ([ai-tiers.md](../../architecture/ai-tiers.md)), and a title must not wait for reasoning. On other providers the user's default model with thinking off. Not the Decision tier: Jev classifies and cannot produce text. Not Heavy: a title is a few words and the wait is felt |
 | What is sent | The transcript, cut to 2,000 characters, inside the untrusted-data tags of BRIEF §5.5, after a fixed instruction (the cached prefix). No note titles, no passages, nothing else from the library |
 | What comes back | A JSON object with one field, `title`. `max_tokens` 24 |
 | Cost and time | About 700 tokens in and 12 out: about $0.00005 on hy4-flash. Target under 1.5 s, timeout 3 s, no retry. It counts toward the daily dollar cap and is logged in the usage view; it does not count toward the reader's hourly run cap |
@@ -535,7 +535,7 @@ Where a title came from is recorded the same way, in the `titled` event (§13.3)
 
 **When.** After filing, not before. Reading the raw transcript before placement would spend tokens on text the user may still delete, and Delu reads best with the target note around it (contradictions with the rest of the note, the cached prefix). Unfiled voice notes are never read.
 
-**How.** Filing marks the inserted blocks as changed and fires a new reader trigger, `Filed`. It runs one **Critique** (Light tier: `hy4-flash` on OpenCode Go) on the inserted blocks only, with the rest of the note as the cached context, exactly like a settled paragraph (BRIEF §5.1). Rules:
+**How.** Filing marks the inserted blocks as changed and fires a new reader trigger, `Filed`. It runs one **Critique** (Light tier: `deepseek-v4.1-flash` at `low` on OpenCode Go) on the inserted blocks only, with the rest of the note as the cached context, exactly like a settled paragraph (BRIEF §5.1). Rules:
 
 - It is the user's action, so it may run on battery (like Check me), but it counts against the hourly run cap (12) and the daily dollar cap.
 - The usual 90 s spacing still applies; if a run happened less than 90 s ago, the read waits for that moment (one scheduled wake-up, not a poll).
@@ -605,7 +605,7 @@ Every card quotes the filed text word for word, as always; a quote that is not f
 | **Saving** | One small JSON file | One write | 0 | Under 50 ms |
 | **Local routing** | No new index: the existing block vectors (or keywords) are reused | One search per voice note and per split part | 0 | Under 100 ms at 5k notes native, under 400 ms on the web |
 | **AI ranking** | Negligible | One HTTPS call | Jev: about 1,200 tokens in, none out, about $0.00005; other providers: about 1,500 in, 32 out | 0.3 to 0.4 s (Jev), 2 s timeout, fails open |
-| **Title proposal** (a new note only) | Negligible | One HTTPS call | Light tier, thinking off: about 700 tokens in, 12 out, about $0.00005 | Target under 1.5 s, 3 s timeout. The card never waits for it |
+| **Title proposal** (a new note only) | Negligible | One HTTPS call | Light tier, thinking off (`hy4-flash` on OpenCode Go): about 700 tokens in, 12 out, about $0.00005 | Target under 1.5 s, 3 s timeout. The card never waits for it |
 | **Placement** | None new | — | A second Decision call only when two spots tie | Under 10 ms local |
 | **Filing** | — | One splice | 0 | Under 50 ms; the toast at once |
 | **Delu reads it** | As any reader run | One call | One Light critique: median about $0.0005, p95 about $0.001 (ai-tiers.md §4) | 10 to 20 s, silent |
