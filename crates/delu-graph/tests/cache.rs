@@ -39,8 +39,9 @@ fn vectors_survive_a_round_trip_and_are_reused_without_embedding() {
     let a = &first[3];
     let b = back.get(&a.key).unwrap();
     assert_eq!((a.hash, a.blocks.len()), (b.hash, b.blocks.len()));
-    let cos: f32 = a.vector.iter().zip(&b.vector).map(|(x, y)| x * y).sum();
-    assert!(cos > 0.999, "int8 keeps the direction: {cos}");
+    // A vector is made as the cache keeps it: read back it is the same numbers, so a first read and a read from the
+    // cache build the same graph.
+    assert_eq!(a.vector, b.vector, "the vector survives the cache exactly");
     // Unchanged notes are not embedded again: a failing embedder is never asked.
     struct Never;
     impl delu_embed::Embedder for Never {
