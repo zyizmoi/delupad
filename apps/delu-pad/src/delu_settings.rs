@@ -1612,7 +1612,7 @@ impl Workspace {
             } else {
                 "Your key is held in memory for this session only and is never written to your notes folder. Drafts go straight to the provider you pick; Mock and local models send nothing anywhere."
             }));
-        let key = self.key_field(p, &prefs, &secrets, editing, test, &field, cx);
+        let key = self.key_field(p, &prefs, &secrets, editing, test, &field, window, cx);
         let model = self.model_field(&prefs, model_open, cx);
         let when = self.when_it_reads(&prefs, cx);
         let looks = self.what_it_looks_for(&prefs, cx);
@@ -1907,6 +1907,7 @@ impl Workspace {
         editing: bool,
         test: Option<Test>,
         field: &Entity<TextField>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let caps = p.caps();
@@ -2067,7 +2068,10 @@ impl Workspace {
                 .child(glyph("delu-key", 16., ink(Token::Ink3)))
                 .child(div().text_color(ink(Token::Ink3)).child(dev::label()))
         } else if editing {
+            // the ring shows where the caret is (the field draws only its text)
+            let ring = field.read(cx).is_focused(window);
             input_face("reader-key")
+                .when(ring, |d| d.border_color(ink(Token::Focus)))
                 .child(glyph("delu-key", 16., ink(Token::Ink3)))
                 .child(div().flex_1().min_w_0().child(field.clone()))
         } else {
@@ -2182,12 +2186,8 @@ impl Workspace {
             let mut menu = Popover::new("reader-model-menu")
                 .menu()
                 .w(px(at.size.width.into()))
-                // The field toggles the menu itself.
-                .on_mouse_down_out(cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
-                    if face_at.get().is_none_or(|b| !b.contains(&ev.position)) {
-                        close(w, cx);
-                    }
-                }))
+                // the field toggles the menu itself
+                .dismiss(&[face_at.get()], crate::docmenu::on_ws(cx, close))
                 .keyboard(crate::docmenu::on_ws(cx, close));
             for &m in list {
                 let mut item = MenuItem::new(SharedString::from(format!("reader-model-{m}")))
@@ -2428,16 +2428,23 @@ impl Workspace {
                     .min_h(px(if t { 48. } else { 30. }))
                     .text_size(px(if t { 15. } else { 13. }))
                     .child(
-                        div().flex().flex_col().child("Daily limit").child(
-                            div()
-                                .text_size(px(12.5))
-                                .text_color(ink(Token::Ink3))
-                                .child("automatic reads stop here; Check me never does"),
-                        ),
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child("Daily limit")
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .text_color(ink(Token::Ink3))
+                                    .child("automatic reads stop here; Check me never does"),
+                            ),
                     )
                     .child(
                         div()
                             .ml_auto()
+                            .flex_none()
                             .flex()
                             .items_center()
                             .border_1()
