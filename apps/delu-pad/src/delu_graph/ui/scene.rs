@@ -143,9 +143,17 @@ impl Camera {
     /// The zoom factor of a wheel or two-finger scroll of `dy` pixels (GPUI's sign: positive is a scroll up, which
     /// follows the system's natural-scrolling setting). Scrolling up zooms in, as in Maps and Figma. `fine` (Ctrl,
     /// Cmd, or a browser's pinch, which arrives as Ctrl and wheel) is the faster zoom.
+    ///
+    /// A mouse notch is `WHEEL_NOTCH` px (a browser's 100, a line scroll counted the same) and zooms by about 1.1, so six
+    /// notches take 100 % to about 177 %. A trackpad's small pixel deltas scale by the same exponent, so they zoom
+    /// smoothly and in step with how far the fingers move (Figma, Maps). One event never moves more than 3 notches.
     pub(crate) fn wheel_factor(dy: f32, fine: bool) -> f32 {
-        (dy * if fine { 0.01 } else { 0.0035 }).exp()
+        let dy = dy.clamp(-3. * Self::WHEEL_NOTCH, 3. * Self::WHEEL_NOTCH);
+        (dy * if fine { 0.01 } else { 0.00095 }).exp()
     }
+
+    /// One notch of a mouse wheel, in pixels.
+    pub(crate) const WHEEL_NOTCH: f32 = 100.;
 
     /// The zoom factor of a trackpad pinch step (`delta` as AppKit reports it: 0.1 is ten percent more).
     pub(crate) fn pinch_factor(delta: f32) -> f32 {
@@ -1199,6 +1207,22 @@ mod tests {
         assert!(Camera::wheel_factor(20., true) > Camera::wheel_factor(20., false));
         assert!(Camera::pinch_factor(0.1) > 1. && Camera::pinch_factor(-0.1) < 1.);
         assert!(Camera::pinch_factor(-5.) >= 0.2 && Camera::pinch_factor(50.) <= 5.);
+    }
+
+    #[test]
+    fn six_mouse_notches_zoom_about_one_point_eight_and_a_trackpad_zooms_smoothly() {
+        let notch = Camera::WHEEL_NOTCH;
+        let six = (0..6).fold(1., |z, _| z * Camera::wheel_factor(notch, false));
+        assert!((1.6..2.0).contains(&six), "six notches: {six}");
+        // forty trackpad events of 3 px are 1.2 notches: the same exponent, no jump
+        let slow = (0..40).fold(1., |z, _| z * Camera::wheel_factor(3., false));
+        assert!((1.05..1.3).contains(&slow), "trackpad: {slow}");
+        assert!(Camera::wheel_factor(3., false) < 1.01);
+        // a runaway delta is held at three notches
+        assert_eq!(
+            Camera::wheel_factor(1e6, false),
+            Camera::wheel_factor(3. * notch, false)
+        );
     }
 
     #[test]
