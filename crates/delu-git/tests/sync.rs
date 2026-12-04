@@ -107,7 +107,11 @@ fn attributes_are_written_once_and_existing_lines_are_kept() {
     GitVault::open_or_init(dir.path(), GitConfig::new("laptop")).unwrap();
     let text = fs::read_to_string(dir.path().join(".gitattributes")).unwrap();
     assert!(text.starts_with("*.png binary\n"), "{text}");
-    assert_eq!(text.matches("merge=union").count(), 1, "{text}");
+    assert_eq!(
+        text.matches(delu_sync::gitattributes()).count(),
+        1,
+        "{text}"
+    );
 
     let fresh = tempfile::tempdir().unwrap();
     GitVault::open_or_init(fresh.path(), GitConfig::new("laptop")).unwrap();
