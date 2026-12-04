@@ -16,7 +16,7 @@ fn folders_name_and_shape_areas_even_when_links_cross_them() {
                 (i + 1) % per,
                 folders[(f + 1) % folders.len()],
             );
-            if let Ok(key) = NoteKey::new(&format!("{folder}/n{i}.md")) {
+            if let Ok(key) = NoteKey::new(format!("{folder}/n{i}.md")) {
                 sources.push(NoteSource::new(key, text));
             }
         }

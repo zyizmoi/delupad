@@ -181,10 +181,7 @@ fn block_view(b: &Block, number: Option<usize>) -> AnyElement {
                     .w(px(24.))
                     .flex_none()
                     .text_color(c(Token::Ink3))
-                    .child(format!(
-                        "{}.",
-                        seq.map_or(number.unwrap_or(1) as u32, |s| s)
-                    )),
+                    .child(format!("{}.", seq.unwrap_or(number.unwrap_or(1) as u32))),
                 BlockKind::Todo { done } => div()
                     .w(px(24.))
                     .flex_none()

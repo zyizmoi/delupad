@@ -281,6 +281,9 @@ fn context_of(quote: &str) -> String {
         "want",
         "care",
     ];
+    const OPEN: [&str; 14] = [
+        "a", "an", "the", "of", "in", "on", "to", "and", "or", "but", "for", "with", "that", "is",
+    ];
     let words: Vec<&str> = quote.split_whitespace().collect();
     let hit = words.iter().position(|w| {
         let w = w
@@ -304,9 +307,6 @@ fn context_of(quote: &str) -> String {
     {
         to = from + 3 + k + 1;
     }
-    const OPEN: [&str; 14] = [
-        "a", "an", "the", "of", "in", "on", "to", "and", "or", "but", "for", "with", "that", "is",
-    ];
     while to > from + 3
         && words.get(to - 1).is_some_and(|w| {
             OPEN.contains(
