@@ -41,6 +41,7 @@
 
 mod cassette;
 mod dataset;
+mod graph;
 mod matching;
 mod report;
 mod runner;
@@ -51,6 +52,10 @@ pub use cassette::{
 };
 pub use dataset::{
     Case, Category, Dataset, DatasetError, EarlierNote, Expected, Label, Paragraph, Split,
+};
+pub use graph::{
+    CassetteRow, Gold, GraphEvalError, GraphEvalInput, GraphReport, Metric, Rule, api_violations,
+    parse_cassette, parse_gold, run_graph,
 };
 pub use report::{DatasetInfo, Headline, KindRow, Report, UsageTotals};
 pub use runner::{Budget, Run, RunConfig, run, run_budgeted};

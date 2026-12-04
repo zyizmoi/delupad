@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- design/design-notes.md: the paper colour and the highlighter (the icon's yellow). -->
+    <!-- design/design-notes.md: the paper colour (the launcher icon's background) and the highlighter (the pad's yellow). -->
     <color name="paper">#f9f6f1</color>
     <color name="pear">#ede94e</color>
 </resources>

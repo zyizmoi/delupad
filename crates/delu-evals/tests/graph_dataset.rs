@@ -1,0 +1,72 @@
+//! The shipped graph eval data loads, and the must-hold metrics hold.
+#![allow(clippy::unwrap_used, clippy::float_cmp)]
+
+use delu_evals::{GraphEvalInput, parse_cassette, parse_gold, run_graph};
+use std::path::Path;
+
+fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, String)>) {
+    let mut es: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    es.sort();
+    for p in es {
+        if p.is_dir() {
+            walk(&p, root, out);
+        } else if p.extension().is_some_and(|e| e == "md") {
+            let rel = p
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            out.push((rel, std::fs::read_to_string(&p).unwrap()));
+        }
+    }
+}
+
+fn input() -> GraphEvalInput {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/graph");
+    let mut notes = Vec::new();
+    walk(&data.join("vault"), &data.join("vault"), &mut notes);
+    GraphEvalInput {
+        notes,
+        gold: parse_gold(&std::fs::read_to_string(data.join("gold.jsonl")).unwrap()).unwrap(),
+        cassette: parse_cassette(&std::fs::read_to_string(data.join("cassette.jsonl")).unwrap())
+            .unwrap(),
+        api_source: None,
+    }
+}
+
+#[test]
+fn the_vault_has_about_eighty_notes_and_the_run_is_deterministic() {
+    let a = run_graph(&input()).unwrap();
+    assert_eq!(a.notes, 80);
+    assert_eq!(a, run_graph(&input()).unwrap());
+}
+
+#[test]
+fn must_hold_metrics_hold() {
+    let r = run_graph(&input()).unwrap();
+    assert_eq!(r.violations(), Vec::<String>::new());
+    assert_eq!(r.metrics["relations.bad_replies_dropped"].value, 1.0);
+    assert_eq!(r.metrics["evidence.grounded"].value, 1.0);
+}
+
+#[test]
+fn a_worse_report_is_a_regression_and_a_missing_metric_too() {
+    let base = run_graph(&input()).unwrap();
+    let mut worse = base.clone();
+    worse.metrics.get_mut("links.hits_at_5.csls").unwrap().value -= 0.2;
+    assert_eq!(worse.regressions(&base, 0.02).len(), 1);
+    assert!(worse.regressions(&base, 0.5).is_empty(), "within tolerance");
+    let mut missing = base.clone();
+    missing.metrics.remove("areas.ari");
+    assert_eq!(missing.regressions(&base, 0.02), ["areas.ari: missing"]);
+}
+
+#[test]
+fn a_gold_row_naming_an_unknown_note_is_an_error() {
+    let mut i = input();
+    i.gold = parse_gold(r#"{"kind":"link","a":"nope.md","b":"also-nope.md"}"#).unwrap();
+    assert!(run_graph(&i).is_err());
+}
