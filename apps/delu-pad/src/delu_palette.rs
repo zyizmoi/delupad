@@ -199,6 +199,52 @@ pub(crate) enum Row {
     Command(usize),
     /// Index into the workspace's entries.
     Note(usize),
+    /// Index into the library's tags as `Workspace::palette_tags` lists them: "#" lists the tags with
+    /// their note counts (BRIEF, the palette's "# tags").
+    Tag(usize),
+}
+
+/// The palette list's groups, in the order they appear.
+fn group_of(row: &Row) -> u8 {
+    match row {
+        Row::Command(_) => 0,
+        Row::Tag(_) => 1,
+        Row::Note(_) => 2,
+    }
+}
+
+/// The library's tags: each with the number of notes carrying it (the most used first), and per note
+/// the lowercase names it carries, for the notes listed under a tag.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct TagIndex {
+    pub(crate) counts: Vec<(String, usize)>,
+    notes: Vec<(usize, Vec<String>)>,
+}
+
+/// Indexes the tags of these notes' texts (front matter included), by entry. A tag is one name
+/// whatever its case; the first spelling met is shown.
+pub(crate) fn tag_index(texts: impl Iterator<Item = (usize, String)>) -> TagIndex {
+    let mut counts: std::collections::HashMap<String, (String, usize)> = Default::default();
+    let mut notes = Vec::new();
+    for (ix, text) in texts {
+        let mut seen: Vec<String> = Vec::new();
+        for t in delu_md::tags(&text) {
+            let key = t.name.to_lowercase();
+            if !seen.contains(&key) {
+                counts.entry(key.clone()).or_insert((t.name, 0)).1 += 1;
+                seen.push(key);
+            }
+        }
+        if !seen.is_empty() {
+            notes.push((ix, seen));
+        }
+    }
+    let mut counts: Vec<(String, usize)> = counts.into_values().collect();
+    counts.sort_by(|a, b| {
+        b.1.cmp(&a.1)
+            .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+    });
+    TagIndex { counts, notes }
 }
 
 /// Which child of the list holds row `ix`: group titles and the spacer closing each group count too.
@@ -206,13 +252,13 @@ pub(crate) fn child_index(rows: &[Row], ix: usize) -> usize {
     let mut child = 0;
     let mut group = None;
     for (i, row) in rows.iter().enumerate() {
-        let is_cmd = matches!(row, Row::Command(_));
-        if group != Some(is_cmd) {
+        let g = group_of(row);
+        if group != Some(g) {
             if group.is_some() {
                 child += 1;
             }
             child += 1;
-            group = Some(is_cmd);
+            group = Some(g);
         }
         if i == ix {
             return child;
@@ -221,6 +267,9 @@ pub(crate) fn child_index(rows: &[Row], ix: usize) -> usize {
     }
     child
 }
+
+/// Tags listed under "#".
+const TAGS_MAX: usize = 12;
 
 /// Notes listed under a query.
 const NOTES_MAX: usize = 8;
@@ -483,8 +532,22 @@ impl Workspace {
     fn compute_palette_rows(&self, cx: &App) -> Vec<Row> {
         let raw = self.search.read(cx).text.trim().to_owned();
         // "#tag" lists the notes carrying that tag; ">" only commands.
+        // "#" alone lists the library's tags with counts; "#ci" the tags starting so, then those notes.
         if let Some(tag) = raw.strip_prefix('#') {
-            return self.tag_rows(tag).into_iter().map(Row::Note).collect();
+            let want = tag.trim().to_lowercase();
+            let tags = self.palette_tags();
+            let mut rows: Vec<Row> = tags
+                .counts
+                .iter()
+                .enumerate()
+                .filter(|(_, (name, _))| name.to_lowercase().starts_with(&want))
+                .take(TAGS_MAX)
+                .map(|(i, _)| Row::Tag(i))
+                .collect();
+            if !want.is_empty() {
+                rows.extend(self.tag_rows(tag).into_iter().map(Row::Note));
+            }
+            return rows;
         }
         let only_commands = raw.starts_with('>');
         let q = raw.trim_start_matches('>').trim().to_lowercase();
@@ -508,18 +571,41 @@ impl Workspace {
         rows
     }
 
-    /// The notes whose tags (inline `#tag` or frontmatter) start with `tag`.
+    /// The library's tags, read again only when the library changed (the first "#" of a session reads
+    /// every note's front matter once; their text is plain, with no front matter, in `entries`).
+    pub(crate) fn palette_tags(&self) -> std::rc::Rc<TagIndex> {
+        let generation = self.entries.generation();
+        if let Some((g, t)) = self.palette_tags.borrow().as_ref()
+            && *g == generation
+        {
+            return t.clone();
+        }
+        let index = std::rc::Rc::new(tag_index(
+            (0..self.entries.len())
+                .filter(|&i| {
+                    let e = &self.entries[i];
+                    e.note.is_none() && !e.meta.attachment()
+                })
+                .map(|i| {
+                    let e = &self.entries[i];
+                    (
+                        i,
+                        format!("{}{}", self.store.front_matter_of(&e.id), e.body),
+                    )
+                }),
+        ));
+        *self.palette_tags.borrow_mut() = Some((generation, index.clone()));
+        index
+    }
+
+    /// The notes with a tag (inline `#tag` or front matter) that starts with `tag`.
     pub(crate) fn tag_rows(&self, tag: &str) -> Vec<usize> {
         let tag = tag.trim().to_lowercase();
-        (0..self.entries.len())
-            .filter(|&i| {
-                let e = &self.entries[i];
-                e.note.is_none()
-                    && !e.meta.attachment()
-                    && delu_md::tags(&e.body)
-                        .iter()
-                        .any(|t| t.name.to_lowercase().starts_with(&tag))
-            })
+        self.palette_tags()
+            .notes
+            .iter()
+            .filter(|(_, names)| names.iter().any(|n| n.starts_with(&tag)))
+            .map(|(i, _)| *i)
             .take(NOTES_MAX)
             .collect()
     }
@@ -534,6 +620,16 @@ impl Workspace {
         let rows = self.palette_rows(cx);
         match rows.get(ix).copied() {
             Some(Row::Note(i)) => self.open_found_note(i, window, cx),
+            // a tag row fills the query in: that tag's notes come under it
+            Some(Row::Tag(i)) => {
+                if let Some((name, _)) = self.palette_tags().counts.get(i) {
+                    let text = format!("#{name}");
+                    self.search.update(cx, |f, cx| f.set_text(&text, cx));
+                    self.search_sel = self.default_search_sel(cx);
+                    self.search_scroll.set_offset(point(px(0.), px(0.)));
+                    self.notify_palette(cx);
+                }
+            }
             Some(Row::Command(c)) => {
                 self.close_search(window, cx);
                 match COMMANDS[c].act {
@@ -664,15 +760,19 @@ impl Workspace {
             .track_scroll(&self.search_scroll)
             .flex()
             .flex_col();
-        let mut group: Option<bool> = None;
+        let mut group: Option<u8> = None;
         for (ix, row) in rows.iter().enumerate() {
-            let is_cmd = matches!(row, Row::Command(_));
-            if group != Some(is_cmd) {
+            let g = group_of(row);
+            if group != Some(g) {
                 if group.is_some() {
                     list = list.child(div().flex_none().h(px(if pm.compact() { 4. } else { 8. })));
                 }
-                list = list.child(section(if is_cmd { "Commands" } else { "Notes" }));
-                group = Some(is_cmd);
+                list = list.child(section(match g {
+                    0 => "Commands",
+                    1 => "Tags",
+                    _ => "Notes",
+                }));
+                group = Some(g);
             }
             // first results arrive staggered, once per opening: the rows keep their ids while the user types
             // (design/motion.md, "Palette and search")
@@ -928,6 +1028,46 @@ impl Workspace {
                             }),
                     )
                     .into_any_element()
+            }
+            Row::Tag(i) => {
+                let tags = self.palette_tags();
+                let Some((name, n)) = tags.counts.get(i) else {
+                    return base.into_any_element();
+                };
+                let label = format!("#{name}");
+                let title_hits = hits(&label, q);
+                base.child(
+                    div()
+                        .flex_none()
+                        .w(px(24.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(pm.title))
+                        .text_color(ink(Token::Ink3))
+                        .child("#"),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .map(lay)
+                        .whitespace_nowrap()
+                        .child(tight(div()).child(text(label, title_hits))),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(pm.right))
+                        .text_color(ink(Token::Ink3))
+                        .child(if *n == 1 {
+                            "1 note".to_owned()
+                        } else {
+                            format!("{n} notes")
+                        }),
+                )
+                .into_any_element()
             }
             Row::Note(i) => {
                 let Some(e) = self.entries.get(i) else {
@@ -1186,6 +1326,29 @@ mod tests {
         assert_eq!(matching_commands(">che"), matching_commands("che"));
         assert_eq!(matching_commands(">").len(), COMMANDS.len());
         assert!(matching_commands("zzz").is_empty());
+    }
+
+    #[test]
+    fn tag_index_counts_notes_not_mentions() {
+        let notes = [
+            "---\ntags: [cities, housing]\n---\nBody #cities #Cities again\n",
+            "Body #housing\n",
+            "No tags here\n",
+        ];
+        let ix = tag_index(notes.iter().enumerate().map(|(i, t)| (i, (*t).to_owned())));
+        assert_eq!(
+            ix.counts,
+            [("housing".to_owned(), 2), ("cities".to_owned(), 1)]
+        );
+        assert_eq!(ix.notes.len(), 2);
+        assert!(tag_index(std::iter::empty()).counts.is_empty());
+    }
+
+    #[test]
+    fn tag_rows_follow_commands_in_their_own_group() {
+        let rows = [Row::Command(0), Row::Tag(0), Row::Tag(1), Row::Note(0)];
+        // title, c0, spacer, title, t0, t1, spacer, title, n0
+        assert_eq!([0, 1, 2, 3].map(|i| child_index(&rows, i)), [1, 4, 5, 8]);
     }
 
     #[test]

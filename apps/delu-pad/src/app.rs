@@ -702,6 +702,8 @@ pub struct Workspace {
     /// Last-frame bounds of the open submenu (clicks there keep the menu open).
     pub doc_sub_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub doc_info: Option<DocInfo>,
+    /// The Properties sheet: the open note's front matter as key and value (`docinfo.rs`).
+    pub doc_props: Option<Vec<(String, String)>>,
     /// 版本历史 drawer, open for `HistoryView::id`.
     pub history: Option<crate::history::HistoryView>,
     /// A snapshot is on screen: the editor state to put back, and which one.
@@ -715,6 +717,8 @@ pub struct Workspace {
     pub search_cache: std::cell::RefCell<crate::search::SearchCache>,
     /// The palette's rows for the last (query, entries generation, case option); see `palette_rows`.
     pub palette_memo: std::cell::RefCell<Option<crate::delu_palette::RowsMemo>>,
+    /// The library's tags with note counts for the palette's "#", for one entries generation.
+    pub palette_tags: std::cell::RefCell<Option<(u64, Rc<crate::delu_palette::TagIndex>)>>,
     /// Last-frame bounds of the row menu's 下载 submenu.
     pub row_sub_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// 批量操作 mode: the checked docs of 我的文档, in check order.
@@ -1317,6 +1321,7 @@ impl Workspace {
             doc_sub: None,
             doc_sub_bounds: Rc::new(Cell::new(None)),
             doc_info: None,
+            doc_props: None,
             history: None,
             preview: None,
             version_rename: None,
@@ -1325,6 +1330,7 @@ impl Workspace {
             search_scroll: ScrollHandle::new(),
             search_cache: Default::default(),
             palette_memo: Default::default(),
+            palette_tags: Default::default(),
             row_sub_bounds: Rc::new(Cell::new(None)),
             batch: None,
             batch_top: None,
@@ -3962,10 +3968,14 @@ impl Workspace {
         let doc_menu = self.render_doc_menu(window, cx);
         let nav_menu = self.render_nav_menu(window, cx);
         let doc_info = self.render_doc_info(cx);
+        let doc_props = self.render_doc_props(cx);
         let history = self.render_history(cx);
         // a dialog holds the keyboard while open (Esc and ↩ go to it, not to the editor behind)
         self.dialog_focus.sync(
-            self.export_md.is_some() || self.doc_info.is_some() || self.import_apps.is_some(),
+            self.export_md.is_some()
+                || self.doc_info.is_some()
+                || self.doc_props.is_some()
+                || self.import_apps.is_some(),
             window,
             cx,
         );
@@ -4466,6 +4476,7 @@ impl Workspace {
                     && !w.doc_menu
                     && !w.mode_menu
                     && w.doc_info.is_none()
+                    && w.doc_props.is_none()
                     && w.history.is_none()
                     && w.escape_to_page(window, cx)
                 {
@@ -4473,9 +4484,14 @@ impl Workspace {
                     return;
                 }
                 if ev.keystroke.key == "escape"
-                    && (w.doc_info.is_some() || w.history.is_some() || w.doc_menu || w.mode_menu)
+                    && (w.doc_info.is_some()
+                        || w.doc_props.is_some()
+                        || w.history.is_some()
+                        || w.doc_menu
+                        || w.mode_menu)
                 {
                     w.doc_info = None;
+                    w.doc_props = None;
                     if w.history.is_some() {
                         w.close_history(cx);
                     }
@@ -4668,6 +4684,7 @@ impl Workspace {
             .children(nav_menu)
             .children(mode_menu)
             .children(doc_info)
+            .children(doc_props)
             .children(trash_menu)
             .children(page_menus)
             .children(theme_menu)
