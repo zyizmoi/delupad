@@ -157,6 +157,8 @@ pub(crate) struct GraphUi {
     pub(crate) touched: bool,
     /// A note was picked on the canvas: a phone shows its sheet only then.
     pub(crate) picked: bool,
+    /// The phone's filter sheet is open (design/ideas/phone-graph-filters.png).
+    pub(crate) filters: bool,
 }
 
 impl Default for GraphUi {
@@ -194,6 +196,7 @@ impl Default for GraphUi {
             dirty: false,
             touched: false,
             picked: false,
+            filters: false,
         }
     }
 }
