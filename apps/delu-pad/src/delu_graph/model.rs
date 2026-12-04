@@ -178,6 +178,11 @@ pub(crate) struct GraphModel {
     /// The shape (notes and visible lines) the last finished layout was made for: the same shape needs no
     /// new layout, so the notes stay where they are between visits.
     layout_shape: Option<u64>,
+    /// The layout last written to the cache and the shape it was made for. A graph of that shape goes back to it
+    /// as it is (a read from the cache is the first read's layout), whatever layouts of other shapes came between.
+    kept: Option<(u64, HashMap<NoteKey, Point>)>,
+    /// A finished layout the cache does not have yet.
+    layout_unsaved: bool,
     /// A layout runs that the screen waits for: the scene on screen stays until it is done (a tidy shows its way).
     layout_holds_scene: bool,
     error: Option<String>,
@@ -293,6 +298,8 @@ impl GraphModel {
             layout_hot: false,
             layout_pending: false,
             layout_shape: None,
+            kept: None,
+            layout_unsaved: false,
             layout_holds_scene: false,
             error: None,
         }
@@ -317,6 +324,7 @@ impl GraphModel {
         self.saved = core.load().positions;
         // the shape the saved places were made for: the same shape on the next load keeps them as they are
         self.layout_shape = core.read_state("layout-shape.txt").trim().parse().ok();
+        self.kept = self.layout_shape.map(|s| (s, self.saved.clone()));
         self.checked = Checked::parse(&core.read_state("checked.txt"));
         self.usage = UsageLedger::parse(&core.read_state("usage.jsonl"));
         self.core = Some(core);
@@ -570,6 +578,8 @@ impl GraphModel {
         self.saved.clear();
         self.positions.clear();
         self.layout_shape = None;
+        self.kept = None;
+        self.layout_unsaved = false;
         self.checked = Checked::default();
         self.schedule_build(true, cx);
     }
@@ -715,7 +725,9 @@ impl GraphModel {
         // A graph that was laid out is laid out again for what the build made (a note renamed or added, ties found
         // with the embedder): the same shape keeps its places, another is started afresh or from places that still
         // fit. Laying out is what draws the notes, so the scene on screen waits for it.
-        let relayout = self.layout_pending || !self.positions.is_empty();
+        // A layout still running was made for the graph before this build: it is dropped and started again, or it would
+        // finish with places for ties and areas the graph no longer has.
+        let relayout = self.layout_pending || self.layout_hot || !self.positions.is_empty();
         if relayout {
             self.request_layout(false, cx);
         }
@@ -740,6 +752,7 @@ impl GraphModel {
 
     /// Writes what is due to the cache (also on quit).
     pub(crate) fn flush_cache(&mut self) {
+        self.persist_layout();
         let id = self
             .embedder
             .as_ref()
@@ -781,12 +794,6 @@ impl GraphModel {
                 *a = pg.area_of(k).map(|a| a.0);
             }
         }
-        // Places saved for other areas (the graph was built with other ties since) are not started from: the same
-        // library gives the same layout whatever came before.
-        if !delu_graph::saved_fit_areas(&saved, &area_of, &LayoutConfig::default()) {
-            saved = vec![None; n];
-            self.layout_shape = None;
-        }
         let edges: Vec<(u32, u32, f32)> = data
             .edges()
             .iter()
@@ -799,6 +806,30 @@ impl GraphModel {
                 )
             })
             .collect();
+        let shape = layout_shape(n, &edges, &area_of);
+        // The shape of the layout in the cache: its places are the answer, whatever was laid out since (a graph read
+        // before its ties were found has another shape, and laying that out must not change what this one gets).
+        let kept = if tidy {
+            None
+        } else {
+            self.kept
+                .as_ref()
+                .filter(|(s, at)| *s == shape && notes.iter().all(|(_, k)| at.contains_key(k)))
+                .map(|(_, at)| at)
+        };
+        if let Some(at) = kept {
+            for (i, k) in &notes {
+                if let Some(s) = saved.get_mut(*i) {
+                    *s = at.get(k).copied();
+                }
+            }
+            self.layout_shape = Some(shape);
+        } else if !delu_graph::saved_fit_areas(&saved, &area_of, &LayoutConfig::default()) {
+            // Places saved for other areas (the graph was built with other ties since) are not started from: the
+            // same library gives the same layout whatever came before.
+            saved = vec![None; n];
+            self.layout_shape = None;
+        }
         let fraction = if notes.is_empty() {
             0.0
         } else {
@@ -822,7 +853,6 @@ impl GraphModel {
             // from the notes themselves, not from where the library lives: a copy of it lays out the same
             seed: layout_seed(&notes),
         };
-        let shape = layout_shape(n, &edges, &area_of);
         // every note has its place and the lines are the ones it was made for: nothing to settle
         let plan = if !tidy && fraction >= 1.0 && self.layout_shape == Some(shape) {
             LayoutPlan::Keep
@@ -836,6 +866,7 @@ impl GraphModel {
                 // Saved places from before areas were packed apart: moved apart now, the same every load.
                 layout.pack();
                 self.positions = Self::collect(&notes, layout.positions());
+                self.saved = self.positions.iter().cloned().collect();
                 cx.emit(GraphEvent::Changed);
                 cx.notify();
                 return;
@@ -899,17 +930,32 @@ impl GraphModel {
             .collect()
     }
 
+    /// Writes the layout on screen to the cache, with the shape it was made for.
+    fn persist_layout(&mut self) {
+        if !self.layout_unsaved || self.layout_hot {
+            return;
+        }
+        let (Some(c), Some(shape)) = (&self.core, self.layout_shape) else {
+            return;
+        };
+        c.save_layout(&self.positions);
+        c.write_state("layout-shape.txt", &shape.to_string());
+        self.kept = Some((shape, self.saved.clone()));
+        self.layout_unsaved = false;
+    }
+
     fn finish_layout(&mut self, notes: &[(usize, NoteKey)], pos: &[Point], cx: &mut Context<Self>) {
         self.positions = Self::collect(notes, pos);
         self.saved = self.positions.iter().cloned().collect();
         self.layout_hot = false;
         self.layout_holds_scene = false;
         self.layout_task = None;
-        if let Some(c) = &self.core {
-            c.save_layout(&self.positions);
-            if let Some(shape) = self.layout_shape {
-                c.write_state("layout-shape.txt", &shape.to_string());
-            }
+        // The layout is written with the cache, a minute after the last build, not as each lands: a graph read before its
+        // ties were found is laid out for now, and what the next read of this library starts from is the layout of
+        // the graph that settled. With no write due (a layout the person asked for) it is written now.
+        self.layout_unsaved = true;
+        if self.flush.is_none() {
+            self.persist_layout();
         }
         cx.emit(GraphEvent::Changed);
         cx.notify();
