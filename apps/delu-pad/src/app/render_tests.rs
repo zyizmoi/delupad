@@ -149,6 +149,15 @@ fn open_files<'a>(
     cx: &'a mut TestAppContext,
     files: &[(String, String)],
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    open_files_with(cx, files, true)
+}
+
+/// [`open_files`], with the first note open or none (a window that landed on a page, as a reload does).
+fn open_files_with<'a>(
+    cx: &'a mut TestAppContext,
+    files: &[(String, String)],
+    open_first: bool,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     let dir =
         std::env::temp_dir().join(format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&dir).expect("temp library");
@@ -171,18 +180,20 @@ fn open_files<'a>(
     });
     let (ws, cx) = cx.add_window_view(Workspace::new);
     cx.run_until_parked();
-    cx.update(|window, cx| {
-        ws.update(cx, |w, cx| {
-            let id = w
-                .entries
-                .iter()
-                .next()
-                .map(|e| e.id.clone())
-                .expect("the note is listed");
-            w.open(&id, window, cx);
-        })
-    });
-    cx.run_until_parked();
+    if open_first {
+        cx.update(|window, cx| {
+            ws.update(cx, |w, cx| {
+                let id = w
+                    .entries
+                    .iter()
+                    .next()
+                    .map(|e| e.id.clone())
+                    .expect("the note is listed");
+                w.open(&id, window, cx);
+            })
+        });
+        cx.run_until_parked();
+    }
     (ws, cx)
 }
 
@@ -1341,4 +1352,168 @@ fn backspace_joining_a_long_paragraph_into_the_title_loses_no_text(cx: &mut Test
         on_disk.contains("tags: [cities, housing]"),
         "the properties stay"
     );
+}
+
+/// A window that lands on the Graph with no note open (a reload on #/graph) has not given the graph its
+/// library yet: the Graph opens it, and fills once the index is built (QA 26, "Nothing to draw yet").
+#[gpui::test]
+fn the_graph_opened_before_any_note_fills_when_the_index_arrives(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = ["Parking", "Newsletter", "Cities"]
+        .iter()
+        .map(|n| {
+            (
+                (*n).to_owned(),
+                format!("# {n}\n\nSee [[Parking]] and [[Cities]] for the quota.\n"),
+            )
+        })
+        .collect();
+    let (ws, cx) = open_files_with(cx, &files, false);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw(cx, &ws, (1360., 900.));
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    let notes = ws.read_with(cx, |w, cx| w.graph.read(cx).status().notes);
+    assert_eq!(notes, 3, "the graph read the library");
+    let drawn = ws.update(cx, |w, cx| w.gx_scene(cx).map_or(0, |s| s.nodes.len()));
+    assert_eq!(drawn, 3, "the Graph has every note to draw");
+}
+
+/// Table, Tensions and the Graph are places in the history: Back steps through them in order (QA 26).
+#[gpui::test]
+fn back_steps_through_the_graph_views_in_order(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.gx_set_mode(Mode::Table, cx));
+    ws.update(cx, |w, cx| w.gx_set_mode(Mode::Tensions, cx));
+    draw(cx, &ws, (1360., 900.));
+    let back = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.update_in(cx, |w, window, cx| {
+            w.go(crate::nav_history::Dir::Back, window, cx)
+        });
+        draw(cx, ws, (1360., 900.));
+    };
+    back(&ws, cx);
+    ws.read_with(cx, |w, _| {
+        assert_eq!((w.view, w.gx.mode), (View::Graph, Mode::Table));
+    });
+    back(&ws, cx);
+    ws.read_with(cx, |w, _| {
+        assert_eq!((w.view, w.gx.mode), (View::Graph, Mode::Graph));
+    });
+    back(&ws, cx);
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Doc, "the note it came from")
+    });
+}
+
+/// Back into the Graph again and again keeps the zoom to the digit: the layout is not run again for a
+/// library that has not changed, so the camera has nothing to follow (QA 26: 196, 192, 188, 184 %).
+#[gpui::test]
+fn graph_back_keeps_the_zoom_over_round_trips(cx: &mut TestAppContext) {
+    use crate::delu_graph::ui::scene::Camera;
+    let files: Vec<(String, String)> = (0..8)
+        .map(|i| {
+            (
+                format!("Note {i}"),
+                format!(
+                    "# Note {i}\n\nParking quotas. See [[Note {}]] and [[Note {}]].\n",
+                    (i + 1) % 8,
+                    (i + 3) % 8
+                ),
+            )
+        })
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (1360., 900.));
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note"));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw(cx, &ws, (1360., 900.));
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    let start = Camera {
+        x: 12.,
+        y: -7.,
+        zoom: 1.96,
+    };
+    ws.update(cx, |w, cx| {
+        w.gx.touched.set(true);
+        w.gx.cam.set(Some(start));
+        cx.notify();
+    });
+    for trip in 0..4 {
+        ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
+        draw(cx, &ws, (1360., 900.));
+        ws.update_in(cx, |w, window, cx| {
+            w.go(crate::nav_history::Dir::Back, window, cx)
+        });
+        draw(cx, &ws, (1360., 900.));
+        cx.run_until_parked();
+        draw(cx, &ws, (1360., 900.));
+        let c = ws.read_with(cx, |w, _| w.gx.cam.get().expect("a camera"));
+        assert!(
+            (c.zoom - start.zoom).abs() < 1e-4,
+            "trip {trip}: zoom {} (was {})",
+            c.zoom,
+            start.zoom
+        );
+    }
+}
+
+/// A tablet window shrunk to a phone: the Graph that was never panned is fitted to the new size, and a tap on a
+/// note selects it and opens its sheet (QA 26, at 390: not fitted, a tap did nothing).
+#[gpui::test]
+fn the_graph_fits_a_phone_and_a_tap_picks_a_note(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..8)
+        .map(|i| {
+            (
+                format!("Note {i}"),
+                format!(
+                    "# Note {i}\n\nParking quotas. See [[Note {}]] and [[Note {}]].\n",
+                    (i + 1) % 8,
+                    (i + 3) % 8
+                ),
+            )
+        })
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw(cx, &ws, (1360., 900.));
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let (cam, fit) = ws.update(cx, |w, cx| {
+        let s = w.gx_scene(cx).expect("a scene");
+        let size = w.gx.size.get();
+        (w.gx.cam.get().expect("a camera"), s.fit(size, 72.))
+    });
+    assert!(
+        (cam.zoom - fit.zoom).abs() < 1e-4 && (cam.x - fit.x).abs() < 1e-3,
+        "fitted to the phone: {cam:?} against {fit:?}"
+    );
+    // a tap on a note
+    let (at, canvas) = ws.read_with(cx, |w, _| {
+        let f = w.gx.frame.borrow();
+        let n = f
+            .as_ref()
+            .and_then(|f| f.nodes.first())
+            .expect("a drawn note");
+        let o = w.gx.origin.get();
+        (
+            [n.p[0] + o[0], n.p[1] + o[1]],
+            w.gx.canvas.clone().expect("the canvas"),
+        )
+    });
+    canvas.update(cx, |c, cx| {
+        c.pointer_down(at);
+        c.pointer_up(gpui::point(px(at[0]), px(at[1])), cx);
+    });
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert!(w.gx.selected.is_some(), "the tap picked a note");
+        assert!(w.gx.picked, "and its sheet is up");
+    });
 }
