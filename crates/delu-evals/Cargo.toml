@@ -35,3 +35,6 @@ delu-native = { path = "../delu-native", optional = true, features = ["dev-keys"
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[lints]
+workspace = true

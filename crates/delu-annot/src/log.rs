@@ -1,11 +1,12 @@
 //! Append-only event log (JSONL), folding and merging.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
 use crate::model::{Anchor, Annotation, AnnotationId, EventId, Reply, State};
+use crate::raw::{IdField, merge_jsonl};
 
 /// One line of the sidecar file. Every event has a unique `event_id` and a time `at` (ms).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -238,12 +239,16 @@ pub fn fold(events: &[Event]) -> Vec<Annotation> {
     out
 }
 
-/// Merges two JSONL logs: union by `event_id`, sorted by (`at`, `event_id`), malformed lines
-/// dropped. Commutative and idempotent, so it is safe as a git `merge=union` or sync resolver.
-/// If two lines share an `event_id` with different content, the smaller one wins (deterministic).
+/// Merges two JSONL logs without losing a line: union by `event_id`, sorted by (`at`, `event_id`).
+/// Commutative and idempotent, so it is safe as a git `merge=union` or sync resolver.
+///
+/// The merge works on the raw lines (see [`merge_jsonl`]), so event types and fields this version
+/// does not know, written by a newer Delu, are kept byte for byte. Lines without a usable
+/// `event_id` and `at`, and lines that are not JSON, are kept too, after the others. If two lines
+/// share an `event_id` with different content, the smaller one wins (deterministic).
 ///
 /// # Errors
-/// Returns [`Error::Serialize`] if an event cannot be re-encoded.
+/// Never fails today; the `Result` is kept so a future encoding step does not change the API.
 ///
 /// ```
 /// use delu_annot::merge_logs;
@@ -251,34 +256,7 @@ pub fn fold(events: &[Event]) -> Vec<Annotation> {
 /// # Ok::<(), delu_annot::Error>(())
 /// ```
 pub fn merge_logs(a: &str, b: &str) -> Result<String, Error> {
-    let mut by_id: BTreeMap<EventId, (i64, String)> = BTreeMap::new();
-    for e in parse_jsonl(a)
-        .events
-        .into_iter()
-        .chain(parse_jsonl(b).events)
-    {
-        let line = serde_json::to_string(&e)?;
-        let cand = (e.at(), line);
-        by_id
-            .entry(e.event_id().clone())
-            .and_modify(|cur| {
-                if cand < *cur {
-                    *cur = cand.clone();
-                }
-            })
-            .or_insert(cand);
-    }
-    let mut rows: Vec<(i64, &EventId, &String)> = by_id
-        .iter()
-        .map(|(id, (at, line))| (*at, id, line))
-        .collect();
-    rows.sort();
-    let mut out = String::new();
-    for (_, _, line) in rows {
-        out.push_str(line);
-        out.push('\n');
-    }
-    Ok(out)
+    Ok(merge_jsonl(a, b, IdField::EventId))
 }
 
 #[cfg(test)]
@@ -470,7 +448,7 @@ mod tests {
     fn merge_commutative_idempotent() {
         let a = to_jsonl_t(&[created("e1", "a", 1), state("e3", "a", 3, State::Pinned)]);
         let b = format!(
-            "garbage\n{}",
+            "{FUTURE}\n{}",
             to_jsonl_t(&[state("e2", "a", 2, State::Accepted), created("e4", "b", 3)])
         );
         let ab = merge_t(&a, &b);
@@ -479,6 +457,42 @@ mod tests {
         assert_eq!(ab, merge_t(&ab, &a));
         assert_eq!(merge_t(&a, &a), merge_t(&a, ""));
         assert_eq!(merge_t("", ""), "");
+    }
+
+    /// A line written by a newer Delu: an event type and fields this version does not know.
+    const FUTURE: &str = r#"{"type":"highlighted","event_id":"e5","at":5,"id":"a","colour":{"h":210,"s":0.4},"tags":["x","y"],"note":"n\u00e9"}"#;
+    /// Known type, extra field, odd spacing and key order: must survive byte for byte.
+    const FUTURE_FIELD: &str = r#"{ "at": 4, "event_id": "e4", "type": "state_changed", "id": "a", "state": "pinned", "by_device": "phone" }"#;
+
+    #[test]
+    fn older_device_merging_a_newer_log_keeps_unknown_events_and_fields_byte_for_byte() {
+        // Device B is newer and wrote events this version cannot decode.
+        let b = format!(
+            "{}{FUTURE_FIELD}\n{FUTURE}\n",
+            to_jsonl_t(&[created("e1", "a", 1)])
+        );
+        // Device A is older and has its own event.
+        let a = to_jsonl_t(&[created("e1", "a", 1), state("e2", "a", 2, State::Accepted)]);
+        let m = merge_t(&a, &b);
+        let lines: Vec<&str> = m.lines().collect();
+        assert!(lines.contains(&FUTURE), "unknown event type was dropped");
+        assert!(lines.contains(&FUTURE_FIELD), "unknown field was dropped");
+        assert_eq!(lines.len(), 4);
+        assert_eq!(m, merge_t(&b, &a));
+        // merging again on either side is a no-op, so the next sync does not lose them either
+        assert_eq!(merge_t(&m, &a), m);
+        assert_eq!(merge_t(&m, &b), m);
+    }
+
+    #[test]
+    fn unparseable_lines_are_kept_by_a_merge_too() {
+        let a = format!(
+            "{}half-written {{\"type\":\n",
+            to_jsonl_t(&[created("e1", "a", 1)])
+        );
+        let m = merge_t(&a, "");
+        assert!(m.contains("half-written {\"type\":\n"));
+        assert_eq!(m, merge_t("", &a));
     }
 
     #[test]

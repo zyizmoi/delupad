@@ -6,7 +6,8 @@
 # --table prints the table from the existing JSON without measuring anything.
 #
 # What a script can measure it does: the web folder, wasm (raw and brotli), the APK and the installer, from
-# the files you point at (--dist defaults to dist/delu-web, the release-web DAG's output). The rest are manual
+# the files you point at (--dist defaults to dist/delu-web, the release-web DAG's output; the same numbers
+# scripts/size-gate.py checks against cicd/budgets.json). The rest are manual
 # measurements (app/tools/perf, app/docs/PERFORMANCE.md, delu-evals): record them with --set key=value, e.g.
 #   --set idle_mem_mb=148.9 --set typing_p50_ms=5.06
 # Values already in X.Y.Z.json are kept on a re-run. A metric with no number is "not measured".
@@ -41,7 +42,7 @@ mkdir -p "$dir"
 defs='[
  {"id":"web_folder_mb","label":"Web download, whole folder (MB)","budget":"under 30","limit":30,"better":"lower","status":"stated"},
  {"id":"web_wasm_mb","label":"Web wasm, raw (MB)","budget":"part of the folder","limit":null,"better":"lower","status":"measured"},
- {"id":"web_wasm_brotli_mb","label":"Web wasm, brotli (MB)","budget":"9 to 16","limit":16,"better":"lower","status":"stated"},
+ {"id":"web_compressed_mb","label":"Web download, compressed (MB)","budget":"9 to 16","limit":16,"better":"lower","status":"stated"},
  {"id":"installer_mb","label":"Desktop installer (MB)","budget":"under 30","limit":30,"better":"lower","status":"proposed"},
  {"id":"apk_mb","label":"Android APK (MB)","budget":"under 60","limit":60,"better":"lower","status":"proposed"},
  {"id":"idle_mem_mb","label":"Idle memory, 5k notes (MB)","budget":"under 150","limit":150,"better":"lower","status":"stated"},
@@ -77,14 +78,16 @@ if [[ -d $dist ]]; then
   (( total > 0 )) && add web_folder_mb "$(mb "$total")"
   if [[ -f $dist/quiet_md_bg.wasm ]]; then
     add web_wasm_mb "$(mb "$(size "$dist/quiet_md_bg.wasm")")"
-    if command -v brotli >/dev/null; then add web_wasm_brotli_mb "$(mb "$(brotli -q 11 -c "$dist/quiet_md_bg.wasm" | wc -c | tr -d ' ')")"; fi
   fi
+  # the compressed folder, as scripts/size-gate.py counts it: each file brotli -q 11 (gzip -9 without brotli), summed
+  if command -v brotli >/dev/null; then comp='brotli -q 11 -c'; else comp='gzip -9 -c'; fi
+  csum=$(find "$dist" -type f -print0 | while IFS= read -r -d '' f; do $comp < "$f" | wc -c; done | awk '{ t += $1 } END { print t + 0 }')
+  (( csum > 0 )) && add web_compressed_mb "$(mb "$csum")"
 fi
 [[ -z $apk ]] || { [[ -f $apk ]] || die "no such file: $apk"; add apk_mb "$(mb "$(size "$apk")")"; }
 [[ -z $installer ]] || { [[ -f $installer ]] || die "no such file: $installer"; add installer_mb "$(mb "$(size "$installer")")"; }
 manual='{}'
-for kv in "${sets[@]}"; do
-  [[ -n $kv ]] || continue
+for kv in ${sets[@]+"${sets[@]}"}; do
   manual=$(jq -c --arg k "${kv%%=*}" --argjson v "${kv#*=}" '. + {($k): $v}' <<<"$manual")
 done
 

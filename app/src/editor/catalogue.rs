@@ -220,6 +220,13 @@ impl Editor {
         if let Some(w) = self.column_max().filter(|w| reserve > 0. && o >= 98. + w + reserve + 24.) {
             (self.layout.ml, self.layout.content, self.layout.mr) = (98., w, o - 98. - w);
         }
+        // phones and tablets (design-notes 11.2): the page anatomy of the layout, in the pane
+        {
+            let layout = crate::delu_mobile::metrics::current();
+            if let Some(c) = crate::delu_mobile::metrics::columns(layout, o, crate::delu_mobile::metrics::current_shape()) {
+                (self.layout.ml, self.layout.content, self.layout.mr) = (c.text_x, c.text_w, (o - c.text_x - c.text_w).max(0.));
+            }
+        }
         self.margin.column.set((self.layout.ml, self.layout.content));
     }
 

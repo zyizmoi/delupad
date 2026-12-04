@@ -13,7 +13,7 @@
 #[cfg(all(feature = "hotpatch", not(debug_assertions)))]
 compile_error!("the `hotpatch` feature is for debug builds only (dx serve --hotpatch)");
 
-pub(crate) const APP_ID: &str = "com.s1dashu.quietmd";
+pub(crate) const APP_ID: &str = "app.delu.pad";
 
 mod app;
 #[cfg(unix)]
@@ -101,7 +101,6 @@ mod file_history;
 mod pin_drag;
 mod settings;
 mod table;
-mod l10n;
 mod themes;
 mod fonts;
 mod font_classes;
@@ -319,9 +318,8 @@ fn main() {
     // start-up, which takes longer; `start` waits for them.
     let seed = (fixed || !existed) && (!scripted || selftest::active());
     let first = !existed && !scripted && !fixed;
-    let chinese = seed && settings::prefs().lang() == settings::Lang::Zh;
     let opening = std::thread::spawn(move || {
-        if seed && let Err(err) = guides::initialize(&root, chinese) {
+        if seed && let Err(err) = guides::initialize(&root, false) {
             logging::fatal(&format!("无法初始化文档库 / Could not set up the library at {}", root.display()), &err);
         }
         let mut tops = fdl_core::top_folders::TopFolders::load();

@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Size gates: fail when a build is over its budget (cicd/budgets.json, CONSTITUTION.md Article 1).
+
+  scripts/size-gate.py web DIR            release web build: folder, first load, wasm, compressed folder
+  scripts/size-gate.py apk FILE           Android release APK
+  scripts/size-gate.py macos --app Quiet.app [--dmg FILE]
+  add --json FILE to write the numbers; --budgets FILE to use another budget file.
+
+Sizes are decimal bytes. Exit status: 0 every gate passed, 1 a budget is over, 2 bad input.
+Compressed size uses brotli -q 11 when brotli is installed, else gzip -9 (both are reported).
+"""
+import argparse
+import gzip
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BUDGETS = os.path.join(HERE, "..", "cicd", "budgets.json")
+
+
+def die(message):
+    print(message, file=sys.stderr)
+    sys.exit(2)
+
+
+def fsize(path):
+    return os.path.getsize(path)
+
+
+def tree_size(root):
+    total = 0
+    for base, _dirs, files in os.walk(root):
+        for name in files:
+            p = os.path.join(base, name)
+            if not os.path.islink(p):
+                total += fsize(p)
+    return total
+
+
+def compressed(path, tool):
+    data = open(path, "rb").read()
+    if tool == "brotli":
+        return len(subprocess.run(["brotli", "-q", "11", "-c"], input=data, capture_output=True, check=True).stdout)
+    return len(gzip.compress(data, 9))
+
+
+def first_load(root):
+    """What the page fetches at start: the script, the wasm, the icon, the library and the preloaded fonts."""
+    files = ["quiet_md.js", "quiet_md_bg.wasm", "icon.png", "libraries/delu.qmdb"]
+    index = open(os.path.join(root, "index.html"), encoding="utf-8").read()
+    m = re.search(r"for \(const f of \[([^\]]*)\]\) preload\(`fonts/\$\{f\}\.ttf`\)", index)
+    if not m:
+        die("size-gate: index.html no longer preloads fonts the way this gate reads it; update first_load()")
+    files += [f"fonts/{n}.ttf" for n in re.findall(r'"([^"]+)"', m.group(1))]
+    missing = [f for f in files if not os.path.isfile(os.path.join(root, f))]
+    if missing:
+        die("size-gate: first-load files missing: " + ", ".join(missing))
+    return files
+
+
+def web(root):
+    if not os.path.isfile(os.path.join(root, "quiet_md_bg.wasm")):
+        die(f"size-gate: {root} has no quiet_md_bg.wasm (a release web build is needed)")
+    files = [os.path.join(b, n) for b, _d, ns in os.walk(root) for n in ns]
+    tool = "brotli" if shutil.which("brotli") else "gzip"
+    loads = first_load(root)
+    out = {
+        "web.folder_raw": sum(fsize(f) for f in files),
+        "web.first_load_raw": sum(fsize(os.path.join(root, f)) for f in loads),
+        "web.wasm_raw": fsize(os.path.join(root, "quiet_md_bg.wasm")),
+        "web.folder_compressed": sum(compressed(f, tool) for f in files),
+    }
+    out["_compressed_with"] = tool
+    out["_first_load_files"] = loads
+    return out
+
+
+def verdicts(measured, budgets):
+    rows, failed = [], False
+    for key, value in measured.items():
+        if key.startswith("_"):
+            continue
+        b = budgets.get(key)
+        limit = b.get("max") if b else None
+        if limit is None:
+            rows.append((key, value, None, "no budget yet", b["status"] if b else "-"))
+            continue
+        over = value > limit
+        failed |= over
+        rows.append((key, value, limit, "OVER" if over else "ok", b["status"]))
+    return rows, failed
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="kind", required=True)
+    sub.add_parser("web").add_argument("dir")
+    sub.add_parser("apk").add_argument("file")
+    m = sub.add_parser("macos")
+    m.add_argument("--app", required=True)
+    m.add_argument("--dmg")
+    for p in sub.choices.values():
+        p.add_argument("--json")
+        p.add_argument("--budgets", default=BUDGETS)
+    a = ap.parse_args()
+    budgets = json.load(open(a.budgets))
+    try:
+        if a.kind == "web":
+            measured = web(a.dir)
+        elif a.kind == "apk":
+            measured = {"android.apk": fsize(a.file)}
+        else:
+            measured = {"macos.app": tree_size(a.app)}
+            if a.dmg:
+                measured["macos.dmg"] = fsize(a.dmg)
+    except OSError as e:
+        print(f"size-gate: {e}", file=sys.stderr)
+        return 2
+    rows, failed = verdicts(measured, budgets)
+    print(f"{'gate':24} {'bytes':>13} {'max':>13}  {'status':9} verdict")
+    for key, value, limit, verdict, status in rows:
+        print(f"{key:24} {value:13,} {'-' if limit is None else format(limit, ',d'):>13}  {status:9} {verdict}")
+    if "_compressed_with" in measured:
+        print("compressed with " + measured["_compressed_with"])
+    if a.json:
+        with open(a.json, "w") as fh:
+            json.dump({"measured": measured, "failed": failed}, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+    if failed:
+        print("size-gate: a budget is over (cicd/budgets.json, CONSTITUTION.md)", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

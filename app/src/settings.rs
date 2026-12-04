@@ -11,13 +11,12 @@ use crate::input::{TextField, TextFieldEvent};
 use gpui::{prelude::FluentBuilder, *};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 
 // ---- preferences
 
 static FEISHU: AtomicBool = AtomicBool::new(false);
-static LANG: AtomicU8 = AtomicU8::new(Lang::En as u8);
 static MOTION_HIGH: AtomicBool = AtomicBool::new(false);
 static TYPEWRITER: AtomicBool = AtomicBool::new(false);
 static PARAGRAPH_FOCUS: AtomicBool = AtomicBool::new(false);
@@ -30,35 +29,15 @@ pub fn feishu() -> bool {
     FEISHU.load(Ordering::Relaxed)
 }
 pub(crate) fn set_base(feishu: bool) { FEISHU.store(feishu, Ordering::Relaxed); }
-/// 界面语言, in the order Settings lists them (English first, then the two Chinese).
-/// `ALL` keeps the variants' order: `LANG` holds a variant's index in it. Chinese strings are the keys:
-/// other languages look them up in `l10n` and fall back to English.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Lang { En, Zh, ZhTw, Ja, Ko, Fr, Es, Ar, Tr, Vi }
-
-impl Lang {
-    pub const ALL: [Lang; 10] = [Lang::En, Lang::Zh, Lang::ZhTw, Lang::Ja, Lang::Ko, Lang::Fr, Lang::Es, Lang::Ar, Lang::Tr, Lang::Vi];
-    /// The `language` preference value.
-    pub fn code(self) -> &'static str { match self { Lang::Zh => "zh", Lang::ZhTw => "zh-TW", Lang::En => "en", Lang::Ja => "ja", Lang::Ko => "ko", Lang::Fr => "fr", Lang::Es => "es", Lang::Ar => "ar", Lang::Tr => "tr", Lang::Vi => "vi" } }
-    /// The language's own name, as Settings lists it.
-    pub fn name(self) -> &'static str { match self { Lang::Zh => "简体中文", Lang::ZhTw => "繁體中文", Lang::En => "English", Lang::Ja => "日本語", Lang::Ko => "한국어", Lang::Fr => "Français", Lang::Es => "Español", Lang::Ar => "العربية", Lang::Tr => "Türkçe", Lang::Vi => "Tiếng Việt" } }
-}
-
-pub fn lang() -> Lang { Lang::ALL.get(LANG.load(Ordering::Relaxed) as usize).copied().unwrap_or(Lang::En) }
-/// Not Chinese: English, or a language that shows English where it has no string yet.
-pub fn english() -> bool { lang() != Lang::Zh }
 /// 外观 › 动画 is 丰富: folding, the selection and hover animate too (else they answer at once).
 pub fn motion_high() -> bool { MOTION_HIGH.load(Ordering::Relaxed) }
 /// 打字机模式 is on (typewriter.rs).
 pub fn typewriter() -> bool { TYPEWRITER.load(Ordering::Relaxed) }
 /// 段落聚焦 is on (typewriter.rs).
 pub fn paragraph_focus() -> bool { PARAGRAPH_FOCUS.load(Ordering::Relaxed) }
-pub fn tr(zh: &'static str, en: &'static str) -> &'static str { match lang() { Lang::Zh => zh, Lang::En => en, l => crate::l10n::get(l, zh).unwrap_or(en) } }
-/// `localized_format!` for a given language: `zh` / `en` build the two
-/// originals; other languages refill their translation of `template`.
-pub fn localized(lang: Lang, template: &str, zh: impl FnOnce() -> String, en: impl FnOnce() -> String) -> String {
-    match lang { Lang::Zh => zh(), Lang::En => en(), l => crate::l10n::refill(l, template, &zh()).unwrap_or_else(en) }
-}
+/// A UI string: Delu Pad is English-only, so this is `en`. The first argument is the upstream
+/// (Quiet) Chinese key, kept so call sites stay mergeable.
+pub fn tr(_zh: &'static str, en: &'static str) -> &'static str { en }
 
 /// Browsers 打开链接 can offer, by the name `open -a` takes. Only the ones
 /// this Mac actually has are listed; anything else is the system default.
@@ -103,11 +82,6 @@ pub struct Preferences {
     pub theme: String,
     /// The old two-way switch, still written so older builds keep the base style.
     pub feishu: bool,
-    /// Still written (true unless Chinese) so older builds show English for a language they lack.
-    pub english: bool,
-    /// `Lang::code`; empty in files from before it, where `english` decides.
-    #[serde(default)]
-    pub language: String,
     /// Fetch `http(s)` images referenced by documents.
     pub remote_images: bool,
     /// Older builds' 快速新建笔记 switch. Read once: off clears that shortcut's key instead
@@ -217,29 +191,9 @@ pub fn migrate_later() {
 /// Whether to ask about the move now: never put off, or a week since.
 pub fn migrate_ask_due() -> bool { unix_now().saturating_sub(prefs().migrate_later) >= MIGRATE_ASK_EVERY }
 
-/// Map a BCP 47 / POSIX locale tag to a supported interface language.
-fn lang_for_locale(locale: &str) -> Option<Lang> {
-    let mut parts = locale.split(['.', '@']).next().unwrap_or("").split(['-', '_']);
-    let base = parts.next()?.to_ascii_lowercase();
-    if base.is_empty() { return None; }
-    if base == "zh" {
-        // A script subtag decides (zh-Hans-HK is Simplified); otherwise the region does.
-        let rest: Vec<String> = parts.map(str::to_ascii_lowercase).collect();
-        let trad = rest.iter().find(|p| *p == "hans" || *p == "hant").map_or_else(|| rest.iter().any(|p| matches!(p.as_str(), "tw" | "hk" | "mo")), |s| s == "hant");
-        return Some(if trad { Lang::ZhTw } else { Lang::Zh });
-    }
-    Lang::ALL.into_iter().find(|l| l.code() == base)
-}
-
-/// Pick the first supported system language; saved preferences still win.
-fn system_lang() -> Lang {
-    sys_locale::get_locales().find_map(|l| lang_for_locale(&l)).unwrap_or(Lang::En)
-}
-
 impl Default for Preferences {
     fn default() -> Self {
-        let lang = system_lang();
-        Preferences { theme: String::new(), feishu: true, english: lang != Lang::Zh, language: lang.code().into(), remote_images: true, quick_hotkey: true, auto_update: true, usage_stats: None, appearance: String::new(), seen_version: String::new(), motion: String::new(), new_default: String::new(), last_new: String::new(), search_engine: String::new(), start_folder: false, browser: String::new(), hide_outline: true, sidebar_closed: false, ui_font: String::new(), ui_family: String::new(), doc_family: String::new(), doc_size: String::new(), migrate_later: 0, find_regex: false, backspace_to_title: true, cjk_spacing: false, font_favorites: vec![], recent_doc_fonts: vec![], recent_ui_fonts: vec![], quick_note_folder: String::new(), quick_note_path: String::new(), quick_note_name: String::new(), quick_note_drop_empty: false, typewriter: false, paragraph_focus: false, vim: false, vim_ime: true, reader: Default::default() }
+        Preferences { theme: String::new(), feishu: true, remote_images: true, quick_hotkey: true, auto_update: true, usage_stats: None, appearance: String::new(), seen_version: String::new(), motion: String::new(), new_default: String::new(), last_new: String::new(), search_engine: String::new(), start_folder: false, browser: String::new(), hide_outline: true, sidebar_closed: false, ui_font: String::new(), ui_family: String::new(), doc_family: String::new(), doc_size: String::new(), migrate_later: 0, find_regex: false, backspace_to_title: true, cjk_spacing: false, font_favorites: vec![], recent_doc_fonts: vec![], recent_ui_fonts: vec![], quick_note_folder: String::new(), quick_note_path: String::new(), quick_note_name: String::new(), quick_note_drop_empty: false, typewriter: false, paragraph_focus: false, vim: false, vim_ime: true, reader: Default::default() }
     }
 }
 
@@ -247,25 +201,9 @@ impl Preferences {
     pub fn theme_id(&self) -> String {
         if !self.theme.is_empty() { self.theme.clone() } else if self.feishu { "feishu".into() } else { "craft".into() }
     }
-    pub fn lang(&self) -> Lang {
-        if matches!(self.language.as_str(), "zh-TW" | "zh-Hant") { return Lang::ZhTw; }
-        Lang::ALL.into_iter().find(|l| l.code() == self.language).unwrap_or(if self.english { Lang::En } else { Lang::Zh })
-    }
-    pub fn set_lang(&mut self, lang: Lang) {
-        self.language = lang.code().into();
-        self.english = lang != Lang::Zh;
-    }
 }
 
 fn path() -> std::path::PathBuf { crate::store::Store::settings_dir().join("preferences.json") }
-
-/// Show the interface in `lang` without saving it (first launch, before the library exists).
-#[cfg(not(target_family = "wasm"))]
-pub(crate) fn show_lang(lang: Lang) {
-    let mut p = prefs();
-    p.set_lang(lang);
-    apply(p);
-}
 
 /// The preferences: this computer's (应用级), the document theme, font and
 /// 正文字号 the top-level folder in front's own (W21: they go with its folder).
@@ -279,10 +217,6 @@ pub fn load() {
         p.doc_family = look.doc_family.unwrap_or(d.doc_family);
         p.doc_size = look.doc_size.unwrap_or(d.doc_size);
     }
-    // Tests read the interface in English, whatever the machine's language or
-    // the preferences a `QUIET_MD_HOME` holds; one that needs another language says so.
-    #[cfg(test)]
-    p.set_lang(Lang::En);
     apply(p);
 }
 
@@ -316,8 +250,7 @@ static THEMES_DIR: std::sync::Mutex<std::path::PathBuf> = std::sync::Mutex::new(
 
 fn apply(p: Preferences) {
     FEISHU.store(p.feishu, Ordering::Relaxed);
-    LANG.store(p.lang() as u8, Ordering::Relaxed);
-    crate::model::set_untitled(translate(crate::model::UNTITLED, p.lang()));
+    crate::model::set_untitled(localize(crate::model::UNTITLED));
     MOTION_HIGH.store(p.motion == "high", Ordering::Relaxed);
     TYPEWRITER.store(p.typewriter, Ordering::Relaxed);
     PARAGRAPH_FOCUS.store(p.paragraph_focus, Ordering::Relaxed);
@@ -685,11 +618,10 @@ fn key_family(key: &str, cx: &App) -> Option<String> {
     (crate::font_downloads::fonts(id).is_some() || crate::fonts::installed(&e.family, cx)).then(|| e.family.clone())
 }
 
-/// The sections in the interface language's order: the CJK classes first
-/// for Chinese, Japanese and Korean, the Latin ones first otherwise.
-fn class_order(lang: Lang) -> [crate::font_classes::Class; 8] {
+/// The sections in the order the font list shows them: Latin classes first.
+fn class_order() -> [crate::font_classes::Class; 8] {
     use crate::font_classes::Class::*;
-    if matches!(lang, Lang::Zh | Lang::ZhTw | Lang::Ja | Lang::Ko) { [Hei, Song, Kai, Yuan, Mono, LatinSans, LatinSerif, Other] } else { [LatinSans, LatinSerif, Mono, Hei, Song, Kai, Yuan, Other] }
+    [LatinSans, LatinSerif, Mono, Hei, Song, Kai, Yuan, Other]
 }
 
 /// What a row's font is (a download's from the catalog).
@@ -707,23 +639,11 @@ fn font_info(family: &str, dl: Option<&crate::font_downloads::Entry>) -> crate::
     i
 }
 
-/// Folded under 其他语言和符号: symbol faces, and faces for another script
-/// than the interface's (Arabic faces stay out for the Arabic interface).
-fn folded(i: &crate::font_classes::Info, lang: Lang) -> bool {
-    let own = match lang { Lang::Ar => i.arabic, Lang::Ko => i.hangul, Lang::Ja => i.kana, _ => false };
-    i.symbol || i.other_lang && !own
-}
+/// Folded under 其他语言和符号: symbol faces, and faces for another script.
+fn folded(i: &crate::font_classes::Info) -> bool { i.symbol || i.other_lang }
 
-/// Within a section, what suits the interface language first.
-fn rank(i: &crate::font_classes::Info, lang: Lang) -> u8 {
-    match lang {
-        Lang::Zh => if i.simplified() { 0 } else if i.han > 0.2 { 1 } else { 2 },
-        Lang::ZhTw => if i.trad { 0 } else { 1 },
-        Lang::Ja => if i.kana { 0 } else { 1 },
-        Lang::Ko => if i.hangul { 0 } else { 1 },
-        _ => if i.latin { 0 } else { 1 },
-    }
-}
+/// Within a section, Latin faces first.
+fn rank(i: &crate::font_classes::Info) -> u8 { if i.latin { 0 } else { 1 } }
 
 /// 外观's font list. Without a search: the reset, 收藏, 最近使用 (5 at most),
 /// then a section per class (`font_classes`) in the interface language's
@@ -732,22 +652,22 @@ fn rank(i: &crate::font_classes::Info, lang: Lang) -> u8 {
 fn font_choices(term: &str, target: FontTarget, others: bool, cx: &App) -> Vec<Choice> {
     let downloads: Vec<&'static crate::font_downloads::Entry> = if target == FontTarget::Doc { crate::font_downloads::listed().collect() } else { vec![] };
     let p = prefs();
-    arrange(term, others, &crate::fonts::families(cx), &downloads, &p.font_favorites, target.recent(&p), lang())
+    arrange(term, others, &crate::fonts::families(cx), &downloads, &p.font_favorites, target.recent(&p))
 }
 
 /// `font_choices` from its inputs.
-fn arrange(term: &str, others: bool, families: &[String], downloads: &[&'static crate::font_downloads::Entry], favorites: &[String], recent: &[String], lang: Lang) -> Vec<Choice> {
+fn arrange(term: &str, others: bool, families: &[String], downloads: &[&'static crate::font_downloads::Entry], favorites: &[String], recent: &[String]) -> Vec<Choice> {
     use crate::font_downloads as fd;
     // installed families, minus those the download list holds
     let mut all: Vec<(String, Option<&'static fd::Entry>)> = families.iter().filter(|f| !downloads.iter().any(|d| d.family.eq_ignore_ascii_case(f))).map(|f| (f.clone(), None)).collect();
     all.extend(downloads.iter().map(|d| (d.family.clone(), Some(*d))));
     let name = |f: &str, d: Option<&fd::Entry>| d.map_or_else(|| f.to_string(), |d| d.name().to_string());
     let font = |f: &str, d: Option<&'static fd::Entry>, flat: bool| Choice::Font { family: f.to_string(), dl: d.map(|d| d.id.as_str()), flat };
-    let order = class_order(lang);
-    let sort_key = |(f, d): &(String, Option<&'static fd::Entry>)| { let i = font_info(f, *d); (order.iter().position(|c| *c == i.class), rank(&i, lang), d.is_some(), crate::font_classes::known_rank(f), name(f, *d).to_lowercase()) };
+    let order = class_order();
+    let sort_key = |(f, d): &(String, Option<&'static fd::Entry>)| { let i = font_info(f, *d); (order.iter().position(|c| *c == i.class), rank(&i), d.is_some(), crate::font_classes::known_rank(f), name(f, *d).to_lowercase()) };
     let term = term.trim().to_lowercase();
     if !term.is_empty() {
-        let mut hits: Vec<_> = all.into_iter().filter(|(f, d)| f.to_lowercase().contains(&term) || d.is_some_and(|d| d.zh.to_lowercase().contains(&term) || d.en.to_lowercase().contains(&term))).collect();
+        let mut hits: Vec<_> = all.into_iter().filter(|(f, d)| f.to_lowercase().contains(&term) || d.is_some_and(|d| d.en.to_lowercase().contains(&term))).collect();
         hits.sort_by_cached_key(sort_key);
         return hits.iter().map(|(f, d)| font(f, *d, true)).collect();
     }
@@ -759,7 +679,7 @@ fn arrange(term: &str, others: bool, families: &[String], downloads: &[&'static 
         list.push(Choice::Header(label.into()));
         list.extend(rows.iter().map(|(f, d)| font(f, *d, true)));
     }
-    let (mut shown, mut hidden): (Vec<_>, Vec<_>) = all.into_iter().partition(|(f, d)| !folded(&font_info(f, *d), lang));
+    let (mut shown, mut hidden): (Vec<_>, Vec<_>) = all.into_iter().partition(|(f, d)| !folded(&font_info(f, *d)));
     shown.sort_by_cached_key(sort_key);
     hidden.sort_by_cached_key(|(f, _)| f.to_lowercase());
     let mut class = None;
@@ -775,16 +695,8 @@ fn arrange(term: &str, others: bool, families: &[String], downloads: &[&'static 
     list
 }
 
-/// A row's sample, in the interface language.
-fn font_sample() -> &'static str {
-    match lang() {
-        Lang::Zh | Lang::ZhTw => "永和九年 The quick brown fox",
-        Lang::Ja => "いろはにほへと The quick brown fox",
-        Lang::Ko => "다람쥐 헌 쳇바퀴 The quick brown fox",
-        Lang::Ar => "أبجد هوز The quick brown fox",
-        _ => "The quick brown fox jumps",
-    }
-}
+/// A row's sample text.
+fn font_sample() -> &'static str { "The quick brown fox jumps" }
 
 /// A font row: its name (the interface's face), a sample in its own face
 /// (下载后可预览 for a download not here yet), what it is (西文, 繁体为主 …,
@@ -792,18 +704,14 @@ fn font_sample() -> &'static str {
 /// delete button, and the star that keeps it in 收藏.
 /// `key` / `row` / `target`: what hovering previews and a click picks.
 #[allow(clippy::too_many_arguments)]
-fn font_row(family: &str, dl: Option<&'static str>, flat: bool, g: SharedString, focused: bool, current: &str, (key, row, target): (String, usize, FontTarget), cx: &mut Context<Workspace>) -> Div {
+fn font_row(family: &str, dl: Option<&'static str>, g: SharedString, focused: bool, current: &str, (key, row, target): (String, usize, FontTarget), cx: &mut Context<Workspace>) -> Div {
     use crate::font_downloads as fd;
     let e = dl.and_then(fd::entry);
-    let zh = matches!(lang(), Lang::Zh | Lang::ZhTw);
-    let info = font_info(family, e);
     let small = |t: String| div().flex_none().text_size(px(crate::design::geo().text_xs)).text_color(crate::design::color::muted_foreground()).child(t);
     let tag = |t: &str| crate::design::Badge::new(t.to_string());
     let here = e.is_none_or(|e| fd::on_disk(&e.id) || crate::fonts::installed(&e.family, cx) && !fd::registered(&e.id));
     let drawable = e.is_none_or(|e| crate::fonts::installed(&e.family, cx) || fd::fonts(&e.id).is_some() && fd::register(&e.id, cx.text_system()));
     let mut tags: Vec<&str> = vec![];
-    if zh && !info.class.cjk() && info.han < 0.2 && !folded(&info, lang()) && (flat || info.class == crate::font_classes::Class::Mono) { tags.push(tr("西文", "Latin")); }
-    if lang() == Lang::Zh && info.partial_han() { tags.push(if info.trad { tr("繁体为主", "Traditional") } else { tr("部分中文", "Partial Chinese") }); }
     if e.is_some_and(|e| e.trial) { tags.push(tr("试用", "Trial")); }
     let picked = family.eq_ignore_ascii_case(current);
     let status = match e {
@@ -1066,7 +974,6 @@ impl Workspace {
             .child(canvas(move |b, _, _| { anchors.borrow_mut().insert(id, b); }, |_, _, _, _| {}).absolute().inset_0())
             .relative()
             .on_click(cx.listener(move |w, _, _, cx| {
-                w.lang_menu = None;
                 w.pref_menu = (!open).then(|| PrefMenu { id, labels: labels.clone(), selected, focused: selected, on: on.clone() });
                 cx.notify();
             }))
@@ -1216,7 +1123,7 @@ impl Workspace {
                                 .on_hover(cx.listener(move |w, hovered: &bool, _, cx| if *hovered { w.preview_font(String::new(), i, cx) }))
                                 .on_click(cx.listener(move |w, _, window, cx| w.pick_font(String::new(), target, window, cx)))).into_any_element()
                         }
-                        c @ Choice::Font { family, dl, flat } => font_row(family, *dl, *flat, g, focused == Some(i), &current, (c.key().unwrap_or_default(), i, target), cx).into_any_element(),
+                        c @ Choice::Font { family, dl, .. } => font_row(family, *dl, g, focused == Some(i), &current, (c.key().unwrap_or_default(), i, target), cx).into_any_element(),
                     }
                 }).collect()
             }))
@@ -1355,43 +1262,6 @@ impl Workspace {
         true
     }
 
-    /// 界面语言's dropdown, each language in its own name.
-    pub(crate) fn render_lang_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let focused = self.lang_menu?;
-        if self.view != View::Settings || self.settings_page != Page::General { return None }
-        let b = self.lang_anchor.get()?;
-        let current = prefs().lang();
-        let rows = Lang::ALL.map(|l| {
-            let g = SharedString::from(format!("lang-opt-{}", l.code()));
-            MenuItem::new(g).label(l.name()).selected(l == focused).checked(l == current)
-                .on_hover(cx.listener(move |w, hovered: &bool, _, cx| if *hovered && w.lang_menu != Some(l) { w.lang_menu = Some(l); cx.notify(); }))
-                .on_click(cx.listener(move |w, _, _, cx| { w.lang_menu = None; w.set_pref(|p| p.set_lang(l), cx) }))
-        });
-        let anchor = self.lang_anchor.clone();
-        let menu = Popover::new("lang-menu").menu().w(px(crate::design::menu_w::SM))
-            .on_mouse_down_out(cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
-                if anchor.get().is_some_and(|b| b.contains(&ev.position)) { return }
-                w.lang_menu = None;
-                cx.notify();
-            }))
-            .children(rows);
-        { let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None); Some(deferred(anchored().anchor(corner).position(pos).snap_to_window_with_margin(px(8.)).child(menu.fit(crate::design::room(pos, corner)))).with_priority(2).into_any_element()) }
-    }
-
-    /// Keys while the language dropdown is open; true when used.
-    pub(crate) fn lang_menu_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        let at = self.lang_menu.map_or(0, |l| l as usize);
-        match key {
-            "escape" => self.lang_menu = None,
-            "up" => self.lang_menu = Some(Lang::ALL[at.saturating_sub(1)]),
-            "down" => self.lang_menu = Some(Lang::ALL[(at + 1).min(Lang::ALL.len() - 1)]),
-            "enter" | "space" => { self.lang_menu = None; self.set_pref(|p| p.set_lang(Lang::ALL[at]), cx); return true }
-            _ => return false,
-        }
-        cx.notify();
-        true
-    }
-
     /// Keys while the theme dropdown is open; true when used.
     pub(crate) fn theme_menu_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         let ids: Vec<String> = themes::themes().iter().map(|t| t.id.clone()).collect();
@@ -1440,7 +1310,7 @@ impl Workspace {
         if p.doc_family != old.doc_family { crate::fonts::probe(&p.doc_family, cx); }
         if p.ui_family != old.ui_family { crate::fonts::probe(&p.ui_family, cx); }
         if (p.vim, p.vim_ime) != (old.vim, old.vim_ime) && let Some(ed) = &self.editor { ed.update(cx, |e, cx| e.vim_pref_changed(cx)); }
-        if p.theme_id() != old.theme_id() || p.lang() != old.lang() || p.doc_family != old.doc_family || p.doc_size != old.doc_size || p.ui_family != old.ui_family || sync_dark(cx) {
+        if p.theme_id() != old.theme_id() || p.doc_family != old.doc_family || p.doc_size != old.doc_size || p.ui_family != old.ui_family || sync_dark(cx) {
             refresh_all(self, cx);
         }
         cx.notify();
@@ -1486,7 +1356,6 @@ impl Workspace {
         self.cancel_shortcut_recording(cx);
         self.settings_page = page;
         self.theme_menu = None;
-        self.lang_menu = None;
         self.pref_menu = None;
         self.settings_scroll.set_offset(point(px(0.), px(0.)));
         self.shortcut_error = None;
@@ -1590,14 +1459,6 @@ impl Workspace {
         let g = crate::design::geo();
         div().w_full().flex().flex_col().gap(px(g.section_gap))
             .child(group("group-general", Some(tr("基本", "Basics")), vec![
-                row(tr("界面语言", "Interface language"), None, {
-                    let anchor = self.lang_anchor.clone();
-                    let current = p.lang();
-                    popup_button("lang-picker", current.name(), self.lang_menu.is_some())
-                        .child(canvas(move |b, _, _| anchor.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
-                        .relative()
-                        .on_click(cx.listener(move |w, _, _, cx| { w.pref_menu = None; w.lang_menu = if w.lang_menu.is_some() { None } else { Some(current) }; cx.notify(); }))
-                }).into_any_element(),
                 row(tr("启动时打开", "On launch"), desc(tr("上次阅读的文档，或文档文件夹。", "The document read last, or the documents folder.")),
                     segmented("pref-start", &[tr("上次文档", "Last document"), tr("文档文件夹", "Documents folder")], p.start_folder as usize,
                         |w, i, cx| w.set_pref(|p| p.start_folder = i == 1, cx), cx)).into_any_element(),
@@ -1925,17 +1786,12 @@ pub(crate) fn about_icon() -> ImageSource {
     match &*ICON { Some(icon) => icon.clone().into(), None => PATH.into() }
 }
 
-pub fn label(text: impl AsRef<str>) -> String { translate(text.as_ref(), lang()).to_string() }
+pub fn label(text: impl AsRef<str>) -> String { localize(text.as_ref()).to_string() }
 
-pub fn text(text: &str) -> &str { translate(text, lang()) }
+pub fn text(text: &str) -> &str { localize(text) }
 
-/// `localize` for any language: its own string, else the English one.
-pub(crate) fn translate(text: &str, lang: Lang) -> &str {
-    match lang { Lang::Zh | Lang::En => localize(text, lang == Lang::En), l => crate::l10n::get(l, text).unwrap_or_else(|| localize(text, true)) }
-}
-
-pub(crate) fn localize(text: &str, english: bool) -> &str {
-    if !english { return text; }
+/// The English text of a UI string keyed by its upstream Chinese original; an unknown key is returned as is.
+pub(crate) fn localize(text: &str) -> &str {
     match text {
         "我的文档" => "My documents",
         "置顶" => "Pinned",
@@ -2643,11 +2499,18 @@ pub(crate) fn localize(text: &str, english: bool) -> &str {
     }
 }
 
+/// A formatted UI string. Delu Pad is English-only: the Chinese template (the upstream key) is
+/// not used, the English one is formatted.
 #[macro_export]
 macro_rules! localized_format {
-    ($zh:literal, $en:literal $(, $arg:expr)* $(,)?) => {
-        // Other languages translate the Chinese template; the values are read back out of the Chinese text.
-        $crate::settings::localized($crate::settings::lang(), $zh, || format!($zh $(, $arg)*), || format!($en $(, $arg)*))
+    ($zh:literal, $en:literal $(, $arg:expr)* $(,)?) => { format!($en $(, $arg)*) };
+}
+
+/// `localized_format!` for a count `n`: `one` when `n` is 1, else `other`.
+#[macro_export]
+macro_rules! localized_count {
+    ($n:expr, $zh:literal, $one:literal, $other:literal $(, $arg:expr)* $(,)?) => {
+        if $n == 1 { format!($one $(, $arg)*) } else { format!($other $(, $arg)*) }
     };
 }
 
@@ -2657,14 +2520,6 @@ pub fn display_title(title: &str) -> String { crate::model::display_title(title)
 /// Core diagnostics stay independent of UI language. Only known message templates
 /// are translated here; captured paths, document IDs and OS errors are preserved.
 pub fn diagnostic(message: &str) -> String {
-    let l = lang();
-    if l != Lang::Zh && l != Lang::En
-        && let Some(s) = crate::l10n::get(l, message).map(str::to_string).or_else(|| crate::l10n::refill_any(l, message)) { return s; }
-    diagnostic_for(message, english())
-}
-
-fn diagnostic_for(message: &str, english: bool) -> String {
-    if !english { return message.to_string(); }
     const TEMPLATES: &[(&str, &str)] = &[
         ("无法读取文档索引：{}", "Could not read document index: {}"),
         ("无法读取回收站索引：{}", "Could not read Trash index: {}"),
@@ -2716,22 +2571,23 @@ fn diagnostic_for(message: &str, english: bool) -> String {
             return result;
         }
     }
-    localize(message, true).to_string()
+    localize(message).to_string()
 }
 
 #[cfg(test)]
 mod localization_tests {
     use fdl_core::vfs::PathExt as _;
-    use super::{localize, diagnostic_for, display_title};
+    use super::{localize, diagnostic, display_title};
 
+    /// Every Chinese key a `settings::text` / `label` call passes has an English text, and the
+    /// editor's menu tables are English already (no Chinese in them, nothing to look up).
     #[test]
     fn ui_keys_and_menu_tables_have_english_translations() {
+        fn has_cjk(s: &str) -> bool { s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)) }
         fn check(key: &str) {
-            if key.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)) {
-                assert_ne!(localize(key, true), key, "Missing English UI translation: {key}");
-                assert_eq!(localize(key, false), key);
-            }
+            if has_cjk(key) { assert_ne!(localize(key), key, "Missing English UI translation: {key}"); }
         }
+        fn english(s: &str) { assert!(!has_cjk(s), "the menu tables are English: {s}"); }
         fn walk(dir: &std::path::Path, pattern: &regex::Regex) {
             for entry in fdl_core::vfs::read_dir(dir).unwrap() {
                 let path = entry.unwrap().path();
@@ -2744,20 +2600,19 @@ mod localization_tests {
         }
         let pattern = regex::Regex::new(r#"settings::(?:text|label)\("([^"\\]*)""#).unwrap();
         walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &pattern);
-        for item in crate::editor::menus::SLASH_ITEMS { check(item.label); }
-        for item in crate::editor::menus::TURN_ITEMS { check(item.label); check(item.tip); if let Some(md) = item.md { check(md); } }
-        for group in crate::editor::menus::GROUPS { check(group.title); }
+        for item in crate::editor::menus::SLASH_ITEMS { english(item.label); item.keywords.iter().for_each(|k| english(k)); }
+        for item in crate::editor::menus::TURN_ITEMS { english(item.label); english(item.tip); if let Some(md) = item.md { english(md); } }
+        for group in crate::editor::menus::GROUPS { english(group.title); group.keywords.iter().for_each(|k| english(k)); }
     }
 
     #[test]
     fn diagnostics_preserve_paths_and_identifiers() {
         let source = "无法清理过期回收站文档 我的笔记.xml：Permission denied";
-        assert_eq!(diagnostic_for(source, false), source);
-        assert_eq!(diagnostic_for(source, true), "Could not remove expired Trash document 我的笔记.xml: Permission denied");
-        assert_eq!(diagnostic_for("文档索引已损坏，已从备份恢复（原文件保留为 index.json.bad）", true), "Document index was damaged and restored from backup (original retained as index.json.bad).");
-        assert_eq!(diagnostic_for("已存在同名文件：项目/甲.xml", true), "A file with this name is already there: 项目/甲.xml");
-        assert_eq!(diagnostic_for("目标位置已改变，请重试", true), "The folder changed. Try again.");
-        assert_eq!(diagnostic_for("unknown OS error", true), "unknown OS error");
+        assert_eq!(diagnostic(source), "Could not remove expired Trash document 我的笔记.xml: Permission denied");
+        assert_eq!(diagnostic("文档索引已损坏，已从备份恢复（原文件保留为 index.json.bad）"), "Document index was damaged and restored from backup (original retained as index.json.bad).");
+        assert_eq!(diagnostic("已存在同名文件：项目/甲.xml"), "A file with this name is already there: 项目/甲.xml");
+        assert_eq!(diagnostic("目标位置已改变，请重试"), "The folder changed. Try again.");
+        assert_eq!(diagnostic("unknown OS error"), "unknown OS error");
     }
 
     #[test]
@@ -2788,57 +2643,21 @@ mod preference_tests {
         }
     }
 
+    /// Files from the days of an interface-language setting (`english`, `language`) still load.
     #[test]
-    fn language_comes_from_older_files_english_switch() {
-        use super::Lang;
-        for (json, expected) in [
-            (r#"{"english":false}"#, Lang::Zh),
-            (r#"{"english":true}"#, Lang::En),
-            (r#"{"english":true,"language":"zh-TW"}"#, Lang::ZhTw),
-            (r#"{"english":true,"language":"zh-Hant"}"#, Lang::ZhTw),
-            (r#"{"english":true,"language":"ko"}"#, Lang::Ko),
-            (r#"{"english":true,"language":"ar"}"#, Lang::Ar),
-            (r#"{"english":true,"language":"tr"}"#, Lang::Tr),
-            (r#"{"english":true,"language":"xx"}"#, Lang::En),
-        ] {
+    fn old_language_fields_are_ignored() {
+        for json in [r#"{"english":false,"theme":"craft"}"#, r#"{"english":true,"language":"ko","theme":"craft"}"#] {
             let saved: Preferences = serde_json::from_str(json).unwrap();
-            assert_eq!(saved.lang(), expected, "{json}");
+            assert_eq!(saved.theme_id(), "craft", "{json}");
+            let json = serde_json::to_value(&saved).unwrap();
+            assert!(json.get("language").is_none() && json.get("english").is_none(), "the language fields are no longer written");
         }
-        let mut p: Preferences = serde_json::from_str(r#"{"english":false}"#).unwrap();
-        p.set_lang(Lang::Ko);
-        let json = serde_json::to_value(&p).unwrap();
-        assert_eq!((json["language"].as_str(), json["english"].as_bool()), (Some("ko"), Some(true)), "older builds read English");
-        p.set_lang(Lang::ZhTw);
-        assert_eq!((p.language.as_str(), p.english), ("zh-TW", true));
-        p.set_lang(Lang::Zh);
-        assert!(!p.english);
-    }
-
-    #[test]
-    fn system_locale_distinguishes_traditional_and_simplified_chinese() {
-        use super::{Lang, lang_for_locale};
-        for tag in ["zh-TW", "zh_TW.UTF-8", "zh-Hant", "zh-Hant-TW", "zh-Hant-HK", "zh-HK", "zh-MO"] {
-            assert_eq!(lang_for_locale(tag), Some(Lang::ZhTw), "{tag}");
-        }
-        for tag in ["zh", "zh-CN", "zh_CN.UTF-8", "zh-Hans", "zh-Hans-CN", "zh-SG", "zh-Hans-HK"] {
-            assert_eq!(lang_for_locale(tag), Some(Lang::Zh), "{tag}");
-        }
-        assert_eq!(lang_for_locale("fr_FR.UTF-8"), Some(Lang::Fr));
-        assert_eq!(lang_for_locale("tr-TR"), Some(Lang::Tr));
-        assert_eq!(lang_for_locale("C.UTF-8"), None);
-    }
-
-    /// `lang()` reads the stored discriminant back by its position in `ALL`.
-    #[test]
-    fn languages_are_listed_in_declaration_order() {
-        use super::Lang;
-        for (i, l) in Lang::ALL.into_iter().enumerate() { assert_eq!(l as usize, i, "{l:?}"); }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{arrange, Choice, Lang, Preferences};
+    use super::{arrange, Choice, Preferences};
 
     fn fonts(list: &[Choice]) -> Vec<String> { list.iter().filter_map(|c| match c { Choice::Font { .. } => c.key(), _ => None }).collect() }
     fn headers(list: &[Choice]) -> Vec<String> { list.iter().filter_map(|c| if let Choice::Header(h) = c { Some(h.to_string()) } else { None }).collect() }
@@ -2850,22 +2669,19 @@ mod tests {
     fn font_list_is_grouped_and_searched() {
         let all: Vec<String> = ["Georgia", "Helvetica", "Menlo", "PingFang SC", "Songti SC", "Kaiti SC", "Webdings", "LXGW WenKai"].map(String::from).to_vec();
         let dl: Vec<_> = ["lxgw-wenkai", "zhuque-fangsong"].iter().filter_map(|id| crate::font_downloads::entry(id)).collect();
-        let zh = arrange("", false, &all, &dl, &[], &[], Lang::Zh);
-        assert_eq!(zh[0], Choice::Reset);
-        // English labels: tests read the interface in English (`load`)
-        assert_eq!(headers(&zh), ["Chinese sans", "Chinese serif", "Kai & handwriting", "Monospace", "Sans serif", "Serif"]);
-        assert_eq!(fonts(&zh), ["PingFang SC", "Songti SC", "\u{1}zhuque-fangsong", "Kaiti SC", "\u{1}lxgw-wenkai", "Menlo", "Helvetica", "Georgia"]);
-        assert!(matches!(zh.last(), Some(Choice::Others(1, false))), "Webdings folded");
-        assert!(fonts(&arrange("", true, &all, &dl, &[], &[], Lang::Zh)).contains(&"Webdings".to_string()));
-        let en = arrange("", false, &all, &dl, &[], &[], Lang::En);
-        assert_eq!(&fonts(&en)[..3], ["Helvetica", "Georgia", "Menlo"]);
-        let top = arrange("", false, &all, &dl, &["Georgia".into()], &["Menlo".into(), "Gone".into()], Lang::Zh);
+        let list = arrange("", false, &all, &dl, &[], &[]);
+        assert_eq!(list[0], Choice::Reset);
+        assert_eq!(headers(&list), ["Sans serif", "Serif", "Monospace", "Chinese sans", "Chinese serif", "Kai & handwriting"]);
+        assert_eq!(fonts(&list), ["Helvetica", "Georgia", "Menlo", "PingFang SC", "Songti SC", "\u{1}zhuque-fangsong", "Kaiti SC", "\u{1}lxgw-wenkai"]);
+        assert!(matches!(list.last(), Some(Choice::Others(1, false))), "Webdings folded");
+        assert!(fonts(&arrange("", true, &all, &dl, &[], &[])).contains(&"Webdings".to_string()));
+        let top = arrange("", false, &all, &dl, &["Georgia".into()], &["Menlo".into(), "Gone".into()]);
         assert_eq!(&headers(&top)[..2], ["Favorites", "Recent"]);
         assert_eq!(&fonts(&top)[..2], ["Georgia", "Menlo"]);
-        let hits = arrange("song", false, &all, &dl, &[], &[], Lang::Zh);
-        assert_eq!(fonts(&hits), ["Songti SC", "\u{1}zhuque-fangsong"], "Zhuque Fangsong matches too");
+        let hits = arrange("song", false, &all, &dl, &[], &[]);
+        assert_eq!(fonts(&hits), ["Songti SC", "\u{1}zhuque-fangsong"], "Zhuque Fangsong matches by its English name too");
         assert!(!hits.contains(&Choice::Reset) && headers(&hits).is_empty());
-        assert_eq!(fonts(&arrange("朱雀", false, &all, &dl, &[], &[], Lang::Zh)), ["\u{1}zhuque-fangsong"]);
+        assert_eq!(fonts(&arrange("zhuque", false, &all, &dl, &[], &[])), ["\u{1}zhuque-fangsong"], "a download is found by its English name");
     }
 
     /// A preferences.json from before the font settings reads with both

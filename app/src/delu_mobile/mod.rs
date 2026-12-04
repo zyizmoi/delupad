@@ -15,7 +15,9 @@ pub(crate) mod demo;
 pub(crate) mod gutter;
 pub(crate) mod input;
 pub(crate) mod layer;
+pub(crate) mod metrics;
 pub(crate) mod selection;
+pub(crate) mod shell;
 pub(crate) mod sheet;
 pub(crate) mod size_class;
 pub(crate) mod swipe;
@@ -105,16 +107,21 @@ pub(crate) fn sync(window: &Window, cx: &mut App) -> Env {
     let vp = window.viewport_size();
     env.size = (f32::from(vp.width), f32::from(vp.height));
     env.layout = env.tracker.update(env.size.0);
+    metrics::set_current(env.layout);
     let ins = window.insets();
-    env.safe = Insets {
+    let real = Insets {
         top: f32::from(ins.safe_area.top),
         right: f32::from(ins.safe_area.right),
         bottom: f32::from(ins.safe_area.bottom),
         left: f32::from(ins.safe_area.left),
     };
+    // `?safe=top,right,bottom,left` (the page shell) stands in for a notch and home indicator
+    // that a desktop browser does not have, so frames can be compared with the mockup.
+    env.safe = web::safe_override().map_or(real, |o| Insets { top: real.top.max(o.top), right: real.right.max(o.right), bottom: real.bottom.max(o.bottom), left: real.left.max(o.left) });
     let vv = window.visual_viewport_bounds();
     let below = env.size.1 - f32::from(vv.origin.y + vv.size.height);
-    env.keyboard = below.max(f32::from(ins.ime.bottom)).max(0.);
+    // `?kbd=<px>` (the page shell) stands in for an on-screen keyboard that a desktop browser does not raise
+    env.keyboard = below.max(f32::from(ins.ime.bottom)).max(web::keyboard_override()).max(0.);
     if !env.started {
         env.started = true;
         env.input = InputState::new(web::coarse(cx));
@@ -166,6 +173,30 @@ mod web {
         }
         #[cfg(not(target_family = "wasm"))]
         false
+    }
+
+    /// The test keyboard height from the page's `?kbd=` parameter (0 when absent).
+    pub(super) fn keyboard_override() -> f32 {
+        #[cfg(target_family = "wasm")]
+        {
+            state().and_then(|s| js_sys::Reflect::get(&s, &"kbd".into()).ok()).and_then(|v| v.as_f64()).unwrap_or(0.) as f32
+        }
+        #[cfg(not(target_family = "wasm"))]
+        0.
+    }
+
+    /// The test insets from the page's `?safe=` parameter.
+    pub(super) fn safe_override() -> Option<super::Insets> {
+        #[cfg(target_family = "wasm")]
+        {
+            let s = state()?;
+            let a = js_sys::Reflect::get(&s, &"safe".into()).ok()?;
+            let a: js_sys::Array = wasm_bindgen::JsCast::dyn_into(a).ok()?;
+            let n = |i: u32| a.get(i).as_f64().unwrap_or(0.) as f32;
+            (a.length() == 4).then(|| super::Insets { top: n(0), right: n(1), bottom: n(2), left: n(3) })
+        }
+        #[cfg(not(target_family = "wasm"))]
+        None
     }
 
     /// The pointer type of the last pointer event the page saw.

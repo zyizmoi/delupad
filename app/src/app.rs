@@ -163,13 +163,9 @@ fn menu_bar(markdown: bool) -> Vec<Menu> {
             },
             disabled: false,
         },
-        // 显示 (View). Its name per language, not through `tr`: the key 显示 is the verb
-        // "show" in the tables (Mostrar, Afficher…); these are the system's View menus.
+        // View, the system menu's name (not through `tr`: the key 显示 is the verb "show").
         Menu {
-            name: {
-                use crate::settings::Lang as L;
-                match crate::settings::lang() { L::Zh => "显示", L::ZhTw => "顯示", L::En => "View", L::Ja => "表示", L::Ko => "보기", L::Fr => "Présentation", L::Es => "Visualización", L::Ar => "عرض", L::Tr => "Görüntü", L::Vi => "Xem" }.into()
-            },
+            name: "View".into(),
             items: vec![
                 MenuItem::action(tr("放大", "Zoom In"), crate::zoom::ZoomInText),
                 MenuItem::action(tr("缩小", "Zoom Out"), crate::zoom::ZoomOutText),
@@ -392,8 +388,6 @@ pub struct Workspace {
     /// Where the theme dropdown's button was drawn last frame.
     pub theme_anchor: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// 通用's language dropdown while open: the highlighted language.
-    pub lang_menu: Option<crate::settings::Lang>,
-    pub lang_anchor: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// 通用's other dropdowns (快捷新建, 网页搜索, 打开链接): the open one, and
     /// where each button was drawn last frame.
     pub pref_menu: Option<crate::settings::PrefMenu>,
@@ -801,8 +795,6 @@ impl Workspace {
             history_limit,
             theme_menu: None,
             theme_anchor: Default::default(),
-            lang_menu: None,
-            lang_anchor: Default::default(),
             pref_menu: None,
             pref_anchors: Default::default(),
             font_menu: None,
@@ -1552,7 +1544,6 @@ impl Workspace {
         self.trash_menu = None;
         self.trash_days_menu = false;
         self.theme_menu = None;
-        self.lang_menu = None;
         self.pref_menu = None;
         self.close_font_menu(cx);
         cx.notify();
@@ -2337,11 +2328,12 @@ impl Render for Workspace {
 impl Workspace {
     fn render_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::devtools::frame_begin();
-        self.shell_home(window, cx);
-        // delu_mobile hook: size class, input mode, safe areas and keyboard height for this frame
+        // delu_mobile: size class, input mode, safe areas and keyboard height for this frame
         let layout = crate::delu_mobile::sync(window, cx).layout;
-        // No page picked: the default folder's page; with no folder open, the empty state.
-        if self.view == View::Default && let Some(row) = self.default_folder() {
+        let compact = layout == crate::delu_mobile::Layout::Compact;
+        self.shell_home(window, cx);
+        // No page picked: the default folder's page; with no folder open, the empty state. (The phone's home is its library.)
+        if self.view == View::Default && !compact && let Some(row) = self.default_folder() {
             self.folder_current = Some(row.clone());
             self.view = View::Folder;
             self.expanded.insert(row);
@@ -2374,16 +2366,16 @@ impl Workspace {
         // edges (zero elsewhere). The window shrinks above the keyboard; the sidebar
         // and the note's contents keep clear of the bars while the note's page runs
         // under them. A taller keyboard scrolls the caret back above it.
-        let insets = window.insets();
-        let (inset_top, inset_bottom) = (f32::from(insets.safe_area.top), f32::from(insets.safe_area.bottom));
-        let keyboard = f32::from(insets.ime.bottom);
+        let mobile_env = crate::delu_mobile::env(cx);
+        let (inset_top, inset_bottom) = (mobile_env.safe.top, mobile_env.safe.bottom);
+        let keyboard = mobile_env.keyboard;
         if keyboard > self.keyboard_inset + 0.5 && let Some(ed) = &self.editor { ed.update(cx, |e, cx| { e.autoscroll = true; cx.notify(); }); }
         self.keyboard_inset = keyboard;
         if self.widen_from.is_some_and(|w| (w - vw).abs() > 0.5) { self.widen_from = None; }
         // The web build's window is the page: never resized from here.
         // Opened by hand: no longer waiting to come back by itself.
         if self.sidebar_open { self.sidebar_auto_hidden = false; }
-        if !window.is_fullscreen() && !cfg!(target_family = "wasm") {
+        if !window.is_fullscreen() && !cfg!(target_family = "wasm") && layout == crate::delu_mobile::Layout::Wide {
             let need = DOC_MIN_W + self.sidebar_w(window);
             if self.sidebar_open && vw < need - 0.5 {
                 if !self.sidebar_was_open { window.resize(size(px(need), vs.height)); self.widen_from = Some(vw); }
@@ -2395,9 +2387,18 @@ impl Workspace {
         }
         self.sidebar_was_open = self.sidebar_open;
         self.sync_focus(window, cx);
-        let sidebar = if self.sidebar_open { Some(if matches!(self.view, View::Settings | View::Trash) { self.render_settings_sidebar(window, cx) } else { crate::hot::call(|| self.render_delu_sidebar(window, cx)) }) } else { None };
+        let touch = layout != crate::delu_mobile::Layout::Wide;
+        let settings_view = matches!(self.view, View::Settings | View::Trash);
+        let sidebar = match layout {
+            // phones have the library screen, tablets the drawer (below)
+            crate::delu_mobile::Layout::Compact | crate::delu_mobile::Layout::Medium => None,
+            crate::delu_mobile::Layout::Expanded if self.sidebar_open && !settings_view => Some(self.render_touch_sidebar(280., window, cx)),
+            _ if self.sidebar_open => Some(if settings_view { self.render_settings_sidebar(window, cx) } else { crate::hot::call(|| self.render_delu_sidebar(window, cx)) }),
+            _ => None,
+        };
+        let drawer = if layout == crate::delu_mobile::Layout::Medium && !settings_view { self.mobile_drawer(window, cx) } else { None };
         let row_menu = self.render_row_menu(window, cx);
-        let resize = (self.sidebar_open && !matches!(self.view, View::Settings | View::Trash)).then(|| self.render_resize_handle(window, cx));
+        let resize = (self.sidebar_open && !touch && !matches!(self.view, View::Settings | View::Trash)).then(|| self.render_resize_handle(window, cx));
         let resize_overlay = self.render_resize_overlay(cx);
         let folder_drag_overlay = self.render_folder_drag_overlay(cx);
         let card_drag_overlay = self.render_card_drag_overlay(window, cx);
@@ -2415,7 +2416,6 @@ impl Workspace {
         let mut page_menus = self.render_page_menus(cx);
         page_menus.extend(self.shell_menus(cx));
         let theme_menu = self.render_theme_menu(cx);
-        let lang_menu = self.render_lang_menu(cx);
         let pref_menu = self.render_pref_menu(cx);
         let font_menu = self.render_font_menu(cx);
         let toast = crate::design::toast::toaster(window, cx);
@@ -2430,7 +2430,7 @@ impl Workspace {
                 .h_full()
                 .flex()
                 .flex_col()
-                .child(if self.focus_mode.on() { self.focus_bar(cx) } else { crate::regions::part(div().flex_none(), &self.parts.header, &self.focus).child(self.delu_top_bar(f32::from(window.viewport_size().width) - if self.sidebar_open { self.sidebar_w(window) } else { 0. }, cx)).into_any_element() })
+                .child(if self.focus_mode.on() { self.focus_bar(cx) } else if compact { self.phone_top_bar(cx).into_any_element() } else { crate::regions::part(div().flex_none(), &self.parts.header, &self.focus).child(self.delu_top_bar(f32::from(window.viewport_size().width) - if self.sidebar_open { self.sidebar_w(window) } else { 0. }, cx)).into_any_element() })
                 .children(self.render_history_banner(cx))
                 .children(self.sync_banner(cx))
                 .child(
@@ -2451,8 +2451,9 @@ impl Workspace {
                         )
                         .children(self.render_shortcuts(cx)),
                 )
-                .child(self.delu_status_bar())
+                .child(if compact { if !self.focus_mode.on() && keyboard < 100. && !mobile_env.short() { self.phone_dock(cx).into_any_element() } else { div().into_any_element() } } else { self.delu_status_bar(if touch { mobile_env.safe.bottom } else { 0. }).into_any_element() })
                 .into_any_element(),
+            View::Default if compact => self.mobile_library(window, cx),
             View::Default => self.render_empty(cx),
             View::Folder => self.render_folder(window, cx),
             View::Trash => self.render_trash(cx),
@@ -2570,7 +2571,7 @@ impl Workspace {
             }))
             .on_key_down(cx.listener(|w, ev: &KeyDownEvent, window, cx| {
                 // The theme dropdown: ↑ ↓ preview, ↩ applies, Esc closes it (not 设置).
-                if (w.theme_menu.is_some() && w.theme_menu_key(&ev.keystroke.key, cx)) || (w.lang_menu.is_some() && w.lang_menu_key(&ev.keystroke.key, cx))
+                if (w.theme_menu.is_some() && w.theme_menu_key(&ev.keystroke.key, cx))
                     || (w.pref_menu.is_some() && w.pref_menu_key(&ev.keystroke.key, cx)) {
                     // ↩ picked a row: its release doesn't click the focused trigger open again
                     crate::design::focus::eat_key_up();
@@ -2673,8 +2674,9 @@ impl Workspace {
                 if w.search_open { w.close_search(window, cx); } else { w.open_search(window, cx); }
                 cx.stop_propagation();
             }))
-            .children(sidebar.map(|s| crate::regions::part(div().flex_none().h_full(), &self.parts.sidebar, &self.focus).when(inset_top + inset_bottom > 0., |d| d.pt(px(inset_top)).pb(px(if keyboard > 0. { 0. } else { inset_bottom }))).child(s)))
+            .children(sidebar.map(|s| crate::regions::part(div().flex_none().h_full(), &self.parts.sidebar, &self.focus).when(!touch && inset_top + inset_bottom > 0., |d| d.pt(px(inset_top)).pb(px(if keyboard > 0. { 0. } else { inset_bottom }))).child(s)))
             .child(note)
+            .children(drawer)
             .children(resize)
             // 专注模式: the caption buttons come and go with the top strip
             .children(crate::ui::window_controls(window).and_then(|c| if !self.focus_mode.on() { Some(c) } else { let o = self.focus_mode.opacity(); (o > 0.).then(|| c.opacity(o)) }))
@@ -2685,7 +2687,6 @@ impl Workspace {
             .children(trash_menu)
             .children(page_menus)
             .children(theme_menu)
-            .children(lang_menu)
             .children(pref_menu)
             .children(font_menu)
             .children(confirm)

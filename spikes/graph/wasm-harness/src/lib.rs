@@ -2,7 +2,9 @@
 //! feature (`a` = relate, `b` = petgraph, none = baseline that only generates the dataset).
 #![forbid(unsafe_code)]
 
-use graph_common::{Dataset, Engine, RelKind, bench_engine, chain_dataset};
+use graph_common::{Dataset, chain_dataset};
+#[cfg(any(feature = "a", feature = "b"))]
+use graph_common::{Engine, RelKind, bench_engine};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -24,6 +26,7 @@ pub fn memory_bytes() -> usize {
     }
 }
 
+#[cfg(any(feature = "a", feature = "b"))]
 fn bench<E: Engine>(n: u32, iters: usize) -> String {
     let ds = Dataset::generate(n, 42);
     match bench_engine::<E>(&ds, iters, &now) {
@@ -45,6 +48,7 @@ pub fn run(n: u32, iters: u32) -> String {
     }
     #[cfg(not(any(feature = "a", feature = "b")))]
     {
+        let _ = iters; // the baseline only generates the dataset
         let ds = Dataset::generate(n, 42);
         format!(
             "{{\"engine\":\"baseline\",\"n\":{},\"edges\":{}}}",
@@ -54,6 +58,7 @@ pub fn run(n: u32, iters: u32) -> String {
     }
 }
 
+#[cfg(any(feature = "a", feature = "b"))]
 fn chain_probe<E: Engine>(
     ds: &Dataset,
     load: impl Fn(&Dataset) -> Result<E, String>,
