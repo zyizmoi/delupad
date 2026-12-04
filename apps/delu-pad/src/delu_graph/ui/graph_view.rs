@@ -135,6 +135,88 @@ impl Workspace {
                 }))
         };
         let table = mode == Mode::Table;
+        let layout_class = crate::delu_mobile::metrics::current();
+        if layout_class != crate::delu_mobile::Layout::Wide {
+            let back = div()
+                .id("gx-back")
+                .size(px(44.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(10.))
+                .cursor_pointer()
+                .child(icon("chevron-left", 20., c(Token::Ink2)))
+                .on_click(cx.listener(|w, _, window, cx| w.gx_close(window, cx)));
+            let phone = layout_class == crate::delu_mobile::Layout::Compact;
+            let tabs = div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .when(props > 0, |d| {
+                    d.child(tchip(
+                        "tb-props",
+                        "Proposed",
+                        props,
+                        mode == Mode::Proposed,
+                        false,
+                        Mode::Proposed,
+                        cx,
+                    ))
+                })
+                .child(tchip(
+                    "tb-tens",
+                    "Tensions",
+                    tens,
+                    mode == Mode::Tensions,
+                    true,
+                    Mode::Tensions,
+                    cx,
+                ));
+            return div()
+                .id("gx-top")
+                .h(px(48.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .pl(px(4. + crate::delu_mobile::bar_left()))
+                .pr(px(10.))
+                .border_b_1()
+                .border_color(c(Token::Rule))
+                .child(back)
+                .child(crumb_touch(mode))
+                .child(div().flex_1())
+                .when(!phone, |d| {
+                    d.child(
+                        div()
+                            .id("gx-table-toggle")
+                            .h(px(36.))
+                            .px(px(12.))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(c(Token::Rule2))
+                            .bg(if table {
+                                c(Token::Paper3)
+                            } else {
+                                c(Token::Raised)
+                            })
+                            .text_size(px(13.))
+                            .font_weight(FontWeight(600.))
+                            .cursor_pointer()
+                            .child(icon("dl-table", 14., c(Token::Ink2)))
+                            .child("Table")
+                            .on_click(cx.listener(move |w, _, _, cx| {
+                                w.gx.mode = if table { Mode::Graph } else { Mode::Table };
+                                cx.notify();
+                            })),
+                    )
+                })
+                .child(tabs);
+        }
         let layout = div()
             .flex()
             .flex_none()
@@ -361,6 +443,10 @@ impl Workspace {
                         cx.notify();
                     })),
             )
+    }
+
+    pub(crate) fn gx_touch_phone(&self) -> bool {
+        crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact
     }
 
     pub(crate) fn gx_touch(&self) -> bool {
@@ -760,6 +846,8 @@ impl Workspace {
     /// The side panel of a selected note (spec 6.4): title, actions, the compass, the connections.
     fn gx_side(&mut self, me: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let _ = window;
+        let phone_sheet =
+            crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         let (title, words) = self
             .entries
             .iter()
@@ -937,12 +1025,27 @@ impl Workspace {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(PANEL_W))
-            .h_full()
             .min_h_0()
             .bg(c(Token::Paper))
-            .border_l_1()
-            .border_color(c(Token::Rule))
+            // a phone gets the selected note as a sheet over the foot of the canvas (design/ideas/phone-graph.png)
+            .when(!phone_sheet, |d| {
+                d.w(px(PANEL_W))
+                    .h_full()
+                    .border_l_1()
+                    .border_color(c(Token::Rule))
+            })
+            .when(phone_sheet, |d| {
+                d.absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(gpui::relative(0.46))
+                    .rounded_t(px(16.))
+                    .border_t_1()
+                    .border_color(c(Token::Rule2))
+                    .shadow(crate::design::shadow::popover())
+                    .occlude()
+            })
             .child(head)
             .child(body)
             .into_any_element()
@@ -1167,7 +1270,11 @@ impl Workspace {
             crate::delu_graph::model::Phase::Building { done, total } => Some((done, total)),
             _ => None,
         };
-        left.push(format!("{} notes", crate::delu_graph::ui::fmt_n(st.notes)));
+        left.push(format!(
+            "{} note{}",
+            crate::delu_graph::ui::fmt_n(st.notes),
+            if st.notes == 1 { "" } else { "s" }
+        ));
         if let Some((d, t)) = building {
             left.push(format!("Reading notes for meaning \u{b7} {d} of {t}"));
         } else {
@@ -1208,6 +1315,17 @@ impl Workspace {
             .whitespace_nowrap()
             .overflow_hidden()
             .children(left.into_iter().map(|s| div().child(s).into_any_element()));
+        // never a modal: a failure is one line in the strip (spec 6.5, Error)
+        if let Some(e) = st.error.as_deref() {
+            row = row.child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .text_color(c(Token::Ink2))
+                    .child(e.to_owned()),
+            );
+        }
         if hidden > 0 {
             row = row
                 .child(div().text_color(c(Token::Ink2)).child(if hidden == 1 {
@@ -1301,8 +1419,10 @@ impl Workspace {
                     .selected
                     .clone()
                     .filter(|p| s.by_path.contains_key(p))
+                    .filter(|_| !self.gx_touch_phone() || self.gx.picked)
                     .map(|p| self.gx_side(&p, window, cx));
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -1357,15 +1477,36 @@ impl Workspace {
     }
 
     /// 0 or 1 note (spec 6.5).
-    fn gx_empty(&self, notes: usize, _cx: &mut Context<Self>) -> AnyElement {
-        let _ = notes;
+    fn gx_empty(&self, notes: usize, cx: &mut Context<Self>) -> AnyElement {
+        use crate::delu_graph::model::Phase;
+        let phase = self.graph.read(cx).status().phase;
+        // reading the library for the first time says so, instead of claiming there is nothing
+        let reading = matches!(phase, Phase::Loading | Phase::Building { .. }) && notes < 2;
+        let (title, line) = if reading {
+            (
+                "Reading your notes",
+                "The graph appears as soon as the first pass ends.".to_string(),
+            )
+        } else if notes == 1 {
+            (
+                "One note so far",
+                "Write another and link the two with [[. The graph fills in as you go.".to_string(),
+            )
+        } else {
+            (
+                "Nothing to draw yet",
+                "Write a few notes and link them with [[. The graph fills in as you go."
+                    .to_string(),
+            )
+        };
         div()
             .relative()
             .flex_1()
             .bg(c(Token::Paper))
             .flex()
             .justify_center()
-            .pt(px(300.))
+            .items_center()
+            .pb(px(60.))
             .child(
                 div()
                     .w(px(360.))
@@ -1398,11 +1539,9 @@ impl Workspace {
                             .text_size(px(19.))
                             .font_weight(FontWeight(700.))
                             .text_color(c(Token::Ink))
-                            .child("Nothing to draw yet"),
+                            .child(title),
                     )
-                    .child(
-                        "Write a few notes and link them with [[. The graph fills in as you go.",
-                    ),
+                    .child(line),
             )
             .into_any_element()
     }
@@ -1426,6 +1565,32 @@ pub(crate) fn fmt_n(n: usize) -> String {
 }
 
 #[allow(dead_code)]
+/// The breadcrumb of the touch top bar: "Graph", then the view when it is not the graph itself.
+fn crumb_touch(mode: Mode) -> Div {
+    let tail = match mode {
+        Mode::Tensions => Some("Tensions"),
+        Mode::Proposed => Some("Proposed"),
+        Mode::Graph | Mode::Table => None,
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .text_size(px(16.))
+        .font_weight(FontWeight(650.))
+        .child(
+            div()
+                .text_color(if tail.is_some() {
+                    c(Token::Ink3)
+                } else {
+                    c(Token::Ink)
+                })
+                .child("Graph"),
+        )
+        .children(tail.map(|_| icon("dl-chev-r", 16., c(Token::Ink3))))
+        .children(tail.map(|t| div().child(t)))
+}
+
 fn _unused(_: &str) -> (String, usize) {
     (folder_of(""), short("").len() + theme::MONO_FONT.len())
 }
