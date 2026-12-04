@@ -294,7 +294,7 @@ Everything is plain files in a documented layout, so any sync method works and n
 
 | File | Rule |
 |---|---|
-| `.md` notes | Three-way merge with diff-match-patch against the last synced version. If both sides changed the same block, keep both: write `note (conflict, device, date).md` beside the original and show a banner |
+| `.md` notes | Three-way merge with diff-match-patch against the last synced version. If both sides changed the same block, keep both: write `Note (conflict 2026-12-04 laptop).md` (original name, then the day and the other device) beside the original and show a banner |
 | `.delu/annotations/*.jsonl` | Union of lines, deduplicated by event ID. For git, the app writes `.gitattributes` with `merge=union` |
 | Conflict copies from other tools | Detect Syncthing `.sync-conflict-` and Dropbox "conflicted copy" files, and offer the same merge view |
 | Other files | Keep both |

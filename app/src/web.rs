@@ -63,10 +63,29 @@ fn unpack(bytes: &[u8], root: &std::path::Path) -> Result<usize, String> {
         let l = len(take(4, &mut at)?);
         let data = bytes[take(l, &mut at)?].to_vec();
         if path.split('/').any(|c| c == "..") { continue }
+        let data = if path.starts_with(".delu/") { relative_times(data) } else { data };
         fdl_core::vfs::seed(&root.join(&path), data);
         n += 1;
     }
     Ok(n)
+}
+
+/// A demo sidecar writes times as `@NOW-<ms>@` ("2 minutes ago"); they become that long before now.
+fn relative_times(data: Vec<u8>) -> Vec<u8> {
+    let Ok(text) = String::from_utf8(data) else { return vec![] };
+    let now = fdl_core::time::now_ms();
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(i) = rest.find("@NOW-") {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i + 5..];
+        match tail.find('@').and_then(|j| Some((j, tail[..j].parse::<u64>().ok()?))) {
+            Some((j, ms)) => { out.push_str(&now.saturating_sub(ms).to_string()); rest = &tail[j + 1..]; }
+            None => { out.push_str("@NOW-"); rest = tail; }
+        }
+    }
+    out.push_str(rest);
+    out.into_bytes()
 }
 
 /// Pictures stay on the server until shown (`vfs::add_lazy`): the bundle
@@ -129,7 +148,13 @@ fn run(fonts: Vec<Cow<'static, [u8]>>) {
     app.run(move |cx: &mut App| {
         if let Err(e) = cx.text_system().add_fonts(fonts) { log::warn!("fonts: {e}") }
         init_app(cx);
-        start(true, false, fdl_core::top_folders::TopFolders::load, local_files::Incoming::default(), cx);
+        // delu_mobile: `?demo=mobile` shows the phone and tablet components instead of the app
+        let demo = web_sys::window().and_then(|w| w.location().search().ok()).and_then(|q| web_sys::UrlSearchParams::new_with_str(&q).ok()).and_then(|p| p.get("demo"));
+        if demo.as_deref() == Some("mobile") {
+            delu_mobile::demo::open(cx);
+        } else {
+            start(true, false, fdl_core::top_folders::TopFolders::load, local_files::Incoming::default(), cx);
+        }
         cx.spawn(async |cx| loop {
             cx.background_executor().timer(std::time::Duration::from_millis(150)).await;
             if ARRIVED.swap(false, std::sync::atomic::Ordering::Relaxed) { cx.update(|cx| cx.refresh_windows()) }

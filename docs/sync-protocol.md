@@ -72,7 +72,7 @@ When a merge leaves a callout, the other device's whole note is also kept beside
 
 `<device>` names the device that made the other version, `<date>` is the day of the sync. Characters that file systems reject (`/ \ : * ? " < > |` and control characters) become `-`, and an empty device name becomes `device`. If that name is already taken, the device part gets a counter (`laptop 2`) so no earlier copy is overwritten. Example: `Essays/Plan (conflict 2026-12-04 laptop).md`. Implemented by [`conflict_copy_name`](../crates/delu-sync/src/strategy.rs).
 
-BRIEF §4.4 words this as `note (conflict, device, date).md`. The code and this document use the form above (date first, no commas); the BRIEF wording is to be corrected to match.
+BRIEF §4.4 now uses the same form.
 
 ## 4. Rules per file, the same for every method
 
@@ -100,7 +100,7 @@ A folder-sync tool that cannot merge leaves a copy next to the original. Delu re
 | Dropbox | `name (conflicted copy).md` or `name (Ann's conflicted copy 2026-12-04).md` | `name.md` |
 | Delu | `name (conflict 2026-12-04 laptop).md` | `name.md` |
 
-[`detect_conflict_copy`](../crates/delu-sync/src/detect.rs) does the recognising; `SyncBackend::conflict_copies` lists them in a git vault. The merge view itself belongs to the app.
+[`detect_conflict_copy`](../crates/delu-sync/src/detect.rs) does the recognising; `SyncBackend::conflict_copies` lists them in a git vault. The merge view itself belongs to the app (`app/src/delu_sync/`; `delu_sync::find_conflicts` and `resolve_conflict` read and clear the callouts).
 
 ## 5. Built-in git sync
 

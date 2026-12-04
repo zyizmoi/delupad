@@ -1,14 +1,14 @@
 //! The AI provider layer for the reader: rig-core through `delu-llm`, the same code on desktop and
 //! in the browser (where it runs over `fetch`). Keys come from the secret store, never the environment.
 
-use delu_ai::{ConfigError, LlmClient, ProviderConfig};
+use delu_ai::{ConfigError, ProviderConfig};
 use delu_llm::SharedSecrets;
 
 /// The client for one configured provider (see `delu_llm::client_for`).
 pub(crate) fn client(
     config: &ProviderConfig,
     secrets: SharedSecrets,
-) -> Result<Box<dyn LlmClient>, ConfigError> {
+) -> Result<delu_llm::BoxedClient, ConfigError> {
     delu_llm::client_for(config, secrets)
 }
 

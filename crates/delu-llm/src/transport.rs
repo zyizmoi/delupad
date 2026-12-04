@@ -33,6 +33,15 @@ fn client() -> ReqwestClient {
     }
 }
 
+/// Names ring as rustls's process-wide provider (once). Some other crate of the app may have enabled
+/// rustls's other provider; naming ours leaves no ambiguity. An error only means one is installed.
+// Reason: see `native_client`.
+#[cfg(not(target_family = "wasm"))]
+#[allow(deprecated)]
+pub(crate) fn install_crypto() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 /// One process-wide client, so every call shares a connection pool.
 // Reason: rustls deprecates its ring provider only for lacking post-quantum key exchange, which
 // aws-lc-rs would add at the price of a C build on every platform; ring is the choice here.
@@ -43,9 +52,7 @@ fn native_client() -> ReqwestClient {
     static CLIENT: OnceLock<ReqwestClient> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
-            // Some other crate of the app may have enabled rustls's other provider; name ours so
-            // there is never an ambiguity. An error only means one is installed already.
-            let _ = rustls::crypto::ring::default_provider().install_default();
+            install_crypto();
             build_native()
         })
         .clone()

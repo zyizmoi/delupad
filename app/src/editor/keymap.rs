@@ -187,6 +187,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-shift-l", AlignLeft, c),
         KeyBinding::new("cmd-shift-e", AlignCenter, c),
         KeyBinding::new("cmd-shift-r", AlignRight, c),
+        KeyBinding::new("alt-up", MoveBlockUp, c),
+        KeyBinding::new("alt-down", MoveBlockDown, c),
         KeyBinding::new("ctrl-shift-up", MoveBlockUp, c),
         KeyBinding::new("ctrl-shift-down", MoveBlockDown, c),
     ]);

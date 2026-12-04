@@ -744,3 +744,13 @@ pub fn toolbars(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
             .child(block_handle(912, None, 28., false)).child(block_handle(913, None, 28., true))));
     two(live, still)
 }
+
+/// Phone and tablet (src/delu_mobile/): the touch components as stills; the draggable sheet and the swipe card
+/// are on the web demo (`?demo=mobile`), because they need a finger or a pan.
+pub fn mobile(_g: &mut Gallery, _w: &mut Window, _cx: &mut Cx) -> Div {
+    let mut r = row();
+    for (title, el) in crate::delu_mobile::demo::stills() {
+        r = r.child(item(title, div().w(px(358.)).child(el)));
+    }
+    r
+}
