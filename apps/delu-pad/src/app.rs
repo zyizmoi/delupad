@@ -3623,7 +3623,6 @@ impl Workspace {
             ];
         }
         let record_more = self.more_btn_bounds.clone();
-        let doc_open = self.doc_menu;
         div()
             .id("top-bar")
             .relative()
@@ -3763,7 +3762,7 @@ impl Workspace {
                                     MouseButton::Left,
                                     cx.listener(move |w, _, _, cx| {
                                         cx.stop_propagation();
-                                        w.doc_menu = !doc_open;
+                                        w.doc_menu = !w.doc_menu;
                                         w.doc_sub = None;
                                         cx.notify();
                                     }),
@@ -3771,7 +3770,7 @@ impl Workspace {
                                 // ↩ or space with the keyboard on it (Tab): the menu opens with its first row focused
                                 .on_click(crate::design::focus::keyboard_click(cx.listener(
                                     move |w, _, _, cx| {
-                                        w.doc_menu = !doc_open;
+                                        w.doc_menu = !w.doc_menu;
                                         w.doc_sub = None;
                                         cx.notify();
                                     },

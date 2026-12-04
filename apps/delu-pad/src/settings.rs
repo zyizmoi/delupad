@@ -1981,6 +1981,7 @@ impl Workspace {
             )
             .relative()
             .on_click(cx.listener(move |w, _, _, cx| {
+                let open = w.pref_menu.as_ref().is_some_and(|m| m.id == id);
                 w.pref_menu = (!open).then(|| PrefMenu {
                     id,
                     labels: labels.clone(),

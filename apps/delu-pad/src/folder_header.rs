@@ -73,13 +73,13 @@ impl Workspace {
             MouseButton::Left,
             cx.listener(move |w, _, _, cx| {
                 cx.stop_propagation();
-                w.folder_page.view_menu = !view_open;
+                w.folder_page.view_menu = !w.folder_page.view_menu;
                 cx.notify();
             }),
         )
         .on_click(crate::design::focus::keyboard_click(cx.listener(
             move |w, _, _, cx| {
-                w.folder_page.view_menu = !view_open;
+                w.folder_page.view_menu = !w.folder_page.view_menu;
                 cx.notify();
             },
         )));
@@ -105,6 +105,10 @@ impl Workspace {
                             return;
                         };
                         let (pos, corner) = hang(b, Align::End, None);
+                        let open = w
+                            .row_menu
+                            .as_ref()
+                            .is_some_and(|m| m.from.as_deref() == Some(TB_MORE));
                         w.row_menu = (!open).then(|| crate::app::RowMenu {
                             id: id.clone(),
                             pos,
@@ -141,6 +145,10 @@ impl Workspace {
                         return;
                     };
                     let pos = hang(b, Align::End, None).0;
+                    let open = w
+                        .create_menu
+                        .as_ref()
+                        .is_some_and(|m| m.2 == "create-folder");
                     w.set_create_menu(
                         if open {
                             None
