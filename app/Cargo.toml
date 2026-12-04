@@ -189,6 +189,19 @@ codegen-units = 16
 strip = "symbols"
 debug = false
 
+# The Android release variant (VARIANT=release scripts/android-build.sh): smaller code than the
+# debug-install profile above, at the price of a fat-LTO link (about 10 minutes). opt-level s, not z:
+# the phone has to scroll smoothly. Symbols and debug info stripped. The 60 MB APK budget is in
+# CONSTITUTION.md, Article 1.
+[profile.android-release]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+debug = false
+panic = "abort"
+
 # The web demo (web/build.sh): smallest code (opt-level z: 11% smaller wasm than s, see
 # DELU.md), then wasm-opt -Oz.
 [profile.web]

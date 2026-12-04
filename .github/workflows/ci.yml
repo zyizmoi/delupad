@@ -61,6 +61,9 @@ jobs:
         with:
           name: evals-report
           path: evals-report.json
+      # Tokens, cache hit rate and cost per run against the committed baseline (scripts/token-report.py).
+      - run: cargo run -q -p delu-evals -- --usage-out evals-token-runs.jsonl --price-as claude-haiku-5-5 > /dev/null
+      - run: python3 scripts/token-report.py evals-token-runs.jsonl --baseline evals/results/token-baseline.json
 
   # A release build must carry no dev-key reader (scripts/check-no-dev-keys.sh).
   no-dev-keys:

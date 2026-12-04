@@ -1,0 +1,39 @@
+# Search a 5,000-note vault: the palette opens, then four letters are typed one at a time, each
+# timed as step plus the first frame (cicd/perf.yaml). Repeated three times with the palette closed in between.
+resize 1280 800
+wait 4000
+key cmd-k
+wait 500
+bench 1 type e
+wait 400
+bench 1 type d
+wait 400
+bench 1 type i
+wait 400
+bench 1 type t
+wait 600
+key escape
+wait 400
+key cmd-k
+wait 500
+bench 1 type d
+wait 400
+bench 1 type e
+wait 400
+bench 1 type s
+wait 400
+bench 1 type i
+wait 600
+key escape
+wait 400
+key cmd-k
+wait 500
+bench 1 type n
+wait 400
+bench 1 type o
+wait 400
+bench 1 type t
+wait 400
+bench 1 type e
+wait 600
+key escape
