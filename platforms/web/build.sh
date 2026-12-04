@@ -15,6 +15,7 @@ ver=$(grep -A1 '^name = "wasm-bindgen"$' "$repo/Cargo.lock" | sed -n 's/version 
 wb=${WASM_BINDGEN:-$HOME/.local/wasm-bindgen-$ver/bin/wasm-bindgen}
 [ -x "$wb" ] || { echo "need wasm-bindgen $ver: cargo install wasm-bindgen-cli --version $ver --root ~/.local/wasm-bindgen-$ver" >&2; exit 1; }
 cd "$repo"
+. "$repo/scripts/cargo-cache.sh"
 # FAST=1: the everyday release profile and no wasm-opt, for quick rebuilds.
 profile=${FAST:+release}; profile=${profile:-web}
 # FAST builds also get the "via dev proxy" providers (feature dev-proxy); the release build never does.
