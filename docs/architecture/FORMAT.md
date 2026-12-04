@@ -5,6 +5,8 @@
 The default library is a folder users can browse and back up at `~/Documents/Delu Notes` (`Store::default_in`; a `~/Documents/Delu Pad` from builds before 2026-11-26 stays the default when it is there, so nobody's library is renamed or doubled). Users can select a different location on first launch. The app stores it in `delu-pad/library.json` in the local application data directory. The `store::Location` record currently has one field, `path`. Add `#[serde(default)]` to future fields. Set `DELU_HOME` for a temporary override and always use it for tests.
 
 The sidebar mirrors the filesystem. Folders are directories and each document is a file named after its title. See `layout::file_name_for` for escaping. A duplicate gets a suffix such as ` (2)`; ` 2` from older versions is still read as one.
+
+A file name is a shortened, cleaned-up form of a title (120 bytes at most, `:` and `/` swapped, spaces folded), so it can never be trusted to hold the whole title. A Markdown page whose title its name cannot say whole keeps the title in its front matter (`title:`, as `delu_md::title` reads it); a reload reads it back when it still belongs to the name (`layout::name_holds`), so only the file name is ever shortened and no character of a title is lost. A page whose title the name says whole has no such key. An author's own `title:` that has nothing to do with the name is left alone.
 ```text
 Delu Pad/
 ├── Work/

@@ -226,6 +226,26 @@ fn unquote(raw: &str) -> String {
                 Some('t') => out.push('\t'),
                 Some('r') => out.push('\r'),
                 Some('0') => out.push('\0'),
+                // what `format_scalar` writes for a control character, and YAML's own forms
+                Some(k @ ('x' | 'u' | 'U')) => {
+                    let n = match k {
+                        'x' => 2,
+                        'u' => 4,
+                        _ => 8,
+                    };
+                    let hex: String = chars.clone().take(n).collect();
+                    match u32::from_str_radix(&hex, 16)
+                        .ok()
+                        .filter(|_| hex.len() == n)
+                        .and_then(char::from_u32)
+                    {
+                        Some(c) => {
+                            out.push(c);
+                            chars.nth(n - 1);
+                        }
+                        None => out.push(k),
+                    }
+                }
                 Some(o) => out.push(o),
                 None => out.push('\\'),
             }
@@ -337,6 +357,27 @@ pub fn frontmatter_set(src: &str, key: &str, value: &str) -> String {
     out
 }
 
+/// Removes a key and its continuation lines, touching nothing else; `src` as it was when the
+/// key is missing or there is no frontmatter.
+///
+/// ```
+/// let s = delu_md::frontmatter_set("---\na: 1\n---\nx\n", "b", "2");
+/// assert_eq!(delu_md::frontmatter_remove(&s, "b"), "---\na: 1\n---\nx\n");
+/// ```
+#[must_use]
+pub fn frontmatter_remove(src: &str, key: &str) -> String {
+    let Some(layout) = locate(src) else {
+        return src.to_string();
+    };
+    let Some(k) = find_key(src, &layout, key) else {
+        return src.to_string();
+    };
+    let mut out = String::with_capacity(src.len());
+    out.push_str(&src[..k.line_start]);
+    out.push_str(&src[k.cont_end..]);
+    out
+}
+
 /// Tags declared in the frontmatter `tags:` (or `tag:`) key: flow list, block list or scalar.
 pub(crate) fn tags(src: &str) -> Vec<Tag> {
     let Some(layout) = locate(src) else {
@@ -436,8 +477,44 @@ mod tests {
         assert_eq!(format_scalar("- x"), "\"- x\"");
     }
 
+    /// Any one-line-or-not string a title can be (CJK, emoji, combining marks, controls, quotes,
+    /// colons, hashes) comes back from `frontmatter_set` / `frontmatter_get` unchanged.
+    #[test]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "an index into a short list"
+    )]
+    fn a_scalar_of_any_text_round_trips() {
+        let alphabet: Vec<char> = "ab Z09:#-'\"\\\t\n\r\u{1}\u{7f}\u{85}[]{}&*!|>%@`,?~ 你好世界🙂👩‍👩‍👧é\u{301}\u{200d}\u{2028}"
+            .chars()
+            .collect();
+        let mut s = 0x9E37_79B9_7F4A_7C15_u64;
+        for round in 0..2000 {
+            let mut v = String::new();
+            for _ in 0..(round % 40) {
+                s ^= s << 13;
+                s ^= s >> 7;
+                s ^= s << 17;
+                v.push(alphabet[(s % alphabet.len() as u64) as usize]);
+            }
+            for src in [
+                "",
+                "---\na: 1\n---\nbody\n",
+                "---\r\ntitle: old # c\r\nz: 2\r\n---\r\n",
+            ] {
+                let out = frontmatter_set(src, "title", &v);
+                assert_eq!(
+                    frontmatter_get(&out, "title").as_deref().unwrap_or(""),
+                    v,
+                    "{v:?} in {src:?} became {out:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn unquote_escapes() {
+        assert_eq!(unquote("\"a\\u0001b\\x41\\u{\""), "a\u{1}bAu{");
         assert_eq!(unquote("\"a\\nb\""), "a\nb");
         assert_eq!(unquote("'it''s'"), "it's");
     }
