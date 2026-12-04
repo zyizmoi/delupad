@@ -281,7 +281,7 @@ impl Workspace {
                 })))
                 .child(kbd("[")).child(kbd("]")));
         let body: AnyElement = if path_on { self.gx_chain(cx) } else {
-            let compass = self.gx_compass(me, PANEL_W, 250., false, cx).border_b_1().border_color(c(Token::Rule));
+            let compass = self.gx_compass(me, PANEL_W, 250., true, cx).border_b_1().border_color(c(Token::Rule));
             let groups = self.gx_groups(me, cx);
             div().id("gx-side-body").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.gx.list_scroll).flex().flex_col().child(compass).child(div().px(px(16.)).pr(px(12.)).flex().flex_col().children(groups)).into_any_element()
         };
