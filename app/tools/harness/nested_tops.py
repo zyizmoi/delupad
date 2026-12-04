@@ -1,4 +1,4 @@
-"""Two top-level folders, one inside the other (docs/design/workspaces.md 2.6).
+"""Two top-level folders, one inside the other (the retired design notes 2.6).
 
 Build with --release --features devtools, then run this file. Outer holds Inner, and
 both are top-level folders (`DELU_FOLDERS`); Inner's pages show under Outer's

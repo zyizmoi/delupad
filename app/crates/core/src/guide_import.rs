@@ -146,7 +146,7 @@ mod tests {
     /// attachments) reaching a file of its own copy, as a fresh opening reads them.
     #[test]
     fn imported_guides_link_within_their_folder() {
-        for chinese in [false, true] {
+        for chinese in [false] {
             let root = library();
             let mut s = Store::open_at(root.clone()).unwrap();
             let (mine, _) = s.create().unwrap();

@@ -1,7 +1,7 @@
 //! The top-level folders from the window's side: 添加文件夹… (or the Finder's Open
 //! With, or a folder dropped on the window) adds a top-level folder to the
 //! sidebar, edited where it is (a new one is made in the system's open panel); 从侧栏移除
-//! forgets one and leaves every file alone. See docs/design/workspaces.md.
+//! forgets one and leaves every file alone. See the retired design notes.
 
 use crate::app::{RowMenu, View, Workspace};
 use crate::theme::Theme;

@@ -1,7 +1,7 @@
 //! Keyboard focus, as Radix has it: a control shows its ring only when the keyboard put the focus
 //! there (`:focus-visible`), Tab and ⇧Tab walk the window's controls in order, a dialog or a menu
 //! keeps them inside itself while it is open (`FocusScope`'s trap) and hands the focus back to
-//! whoever had it when it closes. See docs/design/FOCUS.md.
+//! whoever had it when it closes. See the retired design notes.
 //!
 //! ```ignore
 //! // the window's root: Tab / ⇧Tab, and when rings show

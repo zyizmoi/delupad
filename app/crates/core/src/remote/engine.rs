@@ -1,4 +1,4 @@
-//! One sync of a folder with a remote branch (docs/design/sync.md §2.1, §2.3):
+//! One sync of a folder with a remote branch (the retired design notes §2.1, §2.3):
 //! pull what the remote changed, merge where both sides changed a file, push
 //! one commit whose parent is the remote's head. Nothing piles up here: an
 //! offline device keeps its edits on disk and the next sync pushes them all.
@@ -283,7 +283,7 @@ impl Merger for KeepBoth {
     }
 }
 
-/// Documents (`.xml`, `.md`) merged by block (`merge_file`, sync.md 3.2);
+/// Documents (`.xml`, `.md`) merged by block (`merge_file`, the sync design notes 3.2);
 /// anything else as [`KeepBoth`].
 pub struct DocMerger;
 

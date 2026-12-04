@@ -1,4 +1,4 @@
-//! 笔记 cells (docs/design/DATA_TABLE_DIRECTION.md 3.5): a cell is one note,
+//! 笔记 cells (the retired design notes 3.5): a cell is one note,
 //! a document of the library, and holds its path relative to the table file
 //! (`field::note_href`). Here: what a cell shows (the note's title, 空笔记,
 //! 找不到笔记), making a note for an empty cell, pointing a cell at a note

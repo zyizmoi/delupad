@@ -1,4 +1,4 @@
-//! What the app's menus do, from the command line (docs/design/CLI.md, "GUI 操作 → CLI 命令"):
+//! What the app's menus do, from the command line (the retired design notes, "GUI 操作 → CLI 命令"):
 //! each test drives the `delu` binary against libraries in temporary folders.
 
 use std::path::{Path, PathBuf};

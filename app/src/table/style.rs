@@ -1,7 +1,7 @@
 //! 数据库's look: the table-only parts of the design system (grid sizes, option colours, the
 //! selection's marks) and short forwards to its components (`crate::design`), under the names the
 //! table's code uses. Grid sizes the design system has no counterpart for (toolbar, record panel) stay
-//! 飞书 多维表格's (docs/design/feishu-research/REPORT.md).
+//! 飞书 多维表格's (the retired design notes).
 
 pub use crate::design::icon;
 use crate::design::{Button, ButtonSize, Checkbox, Field, FieldSize, Label, MenuItem, MenuLabel, MenuSeparator, Segment, Segmented, Switch, Badge, chip, color, geo, shadow};

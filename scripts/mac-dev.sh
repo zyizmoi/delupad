@@ -18,8 +18,10 @@ pidfile=$app/target/mac-dev.pid
 log=$app/target/mac-dev.log
 lib=${LIB:-$app/target/dev-library}
 lib=${lib/#\~/$HOME}
+# Only a scratch library: under app/target, this checkout, or the temp folder. Never a real library.
 case "$lib" in
-  "$HOME/Documents/Delu Pad"|"$HOME/Documents/Delu Notes") echo "refusing: $lib is a real library" >&2; exit 2 ;;
+  "$app"/target/*|"$root"/*|"${TMPDIR:-/tmp}"/*|/tmp/*|/private/tmp/*|/private/var/folders/*) ;;
+  *) echo "refusing: $lib is outside app/target, the repo and \$TMPDIR (it may be a real library)" >&2; exit 2 ;;
 esac
 
 seed() {

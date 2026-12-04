@@ -1,7 +1,7 @@
 //! `TopFolders`: the top-level folders the sidebar lists, all alike. Each is a library
 //! of its own (`Store`, its `.delu/library/` holding its index, settings, 回收站 and
 //! history); which folders are open is this computer's, in `folders.json`.
-//! See docs/design/workspaces.md.
+//! See the retired design notes.
 
 use crate::store::{Entry, Store};
 use crate::vfs::PathExt as _;
@@ -274,7 +274,7 @@ impl TopFolders {
 
     /// What a library moved on disk since this was last asked (a rename or move through the
     /// app, or one it found by inode), carried into the top-level folders nested with it
-    /// (workspaces.md 2.6): what they keep about the same files (pins, order …) goes to the new
+    /// (the workspaces design notes 2.6): what they keep about the same files (pins, order …) goes to the new
     /// paths (`Store::follow_paths`), and a top-level folder whose own folder moved (renamed
     /// through the one holding it) follows to its new path. Nothing when none nest. The keys of
     /// the top-level folders that moved.

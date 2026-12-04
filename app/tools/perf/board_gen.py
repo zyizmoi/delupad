@@ -1,4 +1,4 @@
-"""Board scenes for the 画板 renderer (docs/design/whiteboard-excalidraw.md, 渲染方案).
+"""Board scenes for the 画板 renderer (the retired design notes, 渲染方案).
 
 usage:
   python3 tools/perf/board_gen.py perf <n> <lib_dir>    n rounded rectangles with bound text on a grid,

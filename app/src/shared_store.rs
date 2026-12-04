@@ -1,7 +1,7 @@
 //! The top-level folders the windows share: every top-level folder's library behind one
 //! handle. A call about a document goes to the top-level folder it is in; a new one goes
 //! into its folder's top-level folder, else the top-level folder of the document in front (`active`),
-//! else the first top-level folder. Links stay inside one (docs/design/workspaces.md, W6); a
+//! else the first top-level folder. Links stay inside one (the retired design notes, W6); a
 //! page or folder moved into another is handed from one library to the other (`move_across`).
 
 use crate::store::*;

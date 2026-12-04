@@ -75,7 +75,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 # No CFBundleURLTypes: delu:// links (`delu open`) go to the installed Delu Pad only, never to
-# this preview. To try them against a build, see docs/design/CLI.md (测试 URL scheme).
+# this preview. To try them against a build, see the retired design notes (测试 URL scheme).
 codesign --force --sign - "$app" >/dev/null 2>&1 || true
 # The Dock and Finder cache a bundle's icon by path: tell them it changed.
 touch "$app"
