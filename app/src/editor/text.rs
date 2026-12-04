@@ -1411,9 +1411,10 @@ impl Element for RichTextElement {
             if self.text.text.get(m.range.clone()) != Some(m.quote.as_str()) { continue }
             let rects = layout.rects_for(m.range.clone());
             let active = self.mark_active.as_deref() == Some(m.ann.as_str());
-            let fade = crate::delu_reader::marks::fade(crate::delu_reader::clock::now_ms() as i64, m.at);
-            if fade < 1. { window.request_animation_frame(); }
-            crate::delu_reader::marks::paint_mark(&rects, m.kind, active, fade, lh, self.spec.size, window);
+            // a new underline is drawn along its words once (a fade with reduced motion); old ones cost nothing
+            let (fade, drawn) = crate::delu_reader::marks::arrival(crate::delu_reader::clock::now_ms() as i64, m.at, crate::design::motion::full());
+            if fade < 1. || drawn < 1. { window.request_animation_frame(); }
+            crate::delu_reader::marks::paint_mark_drawn(&rects, m.kind, active, fade, drawn, lh, self.spec.size, window);
             // highlights are plain text for the pointer: only notes take clicks
             if m.kind != delu_annot::Kind::Highlight && let Some(sink) = &self.mark_sink { sink.borrow_mut().entry(m.ann.clone()).or_default().extend(rects) }
         }

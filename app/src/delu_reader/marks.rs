@@ -35,6 +35,42 @@ pub(crate) fn fade(now: i64, at: i64) -> f32 {
     crate::design::motion::ease_out(age as f32 / FADE_MS as f32)
 }
 
+/// How long a new underline takes to be drawn along its words (design/motion.md: 240 ms, once).
+pub(crate) const DRAW_MS: i64 = crate::design::motion::MEDIUM_MS;
+
+/// How an underline made at `at` shows when it is `now`: (opacity, the share of its length drawn).
+/// With full motion it is drawn from its first word to its last at full colour over [`DRAW_MS`];
+/// with reduced motion it fades in whole over [`FADE_MS`]. Either way it is (1, 1) once that time
+/// has passed, and an `at` in the future counts as old.
+pub(crate) fn arrival(now: i64, at: i64, full: bool) -> (f32, f32) {
+    if !full { return (fade(now, at), 1.) }
+    let age = now - at;
+    if !(0..DRAW_MS).contains(&age) { return (1., 1.) }
+    (1., crate::design::motion::ease_out(age as f32 / DRAW_MS as f32))
+}
+
+/// The first `drawn` share (0 to 1) of `rects`' total width, in reading order: whole lines, then
+/// the part of the line the pen is on.
+pub(crate) fn drawn_part(rects: &[Bounds<Pixels>], drawn: f32) -> Vec<Bounds<Pixels>> {
+    let total: f32 = rects.iter().map(|r| f32::from(r.size.width)).sum();
+    let mut left = total * drawn.clamp(0., 1.);
+    let mut out = Vec::with_capacity(rects.len());
+    for r in rects {
+        if left <= 0. { break }
+        let w = f32::from(r.size.width).min(left);
+        left -= w;
+        out.push(Bounds::new(r.origin, size(px(w), r.size.height)));
+    }
+    out
+}
+
+/// [`paint_mark`] for a mark that is still arriving: only the first `drawn` share of its underline.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_mark_drawn(rects: &[Bounds<Pixels>], kind: Kind, active: bool, fade: f32, drawn: f32, lh: Pixels, font: f32, window: &mut Window) {
+    if drawn >= 1. { return paint_mark(rects, kind, active, fade, lh, font, window) }
+    paint_mark(&drawn_part(rects, drawn), kind, active, fade, lh, font, window);
+}
+
 /// Painted rectangles per annotation (window coordinates, last frame), for hover and the debug API.
 pub(crate) type Painted = Rc<RefCell<HashMap<String, Vec<Bounds<Pixels>>>>>;
 
@@ -153,6 +189,35 @@ pub(crate) fn paint_mark(rects: &[Bounds<Pixels>], kind: Kind, active: bool, fad
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_underlines_are_drawn_along_their_words_over_240_ms_once() {
+        assert_eq!(arrival(1_000, 1_000, true), (1., 0.));
+        let (opacity, drawn) = arrival(1_100, 1_000, true);
+        assert!(opacity == 1. && drawn > 0.5 && drawn < 1.);
+        assert_eq!(arrival(1_240, 1_000, true), (1., 1.));
+        assert_eq!(arrival(9_999, 1_000, true), (1., 1.));
+        // a clock that moved back: old, nothing starts
+        assert_eq!(arrival(1_000, 5_000, true), (1., 1.));
+        // reduced motion: the whole line fades in instead, over 160 ms
+        assert_eq!(arrival(1_000, 1_000, false), (0., 1.));
+        assert_eq!(arrival(1_160, 1_000, false), (1., 1.));
+    }
+
+    #[test]
+    fn a_drawn_part_fills_whole_lines_then_part_of_the_next() {
+        let line = |y: f32, w: f32| Bounds::new(point(px(10.), px(y)), size(px(w), px(20.)));
+        let rects = [line(0., 100.), line(20., 60.), line(40., 40.)];
+        assert!(drawn_part(&rects, 0.).is_empty());
+        let half = drawn_part(&rects, 0.6);
+        // 120 of 200: the first line whole, 20 of the second, none of the third
+        assert_eq!(half.len(), 2);
+        assert_eq!(half[0].size.width, px(100.));
+        assert!((f32::from(half[1].size.width) - 20.).abs() < 0.01);
+        assert_eq!(half[1].origin, rects[1].origin);
+        assert_eq!(drawn_part(&rects, 1.).len(), 3);
+        assert_eq!(drawn_part(&rects, 7.).len(), 3);
+    }
 
     #[test]
     fn new_underlines_fade_in_over_160_ms_once() {
