@@ -22,6 +22,10 @@ codesign --verify --deep --strict "$app"
 if codesign -dv "$app" 2>&1 | grep -q '^TeamIdentifier=[A-Z0-9]'; then
   spctl --assess --type execute "$app"
 fi
+# The package is sandboxed (platforms/macos/delu-pad.entitlements): it could not read the temporary
+# library and test folders below. The checks run on a copy signed ad hoc without the entitlements;
+# the sandbox itself is checked by hand (docs/architecture/SANDBOX.md, "Owner steps").
+codesign --force --deep --sign - "$app" >/dev/null 2>&1
 status=0
 "$app/Contents/MacOS/delu-pad" --self-test "$out/run" "$out/report.json" || status=$?
 echo "self-test output: $out"

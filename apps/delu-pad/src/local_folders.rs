@@ -79,6 +79,23 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A folder that lost its permission (App Sandbox) and was chosen again opens as it was.
+        let mut regranted = Vec::new();
+        let dirs: Vec<PathBuf> = dirs
+            .iter()
+            .filter(|d| match self.store.regrant_folder(d) {
+                Some(key) => {
+                    regranted.push(key);
+                    false
+                }
+                None => true,
+            })
+            .cloned()
+            .collect();
+        for key in &regranted {
+            self.folder_added(key, window, cx);
+        }
+        let dirs = &dirs[..];
         // A disk's top, the home folder or a system folder is refused before it is looked through (it would be asked about as a very big one).
         let mut refused = None;
         let dirs: Vec<PathBuf> = dirs
