@@ -4044,6 +4044,8 @@ impl Store {
             })
         };
         let target_of = |raw: &str| -> String {
+            // (an embed read as a link, `delu-wiki:!x`, names its page as `x`)
+            let raw = raw.strip_prefix('!').unwrap_or(raw);
             raw[..raw.find(['#', '|']).unwrap_or(raw.len())]
                 .trim()
                 .to_string()
@@ -7848,8 +7850,13 @@ mod tests {
                     (blue, None)
                 ]
             );
-            // `![[Other]]` embeds a note, not a picture: it stays text.
-            assert!(doc.blocks.iter().any(|b| b.text.text == "![[Other]]"));
+            // `![[Other]]` embeds a note, not a picture: it reads as a link to the note, written back as it was.
+            assert!(doc.blocks.iter().any(|b| {
+                b.text.text == "Other"
+                    && b.text
+                        .spans()
+                        .any(|(_, m)| m.link.as_deref() == Some("delu-wiki:!Other"))
+            }));
             let file = v.join("notes/Embeds.md");
             s.save(&id, &doc).unwrap();
             assert_eq!(crate::vfs::read_to_string(&file).unwrap(), md);
