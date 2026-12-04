@@ -402,7 +402,7 @@ Anatomy: 312 wide, `--raised`, 1 px `--rule-2`, radius 10, pop shadow, padding 6
 
 ### Settings rows
 
-- Page: sidebar becomes a 216 wide section list with 28 px rows. Its first row is the way out, named after the place you came from (§10b). Page heading 28/750. Intro 14.5 `--ink-2`, max 64 characters. Two columns (300 + rest, gap 48).
+- Page: sidebar becomes a 216 wide section list with 28 px rows. Its first row is the way out, named after the place you came from (§10b). Page heading 28/750. Intro 14.5 `--ink-2`, max 64 characters. Two columns (300 + rest, gap 48) on the Delu page; the table below has the other page shapes.
 - Section label: 12.5/650 `--ink-3`, 8 below.
 - Option row: label 13 ink, hint 12 `--ink-3`, control at the end of the row and centred on it. A hint of a few words sits beside the label and the row is min 30 high. A hint that is a sentence sits under the label and the row is min 44 high, padding 7 0. On touch every row is at least 48 and the hint is always under. Rows in a group are separated by a `--rule` hairline.
 - Provider row: 28 tile with a letter, name 13.5/650, status 12 `--ink-3`, state on the right ("Connected" is a 13 px check icon and ink text; "Add key" is `--ink-3`). Selected: `--paper-3` row and an ink tile.
@@ -773,7 +773,7 @@ Tiles are 16 px squares, radius 5, filled with the canvas colour so the line see
 
 "+n more" is a small button: 24 high, radius 6, `--raised`, 1 px `--rule-2`, 12/600 `--ink-2`; `--paper-3` and `--rule-3` while the list is open.
 
-The pill, the row's title, "+n more" and the palette command "Loose notes" open one list, in the 340 side panel (the drawer on a portrait tablet, a sheet on a phone). Head: the ring, "Loose notes", the count, close. One line of help: "Not tied to anything yet. Link one with [[ and it joins the graph." Then the notes, newest first, grouped by when they were last edited ("This week", "November", "Earlier in 2026"): the ring, the title in sans 13/500, the folder in mono 11. Rows are 36 high (48 on touch). The first row is selected when the list opens; ↑ and ↓ move, ↵ opens the note, Esc closes the list. The foot reads "405 loose · newest first".
+The pill, the row's title, "+n more" and the palette command "Loose notes" open one list, in the 340 side panel (the drawer on a portrait tablet, a sheet on a phone). Head: the ring, "Loose notes", the count, close. One line of help: "Not tied to anything yet. Link one with [[ and it joins the graph." Then the notes, newest first, grouped by when they were last edited ("This week", "November", "Earlier in 2026"): the ring, the title in sans 13/500, the folder in mono 11. Rows are 36 high (48 on touch). The first row is selected when the list opens; ↑ and ↓ move, ↵ opens the note, Esc closes the list (a second Esc leaves the Graph, §10b). Opening a note from the list is an ordinary step in history, so Back returns to the Graph. The foot reads "405 loose · newest first".
 
 When loose notes outnumber connected ones the status strip counts both sides: "412 notes · 7 connected · 405 loose". The first-open card has a second wording, for a library of twelve notes or more that has no areas: "7 notes connect so far" and "The graph draws the notes that connect. The other 405 are loose. They wait in a row at the bottom instead of floating about, and each one joins in the moment you link it with [[.", with "Show loose notes" and "Got it". A library with areas gets the card about areas; never both.
 
