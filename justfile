@@ -4,6 +4,10 @@
 
 set positional-arguments
 
+# Shared compile cache for every recipe (scripts/cargo-cache.sh): sccache when installed, plain cargo otherwise.
+export RUSTC_WRAPPER := env("RUSTC_WRAPPER", `command -v sccache || true`)
+export SCCACHE_CACHE_SIZE := env("SCCACHE_CACHE_SIZE", "30G")
+
 # List the recipes.
 default:
     @just --list
