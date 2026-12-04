@@ -8,7 +8,7 @@ else echo 'Install ImageMagick to generate the Linux icon.' >&2; exit 1
 fi
 cargo build --profile dist --locked
 version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)
-name="quiet-md-$version-linux-$(uname -m)"
+name="delu-pad-$version-linux-$(uname -m)"
 mkdir -p dist/linux
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT

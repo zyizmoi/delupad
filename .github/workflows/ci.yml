@@ -29,6 +29,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: scripts/check-no-hotpatch.sh
 
+  network:
+    name: no host outside the allowlist
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: scripts/check-network.sh
+
   clippy:
     name: clippy (native)
     runs-on: ubuntu-latest
