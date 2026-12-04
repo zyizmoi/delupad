@@ -58,7 +58,10 @@
   // ?input=touch or ?input=pointer forces the first for testing.
   window.__deluInput = (() => {
     const forced = new URLSearchParams(location.search).get("input");
-    const s = { coarse: forced ? forced === "touch" : matchMedia("(pointer: coarse)").matches, pointer: forced === "touch" ? "touch" : forced === "pointer" ? "mouse" : "", hardwareKey: false };
+    // ?safe=top,right,bottom,left stands in for the insets of a phone (a desktop browser has none).
+    const safe = (new URLSearchParams(location.search).get("safe") || "").split(",").map(Number);
+    const kbd = Number(new URLSearchParams(location.search).get("kbd")) || 0;
+    const s = { kbd, safe: safe.length === 4 && safe.every(Number.isFinite) ? safe : null, coarse: forced ? forced === "touch" : matchMedia("(pointer: coarse)").matches, pointer: forced === "touch" ? "touch" : forced === "pointer" ? "mouse" : "", hardwareKey: false };
     addEventListener("pointerdown", e => { s.pointer = e.pointerType; }, true);
     addEventListener("pointermove", e => { if (e.pointerType !== "touch") s.pointer = e.pointerType; }, true);
     // IME and soft keyboards report code "" or keyCode 229; real keys carry a code.
