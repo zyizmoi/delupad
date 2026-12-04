@@ -49,10 +49,17 @@ impl Workspace {
         use crate::delu_theme::{self as delu, Token};
         self.reader.reserve.set(0.);
         self.reader.beside.set(false);
+        // phones, tablets: the glyph gutter or the column (design-notes 11.4); the editor lays out for it
+        let shape = crate::delu_mobile::metrics::margin_shape(layout, self.sidebar_open);
+        crate::delu_mobile::metrics::set_shape(shape);
         let m = self.reader.margin.clone()?;
         self.reader.path.as_ref()?;
         // focus mode with nothing pinned: no margin at all
         if self.reader.quiet && self.reader.cards.is_empty() { return None }
+        // the glyph gutter is drawn over the pane; the editor's columns leave it room (metrics::columns)
+        if shape == crate::delu_mobile::metrics::MarginShape::Gutter {
+            return Some(div().absolute().inset_0().child(m).into_any_element());
+        }
         use super::state::{MarginMode, margin_mode};
         match margin_mode(layout, self.sidebar_open, self.reader.margin_open) {
             MarginMode::Beside => {

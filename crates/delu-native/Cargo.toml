@@ -48,3 +48,6 @@ android-native-keyring-store = { version = "2", default-features = false }
 [dev-dependencies]
 futures = { workspace = true, features = ["executor"] }
 tempfile.workspace = true
+
+[lints]
+workspace = true

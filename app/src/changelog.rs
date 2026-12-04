@@ -49,7 +49,7 @@ pub fn card(on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> 
     let notes = notes().filter(|_| PENDING.load(Ordering::Relaxed));
     let moved = *MIGRATED.lock().unwrap();
     if notes.is_none() && moved.is_none() { return None }
-    let title: String = if notes.is_some() { crate::localized_format!("已更新到 {}", "Updated to {}", VERSION) } else { crate::settings::tr("文档库已改为真实文件夹", "Your library now uses real folders").into() };
+    let title: String = if notes.is_some() { format!("Updated to {VERSION}") } else { "Your library now uses real folders".into() };
     // the notes are the card's body: in the dark `muted-foreground` (#a3a3a3, about 6:1 on the card)
     // rather than the caption grey, which sank to 3.7:1 there
     let body = if crate::theme::dark() { crate::design::color::muted_foreground() } else { Theme::text_caption() };
@@ -60,20 +60,8 @@ pub fn card(on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> 
     let mut list = div().pt(px(6.)).w_full().min_w_0().flex().flex_col().gap(px(4.));
     if let Some((docs, folders)) = moved {
         let s = |n: usize| if n == 1 { "" } else { "s" };
-        let lang = crate::settings::lang();
-        let text = if cfg!(target_os = "macos") {
-            crate::settings::localized(lang, "文档库改为真实文件夹：访达里看到的就是侧栏，文件以标题命名（{docs} 篇文档、{folders} 个文件夹）",
-                || format!("文档库改为真实文件夹：访达里看到的就是侧栏，文件以标题命名（{docs} 篇文档、{folders} 个文件夹）"),
-                || format!("The library now uses real folders: Finder shows what the sidebar shows, files named by title ({docs} document{}, {folders} folder{})", s(docs), s(folders)))
-        } else if cfg!(target_os = "windows") {
-            crate::settings::localized(lang, "文档库改为真实文件夹：文件资源管理器里看到的就是侧栏，文件以标题命名（{docs} 篇文档、{folders} 个文件夹）",
-                || format!("文档库改为真实文件夹：文件资源管理器里看到的就是侧栏，文件以标题命名（{docs} 篇文档、{folders} 个文件夹）"),
-                || format!("The library now uses real folders: File Explorer shows what the sidebar shows, files named by title ({docs} document{}, {folders} folder{})", s(docs), s(folders)))
-        } else {
-            crate::settings::localized(lang, "文档库改为真实文件夹：文件管理器里看到的就是侧栏，文件以标题命名（{docs} 篇文档、{folders} 个文件夹）",
-                || format!("文档库改为真实文件夹：文件管理器里看到的就是侧栏，文件以标题命名（{docs} 篇文档、{folders} 个文件夹）"),
-                || format!("The library now uses real folders: your file manager shows what the sidebar shows, files named by title ({docs} document{}, {folders} folder{})", s(docs), s(folders)))
-        };
+        let place = if cfg!(target_os = "macos") { "Finder" } else if cfg!(target_os = "windows") { "File Explorer" } else { "your file manager" };
+        let text = format!("The library now uses real folders: {place} shows what the sidebar shows, files named by title ({docs} document{}, {folders} folder{})", s(docs), s(folders));
         list = list.child(line(text));
     }
     for &text in notes.unwrap_or_default() {

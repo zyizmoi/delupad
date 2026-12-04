@@ -33,3 +33,6 @@ relate = { version = "=1.5.0", default-features = false, optional = true }
 [dev-dependencies]
 delu-ports = { path = "../delu-ports", features = ["testing"] }
 futures = { workspace = true, features = ["executor"] }
+
+[lints]
+workspace = true

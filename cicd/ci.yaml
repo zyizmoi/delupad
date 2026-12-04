@@ -20,6 +20,9 @@ steps:
   - name: version-drift
     description: every copy of the version equals the root Cargo.toml (scripts/version.sh check)
     run: 'scripts/version.sh check'
+  - name: brand
+    description: no retired brand asset or "d" tile is back, every platform has its logo files (scripts/check-brand.sh)
+    run: 'scripts/check-brand.sh'
 
   - name: dev-feature-guard
     description: dev-only hot patching is not in CI, release scripts or the default dependency graph
@@ -57,12 +60,32 @@ steps:
     run: 'PATH=$HOME/.cargo/bin:$PATH cargo run -p delu-evals -- graph --out evals-graph-report.json --compare evals/results/baseline-graph.json --tolerance 0.02'
 
   - name: no-dev-keys
-    description: a release build carries no dev-key reader (scripts/check-no-dev-keys.sh)
+    description: a release build carries no dev-key reader (scripts/check-no-dev-keys.sh; ci.yml no-dev-keys job)
     depends: clippy
     run: 'scripts/check-no-dev-keys.sh'
 
+  - name: token-report
+    description: tokens, cache hit rate and cost per run against evals/results/token-baseline.json (scripts/token-report.py)
+    depends: evals
+    run: |
+      PATH=$HOME/.cargo/bin:$PATH cargo run -q -p delu-evals -- --usage-out evals-token-runs.jsonl --price-as claude-haiku-5-5 --out evals-report.json > /dev/null
+      python3 scripts/token-report.py evals-token-runs.jsonl --baseline evals/results/token-baseline.json --out evals-token-report.json
+
+  # The release web build (web profile, wasm-opt -Oz) checked against the download budgets. Slow: it is the
+  # same build as cicd/release-web.yaml, into app/target/web-size so it never touches dist/.
+  - name: web-release
+    description: release web build into app/target/web-size (scripts/web-build.sh)
+    depends: clippy
+    timeout_sec: 5400
+    run: 'PATH=$HOME/.cargo/bin:$PATH zsh scripts/web-build.sh "$PWD/app/target/web-size"'
+
+  - name: size-gate-web
+    description: release web wasm, first load and folder against the budgets in cicd/budgets.json (scripts/size-gate.py web)
+    depends: web-release
+    run: 'python3 scripts/size-gate.py web app/target/web-size'
+
   - name: no-dev-proxy-web
-    description: the release web wasm has no "via dev proxy" providers (scripts/check-no-dev-keys.sh --web)
+    description: the release web wasm has no "via dev proxy" providers (scripts/check-no-dev-keys.sh --web; ci.yml no-dev-proxy-web job)
     depends: app-web
     timeout_sec: 5400
     run: 'scripts/check-no-dev-keys.sh --web'
@@ -77,13 +100,13 @@ steps:
 
   # The app's clippy gates: the native lint over every app target, and the wasm32 build of quiet_md (web).
   - name: app-clippy
-    description: app native clippy over the workspace, all targets, -D warnings (not in ci.yml yet)
+    description: app native clippy over the workspace, all targets, -D warnings (ci.yml app-linux job)
     depends: app-build
     working_dir: app
     run: 'PATH=$HOME/.cargo/bin:$PATH cargo clippy --locked --workspace --all-targets -- -D warnings'
 
   - name: app-clippy-wasm
-    description: app wasm32 clippy of quiet_md, -D warnings (not in ci.yml yet)
+    description: app wasm32 clippy of quiet_md, -D warnings (ci.yml app-clippy-wasm job)
     depends: clippy
     working_dir: app
     run: 'PATH=$HOME/.cargo/bin:$PATH cargo clippy --locked --target wasm32-unknown-unknown --bin quiet_md -- -D warnings'
@@ -94,11 +117,11 @@ steps:
     working_dir: app
     run: 'PATH=$HOME/.cargo/bin:$PATH cargo test -p fdl_core --locked'
 
-  - name: app-test-delu
-    description: quiet_md tests whose names contain "delu"
+  - name: app-test
+    description: the whole quiet_md suite, every test not only the "delu" ones (ci.yml app-linux job)
     depends: app-build
     working_dir: app
-    run: 'PATH=$HOME/.cargo/bin:$PATH cargo test --bin quiet_md delu --locked'
+    run: 'PATH=$HOME/.cargo/bin:$PATH cargo test -p quiet_md --locked'
 
   - name: app-web
     description: FAST web build into app/target/web-ci, no wasm-opt (ci.yml app-web job)

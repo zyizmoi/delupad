@@ -29,8 +29,8 @@
       "verdict": "baseline"
     },
     {
-      "id": "web_wasm_brotli_mb",
-      "label": "Web wasm, brotli (MB)",
+      "id": "web_compressed_mb",
+      "label": "Web download, compressed (MB)",
       "budget": "9 to 16",
       "limit": 16,
       "better": "lower",
@@ -83,7 +83,7 @@
       "limit": 0,
       "better": "lower",
       "status": "stated",
-      "value": 0.3,
+      "value": 0.169,
       "previous": null,
       "previous_known": false,
       "verdict": "baseline, over budget"

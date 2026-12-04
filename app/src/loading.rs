@@ -194,14 +194,9 @@ fn finish(store: &mut crate::shared_store::SharedStore, done: Vec<(String, Store
     entries
 }
 
-/// What this module says, by its Chinese key (each language's table has them).
-#[cfg(test)]
-const TEXTS: [&str; 5] = ["马上就好…", "正在载入文档库", "正在载入 {} / {} 篇", "已读取 {} 篇", "文档库还在载入，稍后再试"];
-
 /// 3,214 with the language's thousands mark.
 pub fn grouped(n: usize) -> String {
-    use crate::settings::Lang;
-    let mark = match crate::settings::lang() { Lang::Fr => "\u{202f}", Lang::Es => ".", _ => "," };
+    let mark = ",";
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
@@ -314,7 +309,7 @@ static GRAIN: std::sync::LazyLock<std::sync::Arc<RenderImage>> = std::sync::Lazy
 #[cfg(test)]
 mod tests {
     // Not `super::*`: gpui's `test` attribute would stand in for the standard one.
-    use super::{Phase, SHOW_AFTER, FADE_OUT, TEXTS, grouped, progress_line, Store};
+    use super::{Phase, SHOW_AFTER, FADE_OUT, grouped, progress_line, Store};
     use std::time::Duration;
     use web_time::Instant;
 
@@ -397,16 +392,4 @@ mod tests {
         Store::set_active_dir(&active);
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&outside);
-    }
-
-    /// Every language says it in its own words, the counts carried over.
-    #[test]
-    fn every_language_has_the_loading_words() {
-        use crate::settings::Lang;
-        for l in Lang::ALL.into_iter().filter(|l| !matches!(l, Lang::Zh | Lang::En)) {
-            for k in TEXTS { assert!(crate::l10n::get(l, k).is_some(), "{l:?}: {k}"); }
-            let line = crate::settings::localized(l, "正在载入 {} / {} 篇", || "正在载入 3,214 / 15,000 篇".into(), || "en".into());
-            assert!(line.contains("3,214") && line.contains("15,000") && line != "en", "{l:?}: {line}");
-        }
-    }
-}
+    }}

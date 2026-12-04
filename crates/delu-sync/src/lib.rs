@@ -72,7 +72,8 @@ pub fn merge_format_files(ours: &str, theirs: &str) -> Result<String, Error> {
     Ok(delu_annot::merge_format(ours, theirs)?)
 }
 
-/// Merges two annotation event logs (JSONL): the union of events, deduplicated by event id.
+/// Merges two annotation event logs (JSONL): the union of lines, deduplicated by event id.
+/// Lossless: events and fields a newer version wrote are kept byte for byte.
 ///
 /// # Errors
 ///

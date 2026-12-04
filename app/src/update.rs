@@ -316,13 +316,9 @@ pub struct Forced {
 }
 
 impl Forced {
-    /// The policy's note in the interface language (Chinese for both Chinese
-    /// interfaces, English otherwise), or the other one when that is empty.
+    /// The policy's English note, or the Chinese one when that is empty.
     pub fn message(&self) -> Option<&str> {
-        use crate::settings::Lang;
-        let zh = matches!(crate::settings::lang(), Lang::Zh | Lang::ZhTw);
-        let (a, b) = if zh { (&self.message_zh, &self.message_en) } else { (&self.message_en, &self.message_zh) };
-        [a, b].into_iter().map(|s| s.trim()).find(|s| !s.is_empty())
+        [&self.message_en, &self.message_zh].into_iter().map(|s| s.trim()).find(|s| !s.is_empty())
     }
 }
 

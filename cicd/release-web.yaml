@@ -28,3 +28,10 @@ steps:
         BEGIN { printf "%-40s %12s %12s\n", "file", "raw bytes", "gzip -9" }
         { printf "%-40s %12d %12d\n", $1, $2, $3; raw += $2; gz += $3 }
         END { printf "%-40s %12d %12d\n", "total", raw, gz }'
+
+  # Fails the run when the release web build is over a budget in cicd/budgets.json: the folder and the
+  # first load under 30 MB, the wasm at its measured size, the compressed folder under 16 MB.
+  - name: size-gate
+    description: web download budgets (scripts/size-gate.py web)
+    depends: build
+    run: 'python3 scripts/size-gate.py web dist/delu-web --json dist/size-web.json'

@@ -1,0 +1,111 @@
+{
+  "_about": "Machine-readable budgets for the gates (scripts/size-gate.py, app/tools/perf/perf_run.py report, scripts/token-report.py). CONSTITUTION.md is the source of the numbers: change both together. status is stated, measured or proposed (see the constitution). Sizes are bytes, decimal (1 MB = 1,000,000), as BRIEF §7 counts them. A gate fails when a value is over max (under min).",
+  "web.folder_raw": {
+    "max": 30000000,
+    "status": "stated",
+    "source": "BRIEF §7 web download < 30 MB",
+    "measured": 28524023
+  },
+  "web.first_load_raw": {
+    "max": 30000000,
+    "status": "stated",
+    "source": "BRIEF §7 web download < 30 MB",
+    "measured": 26262719
+  },
+  "web.wasm_raw": {
+    "max": 24800000,
+    "status": "measured",
+    "source": "app/DELU.md Download size: 24,095,105 plus 3 % slack",
+    "measured": 24095105
+  },
+  "web.folder_compressed": {
+    "max": 16000000,
+    "status": "stated",
+    "source": "BRIEF §3.3 compressed web download 9 to 16 MB (brotli -q 11, else gzip -9)",
+    "measured": 9334523
+  },
+  "android.apk": {
+    "max": 60000000,
+    "status": "proposed",
+    "source": "CONSTITUTION Article 1 Android APK < 60 MB",
+    "measured": null
+  },
+  "macos.dmg": {
+    "max": 30000000,
+    "status": "proposed",
+    "source": "CONSTITUTION Article 1 desktop installer < 30 MB",
+    "measured": null
+  },
+  "macos.app": {
+    "max": null,
+    "status": "proposed",
+    "source": "set from the first measurement",
+    "measured": null
+  },
+  "idle.cpu_pct.2k": {
+    "max": 0.3,
+    "status": "measured",
+    "source": "idle-497.md: 0.1 to 0.3 % (stated target is 0 %)",
+    "measured": 0.169
+  },
+  "idle.cpu_pct.15k": {
+    "max": 0.5,
+    "status": "proposed",
+    "source": "CONSTITUTION Article 2: < 0.5 % over 60 s",
+    "measured": null
+  },
+  "idle.cpu_pct.hidden": {
+    "max": 0.1,
+    "status": "proposed",
+    "source": "CONSTITUTION Article 2",
+    "measured": 0.201
+  },
+  "idle.footprint_mib.2k": {
+    "max": 150,
+    "status": "stated",
+    "source": "BRIEF §7 idle memory < 150 MB at 5k notes",
+    "measured": 148.9
+  },
+  "idle.footprint_mib.15k": {
+    "max": 300,
+    "status": "stated",
+    "source": "BRIEF §7 memory < 300 MB (the 50k-note budget; 150 holds to 5k notes)",
+    "measured": null
+  },
+  "latency.typing_p95_ms": {
+    "max": 8,
+    "status": "stated",
+    "source": "BRIEF §7 typing < 8 ms per frame",
+    "measured": 5.78
+  },
+  "latency.scroll_p95_ms": {
+    "max": 16,
+    "status": "proposed",
+    "source": "CONSTITUTION Article 4",
+    "measured": 4.14
+  },
+  "latency.open_note_ms": {
+    "max": 100,
+    "status": "proposed",
+    "source": "CONSTITUTION Article 4: first frame after Enter on a 10k-word note",
+    "measured": null
+  },
+  "latency.search_keystroke_ms": {
+    "max": 50,
+    "status": "proposed",
+    "source": "CONSTITUTION Article 4: search results < 50 ms at 5k notes",
+    "measured": null
+  },
+  "web.typing_frame_ms": {
+    "max": 16,
+    "status": "proposed",
+    "source": "CONSTITUTION Article 4, manual in the Orca browser",
+    "measured": null
+  },
+  "tokens.tolerance": {
+    "max": 0.05,
+    "status": "proposed",
+    "source": "scripts/token-report.py default: a regression of tokens or cost per run past 5 %",
+    "measured": null
+  }
+}
