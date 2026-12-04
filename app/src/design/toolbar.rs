@@ -201,24 +201,13 @@ impl RenderOnce for Toolbar {
 /// (DESIGN_SYSTEM.md, deviation C). It keeps its face under the pointer (`Button::still`): white,
 /// as the card a drag lifts beside it.
 pub fn block_handle(key: u64, glyph: Option<Svg>, w: f32, open: bool) -> Stateful<Div> {
-    let add = glyph.is_none();
-    let seg = |k: u64, w: f32| {
-        super::Button::outline(("handle-seg", key * 2 + k)).px(px(0.)).gap(px(0.))
-            .sized(super::ButtonSize::Xs)
-            .selected(open)
-            .w(px(w))
-            .h(px(HANDLE_H))
-            // still when pressed (it is dragged from): a set top inset turns the press nudge off
-            .top(px(0.))
-            .cursor(if add { CursorStyle::Arrow } else { CursorStyle::OpenHand })
-            .still()
-    };
-    let d = div().id(("handle", key)).occlude().flex();
+    // design/mockup.html `.hd`: a plus and a grip, 18 px, ink-3, no box; lit only while the menu is open.
+    let ink = crate::delu_theme::color(crate::delu_theme::Token::Ink3);
+    let d = div().id(("handle", key)).occlude().flex().items_center().justify_center().w(px(w)).h(px(HANDLE_H)).rounded(px(6.))
+        .when(open, |d| d.bg(crate::delu_theme::color(crate::delu_theme::Token::Paper3)));
     match glyph {
-        None => d.child(seg(0, w).child(icon("plus", 12., color::foreground()))),
-        Some(g) => d.child(seg(0, w)
-            .child(div().flex_none().w(px(HANDLE_GLYPH_W)).h_full().flex().items_center().justify_center().child(g))
-            .child(div().flex_1().h_full().flex().items_center().justify_center().child(crate::editor_ui::icon("grip-vertical", 12., color::muted_foreground())))),
+        None => d.cursor(CursorStyle::Arrow).child(icon("dl-plus", 18., ink)),
+        Some(_) => d.cursor(CursorStyle::OpenHand).child(icon("dl-plus", 18., ink)).child(icon("grip", 18., ink)),
     }
 }
 /// The handle's height and its type glyph's half (the grip's half is the rest of its 42).

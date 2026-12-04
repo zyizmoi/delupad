@@ -35,5 +35,7 @@ mkdir -p "$out/icons"
 cp "$here"/icons/* "$out/icons/"
 cp "$here/index.html" "$here/manifest.webmanifest" "$out/"
 cp "$repo/assets/branding/app-icon.png" "$out/icon.png"
-python3 "$here/bundle.py" "$here/delu-library" "$out/libraries/delu.qmdb"
+# the demo library plus filler notes (counts as in design/mockup.html), staged outside the repo
+stage=$(mktemp -d); cp -R "$here/delu-library/." "$stage"; python3 "$here/demo_filler.py" "$stage"
+python3 "$here/bundle.py" "$stage" "$out/libraries/delu.qmdb"; rm -rf "$stage"
 ls -la "$out/quiet_md_bg.wasm"

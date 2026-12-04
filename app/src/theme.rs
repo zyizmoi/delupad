@@ -637,7 +637,7 @@ pub fn heading_weight(level: u8) -> gpui::FontWeight {
 /// Page title: Quiet uses 34 / 55.25 Bold, larger than the 21pt
 /// reference `.pageTitle`, to match preview typography; the larger title is
 /// an intentional deviation, not a measurement.
-pub const TITLE: BlockMetrics = BlockMetrics { size: 34.0, line_height: 55.25, mt: 0.0, mb: 0.0 };
+pub const TITLE: BlockMetrics = BlockMetrics { size: 38.0, line_height: 41.0, mt: 0.0, mb: 0.0 };
 
 #[cfg(all(test, target_os = "linux"))]
 mod linux_tests {

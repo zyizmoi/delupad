@@ -3,6 +3,9 @@
 // std calls that panic in a browser (clippy.toml); natively web_time is std, so only here.
 #![cfg_attr(target_family = "wasm", deny(clippy::disallowed_methods))]
 
+// Delu replaced Quiet's sidebar, header and folder page; the old code stays compiled to keep upstream merges small.
+#![allow(dead_code)]
+
 pub(crate) const APP_ID: &str = "com.s1dashu.quietmd";
 
 mod app;
@@ -116,6 +119,7 @@ mod delu_fonts;
 mod delu_theme;
 mod delu_palette;
 mod delu_reader;
+mod delu_shell;
 mod delu_mobile;
 mod delu_settings;
 mod delu_sync;
