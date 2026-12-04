@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The preview build's icon: the app icon with a blue "dev" ribbon across its
-top-right corner, so a hand-test build is never taken for the installed app.
+bottom-right corner, so a hand-test build is never taken for the installed app.
+The turned corner of the Delu Pad logo is at the top right, so the ribbon stays clear of it.
 
     python3 tools/branding/dev_icon.py   # writes assets/branding/app-icon-dev.png
 
@@ -29,11 +30,12 @@ w, h = icon.size
 left, top, right, bottom = icon.getchannel("A").getbbox()
 side = right - left
 W, H = w * S, h * S
-# The band runs at 45° across the top-right corner, between two lines x - y = c.
-corner = (right - top) * S
-near, far = corner - 0.26 * side * S, corner - 0.60 * side * S
+# The band runs at 45° across the bottom-right corner, between two lines x + y = c. The turned
+# corner of the logo is at the top right and the eyes end well short of this band.
+corner = (right + bottom) * S
+near, far = corner - 0.12 * side * S, corner - 0.41 * side * S
 band = Image.new("L", (W, H), 0)
-ImageDraw.Draw(band).polygon([(near, 0), (far, 0), (W, W - far), (W, W - near)], fill=255)
+ImageDraw.Draw(band).polygon([(far - H, H), (W, far - W), (W, near - W), (near - H, H)], fill=255)
 mask = Image.composite(band, Image.new("L", (W, H), 0), icon.getchannel("A").resize((W, H), Image.LANCZOS))
 # A soft shadow under the ribbon, inside the icon too.
 shadow = mask.filter(ImageFilter.GaussianBlur(10 * S)).point(lambda v: v * 0.28)
@@ -44,13 +46,13 @@ layer.paste(BLUE, (0, 0), mask)
 # "dev" centred on the visible stretch of the band's middle line (from the
 # icon's top edge to its right edge), centred by the ink, not the font's box.
 mid = (near + far) / 2
-f = font(int(0.22 * side * S))
+f = font(int(0.15 * side * S))
 x0, y0, x1, y1 = ImageDraw.Draw(Image.new("L", (1, 1))).textbbox((0, 0), "dev", font=f)
 word = Image.new("RGBA", (x1 - x0, y1 - y0), (0, 0, 0, 0))
 ImageDraw.Draw(word).text((-x0, -y0), "dev", font=f, fill=(255, 255, 255, 255))
-word = word.rotate(-45, resample=Image.BICUBIC, expand=True)
-cx = (mid + top * S + right * S) / 2
-cy = cx - mid
+word = word.rotate(45, resample=Image.BICUBIC, expand=True)
+cx = (mid - bottom * S + right * S) / 2
+cy = mid - cx
 text = Image.new("RGBA", (W, H), (0, 0, 0, 0))
 text.paste(word, (round(cx - word.width / 2), round(cy - word.height / 2)), word)
 layer = Image.alpha_composite(layer, text)
