@@ -499,6 +499,14 @@ impl Workspace {
             let Some((block, _)) = texts.get(*i) else { continue };
             by_block.entry(*block).or_default().push(Mark { ann: c.id.clone(), range: r.clone(), kind: c.kind, quote: c.quote.clone(), at: c.at });
         }
+        // delu_mobile hook: the writer's own highlights and notes are filled in pear (marks.rs)
+        if let (Some(path), Some(b)) = (self.reader.path.as_deref(), self.reader.bridge.as_ref()) {
+            for a in b.annotations(path).iter().filter(|a| a.kind.is_user() && a.state != State::Dismissed) {
+                let Some((i, r)) = anchors.get(&a.id.to_string()) else { continue };
+                let Some((block, _)) = texts.get(*i) else { continue };
+                by_block.entry(*block).or_default().push(Mark { ann: a.id.to_string(), range: r.clone(), kind: a.kind, quote: a.anchor.exact.clone(), at: a.created_at });
+            }
+        }
         let selected = self.reader.selected.clone();
         ed.update(cx, |e, cx| { e.margin.by_block = by_block; e.margin.active = active; e.margin.selected = selected; cx.notify(); });
     }

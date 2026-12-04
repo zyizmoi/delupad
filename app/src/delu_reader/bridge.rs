@@ -23,6 +23,31 @@ use delu_reader::{BlockRef, PendingRun, ReaderError, ReaderSession, ReplyOutcome
 use super::clock::{SysClock, UlidIds, now_ms};
 use super::vault::SidecarVault;
 
+/// The char range of `quote` in `text`: the occurrence whose preceding text shares the longest
+/// tail with `prefix`, else the first.
+pub(crate) fn locate_quote(text: &str, quote: &str, prefix: &str) -> Option<(usize, usize)> {
+    if quote.is_empty() {
+        return None;
+    }
+    let mut best: Option<(usize, usize)> = None; // (score, byte index)
+    let mut from = 0;
+    while let Some(i) = text[from..].find(quote) {
+        let at = from + i;
+        let before = &text[..at];
+        let score = before.chars().rev().zip(prefix.chars().rev()).take_while(|(a, b)| a == b).count();
+        if best.is_none_or(|(s, _)| score > s) {
+            best = Some((score, at));
+        }
+        from = at + quote.len().max(1);
+        while !text.is_char_boundary(from) {
+            from += 1;
+        }
+    }
+    let (_, at) = best?;
+    let start = text[..at].chars().count();
+    Some((start, start + quote.chars().count()))
+}
+
 /// Polls a future once. `None` if it is not ready, which the mirror's vault and the mock model
 /// never are (a real network model will need the split-phase `PendingRun::call` path).
 pub(crate) fn drive<F: Future>(f: F) -> Option<F::Output> {
@@ -204,6 +229,19 @@ impl Bridge {
     /// The mirror path of the note with this id (an earlier note a contradiction quotes).
     pub(crate) fn note_path(&self, id: &delu_annot::NoteId) -> Option<String> {
         self.ws.note_by_id(id).map(|n| n.path.to_string())
+    }
+
+    /// Adds the writer's own highlight (`Kind::Highlight`) or note (`Kind::Comment`, with `body`)
+    /// over `quote`, the text the editor holds in one block; `prefix` is the text before it in that
+    /// block, to pick the right occurrence when the quote repeats. The body is the writer's own
+    /// words; nothing here writes text for them.
+    pub(crate) fn add_user(&mut self, path: &str, quote: &str, prefix: &str, kind: Kind, body: &str) -> Result<AnnotationId, BridgeError> {
+        let vp = Self::path(path)?;
+        let text = self.ws.text(&vp).ok_or_else(|| BridgeError::Path(path.to_owned()))?;
+        let (start, end) = locate_quote(text, quote, prefix).ok_or_else(|| BridgeError::Path(format!("{path}: the selection is not plain text")))?;
+        let mut new = delu_core::NewAnnotation::new(kind, delu_annot::Author::User, start, end);
+        new.body = body.to_owned();
+        Ok(drive(self.ws.add_annotation(&vp, new)).ok_or(BridgeError::NotReady)??)
     }
 
     /// Fair point, Dismiss or Pin.
