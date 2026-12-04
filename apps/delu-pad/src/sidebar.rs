@@ -164,9 +164,9 @@ impl Workspace {
             .flex()
             .items_center()
             .title_bar();
-        if !theme::TRAFFIC_LIGHTS {
+        if !crate::design::chrome::has_lights() {
             return head
-                .pl(px(theme::TRAFFIC_LIGHTS_W + 4.))
+                .pl(px(crate::design::chrome::row_lead() + 4.))
                 .pr(px(SB_X + 4.))
                 .child(
                     div()
@@ -179,7 +179,7 @@ impl Workspace {
                 )
                 .child(div().flex_1());
         }
-        head.pl(px(theme::TRAFFIC_LIGHTS_W))
+        head.pl(px(crate::design::chrome::row_lead()))
             .pr(px(SB_X + 4.))
             .child(div().flex_1())
             .child(

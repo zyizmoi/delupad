@@ -133,19 +133,6 @@ impl Focus {
     }
 }
 
-/// The standard window buttons' diameter (AppKit's regular size), and the gap between two.
-const LIGHT_D: f32 = 14.;
-const LIGHT_GAP: f32 = 6.;
-/// How far in the first light sits.
-const LIGHTS_X: f32 = 20.;
-
-/// Where the traffic lights sit: the middle of the header row (`HEADER_H`, the title-bar row of
-/// design/mockup.html's `.sb-top`, 44pt, which the web build's dots share), 20pt in. AppKit lays
-/// the lights out in a bar of height `light + 2 * y`, so this `y` centres them in that row.
-pub fn lights_at() -> Point<Pixels> {
-    point(px(LIGHTS_X), px((HEADER_H - LIGHT_D) / 2.))
-}
-
 /// Give the traffic lights `alpha` (macOS; elsewhere the app draws its own controls). At 0
 /// they are hidden as well, so an unseen 关闭 takes no click. Showing or hiding them has AppKit
 /// lay out its title bar again, at its own height: they are put back on the header's middle.
@@ -171,7 +158,7 @@ fn lights(window: &Window, alpha: f32) {
             let _: () = msg_send![b, setHidden: if alpha <= 0. { YES } else { NO }];
             let _: () = msg_send![b, setAlphaValue: alpha as f64];
         }
-        window.set_traffic_light_position(lights_at());
+        window.set_traffic_light_position(crate::design::chrome::lights_at());
     }
     #[cfg(not(target_os = "macos"))]
     let _ = (window, alpha);
@@ -396,20 +383,5 @@ impl Workspace {
                     })),
             )
             .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{HEADER_H, LIGHT_D, LIGHT_GAP, lights_at};
-
-    // `use gpui::*` in the parent would make a bare `#[test]` ambiguous with gpui's; this module avoids the glob.
-    #[test]
-    fn lights_sit_on_the_title_bar_row() {
-        let at = lights_at();
-        assert!((f32::from(at.y) * 2. + LIGHT_D - HEADER_H).abs() < f32::EPSILON);
-        assert!(
-            crate::theme::TRAFFIC_LIGHTS_W >= f32::from(at.x) + 3. * LIGHT_D + 2. * LIGHT_GAP + 8.
-        );
     }
 }
