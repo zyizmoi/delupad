@@ -656,6 +656,19 @@ fn the_sidebar_builds_the_rows_in_view_and_rebuilds_on_change(cx: &mut TestAppCo
         }))
         .collect();
     let (ws, cx) = open_files(cx, &files);
+    // `open_files` opens the entry with the smallest id, and ids hash the (random) library path, so
+    // which note that is changes per run: open one in "Area" from a clean tree instead
+    ws.update_in(cx, |w, window, cx| {
+        w.expanded.clear();
+        let id = w
+            .entries
+            .iter()
+            .find(|e| e.title == "Note 000")
+            .map(|e| e.id.clone())
+            .expect("an Area note");
+        w.open(&id, window, cx);
+    });
+    cx.run_until_parked();
     // the saved preference may have the sidebar closed
     ws.update(cx, |w, _| w.sidebar_open = true);
     draw(cx, &ws, (1360., 900.));
