@@ -74,24 +74,35 @@ pub enum AiTask {
     RelationCheck,
     /// A short label or a classification (a yes/no or one choice, never prose).
     Label,
+    /// Voice capture: which note a voice note belongs to (a choice among the app's options).
+    Route,
+    /// Voice capture: which spot in the chosen note (a choice among the app's options).
+    Place,
+    /// Voice capture: a proposed title for a new note, made of the user's own words.
+    Title,
 }
 
 impl AiTask {
     /// Every task, in the order of the table in the docs.
-    pub const ALL: [AiTask; 6] = [
+    pub const ALL: [AiTask; 9] = [
         Self::Gate,
         Self::Critique,
         Self::CheckMe,
         Self::ArgueBack,
         Self::RelationCheck,
         Self::Label,
+        Self::Route,
+        Self::Place,
+        Self::Title,
     ];
 
     /// The tier this task runs on unless the user overrides it.
     pub fn default_tier(self) -> ModelTier {
         match self {
-            Self::Gate | Self::Label => ModelTier::Decision,
-            Self::Critique | Self::ArgueBack | Self::RelationCheck => ModelTier::Light,
+            Self::Gate | Self::Label | Self::Route | Self::Place => ModelTier::Decision,
+            Self::Critique | Self::ArgueBack | Self::RelationCheck | Self::Title => {
+                ModelTier::Light
+            }
             Self::CheckMe => ModelTier::Heavy,
         }
     }
@@ -322,7 +333,7 @@ mod tests {
             (GO_LIGHT_MODEL, Thinking::Low)
         );
         assert_eq!(AiTask::Critique.default_tier(), ModelTier::Light);
-        assert_eq!(AiTask::ALL.len(), 6);
+        assert_eq!(AiTask::ALL.len(), 9);
         assert_eq!(wire_effort(light.model, light.thinking), Some("low"));
     }
 
