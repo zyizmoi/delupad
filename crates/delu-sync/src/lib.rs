@@ -50,6 +50,7 @@ mod error;
 mod frontmatter;
 mod markdown;
 mod resolve;
+pub mod shared;
 mod strategy;
 
 pub use detect::{ConflictCopy, ConflictSource, detect_conflict_copy};
