@@ -654,16 +654,26 @@ mod tests {
     fn manual_mode_and_sweep_wake_times() {
         let mut m = ReaderEngine::new(
             NoteId::new("n"),
-            ReaderSettings { mode: Mode::Manual, ..ReaderSettings::default() },
+            ReaderSettings {
+                mode: Mode::Manual,
+                ..ReaderSettings::default()
+            },
         );
         m.on_block_edited(&b("a"), &words(30, "w"), 0);
         assert_eq!(m.next_wake(0), None);
         let mut s = ReaderEngine::new(
             NoteId::new("n"),
-            ReaderSettings { mode: Mode::Every5Min, ..ReaderSettings::default() },
+            ReaderSettings {
+                mode: Mode::Every5Min,
+                ..ReaderSettings::default()
+            },
         );
         s.on_block_edited(&b("a"), &words(30, "w"), 0);
-        assert_eq!(s.next_wake(10), Some(10), "the first tick starts the sweep timer");
+        assert_eq!(
+            s.next_wake(10),
+            Some(10),
+            "the first tick starts the sweep timer"
+        );
         assert!(s.tick(10, ENV).is_none());
         assert_eq!(s.next_wake(10), Some(10 + SWEEP_MS));
     }
