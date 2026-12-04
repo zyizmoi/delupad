@@ -62,5 +62,20 @@ try:
     os.makedirs(lib + "/.web", exist_ok=True)
     open(lib + "/.web/times", "w", encoding="utf-8").write("".join("%s\t%d\n" % kv for kv in times.items()))
     subprocess.run([sys.executable, here + "/bundle.py", lib, out], check=True)
+    # a second pack for the palette frames: the mockup lists these two notes beside "Flat hunt" for "che",
+    # and only those three notes match
+    for folder, title, body in (("Essays", "Checklist before publishing", "Read it aloud once more, then publish."), ("Reading notes", "Cheap talk and costly signals", "Signals only mean something when they cost.")):
+        with open(f"{lib}/{folder}/{title}.md", "w", encoding="utf-8") as f:
+            f.write(f"# {title}\n\n{body}\n")
+    def sub(path, a, b):
+        t = open(path, encoding="utf-8").read().replace(a, b)
+        open(path, "w", encoding="utf-8").write(t)
+    sub(note, "spaces attached", "spaces included")
+    sub(lib + "/Welcome to Delu Pad.md", "Check me", "Ask")
+    sub(lib + "/Parking, March notes.md", "land was cheap", "land was low-priced")
+    sub(lib + "/Reading notes/Shoup \u2014 The High Cost of Free Parking.md", "to check against", "to test against")
+    sub(lib + "/Life admin/Flat hunt \u2014 shortlist.md", "Not doing the permit lottery again.\n", "Not doing the permit lottery again. Check the Meyer St flat on Saturday.\n")
+    sub(lib + "/Life admin/Flat hunt \u2014 shortlist.md", "\nCheck the Meyer St flat on Saturday.\n", "\n")
+    subprocess.run([sys.executable, here + "/bundle.py", lib, out.replace(".qmdb", "-pal.qmdb")], check=True)
 finally:
     shutil.rmtree(stage, ignore_errors=True)

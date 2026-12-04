@@ -312,7 +312,8 @@ impl Render for TouchLayer {
         let editing = self.ed.read(cx).touch_caret_in_text() && self.ed.read(cx).focus.is_focused(window);
         // the toolbar rides on the on-screen keyboard: with none up (a hardware keyboard, a desktop browser) there is nothing to sit on
         let show_tb = !self.dismissed && env.input.keyboard_toolbar(editing) && env.input.soft_keyboard();
-        let bottom_y = f32::from(vis.bottom());
+        // `?kbd=` stands in for a keyboard the browser does not raise: ride on it as well
+        let bottom_y = f32::from(vis.bottom()).min(env.size.1 - env.keyboard);
         if show_tb {
             let t = this.clone();
             let mode = ToolbarMode::Full;

@@ -1352,7 +1352,8 @@ impl Editor {
                             .children(self.doc_icon_el(cx))
                             .child(div().flex_1().min_w_0().child(r.text_el(TITLE, &self.core.doc.title, spec, Align::Left, Some(crate::settings::text("请输入标题").into())))),
                     )
-                    .children(self.props_row())
+                    // focus on a touch layout drops the chips row (design/mockup-mobile.html `.is-focus .row--props`)
+                    .children(if self.focus_mode && crate::delu_mobile::touch_selection() { None } else { self.props_row() })
                     .into_any_element()
             }
             Item::Block { path, gap } => {

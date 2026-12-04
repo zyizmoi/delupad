@@ -3,7 +3,7 @@
 
 usage: design-diff.py <frame> <screenshot.png> [--out pair.png] [--mask x0,y0,x1,y1]...
 
-<frame> is "<size>-<screen>" (phone-writing, tablet-portrait-card, ...). The screenshot is the
+<frame> is a design/ideas frame (desktop-tensions, settings-connections: the screenshot is the page at 1440x1100) or "<size>-<screen>" (phone-writing, tablet-portrait-card, ...). The screenshot is the
 page at the frame's logical size (390x844, 820x1180, 1180x820) at scale 1. The frame's screen is
 cut out of the bezel and reduced to the same size. Both images are blurred (Gaussian 2.2 px) and a
 pixel counts only when no shift of the other image by up to 2 px makes it match (24 per channel),
@@ -26,7 +26,16 @@ SIZES = {
 }
 
 
+IDEAS = __file__.rsplit("/scripts/", 1)[0] + "/design/ideas/"
+
+
 def design_screen(frame):
+    # design/ideas/<frame>.png: desktop frames are 2x with the window at 48 px, 1440x1100 logical
+    if frame.startswith(("desktop-", "settings-")):
+        im = Image.open(f"{IDEAS}{frame}.png").convert("RGB")
+        return im.crop((48, 48, 2928, 2248)).resize((1440, 1100), Image.LANCZOS)
+    if frame.startswith("ideas:"):
+        return Image.open(f"{IDEAS}{frame[6:]}.png").convert("RGB")
     for prefix, ((w, h), off, scale) in SIZES.items():
         if frame.startswith(prefix + "-"):
             im = Image.open(f"{DESIGN}{frame}.png").convert("RGB")

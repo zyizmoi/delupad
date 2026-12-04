@@ -13,6 +13,7 @@ use gpui::*;
 use serde::{Deserialize, Serialize};
 
 use crate::app::Workspace;
+use crate::delu_mobile::{self, Layout};
 use crate::delu_reader::kinds;
 use crate::delu_theme::{self as delu, Token};
 use crate::input::{TextField, TextFieldEvent};
@@ -698,6 +699,29 @@ pub(crate) struct ReaderUi {
 
 impl Global for ReaderUi {}
 
+/// The phone and tablet-portrait settings have no section list beside the page: tapping "Settings"
+/// in the bar opens one.
+#[derive(Default)]
+struct PagesOpen(bool);
+impl Global for PagesOpen {}
+
+/// Touch density (design/mockup-mobile.html `.dev`): bigger controls on phones and tablets.
+fn td() -> bool {
+    delu_mobile::metrics::current() != Layout::Wide
+}
+
+/// The phone's shorter segment labels.
+fn cadence_label(c: Cadence) -> &'static str {
+    if !matches!(delu_mobile::metrics::current(), Layout::Compact | Layout::Medium) {
+        return c.label();
+    }
+    match c {
+        Cadence::Paragraph => "Each paragraph",
+        Cadence::FiveMinutes => "Every 5 min",
+        Cadence::OnAsk => "When I ask",
+    }
+}
+
 fn ink(t: Token) -> Hsla {
     delu::color(t)
 }
@@ -868,21 +892,22 @@ pub(crate) fn kbd(text: &'static str) -> Div {
 }
 
 fn button(id: &'static str, label: &'static str, h: f32) -> Stateful<Div> {
+    let t = td();
     div()
         .id(id)
         .flex_none()
-        .h(px(h))
-        .px(px(10.))
+        .h(px(if t { 48. } else { h }))
+        .px(px(if t { 16. } else { 10. }))
         .flex()
         .items_center()
         .gap(px(6.))
-        .rounded(px(6.))
+        .rounded(px(if t { 10. } else { 6. }))
         .border_1()
         .border_color(ink(Token::Rule2))
         .bg(ink(Token::Raised))
         .text_color(ink(Token::Ink))
-        .font_weight(FontWeight(600.))
-        .text_size(px(12.5))
+        .font_weight(FontWeight(if t { 650. } else { 600. }))
+        .text_size(px(if t { 15. } else { 12.5 }))
         .whitespace_nowrap()
         .cursor_pointer()
         .hover(|s| s.bg(ink(Token::Paper3)))
@@ -890,11 +915,12 @@ fn button(id: &'static str, label: &'static str, h: f32) -> Stateful<Div> {
 }
 
 fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
+    let (w, h, k) = if td() { (44., 26., 22.) } else { (30., 18., 14.) };
     let knob = div()
         .absolute()
         .top(px(2.))
-        .left(px(if on { 14. } else { 2. }))
-        .size(px(14.))
+        .left(px(if on { w - k - 2. } else { 2. }))
+        .size(px(k))
         .rounded_full()
         .bg(if on {
             ink(Token::Paper)
@@ -905,8 +931,8 @@ fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
         .id(id)
         .flex_none()
         .relative()
-        .w(px(30.))
-        .h(px(18.))
+        .w(px(w))
+        .h(px(h))
         .rounded_full()
         .bg(if on {
             ink(Token::Ink)
@@ -919,7 +945,7 @@ fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
 
 fn label(text: impl Into<SharedString>) -> Div {
     div()
-        .text_size(px(12.5))
+        .text_size(px(if td() { 13. } else { 12.5 }))
         .line_height(px(17.5))
         .font_weight(FontWeight(650.))
         .text_color(ink(Token::Ink3))
@@ -936,17 +962,19 @@ fn input_face(id: &'static str) -> Stateful<Div> {
         .id(id)
         .flex_1()
         .min_w_0()
-        .h(px(34.))
-        .px(px(10.))
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .h(px(if td() { 48. } else { 34. }))
+        .px(px(if td() { 12. } else { 10. }))
         .flex()
         .items_center()
         .gap(px(8.))
         .border_1()
         .border_color(ink(Token::Rule3))
-        .rounded(px(6.))
+        .rounded(px(if td() { 10. } else { 6. }))
         .bg(ink(Token::Raised))
         .font_family(theme::MONO_FONT)
-        .text_size(px(12.5))
+        .text_size(px(if td() { 13.5 } else { 12.5 }))
         .text_color(ink(Token::Ink))
 }
 
@@ -954,19 +982,21 @@ impl Workspace {
     /// The settings window's section list (design: 216 px, "Settings" label, rows of 28 px).
     pub(crate) fn settings_nav(&self, cx: &mut Context<Self>) -> AnyElement {
         let current = self.settings_page;
+        let t = td();
+        let top = delu_mobile::env(cx).safe.top;
         let rows = crate::settings::NAV.iter().flatten().map(|&page| {
             let on = page == current;
             let reader = page == crate::settings::Page::Reader;
             div()
                 .id(SharedString::from(format!("settings-nav-{page:?}")))
-                .h(px(28.))
-                .px(px(8.))
+                .h(px(if t { 44. } else { 28. }))
+                .px(px(if t { 12. } else { 8. }))
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .rounded(px(6.))
+                .rounded(px(if t { 10. } else { 6. }))
                 .font_family(theme::UI_FONT)
-                .text_size(px(13.))
+                .text_size(px(if t { 15. } else { 13. }))
                 .line_height(px(18.))
                 .whitespace_nowrap()
                 .cursor_pointer()
@@ -996,13 +1026,13 @@ impl Workspace {
             .border_color(ink(Token::Rule))
             .px(px(8.))
             .font_family(theme::UI_FONT)
-            .child(div().h(px(44.)).flex_none().flex().items_center().pl(px(8.)).title_bar().when(cfg!(target_family = "wasm"), |d| d.child(crate::delu_shell::web_dots())))
+            .child(div().h(px(if t { top + 14. } else { 44. })).flex_none().flex().items_center().pl(px(8.)).title_bar().when(cfg!(target_family = "wasm") && !t, |d| d.child(crate::delu_shell::web_dots())))
             .child(
                 div()
                     .pt(px(8.))
                     .pb(px(6.))
-                    .pl(px(8.))
-                    .text_size(px(12.))
+                    .pl(px(if t { 12. } else { 8. }))
+                    .text_size(px(if t { 13. } else { 12. }))
                     .line_height(px(16.8))
                     .font_weight(FontWeight(600.))
                     .text_color(ink(Token::Ink3))
@@ -1014,6 +1044,56 @@ impl Workspace {
 
     /// The 44 px bar over a settings page: the crumb, and the way back.
     pub(crate) fn settings_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let env = delu_mobile::env(cx);
+        if matches!(env.layout, Layout::Compact | Layout::Medium) {
+            // phone: "‹ Settings"; tablet portrait: "‹ Settings > page" (design: `.dev .tb`)
+            let phone = env.layout == Layout::Compact;
+            let open = cx.has_global::<PagesOpen>() && cx.global::<PagesOpen>().0;
+            let pages = open.then(|| {
+                let rows = crate::settings::NAV.iter().flatten().map(|&page| {
+                    div().id(SharedString::from(format!("settings-page-{page:?}"))).h(px(44.)).px(px(12.)).flex().items_center().rounded(px(8.)).cursor_pointer()
+                        .text_size(px(15.5)).text_color(ink(Token::Ink))
+                        .when(page == self.settings_page, |d| d.bg(ink(Token::Paper3)).font_weight(FontWeight(650.)))
+                        .child(page.title_en())
+                        .on_click(cx.listener(move |w, _, _, cx| {
+                            cx.set_global(PagesOpen(false));
+                            w.open_settings(page, cx);
+                        }))
+                });
+                deferred(
+                    div().absolute().top(px(env.safe.top + 48.)).left(px(12.)).w(px(260.)).p(px(6.)).bg(ink(Token::Raised)).border_1().border_color(ink(Token::Rule2)).rounded(px(12.))
+                        .shadow(crate::delu_palette::pop_shadow()).occlude().children(rows),
+                ).with_priority(2)
+            });
+            return div()
+                .flex_none()
+                .relative()
+                .children(pages)
+                .border_b_1()
+                .border_color(ink(if phone { Token::Paper2 } else { Token::Rule }))
+                .when(phone, |d| d.border_color(gpui::transparent_black()))
+                .font_family(theme::UI_FONT)
+                .child(
+                    div().h(px(if phone { 48. } else { 55. })).pl(px(4.)).pr(px(14.)).flex().items_center().gap(px(4.))
+                        .child(
+                            div().id("settings-back").flex_none().size(px(48.)).flex().items_center().justify_center().cursor_pointer()
+                                .child(glyph("chevron-left", 20., ink(Token::Ink)))
+                                .on_click(cx.listener(|w, _, _, cx| w.close_settings(cx))),
+                        )
+                        .child(if phone {
+                            div().id("settings-pages").cursor_pointer().text_size(px(17.)).font_weight(FontWeight(600.)).text_color(ink(Token::Ink)).child("Settings")
+                                .on_click(cx.listener(move |_, _, _, cx| { cx.set_global(PagesOpen(!open)); cx.notify(); })).into_any_element()
+                        } else {
+                            div().flex().items_center().gap(px(8.)).text_size(px(16.))
+                                .child(div().id("settings-pages").cursor_pointer().text_color(ink(Token::Ink3)).child("Settings")
+                                    .on_click(cx.listener(move |_, _, _, cx| { cx.set_global(PagesOpen(!open)); cx.notify(); })))
+                                .child(glyph("chevron-right", 16., ink(Token::Ink3)))
+                                .child(div().font_weight(FontWeight(650.)).text_color(ink(Token::Ink)).child(self.settings_page.title_en()))
+                                .into_any_element()
+                        }),
+                )
+                .into_any_element();
+        }
         div()
             .h(px(44.))
             .flex_none()
@@ -1051,8 +1131,9 @@ impl Workspace {
                     .gap(px(8.))
                     .text_size(px(12.5))
                     .cursor_pointer()
-                    .child(kbd("esc"))
+                    .when(!td(), |d| d.child(kbd("esc")))
                     .child("back to writing")
+                    .when(td(), |d| d.child(div().ml(px(8.)).child(glyph("x", 20., ink(Token::Ink)))))
                     .on_click(cx.listener(|w, _, _, cx| w.close_settings(cx))),
             )
             .into_any_element()
@@ -1077,68 +1158,77 @@ impl Workspace {
         let p = prefs.provider;
         let _ = window;
 
+        let layout = delu_mobile::metrics::current();
+        let (compact, medium) = (layout == Layout::Compact, layout == Layout::Medium);
         let heading = div()
-            .mb(px(22.))
-            .child(div().font_weight(FontWeight(750.)).text_size(px(28.)).line_height(px(30.8)).text_color(ink(Token::Ink)).child("Second reader"))
+            .mb(px(if compact { 2. } else { 22. }))
+            .child(div().font_weight(FontWeight(750.)).text_size(px(if compact { 26. } else { 28. })).line_height(px(if compact { 28.6 } else { 30.8 })).text_color(ink(Token::Ink)).child("Second reader"))
             .child(
-                div().mt(px(6.)).max_w(px(580.)).text_size(px(14.5)).line_height(px(20.3)).text_color(ink(Token::Ink2)).child(
-                    "A model you choose reads your draft and writes in the margin. It never writes in your text. Bring your own key; switch provider whenever you like.",
+                div().mt(px(6.)).max_w(px(if compact { 420. } else { 760. })).text_size(px(14.5)).line_height(px(20.3)).text_color(ink(Token::Ink2)).child(
+                    if compact {
+                        "A model you choose reads your draft and writes in the margin. It never writes in your text."
+                    } else {
+                        "A model you choose reads your draft and writes in the margin. It never writes in your text. Bring your own key; switch provider whenever you like."
+                    },
                 ),
             );
-
-        let left = div()
-            .w(px(300.))
-            .flex_none()
-            .child(label("Provider").mb(px(8.)))
-            .child(div().flex().flex_col().gap(px(2.)).children(Provider::listed(dev_options(&prefs)).map(|q| self.provider_row(q, &prefs, &secrets, &tested, signed_in, cx))))
-            .child(
-                div()
-                    .mt(px(18.))
-                    .pt(px(14.))
-                    .border_t_1()
-                    .border_color(ink(Token::Rule))
-                    .flex()
-                    .gap(px(10.))
-                    .text_size(px(12.5))
-                    .line_height(px(18.))
-                    .text_color(ink(Token::Ink2))
-                    .child(div().flex_none().mt(px(1.)).child(glyph("lock", 16., ink(Token::Ink3))))
-                    .child(div().flex_1().min_w_0().child(if cx.has_global::<SharedSecrets>() && cx.global::<SharedSecrets>().0.persistent() {
-                        "Your key lives in the system keychain, never in your notes folder. Drafts go straight to the provider you pick; Mock and local models send nothing anywhere."
-                    } else {
-                        "Your key is held in memory for this session only and is never written to your notes folder. Drafts go straight to the provider you pick; Mock and local models send nothing anywhere."
-                    })),
-            );
-
-        let right = div()
-            .flex_1()
-            .min_w_0()
+        // touch layouts list the key providers first, as the design does; the mock and dev ones follow
+        let mut order: Vec<Provider> = Provider::listed(dev_options(&prefs)).collect();
+        if td() {
+            order.sort_by_key(|q| matches!(q, Provider::Mock | Provider::LocalFake) || q.is_dev_proxy());
+        }
+        let rows: Vec<AnyElement> = order.into_iter().map(|q| self.provider_row(q, &prefs, &secrets, &tested, signed_in, cx)).collect();
+        let privacy = div()
+            .mt(px(18.))
+            .pt(px(14.))
+            .border_t_1()
+            .border_color(ink(Token::Rule))
             .flex()
-            .flex_col()
-            .gap(px(22.))
-            .child(self.key_field(p, &prefs, &secrets, editing, test, &field, cx))
-            .child(self.model_field(&prefs, model_open, cx))
-            .child(self.when_it_reads(&prefs, cx))
-            .child(self.what_it_looks_for(&prefs, cx));
-
-        div()
+            .gap(px(10.))
+            .text_size(px(if td() { 13. } else { 12.5 }))
+            .line_height(px(if td() { 19. } else { 18. }))
+            .text_color(ink(Token::Ink2))
+            .child(div().flex_none().mt(px(1.)).child(glyph("lock", 16., ink(Token::Ink3))))
+            .child(div().flex_1().min_w_0().child(if cx.has_global::<SharedSecrets>() && cx.global::<SharedSecrets>().0.persistent() {
+                "Your key lives in the system keychain, never in your notes folder. Drafts go straight to the provider you pick; Mock and local models send nothing anywhere."
+            } else {
+                "Your key is held in memory for this session only and is never written to your notes folder. Drafts go straight to the provider you pick; Mock and local models send nothing anywhere."
+            }));
+        let key = self.key_field(p, &prefs, &secrets, editing, test, &field, cx);
+        let model = self.model_field(&prefs, model_open, cx);
+        let when = self.when_it_reads(&prefs, cx);
+        let looks = self.what_it_looks_for(&prefs, cx);
+        let page = div()
             .id("reader-page")
             .size_full()
             .overflow_y_scroll()
-            .px(px(40.))
-            .pt(px(26.))
-            .pb(px(24.))
             .font_family(theme::UI_FONT)
-            .text_color(ink(Token::Ink))
-            .child(heading)
-            .child(
-                div()
-                    .flex()
-                    .child(left)
-                    .child(div().w(px(48.)).flex_none())
-                    .child(right),
-            )
-            .into_any_element()
+            .text_color(ink(Token::Ink));
+        if compact {
+            // one column: provider cards (two by two), then the controls (design: `.set`)
+            let mut grid = div().flex().flex_col().gap(px(8.));
+            let mut it = rows.into_iter();
+            while let Some(a) = it.next() {
+                grid = grid.child(div().flex().gap(px(8.)).child(a).child(it.next().unwrap_or_else(|| div().flex_1().into_any_element())));
+            }
+            let gap = |d: Div| d.mt(px(22.));
+            return page
+                .px(px(20.))
+                .pt(px(3.))
+                .pb(px(24.))
+                .child(heading)
+                .child(gap(div()).child(label("Provider").mb(px(9.))).child(grid))
+                .child(gap(div()).child(key))
+                .child(gap(div()).child(model))
+                .child(privacy.mt(px(22.)))
+                .child(gap(div()).child(when))
+                .child(gap(div()).child(looks))
+                .into_any_element();
+        }
+        let (side, gutter, px_, top) = if medium { (292., 36., 36., 20.) } else if td() { (300., 44., 36., 18.) } else { (300., 48., 40., 26.) };
+        let left = div().w(px(side)).flex_none().child(label("Provider").mb(px(8.))).child(div().flex().flex_col().gap(px(2.)).children(rows)).child(privacy);
+        let right = div().flex_1().min_w_0().flex().flex_col().gap(px(22.)).pt(px(if td() { 6. } else { 0. })).child(key).child(model).child(when).child(looks);
+        page.px(px(px_)).pt(px(top)).pb(px(24.)).child(heading).child(div().flex().child(left).child(div().w(px(gutter)).flex_none()).child(right)).into_any_element()
     }
 
     fn provider_row(
@@ -1215,6 +1305,52 @@ impl Workspace {
             _ if keyed => div().child("Key saved").into_any_element(),
             _ => div().child("Add key").into_any_element(),
         };
+        let t = td();
+        let tile_mode = delu_mobile::metrics::current() == Layout::Compact;
+        let on_pick = cx.listener(move |w, _, _, cx| {
+            let ui = cx.global_mut::<ReaderUi>();
+            ui.model_open = false;
+            ui.editing = false;
+            // A provider already checked this session shows its result again.
+            ui.test = ui.tested.contains(&q).then_some(match q {
+                Provider::Ollama => Test::Found,
+                Provider::LmStudio => Test::Down,
+                _ => Test::Mock,
+            });
+            w.set_pref(|p| p.reader.pick_provider(q), cx);
+        });
+        if tile_mode {
+            // the phone's two-column cards (design: `.provgrid .pt`)
+            return div()
+                .id(SharedString::from(format!("reader-provider-{q:?}")))
+                .flex_1()
+                .min_w_0()
+                .min_h(px(56.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .rounded(px(10.))
+                .border_1()
+                .border_color(ink(Token::Rule2))
+                .bg(ink(Token::Raised))
+                .cursor_pointer()
+                .when(on, |d| d.border_2().border_color(ink(Token::Ink)))
+                .child(
+                    div().flex_none().size(px(30.)).rounded(px(8.)).flex().items_center().justify_center()
+                        .font_weight(FontWeight(750.)).text_size(px(14.))
+                        .bg(if on { ink(Token::Ink) } else { ink(Token::Paper3) })
+                        .text_color(if on { ink(Token::Paper) } else { ink(Token::Ink2) })
+                        .child(q.tile()),
+                )
+                .child(
+                    div().flex_1().min_w_0()
+                        .child(div().font_weight(FontWeight(650.)).text_size(px(14.5)).line_height(px(19.)).child(q.name()))
+                        .child(div().text_size(px(12.)).line_height(px(16.)).text_color(ink(Token::Ink3)).whitespace_nowrap().child(state)),
+                )
+                .on_click(on_pick)
+                .into_any_element();
+        }
         div()
             .id(SharedString::from(format!("reader-provider-{q:?}")))
             .px(px(10.))
@@ -1222,7 +1358,7 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(10.))
-            .rounded(px(6.))
+            .rounded(px(if t { 10. } else { 6. }))
             .cursor_pointer()
             .when(on, |d| d.bg(ink(Token::Paper3)))
             .child(
@@ -1254,13 +1390,13 @@ impl Workspace {
                     .child(
                         div()
                             .font_weight(FontWeight(650.))
-                            .text_size(px(13.5))
-                            .line_height(px(18.9))
+                            .text_size(px(if t { 14.5 } else { 13.5 }))
+                            .line_height(px(if t { 19. } else { 18.9 }))
                             .child(q.name()),
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(px(if t { 12.5 } else { 12. }))
                             .line_height(px(16.8))
                             .text_color(ink(Token::Ink3))
                             .child(sub),
@@ -1269,22 +1405,11 @@ impl Workspace {
             .child(
                 div()
                     .flex_none()
-                    .text_size(px(12.))
+                    .text_size(px(if t { 12.5 } else { 12. }))
                     .text_color(ink(Token::Ink3))
                     .child(state),
             )
-            .on_click(cx.listener(move |w, _, _, cx| {
-                let ui = cx.global_mut::<ReaderUi>();
-                ui.model_open = false;
-                ui.editing = false;
-                // A provider already checked this session shows its result again.
-                ui.test = ui.tested.contains(&q).then_some(match q {
-                    Provider::Ollama => Test::Found,
-                    Provider::LmStudio => Test::Down,
-                    _ => Test::Mock,
-                });
-                w.set_pref(|p| p.reader.pick_provider(q), cx);
-            }))
+            .on_click(on_pick)
             .into_any_element()
     }
 
@@ -1328,12 +1453,12 @@ impl Workspace {
             line.map(|l| {
                 div()
                     .flex()
-                    .items_center()
+                    .items_start()
                     .gap(px(6.))
-                    .text_size(px(12.5))
+                    .text_size(px(if td() { 13. } else { 12.5 }))
                     .text_color(if good { ink(Token::Ink) } else { ink(Token::Ink3) })
-                    .when(good, |d| d.child(glyph("check", 14., ink(Token::Ink))))
-                    .child(l)
+                    .when(good, |d| d.child(div().flex_none().mt(px(2.)).child(glyph("check", 14., ink(Token::Ink)))))
+                    .child(div().flex_1().min_w_0().child(l))
             })
         };
         // Opt-in providers show their warning first; nothing can be pasted until it is accepted.
@@ -1575,31 +1700,32 @@ impl Workspace {
                     .child(face)
                     .children(menu),
             )
-            .child(self.sync_search_row(cx))
+            .children((!td()).then(|| self.sync_search_row(cx)))
             .into_any_element()
     }
 
     fn when_it_reads(&self, prefs: &ReaderPrefs, cx: &mut Context<Self>) -> AnyElement {
+        let t = td();
         let seg = div()
             .flex()
-            .gap(px(2.))
-            .p(px(2.))
+            .gap(px(if t { 3. } else { 2. }))
+            .p(px(if t { 3. } else { 2. }))
             .border_1()
             .border_color(ink(Token::Rule2))
-            .rounded(px(6.))
+            .rounded(px(if t { 10. } else { 6. }))
             .bg(ink(Token::Paper2))
             .children(Cadence::ALL.iter().map(|&c| {
                 let on = prefs.cadence == c;
                 div()
                     .id(SharedString::from(format!("reader-cadence-{c:?}")))
                     .flex_1()
-                    .h(px(30.))
+                    .h(px(if t { 42. } else { 30. }))
                     .flex()
                     .items_center()
                     .justify_center()
                     .gap(px(6.))
-                    .rounded(px(4.))
-                    .text_size(px(12.5))
+                    .rounded(px(if t { 8. } else { 4. }))
+                    .text_size(px(if t { 13.5 } else { 12.5 }))
                     .whitespace_nowrap()
                     .cursor_pointer()
                     .text_color(if on {
@@ -1621,19 +1747,29 @@ impl Workspace {
                             inset: false,
                         }])
                     })
-                    .child(c.label())
-                    .when(c == Cadence::OnAsk, |d| d.child(kbd("\u{2318}\u{21b5}")))
+                    .child(cadence_label(c))
+                    .when(c == Cadence::OnAsk && delu_mobile::env(cx).input.shortcut_hints() && delu_mobile::metrics::current() == Layout::Expanded, |d| d.child(kbd("\u{2318}\u{21b5}")))
                     .on_click(
                         cx.listener(move |w, _, _, cx| w.set_pref(|p| p.reader.cadence = c, cx)),
                     )
             }));
-        let opt = || {
+        let opt = |first: bool| {
             div()
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .min_h(px(30.))
-                .text_size(px(13.))
+                .min_h(px(if t { 48. } else { 30. }))
+                .text_size(px(if t { 15. } else { 13. }))
+                .when(t && !first, |d| d.border_t_1().border_color(ink(Token::Rule)))
+        };
+        // a title with its grey words: beside it on the desktop, under it on touch
+        let titled = |title: &'static str, sub: &'static str| {
+            div()
+                .flex()
+                .when(t, |d| d.flex_col())
+                .when(!t, |d| d.items_baseline())
+                .child(title)
+                .child(div().when(!t, |d| d.ml(px(8.))).text_size(px(if t { 12.5 } else { 12. })).text_color(ink(Token::Ink3)).child(sub))
         };
         let stepper = div()
             .ml_auto()
@@ -1641,45 +1777,48 @@ impl Workspace {
             .items_center()
             .border_1()
             .border_color(ink(Token::Rule3))
-            .rounded(px(6.))
+            .rounded(px(if t { 10. } else { 6. }))
             .bg(ink(Token::Raised))
-            .font_family(theme::MONO_FONT)
+            .font_family(theme::UI_FONT)
             .font_weight(FontWeight::MEDIUM)
-            .text_size(px(12.5))
+            .text_size(px(if t { 14. } else { 12.5 }))
             .child(
                 div()
                     .id("reader-less")
-                    .w(px(28.))
-                    .h(px(26.))
+                    .w(px(if t { 44. } else { 28. }))
+                    .h(px(if t { 40. } else { 26. }))
                     .flex()
                     .items_center()
                     .justify_center()
                     .text_color(ink(Token::Ink2))
+                    .when(t, |d| d.text_size(px(18.)))
                     .cursor_pointer()
                     .child("\u{2212}")
                     .on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.reader.step_max(-1), cx))),
             )
             .child(
                 div()
-                    .min_w(px(26.))
+                    .min_w(px(if t { 30. } else { 26. }))
                     .text_center()
                     .child(prefs.max_notes.to_string()),
             )
             .child(
                 div()
                     .id("reader-more")
-                    .w(px(28.))
-                    .h(px(26.))
+                    .w(px(if t { 44. } else { 28. }))
+                    .h(px(if t { 40. } else { 26. }))
                     .flex()
                     .items_center()
                     .justify_center()
                     .text_color(ink(Token::Ink2))
+                    .when(t, |d| d.text_size(px(18.)))
                     .cursor_pointer()
                     .child("+")
                     .on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.reader.step_max(1), cx))),
             );
-        let usage = self.reader.spend.borrow().summary(crate::delu_reader::clock::now_ms());
-        let note = (!crate::delu_reader::env::battery_known()).then_some("Battery status is not available here, so it counts as plugged in.");
+        let daily_el = (!t).then(|| self.daily_limit(prefs, cx));
+        // on touch layouts the earlier-note search sits with the reader's choices, as in the design
+        let sync_el = t.then(|| self.sync_search_row(cx));
         div()
             .flex()
             .flex_col()
@@ -1687,7 +1826,7 @@ impl Workspace {
             .child(label("When it reads"))
             .child(seg)
             .child(
-                opt().child("Never while I am mid-sentence").child(
+                opt(true).child("Never while I am mid-sentence").child(
                     div()
                         .ml_auto()
                         .flex()
@@ -1700,7 +1839,7 @@ impl Workspace {
                 ),
             )
             .child(
-                opt().child("On battery, read only when I ask").child(
+                opt(false).child("On battery, read only when I ask").child(
                     switch("reader-battery", prefs.battery_on_ask)
                         .ml_auto()
                         .on_click(cx.listener(|w, _, _, cx| {
@@ -1709,25 +1848,33 @@ impl Workspace {
                 ),
             )
             .child(
-                opt()
-                    .child(
-                        div().flex().items_baseline().child("At most").child(
-                            div()
-                                .ml(px(8.))
-                                .text_size(px(12.))
-                                .text_color(ink(Token::Ink3))
-                                .child("notes per read, one per paragraph"),
-                        ),
-                    )
+                opt(false)
+                    .child(titled("At most", "notes per read, one per paragraph"))
                     .child(stepper),
             )
+            .children(sync_el)
+            .children(daily_el)
+            .into_any_element()
+    }
+
+    /// The daily spend limit and what has been used: after the reader's choices on the desktop, and
+    /// after "What it looks for" on touch layouts (the design's phone and tablet pages stop at the kinds).
+    pub(crate) fn daily_limit(&self, prefs: &ReaderPrefs, cx: &mut Context<Self>) -> AnyElement {
+        let t = td();
+        let usage = self.reader.spend.borrow().summary(crate::delu_reader::clock::now_ms());
+        let note = (!crate::delu_reader::env::battery_known()).then_some("Battery status is not available here, so it counts as plugged in.");
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
             .child(
-                opt()
-                    .child(
-                        div().flex().items_baseline().child("Daily limit").child(
-                            div().ml(px(8.)).text_size(px(12.)).text_color(ink(Token::Ink3)).child("automatic reads stop here; Check me never does"),
-                        ),
-                    )
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .min_h(px(if t { 48. } else { 30. }))
+                    .text_size(px(if t { 15. } else { 13. }))
+                    .child(div().flex().flex_col().child("Daily limit").child(div().text_size(px(12.5)).text_color(ink(Token::Ink3)).child("automatic reads stop here; Check me never does")))
                     .child(
                         div()
                             .ml_auto()
@@ -1735,7 +1882,7 @@ impl Workspace {
                             .items_center()
                             .border_1()
                             .border_color(ink(Token::Rule3))
-                            .rounded(px(6.))
+                            .rounded(px(if t { 10. } else { 6. }))
                             .bg(ink(Token::Raised))
                             .font_family(theme::MONO_FONT)
                             .font_weight(FontWeight::MEDIUM)
@@ -1789,27 +1936,29 @@ impl Workspace {
                     .left_0()
                     .size_full(),
                 );
+            let t = td();
+            let wide_sample = delu_mobile::metrics::current() == Layout::Expanded;
             div()
                 .flex()
                 .items_center()
-                .gap(px(10.))
-                .min_h(px(30.))
-                .py(px(5.))
-                .text_size(px(13.))
+                .gap(px(if t { 14. } else { 10. }))
+                .min_h(px(if t { 48. } else { 30. }))
+                .py(px(if t { 0. } else { 5. }))
+                .text_size(px(if t { 15. } else { 13. }))
                 .when(i > 0, |d| d.border_t_1().border_color(ink(Token::Rule)))
                 .child(
                     div()
                         .flex_none()
-                        .size(px(20.))
-                        .rounded(px(6.))
+                        .size(px(if t { 26. } else { 20. }))
+                        .rounded(px(if t { 8. } else { 6. }))
                         .flex()
                         .items_center()
                         .justify_center()
                         .bg(hue.tint)
-                        .child(glyph(st.glyph, 14., hue.ink)),
+                        .child(glyph(st.glyph, if t { 16. } else { 14. }, hue.ink)),
                 )
                 .child(name)
-                .child(sample)
+                .when(!t || wide_sample, |d| d.child(sample))
                 .child(
                     switch(
                         SharedString::from(format!("reader-kind-{i}")),
@@ -1827,6 +1976,7 @@ impl Workspace {
             .gap(px(8.))
             .child(label("What it looks for"))
             .child(div().flex().flex_col().children(rows))
+            .children(td().then(|| self.daily_limit(prefs, cx)))
             .into_any_element()
     }
 }
