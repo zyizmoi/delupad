@@ -1,4 +1,4 @@
-//! What the "Connections and graph" section of Settings saves (docs/specs/idea-visualisation.md 6.17).
+//! What the "Connections and graph" section of Settings saves (docs/spec/specs/idea-visualisation.md 6.17).
 //!
 //! Pure data, shared with the web build. Saved with the other preferences.
 

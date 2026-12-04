@@ -5,10 +5,10 @@
 //! its own for updates: the code, the Settings row, the sidebar pill, the menu item and
 //! the self-test are gone, along with the delu endpoints and the release signing key.
 //!
-//! TODO(release feed): when Delu has its own release feed (docs/VERSIONING.md section 9
+//! TODO(release feed): when Delu has its own release feed (docs/spec/VERSIONING.md section 9
 //! to 11, the release workflow that publishes signed packages), bring an updater back as
 //! an explicit opt-in: a Settings switch that is off by default, one HTTPS host from
-//! `cicd/network-allowlist.txt`, a signature check, and a row for it in docs/network.md.
+//! `cicd/network-allowlist.txt`, a signature check, and a row for it in docs/architecture/network.md.
 //! Until then new versions come from the release page, and nothing here touches the network.
 
 /// `a` is a later version than `b`, by SemVer precedence: dotted numbers (a missing part is 0), then

@@ -58,7 +58,7 @@ mod walk;
 mod watch;
 
 /// True when this build contains the dev-key reader (the `dev-keys` feature in a debug build).
-/// Always false in a release build; `scripts/check-no-dev-keys.sh` proves the code is gone too.
+/// Always false in a release build; `cargo xtask guard no-dev-keys` proves the code is gone too.
 pub const DEV_KEYS_COMPILED_IN: bool = cfg!(all(feature = "dev-keys", debug_assertions));
 
 pub use clock::SystemClock;

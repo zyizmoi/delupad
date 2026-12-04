@@ -1,5 +1,5 @@
 //! Built-in git sync, the folder watcher and earlier-note search by meaning, wired into the app
-//! (BRIEF 4.4, docs/sync-protocol.md, docs/embeddings.md).
+//! (BRIEF 4.4, docs/spec/sync-protocol.md, docs/architecture/embeddings.md).
 //!
 //! * `model`, `prefs`: pure and shared with the web build. Settings are saved in their own file.
 //! * `engine`, `scan`, `watch`, `embed`, `native`: native only. On the web the same entry points

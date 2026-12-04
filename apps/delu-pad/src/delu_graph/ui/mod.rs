@@ -1,4 +1,4 @@
-//! The idea graph's screens (docs/specs/idea-visualisation.md 6, design/mockup-ideas.html): the Connections panel,
+//! The idea graph's screens (docs/spec/specs/idea-visualisation.md 6, design/mockup-ideas.html): the Connections panel,
 //! the Graph with its canvas, Tensions, the Proposed queue and the Table. They read the model's API
 //! ([super::GraphModel]) and keep only view state here. Nothing in this tree writes a note: Confirm and undo go
 //! through [crate::app::Workspace::graph_confirm] and friends.
