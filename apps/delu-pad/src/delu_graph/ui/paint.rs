@@ -218,6 +218,40 @@ fn arrow(window: &mut Window, o: Point<Pixels>, e: &DrawEdge, color: Hsla) {
     }
 }
 
+/// How much of the frame to draw. The picture at rest is always [Detail::Full]; while the view moves (a drag, a wheel or
+/// pinch zoom, see `canvas::Motion`) the canvas draws [Detail::Pan] or [Detail::Zoom], which leave out what the eye
+/// cannot read in motion, and the settle frame draws everything again (nothing is kept from the lighter frame).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Detail {
+    /// Everything: dashed lines, glyph tiles and count pills, every label.
+    #[default]
+    Full,
+    /// The view is being dragged: the cached lines move; dashed lines (their many short strokes are the dearest to cut
+    /// into tiles), tiles and the lower labels wait for the settle.
+    Pan,
+    /// The view is being zoomed: as [Detail::Pan], and the lines are stroked only where the canvas shows them (a zoom
+    /// changes every line, so the margin kept for a pan would be stroked again on every step).
+    Zoom,
+}
+
+impl Detail {
+    /// Labels drawn while moving (areas first, then the notes by rank).
+    pub(crate) const MOVING_LABELS: usize = 40;
+
+    fn moving(self) -> bool {
+        self != Self::Full
+    }
+}
+
+/// What a paint drew: the tests compare the rest picture before a move and after it settles.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct PaintStats {
+    pub(crate) paths: usize,
+    pub(crate) quads: usize,
+    pub(crate) labels: usize,
+    pub(crate) tiles: usize,
+}
+
 /// Where the camera and the canvas were when a path was built (screen = (world - cam) * zoom + size / 2 + origin).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct View {
@@ -245,6 +279,8 @@ struct Built {
     view: View,
     paths: Vec<Path>,
     used: bool,
+    /// Stroked for the canvas only (a zoom frame): good for this exact view, not for a pan, which needs the margin.
+    visible_only: bool,
 }
 
 /// The line paths kept between frames. A pan moves them (`Path::transformed`, one pass over the curves) instead of
@@ -271,12 +307,14 @@ impl PathCache {
         &mut self,
         key: (u8, bool, u16, bool, u32),
         view: View,
+        visible_only: bool,
         make: impl FnOnce() -> Vec<Path>,
     ) -> Vec<Path> {
         if let Some(b) = self.groups.get_mut(&key)
             && let Some(d) = view.shift_from(&b.view)
             && d[0].abs() <= Self::MARGIN
             && d[1].abs() <= Self::MARGIN
+            && (!b.visible_only || d == [0., 0.])
         {
             b.used = true;
             self.reused += 1;
@@ -295,9 +333,18 @@ impl PathCache {
                 view,
                 paths: paths.clone(),
                 used: true,
+                visible_only,
             },
         );
         paths
+    }
+
+    /// Keeps a group this frame leaves out (dashed lines while moving), so the settle frame moves it into place
+    /// instead of stroking it again.
+    fn keep(&mut self, key: (u8, bool, u16, bool, u32)) {
+        if let Some(b) = self.groups.get_mut(&key) {
+            b.used = true;
+        }
     }
 
     /// Drops the groups this frame did not use, so the cache holds one frame's worth.
@@ -308,7 +355,15 @@ impl PathCache {
 
 /// Paints the whole frame at origin o (the canvas's top left), with nothing kept for the next one.
 pub(crate) fn paint_frame(f: &Frame, o: Point<Pixels>, window: &mut Window, cx: &mut App) {
-    paint_frame_cached(f, o, View::default(), &mut PathCache::default(), window, cx);
+    paint_frame_cached(
+        f,
+        o,
+        View::default(),
+        &mut PathCache::default(),
+        Detail::Full,
+        window,
+        cx,
+    );
 }
 
 /// [paint_frame] taking the line paths from `cache` when the view only panned.
@@ -317,9 +372,11 @@ pub(crate) fn paint_frame_cached(
     o: Point<Pixels>,
     view: View,
     cache: &mut PathCache,
+    detail: Detail,
     window: &mut Window,
     cx: &mut App,
-) {
+) -> PaintStats {
+    let mut stats = PaintStats::default();
     // rings round opened areas
     for (c, r) in &f.rings {
         let b = Bounds::new(pt([c[0] - r, c[1] - r], o), size(px(2. * r), px(2. * r)));
@@ -331,6 +388,7 @@ pub(crate) fn paint_frame_cached(
             tok(Token::Rule),
             BorderStyle::Solid,
         ));
+        stats.quads += 1;
     }
     // lines: one path per style
     let mut groups: HashMap<(u8, bool, u16, bool), Vec<&DrawEdge>> = HashMap::new();
@@ -364,27 +422,46 @@ pub(crate) fn paint_frame_cached(
             st.color = st.color.opacity(1. - 0.65 * f.dim_t);
         }
         let key = (k.0, k.1, k.2, k.3, st.width.to_bits());
-        let paths = cache.get(key, view, || {
+        let akey = (k.0, k.1, k.2, k.3, u32::MAX);
+        if detail.moving() && st.dash.is_some() {
+            // dashed lines wait for the settle (kept, so it moves them rather than stroking them again)
+            cache.keep(key);
+            cache.keep(akey);
+            continue;
+        }
+        let visible_only = detail == Detail::Zoom;
+        fn shown_of<'a>(es: &[&'a DrawEdge], visible_only: bool) -> Vec<&'a DrawEdge> {
+            if visible_only {
+                es.iter().copied().filter(|e| e.vis).collect()
+            } else {
+                es.to_vec()
+            }
+        }
+        let paths = cache.get(key, view, visible_only, || {
             let offsets: &[f32] = if es[0].style == EdgeStyle::Tension {
                 &[-1.75, 1.75]
             } else {
                 &[0.]
             };
+            let es = shown_of(es, visible_only);
             offsets
                 .iter()
-                .filter_map(|off| line_path(es, o, &st, *off))
+                .filter_map(|off| line_path(&es, o, &st, *off))
                 .collect()
         });
         for p in paths {
             window.paint_path(p, st.color);
+            stats.paths += 1;
         }
         // the arrowheads of the group are one path too, kept and moved like the lines (an edge past the canvas but inside
         // the margin has its head already, for when a pan brings it in)
         if es.iter().any(|e| e.arrow) {
-            let akey = (k.0, k.1, k.2, k.3, u32::MAX);
-            let heads = cache.get(akey, view, || arrows_path(es, o).into_iter().collect());
+            let heads = cache.get(akey, view, visible_only, || {
+                arrows_path(&shown_of(es, visible_only), o).into_iter().collect()
+            });
             for p in heads {
                 window.paint_path(p, st.color);
+                stats.paths += 1;
             }
         }
     }
@@ -398,6 +475,7 @@ pub(crate) fn paint_frame_cached(
         };
         if let Some(p) = line_path(&[e], o, &base, 0.) {
             window.paint_path(p, base.color);
+            stats.paths += 1;
         }
         let mut solid = stroke_of(e.style, false, e.count);
         solid.dash = None;
@@ -410,6 +488,7 @@ pub(crate) fn paint_frame_cached(
         };
         if let Some(p) = line_path(&[&part], o, &solid, 0.) {
             window.paint_path(p, solid.color);
+            stats.paths += 1;
         }
         if *t >= 1. {
             arrow(window, o, e, solid.color);
@@ -456,9 +535,11 @@ pub(crate) fn paint_frame_cached(
                 q
             },
         );
+        stats.quads += 1;
     }
     // glyph tiles and count pills
-    for e in f.edges.iter().filter(|e| e.vis) {
+    for e in f.edges.iter().filter(|e| e.vis && !detail.moving()) {
+        stats.tiles += 1;
         let m = [(e.a[0] + e.b[0]) / 2., (e.a[1] + e.b[1]) / 2.];
         if let Some(t) = e.tile {
             let (s, glyph, col) = match t {
@@ -541,7 +622,13 @@ pub(crate) fn paint_frame_cached(
         }
     }
     // labels
-    for l in &f.labels {
+    let shown_labels = if detail.moving() {
+        Detail::MOVING_LABELS
+    } else {
+        usize::MAX
+    };
+    for l in f.labels.iter().take(shown_labels) {
+        stats.labels += 1;
         match l.style {
             LabelStyle::Note => text(
                 window,
@@ -623,4 +710,5 @@ pub(crate) fn paint_frame_cached(
             ),
         }
     }
+    stats
 }
