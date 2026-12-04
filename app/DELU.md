@@ -24,6 +24,24 @@ cd app && web/build.sh target/web-out        # web profile + wasm-opt -Oz
 
 Time: about 4 m 30 s when the web profile changes; wasm is 24.1 MB (24,095,105 bytes) after wasm-opt. See Download size below. The page loads `libraries/<name>.qmdb`; Delu Pad bundles `web/delu-library/` (plain Markdown) as `libraries/delu.qmdb` and opens it by default. Serve the folder with any static server, for example `python3 -m http.server 8791 --bind 127.0.0.1` (port 8787 may be taken by wrangler on a dev machine).
 
+## Android build
+
+A native Android app: the same GPUI program (src/main.rs, built as the `delu_pad` cdylib from src/android_lib.rs) on the `gpui_android` backend (vendor patch 0061), loaded by a GameActivity host (app/android/, package `app.delu.pad`). The library is app-private storage, seeded on first launch from the demo bundle (`assets/delu.qmdb`, the same `web/delu-library` as the web build; src/bundle.rs, src/android.rs).
+
+One-time tools: `cargo install cargo-ndk`, `rustup target add aarch64-linux-android` (run inside app/), the Android SDK with an NDK (tested with 30.0.16248370), platform 36 and build-tools, a JDK 17+ (`JAVA_HOME`), and network access for Gradle's first run.
+
+```sh
+scripts/android-build.sh                      # -> app/target/android/delu-pad-debug.apk (arm64-v8a)
+adb install -r app/target/android/delu-pad-debug.apk
+adb shell am start -n app.delu.pad/.MainActivity
+```
+
+The Rust side builds with `--profile android` (opt-level 2, no LTO, about a minute) and Gradle only packages it. Logs: `adb logcat -s delu:V RustStdoutStderr:V AndroidRuntime:E`. The APK is about 110 MB (unstripped fonts and the shared library).
+
+Choices: targetSdk 34 and `WindowCompat.setDecorFitsSystemWindows(true)` keep the surface inside the system bars, because the app has no inset handling yet; `adjustResize` shrinks the surface when the keyboard opens; the activity handles configuration changes itself, so rotation resizes the window without recreating it.
+
+Gaps: no folder picker (SAF) and no git sync, so the library cannot leave the app's private storage; credentials use the in-memory store (the Android Keystore bridge in `gpui_android` is not wired); the phone layout is the desktop layout at 393 dp (the responsive layout of `src/delu_mobile/` is another branch); a very short `adb input tap` does not click buttons (a 120 ms press does; real fingers not tested); no `x86_64` or `armv7` build was tried; no release signing. More in docs/research/research-android-port.md.
+
 ## Download size (web release)
 
 Measured on the output of `scripts/web-build.sh` (web profile, wasm-opt -Oz), this tree after the wasm32 cleanup. Every file is compressed on its own, as a static server would send it: `gzip -9 -c` and `brotli -q 11 -c` (Homebrew brotli 1.2.1), counted with `wc -c`. "Folder" is every file in the output folder. "First load" is what the page fetches at start: `quiet_md.js`, `quiet_md_bg.wasm`, `icon.png`, `libraries/delu.qmdb` and the five fonts `index.html` preloads.

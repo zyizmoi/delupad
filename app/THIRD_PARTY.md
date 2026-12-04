@@ -791,6 +791,10 @@ SOFTWARE.
 
 rough.js, hachure-fill, points-on-curve, points-on-path, path-data-parser, perfect-freehand and nanoid use the same MIT terms. Copyright holders are listed in the table.
 
+## Android platform backend
+
+`app/vendor/zed/crates/gpui_android/` is adapted from the Android support in [Zed pull request 61057](https://github.com/zed-industries/zed/pull/61057) (branch `feat-android-support` of monzeromer-lab/zed), Apache-2.0, ported to this snapshot's platform traits (patch 0061). The Gradle host in `app/android/` follows that PR's `android-host` example (`NativeBridge.java` is copied). The notice is in `gpui_android/NOTICE`. The AGPL ports (itsbalamurali/gpui-mobile, longbridge/gpui-mobile) were not read or copied.
+
 ## Mermaid renderer
 
 Mermaid code blocks are drawn by [pele-rs](https://github.com/nexmoe/pele-rs) (commit `06674734`, version 0.6.0), vendored in `vendor/pele-rs` with 13 of its diagram types. It is a Rust port of [Pele](https://github.com/obsidianmd/pele) 1.13.0, Obsidian's Mermaid renderer, by [nexmoe](https://github.com/nexmoe), built on [fermaid](https://github.com/tenyi/fermaid) 0.5.1 by Teng-Yi Tseng ([tenyi](https://github.com/tenyi)). It follows the diagram syntax of [Mermaid](https://github.com/mermaid-js/mermaid). pele-rs is offered under MIT OR Apache-2.0 OR BSD-3-Clause OR 0BSD; Quiet uses it under MIT. Its license texts and `NOTICE` (provenance and the upstream notices) are in `vendor/pele-rs`.

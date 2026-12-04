@@ -67,7 +67,7 @@ pub(crate) fn power() -> (Option<bool>, Option<bool>) {
 }
 
 /// On battery: a battery exists and is discharging. No battery at all (a desktop) is "not on battery".
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 fn native_on_battery() -> Option<bool> {
     use starship_battery::State;
     let manager = starship_battery::Manager::new().ok()?;
@@ -78,6 +78,12 @@ fn native_on_battery() -> Option<bool> {
         discharging |= matches!(b.state(), State::Discharging | State::Empty);
     }
     Some(any && discharging)
+}
+
+/// Android: the battery state needs a JNI query that is not wired yet; unknown never blocks a check.
+#[cfg(target_os = "android")]
+fn native_on_battery() -> Option<bool> {
+    None
 }
 
 #[cfg(not(target_family = "wasm"))]
