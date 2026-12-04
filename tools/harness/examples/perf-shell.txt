@@ -83,8 +83,9 @@ idle 11000
 wait 500
 # settled: must log draws 0
 idle 5000
-# typing, then a long settle. Finding of batch 1: on main this still draws about once a second well after
-# the blink has ended (a typed note keeps notifying the Workspace); 4,000 ms so it stays out of the gate above.
+# typing, then a long settle: after the caret's blink window (10 s) the window must be at rest again, whatever the
+# keystroke set going (saving, the reader, the library watcher). Batch 2 fixed the watcher loop that kept it drawing
+# about once a second; `idle 6000` must log draws 0 (budget shell.idle_after_typing_draws).
 bench 3 type x
 wait 15000
-idle 4000
+idle 6000
