@@ -331,7 +331,10 @@ impl Workspace {
                 let sub = phone.then(|| {
                     let w = when(e);
                     if active && now_notes > 0 {
-                        format!("{w} \u{b7} {now_notes} margin notes")
+                        format!(
+                            "{w} \u{b7} {}",
+                            crate::plural::counted(now_notes, "margin note")
+                        )
                     } else {
                         w
                     }
@@ -464,12 +467,13 @@ impl Workspace {
                     .text_size(px(11.5))
                     .text_color(ink3)
                     .child(format!(
-                        "{} \u{b7} {files} files",
+                        "{} \u{b7} {}",
                         if lib_name.is_empty() {
                             "Delu Notes".into()
                         } else {
                             lib_name
-                        }
+                        },
+                        crate::plural::counted(files, "file")
                     )),
             )
             .child(
@@ -699,7 +703,10 @@ impl Workspace {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .child(format!("{lib_name} \u{b7} {files} files")),
+                    .child(format!(
+                        "{lib_name} \u{b7} {}",
+                        crate::plural::counted(files, "file")
+                    )),
             )
             .child(
                 div()

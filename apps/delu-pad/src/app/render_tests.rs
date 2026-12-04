@@ -2765,6 +2765,34 @@ fn the_trash_header_fits_a_phone_and_opens_the_drawer(cx: &mut TestAppContext) {
     assert!(ws.read_with(cx, |w, _| w.mobile.drawer && w.view == View::Trash));
 }
 
+/// A folder crumb opens that folder's page (QA 36): the library's own crumb and each folder's.
+#[gpui::test]
+fn a_folder_crumb_opens_the_folders_page(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    draw(cx, &ws, (1360., 900.));
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let top = w
+                .entries
+                .iter()
+                .find(|e| crate::shared_store::top_of_row(&e.id).is_some())
+                .map(|e| e.id.clone())
+                .expect("the library's row");
+            let essays = w
+                .entries
+                .iter()
+                .find(|e| e.meta.folder.as_deref() == Some("Essays"))
+                .map(|e| e.id.clone())
+                .expect("the Essays folder");
+            for id in [essays, top] {
+                w.open(&id, window, cx);
+                assert!(w.current.is_none(), "a folder page, not a note");
+                assert_eq!(w.folder_current.as_deref(), Some(id.as_str()));
+            }
+        })
+    });
+}
+
 /// The library switcher at the top of the sidebar opens the library menu, on a desktop window and a tablet.
 #[gpui::test]
 fn a_second_press_on_the_library_switcher_closes_its_menu(cx: &mut TestAppContext) {

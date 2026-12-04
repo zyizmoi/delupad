@@ -1123,8 +1123,8 @@ impl Workspace {
         let head = self.voice_header(
             "Unfiled",
             Some(format!(
-                "{} voice notes not in any note yet",
-                self.voice.unfiled.len()
+                "{} not in any note yet",
+                crate::plural::counted(self.voice.unfiled.len(), "voice note")
             )),
             Held::Paused,
             window,

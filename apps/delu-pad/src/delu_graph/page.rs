@@ -41,8 +41,8 @@ impl Workspace {
             String::new()
         };
         let status = format!(
-            "{} notes{areas} \u{b7} {} proposed{}",
-            st.notes,
+            "{}{areas} \u{b7} {} proposed{}",
+            crate::plural::counted(st.notes, "note"),
             st.proposed,
             if st.stale {
                 " \u{b7} an update is waiting"

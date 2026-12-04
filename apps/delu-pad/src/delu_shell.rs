@@ -1058,7 +1058,10 @@ impl Workspace {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .child(format!("{path} \u{b7} {files} files")),
+                    .child(format!(
+                        "{path} \u{b7} {}",
+                        crate::plural::counted(files, "file")
+                    )),
             )
             .child(
                 crate::ui::header_icon("dl-settings", "sliders")
@@ -1390,18 +1393,8 @@ impl Workspace {
                 + if touch { 6. } else { 12. };
         let gx_chip = self.gx_chip(cx).filter(|_| !touch);
         let chip_chars = gx_chip.map_or(0, |(n, t, p)| {
-            let mut s = if n + p == 0 {
-                11
-            } else {
-                format!("{n} connections").len()
-            };
-            if t > 0 {
-                s += format!(" · {t} tension").len();
-            }
-            if p > 0 {
-                s += format!(" · {p} proposed").len();
-            }
-            s
+            let parts = crate::plural::chip_parts(n, t, p);
+            parts.iter().map(String::len).sum::<usize>() + 3 * (parts.len() - 1)
         });
         // What the right side keeps in any case, and what goes as the room shortens, in the
         // design's order (design/navigation/desktop-medium.png): the mic's word, then the cadence
@@ -1478,17 +1471,7 @@ impl Workspace {
         let chip_el = gx_chip.filter(|_| plan.chip).map(|(n, t, p)| {
             let on = self.gx.panel;
             // a new note says so too: the chip is how the Connections are reached (spec 5)
-            let mut parts = vec![if n + p == 0 {
-                "Connections".to_string()
-            } else {
-                format!("{n} connections")
-            }];
-            if t > 0 {
-                parts.push(format!("{t} tension"));
-            }
-            if p > 0 {
-                parts.push(format!("{p} proposed"));
-            }
+            let parts = crate::plural::chip_parts(n, t, p);
             div()
                 .id("tb-conn")
                 .no_drag()

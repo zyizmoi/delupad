@@ -733,7 +733,10 @@ impl Workspace {
                 ),
             ],
             _ => vec![
-                format!("{} connections", fmt_n(scene.map_or(0, |s| s.connections))),
+                {
+                    let n = scene.map_or(0, |s| s.connections);
+                    format!("{} connection{}", fmt_n(n), if n == 1 { "" } else { "s" })
+                },
                 format!(
                     "sorted by {}",
                     ["From", "Relation", "To", "Source", "Strength"][self.gx.sort.0.min(4)]
