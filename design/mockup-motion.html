@@ -143,9 +143,12 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .delu{display:inline-block;flex:none;line-height:0}
 .delu svg{display:block;overflow:visible}
 .delu .pad{fill:var(--hl)} .delu .ear{fill:var(--hl-edge);transform-box:view-box;transform-origin:164px 92px}
-.delu .eyes{fill:var(--hl-ink);transform-box:view-box;transform-origin:128px 150px}
+.delu .eyes{fill:var(--hl-ink);transform-box:view-box;transform-origin:128px 134px}
+.delu .mouth{fill:var(--hl-ink);transform-box:view-box;transform-origin:128px 180px}
+.delu .wave{fill:var(--hl-ink);opacity:0;transform-box:view-box;transform-origin:128.5px 176px}
 .delu .open{opacity:0}
 .delu.nap .shut{transform:translateY(12px) scaleY(.5)}
+.delu.nap .mouth{transform:translateY(12px) scale(.8)}
 .delu{position:relative}
 .delu .zz{position:absolute;right:-8%;top:-6%;font:500 1px/1 var(--font-mono);color:var(--ink-3);opacity:0;pointer-events:none}
 .delu-stage{display:flex;gap:var(--s7);align-items:center;background:var(--paper);border:1px solid var(--rule);border-radius:var(--r-lg);padding:var(--s6) var(--s7);flex-wrap:wrap}
@@ -276,13 +279,14 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   </figure>
 
   <figure class="shot">
-    <figcaption><h2>Delu</h2><p>At rest Delu is the logo: eyes shut, off in its own head, perfectly still. Each moment answers something you just did, is rate-limited, and ends back at rest. Press quickly to see moments being dropped.</p></figcaption>
+    <figcaption><h2>Delu</h2><p>At rest Delu is the logo: eyes shut over a small round mouth, off in its own head, perfectly still. The mouth closes up when Delu attends to something (a peek, a sheepish look) and opens when it is moved (“oh!” when you argue back, one breath out as it naps, one yawn as it wakes). When a read fails it worries: the “o” turns to a soft wave and back. Each moment answers something you just did, is rate-limited, and ends back at rest. Press quickly to see moments being dropped.</p></figcaption>
     <div class="ctl">
       <button class="btn" data-m="peek">A note arrives · peek</button>
       <button class="btn btn--hl" data-m="hop">Check me · hop</button>
       <button class="btn" data-m="nod">Fair point · nod</button>
       <button class="btn" data-m="sheepish">Dismiss · sheepish</button>
       <button class="btn" data-m="perk">Argue back · perks up</button>
+      <button class="btn" data-m="worry">A read fails · worried</button>
       <button class="btn" data-m="flick">Pin · ear flick</button>
       <button class="btn" data-m="wiggle">Confirm · wiggle</button>
       <button class="btn" data-m="nap">Focus mode · nap</button>
@@ -390,10 +394,10 @@ const leave=(el,{x=0,y=0,dur=T.exit}={})=>play(el,[{opacity:1,transform:'none'},
   $('#tokens').append(b)});
 
 /* ---- Delu ---- */
-const DELU=`<svg viewBox="0 0 256 256"><path class="pad" d="M74 28 H164 L228 92 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z"/><path class="ear" d="M164 28 L228 92 H182 A18 18 0 0 1 164 74 Z"/><path class="eyes shut" d="M63 136 A30 30 0 0 0 123 136 A8 8 0 0 0 107 136 A14 14 0 0 1 79 136 A8 8 0 0 0 63 136 Z M133 136 A30 30 0 0 0 193 136 A8 8 0 0 0 177 136 A14 14 0 0 1 149 136 A8 8 0 0 0 133 136 Z"/><g class="eyes open"><ellipse cx="93" cy="150" rx="15" ry="17"/><ellipse cx="163" cy="150" rx="15" ry="17"/></g></svg>`;
+const DELU=`<svg viewBox="0 0 256 256"><path class="pad" d="M74 28 H164 L228 92 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z"/><path class="ear" d="M164 28 L228 92 H182 A18 18 0 0 1 164 74 Z"/><path class="eyes shut" d="M63 120 A30 30 0 0 0 123 120 A8 8 0 0 0 107 120 A14 14 0 0 1 79 120 A8 8 0 0 0 63 120 Z M133 120 A30 30 0 0 0 193 120 A8 8 0 0 0 177 120 A14 14 0 0 1 149 120 A8 8 0 0 0 133 120 Z"/><g class="eyes open"><ellipse cx="93" cy="134" rx="15" ry="17"/><ellipse cx="163" cy="134" rx="15" ry="17"/></g><path class="mouth" d="M117 180 A11 12 0 1 0 139 180 A11 12 0 1 0 117 180 Z"/><path class="wave" d="M113.1 182.1 Q114.9 179.3 116.3 177.9 Q117.8 176.4 118.7 176 Q119.5 175.6 119.8 175.6 Q120.1 175.6 120.6 175.8 Q121.2 176 122.1 176.8 Q123 177.7 123.9 179.2 Q125.5 181.7 127.5 183.8 Q129.6 185.8 132.4 187.1 Q135.2 188.4 138.5 188.4 Q141.8 188.2 144.7 186.6 Q147.6 184.9 149.9 182.2 Q152.3 179.6 154.3 175.8 A6 6 0 0 0 143.7 170.2 Q142.2 172.9 140.9 174.3 Q139.6 175.7 138.9 176.1 Q138.2 176.4 138 176.4 Q137.8 176.4 137.3 176.2 Q136.8 176 135.9 175.2 Q135 174.3 134.1 172.8 Q132.5 170.3 130.4 168.2 Q128.4 166.2 125.6 164.9 Q122.7 163.6 119.4 163.6 Q116.1 163.8 113.1 165.3 Q110.2 166.9 107.7 169.6 Q105.1 172.2 102.9 175.9 A6 6 0 0 0 113.1 182.1 Z"/></svg>`;   // .wave: the worried mouth of design/logo/svg/delu-pad-symbol-worried-color.svg
 $$('.delu').forEach(el=>{el.innerHTML=DELU;const s=el.dataset.size;$('svg',el).setAttribute('width',s);$('svg',el).setAttribute('height',s);const z=document.createElement('span');z.className='zz';z.textContent='z';z.style.fontSize=Math.max(9,s*.3)+'px';el.append(z)});
 // the rate limiter of motion.md §5 (app: design::motion::Moments)
-const GAP={peek:20e3,hop:1e3,nod:4e3,sheepish:4e3,perk:4e3,flick:4e3,wiggle:4e3,nap:0,blink:4e3};
+const GAP={peek:20e3,hop:1e3,nod:4e3,sheepish:4e3,perk:4e3,flick:4e3,wiggle:4e3,nap:0,blink:4e3,worry:4e3};
 const lim={last:{},recent:[],typed:-1e9};
 function allowed(m,now){
   if(reduced) return 'reduced motion';
@@ -412,15 +416,18 @@ function moment(m){
   if(m==='nap'){const on=!$('.delu').classList.contains('nap');if(why&&why!=='reduced motion')return;$('#delu-say').textContent=on?'played: nap (stays asleep until woken)':'played: wake';
     $$('.delu').forEach(el=>{el.classList.toggle('nap',on);if(reduced)return;const k=$('svg',el).width.baseVal.value/22;
       if(on){play($('.shut',el),[{transform:'none'},{transform:'translateY(12px) scaleY(.5)'}],{duration:T.long,easing:E.out});
+        play($('.mouth',el),[{transform:'none'},{transform:'translateY(11px) scale(1)',offset:.3},{transform:'translateY(12px) scale(.8)',offset:.6},{transform:'translateY(12px) scale(.8)'}],{duration:T.peek,easing:'ease-out'});
         play($('.zz',el),[{opacity:0,transform:'none'},{opacity:1,transform:`translate(${2*k}px,${-4*k}px)`,offset:.4},{opacity:0,transform:`translate(${4*k}px,${-9*k}px)`}],{duration:T.peek,easing:'linear'})}
       else{play($('.shut',el),[{transform:'translateY(12px) scaleY(.5)'},{transform:'none'}],{duration:T.short,easing:E.out});
+        play($('.mouth',el),[{transform:'translateY(12px) scale(.8)'},{transform:'scale(1.15,1.5)',offset:.38},{transform:'none',offset:.7},{transform:'none'}],{duration:T.beat,easing:'ease-in-out'});
         play($('svg',el),[{transform:'none',easing:E.out},{transform:`translateY(${-D.hop*k}px)`,offset:.3,easing:E.hop},{transform:'none'}],{duration:T.beat})}});return}
   if(why) return;
   $$('.delu').forEach(el=>{
-    const sv=$('svg',el),shut=$('.shut',el),open=$('.open',el),ear=$('.ear',el);
+    const sv=$('svg',el),shut=$('.shut',el),open=$('.open',el),ear=$('.ear',el),mouth=$('.mouth',el);
     if(m==='peek'){
       play(shut,[{opacity:1,transform:'none'},{opacity:0,transform:'scaleY(.1)',offset:.09},{opacity:0,transform:'scaleY(.1)',offset:.91},{opacity:1,transform:'none'}],{duration:T.peek,easing:'linear'});
       play(open,[{opacity:0,transform:'scaleY(.1)'},{opacity:1,transform:'none',offset:.11},{opacity:1,transform:'none',offset:.32},{opacity:1,transform:'translateX(10px)',offset:.46},{opacity:1,transform:'translateX(10px)',offset:.76},{opacity:1,transform:'none',offset:.89},{opacity:0,transform:'scaleY(.1)'}],{duration:T.peek,easing:'linear'});
+      play(mouth,[{transform:'none'},{transform:'scale(.7)',offset:.1},{transform:'scale(.7)',offset:.9},{transform:'none'}],{duration:T.peek,easing:'linear'});
     }else if(m==='blink'){
       play(shut,[{opacity:1},{opacity:0,offset:.3},{opacity:0,offset:.7},{opacity:1}],{duration:T.short*2,easing:'linear'});
       play(open,[{opacity:0,transform:'scaleY(.1)'},{opacity:1,transform:'none',offset:.35},{opacity:1,transform:'none',offset:.65},{opacity:0,transform:'scaleY(.1)'}],{duration:T.short*2,easing:'linear'});
@@ -437,8 +444,16 @@ function moment(m){
       play(shut,[{opacity:1,transform:'none'},{opacity:0,transform:'scaleY(.1)',offset:.12},{opacity:0,transform:'scaleY(.1)',offset:.86},{opacity:1,transform:'none'}],{duration:T.peek*.8,easing:'linear'});
       play(open,[{opacity:0,transform:'scaleY(.1)'},{opacity:1,transform:'none',offset:.14},{opacity:1,transform:to,offset:.34,easing:m==='perk'?E.hop:E.out},{opacity:1,transform:to,offset:.72},{opacity:1,transform:'none',offset:.85},{opacity:0,transform:'scaleY(.1)'}],{duration:T.peek*.8,easing:'linear'});
       play(ear,[{transform:'none',easing:E.out},{transform:earTo,offset:.3},{transform:earTo,offset:.7,easing:E.pop},{transform:'none'}],{duration:T.peek*.8});
+      const lips=m==='perk'?'scale(1.3)':'translateX(5px) scale(.6)';
+      play(mouth,[{transform:'none'},{transform:'none',offset:.14,easing:m==='perk'?E.hop:E.out},{transform:lips,offset:.34},{transform:lips,offset:.72},{transform:'none',offset:.86},{transform:'none'}],{duration:T.peek*.8,easing:'linear'});
     }else if(m==='flick'){
       play(ear,[{transform:'none',easing:E.out},{transform:'scale(.55)',offset:.25,easing:E.hop},{transform:'none'}],{duration:T.beat});
+    }else if(m==='worry'){
+      // the "o" flattens to a dash, the wave grows out of the dash (one swap where they look alike), holds, and turns back; the corner droops a little
+      const dash='scale(2,.3)', thin='scale(.7,.2)', wave=$('.wave',el);
+      play(mouth,[{opacity:1,transform:'none'},{opacity:1,transform:dash,offset:.075},{opacity:0,transform:dash,offset:.076},{opacity:0,transform:dash,offset:.899},{opacity:1,transform:dash,offset:.9},{opacity:1,transform:'none'}],{duration:T.peek,easing:'linear'});
+      play(wave,[{opacity:0,transform:thin},{opacity:0,transform:thin,offset:.075},{opacity:1,transform:thin,offset:.076,easing:E.out},{opacity:1,transform:'none',offset:.15},{opacity:1,transform:'none',offset:.8},{opacity:1,transform:thin,offset:.899},{opacity:0,transform:thin,offset:.9},{opacity:0,transform:thin}],{duration:T.peek,easing:'linear'});
+      play(ear,[{transform:'none',easing:E.out},{transform:'scale(.85)',offset:.15},{transform:'scale(.85)',offset:.8,easing:E.out},{transform:'none'}],{duration:T.peek});
     }
   });
 }

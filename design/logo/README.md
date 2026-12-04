@@ -17,6 +17,7 @@ The logo is a dreaming pad: the pear tile the app already uses, fast asleep, wit
 | Symbol | App icon, favicon, avatar, the sidebar tile | `svg/delu-pad-symbol-*.svg` |
 | Symbol, small | Any symbol drawn at 24 px or below | `svg/delu-pad-symbol-small-*.svg` |
 | Wordmark | Next to an app icon that already shows the symbol | `svg/delu-pad-wordmark-*.svg` |
+| Symbol, worried | Inside the app only: Delu as a character when something went wrong (§7). Never as the logo | `svg/delu-pad-symbol-worried-*.svg`, `svg/delu-pad-symbol-small-worried-*.svg` |
 
 Each version comes in these colourways:
 
@@ -71,12 +72,25 @@ Every installed copy of every asset, and the one command that regenerates them, 
 ## 6. Don'ts
 
 - Don't stretch, rotate or recolour the logo.
-- Don't open the eyes, change or remove the mouth, add other features or move the corner.
+- Don't open the eyes, change or remove the mouth, add other features or move the corner. The worried symbol (§7) is the one other face that is drawn, and it is not the logo.
 - Don't add shadows, outlines, gradients or glows.
 - Don't change the spacing between the pad and the name.
 - Don't place it on a busy background without a plain panel behind it.
 
-## 7. Open items
+## 7. The worried face
+
+![Delu, worried](svg/delu-pad-symbol-worried-color.svg)
+
+Delu has one other face: worried, for the moment something it tried went wrong (a read that failed, a model it could not reach, a voice note it could not file). It is the logo with **one soft wave** for a mouth in place of the "o", and nothing else changed. It is face E ("Wave") of the round-4 study (`concepts/round-4/explorations-4.png`, `e2-wave-*.svg`); face C, the little "o", is the logo.
+
+- **Files:** `svg/delu-pad-symbol-worried-color.svg` and `-black.svg`, and for 24 px and below `svg/delu-pad-symbol-small-worried-color.svg` and `-black.svg`. Pad, corner and eyes are the same paths as the symbol they stand beside; `scripts/brand-assets.sh` refuses to run if they drift apart.
+- **The wave:** the study's centre line (`M108 181 C116 168 124 170 129 178 S142 188 149 175`, 12 thick, round ends), moved up 2 with the eye line and converted to an outline so it can be cut out of a one-colour pad. The small drawing is the same wave 1.6 times the size and 18 thick, centred where the small "o" is (128, 188), so it still reads as a wave at 14 px.
+- **Where it is used:** in the app only, and only where Delu is a character: in one colour, tinted with the ink of the text beside it, like the standard mark. The installed copies are `apps/delu-pad/assets/icons/delu-mark-error.svg` (the still mark; the code switches between it and `delu-mark.svg`) and `apps/delu-pad/assets/branding/delu/mouth-wave.svg` (the live pad's mouth layer). How it moves, and what counts as "went wrong", is in [design/motion.md](../motion.md) §5, "Worried".
+- **Where it is not:** the app icon, the favicon, the wordmark lockups, the website, print. The logo does not worry. There is no error colour either: the worried face is ink, never red.
+
+## 8. Open items
 
 - No trademark search has been done.
-- The mouth was added on 4 December 2026. Every file in this folder has it. The installed copies listed in [INVENTORY.md](INVENTORY.md) still show the earlier drawing without a mouth until `scripts/brand-assets.sh` is run and the hand-drawn copies are redrawn: the live mark layers, the `delu-mark` icon, the mockups and their rendered frames, the Android themed icon and the Safari mask icon. The motion spec ([design/motion.md](../motion.md)) describes the face as pad, corner and eyes, and has no pose for the mouth yet.
+- The mouth was added on 4 December 2026. Every file in this folder has it, and so does every installed copy listed in [INVENTORY.md](INVENTORY.md): `scripts/brand-assets.sh` now also cuts the app's own mark from the masters (the live mark layers and the one-colour `delu-mark` icon), the mockups and their rendered frames are redrawn, and the motion spec ([design/motion.md](../motion.md) §5, "The mouth") says how the mouth behaves in each pose.
+- In the app, the colour logo is the app's identity only (app icon, About, the library tile). Where Delu is an agent or a character it is the one-colour symbol, tinted with the ink of the text beside it ([design/motion.md](../motion.md) §5, "One colour where Delu is a character").
+- The live pad uses the small drawing at every size, including the 96 px hello on the first-run page; the kit asks for the regular symbol above 24 px. Layers cut from the regular symbol would fix that.
