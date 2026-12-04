@@ -8,7 +8,7 @@ Status values:
 - `inherited`: comes from the Quiet.md fork; not yet built or checked on this platform by us.
 - `in progress`, `planned`, `n/a`.
 
-During development only the web build is viewed; the macOS app is compiled, never launched. CI compiles `app/` on macOS, Windows and Linux and builds the web demo (the `app (…)` jobs in `.github/workflows/ci.yml`); nobody has run the app on Windows or Linux yet.
+During development only the web build is viewed; the macOS app is compiled, never launched. CI (`cicd/ci.yaml`, on the owner's Mac) compiles and lints `app/` and builds the FAST web demo. Nothing builds the app for Windows or Linux now, and nobody has run it on either yet.
 
 Phases are from [BRIEF §8](BRIEF.md#8-roadmap). Last updated 4 Dec 2026. The Android column was checked on the `delu_phone` and `delu_tablet` emulators; see [research-android-port.md](research/research-android-port.md).
 
