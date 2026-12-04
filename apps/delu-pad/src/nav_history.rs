@@ -1086,7 +1086,10 @@ mod tests {
         use std::time::Duration;
         assert!(held_for(Duration::from_millis(500)));
         assert!(held_for(Duration::from_millis(600)));
-        assert!(!held_for(Duration::from_millis(900)), "the app stalled: a click");
+        assert!(
+            !held_for(Duration::from_millis(900)),
+            "the app stalled: a click"
+        );
         assert!(!held_for(Duration::from_millis(100)));
     }
 
