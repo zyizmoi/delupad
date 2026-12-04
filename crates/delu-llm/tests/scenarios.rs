@@ -1,7 +1,6 @@
-//! The same scenarios against both engines behind `LlmClient`: rig-core (this crate) and the
-//! Vercel AI SDK harness inside QuickJS (`delu-js-host`), over one local mock server.
+//! The 32 provider scenarios against the rig client over one local mock server.
 //!
-//! Prints a matrix (`target/spike-matrix.md`). Each check is one observable fact: a header or
+//! Writes a matrix (`target/scenario-matrix.md`). Each check is one observable fact: a header or
 //! body field the provider would see, or a field of the decoded answer.
 #![allow(
     clippy::disallowed_methods,
@@ -15,15 +14,12 @@ mod mock;
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use delu_ai::{
-    CacheTtl, CompletionRequest, CompletionResponse, HarnessAuth, LlmClient, LlmError, Message,
-    ModelRef, Part, ProviderKind, Role, SessionKey, Thinking, decode_harness_response,
-    encode_harness_request,
+    CacheTtl, CompletionRequest, CompletionResponse, LlmClient, LlmError, Message, ModelRef, Part,
+    ProviderKind, Role, SessionKey, Thinking,
 };
-use delu_js_host::{HostConfig, JsHost, ReqwestClient};
-use delu_llm_rig::RigClient;
+use delu_llm::{Auth, RigClient};
 use mock::{MockServer, Seen};
 use serde_json::{Value, json};
 
@@ -113,19 +109,15 @@ impl Scenario {
         r
     }
 
-    fn auth(&self, server: &MockServer, engine: &str) -> HarnessAuth {
+    fn auth(&self, server: &MockServer) -> Auth {
         let mut a = match (self.key, self.bearer) {
-            (Some(k), true) => HarnessAuth::bearer(k),
-            (Some(k), false) => HarnessAuth::api_key(k),
-            (None, _) => HarnessAuth::default(),
+            (Some(k), true) => Auth::bearer(k),
+            (Some(k), false) => Auth::api_key(k),
+            (None, _) => Auth::default(),
         };
-        a.base_url = Some(server.url(&self.key_for(engine)));
+        a.base_url = Some(server.url(&self.name));
         a.extra_headers = self.headers.clone();
         a
-    }
-
-    fn key_for(&self, engine: &str) -> String {
-        format!("{engine}-{}", self.name)
     }
 
     fn check(mut self, name: &'static str, f: impl Fn(&Outcome) -> bool + 'static) -> Self {
@@ -517,107 +509,49 @@ fn scenarios() -> Vec<Scenario> {
     v
 }
 
-fn bundle() -> String {
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../packages/ai-harness/dist/ai-harness.iife.js");
-    std::fs::read_to_string(&p)
-        .unwrap_or_else(|e| panic!("build packages/ai-harness first ({e}): {p:?}"))
-}
-
 #[tokio::test(flavor = "multi_thread")]
-async fn both_engines_over_the_same_mock() {
+async fn the_rig_client_over_the_mock() {
     let server = MockServer::start();
-    let host =
-        JsHost::start(HostConfig::new(bundle(), Arc::new(ReqwestClient::new()))).expect("start");
-    let mut table: Vec<(String, &'static str, [bool; 2], [Option<String>; 2])> = vec![];
+    let mut table: Vec<(String, &'static str, bool, Option<String>)> = vec![];
     for s in scenarios() {
-        let mut outcomes = vec![];
-        for engine in ["aisdk", "rig"] {
-            let auth = s.auth(&server, engine);
-            let req = s.request();
-            let result = if engine == "rig" {
-                RigClient::new(auth).complete(req).await
-            } else {
-                let json = encode_harness_request(&req, &auth).unwrap();
-                match host.run(json).await {
-                    Ok(out) => decode_harness_response(&out),
-                    Err(e) => Err(LlmError::Network(e.to_string())),
-                }
-            };
-            let seen = server.last(&s.key_for(engine));
-            writeln!(
-                DETAIL.lock().unwrap(),
-                "== {} [{engine}]\nresult: {:?}\nseen: {}\n",
-                s.name,
-                result,
-                seen.as_ref().map_or(String::from("-"), |x| format!(
-                    "{} {:?} {}",
-                    x.path, x.headers, x.body
-                ))
-            )
-            .unwrap();
-            outcomes.push(Outcome { result, seen });
-        }
+        let auth = s.auth(&server);
+        let result = RigClient::new(auth).complete(s.request()).await;
+        let seen = server.last(&s.name);
+        writeln!(
+            DETAIL.lock().unwrap(),
+            "== {}\nresult: {:?}\nseen: {}\n",
+            s.name,
+            result,
+            seen.as_ref().map_or(String::from("-"), |x| format!(
+                "{} {:?} {}",
+                x.path, x.headers, x.body
+            ))
+        )
+        .unwrap();
+        let outcome = Outcome { result, seen };
         for (name, f) in &s.checks {
-            let a = f(&outcomes[0]);
-            let r = f(&outcomes[1]);
-            let note = |o: &Outcome| o.result.as_ref().err().map(|e| format!("{e:?}"));
-            table.push((
-                s.name.clone(),
-                name,
-                [a, r],
-                [note(&outcomes[0]), note(&outcomes[1])],
-            ));
+            let note = outcome.result.as_ref().err().map(|e| format!("{e:?}"));
+            table.push((s.name.clone(), name, f(&outcome), note));
         }
     }
-    let mut md = String::from("| scenario | check | AI SDK | rig |\n|---|---|---|---|\n");
-    let (mut pa, mut pr) = (0, 0);
-    for (sname, check, [a, r], _) in &table {
-        pa += usize::from(*a);
-        pr += usize::from(*r);
-        let m = |b: bool| if b { "pass" } else { "FAIL" };
-        writeln!(md, "| {sname} | {check} | {} | {} |", m(*a), m(*r)).unwrap();
-    }
-    writeln!(
-        md,
-        "\n{} checks: AI SDK {pa} pass, rig {pr} pass",
-        table.len()
-    )
-    .unwrap();
-    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/spike-matrix.md");
-    std::fs::write(
-        out.with_file_name("spike-detail.txt"),
-        &*DETAIL.lock().unwrap(),
-    )
-    .unwrap();
-    std::fs::write(&out, &md).unwrap();
-    println!("{md}");
-    // The known gaps, pinned: a change in either engine (or in the mock) shows up here.
-    let mut gaps: Vec<String> = vec![];
-    for (sname, check, [a, r], _) in &table {
-        if !a {
-            gaps.push(format!("aisdk | {sname} | {check}"));
-        }
-        if !r {
-            gaps.push(format!("rig | {sname} | {check}"));
+    let mut md = String::from("| scenario | check | rig |\n|---|---|---|\n");
+    let mut failed = vec![];
+    for (sname, check, ok, note) in &table {
+        let m = if *ok { "pass" } else { "FAIL" };
+        writeln!(md, "| {sname} | {check} | {m} |").unwrap();
+        if !ok {
+            failed.push(format!("{sname} | {check} | {note:?}"));
         }
     }
-    gaps.sort();
-    let mut expected = [
-        "aisdk | openrouter_cache | provider.require_parameters (silent-drop guard)",
-        "aisdk | opencode_go | custom user-agent kept (prefix)",
-        "aisdk | vercel_gateway | usage 700/4000/300/-/20",
-        "rig | anthropic_cache | exactly our 2 cache_control marks, both ttl 1h",
-        "rig | openrouter_cache | per-block marks at our 2 breakpoints (not only top-level)",
-        "rig | openrouter_cache | provider.require_parameters (silent-drop guard)",
-        "rig | vercel_gateway | per-block marks at our 2 breakpoints (not only top-level)",
-    ];
-    expected.sort_unstable();
-    assert_eq!(gaps, expected, "the set of known gaps changed");
-    // Errors that explain a FAIL.
-    for (sname, check, [a, r], [ea, er]) in &table {
-        if !a || !r {
-            println!("DETAIL {sname} / {check}: aisdk={ea:?} rig={er:?}");
-        }
-    }
+    writeln!(md, "\n{} checks, {} failed", table.len(), failed.len()).unwrap();
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("scenario-detail.txt"), &*DETAIL.lock().unwrap()).unwrap();
+    std::fs::write(dir.join("scenario-matrix.md"), &md).unwrap();
+    assert!(failed.is_empty(), "failed checks:\n{}", failed.join("\n"));
+    assert_eq!(
+        scenarios().len(),
+        32,
+        "the scenario count is part of the contract"
+    );
 }

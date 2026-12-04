@@ -1,9 +1,11 @@
 //! rig errors and replies to the delu-ai vocabulary.
 
-use delu_ai::{CacheTtl, CompletionResponse, LlmError};
+use delu_ai::{CompletionResponse, LlmError};
 use rig::completion::FinishReason;
 use rig::error::ProviderError;
 use rig_core as rig;
+
+use crate::usage::UsageSpec;
 
 /// Words in an error body that mean "a plan or spending limit", the same list as the JS harness.
 const QUOTA: [&str; 7] = [
@@ -25,7 +27,13 @@ fn retry_after_ms(h: Option<&http::HeaderMap>) -> Option<u64> {
         return Some(ms);
     }
     let s: f64 = h.get("retry-after")?.to_str().ok()?.trim().parse().ok()?;
-    Some((s.max(0.0) * 1000.0).round() as u64)
+    Some(secs_to_ms(s))
+}
+
+// Reason: seconds to whole milliseconds; the value is clamped to be non-negative first.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn secs_to_ms(s: f64) -> u64 {
+    (s.max(0.0) * 1000.0).round() as u64
 }
 
 pub(crate) fn map(e: &ProviderError) -> LlmError {
@@ -57,8 +65,7 @@ pub(crate) fn map(e: &ProviderError) -> LlmError {
 
 pub(crate) fn finish(
     reply: &rig::completion::CompletionResponse,
-    breakpoints: &[CacheTtl],
-    reports_cost: bool,
+    spec: &UsageSpec,
 ) -> Result<CompletionResponse, LlmError> {
     match reply.finish_reason() {
         Some(FinishReason::Length) => return Err(LlmError::Truncated),
@@ -75,7 +82,7 @@ pub(crate) fn finish(
     }
     Ok(CompletionResponse {
         text,
-        usage: crate::usage_from(&reply.usage, breakpoints, reports_cost),
+        usage: crate::usage::map(reply, spec),
     })
 }
 

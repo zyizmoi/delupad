@@ -1,0 +1,252 @@
+//! [`client_for`]: provider settings plus a secret store in, an [`LlmClient`] out.
+
+use std::sync::Arc;
+
+use delu_ai::{
+    CompletionRequest, CompletionResponse, ConfigError, LlmClient, LlmError, LlmFuture,
+    ProviderConfig, ProviderKind,
+};
+use delu_ports::{Credential, ProviderCredentials, SecretStore, SecretValue};
+
+use crate::RigClient;
+use crate::auth::Auth;
+
+/// The secret store a client reads keys from. It is shared (`Arc`) because every call looks the
+/// key up again; `Send + Sync` on native, where calls run on worker threads.
+#[cfg(not(target_family = "wasm"))]
+pub type SharedSecrets = Arc<dyn SecretStore + Send + Sync>;
+/// The secret store a client reads keys from (single-threaded in the browser).
+#[cfg(target_family = "wasm")]
+pub type SharedSecrets = Arc<dyn SecretStore>;
+
+/// The id a provider's credential is saved under: the secret is `provider/<id>`, as
+/// [`ProviderCredentials`] writes it.
+///
+/// ```
+/// use delu_ai::ProviderKind;
+/// assert_eq!(delu_llm::credential_id(&ProviderKind::Anthropic), "anthropic");
+/// assert_eq!(delu_llm::credential_id(&ProviderKind::OpenAiChatGpt), "chatgpt");
+/// let custom = ProviderKind::OpenAiCompatible { base_url: "http://x/v1".into() };
+/// assert_eq!(delu_llm::credential_id(&custom), "openai-compatible");
+/// ```
+#[must_use]
+pub fn credential_id(provider: &ProviderKind) -> String {
+    match provider {
+        ProviderKind::OpenAiCompatible { .. } => "openai-compatible".to_owned(),
+        other => other.to_string(),
+    }
+}
+
+/// The client for one configured provider. It is bound to that provider: a request for another
+/// one is refused rather than sent with the wrong key.
+///
+/// The key is read from `secrets` on every call (secret `provider/<id>`, see [`credential_id`]).
+/// Accepted shapes: a [`Credential`] (API key or OAuth tokens), the ChatGPT sign-in's token JSON
+/// (`{"access": ...}`), or a bare key. An OAuth access token is sent as it is; refreshing an
+/// expired one is the sign-in flow's job, because core code has no clock: an expired token comes
+/// back as [`LlmError::Auth`].
+///
+/// # Errors
+/// [`ConfigError`] when the settings cannot be used: no model, a provider that needs an opt-in
+/// first, a provider the browser cannot call (on the web build), a bad endpoint URL.
+///
+/// ```
+/// use std::sync::Arc;
+/// use delu_ai::{ConfigError, ProviderConfig, ProviderKind};
+/// use delu_ports::MemorySecretStore;
+///
+/// let secrets = Arc::new(MemorySecretStore::new());
+/// let ok = ProviderConfig::new(ProviderKind::OpenRouter, "anthropic/claude-haiku-5-5");
+/// assert!(delu_llm::client_for(&ok, secrets.clone()).is_ok());
+/// let no_model = ProviderConfig::new(ProviderKind::OpenRouter, "");
+/// assert!(matches!(delu_llm::client_for(&no_model, secrets), Err(ConfigError::NoModel)));
+/// ```
+pub fn client_for(
+    config: &ProviderConfig,
+    secrets: SharedSecrets,
+) -> Result<Box<dyn LlmClient>, ConfigError> {
+    config.validate(cfg!(target_family = "wasm"))?;
+    Ok(Box::new(Configured {
+        config: config.clone(),
+        secrets,
+    }))
+}
+
+struct Configured {
+    config: ProviderConfig,
+    secrets: SharedSecrets,
+}
+
+/// Headers every call to `provider` carries.
+fn default_headers(provider: &ProviderKind) -> Vec<(String, String)> {
+    match provider {
+        // OpenCode's terms ask for a client-specific user agent.
+        ProviderKind::OpenCodeGo => vec![(
+            "user-agent".to_owned(),
+            format!("delu-pad/{}", env!("CARGO_PKG_VERSION")),
+        )],
+        _ => Vec::new(),
+    }
+}
+
+/// The credential in `secret`, in any shape we accept.
+fn parse_secret(secret: &SecretValue, provider: &ProviderKind) -> Auth {
+    let plan = matches!(provider, ProviderKind::OpenAiChatGpt);
+    match Credential::from_secret(secret) {
+        Ok(Credential::ApiKey(k)) => Auth {
+            api_key: Some(k),
+            ..Auth::default()
+        },
+        Ok(Credential::OAuth(t)) => Auth {
+            bearer: Some(t.access),
+            ..Auth::default()
+        },
+        Ok(_) => Auth::default(),
+        Err(_) => {
+            let text = secret.expose().trim();
+            if text.starts_with('{') {
+                // The ChatGPT sign-in helper's token JSON.
+                let access = serde_json::from_str::<serde_json::Value>(text)
+                    .ok()
+                    .and_then(|v| v.get("access")?.as_str().map(str::to_owned));
+                return access.map_or_else(Auth::default, Auth::bearer);
+            }
+            // A bare key pasted by the user.
+            if plan {
+                Auth::bearer(text)
+            } else {
+                Auth::api_key(text)
+            }
+        }
+    }
+}
+
+impl Configured {
+    async fn auth(&self) -> Result<Auth, LlmError> {
+        let provider = &self.config.provider;
+        let id = credential_id(provider);
+        let key = ProviderCredentials::<delu_ports::MemorySecretStore>::key(&id)
+            .map_err(|_| LlmError::Auth)?;
+        let stored = self.secrets.get(&key).await.map_err(|_| LlmError::Auth)?;
+        let mut auth = stored.map_or_else(Auth::default, |s| parse_secret(&s, provider));
+        auth.base_url.clone_from(&self.config.base_url);
+        auth.extra_headers = default_headers(provider);
+        Ok(auth)
+    }
+}
+
+impl LlmClient for Configured {
+    fn complete(
+        &self,
+        req: CompletionRequest,
+    ) -> LlmFuture<'_, Result<CompletionResponse, LlmError>> {
+        Box::pin(async move {
+            if req.model.provider != self.config.provider {
+                return Err(LlmError::Unsupported(format!(
+                    "this client is for {}, not {}",
+                    self.config.provider, req.model.provider
+                )));
+            }
+            let auth = self.auth().await?;
+            RigClient::new(auth).complete(req).await
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use delu_ports::MemorySecretStore;
+    use futures::executor::block_on;
+
+    use super::*;
+
+    #[test]
+    fn every_stored_shape_becomes_the_right_credential() {
+        let anthropic = ProviderKind::Anthropic;
+        let key = Credential::ApiKey(SecretValue::new("sk-1"))
+            .to_secret()
+            .unwrap();
+        assert_eq!(
+            parse_secret(&key, &anthropic).api_key.unwrap().expose(),
+            "sk-1"
+        );
+        let bare = parse_secret(&SecretValue::new("  sk-2\n"), &anthropic);
+        assert_eq!(bare.api_key.unwrap().expose(), "sk-2");
+        let chatgpt = ProviderKind::OpenAiChatGpt;
+        let tokens = SecretValue::new(r#"{"access":"tok","refresh":"r","expires_at_unix":1}"#);
+        assert_eq!(
+            parse_secret(&tokens, &chatgpt).bearer.unwrap().expose(),
+            "tok"
+        );
+        assert!(
+            parse_secret(&SecretValue::new("{not json"), &chatgpt)
+                .bearer
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_missing_secret_is_an_auth_error_and_nothing_is_sent() {
+        let secrets = Arc::new(MemorySecretStore::new());
+        let c = client_for(&ProviderConfig::new(ProviderKind::Anthropic, "m"), secrets).unwrap();
+        let req = CompletionRequest::new(
+            ProviderConfig::new(ProviderKind::Anthropic, "m").model_ref(),
+            "s",
+            vec![delu_ai::Message::text(delu_ai::Role::User, "hi")],
+        );
+        assert_eq!(block_on(c.complete(req)).unwrap_err(), LlmError::Auth);
+    }
+
+    #[test]
+    fn a_request_for_another_provider_is_refused() {
+        let secrets = Arc::new(MemorySecretStore::new());
+        let c = client_for(&ProviderConfig::new(ProviderKind::Anthropic, "m"), secrets).unwrap();
+        let other = ProviderConfig::new(ProviderKind::OpenAi, "m").model_ref();
+        let req = CompletionRequest::new(other, "s", vec![]);
+        assert!(matches!(
+            block_on(c.complete(req)),
+            Err(LlmError::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn invalid_settings_never_make_a_client() {
+        let secrets = Arc::new(MemorySecretStore::new());
+        let mut go = ProviderConfig::new(ProviderKind::OpenCodeGo, "kimi-k3");
+        assert!(matches!(
+            client_for(&go, secrets.clone()),
+            Err(ConfigError::OptInRequired(_))
+        ));
+        go.accepted_warning = true;
+        assert!(client_for(&go, secrets.clone()).is_ok());
+        let mut bad = ProviderConfig::new(ProviderKind::Ollama, "llama3");
+        bad.base_url = Some("ftp://x".into());
+        assert_eq!(
+            client_for(&bad, secrets).err(),
+            Some(ConfigError::BadEndpoint)
+        );
+    }
+
+    #[test]
+    fn credential_ids_are_valid_secret_names() {
+        for p in [
+            ProviderKind::Anthropic,
+            ProviderKind::OpenAi,
+            ProviderKind::OpenAiChatGpt,
+            ProviderKind::OpenRouter,
+            ProviderKind::OpenCodeGo,
+            ProviderKind::VercelAiGateway,
+            ProviderKind::Ollama,
+            ProviderKind::LmStudio,
+            ProviderKind::OpenAiCompatible {
+                base_url: "http://x".into(),
+            },
+        ] {
+            assert!(
+                ProviderCredentials::<delu_ports::MemorySecretStore>::key(&credential_id(&p))
+                    .is_ok(),
+                "{p}"
+            );
+        }
+    }
+}
