@@ -35,8 +35,7 @@ function dig(obj: unknown, ...path: string[]): unknown {
 export function mapUsage(usage: SdkUsage | undefined, meta: Meta, breakpoints: CacheTtl[]): Usage {
   const total = n(usage?.inputTokens);
   const read = n(usage?.inputTokenDetails?.cacheReadTokens);
-  // The generic chat provider drops cache writes; compat-meta.ts carries them in the metadata.
-  const write = Math.max(n(usage?.inputTokenDetails?.cacheWriteTokens), n(dig(meta, "openaiCompatible", "cacheWriteTokens")));
+  const write = n(usage?.inputTokenDetails?.cacheWriteTokens);
   const noCache = usage?.inputTokenDetails?.noCacheTokens;
   // Some providers count cache writes inside the fresh part; never let the parts exceed the total.
   const rest = Math.max(0, total - read - write);

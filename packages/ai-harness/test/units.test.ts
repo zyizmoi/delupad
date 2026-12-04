@@ -44,13 +44,6 @@ describe("mapUsage", () => {
 
   test("openrouter cost is micro dollars", () => {
     expect(mapUsage({}, { openrouter: { usage: { cost: 0.0123 } } }, []).reported_cost).toBe(12300);
-    // cache writes the generic chat provider reports only through the metadata extractor
-    const u = mapUsage(
-      { inputTokens: 5420, outputTokens: 200, inputTokenDetails: { noCacheTokens: 420, cacheReadTokens: 5000 } },
-      { openaiCompatible: { cacheWriteTokens: 300 } },
-      [],
-    );
-    expect([u.input, u.cache_read, u.cache_write]).toEqual([120, 5000, 300]);
     expect(mapUsage({}, { openrouter: { usage: { cost: "x" } } }, []).reported_cost).toBeNull();
   });
 });
