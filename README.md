@@ -43,6 +43,30 @@ cargo build --workspace --target wasm32-unknown-unknown
 
 CI runs these checks on every push and pull request.
 
+## Dev builds
+
+Run these from the repo root. [just](https://just.systems) runs them (`brew install just`); `just` or `just --list` lists every recipe. Each recipe runs the script in the last column, and `NAME=VALUE` arguments become environment variables for it: `just web PORT=8792`, `just dev LIB=~/scratch`. Watch mode needs `brew install watchexec`.
+
+| Command | What it does | Runs |
+|---|---|---|
+| `just mac` | Debug run of the mac app on a scratch library: `LIB` (default `app/target/dev-library`), seeded from the demo library with its filler counts. Never your own notes | `scripts/mac-dev.sh` |
+| `just dev` | The same, with watch: rebuilds and relaunches when `app/src`, `app/crates`, `app/assets`, `app/vendor`, `crates/` or a Cargo file changes. Output in `app/target/mac-dev.log` | `scripts/mac-dev.sh` with `WATCH=1` |
+| `just app` | Release build bundled as `app/target/delu-mac/Delu Pad.app` (ad-hoc signed), then opened. `OPEN=0` builds without opening | `scripts/mac-app.sh` |
+| `just web` | Web dev build on `http://127.0.0.1:8791` (`PORT` changes it), rebuilt on changes. The open page reloads when a build lands | `scripts/web-dev.sh` with `WATCH=1` |
+| `just web-release` | Release web build in `app/target/web-release` | `scripts/web-build.sh` |
+| `just android` | Debug APK on an emulator: builds, boots `AVD` (default `delu_phone`) if no device is attached, installs, launches `app.delu.pad` and follows its logcat. `ATTACH_ORCA=1` also runs `orca emulator attach` | `scripts/android-dev.sh` |
+| `just apk` | Debug APK only, into `app/target/android/delu-pad-debug.apk` | `scripts/android-build.sh` |
+| `just fake-llm` | Fake LLM server on `http://127.0.0.1:8819` (`just fake-llm --port 8820` to change it) | `scripts/fake-llm-server.py` |
+| `just keys` | Dev API keys in the Keychain: `just keys set anthropic`, `list`, `rm` (see [API keys](#api-keys-for-development)) | `scripts/keys.sh` |
+| `just ci` | The local CI DAG, which mirrors `.github/workflows/ci.yml` | `scripts/ci-local.sh` |
+| `just ci-ui` | Dagu's web UI for the DAGs, on `http://127.0.0.1:8099` | `dagu server` ([cicd/README.md](cicd/README.md)) |
+| `?debug` | Web URL flag: development options, the local fake provider and, with `scripts/dev-proxy`, the dev-key providers | web page |
+| `?input=touch` | Web URL flag: forces touch input (`?input=pointer` forces the mouse), for testing | web page |
+| `?lib=<name>` | Web URL flag: opens the library bundled as `libraries/<name>.qmdb` (default `delu`) | web page |
+| `?demo=mobile` | Web URL flag: the phone and tablet components instead of the app | web page |
+
+There is no Rust hot reload. Changing Rust code rebuilds and relaunches the app (`just dev`) or rebuilds the page (`just web`); a running app is not patched. Theme CSS files reload live: a `.css` file in the library's `themes/` folder takes effect while the app runs, with no rebuild. The web dev page's reload poll goes only into the dev copy of `index.html` in `app/target/web-dev`; the release build never has it.
+
 ## API keys for development
 
 Add each key once, in the macOS Keychain (Linux: `secret-tool`). Debug builds, live tests and evals all read it from there. No environment variables, no key files; the key is never an argument, in shell history, in the repo, in a log or in a crash report.

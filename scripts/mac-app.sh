@@ -1,0 +1,73 @@
+#!/bin/zsh
+# Release build of the native macOS app, bundled as app/target/delu-mac/Delu Pad.app and ad-hoc signed.
+#   scripts/mac-app.sh             build and bundle (does not launch it)
+#   OPEN=1 scripts/mac-app.sh      also quit the running copy of this bundle and open the new one
+# The bundle matches the one app/scripts/release.sh writes, minus the quiet CLI, the document types,
+# notarization and the DMG. OPEN quits only this bundle's executable; other copies of Delu Pad stay up.
+set -e
+root=${0:A:h:h}
+export PATH="$HOME/.cargo/bin:$PATH"
+app=$root/app
+out=$app/target/delu-mac
+bundle=$out/"Delu Pad.app"
+contents=$bundle/Contents
+exe=$contents/MacOS/quiet_md
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$app/Cargo.toml" | head -1)
+[ -n "$version" ] || { echo "no version in $app/Cargo.toml" >&2; exit 1; }
+
+(cd "$app" && cargo build --release --bin quiet_md)
+
+# AppIcon.icns from the 1024 px source: the sizes iconutil expects, 1x and 2x.
+iconset=$out/AppIcon.iconset
+rm -rf "$iconset"
+mkdir -p "$iconset"
+src=$app/assets/branding/app-icon.png
+for size in 16 32 128 256 512; do
+  sips -z $size $size "$src" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+  sips -z $((size * 2)) $((size * 2)) "$src" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+done
+
+rm -rf "$bundle"
+mkdir -p "$contents/MacOS" "$contents/Resources"
+cp "$app/target/release/quiet_md" "$exe"
+iconutil -c icns "$iconset" -o "$contents/Resources/AppIcon.icns"
+cp "$root/LICENSE" "$app/THIRD_PARTY.md" "$contents/Resources/"
+cat > "$contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Delu Pad</string>
+  <key>CFBundleDisplayName</key><string>Delu Pad</string>
+  <key>CFBundleIdentifier</key><string>app.delu.pad</string>
+  <key>CFBundleExecutable</key><string>quiet_md</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleVersion</key><string>$version</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+PLIST
+plutil -lint "$contents/Info.plist"
+
+xattr -cr "$bundle"
+codesign --force --sign - "$bundle"
+codesign --verify --deep --strict --verbose=2 "$bundle"
+echo "built $bundle ($version)"
+
+if [ "${OPEN:-0}" = 1 ]; then
+  # Sends SIGTERM to processes whose command line starts with this bundle's executable, then waits.
+  # Only processes whose command line starts with this bundle's executable: SIGTERM, then wait for them to end.
+  bundle_pids() {
+    ps -axo pid=,command= | while read -r pid cmd; do
+      case "$cmd" in "$exe"*) echo "$pid" ;; esac
+    done
+  }
+  bundle_pids | while read -r pid; do kill -TERM "$pid" 2>/dev/null || true; done
+  i=0
+  while [ -n "$(bundle_pids)" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+  if [ -n "$(bundle_pids)" ]; then echo "$exe is still running; not opening" >&2; exit 1; fi
+  open "$bundle"
+fi
