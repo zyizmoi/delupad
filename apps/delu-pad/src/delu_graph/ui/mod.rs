@@ -9,6 +9,7 @@ pub(crate) mod compass;
 pub(crate) mod graph_view;
 pub(crate) mod lists;
 pub(crate) mod loose;
+pub(crate) mod page;
 pub(crate) mod paint;
 pub(crate) mod panel;
 pub(crate) mod scene;
@@ -216,6 +217,8 @@ pub(crate) struct GraphUi {
     pub(crate) picked: bool,
     /// The phone's filter sheet is open (design/ideas/phone-graph-filters.png).
     pub(crate) filters: bool,
+    /// The page's cached views (top bar, chips, overlay, side panel, strip).
+    pub(crate) page: page::PageViews,
 }
 
 impl Default for GraphUi {
@@ -258,6 +261,7 @@ impl Default for GraphUi {
             touched: Rc::default(),
             picked: false,
             filters: false,
+            page: page::PageViews::default(),
         }
     }
 }
