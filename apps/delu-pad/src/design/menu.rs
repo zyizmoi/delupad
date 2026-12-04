@@ -170,6 +170,16 @@ pub struct Popover {
 element!(Popover, parent);
 
 thread_local! {
+    /// A drawer or sheet is open: a menu over it is modal, and a press outside it only shuts it.
+    static MODAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Notes whether a drawer or sheet is open this frame, before the menus over it are built (`Popover::dismiss`).
+pub fn set_modal(on: bool) {
+    MODAL.set(on);
+}
+
+thread_local! {
     /// While a closed menu is drawn for its exit, how far along it is; every [`Popover`] built then leaves.
     static EXITING: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
 }
@@ -263,9 +273,15 @@ impl Popover {
         close: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         let inside: Vec<Bounds<Pixels>> = inside.iter().flatten().copied().collect();
+        // over a drawer or sheet the menu is modal (Radix's DropdownMenu): the press that shuts it is spent,
+        // so it never opens the row or closes the scrim under it. On the page it passes (a caret placed).
+        let modal = MODAL.get();
         self.on_mouse_down_out(move |ev, window, cx| {
             if dismisses(&inside, ev.position) {
-                close(window, cx)
+                close(window, cx);
+                if modal {
+                    cx.stop_propagation();
+                }
             }
         })
     }
