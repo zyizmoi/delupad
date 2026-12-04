@@ -7,7 +7,7 @@
 //! neighbours, the corrected score is positive, the raw cosine is high enough, and neither note
 //! already has its maximum number of similar edges.
 
-use crate::vectors::{Int8Matrix, dot_f32, quantise, unit};
+use crate::vectors::{Int8Matrix, as_cached, dot_f32, quantise, unit};
 use crate::{
     Edge, EdgeId, EdgeType, Evidence, GraphData, NodeId, NoteKey, Origin, ParsedNote, Similarity,
     Weight,
@@ -136,7 +136,12 @@ pub fn embed_notes(
                     scale,
                 });
             }
-            let vector = if unit(&mut sum) { sum } else { Vec::new() };
+            // As the cache will give it back (int8 and a scale), so a first read and a read from the cache agree.
+            let vector = if unit(&mut sum) {
+                as_cached(&sum)
+            } else {
+                Vec::new()
+            };
             EmbeddedNote {
                 key: p.key.clone(),
                 hash: p.hash,
@@ -981,4 +986,41 @@ pub fn passage_evidence(
         block,
         anchor,
     })
+}
+
+#[cfg(test)]
+mod cached_vector_tests {
+    use super::*;
+    use crate::{ExtractConfig, GraphData, NoteKey, NoteSource, StemResolver, ingest};
+    use delu_embed::HashingEmbedder;
+
+    /// A note's vector is already what the cache gives back, so building from a first read and from the cache
+    /// make the same similarities (a pair near the threshold is not in one and out of the other).
+    #[test]
+    fn a_vector_is_made_as_the_cache_keeps_it() {
+        let notes: Vec<NoteSource> = (0..6)
+            .map(|i| {
+                NoteSource::new(
+                    NoteKey::new(format!("n{i}.md")).unwrap(),
+                    format!("# N{i}\n\nStreet {i} is a room without a ceiling, and rooms need walls and doors.\n"),
+                )
+            })
+            .collect();
+        let resolver = StemResolver::new(notes.iter().map(|n| &n.key));
+        let mut g = GraphData::default();
+        let parsed = ingest(&notes, &resolver, &ExtractConfig::default(), 0, &mut g);
+        for n in embed_notes(&HashingEmbedder::new(64), &parsed, None) {
+            assert_eq!(n.vector.len(), 64);
+            assert_eq!(
+                n.vector,
+                as_cached(&n.vector),
+                "the cache would give back the same numbers"
+            );
+            let (row, scale) = quantise(&n.vector);
+            let back: Vec<f32> = row.iter().map(|x| f32::from(*x) * scale).collect();
+            for (a, b) in back.iter().zip(&n.vector) {
+                assert!((a - b).abs() <= f32::EPSILON * 4.0, "{a} {b}");
+            }
+        }
+    }
 }
