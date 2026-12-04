@@ -332,6 +332,22 @@ impl Workspace {
             .font_weight(FontWeight(600.))
             .child("All notes")
             .child(icon("dl-chev-d", 16., c(Token::Ink3)));
+        // the first segment goes back to the graph, as Esc does
+        let back = |cx: &mut Context<Self>| {
+            div()
+                .id("gx-crumb-graph")
+                .px(px(4.))
+                .mx(px(-4.))
+                .rounded(px(4.))
+                .text_color(c(Token::Ink3))
+                .cursor_pointer()
+                .hover(|s| s.bg(c(Token::Paper3)).text_color(c(Token::Ink)))
+                .child("Graph")
+                .on_click(cx.listener(|w, _, _, cx| {
+                    w.gx.mode = Mode::Graph;
+                    cx.notify();
+                }))
+        };
         let crumb = match mode {
             Mode::Graph | Mode::Table => div()
                 .text_size(px(13.))
@@ -342,7 +358,7 @@ impl Workspace {
                 .gap(px(8.))
                 .items_center()
                 .text_size(px(13.))
-                .child(div().text_color(c(Token::Ink3)).child("Graph"))
+                .child(back(cx))
                 .child(icon("dl-chev-r", 16., c(Token::Ink3)))
                 .child(div().font_weight(FontWeight(650.)).child("Tensions")),
             Mode::Proposed => div()
@@ -350,7 +366,7 @@ impl Workspace {
                 .gap(px(8.))
                 .items_center()
                 .text_size(px(13.))
-                .child(div().text_color(c(Token::Ink3)).child("Graph"))
+                .child(back(cx))
                 .child(icon("dl-chev-r", 16., c(Token::Ink3)))
                 .child(div().font_weight(FontWeight(650.)).child("Proposed")),
         };
@@ -411,15 +427,26 @@ impl Workspace {
             .border_b_1()
             .border_color(c(Token::Rule))
             .whitespace_nowrap()
-            .overflow_hidden()
-            .children(Filter::ALL.into_iter().map(|f| {
-                self.gx_chip_button(f, keys && ready, ready, cx)
-                    .into_any_element()
-            }))
-            .child(div().flex_1())
+            // the relation chips scroll sideways when the canvas is narrow; "Only tensions" stays in view beside them
+            .child(
+                div()
+                    .id("gx-chips")
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .overflow_x_scroll()
+                    .children(Filter::ALL.into_iter().map(|f| {
+                        self.gx_chip_button(f, keys && ready, ready, cx)
+                            .into_any_element()
+                    })),
+            )
             .child(
                 div()
                     .id("fc-only")
+                    .ml(px(6.))
                     .h(px(24.))
                     .pl(px(6.))
                     .pr(px(8.))
@@ -703,21 +730,20 @@ impl Workspace {
                 MouseButton::Left,
                 cx.listener(|w, ev: &MouseUpEvent, window, cx| w.gx_mouse_up(ev, window, cx)),
             )
+            // two-finger scroll and the mouse wheel: scrolling up zooms in, about the pointer
             .on_scroll(cx.listener(|w, ev: &ScrollEvent, _, cx| {
                 let dy = match ev.delta {
                     ScrollDelta::Pixels(p) => f32::from(p.y),
                     ScrollDelta::Lines(l) => l.y * 16.,
                 };
-                w.gx_zoom(
-                    (-dy * if ev.modifiers.control || ev.modifiers.platform {
-                        0.01
-                    } else {
-                        0.0035
-                    })
-                    .exp(),
-                    None,
-                    cx,
-                );
+                let at = w.gx_local(ev.position);
+                let fine = ev.modifiers.control || ev.modifiers.platform;
+                w.gx_zoom(Camera::wheel_factor(dy, fine), Some(at), cx);
+            }))
+            // a trackpad pinch (macOS magnify), about the pointer
+            .on_pinch(cx.listener(|w, ev: &PinchEvent, _, cx| {
+                let at = w.gx_local(ev.position);
+                w.gx_zoom(Camera::pinch_factor(ev.delta), Some(at), cx);
             }))
     }
 
@@ -834,6 +860,7 @@ impl Workspace {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
+                .hover(|s| s.bg(c(Token::Paper3)))
                 .text_color(c(Token::Ink2))
                 .child(icon(name, 16., c(Token::Ink2)))
                 .on_click(cx.listener(move |w, _, _, cx| match f {
@@ -1150,7 +1177,10 @@ impl Workspace {
                                             .font_weight(FontWeight(650.))
                                             .text_color(c(Token::Ink))
                                     })
-                                    .when(d != depth, |x| x.text_color(c(Token::Ink2)))
+                                    .when(d != depth, |x| {
+                                        x.text_color(c(Token::Ink2))
+                                            .hover(|h| h.bg(c(Token::Paper3)))
+                                    })
                                     .child(d.to_string())
                                     .on_click(cx.listener(move |w, _, _, cx| {
                                         w.gx.depth = d;
@@ -1557,10 +1587,7 @@ impl Workspace {
     /// The whole Graph screen, in place of the editor.
     pub(crate) fn gx_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let me = self.reader.path.clone();
-        let (props, tens) = {
-            let g = self.graph.read(cx);
-            (g.proposals(None).len(), g.tensions(None).len())
-        };
+        let (props, tens) = self.gx_counts(cx);
         let st = self.graph.read(cx).status();
         let notes = st.notes;
         let ready = notes >= 2;
@@ -1661,17 +1688,31 @@ impl Workspace {
             .into_any_element())
     }
 
-    /// First open with at least 12 notes (spec 6.16).
+    /// First open with at least 12 notes (spec 6.16). Shown once: dismissing it is kept in the preferences.
     pub(crate) fn gx_onboarding(&self, notes: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.gx.onboarding_dismissed || notes < 12 {
+        if self.gx.onboarding_dismissed || crate::settings::prefs().graph.onboarded || notes < 12 {
             return None;
         }
-        Some(div().absolute().left(px(20.)).top(px(if self.gx.notice_dismissed || self.graph_embedder_on() { 16. } else { 52. })).w(px(320.)).p(px(16.)).rounded(px(10.)).border_1().border_color(c(Token::Rule2)).bg(c(Token::Raised)).shadow(crate::design::shadow::popover()).flex().flex_col().gap(px(12.))
-            .child(div().text_size(px(13.)).line_height(px(19.)).text_color(c(Token::Ink2)).child("Your notes, grouped by how they connect. Areas are named after their most connected note, in your words. A dashed line is a relation Delu proposes; it counts only if you confirm it."))
+        let top = if self.gx.notice_dismissed || self.graph_embedder_on() {
+            16.
+        } else {
+            52.
+        };
+        Some(div().absolute().left(px(20.)).top(px(top)).w(px(320.)).p(px(16.)).rounded(px(10.)).border_1().border_color(c(Token::Rule2)).bg(c(Token::Raised)).shadow(crate::design::shadow::popover()).flex().flex_col().gap(px(12.))
+            .child(div().flex().items_start().gap(px(10.))
+                .child(div().mt(px(2.)).flex_none().child(icon("dl-graph", 18., c(Token::Ink))))
+                .child(div().text_size(px(14.5)).line_height(px(20.)).font_weight(FontWeight(650.)).text_color(c(Token::Ink)).child("Your notes, grouped by how they connect")))
+            .child(div().text_size(px(13.)).line_height(px(19.)).text_color(c(Token::Ink2)).child("Areas are named after their most connected note, in your words. A dashed line is a relation Delu proposes; it counts only if you confirm it."))
             .child(div().flex().gap(px(6.))
-                .child(btn("ob-tens", "Show tensions").h(px(26.)).on_click(cx.listener(|w, _, _, cx| { w.gx.onboarding_dismissed = true; w.gx.mode = Mode::Tensions; cx.notify(); })))
-                .child(btn_primary("ob-ok", "Got it").h(px(26.)).on_click(cx.listener(|w, _, _, cx| { w.gx.onboarding_dismissed = true; cx.notify(); }))))
+                .child(btn("ob-tens", "Show tensions").h(px(26.)).flex_row_reverse().child(kg_plum(20.)).on_click(cx.listener(|w, _, _, cx| { w.gx_dismiss_onboarding(cx); w.gx.mode = Mode::Tensions; cx.notify(); })))
+                .child(btn_primary("ob-ok", "Got it").h(px(26.)).on_click(cx.listener(|w, _, _, cx| { w.gx_dismiss_onboarding(cx); cx.notify(); }))))
             .into_any_element())
+    }
+
+    /// The first-open card is a one-time coach mark: it stays dismissed across launches.
+    fn gx_dismiss_onboarding(&mut self, cx: &mut Context<Self>) {
+        self.gx.onboarding_dismissed = true;
+        self.set_pref(|p| p.graph.onboarded = true, cx);
     }
 
     /// 0 or 1 note (spec 6.5).
@@ -1705,55 +1746,70 @@ impl Workspace {
             .justify_center()
             .items_center()
             .pb(px(60.))
-            .child(
-                div()
-                    .w(px(360.))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .text_center()
-                    .gap(px(6.))
-                    .text_color(c(Token::Ink2))
-                    .text_size(px(14.))
-                    // the icon tile pops in as the block arrives (design/motion.md, "Onboarding and empty states")
-                    .child(
-                        crate::design::motion::arrive(
-                            "gx-empty-tile",
-                            div()
-                                .size(px(44.))
-                                .mb(px(8.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(10.))
-                                .bg(c(Token::Paper3))
-                                .child(icon("delu-mark", 22., c(Token::Ink2))),
-                        )
-                        .from(0., crate::design::motion::SHIFT_M)
-                        .pop(),
-                    )
-                    .child(
-                        crate::design::motion::arrive(
-                            "gx-empty-title",
-                            div()
-                                .text_size(px(19.))
-                                .font_weight(FontWeight(700.))
-                                .text_color(c(Token::Ink))
-                                .child(title),
-                        )
-                        .after(std::time::Duration::from_millis(60)),
-                    )
-                    .child(
-                        crate::design::motion::arrive("gx-empty-line", div().child(line))
-                            .after(std::time::Duration::from_millis(120)),
-                    ),
-            )
+            .child(gx_notice_block(
+                "delu-mark",
+                c(Token::Paper3),
+                c(Token::Ink2),
+                title,
+                line,
+            ))
             .into_any_element()
     }
 
     pub(crate) fn graph_embedder_on(&self) -> bool {
         self.graph_embedder().is_some()
     }
+}
+
+/// A centred empty-state block (DESIGN.md empty states): a 44 px tile, a heading, one line of body.
+pub(crate) fn gx_notice_block(
+    icon_name: &'static str,
+    tile: Hsla,
+    ink: Hsla,
+    title: &str,
+    line: String,
+) -> Div {
+    div()
+        .w(px(360.))
+        .flex()
+        .flex_col()
+        .items_center()
+        .text_center()
+        .gap(px(6.))
+        .text_color(c(Token::Ink2))
+        .text_size(px(14.))
+        // the icon tile pops in as the block arrives (design/motion.md, "Onboarding and empty states")
+        .child(
+            crate::design::motion::arrive(
+                "gx-empty-tile",
+                div()
+                    .size(px(44.))
+                    .mb(px(8.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(10.))
+                    .bg(tile)
+                    .child(icon(icon_name, 22., ink)),
+            )
+            .from(0., crate::design::motion::SHIFT_M)
+            .pop(),
+        )
+        .child(
+            crate::design::motion::arrive(
+                "gx-empty-title",
+                div()
+                    .text_size(px(19.))
+                    .font_weight(FontWeight(700.))
+                    .text_color(c(Token::Ink))
+                    .child(title.to_owned()),
+            )
+            .after(std::time::Duration::from_millis(60)),
+        )
+        .child(
+            crate::design::motion::arrive("gx-empty-line", div().child(line))
+                .after(std::time::Duration::from_millis(120)),
+        )
 }
 
 /// 2014 as "2,014".

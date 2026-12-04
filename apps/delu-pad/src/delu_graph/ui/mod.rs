@@ -115,8 +115,27 @@ pub(crate) struct UndoToast {
     pub(crate) edge: Option<delu_graph::EdgeId>,
 }
 
+/// What the engine answered for the last draw. Pan, zoom and hover redraw many times a second with the model
+/// unchanged, so these are asked once and dropped when the model changes (`gx_changed`).
+#[derive(Default)]
+pub(crate) struct Memo {
+    /// Proposals and tensions in the library, for the top bar.
+    counts: Option<(usize, usize)>,
+    /// Connections of a note, by relation.
+    connections: Option<(
+        String,
+        Rc<Vec<(delu_graph::EdgeType, Vec<delu_graph::Hop>)>>,
+    )>,
+    /// A note's direct neighbours, for the compass.
+    neighbours: Option<(String, Rc<Vec<delu_graph::Hop>>)>,
+    /// A note's proposals.
+    proposals: Option<(String, Rc<Vec<super::core::ProposalCard>>)>,
+}
+
 /// The Graph's view state, one per window.
 pub(crate) struct GraphUi {
+    /// The engine's answers kept between draws.
+    pub(crate) memo: RefCell<Memo>,
     pub(crate) mode: Mode,
     /// The Connections panel beside the note (desktop).
     pub(crate) panel: bool,
@@ -169,6 +188,7 @@ pub(crate) struct GraphUi {
 impl Default for GraphUi {
     fn default() -> Self {
         Self {
+            memo: RefCell::default(),
             mode: Mode::Graph,
             panel: false,
             panel_graph: false,
@@ -248,6 +268,8 @@ impl Workspace {
         self.gx.picked = false;
         self.gx.fit_next = false;
         self.gx.card = 0;
+        // the reader's contradictions may be newer than the graph's copy; a no-op when nothing changed
+        self.graph_push_annotations(cx);
         self.graph.update(cx, |g, cx| {
             g.ensure_fresh(cx);
             g.request_layout(false, cx);
@@ -299,6 +321,7 @@ impl Workspace {
     /// The model changed: the scene is rebuilt on the next draw.
     pub(crate) fn gx_changed(&mut self, cx: &mut Context<Self>) {
         self.gx.dirty = true;
+        *self.gx.memo.borrow_mut() = Memo::default();
         if !self.gx.touched {
             self.gx.cam.set(None);
         }
@@ -373,11 +396,66 @@ impl Workspace {
         Some(m)
     }
 
+    /// Proposals and tensions in the library (top bar counts), asked once per model change.
+    pub(crate) fn gx_counts(&self, cx: &gpui::App) -> (usize, usize) {
+        if let Some(c) = self.gx.memo.borrow().counts {
+            return c;
+        }
+        let g = self.graph.read(cx);
+        let c = (g.proposals(None).len(), g.tensions(None).len());
+        self.gx.memo.borrow_mut().counts = Some(c);
+        c
+    }
+
+    /// A note's connections by relation, asked once per model change.
+    pub(crate) fn gx_connections(
+        &self,
+        me: &str,
+        cx: &gpui::App,
+    ) -> Rc<Vec<(delu_graph::EdgeType, Vec<delu_graph::Hop>)>> {
+        if let Some((k, v)) = &self.gx.memo.borrow().connections
+            && k == me
+        {
+            return v.clone();
+        }
+        let v = Rc::new(self.graph.read(cx).connections(me));
+        self.gx.memo.borrow_mut().connections = Some((me.to_owned(), v.clone()));
+        v
+    }
+
+    /// A note's direct neighbours, asked once per model change.
+    pub(crate) fn gx_neighbours1(&self, me: &str, cx: &gpui::App) -> Rc<Vec<delu_graph::Hop>> {
+        if let Some((k, v)) = &self.gx.memo.borrow().neighbours
+            && k == me
+        {
+            return v.clone();
+        }
+        let v = Rc::new(self.graph.read(cx).neighbours(me, 1));
+        self.gx.memo.borrow_mut().neighbours = Some((me.to_owned(), v.clone()));
+        v
+    }
+
+    /// A note's proposals, asked once per model change.
+    pub(crate) fn gx_proposals_of(
+        &self,
+        me: &str,
+        cx: &gpui::App,
+    ) -> Rc<Vec<super::core::ProposalCard>> {
+        if let Some((k, v)) = &self.gx.memo.borrow().proposals
+            && k == me
+        {
+            return v.clone();
+        }
+        let v = Rc::new(self.graph.read(cx).proposals(Some(me)));
+        self.gx.memo.borrow_mut().proposals = Some((me.to_owned(), v.clone()));
+        v
+    }
+
     /// Counts for the top bar's chip: connections, tensions, proposals of the open note.
     pub(crate) fn gx_chip(&self, cx: &gpui::App) -> Option<(usize, usize, usize)> {
         let path = self.reader.path.as_deref()?;
         let g = self.graph.read(cx);
-        let groups = g.connections(path);
+        let groups = self.gx_connections(path, cx);
         let all: usize = groups.iter().map(|(_, h)| h.len()).sum();
         let tens = groups
             .iter()
