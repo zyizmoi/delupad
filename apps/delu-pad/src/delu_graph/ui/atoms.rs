@@ -219,6 +219,7 @@ pub(crate) fn sample(f: Filter, proposed: bool, w: f32, bg: Hsla) -> impl IntoEl
                 tile: None,
                 count: 1,
                 src: None,
+                vis: true,
             };
             let fr = super::scene::Frame {
                 edges: vec![e],

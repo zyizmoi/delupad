@@ -200,6 +200,11 @@ impl Scene {
         (t < 1.).then_some(t)
     }
 
+    /// How far through the settle it is, as bits, for a frame cache key (0 at rest).
+    pub(crate) fn settle_bits(&self) -> u32 {
+        self.settle_t().map_or(0, f32::to_bits)
+    }
+
     /// Still moving: the canvas asks for another frame.
     pub(crate) fn settling(&self) -> bool {
         self.settle_t().is_some()
@@ -468,6 +473,9 @@ pub(crate) struct DrawEdge {
     pub(crate) count: u16,
     /// Index into the scene's edges (None for area links).
     pub(crate) src: Option<u32>,
+    /// On the canvas (within 40 px of it). A line kept only in the margin (`Params::line_margin`) is not:
+    /// it rides in the cached line paths so a pan does not rebuild them, and gets no tile, arrow or hit.
+    pub(crate) vis: bool,
 }
 
 /// A note to draw.
@@ -520,7 +528,7 @@ pub(crate) struct Frame {
 }
 
 /// A path to highlight: notes in order and the edge indexes between them.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct PathMark {
     pub(crate) nodes: Vec<u32>,
     pub(crate) edges: Vec<u32>,
@@ -528,6 +536,8 @@ pub(crate) struct PathMark {
 
 /// What the frame depends on besides the scene and camera.
 pub(crate) struct Params<'a> {
+    /// Extra pixels round the canvas inside which lines are still collected (see [DrawEdge::vis]).
+    pub(crate) line_margin: f32,
     pub(crate) cam: Camera,
     pub(crate) size: [f32; 2],
     pub(crate) mask: u16,
@@ -607,6 +617,8 @@ impl Scene {
         let [w, h] = p.size;
         let pad = 40.;
         let on = |x: f32, y: f32| x > -pad && y > -pad && x < w + pad && y < h + pad;
+        let wide = pad + p.line_margin;
+        let on_wide = |x: f32, y: f32| x > -wide && y > -wide && x < w + wide && y < h + wide;
         let collapsed = self.collapsed(p);
         let area_of = |n: &SNode| n.area.filter(|a| collapsed.contains(a));
         let area_c: HashMap<u32, &SArea> = self.areas.iter().map(|a| (a.id, a)).collect();
@@ -702,7 +714,7 @@ impl Scene {
         // Lines.
         let mask = p.mask;
         let mut agg: HashMap<(u32, u32), (u16, bool, [f32; 2], [f32; 2])> = HashMap::new();
-        let mut cands: Vec<(u32, [f32; 2], [f32; 2], EdgeType, bool, u16)> = Vec::new();
+        let mut cands: Vec<(u32, [f32; 2], [f32; 2], EdgeType, bool, u16, bool)> = Vec::new();
         for (ei, e) in self.edges.iter().enumerate() {
             if e.mask & mask == 0 {
                 continue;
@@ -715,7 +727,13 @@ impl Scene {
                 cb.and_then(|a| area_c.get(&a))
                     .map_or_else(|| sc(self.pos(e.b as usize)), |a| sc(a.c)),
             );
-            if !(on(pa[0], pa[1]) || on(pb[0], pb[1]) || seg_hits(pa, pb, w, h)) {
+            let vis = on(pa[0], pa[1]) || on(pb[0], pb[1]) || seg_hits(pa, pb, w, h, 0.);
+            if !vis
+                && !(p.line_margin > 0.
+                    && (on_wide(pa[0], pa[1])
+                        || on_wide(pb[0], pb[1])
+                        || seg_hits(pa, pb, w, h, p.line_margin)))
+            {
                 continue;
             }
             let shown_rels = || e.rels.iter().filter(|r| Filter::of(r.0).bit() & mask != 0);
@@ -735,17 +753,25 @@ impl Scene {
                 en.1 |= ty == EdgeType::PullsAgainst;
                 continue;
             }
-            cands.push((ei as u32, pa, pb, ty, proposed, shown_rels().count() as u16));
+            cands.push((
+                ei as u32,
+                pa,
+                pb,
+                ty,
+                proposed,
+                shown_rels().count() as u16,
+                vis,
+            ));
         }
         let budget = (4 * shown.len().max(1)).min(MAX_EDGES);
-        f.guard = !p.show_all && cands.len() > budget;
+        f.guard = !p.show_all && cands.iter().filter(|c| c.6).count() > budget;
         let touching = |ei: u32| {
             p.selected.is_some_and(|s| {
                 let e = &self.edges[ei as usize];
                 e.a == s || e.b == s
             })
         };
-        for (ei, pa, pb, ty, proposed, count) in cands {
+        for (ei, pa, pb, ty, proposed, count, vis) in cands {
             let is_path = p.path.is_some_and(|m| m.edges.contains(&ei));
             let near = touching(ei);
             if f.guard && !near && !is_path && ty != EdgeType::PullsAgainst {
@@ -797,6 +823,7 @@ impl Scene {
                 tile,
                 count,
                 src: Some(ei),
+                vis,
             });
         }
         for (n, tension, pa, pb) in agg.into_values() {
@@ -813,9 +840,10 @@ impl Scene {
                 tile: tension.then_some(Tile::NotEqual),
                 count: n,
                 src: None,
+                vis: true,
             });
         }
-        f.lines = f.edges.len();
+        f.lines = f.edges.iter().filter(|e| e.vis).count();
 
         // Labels, ranked: selected, its neighbours, the path, then by degree. One per 120 x 32 cell, at most 80.
         let mut ranked: Vec<(u8, u16, u32)> = shown
@@ -936,8 +964,11 @@ fn cands_over(guard: bool, _all: usize, _budget: usize) -> bool {
     guard
 }
 
-fn seg_hits(a: [f32; 2], b: [f32; 2], w: f32, h: f32) -> bool {
-    a[0].max(b[0]) >= 0. && a[0].min(b[0]) <= w && a[1].max(b[1]) >= 0. && a[1].min(b[1]) <= h
+fn seg_hits(a: [f32; 2], b: [f32; 2], w: f32, h: f32, pad: f32) -> bool {
+    a[0].max(b[0]) >= -pad
+        && a[0].min(b[0]) <= w + pad
+        && a[1].max(b[1]) >= -pad
+        && a[1].min(b[1]) <= h + pad
 }
 
 /// The note under at (screen px) within slop, nearest first.
@@ -969,6 +1000,7 @@ pub(crate) fn hit_area(f: &Frame, at: [f32; 2]) -> Option<u32> {
 pub(crate) fn hit_edge(f: &Frame, at: [f32; 2], slop: f32) -> Option<u32> {
     f.edges
         .iter()
+        .filter(|e| e.vis)
         .filter_map(|e| e.src.map(|s| (s, seg_dist(at, e.a, e.b))))
         .filter(|(_, d)| *d <= slop)
         .min_by(|a, b| a.1.total_cmp(&b.1))
@@ -1020,6 +1052,7 @@ mod tests {
 
     fn params(zoom: f32) -> Params<'static> {
         Params {
+            line_margin: 0.,
             cam: Camera { x: 0., y: 0., zoom },
             size: [1000., 700.],
             mask: ALL_ON,

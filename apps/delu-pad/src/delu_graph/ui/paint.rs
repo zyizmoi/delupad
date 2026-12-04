@@ -116,13 +116,13 @@ pub(crate) fn text(
     );
 }
 
-struct Stroke {
+pub(crate) struct Stroke {
     color: Hsla,
     width: f32,
     dash: Option<[f32; 2]>,
 }
 
-fn stroke_of(s: EdgeStyle, proposed: bool, count: u16) -> Stroke {
+pub(crate) fn stroke_of(s: EdgeStyle, proposed: bool, count: u16) -> Stroke {
     let (color, width, dash) = match s {
         EdgeStyle::Link => (tok(Token::Rule2), 1., None),
         EdgeStyle::LinkFocus => (tok(Token::Ink3), 1.5, None),
@@ -148,7 +148,12 @@ fn stroke_of(s: EdgeStyle, proposed: bool, count: u16) -> Stroke {
     }
 }
 
-fn line_path(edges: &[&DrawEdge], o: Point<Pixels>, st: &Stroke, offset: f32) -> Option<Path> {
+pub(crate) fn line_path(
+    edges: &[&DrawEdge],
+    o: Point<Pixels>,
+    st: &Stroke,
+    offset: f32,
+) -> Option<Path> {
     let mut b = PathBuilder::stroke(px(st.width));
     if let Some([on, off]) = st.dash {
         b = b.dash_array(&[px(on), px(off)]);
@@ -184,8 +189,108 @@ fn arrow(window: &mut Window, o: Point<Pixels>, e: &DrawEdge, color: Hsla) {
     }
 }
 
-/// Paints the whole frame at origin o (the canvas's top left).
+/// Where the camera and the canvas were when a path was built (screen = (world - cam) * zoom + size / 2 + origin).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct View {
+    pub(crate) cam: [f32; 2],
+    pub(crate) zoom: f32,
+    pub(crate) size: [f32; 2],
+    pub(crate) origin: [f32; 2],
+}
+
+impl View {
+    /// How far everything built at `built` has moved on screen since, or None when it was not a pure pan (a zoom or a
+    /// resize changes the geometry, not only the place).
+    fn shift_from(&self, built: &View) -> Option<[f32; 2]> {
+        (self.zoom == built.zoom && self.size == built.size).then(|| {
+            [
+                (built.cam[0] - self.cam[0]) * self.zoom + self.origin[0] - built.origin[0],
+                (built.cam[1] - self.cam[1]) * self.zoom + self.origin[1] - built.origin[1],
+            ]
+        })
+    }
+}
+
+/// A line group's paths and the view they were built for.
+struct Built {
+    view: View,
+    paths: Vec<Path>,
+    used: bool,
+}
+
+/// The line paths kept between frames. A pan moves them (`Path::transformed`, one pass over the curves) instead of
+/// stroking every line again: GPUI documents this as the way to paint a built path at another scroll position. The
+/// owner clears it when the lines themselves change (see `canvas::Epoch`); a pan further than [Self::MARGIN] rebuilds,
+/// because lines past the margin were never collected.
+#[derive(Default)]
+pub(crate) struct PathCache {
+    groups: HashMap<(u8, bool, u16, bool, u32), Built>,
+    /// Groups stroked, and groups moved or reused, since the cache was made (for tests and the probe).
+    pub(crate) built: usize,
+    pub(crate) reused: usize,
+}
+
+impl PathCache {
+    /// The pixels past the canvas in which lines are collected and kept (`Params::line_margin`).
+    pub(crate) const MARGIN: f32 = 360.;
+
+    pub(crate) fn clear(&mut self) {
+        self.groups.clear();
+    }
+
+    fn get(
+        &mut self,
+        key: (u8, bool, u16, bool, u32),
+        view: View,
+        make: impl FnOnce() -> Vec<Path>,
+    ) -> Vec<Path> {
+        if let Some(b) = self.groups.get_mut(&key)
+            && let Some(d) = view.shift_from(&b.view)
+            && d[0].abs() <= Self::MARGIN
+            && d[1].abs() <= Self::MARGIN
+        {
+            b.used = true;
+            self.reused += 1;
+            return if d == [0., 0.] {
+                b.paths.clone()
+            } else {
+                let at = point(px(d[0]), px(d[1]));
+                b.paths.iter().map(|p| p.transformed(1., at)).collect()
+            };
+        }
+        let paths = make();
+        self.built += 1;
+        self.groups.insert(
+            key,
+            Built {
+                view,
+                paths: paths.clone(),
+                used: true,
+            },
+        );
+        paths
+    }
+
+    /// Drops the groups this frame did not use, so the cache holds one frame's worth.
+    fn sweep(&mut self) {
+        self.groups.retain(|_, b| std::mem::take(&mut b.used));
+    }
+}
+
+/// Paints the whole frame at origin o (the canvas's top left), with nothing kept for the next one.
 pub(crate) fn paint_frame(f: &Frame, o: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    paint_frame_cached(f, o, View::default(), &mut PathCache::default(), window, cx);
+}
+
+/// [paint_frame] taking the line paths from `cache` when the view only panned.
+pub(crate) fn paint_frame_cached(
+    f: &Frame,
+    o: Point<Pixels>,
+    view: View,
+    cache: &mut PathCache,
+    window: &mut Window,
+    cx: &mut App,
+) {
     // rings round opened areas
     for (c, r) in &f.rings {
         let b = Bounds::new(pt([c[0] - r, c[1] - r], o), size(px(2. * r), px(2. * r)));
@@ -229,19 +334,26 @@ pub(crate) fn paint_frame(f: &Frame, o: Point<Pixels>, window: &mut Window, cx: 
             // the lines of notes that are not hovered fade towards 35 % with the note labels (--dur-micro)
             st.color = st.color.opacity(1. - 0.65 * f.dim_t);
         }
-        if es[0].style == EdgeStyle::Tension {
-            for off in [-1.75, 1.75] {
-                if let Some(p) = line_path(es, o, &st, off) {
-                    window.paint_path(p, st.color);
-                }
-            }
-        } else if let Some(p) = line_path(es, o, &st, 0.) {
+        let key = (k.0, k.1, k.2, k.3, st.width.to_bits());
+        let paths = cache.get(key, view, || {
+            let offsets: &[f32] = if es[0].style == EdgeStyle::Tension {
+                &[-1.75, 1.75]
+            } else {
+                &[0.]
+            };
+            offsets
+                .iter()
+                .filter_map(|off| line_path(es, o, &st, *off))
+                .collect()
+        });
+        for p in paths {
             window.paint_path(p, st.color);
         }
-        for e in es.iter().filter(|e| e.arrow) {
+        for e in es.iter().filter(|e| e.arrow && e.vis) {
             arrow(window, o, e, st.color);
         }
     }
+    cache.sweep();
     for (i, t) in &f.drawn {
         let Some(e) = f.edges.get(*i) else { continue };
         let base = Stroke {
@@ -311,7 +423,7 @@ pub(crate) fn paint_frame(f: &Frame, o: Point<Pixels>, window: &mut Window, cx: 
         );
     }
     // glyph tiles and count pills
-    for e in &f.edges {
+    for e in f.edges.iter().filter(|e| e.vis) {
         let m = [(e.a[0] + e.b[0]) / 2., (e.a[1] + e.b[1]) / 2.];
         if let Some(t) = e.tile {
             let (s, glyph, col) = match t {

@@ -261,6 +261,7 @@ pub(crate) fn element(
                     tile,
                     count: 1,
                     src: None,
+                    vis: true,
                 });
                 f.nodes.push(DrawNode {
                     ix: 0,
