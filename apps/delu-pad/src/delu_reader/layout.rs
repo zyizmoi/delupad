@@ -22,6 +22,30 @@ pub(crate) fn stack(wants: &[Want], gap: f32) -> Vec<f32> {
         .collect()
 }
 
+/// Like [`stack`], but the card at `open` keeps its own top: the cards above it give way upward and
+/// the cards below move down (DESIGN.md, "The open note stays level with its paragraph"). If making
+/// room above would push a card off the top of the margin, the plain downward stack is used instead.
+pub(crate) fn stack_around(wants: &[Want], gap: f32, open: Option<usize>) -> Vec<f32> {
+    let Some(p) = open.filter(|p| *p < wants.len()) else {
+        return stack(wants, gap);
+    };
+    let mut tops: Vec<f32> = wants.iter().map(|w| w.top).collect();
+    let mut limit = wants[p].top - gap;
+    for i in (0..p).rev() {
+        tops[i] = wants[i].top.min(limit - wants[i].height);
+        limit = tops[i] - gap;
+    }
+    if tops.first().is_some_and(|t| *t < 0.) {
+        return stack(wants, gap);
+    }
+    let mut next_free = wants[p].top + wants[p].height + gap;
+    for i in p + 1..wants.len() {
+        tops[i] = wants[i].top.max(next_free);
+        next_free = tops[i] + wants[i].height + gap;
+    }
+    tops
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,7 +92,26 @@ mod tests {
     }
 
     #[test]
+    fn the_open_card_stays_level_and_the_cards_above_give_way_upward() {
+        // two notes in one paragraph: the open second one keeps its top, the first moves up
+        let wants = [w(200., 70.), w(202., 190.), w(300., 70.)];
+        assert_eq!(stack_around(&wants, 19., Some(1)), vec![113., 202., 411.]);
+        // nothing open: the plain stack
+        assert_eq!(stack_around(&wants, 19., None), stack(&wants, 19.));
+    }
+
+    #[test]
+    fn a_far_card_above_is_not_moved_and_an_open_one_never_leaves_the_top() {
+        let wants = [w(10., 70.), w(400., 190.)];
+        assert_eq!(stack_around(&wants, 19., Some(1)), vec![10., 400.]);
+        // no room above: the open card gives way instead of a card leaving the margin
+        let wants = [w(0., 70.), w(10., 190.)];
+        assert_eq!(stack_around(&wants, 19., Some(1)), vec![0., 89.]);
+    }
+
+    #[test]
     fn empty_is_empty() {
         assert!(stack(&[], 8.).is_empty());
+        assert!(stack_around(&[], 8., Some(0)).is_empty());
     }
 }

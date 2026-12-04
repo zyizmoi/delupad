@@ -1210,3 +1210,30 @@ fn renaming_a_note_keeps_its_feedback() {
         );
     });
 }
+
+#[test]
+fn a_second_check_me_never_stacks_a_second_note_of_the_same_kind_on_a_paragraph() {
+    block_on(async {
+        let mut ws = open(&[("essay.md", DRAFT)]);
+        let llm = Arc::new(MockLlm::new());
+        let mut r = session(&llm, ReaderSettings::default());
+        let path = p("essay.md");
+        r.open_note(&ws, &path).unwrap();
+        ws.apply_block_edit(&path, 1, P1).await.unwrap();
+        r.note_changed(&ws, &path, 1_000).unwrap();
+        for now in [1_001, 2_001, 3_001] {
+            let run = r.check_me(&ws, &path, &[BlockRef::Index(1)], now).unwrap();
+            r.run(&mut ws, run, now + 1).await.unwrap();
+        }
+        let notes = ws.annotations(&path).await.unwrap();
+        let mut seen = Vec::new();
+        for a in notes.iter().filter(|a| a.kind.is_ai()) {
+            assert!(
+                !seen.contains(&a.kind),
+                "two {:?} notes on one paragraph",
+                a.kind
+            );
+            seen.push(a.kind);
+        }
+    });
+}
