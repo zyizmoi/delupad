@@ -272,9 +272,9 @@ fn moved(me: &mut BoardView, ev: &MouseMoveEvent, window: &mut Window, cx: &mut 
     let Some(g) = me.gesture.take() else {
         // hovering leaves the chrome as it was (it checks the content and
         // app state are); the mark lasts this event's notifications only
-        if !finished { me.chrome_quiet.set(true); }
+        if !finished { me.chrome_calm.set(true); }
         hover(me, ev.position, mods, window, cx);
-        if !finished { end_quiet(cx); }
+        if !finished { end_calm(cx); }
         return;
     };
     let select = matches!(g, Gesture::Select(_));
@@ -295,18 +295,18 @@ fn moved(me: &mut BoardView, ev: &MouseMoveEvent, window: &mut Window, cx: &mut 
         Gesture::Text(t) => tools::text::drag(me, t, p, mods),
     };
     if me.gesture.is_none() { me.gesture = g; }
-    let quiet = select && !finished;
-    if quiet { me.chrome_quiet.set(true); }
+    let calm = select && !finished;
+    if calm { me.chrome_calm.set(true); }
     cx.notify();
-    if quiet { end_quiet(cx); }
+    if calm { end_calm(cx); }
 }
 
-/// `BoardView::chrome_quiet` marks this event's notifications as leaving
+/// `BoardView::chrome_calm` marks this event's notifications as leaving
 /// the chrome as it was (`chrome::ChromeView`): cleared once they've been
 /// through (effects run in order, so this runs after their observers).
-fn end_quiet(cx: &mut Context<BoardView>) {
+fn end_calm(cx: &mut Context<BoardView>) {
     let board = cx.weak_entity();
-    cx.defer(move |cx| { let _ = board.update(cx, |me, _| me.chrome_quiet.set(false)); });
+    cx.defer(move |cx| { let _ = board.update(cx, |me, _| me.chrome_calm.set(false)); });
 }
 
 fn up(me: &mut BoardView, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<BoardView>) {

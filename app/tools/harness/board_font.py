@@ -2,9 +2,9 @@
 (src/font_downloads.rs, src/board/font_hint.rs, docs/FONTS.md).
 
 Build with --release --features devtools, then run this file. FDL_BIN selects
-another build. A local HTTP server stands in for download.quiet.md
-(QUIET_MD_FONT_URL, which also makes the build ignore its compiled-in copy);
-the font cache is a temporary folder (QUIET_MD_FONT_DIR). Screenshots land in
+another build. A local HTTP server stands in for <download host>
+(DELU_FONT_URL, which also makes the build ignore its compiled-in copy);
+the font cache is a temporary folder (DELU_FONT_DIR). Screenshots land in
 the work folder printed at the end (or BOARD_FONT_OUT).
 
 1. Online: a Chinese text on a new board first draws with the system font
@@ -34,7 +34,7 @@ here = Path(__file__).resolve().parent
 repo = here.parent.parent
 font = repo / "assets/fonts/excalidraw/Xiaolai-Regular.ttf.zlib"
 name = next(e for e in json.loads((repo / "packaging/fonts.json").read_text())["fonts"] if e["id"] == "xiaolai")["files"][0]["name"]
-work = Path(os.environ.get("BOARD_FONT_OUT") or tempfile.mkdtemp(prefix="quiet-board-font-"))
+work = Path(os.environ.get("BOARD_FONT_OUT") or tempfile.mkdtemp(prefix="delu-board-font-"))
 work.mkdir(parents=True, exist_ok=True)
 serve = work / "serve"
 serve.mkdir(exist_ok=True)
@@ -114,7 +114,7 @@ def run(tag, url, cache, extra="", lib=here / "lib_clean"):
     out.mkdir(exist_ok=True)
     s = out / "script.txt"
     s.write_text(script(tag) + extra)
-    env = {**os.environ, "QUIET_MD_FONT_URL": url, "QUIET_MD_FONT_DIR": str(cache)}
+    env = {**os.environ, "DELU_FONT_URL": url, "DELU_FONT_DIR": str(cache)}
     subprocess.run([sys.executable, str(here / "run.py"), str(s), str(lib), str(out)], env=env, check=True)
     return out
 

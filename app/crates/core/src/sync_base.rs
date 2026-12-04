@@ -129,7 +129,7 @@ mod tests {
     use super::*;
 
     fn tmp() -> PathBuf {
-        let d = crate::vfs::temp_dir().join(format!("quiet-md-base-{}", uuid::Uuid::new_v4()));
+        let d = crate::vfs::temp_dir().join(format!("delu-pad-base-{}", uuid::Uuid::new_v4()));
         crate::vfs::create_dir_all(&d).unwrap();
         d
     }

@@ -26,7 +26,7 @@ case $variant in
 esac
 
 cd "$app"
-cargo ndk -t $abi -o "$host/jniLibs" build --profile $profile -p quiet_md --lib
+cargo ndk -t $abi -o "$host/jniLibs" build --profile $profile -p delu-pad --lib
 
 # The demo library every first launch starts from (the same bundle as the web build).
 mkdir -p "$host/assets"

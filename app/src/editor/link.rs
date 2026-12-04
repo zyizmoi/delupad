@@ -603,7 +603,7 @@ impl Editor {
                     Some(id) => self.go_to_heading(id, cx),
                     None => self.toast(crate::settings::tr("找不到这个标题", "Heading not found"), cx),
                 }
-            } else if url.starts_with("quiet-wiki:") || crate::paste::relative_link(&url) && !url.starts_with("www.") {
+            } else if url.starts_with("delu-wiki:") || crate::paste::relative_link(&url) && !url.starts_with("www.") {
                 cx.emit(super::view::EditorEvent::OpenRelative(url));
             } else if !open(cx, &normalize(&url)) { self.toast_kind(ToastKind::Info, not_opened(), cx); }
         }

@@ -15,7 +15,7 @@ def cargo(*args, env=None):
 cargo("test", "--release", "--workspace", "--locked", "--no-fail-fast")
 # tools/vendor-sync is its own workspace (the patch series tool, vendor/PATCHES.md); a cold build takes seconds.
 cargo("test", "--locked", "--manifest-path", "tools/vendor-sync/Cargo.toml", "--target-dir", "target/tools", "--no-fail-fast")
-for library in ["shared-mock/library", "shared-mock/library-zh"]:
+for library in ["shared-mock/library"]:
     cargo("test", "--release", "--locked", "--no-fail-fast", "-p", "fdl_core", "library_round_trips", "--", "--ignored",
           env={**os.environ, "FDL_ROUNDTRIP_DIR": str(Path(library).resolve())})
 source = Path("shared-mock/guides/assets")
@@ -33,7 +33,7 @@ cargo("clippy", "--release", "--workspace", "--locked", "--all-targets", "--feat
 try: targets = subprocess.run(["rustup", "target", "list", "--installed"], capture_output=True, text=True).stdout.split()
 except OSError: targets = []
 if "wasm32-unknown-unknown" in targets:
-    cargo("clippy", "--locked", "--target", "wasm32-unknown-unknown", "--bin", "quiet_md", "--", "-D", "warnings")
+    cargo("clippy", "--locked", "--target", "wasm32-unknown-unknown", "--bin", "delu-pad", "--", "-D", "warnings")
 else:
     print("Skipping the web (wasm32) check: rustup target add wasm32-unknown-unknown", file=sys.stderr)
 

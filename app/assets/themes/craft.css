@@ -8,7 +8,7 @@
 :root {
   --theme-name: "Craft";
   --theme-name-en: "Craft";
-  --theme-author: "quiet.md";
+  --theme-author: "delu";
   --theme-description: "Craft for macOS 的文档样式：SF Pro 15 / 22，虚点分隔线，蓝色强调。";
   /* Block rendering style: craft or feishu */
   --theme-base: craft;

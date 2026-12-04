@@ -853,8 +853,8 @@ impl Workspace {
             let id = r.entry.id.clone();
             let [x, y, w] = drawn[i];
             let fx = fd.fx[&id];
-            let quiet = fd.pill.as_ref().is_some_and(|p| p.id == id) || batch.as_ref().is_some_and(|b| b.contains(&id)) || self.folder_drop_target(&id);
-            let hover = if quiet { 0. } else { fx.hover.unit() };
+            let calm = fd.pill.as_ref().is_some_and(|p| p.id == id) || batch.as_ref().is_some_and(|b| b.contains(&id)) || self.folder_drop_target(&id);
+            let hover = if calm { 0. } else { fx.hover.unit() };
             let lift = fx.lift.unit();
             // A landing card is never clipped: it is still above the list.
             let band = clip[i].filter(|_| lift < 0.005);

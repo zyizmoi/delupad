@@ -1,4 +1,4 @@
-"""批量管理 with folders (docs/design/BATCH_FOLDERS.md): folders check like documents
+"""批量管理 with folders (the retired design notes): folders check like documents
 in a folder page's grid and list and in the sidebar, and 创建副本, 移动到 and 删除
 take them along with everything in them, each undone in one step.
 
@@ -32,15 +32,15 @@ import sys
 import tempfile
 
 here = Path(__file__).resolve().parent
-work = Path(tempfile.mkdtemp(prefix="quiet-batch-folders-"))
+work = Path(tempfile.mkdtemp(prefix="delu-batch-folders-"))
 PREFS = json.dumps({"appearance": "light", "english": True, "language": "en", "seen_version": "9.9.9", "auto_update": False, "quick_hotkey": False})
 
 
 def library(root):
     """Project/{Alpha, Beta, Sub/{Inner, Deep/Leaf}, Other/Keep}, and Outside. Inner mentions
     Outside, Alpha (out of Sub) and Leaf (in Sub), Leaf mentions Inner."""
-    (root / ".quiet").mkdir(parents=True)
-    (root / ".quiet" / "preferences.json").write_text(PREFS)
+    (root / ".delu/library").mkdir(parents=True)
+    (root / ".delu/library" / "preferences.json").write_text(PREFS)
     (root / "Project" / "Sub" / "Deep").mkdir(parents=True)
     (root / "Project" / "Other").mkdir(parents=True)
     (root / "Project" / "Alpha.xml").write_text("<title>Alpha</title>\n<p>alpha</p>\n")
@@ -117,7 +117,7 @@ def sidebar():
     lib, log = run("sidebar", script)
     project = lib / "Project"
     assert not (project / "Sub").exists() and not (project / "Alpha.xml").exists(), names(project)
-    trash = lib / ".quiet" / "trash"
+    trash = lib / ".delu/library" / "trash"
     # The 回收站 keeps entries by id: Alpha, Inner and Leaf, Sub and Deep, each once.
     kept = sorted(p.suffix or "dir" for p in trash.iterdir())
     assert kept == [".xml", ".xml", ".xml", "dir", "dir"], f"the folder did not go to the Trash with what was in it: {kept}"

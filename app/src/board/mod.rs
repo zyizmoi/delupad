@@ -145,7 +145,7 @@ pub struct BoardView {
     font_hint: Option<Entity<font_hint::FontHint>>,
     /// The next notify comes from a pointer move that leaves the chrome as
     /// it was (`chrome::ChromeView`).
-    pub(crate) chrome_quiet: Cell<bool>,
+    pub(crate) chrome_calm: Cell<bool>,
 }
 
 /// `BoardView::scope_stamp`: the content nonce, and each element of the
@@ -186,7 +186,7 @@ impl BoardView {
             m: render::measure(window), painter: Rc::new(RefCell::new({ let mut p = render::Painter::default(); p.screen_frame_names = true; p })), focus: cx.focus_handle(), bounds: Rc::default(), gesture: None, space: false, fitted: false,
             linear: None, multi: None, suggested: None, snap_lines: vec![], text: None, frame_name: None, frame_labels: vec![], font_cache: None, font_previewing: false, refocus: false, hover_cursor: CursorStyle::Arrow, pointer: point(px(0.), px(0.)),
             menu: None, help: false, copied_styles: vec![], flowchart: FlowChartCreator::default(), navigator: FlowChartNavigator::default(),
-            faded: FxHashMap::default(), saved: 0, slider: false, aabbs: RefCell::default(), hits: RefCell::default(), chrome: None, font_hint: None, chrome_quiet: Cell::new(false),
+            faded: FxHashMap::default(), saved: 0, slider: false, aabbs: RefCell::default(), hits: RefCell::default(), chrome: None, font_hint: None, chrome_calm: Cell::new(false),
         };
         // the loaded scene is the baseline, not an undoable step
         v.store.schedule_action(CaptureUpdateAction::Never);

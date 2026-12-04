@@ -3,7 +3,7 @@
 Build with --release --features devtools, then run this file. Each case runs in
 a temporary library (Project/{Alpha, Beta, Gamma, Delta, Box/Inner}) under
 手动排序 and reads the order back from the library's own files
-(`.quiet/meta`, the hand order's keys):
+(`.delu/library/meta`, the hand order's keys):
 
   grid        a document card dropped on the gap after another card takes that place
   grid_undo   the same, then ⌘Z: the order as it was, in one step
@@ -24,13 +24,13 @@ import sys
 import tempfile
 
 here = Path(__file__).resolve().parent
-work = Path(tempfile.mkdtemp(prefix="quiet-manual-order-"))
+work = Path(tempfile.mkdtemp(prefix="delu-manual-order-"))
 PREFS = json.dumps({"appearance": "light", "english": True, "language": "en", "seen_version": "9.9.9", "auto_update": False, "quick_hotkey": False})
 
 
 def library(root):
-    (root / ".quiet").mkdir(parents=True)
-    (root / ".quiet" / "preferences.json").write_text(PREFS)
+    (root / ".delu/library").mkdir(parents=True)
+    (root / ".delu/library" / "preferences.json").write_text(PREFS)
     (root / "Project" / "Box").mkdir(parents=True)
     for t in ["Alpha", "Beta", "Gamma", "Delta"]:
         (root / "Project" / f"{t}.xml").write_text(f"<title>{t}</title>\n<p>{t} text</p>\n")
@@ -52,7 +52,7 @@ def run(name, script):
 def order(lib, folder="Project"):
     """`folder`'s pages and folders by name, in their hand order (the newest write of each field wins)."""
     fields = {}
-    for f in (lib / ".quiet" / "meta").rglob("*.json"):
+    for f in (lib / ".delu/library" / "meta").rglob("*.json"):
         if f.name == "device.json": continue
         for id, item in json.loads(f.read_text()).get("items", {}).items():
             have = fields.setdefault(id, {})

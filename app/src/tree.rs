@@ -373,7 +373,7 @@ impl Workspace {
 
     /// The 移动到 dialog: where the pages are from on the left, the top-level folders' trees
     /// on the right (no 我的文档 above them: each top-level folder is a place of its own).
-    /// Quiet selection fills, a 30pt search field, the modal buttons.
+    /// Delu Pad selection fills, a 30pt search field, the modal buttons.
     pub(crate) fn render_move_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let dlg = self.move_dlg.as_ref()?;
         let tree = Tree::new(&self.entries);
@@ -390,7 +390,7 @@ impl Workspace {
             .child(crate::design::icon("search", 16., crate::design::color::muted_foreground()))
             .child(div().flex_1().min_w_0().flex().child(dlg.search.clone()));
         // The location column reads like a sidebar: a grey surface and
-        // a quiet pill for the selected location.
+        // a calm pill for the selected location.
         let left = div()
             .w(px(240.))
             .flex_none()

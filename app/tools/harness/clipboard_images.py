@@ -15,7 +15,7 @@ from hlib import doc_file, docs
 from PIL import Image
 
 here = Path(__file__).resolve().parent
-work = Path(tempfile.mkdtemp(prefix="quiet-clipboard-images-"))
+work = Path(tempfile.mkdtemp(prefix="delu-clipboard-images-"))
 source = work / "source"
 (source / "docs").mkdir(parents=True)
 doc_id = "aaaaaaaa-0000-0000-0000-000000000001"

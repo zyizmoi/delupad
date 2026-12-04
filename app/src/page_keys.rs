@@ -2,7 +2,7 @@
 //! tab stop; a cursor item takes ← → (the grid), ↑ ↓ (a row of cards in the grid), Home End, ↩ or
 //! Space to open it (in 批量管理, to check it), F2 to rename, ⇧F10 or the menu key for its menu. The
 //! cursor follows the items' list, not the cards drawn (the page draws only what shows), and
-//! scrolls the page to show its item. See docs/design/FOCUS.md.
+//! scrolls the page to show its item. See the retired design notes.
 use crate::app::{RowMenu, Workspace};
 use gpui::*;
 use std::cell::{Cell, RefCell};

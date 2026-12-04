@@ -8,11 +8,11 @@ macOS needs the Xcode Command Line Tools; Windows needs the Visual Studio 2022 C
 
 ```sh
 cargo build --release --locked
-./target/release/quiet_md                          # uses the default library in Documents
-QUIET_MD_HOME=/tmp/lib ./target/release/quiet_md   # uses another library
+./target/release/delu-pad                          # uses the default library in Documents
+DELU_HOME=/tmp/lib ./target/release/delu-pad   # uses another library
 ```
 
-While developing, point `QUIET_MD_HOME` at a scratch directory; don't test against your real library.
+While developing, point `DELU_HOME` at a scratch directory; don't test against your real library.
 
 The repository is a Cargo workspace: `crates/core` is the document engine (`fdl_core`), which does not depend on GPUI, and the root crate is the app. GPUI is vendored from the Zed repository in `vendor/zed`: a snapshot of one upstream commit plus a series of local patches, kept in sync by `tools/vendor-sync`; [vendor/PATCHES.md](vendor/PATCHES.md) lists the patches and the workflow. `target/debug` can grow past 10 GB; if you only build release, `cargo clean --profile dev` clears it.
 
@@ -45,7 +45,7 @@ CI runs locally: `scripts/ci-local.sh` (`cicd/ci.yaml` on Dagu) runs the checks 
 
 Before a release, `scripts/check.sh` must pass and `scripts/ci-local.sh` must be green on that commit. After packaging, verify the signatures, notarization (macOS) and the SHA-256 of the downloads. A Windows build does not replace installing, uninstalling and editing on a real machine.
 
-Packaging scripts build with `cargo build --profile dist` (Cargo.toml: fat LTO, no symbol table) into `target/dist`, about a third smaller than `--release`, which stays the quick everyday build. A full `dist` build takes about four minutes, and so does relinking after a change. Line tables go to a separate file that is kept but never published: `release.sh` writes `dSYM-quiet-md-<version>-macos-<arch>.zip`, `package-windows.ps1` writes `quiet-md-<version>-windows-x64.pdb`. A panic in the log carries `base … frames: …`; on macOS, resolve them with `atos -o <unzipped dSYM> -arch <arch> -l <base> <frames>`.
+Packaging scripts build with `cargo build --profile dist` (Cargo.toml: fat LTO, no symbol table) into `target/dist`, about a third smaller than `--release`, which stays the quick everyday build. A full `dist` build takes about four minutes, and so does relinking after a change. Line tables go to a separate file that is kept but never published: `release.sh` writes `dSYM-delu-pad-<version>-macos-<arch>.zip`, `package-windows.ps1` writes `delu-pad-<version>-windows-x64.pdb`. A panic in the log carries `base … frames: …`; on macOS, resolve them with `atos -o <unzipped dSYM> -arch <arch> -l <base> <frames>`.
 
 The declared macOS minimum is 13, not yet verified on real hardware. Intel packages can be cross-compiled on Apple Silicon; real Intel hardware validation is still needed.
 
@@ -56,7 +56,7 @@ The declared macOS minimum is 13, not yet verified on real hardware. Intel packa
 Install the signing certificate, with its private key, in the login keychain and set up a notarytool keychain profile, then run:
 
 ```sh
-SIGNING_IDENTITY="Developer ID Application: …" NOTARY_PROFILE="quiet-md" scripts/release.sh
+SIGNING_IDENTITY="Developer ID Application: …" NOTARY_PROFILE="delu-pad" scripts/release.sh
 ```
 
 The script stops if signing or notarization fails; whatever is left in the failed run's directory must not be shipped.
@@ -65,7 +65,7 @@ To build both architectures sequentially on one Apple Silicon Mac, install the I
 
 ```sh
 rustup target add x86_64-apple-darwin
-export SIGNING_IDENTITY="Developer ID Application: …" NOTARY_PROFILE="quiet-md"
+export SIGNING_IDENTITY="Developer ID Application: …" NOTARY_PROFILE="delu-pad"
 scripts/release.sh
 MACOS_TARGET=x86_64-apple-darwin scripts/release.sh
 ```
@@ -89,7 +89,7 @@ Uses Inno Setup 7. In a Visual Studio x64 Developer PowerShell:
 
 Signing uses `signtool.exe` from the Windows SDK; `-SignTool` sets its path. The timestamp URL should be the certificate authority's RFC 3161 service (Certum in the example). The script signs the app, the installer and the uninstaller separately, checks the publisher, the trusted signature and the timestamp, and stops on any failure. The final installer and its SHA-256 go to `dist/windows/signed/` or `dist/windows/unsigned/`; the intermediate directories are not for release.
 
-The installer lets you choose the location and an optional desktop shortcut, and by default installs for the current user only. Uninstalling keeps your documents. On Windows, documents live in `Quiet.md` inside the system Documents folder.
+The installer lets you choose the location and an optional desktop shortcut, and by default installs for the current user only. Uninstalling keeps your documents. On Windows, documents live in `Delu Pad` inside the system Documents folder.
 
 On every platform, never commit credentials, private keys or certificate files.
 
@@ -99,8 +99,8 @@ Removed in Delu Pad: the app has no updater and nothing uploads packages to a do
 
 ### Linux (experimental)
 
-Install Rust through rustup, then run `scripts/linux-deps.sh` on Ubuntu/Debian or Arch-based systems. Run `scripts/preview-linux.sh` for an isolated temporary library, or set `QUIET_MD_HOME` to reuse a test library. `scripts/package-linux.sh` produces a tarball and SHA-256 in `dist/linux`; it includes a desktop entry and a 512×512 icon generated with ImageMagick. The binary is dynamically linked; build on the oldest distribution you intend to support and check `runtime-libraries.txt` on the target system.
+Install Rust through rustup, then run `scripts/linux-deps.sh` on Ubuntu/Debian or Arch-based systems. Run `scripts/preview-linux.sh` for an isolated temporary library, or set `DELU_HOME` to reuse a test library. `scripts/package-linux.sh` produces a tarball and SHA-256 in `dist/linux`; it includes a desktop entry and a 512×512 icon generated with ImageMagick. The binary is dynamically linked; build on the oldest distribution you intend to support and check `runtime-libraries.txt` on the target system.
 
 The Linux build and full checks run on Ubuntu 22.04. `scripts/package-appimage.sh` also produces an x86_64 AppImage in `dist/linux`, using a pinned, SHA-256-verified linuxdeploy. It bundles shared dependencies and checks the payload against a glibc 2.35 baseline; graphics drivers remain system-provided. SHA-256 and dependency reports are generated alongside it. AppImage can be run after `chmod +x`; if FUSE is unavailable, use `--appimage-extract-and-run`. Linux updates are manual. Interactive testing has been done on Omarchy 4.5 with Wayland, floating windows and 250% scaling, including Chinese title input. GNOME Wayland, X11 and systems without Noto fonts still need interactive verification; this is not a claim of support for every desktop distribution. Software Vulkan (`vulkan-swrast` on Arch) is useful in VMs or when no hardware Vulkan driver is available. Global quick-note shortcuts and automatic updates are not supported on Linux yet.
 
-Linux support started in [PR #7](https://github.com/s1dashu/quiet-md/pull/7) by [VJ-2303](https://github.com/VJ-2303); maintainer follow-ups add desktop integration and runtime fixes.
+Linux support started in PR #7 by [VJ-2303](https://github.com/VJ-2303); maintainer follow-ups add desktop integration and runtime fixes.

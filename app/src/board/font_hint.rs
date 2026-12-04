@@ -1,4 +1,4 @@
-//! A quiet note at the foot of the board while Xiaolai, its CJK handwriting
+//! A calm note at the foot of the board while Xiaolai, its CJK handwriting
 //! font, downloads (`crate::font_downloads`): 正在下载中文手写字体… 45%, then
 //! 已就绪 for a moment. Meanwhile the board draws CJK with the system fonts
 //! and redraws once the font is here. A failed download says so once per run

@@ -17,7 +17,7 @@ import tempfile
 from PIL import Image
 
 here = Path(__file__).resolve().parent
-work = Path(tempfile.mkdtemp(prefix="quiet-slash-grace-"))
+work = Path(tempfile.mkdtemp(prefix="delu-slash-grace-"))
 source = work / "source"
 (source / "Inbox").mkdir(parents=True)
 # A page, not Markdown: 分栏 and 高亮块 are only offered where they can be written.

@@ -163,7 +163,7 @@ impl Scan {
 
 /// Walk the library: its files (`DocKind::of_name`, and `ours` for what is inside
 /// one) and the folders holding them, not going into those `shown` skips; names
-/// starting with `.` (`.quiet`, `.assets`, `.git` …) are not the user's notes.
+/// starting with `.` (`.delu/library`, `.assets`, `.git` …) are not the user's notes.
 /// `ours` is asked about a `.xml` and a `.sqlite` by path relative to the library
 /// and on disk; a caller that keeps no memory of it answers `shown::ours`.
 pub(super) fn scan(root: &Path, ours: &mut dyn FnMut(&str, &Path, DocKind, bool) -> bool) -> Scan {

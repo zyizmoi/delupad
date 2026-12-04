@@ -67,8 +67,8 @@ impl BaseState {
         if let Some(s) = cx.default_global::<Hub>().0.get(path).and_then(|w| w.upgrade()) { return s; }
         let path = path.to_path_buf();
         let s = cx.new(|cx| {
-            // a version kept under .quiet/history is history: look, don't touch
-            let read_only = path.components().any(|c| c.as_os_str() == ".quiet") && path.components().any(|c| c.as_os_str() == "history");
+            // a version kept under .delu/library/history is history: look, don't touch
+            let read_only = path.components().any(|c| c.as_os_str() == ".delu/library") && path.components().any(|c| c.as_os_str() == "history");
             let mut s = BaseState { doc: Doc::default(), path: path.clone(), error: None, #[cfg(not(target_family = "wasm"))] stamp: None, save: None, read_only };
             s.read();
             cx.on_release(|s: &mut BaseState, _| s.write()).detach();
@@ -694,7 +694,7 @@ impl Render for TableView {
             .child(div().relative().flex_1().min_w_0().h_full().flex().flex_col().child(main).children(menus::find_bar(self, cx)).children(menus::selection_bar(self, t, cx)))
             .children(side)
             .children(notes::ask(self, window, cx));
-        // In a page, as 飞书 docx embeds a base: one quiet header line (the table's
+        // In a page, as 飞书 docx embeds a base: one calm header line (the table's
         // name; its tools only while the pointer is over the table), no frame
         // around the block, and as tall as its rows. Full pane: the whole chrome.
         let root = if self.full {

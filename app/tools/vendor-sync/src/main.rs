@@ -38,8 +38,8 @@ fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let root = repo_root()?;
     let vendor = root.join("vendor/zed");
-    let cache = std::env::var_os("QUIET_MD_ZED_DIR").map(PathBuf::from)
-        .unwrap_or_else(|| dirs_home().join(".cache/quiet-md/zed"));
+    let cache = std::env::var_os("DELU_ZED_DIR").map(PathBuf::from)
+        .unwrap_or_else(|| dirs_home().join(".cache/delu-pad/zed"));
     let p = Paths { patches: vendor.join("patches"), scratch: root.join("target/vendor-sync"), vendor, cache, root };
     let mut cfg = read_config(&p.vendor.join("upstream.toml"))?;
     let flag = |name: &str| args.iter().any(|a| a == name);
@@ -152,23 +152,23 @@ fn ensure_cache(p: &Paths, cfg: &Config, rev: &str) -> Result<()> {
     if !p.cache.join(".git").exists() {
         fs::create_dir_all(p.cache.parent().unwrap())?;
         println!("cloning {} (blobless) into {}", cfg.repo, p.cache.display());
-        let st = git_cmd().args(["clone", "--filter=blob:none", "--no-checkout", "--quiet", &cfg.repo]).arg(&p.cache).status()?;
+        let st = git_cmd().args(["clone", "--filter=blob:none", "--no-checkout", "-q", &cfg.repo]).arg(&p.cache).status()?;
         if !st.success() { bail!("git clone failed") }
     }
     if !git_try(&p.cache, &["cat-file", "-e", &format!("{rev}^{{commit}}")])?.0 {
-        git(&p.cache, &["fetch", "--quiet", "--filter=blob:none", "origin", rev])?;
+        git(&p.cache, &["fetch", "-q", "--filter=blob:none", "origin", rev])?;
     }
     let mut sparse = vec!["sparse-checkout", "set", "--no-cone", "/Cargo.toml", "/LICENSE-APACHE"];
     let pats: Vec<String> = cfg.crates.iter().map(|c| format!("/{c}/")).collect();
     sparse.extend(pats.iter().map(String::as_str));
     git(&p.cache, &sparse)?;
-    git(&p.cache, &["checkout", "--quiet", "--detach", rev])?;
+    git(&p.cache, &["checkout", "-q", "--detach", rev])?;
     Ok(())
 }
 
 fn resolve_rev(p: &Paths, cfg: &Config, rev: &str) -> Result<String> {
     ensure_cache(p, cfg, &cfg.rev)?;
-    git(&p.cache, &["fetch", "--quiet", "--filter=blob:none", "origin", rev]).ok();
+    git(&p.cache, &["fetch", "-q", "--filter=blob:none", "origin", rev]).ok();
     let target = if rev == "main" || rev == "origin/main" { "FETCH_HEAD" } else { rev };
     Ok(git_out(&p.cache, &["rev-parse", &format!("{target}^{{commit}}")])?.trim().to_string())
 }
@@ -207,9 +207,9 @@ fn build(p: &Paths, cfg: &Config, skip: Option<&Path>) -> Result<Vec<String>> {
         if !p.cache.join(c).exists() { continue }
         copy_dir(&p.cache.join(c), &tree.join(c), &cfg.drop, true)?;
     }
-    git(&tree, &["init", "--quiet"])?;
+    git(&tree, &["init", "-q"])?;
     git(&tree, &["add", "-A"])?;
-    git(&tree, &["commit", "--quiet", "-m", &format!("upstream {}", cfg.rev)])?;
+    git(&tree, &["commit", "-q", "-m", &format!("upstream {}", cfg.rev)])?;
     let mut failed = Vec::new();
     for f in patch_files(p)? {
         if skip == Some(f.as_path()) { continue }
@@ -220,11 +220,11 @@ fn build(p: &Paths, cfg: &Config, skip: Option<&Path>) -> Result<Vec<String>> {
         if !ok || conflicts {
             eprintln!("✗ {name} does not apply:\n{}", indent(&err));
             failed.push(name);
-            git(&tree, &["reset", "--quiet", "--hard"])?;
-            git(&tree, &["clean", "--quiet", "-fd"])?;
+            git(&tree, &["reset", "-q", "--hard"])?;
+            git(&tree, &["clean", "-q", "-fd"])?;
             continue;
         }
-        git(&tree, &["commit", "--quiet", "--allow-empty", "-m", &name])?;
+        git(&tree, &["commit", "-q", "--allow-empty", "-m", &name])?;
     }
     Ok(failed)
 }
@@ -333,7 +333,7 @@ fn save(p: &Paths, cfg: &Config, slug: &str, number: Option<String>, msg: Option
         fs::rename(d.join("Cargo.toml.orig"), d.join("Cargo.toml")).with_context(|| format!("{c}/Cargo.toml.orig missing"))?;
     }
     git(&tree, &["add", "-A"])?;
-    git(&tree, &["commit", "--quiet", "--allow-empty", "-m", "edits"])?;
+    git(&tree, &["commit", "-q", "--allow-empty", "-m", "edits"])?;
     let diff = diff_at(&tree, n)?;
     if diff.trim().is_empty() { bail!("no changes in vendor/zed/crates relative to upstream + the other patches") }
     let header = match &existing {
@@ -385,7 +385,7 @@ fn diff_at(tree: &Path, n: u32) -> Result<String> {
     let commits: Vec<(&str, &str)> = log.lines().filter_map(|l| l.split_once(' ')).collect();
     let later: Vec<&(&str, &str)> = commits.iter().filter(|(_, s)| number_of(Path::new(s)).is_some_and(|m| m > n)).collect();
     for (sha, name) in later.iter().rev() {
-        if git_try(tree, &["diff", "--quiet", &format!("{sha}^"), sha])?.0 { continue }
+        if git_try(tree, &["diff", "--exit-code", &format!("{sha}^"), sha])?.0 { continue }
         if !git_try(tree, &["revert", "--no-edit", sha])?.0 {
             let _ = git_try(tree, &["revert", "--abort"]);
             bail!("the edits overlap {name}, which comes later in the series; save them with a number after it (--number), or fold them into it")
@@ -617,9 +617,9 @@ mod tests {
         let commit = |lines: &[String], msg: &str| {
             fs::write(d.join("a.txt"), lines.join("\n") + "\n").unwrap();
             git(&d, &["add", "-A"]).unwrap();
-            git(&d, &["commit", "--quiet", "--allow-empty", "-m", msg]).unwrap();
+            git(&d, &["commit", "-q", "--allow-empty", "-m", msg]).unwrap();
         };
-        git(&d, &["init", "--quiet"]).unwrap();
+        git(&d, &["init", "-q"]).unwrap();
         commit(&lines, "upstream e2f00a41ac67");
         lines[1] = "line 2 patched".into();
         commit(&lines, "0010-two.patch");
@@ -641,7 +641,7 @@ mod tests {
         let want = git_out(&d, &["show", &format!("{}:a.txt", edits.trim())]).unwrap();
         fs::write(d.join("0020.patch"), &diff).unwrap();
         fs::write(d.join("0030.patch"), &p30).unwrap();
-        git(&d, &["checkout", "--quiet", "--detach", ":/^0010"]).unwrap();
+        git(&d, &["checkout", "-q", "--detach", ":/^0010"]).unwrap();
         git(&d, &["apply", "0020.patch"]).unwrap();
         git(&d, &["apply", "0030.patch"]).unwrap();
         assert_eq!(fs::read_to_string(d.join("a.txt")).unwrap(), want);
@@ -676,7 +676,7 @@ mod tests {
     fn outer_repository_in_env_is_left_alone() {
         // A git hook runs with GIT_DIR etc. naming the repository being pushed.
         let outer = scratch("outer");
-        git(&outer, &["init", "--quiet"]).unwrap();
+        git(&outer, &["init", "-q"]).unwrap();
         let snapshot = || -> Vec<(String, Vec<u8>)> {
             list_files(&outer.join(".git")).unwrap().into_iter().map(|f| { let b = fs::read(outer.join(".git").join(&f)).unwrap(); (f, b) }).collect()
         };

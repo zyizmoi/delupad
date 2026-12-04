@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 def docs(lib, ext="xml"):
-    """Documents of library `lib` (FORMAT 4), skipping `.quiet`, `.assets` and other hidden entries."""
+    """Documents of library `lib` (FORMAT 4), skipping `.delu/library`, `.assets` and other hidden entries."""
     lib = Path(lib)
     return sorted(p for p in lib.rglob(f"*.{ext}") if not any(part.startswith(".") for part in p.relative_to(lib).parts))
 

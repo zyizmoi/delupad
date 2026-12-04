@@ -25,11 +25,11 @@ You need the Rust toolchain. `rust-toolchain.toml` pins 1.100.1, and rustup inst
 ```sh
 cd app
 cargo build                                 # debug build
-cargo test --bin quiet_md delu              # Delu tests
-QUIET_MD_HOME=/path/to/scratch cargo run    # run against a scratch library, not your own notes
+cargo test --bin delu_md delu              # Delu tests
+DELU_HOME=/path/to/scratch cargo run    # run against a scratch library, not your own notes
 ```
 
-Without `QUIET_MD_HOME` the app opens your default library. While developing, point it at a scratch folder. The `quiet` command line tool builds with `cargo build --bin quiet`.
+Without `DELU_HOME` the app opens your default library. While developing, point it at a scratch folder. The `delu` command line tool builds with `cargo build --bin delu`.
 
 ### Web: wasm32
 
@@ -60,9 +60,9 @@ scripts/check-native.sh    # cargo build in app/, then the root workspace tests
 
 | Path | Contents |
 |---|---|
-| `src/` | The app (crate `quiet_md`): windows, editor, sidebar, settings, the second reader (`src/delu_reader/`) and the web entry point (`src/web/`) |
+| `src/` | The app (crate `delu-pad`): windows, editor, sidebar, settings, the second reader (`src/delu_reader/`) and the web entry point (`src/web/`) |
 | `crates/core` | `fdl_core`, the document engine. It does not depend on GPUI and must build for wasm32 |
-| `crates/cli` | `quiet_cli`, the `quiet` command line for scripts and agents |
+| `crates/cli` | `delu_cli`, the `delu` command line for scripts and agents |
 | `web/` | Web build script, index page, fonts and the sample library |
 | `vendor/` | A pinned snapshot of Zed's GPUI with our patches |
 | `assets/`, `packaging/`, `scripts/` | Fonts and icons, installer and release scripts, build helpers |
@@ -76,4 +76,4 @@ scripts/check-native.sh    # cargo build in app/, then the root workspace tests
 
 ## Credits and licence
 
-Delu Pad is a fork of [Quiet.md](https://github.com/s1dashu/quiet-md) by s1dashu, released under the MIT licence. The document engine, the desktop app and much of the interface come from Quiet. The fork starts at upstream commit `3b1f4a33` ([UPSTREAM.md](UPSTREAM.md)). Quiet's MIT licence and copyright notice are in [LICENSE-QUIET](LICENSE-QUIET), and third-party components are listed in [THIRD_PARTY.md](THIRD_PARTY.md). Quiet's name, icon and website are not used in this fork. Technical names such as `quiet_md` and the `quiet` command keep their upstream names.
+Delu Pad is a fork of [Quiet.md](https://github.com/s1dashu/quiet-md) by s1dashu, released under the MIT licence. The document engine, the desktop app and much of the interface come from Quiet. The fork starts at upstream commit `3b1f4a33` ([UPSTREAM.md](UPSTREAM.md)). Quiet's MIT licence and copyright notice are in [LICENSE-UPSTREAM](LICENSE-UPSTREAM), and third-party components are listed in [THIRD_PARTY.md](THIRD_PARTY.md). Quiet's name, icon and website are not used in this fork. Technical names such as `delu-pad` and the `delu` command keep their upstream names.

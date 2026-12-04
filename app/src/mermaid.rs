@@ -342,7 +342,7 @@ pub fn draw(source: &str, style: &Style, frame: Frame, renderer: &SvgRenderer) -
     let parsed = parsed.map_err(message)?;
     let mut r = parsed.render(&options).map_err(message)?;
     // Pele turns a flowchart, class diagram or git graph that runs across to
-    // run down only below a 640 pt column; Quiet's column is wider than that,
+    // run down only below a 640 pt column; Delu Pad's column is wider than that,
     // so turn whenever across would shrink its text under 80 %.
     if r.width > 1.25 * frame.width as f64 && matches!(parsed.kind(), pele_rs::DiagramKind::Flowchart | pele_rs::DiagramKind::Class | pele_rs::DiagramKind::GitGraph) {
         options.direction_breakpoint = Some(f64::MAX);
@@ -554,7 +554,7 @@ mod tests {
         let narrow = super::draw(src, &style, Frame { width: 320., ..frame() }, &r).unwrap();
         assert!(wide.size.0 > wide.size.1, "{:?}", wide.size);
         assert!(narrow.size.1 > narrow.size.0, "{:?}", narrow.size);
-        // Quiet's usual column is over Pele's 640 pt breakpoint: a chain far
+        // Delu Pad's usual column is over Pele's 640 pt breakpoint: a chain far
         // too wide for it turns too, one a little too wide only shrinks.
         let long = "flowchart LR\n  a[rect] --> b(round) --> c([stadium]) --> d[[subroutine]] --> e[(database)] --> f((circle)) --> g>asymmetric] --> h{rhombus} --> i{{hexagon}} --> j[/parallelogram/]";
         let d = super::draw(long, &style, Frame { width: 680., ..frame() }, &r).unwrap();

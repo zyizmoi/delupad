@@ -759,7 +759,7 @@ fn loading_el() -> AnyElement {
         .into_any_element()
 }
 
-/// The error box: its content depends on the box size. A quiet fill in a
+/// The error box: its content depends on the box size. A calm fill in a
 /// hairline, crisp corners, 13pt secondary text and a link-coloured 点击重试.
 fn error_el(w: f32, h: f32, missing: bool, blocked: bool, border: Hsla, retry: Option<Rc<dyn Fn(&mut App)>>) -> AnyElement {
     let text = |s: &'static str| div().text_size(px(13.)).line_height(px(24.)).my(px(4.)).child(s);
@@ -831,7 +831,7 @@ impl R<'_> {
         let show_caption = caption.as_ref().is_some_and(|c| !c.is_empty() || (active && !ed.read_only));
         let ok = matches!(source, Src::Local(_));
         // The accent marks only the selection; the pointer gets a
-        // quiet darker hairline.
+        // calm darker hairline.
         let ring = if active {
             Theme::primary()
         } else if hovered {
@@ -880,7 +880,7 @@ impl R<'_> {
             Src::Blocked => error_el(bw, bh, false, true, ring, Some(retry)),
         };
         // `.img:after`: drawn inside the image — a 2pt accent ring when
-        // selected, the quiet hairline under the pointer.
+        // selected, the calm hairline under the pointer.
         let outline = (ok && !cropping && (active || hovered)).then(|| {
             let d = div().absolute().inset_0().rounded(px(radius));
             if active { d.border_2().border_color(Theme::primary()) } else { d.border_1().border_color(ring) }
@@ -2702,7 +2702,7 @@ mod tests {
         #[cfg(unix)]
         assert_eq!(local_file("file:///tmp/a%20b.png"), Some(std::path::PathBuf::from("/tmp/a b.png")));
         // Obsidian's `?lastModify=…`: off when only the name without it is a file.
-        let dir = std::env::temp_dir().join(format!("quiet-query-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("delu-query-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let pic = dir.join("fig 1.png");
         std::fs::write(&pic, b"png").unwrap();

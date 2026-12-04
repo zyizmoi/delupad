@@ -7,7 +7,7 @@ Measures shipped (release) builds of every version the same way, without devtool
 | `qperf.m` | The injected library. Logs, in ms since the process's exec (the kernel's start time): the first window ordered in, every frame handed to the GPU, when the GPU finished it, the display link's target time for it and Metal's `presentedTime` when it gives one. Optionally reads each frame back (downscaled 4×) and sends scroll or key events to the window at set times. |
 | `winguard.m` | Reads the window server's own bounds for the app's windows every 2 ms. Records when the first window shows. Kills the app if any window is anywhere but against the outer edge of the leftmost or rightmost display, or parked past it with at most 40 pt showing. |
 | `thumbdiff.c` | Compares frame read-backs: the share of pixels that differ from a reference and from the previous frame. |
-| `mkbundle.sh` | Makes the test copy of a bundle: its own bundle id (`com.s1dashu.quietmd.perf-<tag>`), an ad-hoc signature without the hardened runtime (which would refuse the injected library), optionally another tag's binary in it. The code is unchanged. |
+| `mkbundle.sh` | Makes the test copy of a bundle: its own bundle id (`com.s1dashu.delupad.perf-<tag>`), an ad-hoc signature without the hardened runtime (which would refuse the injected library), optionally another tag's binary in it. The code is unchanged. |
 | `fixtures.py` | Library templates: empty, 1k and 10k notes in nested folders, one folder of 10k notes, a 3,000-word note, a 100 MB Markdown file. |
 | `run.py` | Runs scenarios on one or more builds, writes `runs.jsonl`. |
 | `summarize.py` | Tables (median, min–max) from `runs.jsonl`. |
@@ -17,18 +17,18 @@ Measures shipped (release) builds of every version the same way, without devtool
 ```sh
 P=/path/to/perf          # anywhere outside the repo
 python3 tools/perf/launch/fixtures.py $P/fixtures
-tools/perf/launch/mkbundle.sh <shipped quiet.md.app> $P/apps/0.2.1.app 0.2.1
-tools/perf/launch/mkbundle.sh <shipped quiet.md.app> $P/apps/0.1.14.app 0.1.14 <v0.1.14 dist binary>
+tools/perf/launch/mkbundle.sh <shipped delu.md.app> $P/apps/0.2.1.app 0.2.1
+tools/perf/launch/mkbundle.sh <shipped delu.md.app> $P/apps/0.1.14.app 0.1.14 <v0.1.14 dist binary>
 python3 tools/perf/launch/run.py --check --fixtures $P/fixtures --out $P/check --app 0.2.1=$P/apps/0.2.1.app
 python3 tools/perf/launch/run.py --fixtures $P/fixtures --out $P/results --app 0.2.1=$P/apps/0.2.1.app --runs 5 launch-guides launch-1k
 python3 tools/perf/launch/summarize.py $P/results/runs.jsonl
 ```
 
-A dist binary of another tag: `git archive <tag> | tar -x -C <dir>`, then in it `MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --profile dist --locked --bin quiet_md`, as `scripts/release.sh` does.
+A dist binary of another tag: `git archive <tag> | tar -x -C <dir>`, then in it `MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --profile dist --locked --bin delu-pad`, as `scripts/release.sh` does.
 
 ## Rules it keeps
 
-- **The user's library and settings are never touched.** Every run uses a copy of a template under `$TMPDIR` as `QUIET_MD_HOME`, which also keeps both versions' per-computer data in `$TMPDIR/quiet-md-local`. Logs go to the run's folder (`QUIET_MD_LOG_DIR`). Preferences in the copy turn off update checks (`auto_update: false`) and telemetry (`QUIET_NO_TELEMETRY`, `DO_NOT_TRACK`).
+- **The user's library and settings are never touched.** Every run uses a copy of a template under `$TMPDIR` as `DELU_HOME`, which also keeps both versions' per-computer data in `$TMPDIR/delu-pad-local`. Logs go to the run's folder (`DELU_LOG_DIR`). Preferences in the copy turn off update checks (`auto_update: false`) and telemetry (`DELU_NO_TELEMETRY`, `DO_NOT_TRACK`).
 - **Test windows never show in the middle of the user's screens, and never take focus.**
   - With `QPERF_FRONT` (always set by `run.py`), the injected library pins every titled window's frame, whatever the app asks for (placing, restoring, centring), before it first shows.
   - By default (`--park sliver`) the window sits past the leftmost display's left edge with 24 pt showing, as devtools parks scripted windows.

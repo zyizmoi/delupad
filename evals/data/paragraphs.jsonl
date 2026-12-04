@@ -35,7 +35,7 @@
 {"id":"clean-03","category":"clean","split":"dev","text":"To make the dough, mix flour, water, salt and yeast in a large bowl. Knead for ten minutes, cover, and leave it on the counter for two hours before shaping."}
 {"id":"clean-04","category":"clean","split":"dev","text":"The train from Leeds takes about two hours and leaves from platform four. Tickets bought in advance are cheaper, and the dining car opens after the first stop."}
 {"id":"clean-05","category":"clean","split":"held_out","text":"My grandmother kept a small notebook of recipes in a drawer by the stove. The pages are stained with oil, and some entries are written in two different pens."}
-{"id":"clean-06","category":"clean","split":"dev","text":"The library moved to its new building in March. The reading room has forty desks, a quiet floor upstairs, and a children's corner near the entrance."}
+{"id":"clean-06","category":"clean","split":"dev","text":"The library moved to its new building in March. The reading room has forty desks, a calm floor upstairs, and a children's corner near the entrance."}
 {"id":"clean-07","category":"clean","split":"dev","text":"Chapter three follows the surveyors as they cross the valley. They carry chains, a theodolite and a tent, and they argue mostly about where to camp."}
 {"id":"clean-08","category":"clean","split":"dev","text":"The function takes a list of paths and returns the ones that exist. It skips entries it cannot read and logs each skipped path once."}
 {"id":"clean-09","category":"clean","split":"held_out","text":"Last weekend we walked the coast path from the harbour to the lighthouse. The tide was out, the wind was light, and we ate lunch on the rocks."}
