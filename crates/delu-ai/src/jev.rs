@@ -78,7 +78,7 @@ impl DecisionUsage {
     /// ```
     /// use delu_ai::DecisionUsage;
     /// use delu_ports::HttpResponse;
-    /// let body = br#"{"answers":{},"usage":{"input_tokens":369,"output_tokens":58,"opencode":{"list_cost":0.0000155}}}"#;
+    /// let body = br#"{"answers":{},"usage":{"input_tokens":369,"output_tokens":58,"opencode":{"list_cost":1.55e-5}}}"#;
     /// let r = HttpResponse { status: 200, headers: vec![], body: body.to_vec() };
     /// let u = DecisionUsage::from_response(&r).unwrap();
     /// assert_eq!((u.input_tokens, u.output_tokens), (369, 58));
@@ -409,7 +409,7 @@ mod tests {
                           "probabilities": { "skip": 0.19, "cheap": 0.72, "strong": 0.09 } }
             },
             "usage": { "input_tokens": 369, "output_tokens": 58, "cost": 0,
-                       "opencode": { "list_cost": 0.0000155 } }
+                       "opencode": { "list_cost": 1.55e-5 } }
         });
         let s = JevGate::parse_response(&ok(&live)).unwrap();
         assert!((s.claim - 0.93).abs() < 1e-6);

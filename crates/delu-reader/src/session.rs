@@ -209,19 +209,18 @@ impl<L: LlmClient> ReaderSession<L> {
     /// Uses `gate` in front of every note's runs from now on (a decision model's gate, see
     /// `delu_ai::JevGate`). Notes already open switch at once; skips remembered so far are forgotten.
     pub fn set_gate(&mut self, gate: Option<Arc<dyn delu_ai::Gate>>) {
-        self.gate.clone_from(&gate);
         for st in self.notes.values_mut() {
             st.engine
                 .set_gate(gate.clone().unwrap_or_else(|| Arc::new(delu_ai::HeuristicGate)));
         }
+        self.gate = gate;
     }
 
     /// Settled blocks of `path` that the decision model has not been asked about yet.
     pub fn blocks_for_remote(&self, path: &VaultPath, now: u64) -> Vec<BlockText> {
         self.notes
             .get(path)
-            .map(|st| st.engine.blocks_for_remote(now))
-            .unwrap_or_default()
+            .map_or_else(Vec::new, |st| st.engine.blocks_for_remote(now))
     }
 
     /// Records the decision model's answer for a block (ignored if the block's text changed).
@@ -326,8 +325,8 @@ impl<L: LlmClient> ReaderSession<L> {
         self.notes.insert(
             path.clone(),
             NoteState {
-                engine,
                 key,
+                engine,
                 tracker,
             },
         );

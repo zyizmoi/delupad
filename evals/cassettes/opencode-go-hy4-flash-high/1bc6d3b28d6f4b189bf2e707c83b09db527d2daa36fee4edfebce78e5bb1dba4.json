@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "1bc6d3b28d6f4b189bf2e707c83b09db527d2daa36fee4edfebce78e5bb1dba4",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\n  \"annotations\": [\n    {\n      \"block_id\": \"fal-08\",\n      \"body\": \"Premises: allow one resubmission -> every essay resubmitted -> grades meaningless -> worthless degree. The gap is the assumed escalation; no mechanism is given for why one exception must cause total collapse.\",\n      \"confidence\": \"high\",\n      \"fallacy_name\": \"slippery_slope\",\n      \"kind\": \"fallacy\",\n      \"question_for_author\": \"\",\n      \"quote\": \"Letting students resubmit one essay will lead to resubmitting every essay.\",\n      \"severity\": \"major\",\n      \"sources\": [],\n      \"title\": \"Unsupported escalation chain\"\n    }\n  ],\n  \"nothing_to_flag\": false\n}",
+  "usage": {
+    "input": 1050,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1563,
+    "reasoning": 1394,
+    "reported_cost": null
+  }
+}

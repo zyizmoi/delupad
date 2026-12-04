@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "30bfd3fed76dd6627844a72321ac0069d4c2d1db9aea157c836b2de451e8d0d0",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"sub-10\",\"body\":\"Strongest opposing case: shorter weeks may improve well-being and preserve output in some roles, but fixed schedules can impose industry-specific coverage, coordination, and customer-service costs. The exposed premise is that equal output captures all company costs. How should continuous-coverage sectors be handled?\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"steelman\",\"question_for_author\":\"\",\"quote\":\"A four-day work week is plainly good for every company, since staff are happier and produce the same output.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Strongest opposing case\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1040,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 2726,
+    "reasoning": 2584,
+    "reported_cost": null
+  }
+}

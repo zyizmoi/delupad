@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "2a8991c53f8556e0e89c7368a5cf2e59dc2dba828cd47437b6729a7104893d21",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-07\",\"body\":\"Premises -> conclusion: one permitted truck leads to fifty, then downtown collapse. The chain lacks evidence tying one approval to uncontrolled growth and closures.\",\"confidence\":\"high\",\"fallacy_name\":\"slippery_slope\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"If the city allows one food truck on this street, soon there will be fifty. Then the sidewalks will clog, restaurants will close, and the whole downtown will empty out.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Unsupported slippery slope\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1054,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1511,
+    "reasoning": 1375,
+    "reported_cost": null
+  }
+}

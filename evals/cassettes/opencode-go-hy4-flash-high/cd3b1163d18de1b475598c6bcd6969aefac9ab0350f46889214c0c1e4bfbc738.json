@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "cd3b1163d18de1b475598c6bcd6969aefac9ab0350f46889214c0c1e4bfbc738",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-04\",\"body\":\"Premises: budget review quarterly; conclusion: all spreadsheets and no building. The conclusion replaces the stated proposal with a much more extreme target, so the objection answers a position no one stated.\",\"confidence\":\"high\",\"fallacy_name\":\"straw_man\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"She suggested we review the budget quarterly. So you want us to spend all our time in spreadsheets instead of building anything?\",\"severity\":\"minor\",\"sources\":[],\"title\":\"Straw man\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1052,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1340,
+    "reasoning": 1207,
+    "reported_cost": null
+  }
+}

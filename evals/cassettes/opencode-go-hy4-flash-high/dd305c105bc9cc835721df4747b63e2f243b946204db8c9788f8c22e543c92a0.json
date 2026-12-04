@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "dd305c105bc9cc835721df4747b63e2f243b946204db8c9788f8c22e543c92a0",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"sub-01\",\"body\":\"Strongest opposing case: a second office adds management, coordination, hiring, and legal costs; cheaper rent may not offset them, and Lisbon may lack needed talent or client proximity. The exposed premise is that rent dominates total cost. What total-cost evidence supports the move?\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"steelman\",\"question_for_author\":\"\",\"quote\":\"We should open a second office in Lisbon because rent is cheaper there.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Opposing case\"},{\"block_id\":\"sub-01\",\"body\":\"No data is given that rent savings, rather than salaries, taxes, equipment, or coordination costs, would determine how many people can be hired.\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"evidence_gap\",\"question_for_author\":\"\",\"quote\":\"Cheaper rent means we can hire twice as many people for the same money.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Unsupported headcount claim\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1048,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 2906,
+    "reasoning": 2676,
+    "reported_cost": null
+  }
+}
