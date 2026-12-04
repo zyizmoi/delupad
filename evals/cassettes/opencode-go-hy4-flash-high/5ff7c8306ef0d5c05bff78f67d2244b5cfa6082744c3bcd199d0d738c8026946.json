@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "5ff7c8306ef0d5c05bff78f67d2244b5cfa6082744c3bcd199d0d738c8026946",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-26\",\"body\":\"Premises -> conclusion: you cannot disprove the haunting, so it is real. The gap is that failure to refute is not support; the speaker shifts the proof burden to the skeptic.\",\"confidence\":\"high\",\"fallacy_name\":\"burden_of_proof_shift\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"I claim that the office is haunted. Prove me wrong, because you cannot, and that shows I am right.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Proof burden shifted\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1144,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 2032,
+    "reasoning": 1900,
+    "reported_cost": null
+  }
+}

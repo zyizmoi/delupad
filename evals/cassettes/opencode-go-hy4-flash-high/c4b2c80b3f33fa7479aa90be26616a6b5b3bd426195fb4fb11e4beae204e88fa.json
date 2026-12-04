@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "c4b2c80b3f33fa7479aa90be26616a6b5b3bd426195fb4fb11e4beae204e88fa",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\n  \"annotations\": [\n    {\n      \"block_id\": \"con-01\",\n      \"body\": \"As written, this says remote teams ship slower while the earlier note says they ship faster and cites 2024 numbers; both cannot hold for the same teams and period.\",\n      \"confidence\": \"high\",\n      \"fallacy_name\": \"\",\n      \"kind\": \"contradiction\",\n      \"question_for_author\": \"\",\n      \"quote\": \"Remote teams ship slower than office teams, and our numbers show it clearly.\",\n      \"severity\": \"major\",\n      \"sources\": [\n        {\n          \"block_id\": \"e1\",\n          \"note_id\": \"earlier-con-01\",\n          \"quote\": \"Remote teams ship faster than office teams, and our own numbers from 2024 confirm it.\"\n        }\n      ],\n      \"title\": \"Conflicts with earlier note\"\n    }\n  ],\n  \"nothing_to_flag\": false\n}",
+  "usage": {
+    "input": 1179,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 3069,
+    "reasoning": 2858,
+    "reported_cost": null
+  }
+}

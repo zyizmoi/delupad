@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "cb1a4c517a70fb0278c84798f3d32d50dae5ae2a1eb491d680902af859ce012e",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\n  \"annotations\": [\n    {\n      \"block_id\": \"fal-11\",\n      \"body\": \"\",\n      \"confidence\": \"high\",\n      \"fallacy_name\": \"circular_reasoning\",\n      \"kind\": \"fallacy\",\n      \"question_for_author\": \"\",\n      \"quote\": \"The handbook is correct because it was written by people who know best. We know they know best because the handbook says so.\",\n      \"severity\": \"major\",\n      \"sources\": [],\n      \"title\": \"Premise and conclusion support each other\"\n    }\n  ],\n  \"nothing_to_flag\": false\n}",
+  "usage": {
+    "input": 143,
+    "cache_read": 1024,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 251,
+    "reasoning": 114,
+    "reported_cost": null
+  }
+}

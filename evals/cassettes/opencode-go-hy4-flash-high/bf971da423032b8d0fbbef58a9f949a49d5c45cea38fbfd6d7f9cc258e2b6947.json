@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "bf971da423032b8d0fbbef58a9f949a49d5c45cea38fbfd6d7f9cc258e2b6947",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\n  \"annotations\": [\n    {\n      \"block_id\": \"fal-14\",\n      \"body\": \"Premises: the CEO is convinced and has led the company for twenty years. Conclusion: the migration is technically sound. His confidence and tenure don't establish technical soundness; the gap matches appeal to authority.\",\n      \"confidence\": \"high\",\n      \"fallacy_name\": \"appeal_to_authority\",\n      \"kind\": \"fallacy\",\n      \"question_for_author\": \"\",\n      \"quote\": \"The CEO is convinced the new database is the right choice, and he has run the company for twenty years. That alone proves the migration is technically sound.\",\n      \"severity\": \"major\",\n      \"sources\": [],\n      \"title\": \"CEO tenure cited as technical proof\"\n    }\n  ],\n  \"nothing_to_flag\": false\n}",
+  "usage": {
+    "input": 1152,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 795,
+    "reasoning": 608,
+    "reported_cost": null
+  }
+}

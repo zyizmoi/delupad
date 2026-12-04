@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "b1d536d1ab5f413b0bd0462027c84db44ba8f5f78cfd2796b9deb589a7573509",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"hard-04\",\"body\":\"\",\"confidence\":\"low\",\"fallacy_name\":\"\",\"kind\":\"question\",\"question_for_author\":\"\",\"quote\":\"Last year the same gap was used against two peers\",\"severity\":\"minor\",\"sources\":[],\"title\":\"\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1175,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 391,
+    "reasoning": 318,
+    "reported_cost": null
+  }
+}

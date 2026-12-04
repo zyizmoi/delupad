@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "cc91900b0e10040387e2227b881c5b4f18f03dc3d780c9525d5c5c018aaece34",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-18\",\"body\":\"Premises: humans ate whole grains; natural is good and processed is bad. Conclusion: industrial bread is wrong. The inference treats naturalness as decisive without evidence about this bread's actual effects.\",\"confidence\":\"high\",\"fallacy_name\":\"appeal_to_nature\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Humans evolved eating whole grains from the field, which is why industrial bread is wrong for us. Natural food is good and processed food is bad.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Appeal to nature\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1150,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 2394,
+    "reasoning": 2256,
+    "reported_cost": null
+  }
+}

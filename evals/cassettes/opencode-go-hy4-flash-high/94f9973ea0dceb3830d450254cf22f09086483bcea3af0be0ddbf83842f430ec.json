@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "94f9973ea0dceb3830d450254cf22f09086483bcea3af0be0ddbf83842f430ec",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"sub-10\",\"body\":\"What premise connects happier staff and unchanged output to \\\"good for every company,\\\" rather than to good in firms where coverage, coordination, and transition costs do not outweigh those gains?\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"assumption\",\"question_for_author\":\"\",\"quote\":\"A four-day work week is plainly good for every company, since staff are happier and produce the same output.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Universal benefit assumed\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1143,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 1691,
+    "reasoning": 1569,
+    "reported_cost": null
+  }
+}

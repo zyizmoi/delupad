@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "cb4980b55a8242ed298585f528d529fc539327c83d6959ab08334abd2a3502d7",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"sub-05\",\"body\":\"The conclusion assumes the new plan is an open office and that creativity gains outweigh costs; neither premise is supplied in the quoted reasoning.\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"assumption\",\"question_for_author\":\"\",\"quote\":\"Open offices increase creativity. This is why the new floor plan is a good investment.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Investment premise missing\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1138,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 2531,
+    "reasoning": 2421,
+    "reported_cost": null
+  }
+}

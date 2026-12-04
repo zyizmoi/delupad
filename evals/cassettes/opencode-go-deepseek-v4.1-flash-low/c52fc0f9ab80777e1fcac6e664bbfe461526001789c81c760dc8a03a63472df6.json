@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "c52fc0f9ab80777e1fcac6e664bbfe461526001789c81c760dc8a03a63472df6",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-31\",\"body\":\"The claim that no real programmer uses a mouse is rescued by redefining 'real programmer' to exclude Mia, the counterexample that would otherwise refute it. What independent criterion, beyond mouse use itself, makes her not a real programmer?\",\"confidence\":\"high\",\"fallacy_name\":\"no_true_scotsman\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"No real programmer uses a mouse. Mia uses a mouse, but then she is not a real programmer, so my claim stands.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Claim saved by redefining the term\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1168,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 241,
+    "reasoning": 92,
+    "reported_cost": null
+  }
+}

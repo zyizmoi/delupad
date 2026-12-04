@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "843014f983ff72e64bd7197dd138888638ac319c3168def5b342f5f8a4359632",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"hard-10\",\"body\":\"\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"assumption\",\"question_for_author\":\"\",\"quote\":\"Printing fewer copies of new titles follows from that trend\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Does digital share predict print demand?,\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1173,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 258,
+    "reasoning": 171,
+    "reported_cost": null
+  }
+}

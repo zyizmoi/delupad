@@ -5,6 +5,8 @@
 //!     [--out report.json] [--compare baseline.json] [--tolerance 0.02]
 //!     [--provider ID --model NAME] [--max-usd 0.50] [--record DIR | --replay DIR]
 //!     [--usage-out runs.jsonl] [--price-as MODEL]
+//!     [--app] [--gate jev] [--jev-record DIR | --jev-replay DIR] [--max-per-block N]
+//!     [--min-severity minor|moderate|major]
 //! ```
 //!
 //! `--client live` calls a real provider with the key from the dev keychain (`scripts/keys.sh set
@@ -15,6 +17,14 @@
 //! `--usage-out FILE` writes one JSON line per model call (tokens, cache reads and writes, priced
 //! cost) for `scripts/token-report.py`. The mock has no price, so `--price-as claude-haiku-5-5` prices
 //! its calls as that model; the line says so in `priced_as`.
+//!
+//! `--app` scores what the app does: the reader asked for one card per paragraph, steelman never
+//! asked for, `contradiction` asked for when the paragraph has earlier notes, and the reply put
+//! through the app's own post-processing (confidence floor, severity cut-off). `--gate jev` (implies
+//! `--app`) puts the decision gate in front, so only the paragraphs and kinds it lets through are
+//! sent. Its answers are recorded with `--jev-record DIR` (live, about $0.00002 a call) and
+//! replayed with `--jev-replay DIR`. The report then adds the gate's pass rate per category, the
+//! verdicts by the model's own severity and confidence, and per-call time and tokens.
 //!
 //! Exit status: 0 on success, 1 when `--compare` finds a regression, 2 on a usage or file error.
 //! The report has no timestamps, so a run against the mock is the same every time.
@@ -49,8 +59,10 @@ mod cli {
         ModelRef, PriceTable, ProviderKind,
     };
     use delu_evals::{
-        Budget, Cassette, Dataset, Recorder, Replay, Report, RunConfig, Split, run_budgeted,
+        AppPolicy, Budget, CallStats, Cassette, Dataset, JevCassette, JevRecorder, JevReplay,
+        JevSignals, Recorder, Replay, Report, RunConfig, SignalSource, Split, run_with,
     };
+    use delu_ports::{HttpClient, HttpRequest, HttpResponse, PortError, PortFuture};
 
     use crate::live;
 
@@ -60,6 +72,8 @@ mod cli {
                   [--provider ID --model NAME] [--max-usd 0.50]
                   [--record DIR | --replay DIR] [--usage-out runs.jsonl] [--price-as MODEL]
                   [--thinking low|medium|high|xhigh]
+                  [--app] [--gate jev] [--jev-record DIR | --jev-replay DIR]
+                  [--max-per-block N] [--min-severity minor|moderate|major]
   live needs --provider (anthropic, openai, openrouter, opencode-go, vercel-ai-gateway, google,
   deepseek) and --model; its key comes from scripts/keys.sh (debug builds only).";
 
@@ -103,6 +117,12 @@ mod cli {
         usage_out: Option<PathBuf>,
         price_as: Option<String>,
         thinking: Option<delu_ai::Thinking>,
+        app: bool,
+        gate_jev: bool,
+        jev_record: Option<PathBuf>,
+        jev_replay: Option<PathBuf>,
+        max_per_block: Option<usize>,
+        min_severity: delu_ai::Severity,
     }
 
     impl Default for Args {
@@ -122,6 +142,12 @@ mod cli {
                 usage_out: None,
                 price_as: None,
                 thinking: None,
+                app: false,
+                gate_jev: false,
+                jev_record: None,
+                jev_replay: None,
+                max_per_block: None,
+                min_severity: delu_ai::Severity::Minor,
             }
         }
     }
@@ -148,6 +174,25 @@ mod cli {
                 "--replay" => a.replay = Some(value()?.into()),
                 "--usage-out" => a.usage_out = Some(value()?.into()),
                 "--price-as" => a.price_as = Some(value()?),
+                "--app" => a.app = true,
+                "--gate" => match value()?.as_str() {
+                    "jev" => a.gate_jev = true,
+                    other => return Err(CliError::Usage(format!("unknown gate {other:?}"))),
+                },
+                "--jev-record" => a.jev_record = Some(value()?.into()),
+                "--jev-replay" => a.jev_replay = Some(value()?.into()),
+                "--max-per-block" => {
+                    let v = value()?;
+                    a.max_per_block =
+                        Some(v.parse::<usize>().ok().filter(|n| *n >= 1).ok_or_else(|| {
+                            CliError::Usage(format!("bad --max-per-block {v:?}"))
+                        })?);
+                }
+                "--min-severity" => {
+                    let v = value()?;
+                    a.min_severity = delu_ai::Severity::parse(&v)
+                        .ok_or_else(|| CliError::Usage(format!("unknown severity {v:?}")))?;
+                }
                 "--thinking" => {
                     use delu_ai::Thinking as T;
                     a.thinking = Some(match value()?.as_str() {
@@ -211,6 +256,12 @@ mod cli {
         }
         if a.record.is_some() && a.replay.is_some() {
             return usage("--record and --replay cannot be used together");
+        }
+        if a.jev_record.is_some() && a.jev_replay.is_some() {
+            return usage("--jev-record and --jev-replay cannot be used together");
+        }
+        if (a.jev_record.is_some() || a.jev_replay.is_some()) && !a.gate_jev {
+            return usage("--jev-record and --jev-replay belong to --gate jev");
         }
         Ok(())
     }
@@ -317,6 +368,35 @@ mod cli {
         out
     }
 
+    /// An `HttpClient` seen through a reference, so a recorder can wrap a client it does not own.
+    struct Via<'a>(&'a (dyn HttpClient + Sync));
+
+    impl HttpClient for Via<'_> {
+        fn send(&self, r: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
+            self.0.send(r)
+        }
+    }
+
+    /// The decision cassettes in `dir`.
+    fn load_jev_replay(dir: &Path) -> Result<JevReplay, CliError> {
+        let mut texts = Vec::new();
+        for entry in std::fs::read_dir(dir).map_err(io(dir))? {
+            let path = entry.map_err(io(dir))?.path();
+            if path.extension().is_some_and(|e| e == "json") {
+                texts.push(read(&path)?);
+            }
+        }
+        let replay = JevReplay::from_jsons(texts.iter().map(String::as_str))
+            .map_err(|e| CliError::Setup(format!("{}: {e}", dir.display())))?;
+        if replay.is_empty() {
+            return Err(CliError::Setup(format!(
+                "{}: no decision cassettes (record some with --jev-record)",
+                dir.display()
+            )));
+        }
+        Ok(replay)
+    }
+
     /// What a run produced, and what to tell the user about it.
     struct Outcome {
         report: Report,
@@ -354,6 +434,8 @@ mod cli {
     }
 
     /// Runs the eval. Returns the report and the regressions found against the baseline.
+    // Reason: one straight sequence (load, wrap the clients, run, report) that reads better whole.
+    #[allow(clippy::too_many_lines)]
     fn execute(a: &Args) -> Result<Outcome, CliError> {
         let data = Dataset::from_jsonl(
             &read(&a.data.join("paragraphs.jsonl"))?,
@@ -405,8 +487,70 @@ mod cli {
 
         let mut config = RunConfig::new(model);
         config.thinking = a.thinking.unwrap_or_default();
-        let run =
-            futures::executor::block_on(run_budgeted(client, &data, &config, budget.as_ref()));
+        if a.app || a.gate_jev {
+            let policy = AppPolicy {
+                min_severity: a.min_severity,
+                ..AppPolicy::default()
+            };
+            config.app = Some(policy);
+            config.max_per_block = a.max_per_block.unwrap_or(policy.cap_per_block);
+        } else if let Some(n) = a.max_per_block {
+            config.max_per_block = n;
+        }
+
+        // The decision gate: live, recorded as it goes, or replayed.
+        let jev_saved = AtomicUsize::new(0);
+        let jev_base: Option<Box<dyn HttpClient + Send + Sync>>;
+        let jev_recorder;
+        let signals: Option<JevSignals<Via<'_>>> = if a.gate_jev {
+            let (base, key): (Box<dyn HttpClient + Send + Sync>, _) = match &a.jev_replay {
+                Some(dir) => (
+                    Box::new(load_jev_replay(dir)?),
+                    delu_ports::SecretValue::new("replay"),
+                ),
+                None => live::jev_http().map_err(CliError::Setup)?,
+            };
+            jev_base = Some(base);
+            let base_ref: &(dyn HttpClient + Sync) = jev_base
+                .as_deref()
+                .ok_or_else(|| CliError::Setup("no decision client".to_owned()))?;
+            let http: Via<'_> = match &a.jev_record {
+                Some(dir) => {
+                    std::fs::create_dir_all(dir).map_err(io(dir))?;
+                    let (dir, saved) = (dir.clone(), &jev_saved);
+                    jev_recorder = JevRecorder::new(base_ref, move |c: &JevCassette| {
+                        let path = dir.join(c.file_name());
+                        std::fs::write(&path, c.to_json())
+                            .map_err(|e| format!("{}: {}", path.display(), e.kind()))?;
+                        saved.fetch_add(1, Ordering::Relaxed);
+                        Ok(())
+                    });
+                    Via(&jev_recorder)
+                }
+                None => Via(base_ref),
+            };
+            Some(JevSignals::new(http, key))
+        } else {
+            None
+        };
+        let run = futures::executor::block_on(run_with(
+            client,
+            &data,
+            &config,
+            budget.as_ref(),
+            signals.as_ref().map(|s| s as &dyn SignalSource),
+        ));
+        if let Some(s) = &signals {
+            let (calls, cost) = s.spent();
+            notes.push(format!(
+                "decision gate: {calls} calls, about ${cost:.5} list price{}",
+                a.jev_record.as_ref().map_or_else(String::new, |d| format!(
+                    ", recorded {} cassettes to {}",
+                    jev_saved.load(Ordering::Relaxed),
+                    d.display()
+                ))
+            ));
+        }
         if let Some(b) = &budget {
             notes.push(format!("spent about {} of the {} cap", run.spent, b.cap()));
             if run.skipped > 0 {
@@ -436,7 +580,22 @@ mod cli {
                 path.display()
             ));
         }
-        let report = run.report;
+        let mut report = run.report;
+        if let (Some(g), Some(s)) = (report.app.as_mut().and_then(|a| a.gate.as_mut()), &signals) {
+            (g.calls, g.list_cost_usd) = s.spent();
+        }
+        if let Some(app) = report.app.as_mut() {
+            let truncated = report
+                .cases
+                .iter()
+                .filter(|c| {
+                    c.call_error
+                        .as_deref()
+                        .is_some_and(|e| e.contains("truncated"))
+                })
+                .count();
+            app.calls = Some(CallStats::of(&tap.calls(), truncated));
+        }
         let mut regressions = Vec::new();
         if let Some(path) = &a.compare {
             let baseline: Report =
