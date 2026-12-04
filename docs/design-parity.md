@@ -111,4 +111,6 @@ Status: work in progress. The shell is size-class driven and shared with Android
 | tablet-portrait-writing | 21.4% | web-match-mobile-tablet-portrait-writing.png | Measured before the in-flow card and gutter fixes; not re-measured. Content differs (full essay). |
 | tablet-landscape-writing | 21.6% | web-match-mobile-tablet-landscape-writing.png | As above. |
 
+Desktop re-match after the mobile shell (1438x1098, note open, same filter): light 0.277 % (was 0.248 %), dark 0.320 % (was 0.396 %). Desktop at 1324 px and wider takes the unchanged Wide paths (no metrics override, same sidebar and margin column).
+
 Not yet done: the other 36 frames (Argue-back full-height sheet states, palette and search sheets, slash menu shapes, block drag, settings screens, focus mode and dark per size), the desktop re-match, and the before/after memory and wasm-size measurements the constitution asks for.

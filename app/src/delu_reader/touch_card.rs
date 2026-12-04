@@ -31,19 +31,44 @@ pub(super) enum Surface {
 fn tile(c: &Card, size: f32, glyph: f32, radius: f32) -> Div {
     let s = kinds::style(c.kind);
     let h = s.hue();
-    div().flex_none().size(px(size)).rounded(px(radius)).bg(h.tint).flex().items_center().justify_center().child(icon(s.glyph, glyph, h.ink))
+    div()
+        .flex_none()
+        .size(px(size))
+        .rounded(px(radius))
+        .bg(h.tint)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon(s.glyph, glyph, h.ink))
 }
 
 /// The mono "who" caption of a quote well or a thread line.
 fn who(text: &str, mono: bool) -> Div {
     let d = div().text_color(ink(Token::Ink3)).child(text.to_owned());
-    if mono { d.font_family(theme::MONO_FONT).text_size(px(11.5)).mb(px(4.)) } else { d.text_size(px(12.)).font_weight(FontWeight(650.)).mb(px(1.)) }
+    if mono {
+        d.font_family(theme::MONO_FONT)
+            .text_size(px(11.5))
+            .mb(px(4.))
+    } else {
+        d.text_size(px(12.))
+            .font_weight(FontWeight(650.))
+            .mb(px(1.))
+    }
 }
 
 impl MarginView {
     /// The thread, reply pill and actions are shared; `pos` is "3 of 4".
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn touch_card(&self, c: &Card, pos: (usize, usize), surface: Surface, replying: bool, field: Entity<crate::input::TextField>, now: i64, cx: &mut Context<Self>) -> Div {
+    pub(super) fn touch_card(
+        &self,
+        c: &Card,
+        pos: (usize, usize),
+        surface: Surface,
+        replying: bool,
+        field: Entity<crate::input::TextField>,
+        now: i64,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let sheet = surface == Surface::Sheet;
         let s = kinds::style(c.kind);
         let hue = s.hue();
@@ -53,18 +78,63 @@ impl MarginView {
         let mut col = div().flex().flex_col();
         // head: the in-flow card has the kind row; the sheet's tabs are drawn by the caller
         if !sheet {
-            let small = |t: Token| div().text_size(px(14.)).line_height(px(22.)).text_color(ink(t));
-            col = col.child(div().flex().items_center().gap(px(8.)).h(px(22.)).mb(px(6.))
-                .child(tile(c, 22., 14., 7.))
-                .child(small(Token::Ink).font_weight(FontWeight(650.)).text_color(hue.ink).child(if mine { "You" } else { c.label }))
-                .when_some(c.fallacy.clone(), |d, f| d.child(small(Token::Ink3).font_weight(FontWeight::MEDIUM).child(f.to_lowercase())))
-                .child(div().flex_1())
-                .when(pos.1 > 1, |d| d.child(div().font_family(theme::MONO_FONT).text_size(px(12.)).text_color(ink(Token::Ink3)).child(format!("{} of {}", pos.0, pos.1))))
-                .when(c.state == State::Pinned, |d| d.child(icon("pin-tack", 14., ink(Token::Ink3)))));
+            let small = |t: Token| {
+                div()
+                    .text_size(px(14.))
+                    .line_height(px(22.))
+                    .text_color(ink(t))
+            };
+            col = col.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .h(px(22.))
+                    .mb(px(6.))
+                    .child(tile(c, 22., 14., 7.))
+                    .child(
+                        small(Token::Ink)
+                            .font_weight(FontWeight(650.))
+                            .text_color(hue.ink)
+                            .child(if mine { "You" } else { c.label }),
+                    )
+                    .when_some(c.fallacy.clone(), |d, f| {
+                        d.child(
+                            small(Token::Ink3)
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(f.to_lowercase()),
+                        )
+                    })
+                    .child(div().flex_1())
+                    .when(pos.1 > 1, |d| {
+                        d.child(
+                            div()
+                                .font_family(theme::MONO_FONT)
+                                .text_size(px(12.))
+                                .text_color(ink(Token::Ink3))
+                                .child(format!("{} of {}", pos.0, pos.1)),
+                        )
+                    })
+                    .when(c.state == State::Pinned, |d| {
+                        d.child(icon("pin-tack", 14., ink(Token::Ink3)))
+                    }),
+            );
         } else {
-            let mut h4 = div().flex().gap(px(6.)).mb(px(6.)).text_size(px(15.5)).font_weight(FontWeight(700.)).text_color(hue.ink).child(if mine { "You" } else { c.label });
+            let mut h4 = div()
+                .flex()
+                .gap(px(6.))
+                .mb(px(6.))
+                .text_size(px(15.5))
+                .font_weight(FontWeight(700.))
+                .text_color(hue.ink)
+                .child(if mine { "You" } else { c.label });
             if let Some(f) = c.fallacy.clone() {
-                h4 = h4.child(div().text_color(ink(Token::Ink3)).font_weight(FontWeight::MEDIUM).child(format!("\u{b7} {}", f.to_lowercase())));
+                h4 = h4.child(
+                    div()
+                        .text_color(ink(Token::Ink3))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(format!("\u{b7} {}", f.to_lowercase())),
+                );
             }
             col = col.child(h4);
         }
@@ -72,79 +142,329 @@ impl MarginView {
         let contra = c.kind == delu_annot::Kind::Contradiction;
         let source = |i: usize, src: &super::state::Source, cx: &mut Context<Self>| {
             let (note_id, quote) = (src.note_id.clone(), src.quote.clone());
-            let cite = match &src.date { Some(d) => format!("{} \u{b7} {d}", src.title), None => src.title.clone() };
-            div().id(SharedString::from(format!("tsrc-{}-{i}", c.id))).cursor_pointer().rounded(px(6.)).bg(ink(Token::Well)).px(px(12.)).py(px(10.))
+            let cite = match &src.date {
+                Some(d) => format!("{} \u{b7} {d}", src.title),
+                None => src.title.clone(),
+            };
+            div()
+                .id(SharedString::from(format!("tsrc-{}-{i}", c.id)))
+                .cursor_pointer()
+                .rounded(px(6.))
+                .bg(ink(Token::Well))
+                .px(px(12.))
+                .py(px(10.))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     let (n, q) = (note_id.clone(), quote.clone());
-                    let _ = this.ws.update(cx, |w, cx| w.reader_open_source(&n, &q, window, cx));
+                    let _ = this
+                        .ws
+                        .update(cx, |w, cx| w.reader_open_source(&n, &q, window, cx));
                 }))
-                .child(who(if sheet { "" } else { "Earlier note" }, true).when(sheet, |d| d.h(px(0.)).mb(px(0.))))
-                .child(div().font_family(theme::PROSE_FONT).text_size(px(if sheet { 16.5 } else { 17. })).line_height(px(if sheet { 22.8 } else { 23.5 })).text_color(ink(Token::Ink)).child(format!("\u{201c}{}\u{201d}", src.quote)))
-                .child(div().mt(px(4.)).flex().gap(px(6.)).font_family(theme::MONO_FONT).text_size(px(11.5)).line_height(px(16.)).text_color(ink(Token::Ink3)).child(cite).child("\u{b7} open note \u{203a}"))
+                .child(
+                    who(if sheet { "" } else { "Earlier note" }, true)
+                        .when(sheet, |d| d.h(px(0.)).mb(px(0.))),
+                )
+                .child(
+                    div()
+                        .font_family(theme::PROSE_FONT)
+                        .text_size(px(if sheet { 16.5 } else { 17. }))
+                        .line_height(px(if sheet { 22.8 } else { 23.5 }))
+                        .text_color(ink(Token::Ink))
+                        .child(format!("\u{201c}{}\u{201d}", src.quote)),
+                )
+                .child(
+                    div()
+                        .mt(px(4.))
+                        .flex()
+                        .gap(px(6.))
+                        .font_family(theme::MONO_FONT)
+                        .text_size(px(11.5))
+                        .line_height(px(16.))
+                        .text_color(ink(Token::Ink3))
+                        .child(cite)
+                        .child("\u{b7} open note \u{203a}"),
+                )
         };
         if contra && !c.sources.is_empty() {
             if sheet {
                 col = col.child(div().mb(px(8.)).child(source(0, &c.sources[0], cx)));
             } else {
-                let this_draft = div().flex_1().min_w_0().rounded(px(6.)).bg(ink(Token::Well)).px(px(12.)).py(px(10.))
+                let this_draft = div()
+                    .flex_1()
+                    .min_w_0()
+                    .rounded(px(6.))
+                    .bg(ink(Token::Well))
+                    .px(px(12.))
+                    .py(px(10.))
                     .child(who("This draft \u{b7} now", true))
-                    .child(div().font_family(theme::PROSE_FONT).text_size(px(17.)).line_height(px(23.5)).text_color(ink(Token::Ink)).child(format!("\u{201c}{}\u{201d}", c.quote)));
-                col = col.child(div().flex().items_stretch().gap(px(10.)).ml(px(pad_l)).mt(px(4.)).mb(px(10.))
-                    .child(this_draft)
-                    .child(div().w(px(26.)).flex_none().flex().items_center().justify_center().child(icon(kinds::style(delu_annot::Kind::Contradiction).glyph, 18., hue.ink)))
-                    .child(div().flex_1().min_w_0().child(source(0, &c.sources[0], cx))));
+                    .child(
+                        div()
+                            .font_family(theme::PROSE_FONT)
+                            .text_size(px(17.))
+                            .line_height(px(23.5))
+                            .text_color(ink(Token::Ink))
+                            .child(format!("\u{201c}{}\u{201d}", c.quote)),
+                    );
+                col = col.child(
+                    div()
+                        .flex()
+                        .items_stretch()
+                        .gap(px(10.))
+                        .ml(px(pad_l))
+                        .mt(px(4.))
+                        .mb(px(10.))
+                        .child(this_draft)
+                        .child(
+                            div()
+                                .w(px(26.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon(
+                                    kinds::style(delu_annot::Kind::Contradiction).glyph,
+                                    18.,
+                                    hue.ink,
+                                )),
+                        )
+                        .child(div().flex_1().min_w_0().child(source(0, &c.sources[0], cx))),
+                );
             }
         }
-        let text = |s: &str, t: Token| div().ml(px(pad_l)).text_size(px(body_size)).line_height(px(body_size * 1.45)).text_color(ink(t)).child(s.to_owned());
+        let text = |s: &str, t: Token| {
+            div()
+                .ml(px(pad_l))
+                .text_size(px(body_size))
+                .line_height(px(body_size * 1.45))
+                .text_color(ink(t))
+                .child(s.to_owned())
+        };
         if mine {
-            col = col.child(div().ml(px(pad_l)).font_family(theme::PROSE_FONT).italic().text_size(px(18.)).line_height(px(25.2)).text_color(ink(Token::Ink)).child(c.body.clone()));
+            col = col.child(
+                div()
+                    .ml(px(pad_l))
+                    .font_family(theme::PROSE_FONT)
+                    .italic()
+                    .text_size(px(18.))
+                    .line_height(px(25.2))
+                    .text_color(ink(Token::Ink))
+                    .child(c.body.clone()),
+            );
         } else {
-            if !c.body.is_empty() { col = col.child(text(&c.body, Token::Ink)); }
-            if !contra { for (i, src) in c.sources.iter().enumerate() { col = col.child(div().ml(px(pad_l)).mt(px(4.)).child(source(i, src, cx))); } }
-            if let Some(q) = &c.question { col = col.child(text(q, Token::Ink).mt(px(if c.body.is_empty() { 0. } else { 6. }))); }
+            if !c.body.is_empty() {
+                col = col.child(text(&c.body, Token::Ink));
+            }
+            if !contra {
+                for (i, src) in c.sources.iter().enumerate() {
+                    col = col.child(div().ml(px(pad_l)).mt(px(4.)).child(source(i, src, cx)));
+                }
+            }
+            if let Some(q) = &c.question {
+                col =
+                    col.child(text(q, Token::Ink).mt(px(if c.body.is_empty() { 0. } else { 6. })));
+            }
         }
-        let meta = if c.model.is_empty() { format!("read {}", ago(now, c.at)) } else { format!("read {} \u{b7} {}", ago(now, c.at), c.model) };
-        col = col.child(div().ml(px(pad_l)).mt(px(6.)).font_family(theme::MONO_FONT).text_size(px(11.5)).line_height(px(16.)).text_color(ink(Token::Ink3)).child(meta));
+        let meta = if c.model.is_empty() {
+            format!("read {}", ago(now, c.at))
+        } else {
+            format!("read {} \u{b7} {}", ago(now, c.at), c.model)
+        };
+        col = col.child(
+            div()
+                .ml(px(pad_l))
+                .mt(px(6.))
+                .font_family(theme::MONO_FONT)
+                .text_size(px(11.5))
+                .line_height(px(16.))
+                .text_color(ink(Token::Ink3))
+                .child(meta),
+        );
         // the Argue-back thread: the author in the prose face, the reader in sans
         if !c.thread.is_empty() {
-            let mut th = div().ml(px(pad_l)).mt(px(14.)).pt(px(12.)).border_t_1().border_color(ink(Token::Rule)).flex().flex_col().gap(px(10.));
+            let mut th = div()
+                .ml(px(pad_l))
+                .mt(px(14.))
+                .pt(px(12.))
+                .border_t_1()
+                .border_color(ink(Token::Rule))
+                .flex()
+                .flex_col()
+                .gap(px(10.));
             for line in &c.thread {
-                th = th.child(div().child(who(if line.mine { "You" } else { "Second reader" }, false)).child(if line.mine {
-                    div().font_family(theme::PROSE_FONT).text_size(px(17.)).line_height(px(23.8)).text_color(ink(Token::Ink)).child(line.body.clone())
-                } else {
-                    div().text_size(px(15.)).line_height(px(21.75)).text_color(ink(Token::Ink)).child(line.body.clone())
-                }));
+                th = th.child(
+                    div()
+                        .child(who(if line.mine { "You" } else { "Second reader" }, false))
+                        .child(if line.mine {
+                            div()
+                                .font_family(theme::PROSE_FONT)
+                                .text_size(px(17.))
+                                .line_height(px(23.8))
+                                .text_color(ink(Token::Ink))
+                                .child(line.body.clone())
+                        } else {
+                            div()
+                                .text_size(px(15.))
+                                .line_height(px(21.75))
+                                .text_color(ink(Token::Ink))
+                                .child(line.body.clone())
+                        }),
+                );
             }
             col = col.child(th);
         }
-        if mine { return col }
+        if mine {
+            return col;
+        }
         // reply pill
         let id = c.id.clone();
-        let pill = div().id(SharedString::from(format!("reply-{}", c.id))).ml(px(pad_l)).mt(px(14.)).min_h(px(46.)).pl(px(16.)).pr(px(6.)).py(px(5.)).flex().items_center().gap(px(8.)).rounded(px(23.)).border_1().border_color(ink(Token::Rule3)).bg(ink(Token::Paper))
-            .text_size(px(15.)).text_color(ink(Token::Ink3))
-            .child(div().flex_1().min_w_0().when(replying, |d| d.font_family(theme::PROSE_FONT).text_size(px(17.)).text_color(ink(Token::Ink)).child(field.clone())).when(!replying, |d| d.child("Argue back\u{2026}")))
-            .child(div().size(px(36.)).flex_none().rounded_full().bg(if replying { ink(Token::Ink) } else { ink(Token::Paper3) }).flex().items_center().justify_center().child(icon("arrow-up", 18., if replying { ink(Token::Paper) } else { ink(Token::Ink3) })))
-            .when(!replying, |d| d.cursor_text().on_click(cx.listener(move |this, _, window, cx| { let id = id.clone(); let _ = this.ws.update(cx, |w, cx| w.reader_begin_reply(&id, window, cx)); })));
+        let pill = div()
+            .id(SharedString::from(format!("reply-{}", c.id)))
+            .ml(px(pad_l))
+            .mt(px(14.))
+            .min_h(px(46.))
+            .pl(px(16.))
+            .pr(px(6.))
+            .py(px(5.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .rounded(px(23.))
+            .border_1()
+            .border_color(ink(Token::Rule3))
+            .bg(ink(Token::Paper))
+            .text_size(px(15.))
+            .text_color(ink(Token::Ink3))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .when(replying, |d| {
+                        d.font_family(theme::PROSE_FONT)
+                            .text_size(px(17.))
+                            .text_color(ink(Token::Ink))
+                            .child(field.clone())
+                    })
+                    .when(!replying, |d| d.child("Argue back\u{2026}")),
+            )
+            .child(
+                div()
+                    .size(px(36.))
+                    .flex_none()
+                    .rounded_full()
+                    .bg(if replying {
+                        ink(Token::Ink)
+                    } else {
+                        ink(Token::Paper3)
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon(
+                        "arrow-up",
+                        18.,
+                        if replying {
+                            ink(Token::Paper)
+                        } else {
+                            ink(Token::Ink3)
+                        },
+                    )),
+            )
+            .when(!replying, |d| {
+                d.cursor_text()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let id = id.clone();
+                        let _ = this
+                            .ws
+                            .update(cx, |w, cx| w.reader_begin_reply(&id, window, cx));
+                    }))
+            });
         col = col.child(pill);
         // actions
-        let act = |action: Action, id: String| cx.listener(move |this, _, _, cx| { let id = id.clone(); let _ = this.ws.update(cx, |w, cx| w.reader_act(&id, action, cx)); });
+        let act = |action: Action, id: String| {
+            cx.listener(move |this, _, _, cx| {
+                let id = id.clone();
+                let _ = this.ws.update(cx, |w, cx| w.reader_act(&id, action, cx));
+            })
+        };
         let btn = |key: &'static str, label: &'static str, primary: bool| {
-            let d = div().id(SharedString::from(format!("{key}-{}", c.id))).h(px(if sheet { 48. } else { 44. })).px(px(if sheet { 6. } else { 16. })).flex().items_center().justify_center().rounded(px(10.)).cursor_pointer()
-                .text_size(px(14.5)).font_weight(FontWeight(600.)).whitespace_nowrap().border_1();
-            if primary { d.bg(ink(Token::Ink)).border_color(ink(Token::Ink)).text_color(ink(Token::Paper)).child(label) } else { d.bg(ink(Token::Raised)).border_color(ink(Token::Rule2)).text_color(ink(Token::Ink)).child(label) }
+            let d = div()
+                .id(SharedString::from(format!("{key}-{}", c.id)))
+                .h(px(if sheet { 48. } else { 44. }))
+                .px(px(if sheet { 6. } else { 16. }))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(10.))
+                .cursor_pointer()
+                .text_size(px(14.5))
+                .font_weight(FontWeight(600.))
+                .whitespace_nowrap()
+                .border_1();
+            if primary {
+                d.bg(ink(Token::Ink))
+                    .border_color(ink(Token::Ink))
+                    .text_color(ink(Token::Paper))
+                    .child(label)
+            } else {
+                d.bg(ink(Token::Raised))
+                    .border_color(ink(Token::Rule2))
+                    .text_color(ink(Token::Ink))
+                    .child(label)
+            }
         };
         let rpl = c.id.clone();
         let pinned = c.state == State::Pinned;
-        let pin = div().id(SharedString::from(format!("pin-{}", c.id))).size(px(if sheet { 48. } else { 44. })).flex_none().flex().items_center().justify_center().rounded(px(10.)).cursor_pointer().border_1().border_color(ink(Token::Rule2))
-            .bg(if pinned { ink(Token::Paper3) } else { ink(Token::Raised) }).child(icon("pin-tack", 20., ink(Token::Ink)))
+        let pin = div()
+            .id(SharedString::from(format!("pin-{}", c.id)))
+            .size(px(if sheet { 48. } else { 44. }))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(10.))
+            .cursor_pointer()
+            .border_1()
+            .border_color(ink(Token::Rule2))
+            .bg(if pinned {
+                ink(Token::Paper3)
+            } else {
+                ink(Token::Raised)
+            })
+            .child(icon("pin-tack", 20., ink(Token::Ink)))
             .on_click(act(Action::Pin, c.id.clone()));
-        let (a, d, r) = (btn("fair", "Fair point", true).on_click(act(Action::Accept, c.id.clone())), btn("dismiss", "Dismiss", false).on_click(act(Action::Dismiss, c.id.clone())),
-            btn("argue", "Argue back", false).on_click(cx.listener(move |this, _, window, cx| { let id = rpl.clone(); let _ = this.ws.update(cx, |w, cx| w.reader_begin_reply(&id, window, cx)); })));
+        let (a, d, r) = (
+            btn("fair", "Fair point", true).on_click(act(Action::Accept, c.id.clone())),
+            btn("dismiss", "Dismiss", false).on_click(act(Action::Dismiss, c.id.clone())),
+            btn("argue", "Argue back", false).on_click(cx.listener(move |this, _, window, cx| {
+                let id = rpl.clone();
+                let _ = this
+                    .ws
+                    .update(cx, |w, cx| w.reader_begin_reply(&id, window, cx));
+            })),
+        );
         if sheet {
-            col = col.child(div().mt(px(12.)).flex().gap(px(8.)).child(a.flex_1().min_w_0()).child(d.flex_1().min_w_0()).child(r.flex_1().min_w_0()).child(pin));
+            col = col.child(
+                div()
+                    .mt(px(12.))
+                    .flex()
+                    .gap(px(8.))
+                    .child(a.flex_1().min_w_0())
+                    .child(d.flex_1().min_w_0())
+                    .child(r.flex_1().min_w_0())
+                    .child(pin),
+            );
         } else {
-            col = col.child(div().mt(px(14.)).ml(px(pad_l)).flex().gap(px(6.)).child(a).child(d).child(r).child(pin));
+            col = col.child(
+                div()
+                    .mt(px(14.))
+                    .ml(px(pad_l))
+                    .flex()
+                    .gap(px(6.))
+                    .child(a)
+                    .child(d)
+                    .child(r)
+                    .child(pin),
+            );
         }
         col
     }
@@ -159,62 +479,241 @@ pub(super) struct Open {
 impl MarginView {
     /// The open note on this layout: the sheet over the window (Compact) or the card in the flow.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn touch_open(&self, c: &Card, live: &[&Card], bounds: &std::collections::HashMap<crate::model::BlockId, Bounds<Pixels>>, oy: f32, (ml, content, side): (f32, f32, f32), replying: bool, field: Entity<crate::input::TextField>, heights: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>, now: i64, window: &Window, cx: &mut Context<Self>) -> Open {
-        let pos = (live.iter().position(|l| l.id == c.id).map_or(1, |i| i + 1), live.len());
+    pub(super) fn touch_open(
+        &self,
+        c: &Card,
+        live: &[&Card],
+        bounds: &std::collections::HashMap<crate::model::BlockId, Bounds<Pixels>>,
+        oy: f32,
+        (ml, content, side): (f32, f32, f32),
+        replying: bool,
+        field: Entity<crate::input::TextField>,
+        heights: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>,
+        now: i64,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Open {
+        let pos = (
+            live.iter().position(|l| l.id == c.id).map_or(1, |i| i + 1),
+            live.len(),
+        );
         let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         let measure = {
-            let (heights, id, editor, entity) = (heights.clone(), c.id.clone(), self.editor.clone(), cx.entity());
-            canvas(move |b, window, _| {
-                let h = f32::from(b.size.height);
-                if heights.borrow().get(&id).is_none_or(|old| (old - h).abs() > 0.5) {
-                    heights.borrow_mut().insert(id.clone(), h);
-                    let (editor, entity) = (editor.clone(), entity.clone());
-                    window.on_next_frame(move |_, cx| { editor.update(cx, |_, cx| cx.notify()); entity.update(cx, |_, cx| cx.notify()); });
-                }
-            }, |_, _, _, _| {}).absolute().top_0().left_0().size_full()
+            let (heights, id, editor, entity) = (
+                heights.clone(),
+                c.id.clone(),
+                self.editor.clone(),
+                cx.entity(),
+            );
+            canvas(
+                move |b, window, _| {
+                    let h = f32::from(b.size.height);
+                    if heights
+                        .borrow()
+                        .get(&id)
+                        .is_none_or(|old| (old - h).abs() > 0.5)
+                    {
+                        heights.borrow_mut().insert(id.clone(), h);
+                        let (editor, entity) = (editor.clone(), entity.clone());
+                        window.on_next_frame(move |_, cx| {
+                            editor.update(cx, |_, cx| cx.notify());
+                            entity.update(cx, |_, cx| cx.notify());
+                        });
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
         };
         if compact {
             let env = crate::delu_mobile::env(cx);
             let vis = window.fully_visible_bounds();
-            let (vw, vh) = (env.size.0, f32::from(vis.bottom()) );
+            let (vw, vh) = (env.size.0, f32::from(vis.bottom()));
             let full = replying;
-            let tabs = div().flex().items_center().gap(px(8.)).mb(px(12.))
+            let tabs = div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .mb(px(12.))
                 .children(live.iter().map(|l| {
                     let s = kinds::style(l.kind);
                     let h = s.hue();
                     let on = l.id == c.id;
                     let id = l.id.clone();
-                    div().id(SharedString::from(format!("tab-{}", l.id))).w(px(40.)).h(px(36.)).rounded(px(10.)).flex().items_center().justify_center().cursor_pointer()
-                        .when(on, |d| d.bg(h.tint)).when(!on, |d| d.border_1().border_color(ink(Token::Rule)))
-                        .child(icon(s.glyph, 18., if on { h.ink } else { ink(Token::Ink3) }))
-                        .on_click(cx.listener(move |this, _, window, cx| { let id = id.clone(); let _ = this.ws.update(cx, |w, cx| w.reader_select(Some(id), window, cx)); }))
+                    div()
+                        .id(SharedString::from(format!("tab-{}", l.id)))
+                        .w(px(40.))
+                        .h(px(36.))
+                        .rounded(px(10.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .when(on, |d| d.bg(h.tint))
+                        .when(!on, |d| d.border_1().border_color(ink(Token::Rule)))
+                        .child(icon(
+                            s.glyph,
+                            18.,
+                            if on { h.ink } else { ink(Token::Ink3) },
+                        ))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let id = id.clone();
+                            let _ = this
+                                .ws
+                                .update(cx, |w, cx| w.reader_select(Some(id), window, cx));
+                        }))
                 }))
-                .child(div().ml_auto().font_family(theme::MONO_FONT).text_size(px(12.)).text_color(ink(Token::Ink3)).child(format!("{} of {}", pos.0, pos.1)));
-            let quote = full.then(|| div().font_family(theme::PROSE_FONT).text_size(px(16.)).line_height(px(23.2)).text_color(ink(Token::Ink2)).pb(px(12.)).mb(px(12.)).border_b_1().border_color(ink(Token::Rule))
-                .child(StyledText::new(c.quote.clone()).with_highlights([(0..c.quote.len(), HighlightStyle { underline: Some(UnderlineStyle { thickness: px(1.5), color: Some(kinds::style(c.kind).hue().line), wavy: c.kind == delu_annot::Kind::Fallacy }), ..Default::default() })])));
+                .child(
+                    div()
+                        .ml_auto()
+                        .font_family(theme::MONO_FONT)
+                        .text_size(px(12.))
+                        .text_color(ink(Token::Ink3))
+                        .child(format!("{} of {}", pos.0, pos.1)),
+                );
+            let quote = full.then(|| {
+                div()
+                    .font_family(theme::PROSE_FONT)
+                    .text_size(px(16.))
+                    .line_height(px(23.2))
+                    .text_color(ink(Token::Ink2))
+                    .pb(px(12.))
+                    .mb(px(12.))
+                    .border_b_1()
+                    .border_color(ink(Token::Rule))
+                    .child(StyledText::new(c.quote.clone()).with_highlights([(
+                        0..c.quote.len(),
+                        HighlightStyle {
+                            underline: Some(UnderlineStyle {
+                                thickness: px(1.5),
+                                color: Some(kinds::style(c.kind).hue().line),
+                                wavy: c.kind == delu_annot::Kind::Fallacy,
+                            }),
+                            ..Default::default()
+                        },
+                    )]))
+            });
             let body = self.touch_card(c, pos, Surface::Sheet, replying, field, now, cx);
             let safe_b = env.safe.bottom;
-            let inner = div().relative().w(px(vw)).flex().flex_col().bg(ink(Token::Raised)).border_t_1().border_color(ink(Token::Rule2)).rounded_t(px(22.)).shadow(crate::design::shadow::popover())
-                .px(px(18.)).pt(px(8.)).pb(px(if full { 14. } else { safe_b + 6. })).text_size(px(15.)).overflow_hidden()
-                .child(div().w(px(36.)).h(px(5.)).rounded(px(3.)).bg(ink(Token::Rule2)).mx_auto().mb(px(10.)))
-                .when(!full, |d| d.child(tabs)).children(quote).child(body).child(measure)
-                .when(!full, |d| d.child(div().mt(px(10.)).text_center().text_size(px(12.5)).text_color(ink(Token::Ink3)).child("Swipe right for fair point, left to dismiss. Undo for 8 seconds.")))
+            let inner = div()
+                .relative()
+                .w(px(vw))
+                .flex()
+                .flex_col()
+                .bg(ink(Token::Raised))
+                .border_t_1()
+                .border_color(ink(Token::Rule2))
+                .rounded_t(px(22.))
+                .shadow(crate::design::shadow::popover())
+                .px(px(18.))
+                .pt(px(8.))
+                .pb(px(if full { 14. } else { safe_b + 6. }))
+                .text_size(px(15.))
+                .overflow_hidden()
+                .child(
+                    div()
+                        .w(px(36.))
+                        .h(px(5.))
+                        .rounded(px(3.))
+                        .bg(ink(Token::Rule2))
+                        .mx_auto()
+                        .mb(px(10.)),
+                )
+                .when(!full, |d| d.child(tabs))
+                .children(quote)
+                .child(body)
+                .child(measure)
+                .when(!full, |d| {
+                    d.child(
+                        div()
+                            .mt(px(10.))
+                            .text_center()
+                            .text_size(px(12.5))
+                            .text_color(ink(Token::Ink3))
+                            .child(
+                                "Swipe right for fair point, left to dismiss. Undo for 8 seconds.",
+                            ),
+                    )
+                })
                 .when(full, |d| d.h(px((vh - env.safe.top - 6. - 48.).max(200.))))
                 .when(!full, |d| d.max_h(px(vh * 0.6)));
-            let el = deferred(anchored().position(point(px(0.), if full { px(env.safe.top + 6.) } else { px(f32::from(window.viewport_size().height)) })).anchor(if full { Anchor::TopLeft } else { Anchor::BottomLeft }).child(div().id("touch-sheet").occlude().child(inner))).with_priority(5).into_any_element();
+            let el = deferred(
+                anchored()
+                    .position(point(
+                        px(0.),
+                        if full {
+                            px(env.safe.top + 6.)
+                        } else {
+                            px(f32::from(window.viewport_size().height))
+                        },
+                    ))
+                    .anchor(if full {
+                        Anchor::TopLeft
+                    } else {
+                        Anchor::BottomLeft
+                    })
+                    .child(div().id("touch-sheet").occlude().child(inner)),
+            )
+            .with_priority(5)
+            .into_any_element();
             return Open { el, inflow: None };
         }
         // in the flow: under the block that holds the anchor, across the text column and the gutter
-        let Some(block) = c.block else { return Open { el: div().into_any_element(), inflow: None } };
-        let Some(b) = bounds.get(&crate::model::BlockId(block)) else { return Open { el: div().into_any_element(), inflow: None } };
+        let Some(block) = c.block else {
+            return Open {
+                el: div().into_any_element(),
+                inflow: None,
+            };
+        };
+        let Some(b) = bounds.get(&crate::model::BlockId(block)) else {
+            return Open {
+                el: div().into_any_element(),
+                inflow: None,
+            };
+        };
         let (top, bottom) = (f32::from(b.top()) - oy, f32::from(b.bottom()) - oy);
         let h = heights.borrow().get(&c.id).copied().unwrap_or(260.);
         let hue = kinds::style(c.kind).hue();
         let width = content + side;
         let card = self.touch_card(c, pos, Surface::InFlow, replying, field, now, cx);
-        let body = div().relative().w(px(width)).p(px(14.)).pr(px(16.)).rounded(px(10.)).bg(ink(Token::Raised)).border_1().border_color(ink(Token::Rule2)).shadow(crate::design::shadow::note()).child(card).child(measure);
-        let leader = div().absolute().left(px(ml + width - 14.)).top(px(top + 30.)).w(px(2.)).h(px((bottom + 12. - top - 30.).max(0.))).bg(hue.line);
-        let el = div().absolute().inset_0().child(leader).child(div().id("inflow-card").absolute().left(px(ml)).top(px(bottom + 12.)).child(body)).into_any_element();
-        Open { el, inflow: Some((block, h + 12.)) }
+        let body = div()
+            .relative()
+            .w(px(width))
+            .p(px(14.))
+            .pr(px(16.))
+            .rounded(px(10.))
+            .bg(ink(Token::Raised))
+            .border_1()
+            .border_color(ink(Token::Rule2))
+            .shadow(crate::design::shadow::note())
+            .child(card)
+            .child(measure);
+        let leader = div()
+            .absolute()
+            .left(px(ml + width - 14.))
+            .top(px(top + 30.))
+            .w(px(2.))
+            .h(px((bottom + 12. - top - 30.).max(0.)))
+            .bg(hue.line);
+        let el = div()
+            .absolute()
+            .inset_0()
+            .child(leader)
+            .child(
+                div()
+                    .id("inflow-card")
+                    .absolute()
+                    .left(px(ml))
+                    .top(px(bottom + 12.))
+                    .child(body),
+            )
+            .into_any_element();
+        Open {
+            el,
+            inflow: Some((block, h + 12.)),
+        }
     }
 }

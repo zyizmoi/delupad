@@ -59,7 +59,13 @@ pub(crate) fn type_scale(layout: Layout) -> Option<TypeScale> {
             title: 29.,
             title_line: 29. * 1.08,
             callout: 16.5,
-            spacing: Spacing { title_below: 8., props_below: 14., para: 13., h2: 22., boxed: 16. },
+            spacing: Spacing {
+                title_below: 8.,
+                props_below: 14.,
+                para: 13.,
+                h2: 22.,
+                boxed: 16.,
+            },
         }),
         Layout::Medium | Layout::Expanded => Some(TypeScale {
             prose: 19.,
@@ -69,7 +75,13 @@ pub(crate) fn type_scale(layout: Layout) -> Option<TypeScale> {
             title: 34.,
             title_line: 34. * 1.08,
             callout: 18.,
-            spacing: Spacing { title_below: 10., props_below: 26., para: 16., h2: 31., boxed: 20. },
+            spacing: Spacing {
+                title_below: 10.,
+                props_below: 26.,
+                para: 16.,
+                h2: 31.,
+                boxed: 20.,
+            },
         }),
         Layout::Wide => None,
     }
@@ -79,7 +91,11 @@ pub(crate) fn type_scale(layout: Layout) -> Option<TypeScale> {
 /// 11.2; the mockup's `.doc` padding and `row--title`, `row--props` margins). `None` for Wide.
 pub(crate) fn header_pad() -> Option<(f32, f32, f32)> {
     let t = current_scale()?;
-    let top = if current() == Layout::Compact { 6. } else { 22. };
+    let top = if current() == Layout::Compact {
+        6.
+    } else {
+        22.
+    };
     Some((top, t.spacing.props_below, t.spacing.title_below))
 }
 
@@ -134,13 +150,25 @@ pub(crate) fn columns(layout: Layout, pane_w: f32, shape: MarginShape) -> Option
         (Layout::Wide, _) => None,
         (Layout::Compact, _) => {
             let text_w = (pane_w - HANDLE_PHONE - GUTTER_PHONE).max(1.);
-            Some(Columns { text_x: HANDLE_PHONE, text_w, margin_x: HANDLE_PHONE + text_w, margin_w: GUTTER_PHONE })
+            Some(Columns {
+                text_x: HANDLE_PHONE,
+                text_w,
+                margin_x: HANDLE_PHONE + text_w,
+                margin_w: GUTTER_PHONE,
+            })
         }
         (_, MarginShape::Gutter) => {
-            let text_w = (pane_w - 132.).clamp(440., 620.).min((pane_w - HANDLE_TABLET - 8. - GUTTER_TABLET).max(1.));
+            let text_w = (pane_w - 132.)
+                .clamp(440., 620.)
+                .min((pane_w - HANDLE_TABLET - 8. - GUTTER_TABLET).max(1.));
             let whole = HANDLE_TABLET + text_w + 8. + GUTTER_TABLET;
             let left = ((pane_w - whole) / 2.).max(0.);
-            Some(Columns { text_x: left + HANDLE_TABLET, text_w, margin_x: left + HANDLE_TABLET + text_w + 8., margin_w: GUTTER_TABLET })
+            Some(Columns {
+                text_x: left + HANDLE_TABLET,
+                text_w,
+                margin_x: left + HANDLE_TABLET + text_w + 8.,
+                margin_w: GUTTER_TABLET,
+            })
         }
         (_, MarginShape::Column) => {
             // 56 left pad, 72 right pad; what is left is shared by text, gap and margin
@@ -155,7 +183,12 @@ pub(crate) fn columns(layout: Layout, pane_w: f32, shape: MarginShape) -> Option
                 (text_w, gap, margin_w)
             };
             let text_x = 56. + HANDLE_TABLET;
-            Some(Columns { text_x, text_w, margin_x: text_x + text_w + gap, margin_w })
+            Some(Columns {
+                text_x,
+                text_w,
+                margin_x: text_x + text_w + gap,
+                margin_w,
+            })
         }
     }
 }
@@ -173,7 +206,10 @@ pub(crate) fn set_inflow(v: Option<(u64, f32)>) {
 
 /// The room the in-flow note takes under block `id` (0 when it is not the anchor).
 pub(crate) fn inflow_after(id: u64) -> f32 {
-    INFLOW.with(|c| c.get()).filter(|(b, _)| *b == id).map_or(0., |(_, h)| h)
+    INFLOW
+        .with(|c| c.get())
+        .filter(|(b, _)| *b == id)
+        .map_or(0., |(_, h)| h)
 }
 
 static LAYOUT: AtomicU8 = AtomicU8::new(3);
@@ -187,7 +223,11 @@ pub(crate) fn set_shape(shape: MarginShape) {
 
 /// The margin shape of the current frame.
 pub(crate) fn current_shape() -> MarginShape {
-    if SHAPE.load(Ordering::Relaxed) == 0 { MarginShape::Column } else { MarginShape::Gutter }
+    if SHAPE.load(Ordering::Relaxed) == 0 {
+        MarginShape::Column
+    } else {
+        MarginShape::Gutter
+    }
 }
 
 /// Records the layout the frame is drawn in, for code that has no `Env` at hand (the theme's
@@ -222,27 +262,51 @@ mod tests {
     #[test]
     fn phone_text_is_width_minus_64() {
         let c = columns(Layout::Compact, 390., MarginShape::Gutter).unwrap();
-        assert_eq!((c.text_x, c.text_w, c.margin_x, c.margin_w), (32., 326., 358., 32.));
+        assert_eq!(
+            (c.text_x, c.text_w, c.margin_x, c.margin_w),
+            (32., 326., 358., 32.)
+        );
     }
 
     #[test]
     fn tablet_portrait_matches_the_mockup() {
         let c = columns(Layout::Medium, 820., MarginShape::Gutter).unwrap();
-        assert_eq!((c.text_x, c.text_w, c.margin_x, c.margin_w), (98., 620., 726., 44.));
+        assert_eq!(
+            (c.text_x, c.text_w, c.margin_x, c.margin_w),
+            (98., 620., 726., 44.)
+        );
         assert_eq!(sum(c, 48.), 720.);
     }
 
     #[test]
     fn tablet_text_is_fluid_between_440_and_620() {
-        assert_eq!(columns(Layout::Medium, 600., MarginShape::Gutter).unwrap().text_w, 468.);
-        assert_eq!(columns(Layout::Medium, 999., MarginShape::Gutter).unwrap().text_w, 620.);
-        assert!(columns(Layout::Medium, 500., MarginShape::Gutter).unwrap().text_w >= 400.);
+        assert_eq!(
+            columns(Layout::Medium, 600., MarginShape::Gutter)
+                .unwrap()
+                .text_w,
+            468.
+        );
+        assert_eq!(
+            columns(Layout::Medium, 999., MarginShape::Gutter)
+                .unwrap()
+                .text_w,
+            620.
+        );
+        assert!(
+            columns(Layout::Medium, 500., MarginShape::Gutter)
+                .unwrap()
+                .text_w
+                >= 400.
+        );
     }
 
     #[test]
     fn landscape_column_matches_the_mockup() {
         let c = columns(Layout::Expanded, 1180., MarginShape::Column).unwrap();
-        assert_eq!((c.text_x, c.text_w, c.margin_x, c.margin_w), (104., 620., 768., 340.));
+        assert_eq!(
+            (c.text_x, c.text_w, c.margin_x, c.margin_w),
+            (104., 620., 768., 340.)
+        );
     }
 
     #[test]
@@ -276,7 +340,12 @@ mod tests {
 
     #[test]
     fn layout_round_trips_through_the_frame_record() {
-        for l in [Layout::Compact, Layout::Medium, Layout::Expanded, Layout::Wide] {
+        for l in [
+            Layout::Compact,
+            Layout::Medium,
+            Layout::Expanded,
+            Layout::Wide,
+        ] {
             set_current(l);
             assert_eq!(current(), l);
         }
