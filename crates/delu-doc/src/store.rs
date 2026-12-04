@@ -388,11 +388,14 @@ impl Settings {
 }
 
 /// The lines of a `.delu/folder-order` with the notes of `moved` ((old rel, old title, new rel))
-/// named as they are now, each line keeping its `- ` or ` +` mark and its `.md` or not; whether
-/// anything changed. Comments and unknown lines stay as they are.
+/// and the folders of `dirs` ((old rel, new rel)) named as they are now, each line keeping its
+/// `- ` (hidden) or ` +` (open) mark, its `/*` and its `.md` or not; a folder's line is
+/// rewritten in place, so it keeps its position, and so are the lines under it. Whether anything
+/// changed. Comments and unknown lines stay as they are.
 pub(crate) fn rewrite_folder_order(
     text: &str,
     moved: &[(String, String, String)],
+    dirs: &[(String, String)],
 ) -> (String, bool) {
     let mut changed = false;
     let mut out: Vec<String> = text
@@ -414,6 +417,21 @@ pub(crate) fn rewrite_folder_order(
                     // by title: the new title is the new file's name
                     let stem = to.rsplit('/').next().unwrap_or(to);
                     stem.rsplit_once('.').map_or(stem, |s| s.0).to_string()
+                } else {
+                    continue;
+                };
+                changed = true;
+                return format!("{pre}{new}{post}");
+            }
+            for (old, to) in dirs {
+                let new = if name.eq_ignore_ascii_case(old) {
+                    to.clone()
+                } else if let Some(rest) = name
+                    .get(old.len()..)
+                    .filter(|r| r.starts_with('/'))
+                    .filter(|_| name[..old.len()].eq_ignore_ascii_case(old))
+                {
+                    format!("{to}{rest}")
                 } else {
                     continue;
                 };
@@ -4276,6 +4294,14 @@ impl Store {
                 })
             })
             .collect();
+        // And the folders that move or are renamed: their own lines, where they stand.
+        let named_dirs: Vec<(String, String)> = moves
+            .iter()
+            .filter_map(|(id, to)| {
+                let m = self.index.get(id)?;
+                (m.folder.is_some() && m.rel != *to).then(|| (m.rel.clone(), to.clone()))
+            })
+            .collect();
         let mut done: Vec<(PathBuf, PathBuf)> = vec![];
         for (id, to) in moves {
             let from = self.abs(&self.index[id].rel);
@@ -4323,7 +4349,7 @@ impl Store {
             })
             .collect();
         derive_tree(&mut self.index);
-        self.follow_folder_order(&named);
+        self.follow_folder_order(&named, &named_dirs);
         // Each folder written into reaches the disk once, before the index.
         let mut synced: Vec<PathBuf> = vec![];
         // Each page whose links are rewritten keeps what it was as a version (#488).
@@ -4417,12 +4443,16 @@ impl Store {
     /// named by its new file (or title) there, so the order outlives a reload. `moved`: (old rel,
     /// old title, new rel). Best effort: a library without the file, or one that cannot be
     /// written, is left as it is.
-    fn follow_folder_order(&mut self, moved: &[(String, String, String)]) {
+    fn follow_folder_order(
+        &mut self,
+        moved: &[(String, String, String)],
+        dirs: &[(String, String)],
+    ) {
         let path = self.top_dir.join(".delu/folder-order");
         let Ok(text) = crate::vfs::read_to_string(&path) else {
             return;
         };
-        let (out, changed) = rewrite_folder_order(&text, moved);
+        let (out, changed) = rewrite_folder_order(&text, moved, dirs);
         if changed && let Err(e) = write_atomic_then(&path, out.as_bytes(), false) {
             self.warnings.push(format!("无法更新文件夹顺序：{e}"));
         }
@@ -13428,13 +13458,69 @@ mod tests {
             "Essays/New name.md".to_string(),
         )];
         let text = "# order\nEssays +\nEssays/Old name\n- Essays/Old name.md\nOld name\nOther\n";
-        let (out, changed) = rewrite_folder_order(text, &moved);
+        let (out, changed) = rewrite_folder_order(text, &moved, &[]);
         assert!(changed);
         assert_eq!(
             out,
             "# order\nEssays +\nEssays/New name\n- Essays/New name.md\nNew name\nOther\n"
         );
-        assert!(!rewrite_folder_order("Other\n", &moved).1);
+        assert!(!rewrite_folder_order("Other\n", &moved, &[]).1);
+    }
+
+    /// QA 33: a folder's own line is rewritten where it stands, with its marks, and so are the
+    /// lines of the folders under it.
+    #[test]
+    fn folder_order_lines_follow_a_folder_rename() {
+        let dirs = vec![("Essays".to_string(), "Essays QA".to_string())];
+        let text = "Inbox\nEssays +\n- Essays/Drafts\nEssays/Sub +\nessays/*\nEssaysX\n- Essays\nJournal\n";
+        let (out, changed) = rewrite_folder_order(text, &[], &dirs);
+        assert!(changed);
+        assert_eq!(
+            out,
+            "Inbox\nEssays QA +\n- Essays QA/Drafts\nEssays QA/Sub +\nEssays QA/*\nEssaysX\n- Essays QA\nJournal\n"
+        );
+        assert!(!rewrite_folder_order("Other\n", &[], &dirs).1);
+    }
+
+    /// QA 33: renaming a folder keeps its place in `.delu/folder-order` after a reload, its
+    /// hidden mark and its nested folders.
+    #[test]
+    fn a_folder_rename_keeps_its_place_in_the_folder_order_on_disk() {
+        let lib = Lib::new("folder-order-folder-rename");
+        for (rel, text) in [
+            ("Inbox/I.md", "i\n"),
+            ("Essays/Alpha.md", "alpha\n"),
+            ("Essays/Sub/Deep.md", "deep\n"),
+            ("Journal/J.md", "j\n"),
+            ("Secret/S.md", "s\n"),
+            (
+                ".delu/folder-order",
+                "Inbox\nEssays +\nEssays/Sub\nEssays/Alpha\n- Secret\nJournal\n",
+            ),
+        ] {
+            let p = lib.0.join(rel);
+            crate::vfs::create_dir_all(p.parent().unwrap()).unwrap();
+            crate::vfs::write(p, text).unwrap();
+        }
+        let mut s = lib.open();
+        s.list();
+        let folder = |s: &Store, rel: &str| {
+            s.index
+                .iter()
+                .find(|(_, m)| m.folder.is_some() && m.rel == rel)
+                .map(|(k, _)| k.clone())
+                .unwrap()
+        };
+        let id = folder(&s, "Essays");
+        s.rename(&id, "Essays QA").unwrap();
+        let id = folder(&s, "Secret");
+        s.rename(&id, "Vault").unwrap();
+        drop(s);
+        let order = crate::vfs::read_to_string(lib.0.join(".delu/folder-order")).unwrap();
+        assert_eq!(
+            order,
+            "Inbox\nEssays QA +\nEssays QA/Sub\nEssays QA/Alpha\n- Vault\nJournal\n"
+        );
     }
 
     /// QA 21: a note renamed by its title keeps its line in `.delu/folder-order`, so a reload
