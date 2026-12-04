@@ -1,5 +1,5 @@
 //! A local HTTP/1.1 server that imitates the provider wire formats, shared by the scenario tests and
-//! the benchmark so both engines (rig and the AI SDK harness) face the same bytes.
+//! the browser test.
 //!
 //! The first path segment names the scenario: `http://127.0.0.1:PORT/<scenario>/...`. Each request
 //! is recorded. `test-key` is the only accepted key (`x-api-key` or `Authorization: Bearer`).
@@ -10,25 +10,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-/// One request the server saw.
-#[derive(Clone, Debug)]
-pub struct Seen {
-    pub path: String,
-    pub headers: Vec<(String, String)>,
-    pub body: String,
-}
-
-impl Seen {
-    pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .iter()
-            .find(|(k, _)| k == name)
-            .map(|(_, v)| v.as_str())
-    }
-    pub fn json(&self) -> serde_json::Value {
-        serde_json::from_str(&self.body).unwrap_or(serde_json::Value::Null)
-    }
-}
+pub use crate::scenarios::Seen;
 
 pub struct MockServer {
     pub base: String,
@@ -37,7 +19,11 @@ pub struct MockServer {
 
 impl MockServer {
     pub fn start() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        Self::start_on(0)
+    }
+
+    pub fn start_on(port: u16) -> Self {
+        let listener = TcpListener::bind(("127.0.0.1", port)).expect("bind");
         let base = format!("http://{}", listener.local_addr().expect("addr"));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let s = Arc::clone(&seen);
@@ -93,6 +79,29 @@ fn handle(mut conn: TcpStream, seen: &Mutex<Vec<Seen>>) {
     let mut body = vec![0u8; len];
     let _ = reader.read_exact(&mut body);
     let body = String::from_utf8_lossy(&body).to_string();
+    // The browser test reads back what a scenario sent: `GET /__seen/<scenario>`.
+    if let Some(name) = path.strip_prefix("/__seen/") {
+        let prefix = format!("/{name}/");
+        let last = seen
+            .lock()
+            .expect("lock")
+            .iter()
+            .rev()
+            .find(|s| s.path.starts_with(&prefix))
+            .cloned();
+        let body = match last {
+            Some(s) => serde_json::json!({"path": s.path, "headers": s.headers, "body": s.body})
+                .to_string(),
+            None => "null".to_owned(),
+        };
+        let head = format!(
+            "HTTP/1.1 200 X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\naccess-control-allow-origin: *\r\n\r\n",
+            body.len()
+        );
+        let _ = conn.write_all(head.as_bytes());
+        let _ = conn.write_all(body.as_bytes());
+        return;
+    }
     seen.lock().expect("lock").push(Seen {
         path: path.clone(),
         headers: headers.clone(),
@@ -115,7 +124,7 @@ fn handle(mut conn: TcpStream, seen: &Mutex<Vec<Seen>>) {
         r.ctype,
         r.body.len()
     );
-    head.push_str("access-control-allow-origin: *\r\naccess-control-allow-headers: *\r\naccess-control-allow-methods: POST, GET, OPTIONS\r\naccess-control-expose-headers: *\r\n");
+    head.push_str("access-control-allow-origin: *\r\naccess-control-allow-headers: *, authorization\r\naccess-control-allow-methods: POST, GET, OPTIONS\r\naccess-control-expose-headers: *\r\n");
     for (k, v) in &r.extra {
         head.push_str(&format!("{k}: {v}\r\n"));
     }

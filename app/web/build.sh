@@ -21,14 +21,6 @@ if [ -z "$FAST" ] && command -v wasm-opt > /dev/null; then
   wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types \
     "$out/quiet_md_bg.wasm" -o "$out/quiet_md_bg.wasm.opt" && mv "$out/quiet_md_bg.wasm.opt" "$out/quiet_md_bg.wasm"
 fi
-# The AI harness (Vercel AI SDK, packages/ai-harness) as one classic script: window.deluAiHarness.
-# Optional: without bun the page still works (AI stays mocked).
-if command -v bun > /dev/null; then
-  (cd "$repo/../packages/ai-harness" && bun install --frozen-lockfile > /dev/null && bun run build.ts > /dev/null) \
-    && cp "$repo/../packages/ai-harness/dist/ai-harness.iife.js" "$out/ai-harness.js"
-else
-  echo "warning: bun not found, skipping the AI harness bundle" >&2
-fi
 mkdir -p "$out/fonts" "$out/libraries"
 cp "$here"/fonts/* "$out/fonts/"
 cp "$here/index.html" "$out/"

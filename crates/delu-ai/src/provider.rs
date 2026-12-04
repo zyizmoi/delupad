@@ -1,7 +1,7 @@
 //! What each provider can do, and the settings the UI stores for one.
 //!
 //! This is data only: the HTTP work lives behind [`LlmClient`](crate::LlmClient), implemented
-//! natively by `delu-llm-native` (genai) and on the web by the bundled AI SDK module.
+//! on every platform by `delu-llm` (rig-core).
 
 use serde::{Deserialize, Serialize};
 
