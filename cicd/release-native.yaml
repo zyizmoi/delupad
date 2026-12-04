@@ -16,8 +16,14 @@ env:
   - PATH=${HOME}/.cargo/bin:${PATH}
 
 steps:
+  - name: advisories
+    description: RustSec advisories of every dependency. Vulnerabilities, unsound and yanked crates fail; the unmaintained ones are reasoned waivers in deny.toml (cargo deny check advisories; needs the network)
+    timeout_sec: 900
+    run: 'cargo deny check advisories'
+
   - name: android-release
     description: stripped, fat-LTO, opt-level s release APK (VARIANT=release scripts/android-build.sh)
+    depends: advisories
     timeout_sec: 5400
     run: 'VARIANT=release zsh scripts/android-build.sh'
 
@@ -26,6 +32,17 @@ steps:
     depends: android-release
     run: 'python3 scripts/size-gate.py apk target/android/delu-pad-release.apk --json dist/size-apk.json'
 
+  # The built artifacts, not the build tree: no dev-key reader and no dev-proxy entry in what ships.
+  - name: dev-keys-scan-apk
+    description: the APK's native library carries no dev-key or dev-proxy strings (cargo xtask guard no-dev-keys --no-build)
+    depends: android-release
+    run: |
+      cargo build -p xtask --locked
+      tmp=$(mktemp -d)
+      unzip -q -o target/android/delu-pad-release.apk 'lib/*' -d "$tmp"
+      scripts/xtask.sh guard no-dev-keys --no-build "$tmp"/lib/*/*.so
+      rm -rf "$tmp"
+
   - name: macos-app
     description: dist-profile build, ad-hoc signed Delu Pad.app and .dmg (scripts/release.sh, SIGNING_IDENTITY=-)
     depends: android-release
@@ -33,6 +50,14 @@ steps:
     run: |
       rm -rf dist-release.*
       SIGNING_IDENTITY=- scripts/release.sh
+
+  - name: dev-keys-scan-macos
+    description: the .app's executable carries no dev-key or dev-proxy strings (cargo xtask guard no-dev-keys --no-build)
+    depends: macos-app
+    run: |
+      cargo build -p xtask --locked
+      out=$(ls -d dist-release.* | tail -1)
+      scripts/xtask.sh guard no-dev-keys --no-build "$out"/"Delu Pad.app"/Contents/MacOS/*
 
   - name: size-gate-macos
     description: the .app folder and the .dmg against the desktop budgets

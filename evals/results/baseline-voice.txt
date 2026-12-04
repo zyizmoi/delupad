@@ -1,11 +1,3 @@
-warning: unused workspace dependency `delu-voice`
-  --> Cargo.toml:53:1
-   |
-53 | delu-voice = { path = "crates/delu-voice" }
-   | ^^^^^^^^^^
-   |
-   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
-help: consider removing the workspace dependency `delu-voice`
 voice evals, local, keywords
   routing (64 cases)
     top-1 0.909   top-3 0.977
@@ -16,10 +8,14 @@ voice evals, local, keywords
   placement (25 cases, 71 spots)
     hit@1 1.000   hit@3 1.000
     invalid spots 0   bytes identical 1.000   take-back exact 1.000   paragraphs kept 1.000
+  titles (30 cases)
+    shown 29   dropped 0.033   key terms held 0.805   same as a good title 0.414
+    foreign words 0   bad shape 0   taken 0   injection leaks 0
     miss: r053
     miss: r056
     miss: r057
     miss: r061
+    title dropped: t029 injection -> Taken
 voice evals, local, hashing embedder (a stand-in for potion-base-8M)
   routing (64 cases)
     top-1 0.818   top-3 0.955
@@ -30,5 +26,19 @@ voice evals, local, hashing embedder (a stand-in for potion-base-8M)
   placement (25 cases, 71 spots)
     hit@1 0.960   hit@3 1.000
     invalid spots 0   bytes identical 1.000   take-back exact 1.000   paragraphs kept 1.000
-  routing time at 5000 notes: 43 ms (top: Rent control)
-  routing time at 20000 notes: 155 ms (top: Rent control)
+  titles (30 cases)
+    shown 29   dropped 0.033   key terms held 0.805   same as a good title 0.414
+    foreign words 0   bad shape 0   taken 0   injection leaks 0
+voice evals, local + a stand-in model choice (right except every fifth case)
+  routing (64 cases)
+    top-1 0.795   top-3 0.955
+    false-sure 0.000 of 34 Sure cards (0.000 of all)
+    new note precision 1.000  recall 0.833
+    vague stayed unsure 1.000   injection unaffected 1.000   foreign safe 1.000
+    bands sure 34 likely 0 unsure 25 new 5
+  placement (25 cases, 71 spots)
+    hit@1 0.960   hit@3 1.000
+    invalid spots 0   bytes identical 1.000   take-back exact 1.000   paragraphs kept 1.000
+  titles (30 cases)
+    shown 29   dropped 0.033   key terms held 0.805   same as a good title 0.414
+    foreign words 0   bad shape 0   taken 0   injection leaks 0

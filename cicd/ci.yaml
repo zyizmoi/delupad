@@ -57,6 +57,11 @@ steps:
     description: no new tracked file over 1 MB unless cicd/budgets.json lists it (cargo xtask guard size)
     run: 'scripts/xtask.sh guard size'
 
+  - name: secrets
+    depends: xtask-build
+    description: no provider key or PEM private key in a tracked file (cargo xtask guard secrets)
+    run: 'scripts/xtask.sh guard secrets'
+
   - name: check-screenshots
     description: every file in docs/screenshots is named by a tracked doc (cargo xtask guard screenshots)
     run: 'cargo xtask guard screenshots'

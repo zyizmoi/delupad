@@ -5,7 +5,7 @@
 #![allow(unsafe_code, reason = "AppKit calls through Objective-C messages")]
 
 use crate::design::{
-    Button, ButtonSize, Card, Field, FieldSize, MenuItem, MenuLabel, Popover, Segment, Segmented,
+    Button, ButtonSize, Field, FieldSize, MenuItem, MenuLabel, Popover, Segment, Segmented,
     Separator, Switch, menu,
 };
 use crate::input::{TextField, TextFieldEvent};
@@ -261,7 +261,8 @@ impl Default for Preferences {
             doc_size: String::new(),
             migrate_later: 0,
             find_regex: false,
-            backspace_to_title: true,
+            // Off: joining the first paragraph into the title renames the file, too much for one key.
+            backspace_to_title: false,
             cjk_spacing: false,
             font_favorites: vec![],
             recent_doc_fonts: vec![],
@@ -682,6 +683,22 @@ impl Page {
             Page::About => "About",
         }
     }
+    /// The one line under the page heading.
+    pub(crate) fn intro_en(self) -> &'static str {
+        match self {
+            Page::General => "How Delu Pad opens, saves and finds your notes.",
+            Page::Editor => "How the editor behaves while you write.",
+            Page::Appearance => "Theme, fonts and size. The preview shows your choice.",
+            Page::Reader => {
+                "Delu reads what you write and asks questions. It never writes for you."
+            }
+            Page::Graph => "How notes connect, and what Delu looks for.",
+            Page::Voice => "Speak a note instead of typing it.",
+            Page::Library => "Where your notes live, and how long the Trash keeps them.",
+            Page::Shortcuts => "One key for each command. Click a key to change it.",
+            Page::About => "Version, licences and the small print.",
+        }
+    }
     #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
     fn title(self) -> &'static str {
         match self {
@@ -728,44 +745,53 @@ pub(crate) const NAV: [Option<Page>; 9] = [
 
 // ---- controls (switch on the accent, 30pt buttons, grouped rows)
 
-const COLUMN_W: f32 = 640.;
+const COLUMN_W: f32 = 620.;
 
-/// A titled group: the caption above, then the rows in one card, split by
-/// `Separator`s.
+/// Between two groups (DESIGN.md, Settings rows).
+pub(crate) const SECTION_GAP: f32 = 26.;
+
+/// A titled group, flat: the section label (12.5/650 `--ink-3`), a hairline, then the
+/// rows, each split from the next by a hairline. No card, border or radius.
 pub(crate) fn group(
     id: impl Into<ElementId>,
     title: Option<&'static str>,
     rows: Vec<AnyElement>,
 ) -> Div {
     let n = rows.len();
-    let mut card = Card::new(id).w_full().overflow_hidden();
+    let mut list = div().id(id).w_full().flex().flex_col();
     for (i, r) in rows.into_iter().enumerate() {
-        card = card.child(div().w_full().flex().flex_col().child(r));
+        list = list.child(div().w_full().flex().flex_col().child(r));
         if i + 1 < n {
-            card = card.child(Separator::new());
+            list = list.child(Separator::new());
         }
     }
-    // the caption hangs over its own card (`label_gap`), sections stand `section_gap` apart
     div()
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(crate::design::geo().label_gap))
-        .children(title.map(caption))
-        .child(card)
+        .gap(px(8.))
+        .children(title.map(|t| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(caption(t))
+                .child(Separator::new())
+        }))
+        .child(list)
 }
 
 pub(crate) fn caption(t: &'static str) -> Div {
     div()
-        .px(px(4.))
-        .text_size(px(theme::ui_font()))
-        .line_height(px(theme::ui_font() + 5.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(Theme::sidebar_section())
+        .text_size(px(12.5))
+        .line_height(px(16.))
+        .font_weight(FontWeight(650.))
+        .text_color(crate::design::color::muted_foreground())
         .child(t)
 }
 
-/// One setting: `design::Item`, its control on the right.
+/// One setting: `design::Item` without its card padding, at least 44 high (padding 7 0),
+/// its control at the end of the row.
 pub(crate) fn row(
     title: impl Into<SharedString>,
     desc: Option<SharedString>,
@@ -774,6 +800,9 @@ pub(crate) fn row(
     div().w_full().child(
         crate::design::Item::new(title)
             .description(desc)
+            .px(px(0.))
+            .py(px(7.))
+            .min_h(px(44.))
             .child(control),
     )
 }
@@ -843,7 +872,7 @@ impl FontTarget {
     fn reset_label(self) -> &'static str {
         match self {
             FontTarget::Doc => tr("跟随主题", "Theme default"),
-            FontTarget::Ui => tr("跟随系统字体", "System font"),
+            FontTarget::Ui => tr("跟随系统字体", "Default"),
         }
     }
 }
@@ -2698,7 +2727,7 @@ impl Workspace {
                         .w_full()
                         .flex()
                         .flex_col()
-                        .items_center()
+                        .items_start()
                         .px(px(32.))
                         .pt(px(26.))
                         .pb(px(64.))
@@ -2728,6 +2757,15 @@ impl Workspace {
                                             d.child(self.shortcut_actions(cx))
                                         }),
                                 )
+                                .child(
+                                    div()
+                                        .px(px(4.))
+                                        .mt(px(-16.))
+                                        .text_size(px(14.5))
+                                        .line_height(px(21.))
+                                        .text_color(crate::design::color::muted_foreground())
+                                        .child(page.intro_en()),
+                                )
                                 .child(body),
                         ),
                 )
@@ -2750,17 +2788,20 @@ impl Workspace {
     fn editor_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = prefs();
         let vim_key = crate::shortcuts::hint("workspace::ToggleVim", "⌘ + Shift + J");
-        div().w_full().flex().flex_col().gap(px(crate::design::geo().section_gap))
+        div().w_full().flex().flex_col().gap(px(SECTION_GAP))
             .child(group("group-editing", Some(tr("编辑", "Editing")), vec![
                 row(tr("退格键回到标题", "Backspace returns to title"), desc(tr("在正文开头按退格键时回到标题，第一段文字并入标题。关闭后光标留在正文。", "Backspace at the start of the body moves to the title, joining the first paragraph to it. When off the caret stays in the body.")),
                     switch("pref-backspace-title", p.backspace_to_title).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.backspace_to_title = !p.backspace_to_title, cx)))).into_any_element(),
-                row(tr("中英文之间自动加空格", "Space between Chinese and English"), desc(tr("输入时在汉字和英文字母、数字之间自动加一个空格，代码、链接和公式里不加。已有的文字可用「编辑 › 整理本文空格」。", "While typing, adds a space between Chinese characters and Latin letters or digits, except in code, links and formulas. For existing text use Edit › Add Spaces Between Chinese and English.")),
-                    switch("pref-cjk-spacing", p.cjk_spacing).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.cjk_spacing = !p.cjk_spacing, cx)))).into_any_element(),
                 row(tr("Vim 编辑模式", "Vim mode"), Some(tr("在正文里使用 Vim 的按键：普通、插入和可视模式，按 Esc 回到普通模式。按 ⌘⇧J 随时开关。", "Use Vim keys in the document: Normal, Insert and Visual modes; Esc returns to Normal. ⌘⇧J turns it on and off.").replace("⌘⇧J", vim_key).into()),
                     switch("pref-vim", p.vim).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.vim = !p.vim, cx)))).into_any_element(),
             ].into_iter().chain((p.vim && !cfg!(target_os = "linux")).then(|| {
                 row(tr("自动切换输入法", "Switch input method automatically"), desc(tr("离开插入模式时切到英文输入，回到插入模式时切回来。", "Switches to English input outside Insert mode and back when you insert.")),
                     switch("pref-vim-ime", p.vim_ime).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.vim_ime = !p.vim_ime, cx)))).into_any_element()
+            }))
+            // Needs the Edit menu's Add Spaces command, which the browser build lacks.
+            .chain((!cfg!(target_family = "wasm")).then(|| {
+                row(tr("中英文之间自动加空格", "Space between Chinese and English"), desc(tr("输入时在汉字和英文字母、数字之间自动加一个空格，代码、链接和公式里不加。已有的文字可用「编辑 › 整理本文空格」。", "While typing, adds a space between Chinese characters and Latin letters or digits, except in code, links and formulas. For existing text use Edit › Add Spaces Between Chinese and English.")),
+                    switch("pref-cjk-spacing", p.cjk_spacing).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.cjk_spacing = !p.cjk_spacing, cx)))).into_any_element()
             })).collect()))
             .into_any_element()
     }
@@ -2959,8 +3000,8 @@ impl Workspace {
                 .map(|t| sample_page(t, PAGE_S))
         };
         let sample = div().w_full().h(px(640.)).children(shown);
-        div().w_full().flex().flex_col().gap(px(crate::design::geo().section_gap))
-            .child(div().w_full().flex().flex_col().gap(px(crate::design::geo().section_gap))
+        div().w_full().flex().flex_col().gap(px(SECTION_GAP))
+            .child(div().w_full().flex().flex_col().gap(px(SECTION_GAP))
                 .child(group("group-appearance", None, vec![
                     row(tr("外观", "Appearance"), None, {
                         let at = match prefs().appearance.as_str() { "light" => 1, "dark" => 2, _ => 0 };
@@ -3078,6 +3119,7 @@ impl Workspace {
             }
         };
         // Every top-level folder alike, each with its own 回收站 and history.
+        let folder_count = self.store.top_folders().len();
         let mut folders: Vec<AnyElement> = self
             .store
             .top_folders()
@@ -3095,14 +3137,19 @@ impl Workspace {
                         .flex_none()
                         .flex()
                         .gap(px(8.))
-                        .child(
-                            button(SharedString::from(format!("reveal-{key}")), reveal)
-                                .on_click(move |_, _, cx| cx.reveal_path(&p)),
-                        )
+                        // a browser tab has no file manager to show it in
+                        .when(!cfg!(target_family = "wasm"), |d| {
+                            d.child(
+                                button(SharedString::from(format!("reveal-{key}")), reveal)
+                                    .on_click(move |_, _, cx| cx.reveal_path(&p)),
+                            )
+                        })
                         // A test run's one top-level folder (`DELU_HOME`) is fixed.
+                        // and the only folder stays: a library with none is a dead end
                         .when(
-                            std::env::var_os("DELU_HOME").is_none()
-                                || std::env::var_os("DELU_FOLDERS").is_some(),
+                            folder_count > 1
+                                && (std::env::var_os("DELU_HOME").is_none()
+                                    || std::env::var_os("DELU_FOLDERS").is_some()),
                             |d| {
                                 d.child(
                                     button(
@@ -3161,7 +3208,7 @@ impl Workspace {
             row(tr("关闭时删除空白笔记", "Remove empty notes on close"), desc(tr("什么都没写就关掉的快速笔记移到回收站。", "A quick note closed with nothing written in it goes to the Trash.")),
                 switch("pref-quick-drop-empty", drop_empty).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.quick_note_drop_empty = !p.quick_note_drop_empty, cx)))).into_any_element(),
         ];
-        div().w_full().flex().flex_col().gap(px(crate::design::geo().section_gap))
+        div().w_full().flex().flex_col().gap(px(SECTION_GAP))
             .child(group("group-folders", Some(tr("文件夹", "Folders")), folders))
             .child(group("group-quick-notes", Some(tr("快速笔记", "Quick notes")), quick))
             .children(self.sync_groups(cx))
@@ -3193,7 +3240,7 @@ impl Workspace {
     }
 
     fn about_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        div().w_full().flex().flex_col().gap(px(crate::design::geo().section_gap)).child(div().w_full().pt(px(24.)).flex().flex_col().items_center().gap(px(10.))
+        div().w_full().flex().flex_col().gap(px(SECTION_GAP)).child(div().w_full().pt(px(24.)).flex().flex_col().items_center().gap(px(10.))
             .child(img(about_icon()).size(px(88.)))
             .child(div().text_size(px(20.)).line_height(px(26.)).font_weight(FontWeight::SEMIBOLD).child("Delu Pad"))
             .child(div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 5.)).text_color(Theme::text_caption()).child(format!("{} {}", tr("版本", "Version"), crate::buildinfo::display())))
@@ -3510,9 +3557,9 @@ pub(crate) fn localize(text: &str) -> &str {
         "确认后将恢复至原位置" => {
             "The document will be restored to its original location."
         }
-        "确认彻底删除？" => "Delete permanently?",
+        "确认彻底删除？" => "Delete this note for good?",
         "彻底删除后，该页面及其子页面将无法恢复" => {
-            "This page and its child pages cannot be recovered after permanent deletion."
+            "This note and the notes inside it cannot be recovered after you delete them for good."
         }
         "是否隐藏引用列表？" => "Hide references?",
         "选择隐藏后，协作者将无法查看本文的引用列表。如需重新显示，可点击文档右上角的更多按钮“...”，打开“显示引用列表”开关。" => {
@@ -4266,6 +4313,11 @@ mod preference_tests {
 #[cfg(test)]
 mod tests {
     use super::{Choice, Preferences, arrange};
+
+    #[test]
+    fn backspace_does_not_join_the_title_by_default() {
+        assert!(!Preferences::default().backspace_to_title);
+    }
 
     fn fonts(list: &[Choice]) -> Vec<String> {
         list.iter()

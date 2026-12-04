@@ -1,5 +1,6 @@
 #!/bin/sh
-# Blocks a commit whose staged Rust files are not rustfmt-clean (CI's first step is cargo xtask fmt --check).
+# Blocks a commit that stages a provider key or private key (cargo xtask guard secrets --staged), and one whose
+# staged Rust files are not rustfmt-clean (CI's first step is cargo xtask fmt --check).
 # Enabled by scripts/install-hooks.sh (git config core.hooksPath .githooks). Bypass: git commit --no-verify.
 # Checks only staged .rs files, skips vendored code (any vendor/ directory) and merge commits.
 # Paths are matched by glob, so it works for app/ and apps/<name>/ layouts and inside git worktrees.
@@ -8,6 +9,19 @@ git rev-parse -q --verify MERGE_HEAD > /dev/null 2>&1 && exit 0
 
 cd "$(git rev-parse --show-toplevel)" || exit 0
 PATH="$HOME/.cargo/bin:$PATH"
+
+# Secret scan of the staged files. Uses the built xtask (scripts/xtask.sh); skipped, with a note, when it is not built.
+xtask_bin=${CARGO_TARGET_DIR:-$PWD/target}/debug/xtask
+if [ -x "$xtask_bin" ]; then
+  "$xtask_bin" guard secrets --staged || {
+    echo "pre-commit: a staged file looks like it holds a key (see above). Remove it; keys live in the OS keychain." >&2
+    echo "(A made-up test value needs 'fake' or 'example' in it, or 'delu-secrets: allow' on its line.)" >&2
+    exit 1
+  }
+else
+  echo "pre-commit: target/debug/xtask is not built, skipping the secret scan (cargo build -p xtask)" >&2
+fi
+
 command -v rustfmt > /dev/null 2>&1 || { echo "pre-commit: rustfmt not found, skipping the format check" >&2; exit 0; }
 
 staged=$(git diff --cached --name-only --diff-filter=ACMR | grep '\.rs$' | grep -v '\(^\|/\)vendor/')

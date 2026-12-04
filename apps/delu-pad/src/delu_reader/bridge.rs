@@ -103,6 +103,24 @@ pub(crate) struct Bridge {
     vault: SidecarVault,
     /// An embedder is set (asking the session would load a lazy model).
     embedder_set: bool,
+    /// Where each note's annotations sat at each recent text of the note, so that an undo or redo
+    /// that brings an earlier text back brings the anchors back with it.
+    history: HashMap<String, Vec<Seen>>,
+}
+
+/// How many earlier texts of a note keep their anchors (a few hundred small records, no text).
+const HISTORY: usize = 256;
+
+/// The anchors of a note at one text, found again by the text's hash.
+struct Seen {
+    text: u64,
+    anchors: Vec<(AnnotationId, usize, usize, State)>,
+}
+
+/// A hash of a text (FNV-1a), the key of [`Seen`].
+fn text_hash(s: &str) -> u64 {
+    // fnv() holds the 64-bit hash in a u128
+    u64::try_from(fnv(s)).unwrap_or_default()
 }
 
 impl fmt::Debug for Bridge {
@@ -144,6 +162,7 @@ impl Bridge {
             session,
             vault,
             embedder_set: false,
+            history: HashMap::new(),
         })
     }
 
@@ -170,6 +189,7 @@ impl Bridge {
             return Ok(false);
         }
         let known = self.ws.text(&vp).is_some();
+        let before = if known { self.seen(path, &vp) } else { None };
         drive(delu_ports::Vault::write(
             &self.vault,
             &vp,
@@ -180,10 +200,60 @@ impl Bridge {
         drive(self.ws.external_change(&vp, wanted.as_bytes())).ok_or(BridgeError::NotReady)??;
         if known {
             self.session.note_changed(&self.ws, &vp, now_ms())?;
+            if let Some(seen) = before {
+                let ring = self.history.entry(path.to_owned()).or_default();
+                ring.push(seen);
+                if ring.len() > HISTORY {
+                    ring.remove(0);
+                }
+            }
+            self.restore_anchors(path, &vp, &wanted);
         } else {
             self.session.open_note(&self.ws, &vp)?;
         }
         Ok(true)
+    }
+
+    /// The anchors of the note's annotations at its current text (None when there are none).
+    fn seen(&self, path: &str, vp: &VaultPath) -> Option<Seen> {
+        let text = self.ws.text(vp)?;
+        let anchors: Vec<_> = self
+            .annotations(path)
+            .iter()
+            .filter(|a| a.state == State::Open)
+            .map(|a| (a.id.clone(), a.anchor.start, a.anchor.end, a.state))
+            .collect();
+        (!anchors.is_empty()).then(|| Seen {
+            text: text_hash(text),
+            anchors,
+        })
+    }
+
+    /// The text just became one this note had before (an undo or a redo): every note that was
+    /// open there and has since gone stale, detached or elsewhere goes back to where it sat.
+    fn restore_anchors(&self, path: &str, vp: &VaultPath, text: &str) {
+        let Some(then) = self
+            .history
+            .get(path)
+            .and_then(|r| r.iter().rev().find(|s| s.text == text_hash(text)))
+        else {
+            return;
+        };
+        let now = self.annotations(path);
+        let moved: Vec<_> = then
+            .anchors
+            .iter()
+            .filter(|(id, s, e, _)| {
+                now.iter().find(|a| &a.id == id).is_some_and(|a| {
+                    (a.state != State::Open || (a.anchor.start, a.anchor.end) != (*s, *e))
+                        && matches!(a.state, State::Open | State::Stale | State::Detached)
+                })
+            })
+            .map(|(id, s, e, _)| (id.clone(), *s, *e))
+            .collect();
+        for (id, s, e) in moved {
+            let _ = drive(self.ws.reattach_annotation(vp, &id, s, e));
+        }
     }
 
     /// What the vault's data format epoch lets this build do: read-only means no sidecar is written.
@@ -756,6 +826,47 @@ mod tests {
             (a.state, a.anchor.exact.as_str()),
             (State::Open, "it is plain")
         );
+    }
+
+    #[test]
+    fn undo_brings_the_anchors_back_with_the_text() {
+        let mut b = bridge();
+        let h = b
+            .annotate_user(
+                "Cars.md",
+                Kind::Highlight,
+                "nobody has ever shown otherwise",
+                "",
+                "",
+                "",
+            )
+            .unwrap();
+        let first = b.annotations("Cars.md")[0].anchor.clone();
+        // typing into the phrase, a few keystrokes, so the anchor is rewritten or lost on the way
+        let mut text = ESSAY.to_owned();
+        for tail in [
+            "nobody has ever shown",
+            "nobody has ever",
+            "nobody has",
+            "gone",
+        ] {
+            text = ESSAY.replace("nobody has ever shown otherwise", tail);
+            b.sync_note("Cars.md", &text).unwrap();
+        }
+        assert_ne!(b.annotations("Cars.md")[0].state, State::Open);
+        // undo: the original text comes back
+        b.sync_note("Cars.md", ESSAY).unwrap();
+        let a = &b.annotations("Cars.md")[0];
+        assert_eq!(a.id, h);
+        assert_eq!(a.state, State::Open);
+        assert_eq!(
+            (a.anchor.start, a.anchor.end, a.anchor.exact.as_str()),
+            (first.start, first.end, "nobody has ever shown otherwise")
+        );
+        // redo: the typed text again, the highlight follows or waits, then undo again
+        b.sync_note("Cars.md", &text).unwrap();
+        b.sync_note("Cars.md", ESSAY).unwrap();
+        assert_eq!(b.annotations("Cars.md")[0].state, State::Open);
     }
 
     #[test]
