@@ -23,9 +23,12 @@ impl Workspace {
     pub(crate) fn sync_embed_attach(&mut self) {}
     /// No embedding model in the browser: the graph is links, tags and sources there.
     pub(crate) fn graph_embedder(&self) -> Option<std::sync::Arc<dyn delu_embed::Embedder>> {
-        // the idea graph demo library of the quick builds has a hashing embedder (Cargo feature dev-seed)
+        // the idea graph and demo libraries of the quick builds have a hashing embedder (Cargo feature dev-seed)
         #[cfg(feature = "dev-seed")]
-        if crate::web::library_name() == "delu-graph" {
+        if matches!(
+            crate::web::library_name().as_str(),
+            "delu-graph" | "delu-demo"
+        ) {
             return Some(std::sync::Arc::new(delu_embed::HashingEmbedder::new(64)));
         }
         None
