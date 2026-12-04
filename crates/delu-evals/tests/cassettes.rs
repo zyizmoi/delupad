@@ -132,6 +132,9 @@ fn a_replay_with_no_cassettes_or_the_wrong_ones_fails_loudly() {
 
 /// The live client is replayed with no key: recordings made for a provider and model (here by the
 /// mock, in-process) answer `--client live --replay`, so CI never needs a key or the network.
+// The two live-spec tests need the provider table, which only the `live` feature links; the CI
+// workspace test runs without features, so they run with `--features live`.
+#[cfg(feature = "live")]
 #[test]
 fn a_live_spec_replays_offline_from_recorded_cassettes() {
     let dir = tempfile::tempdir().unwrap();
@@ -177,6 +180,7 @@ fn a_live_spec_replays_offline_from_recorded_cassettes() {
     assert_eq!(replayed.model, "anthropic/claude-haiku-5-5");
 }
 
+#[cfg(feature = "live")]
 #[test]
 fn a_live_run_without_a_key_stops_before_any_call() {
     // The throwaway cassette folder is not used: with no --replay the binary must look for the dev
