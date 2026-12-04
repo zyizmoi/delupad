@@ -10,6 +10,7 @@ use wasm_bindgen_futures::JsFuture;
 
 #[cfg(feature = "dev-seed")]
 mod motion_dev;
+pub(crate) mod nav;
 pub(crate) mod storage;
 
 async fn fetch(url: &str) -> Result<Vec<u8>, String> {

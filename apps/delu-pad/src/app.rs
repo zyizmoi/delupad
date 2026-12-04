@@ -522,8 +522,6 @@ pub struct Workspace {
     /// The failed change: (action, message); an empty action is page-wide.
     pub shortcut_error: Option<(String, String)>,
     pub settings_page: crate::settings::Page,
-    /// The page 设置 was opened from, where 返回 goes back to.
-    pub settings_from: View,
     /// 版本历史: snapshots kept per document (1–30), cached for the settings page.
     pub history_limit: u32,
     /// 外观's theme dropdown while open: the theme its preview shows.
@@ -611,6 +609,15 @@ pub struct Workspace {
     pub(crate) file_history: crate::file_history::FileHistory,
     /// 前往 › 后退 / 前进.
     pub(crate) nav: crate::nav_history::NavHistory,
+    /// The history list under the Back or Forward arrow, and the arrows' last-frame bounds.
+    pub(crate) nav_menu: Option<crate::nav_history::Dir>,
+    /// A press on an arrow that becomes the list at 500 ms; once it has, the release is not a step.
+    pub(crate) nav_press: Option<Task<()>>,
+    pub(crate) nav_swallow: bool,
+    /// The next move of the history replaces the browser's entry instead of adding one (web).
+    #[cfg(target_family = "wasm")]
+    pub(crate) web_replace: bool,
+    pub(crate) nav_bounds: [Rc<Cell<Option<Bounds<Pixels>>>>; 2],
     /// Last-frame bounds of each row's "…" button, to hang its menu from.
     pub more_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     /// Header "…" menu and its open submenu.
@@ -822,6 +829,19 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         use crate::quick_note::Frame;
+        // the browser's history on the web, the system back on Android (navigation spec 6.3, 8)
+        #[cfg(any(target_family = "wasm", target_os = "android"))]
+        if !quick {
+            cx.defer_in(window, |w, window, cx| {
+                #[cfg(target_family = "wasm")]
+                w.web_install(window, cx);
+                #[cfg(target_os = "android")]
+                {
+                    w.android_back_install(window, cx);
+                    window.set_back_enabled(false);
+                }
+            });
+        }
         let frame = if !quick {
             Frame::Main
         } else if document.is_some() {
@@ -1161,7 +1181,6 @@ impl Workspace {
             shortcut_strokes: vec![],
             shortcut_error: None,
             settings_page: Default::default(),
-            settings_from: View::Default,
             history_limit,
             theme_menu: None,
             theme_anchor: Default::default(),
@@ -1207,6 +1226,12 @@ impl Workspace {
             rename: None,
             file_history: Default::default(),
             nav: Default::default(),
+            nav_menu: None,
+            nav_press: None,
+            nav_swallow: false,
+            #[cfg(target_family = "wasm")]
+            web_replace: false,
+            nav_bounds: Default::default(),
             more_bounds: Default::default(),
             doc_menu: false,
             on_top: false,
@@ -1674,6 +1699,8 @@ impl Workspace {
     /// could not be saved first, see [`Self::save_before`]).
     pub fn try_open(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let _s = crate::devtools::span("try-open");
+        #[cfg(target_os = "android")]
+        window.set_back_enabled(true);
         // Another page asked for while a big one is read (the one on screen included): that one
         // is not opened when it is ready.
         if self.opening.as_deref().is_some_and(|o| o != id) {
@@ -1710,6 +1737,7 @@ impl Workspace {
             cx.notify();
         }
         if self.current.as_deref() == Some(id) {
+            self.nav_here(cx);
             return true;
         }
         let target = id.to_string();
@@ -1908,7 +1936,7 @@ impl Workspace {
             e.update(cx, |e, cx| e.adopt_remote(cx));
         }
         crate::quick_note::used(id, cx);
-        self.nav.visit(id);
+        self.nav_here(cx);
         // The sidebar's folders stay as they are (#556): a hidden page marks its folded folder (`here_row`).
         self.sync_sub_pages(cx);
         self.status = SaveStatus::Idle;
@@ -1972,6 +2000,11 @@ impl Workspace {
 
     /// ⌘W: the window goes once its note is saved (an empty 快速笔记 to the 回收站 first).
     pub(crate) fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // ⌘W in 设置, the Graph or 回收站 closes the view and goes back; a second one closes the window
+        if matches!(self.view, View::Settings | View::Graph | View::Trash) {
+            self.go(crate::nav_history::Dir::Back, window, cx);
+            return;
+        }
         crate::quick_note::persist(cx);
         if self.save_before(cx, |w, window, cx| {
             w.drop_blank_quick_note(cx);
@@ -2324,12 +2357,6 @@ impl Workspace {
         if view != View::Doc {
             self.remember_scroll(cx)
         }
-        // 设置's 返回 goes back here. 回收站 sits in 设置's sidebar: going there and back keeps it.
-        if matches!(view, View::Settings | View::Trash)
-            && !matches!(self.view, View::Settings | View::Trash)
-        {
-            self.settings_from = self.view;
-        }
         if view == View::Trash {
             self.trash = self.store.list_trash();
         }
@@ -2340,6 +2367,8 @@ impl Workspace {
         self.theme_menu = None;
         self.pref_menu = None;
         self.close_font_menu(cx);
+        self.nav_menu = None;
+        self.nav_here(cx);
         cx.notify();
     }
 
@@ -2528,6 +2557,7 @@ impl Workspace {
             return;
         };
         let top = editor.read(cx).scroll_top();
+        self.nav_capture(cx);
         self.store.remember_scroll(&id, top);
         self.schedule_view_state(cx);
     }
@@ -3625,7 +3655,8 @@ impl Workspace {
         self.sidebar_was_open = self.sidebar_open;
         self.sync_focus(window, cx);
         let touch = layout != crate::delu_mobile::Layout::Wide;
-        let settings_view = matches!(self.view, View::Settings | View::Trash);
+        // Trash keeps the library sidebar (navigation spec 9.4); only Settings swaps it
+        let settings_view = self.view == View::Settings;
         // the sidebar slides out over a page that has already taken its room (design/motion.md, "Shell")
         let sb_pres = crate::design::motion::presence("sidebar", 0, self.sidebar_open, window);
         let sb_leaving = sb_pres
@@ -3684,9 +3715,8 @@ impl Workspace {
             }
         };
         let row_menu = self.render_row_menu(window, cx);
-        let resize =
-            (self.sidebar_open && !touch && !matches!(self.view, View::Settings | View::Trash))
-                .then(|| self.render_resize_handle(window, cx));
+        let resize = (self.sidebar_open && !touch && self.view != View::Settings)
+            .then(|| self.render_resize_handle(window, cx));
         let resize_overlay = self.render_resize_overlay(cx);
         let folder_drag_overlay = self.render_folder_drag_overlay(cx);
         let card_drag_overlay = self.render_card_drag_overlay(window, cx);
@@ -3695,6 +3725,7 @@ impl Workspace {
         let crumb_menu = self.render_crumb_menu(cx);
         let search = self.render_search(window, cx);
         let doc_menu = self.render_doc_menu(window, cx);
+        let nav_menu = self.render_nav_menu(cx);
         let doc_info = self.render_doc_info(cx);
         let history = self.render_history(cx);
         // a dialog holds the keyboard while open (Esc and ↩ go to it, not to the editor behind)
@@ -3944,6 +3975,18 @@ impl Workspace {
             .on_action(|_: &Minimize, window, _| window.minimize_window())
             .on_action(|_: &Zoom, window, _| window.zoom_window())
             .on_action(|_: &ToggleFullScreen, window, _| window.toggle_fullscreen())
+            // the mouse's back and forward buttons and a macOS swipe event; the web leaves them to
+            // the browser, whose step arrives as popstate (spec 8.5)
+            .when(!cfg!(target_family = "wasm"), |d| {
+                d.on_mouse_down(
+                    MouseButton::Navigate(NavigationDirection::Back),
+                    cx.listener(|w, ev, window, cx| w.nav_mouse(ev, window, cx)),
+                )
+                .on_mouse_down(
+                    MouseButton::Navigate(NavigationDirection::Forward),
+                    cx.listener(|w, ev, window, cx| w.nav_mouse(ev, window, cx)),
+                )
+            })
             .on_action(cx.listener(|w, _: &OpenSettings, _, cx| w.show_view(View::Settings, cx)))
             .on_action(cx.listener(|w, _: &OpenAbout, _, cx| {
                 w.open_settings(crate::settings::Page::About, cx)
@@ -4105,8 +4148,14 @@ impl Workspace {
                     cx.stop_propagation();
                     return;
                 }
+                // Esc shuts the history list first
+                if ev.keystroke.key == "escape" && w.nav_menu.take().is_some() {
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
                 // Esc leaves 设置 (unless its filter field has the caret), and 回收站 the same
-                // way: back to where it was opened from, not into 设置 (its own menus and dialogs first).
+                // way, through the history (its own menus and dialogs first).
                 if ev.keystroke.key == "escape"
                     && (w.view == View::Settings
                         || (w.view == View::Trash
@@ -4115,7 +4164,7 @@ impl Workspace {
                             && !w.trash_days_menu))
                     && !w.settings_filter.read(cx).is_focused(window)
                 {
-                    w.close_settings(cx);
+                    w.close_settings(window, cx);
                     cx.stop_propagation();
                     return;
                 }
@@ -4281,6 +4330,7 @@ impl Workspace {
             }))
             .children(row_menu)
             .children(doc_menu)
+            .children(nav_menu)
             .children(mode_menu)
             .children(doc_info)
             .children(trash_menu)
