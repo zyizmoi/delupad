@@ -35,6 +35,7 @@ if is_proxy; then
   echo "dev proxy already on 127.0.0.1:$pp, reusing it"
 elif [ -n "$(listener)" ]; then
   echo "port $pp is in use by something that is not delu-dev-proxy (PROXY_PORT=... picks another)" >&2
+  scripts/port-check.sh "$pp" dev-proxy || true
   exit 1
 else
   scripts/dev-proxy --port "$pp" > "$log" 2>&1 &
@@ -48,6 +49,8 @@ else
   echo "dev proxy started on 127.0.0.1:$pp (log: $log)"
 fi
 
+# Resolve the page port here so the printed URL is right under AUTO_PORT=1 (web-dev.sh would re-check it).
+port=$(scripts/port-check.sh "$port" web-ai) || exit 1
 if [ -z "${WATCH:-}" ]; then
   if command -v watchexec > /dev/null 2>&1; then WATCH=1; else WATCH=0; fi
 fi

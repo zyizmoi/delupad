@@ -1591,8 +1591,10 @@ dependencies = [
  "delu-embed",
  "delu-graph",
  "delu-llm",
+ "delu-md",
  "delu-native",
  "delu-ports",
+ "delu-voice",
  "futures",
  "serde",
  "serde_json",
@@ -1798,6 +1800,19 @@ dependencies = [
  "delu-annot",
  "delu-md",
  "similar",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "delu-voice"
+version = "0.1.0"
+dependencies = [
+ "delu-ai",
+ "delu-embed",
+ "delu-md",
+ "delu-ports",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
