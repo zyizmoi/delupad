@@ -3,12 +3,12 @@
 //! is opened in place through `Store`, then (a) saved with no edit and (b) saved after
 //! one paragraph was typed into through the editing `Core`.
 
-use fdl_core::editor::core::{Core, Pos, Selection};
-use fdl_core::model::{BlockKind, Document};
-use fdl_core::store::Store;
+use delu_doc::editor::core::{Core, Pos, Selection};
+use delu_doc::model::{BlockKind, Document};
+use delu_doc::store::Store;
 use std::path::{Path, PathBuf};
 
-const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../crates/delu-md/tests/fixtures");
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../delu-md/tests/fixtures");
 const TYPED: &str = " EDITED";
 
 fn fixtures() -> Vec<(String, Vec<u8>)> {
@@ -41,7 +41,7 @@ fn open(tag: &str, name: &str, bytes: &[u8]) -> (Store, String, PathBuf, PathBuf
 
 /// The first top-level plain paragraph that has text and nothing inline but plain runs.
 fn paragraph_of(doc: &Document, last: bool) -> Option<usize> {
-    let plain = |b: &fdl_core::model::Block| {
+    let plain = |b: &delu_doc::model::Block| {
         matches!(b.kind, BlockKind::Text) && b.children.is_empty() && !b.text.is_empty() && b.text.runs.iter().all(|r| r.marks.inline.is_none() && r.marks.link.is_none() && !r.marks.code)
     };
     if last { doc.blocks.iter().rposition(plain) } else { doc.blocks.iter().position(plain) }

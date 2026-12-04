@@ -42,7 +42,7 @@ impl Editor {
         }
         self.read_only = on;
         // Vim's Insert ends here (its undo step closes); reading mode has no Vim.
-        if self.vim.mode == fdl_core::editor::vim::VimMode::Insert { self.vim.enter_normal(&mut self.core); }
+        if self.vim.mode == delu_doc::editor::vim::VimMode::Insert { self.vim.enter_normal(&mut self.core); }
         self.ro_doc = on.then(|| self.core.doc.clone());
         self.core.break_coalescing();
         self.menu = None;

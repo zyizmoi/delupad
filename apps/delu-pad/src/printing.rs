@@ -3,6 +3,7 @@
 //! straight to a file for PDF, or behind the system print panel for 打印.
 //! Windows: the same page in a hidden WebView2, then `PrintToPdf`, or the
 //! system print dialog followed by WebView2's `Print` to the chosen printer.
+#![allow(unsafe_code, reason = "WebView2, Win32 and AppKit printing through COM and Objective-C messages")]
 
 use gpui::*;
 use std::path::PathBuf;
@@ -355,7 +356,7 @@ pub(crate) mod webview2 {
             },
             Job::Pdf(_) => None,
         };
-        let page = fdl_core::vfs::temp_dir().join(format!("delu-pad-print-{}.html", fdl_core::vfs::process_id()));
+        let page = delu_doc::vfs::temp_dir().join(format!("delu-pad-print-{}.html", delu_doc::vfs::process_id()));
         std::fs::write(&page, html).map_err(|_| fail())?;
         let host = unsafe {
             CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("STATIC"), PCWSTR::null(), WS_POPUP, -20000, -20000, 800, 1000, (parent != 0).then_some(owner), None, None, None)
@@ -386,7 +387,7 @@ pub(crate) mod webview2 {
     /// for `print_in`.
     pub(crate) async fn controller(host: HWND, cx: &mut AsyncApp) -> Result<(ICoreWebView2Environment, ICoreWebView2Controller), Option<String>> {
         // The profile can't live next to the exe (Program Files is read-only).
-        let data = fdl_core::app_dirs::data_dir().join("WebView2");
+        let data = delu_doc::app_dirs::data_dir().join("WebView2");
         let env_slot: Slot<windows::core::Result<ICoreWebView2Environment>> = Rc::default();
         let s = env_slot.clone();
         let made = unsafe {

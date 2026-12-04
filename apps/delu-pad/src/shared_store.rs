@@ -7,8 +7,8 @@
 use crate::store::*;
 use crate::model::Document;
 use anyhow::Result;
-use fdl_core::vfs::PathExt as _;
-use fdl_core::top_folders::{AddError, RenameError, TopFolder, TopFolders};
+use delu_doc::vfs::PathExt as _;
+use delu_doc::top_folders::{AddError, RenameError, TopFolder, TopFolders};
 use std::{cell::RefCell, path::{Path, PathBuf}, rc::Rc, sync::{atomic::{AtomicBool, Ordering}, Arc}};
 
 struct Shared {
@@ -93,9 +93,9 @@ impl SharedStore {
     pub fn retry_folder(&self, key: &str) { self.0.borrow_mut().tops.retry(key) }
     /// `folders.json` as it is now against the list here: top-level folders another program
     /// (the `delu` CLI) added there, and the keys of those it removed (`TopFolders::changed_elsewhere`).
-    pub fn changed_elsewhere(&self, now: &[fdl_core::top_folders::TopFolderEntry]) -> (Vec<fdl_core::top_folders::TopFolderEntry>, Vec<String>) { self.0.borrow().tops.changed_elsewhere(now) }
+    pub fn changed_elsewhere(&self, now: &[delu_doc::top_folders::TopFolderEntry]) -> (Vec<delu_doc::top_folders::TopFolderEntry>, Vec<String>) { self.0.borrow().tops.changed_elsewhere(now) }
     /// Top-level folders another program added to the list, opened here; their keys.
-    pub fn adopt_folders(&self, added: Vec<fdl_core::top_folders::TopFolderEntry>) -> Vec<String> {
+    pub fn adopt_folders(&self, added: Vec<delu_doc::top_folders::TopFolderEntry>) -> Vec<String> {
         let keys = added.iter().map(|e| e.key.clone()).collect();
         for e in added { self.0.borrow_mut().tops.adopt(e); }
         self.folders_changed();
@@ -199,7 +199,7 @@ impl SharedStore {
         if a == b { return true }
         let mut sh = self.0.borrow_mut();
         if top_of_row(a).is_some() || top_of_row(b).is_some() || !sh.tops.nests() { return false }
-        let mut at = |id: &str| sh.tops.store_of(id).and_then(|s| s.file_path(id)).map(|p| fdl_core::top_folders::plain(p.fs_canonicalize().unwrap_or(p)));
+        let mut at = |id: &str| sh.tops.store_of(id).and_then(|s| s.file_path(id)).map(|p| delu_doc::top_folders::plain(p.fs_canonicalize().unwrap_or(p)));
         let x = at(a);
         x.is_some() && x == at(b)
     }
@@ -208,12 +208,12 @@ impl SharedStore {
         let mut sh = self.0.borrow_mut();
         if top_of_row(id).is_some() || !sh.tops.nests() { return vec![] }
         let Some(path) = sh.tops.store_of(id).and_then(|s| s.file_path(id)) else { return vec![] };
-        let path = fdl_core::top_folders::plain(path.fs_canonicalize().unwrap_or(path));
+        let path = delu_doc::top_folders::plain(path.fs_canonicalize().unwrap_or(path));
         let mut out = vec![];
         for r in sh.tops.folders.iter() {
             let Some(s) = r.store.as_ref() else { continue };
             // Both as the system names them (`\\?\` left off on Windows, links followed): a path, not text.
-            let top = fdl_core::top_folders::plain(s.top_dir().fs_canonicalize().unwrap_or_else(|_| s.top_dir().to_path_buf()));
+            let top = delu_doc::top_folders::plain(s.top_dir().fs_canonicalize().unwrap_or_else(|_| s.top_dir().to_path_buf()));
             let Ok(rel) = path.strip_prefix(&top) else { continue };
             let rel = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
             out.extend(s.ids_at(&rel).into_iter().filter(|k| k != id));
@@ -226,7 +226,7 @@ impl SharedStore {
     }
     /// The open top-level folders inside folders `dirs` (deleted through the one holding them),
     /// off the sidebar; what `put_back` takes to bring them back.
-    pub fn take_tops_within(&self, dirs: &[PathBuf]) -> Vec<fdl_core::top_folders::TopFolderEntry> {
+    pub fn take_tops_within(&self, dirs: &[PathBuf]) -> Vec<delu_doc::top_folders::TopFolderEntry> {
         let taken = self.0.borrow_mut().tops.take_within(dirs);
         if taken.is_empty() { return taken }
         let mut sh = self.0.borrow_mut();
@@ -237,7 +237,7 @@ impl SharedStore {
         taken
     }
     /// `take_tops_within`'s top-level folders back (their folders are back, 撤销).
-    pub fn put_back(&self, entries: Vec<fdl_core::top_folders::TopFolderEntry>) {
+    pub fn put_back(&self, entries: Vec<delu_doc::top_folders::TopFolderEntry>) {
         self.0.borrow_mut().tops.put_back(entries);
         self.folders_changed();
     }
@@ -372,7 +372,7 @@ impl SharedStore {
         for e in &mut fresh { e.top = key.to_string(); }
         let mut sh = self.0.borrow_mut();
         // (the list replaced freed off the main thread: thousands of entries take milliseconds)
-        match sh.entries.iter_mut().find(|(k, _)| k == key) { Some((_, v)) => fdl_core::drop_later::drop_later(std::mem::replace(v, fresh)), None => sh.entries.push((key.to_string(), fresh)) }
+        match sh.entries.iter_mut().find(|(k, _)| k == key) { Some((_, v)) => delu_doc::drop_later::drop_later(std::mem::replace(v, fresh)), None => sh.entries.push((key.to_string(), fresh)) }
     }
 
     fn ordered_rows(&self) -> Vec<Entry> {
@@ -431,10 +431,10 @@ impl SharedStore {
     pub fn settings(&self) -> Settings { Store::app_settings() }
     pub fn save_settings(&self, s: &Settings) -> Result<()> { Store::save_app_settings(s) }
     /// 版本历史's snapshots kept per document: the top-level folder in front's (文件夹级, 2.1).
-    pub fn history_limit(&self) -> u32 { self.put(None, |s, _| Ok(s.settings().history_limit())).unwrap_or_else(|_| fdl_core::versions::default_history_limit()) }
+    pub fn history_limit(&self) -> u32 { self.put(None, |s, _| Ok(s.settings().history_limit())).unwrap_or_else(|_| delu_doc::versions::default_history_limit()) }
     pub fn set_history_limit(&self, n: u32) -> Result<()> { self.put(None, |s, _| { let mut v = s.settings(); v.set_history_limit(n); s.save_settings(&v) }) }
     /// 回收站's 自动删除 days: the top-level folder in front's; set on every one, as the 回收站 shows them all.
-    pub fn trash_days(&self) -> u64 { self.put(None, |s, _| Ok(s.settings().trash_days())).unwrap_or(fdl_core::store::TRASH_DAYS) }
+    pub fn trash_days(&self) -> u64 { self.put(None, |s, _| Ok(s.settings().trash_days())).unwrap_or(delu_doc::store::TRASH_DAYS) }
     pub fn set_trash_days(&self, n: u64) -> Result<()> {
         let mut out = Ok(());
         self.each(|s| { let mut v = s.settings(); v.set_trash_days(n); if let Err(e) = s.save_settings(&v) { out = Err(e) } });
@@ -447,8 +447,8 @@ impl SharedStore {
         self.each(|s| if let Err(e) = s.flush_view_state() { r = Err(e) });
         r
     }
-    pub fn versions(&self, id: &str) -> Vec<fdl_core::versions::Version> { self.on(id, |s| s.versions(id)).unwrap_or_default() }
-    pub fn version_diff(&self, id: &str, name: &str, baseline: Option<&str>) -> Result<Vec<fdl_core::diff::Line>> { self.on_res(id, |s| s.version_diff(id, name, baseline)) }
+    pub fn versions(&self, id: &str) -> Vec<delu_doc::versions::Version> { self.on(id, |s| s.versions(id)).unwrap_or_default() }
+    pub fn version_diff(&self, id: &str, name: &str, baseline: Option<&str>) -> Result<Vec<delu_doc::diff::Line>> { self.on_res(id, |s| s.version_diff(id, name, baseline)) }
     pub fn version_document(&self, id: &str, name: &str) -> Result<Document> { self.on_res(id, |s| s.version_document(id, name)) }
     pub fn set_version_label(&self, id: &str, name: &str, label: Option<&str>) -> Result<()> { self.on_res(id, |s| s.set_version_label(id, name, label)) }
     pub fn delete_version(&self, id: &str, name: &str) -> Result<()> { self.on_res(id, |s| s.delete_version(id, name)) }
@@ -559,7 +559,7 @@ impl SharedStore {
         if stray || parent.is_some_and(|p| self.top_of(p) != self.top_of(id)) { anyhow::bail!("{}", crate::settings::tr("暂不支持在文件夹之间移动", "Moving between folders isn't supported yet")); }
         Ok(())
     }
-    /// `Store::set_pin`: 置顶 at a place of its own (`fdl_core::pins`), or off.
+    /// `Store::set_pin`: 置顶 at a place of its own (`delu_doc::pins`), or off.
     pub fn set_pin(&mut self, id: &str, pin: Option<Option<String>>) -> Result<()> { self.on_res(id, |s| s.set_pin(id, pin)) }
     pub fn is_markdown(&self, id: &str) -> bool { self.on(id, |s| s.is_markdown(id)).unwrap_or(false) }
     pub fn kind(&self, id: &str) -> crate::store::DocKind { self.on(id, |s| s.kind(id)).unwrap_or_default() }
@@ -611,10 +611,10 @@ mod tests {
     /// Outer holding Inner, both top-level folders, each with a page of its own and one shared (`inner/<name>`).
     fn nested(name: &str, body: &str) -> (SharedStore, PathBuf) {
         let o = std::env::temp_dir().join(format!("delu-shared-{}", uuid::Uuid::new_v4()));
-        fdl_core::vfs::create_dir_all(&o).unwrap();
+        delu_doc::vfs::create_dir_all(&o).unwrap();
         let o = o.fs_canonicalize().unwrap();
-        fdl_core::vfs::create_dir_all(o.join("inner")).unwrap();
-        fdl_core::vfs::write(o.join("inner").join(name), body).unwrap();
+        delu_doc::vfs::create_dir_all(o.join("inner")).unwrap();
+        delu_doc::vfs::write(o.join("inner").join(name), body).unwrap();
         let mut tops = TopFolders::transient();
         tops.add(&o).unwrap(); tops.add(&o.join("inner")).unwrap();
         (SharedStore::with_top_folders(tops), o)
@@ -642,7 +642,7 @@ mod tests {
             s.with(Some(id), |st| st.save_editor_naming_later(id, &d)).unwrap_or_else(|e| panic!("save {i}: {e}"));
             s.saved(id);
         }
-        let text = fdl_core::vfs::read_to_string(o.join("inner").join(name)).unwrap();
+        let text = delu_doc::vfs::read_to_string(o.join("inner").join(name)).unwrap();
         for i in 0..6 { assert!(text.contains(&format!("typed{i}")), "typed{i} lost: {text}"); }
     }
 

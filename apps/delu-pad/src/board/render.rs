@@ -36,7 +36,7 @@
 //! triangle. Text in a clipped frame is only clipped to the frame's bounding
 //! box.
 
-use fdl_core::vfs::PathExt as _;
+use delu_doc::vfs::PathExt as _;
 use super::bounds::get_element_bounds;
 use super::color::Rgba as BRgba;
 use super::display::{self as dl, DisplayItem, ElementDisplay, ImageItem, Paint, RenderOpts, element_display, renderable_elements};
@@ -681,7 +681,7 @@ fn image_of(fd: &FileData, long: f32, data_images: &mut HashMap<String, Option<A
     if let Some(p) = fd.path.as_deref().and_then(crate::store::image_path) {
         if p.fs_exists() { return crate::editor::image::board_picture(&p, long, window, cx) }
         // the web demo fetches it now; its arrival redraws the board
-        if fdl_core::vfs::pending(&p) { return None }
+        if delu_doc::vfs::pending(&p) { return None }
     }
     let url = fd.data_url.as_deref()?;
     data_images.entry(fd.id.clone()).or_insert_with(|| decode_data_url(url)).clone()
@@ -738,7 +738,7 @@ impl Sources {
         if cfg!(target_family = "wasm") {
             self.map.entry(fd.id.clone()).or_default();  // where `get` keeps the result
             self.jobs.fetch_add(2, std::sync::atomic::Ordering::Relaxed);
-            if fd.path.as_deref().and_then(crate::store::image_path).is_some_and(|p| fdl_core::vfs::pending(&p)) { return None }
+            if fd.path.as_deref().and_then(crate::store::image_path).is_some_and(|p| delu_doc::vfs::pending(&p)) { return None }
             return Some(source_of(fd, cap));
         }
         let slot = self.map.entry(fd.id.clone()).or_default();

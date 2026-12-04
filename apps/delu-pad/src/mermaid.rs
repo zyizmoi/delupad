@@ -79,7 +79,7 @@ pub struct Frame {
 
 impl Frame {
     pub fn new(width: f32) -> Frame {
-        let ms = fdl_core::time::now_ms() as f64;
+        let ms = delu_doc::time::now_ms() as f64;
         Frame { width: (width / WIDTH_STEP).floor().max(1.) * WIDTH_STEP, today: (ms / 86_400_000.).floor() * 86_400_000. }
     }
 }

@@ -80,8 +80,8 @@ fn glyph(name: &'static str, color: Hsla) -> Svg {
 impl Workspace {
     /// Notes edited today (local day), newest first; the "Today" list.
     fn shell_today(&self) -> Vec<&Entry> {
-        let now = fdl_core::time::now();
-        let day = |s: u64| { let (y, m, d, ..) = fdl_core::time::civil(s); (y, m, d) };
+        let now = delu_doc::time::now();
+        let day = |s: u64| { let (y, m, d, ..) = delu_doc::time::civil(s); (y, m, d) };
         let today = day(now);
         let mut v: Vec<&Entry> = self.entries.iter().filter(|e| self.shell_is_note(e) && e.meta.modified > 0 && day(e.meta.modified.min(now)) == today).collect();
         v.sort_by_key(|e| std::cmp::Reverse(e.meta.modified));
@@ -111,7 +111,7 @@ impl Workspace {
         // a library can name its first note (`.web/home`, a path in the library); used until something has been opened
         if !self.entries.iter().any(|e| e.meta.opened > 0)
             && let Some(top) = self.store.shown_tops().first()
-            && let Ok(rel) = fdl_core::vfs::read_to_string(top.2.join(".web/home"))
+            && let Ok(rel) = delu_doc::vfs::read_to_string(top.2.join(".web/home"))
             && let Some(e) = self.entries.iter().find(|e| e.meta.rel == rel.trim()) {
             return Some(e.id.clone());
         }
@@ -125,7 +125,7 @@ impl Workspace {
         let Some(stem) = std::path::Path::new(&cur.meta.rel).file_stem().and_then(|s| s.to_str()).map(str::to_string) else { return vec![] };
         let (plain, piped) = (format!("[[{stem}]]"), format!("[[{stem}|"));
         let mut out: Vec<&Entry> = self.entries.iter().filter(|e| e.id != cur.id && self.shell_is_note(e) && !e.meta.local() && self.store.top_of(&e.id).is_some()).filter(|e| {
-            self.store.top_of(&e.id).and_then(|k| self.store.top_path(&k)).and_then(|t| fdl_core::vfs::read_to_string(t.join(&e.meta.rel)).ok()).is_some_and(|t| t.contains(&plain) || t.contains(&piped))
+            self.store.top_of(&e.id).and_then(|k| self.store.top_path(&k)).and_then(|t| delu_doc::vfs::read_to_string(t.join(&e.meta.rel)).ok()).is_some_and(|t| t.contains(&plain) || t.contains(&piped))
         }).collect();
         out.sort_by_key(|e| std::cmp::Reverse(e.meta.modified));
         out.into_iter().map(|e| (e.id.clone(), crate::settings::display_title(&e.title))).collect()
@@ -212,7 +212,7 @@ impl Workspace {
         }
         if self.shell.order.is_none() && !self.entries.is_empty() {
             let top = self.store.shown_tops().first().map(|t| t.2.clone());
-            let order: Vec<String> = top.and_then(|p| fdl_core::vfs::read_to_string(p.join(".delu/folder-order")).ok()).map(|t| t.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty() && !l.starts_with('#')).collect()).unwrap_or_default();
+            let order: Vec<String> = top.and_then(|p| delu_doc::vfs::read_to_string(p.join(".delu/folder-order")).ok()).map(|t| t.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty() && !l.starts_with('#')).collect()).unwrap_or_default();
             // a name ending in " +" starts open
             let open: Vec<String> = self.entries.iter().filter(|e| e.meta.folder.is_some() && order.iter().any(|n| n.strip_suffix(" +").is_some_and(|n| name_is(n, e)))).map(|e| e.id.clone()).collect();
             self.expanded.extend(open);
@@ -530,7 +530,7 @@ impl crate::editor::view::Editor {
     pub(crate) fn props_row(&self) -> Option<AnyElement> {
         let p = &self.delu_props;
         let phone = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
-        let edited = p.edited.map(|s| format!("{}{}", if phone { "" } else { "edited " }, crate::delu_reader::state::ago((fdl_core::time::now() * 1000) as i64, (s * 1000) as i64)));
+        let edited = p.edited.map(|s| format!("{}{}", if phone { "" } else { "edited " }, crate::delu_reader::state::ago((delu_doc::time::now() * 1000) as i64, (s * 1000) as i64)));
         if p.chips.is_empty() && edited.is_none() { return None }
         Some(div().flex().flex_wrap().items_center().gap(px(8.)).pt(px(crate::delu_mobile::metrics::header_pad().map_or(10., |p| p.2))).font_family(crate::theme::MONO_FONT).text_size(px(11.5)).line_height(px(16.)).text_color(c(Token::Ink3))
             .children(p.chips.iter().map(|t| div().px(px(7.)).py(px(2.)).rounded_full().border_1().border_color(c(Token::Rule)).text_color(c(Token::Ink2)).child(t.clone())))

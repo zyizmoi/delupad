@@ -1736,7 +1736,7 @@ mod tests {
         }
     }
 
-    /// `cargo test --release -p fdl_core table::sqlite::tests::large -- --ignored --nocapture`
+    /// `cargo test --release -p delu_doc table::sqlite::tests::large -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn large_tables_are_quick() {

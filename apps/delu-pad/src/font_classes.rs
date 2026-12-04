@@ -59,7 +59,7 @@ impl Info {
 
 fn level1() -> &'static [char] {
     static L: OnceLock<Vec<char>> = OnceLock::new();
-    L.get_or_init(|| include_str!("../tools/fonts/data/tongyong-level1.txt").lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.trim().chars().next()).collect())
+    L.get_or_init(|| include_str!("../../../tools/fonts/data/tongyong-level1.txt").lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.trim().chars().next()).collect())
 }
 
 /// `KNOWN`: families whose files mislead (or that fontdb doesn't find), by

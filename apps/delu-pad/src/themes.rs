@@ -4,8 +4,9 @@
 //! `blockquote` … set the rest (docs/THEMES.md). Built-in themes ship as
 //! complete files (`assets/themes/*.css`); the user's own live in
 //! `<library>/themes/*.css`, and one named after a built-in replaces it.
+#![allow(unsafe_code, reason = "a pointer to a leaked static theme read back as a reference")]
 
-use fdl_core::vfs::PathExt as _;
+use delu_doc::vfs::PathExt as _;
 use crate::editor_theme::TOKENS;
 use gpui::Hsla;
 use std::collections::HashMap;
@@ -801,7 +802,7 @@ pub fn load(selected: &str, all: bool, font_source: impl FnOnce() -> Vec<String>
     }
     let mut errors = vec![];
     let mut files: Vec<PathBuf> = if all {
-        fdl_core::vfs::read_dir(dir()).map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "css")).collect()).unwrap_or_default()
+        delu_doc::vfs::read_dir(dir()).map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "css")).collect()).unwrap_or_default()
     } else if !selected.is_empty() && std::path::Path::new(selected).file_name().is_some_and(|n| n == selected) {
         vec![dir().join(format!("{selected}.css"))]
     } else { vec![] };
@@ -810,7 +811,7 @@ pub fn load(selected: &str, all: bool, font_source: impl FnOnce() -> Vec<String>
         if !all && !p.fs_exists() { continue; }
         let id = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         let file = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        match fdl_core::vfs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| parse_with_fonts(&t, &mut resolve_fonts).map(|parsed| (t, parsed))) {
+        match delu_doc::vfs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| parse_with_fonts(&t, &mut resolve_fonts).map(|parsed| (t, parsed))) {
             Ok((text, parsed)) => {
                 let bundled = BUNDLED.iter().find(|(b, _)| *b == id).map(|(_, css)| *css);
                 let t = theme_of(id.clone(), &text, Some(p), bundled, parsed);
@@ -827,7 +828,7 @@ pub fn load(selected: &str, all: bool, font_source: impl FnOnce() -> Vec<String>
         // Preserve the user's craft.css override when the selected theme disappeared.
         let p = dir().join("craft.css");
         if selected != "craft" && p.fs_exists() {
-            match fdl_core::vfs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| parse_with_fonts(&t, &mut resolve_fonts).map(|parsed| (t, parsed))) {
+            match delu_doc::vfs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| parse_with_fonts(&t, &mut resolve_fonts).map(|parsed| (t, parsed))) {
                 Ok((text, parsed)) => list[0] = theme_of(id.into(), &text, Some(p), Some(css), parsed),
                 Err(e) => errors.push(format!("craft.css: {e}")),
             }
@@ -851,7 +852,7 @@ pub fn select(id: &str) -> String {
 
 /// Modification stamps of the user's theme files (live reload compares them).
 pub fn stamp() -> Vec<(PathBuf, web_time::SystemTime, u64)> {
-    let mut v: Vec<_> = fdl_core::vfs::read_dir(dir()).map(|rd| rd.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "css"))
+    let mut v: Vec<_> = delu_doc::vfs::read_dir(dir()).map(|rd| rd.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "css"))
         .filter_map(|e| { let m = e.metadata().ok()?; Some((e.path(), m.modified().ok()?, m.len())) }).collect()).unwrap_or_default();
     v.sort();
     v
@@ -864,9 +865,9 @@ pub fn editable_file(id: &str) -> std::io::Result<PathBuf> {
     let t = list.iter().find(|t| t.id == id).ok_or_else(|| std::io::Error::other("no such theme"))?;
     if let Some(p) = &t.path { return Ok(p.clone()) }
     let d = dir();
-    fdl_core::vfs::create_dir_all(&d)?;
+    delu_doc::vfs::create_dir_all(&d)?;
     let p = d.join(format!("{id}.css"));
-    fdl_core::vfs::write(&p, t.bundled.unwrap_or_default())?;
+    delu_doc::vfs::write(&p, t.bundled.unwrap_or_default())?;
     Ok(p)
 }
 
@@ -874,9 +875,9 @@ pub fn editable_file(id: &str) -> std::io::Result<PathBuf> {
 pub fn duplicate(id: &str) -> std::io::Result<(String, PathBuf)> {
     let list = THEMES.read().unwrap();
     let t = list.iter().find(|t| t.id == id).ok_or_else(|| std::io::Error::other("no such theme"))?;
-    let src = match &t.path { Some(p) => fdl_core::vfs::read_to_string(p)?, None => t.bundled.unwrap_or_default().to_string() };
+    let src = match &t.path { Some(p) => delu_doc::vfs::read_to_string(p)?, None => t.bundled.unwrap_or_default().to_string() };
     let d = dir();
-    fdl_core::vfs::create_dir_all(&d)?;
+    delu_doc::vfs::create_dir_all(&d)?;
     let (new_id, p) = (1..).map(|n| { let s = if n == 1 { format!("{id}-copy") } else { format!("{id}-copy-{n}") }; let p = d.join(format!("{s}.css")); (s, p) })
         .find(|(s, p)| !p.fs_exists() && !BUNDLED.iter().any(|(b, _)| b == s)).unwrap();
     let name = format!("{} {}", t.name, crate::settings::tr("副本", "copy"));
@@ -888,14 +889,14 @@ pub fn duplicate(id: &str) -> std::io::Result<(String, PathBuf)> {
         out.push_str(line);
         out.push('\n');
     }
-    fdl_core::vfs::write(&p, out)?;
+    delu_doc::vfs::write(&p, out)?;
     Ok((new_id, p))
 }
 
 /// Drop the user's copy of a built-in theme (or delete a theme of their own).
 pub fn remove(id: &str) -> std::io::Result<()> {
     let p = THEMES.read().unwrap().iter().find(|t| t.id == id).and_then(|t| t.path.clone());
-    match p { Some(p) => fdl_core::vfs::remove_file(p), None => Ok(()) }
+    match p { Some(p) => delu_doc::vfs::remove_file(p), None => Ok(()) }
 }
 
 // ---- writing a complete stylesheet
@@ -1070,8 +1071,8 @@ mod tests {
     #[ignore]
     fn write_base_css() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/themes");
-        fdl_core::vfs::write(format!("{dir}/craft.css"), base_css(false, "Craft", "Craft", CRAFT_DESCRIPTION)).unwrap();
-        fdl_core::vfs::write(format!("{dir}/feishu.css"), base_css(true, "Delu", "Delu", FEISHU_DESCRIPTION)).unwrap();
+        delu_doc::vfs::write(format!("{dir}/craft.css"), base_css(false, "Craft", "Craft", CRAFT_DESCRIPTION)).unwrap();
+        delu_doc::vfs::write(format!("{dir}/feishu.css"), base_css(true, "Delu", "Delu", FEISHU_DESCRIPTION)).unwrap();
     }
 
     /// #255: text colours work on the feishu base too; left out, nothing changes.

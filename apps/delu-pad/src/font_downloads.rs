@@ -247,7 +247,7 @@ fn arrived(id: &str, got: Result<Vec<&'static [u8]>, Option<String>>, fetch: boo
     });
     match &error { Some(e) => log::info!("font {id}: {e}"), None if ok => log::info!("font {id} ready"), None => {} }
     if ok {
-        if id == XIAOLAI { fdl_core::board::text_measure::reset_char_width_cache(); }
+        if id == XIAOLAI { delu_doc::board::text_measure::reset_char_width_cache(); }
         // Document fonts register now (Xiaolai when a board first needs it).
         if id != XIAOLAI { register(id, cx.text_system()); }
     }
@@ -285,10 +285,10 @@ pub fn delete(id: &str) -> std::io::Result<()> {
 pub fn cache_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("DELU_FONT_DIR") { return PathBuf::from(d); }
     static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    DIR.get_or_init(|| fdl_core::app_dirs::data_dir().join("fonts")).clone()
+    DIR.get_or_init(|| delu_doc::app_dirs::data_dir().join("fonts")).clone()
 }
 
-fn part_path(path: &Path) -> PathBuf { path.with_extension(format!("{}.part", fdl_core::vfs::process_id())) }
+fn part_path(path: &Path) -> PathBuf { path.with_extension(format!("{}.part", delu_doc::vfs::process_id())) }
 
 /// The cached file if it still verifies (else it is deleted).
 pub fn cached(f: &File, path: &Path) -> Option<Vec<u8>> {

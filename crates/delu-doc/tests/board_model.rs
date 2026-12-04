@@ -26,18 +26,18 @@
 
 // in a `board` module so `cargo test board` selects these
 mod board {
-    use fdl_core::board::consts::*;
-    use fdl_core::board::fractional_index::*;
-    use fdl_core::board::json::*;
-    use fdl_core::board::math::Point;
-    use fdl_core::board::mutate::*;
-    use fdl_core::board::new_element::*;
-    use fdl_core::board::random::reseed;
-    use fdl_core::board::restore::*;
-    use fdl_core::board::scene::*;
-    use fdl_core::board::text_measure::*;
-    use fdl_core::board::types::*;
-    use fdl_core::board::utils::*;
+    use delu_doc::board::consts::*;
+    use delu_doc::board::fractional_index::*;
+    use delu_doc::board::json::*;
+    use delu_doc::board::math::Point;
+    use delu_doc::board::mutate::*;
+    use delu_doc::board::new_element::*;
+    use delu_doc::board::random::reseed;
+    use delu_doc::board::restore::*;
+    use delu_doc::board::scene::*;
+    use delu_doc::board::text_measure::*;
+    use delu_doc::board::types::*;
+    use delu_doc::board::utils::*;
     use rustc_hash::FxHashSet;
     use serde_json::{Value, json};
 

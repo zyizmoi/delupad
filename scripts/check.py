@@ -16,7 +16,7 @@ cargo("test", "--release", "--workspace", "--locked", "--no-fail-fast")
 # tools/vendor-sync is its own workspace (the patch series tool, vendor/PATCHES.md); a cold build takes seconds.
 cargo("test", "--locked", "--manifest-path", "tools/vendor-sync/Cargo.toml", "--target-dir", "target/tools", "--no-fail-fast")
 for library in ["shared-mock/library"]:
-    cargo("test", "--release", "--locked", "--no-fail-fast", "-p", "fdl_core", "library_round_trips", "--", "--ignored",
+    cargo("test", "--release", "--locked", "--no-fail-fast", "-p", "delu-doc", "library_round_trips", "--", "--ignored",
           env={**os.environ, "FDL_ROUNDTRIP_DIR": str(Path(library).resolve())})
 source = Path("shared-mock/guides/assets")
 bundled = Path("shared-mock/library/.assets/guides")

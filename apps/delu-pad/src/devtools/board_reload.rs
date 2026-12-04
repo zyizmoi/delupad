@@ -11,7 +11,7 @@ fn file(ws: &Workspace) -> std::path::PathBuf { ws.store.file_path(ws.current.as
 /// The board on disk plus a copy of the fixture's first shape named `id`, moved right.
 fn with_shape(ws: &Workspace, id: &str) -> String {
     let mut bd = Board::from_file(&std::fs::read_to_string(file(ws)).unwrap()).unwrap();
-    let fixture = Board::from_file(include_str!("../../crates/core/tests/fixtures/board/all-elements.excalidraw")).unwrap();
+    let fixture = Board::from_file(include_str!("../../../../crates/delu-doc/tests/fixtures/board/all-elements.excalidraw")).unwrap();
     let mut e = fixture.elements.into_iter().find(|e| e.text().is_none() && e.image().is_none()).unwrap();
     e.id = id.into();
     e.x += 40. * bd.elements.len() as f64;

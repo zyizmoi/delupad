@@ -4,6 +4,7 @@
 //! runs inside [`call`] picks the patched functions up on its next call. On desktop GPUI wraps every
 //! view render itself; on the web (where GPUI does not) the wrapped sites here are the only
 //! patchable entry points. Without the feature everything here is a plain call.
+#![allow(unsafe_code, reason = "subsecond::apply_patch swaps code at run time (feature hotpatch, dev only)")]
 
 /// Runs `f` through subsecond's jump table, so the next frame uses a patched `f` and what it calls.
 #[cfg(feature = "hotpatch")]

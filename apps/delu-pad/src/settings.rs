@@ -2,8 +2,9 @@
 //! settings view — a category list in the sidebar, one page per category,
 //! each page a column of grouped rows. Only what a
 //! user really needs to change lives here.
+#![allow(unsafe_code, reason = "AppKit calls through Objective-C messages")]
 
-use fdl_core::vfs::PathExt as _;
+use delu_doc::vfs::PathExt as _;
 use crate::{app::{View, Workspace}, theme::{self, Theme}, themes, ui};
 use crate::design::{Button, ButtonSize, Card, Field, FieldSize, MenuItem, MenuLabel, Popover, Segment, Segmented, Separator, Switch, menu};
 use crate::ui::{TitleBarExt, TipExt};
@@ -205,7 +206,7 @@ fn path() -> std::path::PathBuf { crate::store::Store::settings_dir().join("pref
 /// The preferences: this computer's (应用级), the document theme, font and
 /// 正文字号 the top-level folder in front's own (W21: they go with its folder).
 pub fn load() {
-    let mut p = fdl_core::vfs::read(path()).ok().and_then(|b| serde_json::from_slice::<Preferences>(&b).ok()).unwrap_or_default();
+    let mut p = delu_doc::vfs::read(path()).ok().and_then(|b| serde_json::from_slice::<Preferences>(&b).ok()).unwrap_or_default();
     if let Some(root) = look_dir() {
         let look = crate::store::Store::look_at(&root);
         let d = Preferences::default();
@@ -381,12 +382,12 @@ pub fn prefs() -> Preferences {
 pub(crate) fn save(p: &Preferences) -> anyhow::Result<()> {
     use std::io::Write;
     let root = crate::store::Store::settings_dir();
-    fdl_core::vfs::create_dir_all(&root)?;
+    delu_doc::vfs::create_dir_all(&root)?;
     let tmp = root.join("preferences.json.tmp");
-    let mut f = fdl_core::vfs::File::create(&tmp)?;
+    let mut f = delu_doc::vfs::File::create(&tmp)?;
     f.write_all(&serde_json::to_vec_pretty(p)?)?;
     f.sync_all()?;
-    fdl_core::vfs::rename(tmp, path())?;
+    delu_doc::vfs::rename(tmp, path())?;
     // The document theme, font and 正文字号 are the top-level folder in front's (W21).
     if let Some(root) = look_dir() {
         let look = crate::store::FolderLook { theme: Some(p.theme.clone()), feishu: Some(p.feishu), doc_family: Some(p.doc_family.clone()), doc_size: Some(p.doc_size.clone()) };
@@ -2525,7 +2526,7 @@ pub fn diagnostic(message: &str) -> String {
 
 #[cfg(test)]
 mod localization_tests {
-    use fdl_core::vfs::PathExt as _;
+    use delu_doc::vfs::PathExt as _;
     use super::{localize, diagnostic, display_title};
 
     /// Every Chinese key a `settings::text` / `label` call passes has an English text, and the
@@ -2538,11 +2539,11 @@ mod localization_tests {
         }
         fn english(s: &str) { assert!(!has_cjk(s), "the menu tables are English: {s}"); }
         fn walk(dir: &std::path::Path, pattern: &regex::Regex) {
-            for entry in fdl_core::vfs::read_dir(dir).unwrap() {
+            for entry in delu_doc::vfs::read_dir(dir).unwrap() {
                 let path = entry.unwrap().path();
                 if path.fs_is_dir() { walk(&path, pattern); }
                 else if path.extension().is_some_and(|ext| ext == "rs") {
-                    let source = fdl_core::vfs::read_to_string(path).unwrap();
+                    let source = delu_doc::vfs::read_to_string(path).unwrap();
                     for hit in pattern.captures_iter(source.split("#[cfg(test)]").next().unwrap()) { check(&hit[1]); }
                 }
             }

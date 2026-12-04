@@ -1,6 +1,6 @@
 //! 画板 view: the full-window board over the document (or a standalone
 //! `.excalidraw` file), after Excalidraw's `components/App.tsx`. The model,
-//! geometry, editing algorithms and history are `fdl_core::board`
+//! geometry, editing algorithms and history are `delu_doc::board`
 //! (re-exported here, so `crate::board::scene` etc. name the core modules);
 //! this module adds the GPUI side: `BoardView` (the live scene, the store and
 //! history, the in-gesture state upstream keeps in `appState`), `canvas`
@@ -28,7 +28,7 @@ pub mod run;
 pub mod text_editor;
 pub mod tools;
 
-pub use fdl_core::board::*;
+pub use delu_doc::board::*;
 
 use crate::whiteboard::Board;
 use action::{BoardAction, Tool};
@@ -203,7 +203,7 @@ impl BoardView {
     /// box changes are touched, so a board measured with Xiaolai elsewhere
     /// stays as saved), and the cached shapes go.
     fn fonts_arrived(&mut self, cx: &mut Context<Self>) {
-        use fdl_core::board::text::{redraw_text_bounding_box, refresh_text_dimensions};
+        use delu_doc::board::text::{redraw_text_bounding_box, refresh_text_dimensions};
         let m = self.m.clone();
         let stale: Vec<Element> = self.scene.non_deleted_elements().filter(|e| e.text().is_some_and(|t| fonts::needs_xiaolai(&t.original_text, t.font_family))).filter(|e| {
             let t = e.text().unwrap();

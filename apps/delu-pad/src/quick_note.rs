@@ -1,3 +1,5 @@
+#![allow(unsafe_code, reason = "the global hotkey through the Carbon event manager (C ABI)")]
+
 use gpui::*;
 
 actions!(quick_note, [QuickNew]);

@@ -32,18 +32,18 @@
 //!   tool's; checked as the offset it hands over.
 
 use super::common::*;
-use fdl_core::board::actions::*;
-use fdl_core::board::app_state::{AppState, ToolType};
-use fdl_core::board::binding::{NO_BINDING_HOOKS, bind_binding_element};
-use fdl_core::board::bounds::get_point_at_index_global_coordinates;
-use fdl_core::board::drag::*;
-use fdl_core::board::frame::*;
-use fdl_core::board::groups::GroupSelection;
-use fdl_core::board::new_element::*;
-use fdl_core::board::scene::Scene;
-use fdl_core::board::text_measure::TestMeasure;
-use fdl_core::board::types::*;
-use fdl_core::board::utils::array_to_map;
+use delu_doc::board::actions::*;
+use delu_doc::board::app_state::{AppState, ToolType};
+use delu_doc::board::binding::{NO_BINDING_HOOKS, bind_binding_element};
+use delu_doc::board::bounds::get_point_at_index_global_coordinates;
+use delu_doc::board::drag::*;
+use delu_doc::board::frame::*;
+use delu_doc::board::groups::GroupSelection;
+use delu_doc::board::new_element::*;
+use delu_doc::board::scene::Scene;
+use delu_doc::board::text_measure::TestMeasure;
+use delu_doc::board::types::*;
+use delu_doc::board::utils::array_to_map;
 use std::collections::BTreeSet;
 
 fn frame(id: &str, x: f64, y: f64, w: f64, h: f64) -> Element { new_frame_element(opts(id, x, y, w, h), None) }
@@ -204,7 +204,7 @@ fn element_fully_containing_frame_overlaps_it() {
     setup();
     let els = vec![rect("c", -50., -50., 250., 250.), frame0()];
     let map = array_to_map(&els);
-    assert!(fdl_core::board::bounds::element_overlaps_with_frame(&els[0], &els[1], &map));
+    assert!(delu_doc::board::bounds::element_overlaps_with_frame(&els[0], &els[1], &map));
 }
 
 #[test]
@@ -487,7 +487,7 @@ fn takes_arrow_out_of_frame_when_nudging_its_ends_out() {
     // shift+arrow right: by 5, then the nudge's frame check
     for expected in [Some("frameA"), None] {
         let i = all.iter().position(|e| e.id == "arrow").unwrap();
-        fdl_core::board::mutate::mutate_element(&mut all[i], |e| e.x += 5.);
+        delu_doc::board::mutate::mutate_element(&mut all[i], |e| e.x += 5.);
         remove_arrows_without_end_in_frame(&sel(&["arrow"]), &mut all);
         assert_eq!(get(&all, "arrow").frame_id.as_deref(), expected);
     }
@@ -499,7 +499,7 @@ fn moves_midpoints_of_arrow_bound_at_both_ends_elsewhere_with_its_frame() {
     // a loop on rectB, bending in frame A
     let mut els = arrow_between_frames(frames_scene(), [250., 250.], None, &[[100., 100.]]);
     let i = els.iter().position(|e| e.id == "arrow").unwrap();
-    fdl_core::board::mutate::mutate_element(&mut els[i], |e| {
+    delu_doc::board::mutate::mutate_element(&mut els[i], |e| {
         let l = e.linear_mut().unwrap();
         l.points = vec![[400.01, -99.99], [100., 100.], [400.01, -99.99]];
         l.start_binding = l.end_binding.clone();

@@ -7,8 +7,8 @@ use crate::app::{RowMenu, View, Workspace};
 use crate::theme::Theme;
 use crate::settings::tr;
 use crate::ui::ToastKind;
-use fdl_core::top_folders::{AddError, RenameError};
-use fdl_core::shown::Survey;
+use delu_doc::top_folders::{AddError, RenameError};
+use delu_doc::shown::Survey;
 use gpui::{prelude::FluentBuilder, *};
 use std::path::PathBuf;
 
@@ -57,7 +57,7 @@ impl Workspace {
         let dirs: Vec<PathBuf> = dirs.iter().filter(|d| match self.store.check_folder(d) { Err(e @ (AddError::TooBroad | AddError::System)) => { refused = Some(e); false } _ => true }).cloned().collect();
         if let Some(e) = refused { self.add_failed(e, cx); }
         let task = cx.background_executor().spawn(async move {
-            dirs.into_iter().map(|d| { let s = if d.join(crate::store::INTERNAL).exists() { Survey::Plain } else { fdl_core::shown::survey(&d) }; (d, s) }).collect::<Vec<_>>()
+            dirs.into_iter().map(|d| { let s = if d.join(crate::store::INTERNAL).exists() { Survey::Plain } else { delu_doc::shown::survey(&d) }; (d, s) }).collect::<Vec<_>>()
         });
         cx.spawn_in(window, async move |this, cx| {
             let looked = task.await;
@@ -331,7 +331,7 @@ pub(crate) fn follow_folder_list(cx: &mut App) {
     if cfg!(target_family = "wasm") { return }
     cx.spawn(async move |cx| loop {
         cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
-        let Some(now) = cx.background_executor().spawn(async { fdl_core::top_folders::TopFolders::listed_now() }).await else { continue };
+        let Some(now) = cx.background_executor().spawn(async { delu_doc::top_folders::TopFolders::listed_now() }).await else { continue };
         cx.update(|cx| {
             let _s = crate::devtools::span("folders-json");
             let mut store = cx.global::<crate::shared_store::SharedStore>().clone();

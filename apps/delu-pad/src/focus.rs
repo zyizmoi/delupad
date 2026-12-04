@@ -5,6 +5,8 @@
 //! sidebar comes back as it was. Page width, size and 阅读模式 are the document's, untouched.
 //! Not remembered, like 窗口保持在最前 and iA Writer's or Typora's own: a reopened window shows
 //! everything. See the retired design notes.
+#![allow(unsafe_code, reason = "AppKit window focus through Objective-C messages")]
+
 use crate::app::{HEADER_H, Workspace};
 use crate::ui::TitleBarExt;
 use gpui::*;

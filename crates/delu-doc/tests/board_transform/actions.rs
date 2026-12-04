@@ -28,18 +28,18 @@
 //!   `get_form_value`.
 
 use super::common::*;
-use fdl_core::board::actions::*;
-use fdl_core::board::app_state::{AppState, StrokeWidthKey};
-use fdl_core::board::binding::NO_BINDING_HOOKS;
-use fdl_core::board::bounds::BBoxMode;
-use fdl_core::board::consts::*;
-use fdl_core::board::duplicate::{get_orig_id, track_orig_ids};
-use fdl_core::board::groups::select_groups_for_selected_elements;
-use fdl_core::board::history::CaptureUpdateAction;
-use fdl_core::board::new_element::*;
-use fdl_core::board::selection::get_elements_within_selection;
-use fdl_core::board::text_measure::TestMeasure;
-use fdl_core::board::types::*;
+use delu_doc::board::actions::*;
+use delu_doc::board::app_state::{AppState, StrokeWidthKey};
+use delu_doc::board::binding::NO_BINDING_HOOKS;
+use delu_doc::board::bounds::BBoxMode;
+use delu_doc::board::consts::*;
+use delu_doc::board::duplicate::{get_orig_id, track_orig_ids};
+use delu_doc::board::groups::select_groups_for_selected_elements;
+use delu_doc::board::history::CaptureUpdateAction;
+use delu_doc::board::new_element::*;
+use delu_doc::board::selection::get_elements_within_selection;
+use delu_doc::board::text_measure::TestMeasure;
+use delu_doc::board::types::*;
 use std::collections::BTreeSet;
 
 const M: &TestMeasure = &TestMeasure;
@@ -256,7 +256,7 @@ fn sticky_note_roughness_and_roundness() {
     let a = sel(&["n"]);
     let (es, a) = apply(&es, &a, action_change_sloppiness(&es, &a, 2.));
     assert_eq!(es[0].roughness, 2.);
-    let (es, _) = apply(&es, &a, action_change_roundness(&es, &a, fdl_core::board::app_state::StrokeRoundness::Round));
+    let (es, _) = apply(&es, &a, action_change_roundness(&es, &a, delu_doc::board::app_state::StrokeRoundness::Round));
     assert_eq!(es[0].roundness, Some(Roundness { kind: roundness::PROPORTIONAL_RADIUS, value: None }));
 }
 
@@ -522,7 +522,7 @@ fn change_arrow_type_to_elbow_and_back() {
     setup();
     let es = vec![arrow("a", 10., 10., vec![[0., 0.], [100., 50.]])];
     let a = sel(&["a"]);
-    let (es, a) = apply(&es, &a, action_change_arrow_type(&es, &a, fdl_core::board::app_state::ArrowType::Elbow));
+    let (es, a) = apply(&es, &a, action_change_arrow_type(&es, &a, delu_doc::board::app_state::ArrowType::Elbow));
     assert!(es[0].is_elbow_arrow());
     assert_eq!(es[0].roundness, None);
     let p = es[0].points().unwrap();
@@ -530,7 +530,7 @@ fn change_arrow_type_to_elbow_and_back() {
     assert_eq!((es[0].x + p[0][0], es[0].y + p[0][1]), (10., 10.));
     let last = p[p.len() - 1];
     assert_eq!((es[0].x + last[0], es[0].y + last[1]), (110., 60.));
-    let (es, _) = apply(&es, &a, action_change_arrow_type(&es, &a, fdl_core::board::app_state::ArrowType::Round));
+    let (es, _) = apply(&es, &a, action_change_arrow_type(&es, &a, delu_doc::board::app_state::ArrowType::Round));
     assert!(es[0].is_simple_arrow());
     assert_eq!(es[0].roundness.map(|r| r.kind), Some(roundness::PROPORTIONAL_RADIUS));
     assert_eq!(es[0].points().unwrap().len(), 2);

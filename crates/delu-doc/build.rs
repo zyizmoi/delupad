@@ -1,11 +1,11 @@
-//! Embed the 开始指南 (shared-mock/library, built by shared-mock/guides/build.py)
+//! Embed the 开始指南 (apps/delu-pad/shared-mock/library, built by shared-mock/guides/build.py)
 //! into `guides` (src/guides.rs): the app and `delu` both bring them along.
 
 use std::fmt::Write;
 use std::path::Path;
 
 fn main() {
-    embed("../../shared-mock/library", "guides.rs");
+    embed("../../apps/delu-pad/shared-mock/library", "guides.rs");
 }
 
 fn embed(source: &str, output: &str) {

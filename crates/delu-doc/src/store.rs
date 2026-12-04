@@ -761,6 +761,7 @@ pub(crate) enum Flush {
 }
 
 /// `file.sync_all()`, or with `Flush::Ordered` the barrier where the system has one.
+#[cfg_attr(target_vendor = "apple", allow(unsafe_code, reason = "F_BARRIERFSYNC is only reachable through fcntl; the call carries a SAFETY note"))]
 pub(crate) fn sync_file(file: &crate::vfs::File, flush: Flush) -> std::io::Result<()> {
     #[cfg(target_vendor = "apple")]
     if flush == Flush::Ordered {
@@ -9076,7 +9077,7 @@ mod tests {
     }
 
     /// 导入文件夹和删除大文件夹的耗时：
-    /// `cargo test --release -p fdl_core import_speed -- --ignored --nocapture`.
+    /// `cargo test --release -p delu_doc import_speed -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn import_speed() {

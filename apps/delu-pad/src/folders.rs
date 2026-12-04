@@ -127,7 +127,7 @@ impl Workspace {
             Some((p, None)) => self.store.folder_dir(Some(p)),
             None => self.store.folder_dir(None),
         };
-        crate::settings::quick_new_markdown_in(dir.is_some_and(|d| fdl_core::markdown::markdown_by_default(&d)))
+        crate::settings::quick_new_markdown_in(dir.is_some_and(|d| delu_doc::markdown::markdown_by_default(&d)))
     }
 
     pub(crate) fn creation_parent(&self) -> Option<String> {

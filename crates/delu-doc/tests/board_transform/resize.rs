@@ -25,20 +25,20 @@
 //!   the image cases paste a PNG: here an image element of the fixture's size.
 
 use super::common::*;
-use fdl_core::board::actions::*;
-use fdl_core::board::app_state::AppState;
-use fdl_core::board::binding::*;
-use fdl_core::board::bounds::*;
-use fdl_core::board::elbow::update_elbow_arrow_points;
-use fdl_core::board::handles::*;
-use fdl_core::board::math::*;
-use fdl_core::board::new_element::*;
-use fdl_core::board::resize::*;
-use fdl_core::board::scene::Scene;
-use fdl_core::board::text::*;
-use fdl_core::board::text_measure::*;
-use fdl_core::board::types::*;
-use fdl_core::board::utils::{ElementsMap, get_size_from_points};
+use delu_doc::board::actions::*;
+use delu_doc::board::app_state::AppState;
+use delu_doc::board::binding::*;
+use delu_doc::board::bounds::*;
+use delu_doc::board::elbow::update_elbow_arrow_points;
+use delu_doc::board::handles::*;
+use delu_doc::board::math::*;
+use delu_doc::board::new_element::*;
+use delu_doc::board::resize::*;
+use delu_doc::board::scene::Scene;
+use delu_doc::board::text::*;
+use delu_doc::board::text_measure::*;
+use delu_doc::board::types::*;
+use delu_doc::board::utils::{ElementsMap, get_size_from_points};
 use std::f64::consts::PI;
 
 const M: &TestMeasure = &TestMeasure;

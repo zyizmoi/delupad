@@ -6,17 +6,17 @@
 //! shapes per element, and the dark-mode color filter.
 
 mod board {
-    use fdl_core::board::color::{Rgba, apply_dark_mode_filter, parse_color};
-    use fdl_core::board::display::{DisplayItem, Paint, RenderOpts, element_display, theme_color};
-    use fdl_core::board::new_element::*;
-    use fdl_core::board::rough::{self, Drawable, FillStyle, Op, OpSetType, Options};
-    use fdl_core::board::shape::*;
-    use fdl_core::board::text_measure::Measure;
-    use fdl_core::board::types::*;
+    use delu_doc::board::color::{Rgba, apply_dark_mode_filter, parse_color};
+    use delu_doc::board::display::{DisplayItem, Paint, RenderOpts, element_display, theme_color};
+    use delu_doc::board::new_element::*;
+    use delu_doc::board::rough::{self, Drawable, FillStyle, Op, OpSetType, Options};
+    use delu_doc::board::shape::*;
+    use delu_doc::board::text_measure::Measure;
+    use delu_doc::board::types::*;
     use serde_json::Value;
 
     struct TestMeasure;
-    impl Measure for TestMeasure { fn line_width(&self, t: &str, f: fdl_core::board::text_measure::Font) -> f64 { t.chars().count() as f64 * f.size * 0.5 } }
+    impl Measure for TestMeasure { fn line_width(&self, t: &str, f: delu_doc::board::text_measure::Font) -> f64 { t.chars().count() as f64 * f.size * 0.5 } }
 
     fn options(v: &Value) -> Options {
         let mut o = Options::default();
@@ -205,7 +205,7 @@ mod board {
         assert_eq!(d.items.len(), 1);
         assert!(matches!(&d.items[0], DisplayItem::Path { fill: Some(_), stroke: None, .. }));
     }
-    use fdl_core::board::types::FillStyle as FillStyleE;
+    use delu_doc::board::types::FillStyle as FillStyleE;
 
     #[test]
     fn dark_mode_filter() {

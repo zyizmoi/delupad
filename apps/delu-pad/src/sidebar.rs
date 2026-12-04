@@ -162,10 +162,10 @@ impl Workspace {
         let mut fixed = div().flex_none().flex().flex_col().px(px(SB_X));
         let mut list = div().flex().flex_col().px(px(SB_X)).pb(px(8.));
         // Pinned docs are shortcuts: they stay in 我的文档 too.
-        // 置顶 has an order of its own, dragged by hand (`fdl_core::pins`, `pin_drag`), whatever
+        // 置顶 has an order of its own, dragged by hand (`delu_doc::pins`, `pin_drag`), whatever
         // the lists below are sorted by. Only the pinned are sorted: copying and sorting every
         // entry each frame cost 3 ms in a big library.
-        let pinned: Vec<Entry> = fdl_core::pins::sorted(self.entries.iter()).into_iter().cloned().collect();
+        let pinned: Vec<Entry> = delu_doc::pins::sorted(self.entries.iter()).into_iter().cloned().collect();
         if !pinned.is_empty() {
             fixed = fixed.child(self.section(0, crate::settings::text("置顶"), cx));
             if !self.folded[0] {

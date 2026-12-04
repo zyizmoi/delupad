@@ -1,5 +1,5 @@
 //! The web build (wasm32): the site's live demo. A sample library is fetched
-//! as one bundle and kept in memory (`fdl_core::vfs`) on the first visit; edits are
+//! as one bundle and kept in memory (`delu_doc::vfs`) on the first visit; edits are
 //! saved behind the scenes to the browser's private file system or a folder the user
 //! opened (`web/storage.rs`), and later visits load that instead of the bundle. The browser has no system fonts: the UI font and the
 //! monospace font are fetched too, and CJK text falls back to the browser's
@@ -77,8 +77,8 @@ fn unpack(bytes: &[u8], root: &std::path::Path) -> Result<usize, String> {
             times = String::from_utf8_lossy(&data).lines().filter_map(|l| { let (p, ms) = l.split_once('\t')?; Some((p.to_string(), ms.trim().parse().ok()?)) }).collect();
         }
         match times.iter().find(|(p, _)| *p == path) {
-            Some((_, ago)) => fdl_core::vfs::seed_with_time(&root.join(&path), data, fdl_core::time::now_ms() as f64 - ago),
-            None => fdl_core::vfs::seed(&root.join(&path), data),
+            Some((_, ago)) => delu_doc::vfs::seed_with_time(&root.join(&path), data, delu_doc::time::now_ms() as f64 - ago),
+            None => delu_doc::vfs::seed(&root.join(&path), data),
         }
         n += 1;
     }
@@ -88,7 +88,7 @@ fn unpack(bytes: &[u8], root: &std::path::Path) -> Result<usize, String> {
 /// A demo sidecar writes times as `@NOW-<ms>@` ("2 minutes ago"); they become that long before now.
 fn relative_times(data: Vec<u8>) -> Vec<u8> {
     let Ok(text) = String::from_utf8(data) else { return vec![] };
-    let now = fdl_core::time::now_ms();
+    let now = delu_doc::time::now_ms();
     let mut out = String::with_capacity(text.len());
     let mut rest = text.as_str();
     while let Some(i) = rest.find("@NOW-") {
@@ -107,14 +107,14 @@ fn relative_times(data: Vec<u8>) -> Vec<u8> {
 /// lists them in `.web/lazy`, one library-relative path a line, served next to
 /// the bundle under `libraries/<name>/`.
 fn register_lazy(root: &std::path::Path, base: &str) {
-    let Ok(list) = fdl_core::vfs::read_to_string(root.join(".web/lazy")) else { return };
+    let Ok(list) = delu_doc::vfs::read_to_string(root.join(".web/lazy")) else { return };
     for rel in list.lines().filter(|l| !l.is_empty()) {
         let url = format!("{base}/{}", rel.split('/').map(|c| String::from(js_sys::encode_uri_component(c))).collect::<Vec<_>>().join("/"));
-        fdl_core::vfs::add_lazy(&root.join(rel), url);
+        delu_doc::vfs::add_lazy(&root.join(rel), url);
     }
-    fdl_core::vfs::set_fetcher(|path, url| wasm_bindgen_futures::spawn_local(async move {
+    delu_doc::vfs::set_fetcher(|path, url| wasm_bindgen_futures::spawn_local(async move {
         match fetch(&url).await {
-            Ok(bytes) => { fdl_core::vfs::seed(&path, bytes); ARRIVED.store(true, std::sync::atomic::Ordering::Relaxed); }
+            Ok(bytes) => { delu_doc::vfs::seed(&path, bytes); ARRIVED.store(true, std::sync::atomic::Ordering::Relaxed); }
             Err(e) => log::warn!("{e}"),
         }
     }));
@@ -170,7 +170,7 @@ fn run(fonts: Vec<Cow<'static, [u8]>>) {
         if demo.as_deref() == Some("mobile") {
             delu_mobile::demo::open(cx);
         } else {
-            start(true, false, fdl_core::top_folders::TopFolders::load, local_files::Incoming::default(), cx);
+            start(true, false, delu_doc::top_folders::TopFolders::load, local_files::Incoming::default(), cx);
         }
         cx.spawn(async |cx| loop {
             cx.background_executor().timer(std::time::Duration::from_millis(150)).await;

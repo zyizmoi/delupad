@@ -38,7 +38,7 @@ Opening a link or a file with the system (`cx.open_url`, `open`, `xdg-open`, `ql
 
 ## Other Quiet leftovers fixed here
 
-- The URL scheme `quietmd://` is now `delu://` (`fdl_core::app_url`, the macOS `CFBundleURLSchemes`, the Windows installer registry keys, the Linux desktop file, `quiet open` and its help). Old `quietmd://` links are no longer accepted.
+- The URL scheme `quietmd://` is now `delu://` (`delu_doc::app_url`, the macOS `CFBundleURLSchemes`, the Windows installer registry keys, the Linux desktop file, `quiet open` and its help). Old `quietmd://` links are no longer accepted.
 - Release asset names are `delu-pad-<version>-...` (macOS zip and dmg, Windows setup, AppImage, Linux tarball) instead of `quiet-md-...`.
 - The `quiet` command line tool's help no longer points at quiet.md or the s1dashu repository.
-- Kept on purpose: internal crate and binary names (`delu-pad`, `fdl_core`, the `quiet` CLI), the `DELU_*` environment names, and the license files crediting the upstream author.
+- Kept on purpose: internal crate and binary names (`delu-pad`, `delu-doc`, the `quiet` CLI), the `DELU_*` environment names, and the license files crediting the upstream author.

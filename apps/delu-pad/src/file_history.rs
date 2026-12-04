@@ -8,7 +8,7 @@ struct Record { token: u64, label: &'static str, changes: Vec<FileDelta>, entrie
     across: Vec<Across>,
     /// Top-level folders this step took off the sidebar with their folder (deleted through the one
     /// holding them): back on it when undone, off again when redone.
-    tops: Vec<fdl_core::top_folders::TopFolderEntry>,
+    tops: Vec<delu_doc::top_folders::TopFolderEntry>,
     /// Places only, no file touched: 置顶's (id, `pin_order` before, after) and the top-level folders'
     /// order (keys before, after), dragged by hand.
     places: Places }
@@ -172,7 +172,7 @@ impl Workspace {
     }
 
     /// Step `token` also took top-level folders `tops` off the sidebar (`delete_docs`).
-    pub(crate) fn file_change_took_tops(&mut self, token: u64, tops: Vec<fdl_core::top_folders::TopFolderEntry>) {
+    pub(crate) fn file_change_took_tops(&mut self, token: u64, tops: Vec<delu_doc::top_folders::TopFolderEntry>) {
         if let Some(r) = self.file_history.undo.iter_mut().find(|r| r.token == token) { r.tops = tops; }
     }
 
@@ -359,10 +359,10 @@ mod tests {
     fn the_folders_undo_only_without_the_document() {
         let mut h = FileHistory::default();
         h.undo.push(Record { token: 1, label: "创建副本", changes: vec![], entries: vec![], across: vec![], tops: vec![], places: Places::default() });
-        let mut table = fdl_core::table::Doc::new(fdl_core::table::Base::blank_seeded(0, 2));
+        let mut table = delu_doc::table::Doc::new(delu_doc::table::Base::blank_seeded(0, 2));
         let (t, f) = (table.base.tables[0].id, table.base.tables[0].fields[0].id);
         let r = table.base.tables[0].records[0].id;
-        assert!(table.set_cells(t, vec![(r, f, fdl_core::table::Value::Text("改过".into()))]));
+        assert!(table.set_cells(t, vec![(r, f, delu_doc::table::Value::Text("改过".into()))]));
         // in the table: its ⌘Z, the cell back, the folders' step still there
         assert!(!files_take_undo(false, true));
         assert!(table.undo());

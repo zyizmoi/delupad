@@ -16,7 +16,7 @@ const SCRATCH: &str = "/tmp";
 /// A set of changed paths with a counter that moves on every new change.
 ///
 /// ```
-/// use fdl_core::vfs_journal::Journal;
+/// use delu_doc::vfs_journal::Journal;
 /// use std::path::Path;
 ///
 /// let mut j = Journal::default();

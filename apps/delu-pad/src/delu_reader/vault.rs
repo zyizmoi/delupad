@@ -27,7 +27,7 @@ impl SidecarVault {
     /// An empty mirror; with `root`, existing sidecars are loaded and later changes persist there.
     pub(crate) fn new(root: Option<PathBuf>) -> Self {
         let access = root.as_ref().map_or(Access::ReadWrite, |r| {
-            let text = fdl_core::vfs::read_to_string(r.join(FORMAT_PATH)).ok();
+            let text = delu_doc::vfs::read_to_string(r.join(FORMAT_PATH)).ok();
             Support::CURRENT.access(text.as_deref())
         });
         let v = Self { mem: MemoryVault::new(), root, access, stamped: Arc::new(AtomicBool::new(false)) };
@@ -51,12 +51,12 @@ impl SidecarVault {
     fn stamp(&self, root: &std::path::Path) -> Result<(), PortError> {
         if self.stamped.swap(true, Ordering::Relaxed) { return Ok(()) }
         let file = root.join(FORMAT_PATH);
-        let existing = fdl_core::vfs::read_to_string(&file).ok();
+        let existing = delu_doc::vfs::read_to_string(&file).ok();
         let Some(text) = Support::CURRENT.stamp(existing.as_deref(), crate::buildinfo::format_channel()) else { return Ok(()) };
         if let Some(parent) = file.parent() {
-            fdl_core::vfs::create_dir_all(parent).map_err(|e| PortError::Io(e.to_string()))?;
+            delu_doc::vfs::create_dir_all(parent).map_err(|e| PortError::Io(e.to_string()))?;
         }
-        fdl_core::vfs::write(&file, text).map_err(|e| PortError::Io(e.to_string()))
+        delu_doc::vfs::write(&file, text).map_err(|e| PortError::Io(e.to_string()))
     }
 
     /// Adds or replaces a mirrored note (not persisted).
@@ -72,13 +72,13 @@ impl SidecarVault {
     fn load_sidecars(&self) {
         let Some(root) = &self.root else { return };
         let dir = root.join(SIDECARS).join("annotations");
-        let Ok(entries) = fdl_core::vfs::read_dir(&dir) else { return };
+        let Ok(entries) = delu_doc::vfs::read_dir(&dir) else { return };
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             if !name.ends_with(".jsonl") {
                 continue;
             }
-            if let Ok(text) = fdl_core::vfs::read_to_string(e.path()) {
+            if let Ok(text) = delu_doc::vfs::read_to_string(e.path()) {
                 // An invalid name is skipped: it cannot be a sidecar we wrote.
                 let _ = self.mem.put(&format!("{SIDECARS}/annotations/{name}"), &text);
             }
@@ -90,9 +90,9 @@ impl SidecarVault {
         if let Some(root) = &self.root { self.stamp(root)?; }
         let bytes = self.mem.read(path).await?;
         if let Some(parent) = disk.parent() {
-            fdl_core::vfs::create_dir_all(parent).map_err(|e| PortError::Io(e.to_string()))?;
+            delu_doc::vfs::create_dir_all(parent).map_err(|e| PortError::Io(e.to_string()))?;
         }
-        fdl_core::vfs::write(&disk, bytes).map_err(|e| PortError::Io(e.to_string()))
+        delu_doc::vfs::write(&disk, bytes).map_err(|e| PortError::Io(e.to_string()))
     }
 }
 
@@ -126,7 +126,7 @@ impl Vault for SidecarVault {
             self.writable(path)?;
             self.mem.remove(path).await?;
             if let Some(disk) = self.disk_path(path) {
-                let _ = fdl_core::vfs::remove_file(disk);
+                let _ = delu_doc::vfs::remove_file(disk);
             }
             Ok(())
         })

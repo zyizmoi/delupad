@@ -30,7 +30,7 @@ use session::Session;
 
 /// The full guide for agents: the skill's reference in the repository
 /// (skills/delu-pad, installed with `npx skills add`), the one copy.
-pub const GUIDE: &str = include_str!("../../../skills/delu-pad/references/guide.md");
+pub const GUIDE: &str = include_str!("../../delu-pad/skills/delu-pad/references/guide.md");
 
 /// `read` prints at most this much unless `--max-chars` says otherwise (0: all).
 const READ_CAP: u64 = 40_000;

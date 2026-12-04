@@ -7,18 +7,18 @@
 //! by hand from upstream's formulas and the font files.
 
 mod board {
-    use fdl_core::board::consts::{DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, font_family as ff};
-    use fdl_core::board::display::{Paint, text_run};
-    use fdl_core::board::export_svg::{SvgExportOpts, export_to_svg};
-    use fdl_core::board::font_subset::{covers, mapped_chars, subset};
-    use fdl_core::board::new_element::{ElementOpts, TextOpts, new_text_element};
-    use fdl_core::board::text_measure::*;
-    use fdl_core::board::types::TextAlign;
+    use delu_doc::board::consts::{DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, font_family as ff};
+    use delu_doc::board::display::{Paint, text_run};
+    use delu_doc::board::export_svg::{SvgExportOpts, export_to_svg};
+    use delu_doc::board::font_subset::{covers, mapped_chars, subset};
+    use delu_doc::board::new_element::{ElementOpts, TextOpts, new_text_element};
+    use delu_doc::board::text_measure::*;
+    use delu_doc::board::types::TextAlign;
     use std::sync::LazyLock;
 
-    static EXCALIFONT: &[u8] = include_bytes!("../../../assets/fonts/excalidraw/Excalifont-Regular.ttf");
-    static NUNITO: &[u8] = include_bytes!("../../../assets/fonts/excalidraw/Nunito-Medium.ttf");
-    static XIAOLAI: LazyLock<Vec<u8>> = LazyLock::new(|| miniz_oxide::inflate::decompress_to_vec_zlib(include_bytes!("../../../assets/fonts/excalidraw/Xiaolai-Regular.ttf.zlib")).unwrap());
+    static EXCALIFONT: &[u8] = include_bytes!("../../../apps/delu-pad/assets/fonts/excalidraw/Excalifont-Regular.ttf");
+    static NUNITO: &[u8] = include_bytes!("../../../apps/delu-pad/assets/fonts/excalidraw/Nunito-Medium.ttf");
+    static XIAOLAI: LazyLock<Vec<u8>> = LazyLock::new(|| miniz_oxide::inflate::decompress_to_vec_zlib(include_bytes!("../../../apps/delu-pad/assets/fonts/excalidraw/Xiaolai-Regular.ttf.zlib")).unwrap());
 
     fn close(a: f64, b: f64) { assert!((a - b).abs() < 1e-9, "{a} != {b}"); }
 

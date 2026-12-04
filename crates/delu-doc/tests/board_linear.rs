@@ -33,18 +33,18 @@
 //!   binding-disabled elbow case is checked below as a routed result.
 
 mod board {
-    use fdl_core::board::binding::*;
-    use fdl_core::board::bounds::*;
-    use fdl_core::board::elbow::*;
-    use fdl_core::board::flowchart::*;
-    use fdl_core::board::linear::*;
-    use fdl_core::board::math::*;
-    use fdl_core::board::mutate::fix_timestamp;
-    use fdl_core::board::new_element::*;
-    use fdl_core::board::random::reseed;
-    use fdl_core::board::scene::Scene;
-    use fdl_core::board::types::*;
-    use fdl_core::board::utils::get_size_from_points;
+    use delu_doc::board::binding::*;
+    use delu_doc::board::bounds::*;
+    use delu_doc::board::elbow::*;
+    use delu_doc::board::flowchart::*;
+    use delu_doc::board::linear::*;
+    use delu_doc::board::math::*;
+    use delu_doc::board::mutate::fix_timestamp;
+    use delu_doc::board::new_element::*;
+    use delu_doc::board::random::reseed;
+    use delu_doc::board::scene::Scene;
+    use delu_doc::board::types::*;
+    use delu_doc::board::utils::get_size_from_points;
 
     fn setup() { reseed(7); fix_timestamp(Some(1)); }
     fn opts(id: &str, x: f64, y: f64, w: f64, h: f64) -> ElementOpts { ElementOpts { id: Some(id.into()), x, y, width: w, height: h, ..Default::default() } }
@@ -392,7 +392,7 @@ mod board {
 
     #[test]
     fn restore_reroutes_unbound_elbow_arrows_with_invalid_points() {
-        use fdl_core::board::restore::{RestoreOpts, restore_elements};
+        use delu_doc::board::restore::{RestoreOpts, restore_elements};
         setup();
         let raw = serde_json::json!([{ "id": "a", "type": "arrow", "elbowed": true, "x": 0, "y": 0, "width": 100, "height": 100,
             "points": [[0, 0], [100, 100]] }]);
@@ -658,7 +658,7 @@ mod board {
 
     fn with_label(s: &mut Scene) {
         let t = new_text_element(TextOpts { text: "Online whiteboard collaboration made easy".into(), container_id: Some("l".into()), ..Default::default() },
-            ElementOpts { id: Some("t".into()), ..Default::default() }, &fdl_core::board::text_measure::TestMeasure);
+            ElementOpts { id: Some("t".into()), ..Default::default() }, &delu_doc::board::text_measure::TestMeasure);
         s.mutate_element("l", true, |e| e.bound_elements = Some(vec![BoundElement { id: "t".into(), kind: BoundType::Text }]));
         s.insert_element(t);
         s.mutate_element("t", true, |e| { e.width = 30.; e.height = 20.; });

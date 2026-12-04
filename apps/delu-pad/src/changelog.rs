@@ -103,7 +103,7 @@ mod tests {
 
     #[test]
     fn calm_notes_are_gone_and_every_entry_matches_its_release_file() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/releases");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/releases");
         for (version, lines) in NOTES {
             assert!(!["0.1.5", "0.1.14", "0.2.0"].contains(version), "{version} is a Delu Pad version");
             let md = std::fs::read_to_string(dir.join(format!("{version}.md"))).unwrap_or_else(|e| panic!("docs/releases/{version}.md: {e}"));

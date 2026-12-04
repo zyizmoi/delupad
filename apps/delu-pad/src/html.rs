@@ -231,7 +231,7 @@ impl Writer<'_> {
             }
             // A 数据库 as a plain table of the view it shows.
             BlockKind::DataTable(t) => {
-                let grid = fdl_core::table::block_grid(&crate::store::Store::active_dir(), t);
+                let grid = delu_doc::table::block_grid(&crate::store::Store::active_dir(), t);
                 if !grid.is_empty() {
                     out.push_str("<table>");
                     for (i, row) in grid.iter().enumerate() {

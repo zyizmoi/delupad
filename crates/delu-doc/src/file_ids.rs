@@ -64,6 +64,7 @@ fn number(_: &Path, m: &crate::vfs::Metadata) -> Option<(u64, u64)> {
 }
 
 #[cfg(windows)]
+#[allow(unsafe_code, reason = "GetFileInformationByHandle has no safe std equivalent on stable; each call carries a SAFETY note")]
 fn number(path: &Path, _: &crate::vfs::Metadata) -> Option<(u64, u64)> {
     use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
     use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, GetFileInformationByHandle};

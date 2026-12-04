@@ -2,7 +2,7 @@
 //! ellipse, line, point, polygon, range, segment). Same inputs and expected
 //! values; pca and vector are not ported.
 
-use fdl_core::board::math::*;
+use delu_doc::board::math::*;
 
 /// Jest `toBeCloseTo(e, digits)`: |a - e| < 10^-digits / 2.
 fn close(a: f64, e: f64, digits: i32) { assert!((a - e).abs() < 10f64.powi(-digits) / 2., "{a} not close to {e} ({digits} digits)"); }

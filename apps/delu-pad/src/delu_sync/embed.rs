@@ -40,7 +40,7 @@ pub(crate) const MODEL_FILES: [ModelFile; 2] = [
 
 /// The app's cache folder for the model.
 pub(crate) fn cache_dir() -> PathBuf {
-    dirs::cache_dir().unwrap_or_else(fdl_core::vfs::temp_dir).join("delu-pad").join("models").join("potion-base-8M")
+    dirs::cache_dir().unwrap_or_else(delu_doc::vfs::temp_dir).join("delu-pad").join("models").join("potion-base-8M")
 }
 
 /// The network, as the downloader sees it: the bytes at an address, or why not.
@@ -107,7 +107,7 @@ pub(crate) fn ensure(dir: &Path, files: &[ModelFile], net: &dyn Fetch) -> Result
         if !verified(f, &bytes) {
             return Err(format!("The downloaded {} did not match the expected file, so it was thrown away.", f.name));
         }
-        let part = dir.join(format!("{}.{}.part", f.name, fdl_core::vfs::process_id()));
+        let part = dir.join(format!("{}.{}.part", f.name, delu_doc::vfs::process_id()));
         std::fs::write(&part, &bytes).map_err(|e| e.to_string())?;
         std::fs::rename(&part, &path).map_err(|e| {
             let _ = std::fs::remove_file(&part);

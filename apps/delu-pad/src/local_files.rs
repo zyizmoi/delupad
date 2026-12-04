@@ -3,7 +3,7 @@
 //! holds top-level folders only (folders opened the same way are `local_folders.rs`).
 //! The library keeps an id for it, for 最近浏览 and so it opens as the same page.
 
-use fdl_core::vfs::PathExt as _;
+use delu_doc::vfs::PathExt as _;
 use crate::app::Workspace;
 use crate::settings::tr;
 use crate::ui::ToastKind;
@@ -23,7 +23,7 @@ pub fn is_markdown_path(p: &std::path::Path) -> bool {
 /// pictures are read from the library, a 数据库 is found by its place there, and a
 /// 画板 keeps its pictures there, so those are not opened in place.
 pub fn opens_here(p: &std::path::Path) -> bool {
-    p.file_name().and_then(|n| n.to_str()).and_then(fdl_core::shown::kind_of_name).is_some_and(|(kind, markdown)| kind.is_doc() && markdown)
+    p.file_name().and_then(|n| n.to_str()).and_then(delu_doc::shown::kind_of_name).is_some_and(|(kind, markdown)| kind.is_doc() && markdown)
 }
 
 /// Markdown files to open: the system open panel, or a scripted answer.
@@ -109,9 +109,9 @@ impl Workspace {
     }
 
     /// A `delu://` link another program handed over (`delu open`): what it names is
-    /// shown here, or a toast says why not. Links only navigate (`fdl_core::app_url`).
+    /// shown here, or a toast says why not. Links only navigate (`delu_doc::app_url`).
     pub(crate) fn open_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
-        use fdl_core::app_url::Target;
+        use delu_doc::app_url::Target;
         crate::logging::write(&format!("link {url}"));
         let missing = |w: &mut Self, msg: &str, cx: &mut Context<Self>| { w.show_toast_kind(ToastKind::Error, msg, cx); cx.notify(); };
         match Target::parse(url) {
@@ -122,7 +122,7 @@ impl Workspace {
                 if !self.try_open(&doc, window, cx) { return }
                 let Some(block) = block else { return };
                 let found = self.editor.clone().and_then(|ed| ed.update(cx, |e, cx| {
-                    let id = fdl_core::block_ref::locate(&e.core.doc, &block)?;
+                    let id = delu_doc::block_ref::locate(&e.core.doc, &block)?;
                     e.scroll_to_block(id, cx);
                     e.core.select_block(id);
                     Some(())
@@ -192,9 +192,9 @@ impl Workspace {
 
 }
 
-/// A `delu://` link (`fdl_core::app_url`), as the system hands it over.
+/// A `delu://` link (`delu_doc::app_url`), as the system hands it over.
 #[cfg(not(target_family = "wasm"))]
-fn is_link(s: &str) -> bool { s.get(..fdl_core::app_url::SCHEME.len() + 3).is_some_and(|p| p.eq_ignore_ascii_case(&format!("{}://", fdl_core::app_url::SCHEME))) }
+fn is_link(s: &str) -> bool { s.get(..delu_doc::app_url::SCHEME.len() + 3).is_some_and(|p| p.eq_ignore_ascii_case(&format!("{}://", delu_doc::app_url::SCHEME))) }
 
 /// Opening it would run something (an app, a script, an installer): a link
 /// in a note someone sent must not, so it only shows in the Finder.
@@ -308,6 +308,6 @@ mod tests {
     fn markdown_opens_here() {
         for p in ["a/会议记录.md", ".assets/files/x/notes.MD", "b.markdown", "c.mdown"] { assert!(super::opens_here(std::path::Path::new(p)), "{p}"); }
         for p in ["报告.pdf", "页.xml", "图.excalidraw", "表.sqlite", "幻灯片.pptx", "a.txt", ".md", "无扩展名"] { assert!(!super::opens_here(std::path::Path::new(p)), "{p}"); }
-        for (ext, _, markdown) in fdl_core::shown::LIBRARY_FILES { assert_eq!(super::opens_here(std::path::Path::new(&format!("x.{ext}"))), markdown, "{ext}"); }
+        for (ext, _, markdown) in delu_doc::shown::LIBRARY_FILES { assert_eq!(super::opens_here(std::path::Path::new(&format!("x.{ext}"))), markdown, "{ext}"); }
     }
 }
