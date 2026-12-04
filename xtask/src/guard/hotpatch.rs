@@ -8,7 +8,14 @@ use anyhow::Result;
 use toml_edit::DocumentMut;
 
 /// Features of delu-pad that must stay out of the default, release and web graphs.
-const DEV_FEATURES: &[&str] = &["dev-keys", "dev-proxy", "dev-seed", "hotpatch", "devtools"];
+const DEV_FEATURES: &[&str] = &[
+    "dev-keys",
+    "dev-proxy",
+    "dev-seed",
+    "debug-api",
+    "hotpatch",
+    "devtools",
+];
 
 fn tree(extra: &[&str]) -> Result<String> {
     let mut c = cargo();
