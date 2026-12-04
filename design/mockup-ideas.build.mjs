@@ -794,7 +794,7 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
       <div class="who">This note</div><p class="q">${P.qa}</p>
       <div class="who">Theirs</div><p class="q">${P.qb}</p>
       <div class="chk">${ic('i-check')}both passages found word for word</div>
-      <p class="why">${ic('i-glasses')}<span>${P.why}<small>Delu · shown here only</small></span></p>
+      <p class="why">${ic('i-delu')}<span>${P.why}<small>Delu · shown here only</small></span></p>
       <div class="acts"><button class="btn btn--primary">Confirm ${kbd('A')}</button><button class="btn">Not related ${kbd('D')}</button><button class="btn">Open ${kbd('↵')}</button></div>
       <div class="wr">Confirm adds <code>supports:</code> to this note’s frontmatter</div></div>`;
     const prow = `<div class="cr"><span class="dir">←</span><span class="t">Buffalo after the minimums</span><span class="m">expands on · proposed</span></div>`;
@@ -826,7 +826,7 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
   ${row('row--todo', '<ul class="todo"><li class="is-done"><span class="box">' + ic('i-check') + '</span><span class="prose">Find a source for the cost of a structured space</span></li><li><span class="box"></span><span class="prose">Deal with the spillover objection properly</span></li><li><span class="box"></span><span class="prose">Reread chapter one of <a class="wl" href="#">Shoup — The High Cost of Free Parking</a><span class="caret"></span></span></li></ul>')}
   </div>`;
   const writeTop = (chip = `12 connections · ${kg()}1 tension`) => `<header class="tb"><div class="crumb">Essays ${ic('i-chev-r')} <b>Stop making cities build parking</b></div>
-        <div class="tb-right"><span class="reader-state">${ic('i-glasses')}<span>read to ¶5 · 4 notes · 1 open point</span></span>
+        <div class="tb-right"><span class="reader-state">${ic('i-delu')}<span>read to ¶5 · 4 notes · 1 open point</span></span>
           <span class="cchip is-open">${ic('i-graph')}${chip}</span>
           <button class="btn btn--ghost">After each paragraph ${ic('i-chev-d')}</button><button class="btn btn--hl">Check me ${kbd('⌘↵')}</button><button class="btn btn--ghost btn--icon" aria-label="More">${ic('i-more')}</button></div></header>`;
   const writeSt = `<footer class="st"><span class="path">~/Notes/Essays/stop-making-cities-build-parking.md</span><span class="saved">saved</span><span class="end"><span><span class="dot"></span>Delu reads again when you finish a paragraph</span><span>270 words</span><span class="saved">Markdown</span></span></footer>`;
@@ -874,7 +874,7 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
     <div class="who">Stop making cities build parking</div><p class="q" style="color:var(--ink)">${G.PROP.qa}</p>
     <div class="who" style="margin-top:8px">${G.PROP.other}</div><p class="q" style="color:var(--ink)">${G.PROP.qb}</p>
     <div class="chk">${ic('i-check')}both passages found word for word</div>
-    <p class="why">${ic('i-glasses')}<span>${G.PROP.why}<small>Delu · shown here only</small></span></p>
+    <p class="why">${ic('i-delu')}<span>${G.PROP.why}<small>Delu · shown here only</small></span></p>
     <div class="acts"><button class="btn btn--primary">Confirm ${kbd('A')}</button><button class="btn">Not related ${kbd('D')}</button><button class="btn">Open note ${kbd('↵')}</button></div>
     <div class="wr">Confirm adds <code>supports:</code> to the essay’s frontmatter</div></div>`;
   frame('desktop-graph-proposal', 'Graph, a proposed relation', 'A proposed relation draws as its own line in the lightest ink with a dashed tile, so it never passes for one you made. Pointing at it opens the same card as in the list: the relation, two passages, Delu’s one line, and Confirm.',
@@ -903,7 +903,7 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
   // ---------- tensions ----------
   const well = (q, who, when) => `<div><p class="q">${q}</p><div class="who"><span>${who} · ${when}</span><a>open</a></div></div>`;
   const ten = (a, b, rq, o = {}) => `<article class="ten${o.kf ? ' is-kf' : ''}"><div class="vs">${well(...a)}<div class="ne">${ic('k-contra')}</div>${well(...b)}</div>
-      ${rq ? `<p class="rq">${ic('i-glasses')}<span>${rq[0]}<small>${rq[1]}</small></span></p>` : ''}
+      ${rq ? `<p class="rq">${ic('i-delu')}<span>${rq[0]}<small>${rq[1]}</small></span></p>` : ''}
       ${o.kf ? `<div class="acts"><button class="btn btn--primary">Open both side by side ${kbd('↵')}</button><button class="btn">Confirm ${kbd('A')}</button><button class="btn">Dismiss tension ${kbd('D')}</button><button class="btn">${ic('i-pin')}Pin ${kbd('P')}</button></div>` : ''}</article>`;
   const TEN = [
     [['I would happily rent a flat without one.', 'Stop making cities build parking', 'today'], ['No off-street parking is a dealbreaker. Not doing the permit lottery again.', 'Flat hunt — shortlist', '14 Mar'], ['Both can be true if your point is choice. Which do you mean?', 'Delu · 2 min ago']],
@@ -928,7 +928,7 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
   ];
   const pten = (p, o = {}) => `<article class="ten${o.kf ? ' is-kf' : ''}"><div class="vs">${well(...p.a)}<div class="ne pr">${ic(p.icon)}</div>${well(...p.b)}</div>
       <div class="chk">${ic('i-check')}both passages found word for word · left ${p.rel} right</div>
-      <p class="rq">${ic('i-glasses')}<span>${p.why}<small>Delu · shown here only</small></span></p>
+      <p class="rq">${ic('i-delu')}<span>${p.why}<small>Delu · shown here only</small></span></p>
       ${o.kf ? `<div class="acts"><button class="btn btn--primary">Confirm ${kbd('A')}</button><button class="btn">Not related ${kbd('D')}</button><button class="btn">Open both side by side ${kbd('↵')}</button><span class="wr" style="margin:0 0 0 8px;align-self:center">adds <code>${p.key}:</code> to the left note’s frontmatter</span></div>` : ''}</article>`;
   const propView = `<div class="tens"><div class="tens-h"><div><h3>Proposed</h3><p>Relations Delu thinks it sees between two of your notes. Each shows two passages of yours, found word for word, and one line on why. Nothing counts until you confirm it.</p></div></div>
     <div class="tg-h">${G.smp('prop')}<span>Backs up · Expands on</span></div><div class="tg-on">2 proposed</div>
@@ -943,13 +943,13 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
 
   // ---------- states ----------
   frame('desktop-graph-empty', 'Graph, nothing to draw yet', 'With one note there is no picture to draw, so the graph says so and stops. No sample text, because none of it would be yours.',
-    G.win('desktop-graph-empty', 'light', G.sidebar('one', { graph: true }), graphMain(G.graphTop({ n: 0, p: 0 }), G.chips({ na: G.REL.map(r => r[0]), keys: false, right: '' }), `<div class="canvas"><div class="empty"><div class="em-ic">${ic('i-glasses')}</div><h5>Nothing to draw yet</h5><p>Write a few notes and link them with <span class="kbd" style="font-size:12px">[[</span>. The graph fills in as you go.</p></div></div>`, G.st(['1 note', '0 connections']))));
+    G.win('desktop-graph-empty', 'light', G.sidebar('one', { graph: true }), graphMain(G.graphTop({ n: 0, p: 0 }), G.chips({ na: G.REL.map(r => r[0]), keys: false, right: '' }), `<div class="canvas"><div class="empty"><div class="em-ic">${ic('i-delu')}</div><h5>Nothing to draw yet</h5><p>Write a few notes and link them with <span class="kbd" style="font-size:12px">[[</span>. The graph fills in as you go.</p></div></div>`, G.st(['1 note', '0 connections']))));
   const fitO = { s: 0.6, cx: 145, cy: -37 };
   const idxSt = G.st(['412 notes', '398 links · 3 tensions', 'Reading notes for meaning · 140 of 412']);
   frame('desktop-graph-indexing', 'Graph, still reading', 'Links are instant, so the graph draws them at once. Areas and similar notes wait for the meaning pass; the only sign of work is a number in the strip that changes at most once a second. No spinner, no progress bar.',
     G.win('desktop-graph-indexing', 'light', G.sidebar('field', { graph: true }), graphMain(G.graphTop(), G.chips({ na: ['sim', 'q'] }), `<div class="canvas">${world('index', CW, { ...fitO, areasOn: false })}${G.loose(63)}${G.zoom()}</div>`, idxSt)));
   frame('desktop-graph-indexing-notice', 'Graph, earlier-note search is off', 'Second crop of the same state. When earlier-note search is off the graph still works from links, tags and sources, and one strip above the canvas says what is missing. This is the only prompt.',
-    `<div class="crop" id="desktop-graph-indexing-notice" data-theme="light" style="height:330px">${G.graphTop()}${G.chips({ na: ['sim', 'q'] })}<div class="canvas" style="flex:1"><div class="notice">${ic('i-glasses')}<span>Similar notes and same questions need earlier-note search (30 MB, on this device).</span><button class="btn">Turn on</button><span class="x">${ic('i-x')}</span></div>${world('index', CW, { ...fitO, areasOn: false, h: 990, cy: 250 })}</div>${G.st(['412 notes', '398 links · 3 tensions', '<span class="hid">Similar and Same question unavailable</span>: earlier-note search is off'])}</div>`);
+    `<div class="crop" id="desktop-graph-indexing-notice" data-theme="light" style="height:330px">${G.graphTop()}${G.chips({ na: ['sim', 'q'] })}<div class="canvas" style="flex:1"><div class="notice">${ic('i-delu')}<span>Similar notes and same questions need earlier-note search (30 MB, on this device).</span><button class="btn">Turn on</button><span class="x">${ic('i-x')}</span></div>${world('index', CW, { ...fitO, areasOn: false, h: 990, cy: 250 })}</div>${G.st(['412 notes', '398 links · 3 tensions', '<span class="hid">Similar and Same question unavailable</span>: earlier-note search is off'])}</div>`);
   const onb = `<div class="card" style="left:20px;top:20px" role="dialog" aria-label="About the graph"><h5>${ic('i-graph')}Your notes, grouped by how they connect</h5><p>Areas are named after their most connected note, in your words. A dashed line is a relation Delu proposes; it counts only if you confirm it.</p><div class="acts"><button class="btn">${kg()}Show tensions</button><button class="btn btn--primary">Got it</button></div></div>`;
   frame('desktop-graph-onboarding', 'Graph, first open', 'No tour. The first time the graph opens on a library of twelve notes or more, one small card explains the two things that are not obvious (how areas get their names, and what a dashed line is), then goes away for good.',
     G.win('desktop-graph-onboarding', 'light', G.sidebar('field', { graph: true }), graphMain(G.graphTop(), G.chips(), `<div class="canvas">${world('fit', CW, fitO)}${onb}${G.loose(63)}${G.zoom()}</div>`, G.st(['412 notes · 9 areas', '414 connections shown of 1,236', 'similar lines show around a focused note']))));
@@ -991,8 +991,8 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
   // ---------- settings ----------
   const srow = (b, small, r) => `<div class="srow"><div class="l"><b>${b}</b>${small ? `<small>${small}</small>` : ''}</div><div class="r">${r}</div></div>`;
   const sw = on => `<span class="sw${on ? ' is-on' : ''}"></span>`;
-  const setNav = `<nav class="sb set-nav" aria-label="Settings sections"><div class="sb-top" style="padding-left:8px"><span class="wc"><i></i><i></i><i></i></span></div><div class="sb-label" style="padding-left:8px;padding-top:8px">Settings</div>
-    <ul class="sb-list" style="padding:0">${['General', 'Editor', 'Appearance'].map(t => `<li class="sb-item"><span class="t">${t}</span></li>`).join('')}<li class="sb-item">${ic('i-glasses')}<span class="t">Delu</span></li><li class="sb-item is-active">${ic('i-graph')}<span class="t">Connections and graph</span></li>${['Vault and files', 'Shortcuts', 'About'].map(t => `<li class="sb-item"><span class="t">${t}</span></li>`).join('')}</ul></nav>`;
+  const setNav = `<nav class="sb set-nav" aria-label="Settings sections"><div class="sb-top" style="padding-left:8px"><span class="wc"><i></i><i></i><i></i></span></div><div class="nv-exit" role="button" tabindex="0" aria-label="Back to Graph">${ic('i-chev-l')}<span class="t">Graph</span>${kbd('esc')}</div><div class="sb-label nv-lab">Settings</div>
+    <ul class="sb-list" style="padding:0">${['General', 'Editor', 'Appearance'].map(t => `<li class="sb-item"><span class="t">${t}</span></li>`).join('')}<li class="sb-item">${ic('i-delu')}<span class="t">Delu</span></li><li class="sb-item is-active">${ic('i-graph')}<span class="t">Connections and graph</span></li>${['Vault and files', 'Shortcuts', 'About'].map(t => `<li class="sb-item"><span class="t">${t}</span></li>`).join('')}</ul></nav>`;
   const legend = [['link', 'links to', 'your [[links]]'], ['sim', 'similar', 'by meaning'], ['q', 'asks the same question', 'by meaning'], ['cite', 'cites', 'your sources'], ['tag', 'shares a tag', 'your tags'], ['sup', 'backs up', 'your key'], ['elab', 'expands on', 'your key'], ['contra', 'pulls against', 'Delu'], ['prop', 'proposed, not yet confirmed', 'your model']];
   const setBody = `<div class="set-body2"><div class="set-h"><h3>Connections and graph</h3><p>Delu connects your notes by what you wrote: links, tags, sources and meaning. It runs on this device. The only thing it adds to a note is a relation you confirm, as a key in the frontmatter.</p></div>
     <div>
@@ -1024,7 +1024,7 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
       <div class="privacy">${ic('i-lock')}<span>Links, tags, sources, areas, layout and paths are worked out on this device with no network. Similar notes use the 30 MB model you already downloaded. Tensions and proposed relations come from Delu, with your model. Its one-line reasons and your decisions live in <span style="font-family:var(--font-mono);font-size:11.5px">.delu/graph/</span>. A relation you confirm is the only thing added to a <span style="font-family:var(--font-mono);font-size:11.5px">.md</span> file: one frontmatter key, never Delu’s words.</span></div>
     </div></div>`;
   frame('settings-connections', 'Settings: connections and graph', 'One section, every row from the spec. Relation checks have their own switch and hourly cap, and share the daily cap with Delu. The keys Confirm writes are listed apart from the ones Delu only reads. The legend under the keys shows every line style, including the dashed one of a proposed relation.',
-    `<div class="win win--set2" id="settings-connections" data-theme="light">${setNav}<div class="set-main"><header class="tb"><div class="crumb">Settings ${ic('i-chev-r')} <b>Connections and graph</b></div><div class="tb-right"><span class="reader-state">${kbd('esc')} back to writing</span></div></header>${setBody}</div></div>`,
+    `<div class="win win--set2" id="settings-connections" data-theme="light">${setNav}<div class="set-main"><header class="tb nv-tb"><span class="nv" role="group" aria-label="History"><button class="nv-b" aria-label="Back">${ic('n-back')}</button><button class="nv-b" aria-label="Forward" disabled>${ic('n-fwd')}</button></span><div class="crumb">Settings ${ic('i-chev-r')} <b>Connections and graph</b></div></header>${setBody}</div></div>`,
     '<b>Size:</b> drawn at 1440 × 1100 like the other desktop frames. The settings window itself keeps the 1180 × 820 layout of settings.png; there this section is one scrolling column.');
 })(G);
 
@@ -1046,7 +1046,7 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
   const cxSheet = `<div class="sheet is-safe" role="dialog" aria-label="Connections" style="height:506px;overflow:hidden"><div class="grab"></div>
     <div class="cx-h"><b>Connections</b><span class="num">12</span><span class="end"><span class="mseg"><span class="is-on">List</span><span>Graph</span></span></span></div>
     <div class="cx-b">${G.cxGroups({ touch: true, only: ['tension'] })}${flatRows(4)}</div></div>`;
-  const noteBar = mbar('Essays', `<span class="cnt" style="margin-right:6px">${ic('i-graph')}12${kg()}</span><span class="cnt">${ic('i-glasses')}4</span><span class="ib">${ic('i-more')}</span>`);
+  const noteBar = mbar('Essays', `<span class="cnt" style="margin-right:6px">${ic('i-graph')}12${kg()}</span><span class="cnt">${ic('i-delu')}4</span><span class="ib">${ic('i-more')}</span>`);
   const pcx = (id, theme) => dev(id, 'phone', theme, noteBar + noteTail + cxSheet);
   frame('phone-connections', 'Phone: connections sheet', 'Opened from the chip in the note’s top bar. The sheet rises to content height, at most 60 % of the screen, so the sentence that causes the tension stays in view above it. The tension is a card with the two passages stacked; everything else is one 48 px row per connection, a proposed relation first.',
     pcx('phone-connections', 'light'), '<b>Sheet heights:</b> at content height the groups flatten to rows that carry their relation name, and only a tension keeps its card. Dragging to full height brings back the group headers and quotes.');
@@ -1056,7 +1056,7 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
     <div class="pwell"><div class="who">This note</div><p class="q">${G.PROP.qa}</p></div>
     <div class="pwell"><div class="who">Theirs</div><p class="q">${G.PROP.qb}</p></div>
     <div class="chk">${ic('i-check')}both passages found word for word</div>
-    <p class="why">${ic('i-glasses')}<span>${G.PROP.why}</span></p>
+    <p class="why">${ic('i-delu')}<span>${G.PROP.why}</span></p>
     <div class="pk-acts" style="grid-template-columns:1.1fr 1.2fr .8fr"><button class="btn btn--primary">Confirm</button><button class="btn">Not related</button><button class="btn">Open</button></div>
     <div class="sheet-hint">Confirm adds supports: to this note’s frontmatter. Undo for 8 seconds.</div></div>`;
   frame('phone-proposal', 'Phone: a proposed relation', 'The same card as a sheet, opened from the Proposed row of the Connections sheet. The two passages stack in wells, Delu’s line sits under them in sans, and Confirm is the primary action. After Confirm the sheet closes and a toast offers Undo.',
@@ -1102,7 +1102,7 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
   const mten = (t, o = {}) => `<div class="mten">${o.swipe ? `<div class="under">Dismiss</div>` : ''}<div class="face"${o.swipe ? ' style="transform:translateX(-104px)"' : ''}>
       <div class="well"><p class="q">${t[0][0]}</p><div class="who" style="margin-top:4px">${t[0][1]} · ${t[0][2]}</div></div><div class="ne">${ic('k-contra')}</div>
       <div class="well"><p class="q">${t[1][0]}</p><div class="who" style="margin-top:4px">${t[1][1]} · ${t[1][2]}</div></div>
-      ${t[2] ? `<p class="rq">${ic('i-glasses')}<span>${t[2][0]}</span></p>` : ''}</div></div>`;
+      ${t[2] ? `<p class="rq">${ic('i-delu')}<span>${t[2][0]}</span></p>` : ''}</div></div>`;
   frame('phone-tensions', 'Phone: tensions', 'A pushed list. The two passages stack, with the plum glyph between them and Delu’s question underneath. Cards swipe as margin cards do: left to dismiss, right to pin. The second card is caught mid-swipe.',
     dev('phone-tensions', 'phone', 'light', mbar('Tensions', `<span class="cnt" style="margin-right:6px">3</span><span class="ib">${ic('i-filter')}</span>`) + `<div class="mscreen"><div class="mlist">
       <div class="tg-h" style="margin-top:4px">${kg()}<span>Parking reform <span class="ne">≠</span> Flat hunt</span></div><div class="tg-on">on: parking · flat · street</div>

@@ -78,7 +78,7 @@ Every step runs under `bash -eo pipefail`, with `PATH=$HOME/.cargo/bin:$PATH` in
 
 ## What release-web.yaml runs
 
-1. `wasm-opt-check` fails unless `wasm-opt` (binaryen) is on PATH. The release build runs `wasm-opt -Oz`, and `platforms/web/build.sh` skips that step silently when the tool is missing, so the check fails here instead. docs/architecture/DELU.md describes the tools.
+1. `wasm-opt-check` fails unless `wasm-opt` (binaryen) is on PATH. The release build runs `wasm-opt -Oz`, and `platforms/web/build.sh` skips that step silently when the tool is missing, so the check fails here instead. docs/architecture/APP.md describes the tools.
 2. `build` runs `scripts/web-build.sh "$PWD/dist/delu-web"` (the web profile, not FAST).
 3. `size-report` prints the raw and `gzip -9` size of every file in `dist/delu-web`, with totals. `dist/` is gitignored.
 4. `size-gate` runs `scripts/size-gate.py web dist/delu-web` and fails the run when the folder or the first load is over 35 MB, the wasm is over 30 MB (guardrails, about 15 % over the measured size), or the compressed folder is over 16 MB.
@@ -110,6 +110,10 @@ Live tests (`cargo test -p delu-llm --features live`) and live evals (`--client 
 ## Pre-commit hook
 
 `.githooks/pre-commit` runs `rustfmt --check --edition 2024` on the staged `.rs` files (vendored `vendor/` trees and merge commits are skipped) and blocks the commit with the list of unformatted files, because `cargo fmt --check` is the first CI step. `scripts/install-hooks.sh` sets `core.hooksPath` to `.githooks` when it is unset; `just setup`, `just dev`, `scripts/ci-local.sh` and every script that sources `scripts/cargo-cache.sh` call it, and the setting is shared by all worktrees. Fix with `cargo xtask fmt`; `git commit --no-verify` bypasses it.
+
+## Pre-push hook
+
+`.githooks/pre-push` runs the same `rustfmt --check --edition 2024` (with `rustfmt.toml`, as `xtask/src/fmt.rs` does) on the `.rs` files outside `vendor/` that the pushed commits changed, so merge commits, which pre-commit skips, are covered. The range comes from the refs git sends on stdin (a new branch is compared with all remote refs), else `@{u}..HEAD`, else every tracked `.rs` file. On failure it prints the file list and `run scripts/xtask.sh fmt`. `git push --no-verify` bypasses it.
 
 ## Logs
 

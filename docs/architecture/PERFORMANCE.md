@@ -1,6 +1,6 @@
 # Editor performance benchmarks
 
-Launch, opening, typing and scrolling for any build (shipped binaries included) are measured with [tools/perf/launch](../../tools/perf/launch/README.md); the 0.1.14 and 0.2.1 baseline is in [performance/baseline-0.1.14-0.2.1.md](performance/baseline-0.1.14-0.2.1.md).
+Launch, opening, typing and scrolling for any build (shipped binaries included) are measured with [tools/perf/launch](../../tools/perf/launch/README.md).
 
 The README reports results from this procedure. Use the same scripts to reproduce it on your own machine.
 
@@ -259,7 +259,7 @@ Cold first open (no parse cache), measured 2026-11-25 on the Mac mini above, [ha
 | Main-thread frame while loading, P50 | — | 1-7 ms | 0.6-1.2 ms |
 | Taking the result in (one frame) | — | 55-71 ms | 300-420 ms |
 
-An import (Markdown files, a folder, an Obsidian vault, 思源笔记) is written by a `tree_writer` off the main thread the same way; it now lists the library there too, and the window's store takes over the writer (`Store::adopt`) instead of reading the whole library again to find the new pages. Taking an import of 20 notes in, on the main thread (two runs each, against `b9c78d1`): 35-38 ms → 2-3 ms in a 2,000-note library, 173-206 ms → 15-18 ms in the 15,000-note one. `tools/harness/import_open.py` checks that what was imported is in front.
+An import (Markdown files, a folder, an Obsidian vault) is written by a `tree_writer` off the main thread the same way; it now lists the library there too, and the window's store takes over the writer (`Store::adopt`) instead of reading the whole library again to find the new pages. Taking an import of 20 notes in, on the main thread (two runs each, against `b9c78d1`): 35-38 ms → 2-3 ms in a 2,000-note library, 173-206 ms → 15-18 ms in the 15,000-note one. `tools/harness/import_open.py` checks that what was imported is in front.
 
 Before, the 15,000-note window showed nothing for the 2.0 s of the `list` plus 1.1 s for the first folder's numbering. A file opened during loading costs one more `list` at the hand-back (264 ms for 60,000 notes). What the hand-back still takes is `begin_write` and `settings()` in opening the start folder, sorting the entries and the first frame laying out the rows.
 
@@ -305,7 +305,7 @@ TMPDIR=$TMPDIR cargo bench -p delu-doc --bench add_folder_bench -- $TMPDIR/codet
 
 ## Folder pages: hover, card previews and opening
 
-A folder card opens a little when the pointer is on it (the papers inside rise, springs driven by `request_animation_frame`). Users saw it drop a few frames now and then, at random. Measured 2026-11-28 on the Mac mini above against `66ee92a` (`perf/round-2026-11`), on the 15,000-note vault plus `tools/perf/gen_gallery.py` (`Gallery/`: 24 albums of four photo notes and 30 loose ones, 3024 × 2016 JPEGs), a `Data/` folder with a 1.3 MB document and a 数据库 of 30,000 records and 31 columns (3,013 of them with a photo attachment).
+A folder card opens a little when the pointer is on it (the papers inside rise, springs driven by `request_animation_frame`). Users saw it drop a few frames now and then, at random. Measured 2026-11-28 on the Mac mini above against `66ee92a` (`perf/round-2026-11`), on the 15,000-note vault plus `tools/perf/gen_gallery.py` (`Gallery/`: 24 albums of four photo notes and 30 loose ones, 3024 × 2016 JPEGs), a `Data/` folder with a 1.3 MB document (the 30,000-record 数据库 it also held is gone with the feature).
 
 ### Method
 
@@ -317,8 +317,7 @@ A hover frame on `Gallery` costs about 45 M instructions (2.7-5 ms on a performa
 
 | What else ran in the frame | Before | After |
 |---|---:|---:|
-| A card preview asking the disk (`stat` of its image, of a table's file, of its folder) while being built, and every 2 s for tables | 5-10 samples of `stat` in 10 s of hovering | none (paths resolved once per document change, file times kept 2 s) |
-| A 数据库 card first drawn: the whole table read, its view run and every cell turned to text, to show 8 rows of 5 columns | 114-398 ms | 0 on the main thread (read in the background, only what it shows: 118-312 ms there) |
+| A card preview asking the disk (`stat` of its image, of its folder) while being built | 5-10 samples of `stat` in 10 s of hovering | none (paths resolved once per document change) |
 | A listing handed back after a file changed on disk (`Store::adopt`, the old entries freed, sorted) | 21-27 ms | 8.5-10 ms |
 | Sorting the entries after it | 2.9 ms | 1.6 ms (an index permutation, entries moved once) |
 | The window coming forward: `Store::list` on the main thread | 38-44 ms | 0 (listed in the background like the 2 s check) |
@@ -334,13 +333,11 @@ The frames still over 8.3 ms after the fix are the efficiency core under load: t
 
 ### Opening pages
 
-Opening a page or folder set its opened time in memory and wrote this computer's metadata file later, but neither told the store that memory was still what the disk says, so the next write (the 手动排序 check of every folder opened, the view state itself) read and merged every device's metadata file again. Opening a 数据库 also read the file and its newest version whole, twice per visit (the version kept when opening and when leaving). Main-thread time, 15,000-note vault, median of six to thirteen opens:
+Opening a page or folder set its opened time in memory and wrote this computer's metadata file later, but neither told the store that memory was still what the disk says, so the next write (the 手动排序 check of every folder opened, the view state itself) read and merged every device's metadata file again. Main-thread time, 15,000-note vault, median of six to thirteen opens:
 
 | Opening | Before | After |
 |---|---:|---:|
 | A folder (`initialize_manual_order`) | 48-85 ms | 9-22 ms |
-| The 30,000-record 数据库 (`try_open`) | 107-132 ms | 90-104 ms |
-| A document after it (`try_open`, the table's version check on leaving) | 26-40 ms | 18-24 ms |
 
 The rest of opening the table is loading its records into the view. With the harness, a click reaches the screen 200-400 ms later on this machine, but most of that is its 8 ms timer firing late under load: the main thread is idle for about 80 % of it.
 
@@ -352,21 +349,18 @@ Starting with the 60,000-note vault (`gen_library.py --vault 60000`): the first 
 
 Physical footprint (Activity Monitor's 内存 column) by `tools/perf/mem_probe.py`, measured 2026-11-28 on the Mac mini above at 1× scale (on a 2× display the window's surfaces, glyph atlases and decoded pictures take about four times as much). `small` is malloc's small and tiny regions (entries, metadata, layout), `pixels` its large blocks and untagged VM (decoded images, big buffers), `gpu` textures. Each point is taken some seconds after getting there. The same step differs by up to 90 MB between runs, depending on when a background listing or a metadata merge last ran: compare trends, not single numbers.
 
-The library is the 15,000-note vault with `Gallery/` and `Data/` as in [Folder pages](#folder-pages-hover-card-previews-and-opening), plus a note with 30 of the photos and a 画板 with the same 30 (`Gallery/Many photos.md`, `Gallery/Photo board.excalidraw`). Three rounds of: `Inbox` scrolled through, the 1.3 MB document scrolled through, the 30,000-record 数据库 scrolled, `Gallery`, the photo note scrolled, the board, then Home for 35 s. MB, mean of two runs:
+The library is the 15,000-note vault with `Gallery/` and `Data/` as in [Folder pages](#folder-pages-hover-card-previews-and-opening), plus a note with 30 of the photos (`Gallery/Many photos.md`). Three rounds of: `Inbox` scrolled through, the 1.3 MB document scrolled through, `Gallery`, the photo note scrolled, then Home for 35 s. MB, mean of two runs:
 
 | Step | Total | small | pixels | gpu |
 |---|---:|---:|---:|---:|
 | Started (listed) | 294 | 150 | 98 | 27 |
 | `Inbox` (3,016 cards) | 334 | 179 | 101 | 27 |
 | 1.3 MB document | 364 | 210 | 107 | 27 |
-| 数据库, 30,000 records × 31 columns | 417 | 255 | 117 | 27 |
 | `Gallery` (album cards with photos) | 420 | 263 | 104 | 35 |
 | 30 photos in one note | 517 | 251 | 146 | 101 |
-| 30 photos on a board | 396 | 237 | 106 | 39 |
 | Home, 35 s later | 346 | 188 | 104 | 35 |
 
-- **Pictures** are the largest step and are given back: the photo note adds about 66 MB of textures and 40-45 MB of pixels, gone again a page later (`DocImages` decodes at the size shown, keeps only the atlas texture once drawn, and drops what no window drew for 30 s or past 64 MiB). The board decodes at its zoom (26 % here), so the same 30 photos add only a few MB. The folder page's photo cards add about 8 MB of textures.
-- **The 数据库** costs 23 MB while open on its own (scrolled to its photo column and through about 7,500 rows; the grid shows attachments as names, decoding nothing) and is given back on leaving.
+- **Pictures** are the largest step and are given back: the photo note adds about 66 MB of textures and 40-45 MB of pixels, gone again a page later (`DocImages` decodes at the size shown, keeps only the atlas texture once drawn, and drops what no window drew for 30 s or past 64 MiB). The folder page's photo cards add about 8 MB of textures.
 - **Long use** does not only grow: after each round Home is at 299-307 MB in one run and 476, 379, 310 MB in the other, and at the end of the third round both are back within 30 MB of the start. No leak (the earlier `leaks` run found 2.4 KB).
 - **Many notes** cost about 10 KB each, all the time: 280-316 MB for the 15,000-note vault and 700-750 MB for 60,000 notes (`small` 444-487 MB, `pixels` 210 MB), most of it the entries (each with its whole text for search and previews) and the metadata kept in several copies (the merged view, the index, and a copy of the index to tell whether memory is still what the disk says).
 
@@ -378,7 +372,7 @@ Handing freed pages back to the system (`malloc_zone_pressure_relief`) on every 
 cargo build --release --locked --features devtools
 python3 tools/perf/gen_library.py --vault 15000 $TMPDIR/perf/vault
 python3 tools/perf/gen_gallery.py $TMPDIR/perf/vault
-python3 tools/perf/gen_scenarios.py $TMPDIR/perf/vault $TMPDIR/perf/work   # then the 数据库, as its docstring says
+python3 tools/perf/gen_scenarios.py $TMPDIR/perf/vault $TMPDIR/perf/work
 # hover: frame log and the main thread meanwhile
 FDL_FRAMES=1 python3 tools/harness/run.py tools/harness/examples/hover-cards.txt $TMPDIR/perf/vault $TMPDIR/perf/hover &
 sleep 12; sample delu-pad 10 -file $TMPDIR/perf/hover.sample; wait
@@ -386,29 +380,3 @@ grep -a 'frame-time\|busy' $TMPDIR/perf/hover/log
 # memory by scenario
 python3 tools/perf/mem_probe.py tools/perf/mem/library.txt $TMPDIR/perf/vault $TMPDIR/perf/mem after
 ```
-
-## Database thumbnails
-
-A folder page's card shows a 数据库 (a table file, or a block in a page) as the top-left of its grid in miniature, drawn as the grid draws it (`src/table/still.rs`). Built from the grid's own elements, a page of such cards tripled the frame time, so the miniature is laid out once into a list of fills, lines and shaped text and painted from that list each frame. The cut-down data (`table::Still`) is read and built on the background executor, as the text table was ([Folder pages](#folder-pages-hover-card-previews-and-opening)); the main thread only lays it out, once per card and look. This compares it with the plain text table of 8 rows × 5 columns the cards showed before.
-
-| Item | Value |
-|---|---|
-| Date | 2026-11-28 |
-| Source | `perf/round-2026-11` `46e0ae1` (before: its text table, read in the background; the same patches as `8bd9dfd` on 0.2.0) and `feat/db-thumb` on top of it (after), `cargo build --release --locked --features devtools` |
-| Machine | Mac mini, Apple M6, 16 GiB, macOS 27.2, shared with other builds (load average 2.6–3.6 during the runs) |
-| Window | 1300 × 850 pt |
-| Library | `gen_library.py --tables 60`: a folder of 60 table files (the guides' Reading list) and 20 pages with one as a block |
-
-[db-thumbs.txt](../../tools/harness/examples/db-thumbs.txt) opens the folder, times the first frame after it, idle frames, scrolling down and back up (80 wheel steps each) and the pointer moving over cards. Three runs of each build, alternating; frame times in ms, p50 / p95, the range over the three runs:
-
-| Frames | Before | After |
-|---|---|---|
-| First frame on the folder | 4.6–4.8 | 6.4–7.9 |
-| Idle (`noop`) | 8.2–9.7 / 9.3–22.8 | 3.9–4.9 / 5.0–8.9 |
-| Scrolling down | 9.4–10.5 / 11.8–20.7 | 4.3–4.5 / 6.8–6.9 |
-| Scrolling up | 9.4–10.4 / 10.6–31.3 | 4.2–4.9 / 4.8–5.8 |
-| Pointer over cards | 8.0–9.8 / 9.3–22.3 | 4.0–4.9 / 4.4–9.5 |
-
-Both read the cards off the main thread, so the first frame waits on no file in either. The miniature's marks are laid out on the main thread when its data comes in, once per card; the first frame is likely the one that lays out the cards read by then. With four 数据库 of 30,000 records × 30 columns in a folder (`FDL_FRAMES`, two runs each), the reads take 116–294 ms on the background executor in both, and the slowest frame is 28–38 ms before and 10–14 ms after.
-
-Memory (`tools/perf/mem_probe.py`, two runs each): with the folder open, 99–100 MB before and 100 MB after; scrolled to its end, every one of the 80 cards drawn, 107–108 MB before and 127–128 MB after, about 250 KB a card. Each card keeps only the rows and columns it can show (`table::Still`) and its laid-out marks (most of it likely the shaped text of the rows in sight, not broken down further) until the file changes; at most 128 of them, as many as the previews, so at most about 32 MB.

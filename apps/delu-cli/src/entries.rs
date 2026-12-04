@@ -2,7 +2,7 @@
 //! whole: rename, move (into a folder of any top-level folder, or to a place
 //! among its siblings, as a drag does), move to the trash, pin, copy. A
 //! folder is named by its path or name (a trailing `/` says it is one); a
-//! folder's 正文 stands for its folder, as the two are one row in the app.
+//! folder's own document stands for its folder, as the two are one row in the app.
 //! Each is kept until commit, as every write is.
 
 use serde_json::{Value, json};
@@ -38,7 +38,7 @@ impl Session {
         };
         match doc {
             Some(Ok(id)) => {
-                // A folder's 正文 is its folder's row.
+                // A folder's own document is its folder's row.
                 if let Some(f) = self
                     .entries
                     .iter()
@@ -76,7 +76,7 @@ impl Session {
                     format!("{} is a top-level folder", self.top_name(&k)),
                 )
                 .hint("`delu folders rename|remove|order` changes the top-level folders")),
-                Ok(None) => Err(fail("bad_args", "主页 itself is no document or folder")),
+                Ok(None) => Err(fail("bad_args", "Home itself is no document or folder")),
                 Err(f) => Err(match doc {
                     Some(Err(e)) => e,
                     _ => f,
@@ -125,10 +125,10 @@ impl Session {
                 });
             }
             "duplicate" => {
-                // As the app names it: "<标题> 副本".
+                // As the app names it: "<title> copy".
                 let title = arg(a, "title")
                     .map(str::to_string)
-                    .unwrap_or_else(|| format!("{} 副本", it.title));
+                    .unwrap_or_else(|| format!("{} copy", it.title));
                 v["duplicate"] = json!(title);
                 self.pending.push(Pending::Duplicate { id: it.id, title });
             }
@@ -139,7 +139,7 @@ impl Session {
 
     /// `mv ITEM FOLDER` into another folder (any top-level folder: the files go
     /// over, links follow), and/or among its siblings: `before`/`after` one,
-    /// `to: start|end`, as a drag in the sidebar or a folder page's 手动排序 does.
+    /// `to: start|end`, as a drag in the sidebar or a folder page's manual order does.
     fn mv(&mut self, it: Item, a: &Value) -> R<Value> {
         let anchor = ["before", "after"]
             .into_iter()
@@ -229,12 +229,16 @@ impl Session {
         Ok(v)
     }
 
-    /// 新建子文档: where a new document under `spec` goes (checked now, made at commit).
+    /// New subpage: where a new document under `spec` goes (checked now, made at commit).
     pub(crate) fn child_parent(&mut self, spec: &str) -> R<(String, String)> {
         let it = self.item_at(spec, None)?;
         let ok = self.lib(&it.top)?.can_have_children(&it.id);
         if !ok {
-            return Err(fail("bad_place", format!("{} cannot hold child pages", it.path)).hint("a Delu Pad document (not a Markdown file, 画板 or 数据库) or a folder with a 正文 can"));
+            return Err(
+                fail("bad_place", format!("{} cannot hold child pages", it.path)).hint(
+                    "a Delu Pad document (not a Markdown file) or a folder with a own document can",
+                ),
+            );
         }
         Ok((it.top, it.id))
     }
@@ -255,7 +259,7 @@ fn switch(a: &Value, k: &str) -> R<Option<bool>> {
 }
 
 impl Session {
-    /// 文档信息 (a folder's too): where it is, its times, 字数 and 字符数, its size.
+    /// document info (a folder's too): where it is, its times, word and character counts, its size.
     pub(crate) fn doc_info(&mut self, a: &Value) -> R<Value> {
         let it = self.item(a)?;
         let e = self
@@ -304,8 +308,8 @@ impl Session {
         Ok(v)
     }
 
-    /// A document's own settings the app keeps: 文档图标 and 封面 in the file; 页宽, 阅读模式,
-    /// 显示引用列表, the pinned 目录 and the 文档信息 row in the library's index. Read, or set at commit.
+    /// A document's own settings the app keeps: document icon in the file; page width, reading mode,
+    /// references list, the pinned outline and the info row in the library's index. Read, or set at commit.
     pub(crate) fn props(&mut self, a: &Value) -> R<Value> {
         let it = self.item(a)?;
         if it.kind == "folder" {
@@ -317,9 +321,9 @@ impl Session {
         let i = self.doc_arg(&json!({ "doc": it.id }))?;
         let width = match arg(a, "width") {
             None => None,
-            Some("standard" | "default" | "默认") => Some(delu_doc::store::PageWidth::Standard),
-            Some("wide" | "较宽") => Some(delu_doc::store::PageWidth::Wide),
-            Some("full" | "全宽") => Some(delu_doc::store::PageWidth::Full),
+            Some("standard" | "default") => Some(delu_doc::store::PageWidth::Standard),
+            Some("wide") => Some(delu_doc::store::PageWidth::Wide),
+            Some("full") => Some(delu_doc::store::PageWidth::Full),
             Some(w) => {
                 return Err(fail(
                     "bad_args",
@@ -361,7 +365,7 @@ impl Session {
                 Some(r)
             }
         };
-        // The file's own: an icon (an emoji) and a cover (a picture, copied in at commit).
+        // The file's own: an icon (an emoji).
         let icon = match arg(a, "icon") {
             None => None,
             Some("none" | "") => Some(None),
@@ -371,52 +375,12 @@ impl Session {
                     .hint("pass one emoji, e.g. --icon 📝, or none"));
             }
         };
-        let cover = match arg(a, "cover") {
-            None => None,
-            Some("none" | "") => Some(None),
-            Some(p) => {
-                if self.sandbox {
-                    return Err(fail("sandbox", "a script cannot bring in a picture")
-                        .hint("set the cover with `delu props DOC --cover FILE` from the shell"));
-                }
-                let dir = self.top_dir(&it.top);
-                let assets = delu_doc::store::Store::assets_in(&dir);
-                let path =
-                    std::path::absolute(p).map_err(|e| fail("bad_args", format!("{p}: {e}")))?;
-                let (from, to) = crate::library::picture_copy(
-                    &dir,
-                    &assets,
-                    &path.to_string_lossy(),
-                    self.assets.len(),
-                )
-                .ok_or_else(|| {
-                    fail(
-                        "bad_args",
-                        format!(
-                            "{p} is no picture (jpeg, png, gif, webp or bmp) outside the library"
-                        ),
-                    )
-                })?;
-                self.assets.push((from, to.clone()));
-                Some(Some(delu_doc::model::Cover {
-                    src: to.to_string_lossy().into_owned(),
-                    x: 0.,
-                    y: 0.,
-                }))
-            }
-        };
-        let at = |k: &str| {
-            a.get(k)
-                .and_then(Value::as_f64)
-                .map(|f| (f as f32).clamp(-1., 1.))
-        };
-        let (cx, cy) = (at("cover_x"), at("cover_y"));
         let kind = self.docs[i].kind;
-        if (icon.is_some() || cover.is_some() || cx.is_some() || cy.is_some()) && kind != "doc" {
+        if icon.is_some() && kind != "doc" {
             return Err(fail(
                 "bad_args",
                 format!(
-                    "{} is a {kind}: only a Delu Pad document has an icon and a cover",
+                    "{} is a {kind}: only a Delu Pad document has an icon",
                     it.path
                 ),
             ));
@@ -427,21 +391,6 @@ impl Session {
         {
             d.doc.icon = x;
             d.dirty = true;
-        }
-        if let Some(c) = cover
-            && d.doc.cover != c
-        {
-            d.doc.cover = c;
-            d.dirty = true;
-        }
-        if (cx.is_some() || cy.is_some())
-            && let Some(c) = &mut d.doc.cover
-        {
-            let was = (c.x, c.y);
-            (c.x, c.y) = (cx.unwrap_or(c.x), cy.unwrap_or(c.y));
-            if (c.x, c.y) != was {
-                d.dirty = true;
-            }
         }
         if width.is_some()
             || reading.is_some()
@@ -466,15 +415,13 @@ impl Session {
         let m = &e.meta;
         let w = width.unwrap_or(m.width);
         let row = info.unwrap_or(m.info);
-        Ok(
-            json!({ "path": it.path, "icon": d.doc.icon, "cover": d.doc.cover.as_ref().map(|c| json!({ "src": c.src, "x": c.x, "y": c.y })),
+        Ok(json!({ "path": it.path, "icon": d.doc.icon,
             "width": match w { delu_doc::store::PageWidth::Standard => "standard", delu_doc::store::PageWidth::Wide => "wide", delu_doc::store::PageWidth::Full => "full" },
             "reading": reading.unwrap_or(m.reading), "refs": refs.unwrap_or(!m.refs_hidden), "outline": outline.unwrap_or(!m.catalogue_closed),
-            "info_row": if row.hidden { json!("off") } else { json!([row.created.then_some("created"), row.modified.then_some("modified")].into_iter().flatten().collect::<Vec<_>>()) } }),
-        )
+            "info_row": if row.hidden { json!("off") } else { json!([row.created.then_some("created"), row.modified.then_some("modified")].into_iter().flatten().collect::<Vec<_>>()) } }))
     }
 
-    /// 转换为 Markdown / 转换为 Delu Pad 文档: what would be lost is listed first, and `force` goes ahead.
+    /// Convert to Markdown / Convert to Delu Pad document: what would be lost is listed first, and `force` goes ahead.
     pub(crate) fn convert(&mut self, a: &Value) -> R<Value> {
         let it = self.item(a)?;
         let markdown = match arg(a, "to") {
@@ -538,8 +485,8 @@ fn snake(s: &str) -> String {
 }
 
 impl Session {
-    /// 下载为 → Markdown (仅文本, or 所有内容 with `all`: pictures, files and 画板 beside it in
-    /// `<name>.assets/`); a 画板 as SVG or `.excalidraw`. Writes outside the library at once.
+    /// Download as → Markdown (text only, or everything with `all`: pictures and files beside it in
+    /// `<name>.assets/`). Writes outside the library at once.
     pub(crate) fn export(&mut self, a: &Value) -> R<Value> {
         if self.sandbox {
             return Err(
@@ -567,11 +514,7 @@ impl Session {
             ));
         }
         let i = match it.kind {
-            "doc" | "md" | "board" => self.doc_arg(&json!({ "doc": it.id }))?,
-            "table" => {
-                return Err(fail("bad_args", format!("{} is a table", it.path))
-                    .hint("tables export as CSV: delu table export TABLE --csv FILE"));
-            }
+            "doc" | "md" => self.doc_arg(&json!({ "doc": it.id }))?,
             k => {
                 return Err(fail(
                     "bad_args",
@@ -584,26 +527,8 @@ impl Session {
         let mut v = json!({ "path": it.path, "file": to.display().to_string() });
         let io = |e: anyhow::Error| fail("io", format!("{}: {e:#}", to.display()));
         match (it.kind, ext.as_str()) {
-            ("board", "svg" | "excalidraw") => {
-                let bd = delu_doc::whiteboard::board_of(&doc)
-                    .cloned()
-                    .unwrap_or_default();
-                let text = if ext == "svg" {
-                    bd.svg_in(&root)
-                } else {
-                    bd.file_json()
-                };
-                delu_doc::vfs::write(&to, text).map_err(|e| io(e.into()))?;
-                v["format"] = json!(ext);
-            }
-            ("board", _) => {
-                return Err(fail(
-                    "bad_args",
-                    "a 画板 exports to FILE.svg or FILE.excalidraw",
-                ));
-            }
             (_, "md" | "markdown") => {
-                // 子页面列表 shows the pages under it: a folder's 正文 lists the folder's.
+                // subpages list shows the pages under it: a folder's own document lists the folder's.
                 let folder = self
                     .entries
                     .iter()
@@ -645,7 +570,7 @@ impl Session {
                     "bad_args",
                     format!("export to FILE.md: {ext:?} is not one Delu Pad writes"),
                 )
-                .hint("PDF and printing need the app (下载为 → PDF)"));
+                .hint("PDF and printing need the app (Download as › PDF)"));
             }
         }
         Ok(v)

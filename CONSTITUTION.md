@@ -4,18 +4,19 @@ The non-negotiable engineering principles of Delu Pad. Last amended 4 Dec 2026. 
 
 ## Preamble
 
-Delu Pad is a fun, whimsical writing app that stays open all day on laptops, phones and in a browser tab. Four things make that possible. They are core values:
+Delu Pad is a fun, whimsical writing app that stays open all day on laptops, phones and in a browser tab. Five things make that possible. They are core values:
 
 1. **Memory footprint**
 2. **Power consumption efficiency**
 3. **Token efficiency**
 4. **Latency and UI smoothness**
+5. **Privacy and security**
 
-Useful, fun features come first: they outweigh small costs in battery life and memory. The four values shape how a feature is built, not whether it ships. Be conscious of every cost and pick the lean implementation, and never be egregious: no work at rest, no unbounded growth, no waste for its own sake.
+Useful, fun features come first: they outweigh small costs in battery life and memory. The first four values shape how a feature is built, not whether it ships. The fifth is not traded for features: a feature that needs the user's words to leave the device, or a new host, says so and waits for the user to turn it on (Article 6). Be conscious of every cost and pick the lean implementation, and never be egregious: no work at rest, no unbounded growth, no waste for its own sake.
 
 A change that trips a budget or guardrail needs a short written note in its commit or PR: what it buys, what it costs, and what was tried instead. A large regression needs the owner's sign-off as well. That means a budget blown by a wide margin, idle CPU above zero, or memory that grows without bound. "We will fix it later" is not a justification.
 
-This document sits above CLAUDE.md, AGENTS.md and the other docs on these four topics. [docs/spec/BRIEF.md](docs/spec/BRIEF.md) §7 holds the product budget table. Where the two differ, the stricter number applies until the owner resolves it.
+This document sits above CLAUDE.md, AGENTS.md and the other docs on these five topics. [docs/spec/BRIEF.md](docs/spec/BRIEF.md) §7 holds the product budget table. Where the two differ, the stricter number applies until the owner resolves it.
 
 ## How to read the budgets
 
@@ -39,26 +40,26 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 
 | Metric | Budget | Status | Source or baseline |
 |---|---|---|---|
-| Idle memory, 5k notes, one window | < 150 MB | stated | BRIEF §3.1 and §7. The fork measured 148.9 MB with 2,001 notes (physical footprint, `docs/performance/idle-497.md`): at the limit, no headroom |
+| Idle memory, 5k notes, one window | < 150 MB | stated | BRIEF §3.1 and §7. The fork measured 148.9 MB with 2,001 notes (physical footprint, `docs/architecture/fork-history.md`): at the limit, no headroom |
 | Memory, 50k notes | < 300 MB | stated | BRIEF §7. Graph at 20k notes: petgraph +32 MB native, +22.6 MB wasm; relate +440 MB, rejected for this reason |
 | Vector table, 50k chunks | about 13 MB | stated | BRIEF §3 stack table, flat int8 table |
 | Web download (folder and first load) | <= 35 MB (guardrail) | measured | BRIEF §7 said under 30 MB; the owner relaxed it on 4 Dec 2026 to a guardrail against dramatic growth. Measured 4 Dec 2026: 30.7 MB folder, 28.3 MB first load. Gate: `size-gate-web` in `cicd/ci.yaml` and `size-gate` in `cicd/release-web.yaml` (`scripts/size-gate.py web`) fail the build over the budget |
-| Web wasm | <= 30 MB (guardrail; 26.2 MB measured) | measured | 26,177,032 bytes after `wasm-opt -Oz` on 4 Dec 2026 (was 24.1 MB in `docs/architecture/DELU.md`; the graph runtime, phone shell, versioning and logo added about 2 MB, with no single accidental cause). Same gate |
+| Web wasm | <= 30 MB (guardrail; 26.2 MB measured) | measured | 26,177,032 bytes after `wasm-opt -Oz` on 4 Dec 2026 (was 24.1 MB in `docs/architecture/APP.md`; the graph runtime, phone shell, versioning and logo added about 2 MB, with no single accidental cause). Same gate |
 | Compressed web download | 9 to 16 MB | stated | BRIEF §3.3. Measured 9.3 MB brotli for the folder. Same gate checks the 16 MB ceiling |
 | Desktop installer (.dmg) | < 30 MB | proposed | Same ceiling as web; Quiet ships 18 MB. Not measured on this tree yet (needs the dist build). Gate: `size-gate-macos` in `cicd/release-native.yaml` (`scripts/size-gate.py macos`), on the .dmg |
-| macOS .app folder | no number yet | proposed | The same gate prints it. Set a budget in `cicd/budgets.json` (`macos.app`) from the first measurement; it holds the `quiet` command line tool too |
+| macOS .app folder | no number yet | proposed | The same gate prints it. Set a budget in `cicd/budgets.json` (`macos.app`) from the first measurement; it holds the `delu` command line tool too |
 | Android APK | < 60 MB | measured | 4 Dec 2026, arm64-v8a: debug variant 74.9 MB (`libdelu_pad.so` 71.2 MB stored); release variant 23.5 MB (`VARIANT=release scripts/android-build.sh`: opt-level s, fat LTO, symbols stripped, library deflated; the .so is 45.7 MB, so about 52 MB if stored, still under). The 110 MB in older notes predates this tree. Gate: `size-gate-apk` in `cicd/release-native.yaml` |
 | Idle memory on Android, one note open | < 200 MB | proposed | Not measured yet |
 | Memory growth, open and close a note with images, three cycles | within +10 % of the first cycle | proposed | The `docs/architecture/MEMORY.md` experiments took Home from 1,160 MB to 207 MB; keep it there. Manual: `tools/perf/mem_probe.py`; not in the perf DAG |
 | Embedding model in memory | 0 MB unless "Search by meaning" is on | stated | BRIEF §7; `LazyEmbedder` drops on switch-off. The model file is about 30 MB and is downloaded once, never bundled |
-| AI client footprint | no JS engine in the app process; the rig-core client adds at most about 11 MB peak RSS at first AI use | measured | `delu-llm` runs on rig-core (pinned) and replaced the QuickJS path. The harness spike measured QuickJS at +29.5 MB peak RSS and a 56 ms start, rig at +10.8 MB (`docs/research/research-harness-spike.md`). QuickJS now lives only in the `quiet` command line tool (`apps/delu-cli`, native), a separate process. Build the client on first AI use |
+| AI client footprint | no JS engine in the app process; the rig-core client adds at most about 11 MB peak RSS at first AI use | measured | `delu-llm` runs on rig-core (pinned) and replaced the QuickJS path. The harness spike measured QuickJS at +29.5 MB peak RSS and a 56 ms start, rig at +10.8 MB (`docs/research/research-harness-spike.md`). QuickJS now lives only in the `delu` command line tool (`apps/delu-cli`, native), a separate process. Build the client on first AI use |
 
 **How to measure.**
 
 - Desktop idle footprint: `cicd/perf.yaml` (`idle` step: `tools/perf/idle_probe.py` on scratch libraries of 2,000 and 15,000 notes, macOS physical footprint) judged against `cicd/budgets.json`. Run on demand and nightly by Dagu's schedule; not in the default CI. Growth over cycles: `tools/perf/mem_probe.py`, manual.
 - Sizes: `scripts/size-gate.py` fails the build over a size budget. Web: `size-gate-web` in `cicd/ci.yaml` and `size-gate` in `cicd/release-web.yaml` (after the `size-report` table). Android and macOS: `size-gate-apk` and `size-gate-macos` in `cicd/release-native.yaml`, on demand.
 - Binary and RSS cost of a dependency: build it in a probe and compare, as the harness spike (`docs/research/research-harness-spike.md`) and the graph spike (`docs/research/research-graph-engine-spike.md`) did. Manual.
-- Graph memory: `spikes/graph` bench; the perf DAG runs `cargo bench -p delu-graph` once that crate exists and records "skipped" until then.
+- Graph memory: `cargo bench -p delu-graph` (benches `budgets` and `incremental`); the perf DAG runs it and records the result.
 
 **Rules.**
 
@@ -83,10 +84,10 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 
 | Metric | Budget | Status | Source or baseline |
 |---|---|---|---|
-| Idle CPU after 30 s, note open | 0 % (no redraw loop); the gate allows 0.3 % at 2,000 notes | stated, measured | BRIEF §3.1 and §7. The fork measured 0.1 to 0.3 % on short and 2,001-note libraries (`idle-497.md`): close, not zero. Gate: `idle` and `report` steps of `cicd/perf.yaml` (`idle.cpu_pct.2k`) |
+| Idle CPU after 30 s, note open | 0 % (no redraw loop); the gate allows 0.3 % at 2,000 notes | stated, measured | BRIEF §3.1 and §7. The fork measured 0.1 to 0.3 % on short and 2,001-note libraries (`fork-history.md`): close, not zero. Gate: `idle` and `report` steps of `cicd/perf.yaml` (`idle.cpu_pct.2k`) |
 | Idle CPU, 15k-note library, one window | < 0.5 % over 60 s | proposed | Fork measured elevated multi-window CPU (up to 20 % in some runs, unexplained): investigate before shipping. Gate: `cicd/perf.yaml` (`idle.cpu_pct.15k`) |
 | Idle CPU, window hidden or minimised | < 0.1 % | proposed | Fork measured 0.1 to 0.2 % (0.20 % on 2,001 notes hidden, so this is over today). Gate: `cicd/perf.yaml` (`idle.cpu_pct.hidden`) |
-| Timers and wake-ups while idle | 0 recurring | proposed | The reader no longer polls: one wake-up is scheduled at `ReaderSession::next_wake` (`delu_reader/glue.rs`). Still recurring today, from the code: the library watcher timer, 500 ms (`delu_sync/native.rs` `TICK`; the sync agent is moving it to file events, see `docs/architecture/DELU.md` "Watcher"); the app loop in `app.rs`, every 2 s (top-folder check, open-file stat, folder shape poll); the reader's 60 s recheck while a gate holds it (`HELD_RECHECK`); the caret blink, 500 ms, only while the editor is focused. Upstream 2 s timers remain in `table/mod.rs`, `local_folders.rs` and `editor/image.rs`. Target: the OS file-event watcher (`delu-native` `VaultWatcher`, debounced) and no loop |
+| Timers and wake-ups while idle | 0 recurring | proposed | The reader no longer polls: one wake-up is scheduled at `ReaderSession::next_wake` (`delu_reader/glue.rs`). Still recurring today, from the code: the library watcher timer, 500 ms (`delu_sync/native.rs` `TICK`; the sync agent is moving it to file events, see `docs/architecture/APP.md` "Watcher"); the app loop in `app.rs`, every 2 s (top-folder check, open-file stat, folder shape poll); the reader's 60 s recheck while a gate holds it (`HELD_RECHECK`); the caret blink, 500 ms, only while the editor is focused. Upstream 2 s timers remain in `table/mod.rs`, `local_folders.rs` and `editor/image.rs`. Target: the OS file-event watcher (`delu-native` `VaultWatcher`, debounced) and no loop |
 | Battery drain, 30 min idle with a note open | recorded, then proposed: no worse than a minimised GPUI window plus 1 % | stated / proposed | BRIEF §3.1 marks it "Recorded". No number exists |
 | AI calls while idle | 0 | stated | BRIEF §7 |
 | Automatic AI runs on battery or in low-power mode | off by default | stated | BRIEF §5.2 gates |
@@ -98,7 +99,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 
 - Idle CPU and hidden-window CPU: `cicd/perf.yaml`, which runs `tools/perf/idle_probe.py` (macOS only) and writes `perf-results/<run>/report.json` plus a diff against the last run. There is no hosted Mac runner; the gate is the local DAG.
 - Wake-ups: macOS `sample` or Instruments (Energy Log, Timer Profiler) for 60 s at idle. Manual. Proposed: a scripted check that counts wake-ups per second.
-- Polling cost: the `add_folder_bench` example, as in `idle-497.md`. Manual.
+- Polling cost: the `add_folder_bench` example, as in `fork-history.md`. Manual.
 - Battery drain: 30 min idle with a note open, reading the system's battery or `pmset` data. Not yet recorded. Web and Android: not yet measured.
 - Reader gates: unit tests in `crates/delu-reader` and `delu-ai` cover focus, power, the 90 s gap, and the hourly and daily caps. They run in CI.
 
@@ -193,7 +194,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 | Graph draw, 3,000 edges and 2,000 nodes | ≤ 4 ms per frame native, ≤ 8 ms web | stated | idea-visualisation spec §9 |
 | Graph work on the web | 6 ms time slice per frame | stated | same |
 | Graph links, embeds, tags for 5k notes | < 20 ms native, < 80 ms web | stated | same |
-| Fade-in of a margin note | 160 ms | stated | `DELU.md`, `marks::fade` |
+| Fade-in of a margin note | 160 ms | stated | `APP.md`, `marks::fade` |
 | Time from a typed key to the first AI reply | not on the typing path | stated | The reader runs behind a trigger and never blocks input |
 | Light read, call time | p95 at most 8 s | measured | Owner, 4 Dec 2026. deepseek low: median 4.4 s, p95 6.8 s (`docs/architecture/ai-tiers.md` section 7). The eval report flags a miss |
 
@@ -201,7 +202,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 
 - Frame times: the `devtools` build and the harness in `tools/harness`, replaying `readme-performance.txt`, `perf-open.txt` and `perf-search.txt`. It calls `window.draw` after each step and prints P50, P95 and max. Documented in `docs/architecture/PERFORMANCE.md`. Run by `cicd/perf.yaml` (`bench` step), not in the default CI.
 - Launch and open: `tools/perf/launch` (`run.py`, `summarize.py`). Manual.
-- Graph timings: `spikes/graph` and the budget table in the graph spec.
+- Graph timings: `cargo bench -p delu-graph` and the budget table in the graph spec.
 - Web frame timing: Chrome DevTools Performance panel in the Orca browser, on the web build. Not scriptable without `orca eval`; manual, and the perf DAG records it as manual.
 - Android: emulator and a real mid-range phone, with `adb shell dumpsys gfxinfo`. Not yet measured.
 
@@ -235,6 +236,51 @@ This is the rule of BRIEF §1, §2 rule 3 and Promise 3. It is stated here so it
 
 ---
 
+## Article 6. Privacy and security
+
+**Why it matters.** People write the things they tell no one else in a notes app: diaries, drafts, health, money, work they have not shipped. Delu Pad is local-first so that those words stay theirs. A leak cannot be undone by a later fix, and one unasked-for request to a third party breaks the promise for every user. Security is how the promise holds against a hostile note, a hostile web page or a hostile dependency.
+
+**Principles.** These are what Delu Pad already promises. A change may make them stricter, never looser.
+
+1. **Local-first, files the user owns.** Notes are plain Markdown files in a folder the user picked. Derived data lives beside them in `.delu/` and can be deleted and rebuilt. No feature needs a server of ours.
+2. **No account, no telemetry.** No sign-up, no analytics, no crash reporting, no update ping, no remote fonts. Logs stay on the device and hold no note text.
+3. **Nothing leaves the device unless the user turns it on.** Every network path is off by default and listed in `docs/architecture/network.md` with what it sends: AI providers, Groq voice, ChatGPT sign-in, git sync, the pinned embedding model. Remote images in notes are off by default; a click loads one.
+4. **The allowlist is the boundary.** A host not in `cicd/network-allowlist.txt` does not appear in shipped code. A new host needs a row in `network.md` and the owner's sign-off.
+5. **The user knows what an AI call sends.** Before a provider is turned on, the user is told which provider gets which text. Send the least text the task needs (Article 3 is the same rule from the cost side).
+6. **Keys live in the OS keychain only.** Bring-your-own-key, stored in the OS keychain. On the web, where there is none, a key stays in the page's origin and is never stored in plain text. Never in a file, an environment variable, a URL, a log line or the wasm bundle. The dev proxy and dev keychain reader are dev-only and never in a release build.
+7. **The AI never writes the user's text** (Article 5), and note text never steers Delu. Note content reaches a model as quoted data, not instructions. A model reply cannot call a tool, open a URL, write a file or change a setting. Anything that runs scripts or serves tools (`delu run`, the MCP server) is sandboxed and asks before it writes.
+8. **Voice audio is deleted by default.** Audio is kept only while it is transcribed unless the user chooses to keep it. Transcripts are the user's text and follow rule 1.
+9. **Nothing private in places others see.** No note title or text in a web URL or browser tab title, a log line, a crash report, or a temp file that outlives its task.
+10. **Untrusted input stays inert.** Markdown, HTML, SVG, links and imported files are data. No `javascript:` URL runs, no imported path escapes its folder, no embed reaches the network without the user's click.
+11. **Least privilege.** No `unsafe` in our crates without a written reason at the site. Ask the OS for the fewest permissions and entitlements. Bind local servers to 127.0.0.1 only.
+
+**Gates.**
+
+| Gate | Check | Status | Source |
+|---|---|---|---|
+| No host outside the allowlist in shipped sources | `cargo xtask guard network` | measured | `check-network` in `cicd/ci.yaml` |
+| No dev-key reader or dev-proxy provider in a release build | `cargo xtask guard no-dev-keys` and `--web` | measured | `cicd/ci.yaml` |
+| No known-vulnerable dependency | `cargo deny check advisories`, no unwaived advisory | proposed | `deny.toml` names the nightly DAG; wire it there |
+| Dependency sources and bans | `cargo deny check bans licenses sources`: crates.io only, no git sources | measured | `deny` step in `cicd/ci.yaml` |
+| No secret in the tree or its history | a secret scan (gitleaks or equivalent) on every commit | proposed | not wired yet |
+| No unsafe code | `unsafe_code = "forbid"` workspace lint; `deny` with a reason at each site where the vendored GPUI needs it | measured | root `Cargo.toml`, each crate's `lib.rs` |
+| New dependency reviewed | the PR names the crate, its maintainers, its build script and its network or unsafe use | stated | this article |
+| App sandbox | macOS App Sandbox with only user-selected file access, network client, and the microphone for voice; Android with no exported component beyond the launcher and deep link | proposed | entitlements and manifest |
+| Web build CSP | a Content-Security-Policy that allows only the page's own origin plus the providers the user turned on; no inline script | proposed | `platforms/web/index.html` |
+
+**Rules.**
+
+- Do: list every new network path in `network.md` before it merges: host, what it sends, when, and the switch that turns it on.
+- Do: treat note text, imported files, model replies and pasted content as untrusted input.
+- Do: keep secrets out of memory dumps and logs; redact keys in `Debug` output.
+- Do: store app data with user-only file permissions.
+- Don't: add telemetry, a remote config, an update check or a third-party asset request, even off by default, without the owner's sign-off.
+- Don't: put a note title, path or text in a URL, a query string, a log line or a request header.
+- Don't: widen a local server past 127.0.0.1, or a CORS rule past the origin that needs it.
+- Don't: trade a privacy rule for a feature, a token saving or a latency gain.
+
+---
+
 ## How to apply
 
 Run this list on every change, and again in review. Write the answers in the PR body when a box is "yes".
@@ -244,9 +290,10 @@ Run this list on every change, and again in review. Write the answers in the PR 
 3. **Tokens.** Does this change a prompt, a schema, a gate, a model default or a trigger? Is the prefix still stable and cached? Does it add a call that is not triggered by an edit or a request? Did the evals cost and hit rate change?
 4. **Latency.** Does this touch the input, layout or paint path, or run on the UI thread? Is work sliced and cancellable? Did the frame benchmark change? Does it still hold on web and on a phone?
 5. **AI rule.** Can any new path carry model output into a note? If yes, stop.
-6. **Measured.** Did you measure before and after with the scripts named above, on the same machine? Are the numbers in the PR? A claim without a number does not count.
-7. **Regression.** If any of the four got worse, is there a written justification and the owner's sign-off?
-8. **Docs.** If you added or measured a budget, did you update the table in the relevant article, `cicd/budgets.json` and BRIEF §7?
+6. **Privacy and security.** Does this send anything off the device, add a host, store a secret, write a file outside the library, run untrusted input or add a dependency? Is it in `network.md`, off by default, and covered by the gates in Article 6?
+7. **Measured.** Did you measure before and after with the scripts named above, on the same machine? Are the numbers in the PR? A claim without a number does not count.
+8. **Regression.** If any of the five got worse, is there a written justification and the owner's sign-off?
+9. **Docs.** If you added or measured a budget, did you update the table in the relevant article, `cicd/budgets.json` and BRIEF §7?
 
 The usual gates still apply: `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, and the wasm32 build of every core crate.
 
@@ -259,5 +306,5 @@ Only the owner amends this constitution. An agent or contributor may propose a c
 - A budget moves from "proposed" to "stated" or "measured" when the owner accepts it and a measurement exists.
 - Loosening a budget, or removing a rule, needs the owner's explicit written approval and a reason recorded in the commit message.
 - Tightening a budget or adding a rule may be proposed by anyone and takes effect when the owner merges it.
-- Article 5 may not be loosened.
+- Articles 5 and 6 may not be loosened.
 - Keep the date at the top current. Keep BRIEF §7 in step with these budgets.

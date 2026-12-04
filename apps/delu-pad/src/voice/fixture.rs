@@ -2,7 +2,7 @@
 //! `MockSpeechEngine`, so the voice UI can be checked in a browser without a microphone.
 //!
 //! * `?lib=delu&voice=mock` cycles through the five stories below, one per press of Speak.
-//! * `&say=sure|likely|unsure|new|quiet` pins one story.
+//! * `&say=sure|likely|unsure|new|silent` pins one story.
 //! * `&state=consent|denied|noengine|pack` makes the engine report that availability instead.
 //!
 //! The release web build never reads these parameters (`requested` is false without `dev-seed`).
@@ -26,11 +26,11 @@ pub(crate) enum Say {
     /// A long thought on a new topic: New topic.
     New,
     /// Nothing is heard.
-    Quiet,
+    Silent,
 }
 
 impl Say {
-    const ALL: [Say; 5] = [Say::Sure, Say::Likely, Say::Unsure, Say::New, Say::Quiet];
+    const ALL: [Say; 5] = [Say::Sure, Say::Likely, Say::Unsure, Say::New, Say::Silent];
 
     fn parse(s: &str) -> Option<Self> {
         Some(match s {
@@ -38,7 +38,7 @@ impl Say {
             "likely" => Say::Likely,
             "unsure" => Say::Unsure,
             "new" => Say::New,
-            "quiet" => Say::Quiet,
+            "silent" => Say::Silent,
             _ => return None,
         })
     }
@@ -58,7 +58,7 @@ impl Say {
             Say::New => {
                 "I want to write something about sourdough, because I keep hearing that it is about patience and it is really about temperature. The starter does what the kitchen lets it do. A warm kitchen gives you a sour loaf by lunchtime and a cold one gives you nothing before dinner. So the lesson people take from bread is mostly about their thermostat, and the patience is what you call it afterwards."
             }
-            Say::Quiet => "",
+            Say::Silent => "",
         }
     }
 }
@@ -183,7 +183,7 @@ impl Driven {
 /// The scripted engine for press number `n`. About 5 words a second, so a 60 word story takes 12 s.
 pub(crate) fn engine(n: usize) -> Driven {
     let say = story(n);
-    let e = if say == Say::Quiet {
+    let e = if say == Say::Silent {
         MockSpeechEngine::scripted(Vec::new())
     } else {
         MockSpeechEngine::speaking(say.words(), 5)
@@ -203,7 +203,7 @@ mod tests {
     use delu_ports::{SpeechEvent, SpeechOptions};
 
     #[test]
-    fn every_story_but_the_quiet_one_yields_a_segment() {
+    fn every_story_but_the_silent_one_yields_a_segment() {
         for (i, say) in Say::ALL.iter().enumerate() {
             let mut e = MockSpeechEngine::speaking(say.words(), 5);
             e.start(&SpeechOptions::default()).expect("starts");
@@ -214,7 +214,7 @@ mod tests {
                 .into_iter()
                 .filter(|ev| matches!(ev, SpeechEvent::Segment(_)))
                 .count();
-            assert_eq!(segs > 0, *say != Say::Quiet, "story {i}");
+            assert_eq!(segs > 0, *say != Say::Silent, "story {i}");
         }
     }
 

@@ -3,7 +3,7 @@
 # runs as dist-preview/Delu Pad Preview.app (so it is never mistaken for the installed app) on the
 # saved preview library, or the default one (~/Documents/Delu Pad if it is there, else
 # ~/Documents/Delu Notes, as the app picks). The app initializes the
-# bundled 开始指南 on first launch, just like an installed build.
+# bundled welcome notes on first launch, just like an installed build.
 # When that library is the one an installed build opens (the default place, or where
 # library.json says), the preview runs as installed: no DELU_HOME, so it finds the
 # library the same way and renaming it is remembered for the installed app too. Any other

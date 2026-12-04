@@ -208,7 +208,7 @@ pub(crate) enum Held {
     /// Listening and the voice is heard: the eyes wide, the corner standing.
     Listening,
     /// Listening, nothing to hear: the corner still up, the eyes at their plain size.
-    Quiet,
+    Hush,
     /// Paused: at rest.
     Paused,
     /// Finishing, and the routing card: the eyes open and down, on the words.
@@ -231,7 +231,7 @@ impl Held {
                 ear: 1. + 0.25 * ease_out(seg(t, 0.3, 1.)),
                 ..rest
             },
-            Held::Quiet => Pose {
+            Held::Hush => Pose {
                 open: 1.,
                 ear: 1.25,
                 ..rest
@@ -683,7 +683,7 @@ mod tests {
         use super::Held;
         for h in [
             Held::Listening,
-            Held::Quiet,
+            Held::Hush,
             Held::Paused,
             Held::Reading,
             Held::Unsure,
