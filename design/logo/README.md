@@ -60,11 +60,13 @@ Approved pairs: `color` on paper or white, `on-dark` on ink or black, `black` on
 | Windows sizes of 40 px and below | `icons/app-icon-small.svg` | inside `app-icon.ico` |
 | Android adaptive icon | `icons/android-foreground.svg` on `@color/paper` | `app/android/app/src/main/res/mipmap-*/` |
 | Web and installable web app | cut from `app-icon.png` by `app/web/make-icons.py` | `app/web/icons/` |
-| Browser tab | `icons/favicon.svg`, `icons/favicon.ico` | not wired in; the web build still uses `icon.png` |
+| Browser tab | `icons/favicon.svg`, `icons/favicon.ico` | `app/web/icons/`, linked from `app/web/index.html` |
 
 On a full-bleed icon the pad fills the tile and the space behind the turned corner is paper, as if the next page shows through. On Android the pad sits at 48 dp of 108 on a paper background, so it stays whole under a round mask.
 
-`app-icon-dev.png` is a plain copy of `app-icon.png`, as it was before. `app/tools/branding/dev_icon.py` would draw its ribbon across the turned corner, so move the ribbon before using that script.
+`app-icon-dev.png` is `app-icon.png` with a blue "dev" ribbon across the bottom-right corner, drawn by `app/tools/branding/dev_icon.py`. The turned corner is at the top right, so the ribbon stays clear of it.
+
+Every installed copy of every asset, and the one command that regenerates them, are listed in [INVENTORY.md](INVENTORY.md).
 
 ## 6. Don'ts
 
@@ -76,5 +78,4 @@ On a full-bleed icon the pad fills the tile and the space behind the turned corn
 
 ## 7. Open items
 
-- The sidebar tile in the app and the mockups still show the old "d".
 - No trademark search has been done.
