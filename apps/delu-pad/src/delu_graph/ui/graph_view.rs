@@ -706,6 +706,7 @@ impl Workspace {
             path,
             draw,
             animate,
+            hold: self.mobile.drawer,
         })
     }
 
@@ -2032,8 +2033,13 @@ fn edge_fades(scroll: ScrollHandle) -> impl IntoElement {
             }
         },
     )
+    // Pinned to all four edges: a canvas with `size_full` takes no size from its parent as an absolute child and
+    // paints nothing (QA 31: the fades never showed).
     .absolute()
-    .size_full()
+    .top_0()
+    .left_0()
+    .right_0()
+    .bottom_0()
 }
 
 #[cfg(test)]

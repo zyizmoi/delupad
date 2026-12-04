@@ -149,6 +149,9 @@ pub(crate) struct UndoToast {
 pub(crate) struct Memo {
     /// Proposals and tensions in the library, for the top bar.
     counts: Option<(usize, usize)>,
+    /// The tensions of the library (`None`) or of one note: the one list the chip, the page, its strip and
+    /// the move keys all read.
+    tensions: Option<(Option<String>, Rc<Vec<delu_graph::Tension>>)>,
     /// Connections of a note, by relation.
     connections: Option<(
         String,
@@ -292,6 +295,29 @@ impl Default for GraphUi {
 }
 
 impl GraphUi {
+    /// Notes moved or renamed (old path, new path): the paths the view holds follow them at once,
+    /// the selected note (the side panel's path), a path being made, and a pair on screen.
+    pub(crate) fn follow_paths(&mut self, moved: &[(String, String)]) {
+        let now = |p: &String| moved.iter().find(|(old, _)| old == p).map(|m| m.1.clone());
+        if let Some(n) = self.selected.as_ref().and_then(now) {
+            self.selected = Some(n);
+        }
+        if let Some(ps) = self.path.as_mut() {
+            for p in [&mut ps.from, &mut ps.to] {
+                if let Some(n) = p.as_ref().and_then(now) {
+                    *p = Some(n);
+                }
+            }
+            for p in &mut ps.avoid {
+                if let Some(n) = now(p) {
+                    *p = n;
+                }
+            }
+        }
+        *self.memo.borrow_mut() = Memo::default();
+        self.dirty = true;
+    }
+
     pub(crate) fn toggle(&mut self, f: Filter) {
         self.mask ^= f.bit();
     }
@@ -532,10 +558,30 @@ impl Workspace {
         if let Some(c) = self.gx.memo.borrow().counts {
             return c;
         }
-        let g = self.graph.read(cx);
-        let c = (g.proposals(None).len(), g.tensions(None).len());
+        let c = (
+            self.graph.read(cx).proposals(None).len(),
+            self.gx_tensions_of(None, cx).len(),
+        );
         self.gx.memo.borrow_mut().counts = Some(c);
         c
+    }
+
+    /// The tensions of the library (`None`) or of the note at `scope`, asked once per model change. The chip in
+    /// the top bar, the Tensions page, its strip and the arrow keys all read this one list, so they cannot
+    /// disagree about how many there are.
+    pub(crate) fn gx_tensions_of(
+        &self,
+        scope: Option<&str>,
+        cx: &gpui::App,
+    ) -> Rc<Vec<delu_graph::Tension>> {
+        if let Some((k, v)) = &self.gx.memo.borrow().tensions
+            && k.as_deref() == scope
+        {
+            return v.clone();
+        }
+        let v = Rc::new(self.graph.read(cx).tensions(scope));
+        self.gx.memo.borrow_mut().tensions = Some((scope.map(str::to_owned), v.clone()));
+        v
     }
 
     /// A note's connections by relation, asked once per model change.
@@ -616,7 +662,7 @@ impl Workspace {
             return true;
         }
         let n = if self.gx.mode == Mode::Tensions {
-            self.graph.read(cx).tensions(None).len()
+            self.gx_tensions_of(None, cx).len()
         } else {
             self.graph.read(cx).proposals(None).len()
         };
@@ -818,6 +864,36 @@ fn pick_title<'a>(notes: impl Iterator<Item = (&'a str, &'a str)>, q: &str) -> O
         }
     }
     inside
+}
+
+#[cfg(test)]
+mod follow_tests {
+    use super::*;
+
+    /// QA 34: after a folder rename the side panel names the note at its new path at once.
+    #[test]
+    fn the_panel_follows_a_renamed_folder() {
+        let mut g = GraphUi {
+            selected: Some("Essays/Boring.md".into()),
+            path: Some(PathState {
+                from: Some("Essays/Boring.md".into()),
+                to: Some("Journal/J.md".into()),
+                avoid: vec!["Essays/Other.md".into(), "Inbox/I.md".into()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        g.follow_paths(&[
+            ("Essays/Boring.md".into(), "Essays QA/Boring.md".into()),
+            ("Essays/Other.md".into(), "Essays QA/Other.md".into()),
+        ]);
+        assert_eq!(g.selected.as_deref(), Some("Essays QA/Boring.md"));
+        let p = g.path.as_ref().unwrap();
+        assert_eq!(p.from.as_deref(), Some("Essays QA/Boring.md"));
+        assert_eq!(p.to.as_deref(), Some("Journal/J.md"));
+        assert_eq!(p.avoid, ["Essays QA/Other.md", "Inbox/I.md"]);
+        assert!(g.dirty);
+    }
 }
 
 #[cfg(test)]

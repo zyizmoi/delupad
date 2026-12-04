@@ -1,0 +1,219 @@
+//! Where notes were: so a rename or a move carries the decisions made about them.
+//!
+//! Decisions (`.delu/graph/relations.jsonl`) and the reader's contradictions name notes by their
+//! path, and the log is append-only. A note renamed or moved would lose them: its old path names
+//! nothing. [`Places`] is a small file beside the log that remembers, for the notes the decisions
+//! are about, what they looked like (the `id` in their frontmatter, else a hash of their text) and,
+//! once one has moved, where it went. [`Places::reconcile`] finds the moves; the log is read through
+//! [`Places::resolve`], so nothing in it is ever rewritten and a decision (confirmed, dismissed, or
+//! proposed) follows its note.
+//!
+//! ```
+//! use delu_graph::{PlaceNote, Places};
+//! let before = [PlaceNote { path: "a.md", id: Some("n1"), hash: 1 }];
+//! let places = Places::default().reconcile(&before, ["a.md"]);
+//! let after = [PlaceNote { path: "Essays/a.md", id: Some("n1"), hash: 2 }];
+//! let moved = places.reconcile(&after, ["a.md"]);
+//! assert_eq!(moved.resolve("a.md"), "Essays/a.md");
+//! ```
+
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Where the file lives, relative to the vault.
+pub const PLACES_PATH: &str = ".delu/graph/places.json";
+
+/// What was seen of a note the decisions are about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Seen {
+    /// The `id` in its frontmatter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    /// Hash of its text when last built (the way to follow a note that has no id).
+    hash: u64,
+}
+
+/// A note as the build found it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlaceNote<'a> {
+    /// Its path.
+    pub path: &'a str,
+    /// The `id` in its frontmatter.
+    pub id: Option<&'a str>,
+    /// Hash of its text.
+    pub hash: u64,
+}
+
+/// The paths notes had, and where they went.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Places {
+    /// Old path to where the note is now. Never chains.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    aliases: BTreeMap<String, String>,
+    /// Notes the decisions are about, by their path now.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    tracked: BTreeMap<String, Seen>,
+}
+
+impl Places {
+    /// Reads the file; a missing or damaged one is empty (the next build starts it again).
+    #[must_use]
+    pub fn parse(text: &str) -> Self {
+        serde_json::from_str(text).unwrap_or_default()
+    }
+
+    /// The file's text.
+    #[must_use]
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
+    /// Where the note that was at `path` is now (`path` itself if it never moved).
+    #[must_use]
+    pub fn resolve<'a>(&'a self, path: &'a str) -> &'a str {
+        self.aliases.get(path).map_or(path, String::as_str)
+    }
+
+    /// True if no note has moved.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.aliases.is_empty()
+    }
+
+    /// The places after a build: notes that vanished from where they were tracked and turned up
+    /// elsewhere (same `id`, else the same text when only one note could be it) are followed, and
+    /// `involved` (the paths decisions and contradictions are about) are tracked from now on.
+    #[must_use]
+    pub fn reconcile<'a>(
+        &self,
+        notes: &[PlaceNote<'_>],
+        involved: impl IntoIterator<Item = &'a str>,
+    ) -> Self {
+        let mut next = self.clone();
+        let present: BTreeMap<&str, &PlaceNote<'_>> = notes.iter().map(|n| (n.path, n)).collect();
+        let gone: Vec<(String, Seen)> = next
+            .tracked
+            .iter()
+            .filter(|(p, _)| !present.contains_key(p.as_str()))
+            .map(|(p, s)| (p.clone(), s.clone()))
+            .collect();
+        let free = |n: &&PlaceNote<'_>, next: &Places| !next.tracked.contains_key(n.path);
+        for (old, seen) in &gone {
+            let by_id: Vec<&PlaceNote<'_>> = match &seen.id {
+                Some(id) => notes
+                    .iter()
+                    .filter(|n| n.id == Some(id.as_str()) && free(n, &next))
+                    .collect(),
+                None => Vec::new(),
+            };
+            let found = if by_id.is_empty() && seen.id.is_none() {
+                // No id: the same text, when exactly one new note has it and one note went missing with it.
+                let alike: Vec<&PlaceNote<'_>> = notes
+                    .iter()
+                    .filter(|n| n.hash == seen.hash && n.id.is_none() && free(n, &next))
+                    .collect();
+                let lost = gone
+                    .iter()
+                    .filter(|(_, s)| s.id.is_none() && s.hash == seen.hash)
+                    .count();
+                if alike.len() == 1 && lost == 1 {
+                    alike
+                } else {
+                    Vec::new()
+                }
+            } else {
+                by_id
+            };
+            let [to] = found.as_slice() else { continue };
+            next.tracked.remove(old);
+            next.tracked.insert(
+                to.path.to_owned(),
+                Seen {
+                    id: to.id.map(str::to_owned),
+                    hash: to.hash,
+                },
+            );
+            for target in next.aliases.values_mut().filter(|t| *t == old) {
+                to.path.clone_into(target);
+            }
+            next.aliases.insert(old.clone(), to.path.to_owned());
+        }
+        // A path that holds a note again (renamed back, or a new note) is not an alias any more.
+        next.aliases
+            .retain(|from, to| from != to && !present.contains_key(from.as_str()));
+        let wanted: BTreeSet<&str> = involved.into_iter().map(|p| next.resolve(p)).collect();
+        let wanted: Vec<String> = wanted.into_iter().map(str::to_owned).collect();
+        for p in wanted {
+            if let Some(n) = present.get(p.as_str()) {
+                next.tracked.insert(
+                    p,
+                    Seen {
+                        id: n.id.map(str::to_owned),
+                        hash: n.hash,
+                    },
+                );
+            }
+        }
+        next
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn n<'a>(path: &'a str, id: Option<&'a str>, hash: u64) -> PlaceNote<'a> {
+        PlaceNote { path, id, hash }
+    }
+
+    #[test]
+    fn a_note_with_an_id_is_followed_through_a_rename_and_back() {
+        let p =
+            Places::default().reconcile(&[n("a.md", Some("x"), 1), n("b.md", None, 2)], ["a.md"]);
+        let p = p.reconcile(&[n("A new.md", Some("x"), 1), n("b.md", None, 2)], ["a.md"]);
+        assert_eq!(p.resolve("a.md"), "A new.md");
+        let p = p.reconcile(&[n("a.md", Some("x"), 1), n("b.md", None, 2)], ["a.md"]);
+        assert_eq!(p.resolve("a.md"), "a.md");
+        assert_eq!(
+            p.resolve("A new.md"),
+            "a.md",
+            "the middle name still leads home"
+        );
+    }
+
+    #[test]
+    fn a_move_twice_keeps_every_old_path_pointing_at_the_note() {
+        let p = Places::default().reconcile(&[n("a.md", Some("x"), 1)], ["a.md"]);
+        let p = p.reconcile(&[n("b.md", Some("x"), 1)], []);
+        let p = p.reconcile(&[n("c/d.md", Some("x"), 1)], []);
+        assert_eq!(p.resolve("a.md"), "c/d.md");
+        assert_eq!(p.resolve("b.md"), "c/d.md");
+    }
+
+    #[test]
+    fn a_note_without_an_id_is_followed_by_its_text_when_that_is_unambiguous() {
+        let p = Places::default().reconcile(&[n("a.md", None, 7), n("z.md", None, 9)], ["a.md"]);
+        let p = p.reconcile(&[n("b.md", None, 7), n("z.md", None, 9)], ["a.md"]);
+        assert_eq!(p.resolve("a.md"), "b.md");
+        // Two notes with the same text: no guess.
+        let q = Places::default().reconcile(&[n("a.md", None, 7)], ["a.md"]);
+        let q = q.reconcile(&[n("b.md", None, 7), n("c.md", None, 7)], ["a.md"]);
+        assert_eq!(q.resolve("a.md"), "a.md");
+    }
+
+    #[test]
+    fn a_note_that_is_only_missing_for_now_is_not_forgotten() {
+        let p = Places::default().reconcile(&[n("a.md", Some("x"), 1)], ["a.md"]);
+        let p = p.reconcile(&[], []);
+        assert_eq!(p.resolve("a.md"), "a.md");
+        let p = p.reconcile(&[n("q.md", Some("x"), 1)], []);
+        assert_eq!(p.resolve("a.md"), "q.md");
+    }
+
+    #[test]
+    fn the_file_round_trips_and_a_damaged_one_is_empty() {
+        let p = Places::default().reconcile(&[n("a.md", Some("x"), 1)], ["a.md"]);
+        assert_eq!(Places::parse(&p.to_json()), p);
+        assert_eq!(Places::parse("{ nope"), Places::default());
+    }
+}

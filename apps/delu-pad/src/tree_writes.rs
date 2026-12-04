@@ -532,6 +532,7 @@ impl Workspace {
         self.store.moved_across();
         match result {
             Ok(()) => {
+                self.graph_paths_changed(cx);
                 self.cross_tree_history(m.history, from, to, &m.id, changes);
                 self.moved_open_document(&m.id, from, to);
             }
@@ -570,6 +571,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let was = self.graph_paths();
         let Written {
             result,
             entries,
@@ -582,6 +584,7 @@ impl Workspace {
         }
         match (&write, result) {
             (TreeWrite::Move(m), Ok(())) => {
+                self.graph_paths_changed(cx);
                 self.tree_move_written(m, changes);
                 // Into another folder: the library takes over the writer, so paths are right from here on.
                 if let Some(entries) = entries {
@@ -609,6 +612,9 @@ impl Workspace {
                 self.show_toast_kind(ToastKind::Error, &move_failed(&e), cx);
             }
             (TreeWrite::Rename(r), result) => {
+                if result.is_ok() {
+                    self.graph_paths_changed(cx);
+                }
                 // The library takes over what the writer read and wrote, so paths are right from here on.
                 if let Some(entries) = entries {
                     self.entries
@@ -652,6 +658,7 @@ impl Workspace {
                 self.sync_sub_pages(cx);
             }
         }
+        self.graph_follow_moves(was, cx);
     }
 
     /// What a move wrote takes the place of what the rows recorded for it.
@@ -682,6 +689,7 @@ impl Workspace {
         }
         self.tree_writes.epoch += 1;
         self.tree_writes.saving = false;
+        let was = self.graph_paths();
         for write in std::mem::take(&mut self.tree_writes.pending) {
             let journal = self.store.track_file_changes();
             if let TreeWrite::Move(m) = &write
@@ -764,6 +772,7 @@ impl Workspace {
             }
         }
         self.entries.set(self.store.list());
+        self.graph_follow_moves(was, cx);
         self.sort();
         self.sync_sub_pages(cx);
         self.run_after_tree_writes(cx);
