@@ -102,6 +102,11 @@ impl Report {
         self.failed += 1;
     }
 
+    /// How many failures were recorded.
+    pub fn failed(&self) -> usize {
+        self.failed
+    }
+
     /// Fails the command when anything was recorded; otherwise prints `ok`.
     pub fn finish(self, ok: &str) -> Result<()> {
         if self.failed > 0 {
