@@ -240,12 +240,10 @@ mod tests {
         let b = s.as_bytes();
         let mut i = 0;
         while i < b.len() {
-            if b[i] == b'%' && i + 2 < b.len() + 0 {
-                if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                    out.push(v);
-                    i += 3;
-                    continue;
-                }
+            if b[i] == b'%' && i + 2 < b.len() && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
             }
             out.push(b[i]);
             i += 1;
@@ -378,13 +376,12 @@ mod tests {
     fn run(fake: &Fake, store: &MemorySecretStore) -> Result<String, String> {
         let started = start(0).unwrap();
         let url = started.pending.authorize_url.clone();
-        let browser = std::thread::scope(|sc| {
+        std::thread::scope(|sc| {
             let h = sc.spawn(|| fake_browser(fake, &url));
             let r = sign_in_blocking(&started, store, &format!("{}/token", fake.origin));
             h.join().unwrap();
             r
-        });
-        browser
+        })
     }
 
     #[test]
