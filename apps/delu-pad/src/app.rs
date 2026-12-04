@@ -3797,6 +3797,35 @@ impl Workspace {
         } else {
             None
         };
+        // shown by the user: it slides in from its own width; leaving, it is an overlay over the page
+        let (sidebar_flow, sidebar_ghost) = {
+            let part = sidebar.map(|s| {
+                let anim = self.sidebar_user && crate::design::motion::full();
+                let arriving =
+                    crate::design::motion::arrive(("sidebar-arrive", self.sidebar_epoch), s)
+                        .travel(crate::design::motion::Travel::OwnWidthLeft)
+                        .over(if anim {
+                            crate::design::motion::MEDIUM
+                        } else {
+                            std::time::Duration::ZERO
+                        })
+                        .leave_if(sb_leaving);
+                crate::regions::part(div().flex_none().h_full(), &self.parts.sidebar, &self.focus)
+                    .when(!touch && inset_top + inset_bottom > 0., |d| {
+                        d.pt(px(inset_top))
+                            .pb(px(if keyboard > 0. { 0. } else { inset_bottom }))
+                    })
+                    .child(arriving)
+            });
+            if sb_leaving.is_some() {
+                (
+                    None,
+                    part.map(|p| div().absolute().top_0().left_0().h_full().child(p)),
+                )
+            } else {
+                (part, None)
+            }
+        };
         let row_menu = self.render_row_menu(window, cx);
         let resize =
             (self.sidebar_open && !touch && !matches!(self.view, View::Settings | View::Trash))
@@ -4353,41 +4382,10 @@ impl Workspace {
                 }
                 cx.stop_propagation();
             }))
-            .children(sidebar.map(|s| {
-                // shown by the user: it slides in from its own width; leaving, it is an overlay over the page
-                let anim = self.sidebar_user && crate::design::motion::full();
-                let arriving =
-                    crate::design::motion::arrive(("sidebar-arrive", self.sidebar_epoch), s)
-                        .travel(crate::design::motion::Travel::OwnWidthLeft)
-                        .over(if anim {
-                            crate::design::motion::MEDIUM
-                        } else {
-                            std::time::Duration::ZERO
-                        })
-                        .leave_if(sb_leaving);
-                let part = crate::regions::part(
-                    div().flex_none().h_full(),
-                    &self.parts.sidebar,
-                    &self.focus,
-                )
-                .when(!touch && inset_top + inset_bottom > 0., |d| {
-                    d.pt(px(inset_top))
-                        .pb(px(if keyboard > 0. { 0. } else { inset_bottom }))
-                })
-                .child(arriving);
-                if sb_leaving.is_some() {
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .h_full()
-                        .child(part)
-                        .into_any_element()
-                } else {
-                    part.into_any_element()
-                }
-            }))
+            .children(sidebar_flow)
             .child(note)
+            // leaving, the sidebar is drawn over the page, which has already taken its room
+            .children(sidebar_ghost)
             .children(drawer)
             .children(resize)
             // 专注模式: the caption buttons come and go with the top strip
