@@ -395,7 +395,13 @@ impl Editor {
                     }
                 }),
             );
-        Some(at(point(px(left), px(top)), Anchor::TopLeft, el))
+        // the plus opens the add menu, the grip the block menu (and drags)
+        let plus = (!add).then(|| div().id(("handle-plus", id.0)).absolute().top_0().left_0().w(px(21.)).h(px(26.)).cursor_pointer().occlude()
+            .on_mouse_down(MouseButton::Left, cx.listener(move |e, _: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                e.open_block_menu(id, true, window, cx);
+            })));
+        Some(at(point(px(left), px(top)), Anchor::TopLeft, div().relative().child(el).children(plus)))
     }
 
     /// The handle as the drag card carries it, white as the card, under the pointer

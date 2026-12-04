@@ -5,31 +5,35 @@ Pairs (mockup left, web right): `docs/screenshots/web-match-desktop-main.png`, `
 
 ## Table
 
+Compared at the same viewport with `magick compare`; text antialiasing (Orca renders the mockup with the system font stack's hinting, the wasm build with its own rasteriser) is the bulk of the remaining pixel difference. Layout lines now sit within 0-2 px of the mockup.
+
 | Screen | Element | Expected | Actual | Status |
 |---|---|---|---|---|
-| Writing | Sidebar structure | Library switcher with d tile, search with key cap, Today/Inbox/Pinned, Notes tree with counts, Linked here, footer | Built in `src/delu_shell.rs` | fixed |
-| Writing | Sidebar fonts | Bricolage 400 for rows | Added Regular instance (`BricolageGrotesque-Regular.ttf`) | fixed |
-| Writing | Window dots, panel toggle | Grey dots, panel-left icon | Dots on web only, new icon | fixed |
-| Writing | Top bar | Breadcrumb, reader status, cadence, Check me with key cap, more | Built | fixed |
-| Writing | Note header | 38px title, mono chips, "edited N min ago" | Built | fixed |
-| Writing | Body text, headings, callout, to-dos, wikilink chips | Mockup sizes and measure | Sizes match; wikilink chips are plain links, not chips | gap |
-| Writing | Status bar | Path, saved, reader state, words, Markdown | Built | fixed |
-| Writing | Margin notes | Cards with kind labels, selected card expanded, "You" highlight note | Seeded 4 sidecar notes; cards show collapsed, no selected-card style, no user highlight note | gap |
-| Writing | Block hover + and grip | Visible on hover | Not done | gap |
-| Writing | Home | Opens most recent note | Opens `.web/home` hint, else latest | fixed |
-| Dark | Colours | dark.png | Tokens match; margin and selected card as above | partly |
+| Writing | Sidebar structure and order | Switcher, search, Today/Inbox/Pinned, Essays and Reading notes open, Life admin/Journal closed, Linked here | `src/delu_shell.rs`; order from `.delu/folder-order` | fixed |
+| Writing | Sidebar row type, icons | Bricolage 400, mockup symbols | Regular instance added; icons regenerated from the mockup | fixed |
+| Writing | Top bar, cadence | Dropdown with three choices | Real dropdown | fixed |
+| Writing | Body, headings, callout, to-dos | Mockup sizes, gaps, 18 px checkbox radius 5 | Matched (headings 30/17 gaps, callout 14 padding radius 10, to-do 19 px) | fixed |
+| Writing | Wikilinks | Paper-3 chips | Chips | fixed |
+| Writing | Block hover + and grip | Visible on hover | Plus and grip icons, plus opens Add menu | fixed |
+| Writing | Alt+Up / Alt+Down | Move block | Bound | fixed |
+| Writing | Margin cards | Selected bordered card with leader, "2 of 4", action row, "You" note on pear highlight, contradiction quote | Built; vertical offsets within about 2 px | fixed |
+| Writing | Status bar, home | Path, saved, words; opens latest | Built | fixed |
+| Dark | Colours | dark.png | Tokens match; `web-match-dark.png` is from the earlier pass and not refreshed | partly |
+| Settings | Sidebar | Shell look | Not restyled in this pass | gap |
 
 ## Remaining differences and reasons
 
-These are not web-platform limits; they were not finished in this pass.
-- Sidebar folder order and expansion: Essays, Reading notes, Life admin, Journal in the mockup; web sorts by modified time and shows Life admin first. Needs a top_order setting.
-- Sidebar row typography is a little larger than the mockup; Bricolage static weights are 400/500/650/750, mockup 700 is approximated.
-- Margin cards use the reader agent's layout (`delu_reader/`), left alone on request.
-- The sidebar and window dots show only on web, since native has real traffic lights.
+- Data, not UI: the demo library has Essays 3 (mockup 7), Reading notes 2 (38), Inbox 4 (3); footer shows /Field Notes, 235 files (mockup ~/Notes, 412); "edited just now" (mockup "2 min ago"); body text is 263 words (266). Padding notes to match would be invented content.
+- The two-line sidebar title ellipsis cuts at a slightly different character (font hinting).
+- Italic emphasis in margin notes uses `*x*` in the stored body; the mockup uses markup.
+- Window dots show only on web, since native has real traffic lights.
+- Settings sidebar and the dark pair still need a pass.
 
 ## Choices
-- Today = notes modified today. Pinned = frontmatter `pinned: true`. Inbox = notes in a folder named Inbox or with no folder (these are hidden from the Notes tree).
-- Cadence is a button that cycles After each paragraph / Every 5 min / Manual, not a dropdown.
+- Folder order and default expansion: `.delu/folder-order` in the library (a " +" suffix opens a folder by default).
+- Today = notes modified today. Pinned = frontmatter `pinned: true`. Inbox = notes in a folder named Inbox or with no folder.
+- "N open points" counts Pinned AI notes; "2 of 4" ignores your own notes.
+- Linked here scans note text for `[[title]]`.
 - Home opens the latest note; the demo library names it in `.web/home`.
 
 ---

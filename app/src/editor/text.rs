@@ -744,7 +744,15 @@ fn bold_weight() -> FontWeight {
     FontWeight(theme::style().num("strong.weight"))
 }
 
+/// A `[[wiki]]` link: drawn as a chip in the ink colour (design/mockup.html `.wl`), not as a link.
+fn is_wiki(m: &Marks) -> bool {
+    m.link.as_deref().is_some_and(|l| l.starts_with("quiet-wiki:"))
+}
+
 fn span_color(spec: &TextSpec, m: &Marks) -> Hsla {
+    if is_wiki(m) {
+        return spec.color;
+    }
     if m.link.is_some() {
         return Theme::link();
     }
@@ -883,10 +891,10 @@ pub fn build_runs(
             let in_marked = marked.is_some_and(|mr| mr.start <= a && b <= mr.end && mr.start < mr.end);
             // `a { text-decoration: underline }`: links stay underlined, not
             // only while being edited.
-            let link_line = m.link.is_some() && !m.underline && !in_marked && theme::style().flag("a.underline");
+            let link_line = m.link.is_some() && !is_wiki(m) && !m.underline && !in_marked && theme::style().flag("a.underline");
             let underline = if link_line {
                 Some(UnderlineStyle { thickness: px(1.), color: Some(theme::style().color("a.underline-color").unwrap_or(color)), wavy: false })
-            } else if in_marked || m.underline || (spec.link_underline && m.link.is_some()) {
+            } else if in_marked || m.underline || (spec.link_underline && m.link.is_some() && !is_wiki(m)) {
                 Some(UnderlineStyle { thickness: px(1.), color: Some(color), wavy: false })
             } else {
                 None
@@ -1241,6 +1249,19 @@ impl Element for RichTextElement {
             Align::Center => TextAlign::Center,
             Align::Right => TextAlign::Right,
         };
+        // `[[wiki]]` chips: the paper-3 fill, radius 4, 5 px beyond the glyphs (mockup `.wl`).
+        if !self.text.is_empty() && !self.spec.mono {
+            for (range, m) in self.text.spans() {
+                if !is_wiki(m) {
+                    continue;
+                }
+                for r in layout.rects_for(range) {
+                    let inset = ((r.size.height - px(self.spec.size * 1.25)) / 2.).max(px(0.));
+                    let r = Bounds::from_corners(point(r.left() - px(5.), r.top() + inset), point(r.right() + px(5.), r.bottom() - inset));
+                    window.paint_quad(fill(r, crate::delu_theme::color(crate::delu_theme::Token::Paper3)).corner_radii(px(4.)));
+                }
+            }
+        }
         // Inline code chips behind the text: a grey chip with a 1pt rim,
         // radius 3, 4.5pt beyond the glyphs.
         if !self.text.is_empty() && !self.spec.mono {

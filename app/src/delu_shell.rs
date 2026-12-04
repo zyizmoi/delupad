@@ -17,6 +17,13 @@ pub(crate) struct Shell {
     revealed: Option<String>,
     /// Tries made to open the latest note on the empty page (guards a note that will not open).
     home_tries: u8,
+    /// Notes that link to the open one (`[[…]]`), found once when the note changes: (id, title).
+    linked: Vec<(String, String)>,
+    /// Folder order the library asks for (`.delu/folder-order`, one name a line); read once.
+    order: Option<Vec<String>>,
+    /// The cadence dropdown is open, and where its button is.
+    cadence_open: bool,
+    cadence_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
 }
 
 fn c(t: Token) -> Hsla {
@@ -25,6 +32,24 @@ fn c(t: Token) -> Hsla {
 
 /// Sidebar and top-bar rows share the mockup's 13 px UI size.
 const UI: f32 = 13.;
+
+/// Whether a line of `.delu/folder-order` names `e`: by path (with or without `.md`) or by title.
+fn name_is(name: &str, e: &Entry) -> bool {
+    name.eq_ignore_ascii_case(&e.meta.rel) || name.eq_ignore_ascii_case(e.meta.rel.trim_end_matches(".md")) || name.eq_ignore_ascii_case(&e.title)
+}
+
+/// The tree's rows with every folder's children in the order the library lists (unlisted ones after, as they were).
+fn reorder<'a>(rows: Vec<(&'a Entry, usize)>, order: &[String]) -> Vec<(&'a Entry, usize)> {
+    let Some(base) = rows.iter().map(|r| r.1).min() else { return rows };
+    let mut groups: Vec<Vec<(&Entry, usize)>> = vec![];
+    for row in rows {
+        if row.1 == base || groups.is_empty() { groups.push(vec![]); }
+        if let Some(g) = groups.last_mut() { g.push(row); }
+    }
+    let rank = |e: &Entry| order.iter().position(|n| name_is(n.strip_suffix(" +").unwrap_or(n), e)).unwrap_or(usize::MAX);
+    groups.sort_by_key(|g| g.first().map_or(usize::MAX, |(e, _)| rank(e)));
+    groups.into_iter().flat_map(|mut g| { let head = g.remove(0); let mut out = vec![head]; out.extend(reorder(g, order)); out }).collect()
+}
 
 fn glyph(name: &'static str, color: Hsla) -> Svg {
     icon(name, 16., color)
@@ -69,6 +94,19 @@ impl Workspace {
             return Some(e.id.clone());
         }
         self.entries.iter().filter(|e| self.shell_is_note(e)).max_by_key(|e| (e.meta.opened.max(e.meta.modified), e.id.clone())).map(|e| e.id.clone())
+    }
+
+    /// Notes that link to the open one with `[[its name]]`, newest first. Reads the library's notes, so
+    /// it runs when the open note changes, not on every frame.
+    fn shell_backlinks(&self) -> Vec<(String, String)> {
+        let Some(cur) = self.current.as_ref().and_then(|id| self.entries.iter().find(|e| &e.id == id)) else { return vec![] };
+        let Some(stem) = std::path::Path::new(&cur.meta.rel).file_stem().and_then(|s| s.to_str()).map(str::to_string) else { return vec![] };
+        let (plain, piped) = (format!("[[{stem}]]"), format!("[[{stem}|"));
+        let mut out: Vec<&Entry> = self.entries.iter().filter(|e| e.id != cur.id && self.shell_is_note(e) && !e.meta.local() && self.store.top_of(&e.id).is_some()).filter(|e| {
+            self.store.top_of(&e.id).and_then(|k| self.store.top_path(&k)).and_then(|t| fdl_core::vfs::read_to_string(t.join(&e.meta.rel)).ok()).is_some_and(|t| t.contains(&plain) || t.contains(&piped))
+        }).collect();
+        out.sort_by_key(|e| std::cmp::Reverse(e.meta.modified));
+        out.into_iter().map(|e| (e.id.clone(), crate::settings::display_title(&e.title))).collect()
     }
 
     /// Docs under each folder, counted through the parent chain in one pass.
@@ -146,6 +184,15 @@ impl Workspace {
             }
             if self.entries.iter().find(|e| Some(&e.id) == self.current.as_ref()).is_some_and(|e| e.meta.parent.as_deref().is_none_or(|p| crate::shared_store::top_of_row(p).is_some())) { self.shell.quick[1] = true; }
             self.shell.revealed = self.current.clone();
+            self.shell.linked = self.shell_backlinks();
+        }
+        if self.shell.order.is_none() && !self.entries.is_empty() {
+            let top = self.store.shown_tops().first().map(|t| t.2.clone());
+            let order: Vec<String> = top.and_then(|p| fdl_core::vfs::read_to_string(p.join(".delu/folder-order")).ok()).map(|t| t.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty() && !l.starts_with('#')).collect()).unwrap_or_default();
+            // a name ending in " +" starts open
+            let open: Vec<String> = self.entries.iter().filter(|e| e.meta.folder.is_some() && order.iter().any(|n| n.strip_suffix(" +").is_some_and(|n| name_is(n, e)))).map(|e| e.id.clone()).collect();
+            self.expanded.extend(open);
+            self.shell.order = Some(order);
         }
         let current = if self.view == View::Doc { self.current.clone() } else { None };
         let tops = self.store.shown_tops();
@@ -163,7 +210,7 @@ impl Workspace {
             .hover(|s| s.bg(c(Token::Paper3).opacity(0.6)))
             .child(div().size(px(22.)).flex_none().rounded(px(6.)).bg(c(Token::Hl)).text_color(c(Token::HlInk)).flex().items_center().justify_center().font_weight(FontWeight(750.)).text_size(px(15.)).line_height(px(15.)).child("d"))
             .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().font_weight(FontWeight(650.)).text_size(px(14.)).text_color(c(Token::Ink)).child(if lib_name.is_empty() { "Delu Notes".to_string() } else { lib_name.clone() }))
-            .child(glyph("chevron-down", ink3).size(px(16.)))
+            .child(glyph("dl-chev-d", ink3).size(px(16.)))
             .child(canvas(move |b, _, _| { rec.borrow_mut().insert(slot.to_string(), b); }, |_, _, _, _| {}).absolute().inset_0())
             .on_click(cx.listener(move |w, _: &ClickEvent, window, cx| {
                 let Some(b) = look.borrow().get(slot).copied() else { return };
@@ -175,7 +222,7 @@ impl Workspace {
         // search
         let search = div().id("dl-search").flex_none().mx(px(12.)).mb(px(8.)).h(px(30.)).pl(px(8.)).pr(px(6.)).flex().items_center().gap(px(8.)).rounded(px(6.)).border_1().border_color(c(Token::Rule3)).bg(c(Token::Paper)).cursor_text()
             .text_size(px(UI)).text_color(ink3)
-            .child(glyph("search", ink3))
+            .child(glyph("dl-search", ink3))
             .child(div().child("Search or jump to\u{2026}"))
             .child(div().ml_auto().px(px(5.)).py(px(3.)).rounded(px(4.)).border_1().border_color(c(Token::Rule2)).bg(c(Token::Paper)).font_family(crate::theme::MONO_FONT).font_weight(FontWeight::MEDIUM).text_size(px(10.5)).line_height(px(10.5)).text_color(ink3).child(crate::shortcuts::keys("\u{2318}K").to_string()))
             .on_click(cx.listener(|_, _, window, cx| window.dispatch_action(Box::new(crate::app::FocusSearch), cx)));
@@ -208,13 +255,17 @@ impl Workspace {
             .rows(|id| crate::shared_store::top_of_row(id).is_some() || self.expanded.contains(id))
             .into_iter().filter(|(e, d)| !(single && (crate::shared_store::top_of_row(&e.id).is_some() || (*d == 1 && self.shell_is_note(e)))))
             .map(|(e, d)| (e, if single { d.saturating_sub(1) } else { d })).collect();
+        let tree_entries = match self.shell.order.as_deref() {
+            Some(order) if !order.is_empty() => reorder(tree_entries, order),
+            _ => tree_entries,
+        };
         let mut notes = div().flex_none().flex().flex_col().gap(px(1.)).px(px(8.));
         for (e, depth) in tree_entries {
             let folder = e.meta.folder.is_some() && e.note.is_none();
             let open = self.expanded.contains(&e.id) || crate::shared_store::top_of_row(&e.id).is_some();
             let title = crate::settings::display_title(&e.title);
             if folder {
-                let lead = glyph(if open { "chevron-down" } else { "chevron-right" }, ink3).into_any_element();
+                let lead = glyph(if open { "dl-chev-d" } else { "dl-chev-r" }, ink3).into_any_element();
                 notes = notes.child(self.shell_row("doc", &e.id, title, 8. + 14. * depth as f32, Some(lead), counts.get(&e.id).copied(), false, true, cx));
             } else {
                 let active = current.as_deref() == Some(e.id.as_str());
@@ -223,10 +274,7 @@ impl Workspace {
         }
 
         // Linked here
-        let linked: Vec<(String, String)> = match current.as_deref() {
-            Some(cur) => self.entries.iter().filter(|e| e.id != cur && e.links.iter().any(|l| l.target == cur)).map(|e| (e.id.clone(), crate::settings::display_title(&e.title))).collect(),
-            None => vec![],
-        };
+        let linked: Vec<(String, String)> = if current.is_some() { self.shell.linked.clone() } else { vec![] };
         let mut linked_rows = div().flex_none().flex().flex_col().gap(px(1.)).px(px(8.));
         for (id, title) in &linked {
             linked_rows = linked_rows.child(self.shell_row("link", id, title.clone(), 8., Some(glyph("link-chain", ink3).into_any_element()), None, false, false, cx));
@@ -251,6 +299,27 @@ impl Workspace {
                 .child(crate::design::scroll::bar("doc-list", &self.list_scroll, 0.)))
             .child(footer)
             .into_any_element()
+    }
+
+    /// The cadence dropdown under the top bar's "After each paragraph".
+    pub(crate) fn shell_menus(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use crate::design::{MenuItem, Popover};
+        let (true, Some(b)) = (self.shell.cadence_open, self.shell.cadence_bounds.get()) else { return vec![] };
+        let now = self.reader.bridge.as_ref().map(|b| b.mode());
+        let close = |w: &mut Self, cx: &mut Context<Self>| { w.shell.cadence_open = false; cx.notify(); };
+        let mut menu = Popover::new("reader-cadence").menu().w(px(220.))
+            .on_mouse_down_out(cx.listener(move |w, _, _, cx| close(w, cx)))
+            .keyboard(crate::docmenu::on_ws(cx, close));
+        for (i, (mode, label)) in [(delu_ai::Mode::AfterParagraph, "After each paragraph"), (delu_ai::Mode::Every5Min, "Every 5 minutes"), (delu_ai::Mode::Manual, "Only when I ask")].into_iter().enumerate() {
+            menu = menu.child(MenuItem::new(SharedString::from(format!("cadence-{i}"))).label(label).checked(now == Some(mode))
+                .on_click(cx.listener(move |w, _, _, cx| {
+                    if let Some(br) = w.reader.bridge.as_mut() { br.set_mode(mode); }
+                    w.shell.cadence_open = false;
+                    cx.notify();
+                })));
+        }
+        let (pos, corner) = crate::design::hang(b, crate::design::Align::Start, None);
+        vec![deferred(anchored().anchor(corner).position(pos).snap_to_window_with_margin(px(8.)).child(menu.fit(crate::design::room(pos, corner)))).with_priority(2).into_any_element()]
     }
 
     /// The window has no home page: with no note picked it opens the most recently edited one.
@@ -282,6 +351,7 @@ impl Workspace {
         let status = self.reader.status_text();
         let mode = self.shell_mode_label();
         let record_more = self.more_btn_bounds.clone();
+        let record_mode = self.shell.cadence_bounds.clone();
         let doc_open = self.doc_menu;
         let kbd = |color: Hsla| div().px(px(5.)).py(px(3.)).rounded(px(4.)).border_1().border_color(color).font_family(crate::theme::MONO_FONT).font_weight(FontWeight::MEDIUM).text_size(px(10.5)).line_height(px(10.5)).text_color(color);
         div().id("top-bar").h(px(crate::app::HEADER_H)).flex_none().flex().items_center().gap(px(10.)).pr(px(14.)).border_b_1().border_color(c(Token::Rule))
@@ -290,7 +360,7 @@ impl Workspace {
             .when(!self.sidebar_open, |d| d.child(crate::design::Button::ghost("open-sidebar").no_drag().icon("sidebar").tip("Show sidebar", Some(crate::shortcuts::hint("workspace::ToggleSidebar", "\u{2318} + \u{2325} + B"))).on_click(cx.listener(|w, _, _, cx| w.set_sidebar(true, cx))).mr(px(8.))))
             .child(div().min_w_0().flex().items_center().gap(px(8.)).overflow_hidden().whitespace_nowrap().text_size(px(UI)).line_height(px(18.))
                 .child(div().text_color(ink3).child(folder))
-                .child(glyph("chevron-right", ink3))
+                .child(glyph("dl-chev-r", ink3))
                 .child(div().min_w_0().overflow_hidden().text_ellipsis().font_weight(FontWeight(600.)).text_color(ink).child(title)))
             .child(div().flex_1().min_w(px(8.)))
             .when(reader, |d| d
@@ -300,13 +370,9 @@ impl Workspace {
                         .child(div().font_weight(FontWeight(600.)).text_color(ink2).child("Second reader"))
                         .child(div().child(format!("\u{b7} {status}"))))
                     .when(!wide, |d| d.cursor_pointer().on_click(cx.listener(|w, _, _, cx| w.reader_toggle_margin(cx)))))
-                .child(ghost("reader-mode").no_drag().child(mode).child(glyph("chevron-down", ink3))
-                    .on_click(cx.listener(|w, _, _, cx| {
-                        if let Some(b) = w.reader.bridge.as_mut() {
-                            b.set_mode(match b.mode() { delu_ai::Mode::AfterParagraph => delu_ai::Mode::Every5Min, delu_ai::Mode::Every5Min => delu_ai::Mode::Manual, _ => delu_ai::Mode::AfterParagraph });
-                        }
-                        cx.notify();
-                    })))
+                .child(ghost("reader-mode").no_drag().relative().child(mode).child(glyph("dl-chev-d", ink3))
+                    .child(canvas(move |b, _, _| record_mode.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
+                    .on_click(cx.listener(|w, _, _, cx| { w.shell.cadence_open = !w.shell.cadence_open; cx.notify(); })))
                 .child(div().id("reader-check").no_drag().h(px(28.)).px(px(10.)).flex().items_center().gap(px(6.)).rounded(px(6.)).border_1().border_color(c(Token::HlEdge)).bg(c(Token::Hl)).text_color(c(Token::HlInk))
                     .text_size(px(12.5)).font_weight(FontWeight(650.)).cursor_pointer().opacity(if reading { 0.6 } else { 1. }).hover(|s| s.bg(c(Token::HlEdge)))
                     .on_click(cx.listener(|w, _, _, cx| w.reader_check_me(cx)))

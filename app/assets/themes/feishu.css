@@ -164,11 +164,11 @@ h1 {
 h2 {
   font-family: system-ui;
   font-size: 24px;
-  line-height: 29px;
+  line-height: 28.8px;
   font-weight: 650;
   color: inherit;
-  margin-top: 31px;
-  margin-bottom: 16px;
+  margin-top: 30px;
+  margin-bottom: 17px;
 }
 
 h3 {
@@ -337,10 +337,10 @@ th {
 }
 
 .callout {
-  border-radius: 8px;
+  border-radius: 10px;
   border-width: 1px;
-  padding-top: 16px;
-  padding-left: 16px;
+  padding-top: 14px;
+  padding-left: 14px;
 }
 
 .token.comment {
