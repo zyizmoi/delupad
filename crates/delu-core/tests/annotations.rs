@@ -406,3 +406,89 @@ fn a_plain_annotation_stores_no_ai_fields() {
     assert_eq!(anns[0].question_for_author, None);
     assert_eq!(anns[0].sources, Vec::new());
 }
+
+fn highlight(ws: &mut common::Ws) -> delu_core::AnnotationId {
+    let (s, e) = span(ws.text(&p(ESSAY_PATH)).unwrap(), QUOTE);
+    block_on(ws.add_annotation(
+        &p(ESSAY_PATH),
+        NewAnnotation::new(Kind::Highlight, Author::User, s, e),
+    ))
+    .unwrap()
+}
+
+#[test]
+fn a_highlight_lives_in_the_sidecar_and_can_be_toggled_off() {
+    let vault = fixture();
+    let mut ws = open(vault.clone());
+    let path = p(ESSAY_PATH);
+    let id = highlight(&mut ws);
+    let note = note_id(&ws);
+    assert!(log(&vault, &note).contains("\"kind\":\"highlight\""));
+    // the note body only gained its id line
+    assert_eq!(
+        vault.get_string(ESSAY_PATH).unwrap(),
+        ESSAY.replace("policy]\n", &format!("policy]\nid: {note}\n"))
+    );
+    let anns = block_on(ws.annotations(&path)).unwrap();
+    assert_eq!(
+        (anns[0].kind, anns[0].author.clone()),
+        (Kind::Highlight, Author::User)
+    );
+    block_on(ws.delete_annotation(&path, &id)).unwrap();
+    assert_eq!(block_on(ws.annotations(&path)).unwrap().len(), 0);
+    assert!(matches!(
+        block_on(ws.delete_annotation(&path, &id)),
+        Err(Error::NoSuchAnnotation(_))
+    ));
+}
+
+#[test]
+fn only_the_users_own_notes_can_be_edited() {
+    let vault = fixture();
+    let mut ws = open(vault);
+    let path = p(ESSAY_PATH);
+    let ai = annotate(&mut ws);
+    assert!(matches!(
+        block_on(ws.edit_annotation(&path, &ai, "mine now")),
+        Err(Error::NotYours(_))
+    ));
+    let (s, e) = span(ws.text(&path).unwrap(), QUOTE);
+    let mut n = NewAnnotation::new(Kind::Comment, Author::User, s, e);
+    n.body = "first thought".into();
+    let mine = block_on(ws.add_annotation(&path, n)).unwrap();
+    block_on(ws.edit_annotation(&path, &mine, "second thought")).unwrap();
+    let anns = block_on(ws.annotations(&path)).unwrap();
+    let got = anns.iter().find(|a| a.id == mine).unwrap();
+    assert_eq!(got.body, "second thought");
+    assert_eq!(
+        anns.iter().find(|a| a.id == ai).unwrap().body,
+        "This holds only if tenants pay."
+    );
+}
+
+#[test]
+fn a_detached_highlight_can_be_reattached_to_new_text() {
+    let vault = fixture();
+    let mut ws = open(vault);
+    let path = p(ESSAY_PATH);
+    let id = highlight(&mut ws);
+    // delete the quoted paragraph's words from the note: the highlight detaches
+    let text = ws.text(&path).unwrap().to_owned();
+    let gone = text.replace(QUOTE, "");
+    block_on(ws.external_change(&path, gone.as_bytes())).unwrap();
+    let a = &block_on(ws.annotations(&path)).unwrap()[0];
+    assert_eq!(a.state, State::Detached);
+    // re-attach it to the heading text
+    let (s, e) = span(ws.text(&path).unwrap(), "Second paragraph");
+    block_on(ws.reattach_annotation(&path, &id, s, e)).unwrap();
+    let a = &block_on(ws.annotations(&path)).unwrap()[0];
+    assert_eq!(
+        (a.state, a.anchor.exact.as_str()),
+        (State::Open, "Second paragraph")
+    );
+    // a range outside the note is refused
+    assert!(matches!(
+        block_on(ws.reattach_annotation(&path, &id, 5, 99_999)),
+        Err(Error::InvalidRange { .. })
+    ));
+}

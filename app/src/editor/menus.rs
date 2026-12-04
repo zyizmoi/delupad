@@ -1,5 +1,6 @@
 //! Static menu data: slash items with their search keywords, turn-into
 //! targets, code languages and callout emoji (behavior-spec §3, §8, §9).
+#![allow(dead_code)] // Quiet's slash menu data stays, to keep merges small; Delu Pad lists `DELU_SLASH`
 
 use crate::model::BlockKind;
 
@@ -18,6 +19,8 @@ pub enum SlashKind {
     Table,
     Grid,
     Callout,
+    /// A folding callout (`> [!note]-`), the Markdown way to hide a block.
+    Toggle,
     Formula,
     Countdown,
     Button,
@@ -165,6 +168,7 @@ pub const SLASH_ITEMS: &[SlashItem] = &[
         group: 1,
         keywords: &["callout", "gaoliangkuai", "glk", "highlight"],
     },
+    SlashItem { kind: SlashKind::Toggle, label: "折叠块", icon: "callout", color: ORANGE, group: 1, keywords: &["toggle", "details", "fold", "collapse"] },
     SlashItem {
         kind: SlashKind::Formula,
         label: "公式",
@@ -187,7 +191,7 @@ pub const SLASH_ITEMS: &[SlashItem] = &[
 
 /// What a Markdown file can hold: blocks Markdown writes back as they are.
 pub fn markdown_ok(kind: SlashKind) -> bool {
-    !matches!(kind, SlashKind::File | SlashKind::Grid | SlashKind::Callout | SlashKind::Formula | SlashKind::Button | SlashKind::Reminder | SlashKind::Countdown | SlashKind::Board | SlashKind::DataTable)
+    !matches!(kind, SlashKind::File | SlashKind::Grid | SlashKind::Formula | SlashKind::Button | SlashKind::Reminder | SlashKind::Countdown | SlashKind::Board | SlashKind::DataTable)
 }
 
 /// Whether a basic-group item shows in the icon grid. 文本 shows only where
@@ -214,7 +218,7 @@ pub fn basic_tip(kind: SlashKind) -> (Option<&'static str>, Option<&'static str>
         SlashKind::Code => turn("代码块"),
         SlashKind::Quote => turn("引用"),
         SlashKind::Divider => Some((Some(crate::shortcuts::hint("editor::InsertDivider", "⌘ + ⌥ + S")), Some("---"))),
-        SlashKind::Link => Some((Some(crate::shortcuts::hint("editor::Link", "⌘ + K")), None)),
+        SlashKind::Link => Some((None, None)),
         _ => None,
     }
     .unwrap_or((None, None))
@@ -421,4 +425,50 @@ mod tests {
         let r = filter_slash("list");
         assert_eq!(SLASH_ITEMS[r[0]].label, "有序列表");
     }
+}
+
+/// One row of Delu Pad's slash menu (design/mockup.html, "Slash menu and block drag"): the block,
+/// the tile's glyph, its name, and the Markdown it writes to the file.
+pub struct DeluSlash {
+    pub kind: SlashKind,
+    pub tile: &'static str,
+    pub label: &'static str,
+    pub md: &'static str,
+    /// 0 is "Basic", 1 is "Rich".
+    pub section: usize,
+    pub keywords: &'static [&'static str],
+}
+
+/// The menu's rows, in order. Nothing else is offered: Delu Pad writes Markdown only.
+pub const DELU_SLASH: [DeluSlash; 10] = [
+    DeluSlash { kind: SlashKind::Text, tile: "T", label: "Text", md: "", section: 0, keywords: &["paragraph", "plain"] },
+    DeluSlash { kind: SlashKind::Heading(1), tile: "H1", label: "Heading 1", md: "#", section: 0, keywords: &["h1", "title"] },
+    DeluSlash { kind: SlashKind::Heading(2), tile: "H2", label: "Heading 2", md: "##", section: 0, keywords: &["h2", "subtitle"] },
+    DeluSlash { kind: SlashKind::Bullet, tile: "\u{2022}", label: "Bulleted list", md: "-", section: 0, keywords: &["bullet", "list", "unordered"] },
+    DeluSlash { kind: SlashKind::Todo, tile: "\u{2610}", label: "To-do", md: "- [ ]", section: 0, keywords: &["todo", "task", "checklist", "checkbox"] },
+    DeluSlash { kind: SlashKind::Quote, tile: "\u{201d}", label: "Quote", md: ">", section: 0, keywords: &["blockquote", "cite"] },
+    DeluSlash { kind: SlashKind::Callout, tile: "!", label: "Callout", md: "> [!note]", section: 1, keywords: &["note", "admonition", "highlight"] },
+    DeluSlash { kind: SlashKind::Code, tile: "{ }", label: "Code", md: "```", section: 1, keywords: &["snippet", "fence"] },
+    DeluSlash { kind: SlashKind::Toggle, tile: "\u{25b8}", label: "Toggle", md: "> [!note]-", section: 1, keywords: &["details", "fold", "collapse"] },
+    DeluSlash { kind: SlashKind::Image, tile: "\u{25a3}", label: "Image or embed", md: "![[ ]]", section: 1, keywords: &["picture", "photo", "embed", "file"] },
+];
+
+/// The row for `kind`, if the menu offers it.
+pub fn delu_row(kind: SlashKind) -> Option<&'static DeluSlash> {
+    DELU_SLASH.iter().find(|r| r.kind == kind)
+}
+
+/// Which section (0 Basic, 1 Rich) lists `kind`.
+pub fn section_of(kind: SlashKind) -> usize {
+    delu_row(kind).map_or(1, |r| r.section)
+}
+
+/// The indexes into [`SLASH_ITEMS`] of the rows that match `query`, in menu order.
+pub fn delu_filter(query: &str, available: &[usize]) -> Vec<usize> {
+    let q = query.trim().to_lowercase();
+    DELU_SLASH
+        .iter()
+        .filter(|r| q.is_empty() || r.label.to_lowercase().contains(&q) || r.keywords.iter().any(|k| k.starts_with(q.as_str())) || r.md == q)
+        .filter_map(|r| available.iter().copied().find(|i| SLASH_ITEMS[*i].kind == r.kind))
+        .collect()
 }

@@ -67,6 +67,7 @@ actions!(
         TurnOrdered,
         TurnBullet,
         TurnTodo,
+        TurnInto,
         TurnCode,
         TurnQuote,
         InsertDivider,
@@ -142,6 +143,9 @@ pub fn bind_keys(cx: &mut App) {
         // ⌘↵ is Check me (the second reader, src/delu_reader/); the to-do toggle moved to ⌘⇧↵.
         KeyBinding::new("cmd-shift-enter", ToggleTodo, c),
         KeyBinding::new("cmd-enter", crate::delu_reader::CheckMe, c),
+        // Your own annotations (src/delu_reader/own.rs). Y for yellow, K for a note; ⌘⇧H is Replace.
+        KeyBinding::new("cmd-shift-y", crate::delu_reader::Highlight, c),
+        KeyBinding::new("cmd-shift-k", crate::delu_reader::MarginNote, c),
         KeyBinding::new("tab", Tab, c),
         KeyBinding::new("shift-tab", ShiftTab, c),
         KeyBinding::new("cmd-x", Cut, c),
@@ -156,7 +160,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-u", Underline, c),
         KeyBinding::new("cmd-shift-x", Strike, c),
         KeyBinding::new("cmd-ctrl-c", InlineCode, c),
-        KeyBinding::new("cmd-k", Link, c),
+        // Link has no key: ⌘⇧K is "add your own margin note" and the brief gives it none. It stays in the toolbar and menus.
         KeyBinding::new("cmd-alt-h", ApplyLastColor, c),
         KeyBinding::new("cmd-alt-w", InsertReminder, c),
         KeyBinding::new("cmd-alt-0", TurnText, c),
@@ -174,6 +178,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-shift-8", TurnBullet, c),
         KeyBinding::new("cmd-*", TurnBullet, c),
         KeyBinding::new("cmd-alt-t", TurnTodo, c),
+        KeyBinding::new("cmd-/", TurnInto, c),
         KeyBinding::new("cmd-alt-c", TurnCode, c),
         KeyBinding::new("cmd-shift-.", TurnQuote, c),
         KeyBinding::new("cmd->", TurnQuote, c),

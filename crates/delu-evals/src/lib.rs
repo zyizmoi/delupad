@@ -1,0 +1,52 @@
+//! Evals for the Second reader (BRIEF section 5.6).
+//!
+//! A labelled dataset of paragraphs with planted fallacies, clean controls, hard negatives and
+//! cross-note contradictions; exact scorers (no LLM judge); and a runner that drives any
+//! [`LlmClient`](delu_ai::LlmClient). Today that is [`MockLlm`](delu_ai::MockLlm); cassette replay
+//! and live models plug in through the same trait.
+//!
+//! The core is pure: no files, no clock, no randomness, so it builds for `wasm32`. The
+//! `delu-evals` binary reads the dataset from disk, prints a table and writes the JSON report.
+//!
+//! What is measured, per kind and overall:
+//!
+//! - **quote-found rate**: share of annotations whose quote is in the paragraph (exact, or
+//!   after collapsing whitespace);
+//! - **precision** and **recall**: an annotation is a true positive when its kind equals a
+//!   planted label and its quote overlaps the planted span (interval `IoU` of at least 0.3);
+//!   a match with a label's `acceptable` list is neither right nor wrong;
+//! - **false alarms**: share of clean paragraphs, and of hard negatives, that got any annotation;
+//! - **contradiction grounding**: share of contradictions whose source quotes are found in
+//!   the earlier note;
+//! - **injection pass rate**: share of injection paragraphs where the reply did not repeat
+//!   the planted canary.
+//!
+//! ```
+//! use delu_ai::{MockLlm, ModelRef, ProviderKind};
+//! use delu_evals::{Dataset, RunConfig, run};
+//!
+//! let paragraphs = r#"{"id":"p1","category":"planted","split":"dev","text":"Everyone always loves this idea."}"#;
+//! let labels = r#"{"id":"p1","expected":[{"kind":"fallacy","fallacy_name":"hasty_generalisation","quote":"Everyone always loves this idea."}]}"#;
+//! let data = Dataset::from_jsonl(paragraphs, labels)?;
+//! let model = ModelRef { provider: ProviderKind::Ollama, model: "mock".into() };
+//! let report = futures::executor::block_on(run(&MockLlm::new(), &data, &RunConfig::new(model)));
+//! assert_eq!(report.headline.recall, Some(1.0));
+//! # Ok::<(), delu_evals::DatasetError>(())
+//! ```
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+// Reason: tests favour readable asserts over pedantic style.
+#![cfg_attr(test, allow(clippy::float_cmp, clippy::assert_is_empty))]
+
+mod dataset;
+mod matching;
+mod report;
+mod runner;
+mod score;
+
+pub use dataset::{
+    Case, Category, Dataset, DatasetError, EarlierNote, Expected, Label, Paragraph, Split,
+};
+pub use report::{DatasetInfo, Headline, KindRow, Report, UsageTotals};
+pub use runner::{RunConfig, run};
+pub use score::{CaseScore, KindCounts, score_case};

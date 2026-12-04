@@ -2,7 +2,7 @@
 //!
 //! Static instances cut from the official variable fonts, Latin subset, so startup stays
 //! light and weight selection is the same on every platform (design notes, section 9):
-//! Bricolage Grotesque 500 / 650 / 750, Newsreader 400 / 400 italic / 600, Geist Mono 400 / 500.
+//! Bricolage Grotesque 400 / 500 / 650 / 750, Newsreader 400 / 400 italic / 600, Geist Mono 400 / 500.
 //! They are embedded in the binary (and in the wasm for the web build); other scripts fall
 //! back to the platform's fonts.
 
@@ -10,7 +10,8 @@ use gpui::App;
 use std::borrow::Cow;
 
 /// Font files under `assets/`, in the order they are registered.
-const FILES: [&str; 8] = [
+const FILES: [&str; 9] = [
+    "fonts/delu/BricolageGrotesque-Regular.ttf",
     "fonts/delu/BricolageGrotesque-Medium.ttf",
     "fonts/delu/BricolageGrotesque-SemiBold.ttf",
     "fonts/delu/BricolageGrotesque-Bold.ttf",

@@ -176,6 +176,7 @@ pub struct BlockDrag {
     /// The pointer from the card's top-left, as pressed: the card keeps it.
     grab: Point<Pixels>,
     /// The handle pressed, and where it sits on the card.
+    #[allow(dead_code)] // the card no longer carries a handle
     handle: (BlockId, Point<Pixels>),
     /// The window was active at the press (losing focus cancels).
     active: Option<bool>,
@@ -197,6 +198,7 @@ struct BlockDrop {
     /// where an image goes beside another.
     line: Bounds<Pixels>,
     /// The container the blocks land in, tinted (as laid out before the drag).
+    #[allow(dead_code)] // the tint is gone: Delu Pad shows only the drop line
     area: Option<(BlockId, Bounds<Pixels>)>,
 }
 
@@ -470,9 +472,12 @@ impl Editor {
             }
             l
         });
+        // Delu Pad: the page does not open a gap for the blocks (design/mockup.html): the source
+        // stays where it is, dimmed, and a drop line shows where they land.
+        let _ = land;
         if let Some(d) = &mut self.block_drag {
             d.drop = drop;
-            d.land = land;
+            d.land = None;
         }
     }
 
@@ -676,8 +681,7 @@ impl Editor {
                         .bottom_0()
                         .left(px(-PAD))
                         .right(px(-PAD))
-                        .rounded(px(crate::sidebar::ROW_R))
-                        .bg(crate::theme::Theme::sidebar_drop_slot().opacity(a.unit()))
+                        .child(dropline(a.unit()))
                         .child(canvas(move |b, _, _| at.set(Some(b)), |_, _, _, _| {}).size_full()),
                 ),
             )
@@ -689,7 +693,7 @@ impl Editor {
     pub(super) fn tick_drag_fx(&mut self, window: &mut Window) {
         let started = self.block_drag.as_ref().filter(|d| d.started);
         // The slot over the page; with no drop, the place the blocks left.
-        let target = started.and_then(|d| match &d.land {
+        let _gap_slot = started.and_then(|d| match &d.land {
             Some(l) => l.rect,
             None if d.drop.is_none() => {
                 let bb = self.block_bounds.borrow();
@@ -699,6 +703,7 @@ impl Editor {
             }
             None => None,
         });
+        let target: Option<Bounds<Pixels>> = None;
         let spacer = started.and_then(|d| d.land.as_ref()).is_some_and(|l| l.rect.is_none());
         let anchor = started.and_then(|d| d.drop.as_ref().map(|x| x.target).or(d.ids.first().copied()))
             .and_then(|id| Some((id, self.block_bounds.borrow().get(&id)?.top())));
@@ -930,27 +935,37 @@ impl Editor {
         let mut layer = div().id("block-drag-overlay").absolute().inset_0().occlude().cursor(CursorStyle::ClosedHand);
         let rect = |b: Bounds<Pixels>| div().absolute().left(b.left() - o.x).top(b.top() - o.y).w(b.size.width).h(b.size.height);
         if let Some(drop) = &d.drop {
-            if let Some((id, a)) = drop.area {
-                // As drawn: moved with the blocks around it, around the slot.
-                let (t, b) = self.painted_span(id);
-                let mut a = Bounds::from_corners(point(a.left(), a.top() + px(t)), point(a.right(), a.bottom() + px(b)));
-                if let Some(r) = d.land.as_ref().and_then(|l| l.rect) {
-                    a = a.union(&r);
-                }
-                layer = layer.child(rect(a).rounded(px(3.)).bg(Theme::primary().opacity(25. / 255.)));
+            let ink = crate::delu_palette::ink(crate::delu_theme::Token::Ink);
+            let paper = crate::delu_palette::ink(crate::delu_theme::Token::Paper);
+            // A 2px ink line with a ring at its left end; nesting says under what.
+            let line = Bounds { origin: drop.line.origin, size: size(drop.line.size.width, px(2.)) };
+            let mut el = rect(line).rounded(px(2.)).bg(ink).child(div().absolute().left(px(-5.)).top(px(-3.)).size(px(8.)).rounded_full().border_2().border_color(ink).bg(paper));
+            if drop.place == DropPlace::FirstChild {
+                let what = match self.core.kind_of(drop.target) {
+                    Some(BlockKind::Todo { .. }) => "to-do",
+                    Some(BlockKind::Bullet) => "bullet",
+                    Some(BlockKind::Ordered { .. }) => "list item",
+                    Some(BlockKind::Quote) => "quote",
+                    Some(BlockKind::Callout { .. }) => "callout",
+                    _ => "block",
+                };
+                el = el.child(
+                    div()
+                        .absolute()
+                        .right_0()
+                        .top(px(-22.))
+                        .px(px(4.))
+                        .bg(paper)
+                        .font_family(crate::theme::UI_FONT)
+                        .font_weight(FontWeight(650.))
+                        .text_size(px(11.5))
+                        .line_height(px(16.))
+                        .text_color(crate::delu_palette::ink(crate::delu_theme::Token::Ink2))
+                        .whitespace_nowrap()
+                        .child(format!("nest under {what}")),
+                );
             }
-            // Beside an image: the 2pt accent line, its ends rounded.
-            if drop.side.is_some() {
-                layer = layer.child(rect(drop.line).rounded(px(1.)).bg(Theme::primary()));
-            }
-        }
-        if let Some((s, a)) = &self.drag_fx.borrow().slot {
-            let [x, y, w, h] = s.p;
-            layer = layer.child(
-                rect(Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) })
-                    .rounded(px(crate::sidebar::ROW_R))
-                    .bg(crate::theme::Theme::sidebar_drop_slot().opacity(a.unit())),
-            );
+            layer = layer.child(el);
         }
         // The card keeps the pointer where it grabbed the handle.
         let card = d.at - d.grab - o;
@@ -959,6 +974,7 @@ impl Editor {
 
     /// How far the top and the bottom of block `id` (with any rows under it)
     /// are drawn from where they were before the drag.
+    #[allow(dead_code)] // used by the tint Delu Pad no longer draws
     fn painted_span(&self, id: BlockId) -> (f32, f32) {
         let Some((flow, ix)) = self.place_of(id) else { return (0., 0.) };
         let grown = self.block_drag.as_ref().and_then(|d| d.land.as_ref()).and_then(|l| l.grown.iter().find(|g| g.0 == id)).map_or(0., |g| g.1);
@@ -1008,19 +1024,14 @@ impl Editor {
             .absolute()
             .size_full()
             .overflow_hidden()
-            .rounded(px(crate::sidebar::ROW_R))
-            .bg(crate::theme::raised(Theme::bg_body()))
-            .shadow(crate::design::shadow::toast())
+            .rounded(px(10.))
+            .border_1()
+            .border_color(crate::delu_palette::ink(crate::delu_theme::Token::Rule))
+            .bg(crate::delu_palette::ink(crate::delu_theme::Token::Raised))
+            .shadow(crate::delu_palette::pop_shadow())
             .child(col);
-        let (id, at) = d.handle;
-        Some(
-            div()
-                .absolute()
-                .w(b.width)
-                .h(h)
-                .child(card)
-                .children(self.handle_face(id).map(|f| div().absolute().left(at.x).top(at.y).child(f))),
-        )
+        // Delu Pad: the lifted card is the block alone, no handle on it (design/mockup.html).
+        Some(div().absolute().w(b.width).h(h).child(card))
     }
 }
 
@@ -1081,4 +1092,21 @@ mod tests {
         assert_eq!(row_path(&[Seg::Child(1), Seg::Child(0)]), Some(vec![1, 0]));
         assert_eq!(row_path(&[Seg::Child(1), Seg::Cell(0, 0, 0)]), None);
     }
+}
+
+/// The drop indicator of design/mockup.html: a 2px ink line across the slot, with a ring at its
+/// left end. It sits in the middle of the gap the blocks open for the drop.
+fn dropline(a: f32) -> Div {
+    let ink = crate::delu_palette::ink(crate::delu_theme::Token::Ink).opacity(a);
+    let paper = crate::delu_palette::ink(crate::delu_theme::Token::Paper).opacity(a);
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .top_0()
+        .bottom_0()
+        .flex()
+        .items_center()
+        .child(div().flex_none().size(px(8.)).rounded_full().border_2().border_color(ink).bg(paper))
+        .child(div().flex_1().h(px(2.)).bg(ink))
 }

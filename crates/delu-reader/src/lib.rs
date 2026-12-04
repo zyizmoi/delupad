@@ -31,6 +31,7 @@ mod locate;
 mod reply;
 mod retrieve;
 mod run;
+mod semantic;
 mod session;
 
 pub use blocks::BlockRef;

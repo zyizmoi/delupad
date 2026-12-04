@@ -92,11 +92,6 @@ impl Editor {
             .collect()
     }
 
-    /// The plain text of a block.
-    pub(crate) fn touch_block_text(&self, id: BlockId) -> Option<String> {
-        self.core.text_of(id).map(|t| t.text.clone())
-    }
-
     /// Types `s` at the caret as the on-screen keyboard would (the toolbar's "add block" and `[[`).
     pub(crate) fn touch_insert(&mut self, s: &str, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);

@@ -45,6 +45,7 @@ pub fn set_fullscreen(on: bool) -> bool { FULLSCREEN.swap(on, Ordering::Relaxed)
 /// Switch the look; true when it changed.
 pub fn set_dark(on: bool) -> bool { DARK.swap(on, Ordering::Relaxed) != on }
 /// Run `f` in the dark look (`true`) or the light one, whatever the window shows.
+#[cfg(not(target_family = "wasm"))]
 pub fn with_dark<R>(on: bool, f: impl FnOnce() -> R) -> R {
     let was = SCHEME.with(|s| s.replace(Some(on)));
     let r = f();
