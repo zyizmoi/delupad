@@ -726,7 +726,8 @@ impl Workspace {
             Some(rel) => self.voice_file_into_inbox(&rel, cx),
             None => {
                 let body = delu_voice::new_note_text(&t);
-                self.voice_make_note("Inbox", &body, "Put in Inbox", cx);
+                // the library's Inbox, never the folder the open note is in (spec 7.6)
+                self.voice_make_note("Inbox", &body, "Put in Inbox", true, cx);
             }
         }
     }
@@ -820,13 +821,24 @@ impl Workspace {
             );
         }
         let body = delu_voice::new_note_text(&t);
-        self.voice_make_note(&title, &body, &format!("Made a note: {title}"), cx);
+        self.voice_make_note(&title, &body, &format!("Made a note: {title}"), false, cx);
     }
 
     /// Creates a Markdown note with `body`, without opening it.
-    fn voice_make_note(&mut self, title: &str, body: &str, said: &str, cx: &mut Context<Self>) {
+    fn voice_make_note(
+        &mut self,
+        title: &str,
+        body: &str,
+        said: &str,
+        at_root: bool,
+        cx: &mut Context<Self>,
+    ) {
         let doc = crate::markdown::parse_file(body, title, None);
-        let parent = self.creation_parent();
+        let parent = if at_root {
+            None
+        } else {
+            self.creation_parent()
+        };
         let made = if parent.is_some() {
             self.store.create_markdown_in(&doc, "", parent.as_deref())
         } else {
