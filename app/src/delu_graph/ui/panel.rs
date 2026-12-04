@@ -65,9 +65,9 @@ impl Workspace {
     }
 
     /// Confirm: the key goes into the note's frontmatter, and one toast offers Undo for 8 seconds.
-    pub(crate) fn gx_confirm(&mut self, card: &ProposalCard, me: Option<&str>, cx: &mut Context<Self>) {
+    pub(crate) fn gx_confirm(&mut self, card: &ProposalCard, me: Option<&str>, window: &Window, cx: &mut Context<Self>) {
         let from = me.filter(|m| card.left.as_str() == *m || card.right.as_str() == *m);
-        let toast = match self.graph_confirm(&card.edge, from, cx) {
+        let toast = match self.graph_confirm(&card.edge, from, window, cx) {
             Ok(done) => UndoToast { text: done.toast(), edge: Some(done.edge.clone()) },
             Err(e) => UndoToast { text: e.to_string(), edge: None },
         };
@@ -85,10 +85,10 @@ impl Workspace {
     }
 
     /// Undo: the confirmation is taken back (proposed again), the frontmatter write undone.
-    pub(crate) fn gx_undo(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn gx_undo(&mut self, window: &Window, cx: &mut Context<Self>) {
         if let Some(t) = self.gx.toast.take()
             && let Some(edge) = t.edge
-            && let Err(e) = self.graph_take_back(&edge, true, cx)
+            && let Err(e) = self.graph_take_back(&edge, true, window, cx)
         {
             self.gx.toast = Some(UndoToast { text: e.to_string(), edge: None });
             self.gx_toast_timer(cx);
@@ -119,7 +119,7 @@ impl Workspace {
                         .shadow(crate::design::shadow::popover()).text_size(px(13.)).text_color(c(Token::Ink))
                         .child(icon("dl-check", 16., c(Token::Ink3)))
                         .child(div().child(t.text.replace('\u{60}', "")))
-                        .when(undo, |d| d.child(div().ml_auto().child(btn("gx-undo", "Undo").child(kbd_s("\u{2318}Z", c(Token::Ink3))).on_click(cx.listener(|w, _, _, cx| w.gx_undo(cx)))))),
+                        .when(undo, |d| d.child(div().ml_auto().child(btn("gx-undo", "Undo").child(kbd_s("\u{2318}Z", c(Token::Ink3))).on_click(cx.listener(|w, _, window, cx| w.gx_undo(window, cx)))))),
                 )
                 .into_any_element(),
         )
@@ -158,9 +158,9 @@ impl Workspace {
             .child(div().mt(px(8.)).flex().items_center().gap(px(6.)).font_family(mono()).text_size(px(11.)).text_color(c(Token::Ink3)).child(icon("dl-check", 12., c(Token::Ink3))).child("both passages found word for word"))
             .child(div().mt(px(9.)).pt(px(9.)).border_t_1().border_color(c(Token::Rule)).flex().gap(px(8.)).items_start().text_size(px(13.)).line_height(px(18.5)).text_color(c(Token::Ink2))
                 .child(div().mt(px(2.)).child(icon("dl-glasses", 16., c(Token::Ink3))))
-                .child(div().flex().flex_col().child(p.reason.clone()).child(div().font_family(mono()).text_size(px(11.)).mt(px(3.)).text_color(c(Token::Ink3)).child("second reader \u{b7} shown here only"))))
+                .child(div().flex().flex_col().flex_1().min_w_0().child(p.reason.clone()).child(div().font_family(mono()).text_size(px(11.)).mt(px(3.)).text_color(c(Token::Ink3)).child("second reader \u{b7} shown here only"))))
             .child(div().mt(px(10.)).flex().gap(px(6.))
-                .child(btn_primary(SharedString::from(format!("{id}-ok")), "Confirm").h(px(26.)).px(px(8.)).text_size(px(12.)).child(kbd_s("A", c(Token::Paper3))).on_click(cx.listener(move |w, _, _, cx| w.gx_confirm(&e1, me1.as_deref(), cx))))
+                .child(btn_primary(SharedString::from(format!("{id}-ok")), "Confirm").h(px(26.)).px(px(8.)).text_size(px(12.)).child(kbd_s("A", c(Token::Paper3))).on_click(cx.listener(move |w, _, window, cx| w.gx_confirm(&e1, me1.as_deref(), window, cx))))
                 .child(btn(SharedString::from(format!("{id}-no")), "Not related").h(px(26.)).px(px(8.)).text_size(px(12.)).child(kbd_s("D", c(Token::Ink3))).on_click(cx.listener(move |w, _, _, cx| w.gx_dismiss(&e2, cx))))
                 .child(btn(SharedString::from(format!("{id}-open")), "Open").h(px(26.)).px(px(8.)).text_size(px(12.)).child(kbd_s("\u{21b5}", c(Token::Ink3))).on_click(cx.listener(move |w, _, window, cx| w.gx_open_note(&rel_open, window, cx)))))
             .child(div().mt(px(9.)).font_family(mono()).text_size(px(11.)).text_color(c(Token::Ink3)).child(format!("Confirm adds {key}: to {whose} frontmatter")))

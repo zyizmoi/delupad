@@ -142,6 +142,9 @@ pub(crate) struct GraphModel {
     /// Something a patch cannot follow changed (settings, the embedder, a removal, a rescan): the next
     /// build is a full one.
     full_next: bool,
+    /// Dev builds: the demo proposals were made.
+    #[cfg(feature = "dev-seed")]
+    seeded: bool,
     /// The installed graph has no vectors (the first build ran on battery), so it cannot be patched.
     links_only_engine: bool,
     /// Whether the update that is running was asked for past the battery rules.
@@ -215,6 +218,8 @@ impl GraphModel {
             rebuild_again: false,
             pending: HashSet::new(),
             full_next: false,
+            #[cfg(feature = "dev-seed")]
+            seeded: false,
             links_only_engine: false,
             update_force: false,
             force_next: false,
@@ -337,12 +342,29 @@ impl GraphModel {
     }
 
     /// The reader's contradiction annotations, for tensions (applied at the next build).
-    pub(crate) fn set_annotations(&mut self, annotations: Vec<Annotation>, keys: HashMap<String, NoteKey>) {
-        if self.annotations.0 != annotations {
-            // A new or changed contradiction is a tension edge a patch does not make.
-            self.full_next = true;
-        }
+    pub(crate) fn set_annotations(&mut self, annotations: Vec<Annotation>, keys: HashMap<String, NoteKey>, cx: &mut Context<Self>) {
+        let changed = self.annotations.0 != annotations;
         self.annotations = (annotations, keys);
+        if changed {
+            // A new or changed contradiction is a tension edge a patch does not make: build again once.
+            self.full_next = true;
+            if self.core.as_ref().is_some_and(GraphCore::ready) {
+                self.schedule_build(false, cx);
+            }
+        }
+    }
+
+    /// Dev builds only: the mockup's proposals, once per library (see `GraphCore::dev_seed`).
+    #[cfg(feature = "dev-seed")]
+    pub(crate) fn dev_seed(&mut self, cx: &mut Context<Self>) {
+        if self.seeded || !self.core.as_ref().is_some_and(GraphCore::ready) {
+            return;
+        }
+        self.seeded = true;
+        if self.core.as_mut().is_some_and(|c| c.dev_seed(now_i64()) > 0) {
+            cx.emit(GraphEvent::Changed);
+            cx.notify();
+        }
     }
 
     /// Focus, battery or low-power changed. Plugging in runs the updates that were waiting.
