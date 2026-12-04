@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compares a web screenshot with a frame of design/mobile/ (design-notes 11.14).
 
-usage: design-diff.py <frame> <screenshot.png> [--out pair.png] [--mask x0,y0,x1,y1]...
+usage: design-diff.py <frame> <screenshot.png> [--out pair.png] [--mask x0,y0,x1,y1]... [--keep-lights]
 
 <frame> is a design/ideas frame (desktop-tensions, settings-connections: the screenshot is the page at 1440x1100) or "<size>-<screen>" (phone-writing, tablet-portrait-card, ...). The screenshot is the
 page at the frame's logical size (390x844, 820x1180, 1180x820) at scale 1. The frame's screen is
@@ -48,6 +48,10 @@ def main(argv):
     frame, shot = argv[0], argv[1]
     out = argv[argv.index("--out") + 1] if "--out" in argv else None
     masks = [tuple(map(int, argv[i + 1].split(","))) for i, a in enumerate(argv) if a == "--mask"]
+    # The desktop mockups draw a Mac window; the web build draws no traffic-light dots (design::chrome),
+    # so their box (x 20..92, y 15..29 of the 44 px title row) is hidden in both images.
+    if frame.startswith(("desktop-", "settings-")) and "--keep-lights" not in argv:
+        masks.append((20, 15, 92, 29))
     d = design_screen(frame)
     w = Image.open(shot).convert("RGB")
     if w.size != d.size:
