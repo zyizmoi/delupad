@@ -4,16 +4,16 @@ The non-negotiable engineering principles of Delu Pad. Last amended 4 Dec 2026. 
 
 ## Preamble
 
-Delu Pad is a calm writing app that stays open all day on laptops, phones and in a browser tab. Four things make that possible. They are core values:
+Delu Pad is a fun, whimsical writing app that stays open all day on laptops, phones and in a browser tab. Four things make that possible. They are core values:
 
 1. **Memory footprint**
 2. **Power consumption efficiency**
 3. **Token efficiency**
 4. **Latency and UI smoothness**
 
-These four outrank convenience and feature count. A feature that is not worth its cost in these four is not worth shipping. Every change and addition keeps them in mind.
+Useful, fun features come first: they outweigh small costs in battery life and memory. The four values shape how a feature is built, not whether it ships. Be conscious of every cost and pick the lean implementation, and never be egregious: no work at rest, no unbounded growth, no waste for its own sake.
 
-A change that regresses any of the four needs two things before it merges: a written justification (what it buys, what it costs, what was tried instead) and the owner's sign-off. A reviewer may not waive this. "We will fix it later" is not a justification.
+A change that trips a budget or guardrail needs a short written note in its commit or PR: what it buys, what it costs, and what was tried instead. A large regression needs the owner's sign-off as well. That means a budget blown by a wide margin, idle CPU above zero, or memory that grows without bound. "We will fix it later" is not a justification.
 
 This document sits above CLAUDE.md, AGENTS.md and the other docs on these four topics. [docs/BRIEF.md](docs/BRIEF.md) §7 holds the product budget table. Where the two differ, the stricter number applies until the owner resolves it.
 

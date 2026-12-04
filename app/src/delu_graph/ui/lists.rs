@@ -73,9 +73,9 @@ impl Workspace {
         let total: usize = groups.iter().map(|g| g.2.len()).sum();
         let mut col = div().flex().flex_col().px(px(30.)).pt(px(26.)).pb(px(30.)).gap(px(6.));
         col = col.child(div().text_size(px(32.)).font_weight(FontWeight(800.)).line_height(px(38.)).text_color(c(Token::Ink)).child("Tensions"))
-            .child(div().max_w(px(780.)).mb(px(14.)).text_size(px(17.)).line_height(px(24.)).text_color(c(Token::Ink2)).child("Pairs of your own passages that can\u{2019}t both be true. The second reader found them while you wrote. Nothing here is rewritten or summarised."));
+            .child(div().max_w(px(780.)).mb(px(14.)).text_size(px(17.)).line_height(px(24.)).text_color(c(Token::Ink2)).child("Pairs of your own passages that can\u{2019}t both be true. Delu found them while you wrote. Nothing here is rewritten or summarised."));
         if total == 0 {
-            col = col.child(div().text_size(px(14.)).text_color(c(Token::Ink2)).child("No tensions found. The second reader looks for them while you write."));
+            col = col.child(div().text_size(px(14.)).text_color(c(Token::Ink2)).child("No tensions found. Delu looks for them while you write."));
         }
         let mut idx = 0;
         for (head, kws, items) in groups {
@@ -99,7 +99,7 @@ impl Workspace {
                             .child(well_quote(&q(&fa), &title(&e.from), &day_month(e.at), &fa, format!("tn-o1-{idx}"), cx))
                             .child(div().w(px(70.)).flex_none().flex().justify_center().text_size(px(24.)).text_color(c(Token::Ink2)).child("\u{2260}"))
                             .child(well_quote(&q(&fb), &title(&e.to), &day_month(e.at), &fb, format!("tn-o2-{idx}"), cx)))
-                        .children(reason.map(|r| div().flex().items_baseline().gap(px(10.)).text_size(px(16.)).text_color(c(Token::Ink2)).child(icon("dl-glasses", 16., c(Token::Ink3))).child(r).child(div().font_family(mono()).text_size(px(12.)).text_color(c(Token::Ink3)).child(format!("second reader \u{b7} {}", ago(e.at))))))
+                        .children(reason.map(|r| div().flex().items_baseline().gap(px(10.)).text_size(px(16.)).text_color(c(Token::Ink2)).child(icon("dl-glasses", 16., c(Token::Ink3))).child(r).child(div().font_family(mono()).text_size(px(12.)).text_color(c(Token::Ink3)).child(format!("Delu \u{b7} {}", ago(e.at))))))
                         .child(div().flex().gap(px(8.))
                             .child(btn_primary(SharedString::from(format!("tn-both-{idx}")), "Open both side by side").child(kbd_s("\u{21b5}", c(Token::Paper3))).on_click(cx.listener(move |w, _, window, cx| w.gx_open_note(&a2, window, cx))))
                             .child(btn(SharedString::from(format!("tn-conf-{idx}")), "Confirm").child(kbd_s("A", c(Token::Ink3))))
@@ -118,7 +118,7 @@ impl Workspace {
         let list = self.graph.read(cx).proposals(scope.as_deref());
         let mut col = div().flex().flex_col().px(px(30.)).pt(px(26.)).pb(px(30.)).gap(px(6.));
         col = col.child(div().text_size(px(32.)).font_weight(FontWeight(800.)).line_height(px(38.)).text_color(c(Token::Ink)).child("Proposed"))
-            .child(div().max_w(px(780.)).mb(px(14.)).text_size(px(17.)).line_height(px(24.)).text_color(c(Token::Ink2)).child("Relations the second reader suggests between your notes. They count only if you confirm them. Confirming adds one key to a note\u{2019}s frontmatter."));
+            .child(div().max_w(px(780.)).mb(px(14.)).text_size(px(17.)).line_height(px(24.)).text_color(c(Token::Ink2)).child("Relations Delu suggests between your notes. They count only if you confirm them. Confirming adds one key to a note\u{2019}s frontmatter."));
         if list.is_empty() {
             let on = crate::settings::prefs().graph.ai_relations;
             col = col.child(div().text_size(px(14.)).text_color(c(Token::Ink2)).child(if on { "Nothing proposed. Relation checks run while you write." } else { "Turn on Find relations with your model in Settings." }));
@@ -146,7 +146,7 @@ impl Workspace {
                             .child(div().w(px(70.)).flex_none().flex().justify_center().text_size(px(24.)).text_color(c(Token::Ink3)).child(mid))
                             .child(well_quote(&p.right_quote, &p.right_title, &ago(p.at), &r, format!("pq-o2-{idx}"), cx)))
                         .child(div().flex().items_center().gap(px(6.)).font_family(mono()).text_size(px(12.)).text_color(c(Token::Ink3)).child(icon("dl-check", 12., c(Token::Ink3))).child(rel_line))
-                        .child(div().flex().items_baseline().gap(px(10.)).text_size(px(16.)).text_color(c(Token::Ink2)).child(icon("dl-glasses", 16., c(Token::Ink3))).child(p.reason.clone()).child(div().font_family(mono()).text_size(px(12.)).text_color(c(Token::Ink3)).child("second reader \u{b7} shown here only")))
+                        .child(div().flex().items_baseline().gap(px(10.)).text_size(px(16.)).text_color(c(Token::Ink2)).child(icon("dl-glasses", 16., c(Token::Ink3))).child(p.reason.clone()).child(div().font_family(mono()).text_size(px(12.)).text_color(c(Token::Ink3)).child("Delu \u{b7} shown here only")))
                         .child(div().flex().items_center().gap(px(8.))
                             .child(btn_primary(SharedString::from(format!("pq-ok-{idx}")), "Confirm").child(kbd_s("A", c(Token::Paper3))).on_click(cx.listener(move |w, _, window, cx| w.gx_confirm(&e1, None, window, cx))))
                             .child(btn(SharedString::from(format!("pq-no-{idx}")), "Not related").child(kbd_s("D", c(Token::Ink3))).on_click(cx.listener(move |w, _, _, cx| w.gx_dismiss(&e2, cx))))
@@ -170,8 +170,8 @@ impl Workspace {
         };
         let usd = |m: u64| format!("\u{24}{:.2}", m as f64 / 1e6);
         let parts: Vec<String> = match self.gx.mode {
-            Mode::Tensions => vec![format!("{} tensions in {} pairs of areas", tens.len(), pairs), "from the second reader\u{2019}s contradiction notes".into(), "area names and \u{201c}on:\u{201d} words are taken from your notes".into()],
-            Mode::Proposed => vec![format!("{} proposed", st.proposed), format!("relation checks: {} of {} this hour", st.checks_used, st.checks_cap), format!("{} of {} today, shared with the second reader", usd(st.spent_micro), usd(st.cap_micro))],
+            Mode::Tensions => vec![format!("{} tensions in {} pairs of areas", tens.len(), pairs), "from Delu\u{2019}s contradiction notes".into(), "area names and \u{201c}on:\u{201d} words are taken from your notes".into()],
+            Mode::Proposed => vec![format!("{} proposed", st.proposed), format!("relation checks: {} of {} this hour", st.checks_used, st.checks_cap), format!("{} of {} today, shared with Delu", usd(st.spent_micro), usd(st.cap_micro))],
             _ => vec![format!("{} connections", fmt_n(scene.map_or(0, |s| s.connections))), format!("sorted by {}", ["From", "Relation", "To", "Source", "Strength"][self.gx.sort.0.min(4)])],
         };
         div().h(px(28.)).flex_none().flex().items_center().gap(px(16.)).pl(px(20.)).pr(px(14.)).border_t_1().border_color(c(Token::Rule)).font_family(mono()).text_size(px(11.)).text_color(c(Token::Ink3)).whitespace_nowrap().overflow_hidden()
@@ -208,7 +208,7 @@ impl Workspace {
                         delu_graph::Origin::Authored if v.key.is_some() => "your key",
                         delu_graph::Origin::Authored => "you",
                         delu_graph::Origin::Computed => "Delu",
-                        _ => "reader",
+                        _ => "Delu",
                     };
                     let strength = matches!(ty, EdgeType::SimilarTo | EdgeType::SameQuestion).then_some(v.weight);
                     rows.push(Row { from: name(&v.from), to: name(&v.to), ty: *ty, proposed: *proposed, source, strength, evidence: v.quotes.first().map(|q| q.exact.clone()).unwrap_or_default() });

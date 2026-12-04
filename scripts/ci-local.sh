@@ -7,6 +7,7 @@ set -e
 root=${0:A:h:h}
 command -v dagu > /dev/null || { echo "dagu is not installed (see cicd/README.md)" >&2; exit 127; }
 cd "$root"
+. "$root/scripts/cargo-cache.sh"
 common=$(git rev-parse --path-format=absolute --git-common-dir)
 export DAGU_HOME=${DAGU_HOME:-${common:h}/cicd/.dagu}
 exec dagu start cicd/ci.yaml

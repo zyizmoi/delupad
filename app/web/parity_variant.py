@@ -41,7 +41,7 @@ try:
         text = text.replace("And the bill is real even though nobody is handed it:", "And the bill is real:")
         text = text.replace(", so the fear of chaos looks overblown.", ".")
         open(note, "w", encoding="utf-8").write(text)
-    # the Argue-back thread of the mockup: your answer, then the second reader's
+    # the Argue-back thread of the mockup: your answer, then Delu's
     for path in glob.glob(lib + "/.delu/annotations/*.jsonl"):
         t = open(path, encoding="utf-8").read()
         t = re.sub(

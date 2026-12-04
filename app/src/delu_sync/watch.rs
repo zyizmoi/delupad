@@ -64,8 +64,11 @@ impl Digest {
             return;
         }
         match c.kind {
-            ChangeKind::Removed => self.removed.push(p.to_owned()),
-            _ => self.notes.push(p.to_owned()),
+            // A file can be reported twice (created, then modified, or in two batches): once is enough.
+            ChangeKind::Removed if !self.removed.iter().any(|r| r == p) => self.removed.push(p.to_owned()),
+            ChangeKind::Removed => {}
+            _ if !self.notes.iter().any(|n| n == p) => self.notes.push(p.to_owned()),
+            _ => {}
         }
     }
 }
@@ -90,7 +93,7 @@ mod tests {
             woken.recv_timeout(left).expect("the watcher woke us for the edit");
             let d = w.poll();
             all.any |= d.any;
-            all.notes.extend(d.notes);
+            for n in d.notes { if !all.notes.contains(&n) { all.notes.push(n); } }
         }
         all
     }

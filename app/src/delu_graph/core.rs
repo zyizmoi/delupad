@@ -732,7 +732,7 @@ impl GraphCore {
     }
 
     /// The splice Undo would reverse, if the last action was a Confirm: which relation, for the toast.
-    /// Dev builds only (feature dev-seed): the second reader's proposals of design/mockup-ideas.html, made the
+    /// Dev builds only (feature dev-seed): Delu's proposals of design/mockup-ideas.html, made the
     /// way `check_relation` makes them from a reply, so the Graph has Proposed rows to show. Returns how many.
     #[cfg(feature = "dev-seed")]
     pub(crate) fn dev_seed(&mut self, now: i64) -> usize {

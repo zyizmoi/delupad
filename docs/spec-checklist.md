@@ -32,7 +32,7 @@ Platform scope: All, Desktop (macOS, Windows, Linux), Web, Mobile (phone and tab
 | 1. Editor and files | 36 | 11 | 7 | 11 | 5 | 2 |
 | 2. Library and navigation | 14 | 1 | 4 | 6 | 3 | 0 |
 | 3. Annotations | 31 | 14 | 2 | 12 | 3 | 0 |
-| 4. Second reader (behaviour) | 33 | 13 | 2 | 10 | 7 | 1 |
+| 4. Delu (behaviour) | 33 | 13 | 2 | 10 | 7 | 1 |
 | 5. AI harness and providers | 36 | 6 | 1 | 6 | 22 | 1 |
 | 6. Settings | 16 | 1 | 2 | 4 | 9 | 0 |
 | 7. Themes and visual | 26 | 7 | 3 | 8 | 8 | 0 |
@@ -48,7 +48,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 
 **Biggest gaps, in order of how far they are from the spec:**
 
-1. No real AI provider code at all. Only `MockLlm` exists, so the whole of section 5 below (adapters, keys, cost, evals) and the Second reader settings page are missing.
+1. No real AI provider code at all. Only `MockLlm` exists, so the whole of section 5 below (adapters, keys, cost, evals) and the Delu settings page are missing.
 2. No command palette, no status bar, no Today/Inbox, and several keyboard shortcuts differ from the brief (Cmd+K, Cmd+/, Alt+Up/Down, Alt+]/[).
 3. No writer highlights or margin comments, no stale/detached UI, focus mode does not hide notes.
 4. Nothing exists for phones, tablets or Android.
@@ -94,7 +94,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | ED-32 | Spellcheck on macOS, Windows, Linux | BRIEF §3.1 (recorded) | Desktop | deferred | Needs other OS runs; recorded, not a pass mark. |
 | ED-33 | CJK / IME input | BRIEF §3.1 (recorded) | All | done-unverified | Inherited Quiet CJK input (vendor/xim-ctext). Not launched on macOS by agents. Linux fcitx5/ibus and Windows deferred. |
 | ED-34 | Screen reader reads a paragraph (VoiceOver, NVDA, Orca) | BRIEF §3.1 (recorded) | Desktop | deferred | Needs other OS runs and a screen reader. Web exposes one canvas by design. |
-| ED-35 | Top bar (44 px): breadcrumb, draft chip, tags, edited-ago, Second reader status, Check me | mockup Desktop writing, design-notes §4 | Desktop, Web | partial | reader_top_bar (delu_reader/glue.rs) draws status + Check me. Breadcrumb "Essays > title", frontmatter chips, "edited 2 min ago" not found. |
+| ED-35 | Top bar (44 px): breadcrumb, draft chip, tags, edited-ago, Delu status, Check me | mockup Desktop writing, design-notes §4 | Desktop, Web | partial | reader_top_bar (delu_reader/glue.rs) draws status + Check me. Breadcrumb "Essays > title", frontmatter chips, "edited 2 min ago" not found. |
 | ED-36 | Status bar (28 px): path, saved, reader state, word count, "Markdown" | mockup Desktop writing, design-notes §4 | Desktop, Web | missing | No status bar in the app (Quiet has none). Reader state lives in the top bar instead. |
 
 ## 2. Library and navigation
@@ -152,7 +152,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | AN-30 | Each kind can be switched off | BRIEF §5.4 | All | partial | Core `enabled_kinds` and bridge `disable_kind` work. No settings UI (SET-09). |
 | AN-31 | Open note shows "N of M" position | mockup Desktop writing | All | done-verified | margin.rs `label_row` (pos); web screenshots |
 
-## 4. Second reader (behaviour)
+## 4. Delu (behaviour)
 
 | ID | Requirement | Source | Scope | Status | Evidence |
 |---|---|---|---|---|---|
@@ -235,13 +235,13 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 
 | ID | Requirement | Source | Scope | Status | Evidence |
 |---|---|---|---|---|---|
-| SET-01 | Settings shell: nav General, Editor, Appearance, Second reader, Vault and files, Shortcuts, About; "esc back to writing" | mockup Settings | Desktop, Web | partial | Quiet pages General, Appearance, Agent, Shortcuts, Documents, About (settings.rs). Nav and page set differ from mockup. |
-| SET-02 | Second reader page exists | mockup Settings, BRIEF §5 | All | missing | No such page. parity.md lists BYOK as planned. |
+| SET-01 | Settings shell: nav General, Editor, Appearance, Delu, Vault and files, Shortcuts, About; "esc back to writing" | mockup Settings | Desktop, Web | partial | Quiet pages General, Appearance, Agent, Shortcuts, Documents, About (settings.rs). Nav and page set differ from mockup. |
+| SET-02 | Delu page exists | mockup Settings, BRIEF §5 | All | missing | No such page. parity.md lists BYOK as planned. |
 | SET-03 | Provider list: Anthropic, OpenAI, Google, OpenRouter, Ollama, LM Studio with status (Connected / No key yet / N models / not running) | mockup Settings | All | partial | List built with Mock (default) first and a dev-only fake server (`?debug` on web, `reader.dev` on desktop). Status is key-present only; no connection test. |
 | SET-04 | API key field masked, Paste, Test key, result line ("Key works. Model list refreshed just now") | mockup Settings | All | missing | Not started. |
 | SET-05 | Key-location copy ("lives in the macOS Keychain, never in your notes folder"; local models send nothing) | mockup Settings, BRIEF §9 | All | missing | Not started; copy must match the real store per platform. |
 | SET-06 | Model picker fed by provider model list | mockup Settings | All | missing | Not started. |
-| SET-07 | Earlier-note search switch ("on this device, no network") | mockup Settings | All | done-unverified | Earlier-note search switch in Settings > Vault and files ("Search by meaning", on this device, no network after the one-time download). Mockup puts it on the Second reader page; it is in its own section to keep that page free for the provider work. |
+| SET-07 | Earlier-note search switch ("on this device, no network") | mockup Settings | All | done-unverified | Earlier-note search switch in Settings > Vault and files ("Search by meaning", on this device, no network after the one-time download). Mockup puts it on the Delu page; it is in its own section to keep that page free for the provider work. |
 | SET-08 | When it reads: After each paragraph / Every 5 minutes / Only when I ask, with "never while mid-sentence" note | mockup Settings | All | missing | Core `Mode` exists; no control. |
 | SET-09 | "On battery, read only when I ask" switch; "at most N notes per read" stepper; per-kind switches with underline samples | mockup Settings | All | missing | Core settings exist; no UI. |
 | SET-10 | Reader settings persisted per vault or app | mockup Settings | All | missing | No persistence of ReaderSettings. |
@@ -278,7 +278,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | TH-20 | Screen parity: Desktop writing, dark | mockup Dark, design/dark.png | Desktop, Web | partial | web-reader-margin-dark.png, web-theme-home-dark.png; no audit. |
 | TH-21 | Screen parity: Command palette | mockup Palette, design/desktop-palette.png | All | missing | Screen does not exist. |
 | TH-22 | Screen parity: Slash menu and block drag | mockup Blocks, design/desktop-blocks.png | Desktop, Web | partial | Slash menu exists; layout unaudited. |
-| TH-23 | Screen parity: Settings, Second reader | mockup Settings, design/settings.png | All | missing | Screen does not exist. |
+| TH-23 | Screen parity: Settings, Delu | mockup Settings, design/settings.png | All | missing | Screen does not exist. |
 | TH-24 | Screen parity: Focus mode | design/focus.png | All | partial | Quiet focus mode differs from the spec (AN-24). |
 | TH-25 | Repeatable visual check: screenshots of every screen vs the mockup, light and dark, via Orca | CLAUDE.md | Web | missing | Only ad hoc screenshots in docs/screenshots. |
 | TH-26 | Web ships Inter and JetBrains Mono as well (board font substitute) | app/DELU.md | Web | partial | Extra download for a feature that is off; remove with the board code. |
@@ -425,7 +425,7 @@ Touches: `crates/delu-ai/src/client.rs`, `prompt.rs`, `schema.rs`, new `anthropi
 Covers: AI-07, AI-08, AI-09, AI-11, AI-24, AI-25, AI-26, AI-31, AI-32, SEC-04, SEC-05.
 Touches: new `crates/delu-auth` (Credential, PKCE, token refresh, OpenRouter exchange, ChatGPT plan flow builders), new `crates/delu-evals` and `evals/` (dataset, cassettes, record/replay HttpClient adapters, scorers), new `crates/delu-gate` (heuristics G0, local classifier hook, optional Jev gate), `crates/delu-ports/src/secret.rs` and new `crates/delu-native/src/keychain*.rs` (macOS, Windows, Linux Secret Service, encrypted-file fallback), root `Cargo.toml` members. Live-key runs stay deferred.
 
-### Batch 3. Reader runtime and Second reader settings
+### Batch 3. Reader runtime and Delu settings
 
 Covers: RD-02, RD-04 to RD-10, RD-26, RD-31, RD-32, SET-01 to SET-10, SET-12, SET-13 to SET-16, AN-30.
 Touches: `crates/delu-ai/src/engine.rs` (on-save mode, selection runs, daily-cap hook, tier restrictions), `crates/delu-reader/src/session.rs`, `app/src/delu_reader/bridge.rs`, `vault.rs`, `clock.rs`, new `app/src/delu_reader/env.rs` (real focus, battery, low-power), new `app/src/delu_settings.rs`, `app/src/settings.rs` (Page list and nav only), delete `app/src/agent_connect.rs`. After Batch 1 for provider/model lists; build against `MockLlm` first.

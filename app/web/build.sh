@@ -9,6 +9,8 @@ set -e
 here=${0:A:h}; repo=${here:h}
 out=${1:?usage: web/build.sh <out dir>}
 mkdir -p "$out"; out=${out:A}
+# Drop generated output from earlier builds (renamed bundles would otherwise pile up and inflate the folder).
+rm -rf "$out"/snippets "$out"/*.wasm(N) "$out"/*.js(N)
 ver=$(grep -A1 '^name = "wasm-bindgen"$' "$repo/Cargo.lock" | sed -n 's/version = "\(.*\)"/\1/p')
 wb=${WASM_BINDGEN:-$HOME/.local/wasm-bindgen-$ver/bin/wasm-bindgen}
 [ -x "$wb" ] || { echo "need wasm-bindgen $ver: cargo install wasm-bindgen-cli --version $ver --root ~/.local/wasm-bindgen-$ver" >&2; exit 1; }

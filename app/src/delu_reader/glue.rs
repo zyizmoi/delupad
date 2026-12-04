@@ -1,4 +1,4 @@
-//! The workspace's side of the second reader: feeding the editor's events in, starting runs,
+//! The workspace's side of Delu: feeding the editor's events in, starting runs,
 //! applying the author's answers, and pushing marks back into the editor.
 
 use std::time::Duration;
@@ -164,7 +164,7 @@ impl Workspace {
             .child(format!("{} pinned", pinned.len())).into_any_element())
     }
 
-    /// Focus mode's footer: "reader is calm in focus", and the word count.
+    /// Focus mode's footer: "Delu is napping while you focus", and the word count.
     pub(crate) fn reader_focus_footer(&self, cx: &gpui::App) -> Option<gpui::AnyElement> {
         use gpui::{IntoElement, ParentElement, Styled, div, px};
         use crate::delu_theme::{self as delu, Token};
@@ -172,11 +172,11 @@ impl Workspace {
         let words: usize = self.reader_block_texts(cx).iter().map(|(_, t)| t.split_whitespace().count()).sum();
         let ink3 = delu::color(Token::Ink3);
         Some(div().absolute().bottom_0().right_0().h(px(28.)).pr(px(14.)).flex().items_center().gap(px(16.)).font_family(crate::theme::MONO_FONT).text_size(px(11.)).text_color(ink3)
-            .child(div().flex().items_center().child(div().size(px(6.)).rounded_full().bg(delu::color(Token::Ink4)).mr(px(6.))).child("reader is calm in focus"))
+            .child(div().flex().items_center().child(div().size(px(6.)).rounded_full().bg(delu::color(Token::Ink4)).mr(px(6.))).child("Delu is napping while you focus"))
             .child(format!("{words} words")).into_any_element())
     }
 
-    /// The top bar's part: "Second reader \u{b7} status" and the Check me button.
+    /// The top bar's part: "Delu \u{b7} status" and the Check me button.
     pub(crate) fn reader_top_bar(&self, _pane_w: f32, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         use gpui::prelude::FluentBuilder;
         use gpui::{InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px};
@@ -188,7 +188,7 @@ impl Workspace {
         let ink3 = delu::color(Token::Ink3);
         let status_el = div().id("reader-status").flex().items_center().gap(px(6.)).mr(px(12.)).whitespace_nowrap()
             .font_family(crate::theme::UI_FONT).text_size(px(13.)).line_height(px(20.))
-            .child(div().font_weight(gpui::FontWeight::MEDIUM).text_color(delu::color(Token::Ink)).child("Second reader"))
+            .child(div().font_weight(gpui::FontWeight::MEDIUM).text_color(delu::color(Token::Ink)).child("Delu"))
             .child(div().text_color(ink3).child(status))
             .when(!wide, |d| d.cursor_pointer().on_click(cx.listener(|w, _, _, cx| w.reader_toggle_margin(cx))));
         let check = div().id("reader-check").flex().items_center().gap(px(8.)).h(px(30.)).px(px(12.)).mr(px(8.)).rounded(px(6.))
@@ -243,7 +243,7 @@ impl Workspace {
             notes.push((path.clone(), md.clone()));
             // On the web this is the in-memory library, whose changes the web storage layer saves (web/storage.rs).
             let root = top.as_deref().and_then(|t| self.store.top_path(t));
-            // What the Second reader page saved: when it reads, notes per read, kinds, battery.
+            // What the Delu page saved: when it reads, notes per read, kinds, battery.
             let settings = crate::settings::prefs().reader.to_settings();
             match Bridge::open(&notes, root, settings) {
                 Ok(b) => { self.reader.read_only = b.access().is_read_only(); self.reader.bridge = Some(b); self.reader.error = None; self.reader.choice = None; self.sync_embed_attach(); }
@@ -269,7 +269,7 @@ impl Workspace {
         self.reader_evaluate(cx);
     }
 
-    /// The Second reader page changed: the running session follows it (settings, cap, provider).
+    /// The Delu page changed: the running session follows it (settings, cap, provider).
     pub(crate) fn reader_apply_prefs(&mut self, cx: &mut Context<Self>) {
         let prefs = crate::settings::prefs().reader;
         if let Some(b) = &mut self.reader.bridge { b.apply_settings(prefs.to_settings()); }

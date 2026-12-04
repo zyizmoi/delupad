@@ -223,7 +223,7 @@ impl Workspace {
         let p = prefs::get();
         let mut rows = vec![row(
             "Sync with a remote",
-            "Saves your notes after two calm minutes and when you quit, then shares them with a server you choose: GitHub, Gitea, Forgejo or your own. Off until you turn it on.",
+            "Saves your notes after two idle minutes and when you quit, then shares them with a server you choose: GitHub, Gitea, Forgejo or your own. Off until you turn it on.",
             crate::settings::switch("sync-enabled", p.enabled).on_click(cx.listener(move |w, _, _, cx| w.sync_set_enabled(!prefs::get().enabled, cx))),
         )];
         if p.enabled {
@@ -268,7 +268,7 @@ impl Workspace {
         vec![crate::settings::group("group-sync", Some("Sync"), rows).into_any_element()]
     }
 
-    /// The "Earlier-note search" row of Settings > Second reader: the switch, and the model's state.
+    /// The "Earlier-note search" row of Settings > Delu: the switch, and the model's state.
     pub(crate) fn sync_search_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = prefs::get().meaning_search;
         let ink3 = delu::color(Token::Ink3);

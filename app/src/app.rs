@@ -421,6 +421,8 @@ pub struct Workspace {
     /// The sidebar was open at the last render: opening it in a narrow window
     /// widens the window, narrowing the window below it hides it again.
     sidebar_was_open: bool,
+    /// The traffic lights have been put on the header row's middle after the window showed.
+    lights_placed: bool,
     /// The window width before that widening, until the window takes the new size.
     widen_from: Option<f32>,
     /// The keyboard's height last frame (iOS): when it grows, the caret is scrolled back into view.
@@ -551,7 +553,7 @@ pub struct Workspace {
     /// Held back by a failed save: runs after 重试 succeeds or 放弃修改.
     pub(crate) after_save: Option<AfterSave>,
     pub(crate) editor_sub: Option<Subscription>,
-    /// The second reader (src/delu_reader/).
+    /// Delu (src/delu_reader/).
     pub(crate) reader: crate::delu_reader::DeluReader,
     /// The idea graph of the open library (delu_graph/).
     pub(crate) graph: Entity<crate::delu_graph::GraphModel>,
@@ -819,6 +821,7 @@ impl Workspace {
             sidebar_width,
             // a sidebar taken from the main window is already there: too narrow, it hides rather than widening the window (`render`)
             sidebar_was_open: quick && sidebar_open,
+            lights_placed: false,
             widen_from: None,
             keyboard_inset: 0.,
             sidebar_auto_hidden: false,
@@ -2214,7 +2217,7 @@ impl Workspace {
             .items_center()
             .pr(px(crate::ui::header_right_inset()))
             // Clear of the traffic lights, which sit over the note when the sidebar is closed.
-            .pl(if self.sidebar_open { px(HEADER_INSET_L) } else { px(theme::TRAFFIC_LIGHTS_W) })
+            .pl(if self.sidebar_open { px(HEADER_INSET_L) } else { px(theme::lights_w()) })
             .title_bar()
             .when(!self.sidebar_open, |d| {
                 d.child(
@@ -2364,6 +2367,9 @@ impl Workspace {
         if let (Some(id), Some(ed)) = (&self.current, &self.editor) && ed.read(cx).table_file && let Some(p) = self.store.file_path(id) { ed.update(cx, |e, cx| e.table_file_at(&p, cx)); }
         // Full screen: the sidebar is solid (`Theme::window`) and the native glass stays hidden.
         crate::theme::set_fullscreen(window.is_fullscreen());
+        // AppKit lays its title bar out again as the window first shows; once, put the lights back
+        // on the header row's middle, so they never sit over the library header below it.
+        if !self.lights_placed { self.lights_placed = true; #[cfg(target_os = "macos")] window.set_traffic_light_position(crate::focus::lights_at()); }
         self.native_sidebar.sync(if self.sidebar_open && !crate::theme::fullscreen() { self.sidebar_w(window) } else { 0. }, window);
         // The pane keeps its minimum beside the sidebar: opening the sidebar in
         // a narrow window widens the window rather than squeezing the note, and

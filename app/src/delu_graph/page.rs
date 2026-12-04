@@ -30,7 +30,7 @@ impl Workspace {
                 row("The graph", Some(status.into()), div()).into_any_element(),
             ]))
             .child(group("group-graph-editor", Some("In the editor"), vec![
-                row("Show connections count in the top bar", desc("\u{201c}12 connections \u{b7} 1 tension\u{201d}, after the reader status"),
+                row("Show connections count in the top bar", desc("\u{201c}12 connections \u{b7} 1 tension\u{201d}, after Delu\u{2019}s status"),
                     switch("graph-count", p.show_count).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.graph.show_count = !p.graph.show_count, cx)))).into_any_element(),
             ]))
             .child(group("group-graph-looks", Some("What Delu looks for"), vec![
@@ -44,14 +44,14 @@ impl Workspace {
                     div().text_size(px(12.5)).child(p.ignore_folders.iter().map(|f| format!("{f}/")).collect::<Vec<_>>().join(", "))).into_any_element(),
             ]))
             .child(group("group-graph-model", Some("Relations from your model"), vec![
-                row("Find relations with your model", desc("A separate opt-in from the second reader. Sends two short passages per pair, never the library"),
+                row("Find relations with your model", desc("A separate opt-in from Delu. Sends two short passages per pair, never the library"),
                     switch("graph-ai", p.ai_relations).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.graph.ai_relations = !p.graph.ai_relations, cx)))).into_any_element(),
-                row("Checks per hour", desc("Their own cap. The dollars count toward the second reader's daily limit"),
+                row("Checks per hour", desc("Their own cap. The dollars count toward Delu's daily limit"),
                     counter("graph-checks", p.hourly_cap().to_string(), |p| p.graph.step_checks(-1), |p| p.graph.step_checks(1), cx)).into_any_element(),
                 row("Check the whole library once", Some(estimate.into()),
                     button("graph-pass", "Check").on_click(cx.listener(|w, _, _, cx| w.graph.update(cx, |g, cx| g.start_library_pass(cx))))).into_any_element(),
                 row("Status", Some(format!("{held} \u{b7} {}/{} checks this hour", st.checks_used, st.checks_cap).into()), div()).into_any_element(),
-                row("Confirming writes to the note", desc("One frontmatter key per relation you confirm, never the reader's words"),
+                row("Confirming writes to the note", desc("One frontmatter key per relation you confirm, never Delu's words"),
                     div().text_size(px(12.5)).child("always on")).into_any_element(),
             ]))
             .child(group("group-graph-graph", Some("The graph"), vec![
@@ -60,7 +60,7 @@ impl Workspace {
                 row("Rebuild the graph", desc("Deletes the cache and rebuilds it. Your decisions in .delu/ are kept"),
                     button("graph-rebuild", "Rebuild").on_click(cx.listener(|w, _, _, cx| w.graph.update(cx, |g, cx| g.rebuild(cx))))).into_any_element(),
             ]))
-            .child(div().px(px(4.)).text_size(px(12.)).child("Links, tags, sources, areas, layout and paths are worked out on this device with no network. Tensions and proposed relations come from the second reader, with your model. A relation you confirm is the only thing added to a .md file: one frontmatter key, never the reader's words."));
+            .child(div().px(px(4.)).text_size(px(12.)).child("Links, tags, sources, areas, layout and paths are worked out on this device with no network. Tensions and proposed relations come from Delu, with your model. A relation you confirm is the only thing added to a .md file: one frontmatter key, never Delu's words."));
         col.into_any_element()
     }
 }
