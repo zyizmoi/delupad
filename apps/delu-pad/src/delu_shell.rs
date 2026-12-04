@@ -396,6 +396,15 @@ impl Workspace {
         // Today / Inbox / Pinned and Graph are not notes: their own handler (below) answers the click
         let special = matches!(key, "quick" | "graph" | "voice");
         let probe = crate::devtools::row_probe(label.clone());
+        // 重命名: the label turns into the field, as the classic sidebar's row does
+        let field = (!special)
+            .then(|| {
+                self.rename
+                    .as_ref()
+                    .filter(|r| r.id == id)
+                    .map(|r| r.field.clone())
+            })
+            .flatten();
         div()
             .relative()
             .id(SharedString::from(format!("dl-{key}-{id}")))
@@ -425,15 +434,28 @@ impl Workspace {
             })
             .children(probe)
             .children(lead)
-            .child(
-                div()
+            .child(match field {
+                Some(field) => div()
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(24.))
+                    .px(px(6.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(5.))
+                    .bg(c(Token::Paper))
+                    .border_1()
+                    .border_color(c(Token::Ink3))
+                    .text_color(c(Token::Ink))
+                    .child(field),
+                None => div()
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
                     .child(label),
-            )
+            })
             .children(count.map(|n| {
                 div()
                     .flex_none()
@@ -444,6 +466,9 @@ impl Workspace {
                     .child(n.to_string())
             }))
             .on_click(cx.listener(move |w, _: &ClickEvent, window, cx| {
+                if w.rename.as_ref().is_some_and(|r| r.id == open_id) {
+                    return;
+                }
                 if folder {
                     if !w.expanded.remove(&open_id) {
                         w.expanded.insert(open_id.clone());
