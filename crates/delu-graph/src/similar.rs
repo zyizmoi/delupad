@@ -296,12 +296,35 @@ pub struct SimilarityBuilder {
     centring: Centring,
     knn: Vec<Vec<(u32, f32)>>,
     cursor: usize,
+    dim: usize,
+    fitted_over: usize,
 }
 
 impl SimilarityBuilder {
     /// Starts a build over `notes` (each with its node), vectors of length `dim`.
     #[must_use]
     pub fn new(notes: Vec<(NodeId, EmbeddedNote)>, dim: usize, cfg: SimilarConfig) -> Self {
+        Self::start(notes, dim, cfg, None)
+    }
+
+    /// Like [`new`](Self::new) but with a centring that was fitted before (the one an index
+    /// that has been updated in place still uses), so the two can be compared.
+    #[must_use]
+    pub fn with_centring(
+        notes: Vec<(NodeId, EmbeddedNote)>,
+        dim: usize,
+        cfg: SimilarConfig,
+        centring: Centring,
+    ) -> Self {
+        Self::start(notes, dim, cfg, Some(centring))
+    }
+
+    fn start(
+        notes: Vec<(NodeId, EmbeddedNote)>,
+        dim: usize,
+        cfg: SimilarConfig,
+        fitted: Option<Centring>,
+    ) -> Self {
         let usable: Vec<bool> = notes
             .iter()
             .map(|(_, n)| {
@@ -315,7 +338,9 @@ impl SimilarityBuilder {
             .filter(|(_, u)| **u)
             .map(|((_, n), _)| n.vector.as_slice())
             .collect();
-        let centring = Centring::fit(&vecs, dim, cfg.pcs_removed, cfg.seed);
+        let fitted_over = vecs.len();
+        let centring =
+            fitted.unwrap_or_else(|| Centring::fit(&vecs, dim, cfg.pcs_removed, cfg.seed));
         let mut raw = Int8Matrix::new(dim);
         let mut centred = Int8Matrix::new(dim);
         let mut blocks = Int8Matrix::new(dim);
@@ -356,6 +381,8 @@ impl SimilarityBuilder {
             centring,
             knn,
             cursor: 0,
+            dim,
+            fitted_over,
         }
     }
 
@@ -407,67 +434,7 @@ impl SimilarityBuilder {
     /// take one of a note's edge slots.
     #[must_use]
     pub fn finish_skipping(self, skip: &dyn Fn(NodeId, NodeId) -> bool) -> SimilarityIndex {
-        let n = self.nodes.len();
-        let r: Vec<f32> = self
-            .knn
-            .iter()
-            .map(|l| {
-                if l.is_empty() {
-                    0.0
-                } else {
-                    l.iter().map(|(_, s)| *s).sum::<f32>() / l.len() as f32
-                }
-            })
-            .collect();
-        let mut candidates: Vec<(usize, usize, f32, f32)> = Vec::new();
-        for (i, list) in self.knn.iter().enumerate() {
-            for (j, c) in list {
-                let j = *j as usize;
-                if j <= i {
-                    continue;
-                }
-                let mutual = self
-                    .knn
-                    .get(j)
-                    .is_some_and(|l| l.iter().any(|(x, _)| *x as usize == i));
-                let csls =
-                    2.0 * c - r.get(i).copied().unwrap_or(0.0) - r.get(j).copied().unwrap_or(0.0);
-                let cosine = self.raw.cos(i, j);
-                let hidden = match (self.nodes.get(i), self.nodes.get(j)) {
-                    (Some(a), Some(b)) => skip(*a, *b),
-                    _ => true,
-                };
-                if mutual && csls > 0.0 && cosine >= self.cfg.min_cosine && !hidden {
-                    candidates.push((i, j, cosine, csls));
-                }
-            }
-        }
-        candidates.sort_by(|x, y| y.3.total_cmp(&x.3).then(x.0.cmp(&y.0)).then(x.1.cmp(&y.1)));
-        let mut used = vec![0_usize; n];
-        let mut edges = Vec::new();
-        for (i, j, cosine, csls) in candidates {
-            let (ui, uj) = (
-                used.get(i).copied().unwrap_or(0),
-                used.get(j).copied().unwrap_or(0),
-            );
-            if ui >= self.cfg.per_note_cap || uj >= self.cfg.per_note_cap {
-                continue;
-            }
-            if let Some(u) = used.get_mut(i) {
-                *u += 1;
-            }
-            if let Some(u) = used.get_mut(j) {
-                *u += 1;
-            }
-            if let (Some(a), Some(b)) = (self.nodes.get(i), self.nodes.get(j)) {
-                edges.push(SimilarPair {
-                    a: *a.min(b),
-                    b: *a.max(b),
-                    cosine,
-                    csls,
-                });
-            }
-        }
+        let (r, edges) = select(&self.nodes, &self.knn, &self.raw, &self.cfg, skip);
         let node_row = self
             .nodes
             .iter()
@@ -487,8 +454,121 @@ impl SimilarityBuilder {
             knn: self.knn,
             r,
             edges,
+            cfg: self.cfg,
+            dim: self.dim,
+            fitted_over: self.fitted_over,
+            edits: 0,
         }
     }
+}
+
+/// Ranks neighbour lists into edges: mutual, CSLS above zero, cosine high enough, not skipped,
+/// and at most `per_note_cap` per note, best first. Also returns each note's mean neighbour score.
+fn select(
+    nodes: &[NodeId],
+    knn: &[Vec<(u32, f32)>],
+    raw: &Int8Matrix,
+    cfg: &SimilarConfig,
+    skip: &dyn Fn(NodeId, NodeId) -> bool,
+) -> (Vec<f32>, Vec<SimilarPair>) {
+    let n = nodes.len();
+    let r: Vec<f32> = knn
+        .iter()
+        .map(|l| {
+            if l.is_empty() {
+                0.0
+            } else {
+                l.iter().map(|(_, s)| *s).sum::<f32>() / l.len() as f32
+            }
+        })
+        .collect();
+    let mut candidates: Vec<(usize, usize, f32, f32)> = Vec::new();
+    for (i, list) in knn.iter().enumerate() {
+        for (j, c) in list {
+            let j = *j as usize;
+            if j <= i {
+                continue;
+            }
+            let mutual = knn
+                .get(j)
+                .is_some_and(|l| l.iter().any(|(x, _)| *x as usize == i));
+            if !mutual {
+                continue;
+            }
+            let csls =
+                2.0 * c - r.get(i).copied().unwrap_or(0.0) - r.get(j).copied().unwrap_or(0.0);
+            let cosine = raw.cos(i, j);
+            let hidden = match (nodes.get(i), nodes.get(j)) {
+                (Some(a), Some(b)) => skip(*a, *b),
+                _ => true,
+            };
+            if csls > 0.0 && cosine >= cfg.min_cosine && !hidden {
+                candidates.push((i, j, cosine, csls));
+            }
+        }
+    }
+    candidates.sort_by(|x, y| y.3.total_cmp(&x.3).then(x.0.cmp(&y.0)).then(x.1.cmp(&y.1)));
+    let mut used = vec![0_usize; n];
+    let mut edges = Vec::new();
+    for (i, j, cosine, csls) in candidates {
+        let (ui, uj) = (
+            used.get(i).copied().unwrap_or(0),
+            used.get(j).copied().unwrap_or(0),
+        );
+        if ui >= cfg.per_note_cap || uj >= cfg.per_note_cap {
+            continue;
+        }
+        if let Some(u) = used.get_mut(i) {
+            *u += 1;
+        }
+        if let Some(u) = used.get_mut(j) {
+            *u += 1;
+        }
+        if let (Some(a), Some(b)) = (nodes.get(i), nodes.get(j)) {
+            edges.push(SimilarPair {
+                a: *a.min(b),
+                b: *a.max(b),
+                cosine,
+                csls,
+            });
+        }
+    }
+    (r, edges)
+}
+
+/// The `k` best of `scored` (in row order), best first, ties to the lower row: the rule
+/// [`Int8Matrix::top_k`] follows.
+fn top_of(scored: impl Iterator<Item = (u32, f32)>, k: usize) -> Vec<(u32, f32)> {
+    let mut best: Vec<(u32, f32)> = Vec::with_capacity(k + 1);
+    if k == 0 {
+        return best;
+    }
+    let mut floor = f32::NEG_INFINITY;
+    for (j, c) in scored {
+        if best.len() < k || c > floor {
+            let at = best.partition_point(|(_, s)| *s >= c);
+            best.insert(at, (j, c));
+            best.truncate(k);
+            if best.len() == k {
+                floor = best.last().map_or(f32::NEG_INFINITY, |(_, s)| *s);
+            }
+        }
+    }
+    best
+}
+
+/// What an in-place update of a [`SimilarityIndex`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SimilarUpdate {
+    /// Notes whose vector was replaced.
+    pub notes: usize,
+    /// Neighbour lists that had to be scanned again in full (the edited note's own, and those
+    /// of notes that had it as a neighbour).
+    pub rescanned: usize,
+    /// Similar edges that appeared.
+    pub added: usize,
+    /// Similar edges that went away.
+    pub removed: usize,
 }
 
 /// The result of the similarity step: the edges, and what is needed to rank, explain and
@@ -507,6 +587,10 @@ pub struct SimilarityIndex {
     knn: Vec<Vec<(u32, f32)>>,
     r: Vec<f32>,
     edges: Vec<SimilarPair>,
+    cfg: SimilarConfig,
+    dim: usize,
+    fitted_over: usize,
+    edits: usize,
 }
 
 impl SimilarityIndex {
@@ -520,6 +604,162 @@ impl SimilarityIndex {
     #[must_use]
     pub fn pairs(&self) -> &[SimilarPair] {
         &self.edges
+    }
+
+    /// Replaces the vectors of notes that changed, and brings the neighbour lists and the edges
+    /// up to date without scanning every pair.
+    ///
+    /// The centring stays as it was fitted (see [`needs_refit`](Self::needs_refit)). For each
+    /// changed note the scan is one row against all rows; only the lists that held the note are
+    /// scanned again, and the note is inserted into the others by score. The result equals what
+    /// [`SimilarityBuilder::with_centring`] gives for the same vectors and centring. Notes this
+    /// index does not know are ignored; adding or removing notes needs a full build.
+    ///
+    /// `skip` is the same predicate [`SimilarityBuilder::finish_skipping`] takes. Pass no changes
+    /// to select the edges again after a decision changed.
+    ///
+    /// ```
+    /// use delu_embed::{Embedder, HashingEmbedder};
+    /// use delu_graph::{ExtractConfig, GraphData, NoteKey, NoteSource, SimilarConfig, SimilarityIndex,
+    ///     StemResolver, embed_notes, ingest};
+    ///
+    /// let emb = HashingEmbedder::new(64);
+    /// let mut notes = Vec::new();
+    /// for i in 0..4 {
+    ///     notes.push(NoteSource::new(NoteKey::new(format!("n{i}.md"))?, format!("# N{i}\n\nRent caps and housing supply in city {i}.\n")));
+    /// }
+    /// let resolver = StemResolver::new(notes.iter().map(|n| &n.key));
+    /// let mut g = GraphData::default();
+    /// let parsed = ingest(&notes, &resolver, &ExtractConfig::default(), 0, &mut g);
+    /// let vectors = embed_notes(&emb, &parsed, None);
+    /// let rows: Vec<_> = parsed.iter().map(|p| p.node).zip(vectors.clone()).collect();
+    /// let mut index = SimilarityIndex::build(rows, emb.dim(), SimilarConfig::default());
+    /// let stats = index.update(vec![(parsed[0].node, vectors[1].clone())], &|_, _| false);
+    /// assert_eq!(stats.notes, 1);
+    /// # Ok::<(), delu_graph::GraphError>(())
+    /// ```
+    pub fn update(
+        &mut self,
+        changes: Vec<(NodeId, EmbeddedNote)>,
+        skip: &dyn Fn(NodeId, NodeId) -> bool,
+    ) -> SimilarUpdate {
+        let before: std::collections::HashSet<(NodeId, NodeId)> =
+            self.edges.iter().map(|e| (e.a, e.b)).collect();
+        let mut stats = SimilarUpdate::default();
+        for (node, note) in changes {
+            if let Some(i) = self.row(node) {
+                stats.rescanned += self.replace_row(i, note);
+                stats.notes += 1;
+                self.edits += 1;
+            }
+        }
+        let (r, edges) = select(&self.nodes, &self.knn, &self.raw, &self.cfg, skip);
+        self.r = r;
+        self.edges = edges;
+        let after: std::collections::HashSet<(NodeId, NodeId)> =
+            self.edges.iter().map(|e| (e.a, e.b)).collect();
+        stats.added = after.difference(&before).count();
+        stats.removed = before.difference(&after).count();
+        stats
+    }
+
+    /// Replaces row `i` and patches the lists. Returns how many lists were scanned in full.
+    fn replace_row(&mut self, i: usize, note: EmbeddedNote) -> usize {
+        let k = self.cfg.k;
+        let ignored = self.keys.get(i).is_some_and(|key| {
+            self.cfg
+                .ignore_folders
+                .iter()
+                .any(|f| key.path().is_within(f))
+        });
+        let usable = note.vector.len() == self.dim && !ignored;
+        self.raw.set(i, if usable { &note.vector } else { &[] });
+        let centred = if usable {
+            self.centring.apply(&note.vector)
+        } else {
+            None
+        };
+        self.centred.set(i, centred.as_deref().unwrap_or(&[]));
+        // The old blocks stay behind as unused rows until the next full build.
+        let start = u32::try_from(self.block_meta.len()).unwrap_or(u32::MAX);
+        for b in note.blocks {
+            self.blocks.push_raw(&b.row, b.scale);
+            self.block_meta.push((b.block, b.bytes));
+        }
+        let end = u32::try_from(self.block_meta.len()).unwrap_or(u32::MAX);
+        if let Some(span) = self.block_span.get_mut(i) {
+            *span = start..end;
+        }
+        // Take the note out of every list that held it.
+        let mut held_it = Vec::new();
+        for (j, list) in self.knn.iter_mut().enumerate() {
+            if j != i
+                && let Some(p) = list.iter().position(|(x, _)| *x as usize == i)
+            {
+                list.remove(p);
+                held_it.push(j);
+            }
+        }
+        let mut rescanned = 0;
+        if self.centred.has(i) {
+            let dots = self.centred.dots(i);
+            let own = top_of(
+                dots.iter()
+                    .enumerate()
+                    .filter(|(j, _)| self.centred.has(*j))
+                    .map(|(j, d)| {
+                        (
+                            u32::try_from(j).unwrap_or(u32::MAX),
+                            self.centred.score_of(i, j, *d),
+                        )
+                    }),
+                k,
+            );
+            if let Some(slot) = self.knn.get_mut(i) {
+                *slot = own;
+            }
+            rescanned += 1;
+            let held: std::collections::HashSet<usize> = held_it.iter().copied().collect();
+            for (j, d) in dots.iter().enumerate() {
+                if j == i || !self.centred.has(j) || held.contains(&j) {
+                    continue;
+                }
+                let c = self.centred.score_of(j, i, *d);
+                if let Some(list) = self.knn.get_mut(j) {
+                    let at = list.partition_point(|(x, s)| {
+                        let order = s.total_cmp(&c);
+                        order.is_gt() || (order.is_eq() && (*x as usize) < i)
+                    });
+                    if at < k {
+                        list.insert(at, (u32::try_from(i).unwrap_or(u32::MAX), c));
+                        list.truncate(k);
+                    }
+                }
+            }
+        } else if let Some(slot) = self.knn.get_mut(i) {
+            slot.clear();
+        }
+        for j in held_it {
+            let list = self.centred.top_k(j, k);
+            if let Some(slot) = self.knn.get_mut(j) {
+                *slot = list;
+            }
+            rescanned += 1;
+        }
+        rescanned
+    }
+
+    /// How many notes have been replaced since the centring was fitted.
+    #[must_use]
+    pub fn edits_since_fit(&self) -> usize {
+        self.edits
+    }
+
+    /// True once enough notes have changed since the centring was fitted (one in twenty, and at
+    /// least 32) that it may no longer suit the vault; build the index again then.
+    #[must_use]
+    pub fn needs_refit(&self) -> bool {
+        self.edits >= (self.fitted_over / 20).max(32)
     }
 
     /// The centring that was fitted.

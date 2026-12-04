@@ -16,6 +16,10 @@ relate = ["dep:relate"]
 name = "budgets"
 harness = false
 
+[[bench]]
+name = "incremental"
+harness = false
+
 [dependencies]
 delu-ai = { path = "../delu-ai" }
 delu-annot = { path = "../delu-annot" }

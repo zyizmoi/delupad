@@ -56,6 +56,41 @@ impl GraphData {
         id
     }
 
+    /// Replaces what the graph knows about a note that was edited. False if `id` is not a note.
+    pub fn update_note(
+        &mut self,
+        id: NodeId,
+        title: impl Into<String>,
+        words: usize,
+        content_hash: u64,
+        is_source: bool,
+    ) -> bool {
+        let Some(Node {
+            data: NodeData::Note(n),
+            ..
+        }) = self.nodes.get_mut(id.index())
+        else {
+            return false;
+        };
+        n.title = title.into();
+        n.words = words;
+        n.content_hash = content_hash;
+        n.is_source = is_source;
+        true
+    }
+
+    /// Drops the edges for which `keep` is false and returns how many went. Nodes stay (node ids
+    /// are positions), so a tag no note uses any more is left behind until the next full build.
+    pub fn retain_edges(&mut self, keep: impl Fn(&Edge) -> bool) -> usize {
+        let before = self.edges.len();
+        self.edges.retain(|e| keep(e));
+        self.by_id.clear();
+        for (i, e) in self.edges.iter().enumerate() {
+            self.by_id.insert(e.id.clone(), i);
+        }
+        before - self.edges.len()
+    }
+
     /// The node of a tag, created on first use.
     pub fn tag_node(&mut self, name: &str) -> NodeId {
         if let Some(id) = self.tags.get(name) {

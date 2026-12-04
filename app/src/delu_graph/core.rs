@@ -19,7 +19,7 @@ use delu_graph::{
 use delu_md::FrontmatterEdit;
 use delu_ports::IdGen;
 
-use super::build::{BuildSpec, Built, basis};
+use super::build::{BuildSpec, Built, UpdateJob, UpdateOutcome, UpdateSpec, basis};
 use super::library::{list_notes, read_note};
 use super::prefs::GraphPrefs;
 use super::vault::VfsVault;
@@ -140,6 +140,8 @@ pub(crate) struct GraphCore {
     embedded: HashMap<NoteKey, EmbeddedNote>,
     cache_dirty: bool,
     undo: Option<Undo>,
+    /// Edge changes since the areas were found (an update finds them again past a threshold).
+    churn: usize,
 }
 
 impl GraphCore {
@@ -163,6 +165,7 @@ impl GraphCore {
             embedded: HashMap::new(),
             cache_dirty: false,
             undo: None,
+            churn: 0,
         }
     }
 
@@ -333,6 +336,61 @@ impl GraphCore {
             .collect();
         self.cache_dirty |= built.vectors_changed;
         self.engine = Some(built.engine);
+        self.churn = 0;
+    }
+
+    /// Notes in the installed graph.
+    pub(crate) fn note_count(&self) -> usize {
+        self.keys.len()
+    }
+
+    /// Starts an update of the installed graph for `paths` (what changed, and what a decision
+    /// touched; none is fine: the decisions are applied again). Moves the engine and the vectors into
+    /// the job; give them back with [`finish_update`](Self::finish_update). `None` if there is no
+    /// graph to update.
+    pub(crate) fn begin_update(
+        &mut self,
+        paths: Vec<String>,
+        prefs: &GraphPrefs,
+        embedder: Option<Arc<dyn Embedder>>,
+        annotations: &(Vec<Annotation>, HashMap<String, NoteKey>),
+        now: i64,
+    ) -> Option<UpdateJob> {
+        self.engine.as_ref()?;
+        let decisions = drive(self.store().decisions()).and_then(Result::ok).unwrap_or_default();
+        let spec = UpdateSpec {
+            root: self.root.clone(),
+            paths,
+            cfg: prefs.build_config(),
+            similar: prefs.similar,
+            same_question: prefs.same_question,
+            embedder,
+            decisions,
+            annotation_notes: annotations.1.values().cloned().collect(),
+            churn: self.churn,
+            now,
+        };
+        let engine = self.engine.take()?;
+        Some(UpdateJob::new(spec, engine, std::mem::take(&mut self.embedded)))
+    }
+
+    /// Takes an update in. False if it needs a full build instead (the graph is back as it was).
+    pub(crate) fn finish_update(&mut self, outcome: UpdateOutcome) -> bool {
+        match outcome {
+            UpdateOutcome::Done(u) => {
+                let u = *u;
+                self.engine = Some(u.engine);
+                self.embedded = u.embedded;
+                self.cache_dirty |= u.vectors_changed;
+                self.churn = u.churn;
+                true
+            }
+            UpdateOutcome::Full { engine, embedded, .. } => {
+                self.engine = Some(*engine);
+                self.embedded = embedded;
+                false
+            }
+        }
     }
 
     /// Hands the vectors back when a build was abandoned, so they are not lost.
@@ -1017,6 +1075,32 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[test]
+    fn delu_an_update_through_the_core_keeps_the_graph_and_falls_back_for_a_new_note() {
+        let dir = temp("coreupdate");
+        for i in 0..8 {
+            std::fs::write(dir.join(format!("N{i}.md")), format!("# N{i}\n\nNote {i} about parking and housing costs.\n")).unwrap();
+        }
+        let emb: Arc<dyn Embedder> = Arc::new(delu_embed::HashingEmbedder::new(32));
+        let mut core = GraphCore::new(dir.clone(), dir.join(".cache"), "lib", Seq::boxed());
+        let prefs = GraphPrefs::default();
+        let spec = core.spec(&prefs, Some((emb.clone(), "t")), (Vec::new(), HashMap::new()), 1);
+        core.install(BuildJob::new(spec).run());
+        let none = (Vec::new(), HashMap::new());
+        std::fs::write(dir.join("N2.md"), "# N2\n\nNote 2 about parking. See [[N3]].\n").unwrap();
+        let job = core.begin_update(vec!["N2.md".into()], &prefs, Some(emb.clone()), &none, 2).unwrap();
+        assert!(!core.ready(), "the engine is with the job while it runs");
+        assert!(core.finish_update(job.run()));
+        assert!(core.ready());
+        assert!(core.connections("N2.md").iter().any(|(t, _)| *t == EdgeType::LinksTo));
+        std::fs::write(dir.join("New.md"), "# New\n").unwrap();
+        let job = core.begin_update(vec!["New.md".into()], &prefs, Some(emb), &none, 3).unwrap();
+        assert!(!core.finish_update(job.run()), "a new note needs a full build");
+        assert!(core.ready(), "and the graph is back as it was");
+        assert_eq!(core.note_count(), 8);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     fn rss_kb() -> u64 {
         let out = std::process::Command::new("ps")
             .args(["-o", "rss=", "-p", &std::process::id().to_string()])
@@ -1043,7 +1127,19 @@ pub(crate) mod tests {
     #[test]
     #[ignore = "benchmark: run by hand"]
     fn delu_bench_2k_notes_idle_budget() {
-        let dir = temp("bench2k");
+        bench_notes(2_000);
+    }
+
+    /// The same at 15,000 notes (the one-edit budget is 500 ms). Run with:
+    /// `cargo test --release --bin quiet_md delu_bench_15k -- --ignored --nocapture`
+    #[test]
+    #[ignore = "benchmark: run by hand"]
+    fn delu_bench_15k_notes_one_edit_budget() {
+        bench_notes(15_000);
+    }
+
+    fn bench_notes(count: usize) {
+        let dir = temp("bench");
         let topics = [
             "parking", "housing", "transit", "zoning", "taxes", "schools", "energy", "water",
             "health", "bikes",
@@ -1052,7 +1148,7 @@ pub(crate) mod tests {
             "rule", "city", "cost", "people", "market", "policy", "study", "claim", "evidence",
             "build", "street", "plan", "price", "local", "change", "limit",
         ];
-        for i in 0..2000_usize {
+        for i in 0..count {
             let t = topics[i % topics.len()];
             let mut body = format!("# Note {i} on {t}\n\n");
             for p in 0..4 {
@@ -1068,7 +1164,7 @@ pub(crate) mod tests {
                 body.push_str(&format!("{s}\n\n"));
             }
             if i % 5 == 0 {
-                body.push_str(&format!("See [[Note {}]]. #{t}\n", (i + 1) % 2000));
+                body.push_str(&format!("See [[Note {}]]. #{t}\n", (i + 1) % count));
             }
             std::fs::write(dir.join(format!("Note {i}.md")), body).unwrap();
         }
@@ -1087,7 +1183,7 @@ pub(crate) mod tests {
         core.flush_cache("bench");
         let after_build = rss_kb();
         let stats = core.engine().unwrap().stats();
-        // An edit: the hash check, then a build that re-embeds one note.
+        // An edit: the hash check, then an update that embeds one note and scans its rows.
         let t1 = std::time::Instant::now();
         assert!(!core.needs_update(&["Note 3.md".into()], &[]));
         let noop_us = t1.elapsed().as_micros();
@@ -1098,13 +1194,10 @@ pub(crate) mod tests {
         .unwrap();
         let t2 = std::time::Instant::now();
         assert!(core.needs_update(&["Note 3.md".into()], &[]));
-        let spec = core.spec(
-            &GraphPrefs::default(),
-            Some((emb, "bench")),
-            (Vec::new(), HashMap::new()),
-            2,
-        );
-        core.install(BuildJob::new(spec).run());
+        let job = core
+            .begin_update(vec!["Note 3.md".into()], &GraphPrefs::default(), Some(emb), &(Vec::new(), HashMap::new()), 2)
+            .unwrap();
+        assert!(core.finish_update(job.run()), "one edit is an update, not a full build");
         let edit_ms = t2.elapsed().as_millis();
         // Idle: no task exists in the core; nothing may use the CPU.
         let (c0, t3) = (cpu_s(), std::time::Instant::now());
@@ -1112,7 +1205,7 @@ pub(crate) mod tests {
         let idle_cpu = cpu_s() - c0;
         let held = rss_kb();
         eprintln!(
-            "BENCH 2k notes: {} notes, {} areas | full build {full_ms} ms | save with no change {noop_us} us | one edit {edit_ms} ms | rss before {} MB, after build {} MB, idle {} MB (vectors {} KB) | idle cpu over {:?}: {idle_cpu:.2} s",
+            "BENCH {count} notes: {} notes, {} areas | full build {full_ms} ms | save with no change {noop_us} us | one edit {edit_ms} ms | rss before {} MB, after build {} MB, idle {} MB (vectors {} KB) | idle cpu over {:?}: {idle_cpu:.2} s",
             stats.notes,
             stats.areas,
             before / 1024,
@@ -1122,11 +1215,13 @@ pub(crate) mod tests {
             t3.elapsed()
         );
         assert!(idle_cpu < 0.05, "idle CPU {idle_cpu}");
-        assert!(
-            (held - before) / 1024 < 150,
-            "idle memory grew by {} MB",
-            (held - before) / 1024
-        );
+        if count <= 2_000 {
+            assert!(
+                (held - before) / 1024 < 150,
+                "idle memory grew by {} MB",
+                (held - before) / 1024
+            );
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 }
