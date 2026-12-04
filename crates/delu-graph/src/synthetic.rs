@@ -87,7 +87,7 @@ pub fn synthetic_vault(n: usize, seed: u64) -> SyntheticVault {
     for (i, t) in topic_of.iter().enumerate() {
         let own = &vocab[*t as usize];
         let other = &vocab[rng.below(topics)];
-        let mut make = |rng: &mut Rng| {
+        let make = |rng: &mut Rng| {
             let mut s = String::new();
             for w in 0..30 {
                 let word = match rng.below(10) {
