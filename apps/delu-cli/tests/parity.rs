@@ -368,7 +368,7 @@ fn versions_are_saved_named_deleted_and_copied() {
     let _ = std::fs::remove_dir_all(&lib);
 }
 
-/// 文档信息, a document's own settings (图标, 封面, 页宽, 阅读模式 …) and 转换为 Markdown.
+/// 文档信息, a document's own settings (图标, 页宽, 阅读模式 …) and 转换为 Markdown.
 #[test]
 fn info_props_and_convert() {
     let lib = library(&[("Plan", "你好 world 2025")]);
@@ -379,15 +379,6 @@ fn info_props_and_convert() {
         "{i}"
     );
     assert!(i["disk"].as_str().unwrap().ends_with("Plan.xml"));
-    let pic = lib.with_extension("png");
-    std::fs::write(
-        &pic,
-        [
-            0x89, b'P', b'N', b'G', 13, 10, 26, 10, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0, 0,
-            1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89,
-        ],
-    )
-    .unwrap();
     ok(
         &lib,
         &[
@@ -395,8 +386,6 @@ fn info_props_and_convert() {
             "Plan",
             "--icon",
             "📝",
-            "--cover",
-            pic.to_str().unwrap(),
             "--width",
             "wide",
             "--reading",
@@ -416,12 +405,8 @@ fn info_props_and_convert() {
         (Some("📝"), Some("wide"), Some(true), Some(false)),
         "{p}"
     );
-    assert!(p["cover"]["src"].as_str().unwrap().contains(".assets/"));
     let xml = std::fs::read_to_string(lib.join("Plan.xml")).unwrap();
-    assert!(
-        xml.contains("icon=\"📝\"") && xml.contains("cover=\".assets/"),
-        "{xml}"
-    );
+    assert!(xml.contains("icon=\"📝\""), "{xml}");
     assert_eq!(
         fails(&lib, &["props", "Plan", "--icon", "word"]).0,
         "bad_args"

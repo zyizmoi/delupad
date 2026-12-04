@@ -1622,7 +1622,7 @@ impl Editor {
     /// Rebuilds the list items from the document and tells the list which of
     /// them changed (only those are re-measured; off-screen ones keep their
     /// heights).
-    fn sync_items(&mut self, focused: bool, cover_h: f32) {
+    fn sync_items(&mut self, focused: bool) {
         let mut items = vec![Item::Header];
         let mut h = FxHasher::default();
         // Every row re-measures when the text column changes width.
@@ -1640,12 +1640,6 @@ impl Editor {
         let seed = h.finish();
         self.core.doc.title.text.len().hash(&mut h);
         self.core.doc.icon.is_some().hash(&mut h);
-        self.core
-            .doc
-            .cover
-            .as_ref()
-            .map(|_| cover_h.to_bits())
-            .hash(&mut h);
         self.info.hidden.hash(&mut h);
         let mut keys = vec![h.finish()];
         // The space below the last block changes with 打字机模式 and the page's height.
@@ -1811,7 +1805,6 @@ impl Editor {
             bounds: self.block_bounds.clone(),
             ghost: false,
         };
-        let mut cover = None;
         let content = match item {
             Item::Header => {
                 // The page title above the document body.
@@ -1828,7 +1821,6 @@ impl Editor {
                 if tf != theme::body_font() {
                     spec.font = Some(tf);
                 }
-                cover = self.cover_el(window, cx);
                 div()
                     .relative()
                     .when(self.focus_mode && self.core.sel.head.block != TITLE, |d| {
@@ -1979,11 +1971,7 @@ impl Editor {
             .pr(px(self.layout.mr))
             .when(a < 1., |d| d.opacity(a))
             .child(content);
-        match cover {
-            // The cover spans the whole pane, above the padded header.
-            Some(c) => div().w_full().child(c).child(padded).into_any_element(),
-            None => padded.into_any_element(),
-        }
+        padded.into_any_element()
     }
 
     /// 打字机模式 applies: the caret is a caret in an editable page, not a
@@ -2418,7 +2406,7 @@ impl Editor {
         }
         self.which_key.2 = active;
         self.below_h = self.below_height();
-        self.sync_items(focused, super::cover::cover_height(window));
+        self.sync_items(focused);
         self.sync_lit(window);
         let generation = self.core.generation;
         let (units, eqnos) = match self.frame.generation == Some(generation) {
@@ -2464,7 +2452,6 @@ impl Editor {
         let block_dragging = self.block_drag.is_some();
         let block_overlay = self.block_drag_overlay(cx);
         let image_dragging = self.resizing_image() || self.crop_dragging();
-        let cover_grab = self.cover_grabbed();
         let image_layer = self.image_drag_layer();
         let file_line = self.file_drop_line();
         let pointer_hidden = self.pointer_hidden;
@@ -2651,24 +2638,6 @@ impl Editor {
                             e.update(cx, |ed, cx| {
                                 ed.end_block_drag(Some(ev.position), window, cx)
                             });
-                        }
-                    });
-                }
-                if cover_grab {
-                    // 调整图片位置 follows the pointer outside the cover.
-                    let e = entity.clone();
-                    window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
-                        if phase == DispatchPhase::Bubble {
-                            e.update(cx, |ed, cx| match ev.pressed_button {
-                                Some(MouseButton::Left) => ed.cover_drag_to(ev.position, cx),
-                                _ => ed.end_cover_grab(cx),
-                            });
-                        }
-                    });
-                    let e = entity.clone();
-                    window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-                        if phase == DispatchPhase::Bubble {
-                            e.update(cx, |ed, cx| ed.end_cover_grab(cx));
                         }
                     });
                 }

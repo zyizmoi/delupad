@@ -364,15 +364,10 @@ pub fn text(op: &str, v: &Value) -> String {
         }
         "props" => {
             o += &format!(
-                "{}\n  icon {}\n  cover {}\n  width {}\n  reading {}\n  references {}\n  outline {}\n  info row {}\n",
+                "{}\n  icon {}\n  width {}\n  reading {}\n  references {}\n  outline {}\n  info row {}\n",
                 s(v, "path"),
                 if v["icon"].is_string() {
                     s(v, "icon")
-                } else {
-                    "none".into()
-                },
-                if v["cover"].is_object() {
-                    s(&v["cover"], "src")
                 } else {
                     "none".into()
                 },

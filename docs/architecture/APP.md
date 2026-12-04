@@ -19,7 +19,7 @@ Measured on the output of `scripts/web-build.sh` (web profile, wasm-opt -Oz), th
 
 The 25.9 MB wasm figure quoted earlier in this file predates the current Cargo.lock. The before row is the current tree at opt-level s, which I did not compare against the commit before the cleanup.
 
-The wasm before the change had a code section of 18.7 MB and data segments of 8.2 MB: embedded assets such as the Delu fonts, the 官方图库 cover JPEGs in `assets/covers` (about 0.8 MB at full size) and others. It has no name section (`strip = "symbols"`). The 10.7 MB emoji font is native only and is not in the web build.
+The wasm before the change had a code section of 18.7 MB and data segments of 8.2 MB: embedded assets such as the Delu fonts and others. It has no name section (`strip = "symbols"`). The 10.7 MB emoji font is native only and is not in the web build.
 
 **Applied:** `opt-level = "z"` in the `web` profile (was `s`). It removes 3.1 MB of wasm and takes the folder under the 30 MB budget in BRIEF §7. It favours size over speed; I did not measure typing speed in the web build.
 
@@ -28,7 +28,6 @@ The wasm before the change had a code section of 18.7 MB and data segments of 8.
 - `--remove-unused-module-elements` and `--strip-producers`: under 50 bytes each.
 - `--remap-path-prefix` for panic paths: about 106 KB of path text in total, not worth changing RUSTFLAGS for the whole build.
 - wgpu on wasm: its default features include no naga GLSL or SPIR-V front ends, so there is nothing to trim.
-- Covers: serving `assets/covers` from the web folder would save about 0.8 MB but changes how the web build loads them.
 
 Method for a fresh check: `zsh scripts/web-build.sh`, then for each file in `target/web-release` run `stat -f%z`, `gzip -9 -c` and `brotli -q 11 -c`.
 

@@ -66,7 +66,7 @@ Core owns all structural edits, including adding, removing and moving blocks and
 - Image size, crop and description (`image.rs`)
 - Countdown settings (`countdown.rs`)
 - Code block name (`caption.rs`)
-- Icon and cover (`cover.rs`)
+- Document icon (`doc_icon.rs`)
 - Title changes (`view.rs`)
 - Some checkbox and fold toggles (`view.rs`, `render.rs`)
 
@@ -154,7 +154,7 @@ History and sync modules in core:
 | `ui.rs` / `input.rs` | Shared menu shells and rows, white pill buttons, hints and single-line input |
 | `highlight.rs` | Code highlighting |
 | `mermaid.rs` | Mermaid code blocks drawn as diagrams: pele-rs (`vendor/pele-rs`, pure Rust, no dependencies) writes the SVG on a background thread, coloured from the Theme tokens, text measured by GPUI's resvg, laid out for the text column's width; cached in memory by source, theme and width |
-| `assets.rs` | Embedded icons, fonts and cover gallery |
+| `assets.rs` | Embedded icons and fonts |
 | `fonts.rs` / `font_classes.rs` / `font_downloads.rs` | Installed families for the font settings and what each is (黑体, 宋体 …, scripts covered: read from the font files); downloadable document fonts (the catalog is empty). See [Downloadable fonts](FONTS.md). |
 | `devtools.rs` | Script driver compiled with `--features devtools`. See tools/harness/README.md. |
 | `selftest.rs` | Release self-test: fixed end-to-end scenarios that shipped builds run with `--self-test`. See tools/harness/README.md. |
@@ -170,7 +170,7 @@ History and sync modules in core:
 | `overlays.rs` | Handles, slash and + menus, block menu and floating toolbar |
 | `drag.rs` / `gap.rs` | Block dragging and clicks between blocks |
 | `table.rs` / `grid.rs` | Table UI (operations live in core's `table_ops.rs`) and columns |
-| `image.rs` / `file.rs` / `cover.rs` | Images, video and files, icons and covers |
+| `image.rs` / `file.rs` / `doc_icon.rs` | Images, video and files, document icons |
 | `math.rs` | Formula layout from katex-rs HTML |
 | `link.rs` / `links.rs` | Link panels and cards, document mentions and references |
 | `button.rs` / `countdown.rs` / `reminder.rs` / `subpages.rs` | Buttons, countdowns, date reminders and subpage lists |

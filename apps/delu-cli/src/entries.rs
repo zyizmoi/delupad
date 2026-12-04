@@ -308,7 +308,7 @@ impl Session {
         Ok(v)
     }
 
-    /// A document's own settings the app keeps: document icon and cover in the file; page width, reading mode,
+    /// A document's own settings the app keeps: document icon in the file; page width, reading mode,
     /// references list, the pinned outline and the info row in the library's index. Read, or set at commit.
     pub(crate) fn props(&mut self, a: &Value) -> R<Value> {
         let it = self.item(a)?;
@@ -365,7 +365,7 @@ impl Session {
                 Some(r)
             }
         };
-        // The file's own: an icon (an emoji) and a cover (a picture, copied in at commit).
+        // The file's own: an icon (an emoji).
         let icon = match arg(a, "icon") {
             None => None,
             Some("none" | "") => Some(None),
@@ -375,52 +375,12 @@ impl Session {
                     .hint("pass one emoji, e.g. --icon 📝, or none"));
             }
         };
-        let cover = match arg(a, "cover") {
-            None => None,
-            Some("none" | "") => Some(None),
-            Some(p) => {
-                if self.sandbox {
-                    return Err(fail("sandbox", "a script cannot bring in a picture")
-                        .hint("set the cover with `delu props DOC --cover FILE` from the shell"));
-                }
-                let dir = self.top_dir(&it.top);
-                let assets = delu_doc::store::Store::assets_in(&dir);
-                let path =
-                    std::path::absolute(p).map_err(|e| fail("bad_args", format!("{p}: {e}")))?;
-                let (from, to) = crate::library::picture_copy(
-                    &dir,
-                    &assets,
-                    &path.to_string_lossy(),
-                    self.assets.len(),
-                )
-                .ok_or_else(|| {
-                    fail(
-                        "bad_args",
-                        format!(
-                            "{p} is no picture (jpeg, png, gif, webp or bmp) outside the library"
-                        ),
-                    )
-                })?;
-                self.assets.push((from, to.clone()));
-                Some(Some(delu_doc::model::Cover {
-                    src: to.to_string_lossy().into_owned(),
-                    x: 0.,
-                    y: 0.,
-                }))
-            }
-        };
-        let at = |k: &str| {
-            a.get(k)
-                .and_then(Value::as_f64)
-                .map(|f| (f as f32).clamp(-1., 1.))
-        };
-        let (cx, cy) = (at("cover_x"), at("cover_y"));
         let kind = self.docs[i].kind;
-        if (icon.is_some() || cover.is_some() || cx.is_some() || cy.is_some()) && kind != "doc" {
+        if icon.is_some() && kind != "doc" {
             return Err(fail(
                 "bad_args",
                 format!(
-                    "{} is a {kind}: only a Delu Pad document has an icon and a cover",
+                    "{} is a {kind}: only a Delu Pad document has an icon",
                     it.path
                 ),
             ));
@@ -431,21 +391,6 @@ impl Session {
         {
             d.doc.icon = x;
             d.dirty = true;
-        }
-        if let Some(c) = cover
-            && d.doc.cover != c
-        {
-            d.doc.cover = c;
-            d.dirty = true;
-        }
-        if (cx.is_some() || cy.is_some())
-            && let Some(c) = &mut d.doc.cover
-        {
-            let was = (c.x, c.y);
-            (c.x, c.y) = (cx.unwrap_or(c.x), cy.unwrap_or(c.y));
-            if (c.x, c.y) != was {
-                d.dirty = true;
-            }
         }
         if width.is_some()
             || reading.is_some()
@@ -470,12 +415,10 @@ impl Session {
         let m = &e.meta;
         let w = width.unwrap_or(m.width);
         let row = info.unwrap_or(m.info);
-        Ok(
-            json!({ "path": it.path, "icon": d.doc.icon, "cover": d.doc.cover.as_ref().map(|c| json!({ "src": c.src, "x": c.x, "y": c.y })),
+        Ok(json!({ "path": it.path, "icon": d.doc.icon,
             "width": match w { delu_doc::store::PageWidth::Standard => "standard", delu_doc::store::PageWidth::Wide => "wide", delu_doc::store::PageWidth::Full => "full" },
             "reading": reading.unwrap_or(m.reading), "refs": refs.unwrap_or(!m.refs_hidden), "outline": outline.unwrap_or(!m.catalogue_closed),
-            "info_row": if row.hidden { json!("off") } else { json!([row.created.then_some("created"), row.modified.then_some("modified")].into_iter().flatten().collect::<Vec<_>>()) } }),
-        )
+            "info_row": if row.hidden { json!("off") } else { json!([row.created.then_some("created"), row.modified.then_some("modified")].into_iter().flatten().collect::<Vec<_>>()) } }))
     }
 
     /// Convert to Markdown / Convert to Delu Pad document: what would be lost is listed first, and `force` goes ahead.

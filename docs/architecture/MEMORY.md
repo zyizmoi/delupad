@@ -80,7 +80,7 @@ All figures below are M5 Pro devtools `total` MB. Each column includes the prece
 
 - The cache key includes the long edge times window scale, rounded up in 128 px steps below 1024 and 512 px steps above it. Dragging to resize an image can reuse decodes across frames.
 - After a background decode, `thumbnail_exact` downsamples by area averaging. `RenderImage::with_scale_factor` preserves the natural size reported to layout.
-- Body images target their displayed frame, covers their cover frame, home images their size inside the card, and file previews their preview frame. The lightbox follows the current zoom up to original size.
+- Body images target their displayed frame, home images their size inside the card, and file previews their preview frame. The lightbox follows the current zoom up to original size.
 - While a new size decodes, an existing size of the same image fills in to prevent flashing. Once a different size is visible, the next sweep releases the old one.
 - Animated GIFs still use the GPUI loader with all frames and their original dimensions.
 

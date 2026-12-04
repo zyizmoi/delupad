@@ -167,11 +167,6 @@ pub enum Menu {
         block: BlockId,
         offset: usize,
     },
-    /// 编辑封面 and its 选择图片 panel (官方图库 / 本地上传).
-    CoverEdit,
-    CoverPick {
-        upload: bool,
-    },
     /// The info row's handle: 选择要展示的文档信息.
     /// 按钮设置 of the button at `offset`.
     Button {
@@ -319,7 +314,7 @@ pub struct Editor {
     pub emoji_bar: std::rc::Rc<crate::design::ScrollBar>,
     /// The emoji search box was clicked or typed into (draws its focus ring).
     pub emoji_search_active: bool,
-    pub(super) cover_ui: super::cover::CoverUi,
+    pub(super) icon_ui: super::doc_icon::IconUi,
     pub find: Option<super::find::Find>,
     pub find_field: Entity<TextField>,
     pub replace_field: Entity<TextField>,
@@ -386,7 +381,7 @@ pub struct Editor {
     /// 阅读模式 (`reading.rs`), and the document as it was when it began.
     pub read_only: bool,
     /// A Markdown file: only what Markdown can hold is offered (no colors,
-    /// alignment, callouts, columns, add-on blocks, icon or cover).
+    /// alignment, callouts, columns, add-on blocks, or icon).
     pub markdown: bool,
     pub(super) ro_doc: Option<crate::model::Document>,
     /// 版本历史 preview: this snapshot is not the live document. Only the
@@ -648,7 +643,7 @@ impl Editor {
             emoji_scroll: ScrollHandle::new(),
             emoji_bar: std::rc::Rc::new(crate::design::ScrollBar::rounded(0.)),
             emoji_search_active: false,
-            cover_ui: super::cover::CoverUi::new(),
+            icon_ui: super::doc_icon::IconUi::new(),
             find: None,
             find_field,
             replace_field,
