@@ -18,7 +18,7 @@ use gpui::*;
 
 use super::HoverFade;
 use super::atoms::{c, mono};
-use super::paint::{self, PathCache, View};
+use super::paint::{self, Detail, PaintStats, PathCache, View};
 use super::scene::{Camera, Frame, Params, PathMark, Scene, hit_area, hit_edge, hit_node};
 use crate::app::Workspace;
 use crate::delu_theme::Token;
@@ -39,6 +39,10 @@ pub(crate) enum Out {
 }
 
 pub(crate) type Sink = Rc<dyn Fn(Out, &mut App)>;
+
+/// How long after the last drag step, wheel or pinch the view counts as moving. Then one more frame draws the whole
+/// picture (dashed lines, tiles, every label).
+pub(crate) const SETTLE: std::time::Duration = std::time::Duration::from_millis(160);
 
 /// State the Workspace and the canvas both read: the camera and the last frame.
 #[derive(Clone, Default)]
@@ -123,6 +127,14 @@ pub(crate) struct GraphCanvas {
     hover: HoverFade,
     hover_edge: Option<u32>,
     paths: PathCache,
+    /// The view moved within [SETTLE]: frames draw less ([Detail]).
+    moving: bool,
+    /// Ends the motion; replaced by each step, so only the last one fires.
+    settle: Option<Task<()>>,
+    /// The zoom of the last paint, to tell a zoom step from a pan step.
+    zoom_bits: u32,
+    /// What the last paint drew.
+    pub(crate) stats: PaintStats,
     epoch: Option<Key>,
     guard: bool,
     last: Option<(Key, Rc<Frame>)>,
@@ -145,6 +157,10 @@ impl GraphCanvas {
             hover: HoverFade::default(),
             hover_edge: None,
             paths: PathCache::default(),
+            moving: false,
+            settle: None,
+            zoom_bits: 0,
+            stats: PaintStats::default(),
             epoch: None,
             guard: false,
             last: None,
@@ -167,6 +183,28 @@ impl GraphCanvas {
         &self.paths
     }
 
+    /// The view moved: draw lighter frames until [SETTLE] passes without a step, then once more in full. (Devtools
+    /// `FDL_BASELINE` keeps the full detail always, to measure against.)
+    fn moved(&mut self, cx: &mut Context<Self>) {
+        if crate::devtools::baseline() {
+            return;
+        }
+        self.moving = true;
+        self.settle = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SETTLE).await;
+            let _ = this.update(cx, |t, cx| {
+                t.moving = false;
+                t.settle = None;
+                cx.notify();
+            });
+        }));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_moving(&self) -> bool {
+        self.moving
+    }
+
     fn local(&self, p: Point<Pixels>) -> [f32; 2] {
         let o = self.cells.origin.get();
         [f32::from(p.x) - o[0], f32::from(p.y) - o[1]]
@@ -185,6 +223,7 @@ impl GraphCanvas {
         let at = at.unwrap_or([size[0] / 2., size[1] / 2.]);
         self.cells.touched.set(true);
         self.cells.cam.set(Some(cam.zoom_at(f, at, size)));
+        self.moved(cx);
         cx.notify();
     }
 
@@ -212,6 +251,7 @@ impl GraphCanvas {
                 }));
                 self.drag = Some((start, cam, true));
                 // the pan notifies this view only; GPUI coalesces the notifies of many events into one draw
+                self.moved(cx);
                 cx.notify();
             }
             return;
@@ -369,7 +409,14 @@ impl GraphCanvas {
             size,
             origin,
         };
-        paint::paint_frame_cached(&frame, b.origin, view, &mut self.paths, window, cx);
+        let detail = match (self.moving, self.zoom_bits == cam.zoom.to_bits()) {
+            (false, _) => Detail::Full,
+            (true, true) => Detail::Pan,
+            (true, false) => Detail::Zoom,
+        };
+        self.zoom_bits = cam.zoom.to_bits();
+        self.stats =
+            paint::paint_frame_cached(&frame, b.origin, view, &mut self.paths, detail, window, cx);
         *self.cells.frame.borrow_mut() = Some(frame);
         #[cfg(test)]
         COUNTS.with(|k| k.set((k.get().0, k.get().1 + 1, k.get().2)));
