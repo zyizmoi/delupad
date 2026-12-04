@@ -19,7 +19,7 @@ Use [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): 
 
 ## Format and lints
 
-- Run `cargo fmt --all`. Settings are in `rustfmt.toml`.
+- Run `cargo xtask fmt` (`--check` only reports; `cargo fmt --all` breaks in worktrees nested under another checkout). Settings are in `rustfmt.toml`.
 - `cargo clippy --workspace --all-targets -- -D warnings -W clippy::pedantic` must pass.
 - Allow a pedantic lint only where it is really needed. Put the allow on the smallest item, with a comment that gives the reason.
 

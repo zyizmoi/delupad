@@ -17,8 +17,8 @@ env:
 # step and marks its dependents aborted, but steps already running are not killed.
 steps:
   - name: fmt
-    description: cargo fmt --check over the whole workspace (rustfmt.toml)
-    run: 'cargo fmt --all -- --check'
+    description: rustfmt --check over the tracked .rs files outside vendor/ (cargo xtask fmt --check; rustfmt.toml)
+    run: 'cargo xtask fmt --check'
 
   - name: version-drift
     description: every copy of the version equals the root Cargo.toml (cargo xtask guard version)
